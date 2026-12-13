@@ -125,6 +125,23 @@ class NotificationMapperIntegrationTest {
         assertEquals(0L, notificationMapper.countUnread(user.getId()));
     }
 
+    /** #318: SELECT n.* のcreated_atがDTOのcreatedAtへ入る（date整形の前提）。 */
+    @Test
+    void 通知一覧のDTOにcreated_atが入る() {
+        Notification n = new Notification();
+        n.setType("CONTRACT_END");
+        n.setMenuKey("contract");
+        n.setTitle("title");
+        n.setMessage("message");
+        n.setDedupeKey("date-318");
+        n.setCreatedAt(LocalDateTime.of(2026, 12, 13, 1, 23, 45));
+        notificationMapper.insert(n);
+
+        var rows = notificationMapper.selectPageForUser(1L, null, null, 10, 0);
+        var row = rows.stream().filter(r -> n.getId().equals(r.getId())).findFirst().orElseThrow();
+        assertEquals(LocalDateTime.of(2026, 12, 13, 1, 23, 45), row.getCreatedAt());
+    }
+
     private Long insertAccountSecurity(String dedupeKey, Long recipientUserId, String type) {
         Notification n = new Notification();
         n.setType(type);

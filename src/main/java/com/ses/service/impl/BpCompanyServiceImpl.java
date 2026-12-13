@@ -3,11 +3,14 @@ package com.ses.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.BpCompanyNameNormalizer;
 import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.bpcompany.BpBankAccountDto;
 import com.ses.dto.bpcompany.BpCompanyDto;
+import com.ses.dto.bpcompany.BpDuplicateCandidateDto;
 import com.ses.dto.bpcompany.BpTermsDto;
 import com.ses.entity.BpBankAccount;
 import com.ses.entity.BpCompany;
@@ -75,8 +78,18 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
 
     @Override
     public Page<BpCompanyDto> searchBpCompanies(String keyword, String entityType, String status, long current, long size) {
+        return searchBpCompanies(keyword, entityType, status, current, size, null);
+    }
+
+    @Override
+    public Page<BpCompanyDto> searchBpCompanies(String keyword, String entityType, String status, long current, long size,
+                                                Long tenantId) {
         Page<BpCompany> pageParam = PageUtils.safePage(current, size);
         LambdaQueryWrapper<BpCompany> wrapper = new LambdaQueryWrapper<>();
+        if (tenantId != null) {
+            // 取得上限（候補500件等）で自tenant分が打ち切られないようSQL側で絞る。
+            wrapper.eq(BpCompany::getTenantId, tenantId);
+        }
 
         if (StringUtils.hasText(keyword)) {
             wrapper.and(w -> w.like(BpCompany::getLegalName, keyword)
@@ -125,12 +138,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (entity == null) {
             throw new BusinessException(404, "BP会社が見つかりません: " + id);
         }
-        if (dataScopeService.isSalesDataScoped()) {
-            Long currentUserId = SecurityUtils.currentUserId();
-            if (currentUserId == null || !Objects.equals(entity.getPrimarySalesUserId(), currentUserId)) {
-                throw new BusinessException(404, "BP会社が見つかりません: " + id);
-            }
-        }
+        assertInSalesDataScope(entity, "BP会社が見つかりません: " + id);
         BpCompanyDto dto = convertToDto(entity);
         if (entity.getPrimarySalesUserId() != null) {
             SysUser user = sysUserMapper.selectById(entity.getPrimarySalesUserId());
@@ -150,16 +158,161 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (bpCompany.getTenantId() == null) {
             bpCompany.setTenantId(1L);
         }
-        this.save(bpCompany);
+        validatePrimarySalesUser(bpCompany.getPrimarySalesUserId());
+        if (isProvisional(bpCompany.getEntityType())) {
+            // 仮BPは正規化名称で冪等生成するため、作成時から同期しておく。
+            String normalized = BpCompanyNameNormalizer.normalize(bpCompany.getLegalName());
+            bpCompany.setNormalizedName(normalized.isEmpty() ? null : normalized);
+            assertNormalizedNameAvailable(bpCompany.getTenantId(), bpCompany.getNormalizedName(), null);
+        }
+        try {
+            this.save(bpCompany);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw new BusinessException(409, "同じ正規化名称の仮BP会社が既に存在します");
+        }
         return bpCompany;
+    }
+
+    @Override
+    public List<BpDuplicateCandidateDto> findDuplicateCandidates(String legalName, String corporateNumber,
+                                                                 String invoiceRegistrationNumber, Long excludeId) {
+        String normalizedName = BpCompanyNameNormalizer.normalize(legalName);
+        String corporate = normalizeNumberKey(corporateNumber);
+        String invoice = normalizeNumberKey(invoiceRegistrationNumber);
+        if (normalizedName.isEmpty() && corporate == null && invoice == null) {
+            return List.of();
+        }
+        LambdaQueryWrapper<BpCompany> wrapper = new LambdaQueryWrapper<>();
+        // 登録時と同じテナント（tenant_id=1）内だけで判定する
+        wrapper.eq(BpCompany::getTenantId, 1L);
+        if (excludeId != null) {
+            wrapper.ne(BpCompany::getId, excludeId);
+        }
+        // 一覧・詳細と同じデータスコープを適用し、見えない会社の存在を漏らさない
+        applySalesDataScope(wrapper);
+        // 全件をメモリへ読み込まず、候補だけをSQLで絞る。
+        // 法人番号・登録番号は既存索引（idx_bp_company_corporate_num / invoice_num）の
+        // 完全一致、正規化名称は一意索引（uk_bp_company_normalized）の完全一致を使う。
+        // 正規化名称は仮BP専用列で正式会社ではNULLのため、正式会社は legal_name へ
+        // 法人格・空白除去と大文字化をSQL側でも適用して照合する（保存値の全角英数字は
+        // この式では半角化できないため、その表記の正式会社は候補に上がらない）。
+        // 番号は保存時の正規化前データ（全角・小文字）も拾えるよう表記ゆれを併せて渡す。
+        wrapper.and(w -> {
+            boolean started = false;
+            if (!normalizedName.isEmpty()) {
+                w.eq(BpCompany::getNormalizedName, normalizedName)
+                        .or().apply(NORMALIZED_LEGAL_NAME_SQL + " = {0}", normalizedName);
+                started = true;
+            }
+            if (corporate != null) {
+                if (started) {
+                    w.or();
+                }
+                w.in(BpCompany::getCorporateNumber, numberKeyVariants(corporate));
+                started = true;
+            }
+            if (invoice != null) {
+                if (started) {
+                    w.or();
+                }
+                w.in(BpCompany::getInvoiceRegistrationNumber, numberKeyVariants(invoice));
+            }
+        });
+        wrapper.select(BpCompany::getId, BpCompany::getLegalName, BpCompany::getNormalizedName,
+                BpCompany::getCorporateNumber, BpCompany::getInvoiceRegistrationNumber,
+                BpCompany::getStatus, BpCompany::getPrimarySalesUserId);
+        wrapper.orderByAsc(BpCompany::getId);
+        wrapper.last("LIMIT 100");
+        return this.list(wrapper).stream()
+                .map(c -> {
+                    List<String> matchedBy = new java.util.ArrayList<>();
+                    // SQL側は normalized_name 完全一致でも拾うため、matchedBy 判定にも
+                    // 保存済み正規化名称を含める。含めないと、正式名称の再正規化結果が
+                    // 保存値とずれる既存行（旧データ等）が真候補でも落とされる。
+                    if (!normalizedName.isEmpty()
+                            && (normalizedName.equals(c.getNormalizedName())
+                                    || normalizedName.equals(
+                                            BpCompanyNameNormalizer.normalize(c.getLegalName())))) {
+                        matchedBy.add("NAME");
+                    }
+                    if (corporate != null && corporate.equals(normalizeNumberKey(c.getCorporateNumber()))) {
+                        matchedBy.add("CORPORATE_NUMBER");
+                    }
+                    if (invoice != null && invoice.equals(normalizeNumberKey(c.getInvoiceRegistrationNumber()))) {
+                        matchedBy.add("INVOICE_NUMBER");
+                    }
+                    return matchedBy.isEmpty() ? null : BpDuplicateCandidateDto.builder()
+                            .id(c.getId())
+                            .legalName(c.getLegalName())
+                            .status(c.getStatus())
+                            .matchedBy(matchedBy)
+                            .build();
+                })
+                .filter(Objects::nonNull)
+                .limit(20)
+                .collect(Collectors.toList());
+    }
+
+    /** legal_name から法人格表記・空白を除き大文字化するSQL式（BpCompanyNameNormalizer の近似）。 */
+    private static final String NORMALIZED_LEGAL_NAME_SQL =
+            "UPPER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(legal_name,"
+                    + "'株式会社',''),'(株)',''),'（株）',''),'合同会社',''),'(同)',''),'（同）',''),"
+                    + "'有限会社',''),'(有)',''),'（有）',''),' ',''),'　',''))";
+
+    /** 正規化済み番号キーの保存表記ゆれ（小文字・全角）も完全一致で拾うための候補集合。 */
+    private static java.util.Collection<String> numberKeyVariants(String normalizedKey) {
+        java.util.Set<String> variants = new java.util.LinkedHashSet<>();
+        variants.add(normalizedKey);
+        variants.add(normalizedKey.toLowerCase(java.util.Locale.ROOT));
+        variants.add(toFullWidth(normalizedKey));
+        variants.add(toFullWidth(normalizedKey.toLowerCase(java.util.Locale.ROOT)));
+        return variants;
+    }
+
+    private static String toFullWidth(String value) {
+        StringBuilder sb = new StringBuilder(value.length());
+        for (char ch : value.toCharArray()) {
+            if (ch >= '!' && ch <= '~') {
+                sb.append((char) (ch - '!' + '！'));
+            } else if (ch == ' ') {
+                sb.append('　');
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String normalizeNumberKey(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
+                .trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpCompany updateBpCompany(BpCompany bpCompany) {
+        return updateBpCompany(bpCompany, Set.of());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BpCompany updateBpCompany(BpCompany bpCompany, Set<String> presentFields) {
         BpCompany existing = this.getById(bpCompany.getId());
         if (existing == null) {
             throw new BusinessException(404, "更新対象のBP会社が見つかりません");
+        }
+        // 詳細・一覧と同じ営業データ範囲。範囲外は存在自体を漏らさず404にする。
+        assertInSalesDataScope(existing, "更新対象のBP会社が見つかりません");
+        assertPrimarySalesUserChangeAllowed(existing, bpCompany,
+                presentFields == null ? Set.of() : presentFields);
+        if (bpCompany.getLegalName() != null && bpCompany.getLegalName().isBlank()) {
+            throw new BusinessException(400, "正式名称は必須です");
+        }
+        if (bpCompany.getEntityType() != null && bpCompany.getEntityType().isBlank()) {
+            throw new BusinessException(400, "区分は必須です");
         }
         if (bpCompany.getStatus() != null && !bpCompany.getStatus().equals(existing.getStatus())) {
             Set<String> allowedNext = ALLOWED_STATUS_TRANSITIONS.getOrDefault(existing.getStatus(), Set.of());
@@ -167,24 +320,97 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 throw new BusinessException(400, "ステータス遷移が許可されていません: " + existing.getStatus() + " -> " + bpCompany.getStatus());
             }
         }
+        boolean wasSuspended = "SUSPENDED".equals(existing.getStatus());
+        boolean wasProvisional = isProvisional(existing.getEntityType());
         applyNonNullFields(existing, bpCompany);
+        // 仮BPの名称変更・仮BP化では正規化名称を同期する。同期しないと旧名称で
+        // 冪等生成に一致し続け、新名称の仮BPが別に作られてしまう。
+        boolean clearNormalizedName = false;
+        if (isProvisional(existing.getEntityType())) {
+            String normalized = BpCompanyNameNormalizer.normalize(existing.getLegalName());
+            assertNormalizedNameAvailable(existing.getTenantId(),
+                    normalized.isEmpty() ? null : normalized, existing.getId());
+            existing.setNormalizedName(normalized.isEmpty() ? null : normalized);
+            clearNormalizedName = normalized.isEmpty();
+        }
         if (bpCompany.getVersion() == null) {
             throw new BusinessException(400, "楽観ロック用のversionが必要です");
         }
         existing.setVersion(bpCompany.getVersion());
-        boolean updated = this.updateById(existing);
+        boolean updated;
+        try {
+            updated = this.updateById(existing);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw new BusinessException(409, "同じ正規化名称の仮BP会社が既に存在します");
+        }
         if (!updated) {
             throw new BusinessException(409, "他のユーザーによって更新されました。画面を再読み込みしてください。");
         }
+        // 取引停止から戻す（#314）ときは停止理由・期間・承認者を残さない。
+        // applyNonNullFields は null を無視し update-strategy: not_null でも
+        // NULL は書けないため、明示的に NULL 化する。
+        if (wasSuspended && !"SUSPENDED".equals(existing.getStatus())) {
+            this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany>()
+                    .eq(BpCompany::getId, existing.getId())
+                    .set(BpCompany::getSuspensionReason, null)
+                    .set(BpCompany::getSuspensionStartDate, null)
+                    .set(BpCompany::getSuspensionEndDate, null)
+                    .set(BpCompany::getSuspensionApprovedBy, null));
+        }
+        // 明示的に空で送信された任意項目だけを NULL クリアする（#315）。
+        // 未送信項目は applyNonNullFields で既存値が保持されている。
+        clearExplicitlyBlankFields(existing.getId(), bpCompany,
+                presentFields == null ? Set.of() : presentFields);
         // 仮BPの正式化時は正規化名を外し、同名別法人の重複登録（R1.5警告・非block）を可能にする。
-        if ("PROVISIONAL".equalsIgnoreCase(existing.getEntityType())
+        // 正規化名称が空になる仮BPも、not_null戦略ではNULLを書けないため明示的に外す。
+        if (clearNormalizedName
+                || (wasProvisional
                 && bpCompany.getEntityType() != null
-                && !"PROVISIONAL".equalsIgnoreCase(bpCompany.getEntityType())) {
+                && !isProvisional(bpCompany.getEntityType()))) {
             this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany>()
                     .eq(BpCompany::getId, existing.getId())
                     .set(BpCompany::getNormalizedName, null));
         }
         return this.getById(bpCompany.getId());
+    }
+
+    /**
+     * 出現記録があり値が空の任意項目を NULL 化する。
+     * update-strategy: not_null では updateById で NULL を書けないため
+     * LambdaUpdateWrapper で明示する（同一トランザクション内）。
+     */
+    private void clearExplicitlyBlankFields(Long id, BpCompany source, Set<String> presentFields) {
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany>()
+                        .eq(BpCompany::getId, id);
+        boolean any = false;
+        if (presentFields.contains("nameKana") && !StringUtils.hasText(source.getNameKana())) {
+            wrapper.set(BpCompany::getNameKana, null); any = true;
+        }
+        if (presentFields.contains("corporateNumber") && !StringUtils.hasText(source.getCorporateNumber())) {
+            wrapper.set(BpCompany::getCorporateNumber, null); any = true;
+        }
+        if (presentFields.contains("invoiceRegistrationNumber") && !StringUtils.hasText(source.getInvoiceRegistrationNumber())) {
+            wrapper.set(BpCompany::getInvoiceRegistrationNumber, null); any = true;
+        }
+        if (presentFields.contains("capitalBand") && !StringUtils.hasText(source.getCapitalBand())) {
+            wrapper.set(BpCompany::getCapitalBand, null); any = true;
+        }
+        if (presentFields.contains("employeeBand") && !StringUtils.hasText(source.getEmployeeBand())) {
+            wrapper.set(BpCompany::getEmployeeBand, null); any = true;
+        }
+        if (presentFields.contains("address") && !StringUtils.hasText(source.getAddress())) {
+            wrapper.set(BpCompany::getAddress, null); any = true;
+        }
+        if (presentFields.contains("representative") && !StringUtils.hasText(source.getRepresentative())) {
+            wrapper.set(BpCompany::getRepresentative, null); any = true;
+        }
+        if (presentFields.contains("primarySalesUserId") && source.getPrimarySalesUserId() == null) {
+            wrapper.set(BpCompany::getPrimarySalesUserId, null); any = true;
+        }
+        if (any) {
+            this.update(wrapper);
+        }
     }
 
     @Override
@@ -204,6 +430,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpBankAccountDto addBankAccount(Long bpCompanyId, String bankName, String branchName, String accountType, String accountNumber, String accountHolder, LocalDate validFrom, LocalDate validTo) {
+        assertBpCompanyInSalesDataScope(bpCompanyId);
         if (!StringUtils.hasText(accountNumber)) {
             throw new BusinessException(400, "口座番号は必須です");
         }
@@ -231,6 +458,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
 
     @Override
     public List<BpBankAccountDto> getBankAccounts(Long bpCompanyId) {
+        assertBpCompanyInSalesDataScope(bpCompanyId);
         LambdaQueryWrapper<BpBankAccount> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(BpBankAccount::getBpCompanyId, bpCompanyId)
                 .orderByDesc(BpBankAccount::getId);
@@ -258,6 +486,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpTerms addTerms(Long bpCompanyId, BpTerms terms) {
+        assertBpCompanyInSalesDataScope(bpCompanyId);
         terms.setTenantId(1L);
         terms.setBpCompanyId(bpCompanyId);
         if (terms.getEffectiveFrom() == null) {
@@ -281,6 +510,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
 
     @Override
     public BpTermsDto getActiveTermsAsOf(Long bpCompanyId, LocalDate targetDate) {
+        assertBpCompanyInSalesDataScope(bpCompanyId);
         BpTerms terms = termsResolver.resolveTermsAsOf(bpCompanyId, targetDate);
         if (terms == null) {
             return null;
@@ -298,6 +528,84 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 .maxPaymentDays(terms.getMaxPaymentDays())
                 .version(terms.getVersion())
                 .build();
+    }
+
+    private static boolean isProvisional(String entityType) {
+        return "PROVISIONAL".equalsIgnoreCase(entityType);
+    }
+
+    /** 営業データ範囲が有効なとき、担当外のBP会社を404として扱う（詳細と同じ判定）。 */
+    private void assertInSalesDataScope(BpCompany entity, String notFoundMessage) {
+        if (!dataScopeService.isSalesDataScoped()) {
+            return;
+        }
+        Long currentUserId = SecurityUtils.currentUserId();
+        if (currentUserId == null || !Objects.equals(entity.getPrimarySalesUserId(), currentUserId)) {
+            throw new BusinessException(404, notFoundMessage);
+        }
+    }
+
+    /** 子リソース用。存在確認は常に行い、範囲制限時は担当外も404にする。 */
+    private void assertBpCompanyInSalesDataScope(Long bpCompanyId) {
+        requireAccessibleBpCompany(bpCompanyId);
+    }
+
+    @Override
+    public BpCompany requireAccessibleBpCompany(Long bpCompanyId) {
+        BpCompany entity = bpCompanyId == null ? null : this.getById(bpCompanyId);
+        if (entity == null) {
+            throw new BusinessException(404, "BP会社が見つかりません: " + bpCompanyId);
+        }
+        assertInSalesDataScope(entity, "BP会社が見つかりません: " + bpCompanyId);
+        return entity;
+    }
+
+    /**
+     * 担当営業の変更は管理者のみとし、変更先は有効な営業ユーザーに限る。
+     * 未送信・同値の再送は変更として扱わない（ステータス更新が現在値を
+     * そのまま渡す経路を壊さないため）。
+     */
+    private void assertPrimarySalesUserChangeAllowed(BpCompany existing, BpCompany source,
+                                                     Set<String> presentFields) {
+        Long effective = presentFields.contains("primarySalesUserId")
+                ? source.getPrimarySalesUserId()
+                : (source.getPrimarySalesUserId() != null
+                        ? source.getPrimarySalesUserId() : existing.getPrimarySalesUserId());
+        if (Objects.equals(effective, existing.getPrimarySalesUserId())) {
+            return;
+        }
+        if (!StatusConstants.ROLE_ADMIN.equals(SecurityUtils.currentRole())) {
+            throw new BusinessException(403, "担当営業の変更は管理者のみ実行できます");
+        }
+        validatePrimarySalesUser(effective);
+    }
+
+    /** 担当営業は有効な営業ユーザーだけを許可する（要員担当営業の割当と同じ判定）。 */
+    private void validatePrimarySalesUser(Long primarySalesUserId) {
+        if (primarySalesUserId == null) {
+            return;
+        }
+        SysUser user = sysUserMapper.selectById(primarySalesUserId);
+        if (user == null || !StatusConstants.ROLE_SALES.equals(user.getRole())
+                || user.getStatus() == null || user.getStatus() != 1) {
+            throw new BusinessException(400, "担当営業は有効な営業ユーザーを指定してください");
+        }
+    }
+
+    /** 正規化名称の一意制約（tenant_id, normalized_name）に当たる仮BPが無いか確認する。 */
+    private void assertNormalizedNameAvailable(Long tenantId, String normalizedName, Long excludeId) {
+        if (normalizedName == null) {
+            return;
+        }
+        LambdaQueryWrapper<BpCompany> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(BpCompany::getTenantId, tenantId == null ? 1L : tenantId)
+                .eq(BpCompany::getNormalizedName, normalizedName);
+        if (excludeId != null) {
+            wrapper.ne(BpCompany::getId, excludeId);
+        }
+        if (this.count(wrapper) > 0) {
+            throw new BusinessException(409, "同じ正規化名称の仮BP会社が既に存在します");
+        }
     }
 
     private void applySalesDataScope(LambdaQueryWrapper<BpCompany> wrapper) {
@@ -330,6 +638,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (source.getSuspensionApprovedBy() != null) target.setSuspensionApprovedBy(source.getSuspensionApprovedBy());
         if (source.getRating() != null) target.setRating(source.getRating());
         if (source.getPrimarySalesUserId() != null) target.setPrimarySalesUserId(source.getPrimarySalesUserId());
+        // applicabilityNote は管理者専用の法適用判定APIでのみ更新する（確認者・確認日時を残すため）。
     }
 
     private String encryptAccountNumber(String plain) {

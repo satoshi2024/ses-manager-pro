@@ -7,6 +7,7 @@ import com.ses.common.util.SecurityUtils;
 import com.ses.dto.bpcompany.BpBankAccountDto;
 import com.ses.dto.bpcompany.BpCompanyDto;
 import com.ses.dto.bpcompany.BpCompanySaveDto;
+import com.ses.dto.bpcompany.BpDuplicateCandidateDto;
 import com.ses.dto.bpcompany.BpTermsDto;
 import com.ses.entity.BpCompany;
 import com.ses.entity.BpTerms;
@@ -51,48 +52,64 @@ public class BpCompanyApiController {
         return ApiResult.success(pageResult.getRecords());
     }
 
+    /** 重複候補の事前確認（#317）。警告用で、登録自体は拒否しない。 */
+    @GetMapping("/duplicate-candidates")
+    public ApiResult<List<BpDuplicateCandidateDto>> duplicateCandidates(
+            @RequestParam(required = false) String legalName,
+            @RequestParam(required = false) String corporateNumber,
+            @RequestParam(required = false) String invoiceRegistrationNumber,
+            @RequestParam(required = false) Long excludeId) {
+        return ApiResult.success(bpCompanyService.findDuplicateCandidates(
+                legalName, corporateNumber, invoiceRegistrationNumber, excludeId));
+    }
+
     @GetMapping("/{id}")
     public ApiResult<BpCompanyDto> getDetail(@PathVariable Long id) {
         return ApiResult.success(bpCompanyService.getBpCompanyDetail(id));
     }
 
     @PostMapping
-    public ApiResult<BpCompany> create(@RequestBody BpCompanySaveDto req) {
-        BpCompany bpCompany = BpCompany.builder()
-                .legalName(req.getLegalName())
-                .nameKana(req.getNameKana())
-                .entityType(req.getEntityType())
-                .corporateNumber(req.getCorporateNumber())
-                .invoiceRegistrationNumber(req.getInvoiceRegistrationNumber())
-                .capitalBand(req.getCapitalBand())
-                .employeeBand(req.getEmployeeBand())
-                .address(req.getAddress())
-                .representative(req.getRepresentative())
-                .primarySalesUserId(req.getPrimarySalesUserId())
-                .applicabilityNote(req.getApplicabilityNote())
-                .status("ACTIVE")
-                .tenantId(1L)
-                .build();
+    public ApiResult<BpCompany> create(@jakarta.validation.Valid @RequestBody BpCompanySaveDto req) {
+        BpCompany bpCompany = toEntity(req);
+        bpCompany.setStatus("ACTIVE");
+        bpCompany.setTenantId(1L);
         return ApiResult.success(bpCompanyService.createBpCompany(bpCompany));
     }
 
     @PutMapping("/{id}")
-    public ApiResult<BpCompany> update(@PathVariable Long id, @RequestBody BpCompanySaveDto req) {
-        BpCompany bpCompany = BpCompany.builder()
-                .legalName(req.getLegalName())
-                .nameKana(req.getNameKana())
-                .entityType(req.getEntityType())
-                .corporateNumber(req.getCorporateNumber())
-                .invoiceRegistrationNumber(req.getInvoiceRegistrationNumber())
-                .capitalBand(req.getCapitalBand())
-                .employeeBand(req.getEmployeeBand())
-                .address(req.getAddress())
-                .representative(req.getRepresentative())
-                .primarySalesUserId(req.getPrimarySalesUserId())
-                .applicabilityNote(req.getApplicabilityNote())
-                .build();
+    public ApiResult<BpCompany> update(@PathVariable Long id, @jakarta.validation.Valid @RequestBody BpCompanySaveDto req) {
+        BpCompany bpCompany = toEntity(req);
         bpCompany.setId(id);
-        return ApiResult.success(bpCompanyService.updateBpCompany(bpCompany));
+        // 基本情報編集（#315）: 楽観ロック用 version と、明示クリア判定用の
+        // 出現記録を渡す。以前は version を渡しておらず PUT が常に400だった。
+        bpCompany.setVersion(req.getVersion());
+        return ApiResult.success(bpCompanyService.updateBpCompany(bpCompany, req.getPresentAlwaysFields()));
+    }
+
+    private BpCompany toEntity(BpCompanySaveDto req) {
+        return BpCompany.builder()
+                .legalName(trim(req.getLegalName()))
+                .nameKana(trimToNull(req.getNameKana()))
+                .entityType(trim(req.getEntityType()))
+                .corporateNumber(trimToNull(req.getCorporateNumber()))
+                .invoiceRegistrationNumber(trimToNull(req.getInvoiceRegistrationNumber()))
+                .capitalBand(trimToNull(req.getCapitalBand()))
+                .employeeBand(trimToNull(req.getEmployeeBand()))
+                .address(trimToNull(req.getAddress()))
+                .representative(trimToNull(req.getRepresentative()))
+                .primarySalesUserId(req.getPrimarySalesUserId())
+                .build();
+    }
+
+    private static String trim(String value) {
+        return value == null ? null : value.trim();
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 
     @PutMapping("/{id}/compliance-applicability")
@@ -207,7 +224,9 @@ public class BpCompanyApiController {
     }
 
     @PostMapping("/generate-risk-notifications")
+    @PreAuthorize("hasAnyRole('管理者')")
     public ApiResult<Integer> generateRiskNotifications() {
+        requireAdmin();
         return ApiResult.success(bpRiskDashboardService.generateRiskNotifications());
     }
 

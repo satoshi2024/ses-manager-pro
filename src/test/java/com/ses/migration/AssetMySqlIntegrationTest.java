@@ -183,7 +183,7 @@ class AssetMySqlIntegrationTest {
         assetService.createAsset(asset, 1L);
 
         AssetAssignment assignment = assetAssignmentService.createAssignment(
-                asset.getId(), "ENGINEER", 7001L, LocalDate.now(), LocalDate.now().plusMonths(1), null, "MySQL Assign", 1L);
+                asset.getId(), "ENGINEER", 1L, LocalDate.now(), LocalDate.now().plusMonths(1), null, "MySQL Assign", 1L);
         assertNotNull(assignment.getId());
         assertEquals("ACTIVE", assignment.getStatus());
 
@@ -428,7 +428,7 @@ class AssetMySqlIntegrationTest {
                 .build();
         assetService.createAsset(asset, 1L);
         AssetAssignment assignment = assetAssignmentService.createAssignment(
-                asset.getId(), "ENGINEER", 7102L, LocalDate.now(), LocalDate.now().plusDays(30), null, "MySQL concurrency", 1L);
+                asset.getId(), "ENGINEER", 1L, LocalDate.now(), LocalDate.now().plusDays(30), null, "MySQL concurrency", 1L);
         ApprovalRequest approval = ApprovalRequest.builder()
                 .tenantId("default")
                 .requestNo("AR-RW-" + assignment.getId() + "-" + (System.nanoTime() % 1000000))
@@ -497,7 +497,7 @@ class AssetMySqlIntegrationTest {
                 .build();
         licenseService.savePlan(plan, 1L);
         LicenseAssignment assignment = licenseService.assignLicense(
-                plan.getId(), "ENGINEER", 7103L, null, LocalDate.now(), 1L);
+                plan.getId(), "ENGINEER", 1L, null, LocalDate.now(), 1L);
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);

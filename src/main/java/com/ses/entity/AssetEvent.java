@@ -108,4 +108,8 @@ public class AssetEvent implements Serializable {
      */
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
+
+    /** 貸与先の表示名（氏名）。画面表示用に解決して詰める非永続項目（#297）。 */
+    @TableField(exist = false)
+    private String assigneeName;
 }

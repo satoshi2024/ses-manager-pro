@@ -31,6 +31,16 @@ public class AssetServiceImpl implements AssetService {
     private final AssetEventService assetEventService;
     private final AssetLostIncidentService assetLostIncidentService;
 
+    /** 資産区分の許可値（m_asset.category VARCHAR(32) の定義・画面の選択肢と一致）。 */
+    private static final Set<String> ALLOWED_CATEGORIES = Set.of(
+            "PC", "MONITOR", "SMARTPHONE", "SECURITY_KEY", "TABLET", "OTHER");
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.AttendanceScopeMapper attendanceScopeMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Asset createAsset(Asset asset, Long actorUserId) {
@@ -43,6 +53,8 @@ public class AssetServiceImpl implements AssetService {
         if (!StringUtils.hasText(asset.getCategory())) {
             throw new BusinessException("資産区分は必須です。");
         }
+
+        validateAssetFields(asset, true, true);
 
         // タグの一意性確認
         Asset existing = getByAssetTag(asset.getAssetTag().trim());
@@ -95,21 +107,47 @@ public class AssetServiceImpl implements AssetService {
             current.setAssetTag(asset.getAssetTag().trim());
         }
 
+        // 旧データの現在値（許可外区分・実在しない所有法人）は未変更なら保持し、
+        // 他項目の編集を止めない。新規・変更された値だけを厳密に検証する。
+        boolean categoryChanged = StringUtils.hasText(asset.getCategory())
+                && !asset.getCategory().trim().equals(current.getCategory());
         if (StringUtils.hasText(asset.getAssetName())) {
             current.setAssetName(asset.getAssetName());
         }
         if (StringUtils.hasText(asset.getCategory())) {
             current.setCategory(asset.getCategory());
         }
-        current.setSerialNo(asset.getSerialNo());
-        current.setOwnerCompanyId(asset.getOwnerCompanyId());
-        current.setLocation(asset.getLocation());
-        current.setPurchaseDate(asset.getPurchaseDate());
-        current.setPurchasePrice(asset.getPurchasePrice());
-        current.setWarrantyExpiry(asset.getWarrantyExpiry());
-        current.setLeaseExpiry(asset.getLeaseExpiry());
-        current.setNote(asset.getNote());
+        // 任意項目は「出現した項目だけ」を適用する（#295）。明示的に空（null/空文字）で
+        // 送られた項目はNULL保存し、送られていない項目は既存値を保持する。
+        java.util.Set<String> present = asset.getPresentAlwaysFields();
+        boolean ownerCompanyChanged = present.contains("ownerCompanyId")
+                && !java.util.Objects.equals(asset.getOwnerCompanyId(), current.getOwnerCompanyId());
+        if (present.contains("serialNo")) {
+            current.setSerialNo(blankToNull(asset.getSerialNo()));
+        }
+        if (present.contains("ownerCompanyId")) {
+            current.setOwnerCompanyId(asset.getOwnerCompanyId());
+        }
+        if (present.contains("location")) {
+            current.setLocation(blankToNull(asset.getLocation()));
+        }
+        if (present.contains("purchaseDate")) {
+            current.setPurchaseDate(asset.getPurchaseDate());
+        }
+        if (present.contains("purchasePrice")) {
+            current.setPurchasePrice(asset.getPurchasePrice());
+        }
+        if (present.contains("warrantyExpiry")) {
+            current.setWarrantyExpiry(asset.getWarrantyExpiry());
+        }
+        if (present.contains("leaseExpiry")) {
+            current.setLeaseExpiry(asset.getLeaseExpiry());
+        }
+        if (present.contains("note")) {
+            current.setNote(blankToNull(asset.getNote()));
+        }
 
+        validateAssetFields(current, categoryChanged, ownerCompanyChanged);
         assetMapper.updateById(current);
 
         assetEventService.recordEvent(
@@ -126,6 +164,87 @@ public class AssetServiceImpl implements AssetService {
         );
 
         return current;
+    }
+
+    /**
+     * 取得価格・日付の前後関係・文字数の項目別検証（#294）。
+     * 桁あふれや負の価格がそのまま保存・500になるのを防ぎ、
+     * どの項目が不正か分かる400（message key）で拒否する。
+     * 文字数上限は m_asset のカラム定義に合わせる。
+     */
+    private void validateAssetFields(Asset asset, boolean categoryMustBeAllowed,
+                                     boolean ownerCompanyMustExist) {
+        // 資産区分: VARCHAR(32) 超過は500になるため長さを弾き、新規・変更時は
+        // 許可値だけを受け付ける（未変更の旧区分は保持する）。
+        if (asset.getCategory() != null) {
+            String category = asset.getCategory().trim();
+            if (category.length() > 32) {
+                throw BusinessException.of(400, "error.asset.validation.categoryTooLong");
+            }
+            if (categoryMustBeAllowed && !ALLOWED_CATEGORIES.contains(category)) {
+                throw BusinessException.of(400, "error.asset.validation.categoryInvalid");
+            }
+            asset.setCategory(category);
+        }
+        // 所有法人: 新規・変更時は実在する法人（組織マスタの legal_entity_id）だけを
+        // 受け付け、管理者/HR以外のロールは現在法人の範囲内に限る。
+        if (ownerCompanyMustExist && asset.getOwnerCompanyId() != null
+                && attendanceScopeMapper != null) {
+            java.util.List<Long> legalEntityIds = attendanceScopeMapper.selectAllLegalEntityIds();
+            if (legalEntityIds == null || !legalEntityIds.contains(asset.getOwnerCompanyId())) {
+                throw BusinessException.of(400, "error.asset.validation.ownerCompanyNotFound");
+            }
+            String role = com.ses.common.util.SecurityUtils.currentRole();
+            if (StringUtils.hasText(role) && !"管理者".equals(role) && !"HR".equals(role)
+                    && legalEntityContextService != null
+                    && !asset.getOwnerCompanyId().equals(
+                            legalEntityContextService.requireCurrentLegalEntityId())) {
+                throw BusinessException.of(403, "error.asset.validation.ownerCompanyScopeMismatch");
+            }
+        }
+        if (asset.getAssetTag() != null && asset.getAssetTag().trim().length() > 64) {
+            throw BusinessException.of(400, "error.asset.validation.assetTagTooLong");
+        }
+        if (asset.getAssetName() != null && asset.getAssetName().length() > 128) {
+            throw BusinessException.of(400, "error.asset.validation.assetNameTooLong");
+        }
+        if (asset.getSerialNo() != null && asset.getSerialNo().length() > 128) {
+            throw BusinessException.of(400, "error.asset.validation.serialNoTooLong");
+        }
+        if (asset.getLocation() != null && asset.getLocation().length() > 128) {
+            throw BusinessException.of(400, "error.asset.validation.locationTooLong");
+        }
+        if (asset.getNote() != null && asset.getNote().length() > 1000) {
+            throw BusinessException.of(400, "error.asset.validation.noteTooLong");
+        }
+        if (asset.getPurchasePrice() != null && asset.getPurchasePrice().signum() < 0) {
+            throw BusinessException.of(400, "error.asset.validation.purchasePriceNegative");
+        }
+        // purchase_price は DECIMAL(12,2)。桁あふれ・小数部超過が DB 例外（500）や
+        // 黙った丸めにならないよう、@Digits(integer=10, fraction=2) 相当をここで弾く。
+        // 資産は DTO/@Valid ではなくこのサービス検証が既存パターンのため、登録・編集の
+        // 両経路（validateAssetFields 呼出元）をまとめて守る。末尾ゼロは桁に数えない
+        // （1.230 は 1.23 としてそのまま保存できる）。
+        if (asset.getPurchasePrice() != null) {
+            java.math.BigDecimal stripped = asset.getPurchasePrice().stripTrailingZeros();
+            int integerDigits = Math.max(stripped.precision() - stripped.scale(), 0);
+            int fractionDigits = Math.max(stripped.scale(), 0);
+            if (integerDigits > 10 || fractionDigits > 2) {
+                throw BusinessException.of(400, "error.asset.validation.purchasePriceDigits");
+            }
+        }
+        if (asset.getPurchaseDate() != null && asset.getLeaseExpiry() != null
+                && asset.getLeaseExpiry().isBefore(asset.getPurchaseDate())) {
+            throw BusinessException.of(400, "error.asset.validation.leaseExpiryBeforePurchaseDate");
+        }
+        if (asset.getPurchaseDate() != null && asset.getWarrantyExpiry() != null
+                && asset.getWarrantyExpiry().isBefore(asset.getPurchaseDate())) {
+            throw BusinessException.of(400, "error.asset.validation.warrantyExpiryBeforePurchaseDate");
+        }
+    }
+
+    private String blankToNull(String value) {
+        return StringUtils.hasText(value) ? value : null;
     }
 
     @Override

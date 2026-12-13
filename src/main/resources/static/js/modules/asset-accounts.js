@@ -217,7 +217,7 @@ $(function () {
             const statusBadge = '<span class="badge bg-secondary">' + escapeHtml(accStatusText) + '</span>'
                 + '<br><small>' + escapeHtml(syncStatusText) + '</small>';
             const sys = systemsCache.find(x => x.id === acc.systemId);
-            const sysName = sys ? sys.systemName : `Sys #${acc.systemId}`;
+            const sysName = sys ? sys.systemName : 'システム（名称不明）';
             const actorType = acc.actorTypeDisplay || acc.actorType || '未確認';
             const confirmationSource = acc.confirmationSourceDisplay || acc.confirmationSource || '未確認';
             const reRequestButton = canReRequestRevoke && acc.status === 'UNKNOWN'
@@ -228,11 +228,11 @@ $(function () {
                 <tr>
                     <td><strong>${escapeHtml(sysName)}</strong></td>
                     <td><span class="text-info">${escapeHtml(acc.accountIdentifier)}</span></td>
-                    <td>${escapeHtml(assigneeTypeText)} #${acc.assigneeId}</td>
+                    <td>${acc.assigneeName ? escapeHtml(acc.assigneeName) + '（' + escapeHtml(assigneeTypeText) + '）' : escapeHtml(assigneeTypeText) + '（名称不明）'}</td>
                     <td><span class="badge bg-dark">${escapeHtml(acc.permissionLevel || 'MEMBER')}</span></td>
                     <td>${statusBadge}</td>
                     <td><small class="text-muted">${acc.provisionedAt ? acc.provisionedAt.substring(0, 10) : '-'}</small></td>
-                    <td><small class="text-muted">${acc.revokeRequestedBy ? 'User#' + acc.revokeRequestedBy : '-'}</small></td>
+                    <td><small class="text-muted">${acc.revokeRequestedBy ? '社内ユーザー' : '-'}</small></td>
                     <td><small class="text-muted">${acc.revokeConfirmedAt ? acc.revokeConfirmedAt.replace('T', ' ').substring(0, 16) : '-'}</small></td>
                     <td><span class="badge bg-secondary">${escapeHtml(actorType)}</span></td>
                     <td><span class="badge bg-dark">${escapeHtml(confirmationSource)}</span></td>
@@ -266,7 +266,7 @@ $(function () {
             const idStr = $(this).data('id-str');
             Swal.fire({
                 title: '外部アカウントの失効を確認しますか？',
-                text: `アカウント「${idStr}」が外部プロバイダ側で削除/無効化されたことを確認し、台帳ステータスを REVOKED に更新します。`,
+                text: `アカウント「${idStr}」が外部プロバイダ側で削除/無効化されたことを確認し、台帳ステータスを「失効済」に更新します。`,
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonText: '失効確認完了',

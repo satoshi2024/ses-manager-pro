@@ -116,12 +116,14 @@ class AssetApiControllerTest extends BaseIntegrationTest {
                 .status("IN_STOCK")
                 .build();
         assetService.createAsset(asset, 1L);
+        // 貸与先の実在・tenant一致を検証する（#293）ため、実在する要員へ貸与する。
+        Engineer assignee = createScopedEngineer("資産貸与API要員");
 
         // 1. 貸与 API
         String assignPayload = objectMapper.writeValueAsString(Map.of(
                 "assetId", asset.getId(),
                 "assigneeType", "ENGINEER",
-                "assigneeId", 801L,
+                "assigneeId", assignee.getId(),
                 "startDate", LocalDate.now().toString(),
                 "note", "API貸与"
         ));

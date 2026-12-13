@@ -19,6 +19,7 @@ import java.util.List;
 public class AssetEventServiceImpl implements AssetEventService {
 
     private final AssetEventMapper assetEventMapper;
+    private final AssetAssigneeNameResolver assigneeNameResolver;
 
     @Override
     @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
@@ -85,6 +86,21 @@ public class AssetEventServiceImpl implements AssetEventService {
 
     @Override
     public List<AssetEvent> getEventsByAssetId(Long assetId) {
-        return assetEventMapper.selectByAssetId(assetId);
+        List<AssetEvent> events = assetEventMapper.selectByAssetId(assetId);
+        // 貸与先の表示名を詰める（#297。他tenantの氏名は出さない）。
+        java.util.Set<AssetAssigneeNameResolver.AssigneeKey> keys = new java.util.HashSet<>();
+        for (AssetEvent event : events) {
+            if (event.getAssigneeId() != null) {
+                keys.add(new AssetAssigneeNameResolver.AssigneeKey(
+                        event.getAssigneeType(), event.getAssigneeId()));
+            }
+        }
+        java.util.Map<AssetAssigneeNameResolver.AssigneeKey, String> names =
+                assigneeNameResolver.resolveAll(keys);
+        for (AssetEvent event : events) {
+            event.setAssigneeName(names.get(new AssetAssigneeNameResolver.AssigneeKey(
+                    event.getAssigneeType(), event.getAssigneeId())));
+        }
+        return events;
     }
 }

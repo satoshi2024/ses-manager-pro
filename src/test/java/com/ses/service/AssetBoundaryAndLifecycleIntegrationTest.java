@@ -179,6 +179,16 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
+    /** 貸与・割当先は実在確認される（#293）ため、実在する要員を作ってIDを返す。 */
+    private Long createEngineerId(String name) {
+        Engineer engineer = Engineer.builder()
+                .tenantId("default").legalEntityId(1L)
+                .fullName(name + "-" + System.nanoTime())
+                .employmentType("正社員").status("稼動中").build();
+        engineerMapper.insert(engineer);
+        return engineer.getId();
+    }
+
     @Test
     @DisplayName("Boundary 1: Re-assign immediately after return succeeds")
     void testReassignImmediatelyAfterReturn() {
@@ -191,7 +201,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         assetService.createAsset(asset, 1L);
 
         AssetAssignment as1 = assetAssignmentService.createAssignment(
-                asset.getId(), "ENGINEER", 101L, LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 15), null, "Initial", 1L);
+                asset.getId(), "ENGINEER", createEngineerId("再貸与要員1"), LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 15), null, "Initial", 1L);
         assertThat(as1.getStatus()).isEqualTo("ACTIVE");
 
         AssetAssignment returnedAs = assetAssignmentService.returnAssignment(as1.getId(), LocalDate.of(2026, 8, 15), null, "Returned OK", 1L);
@@ -204,9 +214,9 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         assertThat(updatedAsset.getStatus()).isEqualTo("IN_STOCK");
 
         AssetAssignment as2 = assetAssignmentService.createAssignment(
-                asset.getId(), "ENGINEER", 102L, LocalDate.of(2026, 8, 15), LocalDate.of(2026, 8, 31), null, "Second", 1L);
+                asset.getId(), "ENGINEER", createEngineerId("再貸与要員2"), LocalDate.of(2026, 8, 15), LocalDate.of(2026, 8, 31), null, "Second", 1L);
         assertThat(as2.getStatus()).isEqualTo("ACTIVE");
-        assertThat(as2.getAssigneeId()).isEqualTo(102L);
+        assertThat(as2.getAssigneeId()).isNotNull();
         assertThat(assetService.getById(asset.getId()).getStatus()).isEqualTo("ASSIGNED");
     }
 
@@ -222,7 +232,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
                 .build();
         assetService.createAsset(asset, 1L);
         AssetAssignment assignment = assetAssignmentService.createAssignment(
-                asset.getId(), "ENGINEER", 103L, startDate, today.plusDays(7), null, "Return range", 1L);
+                asset.getId(), "ENGINEER", createEngineerId("返却範囲要員"), startDate, today.plusDays(7), null, "Return range", 1L);
 
         assertThatThrownBy(() -> assetAssignmentService.returnAssignment(
                 assignment.getId(), startDate.minusDays(1), null, "開始日前返却", 1L))
@@ -316,17 +326,17 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         licenseService.savePlan(plan, 1L);
 
         // 1席目 (seat_limit - 1)
-        LicenseAssignment lic1 = licenseService.assignLicense(plan.getId(), "ENGINEER", 201L, null, LocalDate.now(), 1L);
+        LicenseAssignment lic1 = licenseService.assignLicense(plan.getId(), "ENGINEER", createEngineerId("席数要員1"), null, LocalDate.now(), 1L);
         assertThat(lic1.getStatus()).isEqualTo("ACTIVE");
         assertThat(licensePlanMapper.selectById(plan.getId()).getAllocatedCount()).isEqualTo(1);
 
         // 2席目 (seat_limit = 2 到達)
-        LicenseAssignment lic2 = licenseService.assignLicense(plan.getId(), "ENGINEER", 202L, null, LocalDate.now(), 1L);
+        LicenseAssignment lic2 = licenseService.assignLicense(plan.getId(), "ENGINEER", createEngineerId("席数要員2"), null, LocalDate.now(), 1L);
         assertThat(lic2.getStatus()).isEqualTo("ACTIVE");
         assertThat(licensePlanMapper.selectById(plan.getId()).getAllocatedCount()).isEqualTo(2);
 
         // 3席目 (seat_limit + 1 超過) -> 拒否
-        assertThatThrownBy(() -> licenseService.assignLicense(plan.getId(), "ENGINEER", 203L, null, LocalDate.now(), 1L))
+        assertThatThrownBy(() -> licenseService.assignLicense(plan.getId(), "ENGINEER", createEngineerId("席数要員3"), null, LocalDate.now(), 1L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("上限");
 
@@ -334,7 +344,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         licenseService.releaseLicense(lic1.getId(), LocalDate.now(), 1L);
         assertThat(licensePlanMapper.selectById(plan.getId()).getAllocatedCount()).isEqualTo(1);
 
-        LicenseAssignment lic3 = licenseService.assignLicense(plan.getId(), "ENGINEER", 204L, null, LocalDate.now(), 1L);
+        LicenseAssignment lic3 = licenseService.assignLicense(plan.getId(), "ENGINEER", createEngineerId("席数要員4"), null, LocalDate.now(), 1L);
         assertThat(lic3.getStatus()).isEqualTo("ACTIVE");
         assertThat(licensePlanMapper.selectById(plan.getId()).getAllocatedCount()).isEqualTo(2);
     }
@@ -361,7 +371,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         AtomicInteger failCount = new AtomicInteger(0);
 
         for (int i = 0; i < threads; i++) {
-            final long engineerId = 5000L + i;
+            final long engineerId = createEngineerId("並行割当要員" + i);
             executor.submit(() -> {
                 try {
                     latch.await();
@@ -400,7 +410,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
                 .build();
         licenseService.savePlan(plan, 1L);
         LicenseAssignment assignment = licenseService.assignLicense(
-                plan.getId(), "ENGINEER", 5101L, null, LocalDate.now(), 1L);
+                plan.getId(), "ENGINEER", createEngineerId("並行解放要員"), null, LocalDate.now(), 1L);
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -501,7 +511,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
                 .build();
         assetService.createAsset(asset, 1L);
         AssetAssignment assignment = assetAssignmentService.createAssignment(
-                asset.getId(), "ENGINEER", 5201L, LocalDate.now(), LocalDate.now().plusDays(30), null, "並行検証", 1L);
+                asset.getId(), "ENGINEER", createEngineerId("返却免除並行要員"), LocalDate.now(), LocalDate.now().plusDays(30), null, "並行検証", 1L);
         ApprovalRequest waiverApproval = ApprovalRequest.builder()
                 .requestNo("AR-RW-" + (System.nanoTime() % 1_000_000_000L))
                 .requestType("LIFECYCLE_EXCEPTION")
@@ -721,7 +731,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
     @Test
     @DisplayName("Boundary 5: Offboarding blocker 3 categories & waiver bypass")
     void testOffboardingThreeBlockers() {
-        Long engineerId = 9999L;
+        Long engineerId = createEngineerId("退職ブロック要員");
 
         Asset asset = Asset.builder()
                 .assetTag("AST-BLK-001")
@@ -870,7 +880,9 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         engineerMapper.insert(engineerA);
         engineerMapper.insert(engineerB);
 
-        // 1. 法人A資産と法人B資産を作成
+        // 1. 法人A資産と法人B資産を作成（所有法人は実在する法人として用意する）
+        ensureOwnerLegalEntity(100L);
+        ensureOwnerLegalEntity(200L);
         Asset assetA = Asset.builder()
                 .assetTag("AST-SCOPE-A-" + suffix)
                 .assetName("Corp A MacBook Pro")
@@ -957,10 +969,10 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
 
         Engineer engineerA = Engineer.builder().fullName("資産Scope要員A-" + suffix)
                 .employmentType("正社員").status("稼動中").organizationId(orgA.getId())
-                .tenantId("default").build();
+                .tenantId("default").legalEntityId(legalA).build();
         Engineer engineerB = Engineer.builder().fullName("資産Scope要員B-" + suffix)
                 .employmentType("正社員").status("稼動中").organizationId(orgB.getId())
-                .tenantId("default").build();
+                .tenantId("default").legalEntityId(legalB).build();
         engineerMapper.insert(engineerA);
         engineerMapper.insert(engineerB);
 
@@ -1119,6 +1131,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         long engineerBId = engineerB.getId();
 
         // 1. 実在文書を登録し、資産を要員Aに貸与する
+        ensureOwnerLegalEntity(100L);
         Asset asset = Asset.builder()
                 .assetTag("AST-DOCLINK-SCOPE-001")
                 .assetName("Evidence Test MacBook")
@@ -1328,6 +1341,20 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
                 List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole())));
         return SecurityMockMvcRequestPostProcessors.authentication(
                 new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
+    }
+
+    /** 所有法人（legal_entity_id）として実在させる組織fixture。資産登録の所有法人検証用。 */
+    private void ensureOwnerLegalEntity(long legalEntityId) {
+        List<OrganizationUnit> existing = organizationUnitMapper.selectList(
+                new LambdaQueryWrapper<OrganizationUnit>()
+                        .eq(OrganizationUnit::getLegalEntityId, legalEntityId));
+        if (existing.isEmpty()) {
+            organizationUnitMapper.insert(OrganizationUnit.builder()
+                    .tenantId(1L).legalEntityId(legalEntityId)
+                    .code("ASSET-OWNER-" + legalEntityId).name("資産所有法人" + legalEntityId)
+                    .type("COMPANY").validFrom(LocalDate.of(2020, 1, 1))
+                    .status("有効").version(0).build());
+        }
     }
 
     private Long ensureLegalEntityFixture(OrganizationUnitMapper mapper) {

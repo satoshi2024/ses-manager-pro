@@ -47,7 +47,8 @@ public class DocumentExportServiceImpl implements DocumentExportService {
             wrapper.eq(Document::getDocumentType, query.getDocumentType());
         }
         if (query.getCounterpartyName() != null && !query.getCounterpartyName().isBlank()) {
-            wrapper.like(Document::getCounterpartyNameSnapshot, query.getCounterpartyName().trim());
+            // 一覧検索と同じくsnapshot空の既存文書も取引先ID経由で拾う（#310）
+            documentService.applyCounterpartyNameFilter(wrapper, query.getCounterpartyName(), tenantId);
         }
         if (query.getStartDate() != null) {
             wrapper.ge(Document::getTransactionDate, query.getStartDate());
@@ -67,6 +68,10 @@ public class DocumentExportServiceImpl implements DocumentExportService {
         if (query.getStatus() != null && !query.getStatus().isBlank()) {
             wrapper.eq(Document::getStatus, query.getStatus());
         }
+        // 一覧検索と同じく法的ホールド条件も反映する（#309。画面の検索条件でそのまま出力するため）
+        if (query.getLegalHoldFlag() != null) {
+            wrapper.eq(Document::getLegalHoldFlag, query.getLegalHoldFlag());
+        }
 
         wrapper.orderByAsc(Document::getId);
 
@@ -82,6 +87,9 @@ public class DocumentExportServiceImpl implements DocumentExportService {
             ZipEntry manifestEntry = new ZipEntry("manifest.csv");
             zos.putNextEntry(manifestEntry);
 
+            // 取引先名は全件分をまとめて解決する（文書ごとのN+1回避）。
+            java.util.Map<Long, String> counterpartyNames =
+                    documentService.resolveCounterpartyNameSnapshots(documents);
             StringBuilder csvBuilder = new StringBuilder();
             csvBuilder.append("document_id,version_no,document_type,document_no,title,counterparty_name,transaction_date,amount,currency,direction,sha256,hash_verification_result,filename\n");
 
@@ -102,7 +110,7 @@ public class DocumentExportServiceImpl implements DocumentExportService {
                             .append(csvEscape(doc.getDocumentType())).append(",")
                             .append(csvEscape(doc.getDocumentNo())).append(",")
                             .append(csvEscape(doc.getTitle())).append(",")
-                            .append(csvEscape(doc.getCounterpartyNameSnapshot())).append(",")
+                            .append(csvEscape(counterpartyNames.get(doc.getId()))).append(",")
                             .append(doc.getTransactionDate() != null ? doc.getTransactionDate().toString() : "").append(",")
                             .append(doc.getAmount() != null ? doc.getAmount().toString() : "").append(",")
                             .append(csvEscape(doc.getCurrency())).append(",")

@@ -10,6 +10,12 @@ const PROPOSAL_STATUS_TRANSITIONS = {
 $(document).ready(function() {
     const sourceOpportunityId = new URLSearchParams(window.location.search).get('sourceOpportunityId');
     if (sourceOpportunityId) $('#prop-sourceOpportunityId').val(sourceOpportunityId);
+    // #320: ヘッダー「提案を作成」から来たら作成モーダルを開く
+    // （openNewProposalModalのフォームリセットで商機連携IDを消さない）
+    if (SES.util.consumeNewActionParam()) {
+        openNewProposalModal();
+        if (sourceOpportunityId) $('#prop-sourceOpportunityId').val(sourceOpportunityId);
+    }
     // --- Initialize Sortable for Kanban Columns ---
     const columns = document.querySelectorAll('.kanban-column-body');
     const sortables = [];
@@ -41,10 +47,12 @@ $(document).ready(function() {
                     moveProposalCardBack(itemEl, evt.from, evt.oldIndex);
                     Toast.error(`ステータスは「${oldStatus}」から「${newStatus}」へ変更できません`);
                     updateBadgeCounts();
+                    renderKanbanLoadMore(oldStatus);
+                    renderKanbanLoadMore(newStatus);
                     return;
                 }
 
-                updateProposalStatus(proposalId, newStatus, itemEl, evt.from, evt.oldIndex);
+                updateProposalStatus(proposalId, oldStatus, newStatus, itemEl, evt.from, evt.oldIndex);
             }
         });
         sortables.push(sortable);
@@ -120,7 +128,18 @@ function moveProposalCardBack(itemEl, fromCol, oldIndex) {
 }
 
 const kanbanColumnPages = {};
+/** 列ごとの実件数（API の total）。表示済みカード枚数とは分けて保持する（#300/#301）。 */
+const kanbanColumnTotals = {};
+/** ステータス更新中の提案ID。連打・再ドラッグで同じ移動を二重に送らない。 */
+const kanbanStatusUpdating = new Set();
+/** 取得中の列。「さらに表示」の連打で同じ範囲を二重に取りに行かない（#301）。 */
+const kanbanColumnLoading = new Set();
+/** 列ごとの取得世代。全件再取得（loadKanbanData）が追加取得より新しい世代を発行し、
+ *  遅れて返った旧世代の応答が spinner・カード・件数を上書きしないようにする。 */
+const kanbanColumnGenerations = {};
 const KANBAN_PAGE_SIZE = 20;
+/** 提案カンバンAPIの size 上限（ProposalServiceImpl#getKanbanPage）。 */
+const KANBAN_MAX_PAGE_SIZE = 100;
 
 const KANBAN_STATUS_MAP = {
     '書類選考中': '#col-document',
@@ -140,15 +159,23 @@ function loadKanbanData() {
 
     statuses.forEach(status => {
         kanbanColumnPages[status] = 1;
-        loadKanbanColumnPage(status, 1, false);
+        delete kanbanColumnTotals[status];
+        // 追加取得が進行中でも再取得を止めない。止めると spinner を出したまま
+        // 旧応答が追記して spinner が残り、表示も古い範囲のままになる。
+        loadKanbanColumnPage(status, 1, false, KANBAN_PAGE_SIZE, true);
     });
 }
 
-function loadKanbanColumnPage(status, page, append = false) {
+function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_SIZE, forceReload = false) {
     const colSelector = KANBAN_STATUS_MAP[status];
-    if (!colSelector) return;
+    if (!colSelector || (kanbanColumnLoading.has(status) && !forceReload)) return;
     const colBody = $(colSelector);
     const colHeaderBadge = colBody.closest('.kanban-column').find('.badge');
+    const generation = (kanbanColumnGenerations[status] || 0) + 1;
+    kanbanColumnGenerations[status] = generation;
+    kanbanColumnLoading.add(status);
+    // 取得中は「さらに表示」を無効化して連打を防ぐ（loadMore 側のガードと二重）。
+    renderKanbanLoadMore(status);
 
     if (!append) {
         colBody.html('<div class="text-center text-muted p-3"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('js.common.loading') + '</div>');
@@ -157,64 +184,118 @@ function loadKanbanColumnPage(status, page, append = false) {
     $.ajax({
         url: '/api/proposals/kanban/page',
         method: 'GET',
-        data: { status: status, current: page, size: KANBAN_PAGE_SIZE },
+        data: { status: status, current: page, size: size },
         success: function(res) {
+            // 新しい取得が始まっていたら旧応答は捨てる（カード・件数の上書き防止）。
+            if (kanbanColumnGenerations[status] !== generation) return;
             if (res.code === 200 && res.data) {
                 const pageData = res.data;
-                colHeaderBadge.text(pageData.total || 0);
+                kanbanColumnTotals[status] = pageData.total || 0;
+                colHeaderBadge.text(kanbanColumnTotals[status]);
 
                 if (!append) {
                     colBody.empty();
-                } else {
-                    colBody.find('.kanban-load-more-btn').remove();
                 }
-
+                // 先頭からの再取得（loadMoreKanbanColumn）では表示済みの行も返るため、
+                // 既に列にあるカードは描画しない（重複カードを作らない）。
+                const displayedIds = new Set();
+                colBody.find('.kanban-card').each(function() {
+                    displayedIds.add(String(this.dataset.id));
+                });
                 const records = pageData.records || [];
                 records.forEach(item => {
-                    colBody.append(createKanbanCard(item));
+                    if (!displayedIds.has(String(item.id))) {
+                        displayedIds.add(String(item.id));
+                        colBody.append(createKanbanCard(item));
+                    }
                 });
 
                 if (records.length === 0 && !append) {
                     colBody.html('<div class="text-center text-muted small py-4">' + SES.i18n.t('common.noData') + '</div>');
                 }
-
-                if (pageData.current < pageData.pages) {
-                    colBody.append(`
-                        <div class="text-center py-2 kanban-load-more-btn">
-                            <button class="btn btn-sm btn-outline-secondary text-muted hover-text-white border-dark w-100" onclick="loadMoreKanbanColumn('${status}')">
-                                <i class="bi bi-chevron-down me-1"></i>さらに表示 (${records.length}/${pageData.total})
-                            </button>
-                        </div>
-                    `);
-                }
             }
         },
         error: function(err) {
+            if (kanbanColumnGenerations[status] !== generation) return;
             console.error(err);
             if (!append) colBody.empty();
+        },
+        complete: function() {
+            // 旧世代の完了で新しい取得の「取得中」状態やボタンを消さない。
+            if (kanbanColumnGenerations[status] !== generation) return;
+            kanbanColumnLoading.delete(status);
+            // 表示済み枚数（累計）と実件数でボタンを出し直す。失敗時も有効に戻り再試行できる。
+            renderKanbanLoadMore(status);
         }
     });
 }
 
+/** 未表示分が残っている列だけ「さらに表示 (表示済み/実件数)」を出す（#301）。 */
+function renderKanbanLoadMore(status) {
+    const colBody = $(KANBAN_STATUS_MAP[status]);
+    colBody.find('.kanban-load-more-btn').remove();
+    const shown = colBody.find('.kanban-card').length;
+    const total = kanbanColumnTotals[status] || 0;
+    if (shown < total) {
+        const loading = kanbanColumnLoading.has(status);
+        colBody.append(`
+            <div class="text-center py-2 kanban-load-more-btn">
+                <button class="btn btn-sm btn-outline-secondary text-muted hover-text-white border-dark w-100" ${loading ? 'disabled' : ''} onclick="loadMoreKanbanColumn('${status}')">
+                    <i class="bi bi-chevron-down me-1"></i>${SES.i18n.t('js.kanban.loadMore')} (${shown}/${total})
+                </button>
+            </div>
+        `);
+    }
+}
+
 function loadMoreKanbanColumn(status) {
-    const nextPage = (kanbanColumnPages[status] || 1) + 1;
-    kanbanColumnPages[status] = nextPage;
-    loadKanbanColumnPage(status, nextPage, true);
+    // 取得中の連打では同じ範囲を二重に取りに行かない。
+    if (kanbanColumnLoading.has(status)) return;
+    const colBody = $(KANBAN_STATUS_MAP[status]);
+    const shown = colBody.find('.kanban-card').length;
+    // APIはcurrent/size方式でoffsetを直接指定できない。単純に次ページを取ると、
+    // ドラッグ移動で列の並びがずれた分だけ重複・欠落する（移動元では1件飛ばし、
+    // 移動先では末尾が重複する。#249 と同型）。そこで表示済み件数をoffset代わりに使い、
+    // 「表示済み+20件」を先頭から再取得して未表示分だけ追加する。
+    // 残る限界: 表示済みがsize上限100件に達した列では先頭再取得で進めないため
+    // ページ方式へ戻す。その状態で移動が挟まると欠落し得るが、重複は描画前除外で防ぐ。
+    if (shown >= KANBAN_MAX_PAGE_SIZE) {
+        const nextPage = Math.floor(shown / KANBAN_PAGE_SIZE) + 1;
+        kanbanColumnPages[status] = nextPage;
+        loadKanbanColumnPage(status, nextPage, true);
+        return;
+    }
+    kanbanColumnPages[status] = 1;
+    loadKanbanColumnPage(status, 1, true, Math.min(shown + KANBAN_PAGE_SIZE, KANBAN_MAX_PAGE_SIZE));
+}
+
+/** 現在値が候補（scope内・未削除）に無くても選択肢に残し、編集保存で黙って空にしない。 */
+function ensureCurrentOption(select, value) {
+    if (value == null || value === '') return;
+    if (!select.find('option').filter(function () { return this.value === String(value); }).length) {
+        select.append($('<option>').val(value).text('#' + value));
+    }
 }
 
 function loadSelectOptions() {
     $.get('/api/engineers/options', function(res) {
         if(res.code === 200 && res.data) {
             const select = $('#prop-engineerId');
+            const current = select.val();
             select.empty().append(`<option value="">${SES.i18n.t('proposal.engineer.select')}</option>`);
             res.data.forEach(e => select.append(`<option value="${e.id}">${SES.escapeHtml(e.name)}</option>`));
+            ensureCurrentOption(select, current);
+            if (current) select.val(current);
         }
     });
     $.get('/api/projects/options', function(res) {
         if(res.code === 200 && res.data) {
             const select = $('#prop-projectId');
+            const current = select.val();
             select.empty().append(`<option value="">${SES.i18n.t('proposal.project.select')}</option>`);
             res.data.forEach(p => select.append(`<option value="${p.id}">${SES.escapeHtml(p.name)}</option>`));
+            ensureCurrentOption(select, current);
+            if (current) select.val(current);
         }
     });
 }
@@ -246,10 +327,11 @@ function renderKanbanBoard(data) {
         }
     });
 
-    // Update counts
-    Object.keys(counts).forEach(status => {
-        $(`.kanban-column[data-status="${status}"] .badge`).text(counts[status]);
+    // Update counts（渡された全件が実数。表示枚数で上書きしないよう保持する）
+    Object.keys(statusMap).forEach(status => {
+        kanbanColumnTotals[status] = counts[status] || 0;
     });
+    updateBadgeCounts();
 }
 
 function createKanbanCard(item) {
@@ -342,15 +424,17 @@ function exportSkillSheet() {
     });
 }
 
-function updateProposalStatus(proposalId, newStatus, itemEl, fromCol, oldIndex) {
-    if (newStatus === '成約') {
-        executeStatusChange(proposalId, newStatus, itemEl, fromCol, oldIndex, true);
-    } else {
-        executeStatusChange(proposalId, newStatus, itemEl, fromCol, oldIndex, false);
-    }
+function updateProposalStatus(proposalId, oldStatus, newStatus, itemEl, fromCol, oldIndex) {
+    executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, oldIndex, newStatus === '成約');
 }
 
-function executeStatusChange(proposalId, newStatus, itemEl, fromCol, oldIndex, isWon) {
+function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, oldIndex, isWon) {
+    if (kanbanStatusUpdating.has(String(proposalId))) {
+        // 更新中の再ドラッグは送らず、カードだけ元の列へ戻す（件数は動かさない）。
+        moveProposalCardBack(itemEl, fromCol, oldIndex);
+        return;
+    }
+    kanbanStatusUpdating.add(String(proposalId));
     $.ajax({
         url: `/api/proposals/${proposalId}/status`,
         method: 'PUT',
@@ -358,7 +442,17 @@ function executeStatusChange(proposalId, newStatus, itemEl, fromCol, oldIndex, i
         data: JSON.stringify({ status: newStatus }),
         success: function(res) {
             if (res.code === 200) {
+                // 実件数は動かした2列だけ ±1 する。他列は表示済み枚数で書き換えない（#300）。
+                if (kanbanColumnTotals[oldStatus] != null) {
+                    kanbanColumnTotals[oldStatus] = Math.max(0, kanbanColumnTotals[oldStatus] - 1);
+                }
+                if (kanbanColumnTotals[newStatus] != null) {
+                    kanbanColumnTotals[newStatus] += 1;
+                }
                 updateBadgeCounts();
+                // 表示済み枚数と実件数が両列で変わるため「さらに表示 (shown/total)」も出し直す。
+                renderKanbanLoadMore(oldStatus);
+                renderKanbanLoadMore(newStatus);
 
                 if (isWon) {
                     // 契約ドラフトはサーバー側(成約と同一トランザクション)で自動生成済み。
@@ -382,6 +476,8 @@ function executeStatusChange(proposalId, newStatus, itemEl, fromCol, oldIndex, i
                 Toast.error(res.message);
                 moveProposalCardBack(itemEl, fromCol, oldIndex);
                 updateBadgeCounts();
+                renderKanbanLoadMore(oldStatus);
+                renderKanbanLoadMore(newStatus);
             }
         },
         error: function(err) {
@@ -389,14 +485,21 @@ function executeStatusChange(proposalId, newStatus, itemEl, fromCol, oldIndex, i
             Toast.error(SES.i18n.t('js.common.error_network'));
             moveProposalCardBack(itemEl, fromCol, oldIndex);
             updateBadgeCounts();
+            renderKanbanLoadMore(oldStatus);
+            renderKanbanLoadMore(newStatus);
+        },
+        complete: function() {
+            kanbanStatusUpdating.delete(String(proposalId));
         }
     });
 }
 
+/** バッジは実件数（total）を出す。未取得の列だけ表示済み枚数で代用する（#300）。 */
 function updateBadgeCounts() {
-    $('.kanban-column').each(function() {
-        const count = $(this).find('.kanban-card').length;
-        $(this).find('.badge').text(count);
+    Object.keys(KANBAN_STATUS_MAP).forEach(status => {
+        const column = $(KANBAN_STATUS_MAP[status]).closest('.kanban-column');
+        const total = kanbanColumnTotals[status];
+        column.find('.badge').text(total != null ? total : column.find('.kanban-card').length);
     });
 }
 
@@ -408,13 +511,18 @@ function viewProposalDetail(id) {
             if (res.code === 200 && res.data) {
                 const p = res.data;
                 $('#prop-id').val(p.id); // Hidden input for edit mode
+                ensureCurrentOption($('#prop-engineerId'), p.engineerId);
                 $('#prop-engineerId').val(p.engineerId);
+                ensureCurrentOption($('#prop-projectId'), p.projectId);
                 $('#prop-projectId').val(p.projectId);
                 $('#prop-proposedUnitPrice').val(p.proposedUnitPrice || '');
                 $('#prop-proposalEmailText').val(p.proposalEmailText || '');
                 $('#prop-matchReason').val(p.matchReason || '');
                 $('#prop-aiMatchScore').val(p.aiMatchScore || '');
-                
+                // 選考ステータスは実際の値を出す（固定の「書類選考中」ではない。#302）。
+                $('#prop-status').val(SES.i18n.e('proposalStatus', p.status));
+                $('#btn-save-proposal-label').text(SES.i18n.t('common.update'));
+
                 $('#proposalModalLabel').text(SES.i18n.t('kanban.proposal.modal.edit') || '提案編集');
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('proposalModal')).show();
             } else {
@@ -507,13 +615,13 @@ function doSaveProposal(url, method, data) {
         data: JSON.stringify(data),
         success: function(res) {
             if (res.code === 200) {
-                Toast.success(SES.i18n.t('js.kanban.success.register'));
+                Toast.success(SES.i18n.t(method === 'PUT' ? 'js.kanban.success.update' : 'js.kanban.success.register'));
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('proposalModal')).hide();
                 $('#proposal-form')[0].reset();
                 $('#prop-id').val(''); // clear id
                 loadKanbanData(); // Refresh board
             } else {
-                Toast.error(res.message || SES.i18n.t('js.kanban.error.register'));
+                Toast.error(res.message || SES.i18n.t(method === 'PUT' ? 'js.kanban.error.update' : 'js.kanban.error.register'));
             }
         },
         error: function(err) {
@@ -529,6 +637,8 @@ function doSaveProposal(url, method, data) {
 function openNewProposalModal() {
     $('#proposal-form')[0].reset();
     $('#prop-id').val('');
+    $('#prop-status').val(SES.i18n.e('proposalStatus', '書類選考中'));
+    $('#btn-save-proposal-label').text(SES.i18n.t('common.register'));
     $('#proposalModalLabel').text(SES.i18n.t('kanban.proposal.modal.new') || '新規提案作成');
     bootstrap.Modal.getOrCreateInstance(document.getElementById('proposalModal')).show();
 }

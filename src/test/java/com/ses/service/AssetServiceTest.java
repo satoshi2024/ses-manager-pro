@@ -67,6 +67,16 @@ class AssetServiceTest extends BaseIntegrationTest {
     @Autowired
     private EngineerMapper engineerMapper;
 
+    /** 貸与・割当先は実在確認される（#293）ため、実在する要員を作ってIDを返す。 */
+    private Long createEngineerId(String name) {
+        Engineer engineer = Engineer.builder()
+                .tenantId("default").legalEntityId(1L)
+                .fullName(name + "-" + System.nanoTime())
+                .employmentType("正社員").status("稼動中").build();
+        engineerMapper.insert(engineer);
+        return engineer.getId();
+    }
+
     @Test
     @DisplayName("Asset Lifecycle: create -> assign -> return -> dispose")
     void testAssetFullLifecycle() {
@@ -90,7 +100,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         AssetAssignment assignment = assetAssignmentService.createAssignment(
                 asset.getId(),
                 "ENGINEER",
-                100L,
+                createEngineerId("貸与先要員"),
                 LocalDate.of(2026, 4, 1),
                 LocalDate.of(2026, 9, 30),
                 null,
@@ -106,7 +116,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         assertThatThrownBy(() -> assetAssignmentService.createAssignment(
                 asset.getId(),
                 "ENGINEER",
-                200L,
+                createEngineerId("二重貸与先要員"),
                 LocalDate.of(2026, 5, 1),
                 LocalDate.of(2026, 8, 31),
                 null,
@@ -147,7 +157,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         assertThatThrownBy(() -> assetAssignmentService.createAssignment(
                 asset.getId(),
                 "ENGINEER",
-                300L,
+                createEngineerId("廃棄後貸与先要員"),
                 LocalDate.now(),
                 null,
                 null,
@@ -158,6 +168,265 @@ class AssetServiceTest extends BaseIntegrationTest {
         // 全イベント履歴の確認
         List<AssetEvent> allEvents = assetEventService.getEventsByAssetId(asset.getId());
         assertThat(allEvents).hasSize(4); // CREATED, ASSIGNED, RETURNED, DISPOSED
+    }
+
+    @Test
+    @DisplayName("#293: 存在しない貸与先・他tenantの貸与先・不正な区分への貸与は拒否され資産は保管中のまま")
+    void testAssignmentRejectsNonexistentAssignee() {
+        Asset asset = Asset.builder()
+                .assetTag("AST-ASSIGNEE-CHECK-" + System.nanoTime())
+                .assetName("貸与先検証端末").category("PC").build();
+        assetService.createAsset(asset, 1L);
+
+        assertThatThrownBy(() -> assetAssignmentService.createAssignment(
+                asset.getId(), "ENGINEER", 999999L, LocalDate.now(), null, null, "存在しない要員", 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.assigneeNotFound");
+        assertThatThrownBy(() -> assetAssignmentService.createAssignment(
+                asset.getId(), "USER", 999999L, LocalDate.now(), null, null, "存在しないユーザー", 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.assigneeNotFound");
+        assertThatThrownBy(() -> assetAssignmentService.createAssignment(
+                asset.getId(), "DEPARTMENT", 1L, LocalDate.now(), null, null, "不正な区分", 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.assigneeTypeInvalid");
+
+        // 他tenantの要員は、tenant文脈がある経路では見つからないものとして拒否する。
+        Engineer otherTenant = Engineer.builder()
+                .tenantId("other-tenant").legalEntityId(1L)
+                .fullName("他tenant要員-" + System.nanoTime())
+                .employmentType("正社員").status("稼動中").build();
+        engineerMapper.insert(otherTenant);
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+        try {
+            assertThatThrownBy(() -> assetAssignmentService.createAssignment(
+                    asset.getId(), "ENGINEER", otherTenant.getId(), LocalDate.now(), null, null, "他tenant", 1L))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getMessageKey())
+                    .isEqualTo("error.asset.assigneeNotFound");
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        }
+
+        assertThat(assetService.getById(asset.getId()).getStatus()).isEqualTo("IN_STOCK");
+        assertThat(assetAssignmentService.getAssignmentHistoryByAssetId(asset.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("#294: 負の取得価格・取得日より前のリース/保証満了日は項目別400で拒否される")
+    void testAssetValidationRejectsNegativePriceAndInvertedDates() {
+        String suffix = Long.toString(System.nanoTime());
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-VAL-NEG-" + suffix).assetName("検証端末").category("PC")
+                .purchaseDate(LocalDate.of(2026, 12, 1)).purchasePrice(new BigDecimal("-5000"))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.purchasePriceNegative");
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-VAL-LEASE-" + suffix).assetName("検証端末").category("PC")
+                .purchaseDate(LocalDate.of(2026, 12, 1)).leaseExpiry(LocalDate.of(2026, 1, 1))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.leaseExpiryBeforePurchaseDate");
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-VAL-WARR-" + suffix).assetName("検証端末").category("PC")
+                .purchaseDate(LocalDate.of(2026, 12, 1)).warrantyExpiry(LocalDate.of(2026, 1, 1))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.warrantyExpiryBeforePurchaseDate");
+
+        // 境界値（価格0・満了日=取得日）は登録できる。
+        Asset ok = Asset.builder()
+                .assetTag("AST-VAL-OK-" + suffix).assetName("検証端末").category("PC")
+                .purchaseDate(LocalDate.of(2026, 12, 1)).purchasePrice(BigDecimal.ZERO)
+                .leaseExpiry(LocalDate.of(2026, 12, 1)).build();
+        assetService.createAsset(ok, 1L);
+        assertThat(ok.getId()).isNotNull();
+
+        // 編集でも負の価格へは変更できず、元の値が残る。
+        Asset edit = new Asset();
+        edit.setId(ok.getId());
+        edit.setPurchasePrice(new BigDecimal("-1"));
+        assertThatThrownBy(() -> assetService.updateAsset(edit, 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.purchasePriceNegative");
+        assertThat(assetService.getById(ok.getId()).getPurchasePrice()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    @Test
+    @DisplayName("取得価格がDECIMAL(12,2)の桁を超えたら500でなく項目別400で拒否される")
+    void testPurchasePriceDigitsValidation() {
+        String suffix = Long.toString(System.nanoTime());
+        // 整数部11桁・小数部3桁は登録できない（DB桁あふれ／黙った丸め防止）。
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-DIG-INT-" + suffix).assetName("検証端末").category("PC")
+                .purchasePrice(new BigDecimal("10000000000"))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.purchasePriceDigits");
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-DIG-FRAC-" + suffix).assetName("検証端末").category("PC")
+                .purchasePrice(new BigDecimal("100.001"))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.purchasePriceDigits");
+
+        // 境界値（整数部10桁・小数部2桁の最大値）は登録できる。
+        Asset ok = Asset.builder()
+                .assetTag("AST-DIG-OK-" + suffix).assetName("検証端末").category("PC")
+                .purchasePrice(new BigDecimal("9999999999.99"))
+                .build();
+        assetService.createAsset(ok, 1L);
+        assertThat(ok.getId()).isNotNull();
+
+        // 編集でも桁超過へは変更できず、元の値が残る。
+        Asset edit = new Asset();
+        edit.setId(ok.getId());
+        edit.setPurchasePrice(new BigDecimal("99999999999.99"));
+        assertThatThrownBy(() -> assetService.updateAsset(edit, 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.purchasePriceDigits");
+        assertThat(assetService.getById(ok.getId()).getPurchasePrice())
+                .isEqualByComparingTo(new BigDecimal("9999999999.99"));
+    }
+
+    @Test
+    @DisplayName("資産区分の許可外・32文字超過と実在しない所有法人は項目別400で拒否される")
+    void testCategoryAndOwnerCompanyValidation() {
+        String suffix = Long.toString(System.nanoTime());
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-CAT-NG-" + suffix).assetName("検証端末").category("LAPTOP")
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.categoryInvalid");
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-CAT-LONG-" + suffix).assetName("検証端末")
+                .category("X".repeat(33))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.categoryTooLong");
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-OWNER-NG-" + suffix).assetName("検証端末").category("PC")
+                .ownerCompanyId(987654321L)
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.ownerCompanyNotFound");
+
+        // 編集でも許可外区分・実在しない所有法人へは変更できず、元の値が残る。
+        Asset ok = Asset.builder()
+                .assetTag("AST-CAT-OK-" + suffix).assetName("検証端末").category("TABLET")
+                .build();
+        assetService.createAsset(ok, 1L);
+        Asset editCategory = new Asset();
+        editCategory.setId(ok.getId());
+        editCategory.setCategory("PRINTER");
+        assertThatThrownBy(() -> assetService.updateAsset(editCategory, 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.categoryInvalid");
+        Asset editOwner = new Asset();
+        editOwner.setId(ok.getId());
+        editOwner.setOwnerCompanyId(987654321L);
+        assertThatThrownBy(() -> assetService.updateAsset(editOwner, 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.ownerCompanyNotFound");
+        Asset reloaded = assetService.getById(ok.getId());
+        assertThat(reloaded.getCategory()).isEqualTo("TABLET");
+        assertThat(reloaded.getOwnerCompanyId()).isNull();
+    }
+
+    @Test
+    @DisplayName("#295: 編集で空にした任意項目はNULL保存され、未送信項目は既存値が保持される")
+    void testUpdateClearsExplicitlyEmptiedFieldsOnly() {
+        Asset asset = Asset.builder()
+                .assetTag("AST-CLEAR-" + System.nanoTime())
+                .assetName("クリア検証端末").category("PC")
+                .serialNo("SN-001").location("東京本社 倉庫A")
+                .purchaseDate(LocalDate.of(2026, 4, 1))
+                .purchasePrice(new BigDecimal("150000"))
+                .warrantyExpiry(LocalDate.of(2029, 3, 31))
+                .leaseExpiry(LocalDate.of(2029, 3, 31))
+                .note("備考あり")
+                .build();
+        assetService.createAsset(asset, 1L);
+
+        // 画面の編集保存と同じ形: 取得価格・リース満了日を空（null）、保管場所を変更。
+        // シリアルNo等は送らない（未送信）ので既存値が残ること。
+        Asset edit = new Asset();
+        edit.setId(asset.getId());
+        edit.setLocation("QA1-倉庫");
+        edit.setPurchasePrice(null);
+        edit.setLeaseExpiry(null);
+        edit.setNote("");
+        assetService.updateAsset(edit, 1L);
+
+        Asset updated = assetService.getById(asset.getId());
+        assertThat(updated.getPurchasePrice()).isNull();
+        assertThat(updated.getLeaseExpiry()).isNull();
+        assertThat(updated.getNote()).isNull();
+        assertThat(updated.getLocation()).isEqualTo("QA1-倉庫");
+        assertThat(updated.getSerialNo()).isEqualTo("SN-001");
+        assertThat(updated.getPurchaseDate()).isEqualTo(LocalDate.of(2026, 4, 1));
+        assertThat(updated.getWarrantyExpiry()).isEqualTo(LocalDate.of(2029, 3, 31));
+    }
+
+    @Test
+    @DisplayName("#297: 貸与履歴・イベント・棚卸し明細に表示名（氏名/資産タグ・名称）が詰まる")
+    void testDisplayNamesAreResolvedForHistoryEventsAndInventory() {
+        String suffix = Long.toString(System.nanoTime());
+        Engineer engineer = Engineer.builder()
+                .tenantId("default").legalEntityId(1L)
+                .fullName("表示名検証要員-" + suffix)
+                .employmentType("正社員").status("稼動中").build();
+        engineerMapper.insert(engineer);
+
+        Asset asset = Asset.builder()
+                .assetTag("AST-DISPLAY-" + suffix)
+                .assetName("表示名検証端末").category("PC").build();
+        assetService.createAsset(asset, 1L);
+        assetAssignmentService.createAssignment(asset.getId(), "ENGINEER", engineer.getId(),
+                LocalDate.now(), LocalDate.now().plusMonths(1), null, "表示名検証", 1L);
+
+        List<AssetAssignment> history = assetAssignmentService.getAssignmentHistoryByAssetId(asset.getId());
+        assertThat(history).hasSize(1);
+        assertThat(history.get(0).getAssigneeName()).isEqualTo(engineer.getFullName());
+
+        List<AssetEvent> events = assetEventService.getEventsByAssetId(asset.getId());
+        AssetEvent assigned = events.stream()
+                .filter(e -> "ASSIGNED".equals(e.getEventType())).findFirst().orElseThrow();
+        assertThat(assigned.getAssigneeName()).isEqualTo(engineer.getFullName());
+        assertThat(assigned.getEventSummary()).contains(engineer.getFullName())
+                .doesNotContain("ENGINEER#");
+
+        AssetInventoryRun run = assetInventoryService.startInventoryRun(
+                "INV-DISPLAY-" + suffix, "表示名検証棚卸し", LocalDate.now(), 1L);
+        AssetInventoryItem item = assetInventoryService.getItemsByRunId(run.getId()).stream()
+                .filter(i -> asset.getId().equals(i.getAssetId())).findFirst().orElseThrow();
+        assertThat(item.getAssetTag()).isEqualTo(asset.getAssetTag());
+        assertThat(item.getAssetName()).isEqualTo("表示名検証端末");
+
+        // 他tenant文脈では氏名を出さない。
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("other-tenant");
+        try {
+            assertThat(assetAssignmentService.getAssignmentHistoryByAssetId(asset.getId())
+                    .get(0).getAssigneeName()).isNull();
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        }
     }
 
     @Test
@@ -310,11 +579,13 @@ class AssetServiceTest extends BaseIntegrationTest {
         licenseService.savePlan(plan, 1L);
 
         // 1席目割当 (成功)
-        LicenseAssignment a1 = licenseService.assignLicense(plan.getId(), "ENGINEER", 501L, null, LocalDate.now(), 1L);
+        Long licenseEngineer1 = createEngineerId("ライセンス要員1");
+        Long licenseEngineer2 = createEngineerId("ライセンス要員2");
+        LicenseAssignment a1 = licenseService.assignLicense(plan.getId(), "ENGINEER", licenseEngineer1, null, LocalDate.now(), 1L);
         assertThat(a1.getId()).isNotNull();
 
         // 2席目割当 (上限1席のため拒否)
-        assertThatThrownBy(() -> licenseService.assignLicense(plan.getId(), "ENGINEER", 502L, null, LocalDate.now(), 1L))
+        assertThatThrownBy(() -> licenseService.assignLicense(plan.getId(), "ENGINEER", licenseEngineer2, null, LocalDate.now(), 1L))
                 .isInstanceOf(BusinessException.class);
 
         // 1席目解放 (成功)
@@ -322,7 +593,7 @@ class AssetServiceTest extends BaseIntegrationTest {
         assertThat(released.getStatus()).isEqualTo("RELEASED");
 
         // 解放後に再度割当可能であること
-        LicenseAssignment a2 = licenseService.assignLicense(plan.getId(), "ENGINEER", 502L, null, LocalDate.now(), 1L);
+        LicenseAssignment a2 = licenseService.assignLicense(plan.getId(), "ENGINEER", licenseEngineer2, null, LocalDate.now(), 1L);
         assertThat(a2.getId()).isNotNull();
     }
 

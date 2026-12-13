@@ -177,6 +177,35 @@ public class MessageBundleConsistencyTest {
         }
     }
 
+    /**
+     * #307: 組織管理の JS が使う文言キーが4言語すべてに定義されていること。
+     * 未定義だと SES.i18n.t がキー文字列をそのまま返し、トーストに
+     * {@code common.saveSuccess} と表示される。同型の {@code js.common.saveSuccess}
+     * （コンプライアンス画面）も合わせて固定する。
+     */
+    @Test
+    public void testOrganizationJsMessageKeysExistInAllBundles() throws Exception {
+        String js = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/resources/static/js/modules/organization.js"),
+                StandardCharsets.UTF_8);
+        Set<String> usedKeys = new TreeSet<>();
+        Matcher matcher = Pattern.compile(
+                "(?:message|SES\\.i18n\\.t|errorText\\(xhr,)\\s*\\(?\\s*'([a-zA-Z0-9_.]+)'").matcher(js);
+        while (matcher.find()) {
+            usedKeys.add(matcher.group(1));
+        }
+        usedKeys.add("common.saveSuccess");
+        usedKeys.add("js.common.saveSuccess");
+        assertTrue(usedKeys.size() > 30, "organization.js のキーを拾えていること: " + usedKeys.size());
+
+        for (String bundle : EXPECTED_BUNDLES) {
+            Properties properties = PropertiesLoaderUtils.loadProperties(new ClassPathResource(bundle));
+            Set<String> missing = new TreeSet<>(usedKeys);
+            missing.removeAll(properties.stringPropertyNames());
+            assertTrue(missing.isEmpty(), bundle + " に未定義の文言キー: " + missing);
+        }
+    }
+
     private Set<String> extractArgs(Pattern p, String val) {
         Set<String> args = new HashSet<>();
         Matcher m = p.matcher(val);

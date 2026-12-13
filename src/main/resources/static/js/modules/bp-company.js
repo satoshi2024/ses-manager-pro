@@ -42,12 +42,11 @@ function renderTable(records) {
     }
 
     records.forEach(c => {
-        const entityLabel = c.entityType === 'CORPORATE' ? '法人' : (c.entityType === 'INDIVIDUAL' ? '個人事業主' : 'フリーランス');
+        const entityLabel = bpEntityTypeLabel(c.entityType);
         const statusBadge = c.status === 'ACTIVE' ? '<span class="status-badge status-success">有効</span>' :
             (c.status === 'SUSPENDED' ? '<span class="status-badge status-danger">取引停止</span>' : '<span class="status-badge status-secondary">停止</span>');
 
-        const complianceLabel = !c.complianceApplicability ? '<span class="status-badge status-warning">未確認</span>' :
-            (c.complianceApplicability === 'FREELANCE_ACT' ? '<span class="status-badge status-info">フリーランス法</span>' : '<span class="status-badge status-primary">取適法</span>');
+        const complianceLabel = bpComplianceLabel(c.complianceApplicability);
 
         const row = `
             <tr class="border-secondary">
@@ -56,7 +55,7 @@ function renderTable(records) {
                     <a href="/bp-company/${c.id}" class="text-info fw-bold text-decoration-none">${escapeHtml(c.legalName)}</a>
                     <div class="text-muted small">${escapeHtml(c.nameKana || '')}</div>
                 </td>
-                <td><span class="status-badge status-secondary">${entityLabel}</span></td>
+                <td><span class="status-badge status-secondary">${escapeHtml(entityLabel)}</span></td>
                 <td class="small">
                     <div>法: ${escapeHtml(c.corporateNumber || '-')}</div>
                     <div>番: ${escapeHtml(c.invoiceRegistrationNumber || '-')}</div>
@@ -65,12 +64,38 @@ function renderTable(records) {
                 <td><i class="bi bi-star-fill text-warning me-1"></i>${c.rating || 0}</td>
                 <td>${statusBadge}</td>
                 <td class="text-end">
+                    <button type="button" class="btn btn-outline-primary btn-sm" onclick="openBpCompanyEditModal(${c.id})"><i class="bi bi-pencil"></i> 編集</button>
                     <a href="/bp-company/${c.id}" class="btn btn-outline-info btn-sm"><i class="bi bi-eye"></i> 詳細</a>
                 </td>
             </tr>
         `;
         tbody.append(row);
     });
+}
+
+/**
+ * 法適用区分の表示名（#313）。
+ * 既知の3区分だけをその法名で出し、未設定・未知の値は「未確認」に倒す。
+ * 以前は FREELANCE_ACT 以外をすべて「取適法」と表示していたため、
+ * 適用対象外（EXEMPT）の会社が取適法の適用対象に見えていた。
+ */
+function bpComplianceLabel(applicability) {
+    const known = {
+        FREELANCE_ACT: ['status-info', 'フリーランス法'],
+        SUBCOMMITTEE_ACT: ['status-primary', '取適法'],
+        EXEMPT: ['status-secondary', '適用対象外']
+    };
+    const entry = known[applicability];
+    if (!entry) {
+        return `<span class="status-badge status-warning">${escapeHtml(bpMessage('bpCompany.compliance.unchecked', '未確認'))}</span>`;
+    }
+    return `<span class="status-badge ${entry[0]}">${escapeHtml(bpMessage('bpCompany.compliance.' + applicability, entry[1]))}</span>`;
+}
+
+function bpMessage(key, fallback) {
+    return (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
+        ? SES.i18n.t(key, fallback)
+        : fallback;
 }
 
 function renderPagination(pageData) {
@@ -98,8 +123,45 @@ function renderPagination(pageData) {
 function openBpCompanyModal() {
     $('#bpCompanyForm')[0].reset();
     $('#bpCompanyIdHidden').val('');
+    $('#bpCompanyVersionHidden').val('');
+    setProvisionalOptionVisible(false);
     $('#bpCompanyModalTitle').text('新規BP登録');
     new bootstrap.Modal('#bpCompanyModal').show();
+}
+
+/** 仮登録の区分は新規登録では選ばせず、仮BPの編集時だけ表示する。 */
+function setProvisionalOptionVisible(visible) {
+    const option = document.getElementById('formEntityTypeProvisional');
+    if (option) {
+        option.hidden = !visible;
+    }
+}
+
+/** 基本情報編集（#315）。現在値をモーダルへ入れ、version も保持する。 */
+function openBpCompanyEditModal(id) {
+    $.ajax({
+        url: `/api/bp-companies/${id}`,
+        type: 'GET',
+        success: function (res) {
+            if (res.code !== 200) return;
+            const c = res.data;
+            $('#bpCompanyForm')[0].reset();
+            $('#bpCompanyIdHidden').val(c.id);
+            $('#bpCompanyVersionHidden').val(c.version);
+            $('#formLegalName').val(c.legalName || '');
+            $('#formNameKana').val(c.nameKana || '');
+            setProvisionalOptionVisible(c.entityType === 'PROVISIONAL');
+            $('#formEntityType').val(c.entityType || 'CORPORATE');
+            $('#formCorporateNumber').val(c.corporateNumber || '');
+            $('#formInvoiceRegistrationNumber').val(c.invoiceRegistrationNumber || '');
+            $('#formRepresentative').val(c.representative || '');
+            $('#formAddress').val(c.address || '');
+            const t = (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
+                ? SES.i18n.t('bpCompany.edit.title', 'BP会社編集') : 'BP会社編集';
+            $('#bpCompanyModalTitle').text(t);
+            new bootstrap.Modal('#bpCompanyModal').show();
+        }
+    });
 }
 
 function saveBpCompany() {
@@ -109,6 +171,7 @@ function saveBpCompany() {
         return;
     }
 
+    const editId = $('#bpCompanyIdHidden').val();
     const data = {
         legalName: legalName,
         nameKana: $('#formNameKana').val(),
@@ -116,34 +179,116 @@ function saveBpCompany() {
         corporateNumber: $('#formCorporateNumber').val(),
         invoiceRegistrationNumber: $('#formInvoiceRegistrationNumber').val(),
         representative: $('#formRepresentative').val(),
-        address: $('#formAddress').val(),
-        status: 'ACTIVE'
+        address: $('#formAddress').val()
     };
+    if (editId) {
+        // 楽観ロック用。空欄にした任意項目は空文字で送り、サーバー側で
+        // 明示クリア（NULL化）として扱う（#315）。
+        data.version = Number($('#bpCompanyVersionHidden').val());
+    }
 
+    checkBpDuplicateThenSave(data, editId);
+}
+
+/**
+ * 重複候補があれば警告して確認を取る（#317、R1.5）。
+ * 自動統合も登録拒否もせず、確認後にそのまま登録できる。
+ * 確認APIが失敗した場合は登録を止めない（警告は補助機能のため）。
+ */
+function checkBpDuplicateThenSave(data, editId) {
+    const excludeId = editId;
     $.ajax({
-        url: '/api/bp-companies',
-        type: 'POST',
+        url: '/api/bp-companies/duplicate-candidates',
+        type: 'GET',
+        data: {
+            legalName: data.legalName,
+            corporateNumber: data.corporateNumber,
+            invoiceRegistrationNumber: data.invoiceRegistrationNumber,
+            excludeId: excludeId || undefined
+        },
+        success: function (res) {
+            const candidates = (res.code === 200 && Array.isArray(res.data)) ? res.data : [];
+            if (candidates.length === 0) {
+                submitBpCompany(data, editId);
+                return;
+            }
+            const names = candidates.map(c => escapeHtml(c.legalName)).join('、');
+            const t = (key, args, fallback) => (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
+                ? SES.i18n.t(key, args, fallback) : fallback;
+            Swal.fire({
+                title: t('bpCompany.duplicate.title', [], '重複の可能性があります'),
+                html: t('bpCompany.duplicate.warning', [names],
+                    `同じ正式名称・法人番号・登録番号のBP会社が既にあります: ${names}。このまま登録しますか？`),
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: t('bpCompany.duplicate.confirm', [], 'このまま登録'),
+                cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル')
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    submitBpCompany(data, editId);
+                }
+            });
+        },
+        error: function () {
+            submitBpCompany(data, editId);
+        }
+    });
+}
+
+function submitBpCompany(data, editId) {
+    $.ajax({
+        url: editId ? `/api/bp-companies/${editId}` : '/api/bp-companies',
+        type: editId ? 'PUT' : 'POST',
         contentType: 'application/json',
         data: JSON.stringify(data),
         headers: { 'X-XSRF-TOKEN': getCsrfToken() },
         success: function (res) {
             if (res.code === 200) {
                 bootstrap.Modal.getInstance(document.getElementById('bpCompanyModal')).hide();
-                if (window.Toast) Toast.success('BP会社を登録しました');
-                loadBpCompanies(1);
+                if (editId) {
+                    const msg = (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
+                        ? SES.i18n.t('bpCompany.msg.updated', 'BP会社情報を更新しました')
+                        : 'BP会社情報を更新しました';
+                    if (window.Toast) Toast.success(msg);
+                } else if (window.Toast) {
+                    Toast.success('BP会社を登録しました');
+                }
+                if ($('#bpCompanyTableBody').length) {
+                    loadBpCompanies(1);
+                }
+                if ($('#bpCompanyId').length && $('#bpCompanyId').val()) {
+                    loadBpCompanyDetail($('#bpCompanyId').val());
+                }
             }
         }
     });
 }
 
 function bpEntityTypeLabel(type) {
-    const map = { CORPORATE: '法人', INDIVIDUAL: '個人事業主' };
-    return map[type] || type || '-';
+    const map = {
+        CORPORATE: '法人',
+        INDIVIDUAL: '個人事業主',
+        FREELANCE: 'フリーランス',
+        PROVISIONAL: '仮登録 (未移行)'
+    };
+    if (!map[type]) {
+        return type || '-';
+    }
+    return bpMessage('bpCompany.entityType.' + type, map[type]);
 }
 
 function bpStatusLabel(status) {
-    const map = { ACTIVE: '取引中', SUSPENDED: '取引停止', DRAFT: '下書き', CLOSED: '取引終了' };
-    return map[status] || status || '-';
+    const map = {
+        ACTIVE: '取引中',
+        INACTIVE: '停止中',
+        SUSPENDED: '取引停止',
+        DRAFT: '下書き',
+        CLOSED: '取引終了'
+    };
+    if (!map[status]) {
+        return status || '-';
+    }
+    return bpMessage('bpCompany.status.' + status, map[status]);
 }
 
 function loadBpCompanyDetail(id) {
@@ -164,9 +309,41 @@ function loadBpCompanyDetail(id) {
                 $('#detailAddress').text(c.address || '-');
                 $('#complianceApplicabilitySelect').val(c.complianceApplicability || '');
                 $('#complianceNote').val(c.applicabilityNote || '');
+                updateBpStatusButton(c.status);
             }
         }
     });
+}
+
+/**
+ * 取引状態ボタンの表示切替（#314）。
+ * 取引中は「取引停止に設定」、取引停止・停止中は「取引を再開」を出す。
+ * サーバー側の遷移許可（SUSPENDED/INACTIVE -> ACTIVE）に合わせ、
+ * それ以外の状態（統合済み等）ではボタンを出さない。
+ */
+function updateBpStatusButton(status) {
+    const btn = document.getElementById('bpStatusToggleBtn');
+    if (!btn) return;
+    const label = document.getElementById('bpStatusToggleLabel');
+    const icon = document.getElementById('bpStatusToggleIcon');
+    const t = (key, fallback) => (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
+        ? SES.i18n.t(key, fallback) : fallback;
+    if (status === 'ACTIVE') {
+        btn.style.display = '';
+        btn.className = 'btn btn-outline-danger btn-sm me-2';
+        if (icon) icon.className = 'bi bi-slash-circle me-1';
+        if (label) label.textContent = t('bpCompany.btn.suspend', '取引停止に設定');
+        btn.onclick = function () { toggleBpStatus('SUSPENDED'); };
+    } else if (status === 'SUSPENDED' || status === 'INACTIVE') {
+        btn.style.display = '';
+        btn.className = 'btn btn-outline-success btn-sm me-2';
+        if (icon) icon.className = 'bi bi-play-circle me-1';
+        if (label) label.textContent = t('bpCompany.btn.resume', '取引を再開');
+        btn.onclick = function () { toggleBpStatus('ACTIVE'); };
+    } else {
+        btn.style.display = 'none';
+        btn.onclick = null;
+    }
 }
 
 function toggleBpStatus(targetStatus) {
@@ -179,7 +356,7 @@ function toggleBpStatus(targetStatus) {
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: '実行',
-        cancelButtonText: 'キャンセル'
+        cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル')
     }).then((result) => {
         if (result.isConfirmed) {
             $.ajax({

@@ -90,6 +90,33 @@ class NotificationServiceImplTest {
         assertEquals(1, result.size());
     }
 
+    /** #318: created_atが表示用dateへ整形され、ベル・通知履歴の両経路で日時が出る。 */
+    @Test
+    void 通知の作成日時が表示用dateへ整形される() {
+        NotificationDto recent = new NotificationDto();
+        recent.setId(1L);
+        recent.setCreatedAt(java.time.LocalDateTime.of(2026, 12, 13, 1, 23, 45));
+        when(notificationMapper.selectPageForUserByTenant("default", 1L, null, null, 10, 0))
+                .thenReturn(Collections.singletonList(recent));
+        assertEquals("2026/12/13 01:23",
+                notificationService.getRecentNotifications(1L).get(0).getDate());
+
+        NotificationDto paged = new NotificationDto();
+        paged.setId(2L);
+        paged.setCreatedAt(java.time.LocalDateTime.of(2026, 1, 2, 3, 4));
+        when(notificationMapper.selectPageForUserByTenant("default", 1L, null, false, 10, 0))
+                .thenReturn(Collections.singletonList(paged));
+        when(notificationMapper.countPageForUserByTenant("default", 1L, null, false)).thenReturn(1L);
+        assertEquals("2026/01/02 03:04",
+                notificationService.pageForUser(1L, 1, 10, null, false).getRecords().get(0).getDate());
+
+        // created_atが無い行は空のまま（捏造しない）
+        NotificationDto noDate = new NotificationDto();
+        when(notificationMapper.selectPageForUserByTenant("default", 1L, null, null, 10, 0))
+                .thenReturn(Collections.singletonList(noDate));
+        assertEquals(null, notificationService.getRecentNotifications(1L).get(0).getDate());
+    }
+
     @Test
     void testPageForUser() {
         NotificationDto dto = new NotificationDto();

@@ -9,6 +9,8 @@
     /** 編集中の組織・原価部門の状態（新しい登録は有効）。編集の保存で無効を有効へ戻さない。 */
     var organizationStatus = '有効';
     var costCenterStatus = '有効';
+    /** 編集モーダルを開く取得の世代。連続クリックで古い応答が後から開かないようにする。 */
+    var organizationEditGeneration = 0;
 
     function message(key, fallback) {
         return window.SES && SES.i18n && SES.i18n.t ? SES.i18n.t(key) : fallback;
@@ -21,7 +23,8 @@
     // ---------- 組織ツリー ----------
 
     function loadOrganizations() {
-        var params = asOf() ? {asOf: asOf()} : {};
+        // 無効化した組織も一覧に残し、「有効化」で戻せるようにする（#304）。
+        var params = asOf() ? {asOf: asOf(), includeInactive: true} : {includeInactive: true};
         $.get('/api/organizations', params)
             .done(function (res) {
                 if (res.code !== 200) { showError(res.message); return; }
@@ -239,7 +242,7 @@
         var preview = legalEntityPreview;
         if (!preview) { return; }
         var text = SES.i18n.t('organization.legalEntity.assign.confirm', [preview.legalEntityId, preview.organizationChange, preview.costCenterChange]);
-        confirmThen(text, function () {
+        confirmThen(text, 'common.continue', '続行する', function () {
             $('#legalEntityAssignExecute').prop('disabled', true);
             $.ajax({
                 url: '/api/organizations/legal-entity/assign', method: 'POST', contentType: 'application/json',
@@ -258,12 +261,27 @@
         });
     }
 
-    function organizationOptionHtml(selectedId, includeBlank) {
+    function organizationOptionHtml(selectedId, includeBlank, sourceItems) {
+        var source = sourceItems || organizations;
         var html = includeBlank ? '<option value="">—</option>' : '';
-        return html + toTreeOrder(organizations).map(function (row) {
+        // 新規に選べる候補は有効な組織だけ（一覧には無効も残る。#304）。
+        var selectable = source.filter(function (item) { return item.status === '有効'; });
+        // ただし現在値（編集中の親組織・原価部門の組織）が無効でも選択肢に残す。
+        // 除外すると保存時に親が黙って null 化したり、空 option の無い原価部門では
+        // 先頭の別組織へ黙って付け替わってしまう。基準日・scope で一覧に無い場合も
+        // ID だけの option で現在値を保持する。
+        if (selectedId !== '' && selectedId != null
+                && !selectable.some(function (item) { return String(item.id) === String(selectedId); })) {
+            var current = source.find(function (item) { return String(item.id) === String(selectedId); });
+            selectable = selectable.concat([current || {id: selectedId, code: '', name: '#' + selectedId, status: '無効'}]);
+        }
+        return html + toTreeOrder(selectable).map(function (row) {
             var indent = new Array(row.depth + 1).join('　');
             var selected = String(row.item.id) === String(selectedId) ? ' selected' : '';
-            return '<option value="' + row.item.id + '"' + selected + '>' + escapeHtml(indent + row.item.code + ' ' + row.item.name) + '</option>';
+            var inactive = row.item.status === '有効' ? ''
+                : '（' + message('organization.inactive', '無効') + '）';
+            return '<option value="' + row.item.id + '"' + selected + '>'
+                + escapeHtml(indent + row.item.code + ' ' + row.item.name + inactive) + '</option>';
         }).join('');
     }
 
@@ -286,13 +304,47 @@
     }
 
     function editOrganization(id) {
-        var item = organizations.find(function (entry) { return entry.id === id; });
-        if (!item) return;
+        // 一覧の status / parentId は基準日（asOf）時点の値で、version は現在版。
+        // そのまま編集モーダルへ入れて保存すると、過去の状態・親へ現在状態が
+        // 巻き戻ってしまう（CAS は現在版なので通る）。編集は現在状態への更新
+        // なので、現在値を取り直してから開く。取得できない時は開かない
+        // （基準日の値で保存させない）。親候補も現在の一覧で作る。
+        var generation = ++organizationEditGeneration;
+        $.get('/api/organizations/' + id)
+            .done(function (res) {
+                if (generation !== organizationEditGeneration) { return; }
+                if (res.code !== 200 || !res.data) {
+                    showError(res.message || message('organization.loadFailed', '組織一覧の取得に失敗しました'));
+                    return;
+                }
+                var item = res.data;
+                $.get('/api/organizations', {includeInactive: true})
+                    .done(function (listRes) {
+                        if (generation !== organizationEditGeneration) { return; }
+                        openOrganizationEditModal(item,
+                            listRes.code === 200 && listRes.data ? listRes.data : null);
+                    })
+                    .fail(function () {
+                        if (generation !== organizationEditGeneration) { return; }
+                        openOrganizationEditModal(item, null);
+                    });
+            })
+            .fail(function (xhr) { showError(errorText(xhr, 'organization.loadFailed', '組織一覧の取得に失敗しました')); });
+    }
+
+    function openOrganizationEditModal(item, currentOrganizations) {
         openOrganizationModal();
         organizationStatus = item.status || '有効';
         $('#organizationId').val(item.id); $('#organizationVersion').val(item.version == null ? 0 : item.version);
-        $('#organizationCode').val(item.code); $('#organizationName').val(item.name); $('#organizationType').val(item.type);
-        $('#organizationParent').html(organizationOptionHtml(item.parentId || '', true));
+        $('#organizationCode').val(item.code); $('#organizationName').val(item.name);
+        // 種別はサーバー側で自由入力（20文字まで）のため、固定の選択肢に無い現在値も残す。
+        // そのまま val() すると未選択になり、保存で種別が黙って消える（必須エラーになる）。
+        var typeSelect = $('#organizationType');
+        if (item.type && !typeSelect.find('option').filter(function () { return this.value === item.type; }).length) {
+            typeSelect.append($('<option>').val(item.type).text(item.type));
+        }
+        typeSelect.val(item.type);
+        $('#organizationParent').html(organizationOptionHtml(item.parentId || '', true, currentOrganizations));
         $('#organizationValidFrom').val(item.validFrom); $('#organizationValidTo').val(item.validTo || '');
         $('#organizationLegalEntity').val(item.legalEntityId == null ? '' : item.legalEntityId);
         $('#organizationModalTitle').text(message('organization.edit', '組織編集'));
@@ -328,7 +380,7 @@
     }
 
     function deleteOrganization(id) {
-        confirmThen(message('organization.deleteConfirm', 'この組織を削除しますか？'), function () {
+        confirmThen(message('organization.deleteConfirm', 'この組織を削除しますか？'), 'common.delete', '削除', function () {
             $.ajax({url: '/api/organizations/' + id, method: 'DELETE'})
                 .done(function (res) { if (res.code === 200) { loadOrganizations(); } else { showError(res.message); } })
                 .fail(function (xhr) { showError(errorText(xhr, 'organization.saveFailed', '組織の保存に失敗しました')); });
@@ -433,7 +485,7 @@
 
     function releaseAssignment(assignmentId, version) {
         var userId = $('#assignmentUser').val();
-        confirmThen(message('organization.assignment.releaseConfirm', 'この所属を解除しますか？'), function () {
+        confirmThen(message('organization.assignment.releaseConfirm', 'この所属を解除しますか？'), 'organization.assignment.release', '所属解除', function () {
             $.ajax({
                 url: '/api/organizations/' + userId + '/assignments/' + assignmentId + '?version=' + encodeURIComponent(version),
                 method: 'DELETE'
@@ -512,7 +564,7 @@
     }
 
     function deleteCostCenter(id) {
-        confirmThen(message('organization.deleteConfirm', 'この組織を削除しますか？'), function () {
+        confirmThen(message('organization.deleteConfirm', 'この組織を削除しますか？'), 'common.delete', '削除', function () {
             $.ajax({url: '/api/organizations/cost-centers/' + id, method: 'DELETE'})
                 .done(function (res) { if (res.code === 200) { loadCostCenters(); } else { showError(res.message); } })
                 .fail(function (xhr) { showError(errorText(xhr, 'organization.costCenter.loadFailed', '原価部門一覧の取得に失敗しました')); });
@@ -569,9 +621,20 @@
         });
     }
 
-    function confirmThen(text, callback) {
+    /**
+     * 確認ダイアログ。ボタンは操作に合わせた文言を明示する（#308）。
+     * common.js の既定（common.ok / common.btn.cancel）に任せると確定ボタンが
+     * 英語の「OK」になるため、削除・解除・続行の文言キーを呼び出し側から渡す。
+     */
+    function confirmThen(text, confirmKey, confirmFallback, callback) {
         if (!window.Swal) { callback(); return; }
-        Swal.fire({title: text, icon: 'warning', showCancelButton: true}).then(function (result) {
+        Swal.fire({
+            title: text,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: message(confirmKey, confirmFallback),
+            cancelButtonText: message('common.cancel', 'キャンセル')
+        }).then(function (result) {
             if (result.isConfirmed) { callback(); }
         });
     }

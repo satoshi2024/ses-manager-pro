@@ -32,9 +32,15 @@ public class DocumentApiController {
 
     @GetMapping("/export/zip")
     public void exportZip(DocumentSearchQuery query, jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
-        response.setContentType("application/zip");
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"tax_documents_export.zip\"");
-        documentExportService.exportTaxZip(query, response.getOutputStream());
+        // 他のエクスポートと同じ同時実行制限に含める（#309）。上限超過（429）はZIPヘッダを書く前に返す。
+        com.ses.service.export.ExportConcurrencyLimiter.acquire();
+        try {
+            response.setContentType("application/zip");
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"tax_documents_export.zip\"");
+            documentExportService.exportTaxZip(query, response.getOutputStream());
+        } finally {
+            com.ses.service.export.ExportConcurrencyLimiter.release();
+        }
     }
 
     @GetMapping

@@ -327,6 +327,21 @@ const SES = {
             el.innerHTML = `${dateStr} <span class="fw-bold ms-1 text-white">${timeStr}</span>`;
         },
         
+        /**
+         * ヘッダー「新規作成」導線の ?action=new を消費する（#320）。
+         * 登録モーダルを開くべきときだけ true を返し、再読込で再び開かないよう
+         * パラメータを取り除く（他のパラメータは保持する）。
+         */
+        consumeNewActionParam: function() {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('action') !== 'new') return false;
+            params.delete('action');
+            const query = params.toString();
+            window.history.replaceState(null, '',
+                window.location.pathname + (query ? '?' + query : '') + window.location.hash);
+            return true;
+        },
+
         // シンプルな確認ダイアログラッパー
         confirm: function(message, onConfirm) {
             if (window.confirm(message)) {
@@ -828,6 +843,7 @@ const SES = {
                 return `<a class="dropdown-item notification-item ${unreadClass}" href="#" data-id="${n.id}" data-url="${SES.escapeHtml(n.linkUrl || '#')}">
                             <i class="bi ${SES.escapeHtml(iconClass)} ${colorClass} notification-item-icon"></i>
                             <span class="notification-item-body">
+                                ${n.title ? `<span class="notification-item-title fw-semibold d-block">${SES.escapeHtml(n.title)}</span>` : ''}
                                 <span class="notification-item-message">${SES.escapeHtml(n.message)}</span>
                                 ${n.date ? `<span class="small text-muted d-block mt-1">${SES.escapeHtml(n.date)}</span>` : ''}
                             </span>

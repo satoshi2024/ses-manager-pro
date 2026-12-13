@@ -34,6 +34,8 @@ public class MyAssetApiController {
     private final EngineerAccountLinkService engineerAccountLinkService;
 
     private final SysUserMapper sysUserMapper;
+    private final com.ses.mapper.ExternalAccountSystemMapper externalAccountSystemMapper;
+    private final com.ses.mapper.LicensePlanMapper licensePlanMapper;
 
     private Long resolveCurrentEngineerId() {
         Long userId = resolveCurrentUserId();
@@ -87,11 +89,31 @@ public class MyAssetApiController {
             }
         }
 
-        // 2. 有効外部アカウント参照
+        // 2. 有効外部アカウント参照（システム名を詰め、内部IDだけの表示を避ける。#297）
         List<ExternalAccountReference> accounts = externalAccountService.getActiveAccountsByAssignee("ENGINEER", engineerId);
+        java.util.Set<Long> systemIds = new java.util.HashSet<>();
+        accounts.forEach(account -> {
+            if (account.getSystemId() != null) systemIds.add(account.getSystemId());
+        });
+        if (!systemIds.isEmpty()) {
+            java.util.Map<Long, String> systemNames = new java.util.HashMap<>();
+            externalAccountSystemMapper.selectBatchIds(systemIds)
+                    .forEach(system -> systemNames.put(system.getId(), system.getSystemName()));
+            accounts.forEach(account -> account.setSystemName(systemNames.get(account.getSystemId())));
+        }
 
-        // 3. 有効ライセンス割当
+        // 3. 有効ライセンス割当（プラン名を詰める。#297）
         List<LicenseAssignment> licenses = licenseService.getActiveAssignmentsByAssignee("ENGINEER", engineerId);
+        java.util.Set<Long> planIds = new java.util.HashSet<>();
+        licenses.forEach(license -> {
+            if (license.getPlanId() != null) planIds.add(license.getPlanId());
+        });
+        if (!planIds.isEmpty()) {
+            java.util.Map<Long, String> planNames = new java.util.HashMap<>();
+            licensePlanMapper.selectBatchIds(planIds)
+                    .forEach(plan -> planNames.put(plan.getId(), plan.getPlanName()));
+            licenses.forEach(license -> license.setPlanName(planNames.get(license.getPlanId())));
+        }
 
         Map<String, Object> data = new HashMap<>();
         data.put("assets", assetList);

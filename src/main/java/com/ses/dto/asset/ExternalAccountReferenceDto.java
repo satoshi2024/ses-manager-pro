@@ -16,6 +16,8 @@ public class ExternalAccountReferenceDto {
     private String accountIdentifier;
     private String assigneeType;
     private Long assigneeId;
+    /** 紐付け先の表示名（氏名）。内部IDだけの表示を避ける（#297）。 */
+    private String assigneeName;
     private String permissionLevel;
     private String status;
     private LocalDateTime provisionedAt;

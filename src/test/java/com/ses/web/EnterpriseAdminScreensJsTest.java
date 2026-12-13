@@ -50,6 +50,61 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /** #304: 無効な組織も一覧に残して「有効化」を出し、候補（親など）からは外す。 */
+    @Test
+    void 無効な組織は一覧に残り有効化でき候補からは外れる() throws Exception {
+        run("organization.js", """
+                const orgList = find('GET', '/api/organizations');
+                assert.strictEqual(orgList.options.data.includeInactive, true, 'includeInactive');
+                respond(orgList, [
+                    {id: 1, code: 'A', name: '有効な組織', type: '部', status: '有効', legalEntityId: 1,
+                     validFrom: '2026-01-01', version: 0},
+                    {id: 2, code: 'B', name: '無効な組織', type: 'チーム', parentId: 1, status: '無効',
+                     legalEntityId: 1, validFrom: '2026-01-01', version: 2}]);
+                respond(find('GET', '/api/organizations/cost-centers'), []);
+                const table = node('#organizationTableBody').html;
+                assert.ok(table.includes('無効な組織'), 'inactive row stays: ' + table);
+                assert.ok(table.includes('organization.enable'), 'enable button: ' + table);
+                assert.ok(table.includes("toggleOrganizationStatus(2, '有効')"), 'enable action: ' + table);
+                const parentOptions = node('#organizationParent').html;
+                assert.ok(parentOptions.includes('有効な組織'), 'active parent option');
+                assert.ok(!parentOptions.includes('無効な組織'), 'inactive is not a parent option');
+                window.toggleOrganizationStatus(2, '有効');
+                assert.ok(find('PUT', '/api/organizations/2/status?status=' + encodeURIComponent('有効')
+                    + '&version=2'), 'enable request');
+                """);
+    }
+
+    /** #308: 削除・解除の確認ダイアログのボタンは英語ではなく操作の文言キーになる。 */
+    @Test
+    void 組織管理の確認ダイアログのボタンは操作の文言になる() throws Exception {
+        run("organization.js", """
+                respond(find('GET', '/api/organizations'), [
+                    {id: 1, code: 'A', name: 'A', type: '部', status: '有効', legalEntityId: 1,
+                     validFrom: '2026-01-01', version: 0}]);
+                respond(find('GET', '/api/organizations/cost-centers'), [
+                    {id: 9, code: 'C', name: 'C', organizationId: 1, status: '有効', legalEntityId: 1,
+                     validFrom: '2026-01-01', version: 0}]);
+                answer = false;
+                window.deleteOrganization(1);
+                let dialog = dialogs[dialogs.length - 1];
+                assert.strictEqual(dialog.confirmButtonText, 'common.delete', 'delete button');
+                assert.strictEqual(dialog.cancelButtonText, 'common.cancel', 'cancel button');
+                assert.strictEqual(pending('DELETE', '/api/organizations/1').length, 0, 'cancelled: no delete');
+
+                window.deleteCostCenter(9);
+                dialog = dialogs[dialogs.length - 1];
+                assert.strictEqual(dialog.confirmButtonText, 'common.delete', 'cost center delete button');
+                assert.strictEqual(dialog.cancelButtonText, 'common.cancel', 'cancel button');
+
+                node('#assignmentUser').value = '7';
+                window.releaseAssignment(3, 1);
+                dialog = dialogs[dialogs.length - 1];
+                assert.strictEqual(dialog.confirmButtonText, 'organization.assignment.release', 'release button');
+                assert.strictEqual(dialog.cancelButtonText, 'common.cancel', 'cancel button');
+                """);
+    }
+
     /** P2-4: server が確認を求めたら、影響の説明を出して、確認した時だけ confirmed を付けて送り直す。 */
     @Test
     void 法人の番号が混ざる保存は影響を示して確認した時だけ送り直す() throws Exception {
@@ -263,6 +318,23 @@ class EnterpriseAdminScreensJsTest {
                 respond(find('GET', '/api/work-calendars/5'), {calendar: company, days: [], attendanceDays: 0,
                     legalEntityCalendars: 0});
                 assert.strictEqual(node('#workCalendarDaysOverridden').text, '');
+                """);
+    }
+
+    /** #303: 範囲が法人の表は番号ではなく法人の名前を出す。名前が無ければ番号へ戻す。 */
+    @Test
+    void 休日の画面は法人の表に法人の名前を出す() throws Exception {
+        run("work-calendar.js", """
+                respond(find('GET', '/api/work-calendars'), {records: [
+                    {id: 5, name: '標準', scopeType: 'LEGAL_ENTITY', legalEntityId: 1, legalEntityName: '本社',
+                     validFrom: '2027-04-01', validTo: '2028-03-31', status: '有効', version: 0},
+                    {id: 6, name: '名前なし', scopeType: 'LEGAL_ENTITY', legalEntityId: 2,
+                     validFrom: '2027-04-01', validTo: '2028-03-31', status: '有効', version: 0}],
+                    total: 2, current: 1});
+                const html = node('#workCalendarTableBody').html;
+                assert.ok(html.includes('本社'), 'legal entity name: ' + html);
+                assert.ok(!html.includes('workCalendar.scope.legalEntity 1'), 'not the number: ' + html);
+                assert.ok(html.includes('workCalendar.scope.legalEntity 2'), 'falls back to the number: ' + html);
                 """);
     }
 

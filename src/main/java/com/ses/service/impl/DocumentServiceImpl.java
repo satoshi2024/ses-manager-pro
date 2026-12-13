@@ -46,6 +46,9 @@ import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +68,30 @@ public class DocumentServiceImpl implements DocumentService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
+    /** 取引先名snapshotの自動補完・既存文書の名称解決用（#310）。単体生成（試験等）では未配線で、解決しない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CustomerMapper customerMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+
+    /** 文書詳細の業務リンク表示名解決用（#312）。単体生成（試験等）では未配線で、解決しない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ContractMapper contractMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.QuotationMapper quotationMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.InvoiceMapper invoiceMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerMapper engineerMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ProjectMapper projectMapper;
+
 
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
@@ -1017,7 +1044,9 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         doc.setTitle(request.getTitle());
         doc.setCounterpartyType(request.getCounterpartyType());
         doc.setCounterpartyId(request.getCounterpartyId());
-        doc.setCounterpartyNameSnapshot(request.getCounterpartyNameSnapshot());
+        doc.setCounterpartyNameSnapshot(resolveCounterpartyNameForRegistration(
+                request.getCounterpartyNameSnapshot(), request.getCounterpartyType(),
+                request.getCounterpartyId(), tenantId));
         doc.setTransactionDate(request.getTransactionDate());
         doc.setAmount(request.getAmount());
         doc.setCurrency("JPY");
@@ -1285,7 +1314,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             wrapper.eq(Document::getDocumentType, query.getDocumentType());
         }
         if (query.getCounterpartyName() != null && !query.getCounterpartyName().isBlank()) {
-            wrapper.like(Document::getCounterpartyNameSnapshot, query.getCounterpartyName().trim());
+            applyCounterpartyNameFilter(wrapper, query.getCounterpartyName(), currentTenant(null));
         }
         if (query.getStartDate() != null) {
             wrapper.ge(Document::getTransactionDate, query.getStartDate());
@@ -1317,6 +1346,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         Map<String, String> typeNameMap = documentTypeMapper.selectList(new LambdaQueryWrapper<DocumentType>())
                 .stream().collect(Collectors.toMap(DocumentType::getCode, DocumentType::getName, (a, b) -> a));
 
+        // 取引先名はページ分をまとめて解決する（snapshot空の文書ごとのN+1回避）。
+        Map<Long, String> counterpartyNames = resolveCounterpartyNameSnapshots(pageResult.getRecords());
         List<com.ses.dto.document.DocumentListDTO> dtoList = new ArrayList<>();
         for (Document doc : pageResult.getRecords()) {
             DocumentVersion latestVersion = findLatestVersion(doc.getTenantId(), doc.getId());
@@ -1330,7 +1361,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     .documentNo(doc.getDocumentNo())
                     .title(doc.getTitle())
                     .counterpartyType(doc.getCounterpartyType())
-                    .counterpartyNameSnapshot(doc.getCounterpartyNameSnapshot())
+                    .counterpartyNameSnapshot(counterpartyNames.get(doc.getId()))
                     .transactionDate(doc.getTransactionDate())
                     .amount(doc.getAmount())
                     .currency(doc.getCurrency())
@@ -1388,11 +1419,15 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 .eq(DocumentLink::getTenantId, doc.getTenantId()));
         List<com.ses.dto.document.DocumentLinkDTO> linkDTOs = new ArrayList<>();
         for (DocumentLink l : linkEntities) {
+            // 内部コード・内部IDではなく業務上の番号・名称で表示する（#312）
+            String targetName = resolveLinkTargetName(l, doc.getTenantId());
             linkDTOs.add(com.ses.dto.document.DocumentLinkDTO.builder()
                     .id(l.getId())
                     .documentId(l.getDocumentId())
                     .targetType(l.getTargetType())
                     .targetId(l.getTargetId())
+                    .targetName(targetName)
+                    .targetUrl(targetName == null ? null : linkTargetUrl(l))
                     .createdAt(l.getCreatedAt())
                     .build());
         }
@@ -1406,7 +1441,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 .title(doc.getTitle())
                 .counterpartyType(doc.getCounterpartyType())
                 .counterpartyId(doc.getCounterpartyId())
-                .counterpartyNameSnapshot(doc.getCounterpartyNameSnapshot())
+                .counterpartyNameSnapshot(resolveCounterpartyNameSnapshot(doc))
                 .transactionDate(doc.getTransactionDate())
                 .amount(doc.getAmount())
                 .currency(doc.getCurrency())
@@ -1420,6 +1455,89 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 .versions(versionDTOs)
                 .links(linkDTOs)
                 .build();
+    }
+
+    /**
+     * 業務リンク先の表示名（契約番号・見積番号・注文番号・請求書番号・氏名等）を解決する（#312）。
+     * tenant境界を確認できない対象は名称を返さない（他tenantの業務番号を漏らさない）。
+     */
+    private String resolveLinkTargetName(DocumentLink link, String tenantId) {
+        if (link == null || link.getTargetType() == null || link.getTargetId() == null || tenantId == null) {
+            return null;
+        }
+        Long targetId = link.getTargetId();
+        try {
+            switch (link.getTargetType()) {
+                case "CONTRACT" -> {
+                    if (contractMapper == null) return null;
+                    var contract = contractMapper.selectByIdForTenant(targetId, tenantId);
+                    return contract == null ? null : contract.getContractNo();
+                }
+                case "SALES_ORDER" -> {
+                    if (salesOrderMapper == null) return null;
+                    var order = salesOrderMapper.selectOne(new LambdaQueryWrapper<com.ses.entity.SalesOrder>()
+                            .eq(com.ses.entity.SalesOrder::getId, targetId)
+                            .eq(com.ses.entity.SalesOrder::getTenantId, tenantId));
+                    return order == null ? null : order.getOrderNo();
+                }
+                case "QUOTATION" -> {
+                    if (quotationMapper == null) return null;
+                    var quotation = quotationMapper.selectById(targetId);
+                    // 見積自体にtenant列が無いため、顧客のtenant所有権で境界を確認する
+                    if (quotation == null || !isCustomerInTenant(quotation.getCustomerId(), tenantId)) return null;
+                    return quotation.getQuotationNo();
+                }
+                case "INVOICE" -> {
+                    if (invoiceMapper == null) return null;
+                    var invoice = invoiceMapper.selectById(targetId);
+                    if (invoice == null || !isCustomerInTenant(invoice.getCustomerId(), tenantId)) return null;
+                    return invoice.getInvoiceNo();
+                }
+                case "ENGINEER" -> {
+                    if (engineerMapper == null) return null;
+                    var engineer = engineerMapper.selectByIdForTenant(targetId, tenantId);
+                    return engineer == null ? null : engineer.getFullName();
+                }
+                case "PROJECT" -> {
+                    if (projectMapper == null) return null;
+                    var project = projectMapper.selectByIdForTenant(targetId, tenantId);
+                    return project == null ? null : project.getProjectName();
+                }
+                case "CUSTOMER" -> {
+                    if (customerMapper == null) return null;
+                    var customer = customerMapper.selectByIdForTenant(targetId, tenantId);
+                    return customer == null ? null : customer.getCompanyName();
+                }
+                default -> {
+                    return null;
+                }
+            }
+        } catch (Exception e) {
+            // 表示名解決の失敗で文書詳細自体を止めない
+            log.warn("[文書台帳] 業務リンク表示名の解決に失敗しました: type={} id={} error={}",
+                    link.getTargetType(), targetId, e.getMessage());
+            return null;
+        }
+    }
+
+    private boolean isCustomerInTenant(Long customerId, String tenantId) {
+        return customerId != null && customerMapper != null
+                && customerMapper.selectByIdForTenant(customerId, tenantId) != null;
+    }
+
+    /** 業務リンク先画面のURL（#312）。対象画面が無い種別は null（リンクなし表示）。 */
+    private String linkTargetUrl(DocumentLink link) {
+        Long targetId = link.getTargetId();
+        return switch (link.getTargetType()) {
+            case "CONTRACT" -> "/contract/detail/" + targetId;
+            case "SALES_ORDER" -> "/sales-order?openId=" + targetId;
+            case "QUOTATION" -> "/quotation?openId=" + targetId;
+            case "INVOICE" -> "/invoice?invoiceId=" + targetId;
+            case "ENGINEER" -> "/engineer/detail?id=" + targetId;
+            case "PROJECT" -> "/project/detail?id=" + targetId;
+            case "CUSTOMER" -> "/customer/" + targetId;
+            default -> null;
+        };
     }
 
     @Override
@@ -1538,6 +1656,196 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         if (!anyAllowed) {
             throw BusinessException.of(403, "error.forbidden");
         }
+    }
+
+    /**
+     * 登録時の取引先名snapshot（#310）。呼び出し側が渡さなかった場合は取引先IDから
+     * tenant一致を確認して補完する。これにより見積書・注文請書・契約書・請求書等の
+     * PDF発行経路が個別に名称を渡さなくても台帳に取引先が記録される。
+     * 解決できない（他tenant・削除済み・未配線）場合は null のまま登録を止めない。
+     */
+    private String resolveCounterpartyNameForRegistration(String snapshot, String counterpartyType,
+                                                          Long counterpartyId, String tenantId) {
+        if (snapshot != null && !snapshot.isBlank()) {
+            return snapshot;
+        }
+        return resolveCounterpartyName(counterpartyType, counterpartyId, tenantId);
+    }
+
+    @Override
+    public String resolveCounterpartyNameSnapshot(Document doc) {
+        if (doc == null) {
+            return null;
+        }
+        if (doc.getCounterpartyNameSnapshot() != null && !doc.getCounterpartyNameSnapshot().isBlank()) {
+            return doc.getCounterpartyNameSnapshot();
+        }
+        // snapshot空の既存文書は取引先IDから解決して表示する（#310）
+        return resolveCounterpartyName(doc.getCounterpartyType(), doc.getCounterpartyId(), doc.getTenantId());
+    }
+
+    /**
+     * 批量版（#310）。snapshot空の文書だけを tenant×取引先種別ごとにまとめ、
+     * 顧客・BP会社を IN 検索（500件ずつ）で引く。文書ごとの selectByIdForTenant
+     * （一覧・エクスポートでの N+1）を避ける。解決できない文書は null のまま。
+     */
+    @Override
+    public Map<Long, String> resolveCounterpartyNameSnapshots(Collection<Document> docs) {
+        Map<Long, String> names = new HashMap<>();
+        if (docs == null || docs.isEmpty()) {
+            return names;
+        }
+        Map<String, Set<Long>> customerIdsByTenant = new HashMap<>();
+        Map<String, Set<Long>> bpIdsByTenant = new HashMap<>();
+        for (Document doc : docs) {
+            if (doc == null || doc.getId() == null) {
+                continue;
+            }
+            if (doc.getCounterpartyNameSnapshot() != null && !doc.getCounterpartyNameSnapshot().isBlank()) {
+                names.put(doc.getId(), doc.getCounterpartyNameSnapshot());
+                continue;
+            }
+            names.put(doc.getId(), null);
+            if (doc.getCounterpartyId() == null || doc.getTenantId() == null) {
+                continue;
+            }
+            if ("CUSTOMER".equals(doc.getCounterpartyType())) {
+                customerIdsByTenant.computeIfAbsent(doc.getTenantId(), k -> new HashSet<>())
+                        .add(doc.getCounterpartyId());
+            } else if ("BP".equals(doc.getCounterpartyType())) {
+                bpIdsByTenant.computeIfAbsent(doc.getTenantId(), k -> new HashSet<>())
+                        .add(doc.getCounterpartyId());
+            }
+        }
+        Map<String, String> resolved = new HashMap<>();
+        customerIdsByTenant.forEach((tenantId, ids) -> {
+            if (customerMapper == null) {
+                return;
+            }
+            try {
+                for (List<Long> chunk : chunks(ids)) {
+                    customerMapper.selectList(new LambdaQueryWrapper<com.ses.entity.Customer>()
+                                    .select(com.ses.entity.Customer::getId, com.ses.entity.Customer::getCompanyName)
+                                    .eq(com.ses.entity.Customer::getTenantId, tenantId)
+                                    .in(com.ses.entity.Customer::getId, chunk))
+                            .forEach(c -> resolved.put("CUSTOMER|" + tenantId + "|" + c.getId(), c.getCompanyName()));
+                }
+            } catch (Exception e) {
+                log.warn("[文書台帳] 取引先名の批量解決に失敗しました: type=CUSTOMER error={}", e.getMessage());
+            }
+        });
+        bpIdsByTenant.forEach((tenantId, ids) -> {
+            Long legacyTenantId = legacyBpTenantId(tenantId);
+            if (bpCompanyMapper == null || legacyTenantId == null) {
+                return;
+            }
+            try {
+                for (List<Long> chunk : chunks(ids)) {
+                    bpCompanyMapper.selectList(new LambdaQueryWrapper<com.ses.entity.BpCompany>()
+                                    .select(com.ses.entity.BpCompany::getId, com.ses.entity.BpCompany::getLegalName)
+                                    .eq(com.ses.entity.BpCompany::getTenantId, legacyTenantId)
+                                    .in(com.ses.entity.BpCompany::getId, chunk))
+                            .forEach(bp -> resolved.put("BP|" + tenantId + "|" + bp.getId(), bp.getLegalName()));
+                }
+            } catch (Exception e) {
+                log.warn("[文書台帳] 取引先名の批量解決に失敗しました: type=BP error={}", e.getMessage());
+            }
+        });
+        for (Document doc : docs) {
+            if (doc == null || doc.getId() == null || names.get(doc.getId()) != null) {
+                continue;
+            }
+            String name = resolved.get(doc.getCounterpartyType() + "|" + doc.getTenantId() + "|" + doc.getCounterpartyId());
+            if (name != null) {
+                names.put(doc.getId(), name);
+            }
+        }
+        return names;
+    }
+
+    /** IN 句が際限なく長くならないよう ID を分割する。 */
+    private static List<List<Long>> chunks(Set<Long> ids) {
+        List<Long> all = new ArrayList<>(ids);
+        List<List<Long>> result = new ArrayList<>();
+        for (int i = 0; i < all.size(); i += 500) {
+            result.add(all.subList(i, Math.min(i + 500, all.size())));
+        }
+        return result;
+    }
+
+    /** 取引先IDから名称を解決する。tenant境界を越えた名称は返さない。 */
+    private String resolveCounterpartyName(String counterpartyType, Long counterpartyId, String tenantId) {
+        if (counterpartyId == null || tenantId == null) {
+            return null;
+        }
+        try {
+            if ("CUSTOMER".equals(counterpartyType) && customerMapper != null) {
+                com.ses.entity.Customer customer = customerMapper.selectByIdForTenant(counterpartyId, tenantId);
+                return customer == null ? null : customer.getCompanyName();
+            }
+            if ("BP".equals(counterpartyType) && bpCompanyMapper != null) {
+                Long legacyTenantId = legacyBpTenantId(tenantId);
+                if (legacyTenantId == null) {
+                    return null;
+                }
+                com.ses.entity.BpCompany bp = bpCompanyMapper.selectByIdForTenant(counterpartyId, legacyTenantId);
+                return bp == null ? null : bp.getLegalName();
+            }
+        } catch (Exception e) {
+            // 名称解決の失敗で文書登録・表示自体を止めない（snapshot空として扱う）
+            log.warn("[文書台帳] 取引先名の解決に失敗しました: type={} id={} error={}",
+                    counterpartyType, counterpartyId, e.getMessage());
+        }
+        return null;
+    }
+
+    /** BP会社のtenant_idは数値（legacy）。PortalBpServiceImpl.legacyTenantId と同じ対応付け。 */
+    private Long legacyBpTenantId(String tenantId) {
+        if ("default".equals(tenantId)) {
+            return 1L;
+        }
+        try {
+            return Long.valueOf(tenantId);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public void applyCounterpartyNameFilter(LambdaQueryWrapper<Document> wrapper,
+                                            String counterpartyName, String tenantId) {
+        String name = counterpartyName.trim();
+        // snapshot部分一致に加え、snapshot空の既存文書を取引先ID経由でも拾う（#310）。
+        // ID分岐は snapshot が空の文書だけに限る: snapshot がある文書は登録時点の名称で
+        // 表示されるため、取引先の現在の名称で拾うと表示名と検索結果が食い違う。
+        // 一致IDを先に全件引いて IN に並べる方式は、一致が多いと IN が際限なく長く
+        // なるため、tenant・論理削除を条件に含めたサブクエリで判定する。
+        Long legacyTenantId = tenantId == null ? null : legacyBpTenantId(tenantId);
+        wrapper.and(w -> {
+            w.like(Document::getCounterpartyNameSnapshot, name);
+            if (tenantId != null) {
+                w.or(w2 -> w2.eq(Document::getCounterpartyType, "CUSTOMER")
+                        .and(snapshotBlank())
+                        .apply("counterparty_id IN (SELECT id FROM m_customer"
+                                        + " WHERE tenant_id = {0} AND deleted_flag = 0"
+                                        + " AND company_name LIKE {1})",
+                                tenantId, "%" + name + "%"));
+            }
+            if (legacyTenantId != null) {
+                w.or(w2 -> w2.eq(Document::getCounterpartyType, "BP")
+                        .and(snapshotBlank())
+                        .apply("counterparty_id IN (SELECT id FROM m_bp_company"
+                                        + " WHERE tenant_id = {0} AND deleted_flag = 0"
+                                        + " AND legal_name LIKE {1})",
+                                legacyTenantId, "%" + name + "%"));
+            }
+        });
+    }
+
+    /** snapshot が未設定（NULL・空・空白のみ）であること。表示側の isBlank 判定と揃える。 */
+    private static java.util.function.Consumer<LambdaQueryWrapper<Document>> snapshotBlank() {
+        return w -> w.isNull(Document::getCounterpartyNameSnapshot)
+                .or().apply("TRIM(counterparty_name_snapshot) = ''");
     }
 
     public void applyDataScopeFilter(LambdaQueryWrapper<Document> wrapper) {

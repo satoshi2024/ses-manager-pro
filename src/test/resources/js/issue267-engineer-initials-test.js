@@ -23,7 +23,7 @@ const sandbox = {
     window: { location: { search: '' } },
     document: {},
     $,
-    SES: { i18n: { t: (key) => key, e: (g, v) => v }, escapeHtml: (s) => String(s) },
+    SES: { i18n: { t: (key) => key, e: (g, v) => v }, escapeHtml: (s) => String(s), util: { consumeNewActionParam: () => false } },
     Toast: { success() {}, error() {} },
     Swal: { fire: () => Promise.resolve({ isConfirmed: false }) },
     bootstrap: { Modal: { getOrCreateInstance: () => ({ show() {}, hide() {} }) } }

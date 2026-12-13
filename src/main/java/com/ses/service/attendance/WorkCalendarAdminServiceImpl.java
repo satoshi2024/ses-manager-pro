@@ -841,6 +841,26 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
                 organizations.put(unit.getId(), unit.getName());
             }
         }
+        // 法人の名前は代表組織の名前（対象の候補と同じ規則: ルート組織を優先。#303）。
+        // 無効化された後も一覧でどの法人か分かるよう、状態では絞らない。
+        Map<Long, String> legalEntities = new HashMap<>();
+        List<Long> legalEntityIds = calendars.stream().map(WorkCalendar::getLegalEntityId)
+                .filter(Objects::nonNull).distinct().toList();
+        if (!legalEntityIds.isEmpty()) {
+            Map<Long, OrganizationUnit> representative = new HashMap<>();
+            for (OrganizationUnit unit : organizationUnitMapper.selectList(
+                    new LambdaQueryWrapper<OrganizationUnit>()
+                            .in(OrganizationUnit::getLegalEntityId, legalEntityIds)
+                            .orderByAsc(OrganizationUnit::getParentId)
+                            .orderByAsc(OrganizationUnit::getCode)
+                            .orderByAsc(OrganizationUnit::getId))) {
+                OrganizationUnit current = representative.get(unit.getLegalEntityId());
+                if (current == null || (current.getParentId() != null && unit.getParentId() == null)) {
+                    representative.put(unit.getLegalEntityId(), unit);
+                }
+            }
+            representative.forEach((id, unit) -> legalEntities.put(id, unit.getName()));
+        }
         Map<Long, String> engineers = new HashMap<>();
         for (Long engineerId : calendars.stream().map(WorkCalendar::getEngineerId).filter(Objects::nonNull)
                 .distinct().toList()) {
@@ -859,6 +879,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
             dto.setId(calendar.getId());
             dto.setScopeType(scopeTypeOf(calendar));
             dto.setLegalEntityId(calendar.getLegalEntityId());
+            dto.setLegalEntityName(legalEntities.get(calendar.getLegalEntityId()));
             dto.setOrganizationId(calendar.getOrganizationId());
             dto.setOrganizationName(organizations.get(calendar.getOrganizationId()));
             dto.setEngineerId(calendar.getEngineerId());

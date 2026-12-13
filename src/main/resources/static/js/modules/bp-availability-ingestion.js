@@ -164,6 +164,9 @@
      * レビュー画面
      * ================================================================ */
     let currentJob = null;
+    // 所属BP候補の読込完了フラグ。読込前・読込失敗のまま確定/一時保存すると
+    // 保存済みの所属BPが（未設定）として黙って消えるため、完了まで止める。
+    let bpCompanyOptionsLoaded = false;
 
     function loadJob() {
         $.ajax({
@@ -176,6 +179,65 @@
         });
     }
 
+    // 所属BPの候補を読み込む（#292）。レビュー保存済みの選択を復元し、
+    // 未選択でも解析結果の会社名と一致するBP会社があれば自動で選択する。
+    // 一致しない場合は解析結果名をヒント表示し、黙って捨てない。
+    function loadBpCompanyOptions(data) {
+        bpCompanyOptionsLoaded = false;
+        $.ajax({
+            url: '/api/bp-availabilities/bp-company-options',
+            success: function (res) {
+                const sel = $('#rv-bpCompanyId');
+                sel.empty();
+                sel.append('<option value="">（未設定）</option>');
+                let selectedId = data.bpCompanyId != null ? String(data.bpCompanyId) : '';
+                let found = false;
+                const nameMatches = [];
+                (res.data || []).forEach(function (c) {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.name;
+                    sel.append(opt);
+                    if (selectedId && String(c.id) === selectedId) found = true;
+                    if (!selectedId && data.bpCompany && c.name === data.bpCompany) {
+                        nameMatches.push(c);
+                    }
+                });
+                // 同名のBP会社が複数ある場合は最後の一致を黙って選ばず、
+                // 未選択のままユーザーに選ばせる（下のヒント表示）。
+                if (nameMatches.length === 1) {
+                    selectedId = String(nameMatches[0].id);
+                    found = true;
+                }
+                if (selectedId && !found) {
+                    const opt = document.createElement('option');
+                    opt.value = selectedId;
+                    opt.textContent = data.bpCompany || ('BP会社ID: ' + selectedId);
+                    sel.append(opt);
+                }
+                sel.val(selectedId);
+                const hint = $('#rv-bpCompanyHint');
+                if (nameMatches.length > 1 && !sel.val()) {
+                    hint.text('解析結果の所属BP「' + data.bpCompany + '」と同名のBP会社が複数あります。所属BPを選んでください。')
+                        .removeClass('d-none');
+                } else if (data.bpCompany && !sel.val()) {
+                    hint.text('解析結果の所属BP「' + data.bpCompany + '」に一致するBP会社がありません。所属BPを選ぶか、未設定のまま確定してください。')
+                        .removeClass('d-none');
+                } else {
+                    hint.addClass('d-none').text('');
+                }
+                bpCompanyOptionsLoaded = true;
+            },
+            error: function () { Toast.error('BP会社一覧の取得に失敗しました。'); }
+        });
+    }
+
+    // 原本の種別は内部値（PASTE / 拡張子）をそのまま出さず、利用者向け文言にする（#299）。
+    function sourceTypeLabel(fileExt) {
+        if (!fileExt || fileExt === 'PASTE') return 'テキスト貼付';
+        return fileExt.toLowerCase() + 'ファイル';
+    }
+
     function populateForm(job) {
         let parsed = null;
         if (job.parsedJson) {
@@ -184,7 +246,7 @@
 
         const data = parsed && parsed.availability ? parsed.availability : (parsed || {});
         $('#rv-initialName').val(data.initialName || '');
-        $('#rv-bpCompany').val(data.bpCompany || '');
+        loadBpCompanyOptions(data);
         $('#rv-unitPrice').val(data.unitPrice || '');
         $('#rv-experienceYears').val(data.experienceYears || '');
         $('#rv-availableFrom').val(data.availableFrom || '');
@@ -192,7 +254,7 @@
         $('#rv-reviewNote').val(job.reviewNote || '');
         
         $('#rv-rawText').val(job.extractedText || '');
-        $('#rv-sourceType').text(job.fileExt || '');
+        $('#rv-sourceType').text(sourceTypeLabel(job.fileExt));
 
         if (parsed && parsed.warnings && parsed.warnings.length > 0) {
             $('#bpi-warnings').text(parsed.warnings.join(' / ')).removeClass('d-none');
@@ -215,6 +277,12 @@
         });
     }
 
+    function ensureBpCompanyOptionsLoaded() {
+        if (bpCompanyOptionsLoaded) return true;
+        Toast.error('所属BPの候補を読み込み中です。読み込み完了後に保存してください。');
+        return false;
+    }
+
     function collectReviewData() {
         const skills = [];
         $('.skill-row').each(function () {
@@ -225,7 +293,9 @@
         });
         return {
             initialName: $('#rv-initialName').val().trim() || null,
-            bpCompany: $('#rv-bpCompany').val().trim() || null,
+            bpCompanyId: parseInt($('#rv-bpCompanyId').val()) || null,
+            bpCompany: $('#rv-bpCompanyId').val()
+                ? $('#rv-bpCompanyId option:selected').text().trim() : null,
             unitPrice: parseFloat($('#rv-unitPrice').val()) || null,
             experienceYears: parseInt($('#rv-experienceYears').val()) || null,
             availableFrom: $('#rv-availableFrom').val() || null,
@@ -252,6 +322,7 @@
             });
 
             $('#btn-save-review').on('click', function () {
+                if (!ensureBpCompanyOptionsLoaded()) return;
                 const data = collectReviewData();
                 $.ajax({
                     url: '/api/bp-availability-ingestions/' + JOB_ID + '/review',
@@ -303,6 +374,7 @@
             });
 
             $('#btn-confirm').on('click', function () {
+                if (!ensureBpCompanyOptionsLoaded()) return;
                 const data = collectReviewData();
                 if (!data.initialName) { Toast.error('イニシャルは必須です。'); return; }
                 Swal.fire({ title: '確定', text: '外部要員在庫に登録します。よろしいですか？', icon: 'info',

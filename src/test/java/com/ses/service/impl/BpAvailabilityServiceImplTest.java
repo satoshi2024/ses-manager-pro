@@ -37,6 +37,8 @@ class BpAvailabilityServiceImplTest {
     @Mock private TenantAwareBatchRunner tenantAwareBatchRunner;
     @Mock private BpAvailabilityMapper baseMapper;
     @Mock private LegalEntityContextService legalEntityContextService;
+    @Mock private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+    @Mock private com.ses.service.security.DataScopeService dataScopeService;
 
     @InjectMocks
     private BpAvailabilityServiceImpl service;
@@ -46,12 +48,14 @@ class BpAvailabilityServiceImplTest {
         AccountingTenantContextHolder.setTenantId("default");
         ReflectionTestUtils.setField(service, "baseMapper", baseMapper);
         ReflectionTestUtils.setField(service, "legalEntityContextService", legalEntityContextService);
+        ReflectionTestUtils.setField(service, "dataScopeService", dataScopeService);
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
     }
 
     @AfterEach
     void tearDown() {
         AccountingTenantContextHolder.clear();
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -79,5 +83,264 @@ class BpAvailabilityServiceImplTest {
         assertTrue(availability.getRemarks().contains("元の備考"));
         assertTrue(availability.getRemarks().contains("スキル名の寄せ: 「Java17」→「Java」"));
         verify(engineerService).updateById(engineer);
+    }
+
+    private BpAvailability existingAvailability() {
+        BpAvailability existing = new BpAvailability();
+        existing.setId(1L);
+        existing.setTenantId("default");
+        existing.setLegalEntityId(1L);
+        existing.setStatus("提案可能");
+        existing.setInitialName("QA3-Q.A");
+        existing.setBpCompany("旧BP株式会社");
+        existing.setBpCompanyId(5L);
+        existing.setRemarks("元の備考");
+        return existing;
+    }
+
+    @Test
+    void update_所属BPをBP会社IDで変更でき会社名はマスタ名に揃う() {
+        // #291: 所属BPのある在庫が編集保存できなかった回帰テスト。
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
+        company.setId(9L);
+        company.setTenantId(1L);
+        company.setStatus("ACTIVE");
+        company.setLegalName("架空高原システム工房");
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(company);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setInitialName("QA3-Q.A");
+        update.setBpCompanyId(9L);
+        update.setBpCompany("画面表示名");
+        update.setRemarks(null);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(9L, existing.getBpCompanyId());
+        assertEquals("架空高原システム工房", existing.getBpCompany());
+        // 明示的に送られた null はクリアとして反映される
+        assertEquals(null, existing.getRemarks());
+    }
+
+    @Test
+    void update_所属BP未送信の部分更新では既存の所属を保持する() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setUnitPrice(650000L);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(5L, existing.getBpCompanyId());
+        assertEquals("旧BP株式会社", existing.getBpCompany());
+        assertEquals("元の備考", existing.getRemarks());
+    }
+
+    @Test
+    void update_所属BPの明示クリアで両方nullになる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(null);
+        update.setBpCompany(null);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(null, existing.getBpCompanyId());
+        assertEquals(null, existing.getBpCompany());
+    }
+
+    @Test
+    void update_会社名のみの自由入力は400になる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompany("架空高原システム工房");
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(400, e.getCode());
+        assertEquals("error.bpAvailability.bpCompanyRequired", e.getMessageKey());
+    }
+
+    private com.ses.entity.BpCompany bpCompany(long id, String status) {
+        com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
+        company.setId(id);
+        company.setTenantId(1L);
+        company.setStatus(status);
+        company.setLegalName("架空高原システム工房");
+        return company;
+    }
+
+    @Test
+    void update_他tenantのBP会社IDは404で名称も取り込まない() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        // 他tenantの会社は同一tenant検索では見つからない（selectById は使わない）
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(null);
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(9L);
+        update.setBpCompany("他tenantの会社名");
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(404, e.getCode());
+        assertEquals(5L, existing.getBpCompanyId());
+        assertEquals("旧BP株式会社", existing.getBpCompany());
+        verify(bpCompanyMapper, org.mockito.Mockito.never()).selectById(any());
+    }
+
+    @Test
+    void update_取引停止のBP会社へ変更は404になる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(bpCompany(9L, "SUSPENDED"));
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(9L);
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(404, e.getCode());
+        assertEquals(5L, existing.getBpCompanyId());
+    }
+
+    @Test
+    void update_営業範囲外のBP会社へ変更は404になる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        com.ses.entity.BpCompany company = bpCompany(9L, "ACTIVE");
+        company.setPrimarySalesUserId(99L);
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(company);
+        when(dataScopeService.isSalesDataScoped()).thenReturn(true);
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(new org.springframework.security.authentication
+                        .UsernamePasswordAuthenticationToken("42", null, java.util.List.of()));
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(9L);
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(404, e.getCode());
+        assertEquals(5L, existing.getBpCompanyId());
+    }
+
+    @Test
+    void update_未変更の所属BPは取引停止後でも保持して保存できる() {
+        // 候補に無い現在値（取引停止等）を画面が残して再送しても、他項目の編集を止めない。
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(5L);
+        update.setBpCompany("旧BP株式会社");
+        update.setUnitPrice(700000L);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(5L, existing.getBpCompanyId());
+        assertEquals("旧BP株式会社", existing.getBpCompany());
+        verify(bpCompanyMapper, org.mockito.Mockito.never()).selectByIdForTenant(any(), any());
+        verify(bpCompanyMapper, org.mockito.Mockito.never()).selectById(any());
+    }
+
+    @Test
+    void update_他法人の行は法人チェックで拒否される() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertCurrent(1L);
+
+        BpAvailability update = new BpAvailability();
+        update.setUnitPrice(700000L);
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(403, e.getCode());
+        verify(baseMapper, org.mockito.Mockito.never())
+                .updateByIdForTenant(any(), any(), any());
+    }
+
+    @Test
+    void update_promotedEngineerIdの付け替えは拒否され同一値の再送は許される() {
+        BpAvailability existing = existingAvailability();
+        existing.setStatus("要員化済");
+        existing.setPromotedEngineerId(50L);
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+
+        BpAvailability update = new BpAvailability();
+        update.setPromotedEngineerId(51L);
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(409, e.getCode());
+        assertEquals("error.bpAvailability.promotedEngineerIdReadOnly", e.getMessageKey());
+        assertEquals(50L, existing.getPromotedEngineerId());
+
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+        BpAvailability same = new BpAvailability();
+        same.setPromotedEngineerId(50L);
+        same.setStatus("要員化済");
+        assertTrue(service.updateForCurrentTenant(1L, same));
+        assertEquals(50L, existing.getPromotedEngineerId());
+    }
+
+    @Test
+    void update_reviewやpromoteを迂回するstatus遷移は拒否される() {
+        // 未確認→提案可能（review迂回）と提案可能→要員化済（promote迂回）、未知status。
+        for (String[] pair : new String[][]{
+                {"未確認", "提案可能"}, {"未確認", "却下"},
+                {"提案可能", "要員化済"}, {"提案可能", "未確認"},
+                {"要員化済", "提案可能"}, {"提案可能", "存在しない状態"}}) {
+            BpAvailability existing = existingAvailability();
+            existing.setStatus(pair[0]);
+            when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+            BpAvailability update = new BpAvailability();
+            update.setStatus(pair[1]);
+            com.ses.common.exception.BusinessException e =
+                    org.junit.jupiter.api.Assertions.assertThrows(
+                            com.ses.common.exception.BusinessException.class,
+                            () -> service.updateForCurrentTenant(1L, update),
+                            pair[0] + " -> " + pair[1]);
+            assertEquals(409, e.getCode());
+            assertEquals("error.bpAvailability.statusTransitionInvalid", e.getMessageKey());
+            assertEquals(pair[0], existing.getStatus());
+        }
+        verify(baseMapper, org.mockito.Mockito.never())
+                .updateByIdForTenant(any(), any(), any());
+    }
+
+    @Test
+    void update_正当なstatus遷移と同一statusの再送は保存できる() {
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+        for (String[] pair : new String[][]{
+                {"提案可能", "失効"}, {"失効", "提案可能"},
+                {"却下", "未確認"}, {"未確認", "未確認"}, {"要員化済", "要員化済"}}) {
+            BpAvailability existing = existingAvailability();
+            existing.setStatus(pair[0]);
+            when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+            BpAvailability update = new BpAvailability();
+            update.setStatus(pair[1]);
+            assertTrue(service.updateForCurrentTenant(1L, update), pair[0] + " -> " + pair[1]);
+            assertEquals(pair[1], existing.getStatus());
+        }
     }
 }

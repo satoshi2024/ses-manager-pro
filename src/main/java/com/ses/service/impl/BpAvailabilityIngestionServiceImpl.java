@@ -49,9 +49,13 @@ public class BpAvailabilityIngestionServiceImpl
     private final AiConfig aiConfig;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<BpAvailabilityIngestionService> selfProvider;
+    private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
 
     /** 継承した汎用saveも、取込jobを現在のsecurity contextへ束縛する。 */
     @Override
@@ -259,8 +263,15 @@ public class BpAvailabilityIngestionServiceImpl
 
         BpAvailability availability = new BpAvailability();
         availability.setInitialName(dto.getInitialName());
-        availability.setBpCompany(dto.getBpCompany());
-        availability.setBpCompanyId(dto.getBpCompanyId());
+        if (dto.getBpCompanyId() != null) {
+            // 選択されたBP会社が同一tenant・稼働中（候補APIと同じ条件）で実在するか
+            // 確認し、会社名はマスタの正式名に揃える（#292）。
+            // 他tenant・取引停止・営業範囲外の会社は存在を漏らさないよう一律404にする。
+            com.ses.entity.BpCompany company = requireAssociableBpCompany(
+                    dto.getBpCompanyId(), requireTenant());
+            availability.setBpCompany(company.getLegalName());
+            availability.setBpCompanyId(company.getId());
+        }
         
         try {
             availability.setSkillsJson(objectMapper.writeValueAsString(dto.getSkills()));
@@ -336,6 +347,40 @@ public class BpAvailabilityIngestionServiceImpl
             } else if (!java.util.Objects.equals(expectedLegalEntityId, job.getLegalEntityId())) {
                 throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
             }
+        }
+    }
+
+    /**
+     * 確定で関連付けるBP会社を解決する。候補API（bp-company-options）と同じく
+     * 同一tenant・ACTIVE・営業データスコープ内だけを許可し、それ以外は404にする。
+     * BpAvailabilityServiceImpl.requireAssociableBpCompany と同条件に保つこと。
+     */
+    private com.ses.entity.BpCompany requireAssociableBpCompany(Long bpCompanyId, String tenantId) {
+        Long legacyTenantId = legacyBpTenantId(tenantId);
+        com.ses.entity.BpCompany company = legacyTenantId == null
+                ? null : bpCompanyMapper.selectByIdForTenant(bpCompanyId, legacyTenantId);
+        if (company == null || !"ACTIVE".equals(company.getStatus())) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (dataScopeService != null && dataScopeService.isSalesDataScoped()) {
+            Long currentUserId = com.ses.common.util.SecurityUtils.currentUserId();
+            if (currentUserId == null
+                    || !java.util.Objects.equals(company.getPrimarySalesUserId(), currentUserId)) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+        }
+        return company;
+    }
+
+    /** BP会社のtenant_idは数値（legacy）。DocumentServiceImpl.legacyBpTenantId と同じ対応付け。 */
+    private Long legacyBpTenantId(String tenantId) {
+        if ("default".equals(tenantId)) {
+            return 1L;
+        }
+        try {
+            return Long.valueOf(tenantId);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

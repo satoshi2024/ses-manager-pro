@@ -45,9 +45,16 @@ $(document).ready(function() {
         }
 
         loadContracts();
+        // #320: ヘッダー「契約を作成」から来たら作成モーダルを開く（選択肢読込後）
+        if (SES.util.consumeNewActionParam()) {
+            openNewContract();
+        }
     }).catch(err => {
         console.error("Failed to load options", err);
         loadContracts();
+        if (SES.util.consumeNewActionParam()) {
+            openNewContract();
+        }
     });
 });
 

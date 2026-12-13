@@ -163,6 +163,13 @@ $(document).ready(function() {
     // 候補者「入社」→エンジニア変換連携: 候補者IDだけがクエリで渡され、
     // 氏名・経歴サマリはAPIから取得して補完する（#223。自動保存はしない。要件3.2）。
     applyCandidateConversionPrefill();
+
+    // #320: ヘッダー「要員を登録」から来たら登録モーダルを開く
+    // （候補者変換のprefillがあるときはそちらが開くため二重に開かない）
+    if (SES.util.consumeNewActionParam()
+            && !new URLSearchParams(window.location.search).get('prefillCandidateId')) {
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('engineerModal')).show();
+    }
 });
 
 function applyCandidateConversionPrefill() {

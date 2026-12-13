@@ -316,8 +316,10 @@ class OrganizationServiceEpochLockOrderTest {
 
     private static OrganizationUnit unit(long id, Long parentId) {
         OrganizationUnit unit = OrganizationUnit.builder().code("ORG-" + id).name("組織" + id).type("部")
-                .parentId(parentId).validFrom(VALID_FROM).status("有効").version(0).build();
+                .validFrom(VALID_FROM).status("有効").version(0).build();
         unit.setId(id);
+        // builderではALWAYS列の出現記録が付かず親付替が「未送信」として現在値へ戻るため、setterで記録する。
+        unit.setParentId(parentId);
         return unit;
     }
 

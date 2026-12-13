@@ -1,5 +1,6 @@
 package com.ses.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
@@ -80,4 +81,8 @@ public class AssetAssignment extends BaseEntity {
      * 登録者ユーザーID
      */
     private Long createdBy;
+
+    /** 貸与先の表示名（氏名）。画面表示用に解決して詰める非永続項目（#297）。 */
+    @TableField(exist = false)
+    private String assigneeName;
 }

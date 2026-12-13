@@ -92,4 +92,12 @@ public class AssetInventoryItem implements Serializable {
      */
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updatedAt;
+
+    /** 資産タグ。棚卸し画面表示用に解決して詰める非永続項目（#297）。 */
+    @TableField(exist = false)
+    private String assetTag;
+
+    /** 資産名称。棚卸し画面表示用に解決して詰める非永続項目（#297）。 */
+    @TableField(exist = false)
+    private String assetName;
 }

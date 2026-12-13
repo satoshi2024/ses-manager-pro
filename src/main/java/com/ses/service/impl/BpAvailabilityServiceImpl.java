@@ -25,14 +25,31 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper, BpAvailability> implements BpAvailabilityService {
 
+    /**
+     * 汎用PUT（編集保存）で許可するstatus遷移。未確認→提案可能/却下はreview専用、
+     * 提案可能→要員化済はpromote専用であり、汎用PUTでは迂回できない。
+     * 同一statusの再送（編集画面は常時statusを送る）は遷移として扱わない。
+     */
+    private static final java.util.Map<String, java.util.Set<String>> ALLOWED_GENERIC_STATUS_TRANSITIONS =
+            java.util.Map.of(
+                    "未確認", java.util.Set.of(),
+                    "提案可能", java.util.Set.of("失効"),
+                    "失効", java.util.Set.of("提案可能"),
+                    "却下", java.util.Set.of("未確認"),
+                    "要員化済", java.util.Set.of());
+
     private final EngineerService engineerService;
     private final EngineerSkillService engineerSkillService;
     private final SkillTagResolver skillTagResolver;
     private final ObjectMapper objectMapper;
     private final TenantAwareBatchRunner tenantAwareBatchRunner;
+    private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -74,14 +91,74 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
         if (existing == null) {
             return false;
         }
+        // 法人境界: review/promote と同じく現在法人の行だけを更新できる。
+        // 法人未設定の旧行も fail-closed（review/promote と同じ扱い）。
+        if (legalEntityContextService != null) {
+            if (existing.getLegalEntityId() == null) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
+            }
+            legalEntityContextService.assertCurrent(existing.getLegalEntityId());
+            if (availability.getLegalEntityId() != null) {
+                legalEntityContextService.assertSame(
+                        existing.getLegalEntityId(), availability.getLegalEntityId());
+            }
+        }
+        // promotedEngineerId は promote 専用。汎用PUTで付け替え・新規設定はできない
+        // （編集画面はこの項目を送らない。同一値の再送だけは冪等として許す）。
+        if (availability.getPromotedEngineerId() != null
+                && !availability.getPromotedEngineerId().equals(existing.getPromotedEngineerId())) {
+            throw BusinessException.of(409, "error.bpAvailability.promotedEngineerIdReadOnly");
+        }
+        // status は正当な遷移だけを許可する（review/promote の迂回防止）。
+        if (availability.getStatus() != null
+                && !availability.getStatus().equals(existing.getStatus())) {
+            java.util.Set<String> allowed = ALLOWED_GENERIC_STATUS_TRANSITIONS
+                    .getOrDefault(existing.getStatus(), java.util.Set.of());
+            if (!allowed.contains(availability.getStatus())) {
+                throw BusinessException.of(409, "error.bpAvailability.statusTransitionInvalid");
+            }
+        }
         if (availability.getInitialName() != null) existing.setInitialName(availability.getInitialName());
-        if (availability.getSkillsJson() != null) existing.setSkillsJson(availability.getSkillsJson());
-        if (availability.getUnitPrice() != null) existing.setUnitPrice(availability.getUnitPrice());
-        if (availability.getAvailableFrom() != null) existing.setAvailableFrom(availability.getAvailableFrom());
-        if (availability.getExperienceYears() != null) existing.setExperienceYears(availability.getExperienceYears());
+        // 空にできる項目は「明示的に送られた場合だけ」反映する（未送信の部分更新で消さない）。
+        java.util.Set<String> present = availability.getPresentAlwaysFields();
+        if (present.contains("skillsJson")) existing.setSkillsJson(availability.getSkillsJson());
+        if (present.contains("unitPrice")) existing.setUnitPrice(availability.getUnitPrice());
+        if (present.contains("availableFrom")) existing.setAvailableFrom(availability.getAvailableFrom());
+        if (present.contains("experienceYears")) existing.setExperienceYears(availability.getExperienceYears());
         if (availability.getStatus() != null) existing.setStatus(availability.getStatus());
-        if (availability.getPromotedEngineerId() != null) existing.setPromotedEngineerId(availability.getPromotedEngineerId());
-        if (availability.getRemarks() != null) existing.setRemarks(availability.getRemarks());
+        // promotedEngineerId はここでは反映しない（promote専用・上記で検証済み）。
+        if (present.contains("remarks")) existing.setRemarks(availability.getRemarks());
+        // 所属BP（#291）: 従来は更新対象に含まれず、画面が会社名だけ送るため全件保存できなかった。
+        // 新規・変更のBP会社IDは同一tenant・稼働中（候補APIと同じ条件）で実在確認し、
+        // 会社名はマスタの正式名に揃える。他tenant・取引停止・営業範囲外の会社は
+        // 存在を漏らさないよう一律404にする。
+        // 未変更のID（取引停止後に編集保存する等）は再検証せず現在値を保持し、
+        // マスタ名の再解決もしない（他tenant名称の取り込み防止）。
+        // IDなしで会社名だけの場合は自由入力として拒否し、両方 null の明示送信はクリアとして扱う。
+        if (present.contains("bpCompany") || present.contains("bpCompanyId")) {
+            if (availability.getBpCompanyId() != null) {
+                if (availability.getBpCompanyId().equals(existing.getBpCompanyId())) {
+                    if (existing.getBpCompany() == null || existing.getBpCompany().isBlank()) {
+                        // IDのみで名称が無い旧データは、同一tenantの場合だけ名称を補う。
+                        com.ses.entity.BpCompany company = findBpCompanyInTenant(
+                                availability.getBpCompanyId(), tenantId);
+                        if (company != null) {
+                            existing.setBpCompany(company.getLegalName());
+                        }
+                    }
+                } else {
+                    com.ses.entity.BpCompany company = requireAssociableBpCompany(
+                            availability.getBpCompanyId(), tenantId);
+                    existing.setBpCompanyId(company.getId());
+                    existing.setBpCompany(company.getLegalName());
+                }
+            } else if (availability.getBpCompany() != null && !availability.getBpCompany().isBlank()) {
+                throw BusinessException.of(400, "error.bpAvailability.bpCompanyRequired");
+            } else {
+                existing.setBpCompanyId(null);
+                existing.setBpCompany(null);
+            }
+        }
         existing.setTenantId(tenantId);
         return baseMapper.updateByIdForTenant(id, tenantId, existing) > 0;
     }
@@ -243,6 +320,45 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
                 throw BusinessException.of(404, "error.bpAvailability.notFound");
             }
             throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
+        }
+    }
+
+    /**
+     * 新規・変更で関連付けるBP会社を解決する。候補API（bp-company-options）と同じく
+     * 同一tenant・ACTIVE・営業データスコープ内だけを許可し、それ以外は404にする。
+     */
+    private com.ses.entity.BpCompany requireAssociableBpCompany(Long bpCompanyId, String tenantId) {
+        com.ses.entity.BpCompany company = findBpCompanyInTenant(bpCompanyId, tenantId);
+        if (company == null || !"ACTIVE".equals(company.getStatus())) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (dataScopeService != null && dataScopeService.isSalesDataScoped()) {
+            Long currentUserId = com.ses.common.util.SecurityUtils.currentUserId();
+            if (currentUserId == null
+                    || !java.util.Objects.equals(company.getPrimarySalesUserId(), currentUserId)) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+        }
+        return company;
+    }
+
+    /** BP会社のtenant_idは数値（legacy）。DocumentServiceImpl.legacyBpTenantId と同じ対応付け。 */
+    private com.ses.entity.BpCompany findBpCompanyInTenant(Long bpCompanyId, String tenantId) {
+        Long legacyTenantId = legacyBpTenantId(tenantId);
+        if (legacyTenantId == null) {
+            return null;
+        }
+        return bpCompanyMapper.selectByIdForTenant(bpCompanyId, legacyTenantId);
+    }
+
+    private Long legacyBpTenantId(String tenantId) {
+        if ("default".equals(tenantId)) {
+            return 1L;
+        }
+        try {
+            return Long.valueOf(tenantId);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

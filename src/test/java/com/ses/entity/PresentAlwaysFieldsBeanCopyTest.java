@@ -27,6 +27,8 @@ class PresentAlwaysFieldsBeanCopyTest {
                 () -> Engineer.class.getMethod("setPresentAlwaysFields", java.util.Set.class));
         assertThrows(NoSuchMethodException.class,
                 () -> Quotation.class.getMethod("setPresentAlwaysFields", java.util.Set.class));
+        assertThrows(NoSuchMethodException.class,
+                () -> Asset.class.getMethod("setPresentAlwaysFields", java.util.Set.class));
     }
 
     @Test
@@ -69,5 +71,18 @@ class PresentAlwaysFieldsBeanCopyTest {
         assertEquals("備考", dto.getRemarks());
         assertDoesNotThrow(() -> dto.setRemarks(null));
         assertTrue(dto.getPresentAlwaysFields().contains("remarks"));
+    }
+
+    @Test
+    void 資産へのコピーで例外にならず出現記録も壊れない() {
+        Asset source = new Asset();
+        source.setAssetName("コピー検証端末");
+        source.setPurchasePrice(new BigDecimal("150000"));
+
+        Asset copy = new Asset();
+        assertDoesNotThrow(() -> BeanUtils.copyProperties(source, copy));
+        assertEquals("コピー検証端末", copy.getAssetName());
+        assertDoesNotThrow(() -> copy.setPurchasePrice(null));
+        assertTrue(copy.getPresentAlwaysFields().contains("purchasePrice"));
     }
 }

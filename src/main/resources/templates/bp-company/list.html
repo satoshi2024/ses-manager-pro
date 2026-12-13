@@ -96,6 +96,7 @@
                 <div class="modal-body">
                     <form id="bpCompanyForm">
                         <input type="hidden" id="bpCompanyIdHidden">
+                        <input type="hidden" id="bpCompanyVersionHidden">
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label small">正式名称 <span class="text-danger">*</span></label>
@@ -113,15 +114,16 @@
                                     <option value="CORPORATE">法人</option>
                                     <option value="INDIVIDUAL">個人事業主</option>
                                     <option value="FREELANCE">フリーランス</option>
+                                    <option value="PROVISIONAL" id="formEntityTypeProvisional" hidden>仮登録 (未移行)</option>
                                 </select>
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small">法人番号</label>
-                                <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formCorporateNumber" maxlength="13" placeholder="13桁数字">
+                                <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formCorporateNumber" maxlength="13" inputmode="numeric" autocomplete="off" placeholder="13桁数字">
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label small">適格請求書登録番号</label>
-                                <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formInvoiceRegistrationNumber" maxlength="14" placeholder="T+13桁">
+                                <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formInvoiceRegistrationNumber" maxlength="14" autocomplete="off" placeholder="T+13桁">
                             </div>
                         </div>
                         <div class="row g-3 mb-3">

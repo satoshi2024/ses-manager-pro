@@ -36,6 +36,8 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
     private final ApprovalRequestMapper approvalRequestMapper;
     private final LifecycleTaskMapper lifecycleTaskMapper;
     private final LifecycleCaseMapper lifecycleCaseMapper;
+    private final AssetAssigneeValidator assetAssigneeValidator;
+    private final AssetAssigneeNameResolver assigneeNameResolver;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -50,9 +52,8 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
         if (assetId == null) {
             throw new BusinessException("対象資産IDは必須です。");
         }
-        if (!StringUtils.hasText(assigneeType) || assigneeId == null) {
-            throw new BusinessException("貸与先区分および貸与先IDは必須です。");
-        }
+        // 存在しない要員・ユーザー（他tenant含む）への貸与を拒否する（#293）。
+        assigneeType = assetAssigneeValidator.validateAndNormalize(assigneeType, assigneeId);
         if (startDate == null) {
             startDate = LocalDate.now();
         }
@@ -113,7 +114,7 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
                 "IN_STOCK",
                 "ASSIGNED",
                 handoverEvidenceDocId,
-                "資産を貸与しました（貸与先: " + assigneeType + "#" + assigneeId + ", 開始日: " + startDate + "）",
+                "資産を貸与しました（貸与先: " + assigneeDisplayName(assigneeType, assigneeId) + ", 開始日: " + startDate + "）",
                 note
         );
 
@@ -296,10 +297,32 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
 
     @Override
     public List<AssetAssignment> getAssignmentHistoryByAssetId(Long assetId) {
-        return assetAssignmentMapper.selectList(new LambdaQueryWrapper<AssetAssignment>()
+        List<AssetAssignment> history = assetAssignmentMapper.selectList(new LambdaQueryWrapper<AssetAssignment>()
                 .eq(AssetAssignment::getAssetId, assetId)
                 .orderByDesc(AssetAssignment::getStartDate)
                 .orderByDesc(AssetAssignment::getId));
+        populateAssigneeNames(history);
+        return history;
+    }
+
+    /** 貸与先の表示名を詰める（#297。他tenantの氏名は出さない）。 */
+    private void populateAssigneeNames(List<AssetAssignment> assignments) {
+        java.util.Set<AssetAssigneeNameResolver.AssigneeKey> keys = new java.util.HashSet<>();
+        for (AssetAssignment assignment : assignments) {
+            keys.add(new AssetAssigneeNameResolver.AssigneeKey(
+                    assignment.getAssigneeType(), assignment.getAssigneeId()));
+        }
+        java.util.Map<AssetAssigneeNameResolver.AssigneeKey, String> names =
+                assigneeNameResolver.resolveAll(keys);
+        for (AssetAssignment assignment : assignments) {
+            assignment.setAssigneeName(names.get(new AssetAssigneeNameResolver.AssigneeKey(
+                    assignment.getAssigneeType(), assignment.getAssigneeId())));
+        }
+    }
+
+    private String assigneeDisplayName(String assigneeType, Long assigneeId) {
+        String name = assigneeNameResolver.resolve(assigneeType, assigneeId);
+        return name != null ? name : AssetAssigneeNameResolver.typeLabel(assigneeType);
     }
 
     @Override
@@ -316,7 +339,9 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
             wrapper.eq(AssetAssignment::getStatus, status);
         }
         wrapper.orderByDesc(AssetAssignment::getId);
-        return assetAssignmentMapper.selectPage(pageable, wrapper);
+        IPage<AssetAssignment> result = assetAssignmentMapper.selectPage(pageable, wrapper);
+        populateAssigneeNames(result.getRecords());
+        return result;
     }
 
     /** 貸与履歴は返却・移管の監査証跡であり、終端状態を含め論理削除しない。 */

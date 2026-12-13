@@ -34,19 +34,22 @@ public class ExternalAccountApiController {
     private final ExternalAccountService externalAccountService;
     private final AssetScopeService assetScopeService;
     private final SysUserMapper sysUserMapper;
+    private final com.ses.service.impl.AssetAssigneeNameResolver assigneeNameResolver;
 
     @GetMapping("/pending-revocations")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
     public ApiResult<List<ExternalAccountReferenceDto>> pendingRevocations() {
-        return ApiResult.success(externalAccountService.pendingRevocations().stream()
-                .map(ExternalAccountReferenceDto::forPendingRevocation).toList());
+        java.util.List<ExternalAccountReferenceDto> dtos = externalAccountService.pendingRevocations().stream()
+                .map(ExternalAccountReferenceDto::forPendingRevocation).toList();
+        populateAssigneeNames(dtos);
+        return ApiResult.success(dtos);
     }
 
     @PostMapping("/{id}/re-request-revoke")
     @PreAuthorize("hasRole('管理者')")
     public ApiResult<ExternalAccountReferenceDto> reRequestRevoke(@PathVariable Long id) {
-        return ApiResult.success(ExternalAccountReferenceDto.forPendingRevocation(
-                externalAccountService.reRequestUnknownRevoke(id, SecurityUtils.currentUserId())));
+        return ApiResult.success(withAssigneeName(ExternalAccountReferenceDto.forPendingRevocation(
+                externalAccountService.reRequestUnknownRevoke(id, SecurityUtils.currentUserId()))));
     }
 
     @GetMapping
@@ -75,7 +78,7 @@ public class ExternalAccountApiController {
                 req.getPermissionLevel(),
                 currentUserId
         );
-        return ApiResult.success(ExternalAccountReferenceDto.from(registered));
+        return ApiResult.success(withAssigneeName(ExternalAccountReferenceDto.from(registered)));
     }
 
     @PutMapping("/{id}")
@@ -88,7 +91,7 @@ public class ExternalAccountApiController {
                 req.getPermissionLevel(),
                 currentUserId
         );
-        return ApiResult.success(ExternalAccountReferenceDto.from(updated));
+        return ApiResult.success(withAssigneeName(ExternalAccountReferenceDto.from(updated)));
     }
 
     @PostMapping("/{id}/confirm-revoke")
@@ -108,7 +111,7 @@ public class ExternalAccountApiController {
         // principalをsys_user.idへ解決できない場合はサービス側で拒否する。SYSTEMへの降格は禁止。
         ExternalAccountReference confirmed = externalAccountService.confirmRevokeManually(
                 id, currentUserId, correlationId, idempotencyKey);
-        return ApiResult.success(ExternalAccountReferenceDto.from(confirmed));
+        return ApiResult.success(withAssigneeName(ExternalAccountReferenceDto.from(confirmed)));
     }
 
     @GetMapping(value = "/export.csv", produces = "text/csv;charset=UTF-8")
@@ -140,8 +143,31 @@ public class ExternalAccountApiController {
 
     private IPage<ExternalAccountReferenceDto> toDtoPage(IPage<ExternalAccountReference> source) {
         Page<ExternalAccountReferenceDto> page = new Page<>(source.getCurrent(), source.getSize(), source.getTotal());
-        page.setRecords(source.getRecords().stream().map(ExternalAccountReferenceDto::from).toList());
+        java.util.List<ExternalAccountReferenceDto> dtos =
+                source.getRecords().stream().map(ExternalAccountReferenceDto::from).toList();
+        populateAssigneeNames(dtos);
+        page.setRecords(dtos);
         return page;
+    }
+
+    /** 紐付け先の表示名を詰める（#297。他tenantの氏名は出さない）。 */
+    private void populateAssigneeNames(java.util.List<ExternalAccountReferenceDto> dtos) {
+        java.util.Set<com.ses.service.impl.AssetAssigneeNameResolver.AssigneeKey> keys = new java.util.HashSet<>();
+        for (ExternalAccountReferenceDto dto : dtos) {
+            keys.add(new com.ses.service.impl.AssetAssigneeNameResolver.AssigneeKey(
+                    dto.getAssigneeType(), dto.getAssigneeId()));
+        }
+        java.util.Map<com.ses.service.impl.AssetAssigneeNameResolver.AssigneeKey, String> names =
+                assigneeNameResolver.resolveAll(keys);
+        for (ExternalAccountReferenceDto dto : dtos) {
+            dto.setAssigneeName(names.get(new com.ses.service.impl.AssetAssigneeNameResolver.AssigneeKey(
+                    dto.getAssigneeType(), dto.getAssigneeId())));
+        }
+    }
+
+    private ExternalAccountReferenceDto withAssigneeName(ExternalAccountReferenceDto dto) {
+        populateAssigneeNames(java.util.List.of(dto));
+        return dto;
     }
 
     @GetMapping("/systems")

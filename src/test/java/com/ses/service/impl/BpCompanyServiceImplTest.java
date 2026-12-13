@@ -7,6 +7,7 @@ import com.ses.entity.BpBankAccount;
 import com.ses.entity.BpCompany;
 import com.ses.entity.BpTerms;
 import com.ses.mapper.BpBankAccountMapper;
+import com.ses.mapper.BpCompanyMapper;
 import com.ses.service.BpCompanyService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,9 @@ class BpCompanyServiceImplTest {
 
     @Autowired
     private BpBankAccountMapper bpBankAccountMapper;
+
+    @Autowired
+    private BpCompanyMapper bpCompanyMapper;
 
     @Test
     @DisplayName("BP会社の作成・取得とcomplianceApplicabilityがnullの時『未確認』であることの検証")
@@ -202,6 +206,25 @@ class BpCompanyServiceImplTest {
     }
 
     @Test
+    @DisplayName("tenant指定検索はSQL側でtenantを絞り、取得上限で他tenantに押し出されないこと")
+    void searchBpCompanies_tenant条件はSQL側で適用される() {
+        String keyword = "tenant絞込テスト会社";
+        BpCompany otherTenant = BpCompany.builder().tenantId(2L)
+                .legalName(keyword + "他").entityType("CORPORATE").status("ACTIVE").build();
+        BpCompany ownTenant = BpCompany.builder().tenantId(1L)
+                .legalName(keyword + "自").entityType("CORPORATE").status("ACTIVE").build();
+        bpCompanyService.createBpCompany(otherTenant);
+        bpCompanyService.createBpCompany(ownTenant);
+
+        // 上限1件でも自tenantの会社が返る（取得後filterでは他tenantが先に来て消える）。
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<BpCompanyDto> page =
+                bpCompanyService.searchBpCompanies(keyword, null, "ACTIVE", 1, 1, 1L);
+        assertEquals(1, page.getRecords().size());
+        assertEquals(ownTenant.getId(), page.getRecords().get(0).getId());
+        assertEquals(1L, page.getRecords().get(0).getTenantId());
+    }
+
+    @Test
     @DisplayName("無期限支払条件（effectiveTo=null）を複数件や重複で検証できること（LocalDate.MAX 回避）")
     void addTerms_openEndedEffectiveTo_succeedsAndDetectsOverlap() {
         BpCompany company = BpCompany.builder()
@@ -236,5 +259,205 @@ class BpCompanyServiceImplTest {
                 com.ses.common.exception.BusinessException.class,
                 () -> bpCompanyService.addTerms(company.getId(), overlapping));
         assertEquals(409, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("重複候補は正規化名称・法人番号・登録番号で同一テナント内だけ警告する（#317）")
+    void findDuplicateCandidates_matchesNameAndNumbersWithinTenant() {
+        BpCompany existing = BpCompany.builder()
+                .tenantId(1L)
+                .legalName("重複テスト株式会社")
+                .entityType("CORPORATE")
+                .corporateNumber("1234567890123")
+                .invoiceRegistrationNumber("T1234567890123")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(existing);
+
+        BpCompany otherTenant = BpCompany.builder()
+                .tenantId(2L)
+                .legalName("重複テスト株式会社")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(otherTenant);
+
+        // 法人格表記のゆらぎ（株式会社の有無）でも同名として候補になる
+        var byName = bpCompanyService.findDuplicateCandidates("重複テスト", null, null, null);
+        assertEquals(1, byName.size());
+        assertEquals(existing.getId(), byName.get(0).getId());
+        assertTrue(byName.get(0).getMatchedBy().contains("NAME"));
+
+        var byCorporate = bpCompanyService.findDuplicateCandidates(
+                "別会社", "1234567890123", null, null);
+        assertEquals(1, byCorporate.size());
+        assertTrue(byCorporate.get(0).getMatchedBy().contains("CORPORATE_NUMBER"));
+
+        var byInvoice = bpCompanyService.findDuplicateCandidates(
+                "別会社", null, "t1234567890123", null);
+        assertEquals(1, byInvoice.size());
+        assertTrue(byInvoice.get(0).getMatchedBy().contains("INVOICE_NUMBER"));
+
+        // 自分自身は除外でき、一致がなければ空
+        assertTrue(bpCompanyService.findDuplicateCandidates(
+                "重複テスト株式会社", null, null, existing.getId()).isEmpty());
+        assertTrue(bpCompanyService.findDuplicateCandidates(
+                "存在しない会社", "9999999999999", null, null).isEmpty());
+    }
+
+    @Test
+    @DisplayName("取引停止から取引中へ戻すと停止理由・期間・承認者が消える（#314）")
+    void resumeFromSuspended_clearsSuspensionFields() {
+        BpCompany company = BpCompany.builder()
+                .legalName("取引再開テストBP")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        BpCompany suspend = new BpCompany();
+        suspend.setId(company.getId());
+        suspend.setStatus("SUSPENDED");
+        suspend.setSuspensionReason("支払遅延のため");
+        suspend.setSuspensionStartDate(LocalDate.of(2026, 12, 1));
+        suspend.setSuspensionEndDate(LocalDate.of(2026, 12, 31));
+        suspend.setSuspensionApprovedBy(10L);
+        suspend.setVersion(bpCompanyService.getBpCompanyDetail(company.getId()).getVersion());
+        BpCompany suspended = bpCompanyService.updateBpCompany(suspend);
+        assertEquals("SUSPENDED", suspended.getStatus());
+        assertEquals("支払遅延のため", suspended.getSuspensionReason());
+
+        BpCompany resume = new BpCompany();
+        resume.setId(company.getId());
+        resume.setStatus("ACTIVE");
+        resume.setVersion(suspended.getVersion());
+        BpCompany resumed = bpCompanyService.updateBpCompany(resume);
+        assertEquals("ACTIVE", resumed.getStatus());
+        assertNull(resumed.getSuspensionReason());
+        assertNull(resumed.getSuspensionStartDate());
+        assertNull(resumed.getSuspensionEndDate());
+        assertNull(resumed.getSuspensionApprovedBy());
+    }
+
+    @Test
+    @DisplayName("仮BPの名称変更で正規化名称が同期し、旧名称では重複候補にならない")
+    void provisionalRename_syncsNormalizedName() {
+        BpCompany provisional = BpCompany.builder()
+                .legalName("仮同期テスト株式会社")
+                .entityType("PROVISIONAL")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(provisional);
+        assertEquals("仮同期テスト", bpCompanyService.getById(provisional.getId()).getNormalizedName());
+
+        BpCompany rename = new BpCompany();
+        rename.setId(provisional.getId());
+        rename.setLegalName("仮同期改名株式会社");
+        rename.setEntityType("PROVISIONAL");
+        rename.setVersion(bpCompanyService.getBpCompanyDetail(provisional.getId()).getVersion());
+        BpCompany renamed = bpCompanyService.updateBpCompany(rename);
+        assertEquals("仮同期改名", renamed.getNormalizedName());
+
+        assertEquals(1, bpCompanyService.findDuplicateCandidates("仮同期改名", null, null, null).size());
+        assertTrue(bpCompanyService.findDuplicateCandidates("仮同期テスト", null, null, null).isEmpty());
+    }
+
+    @Test
+    @DisplayName("仮BPは正規化名称が重なる作成・改名を409で拒否する")
+    void provisionalNormalizedNameCollision_rejected() {
+        BpCompany first = BpCompany.builder()
+                .legalName("仮衝突テスト株式会社")
+                .entityType("PROVISIONAL")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(first);
+
+        BpCompany duplicate = BpCompany.builder()
+                .legalName("仮衝突テスト")
+                .entityType("PROVISIONAL")
+                .status("ACTIVE")
+                .build();
+        com.ses.common.exception.BusinessException createEx = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.createBpCompany(duplicate));
+        assertEquals(409, createEx.getCode());
+
+        BpCompany other = BpCompany.builder()
+                .legalName("仮衝突別会社株式会社")
+                .entityType("PROVISIONAL")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(other);
+        BpCompany rename = new BpCompany();
+        rename.setId(other.getId());
+        rename.setLegalName("仮衝突テスト株式会社");
+        rename.setEntityType("PROVISIONAL");
+        rename.setVersion(bpCompanyService.getBpCompanyDetail(other.getId()).getVersion());
+        com.ses.common.exception.BusinessException renameEx = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.updateBpCompany(rename));
+        assertEquals(409, renameEx.getCode());
+    }
+
+    @Test
+    @DisplayName("重複候補は空白入り正式名称と全角保存の法人番号もSQL絞り込みで拾う")
+    void findDuplicateCandidates_matchesSpacedNameAndFullWidthNumber() {
+        BpCompany spaced = BpCompany.builder()
+                .tenantId(1L)
+                .legalName("空白 候補 株式会社")
+                .entityType("CORPORATE")
+                .corporateNumber("９８７６５４３２１０９８７")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(spaced);
+
+        var byName = bpCompanyService.findDuplicateCandidates("空白候補", null, null, null);
+        assertEquals(1, byName.size());
+        assertEquals(spaced.getId(), byName.get(0).getId());
+        assertTrue(byName.get(0).getMatchedBy().contains("NAME"));
+
+        var byCorporate = bpCompanyService.findDuplicateCandidates(
+                "別会社", "9876543210987", null, null);
+        assertEquals(1, byCorporate.size());
+        assertTrue(byCorporate.get(0).getMatchedBy().contains("CORPORATE_NUMBER"));
+    }
+
+    @Test
+    @DisplayName("不存在BP会社への条件・口座追加と子リソース読取は範囲OFFでも404（孤児行防止）")
+    void childResourcesRejectMissingCompany() {
+        Long missingId = 987654321L;
+        BpTerms terms = BpTerms.builder()
+                .effectiveFrom(LocalDate.of(2026, 1, 1))
+                .closingDay(31).paymentMonthOffset(1).paymentDay(30).maxPaymentDays(60)
+                .build();
+        assertEquals(404, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.addTerms(missingId, terms)).getCode());
+        assertEquals(404, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.addBankAccount(missingId, "銀行", "支店", "ORDINARY",
+                        "1234567", "名義", LocalDate.now(), null)).getCode());
+        assertEquals(404, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.getBankAccounts(missingId)).getCode());
+        assertEquals(404, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.getActiveTermsAsOf(missingId, LocalDate.now())).getCode());
+    }
+
+    @Test
+    @DisplayName("重複候補は保存済みnormalized_name一致だけでもNAME候補になる（正式名称とずれる旧データ）")
+    void findDuplicateCandidates_matchesStoredNormalizedName() {
+        BpCompany provisional = BpCompany.builder()
+                .legalName("旧表記テスト株式会社")
+                .entityType("PROVISIONAL")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(provisional);
+        // 旧データ等で normalized_name が正式名称の再正規化結果とずれている状態を作る
+        BpCompany stored = bpCompanyMapper.selectById(provisional.getId());
+        stored.setNormalizedName("別名キー");
+        bpCompanyMapper.updateById(stored);
+
+        var candidates = bpCompanyService.findDuplicateCandidates("別名キー", null, null, null);
+        assertEquals(1, candidates.size());
+        assertEquals(provisional.getId(), candidates.get(0).getId());
+        assertTrue(candidates.get(0).getMatchedBy().contains("NAME"));
     }
 }

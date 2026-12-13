@@ -3,8 +3,11 @@ package com.ses.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.common.exception.BusinessException;
+import com.ses.entity.BpCompany;
 import com.ses.entity.EngineerBpAffiliation;
 import com.ses.mapper.EngineerBpAffiliationMapper;
+import com.ses.mapper.EngineerMapper;
+import com.ses.service.BpCompanyService;
 import com.ses.service.EngineerBpAffiliationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -17,6 +20,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class EngineerBpAffiliationServiceImpl extends ServiceImpl<EngineerBpAffiliationMapper, EngineerBpAffiliation> implements EngineerBpAffiliationService {
 
+    private final EngineerMapper engineerMapper;
+    private final BpCompanyService bpCompanyService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public EngineerBpAffiliation assignBpAffiliation(Long engineerId, Long bpCompanyId, LocalDate validFrom, LocalDate validTo) {
@@ -28,6 +34,18 @@ public class EngineerBpAffiliationServiceImpl extends ServiceImpl<EngineerBpAffi
         }
         if (validTo != null && validFrom.isAfter(validTo)) {
             throw new BusinessException(400, "開始日は終了日以前を指定してください");
+        }
+        // 不存在の要員・BP会社への所属（孤児行）を作らせない。
+        // 要員は論理削除済みも selectById で返らないため、存在＝有効。
+        if (engineerMapper.selectById(engineerId) == null) {
+            throw new BusinessException(404, "要員が見つかりません: " + engineerId);
+        }
+        // 会社は存在＋営業データ範囲（担当外は404）を確認し、
+        // 取引停止・停止中の会社への新規所属は付け替え先として認めない
+        // （BP紐付けの既存判定と同じく、非ACTIVEは404に倒す）。
+        BpCompany company = bpCompanyService.requireAccessibleBpCompany(bpCompanyId);
+        if (!"ACTIVE".equals(company.getStatus())) {
+            throw new BusinessException(404, "BP会社が見つかりません: " + bpCompanyId);
         }
 
         LocalDate today = LocalDate.now();

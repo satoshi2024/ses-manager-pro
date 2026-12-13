@@ -14,6 +14,62 @@ $(function () {
         SECURITY_KEY: 'セキュリティキー',
         OTHER: 'その他'
     };
+    // 内部コードは画面に出さず日本語ラベルで表示する（#297）。
+    const STATUS_LABELS = {
+        IN_STOCK: '保管中 (貸出可)',
+        ASSIGNED: '貸与中',
+        UNDER_MAINTENANCE: '修理/保守中',
+        LOST: '紛失',
+        DISPOSED: '廃棄済',
+        RESERVED: '予約済'
+    };
+    const EVENT_TYPE_LABELS = {
+        CREATED: '登録',
+        UPDATED: '情報更新',
+        ASSIGNED: '貸与',
+        RETURNED: '返却',
+        TRANSFERRED: '移管',
+        STATUS_CHANGED: '状態変更',
+        REPAIRED: '修理完了',
+        RESERVATION_CANCELLED: '予約取消',
+        REPORTED_LOST: '紛失報告',
+        LOST_INCIDENT_UPDATED: '紛失対応更新',
+        REMOTE_WIPED: '遠隔消去',
+        DISPOSED: '廃棄',
+        WAIVED: '返却免除',
+        INVENTORIED: '棚卸し'
+    };
+    const ASSIGNMENT_STATUS_LABELS = {
+        ACTIVE: '貸与中',
+        RETURNED: '返却済',
+        OVERDUE: '返却期限超過',
+        WAIVED: '免除済'
+    };
+    const ASSIGNEE_TYPE_LABELS = { ENGINEER: '要員', USER: '社内ユーザー' };
+    function statusLabel(status) {
+        if (!status) return '-';
+        // 未知の内部コードをそのまま出さず、フォールバック文言にする。
+        return STATUS_LABELS[status] || 'その他';
+    }
+    // 履歴要約に残る内部コード（貸与先 ENGINEER#123・状態 IN_STOCK -> ASSIGNED 等）を
+    // 表示名へ置き換える。名称解決できない旧イベントも内部コードのまま出さない。
+    function historySummaryLabel(e) {
+        let summary = String(e.eventSummary || '');
+        if (e.assigneeId && e.assigneeName) {
+            summary = summary.split(`${e.assigneeType}#${e.assigneeId}`).join(e.assigneeName);
+        }
+        summary = summary.replace(/\b(ENGINEER|USER)#\d+/g, function (match, type) {
+            return assigneeLabel(type, null);
+        });
+        Object.keys(STATUS_LABELS).forEach(function (code) {
+            summary = summary.replace(new RegExp('\\b' + code + '\\b', 'g'), STATUS_LABELS[code]);
+        });
+        return summary;
+    }
+    function assigneeLabel(type, name) {
+        const typeText = ASSIGNEE_TYPE_LABELS[type] || '貸与先';
+        return name ? `${name}（${typeText}）` : `${typeText}（名称不明）`;
+    }
     let assetModal = null;
     let assignModal = null;
     let returnModal = null;
@@ -235,7 +291,7 @@ $(function () {
             const name = $(this).data('name');
             $('#assignAssetId').val(id);
             $('#assignAssetSummary').val(`${tag} - ${name}`);
-            $('#assignStartDate').val(new Date().toISOString().substring(0, 10));
+            $('#assignStartDate').val(SES.util.getLocalDateString());
             assignModal.show();
         });
 
@@ -250,7 +306,7 @@ $(function () {
                         const active = res.data.find(x => x.status === 'ACTIVE');
                         if (active) {
                             $('#returnAssignmentId').val(active.id);
-                            $('#returnActualDate').val(new Date().toISOString().substring(0, 10));
+                            $('#returnActualDate').val(SES.util.getLocalDateString());
                             returnModal.show();
                         } else {
                             SES.toast.error('有効な貸与レコードが見つかりません。');
@@ -272,6 +328,10 @@ $(function () {
                         $('#assetId').val(a.id);
                         $('#inputAssetTag').val(a.assetTag).prop('readonly', true);
                         $('#inputAssetName').val(a.assetName);
+                        // 選択肢に無い現在値（旧区分等）でも編集保存で消えないよう選択肢へ補う。
+                        if (a.category && !$('#inputCategory option[value="' + a.category + '"]').length) {
+                            $('#inputCategory').append($('<option>').val(a.category).text(a.category));
+                        }
                         $('#inputCategory').val(a.category);
                         $('#inputSerialNo').val(a.serialNo);
                         $('#inputLocation').val(a.location);
@@ -300,7 +360,8 @@ $(function () {
                     eBody.empty();
                     if (res.data && res.data.length > 0) {
                         res.data.forEach(function (e) {
-                            eBody.append(`<tr><td><small>${e.eventTime ? e.eventTime.replace('T', ' ').substring(0, 19) : '-'}</small></td><td><span class="badge bg-secondary">${escapeHtml(e.eventType)}</span></td><td>${escapeHtml(e.fromStatus || '-')} → ${escapeHtml(e.toStatus || '-')}</td><td>${escapeHtml(e.eventSummary)}</td></tr>`);
+                            const summary = historySummaryLabel(e);
+                            eBody.append(`<tr><td><small>${e.eventTime ? e.eventTime.replace('T', ' ').substring(0, 19) : '-'}</small></td><td><span class="badge bg-secondary">${escapeHtml(EVENT_TYPE_LABELS[e.eventType] || 'その他')}</span></td><td>${escapeHtml(statusLabel(e.fromStatus))} → ${escapeHtml(statusLabel(e.toStatus))}</td><td>${escapeHtml(summary)}</td></tr>`);
                         });
                     } else {
                         eBody.append('<tr><td colspan="4" class="text-center text-muted">イベント履歴なし</td></tr>');
@@ -316,7 +377,7 @@ $(function () {
                     aBody.empty();
                     if (res.data && res.data.length > 0) {
                         res.data.forEach(function (as) {
-                            aBody.append(`<tr><td>${escapeHtml(as.assigneeType)} #${as.assigneeId}</td><td>${as.startDate || '-'}</td><td>${as.expectedReturnDate || '-'}</td><td>${as.actualReturnDate || '<span class="text-warning">貸与中</span>'}</td><td><span class="badge bg-dark">${escapeHtml(as.status)}</span></td></tr>`);
+                            aBody.append(`<tr><td>${escapeHtml(assigneeLabel(as.assigneeType, as.assigneeName))}</td><td>${as.startDate || '-'}</td><td>${as.expectedReturnDate || '-'}</td><td>${as.actualReturnDate || '<span class="text-warning">貸与中</span>'}</td><td><span class="badge bg-dark">${escapeHtml(ASSIGNMENT_STATUS_LABELS[as.status] || 'その他')}</span></td></tr>`);
                         });
                     } else {
                         aBody.append('<tr><td colspan="5" class="text-center text-muted">貸与履歴なし</td></tr>');
@@ -332,7 +393,7 @@ $(function () {
             const id = $(this).data('id');
             Swal.fire({
                 title: '資産を廃棄しますか？',
-                text: 'この操作を行うとステータスが DISPOSED に変更されます。',
+                text: 'この操作を行うとステータスが「廃棄済」に変更されます。',
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonText: '廃棄する',
@@ -375,7 +436,8 @@ $(function () {
             case 'RESERVED':
                 return '<span class="badge bg-info text-dark">予約済</span>';
             default:
-                return `<span class="badge bg-dark">${escapeHtml(status)}</span>`;
+                // 未知の内部コードをそのまま出さない。
+                return '<span class="badge bg-dark">その他</span>';
         }
     }
 

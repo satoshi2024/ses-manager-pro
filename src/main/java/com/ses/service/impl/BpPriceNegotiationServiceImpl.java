@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.common.exception.BusinessException;
 import com.ses.entity.BpPriceNegotiation;
 import com.ses.mapper.BpPriceNegotiationMapper;
+import com.ses.service.BpCompanyService;
 import com.ses.service.BpPriceNegotiationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -18,12 +19,16 @@ import java.util.List;
 @RequiredArgsConstructor
 public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiationMapper, BpPriceNegotiation> implements BpPriceNegotiationService {
 
+    private final BpCompanyService bpCompanyService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpPriceNegotiation requestNegotiation(Long bpCompanyId, BigDecimal requestedAmount, String summary, Long documentId) {
         if (bpCompanyId == null || requestedAmount == null) {
             throw new BusinessException(400, "BP会社IDおよび希望希望額は必須です");
         }
+        // 不存在・営業データ範囲外の会社への協議（孤児行）を作らせない。
+        bpCompanyService.requireAccessibleBpCompany(bpCompanyId);
 
         BpPriceNegotiation neg = BpPriceNegotiation.builder()
                 .tenantId(1L)
@@ -46,6 +51,8 @@ public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiatio
         if (neg == null) {
             throw new BusinessException(404, "対象の価格協議記録が見つかりません");
         }
+        // 読取・新規作成と同じ会社範囲。範囲外会社の協議への回答も404にする。
+        bpCompanyService.requireAccessibleBpCompany(neg.getBpCompanyId());
 
         String nextStatus = status != null ? status : "AGREED";
         if (!List.of("RESPONDED", "AGREED", "REJECTED").contains(nextStatus)) {
@@ -77,6 +84,7 @@ public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiatio
 
     @Override
     public List<BpPriceNegotiation> getNegotiationsByBpCompany(Long bpCompanyId) {
+        bpCompanyService.requireAccessibleBpCompany(bpCompanyId);
         LambdaQueryWrapper<BpPriceNegotiation> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(BpPriceNegotiation::getBpCompanyId, bpCompanyId)
                 .orderByDesc(BpPriceNegotiation::getRequestedAt)

@@ -165,6 +165,40 @@
      * レビュー画面
      * ================================================================ */
     let currentJob = null;
+    // 顧客候補の読込完了フラグ。読込前・読込失敗のまま一時保存/確定すると
+    // 保存済みの顧客選択が customerId:null で黙って上書きされるため、完了まで止める。
+    let customerOptionsLoaded = false;
+
+    // 顧客候補を読み込み、レビュー保存済みの選択（customerId）を保持する（#290）。
+    // 候補に無い現在値（担当変更等で候補から外れた場合）も選択肢として残し、黙って消さない。
+    function loadCustomerOptions(selectedId) {
+        customerOptionsLoaded = false;
+        $.ajax({
+            url: '/api/customers/options',
+            success: function (res) {
+                const sel = $('#rv-customerId');
+                sel.empty();
+                sel.append('<option value="">顧客を選択してください</option>');
+                let found = false;
+                (res.data || []).forEach(function (c) {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.name;
+                    sel.append(opt);
+                    if (selectedId != null && String(c.id) === String(selectedId)) found = true;
+                });
+                if (selectedId != null && selectedId !== '' && !found) {
+                    const opt = document.createElement('option');
+                    opt.value = selectedId;
+                    opt.textContent = '顧客ID: ' + selectedId;
+                    sel.append(opt);
+                }
+                if (selectedId != null) sel.val(String(selectedId));
+                customerOptionsLoaded = true;
+            },
+            error: function () { Toast.error('顧客一覧の取得に失敗しました。'); }
+        });
+    }
 
     function loadJob() {
         $.ajax({
@@ -185,6 +219,7 @@
 
         const prj = (parsed && parsed.project) ? parsed.project : {};
         $('#rv-name').val(prj.name || '');
+        loadCustomerOptions(prj.customerId != null ? prj.customerId : null);
         $('#rv-minUnitPrice').val(prj.minUnitPrice || '');
         $('#rv-maxUnitPrice').val(prj.maxUnitPrice || '');
         $('#rv-location').val(prj.location || '');
@@ -221,6 +256,12 @@
         });
     }
 
+    function ensureCustomerOptionsLoaded() {
+        if (customerOptionsLoaded) return true;
+        Toast.error('顧客の候補を読み込み中です。読み込み完了後に保存してください。');
+        return false;
+    }
+
     function collectReviewData() {
         const skills = [];
         $('.skill-row').each(function () {
@@ -232,6 +273,7 @@
         return {
             project: {
                 name: $('#rv-name').val().trim(),
+                customerId: parseInt($('#rv-customerId').val()) || null,
                 minUnitPrice: parseFloat($('#rv-minUnitPrice').val()) || null,
                 maxUnitPrice: parseFloat($('#rv-maxUnitPrice').val()) || null,
                 location: $('#rv-location').val().trim() || null,
@@ -307,6 +349,7 @@
             });
 
             $('#btn-save-review').on('click', function () {
+                if (!ensureCustomerOptionsLoaded()) return;
                 const data = collectReviewData();
                 $.ajax({
                     url: '/api/project-ingestions/' + JOB_ID + '/review',
@@ -358,8 +401,10 @@
             });
 
             $('#btn-confirm').on('click', function () {
+                if (!ensureCustomerOptionsLoaded()) return;
                 const data = collectReviewData();
                 if (!data.project.name) { Toast.error('案件名は必須です。'); return; }
+                if (!data.project.customerId) { Toast.error(SES.i18n.t('error.project.validation.customerRequired', '顧客を選択してください')); return; }
                 Swal.fire({ title: '確定', text: '案件を登録します。よろしいですか？', icon: 'info',
                     showCancelButton: true, confirmButtonText: '確定', cancelButtonText: 'キャンセル' })
                     .then(function (result) {

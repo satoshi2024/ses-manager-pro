@@ -1,5 +1,6 @@
 package com.ses.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
@@ -126,4 +127,8 @@ public class ExternalAccountReference extends BaseEntity {
     @Version
     @Builder.Default
     private Integer version = 0;
+
+    /** 外部システム名。画面表示用に解決して詰める非永続項目（#297）。 */
+    @TableField(exist = false)
+    private String systemName;
 }
