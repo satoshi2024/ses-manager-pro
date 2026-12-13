@@ -74,9 +74,23 @@
         return map[status] || 'bg-secondary';
     }
 
+    // 編集中の所属BPの現在値。未変更のまま保存したときに所属BP項目自体を
+    // 送信しない（サーバー側で保持させる）ための判定に使う。
+    // optionsLoaded が false の間（候補読込前・読込失敗）も未変更として扱い、
+    // 「（未設定）」表示のまま保存して黙って消す事故を防ぐ。
+    const LEGACY_BP_COMPANY_VALUE = '__legacy__';
+    let currentBpCompany = { id: null, name: null, optionsLoaded: false };
+
     // 所属BPの候補を読み込み、現在の所属（bpCompanyId）を選択状態にする（#291）。
     // 候補に無い現在値（取引停止等）も選択肢として残し、編集保存で黙って消さない。
+    // 旧データ（bpCompany の自由テキストのみで bpCompanyId が無い）も旧名称の
+    // 選択肢として残し、未変更なら送信せず保持、（未設定）を選んだ場合だけ明示クリアする。
     function loadBpCompanyOptions(bpa) {
+        currentBpCompany = {
+            id: bpa.bpCompanyId != null ? String(bpa.bpCompanyId) : null,
+            name: bpa.bpCompany && bpa.bpCompany.trim() ? bpa.bpCompany : null,
+            optionsLoaded: false
+        };
         $.ajax({
             url: '/api/bp-availabilities/bp-company-options',
             success: function (res) {
@@ -97,7 +111,16 @@
                     opt.textContent = bpa.bpCompany || ('BP会社ID: ' + bpa.bpCompanyId);
                     sel.append(opt);
                 }
-                sel.val(bpa.bpCompanyId != null ? String(bpa.bpCompanyId) : '');
+                if (bpa.bpCompanyId == null && currentBpCompany.name) {
+                    const opt = document.createElement('option');
+                    opt.value = LEGACY_BP_COMPANY_VALUE;
+                    opt.textContent = currentBpCompany.name + '（旧データ）';
+                    sel.append(opt);
+                    sel.val(LEGACY_BP_COMPANY_VALUE);
+                } else {
+                    sel.val(bpa.bpCompanyId != null ? String(bpa.bpCompanyId) : '');
+                }
+                currentBpCompany.optionsLoaded = true;
             },
             error: function () { Toast.error('BP会社一覧の取得に失敗しました。'); }
         });
@@ -133,9 +156,6 @@
         const id = $('#frm-id').val();
         const data = {
             initialName: $('#frm-initialName').val().trim(),
-            bpCompanyId: parseInt($('#frm-bpCompanyId').val()) || null,
-            bpCompany: $('#frm-bpCompanyId').val()
-                ? $('#frm-bpCompanyId option:selected').text().trim() : null,
             unitPrice: parseInt($('#frm-unitPrice').val()) || null,
             experienceYears: parseInt($('#frm-experienceYears').val()) || null,
             availableFrom: $('#frm-availableFrom').val() || null,
@@ -144,6 +164,21 @@
             remarks: $('#frm-remarks').val().trim() || null
         };
         if (!data.initialName) { Toast.error('イニシャルは必須です。'); return; }
+
+        // 所属BPは変更された場合だけ送信する。未変更（旧データの旧名称選択・
+        // 候補読込前/失敗を含む）では項目自体を送らず、サーバー側で現在値を保持させる。
+        // （未設定）への変更は明示クリアとして両方 null を送る。
+        const selectedBpCompany = $('#frm-bpCompanyId').val() || '';
+        const unchanged = !currentBpCompany.optionsLoaded
+            || (currentBpCompany.id != null && selectedBpCompany === currentBpCompany.id)
+            || (currentBpCompany.id == null && currentBpCompany.name
+                && selectedBpCompany === LEGACY_BP_COMPANY_VALUE)
+            || (currentBpCompany.id == null && !currentBpCompany.name && selectedBpCompany === '');
+        if (!unchanged) {
+            data.bpCompanyId = parseInt(selectedBpCompany) || null;
+            data.bpCompany = selectedBpCompany
+                ? $('#frm-bpCompanyId option:selected').text().trim() : null;
+        }
 
         $.ajax({
             url: '/api/bp-availabilities/' + id,

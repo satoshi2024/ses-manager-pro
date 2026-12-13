@@ -200,8 +200,10 @@ public class BpAvailabilityIngestionServiceImplTest {
         when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any())).thenReturn(1);
         com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
         company.setId(9L);
+        company.setTenantId(1L);
+        company.setStatus("ACTIVE");
         company.setLegalName("モックBP株式会社");
-        when(bpCompanyMapper.selectById(9L)).thenReturn(company);
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(company);
         org.mockito.ArgumentCaptor<BpAvailability> captor =
                 org.mockito.ArgumentCaptor.forClass(BpAvailability.class);
         doAnswer(inv -> {
@@ -228,12 +230,62 @@ public class BpAvailabilityIngestionServiceImplTest {
         job.setLegalEntityId(1L);
         job.setStatus("要確認");
         when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
-        when(bpCompanyMapper.selectById(404L)).thenReturn(null);
+        when(bpCompanyMapper.selectByIdForTenant(404L, 1L)).thenReturn(null);
 
         ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
         dto.setInitialName("QA3-Q.A");
         dto.setBpCompanyId(404L);
         dto.setBpCompany("存在しない会社");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.confirm(jobId, dto));
+        assertEquals(404, ex.getCode());
+        verify(bpAvailabilityService, never()).save(any());
+        verify(bpCompanyMapper, never()).selectById(any());
+    }
+
+    @Test
+    void confirm_他tenantのBP会社IDは404で名称も取り込まない() {
+        Long jobId = 100L;
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        // 他tenantの会社は同一tenant検索では見つからない（selectById は使わない）
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(null);
+
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setInitialName("QA3-Q.A");
+        dto.setBpCompanyId(9L);
+        dto.setBpCompany("他tenantの会社名");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.confirm(jobId, dto));
+        assertEquals(404, ex.getCode());
+        verify(bpAvailabilityService, never()).save(any());
+        verify(bpCompanyMapper, never()).selectById(any());
+    }
+
+    @Test
+    void confirm_取引停止のBP会社は404になる() {
+        Long jobId = 100L;
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
+        company.setId(9L);
+        company.setTenantId(1L);
+        company.setStatus("SUSPENDED");
+        company.setLegalName("モックBP株式会社");
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(company);
+
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setInitialName("QA3-Q.A");
+        dto.setBpCompanyId(9L);
+        dto.setBpCompany("モックBP株式会社");
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> ingestionService.confirm(jobId, dto));

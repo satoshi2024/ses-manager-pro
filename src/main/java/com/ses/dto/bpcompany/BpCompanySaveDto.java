@@ -26,6 +26,8 @@ import java.util.Set;
  */
 @Data
 @Builder
+// applicabilityNote 等の専用API項目を送られても黙って無視する（汎用編集では書けない）。
+@com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class BpCompanySaveDto {
@@ -57,7 +59,7 @@ public class BpCompanySaveDto {
     @Size(max = 100, message = "error.bpCompany.validation.representativeTooLong")
     private String representative;
     private Long primarySalesUserId;
-    private String applicabilityNote;
+    // applicabilityNote は管理者専用の法適用判定APIでのみ更新するため、ここには持たない。
 
     /** 楽観ロック用バージョン。新規作成時は不要、更新時は必須。 */
     private Integer version;
@@ -115,11 +117,6 @@ public class BpCompanySaveDto {
     public void setPrimarySalesUserId(Long primarySalesUserId) {
         this.primarySalesUserId = primarySalesUserId;
         presentAlwaysFields.add("primarySalesUserId");
-    }
-
-    public void setApplicabilityNote(String applicabilityNote) {
-        this.applicabilityNote = applicabilityNote;
-        presentAlwaysFields.add("applicabilityNote");
     }
 
     /** 全角→半角・空白除去（登録番号は大文字化）。形式検証は正規化後の値で行う（#316）。 */

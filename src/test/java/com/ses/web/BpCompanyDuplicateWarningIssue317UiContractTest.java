@@ -34,4 +34,12 @@ class BpCompanyDuplicateWarningIssue317UiContractTest {
                     "bpCompany.duplicate.confirm=");
         }
     }
+
+    @Test
+    void キャンセル文言はi18nキーで表示する() throws Exception {
+        String js = read("static/js/modules/bp-company.js");
+
+        assertThat(js).doesNotContain("cancelButtonText: 'キャンセル'");
+        assertThat(js.split("bpMessage\\('common\\.btn\\.cancel'").length - 1).isEqualTo(2);
+    }
 }

@@ -41,9 +41,15 @@ class DocumentExportServiceImplTest {
 
     @org.junit.jupiter.api.BeforeEach
     void stubCounterpartyNameResolution() {
-        // #310: manifestの取引先名は DocumentService 経由で解決する。mockではsnapshotをそのまま返す。
-        org.mockito.Mockito.lenient().when(documentService.resolveCounterpartyNameSnapshot(any()))
-                .thenAnswer(inv -> ((Document) inv.getArgument(0)).getCounterpartyNameSnapshot());
+        // #310: manifestの取引先名は DocumentService 経由で批量解決する。mockではsnapshotをそのまま返す。
+        org.mockito.Mockito.lenient().when(documentService.resolveCounterpartyNameSnapshots(any()))
+                .thenAnswer(inv -> {
+                    java.util.Map<Long, String> names = new java.util.HashMap<>();
+                    for (Document doc : (java.util.Collection<Document>) inv.getArgument(0)) {
+                        names.put(doc.getId(), doc.getCounterpartyNameSnapshot());
+                    }
+                    return names;
+                });
     }
 
     @Test

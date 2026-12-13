@@ -261,6 +261,46 @@ class AssetServiceTest extends BaseIntegrationTest {
     }
 
     @Test
+    @DisplayName("取得価格がDECIMAL(12,2)の桁を超えたら500でなく項目別400で拒否される")
+    void testPurchasePriceDigitsValidation() {
+        String suffix = Long.toString(System.nanoTime());
+        // 整数部11桁・小数部3桁は登録できない（DB桁あふれ／黙った丸め防止）。
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-DIG-INT-" + suffix).assetName("検証端末").category("PC")
+                .purchasePrice(new BigDecimal("10000000000"))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.purchasePriceDigits");
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-DIG-FRAC-" + suffix).assetName("検証端末").category("PC")
+                .purchasePrice(new BigDecimal("100.001"))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.purchasePriceDigits");
+
+        // 境界値（整数部10桁・小数部2桁の最大値）は登録できる。
+        Asset ok = Asset.builder()
+                .assetTag("AST-DIG-OK-" + suffix).assetName("検証端末").category("PC")
+                .purchasePrice(new BigDecimal("9999999999.99"))
+                .build();
+        assetService.createAsset(ok, 1L);
+        assertThat(ok.getId()).isNotNull();
+
+        // 編集でも桁超過へは変更できず、元の値が残る。
+        Asset edit = new Asset();
+        edit.setId(ok.getId());
+        edit.setPurchasePrice(new BigDecimal("99999999999.99"));
+        assertThatThrownBy(() -> assetService.updateAsset(edit, 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.purchasePriceDigits");
+        assertThat(assetService.getById(ok.getId()).getPurchasePrice())
+                .isEqualByComparingTo(new BigDecimal("9999999999.99"));
+    }
+
+    @Test
     @DisplayName("#295: 編集で空にした任意項目はNULL保存され、未送信項目は既存値が保持される")
     void testUpdateClearsExplicitlyEmptiedFieldsOnly() {
         Asset asset = Asset.builder()

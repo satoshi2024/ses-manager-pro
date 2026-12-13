@@ -47,8 +47,8 @@ $(document).ready(function() {
                     moveProposalCardBack(itemEl, evt.from, evt.oldIndex);
                     Toast.error(`ステータスは「${oldStatus}」から「${newStatus}」へ変更できません`);
                     updateBadgeCounts();
-                renderKanbanLoadMore(oldStatus);
-                renderKanbanLoadMore(newStatus);
+                    renderKanbanLoadMore(oldStatus);
+                    renderKanbanLoadMore(newStatus);
                     return;
                 }
 
@@ -257,19 +257,33 @@ function loadMoreKanbanColumn(status) {
     loadKanbanColumnPage(status, 1, true, Math.min(shown + KANBAN_PAGE_SIZE, KANBAN_MAX_PAGE_SIZE));
 }
 
+/** 現在値が候補（scope内・未削除）に無くても選択肢に残し、編集保存で黙って空にしない。 */
+function ensureCurrentOption(select, value) {
+    if (value == null || value === '') return;
+    if (!select.find('option').filter(function () { return this.value === String(value); }).length) {
+        select.append($('<option>').val(value).text('#' + value));
+    }
+}
+
 function loadSelectOptions() {
     $.get('/api/engineers/options', function(res) {
         if(res.code === 200 && res.data) {
             const select = $('#prop-engineerId');
+            const current = select.val();
             select.empty().append(`<option value="">${SES.i18n.t('proposal.engineer.select')}</option>`);
             res.data.forEach(e => select.append(`<option value="${e.id}">${SES.escapeHtml(e.name)}</option>`));
+            ensureCurrentOption(select, current);
+            if (current) select.val(current);
         }
     });
     $.get('/api/projects/options', function(res) {
         if(res.code === 200 && res.data) {
             const select = $('#prop-projectId');
+            const current = select.val();
             select.empty().append(`<option value="">${SES.i18n.t('proposal.project.select')}</option>`);
             res.data.forEach(p => select.append(`<option value="${p.id}">${SES.escapeHtml(p.name)}</option>`));
+            ensureCurrentOption(select, current);
+            if (current) select.val(current);
         }
     });
 }
@@ -478,7 +492,9 @@ function viewProposalDetail(id) {
             if (res.code === 200 && res.data) {
                 const p = res.data;
                 $('#prop-id').val(p.id); // Hidden input for edit mode
+                ensureCurrentOption($('#prop-engineerId'), p.engineerId);
                 $('#prop-engineerId').val(p.engineerId);
+                ensureCurrentOption($('#prop-projectId'), p.projectId);
                 $('#prop-projectId').val(p.projectId);
                 $('#prop-proposedUnitPrice').val(p.proposedUnitPrice || '');
                 $('#prop-proposalEmailText').val(p.proposalEmailText || '');

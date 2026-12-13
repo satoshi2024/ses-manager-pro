@@ -46,6 +46,9 @@ import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -1343,6 +1346,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         Map<String, String> typeNameMap = documentTypeMapper.selectList(new LambdaQueryWrapper<DocumentType>())
                 .stream().collect(Collectors.toMap(DocumentType::getCode, DocumentType::getName, (a, b) -> a));
 
+        // 取引先名はページ分をまとめて解決する（snapshot空の文書ごとのN+1回避）。
+        Map<Long, String> counterpartyNames = resolveCounterpartyNameSnapshots(pageResult.getRecords());
         List<com.ses.dto.document.DocumentListDTO> dtoList = new ArrayList<>();
         for (Document doc : pageResult.getRecords()) {
             DocumentVersion latestVersion = findLatestVersion(doc.getTenantId(), doc.getId());
@@ -1356,7 +1361,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     .documentNo(doc.getDocumentNo())
                     .title(doc.getTitle())
                     .counterpartyType(doc.getCounterpartyType())
-                    .counterpartyNameSnapshot(resolveCounterpartyNameSnapshot(doc))
+                    .counterpartyNameSnapshot(counterpartyNames.get(doc.getId()))
                     .transactionDate(doc.getTransactionDate())
                     .amount(doc.getAmount())
                     .currency(doc.getCurrency())
@@ -1679,6 +1684,95 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         return resolveCounterpartyName(doc.getCounterpartyType(), doc.getCounterpartyId(), doc.getTenantId());
     }
 
+    /**
+     * 批量版（#310）。snapshot空の文書だけを tenant×取引先種別ごとにまとめ、
+     * 顧客・BP会社を IN 検索（500件ずつ）で引く。文書ごとの selectByIdForTenant
+     * （一覧・エクスポートでの N+1）を避ける。解決できない文書は null のまま。
+     */
+    @Override
+    public Map<Long, String> resolveCounterpartyNameSnapshots(Collection<Document> docs) {
+        Map<Long, String> names = new HashMap<>();
+        if (docs == null || docs.isEmpty()) {
+            return names;
+        }
+        Map<String, Set<Long>> customerIdsByTenant = new HashMap<>();
+        Map<String, Set<Long>> bpIdsByTenant = new HashMap<>();
+        for (Document doc : docs) {
+            if (doc == null || doc.getId() == null) {
+                continue;
+            }
+            if (doc.getCounterpartyNameSnapshot() != null && !doc.getCounterpartyNameSnapshot().isBlank()) {
+                names.put(doc.getId(), doc.getCounterpartyNameSnapshot());
+                continue;
+            }
+            names.put(doc.getId(), null);
+            if (doc.getCounterpartyId() == null || doc.getTenantId() == null) {
+                continue;
+            }
+            if ("CUSTOMER".equals(doc.getCounterpartyType())) {
+                customerIdsByTenant.computeIfAbsent(doc.getTenantId(), k -> new HashSet<>())
+                        .add(doc.getCounterpartyId());
+            } else if ("BP".equals(doc.getCounterpartyType())) {
+                bpIdsByTenant.computeIfAbsent(doc.getTenantId(), k -> new HashSet<>())
+                        .add(doc.getCounterpartyId());
+            }
+        }
+        Map<String, String> resolved = new HashMap<>();
+        customerIdsByTenant.forEach((tenantId, ids) -> {
+            if (customerMapper == null) {
+                return;
+            }
+            try {
+                for (List<Long> chunk : chunks(ids)) {
+                    customerMapper.selectList(new LambdaQueryWrapper<com.ses.entity.Customer>()
+                                    .select(com.ses.entity.Customer::getId, com.ses.entity.Customer::getCompanyName)
+                                    .eq(com.ses.entity.Customer::getTenantId, tenantId)
+                                    .in(com.ses.entity.Customer::getId, chunk))
+                            .forEach(c -> resolved.put("CUSTOMER|" + tenantId + "|" + c.getId(), c.getCompanyName()));
+                }
+            } catch (Exception e) {
+                log.warn("[文書台帳] 取引先名の批量解決に失敗しました: type=CUSTOMER error={}", e.getMessage());
+            }
+        });
+        bpIdsByTenant.forEach((tenantId, ids) -> {
+            Long legacyTenantId = legacyBpTenantId(tenantId);
+            if (bpCompanyMapper == null || legacyTenantId == null) {
+                return;
+            }
+            try {
+                for (List<Long> chunk : chunks(ids)) {
+                    bpCompanyMapper.selectList(new LambdaQueryWrapper<com.ses.entity.BpCompany>()
+                                    .select(com.ses.entity.BpCompany::getId, com.ses.entity.BpCompany::getLegalName)
+                                    .eq(com.ses.entity.BpCompany::getTenantId, legacyTenantId)
+                                    .in(com.ses.entity.BpCompany::getId, chunk))
+                            .forEach(bp -> resolved.put("BP|" + tenantId + "|" + bp.getId(), bp.getLegalName()));
+                }
+            } catch (Exception e) {
+                log.warn("[文書台帳] 取引先名の批量解決に失敗しました: type=BP error={}", e.getMessage());
+            }
+        });
+        for (Document doc : docs) {
+            if (doc == null || doc.getId() == null || names.get(doc.getId()) != null) {
+                continue;
+            }
+            String name = resolved.get(doc.getCounterpartyType() + "|" + doc.getTenantId() + "|" + doc.getCounterpartyId());
+            if (name != null) {
+                names.put(doc.getId(), name);
+            }
+        }
+        return names;
+    }
+
+    /** IN 句が際限なく長くならないよう ID を分割する。 */
+    private static List<List<Long>> chunks(Set<Long> ids) {
+        List<Long> all = new ArrayList<>(ids);
+        List<List<Long>> result = new ArrayList<>();
+        for (int i = 0; i < all.size(); i += 500) {
+            result.add(all.subList(i, Math.min(i + 500, all.size())));
+        }
+        return result;
+    }
+
     /** 取引先IDから名称を解決する。tenant境界を越えた名称は返さない。 */
     private String resolveCounterpartyName(String counterpartyType, Long counterpartyId, String tenantId) {
         if (counterpartyId == null || tenantId == null) {
@@ -1721,56 +1815,37 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     public void applyCounterpartyNameFilter(LambdaQueryWrapper<Document> wrapper,
                                             String counterpartyName, String tenantId) {
         String name = counterpartyName.trim();
-        // snapshot部分一致に加え、snapshot空の既存文書を取引先ID経由でも拾う（#310）
-        List<Long> customerIds = matchingCustomerIds(name, tenantId);
-        List<Long> bpIds = matchingBpCompanyIds(name, tenantId);
+        // snapshot部分一致に加え、snapshot空の既存文書を取引先ID経由でも拾う（#310）。
+        // ID分岐は snapshot が空の文書だけに限る: snapshot がある文書は登録時点の名称で
+        // 表示されるため、取引先の現在の名称で拾うと表示名と検索結果が食い違う。
+        // 一致IDを先に全件引いて IN に並べる方式は、一致が多いと IN が際限なく長く
+        // なるため、tenant・論理削除を条件に含めたサブクエリで判定する。
+        Long legacyTenantId = tenantId == null ? null : legacyBpTenantId(tenantId);
         wrapper.and(w -> {
             w.like(Document::getCounterpartyNameSnapshot, name);
-            if (!customerIds.isEmpty()) {
+            if (tenantId != null) {
                 w.or(w2 -> w2.eq(Document::getCounterpartyType, "CUSTOMER")
-                        .in(Document::getCounterpartyId, customerIds));
+                        .and(snapshotBlank())
+                        .apply("counterparty_id IN (SELECT id FROM m_customer"
+                                        + " WHERE tenant_id = {0} AND deleted_flag = 0"
+                                        + " AND company_name LIKE {1})",
+                                tenantId, "%" + name + "%"));
             }
-            if (!bpIds.isEmpty()) {
+            if (legacyTenantId != null) {
                 w.or(w2 -> w2.eq(Document::getCounterpartyType, "BP")
-                        .in(Document::getCounterpartyId, bpIds));
+                        .and(snapshotBlank())
+                        .apply("counterparty_id IN (SELECT id FROM m_bp_company"
+                                        + " WHERE tenant_id = {0} AND deleted_flag = 0"
+                                        + " AND legal_name LIKE {1})",
+                                legacyTenantId, "%" + name + "%"));
             }
         });
     }
 
-    private List<Long> matchingCustomerIds(String name, String tenantId) {
-        if (customerMapper == null || tenantId == null) {
-            return List.of();
-        }
-        try {
-            return customerMapper.selectList(new LambdaQueryWrapper<com.ses.entity.Customer>()
-                            .select(com.ses.entity.Customer::getId)
-                            .eq(com.ses.entity.Customer::getTenantId, tenantId)
-                            .like(com.ses.entity.Customer::getCompanyName, name))
-                    .stream().map(com.ses.entity.Customer::getId).toList();
-        } catch (Exception e) {
-            log.warn("[文書台帳] 取引先名称検索の顧客解決に失敗しました: error={}", e.getMessage());
-            return List.of();
-        }
-    }
-
-    private List<Long> matchingBpCompanyIds(String name, String tenantId) {
-        if (bpCompanyMapper == null || tenantId == null) {
-            return List.of();
-        }
-        Long legacyTenantId = legacyBpTenantId(tenantId);
-        if (legacyTenantId == null) {
-            return List.of();
-        }
-        try {
-            return bpCompanyMapper.selectList(new LambdaQueryWrapper<com.ses.entity.BpCompany>()
-                            .select(com.ses.entity.BpCompany::getId)
-                            .eq(com.ses.entity.BpCompany::getTenantId, legacyTenantId)
-                            .like(com.ses.entity.BpCompany::getLegalName, name))
-                    .stream().map(com.ses.entity.BpCompany::getId).toList();
-        } catch (Exception e) {
-            log.warn("[文書台帳] 取引先名称検索のBP解決に失敗しました: error={}", e.getMessage());
-            return List.of();
-        }
+    /** snapshot が未設定（NULL・空・空白のみ）であること。表示側の isBlank 判定と揃える。 */
+    private static java.util.function.Consumer<LambdaQueryWrapper<Document>> snapshotBlank() {
+        return w -> w.isNull(Document::getCounterpartyNameSnapshot)
+                .or().apply("TRIM(counterparty_name_snapshot) = ''");
     }
 
     public void applyDataScopeFilter(LambdaQueryWrapper<Document> wrapper) {

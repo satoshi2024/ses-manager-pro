@@ -275,4 +275,40 @@ class BpCompanyApiControllerTest {
                         .value(org.hamcrest.Matchers.nullValue()));
     }
 
+    @Test
+    @WithMockUser(roles = "管理者")
+    @DisplayName("汎用作成・編集ではapplicabilityNoteを書けず、専用APIの記録が残る")
+    void genericSaveCannotWriteApplicabilityNote() throws Exception {
+        // 作成時に送っても保存されない
+        mockMvc.perform(post("/api/bp-companies")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"メモ保護BP株式会社\",\"entityType\":\"CORPORATE\","
+                                + "\"applicabilityNote\":\"作成時の改竄\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.applicabilityNote")
+                        .value(org.hamcrest.Matchers.nullValue()));
+
+        BpCompany company = BpCompany.builder()
+                .legalName("メモ保護編集BP株式会社")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+        bpCompanyService.updateComplianceApplicability(
+                company.getId(), "EXEMPT", "管理者の判定メモ", 10L);
+        Integer version = bpCompanyService.getBpCompanyDetail(company.getId()).getVersion();
+
+        // 編集時に送っても専用APIのメモ・確認者は変わらない
+        mockMvc.perform(put("/api/bp-companies/{id}", company.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"メモ保護編集BP株式会社\",\"entityType\":\"CORPORATE\","
+                                + "\"applicabilityNote\":\"編集時の改竄\",\"version\":" + version + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.applicabilityNote").value("管理者の判定メモ"))
+                .andExpect(jsonPath("$.data.applicabilityCheckedBy").value(10));
+    }
 }

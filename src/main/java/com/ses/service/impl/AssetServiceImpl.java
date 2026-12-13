@@ -175,6 +175,19 @@ public class AssetServiceImpl implements AssetService {
         if (asset.getPurchasePrice() != null && asset.getPurchasePrice().signum() < 0) {
             throw BusinessException.of(400, "error.asset.validation.purchasePriceNegative");
         }
+        // purchase_price は DECIMAL(12,2)。桁あふれ・小数部超過が DB 例外（500）や
+        // 黙った丸めにならないよう、@Digits(integer=10, fraction=2) 相当をここで弾く。
+        // 資産は DTO/@Valid ではなくこのサービス検証が既存パターンのため、登録・編集の
+        // 両経路（validateAssetFields 呼出元）をまとめて守る。末尾ゼロは桁に数えない
+        // （1.230 は 1.23 としてそのまま保存できる）。
+        if (asset.getPurchasePrice() != null) {
+            java.math.BigDecimal stripped = asset.getPurchasePrice().stripTrailingZeros();
+            int integerDigits = Math.max(stripped.precision() - stripped.scale(), 0);
+            int fractionDigits = Math.max(stripped.scale(), 0);
+            if (integerDigits > 10 || fractionDigits > 2) {
+                throw BusinessException.of(400, "error.asset.validation.purchasePriceDigits");
+            }
+        }
         if (asset.getPurchaseDate() != null && asset.getLeaseExpiry() != null
                 && asset.getLeaseExpiry().isBefore(asset.getPurchaseDate())) {
             throw BusinessException.of(400, "error.asset.validation.leaseExpiryBeforePurchaseDate");

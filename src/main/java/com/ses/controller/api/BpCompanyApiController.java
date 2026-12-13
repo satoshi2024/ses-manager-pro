@@ -98,7 +98,6 @@ public class BpCompanyApiController {
                 .address(trimToNull(req.getAddress()))
                 .representative(trimToNull(req.getRepresentative()))
                 .primarySalesUserId(req.getPrimarySalesUserId())
-                .applicabilityNote(trimToNull(req.getApplicabilityNote()))
                 .build();
     }
 

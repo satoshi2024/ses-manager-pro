@@ -38,6 +38,7 @@ class BpAvailabilityServiceImplTest {
     @Mock private BpAvailabilityMapper baseMapper;
     @Mock private LegalEntityContextService legalEntityContextService;
     @Mock private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+    @Mock private com.ses.service.security.DataScopeService dataScopeService;
 
     @InjectMocks
     private BpAvailabilityServiceImpl service;
@@ -47,12 +48,14 @@ class BpAvailabilityServiceImplTest {
         AccountingTenantContextHolder.setTenantId("default");
         ReflectionTestUtils.setField(service, "baseMapper", baseMapper);
         ReflectionTestUtils.setField(service, "legalEntityContextService", legalEntityContextService);
+        ReflectionTestUtils.setField(service, "dataScopeService", dataScopeService);
         ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
     }
 
     @AfterEach
     void tearDown() {
         AccountingTenantContextHolder.clear();
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -100,8 +103,10 @@ class BpAvailabilityServiceImplTest {
         when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
         com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
         company.setId(9L);
+        company.setTenantId(1L);
+        company.setStatus("ACTIVE");
         company.setLegalName("架空高原システム工房");
-        when(bpCompanyMapper.selectById(9L)).thenReturn(company);
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(company);
         when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
 
         BpAvailability update = new BpAvailability();
@@ -161,5 +166,94 @@ class BpAvailabilityServiceImplTest {
                         () -> service.updateForCurrentTenant(1L, update));
         assertEquals(400, e.getCode());
         assertEquals("error.bpAvailability.bpCompanyRequired", e.getMessageKey());
+    }
+
+    private com.ses.entity.BpCompany bpCompany(long id, String status) {
+        com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
+        company.setId(id);
+        company.setTenantId(1L);
+        company.setStatus(status);
+        company.setLegalName("架空高原システム工房");
+        return company;
+    }
+
+    @Test
+    void update_他tenantのBP会社IDは404で名称も取り込まない() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        // 他tenantの会社は同一tenant検索では見つからない（selectById は使わない）
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(null);
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(9L);
+        update.setBpCompany("他tenantの会社名");
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(404, e.getCode());
+        assertEquals(5L, existing.getBpCompanyId());
+        assertEquals("旧BP株式会社", existing.getBpCompany());
+        verify(bpCompanyMapper, org.mockito.Mockito.never()).selectById(any());
+    }
+
+    @Test
+    void update_取引停止のBP会社へ変更は404になる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(bpCompany(9L, "SUSPENDED"));
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(9L);
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(404, e.getCode());
+        assertEquals(5L, existing.getBpCompanyId());
+    }
+
+    @Test
+    void update_営業範囲外のBP会社へ変更は404になる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        com.ses.entity.BpCompany company = bpCompany(9L, "ACTIVE");
+        company.setPrimarySalesUserId(99L);
+        when(bpCompanyMapper.selectByIdForTenant(9L, 1L)).thenReturn(company);
+        when(dataScopeService.isSalesDataScoped()).thenReturn(true);
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(new org.springframework.security.authentication
+                        .UsernamePasswordAuthenticationToken("42", null, java.util.List.of()));
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(9L);
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(404, e.getCode());
+        assertEquals(5L, existing.getBpCompanyId());
+    }
+
+    @Test
+    void update_未変更の所属BPは取引停止後でも保持して保存できる() {
+        // 候補に無い現在値（取引停止等）を画面が残して再送しても、他項目の編集を止めない。
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(5L);
+        update.setBpCompany("旧BP株式会社");
+        update.setUnitPrice(700000L);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(5L, existing.getBpCompanyId());
+        assertEquals("旧BP株式会社", existing.getBpCompany());
+        verify(bpCompanyMapper, org.mockito.Mockito.never()).selectByIdForTenant(any(), any());
+        verify(bpCompanyMapper, org.mockito.Mockito.never()).selectById(any());
     }
 }

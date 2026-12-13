@@ -35,6 +35,9 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean save(BpAvailability entity) {
@@ -86,16 +89,29 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
         if (availability.getPromotedEngineerId() != null) existing.setPromotedEngineerId(availability.getPromotedEngineerId());
         if (present.contains("remarks")) existing.setRemarks(availability.getRemarks());
         // 所属BP（#291）: 従来は更新対象に含まれず、画面が会社名だけ送るため全件保存できなかった。
-        // BP会社IDが送られたらマスタで実在確認し、会社名はマスタの正式名に揃える。
+        // 新規・変更のBP会社IDは同一tenant・稼働中（候補APIと同じ条件）で実在確認し、
+        // 会社名はマスタの正式名に揃える。他tenant・取引停止・営業範囲外の会社は
+        // 存在を漏らさないよう一律404にする。
+        // 未変更のID（取引停止後に編集保存する等）は再検証せず現在値を保持し、
+        // マスタ名の再解決もしない（他tenant名称の取り込み防止）。
         // IDなしで会社名だけの場合は自由入力として拒否し、両方 null の明示送信はクリアとして扱う。
         if (present.contains("bpCompany") || present.contains("bpCompanyId")) {
             if (availability.getBpCompanyId() != null) {
-                com.ses.entity.BpCompany company = bpCompanyMapper.selectById(availability.getBpCompanyId());
-                if (company == null) {
-                    throw BusinessException.of(404, "error.scope.notFound");
+                if (availability.getBpCompanyId().equals(existing.getBpCompanyId())) {
+                    if (existing.getBpCompany() == null || existing.getBpCompany().isBlank()) {
+                        // IDのみで名称が無い旧データは、同一tenantの場合だけ名称を補う。
+                        com.ses.entity.BpCompany company = findBpCompanyInTenant(
+                                availability.getBpCompanyId(), tenantId);
+                        if (company != null) {
+                            existing.setBpCompany(company.getLegalName());
+                        }
+                    }
+                } else {
+                    com.ses.entity.BpCompany company = requireAssociableBpCompany(
+                            availability.getBpCompanyId(), tenantId);
+                    existing.setBpCompanyId(company.getId());
+                    existing.setBpCompany(company.getLegalName());
                 }
-                existing.setBpCompanyId(company.getId());
-                existing.setBpCompany(company.getLegalName());
             } else if (availability.getBpCompany() != null && !availability.getBpCompany().isBlank()) {
                 throw BusinessException.of(400, "error.bpAvailability.bpCompanyRequired");
             } else {
@@ -264,6 +280,45 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
                 throw BusinessException.of(404, "error.bpAvailability.notFound");
             }
             throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
+        }
+    }
+
+    /**
+     * 新規・変更で関連付けるBP会社を解決する。候補API（bp-company-options）と同じく
+     * 同一tenant・ACTIVE・営業データスコープ内だけを許可し、それ以外は404にする。
+     */
+    private com.ses.entity.BpCompany requireAssociableBpCompany(Long bpCompanyId, String tenantId) {
+        com.ses.entity.BpCompany company = findBpCompanyInTenant(bpCompanyId, tenantId);
+        if (company == null || !"ACTIVE".equals(company.getStatus())) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (dataScopeService != null && dataScopeService.isSalesDataScoped()) {
+            Long currentUserId = com.ses.common.util.SecurityUtils.currentUserId();
+            if (currentUserId == null
+                    || !java.util.Objects.equals(company.getPrimarySalesUserId(), currentUserId)) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+        }
+        return company;
+    }
+
+    /** BP会社のtenant_idは数値（legacy）。DocumentServiceImpl.legacyBpTenantId と同じ対応付け。 */
+    private com.ses.entity.BpCompany findBpCompanyInTenant(Long bpCompanyId, String tenantId) {
+        Long legacyTenantId = legacyBpTenantId(tenantId);
+        if (legacyTenantId == null) {
+            return null;
+        }
+        return bpCompanyMapper.selectByIdForTenant(bpCompanyId, legacyTenantId);
+    }
+
+    private Long legacyBpTenantId(String tenantId) {
+        if ("default".equals(tenantId)) {
+            return 1L;
+        }
+        try {
+            return Long.valueOf(tenantId);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

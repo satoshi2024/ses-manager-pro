@@ -222,7 +222,7 @@ function checkBpDuplicateThenSave(data, editId) {
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonText: t('bpCompany.duplicate.confirm', [], 'このまま登録'),
-                cancelButtonText: 'キャンセル'
+                cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル')
             }).then((result) => {
                 if (result.isConfirmed) {
                     submitBpCompany(data, editId);
@@ -339,7 +339,7 @@ function toggleBpStatus(targetStatus) {
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: '実行',
-        cancelButtonText: 'キャンセル'
+        cancelButtonText: bpMessage('common.btn.cancel', 'キャンセル')
     }).then((result) => {
         if (result.isConfirmed) {
             $.ajax({

@@ -1122,10 +1122,6 @@ class DocumentServiceImplTest {
         var customerMapper = wireCustomerMapper();
         var bpCompanyMapper = mock(com.ses.mapper.BpCompanyMapper.class);
         org.springframework.test.util.ReflectionTestUtils.setField(sut, "bpCompanyMapper", bpCompanyMapper);
-        var customer = new com.ses.entity.Customer();
-        customer.setId(4L);
-        when(customerMapper.selectList(any())).thenReturn(List.of(customer));
-        when(bpCompanyMapper.selectList(any())).thenReturn(List.of());
         var emptyPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Document>(1, 20, 0);
         emptyPage.setRecords(List.of());
         when(documentMapper.selectPage(any(), any())).thenReturn(emptyPage);
@@ -1139,9 +1135,69 @@ class DocumentServiceImplTest {
         verify(documentMapper).selectPage(any(), captor.capture());
         String sqlSegment = captor.getValue().getSqlSegment();
         assertTrue(sqlSegment.contains("counterparty_name_snapshot"), sqlSegment);
-        assertTrue(sqlSegment.contains("counterparty_id"), sqlSegment);
-        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(4L),
-                "一致した顧客IDが条件に含まれること: " + captor.getValue().getParamNameValuePairs());
+        // ID分岐は snapshot 空の文書だけ（snapshot有りは登録時点の名称で検索する）。
+        assertTrue(sqlSegment.contains("counterparty_name_snapshot IS NULL"), sqlSegment);
+        assertTrue(sqlSegment.contains("TRIM(counterparty_name_snapshot)"), sqlSegment);
+        // 一致IDの全件取得＋IN並べではなく、tenant・論理削除込みのサブクエリで判定する。
+        assertTrue(sqlSegment.contains("SELECT id FROM m_customer"), sqlSegment);
+        assertTrue(sqlSegment.contains("SELECT id FROM m_bp_company"), sqlSegment);
+        assertTrue(sqlSegment.contains("deleted_flag = 0"), sqlSegment);
+        var params = captor.getValue().getParamNameValuePairs().values();
+        assertTrue(params.contains("%架空青葉%"), "名称の部分一致条件が含まれること: " + params);
+        assertTrue(params.contains("default"), "顧客サブクエリにtenant条件が含まれること: " + params);
+        assertTrue(params.contains(1L), "BPサブクエリにlegacy tenant条件が含まれること: " + params);
+        // 検索条件の組み立てで取引先を事前に引かないこと。
+        verify(customerMapper, never()).selectList(any());
+        verify(bpCompanyMapper, never()).selectList(any());
+    }
+
+    @Test
+    void resolveCounterpartyNameSnapshots_snapshot空の文書だけを批量で解決する() {
+        var customerMapper = wireCustomerMapper();
+        var bpCompanyMapper = mock(com.ses.mapper.BpCompanyMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "bpCompanyMapper", bpCompanyMapper);
+        var customer = new com.ses.entity.Customer();
+        customer.setId(4L);
+        customer.setCompanyName("架空青葉商事株式会社");
+        when(customerMapper.selectList(any())).thenReturn(List.of(customer));
+        var bp = new com.ses.entity.BpCompany();
+        bp.setId(7L);
+        bp.setLegalName("架空BP株式会社");
+        when(bpCompanyMapper.selectList(any())).thenReturn(List.of(bp));
+
+        Document withSnapshot = new Document();
+        withSnapshot.setId(1L);
+        withSnapshot.setTenantId("default");
+        withSnapshot.setCounterpartyType("CUSTOMER");
+        withSnapshot.setCounterpartyId(4L);
+        withSnapshot.setCounterpartyNameSnapshot("旧名称株式会社");
+        Document customerDoc = new Document();
+        customerDoc.setId(2L);
+        customerDoc.setTenantId("default");
+        customerDoc.setCounterpartyType("CUSTOMER");
+        customerDoc.setCounterpartyId(4L);
+        Document bpDoc = new Document();
+        bpDoc.setId(3L);
+        bpDoc.setTenantId("default");
+        bpDoc.setCounterpartyType("BP");
+        bpDoc.setCounterpartyId(7L);
+        Document unknownDoc = new Document();
+        unknownDoc.setId(4L);
+        unknownDoc.setTenantId("default");
+        unknownDoc.setCounterpartyType("CUSTOMER");
+        unknownDoc.setCounterpartyId(99L);
+
+        var names = sut.resolveCounterpartyNameSnapshots(
+                List.of(withSnapshot, customerDoc, bpDoc, unknownDoc));
+
+        assertEquals("旧名称株式会社", names.get(1L));
+        assertEquals("架空青葉商事株式会社", names.get(2L));
+        assertEquals("架空BP株式会社", names.get(3L));
+        assertNull(names.get(4L));
+        // 文書ごとではなく種別ごとに1回ずつ引く（N+1回避）。
+        verify(customerMapper, times(1)).selectList(any());
+        verify(bpCompanyMapper, times(1)).selectList(any());
+        verify(customerMapper, never()).selectByIdForTenant(any(), any());
     }
 
     @Test

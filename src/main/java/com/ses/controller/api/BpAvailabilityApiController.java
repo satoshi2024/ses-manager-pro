@@ -78,10 +78,30 @@ public class BpAvailabilityApiController {
      */
     @GetMapping("/bp-company-options")
     public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> bpCompanyOptions() {
+        // 関連付け側（BpAvailabilityServiceImpl等）と同じく同一tenantだけを候補にする。
+        // searchBpCompanies 自体はtenant条件を持たないため、ここで絞り込む。
+        Long legacyTenantId = legacyBpTenantId(
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+        if (legacyTenantId == null) {
+            return ApiResult.success(java.util.List.of());
+        }
         return ApiResult.success(bpCompanyService.searchBpCompanies(null, null, "ACTIVE", 1, 500)
                 .getRecords().stream()
+                .filter(c -> legacyTenantId.equals(c.getTenantId()))
                 .map(c -> new com.ses.dto.common.OptionDto(c.getId(), c.getLegalName()))
                 .toList());
+    }
+
+    /** BP会社のtenant_idは数値（legacy）。DocumentServiceImpl.legacyBpTenantId と同じ対応付け。 */
+    private Long legacyBpTenantId(String tenantId) {
+        if ("default".equals(tenantId)) {
+            return 1L;
+        }
+        try {
+            return Long.valueOf(tenantId);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

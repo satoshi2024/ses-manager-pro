@@ -261,12 +261,24 @@
 
     function organizationOptionHtml(selectedId, includeBlank) {
         var html = includeBlank ? '<option value="">—</option>' : '';
-        // 親・所属先・原価部門・統合先の候補は有効な組織だけ（一覧には無効も残る。#304）。
+        // 新規に選べる候補は有効な組織だけ（一覧には無効も残る。#304）。
         var selectable = organizations.filter(function (item) { return item.status === '有効'; });
+        // ただし現在値（編集中の親組織・原価部門の組織）が無効でも選択肢に残す。
+        // 除外すると保存時に親が黙って null 化したり、空 option の無い原価部門では
+        // 先頭の別組織へ黙って付け替わってしまう。基準日・scope で一覧に無い場合も
+        // ID だけの option で現在値を保持する。
+        if (selectedId !== '' && selectedId != null
+                && !selectable.some(function (item) { return String(item.id) === String(selectedId); })) {
+            var current = organizations.find(function (item) { return String(item.id) === String(selectedId); });
+            selectable = selectable.concat([current || {id: selectedId, code: '', name: '#' + selectedId, status: '無効'}]);
+        }
         return html + toTreeOrder(selectable).map(function (row) {
             var indent = new Array(row.depth + 1).join('　');
             var selected = String(row.item.id) === String(selectedId) ? ' selected' : '';
-            return '<option value="' + row.item.id + '"' + selected + '>' + escapeHtml(indent + row.item.code + ' ' + row.item.name) + '</option>';
+            var inactive = row.item.status === '有効' ? ''
+                : '（' + message('organization.inactive', '無効') + '）';
+            return '<option value="' + row.item.id + '"' + selected + '>'
+                + escapeHtml(indent + row.item.code + ' ' + row.item.name + inactive) + '</option>';
         }).join('');
     }
 
@@ -294,7 +306,14 @@
         openOrganizationModal();
         organizationStatus = item.status || '有効';
         $('#organizationId').val(item.id); $('#organizationVersion').val(item.version == null ? 0 : item.version);
-        $('#organizationCode').val(item.code); $('#organizationName').val(item.name); $('#organizationType').val(item.type);
+        $('#organizationCode').val(item.code); $('#organizationName').val(item.name);
+        // 種別はサーバー側で自由入力（20文字まで）のため、固定の選択肢に無い現在値も残す。
+        // そのまま val() すると未選択になり、保存で種別が黙って消える（必須エラーになる）。
+        var typeSelect = $('#organizationType');
+        if (item.type && !typeSelect.find('option').filter(function () { return this.value === item.type; }).length) {
+            typeSelect.append($('<option>').val(item.type).text(item.type));
+        }
+        typeSelect.val(item.type);
         $('#organizationParent').html(organizationOptionHtml(item.parentId || '', true));
         $('#organizationValidFrom').val(item.validFrom); $('#organizationValidTo').val(item.validTo || '');
         $('#organizationLegalEntity').val(item.legalEntityId == null ? '' : item.legalEntityId);

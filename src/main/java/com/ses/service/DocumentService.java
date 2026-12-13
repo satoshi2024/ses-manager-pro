@@ -208,4 +208,21 @@ public interface DocumentService {
     default String resolveCounterpartyNameSnapshot(com.ses.entity.Document doc) {
         return doc == null ? null : doc.getCounterpartyNameSnapshot();
     }
+
+    /**
+     * 一覧・エクスポート用の批量版（文書ID → 表示用取引先名）。
+     * snapshot 空の文書ごとに取引先を1件ずつ引く N+1 を避ける。
+     */
+    default java.util.Map<Long, String> resolveCounterpartyNameSnapshots(
+            java.util.Collection<com.ses.entity.Document> docs) {
+        java.util.Map<Long, String> names = new java.util.HashMap<>();
+        if (docs != null) {
+            for (com.ses.entity.Document doc : docs) {
+                if (doc != null && doc.getId() != null) {
+                    names.put(doc.getId(), resolveCounterpartyNameSnapshot(doc));
+                }
+            }
+        }
+        return names;
+    }
 }
