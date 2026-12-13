@@ -17,9 +17,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
@@ -479,7 +482,7 @@ public class ImportValidationAppendService {
             if (index >= page.size()) loadPage();
             if (page.isEmpty()) conflict();
             RowMetadata expected = page.get(index++);
-            if (actual.sourceRowNumber() != expected.sourceRowNumber() || !actual.sameMetadata(expected)) conflict();
+            if (!matchesPrefixRow(actual, expected)) conflict();
             consumed++;
             after = expected.sourceRowNumber();
             return true;
@@ -573,6 +576,50 @@ public class ImportValidationAppendService {
                     && MessageDigest.isEqual(canonicalFingerprint, other.canonicalFingerprint)
                     && MessageDigest.isEqual(findingCodes, other.findingCodes)
                     && MessageDigest.isEqual(rowCommitSha256, other.rowCommitSha256);
+        }
+    }
+
+    /**
+     * 部署前に書き込まれた旧形式v1（codeのみ・fieldなし）のprefix行をappend時に互換比較する（#391）。
+     * row_commit_sha256が保存時のv1バイト列と一致し、かつfinding code集合が一致する場合だけ同一prefixとみなす。
+     */
+    private static boolean matchesPrefixRow(RowMetadata actual, RowMetadata expected) {
+        if (actual.sourceRowNumber() != expected.sourceRowNumber()) {
+            return false;
+        }
+        if (actual.sameMetadata(expected)) {
+            return true;
+        }
+        if (!actual.disposition().equals(expected.disposition())
+                || !MessageDigest.isEqual(actual.sourceRowSha256(), expected.sourceRowSha256())
+                || !MessageDigest.isEqual(actual.canonicalFingerprint(), expected.canonicalFingerprint())
+                || !hasValidRowCommit(expected)
+                || !isV1Findings(expected.findingCodes())) {
+            return false;
+        }
+        try {
+            Set<String> expectedCodes = Set.copyOf(ImportValidationResultService.decodeFindingCodes(expected.findingCodes()));
+            Set<String> actualCodes = Set.copyOf(ImportValidationResultService.decodeFindingCodes(actual.findingCodes()));
+            return expectedCodes.equals(actualCodes);
+        } catch (BusinessException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean isV1Findings(byte[] encoded) {
+        if (encoded == null || encoded.length > 4096) {
+            return false;
+        }
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(encoded))) {
+            int len = in.readInt();
+            if (len <= 0 || len > 64) {
+                return false;
+            }
+            byte[] domain = new byte[len];
+            in.readFully(domain);
+            return FINDING_DOMAIN.equals(new String(domain, StandardCharsets.US_ASCII)) && in.readInt() == 1;
+        } catch (IOException malformed) {
+            return false;
         }
     }
 }

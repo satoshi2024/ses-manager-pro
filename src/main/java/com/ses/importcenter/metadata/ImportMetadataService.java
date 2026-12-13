@@ -488,14 +488,6 @@ public class ImportMetadataService {
     }
 
     /**
-     * UPLOADEDのjobへmapping版を束縛する。呼出元は検証編成（{@link ImportValidationRunService#validate}）だけで、
-     * 画面・APIから直接は呼ばない。
-     *
-     * <p>防御の重ね（W3-12。W3-05 review P3-2）: 呼出元の可見性確認に頼らず、job行の参照とlockにも現在の法人を
-     * 条件として付け、別法人のjobは存在しないjobと同じ404にする。job行が参照とlockの間に消えた場合も404で返す
-     * （以前はnullを参照して500になっていた）。
-     */
-    /**
      * 検証の前に、CSVの見出しと選択した対応表の列が合うか確かめる（#389）。
      * 合わない対応表を束縛するとジョブがその版に固定され、同じファイルは二度と検証できなくなるため、
      * 束縛の前にここで止め、選び直せるようにする。対応表・原本はどちらも不変なので、
@@ -541,6 +533,14 @@ public class ImportMetadataService {
         }
     }
 
+    /**
+     * UPLOADEDのjobへmapping版を束縛する。呼出元は検証編成（{@link ImportValidationRunService#validate}）だけで、
+     * 画面・APIから直接は呼ばない。
+     *
+     * <p>防御の重ね（W3-12。W3-05 review P3-2）: 呼出元の可見性確認に頼らず、job行の参照とlockにも現在の法人を
+     * 条件として付け、別法人のjobは存在しないjobと同じ404にする。job行が参照とlockの間に消えた場合も404で返す
+     * （以前はnullを参照して500になっていた）。
+     */
     @Transactional(rollbackFor = Exception.class)
     public long bindMapping(long jobId, long expectedJobVersion, long mappingId) {
         ImportAuthorizedContext context = authorization.requireCurrentAuthorization();

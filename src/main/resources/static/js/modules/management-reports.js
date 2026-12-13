@@ -75,7 +75,7 @@ function loadReportTemplates() {
         reportTemplates = res.data || [];
         const html = reportTemplates.length === 0
             ? '<div class="text-muted small">' + SES.i18n.t('managementReport.noTemplates', 'テンプレートがありません。作成してください。') + '</div>'
-            : reportTemplates.map(t => `<div class="d-flex gap-2 mb-2"><button class="btn btn-outline-light btn-sm flex-grow-1 text-start" onclick="loadReportVersions(${t.id})">${SES.escapeHtml(t.templateName)} <span class="text-muted">(${SES.escapeHtml(reportStatusLabel(t.status))})</span></button><button class="btn btn-outline-info btn-sm" onclick="openReportVersionModal(${t.id})">' + SES.i18n.t('managementReport.createVersion', '版を作成') + '</button></div>`).join('');
+            : reportTemplates.map(t => `<div class="d-flex gap-2 mb-2"><button class="btn btn-outline-light btn-sm flex-grow-1 text-start" onclick="loadReportVersions(${t.id})">${SES.escapeHtml(t.templateName)} <span class="text-muted">(${SES.escapeHtml(reportStatusLabel(t.status))})</span></button><button class="btn btn-outline-info btn-sm" onclick="openReportVersionModal(${t.id})">${SES.i18n.t('managementReport.createVersion', '版を作成')}</button></div>`).join('');
         $('#report-template-list').html(html);
         if (reportTemplates.length > 0) loadReportVersions(reportTemplates[0].id);
     });
@@ -88,7 +88,7 @@ function loadReportVersions(templateId) {
         const publishedVersions = reportVersions.filter(v => v.status === 'PUBLISHED');
         $('#report-version-list').html(reportVersions.length === 0
             ? '<div class="text-muted small">' + SES.i18n.t('managementReport.noVersions', '版がありません。版を作成して下書きを用意してください。') + '</div>'
-            : reportVersions.map(v => `<div class="d-flex align-items-center justify-content-between gap-2 small mb-2"><span class="text-white">v${v.versionNo} <span class="text-muted">(${SES.escapeHtml(reportStatusLabel(v.status))})</span></span><span class="d-flex gap-1">${v.status === 'DRAFT' ? `<button class="btn btn-outline-light btn-sm" onclick="editReportVersion(${v.id})">' + SES.i18n.t('managementReport.edit', '編集') + '</button><button class="btn btn-outline-success btn-sm" onclick="publishReportVersion(${v.id})">' + SES.i18n.t('managementReport.publish', '公開') + '</button>` : ''}</span></div>`).join(''));
+            : reportVersions.map(v => `<div class="d-flex align-items-center justify-content-between gap-2 small mb-2"><span class="text-white">v${v.versionNo} <span class="text-muted">(${SES.escapeHtml(reportStatusLabel(v.status))})</span></span><span class="d-flex gap-1">${v.status === 'DRAFT' ? `<button class="btn btn-outline-light btn-sm" onclick="editReportVersion(${v.id})">${SES.i18n.t('managementReport.edit', '編集')}</button><button class="btn btn-outline-success btn-sm" onclick="publishReportVersion(${v.id})">${SES.i18n.t('managementReport.publish', '公開')}</button>` : ''}</span></div>`).join(''));
         const publishedOptions = publishedVersions.length === 0
             ? '<option value="">' + SES.i18n.t('managementReport.noPublishedVersion', '公開済みの版なし') + '</option>'
             : publishedVersions.map(v => `<option value="${v.id}">v${v.versionNo} (${reportStatusLabel(v.status)})</option>`).join('');
@@ -111,8 +111,8 @@ function loadRunHistory() {
                 <td>${SES.escapeHtml(run.periodFrom || '')}～${SES.escapeHtml(run.periodTo || '')}</td>
                 <td>${SES.escapeHtml(reportCutoffLabel(run.cutoffKind))}</td>
                 <td><span class="badge ${run.status === 'SUCCEEDED' ? 'bg-success' : 'bg-warning text-dark'}">${SES.escapeHtml(reportStatusLabel(run.status))}</span></td>
-                <td><div class="d-flex flex-wrap gap-1"><button class="btn btn-outline-light btn-sm" onclick="viewRun(${run.id})">' + SES.i18n.t('managementReport.view', '表示') + '</button>
-                    ${run.status === 'SUCCEEDED' ? `<button class="btn btn-outline-success btn-sm" onclick="deliverRun(${run.id})">' + SES.i18n.t('managementReport.deliver', '配布') + '</button>` : ''}
+                <td><div class="d-flex flex-wrap gap-1"><button class="btn btn-outline-light btn-sm" onclick="viewRun(${run.id})">${SES.i18n.t('managementReport.view', '表示')}</button>
+                    ${run.status === 'SUCCEEDED' ? `<button class="btn btn-outline-success btn-sm" onclick="deliverRun(${run.id})">${SES.i18n.t('managementReport.deliver', '配布')}</button>` : ''}
                 </div></td>
             </tr>`).join(''));
     });
@@ -124,7 +124,7 @@ function viewRun(runId) {
         lastGeneratedRunId = runId;
         $('#reportDeliverBtn').prop('disabled', res.data.run.status !== 'SUCCEEDED');
         $('.report-export-button').prop('disabled', res.data.run.status !== 'SUCCEEDED');
-        $('#runResult').html(`<span class="badge ${res.data.run.status === 'SUCCEEDED' ? 'bg-success' : 'bg-warning text-dark'}">${SES.escapeHtml(reportStatusLabel(res.data.run.status))}</span> ' + SES.i18n.t('managementReport.runLabel', runId, '生成結果 {0}') + '`);
+        $('#runResult').html(`<span class="badge ${res.data.run.status === 'SUCCEEDED' ? 'bg-success' : 'bg-warning text-dark'}">${SES.escapeHtml(reportStatusLabel(res.data.run.status))}</span> ${SES.i18n.t('managementReport.runLabel', runId, '生成結果 {0}')}`);
         renderReportSections(res.data.sections || []);
         loadDeliveries(runId);
     });
@@ -141,8 +141,8 @@ function loadDeliveries(runId) {
         const deliveries = res.data || [];
         if (deliveries.length === 0) return;
         const admin = isReportAdmin();
-        const rows = deliveries.map(d => `<div class="small text-muted">' + SES.i18n.t('managementReport.deliveryLabel', d.id, '配布 {0}') + ': ${SES.escapeHtml(reportStatusLabel(d.deliveryStatus))} / ' + SES.i18n.t('managementReport.recipientLabel', d.recipientUserId, '受信者: ユーザーID {0}') + '
-            ${admin && d.deliveryStatus !== 'CANCELLED' ? `<button class="btn btn-outline-danger btn-sm ms-2" onclick="cancelDelivery(${d.id}, ${runId})">' + SES.i18n.t('managementReport.cancelDelivery', '取消') + '</button>` : ''}</div>`).join('');
+        const rows = deliveries.map(d => `<div class="small text-muted">${SES.i18n.t('managementReport.deliveryLabel', d.id, '配布 {0}')}: ${SES.escapeHtml(reportStatusLabel(d.deliveryStatus))} / ${SES.i18n.t('managementReport.recipientLabel', d.recipientUserId, '受信者: ユーザーID {0}')}
+            ${admin && d.deliveryStatus !== 'CANCELLED' ? `<button class="btn btn-outline-danger btn-sm ms-2" onclick="cancelDelivery(${d.id}, ${runId})">${SES.i18n.t('managementReport.cancelDelivery', '取消')}</button>` : ''}</div>`).join('');
         $('#runResult').append(`<div class="mt-2">${rows}</div>`);
     });
 }
@@ -388,8 +388,8 @@ function loadReportSchedules() {
                     <td class="small">${failure}</td>
                     <td>${admin
                         ? (enabled
-                            ? `<button class="btn btn-outline-warning btn-sm" onclick="setReportScheduleEnabled(${schedule.id}, false)">' + SES.i18n.t('managementReport.scheduleDisable', '停止') + '</button>`
-                            : `<button class="btn btn-outline-success btn-sm" onclick="setReportScheduleEnabled(${schedule.id}, true)">' + SES.i18n.t('managementReport.scheduleEnable', '有効化') + '</button>`)
+                            ? `<button class="btn btn-outline-warning btn-sm" onclick="setReportScheduleEnabled(${schedule.id}, false)">${SES.i18n.t('managementReport.scheduleDisable', '停止')}</button>`
+                            : `<button class="btn btn-outline-success btn-sm" onclick="setReportScheduleEnabled(${schedule.id}, true)">${SES.i18n.t('managementReport.scheduleEnable', '有効化')}</button>`)
                         : '<span class="text-muted small">' + SES.i18n.t('managementReport.scheduleAdminOnly', '管理者のみ変更可') + '</span>'}</td>
                 </tr>`;
             }).join(''));

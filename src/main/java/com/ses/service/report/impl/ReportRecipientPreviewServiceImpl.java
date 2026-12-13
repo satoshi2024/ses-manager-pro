@@ -196,7 +196,11 @@ public class ReportRecipientPreviewServiceImpl implements ReportRecipientPreview
         String previewHash = sha256(version.getId() + "|" + period + "|" + owner.ownerType() + "|"
                 + owner.ownerId() + "|" + canonicalScopeHash(owner)
                 + "|" + canonicalRecipients(results) + "|" + POLICY_VERSION);
-        return new ReportRecipientPreviewResult(previewHash, "APPROVED_SCOPE_CHECKED",
+        // デプロイ前の定期実行runが旧式（owner.hash() = sha256(json)ベース）で保存したhashとの互換判定用。
+        String legacyPreviewHash = sha256(version.getId() + "|" + period + "|" + owner.ownerType() + "|"
+                + owner.ownerId() + "|" + owner.hash()
+                + "|" + canonicalRecipients(results) + "|" + POLICY_VERSION);
+        return new ReportRecipientPreviewResult(previewHash, legacyPreviewHash, "APPROVED_SCOPE_CHECKED",
                 LocalDateTime.now(ZoneId.of(TIMEZONE)), results);
     }
 

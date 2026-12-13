@@ -98,6 +98,8 @@ CREATE TABLE t_report_run (
     scope_hash VARCHAR(128) NOT NULL,
     recipient_preview_hash VARCHAR(128),
     recipient_snapshot_json CLOB,
+    confirmed_preview_hash VARCHAR(128),
+    confirmed_recipient_snapshot_json CLOB,
     period_from DATE NOT NULL,
     period_to DATE NOT NULL,
     cutoff_kind VARCHAR(30) NOT NULL,

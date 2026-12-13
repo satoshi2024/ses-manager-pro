@@ -180,7 +180,9 @@ class ReportDeliveryServiceImplTest {
         ReportDeliveryResult result = service.deliverUser(10L, "fresh-hash");
 
         assertThat(result.getDeliveries()).hasSize(1);
-        assertThat(run.getRecipientPreviewHash()).isEqualTo("fresh-hash");
+        assertThat(run.getRecipientPreviewHash()).isEqualTo("generated-at-hash");
+        assertThat(run.getConfirmedPreviewHash()).isEqualTo("fresh-hash");
+        assertThat(run.effectivePreviewHash()).isEqualTo("fresh-hash");
         verify(deliveryIssueService, never()).issue(eq(run), isNull(), eq(denied), eq(artifact));
     }
 
