@@ -48,4 +48,21 @@ class MyTimesheetJsContractTest {
         assertTrue(js.contains("col-12 col-md-auto"), "追加ボタン列を維持");
         assertFalse(js.contains("row g-1"), "旧 g-1 一列レイアウトへ戻さない");
     }
+
+    @Test
+    @DisplayName("スマホ幅でもバッジが伸びず日次入力欄にラベルがある（#469）")
+    void mobileBadgeAndDailyLabels() throws Exception {
+        String js = Files.readString(MY_TIMESHEET_JS, StandardCharsets.UTF_8);
+
+        assertTrue(js.contains("card-header d-flex justify-content-between align-items-center"),
+                "カードヘッダは中央揃えでバッジを縦に伸ばさないこと");
+        assertTrue(js.contains("badge bg-info align-self-center flex-shrink-0"),
+                "ステータスバッジは通常サイズを保つこと");
+        for (String name : new String[]{"workDate", "startTime", "endTime", "breakMinutes", "remarks"}) {
+            assertTrue(js.contains("id=\"${id('" + name + "')}\""),
+                    name + " 入力にラベルと対応するidがあること");
+        }
+        assertTrue(js.contains("<label class=\"form-label small mb-1\" for=\"${id(name)}\">"),
+                "各入力欄にlabel要素があること");
+    }
 }

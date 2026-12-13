@@ -17,6 +17,16 @@
 
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-body">
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+                <label class="form-label text-muted small mb-0" for="oneonone-status-filter" th:text="#{my.oneOnOne.status}">状態</label>
+                <select id="oneonone-status-filter" class="form-select form-select-sm bg-dark border-secondary text-light" style="max-width:200px">
+                    <option value="" th:text="#{common.all}">すべて</option>
+                    <option value="申請" th:text="#{oneOnOne.status.requested}">申請</option>
+                    <option value="日程確定" th:text="#{oneOnOne.status.scheduled}">日程確定</option>
+                    <option value="実施済" th:text="#{oneOnOne.status.done}">実施済</option>
+                    <option value="取消" th:text="#{oneOnOne.status.cancelled}">取消</option>
+                </select>
+            </div>
             <div class="table-responsive">
                 <table class="table table-dark table-striped align-middle small">
                     <thead>
@@ -26,6 +36,11 @@
                     </thead>
                     <tbody id="oneonone-body"></tbody>
                 </table>
+            </div>
+            <div class="d-flex justify-content-between align-items-center mt-3">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="oneonone-prev" th:text="#{my.oneOnOne.prev}">前へ</button>
+                <span class="text-muted small" id="oneonone-page-info"></span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="oneonone-next" th:text="#{my.oneOnOne.next}">次へ</button>
             </div>
         </div>
     </div>
@@ -43,7 +58,7 @@
                         <select id="oneonone-counterpart" class="form-select bg-dark border-secondary text-light"></select>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label text-muted small" th:text="#{my.oneOnOne.dates}">候補日（5日以内・未来日）</label>
+                        <label class="form-label text-muted small" th:text="#{my.oneOnOne.dates}">候補日（最大5件・翌日以降）</label>
                         <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-1">
                         <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-2">
                         <input type="date" class="form-control bg-dark border-secondary text-light mb-1" id="candidate-3">
@@ -57,6 +72,21 @@
         </div>
     </div>
 </div>
+
+    <div class="modal fade" id="oneOnOneDetailModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content bg-dark text-light border-secondary">
+                <div class="modal-header">
+                    <h5 class="modal-title" th:text="#{common.detail}">詳細</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="oneonone-detail-body"></div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
 <th:block layout:fragment="page-js">
     <script src="/js/modules/my-one-on-ones.js" th:src="@{/js/modules/my-one-on-ones.js}"></script>

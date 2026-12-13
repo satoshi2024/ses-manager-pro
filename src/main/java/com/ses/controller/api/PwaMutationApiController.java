@@ -300,14 +300,18 @@ public class PwaMutationApiController {
         String month = "attendance".equals(command.screen())
                 ? text(payload, "month", command.month())
                 : text(payload, "workMonth", command.month());
-        String workDate = requiredText(payload, "workDate");
+        String workDate = text(payload, "workDate", null);
+        YearMonth targetMonth;
+        LocalDate date;
         try {
-            if (month == null || !YearMonth.parse(month).equals(YearMonth.from(LocalDate.parse(workDate)))
-                    || !month.equals(command.month())) {
-                throw BusinessException.of(400, "error.pwa.commandInvalid");
-            }
+            targetMonth = YearMonth.parse(month);
+            date = LocalDate.parse(workDate);
         } catch (DateTimeParseException | NullPointerException e) {
-            throw BusinessException.of(400, "error.pwa.commandInvalid");
+            // 開発用語の汎用文言ではなく、どの入力が誤っているか分かる文言にする（#468）。
+            throw BusinessException.of(400, "error.pwa.invalidDateOrMonth");
+        }
+        if (!targetMonth.equals(YearMonth.from(date)) || !month.equals(command.month())) {
+            throw BusinessException.of(400, "error.pwa.dateOutsideTargetMonth");
         }
     }
 

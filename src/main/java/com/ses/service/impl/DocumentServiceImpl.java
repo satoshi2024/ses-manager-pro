@@ -930,7 +930,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    // 登録（registerReceived）はNOT_SUPPORTED＋REQUIRES_NEWで独立コミットされるため、
+    // 呼出元の外枠transaction（REPEATABLE READ snapshot）内では新規文書行が見えず
+    // 初回だけ404になる（#411）。確定も新規transactionで現在値を読んで行う。
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void confirm(Long documentId) {
         Document doc = getDocumentOrThrow(documentId);
         if (!"DRAFT".equals(doc.getStatus())) {
@@ -957,6 +960,13 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
         recordAccessLog(documentId, version.getId(), "DOWNLOAD");
         return documentStorage.open(version.getStorageKey());
+    }
+
+    @Override
+    public String getLatestOriginalName(Long documentId) {
+        Document doc = getDocumentOrThrow(documentId);
+        DocumentVersion latest = findLatestVersion(doc.getTenantId(), documentId);
+        return latest == null ? null : latest.getOriginalName();
     }
 
     @Override

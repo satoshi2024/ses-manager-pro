@@ -9,7 +9,10 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * AIマッチングサービス実装
+ * AIマッチングサービス実装（gemini/rule以外のprovider用）。
+ *
+ * <p>構造化マッチングは利用できないため、業務上の0件（空配列）に見せず
+ * 503で「利用不可」を明示する（#443）。固定IDを返さないfail-closed方針は維持する。
  */
 @Service
 @ConditionalOnExpression("!'gemini'.equalsIgnoreCase('${ai.provider:mock}') && !'rule'.equalsIgnoreCase('${ai.provider:mock}')")
@@ -17,28 +20,28 @@ public class AiMatchingServiceImpl implements AiMatchingService {
 
     @Override
     public List<MatchResultDto> findMatchingProjects(Long engineerId) {
-        // この実装は互換性のために残すlocal-only fallbackであり、DBから
-        // scopeを解決しない。固定IDを返すと、入力の認可済み要員とは無関係な
-        // 案件IDをAPIへ返すため、fail-closedで空結果とする。
-        return List.of();
+        throw unavailable();
     }
 
     @Override
     public List<MatchResultDto> findMatchingProjects(Long engineerId, CopilotExecutionContext context) {
         requireContext(context);
-        return List.of();
+        throw unavailable();
     }
 
     @Override
     public List<MatchResultDto> findMatchingEngineers(Long projectId) {
-        // 上記と同じ理由で、scope外の固定要員IDを返さない。
-        return List.of();
+        throw unavailable();
     }
 
     @Override
     public List<MatchResultDto> findMatchingEngineers(Long projectId, CopilotExecutionContext context) {
         requireContext(context);
-        return List.of();
+        throw unavailable();
+    }
+
+    private com.ses.common.exception.BusinessException unavailable() {
+        return com.ses.common.exception.BusinessException.of(503, "error.ai.matchingUnavailable");
     }
 
     private void requireContext(CopilotExecutionContext context) {

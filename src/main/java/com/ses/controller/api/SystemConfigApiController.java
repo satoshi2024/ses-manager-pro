@@ -38,8 +38,12 @@ public class SystemConfigApiController {
     /** 法人別cursor等、動的システム管理キーのprefix（R5-P2-03） */
     private static final String SYSTEM_MANAGED_PREFIX = "attendance.sync.freee.cursor.le.";
 
+    /** 月別の運用状態JSON（会計照合の無視リスト）。一覧に出すと全行一括保存が未知キー400で全体失敗する（#430） */
+    private static final String SYSTEM_MANAGED_IGNORE_PREFIX = "accounting.reconciliation.ignore.";
+
     private boolean isSystemManagedKey(String key) {
-        return SYSTEM_MANAGED_KEYS.contains(key) || key.startsWith(SYSTEM_MANAGED_PREFIX);
+        return SYSTEM_MANAGED_KEYS.contains(key) || key.startsWith(SYSTEM_MANAGED_PREFIX)
+                || key.startsWith(SYSTEM_MANAGED_IGNORE_PREFIX);
     }
 
     /**

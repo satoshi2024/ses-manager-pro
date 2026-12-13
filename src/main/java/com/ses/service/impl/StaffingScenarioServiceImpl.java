@@ -48,9 +48,8 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
         if (owner == null) {
             throw BusinessException.of(401, "error.authFailed");
         }
-        if (scenario.getName() == null || scenario.getName().isBlank()) {
-            throw BusinessException.of(400, "error.staffing.scenarioNameRequired");
-        }
+        validateName(scenario.getName());
+        validateSharedFlag(scenario.getSharedFlag());
         if (scenario.getBaseDate() == null) {
             // 未指定時はtenantタイムゾーンの"今日"を基準日にする（S12-R1-P2-02）
             scenario.setBaseDate(clock.today());
@@ -59,6 +58,7 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
         scenario.setOwnerUserId(owner);
         scenario.setSharedFlag(scenario.getSharedFlag() == null ? 0 : scenario.getSharedFlag());
         scenarioMapper.insert(scenario);
+        scenario.setEditable(true);
         return scenario;
     }
 
@@ -69,18 +69,30 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
             throw BusinessException.of(404, "error.staffing.scenarioNotFound");
         }
         StaffingScenario existing = requireEditable(scenario.getId());
-        existing.setName(scenario.getName());
-        existing.setBaseDate(scenario.getBaseDate());
-        existing.setSharedFlag(scenario.getSharedFlag() == null ? 0 : scenario.getSharedFlag());
-        existing.setAssumptionsJson(scenario.getAssumptionsJson());
-        if (existing.getName() == null || existing.getName().isBlank()) {
-            throw BusinessException.of(400, "error.staffing.scenarioNameRequired");
+        // 部分更新（#438）: 未送信項目は既存値を保持し、明示送信された項目だけ上書きする。
+        // 画面はbaseDateを送らないため、従来は既存基準日をnullで潰して常に400になっていた。
+        if (scenario.isNameSpecified()) {
+            existing.setName(scenario.getName());
         }
+        if (scenario.isBaseDateSpecified()) {
+            existing.setBaseDate(scenario.getBaseDate());
+        }
+        if (scenario.isSharedFlagSpecified()) {
+            existing.setSharedFlag(scenario.getSharedFlag() == null ? 0 : scenario.getSharedFlag());
+        }
+        if (scenario.isAssumptionsJsonSpecified()) {
+            existing.setAssumptionsJson(scenario.getAssumptionsJson());
+        }
+        validateName(existing.getName());
+        validateSharedFlag(existing.getSharedFlag());
         if (existing.getBaseDate() == null) {
+            // 明示的にnullへクリアされた場合のみここに来る（未送信は既存値を保持）。
             throw BusinessException.of(400, "error.staffing.baseDateRequired");
         }
         scenarioMapper.updateById(existing);
-        return scenarioMapper.selectById(existing.getId());
+        StaffingScenario saved = scenarioMapper.selectById(existing.getId());
+        saved.setEditable(true);
+        return saved;
     }
 
     @Override
@@ -99,6 +111,8 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
             throw BusinessException.of(404, "error.staffing.scenarioNotFound");
         }
         requireVisible(scenario);
+        Long userId = SecurityUtils.currentUserId();
+        scenario.setEditable(userId != null && userId.equals(scenario.getOwnerUserId()));
         return scenario;
     }
 
@@ -126,7 +140,10 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
                     }
                 })
                 .orderByDesc(StaffingScenario::getUpdatedAt);
-        return scenarioMapper.selectList(query);
+        List<StaffingScenario> visible = scenarioMapper.selectList(query);
+        // 編集・削除ボタンの表示可否（ownerのみ）。画面が403を踏んで無反応になるのを防ぐ（#439）。
+        visible.forEach(s -> s.setEditable(userId.equals(s.getOwnerUserId())));
+        return visible;
     }
 
     @Override
@@ -184,6 +201,22 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
                 .orderByAsc(StaffingScenarioAllocation::getId));
     }
 
+    /** シナリオ名はDB列 VARCHAR(200) に合わせ、超過は500でなく400で案内する（#439）。 */
+    private void validateName(String name) {
+        if (name == null || name.isBlank()) {
+            throw BusinessException.of(400, "error.staffing.scenarioNameRequired");
+        }
+        if (name.length() > 200) {
+            throw BusinessException.of(400, "error.staffing.scenarioNameTooLong");
+        }
+    }
+
+    private void validateSharedFlag(Integer sharedFlag) {
+        if (sharedFlag != null && sharedFlag != 0 && sharedFlag != 1) {
+            throw BusinessException.of(400, "error.staffing.scenarioSharedFlagInvalid");
+        }
+    }
+
     // ---------------------------------------------------------------
     // 可視性（design §5.3の最小gate。組織scopeのfilterはB2で実装）
     // ---------------------------------------------------------------
@@ -205,6 +238,8 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
             throw BusinessException.of(404, "error.staffing.scenarioNotFound");
         }
         requireVisible(scenario);
+        Long userId = SecurityUtils.currentUserId();
+        scenario.setEditable(userId != null && userId.equals(scenario.getOwnerUserId()));
         return scenario;
     }
 

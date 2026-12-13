@@ -46,6 +46,30 @@ public abstract class AbstractComplianceRule implements ComplianceRule {
 
     protected abstract List<ComplianceFinding> evaluateEnabled(Contract contract, ComplianceRuleContext context);
 
+    /**
+     * 契約形態のDB格納値（請負/準委任/派遣）を表示言語の表示名へ変換する（#432）。
+     * 未知の値はそのまま返す（現在値を黙って消さない）。
+     */
+    public static String localizedContractType(MessageSource messageSource, String contractType) {
+        if (contractType == null) {
+            return null;
+        }
+        String key = switch (contractType) {
+            case "請負" -> "contract.contractType.contract";
+            case "準委任" -> "contract.contractType.quasiMandate";
+            case "派遣" -> "contract.contractType.dispatch";
+            default -> null;
+        };
+        if (key == null) {
+            return contractType;
+        }
+        return messageSource.getMessage(key, null, contractType, LocaleContextHolder.getLocale());
+    }
+
+    protected String localizedContractType(String contractType) {
+        return localizedContractType(messageSource, contractType);
+    }
+
     protected int configInt(String key, int defaultValue) {
         return systemConfigService.getInt(key, defaultValue);
     }

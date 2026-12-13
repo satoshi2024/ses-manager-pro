@@ -1237,4 +1237,19 @@ class WorkRecordServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.dailyInvalidTime");
     }
+
+    @Test
+    void saveDaily_備考201文字は500でなく400の入力エラー() {
+        com.ses.entity.WorkRecordDaily daily = new com.ses.entity.WorkRecordDaily();
+        daily.setWorkDate(LocalDate.of(2026, 7, 1));
+        daily.setStartTime(java.time.LocalTime.of(9, 0));
+        daily.setEndTime(java.time.LocalTime.of(18, 0));
+        daily.setBreakMinutes(60);
+        daily.setRemarks("あ".repeat(201));
+
+        assertThatThrownBy(() -> workRecordService.saveDaily(1L, "2026-07", daily))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.dailyRemarksTooLong")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+    }
 }

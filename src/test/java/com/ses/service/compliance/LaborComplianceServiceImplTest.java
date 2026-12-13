@@ -51,6 +51,8 @@ class LaborComplianceServiceImplTest {
     private SystemConfigService systemConfigService;
     @Mock
     private MessageSource messageSource;
+    @Mock
+    private com.ses.mapper.ComplianceFindingMapper complianceFindingMapper;
 
     @InjectMocks
     private LaborComplianceServiceImpl service;
@@ -64,6 +66,7 @@ class LaborComplianceServiceImplTest {
         lenient().when(systemConfigService.getInt(eq("compliance.max-tier"), eq(3))).thenReturn(3);
         lenient().when(messageSource.getMessage(any(), any(), anyString(), any(Locale.class)))
                 .thenAnswer(inv -> inv.getArgument(2));
+        lenient().when(complianceFindingMapper.selectList(any())).thenReturn(List.of());
     }
 
     @AfterEach
@@ -251,5 +254,75 @@ class LaborComplianceServiceImplTest {
         // 契約形態nullの契約で落ちず、該当する派遣契約だけが返る
         assertThat(risks).hasSize(1);
         assertThat(risks.get(0).getContractId()).isEqualTo(1L);
+    }
+
+    /** #432: 英語表示では契約形態列も英語表示名になる（DB格納値「請負」をそのまま出さない）。 */
+    @Test
+    void findCurrentRisks_英語ロケールでは契約形態が英語表示名になる() {
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+        Contract c = contract(1L, "請負");
+        c.setContractNo("C-001");
+        c.setEngineerId(10L);
+        c.setProjectId(20L);
+        c.setSettlementHoursMin(new BigDecimal("140"));
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(List.of(c));
+        when(bpPaymentMapper.selectMaxLayerOrderGroupedByContract()).thenReturn(List.of());
+        when(engineerMapper.selectBatchIds(any())).thenReturn(List.of());
+        when(projectMapper.selectBatchIds(any())).thenReturn(List.of());
+        when(messageSource.getMessage(eq("contract.contractType.contract"), any(), anyString(), eq(Locale.ENGLISH)))
+                .thenReturn("Contract Work");
+
+        List<ContractComplianceDto> risks = service.findCurrentRisks();
+
+        assertThat(risks).hasSize(1);
+        assertThat(risks.get(0).getContractType()).isEqualTo("Contract Work");
+    }
+
+    /** #432: 指摘メッセージの引数にも表示言語の契約形態表示名が渡る。 */
+    @Test
+    void check_英語ロケールでは指摘メッセージ引数が英語表示名になる() {
+        LocaleContextHolder.setLocale(Locale.ENGLISH);
+        Contract c = contract(1L, "請負");
+        c.setDirectCommandFlag(true);
+        when(bpPaymentMapper.selectMaxLayerOrderByContractId(1L)).thenReturn(0);
+        when(messageSource.getMessage(eq("contract.contractType.contract"), any(), anyString(), eq(Locale.ENGLISH)))
+                .thenReturn("Contract Work");
+        org.mockito.ArgumentCaptor<Object[]> argsCaptor = org.mockito.ArgumentCaptor.forClass(Object[].class);
+        when(messageSource.getMessage(eq("compliance.finding.directCommand"), argsCaptor.capture(),
+                anyString(), eq(Locale.ENGLISH))).thenReturn("Contract type is Contract Work, but...");
+
+        List<ComplianceFinding> findings = service.check(c);
+
+        assertThat(findings).extracting(ComplianceFinding::getCode).contains("DIRECT_COMMAND");
+        assertThat(argsCaptor.getValue()).containsExactly("Contract Work");
+    }
+    /** #431: 一覧の指摘に対応ステータスが付き、契約詳細（t_compliance_finding）と一致する。 */
+    @Test
+    void findCurrentRisks_永続化済みステータスを突き合わせる() {
+        Contract c = contract(1L, "派遣");
+        c.setContractNo("C-001");
+        c.setEngineerId(10L);
+        c.setProjectId(20L);
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(List.of(c));
+        ContractTierDto tier = new ContractTierDto();
+        tier.setContractId(1L);
+        tier.setMaxLayer(2);
+        when(bpPaymentMapper.selectMaxLayerOrderGroupedByContract()).thenReturn(List.of(tier));
+        when(engineerMapper.selectBatchIds(any())).thenReturn(List.of());
+        when(projectMapper.selectBatchIds(any())).thenReturn(List.of());
+        com.ses.entity.ComplianceFinding persisted = new com.ses.entity.ComplianceFinding();
+        persisted.setContractId(1L);
+        persisted.setCode("DOUBLE_DISPATCH");
+        persisted.setConditionFingerprint("double-dispatch");
+        persisted.setStatus("ACKNOWLEDGED");
+        when(complianceFindingMapper.selectList(any())).thenReturn(List.of(persisted));
+
+        List<ContractComplianceDto> risks = service.findCurrentRisks();
+
+        assertThat(risks).hasSize(1);
+        assertThat(risks.get(0).getFindings())
+                .filteredOn(f -> "DOUBLE_DISPATCH".equals(f.getCode()))
+                .extracting(ComplianceFinding::getStatus)
+                .containsExactly("ACKNOWLEDGED");
     }
 }

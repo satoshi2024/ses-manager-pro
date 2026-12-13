@@ -5,6 +5,7 @@
 
 let candidateId = null;
 let candidateVersion = null;
+let candidateCurrentStage = null;
 let candidateSaving = false;
 
 $(document).ready(function() {
@@ -18,10 +19,11 @@ $(document).ready(function() {
         const urlParams = new URLSearchParams(window.location.search);
         candidateId = urlParams.get('id');
         if (candidateId) {
+            // 履歴は詳細取得成功後にだけ読む。存在しないIDで詳細・履歴の両方が
+            // エラートーストを重ねないため（#455）。
             loadCandidateDetail();
-            loadCandidateActivities();
         } else {
-            Toast.error(SES.i18n.t('error.getDataFailed'));
+            Toast.error(SES.i18n.t('error.candidate.notFound'));
         }
     }
 
@@ -40,6 +42,7 @@ $(document).ready(function() {
     if (stageModal) {
         stageModal.addEventListener('show.bs.modal', function() {
             document.getElementById('stage-form').reset();
+            restrictStageOptions();
             toggleReasonRequired();
         });
     }
@@ -193,6 +196,8 @@ function editCandidate(id) {
             if (res.code === 200 && res.data) {
                 const c = res.data;
                 candidateVersion = c.version;
+    candidateCurrentStage = c.currentStage;
+    $('#btn-change-stage').prop('disabled', false);
                 $('#cand-id').val(c.id);
                 $('#cand-name').val(c.name || '');
                 $('#cand-contactEmail').val(c.contactEmail || '');
@@ -321,19 +326,27 @@ function loadCandidateDetail() {
         success: function(res) {
             if (res.code === 200 && res.data) {
                 renderCandidateDetail(res.data);
+                loadCandidateActivities();
             } else {
-                Toast.error(SES.i18n.t('error.getDataFailed'));
+                Toast.error(res.message || SES.i18n.t('error.candidate.notFound'));
             }
         },
         error: function(err) {
+            // サーバーのエラーメッセージは common.js のグローバル ajaxError が
+            // 1件だけ表示する。ここで「通信エラー」を重ねない（#455）。
+            // ただし通信自体が失敗し応答が無い場合はグローバル側も出さないため、ここで出す。
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            if (!err || !err.status) {
+                Toast.error(SES.i18n.t('error.networkError'));
+            }
         }
     });
 }
 
 function renderCandidateDetail(c) {
     candidateVersion = c.version;
+    candidateCurrentStage = c.currentStage;
+    $('#btn-change-stage').prop('disabled', false);
     $('#header-candidate-name').text(c.name || '-');
     $('#info-name').text(c.name || '-');
     $('#info-currentStage').text(stageLabel(c.currentStage));
@@ -408,6 +421,31 @@ function renderActivities(records) {
     container.html(html);
 }
 
+// サーバーの遷移規則（CandidateServiceImpl: 隣接ステージのみ＋不採用・内定辞退は常時可）と
+// 一致させ、遷移できない選択肢は選べないようにする（#454）。初期値は現在ステージ。
+const CANDIDATE_STAGE_SEQUENCE = ['応募受付', '書類選考', '一次面談', '最終面談', '内定', '入社'];
+function allowedCandidateStages(current) {
+    if (!current) return CANDIDATE_STAGE_SEQUENCE.concat(['内定辞退', '不採用']);
+    const allowed = new Set([current, '不採用', '内定辞退']);
+    const idx = CANDIDATE_STAGE_SEQUENCE.indexOf(current);
+    if (idx >= 0) {
+        if (idx > 0) allowed.add(CANDIDATE_STAGE_SEQUENCE[idx - 1]);
+        if (idx < CANDIDATE_STAGE_SEQUENCE.length - 1) allowed.add(CANDIDATE_STAGE_SEQUENCE[idx + 1]);
+    }
+    return Array.from(allowed);
+}
+function restrictStageOptions() {
+    const select = document.getElementById('stage-newStage');
+    if (!select) return;
+    const allowed = allowedCandidateStages(candidateCurrentStage);
+    Array.from(select.options).forEach(option => {
+        option.disabled = !allowed.includes(option.value);
+    });
+    if (candidateCurrentStage && allowed.includes(candidateCurrentStage)) {
+        select.value = candidateCurrentStage;
+    }
+}
+
 function toggleReasonRequired() {
     const stage = $('#stage-newStage').val();
     const requiresReason = stage === '不採用' || stage === '内定辞退';
@@ -441,7 +479,6 @@ function saveStageChange() {
                 Toast.success(SES.i18n.t('success.candidate.stageChanged'));
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('stageModal')).hide();
                 loadCandidateDetail();
-                loadCandidateActivities();
             } else {
                 Toast.error(res.message || SES.i18n.t('error.saveFailed'));
             }

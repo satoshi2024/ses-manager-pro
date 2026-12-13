@@ -8,12 +8,16 @@ import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.document.DocumentRegisterRequest;
 import com.ses.entity.ApprovalRequest;
+import com.ses.entity.Customer;
+import com.ses.entity.Project;
 import com.ses.entity.Document;
 import com.ses.entity.DocumentVersion;
 import com.ses.entity.Engineer;
 import com.ses.entity.EngineerAccountLink;
 import com.ses.entity.ExpenseRequest;
 import com.ses.mapper.ApprovalRequestMapper;
+import com.ses.mapper.CustomerMapper;
+import com.ses.mapper.ProjectMapper;
 import com.ses.mapper.DocumentVersionMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ExpenseRequestMapper;
@@ -56,11 +60,21 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     private static final String LINK_MENU_KEY = "myExpenses";
     private static final String LINK_URL = "/my/expenses";
     private static final int MAX_DESCRIPTION_LENGTH = 1000;
+    /** 領収書として許可する拡張子とContent-Typeの組（画面のacceptと一致させる。#474）。 */
+    private static final Map<String, String> RECEIPT_CONTENT_TYPES = Map.of(
+            "pdf", "application/pdf",
+            "png", "image/png",
+            "jpg", "image/jpeg",
+            "jpeg", "image/jpeg");
+    /** 金額カラム DECIMAL(14,0) に収まる上限。超過はDBエラー500にせず400で返す（#475）。 */
+    private static final BigDecimal MAX_AMOUNT = new BigDecimal("99999999999999");
 
     private final ExpenseRequestMapper expenseRequestMapper;
     private final EngineerMapper engineerMapper;
     private final ApprovalRequestMapper approvalRequestMapper;
     private final DocumentVersionMapper documentVersionMapper;
+    private final CustomerMapper customerMapper;
+    private final ProjectMapper projectMapper;
     private final DocumentLinkCommandService documentLinkCommandService;
     private final ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
     private final ApprovalEngineService approvalEngineService;
@@ -86,8 +100,12 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (engineerId == null) {
             throw BusinessException.of(404, "error.expense.notFound");
         }
+        // 差戻し・競合は経費本体のstatusではなく承認申請のstatusで絞り込む（#477）。
+        String requested = trimToNull(status);
+        String approvalStatus = "returned".equals(requested) || "conflict".equals(requested) ? requested : null;
         Page<ExpenseRequest> page = expenseRequestMapper.selectPageForEngineerTenant(
-                PageUtils.safePage(current, size), engineerId, trimToNull(status), tenantId);
+                PageUtils.safePage(current, size), engineerId,
+                approvalStatus == null ? requested : null, approvalStatus, tenantId);
         return toDtoPage(page, false);
     }
 
@@ -108,7 +126,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 .version(0)
                 .build();
         expenseRequestMapper.insert(expense);
-        return toDto(expense, null, null, null);
+        return toDto(expense, null);
     }
 
     @Override
@@ -137,7 +155,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        return toDto(requireOwned(engineerId, id), null, null, null);
+        return toDto(requireOwned(engineerId, id), null);
     }
 
     @Override
@@ -192,7 +210,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 throw BusinessException.of(409, "error.expense.duplicateNo");
             }
         }
-        return toDto(requireOwned(engineerId, id), null, null, null);
+        return toDto(requireOwned(engineerId, id), null);
     }
 
     @Override
@@ -213,7 +231,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
             throw BusinessException.of(400, "error.expense.notReturned");
         }
         approvalEngineService.resubmit(approval.getId(), SecurityUtils.currentUserId(), null, null, null);
-        return toDto(requireOwned(engineerId, id), null, null, null);
+        return toDto(requireOwned(engineerId, id), null);
     }
 
     @Override
@@ -230,8 +248,11 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (content == null) {
             throw BusinessException.of(400, "error.file.empty");
         }
+        validateReceiptFileType(originalName, contentType);
         // 文書台帳へ登録（scan fail-closed: CLEAN以外はregisterReceivedが拒否）。
-        // businessKey冪等のため同じ経費への再添付は既存文書を返す。
+        // 再添付は差し替えとして新しい文書を登録する。businessKeyは同じでも
+        // versionDiscriminatorを毎回変えないと冪等ヒットで旧ファイルが返り差し替えられない（#474）。
+        // 旧文書は台帳の資産として残し、receipt_document_idだけを新しい文書へ切り替える。
         // ※ リンクはDocumentLinkCommandServiceで作る（文書行のX lock → insert（一意keyの重複は既存linkとして照合）→ 証跡利用可否epochの増分。
         //   一意keyの既存linkは再作成しないため冪等。NF01 F3）。
         Document document = documentService.registerReceived(DocumentRegisterRequest.builder()
@@ -243,6 +264,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 .transactionDate(expense.getExpenseDate())
                 .amount(expense.getAmount())
                 .businessKey("EXPENSE_RECEIPT:" + id)
+                .versionDiscriminator("receipt-" + java.util.UUID.randomUUID())
                 .originalName(originalName)
                 .contentType(contentType)
                 .build(), content);
@@ -262,7 +284,19 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        return toDto(requireOwned(engineerId, id), null, null, null);
+        return toDto(requireOwned(engineerId, id), null);
+    }
+
+    /** 拡張子とContent-Typeの組を検証する（.txt等の許可外形式・偽装MIMEを400で拒否。#474）。 */
+    private void validateReceiptFileType(String originalName, String contentType) {
+        String name = originalName.trim();
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        String expected = RECEIPT_CONTENT_TYPES.get(extension);
+        String actual = contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
+        if (expected == null || !expected.equals(actual)) {
+            throw BusinessException.of(400, "error.file.extensionInvalid", "pdf, png, jpg, jpeg");
+        }
     }
 
     /**
@@ -277,7 +311,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    // DocumentService.downloadはアクセスログ（t_document_access_log）をINSERTするため、
+    // readOnlyトランザクションにするとMySQLで「Connection is read-only」となり500になる（#473）。
+    // 書込み可能なトランザクションで開き、ログ記録の失敗時は業務ごとロールバックする。
+    @Transactional(rollbackFor = Exception.class)
     public ReceiptDownload downloadReceipt(Long engineerId, Long id) {
         ExpenseRequest expense = requireOwned(engineerId, id);
         if (expense.getReceiptDocumentId() == null) {
@@ -320,7 +357,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     public ExpenseRequestDto detailManagement(Long id) {
         ExpenseRequest expense = require(id);
         assertManagementScope(expense.getEngineerId());
-        return toDto(expense, null, null, null);
+        return toDto(expense, engineerNameOf(expense.getEngineerId()));
     }
 
     @Override
@@ -346,7 +383,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         notifyPaid(expense);
-        return toDto(require(id), engineerNameOf(expense.getEngineerId()), null, null);
+        return toDto(require(id), engineerNameOf(expense.getEngineerId()));
     }
 
     // ----------------------------------------------------------------
@@ -362,6 +399,9 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         }
         if (command.amount() == null || command.amount().compareTo(BigDecimal.ZERO) <= 0) {
             throw BusinessException.of(400, "error.expense.invalidAmount");
+        }
+        if (command.amount().compareTo(MAX_AMOUNT) > 0) {
+            throw BusinessException.of(400, "error.expense.amountTooLarge");
         }
         if (command.description() != null && command.description().length() > MAX_DESCRIPTION_LENGTH) {
             throw BusinessException.of(400, "error.expense.descriptionTooLong");
@@ -462,12 +502,15 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 ? engineerNameOf(page.getRecords().stream()
                         .map(ExpenseRequest::getEngineerId).collect(Collectors.toSet()))
                 : Map.of();
+        RelatedNames related = relatedNamesOf(page.getRecords());
         List<ExpenseRequestDto> dtos = page.getRecords().stream()
                 .map(expense -> {
                     ApprovalRequest approval = expense.getApprovalRequestId() == null
                             ? null : approvals.get(expense.getApprovalRequestId());
                     return toDto(expense, engineerNames.get(expense.getEngineerId()), approval,
-                            receiptVersions.get(expense.getReceiptDocumentId()));
+                            receiptVersions.get(expense.getReceiptDocumentId()),
+                            related.customerNames().get(expense.getCustomerId()),
+                            related.projectNames().get(expense.getProjectId()));
                 })
                 .toList();
         Page<ExpenseRequestDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
@@ -499,19 +542,54 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         ApprovalRequest approval = expense.getApprovalRequestId() == null
                 ? null : approvalRequestMapper.selectByIdAndTenant(expense.getApprovalRequestId(),
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+        RelatedNames related = relatedNamesOf(List.of(expense));
         return toDto(expense, engineerName, approval,
-                latestReceiptVersionNo(expense.getReceiptDocumentId()));
+                latestReceiptVersionNo(expense.getReceiptDocumentId()),
+                related.customerNames().get(expense.getCustomerId()),
+                related.projectNames().get(expense.getProjectId()));
+    }
+
+    /** 関連顧客・案件の表示名（自tenantの顧客に紐付くものだけ。他tenantの名称は出さない）。 */
+    private record RelatedNames(Map<Long, String> customerNames, Map<Long, String> projectNames) {
+    }
+
+    private RelatedNames relatedNamesOf(List<ExpenseRequest> expenses) {
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        Set<Long> customerIds = expenses.stream().map(ExpenseRequest::getCustomerId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> projectIds = expenses.stream().map(ExpenseRequest::getProjectId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Project> projects = projectIds.isEmpty() ? Map.of()
+                : projectMapper.selectList(new LambdaQueryWrapper<Project>()
+                        .in(Project::getId, projectIds)).stream()
+                        .collect(Collectors.toMap(Project::getId, Function.identity()));
+        // 案件のtenantは紐付く顧客で判定するため、案件側の顧客IDも解決対象に含める
+        projects.values().stream().map(Project::getCustomerId).filter(Objects::nonNull)
+                .forEach(customerIds::add);
+        Map<Long, String> customerNames = customerIds.isEmpty() ? new java.util.HashMap<>()
+                : customerMapper.selectList(new LambdaQueryWrapper<Customer>()
+                        .in(Customer::getId, customerIds)
+                        .eq(Customer::getTenantId, tenantId)).stream()
+                        .collect(Collectors.toMap(Customer::getId,
+                                c -> c.getCompanyName() == null ? "" : c.getCompanyName()));
+        Map<Long, String> projectNames = new java.util.HashMap<>();
+        projects.forEach((id, project) -> {
+            if (project.getCustomerId() != null && customerNames.containsKey(project.getCustomerId())) {
+                projectNames.put(id, project.getProjectName() == null ? "" : project.getProjectName());
+            }
+        });
+        return new RelatedNames(customerNames, projectNames);
     }
 
     private ExpenseRequestDto toDto(ExpenseRequest expense, String engineerName, ApprovalRequest approval,
-                                    Integer receiptVersionNo) {
+                                    Integer receiptVersionNo, String customerName, String projectName) {
         return new ExpenseRequestDto(
                 expense.getId(), expense.getExpenseNo(), expense.getExpenseDate(), expense.getCategory(),
                 expense.getAmount(), expense.getCustomerId(), expense.getProjectId(), expense.getDescription(),
                 expense.getReceiptDocumentId(), receiptVersionNo, expense.getVersion(), expense.getStatus(),
                 expense.getApprovalRequestId(),
                 approval == null ? null : approval.getStatus(), expense.getPaidAt(),
-                expense.getCreatedAt(), expense.getEngineerId(), engineerName);
+                expense.getCreatedAt(), expense.getEngineerId(), engineerName, customerName, projectName);
     }
 
     private Integer latestReceiptVersionNo(Long documentId) {

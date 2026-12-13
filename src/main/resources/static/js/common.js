@@ -902,7 +902,8 @@ const SES = {
      *   常に展開表示になる。
      * - 折りたたむと何で絞り込み中か見えなくなるため、適用中の条件数をバッジで出す。
      * - 全一覧画面が同じマークアップ(card > card-body > form#searchForm)なので、
-     *   テンプレートは変更せずここで一括して組み立てる。
+     *   テンプレートは変更せずここで一括して組み立てる。ただし折りたたみ対象は
+     *   form#searchForm のみとし、同じカード内の一覧テーブルは隠さない（#404）。
      */
     filterPanel: {
         init: function() {
@@ -915,13 +916,12 @@ const SES = {
             card.classList.add('filter-card');
             // 初期状態は折りたたみ。広い画面ではCSS側でこの属性が無視される。
             card.setAttribute('data-filter-collapsed', 'true');
-            if (!body.id) body.id = 'filterPanelBody';
 
             const toggle = document.createElement('button');
             toggle.type = 'button';
             toggle.className = 'filter-toggle';
             toggle.setAttribute('aria-expanded', 'false');
-            toggle.setAttribute('aria-controls', body.id);
+            toggle.setAttribute('aria-controls', form.id);
             toggle.innerHTML =
                 '<span class="filter-toggle-label">'
                 + '<i class="bi bi-funnel me-2"></i>'
@@ -1186,8 +1186,12 @@ SES.pwa = {
         const status = document.getElementById('pwa-status');
         const text = document.getElementById('pwa-status-label');
         if (!status || !text) return;
-        const labels = { online: 'オンライン', offline: 'オフライン', syncing: '同期中',
-            pending: '未同期あり', conflict: '競合あり', error: '同期停止' };
+        const labels = { online: SES.i18n.t('pwa.status.online', 'オンライン'),
+            offline: SES.i18n.t('pwa.status.offline', 'オフライン'),
+            syncing: SES.i18n.t('pwa.status.syncing', '同期中'),
+            pending: SES.i18n.t('pwa.status.pending', '未同期あり'),
+            conflict: SES.i18n.t('pwa.status.conflict', '競合あり'),
+            error: SES.i18n.t('pwa.status.error', '同期停止') };
         status.dataset.state = state;
         text.textContent = label || labels[state] || state;
     },

@@ -81,7 +81,7 @@ class QaFixesUiContractTest {
 
         String acceptanceJs = read("static/js/modules/acceptance.js");
         assertThat(acceptanceJs).contains("document.getElementById('acceptanceWorkMonth')")
-                .contains("document.getElementById('btnSearchAcceptance').addEventListener('click'")
+                .contains("document.getElementById('searchForm').addEventListener('submit'")
                 .doesNotContain("workMonthEl.addEventListener('change'");
 
         String commonJs = read("static/js/common.js");
@@ -160,7 +160,7 @@ class QaFixesUiContractTest {
         assertThat(surveyJs).contains("surveyStatusBadge", "survey-state-btn", "survey.questionType.scale1_5");
 
         String crmLeadsJs = read("static/js/modules/crm-leads.js");
-        assertThat(crmLeadsJs).contains("btn-outline-primary text-nowrap", "addClass('d-none')")
+        assertThat(crmLeadsJs).contains("lead-actions d-flex flex-wrap", "btn-outline-primary", "addClass('d-none')")
                 .doesNotContain("btn-sm btn-info");
 
         assertThat(commonJs).contains("notification-item-unread", "notification-items-scroll")
@@ -185,12 +185,17 @@ class QaFixesUiContractTest {
                         "portalAdmin.users.email=メールアドレス", "document.status.archived=アーカイブ済")
                 .doesNotContain("attendance.reopen=再open", "portalAdmin.tab.sessions=session", "portalAdmin.users.email=email");
         assertThat(workRecordJs).contains("min(820px, 94vw)", "max-height: 55vh");
-        assertThat(read("templates/analytics/staffing-heatmap.html")).contains("th:first-child", "D: 需要FTE / S: 供給FTE / BC: 待機原価");
+        assertThat(read("templates/analytics/staffing-heatmap.html")).contains("th:first-child", "D: 需要FTE / S: 供給FTE / BC: 待機原価",
+                "#{staffing.heatmap.legendUnits}");
+        // #437: 凡例・セル内ラベルは表示言語に追随する（日本語ハードコードに戻さない）
+        assertThat(read("static/js/modules/staffing-heatmap.js"))
+                .contains("staffing.heatmap.shortfall", "staffing.heatmap.gap", "staffing.heatmap.surplus")
+                .doesNotContain("'不足 '", "'差 '", "' / 余 '");
         assertThat(read("static/js/modules/staffing-scenario.js")).contains("window.__saaSaving = false", "syncPairToMulti");
         assertThat(read("static/js/modules/engineer-change-requests.js")).contains(".replace(/\\.change$/, '')", "status-badge");
         assertThat(surveyJs).contains("scrollIntoView", "aggregate-card");
         assertThat(read("static/js/modules/reconciliation.js"))
-                .contains("一致度 ", "align-top")
+                .contains("reconciliation.score", "align-top")
                 .doesNotContain("badge bg-dark border border-secondary ms-1\">score ");
         assertThat(read("static/js/modules/todo.js"))
                 .contains("bg-body-secondary text-body border", "btn-outline-success text-nowrap")
@@ -223,7 +228,13 @@ class QaFixesUiContractTest {
                         "value=\"未払\"", "value=\"支払済\"");
         assertThat(read("templates/todo/list.html"))
                 .contains("id=\"taskStatusFilter\"", "value=\"NOT_STARTED\"", "value=\"IN_PROGRESS\"",
-                        "value=\"COMPLETED\"", "value=\"CANCELLED\"");
+                        "value=\"COMPLETED\"", "value=\"CANCELLED\"",
+                        // #435: 件名検索・優先度・担当者・期限超過の絞り込みと多言語化
+                        "id=\"taskKeywordFilter\"", "id=\"taskPriorityFilter\"", "id=\"taskAssigneeFilter\"",
+                        "id=\"taskOverdueFilter\"", "#{todo.task.tab.tasks}", "#{todo.task.col.title}");
+        assertThat(read("static/js/modules/todo.js"))
+                .contains("params.keyword", "params.priority", "params.assigneeUserId", "params.overdue",
+                        "todo.task.status.notStarted", "todo.task.msg.created");
 
         // 一覧フィルターは選択変更で自動検索せず、絞り込み/検索ボタン押下時のみ検索する
         assertThat(read("static/js/modules/resume-ingestion.js")).doesNotContain("$('#filterStatus').on('change'");

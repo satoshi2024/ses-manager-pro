@@ -28,7 +28,12 @@ SES.myLifecycle = {
             this.renderCases(cases);
         } catch (e) {
             console.error(e);
-            console.error(e.message || '案件一覧の取得に失敗しました');
+            const tbody = document.getElementById('myCasesTableBody');
+            if (tbody) {
+                tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">'
+                    + SES.escapeHtml(SES.i18n.t('lifecycle.my.loadFailed', '読み込みに失敗しました。再読み込みしてください。'))
+                    + '</td></tr>';
+            }
         }
     },
 
@@ -36,30 +41,30 @@ SES.myLifecycle = {
         const tbody = document.getElementById('myCasesTableBody');
         if (!tbody) return;
         if (cases.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">手続き案件はありません</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">' + SES.escapeHtml(SES.i18n.t('lifecycle.my.emptyCases', '手続き案件はありません')) + '</td></tr>';
             return;
         }
 
         const typeMap = {
-            'JOIN': { label: '入社手続き', class: 'bg-primary' },
-            'ASSIGNMENT': { label: '配属手続き', class: 'bg-info text-dark' },
-            'TRANSFER': { label: '異動手続き', class: 'bg-secondary' },
-            'LEAVE': { label: '休職手続き', class: 'bg-warning text-dark' },
-            'REINSTATEMENT': { label: '復職手続き', class: 'bg-success' },
-            'RESIGNATION': { label: '退社手続き', class: 'bg-danger' }
+            'JOIN': { label: SES.i18n.t('lifecycle.my.type.JOIN', '入社手続き'), class: 'bg-primary' },
+            'ASSIGNMENT': { label: SES.i18n.t('lifecycle.my.type.ASSIGNMENT', '配属手続き'), class: 'bg-info text-dark' },
+            'TRANSFER': { label: SES.i18n.t('lifecycle.my.type.TRANSFER', '異動手続き'), class: 'bg-secondary' },
+            'LEAVE': { label: SES.i18n.t('lifecycle.my.type.LEAVE', '休職手続き'), class: 'bg-warning text-dark' },
+            'REINSTATEMENT': { label: SES.i18n.t('lifecycle.my.type.REINSTATEMENT', '復職手続き'), class: 'bg-success' },
+            'RESIGNATION': { label: SES.i18n.t('lifecycle.my.type.RESIGNATION', '退社手続き'), class: 'bg-danger' }
         };
 
         const statusMap = {
-            'ACTIVE': { label: '進行中', class: 'bg-primary' },
-            'ON_HOLD': { label: '保留中', class: 'bg-warning text-dark' },
-            'COMPLETED': { label: '完了', class: 'bg-success' },
-            'CANCELLED': { label: '中止', class: 'bg-danger' }
+            'ACTIVE': { label: SES.i18n.t('lifecycle.my.status.ACTIVE', '進行中'), class: 'bg-primary' },
+            'ON_HOLD': { label: SES.i18n.t('lifecycle.my.status.ON_HOLD', '保留中'), class: 'bg-warning text-dark' },
+            'COMPLETED': { label: SES.i18n.t('lifecycle.my.status.COMPLETED', '完了'), class: 'bg-success' },
+            'CANCELLED': { label: SES.i18n.t('lifecycle.my.status.CANCELLED', '中止'), class: 'bg-danger' }
         };
 
         let html = '';
         cases.forEach(c => {
-            const t = typeMap[c.lifecycleType] || { label: c.lifecycleType, class: 'bg-secondary' };
-            const s = statusMap[c.status] || { label: c.status, class: 'bg-secondary' };
+            const t = typeMap[c.lifecycleType] || { label: SES.i18n.t('common.label.other', 'その他'), class: 'bg-secondary' };
+            const s = statusMap[c.status] || { label: SES.i18n.t('common.label.other', 'その他'), class: 'bg-secondary' };
             // 一覧のAPIはタスクを載せず件数だけを返す（RB-POSTLAUNCH B-3。tasks から数えていたため全件 0/0 になっていた）
             const total = Array.isArray(c.tasks) ? c.tasks.length : Number(c.totalTasks || 0);
             const completed = Array.isArray(c.tasks)
@@ -82,7 +87,7 @@ SES.myLifecycle = {
                     <td><span class="badge ${s.class}">${s.label}</span></td>
                     <td class="text-end pe-4">
                         <a href="/my/lifecycle/${c.id}" class="btn btn-sm btn-outline-light">
-                            <i class="bi bi-arrow-right-circle me-1"></i>詳細・提出
+                            <i class="bi bi-arrow-right-circle me-1"></i>${SES.escapeHtml(SES.i18n.t('lifecycle.my.detailSubmit', '詳細・提出'))}
                         </a>
                     </td>
                 </tr>
@@ -106,7 +111,12 @@ SES.myLifecycle = {
             this.renderPendingTasks(tasks);
         } catch (e) {
             console.error(e);
-            console.error(e.message || '提出タスクの取得に失敗しました');
+            const list = document.getElementById('myPendingTasksList');
+            if (list) {
+                list.innerHTML = '<li class="list-group-item bg-transparent text-center py-4 text-muted">'
+                    + SES.escapeHtml(SES.i18n.t('lifecycle.my.loadFailed', '読み込みに失敗しました。再読み込みしてください。'))
+                    + '</li>';
+            }
         }
     },
 
@@ -114,7 +124,7 @@ SES.myLifecycle = {
         const list = document.getElementById('myPendingTasksList');
         if (!list) return;
         if (tasks.length === 0) {
-            list.innerHTML = '<li class="list-group-item bg-transparent text-center py-4 text-muted">現在提出が必要なタスクはありません</li>';
+            list.innerHTML = '<li class="list-group-item bg-transparent text-center py-4 text-muted">' + SES.escapeHtml(SES.i18n.t('lifecycle.my.emptyPending', '現在提出が必要なタスクはありません')) + '</li>';
             return;
         }
 
@@ -125,14 +135,14 @@ SES.myLifecycle = {
             const action = tk.status === 'PENDING' ? this.waitingPredecessorLabel()
                 : tk.evidenceType === 'DUAL_CONFIRMATION'
                 ? `<a href="/my/lifecycle/${encodeURIComponent(tk.caseId)}" class="btn btn-sm btn-outline-info"><i class="bi bi-people me-1"></i>${SES.escapeHtml(SES.i18n.t('lifecycle.dual.button.openDetail'))}</a>`
-                : `<button type="button" class="btn btn-sm btn-success" onclick="SES.myLifecycle.openCompleteModal(this)" data-task-id="${tk.id}" data-task-name="${SES.escapeHtml(tk.taskName || '')}" data-task-description="${SES.escapeHtml(tk.description || '')}" data-evidence-type="${SES.escapeHtml(tk.evidenceType || 'NONE')}" title="タスクを提出" aria-label="タスクを提出">
-                            <i class="bi bi-check2 me-1"></i>提出・完了
+                : `<button type="button" class="btn btn-sm btn-success" onclick="SES.myLifecycle.openCompleteModal(this)" data-task-id="${tk.id}" data-task-name="${SES.escapeHtml(tk.taskName || '')}" data-task-description="${SES.escapeHtml(tk.description || '')}" data-evidence-type="${SES.escapeHtml(tk.evidenceType || 'NONE')}" title="${SES.escapeHtml(SES.i18n.t('lifecycle.my.submitTask', 'タスクを提出'))}" aria-label="${SES.escapeHtml(SES.i18n.t('lifecycle.my.submitTask', 'タスクを提出'))}">
+                            <i class="bi bi-check2 me-1"></i>${SES.escapeHtml(SES.i18n.t('lifecycle.my.submitComplete', '提出・完了'))}
                         </button>`;
             html += `
                 <li class="list-group-item bg-transparent border-dark d-flex justify-content-between align-items-center py-3">
                     <div>
                         <div class="fw-bold text-light">${SES.escapeHtml(tk.taskName)}</div>
-                        <div class="text-muted small">期日: ${SES.escapeHtml(tk.dueDate || '-')}</div>
+                        <div class="text-muted small">${SES.escapeHtml(SES.i18n.t('lifecycle.my.dueDate', tk.dueDate || '-'))}</div>
                     </div>
                     <div>
                         ${action}
@@ -157,11 +167,12 @@ SES.myLifecycle = {
         document.getElementById('myTaskTitleLabel').textContent = taskName;
         document.getElementById('myTaskDescLabel').textContent = desc || '';
         document.getElementById('myCompletionComment').value = '';
-        document.getElementById('myDocumentId').value = '';
+        this.resetEvidenceDocuments('myDocumentId');
         this.resetEvidenceVersions('myDocumentVersionId');
         const docSection = document.getElementById('myDocIdSection');
         if (evidenceType === 'DOCUMENT_LINK') {
             docSection.style.display = 'block';
+            this.loadEvidenceDocuments(taskId, 'myDocumentId');
         } else {
             docSection.style.display = 'none';
         }
@@ -172,10 +183,50 @@ SES.myLifecycle = {
     // 提出文書の版選択
     // 版を固定しない提出はサーバーが400で拒否するため、ウイルス検査済み（CLEAN）の版から選ばせて版IDを送る。
     // ==========================================
+    /** #502: 数値IDの手入力ではなく、本人の登録済み書類をタイトルで選ばせる。 */
+    resetEvidenceDocuments: function(selectId) {
+        const select = document.getElementById(selectId);
+        if (!select) return;
+        select.innerHTML = '<option value="">'
+            + SES.escapeHtml(SES.i18n.t('lifecycle.my.documentPlaceholder', '書類を選択してください')) + '</option>';
+        select.disabled = true;
+    },
+
+    loadEvidenceDocuments: async function(taskId, selectId) {
+        const select = document.getElementById(selectId);
+        if (!select) return;
+        try {
+            const documents = (await SES.api.get(
+                `/api/my/lifecycle/tasks/${encodeURIComponent(taskId)}/evidence-documents`)) || [];
+            this.renderEvidenceDocuments(select, documents);
+        } catch (e) {
+            console.error(e);
+            this.renderEvidenceDocuments(select, []);
+        }
+    },
+
+    renderEvidenceDocuments: function(select, documents) {
+        if (!select) return;
+        if (!documents || documents.length === 0) {
+            select.innerHTML = '<option value="">'
+                + SES.escapeHtml(SES.i18n.t('lifecycle.my.documentNone',
+                    '選択できる書類がありません（担当者に書類の登録を依頼してください）')) + '</option>';
+            select.disabled = true;
+            return;
+        }
+        select.innerHTML = '<option value="">'
+            + SES.escapeHtml(SES.i18n.t('lifecycle.my.documentPlaceholder', '書類を選択してください')) + '</option>'
+            + documents.map(d => {
+                const label = d.documentNo ? `${d.title || ''}（${d.documentNo}）` : (d.title || '');
+                return `<option value="${SES.escapeHtml(String(d.id))}">${SES.escapeHtml(label)}</option>`;
+            }).join('');
+        select.disabled = false;
+    },
+
     resetEvidenceVersions: function(selectId) {
         const select = document.getElementById(selectId);
         if (!select) return;
-        select.innerHTML = '<option value="">文書IDを入力して版を読み込んでください</option>';
+        select.innerHTML = '<option value="">' + SES.escapeHtml(SES.i18n.t('lifecycle.my.versionPlaceholder', '書類を選んで版を読み込んでください')) + '</option>';
         select.disabled = true;
     },
 
@@ -184,7 +235,7 @@ SES.myLifecycle = {
         const docId = document.getElementById(docInputId).value;
         const select = document.getElementById(selectId);
         if (!docId) {
-            SES.toast.warning('文書IDを入力してください');
+            this.resetEvidenceVersions(selectId);
             return;
         }
         try {
@@ -201,13 +252,13 @@ SES.myLifecycle = {
     renderEvidenceVersions: function(select, versions) {
         if (!select) return;
         if (versions.length === 0) {
-            select.innerHTML = '<option value="">選択できる版がありません（ウイルス検査済みの版がありません）</option>';
+            select.innerHTML = '<option value="">' + SES.escapeHtml(SES.i18n.t('lifecycle.my.versionNone', '選択できる版がありません（ウイルス検査済みの版がありません）')) + '</option>';
             select.disabled = true;
             return;
         }
         select.innerHTML = versions.map(v => {
             const registered = v.createdAt ? String(v.createdAt).replace('T', ' ').substring(0, 16) : '-';
-            return `<option value="${SES.escapeHtml(String(v.id))}">第${SES.escapeHtml(String(v.versionNo))}版（登録 ${SES.escapeHtml(registered)}）</option>`;
+            return `<option value="${SES.escapeHtml(String(v.id))}">${SES.escapeHtml(SES.i18n.t('lifecycle.my.versionOption', [String(v.versionNo), registered]))}</option>`;
         }).join('');
         select.disabled = false;
     },
@@ -218,7 +269,7 @@ SES.myLifecycle = {
         const select = document.getElementById(selectId);
         const versionId = select && !select.disabled ? select.value : '';
         if (docId && !versionId) {
-            SES.toast.warning('提出する版を選択してください');
+            SES.toast.warning(SES.i18n.t('lifecycle.my.versionRequired', '提出する版を選択してください'));
             return null;
         }
         return {
@@ -240,6 +291,11 @@ SES.myLifecycle = {
             SES.toast.warning(SES.i18n.t('lifecycle.complete.commentRequired'));
             return;
         }
+        if (document.getElementById('myEvidenceType').value === 'DOCUMENT_LINK'
+                && !document.getElementById('myDocumentId').value) {
+            SES.toast.warning(SES.i18n.t('lifecycle.my.documentRequired', '提出する書類を選択してください'));
+            return;
+        }
         const evidence = this.evidencePayload('myDocumentId', 'myDocumentVersionId');
         if (!evidence) return;
 
@@ -251,13 +307,13 @@ SES.myLifecycle = {
 
         try {
             await SES.api.post(`/api/my/lifecycle/tasks/${encodeURIComponent(taskId)}/complete`, payload);
-            SES.toast.success('タスクを完了報告しました');
+            SES.toast.success(SES.i18n.t('lifecycle.my.completedToast', 'タスクを完了報告しました'));
             bootstrap.Modal.getInstance(document.getElementById('myCompleteModal')).hide();
             await this.loadCases();
             await this.loadPendingTasks();
         } catch (e) {
             console.error(e);
-            console.error(e.message || '報告に失敗しました');
+            console.error(e.message || SES.i18n.t('lifecycle.my.loadFailed', '読み込みに失敗しました。再読み込みしてください。'));
         }
     },
 
@@ -270,7 +326,37 @@ SES.myLifecycle = {
             this.renderDetail(caseDto);
         } catch (e) {
             console.error(e);
-            console.error(e.message || '詳細取得に失敗しました');
+            this.renderDetailError();
+        }
+    },
+
+    /** #500: 存在しない・参照権限の無い案件で「読み込み中...」のまま固まらせず、案内と一覧への導線を出す。 */
+    renderDetailError: function() {
+        const title = SES.i18n.t('lifecycle.my.caseNotFoundTitle', '手続き案件が見つかりません');
+        const setText = (id, text) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = text;
+        };
+        setText('myBreadcrumbCaseNo', title);
+        setText('myCaseTitleHeader', title);
+        setText('myCaseTypeBadge', '-');
+        setText('myCaseStatusBadge', '-');
+        setText('myAnchorDateHeader', '-');
+        setText('myCreatedAtHeader', '-');
+        setText('myProgressSummary', '0 / 0');
+        setText('myProgressPercentage', '0%');
+        const bar = document.getElementById('myProgressBar');
+        if (bar) bar.style.width = '0%';
+        const tbody = document.getElementById('myTasksTableBody');
+        if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4">'
+                + '<div class="text-muted mb-3">'
+                + SES.escapeHtml(SES.i18n.t('lifecycle.my.caseNotFoundGuide',
+                    '案件が存在しないか、参照する権限がありません。一覧から開き直してください。'))
+                + '</div>'
+                + '<a href="/my/lifecycle" class="btn btn-sm btn-outline-light">'
+                + SES.escapeHtml(SES.i18n.t('lifecycle.my.backToList', 'マイライフサイクル一覧へ戻る'))
+                + '</a></td></tr>';
         }
     },
 
@@ -281,18 +367,22 @@ SES.myLifecycle = {
         document.getElementById('myCreatedAtHeader').textContent = caseDto.createdAt ? caseDto.createdAt.replace('T', ' ').substring(0, 10) : '-';
 
         const typeMap = {
-            'JOIN': '入社手続き', 'ASSIGNMENT': '現場配属手続き', 'TRANSFER': '所属異動手続き',
-            'LEAVE': '休職手続き', 'REINSTATEMENT': '復職手続き', 'RESIGNATION': '退社手続き'
+            'JOIN': SES.i18n.t('lifecycle.my.type.JOIN', '入社手続き'),
+            'ASSIGNMENT': SES.i18n.t('lifecycle.my.type.ASSIGNMENT', '配属手続き'),
+            'TRANSFER': SES.i18n.t('lifecycle.my.type.TRANSFER', '異動手続き'),
+            'LEAVE': SES.i18n.t('lifecycle.my.type.LEAVE', '休職手続き'),
+            'REINSTATEMENT': SES.i18n.t('lifecycle.my.type.REINSTATEMENT', '復職手続き'),
+            'RESIGNATION': SES.i18n.t('lifecycle.my.type.RESIGNATION', '退社手続き')
         };
         const statusMap = {
-            'ACTIVE': { label: '進行中', class: 'bg-primary' },
-            'ON_HOLD': { label: '保留中', class: 'bg-warning text-dark' },
-            'COMPLETED': { label: '完了', class: 'bg-success' },
-            'CANCELLED': { label: '中止', class: 'bg-danger' }
+            'ACTIVE': { label: SES.i18n.t('lifecycle.my.status.ACTIVE', '進行中'), class: 'bg-primary' },
+            'ON_HOLD': { label: SES.i18n.t('lifecycle.my.status.ON_HOLD', '保留中'), class: 'bg-warning text-dark' },
+            'COMPLETED': { label: SES.i18n.t('lifecycle.my.status.COMPLETED', '完了'), class: 'bg-success' },
+            'CANCELLED': { label: SES.i18n.t('lifecycle.my.status.CANCELLED', '中止'), class: 'bg-danger' }
         };
 
-        document.getElementById('myCaseTypeBadge').textContent = typeMap[caseDto.lifecycleType] || caseDto.lifecycleType;
-        const s = statusMap[caseDto.status] || { label: caseDto.status, class: 'bg-secondary' };
+        document.getElementById('myCaseTypeBadge').textContent = typeMap[caseDto.lifecycleType] || SES.i18n.t('common.label.other', 'その他');
+        const s = statusMap[caseDto.status] || { label: SES.i18n.t('common.label.other', 'その他'), class: 'bg-secondary' };
         const statusBadge = document.getElementById('myCaseStatusBadge');
         statusBadge.textContent = s.label;
         statusBadge.className = `badge ${s.class}`;
@@ -301,7 +391,7 @@ SES.myLifecycle = {
         const total = tasks.length;
         const done = tasks.filter(t => t.status === 'COMPLETED' || t.status === 'WAIVED').length;
         const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-        document.getElementById('myProgressSummary').textContent = `${done} / ${total} 完了`;
+        document.getElementById('myProgressSummary').textContent = SES.i18n.t('lifecycle.my.progressSummary', [String(done), String(total)]);
         document.getElementById('myProgressPercentage').textContent = `${pct}%`;
         document.getElementById('myProgressBar').style.width = `${pct}%`;
 
@@ -312,7 +402,7 @@ SES.myLifecycle = {
         const tbody = document.getElementById('myTasksTableBody');
         if (!tbody) return;
         if (tasks.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">公開タスクはありません</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">' + SES.escapeHtml(SES.i18n.t('lifecycle.my.emptyTasks', '公開タスクはありません')) + '</td></tr>';
             return;
         }
 
@@ -325,14 +415,14 @@ SES.myLifecycle = {
                 'WAIVED': 'bg-warning text-dark'
             };
             const statusLabelMap = {
-                'PENDING': '未着手',
-                'IN_PROGRESS': '対応可能',
-                'COMPLETED': '完了済み',
-                'WAIVED': '免除'
+                'PENDING': SES.i18n.t('lifecycle.my.taskStatus.PENDING', '未着手'),
+                'IN_PROGRESS': SES.i18n.t('lifecycle.my.taskStatus.IN_PROGRESS', '対応可能'),
+                'COMPLETED': SES.i18n.t('lifecycle.my.taskStatus.COMPLETED', '完了済み'),
+                'WAIVED': SES.i18n.t('lifecycle.my.taskStatus.WAIVED', '免除')
             };
 
             const sClass = statusClassMap[t.status] || 'bg-secondary';
-            const sLabel = statusLabelMap[t.status] || t.status;
+            const sLabel = statusLabelMap[t.status] || SES.i18n.t('common.label.other', 'その他');
 
             let actionBtn = '-';
             if (t.evidenceType === 'DUAL_CONFIRMATION') {
@@ -342,7 +432,7 @@ SES.myLifecycle = {
                 // 未着手（先行タスク待ち）は完了できない（完了APIは着手中だけを受け付ける）。操作を出さず理由を示す（B-4）
                 actionBtn = this.waitingPredecessorLabel();
             } else if (caseStatus === 'ACTIVE' && t.status === 'IN_PROGRESS') {
-                actionBtn = `<button type="button" class="btn btn-sm btn-success" onclick="SES.myLifecycle.openDetailCompleteModal(this)" data-task-id="${t.id}" data-evidence-type="${SES.escapeHtml(t.evidenceType || 'NONE')}" title="タスクを完了" aria-label="タスクを完了"><i class="bi bi-check-lg me-1"></i>完了・提出</button>`;
+                actionBtn = `<button type="button" class="btn btn-sm btn-success" onclick="SES.myLifecycle.openDetailCompleteModal(this)" data-task-id="${t.id}" data-evidence-type="${SES.escapeHtml(t.evidenceType || 'NONE')}" title="${SES.escapeHtml(SES.i18n.t('lifecycle.my.completeTask', 'タスクを完了'))}" aria-label="${SES.escapeHtml(SES.i18n.t('lifecycle.my.completeTask', 'タスクを完了'))}"><i class="bi bi-check-lg me-1"></i>${SES.escapeHtml(SES.i18n.t('lifecycle.my.completeSubmit', '完了・提出'))}</button>`;
             }
 
             html += `
@@ -392,11 +482,12 @@ SES.myLifecycle = {
         document.getElementById('myDetailTaskId').value = taskId;
         document.getElementById('myDetailEvidenceType').value = evidenceType || 'NONE';
         document.getElementById('myDetailCompletionComment').value = '';
-        document.getElementById('myDetailDocumentId').value = '';
+        this.resetEvidenceDocuments('myDetailDocumentId');
         this.resetEvidenceVersions('myDetailDocumentVersionId');
         const docSection = document.getElementById('myDetailDocIdSection');
         if (evidenceType === 'DOCUMENT_LINK') {
             docSection.style.display = 'block';
+            this.loadEvidenceDocuments(taskId, 'myDetailDocumentId');
         } else {
             docSection.style.display = 'none';
         }
@@ -410,6 +501,11 @@ SES.myLifecycle = {
             SES.toast.warning(SES.i18n.t('lifecycle.complete.commentRequired'));
             return;
         }
+        if (document.getElementById('myDetailEvidenceType').value === 'DOCUMENT_LINK'
+                && !document.getElementById('myDetailDocumentId').value) {
+            SES.toast.warning(SES.i18n.t('lifecycle.my.documentRequired', '提出する書類を選択してください'));
+            return;
+        }
         const evidence = this.evidencePayload('myDetailDocumentId', 'myDetailDocumentVersionId');
         if (!evidence) return;
 
@@ -421,12 +517,12 @@ SES.myLifecycle = {
 
         try {
             await SES.api.post(`/api/my/lifecycle/tasks/${encodeURIComponent(taskId)}/complete`, payload);
-            SES.toast.success('タスクを完了報告しました');
+            SES.toast.success(SES.i18n.t('lifecycle.my.completedToast', 'タスクを完了報告しました'));
             bootstrap.Modal.getInstance(document.getElementById('myDetailCompleteModal')).hide();
             await this.loadDetail(this.currentCaseId);
         } catch (e) {
             console.error(e);
-            console.error(e.message || '報告に失敗しました');
+            console.error(e.message || SES.i18n.t('lifecycle.my.loadFailed', '読み込みに失敗しました。再読み込みしてください。'));
         }
     }
 };

@@ -75,13 +75,34 @@ public class ContractDocumentApiController {
     @PostMapping("/templates")
     @PreAuthorize("hasRole('管理者')")
     public ApiResult<ContractTemplate> createTemplate(@RequestBody ContractTemplate template) {
-        if (template.getHtmlContent() == null || template.getHtmlContent().matches("(?is).*<script.*")) {
-            throw new IllegalArgumentException("許可されないHTMLです");
+        // DB列上限（名前200・タイプ30）超過、空白のみ、禁止HTMLを保存時の500にせず
+        // 項目別の入力エラー（400）として返す（#418）。
+        String name = template == null || template.getName() == null ? null : template.getName().trim();
+        if (name == null || name.isEmpty() || name.length() > 200) {
+            throw BusinessException.of("error.contract.document.templateNameInvalid");
         }
-        if (template.getVersion() == null) template.setVersion(1);
-        if (template.getActiveFlag() == null) template.setActiveFlag(1);
-        templates.insert(template);
-        return ApiResult.success(template);
+        String contractType = template.getContractType() == null ? null : template.getContractType().trim();
+        if (contractType == null || contractType.isEmpty() || contractType.length() > 30) {
+            throw BusinessException.of("error.contract.document.templateTypeInvalid");
+        }
+        String html = template.getHtmlContent();
+        if (html == null || html.isBlank()) {
+            throw BusinessException.of("error.contract.document.templateHtmlInvalid");
+        }
+        if (html.matches("(?is).*<(script|iframe)\\b.*")
+                || html.matches("(?is).*\\bon\\w+\\s*=.*")
+                || html.matches("(?is).*javascript\\s*:.*")) {
+            throw BusinessException.of("error.contract.document.templateHtmlNotAllowed");
+        }
+        // id・version・activeFlag等の内部状態をリクエストから受け付けない（新規は常にversion=1・有効）。
+        ContractTemplate created = new ContractTemplate();
+        created.setName(name);
+        created.setContractType(contractType);
+        created.setHtmlContent(html);
+        created.setVersion(1);
+        created.setActiveFlag(1);
+        templates.insert(created);
+        return ApiResult.success(created);
     }
 
     /** detail DTOへ親契約の契約番号と宛先会社（顧客名）を解決して付与する。 */

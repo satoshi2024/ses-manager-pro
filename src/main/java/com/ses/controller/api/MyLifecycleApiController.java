@@ -5,6 +5,7 @@ import com.ses.common.result.ApiResult;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.lifecycle.CompleteLifecycleTaskCommand;
 import com.ses.dto.lifecycle.LifecycleCaseDto;
+import com.ses.dto.lifecycle.LifecycleEvidenceDocumentDto;
 import com.ses.dto.lifecycle.LifecycleEvidenceVersionDto;
 import com.ses.dto.lifecycle.LifecycleTaskDto;
 import com.ses.entity.LifecycleCase;
@@ -160,6 +161,28 @@ public class MyLifecycleApiController {
 
         taskService.completeTask(taskId, userId, cmd);
         return ApiResult.success("タスクを完了しました", null);
+    }
+
+    /**
+     * 本人に紐付いた登録済み書類の候補（#502。数値の文書ID手入力の代わりにタイトルで選ばせる）。
+     * 本人の案件・本人公開タスクに限る点は版一覧と同じ。
+     */
+    @GetMapping("/tasks/{id}/evidence-documents")
+    public ApiResult<List<LifecycleEvidenceDocumentDto>> listMyEvidenceDocuments(
+            @PathVariable("id") Long taskId) {
+        Long engineerId = currentEngineerId();
+        SysUser user = getCurrentUser();
+        String tenantId = currentTenantId(user);
+
+        LifecycleTask task = taskMapper.selectByIdAndTenant(taskId, tenantId);
+        if (task == null || task.getIsEngineerVisible() == null || task.getIsEngineerVisible() == 0) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        LifecycleCase lcCase = caseMapper.selectByIdAndTenant(task.getCaseId(), tenantId);
+        if (lcCase == null || !engineerId.equals(lcCase.getEngineerId())) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        return ApiResult.success(taskService.listEvidenceDocuments(taskId, engineerId, user));
     }
 
     /**

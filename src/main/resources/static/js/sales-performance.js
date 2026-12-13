@@ -24,7 +24,11 @@ document.addEventListener('DOMContentLoaded', function() {
             success: function(res) {
                 if (res && res.code === 200) {
                     const rule = res.data;
-                    const note = msgRuleNote.replace('{0}', rule.baseType).replace('{1}', rule.rate);
+                    // 基準種別の内部値（粗利/売上）は表示言語へ翻訳して差し込む（#425）
+                    const baseTypeKeys = { '粗利': 'contract.commissionBase.profit', '売上': 'contract.commissionBase.sales' };
+                    const baseTypeLabel = baseTypeKeys[rule.baseType]
+                        ? SES.i18n.t(baseTypeKeys[rule.baseType]) : rule.baseType;
+                    const note = msgRuleNote.replace('{0}', baseTypeLabel).replace('{1}', rule.rate);
                     ruleNoteText.textContent = note;
                 }
             },
@@ -49,7 +53,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     allRows = data.filter(row => !row.unattributed);
                     showPage(1);
                 } else {
-                    Swal.fire('Error', res.message || 'データの取得に失敗しました', 'error');
+                    Swal.fire('Error', res.message || SES.i18n.t('error.getDataFailed'), 'error');
                 }
             },
             error: function(xhr) {

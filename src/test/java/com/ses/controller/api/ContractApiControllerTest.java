@@ -367,4 +367,16 @@ class ContractApiControllerTest {
                 argThat(command -> "解約".equals(command.get("status"))
                         && "2026-07-15".equals(command.get("cancelDate"))));
     }
+
+    @Test
+    void 期間が逆転した契約一覧取得は400になる() throws Exception {
+        mockMvc.perform(get("/api/contracts")
+                        .param("periodFrom", "2027-03-01")
+                        .param("periodTo", "2026-12-01"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/contracts")
+                        .param("endDateFrom", "2027-03-01")
+                        .param("endDateTo", "2026-12-01"))
+                .andExpect(status().isBadRequest());
+    }
 }

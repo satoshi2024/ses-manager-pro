@@ -16,27 +16,45 @@ $(document).ready(function() {
         
         const startParam = $('#filter-period-from').val() || `${currentYear}-04-01`;
         const endParam = $('#filter-period-to').val() || `${currentYear + 1}-03-31`;
+        if (startParam > endParam) {
+            $('#gantt-loading').hide();
+            $('#gantt-wrapper').removeClass('d-none');
+            $('#gantt-target').html('<div class="text-center text-danger p-5">'
+                + SES.i18n.t('error.contract.invalidPeriod') + '</div>');
+            return;
+        }
 
+        // 契約一覧APIの上限は100件/ページ。大きなsizeを渡しても100件で打ち切られ
+        // 101件目以降が無警告で欠落していたため、ページングで最大1000件まで取得する（#446）。
+        // API上限を上げないことで一覧APIの性能・権限範囲（営業scopeはクエリ側で適用済み）を変えない。
+        const PAGE_SIZE = 100;
+        const MAX_TOTAL = 1000;
+        fetchGanttPage(1, [], 0);
+
+        function fetchGanttPage(current, accumulated, total) {
         $.ajax({
-            url: `/api/contracts?size=1000&periodFrom=${startParam}&periodTo=${endParam}`,
+            url: `/api/contracts?current=${current}&size=${PAGE_SIZE}&periodFrom=${startParam}&periodTo=${endParam}`,
             method: 'GET',
             success: function(res) {
+                let records = [];
+                if (res.code === 200 && res.data) {
+                    records = res.data.records || res.data;
+                    total = res.data.total != null ? res.data.total : records.length;
+                }
+                const list = accumulated.concat(records);
+                if (list.length < Math.min(total, MAX_TOTAL) && records.length > 0) {
+                    fetchGanttPage(current + 1, list, total);
+                    return;
+                }
                 $('#gantt-loading').hide();
-                
                 let tasks = [];
-                let list = [];
                 let missingDateCount = 0;
                 $('.gantt-info-msg').remove();
-                
-                if (res.code === 200 && res.data) {
-                    list = res.data.records || res.data;
-                    if (res.data.total && res.data.total > 1000) {
-                        if (window.SES && SES.toast) {
-                            SES.toast.warning(SES.i18n.t('js.gantt.maxLimitReached', '上限1000件に達しました。期間を絞り込んでください。'));
-                        }
+                if (total > MAX_TOTAL) {
+                    if (window.SES && SES.toast) {
+                        SES.toast.warning(SES.i18n.t('js.gantt.maxLimitReachedDetail', [MAX_TOTAL, total]));
                     }
                 }
-                
                 list.forEach((c, index) => {
                 if (!c.startDate) {
                     missingDateCount++;
@@ -69,7 +87,8 @@ $(document).ready(function() {
             });
             
                 if (missingDateCount > 0) {
-                    $('#gantt-target').before(`<div class="alert alert-info py-2 small mb-3 gantt-info-msg">開始日未設定のため表示から除外された契約が ${missingDateCount} 件あります。</div>`);
+                    $('#gantt-target').before('<div class="alert alert-info py-2 small mb-3 gantt-info-msg">'
+                        + SES.escapeHtml(SES.i18n.t('js.gantt.missingStartDate', [missingDateCount])) + '</div>');
                 }
                 
                 if (tasks.length === 0) {
@@ -93,7 +112,13 @@ $(document).ready(function() {
                 padding: 18,
                 view_mode: currentViewMode,
                 date_format: 'YYYY-MM-DD',
-                language: 'ja',
+                // Frappe Ganttはko未対応のため、その他はenにフォールバックする（#449）
+                language: (function() {
+                    const lang = (SES.i18n.lang || 'ja').toLowerCase();
+                    if (lang.startsWith('ja')) return 'ja';
+                    if (lang.startsWith('zh')) return 'zh';
+                    return 'en';
+                })(),
                 custom_popup_html: function(task) {
                         return `
                             <div class="p-2">
@@ -108,15 +133,28 @@ $(document).ready(function() {
             },
             error: function(err) {
                 $('#gantt-loading').hide();
-                $('#gantt-target').html('<div class="text-center text-danger p-5">' + SES.i18n.t('js.gantt.error_fetch') + '</div>');
+                // 非表示領域へ書かず、wrapperを表示してエラーを見せる（#447）
+                $('#gantt-wrapper').removeClass('d-none');
+                const message = (err.responseJSON && (err.responseJSON.message || err.responseJSON.error))
+                    || SES.i18n.t('js.gantt.error_fetch');
+                $('#gantt-target').html('<div class="text-center text-danger p-5">'
+                    + SES.escapeHtml(message) + '</div>');
             }
         });
+        }
     }
 
     loadGantt();
 
     $('#btn-reload-gantt').on('click', function() {
         loadGantt();
+    });
+
+    $('#filter-period-from, #filter-period-to').on('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            loadGantt();
+        }
     });
 
     // View mode buttons
@@ -135,7 +173,7 @@ $(document).ready(function() {
     function renderGanttSidebar(tasks) {
         const $sidebar = $('#gantt-sidebar');
         $sidebar.empty();
-        $sidebar.append('<div class="gantt-sidebar-header">要員 / 顧客</div>');
+        $sidebar.append($('<div class="gantt-sidebar-header"></div>').text(SES.i18n.t('js.gantt.sidebarHeader')));
         tasks.forEach(t => {
             const label = `${t.engineerLabel} / ${t.customerLabel}`;
             const $row = $('<div class="gantt-sidebar-row" role="button" tabindex="0"></div>');

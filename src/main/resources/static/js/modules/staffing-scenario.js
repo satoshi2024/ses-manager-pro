@@ -29,6 +29,10 @@ $(function () {
             $('#scenario-manage').removeClass('d-none');
             $('#scenario-name').val(s ? s.name : '');
             $('#scenario-shared').prop('checked', !!(s && s.sharedFlag === 1));
+            // 他ユーザー所有の共有シナリオは編集・削除操作を出さない（403で無反応になるのを防ぐ。#439）
+            const editable = !s || s.editable !== false;
+            $('#scenario-save-btn, #scenario-delete-btn').toggleClass('d-none', !editable);
+            $('#scenario-name, #scenario-shared').prop('disabled', !editable);
             $('#scenario-allocations').removeClass('d-none');
             loadScenarioAllocations();
         } else {
@@ -47,9 +51,9 @@ $(function () {
                 const select = $('#scenario-select').empty();
                 const primarySelect = $('#scenario-primary-select').empty();
                 const secondarySelect = $('#scenario-secondary-select').empty()
-                    .append('<option value="">比較なし（単独表示）</option>');
+                    .append($('<option>').val('').text(t('staffing.scenario.noCompare', '比較なし（単独表示）')));
                 scenarios.forEach(function (s) {
-                    const label = s.name + (s.sharedFlag === 1 ? ' (共有)' : '');
+                    const label = s.name + (s.sharedFlag === 1 ? ' (' + t('staffing.scenario.shared', '共有') + ')' : '');
                     $('<option>').val(s.id).text(label).appendTo(select);
                     $('<option>').val(s.id).text(label).appendTo(primarySelect);
                     $('<option>').val(s.id).text(label).appendTo(secondarySelect);
@@ -88,13 +92,13 @@ $(function () {
             method: 'GET',
             success: function (res) {
                 if (res.code !== 200) {
-                    showError(res.message || 'エラー');
+                    showError(res.message || t('error.systemError', 'エラーが発生しました'));
                     return;
                 }
                 renderCompare(res.data || []);
             },
             error: function (xhr) {
-                showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || 'エラー');
+                showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || t('error.systemError', 'エラーが発生しました'));
             }
         });
     }
@@ -142,8 +146,14 @@ $(function () {
     $('#scenario-add').on('click', function () {
         selectedId = null;
         $('#scenario-manage').removeClass('d-none');
-        $('#scenario-name').val('');
-        $('#scenario-shared').prop('checked', false);
+        $('#scenario-name').val('').prop('disabled', false);
+        $('#scenario-shared').prop('checked', false).prop('disabled', false);
+        $('#scenario-save-btn').removeClass('d-none');
+        $('#scenario-delete-btn').addClass('d-none');
+        // 前シナリオの仮配置一覧とエラー表示を残さない（#439）
+        $('#scenario-allocations').addClass('d-none');
+        $('#scenario-alloc-list').empty();
+        $('#scenario-error').addClass('d-none').text('');
     });
 
     $('#scenario-primary-select, #scenario-secondary-select').on('change', function () {
@@ -181,9 +191,10 @@ $(function () {
             data: JSON.stringify(payload),
             success: function (res) {
                 if (res.code !== 200) {
-                    showError(res.message || 'エラー');
+                    showError(res.message || t('error.systemError', 'エラーが発生しました'));
                     return;
                 }
+                $('#scenario-error').addClass('d-none').text('');
                 loadScenarios();
                 if (!selectedId && res.data) {
                     $('#scenario-select').val([String(res.data.id)]);
@@ -191,7 +202,7 @@ $(function () {
                 }
             },
             error: function (xhr) {
-                showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || 'エラー');
+                showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || t('error.systemError', 'エラーが発生しました'));
             }
         });
     });
@@ -211,12 +222,15 @@ $(function () {
                 method: 'DELETE',
                 success: function (res) {
                     if (res.code !== 200) {
-                        showError(res.message || 'エラー');
+                        showError(res.message || t('error.systemError', 'エラーが発生しました'));
                         return;
                     }
                     selectedId = null;
                     $('#scenario-manage').addClass('d-none');
                     loadScenarios();
+                },
+                error: function (xhr) {
+                    showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || t('error.systemError', 'エラーが発生しました'));
                 }
             });
         });
@@ -259,7 +273,22 @@ $(function () {
         });
     }
 
+    function showAllocError(message) {
+        // モーダル背後の#scenario-errorではなくモーダル内に表示する（#440）
+        $('#scenario-alloc-error').text(message).removeClass('d-none');
+    }
+
+    function refreshCompareIfSelected() {
+        if (($('#scenario-select').val() || []).length > 0) {
+            compare();
+        }
+    }
+
     function openScenarioAllocationModal(alloc) {
+        $('#scenario-alloc-error').addClass('d-none').text('');
+        $('#scenario-alloc-modal-title').text(alloc
+            ? t('staffing.scenario.allocEdit', '仮配置編集')
+            : t('staffing.scenario.allocAdd', '仮配置追加'));
         $('#saa-id').val(alloc ? alloc.id : '');
         $('#saa-from').val(alloc ? alloc.startDate : '');
         $('#saa-to').val(alloc ? alloc.endDate : '');
@@ -334,13 +363,20 @@ $(function () {
         if (!engineerId || !from || !to) {
             window.__saaSaving = false;
             $('#scenario-alloc-save').prop('disabled', false);
-            showError(t('staffing.scenario.allocRequired', '要員と対象日は必須です'));
+            showAllocError(t('staffing.scenario.allocRequired', '要員と対象日は必須です'));
+            return;
+        }
+        const percent = Number($('#saa-percent').val());
+        if (!Number.isFinite(percent) || percent <= 0 || percent > 100) {
+            window.__saaSaving = false;
+            $('#scenario-alloc-save').prop('disabled', false);
+            showAllocError(t('error.staffing.invalidPercent', '配賦率は0より大きく100以下で入力してください'));
             return;
         }
         if (to < from) {
             window.__saaSaving = false;
             $('#scenario-alloc-save').prop('disabled', false);
-            showError(t('error.staffing.invalidPeriod', '終了日は開始日以降を指定してください'));
+            showAllocError(t('error.staffing.invalidPeriod', '終了日は開始日以降を指定してください'));
             return;
         }
         // 対象日を日単位で列挙（UTC変換で日付がずれないよう入力値をそのまま使う。上限は24か月）
@@ -359,7 +395,7 @@ $(function () {
             id: $('#saa-id').val() ? Number($('#saa-id').val()) : null,
             engineerId: Number(engineerId),
             positionId: $('#saa-positionId').val() ? Number($('#saa-positionId').val()) : null,
-            percent: Number($('#saa-percent').val()),
+            percent: percent,
             dates: JSON.stringify(dates)
         };
         $.ajax({
@@ -371,16 +407,17 @@ $(function () {
                 window.__saaSaving = false;
                 $('#scenario-alloc-save').prop('disabled', false);
                 if (res.code !== 200) {
-                    showError(res.message || t('error.systemError', 'エラーが発生しました'));
+                    showAllocError(res.message || t('error.systemError', 'エラーが発生しました'));
                     return;
                 }
                 bootstrap.Modal.getInstance(document.getElementById('scenarioAllocationModal')).hide();
                 loadScenarioAllocations();
+                refreshCompareIfSelected();
             },
             error: function (xhr) {
                 window.__saaSaving = false;
                 $('#scenario-alloc-save').prop('disabled', false);
-                showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || t('error.systemError', 'エラーが発生しました'));
+                showAllocError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || t('error.systemError', 'エラーが発生しました'));
             }
         });
     }
@@ -403,6 +440,10 @@ $(function () {
                         return;
                     }
                     loadScenarioAllocations();
+                    refreshCompareIfSelected();
+                },
+                error: function (xhr) {
+                    showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || t('error.systemError', 'エラーが発生しました'));
                 }
             });
         });

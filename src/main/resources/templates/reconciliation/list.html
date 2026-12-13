@@ -3,30 +3,41 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>入金消込</title>
+    <title th:text="#{reconciliation.title}">入金消込</title>
+    <!-- スマホ幅では候補・消込操作が見切れないよう縦積みカード表示にする（#424） -->
+    <th:block layout:fragment="page-css"><style>
+        @media (max-width: 768px) {
+            .reconciliation-table thead { display: none; }
+            .reconciliation-table, .reconciliation-table tbody,
+            .reconciliation-table tr, .reconciliation-table td { display: block; width: 100%; }
+            .reconciliation-table tr { border-bottom: 1px solid var(--bs-border-color, #444); padding: 0.5rem 0; }
+            .reconciliation-table td { border: 0; padding: 0.25rem 0.75rem; white-space: normal !important; }
+            .reconciliation-table td .input-group { max-width: none !important; }
+        }
+    </style></th:block>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light">
-            <i class="bi bi-cash-coin me-2 text-warning"></i>入金消込
+            <i class="bi bi-cash-coin me-2 text-warning"></i><span th:text="#{reconciliation.title}">入金消込</span>
         </h2>
     </div>
 
     <div class="card bg-secondary border-dark mb-4 shadow-sm">
         <div class="card-body">
-            <form id="searchForm" class="row align-items-end g-3" onsubmit="event.preventDefault();">
+            <form id="fetchForm" class="row align-items-end g-3" onsubmit="event.preventDefault();">
                 <div class="col-md-3">
-                    <label for="fromDate" class="form-label text-light small fw-bold">取得期間（開始）</label>
+                    <label for="fromDate" class="form-label text-light small fw-bold" th:text="#{reconciliation.fetchFrom}">取得期間（開始）</label>
                     <input type="date" id="fromDate" name="fromDate" class="form-control bg-dark text-white border-secondary">
                 </div>
                 <div class="col-md-3">
-                    <label for="toDate" class="form-label text-light small fw-bold">取得期間（終了）</label>
+                    <label for="toDate" class="form-label text-light small fw-bold" th:text="#{reconciliation.fetchTo}">取得期間（終了）</label>
                     <input type="date" id="toDate" name="toDate" class="form-control bg-dark text-white border-secondary">
                 </div>
                 <div class="col-md-6 text-md-end">
                     <button type="button" id="btnFetch" class="btn btn-primary bg-gradient-blue border-0">
-                        <i class="bi bi-cloud-download me-1"></i>freeeから入金取得
+                        <i class="bi bi-cloud-download me-1"></i><span th:text="#{reconciliation.fetchButton}">freeeから入金取得</span>
                     </button>
                 </div>
             </form>
@@ -36,21 +47,21 @@
 
     <div class="card bg-secondary border-dark shadow-sm">
         <div class="card-header bg-dark border-dark text-light fw-bold">
-            <i class="bi bi-list-check me-2"></i>未消込の入金一覧
+            <i class="bi bi-list-check me-2"></i><span th:text="#{reconciliation.pendingTitle}">未消込の入金一覧</span>
         </div>
         <div class="table-responsive">
-            <table class="table table-dark table-hover mb-0 align-top">
+            <table class="table table-dark table-hover mb-0 align-top reconciliation-table">
                 <thead class="table-dark">
                 <tr>
-                    <th class="text-nowrap">入金日</th>
-                    <th class="text-end text-nowrap">金額</th>
-                    <th class="text-nowrap">入金者名</th>
-                    <th class="text-nowrap">状態</th>
-                    <th>候補請求書 / 操作</th>
+                    <th class="text-nowrap" th:text="#{reconciliation.depositDate}">入金日</th>
+                    <th class="text-end text-nowrap" th:text="#{reconciliation.amount}">金額</th>
+                    <th class="text-nowrap" th:text="#{reconciliation.payerName}">入金者名</th>
+                    <th class="text-nowrap" th:text="#{reconciliation.status}">状態</th>
+                    <th th:text="#{reconciliation.candidateAction}">候補請求書 / 操作</th>
                 </tr>
                 </thead>
                 <tbody id="pendingTableBody">
-                <tr><td colspan="5" class="text-center text-muted py-4">読み込み中...</td></tr>
+                <tr><td colspan="5" class="text-center text-muted py-4" th:text="#{reconciliation.loading}">読み込み中...</td></tr>
                 </tbody>
             </table>
         </div>

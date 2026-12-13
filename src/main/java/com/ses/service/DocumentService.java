@@ -185,6 +185,11 @@ public interface DocumentService {
      */
     String getVersionStorageKey(Long documentId, Integer versionNo);
 
+    /** 最新版の元ファイル名（download時の拡張子付与等）。無ければ null。 */
+    default String getLatestOriginalName(Long documentId) {
+        return null;
+    }
+
     /**
      * DataScope フィルタをクエリラッパーに適用する。
      */

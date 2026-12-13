@@ -193,6 +193,81 @@ class StaffingScenarioServiceTest {
         assertTrue(scenarioService.listVisible().stream().noneMatch(x -> x.getId().equals(privateS.getId())));
     }
 
+    @Test
+    void 名前と共有だけの部分更新で基準日が保持される() {
+        StaffingScenario created = scenarioService.create(scenario("S1"));
+        // 画面の保存payload相当（baseDate未送信）
+        StaffingScenario patch = new StaffingScenario();
+        patch.setId(created.getId());
+        patch.setName("S1-renamed");
+        patch.setSharedFlag(1);
+        StaffingScenario updated = scenarioService.update(patch);
+        assertEquals("S1-renamed", updated.getName());
+        assertEquals(1, updated.getSharedFlag());
+        assertEquals(LocalDate.of(2026, 9, 1), updated.getBaseDate(),
+                "未送信のbaseDateは既存値を保持する（#438）");
+    }
+
+    @Test
+    void 基準日の明示nullクリアは400で未送信と区別される() {
+        StaffingScenario created = scenarioService.create(scenario("S1"));
+        StaffingScenario patch = new StaffingScenario();
+        patch.setId(created.getId());
+        patch.setName("S1-renamed");
+        patch.setBaseDate(null);
+        BusinessException ex = assertThrows(BusinessException.class, () -> scenarioService.update(patch));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.staffing.baseDateRequired", ex.getMessageKey());
+        // 失敗時に既存値が壊れていないこと
+        assertEquals(LocalDate.of(2026, 9, 1), scenarioService.get(created.getId()).getBaseDate());
+        assertEquals("S1", scenarioService.get(created.getId()).getName());
+    }
+
+    @Test
+    void 送信有無フラグはJSON応答に漏れない() throws Exception {
+        StaffingScenario s = scenario("S1");
+        String json = new com.fasterxml.jackson.databind.ObjectMapper()
+                .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule())
+                .writeValueAsString(s);
+        assertTrue(!json.contains("Specified"), "内部状態を直列化しない: " + json);
+    }
+
+    @Test
+    void シナリオ名201文字は500でなく400で200文字は保存できる() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> scenarioService.create(scenario("あ".repeat(201))));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.staffing.scenarioNameTooLong", ex.getMessageKey());
+        StaffingScenario ok = scenarioService.create(scenario("あ".repeat(200)));
+        ok.setName("い".repeat(201));
+        BusinessException ex2 = assertThrows(BusinessException.class, () -> scenarioService.update(ok));
+        assertEquals(400, ex2.getCode());
+        assertEquals("あ".repeat(200), scenarioService.get(ok.getId()).getName());
+    }
+
+    @Test
+    void 共有フラグの不正値は400になる() {
+        StaffingScenario s = scenario("S1");
+        s.setSharedFlag(2);
+        BusinessException ex = assertThrows(BusinessException.class, () -> scenarioService.create(s));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.staffing.scenarioSharedFlagInvalid", ex.getMessageKey());
+    }
+
+    @Test
+    void 一覧のeditableはownerのみtrueになる() {
+        StaffingScenario s = scenarioService.create(scenario("S1"));
+        s.setSharedFlag(1);
+        scenarioService.update(s);
+        assertTrue(scenarioService.listVisible().stream()
+                .filter(x -> x.getId().equals(s.getId())).allMatch(x -> Boolean.TRUE.equals(x.getEditable())));
+        authenticate(otherUserId, "管理者");
+        assertTrue(scenarioService.listVisible().stream()
+                .filter(x -> x.getId().equals(s.getId())).allMatch(x -> Boolean.FALSE.equals(x.getEditable())),
+                "他ユーザー所有の共有シナリオは編集不可として画面へ伝える（#439）");
+        assertEquals(Boolean.FALSE, scenarioService.get(s.getId()).getEditable());
+    }
+
     private StaffingScenario scenario(String name) {
         StaffingScenario s = new StaffingScenario();
         s.setName(name);
