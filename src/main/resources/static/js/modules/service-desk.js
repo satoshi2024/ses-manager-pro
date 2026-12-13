@@ -372,7 +372,12 @@ function initDetailPage(requestId) {
         renderSlaCard(data.currentSlaClock);
 
         // タイムライン・コメント
-        renderComments(data.comments || [], data.stateEvents || []);
+        // 返信の既定は問い合わせの公開範囲に合わせる（社内限定なら社内限定メモ。#360）。
+        const defaultVisibility = defaultCommentVisibility(data.portalVisible);
+        $('#visPortal').prop('checked', defaultVisibility === 'PORTAL_VISIBLE');
+        $('#visInternal').prop('checked', defaultVisibility === 'INTERNAL');
+        $('#portalNotVisibleWarning').toggleClass('d-none', data.portalVisible === true);
+        renderComments(data.comments || [], data.stateEvents || [], data.portalVisible);
 
         // CSAT カード
         if (data.csatScore) {
@@ -547,7 +552,7 @@ function initDetailPage(requestId) {
         $('#slaCardBody').html(html);
     }
 
-    function renderComments(comments, stateEvents) {
+    function renderComments(comments, stateEvents, portalVisible) {
         const $container = $('#commentsContainer').empty();
         const items = timelineItems(comments, stateEvents || []);
         if (items.length === 0) {
@@ -579,11 +584,9 @@ function initDetailPage(requestId) {
                 return;
             }
             const c = item.comment;
-            const isInternal = c.visibility === 'INTERNAL';
+            const isInternal = c.visibility !== 'PORTAL_VISIBLE';
             const boxClass = isInternal ? 'comment-internal' : 'comment-portal';
-            const badge = isInternal
-                ? '<span class="badge bg-warning text-dark me-2"><i class="bi bi-lock-fill me-1"></i>' + escapeHtml(sdT('servicedesk.comment.internalBadge')) + '</span>'
-                : '<span class="badge bg-primary me-2"><i class="bi bi-globe me-1"></i>' + escapeHtml(sdT('servicedesk.comment.portalBadge')) + '</span>';
+            const badge = commentVisibilityBadge(c.visibility, portalVisible);
             const author = c.authorType === 'INTERNAL_USER'
                 ? sdT('servicedesk.comment.authorInternal') : sdT('servicedesk.comment.authorCustomer');
 
@@ -816,6 +819,32 @@ function getPriorityBadge(priority, elementId) {
         default:
             return `<span${idAttr} class="badge bg-dark">${escapeHtml(priority || '-')}</span>`;
     }
+}
+
+/**
+ * 返信の公開範囲の既定値（#360）。問い合わせ自体が顧客ポータルの対象外（社内限定）の間は
+ * 顧客に届かない公開返信を既定にせず、社内限定メモにする。値が無い場合も公開側へ倒さない。
+ */
+function defaultCommentVisibility(portalVisible) {
+    return portalVisible === true ? 'PORTAL_VISIBLE' : 'INTERNAL';
+}
+
+/**
+ * コメントの公開範囲バッジ（#360）。公開設定でも問い合わせ自体がポータル対象外なら
+ * 「ポータル公開」とだけ出さず、現在は顧客に表示されていないことを示す。
+ * 未知の公開範囲は公開側へ倒さず社内限定として扱う。
+ */
+function commentVisibilityBadge(visibility, portalVisible) {
+    if (visibility !== 'PORTAL_VISIBLE') {
+        return '<span class="badge bg-warning text-dark me-2"><i class="bi bi-lock-fill me-1"></i>'
+            + escapeHtml(sdT('servicedesk.comment.internalBadge')) + '</span>';
+    }
+    if (portalVisible === true) {
+        return '<span class="badge bg-primary me-2"><i class="bi bi-globe me-1"></i>'
+            + escapeHtml(sdT('servicedesk.comment.portalBadge')) + '</span>';
+    }
+    return '<span class="badge bg-secondary me-2"><i class="bi bi-eye-slash me-1"></i>'
+        + escapeHtml(sdT('servicedesk.comment.portalBadgeNotVisible')) + '</span>';
 }
 
 /**

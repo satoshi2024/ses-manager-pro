@@ -83,6 +83,8 @@ public class ImportValidationRunService {
         JobView job = loadVisibleJob(context, jobId);
         if ("UPLOADED".equals(job.state())) {
             if (mappingId == null) throw BusinessException.of(400, "error.import.mappingRequired");
+            // #389: 列の合わない対応表を束縛する前に止める（束縛後は選び直せないため）
+            metadata.requireMappingMatchesJobHeader(jobId, mappingId);
             metadata.bindMapping(jobId, job.version(), mappingId);
             requireSameContext(context);
             job = loadVisibleJob(context, jobId);

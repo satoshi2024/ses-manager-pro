@@ -42,7 +42,7 @@ public class ImportValidationLifecycleService {
     private static final int W3D_PUBLISH_TIMEOUT_SECONDS = 10;
     private static final String PARSER_CONTRACT = "ses-csv-v1-stream-limits-64m-100k-64-65536";
     private static final String CANONICAL_CONTRACT = "ses-import-canonical-row-v1";
-    private static final String VALIDATOR_CONTRACT = "ses-import-v1-readonly-validator-v1";
+    private static final String VALIDATOR_CONTRACT = "ses-import-v1-readonly-validator-v2";
     private static final String RESOLVER_MODE = "synthetic-fail-closed-resolver-v1";
     private static final String FINDING_CONTRACT = "ses-import-finding-code-v1";
     private final JdbcTemplate jdbc;

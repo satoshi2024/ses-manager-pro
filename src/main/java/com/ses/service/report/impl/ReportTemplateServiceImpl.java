@@ -1,6 +1,7 @@
 package com.ses.service.report.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
@@ -32,8 +33,22 @@ public class ReportTemplateServiceImpl implements ReportTemplateService {
     @Override
     public List<ReportTemplate> listTemplates() {
         String tenantId = currentTenant();
-        return templateMapper.selectList(new QueryWrapper<ReportTemplate>()
+        List<ReportTemplate> templates = templateMapper.selectList(new QueryWrapper<ReportTemplate>()
                 .eq("tenant_id", tenantId).orderByAsc("id"));
+        // 公開済みversionがあるテンプレートは利用中（ACTIVE）として表示する。
+        // 旧データでstatusがDRAFTのまま残っていても、使えないテンプレートに見せない（#369）。
+        java.util.Set<Long> publishedTemplateIds = versionMapper.selectList(
+                        new QueryWrapper<ReportTemplateVersion>()
+                                .eq("tenant_id", tenantId).eq("status", "PUBLISHED")
+                                .select("template_id"))
+                .stream().map(ReportTemplateVersion::getTemplateId)
+                .collect(java.util.stream.Collectors.toSet());
+        templates.forEach(template -> {
+            if (publishedTemplateIds.contains(template.getId())) {
+                template.setStatus("ACTIVE");
+            }
+        });
+        return templates;
     }
 
     @Override
@@ -99,6 +114,7 @@ public class ReportTemplateServiceImpl implements ReportTemplateService {
         if (!DEFAULT_TIMEZONE.equals(version.getTimezoneId()) || version.getRetentionYears() != 7) {
             throw BusinessException.of(400, "error.managementReport.policyFixed");
         }
+        validateVersionConfig(version);
         version.setCreatedBy(SecurityUtils.currentUserId());
         versionMapper.insert(version);
         return version;
@@ -141,6 +157,7 @@ public class ReportTemplateServiceImpl implements ReportTemplateService {
                 || version.getRetentionYears() != 7) {
             throw BusinessException.of(400, "error.managementReport.policyFixed");
         }
+        validateVersionConfig(version);
         int updated = versionMapper.update(version, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ReportTemplateVersion>()
                 .eq("tenant_id", tenantId).eq("id", versionId));
         if (updated == 0) {
@@ -158,6 +175,8 @@ public class ReportTemplateServiceImpl implements ReportTemplateService {
         if (version == null) {
             throw BusinessException.of(404, "error.managementReport.templateVersionNotFound");
         }
+        // 公開前に設定を検証する。誤った版を公開して前版をARCHIVEDにしない（#365）。
+        validateVersionConfig(version);
         versionMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ReportTemplateVersion>()
                 .eq("tenant_id", tenantId).eq("template_id", version.getTemplateId()).eq("status", "PUBLISHED")
                 .set("status", "ARCHIVED"));
@@ -168,6 +187,11 @@ public class ReportTemplateServiceImpl implements ReportTemplateService {
         if (updated == 0) {
             throw BusinessException.of(404, "error.managementReport.templateVersionNotFound");
         }
+        // 公開済みversionを持つテンプレートは利用中（ACTIVE）にする（#369）。
+        templateMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ReportTemplate>()
+                .eq("tenant_id", tenantId).eq("id", version.getTemplateId())
+                .set("status", "ACTIVE")
+                .set("updated_by", SecurityUtils.currentUserId()));
         return version;
     }
 
@@ -180,6 +204,100 @@ public class ReportTemplateServiceImpl implements ReportTemplateService {
             throw BusinessException.of(404, "error.managementReport.templateVersionNotFound");
         }
         return version;
+    }
+
+    /**
+     * section/recipient等の設定JSONを保存・公開時点で検証する（#365）。
+     * 生成時まで誤りが分からないと、公開済み前版をARCHIVEDにした後に生成が失敗する。
+     * 判定は生成時（readSectionKeys / recipient preview）と同じ受入範囲に合わせる。
+     */
+    private void validateVersionConfig(ReportTemplateVersion version) {
+        validateSectionConfig(version.getSectionConfigJson());
+        validateRecipientConfig(version.getRecipientConfigJson());
+        validateFormatConfig(version.getFormatConfigJson());
+        validateScopeConfig(version.getScopeConfigJson());
+    }
+
+    private void validateSectionConfig(String json) {
+        JsonNode root = parseConfig(json, "error.managementReport.sectionConfigInvalid");
+        JsonNode sections = root.isArray() ? root : root.path("sections");
+        if (!sections.isArray() || sections.isEmpty()) {
+            throw BusinessException.of(400, "error.managementReport.sectionConfigInvalid");
+        }
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (JsonNode node : sections) {
+            String key = node.isTextual() ? node.asText() : node.path("sectionKey").asText(null);
+            if (key == null || !ReportSectionKey.DEFAULT_ORDER.contains(key) || !seen.add(key)) {
+                throw BusinessException.of(400, "error.managementReport.sectionConfigInvalid");
+            }
+        }
+    }
+
+    private void validateRecipientConfig(String json) {
+        JsonNode root = parseConfig(json, "error.managementReport.recipientConfigInvalid");
+        if (!root.isObject()) {
+            throw BusinessException.of(400, "error.managementReport.recipientConfigInvalid");
+        }
+        boolean rolesConfigured = root.has("roles");
+        boolean userIdsConfigured = root.has("userIds");
+        if (rolesConfigured) {
+            JsonNode roles = root.path("roles");
+            if (!roles.isArray() || roles.isEmpty()) {
+                throw BusinessException.of(400, "error.managementReport.recipientConfigInvalid");
+            }
+            for (JsonNode role : roles) {
+                if (!role.isTextual()
+                        || !("管理者".equals(role.asText()) || "マネージャー".equals(role.asText()))) {
+                    throw BusinessException.of(400, "error.managementReport.recipientConfigInvalid");
+                }
+            }
+        }
+        if (userIdsConfigured) {
+            JsonNode userIds = root.path("userIds");
+            if (!userIds.isArray() || userIds.isEmpty()) {
+                throw BusinessException.of(400, "error.managementReport.recipientConfigInvalid");
+            }
+            for (JsonNode userId : userIds) {
+                if (!userId.isIntegralNumber() || userId.asLong() <= 0) {
+                    throw BusinessException.of(400, "error.managementReport.recipientConfigInvalid");
+                }
+            }
+        }
+        if (!rolesConfigured && !userIdsConfigured && !root.isEmpty()) {
+            throw BusinessException.of(400, "error.managementReport.recipientConfigInvalid");
+        }
+    }
+
+    private void validateFormatConfig(String json) {
+        JsonNode root = parseConfig(json, "error.managementReport.formatInvalid");
+        JsonNode formats = root.path("formats");
+        if (!formats.isArray() || formats.isEmpty()) {
+            throw BusinessException.of(400, "error.managementReport.formatInvalid");
+        }
+        for (JsonNode format : formats) {
+            if (!format.isTextual()
+                    || !List.of("PDF", "XLSX", "CSV").contains(format.asText())) {
+                throw BusinessException.of(400, "error.managementReport.formatInvalid");
+            }
+        }
+    }
+
+    private void validateScopeConfig(String json) {
+        JsonNode root = parseConfig(json, "error.managementReport.templateVersionInvalid");
+        if (!root.isObject()) {
+            throw BusinessException.of(400, "error.managementReport.templateVersionInvalid");
+        }
+    }
+
+    private JsonNode parseConfig(String json, String errorKey) {
+        if (json == null || json.isBlank()) {
+            throw BusinessException.of(400, errorKey);
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception ex) {
+            throw BusinessException.of(400, errorKey);
+        }
     }
 
     private String currentTenant() {

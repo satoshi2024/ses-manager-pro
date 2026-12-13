@@ -117,6 +117,7 @@
                         <label class="form-label small" for="dsar-received-at" th:text="#{privacyDsar.intake.receivedAt}">受付日時</label>
                         <input type="datetime-local" id="dsar-received-at" class="form-control bg-dark border-secondary text-light">
                         <div class="form-text text-secondary" th:text="#{privacyDsar.intake.receivedAtHint}">空欄なら現在時刻</div>
+                        <div class="invalid-feedback d-none" id="dsar-received-at-error"></div>
                     </div>
                     <div class="col-12 col-md-8">
                         <label class="form-label small" for="dsar-ticket-ref" th:text="#{privacyDsar.intake.ticketRef}">受付 ticket の参照</label>

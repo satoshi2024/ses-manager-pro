@@ -145,12 +145,13 @@ public class ImportValidationResultService {
                         + "FROM t_import_validation_row WHERE tenant_id=? AND job_id=? AND validation_run_id=?"
                         + dispositionClause + " ORDER BY source_row_number LIMIT ? OFFSET ?",
                 (rs, n) -> new StoredRow(rs.getLong(1), HexFormat.of().formatHex(rs.getBytes(2)), rs.getString(3),
-                        decodeFindingCodes(rs.getBytes(4))), rowArgs);
+                        decodeFindings(rs.getBytes(4))), rowArgs);
         Map<Long, Map<String, String>> masked = maskedValues(context, jobId, run, rows, deadline);
         List<ImportPreviewRow> result = new ArrayList<>(rows.size());
         for (StoredRow row : rows) {
             result.add(new ImportPreviewRow(row.number(), references.reference(row.hashHex()), row.disposition(),
-                    row.codes(), masked.get(row.number())));
+                    row.codes().stream().map(ImportPreviewRow.Finding::code).distinct().toList(),
+                    masked.get(row.number()), row.codes()));
         }
         requireSameContext(context);
         return new ImportPreviewPage(jobId, run.runId(), current, pageSize, totalRows,
@@ -188,7 +189,7 @@ public class ImportValidationResultService {
                       AND source_row_number>?
                     ORDER BY source_row_number LIMIT ?
                     """, (rs, n) -> new StoredRow(rs.getLong(1), HexFormat.of().formatHex(rs.getBytes(2)),
-                    rs.getString(3), decodeFindingCodes(rs.getBytes(4))),
+                    rs.getString(3), decodeFindings(rs.getBytes(4))),
                     export.context().tenantId(), export.jobId(), export.runId(), after, EXPORT_PAGE_ROWS);
             if (page.isEmpty()) break;
             for (StoredRow row : page) {
@@ -196,8 +197,10 @@ public class ImportValidationResultService {
                 after = row.number();
                 rejectedRows++;
                 String reference = export.references().reference(row.hashHex());
-                for (String code : row.codes()) {
-                    ImportErrorCsvWriter.writeRowCode(writer, row.number(), reference, code);
+                for (ImportPreviewRow.Finding finding : row.codes()) {
+                    ImportErrorCsvWriter.writeRowCode(writer, row.number(), reference,
+                            com.ses.importcenter.foundation.ImportFindingLabels.field(finding.field()),
+                            com.ses.importcenter.foundation.ImportFindingLabels.reason(finding.code()));
                     codeLines++;
                 }
             }
@@ -345,29 +348,46 @@ public class ImportValidationResultService {
         throw BusinessException.of(400, "error.import.invalidPreviewRequest");
     }
 
-    /** {@code ImportValidationAppendService#encodeFindingCodes}の逆変換。形式外・未知codeは409。 */
-    static List<String> decodeFindingCodes(byte[] encoded) {
+    /** {@code ImportValidationAppendService#encodeFindings}の逆変換（旧形式v1も読む。#391）。形式外・未知codeは409。 */
+    static List<ImportPreviewRow.Finding> decodeFindings(byte[] encoded) {
         if (encoded == null || encoded.length > 4096) throw BusinessException.of(409, "error.import.validationRowMismatch");
         try (DataInputStream input = new DataInputStream(new ByteArrayInputStream(encoded))) {
             byte[] domain = readBytes(input, 64);
-            if (!FINDING_DOMAIN.equals(new String(domain, StandardCharsets.US_ASCII)) || input.readInt() != 1) {
+            int version = input.readInt();
+            if (!FINDING_DOMAIN.equals(new String(domain, StandardCharsets.US_ASCII))
+                    || (version != 1 && version != 2)) {
                 throw BusinessException.of(409, "error.import.validationRowMismatch");
             }
             int count = input.readInt();
             if (count < 0 || count > MAX_FINDING_CODES) throw BusinessException.of(409, "error.import.validationRowMismatch");
-            List<String> codes = new ArrayList<>(count);
+            List<ImportPreviewRow.Finding> findings = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
                 String code = new String(readBytes(input, 128), StandardCharsets.US_ASCII);
                 if (!ImportValidationCodebook.isFindingCode(code)) {
                     throw BusinessException.of(409, "error.import.validationRowMismatch");
                 }
-                codes.add(code);
+                String field = null;
+                if (version == 2) {
+                    String stored = new String(readBytes(input, 64), StandardCharsets.US_ASCII);
+                    field = stored.isEmpty() ? null : stored;
+                    if (field != null && !field.matches("[A-Za-z][A-Za-z0-9]{0,63}")) {
+                        throw BusinessException.of(409, "error.import.validationRowMismatch");
+                    }
+                }
+                if (field == null) {
+                    field = com.ses.importcenter.foundation.ImportFindingLabels.impliedField(code);
+                }
+                findings.add(new ImportPreviewRow.Finding(code, field));
             }
             if (input.available() != 0) throw BusinessException.of(409, "error.import.validationRowMismatch");
-            return List.copyOf(codes);
+            return List.copyOf(findings);
         } catch (IOException malformed) {
             throw BusinessException.of(409, "error.import.validationRowMismatch");
         }
+    }
+
+    static List<String> decodeFindingCodes(byte[] encoded) {
+        return decodeFindings(encoded).stream().map(ImportPreviewRow.Finding::code).distinct().toList();
     }
 
     private static byte[] readBytes(DataInputStream input, int max) throws IOException {
@@ -410,7 +430,8 @@ public class ImportValidationResultService {
         ImportSourceRowReference.Scope references() { return references; }
     }
 
-    private record StoredRow(long number, String hashHex, String disposition, List<String> codes) { }
+    private record StoredRow(long number, String hashHex, String disposition,
+                             List<ImportPreviewRow.Finding> codes) { }
 
     private record PublishedRun(long runId, ImportEncoding encoding, String sourceShaHex, long mappingId,
                                 int mappingVersion, byte[] mappingSha) { }

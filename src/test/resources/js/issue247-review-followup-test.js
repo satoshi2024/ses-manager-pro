@@ -248,6 +248,21 @@ function commonTest() {
     assert.ok(toastInserts[1].includes('この要求のエラー'));
     complete('この要求のエラー');
     assert.strictEqual(toastInserts.length, 2, '同一文言の重複は抑止される');
+
+    // #388: 理由の入力・直前の確認を求める応答は、画面が dialog で続きを求める正常な流れなのでToastを出さない
+    const completeWith = (status, payload, errorCode) => ajaxSetup.complete.call(
+        { url: '/api/users/2/permission-groups' },
+        { status, responseJSON: payload,
+          getResponseHeader: (h) => (h === 'Content-Type' ? 'application/json'
+              : h === 'X-SES-Error-Code' ? errorCode : null) });
+    const before = toastInserts.length;
+    completeWith(400, { message: 'この操作には理由の入力が必要です', data: 'OPERATION_REASON_REQUIRED' },
+        'OPERATION_REASON_REQUIRED');
+    completeWith(400, { message: 'この操作には理由の入力が必要です', data: 'OPERATION_REASON_REQUIRED' }, null);
+    completeWith(403, { message: '直前の確認が必要です', data: 'STEP_UP_REQUIRED' }, 'STEP_UP_REQUIRED');
+    assert.strictEqual(toastInserts.length, before, '続きの入力を求める応答ではToastを出さない');
+    completeWith(400, { message: '入力内容に誤りがあります。', data: null }, null);
+    assert.strictEqual(toastInserts.length, before + 1, '通常の入力エラーは従来どおりToastを出す');
 }
 
 function salesPerformanceTest() {

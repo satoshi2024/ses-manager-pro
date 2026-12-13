@@ -495,6 +495,52 @@ public class ImportMetadataService {
      * 条件として付け、別法人のjobは存在しないjobと同じ404にする。job行が参照とlockの間に消えた場合も404で返す
      * （以前はnullを参照して500になっていた）。
      */
+    /**
+     * 検証の前に、CSVの見出しと選択した対応表の列が合うか確かめる（#389）。
+     * 合わない対応表を束縛するとジョブがその版に固定され、同じファイルは二度と検証できなくなるため、
+     * 束縛の前にここで止め、選び直せるようにする。対応表・原本はどちらも不変なので、
+     * 確認と束縛の間に内容が変わることはない（状態の競合は束縛側のCASが検出する）。
+     */
+    public void requireMappingMatchesJobHeader(long jobId, long mappingId) {
+        ImportAuthorizedContext context = authorization.requireCurrentAuthorization();
+        String legalEntityId = Long.toString(context.legalEntityId());
+        Long sourceId = jdbc.query("SELECT source_system_id FROM t_import_job WHERE tenant_id=? AND id=? "
+                        + "AND legal_entity_id=?",
+                rs -> rs.next() ? rs.getLong(1) : null, context.tenantId(), jobId, legalEntityId);
+        if (sourceId == null) {
+            throw BusinessException.of(404, "error.import.jobNotFound");
+        }
+        byte[] canonical = jdbc.query("""
+                SELECT canonical_bytes FROM t_import_mapping
+                WHERE tenant_id=? AND id=? AND source_system_id=?
+                """, rs -> rs.next() ? rs.getBytes(1) : null, context.tenantId(), mappingId, sourceId);
+        if (canonical == null) {
+            throw BusinessException.of(409, "error.import.mappingSnapshotMismatch");
+        }
+        Map<String, String> mapping;
+        try {
+            mapping = new com.fasterxml.jackson.databind.ObjectMapper().readValue(canonical,
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() { });
+        } catch (java.io.IOException invalid) {
+            throw BusinessException.of(409, "error.import.mappingSnapshotMismatch");
+        }
+        if (mapping == null || mapping.isEmpty()
+                || !MessageDigest.isEqual(canonical, canonicalMapping(mapping))) {
+            throw BusinessException.of(409, "error.import.mappingSnapshotMismatch");
+        }
+        java.util.List<String> header;
+        try (ImportSourceContent content = openSource(jobId)) {
+            header = new com.ses.importcenter.foundation.SesCsvParser()
+                    .readHeader(content.stream(), content.originalFileName(), content.encoding());
+        } catch (java.io.IOException failure) {
+            throw BusinessException.of(409, "error.import.sourceReadFailed");
+        }
+        if (header.size() != mapping.size() || !new java.util.HashSet<>(header).equals(mapping.keySet())) {
+            throw BusinessException.of(409, "error.import.mappingHeaderMismatch",
+                    Integer.toString(header.size()), Integer.toString(mapping.size()));
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public long bindMapping(long jobId, long expectedJobVersion, long mappingId) {
         ImportAuthorizedContext context = authorization.requireCurrentAuthorization();

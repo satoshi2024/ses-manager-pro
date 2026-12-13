@@ -891,15 +891,20 @@ class PrivacyHoldReleaseServiceTest {
 
         assertInvalid("not-a-hold", good);
         assertInvalid(started.holdId(), null);
-        assertInvalid(started.holdId(), new PrivacyHoldReleaseRequest("lower", REASON, "TICKET-1", b, good.issuer(),
-                good.approver()));
-        assertInvalid(started.holdId(), new PrivacyHoldReleaseRequest("RECONCILED", REASON, "TICKET-1", b, good.issuer(),
-                good.approver()));
-        assertInvalid(started.holdId(), new PrivacyHoldReleaseRequest(good.reasonCode(), " ", "TICKET-1", b,
-                good.issuer(), good.approver()));
+        // 理由コード・理由の誤りは項目別の文言（#393）
+        assertBusiness(() -> release.release(started.holdId(),
+                new PrivacyHoldReleaseRequest("lower", REASON, "TICKET-1", b, good.issuer(), good.approver())),
+                400, "error.privacy.holdInvalidReasonCode");
+        assertBusiness(() -> release.release(started.holdId(),
+                new PrivacyHoldReleaseRequest("RECONCILED", REASON, "TICKET-1", b, good.issuer(), good.approver())),
+                400, "error.privacy.holdInvalidReasonCode");
+        assertBusiness(() -> release.release(started.holdId(),
+                new PrivacyHoldReleaseRequest(good.reasonCode(), " ", "TICKET-1", b, good.issuer(), good.approver())),
+                400, "error.privacy.holdInvalidReasonText");
         // 対になっていない surrogate は Java と画面で正規形の byte 列が一致しないため 400（delta review P3-1）
-        assertInvalid(started.holdId(), new PrivacyHoldReleaseRequest(good.reasonCode(), "理由\uD800", "TICKET-1", b,
-                good.issuer(), good.approver()));
+        assertBusiness(() -> release.release(started.holdId(),
+                new PrivacyHoldReleaseRequest(good.reasonCode(), "理由\uD800", "TICKET-1", b, good.issuer(),
+                        good.approver())), 400, "error.privacy.holdInvalidReasonText");
         assertInvalid(started.holdId(), new PrivacyHoldReleaseRequest(good.reasonCode(), REASON, "TICKET-1",
                 new PrivacyHoldReleaseRequest.Binding(b.tenantId(), b.subjectRef(), b.holdId(), b.expectedHoldRevision(),
                         b.reasonHash(), "hs-" + "1".repeat(32), b.expectedJournalRevision(), b.expectedJournalHash(),

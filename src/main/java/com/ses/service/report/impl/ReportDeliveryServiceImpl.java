@@ -90,13 +90,11 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
         requireReady(run);
         snapshotService.assertAccessible(run);
         ReportRecipientPreviewResult preview = recipientPreviewService.previewForRun(run);
+        // 配布直前に取り直したpreview（受信者・scope判定の現在値）を操作者が確認したhashと照合する。
+        // 生成時点の保存hashとの一致は必須にしない。受信者構成が変わっていても、再確認した
+        // 現在の許可受信者（ALLOW）だけへ配布するため、権限判定は緩まない（#362）。
         assertPreviewHashMatches(requiredPreviewHash, preview.getPreviewHash());
-        if (run.getRecipientPreviewHash() != null && !run.getRecipientPreviewHash().equals(preview.getPreviewHash())) {
-            throw BusinessException.of(403, "error.managementReport.recipientPreviewStale");
-        }
-        if (run.getRecipientSnapshotJson() != null && !run.getRecipientSnapshotJson().equals(recipientSnapshotJson(preview))) {
-            throw BusinessException.of(403, "error.managementReport.recipientPreviewStale");
-        }
+        recordConfirmedPreview(run, tenantId, preview);
         return deliverRecipients(run, preview);
     }
 
@@ -449,6 +447,22 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
                 reauthenticationGrant.issue(request, tenantId, userId, deliveryId, scopeHash);
             }
         });
+    }
+
+    /** 確認済みpreviewをrunへ記録し、以後のdownload/retryの鮮度判定と一致させる。 */
+    private void recordConfirmedPreview(ReportRun run, String tenantId,
+                                        ReportRecipientPreviewResult preview) {
+        String snapshotJson = recipientSnapshotJson(preview);
+        if (preview.getPreviewHash().equals(run.getRecipientPreviewHash())
+                && snapshotJson.equals(run.getRecipientSnapshotJson())) {
+            return;
+        }
+        runMapper.update(null, new UpdateWrapper<ReportRun>()
+                .eq("tenant_id", tenantId).eq("id", run.getId())
+                .set("recipient_preview_hash", preview.getPreviewHash())
+                .set("recipient_snapshot_json", snapshotJson));
+        run.setRecipientPreviewHash(preview.getPreviewHash());
+        run.setRecipientSnapshotJson(snapshotJson);
     }
 
     private void requirePreviewHash(String previewHash) {

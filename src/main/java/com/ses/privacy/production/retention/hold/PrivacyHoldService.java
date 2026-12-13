@@ -214,8 +214,142 @@ public class PrivacyHoldService {
         }
     }
 
-    /** hold を開始する。 */
+    /**
+     * hold を開始する。SUBJECT で {@code startAdditionalDataElementHolds=true} のときは、本人と追加する
+     * DATA_ELEMENT hold の全てを1つの要求で検査してから開始する（#394）。画面が DATA_ELEMENT hold を先に
+     * 別要求で始めると、本人の検査で拒否されたときに tenant 全体の hold だけが残り、署名済み proof 無しには
+     * 解除できないため。検査を通った後の開始順は DATA_ELEMENT → 本人（本人の選択は、その element が
+     * 保全中であることを前提とするため）で、途中で失敗した場合は開始済みの element を明示して拒否する
+     * （入力を保持して再試行すれば、開始済みの分はそのまま使って本人の開始を続けられる）。
+     */
     public PrivacyHoldStartResult start(PrivacyHoldStartRequest request) {
+        if (request != null && Boolean.TRUE.equals(request.startAdditionalDataElementHolds())) {
+            return startSubjectWithAdditionalElements(request);
+        }
+        return startOne(request);
+    }
+
+    /** 本人と追加の DATA_ELEMENT hold を、検査を全て終えてから開始する（#394）。 */
+    private PrivacyHoldStartResult startSubjectWithAdditionalElements(PrivacyHoldStartRequest request) {
+        accessGuard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, MANAGE_ACTION);
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("hold開始はapplication transactionの外から呼び出してください");
+        }
+        Actor actor = actorSource.get();
+        String tenantId = requireCallerTenant(actor);
+        if (actor.userId() == null || actor.userId() <= 0) {
+            throw BusinessException.of(403, "error.accessDenied");
+        }
+        PrivacyHoldDecisions.Readiness readiness = decisions.evaluate();
+        if (!readiness.ready()) {
+            throw BusinessException.of(409, "error.privacy.decisionUnknown");
+        }
+        PrivacyHoldTargetType type = PrivacyHoldTargetType.parse(request.targetType())
+                .orElseThrow(() -> BusinessException.of(400, "error.privacy.holdInvalidTarget"));
+        if (type != PrivacyHoldTargetType.SUBJECT) {
+            throw BusinessException.of(400, "error.privacy.holdInvalidRequest");
+        }
+        if (!readiness.allowedTargetTypes().contains(type)) {
+            throw BusinessException.of(409, "error.privacy.holdTargetTypeNotAllowed");
+        }
+        Validated validated = validate(request, type);
+        if (journal.appendAvailability() != PrivacyHoldJournal.Availability.AVAILABLE) {
+            throw BusinessException.of(503, "error.privacy.journalUnavailable");
+        }
+        Map<String, SubjectAttribution> catalog;
+        try {
+            catalog = resolver.catalog(tenantId);
+        } catch (RuntimeException e) {
+            throw BusinessException.of(503, "error.privacy.sourceUnavailable");
+        }
+        Map<String, PrivacyHoldChoice> choices = validateChoices(request.unattributableChoices(),
+                HoldSubjectResolver.unattributableElementIds(catalog));
+        List<String> toStart = new ArrayList<>();
+        try {
+            if (store.activeHoldExists(tenantId, PrivacyHoldTargetType.SUBJECT, validated.target())) {
+                throw BusinessException.of(409, "error.privacy.holdAlreadyActive");
+            }
+            for (Map.Entry<String, PrivacyHoldChoice> choice : choices.entrySet()) {
+                if (choice.getValue() != PrivacyHoldChoice.DATA_ELEMENT_HOLD) {
+                    continue;
+                }
+                SubjectAttribution attribution = catalog.get(choice.getKey());
+                if (attribution == null || attribution == SubjectAttribution.NO_PERSONAL_DATA) {
+                    throw BusinessException.of(400, "error.privacy.holdInvalidTarget");
+                }
+                if (!store.activeHoldExists(tenantId, PrivacyHoldTargetType.DATA_ELEMENT, choice.getKey())) {
+                    toStart.add(choice.getKey());
+                }
+            }
+            boolean pending = store.stateRows(tenantId).stream()
+                    .anyMatch(row -> row.pendingCommandId() != null);
+            if (pending) {
+                throw BusinessException.of(409, "error.privacy.holdStartInProgress");
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw BusinessException.of(503, "error.privacy.sourceUnavailable");
+        }
+        if (!toStart.isEmpty()) {
+            if (!readiness.allowedTargetTypes().contains(PrivacyHoldTargetType.DATA_ELEMENT)) {
+                throw BusinessException.of(409, "error.privacy.holdTargetTypeNotAllowed");
+            }
+            if (!Boolean.TRUE.equals(request.acknowledgePurgeStop())) {
+                throw BusinessException.of(400, "error.privacy.holdAcknowledgeRequired");
+            }
+        }
+        // Journal 側でも対象が保全中でないことを、どれかを開始する前に確かめる（projection の追随遅れで
+        // 開始済みの element だけが残る事態を避ける）
+        try {
+            PrivacyJournalPort port = journal.port();
+            List<String> partitions = new ArrayList<>();
+            partitions.add(validated.partitionRef());
+            toStart.forEach(elementId -> partitions.add(PrivacyHoldPartitions.dataElementPartition(elementId)));
+            for (String partitionRef : partitions) {
+                JournalHead head = port.head(new JournalPartition(tenantId, partitionRef));
+                if (head == null) {
+                    throw BusinessException.of(503, "error.privacy.journalUnavailable");
+                }
+                if (head.held()) {
+                    throw BusinessException.of(409, "error.privacy.holdAlreadyActive");
+                }
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw BusinessException.of(503, "error.privacy.journalUnavailable");
+        }
+
+        List<String> startedElements = new ArrayList<>();
+        List<String> additionalHoldIds = new ArrayList<>();
+        try {
+            for (String elementId : toStart) {
+                PrivacyHoldStartResult element = startOne(new PrivacyHoldStartRequest("DATA_ELEMENT", null,
+                        elementId, request.reasonCode(), request.reasonText(), request.ticketRef(), true, null));
+                startedElements.add(elementId);
+                additionalHoldIds.add(element.holdId());
+            }
+            PrivacyHoldStartResult subject = startOne(new PrivacyHoldStartRequest(request.targetType(),
+                    request.subjectRef(), null, request.reasonCode(), request.reasonText(), request.ticketRef(),
+                    request.acknowledgePurgeStop(), request.unattributableChoices()));
+            return new PrivacyHoldStartResult(subject.holdId(), subject.targetType(), subject.status(),
+                    subject.journalRevision(), List.copyOf(additionalHoldIds));
+        } catch (BusinessException e) {
+            if (startedElements.isEmpty()) {
+                throw e;
+            }
+            // 開始済みの DATA_ELEMENT hold は署名済み proof 無しには解除できない。黙って残さず、対象を明示する。
+            // 入力を保持して再試行すれば開始済みの分をそのまま使えるため、再試行で本人の開始を完了できる。
+            log.warn("[privacy-hold] 複合開始の途中で失敗し、開始済みのDATA_ELEMENT holdが残りました: elements={} code={}",
+                    startedElements, e.getCode());
+            throw BusinessException.of(e.getCode(), "error.privacy.holdPartialStart",
+                    String.join(", ", startedElements));
+        }
+    }
+
+    /** hold を1件開始する。 */
+    private PrivacyHoldStartResult startOne(PrivacyHoldStartRequest request) {
         accessGuard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, MANAGE_ACTION);
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("hold開始はapplication transactionの外から呼び出してください");
@@ -513,17 +647,18 @@ public class PrivacyHoldService {
         if (partitionRef == null) {
             throw BusinessException.of(400, "error.privacy.holdInvalidTarget");
         }
+        // 項目別の文言にする（#393。どの欄を直せばよいか分かるようにする）
         String reasonCode = request.reasonCode();
         if (reasonCode == null || !REASON_CODE.matcher(reasonCode).matches() || RECONCILED.equals(reasonCode)) {
-            throw BusinessException.of(400, "error.privacy.holdInvalidRequest");
+            throw BusinessException.of(400, "error.privacy.holdInvalidReasonCode");
         }
         String ticketRef = request.ticketRef();
         if (ticketRef == null || !TICKET_REF.matcher(ticketRef).matches() || RECONCILED.equals(ticketRef)) {
-            throw BusinessException.of(400, "error.privacy.holdInvalidRequest");
+            throw BusinessException.of(400, "error.privacy.holdInvalidTicketRef");
         }
         String reasonText = request.reasonText();
         if (!StringUtils.hasText(reasonText) || reasonText.length() > MAX_REASON_TEXT_LENGTH) {
-            throw BusinessException.of(400, "error.privacy.holdInvalidRequest");
+            throw BusinessException.of(400, "error.privacy.holdInvalidReasonText");
         }
         return new Validated(target, partitionRef, reasonCode, sha256(reasonText), ticketRef);
     }

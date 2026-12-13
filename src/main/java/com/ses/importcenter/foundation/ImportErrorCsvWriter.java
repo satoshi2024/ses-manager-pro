@@ -20,27 +20,32 @@ public final class ImportErrorCsvWriter {
         append(writer, Long.toString(finding.sourceRowNumber()), finding.sourceRowHash(), finding.code(), finding.message());
     }
 
-    /** 保存済み検証行から作るerror export（A1a）のheader。finding codeだけを出し、原文・本文は出さない。 */
+    /**
+     * 保存済み検証行から作るerror export（A1a）のheader（#391。業務担当者が読める日本語の見出しにし、
+     * 項目と理由を分ける。原文・値は出さない）。
+     */
     public static void writeRowCodeHeader(Writer writer) throws IOException {
-        append(writer, "sourceRowNumber", "sourceRowHash", "code");
+        append(writer, "行番号", "行参照", "項目", "理由");
     }
 
-    /** 保存済み検証行の1 finding code分を1行で書く。 */
-    public static void writeRowCode(Writer writer, long sourceRowNumber, String sourceRowHash, String code)
-            throws IOException {
-        append(writer, Long.toString(sourceRowNumber), sourceRowHash, code);
+    /** 保存済み検証行の1 finding分を1行で書く（項目・理由は表示名）。 */
+    public static void writeRowCode(Writer writer, long sourceRowNumber, String sourceRowHash,
+                                    String fieldLabel, String reasonLabel) throws IOException {
+        append(writer, Long.toString(sourceRowNumber), sourceRowHash, fieldLabel, reasonLabel);
     }
 
     /** error exportの最終行の印。この行が無いCSVは途中で切れている。 */
     public static final String TRAILER_MARKER = "#END";
 
     /**
-     * error export（A1a）の最終行（b-14。W3-05 review P3-1）。{@code #END,<code行の件数>,<REJECTED行の件数>}。
+     * error export（A1a）の最終行（b-14。W3-05 review P3-1）。
+     * {@code #END,<理由行の件数>,<却下行の件数>,最終行（件数の確認用）}（#391で意味を併記）。
      * 全pageを書き終えた後にだけ書くため、途中の失敗（権限取消し・DB障害・行の不一致）で応答が切れたCSVにはこの行が無く、
-     * 件数との照合で欠落を発見できる。列数はheaderと同じ3列にする。
+     * 件数との照合で欠落を発見できる。列数はheaderと同じ4列にする。
      */
     public static void writeRowCodeTrailer(Writer writer, long codeLines, long rejectedRows) throws IOException {
-        append(writer, TRAILER_MARKER, Long.toString(codeLines), Long.toString(rejectedRows));
+        append(writer, TRAILER_MARKER, Long.toString(codeLines), Long.toString(rejectedRows),
+                "最終行（件数の確認用）");
     }
 
     private static void append(Writer writer, String... values) throws IOException {

@@ -3,6 +3,7 @@ package com.ses.report;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
+import com.ses.entity.ReportRun;
 import com.ses.entity.ReportTemplateVersion;
 import com.ses.entity.SysUser;
 import com.ses.mapper.ReportTemplateVersionMapper;
@@ -18,6 +19,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
@@ -140,6 +143,75 @@ class ReportRecipientPreviewServiceImplTest {
         assertThatThrownBy(() -> service.preview(3L, YearMonth.of(2026, 8)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("error.managementReport.recipientScopeDenied");
+    }
+
+    @Test
+    void 管理者の生成時previewと保存scope経由の配布時previewでhashが一致する() throws Exception {
+        // #361: 生成時は現在scope、配布時は保存済みscope JSONからownerを復元する。
+        // 構成が変わっていなければpreview hashは一致し、配布できること。
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                loginUser(2L, "管理者"), "N/A", List.of(new SimpleGrantedAuthority("ROLE_管理者"))));
+        ReportTemplateVersion version = publishedVersion();
+        version.setRecipientConfigJson("{\"userIds\":[2]}");
+        SysUser recipient = user(2L, "管理者", "default");
+        when(versionMapper.selectOne(any())).thenReturn(version);
+        when(userMapper.selectList(any())).thenReturn(List.of(recipient));
+
+        var generated = service.preview(3L, YearMonth.of(2026, 11));
+        var forRun = service.previewForRun(savedRun("COMPANY", null, true,
+                "[]", "[]", "[]", "[]", "[]"));
+
+        assertThat(forRun.getPreviewHash()).isEqualTo(generated.getPreviewHash());
+        assertThat(forRun.getRecipients()).singleElement()
+                .extracting(item -> item.getScopeDecision()).isEqualTo("ALLOW");
+    }
+
+    @Test
+    void マネージャーの生成時previewと保存scope経由の配布時previewでhashが一致する() throws Exception {
+        ReportTemplateVersion version = publishedVersion();
+        SysUser recipient = user(2L, "マネージャー", "default");
+        when(versionMapper.selectOne(any())).thenReturn(version);
+        when(userMapper.selectList(any())).thenReturn(List.of(recipient));
+        // 生成時: owner {10} → recipient {10,11}。配布時: recipient {10,11} のみ再評価する。
+        when(scopeService.allowedOrganizationIds(any(LocalDate.class)))
+                .thenReturn(Set.of(10L), Set.of(10L, 11L), Set.of(10L, 11L));
+        when(scopeService.allowedDirectUserIds(any(LocalDate.class))).thenReturn(Set.of());
+        when(scopeService.allowedEngineerIds(any(LocalDate.class))).thenReturn(Set.of());
+        when(scopeService.allowedContractIds(any(LocalDate.class))).thenReturn(Set.of());
+        when(scopeService.allowedInvoiceIds(any(LocalDate.class))).thenReturn(Set.of());
+
+        var generated = service.preview(3L, YearMonth.of(2026, 11));
+        var forRun = service.previewForRun(savedRun("ORGANIZATION", 1L, false,
+                "[10]", "[]", "[]", "[]", "[]"));
+
+        assertThat(forRun.getPreviewHash()).isEqualTo(generated.getPreviewHash());
+    }
+
+    private ReportRun savedRun(String ownerType, Long ownerId, boolean companyWide,
+                               String organizationIds, String directUserIds, String engineerIds,
+                               String contractIds, String invoiceIds) throws Exception {
+        String json = "{\"ownerType\":\"" + ownerType + "\",\"ownerId\":" + ownerId
+                + ",\"companyWide\":" + companyWide
+                + ",\"organizationIds\":" + organizationIds
+                + ",\"directUserIds\":" + directUserIds
+                + ",\"engineerIds\":" + engineerIds
+                + ",\"contractIds\":" + contractIds
+                + ",\"invoiceIds\":" + invoiceIds
+                + ",\"policyVersion\":\"scope-policy-approved-1\",\"sessionIndependent\":true}";
+        ReportRun run = new ReportRun();
+        run.setId(9L);
+        run.setTenantId("default");
+        run.setTemplateVersionId(3L);
+        run.setPeriodFrom(LocalDate.of(2026, 11, 1));
+        run.setScopeOwnerType(ownerType);
+        run.setScopeOwnerId(ownerId);
+        run.setScopePolicyVersion("scope-policy-approved-1");
+        run.setOrganizationScopeJson(json);
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(json.getBytes(StandardCharsets.UTF_8));
+        StringBuilder hash = new StringBuilder();
+        for (byte b : digest) hash.append(String.format("%02x", b));
+        run.setScopeHash(hash.toString());
+        return run;
     }
 
     private ReportTemplateVersion publishedVersion() {

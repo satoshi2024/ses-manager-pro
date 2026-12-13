@@ -46,6 +46,7 @@ class FeatureConditionCodeClassificationTest {
             "dualConfirmation.evidenceTypes.unverifiable",
             // 段階 B（FE-B02）: NF06 の権限・単一法人を照会できない
             "importCenter.permission.unverifiable", "importCenter.legalEntity.unverifiable",
+            "importCenter.identityKey.unverifiable",
             // FE-C05: NF07 の評価器（PrivacyProductionConfigurationValidator）の照会の失敗
             "privacyAdminGroup.unverifiable", "privacyAllow.unverifiable", "journal.verifier.unverifiable",
             "journal.unverifiable", "journal.privilege.unverifiable", "journal.instance.serverUuid.unverifiable",
@@ -73,7 +74,8 @@ class FeatureConditionCodeClassificationTest {
             "nf05.inbound.configFingerprint.missing", "nf05.inbound.configFingerprint.mismatch",
             "nf05.outbound.configFingerprint.missing", "nf05.outbound.configFingerprint.mismatch",
             "nf05.inbound.boundTenant.format", "nf05.outbound.boundTenant.format",
-            "importCenter.rowReferenceKey.notUsable", "importCenter.permission.adminOnly",
+            "importCenter.rowReferenceKey.notUsable", "importCenter.identityKey.available",
+            "importCenter.identityKey.notUsable", "importCenter.permission.adminOnly",
             "importCenter.permission.adminGroup.missing[group=role-admin]",
             "importCenter.permission.adminGroup.notAllowed[group=privacy-admin]",
             "importCenter.permission.otherGroupAllowed[count=2]", "importCenter.legalEntity.single",

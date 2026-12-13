@@ -250,7 +250,16 @@ public class ImportCsvIngestionService {
             }
             committed = true;
             return result;
-        } catch (ClientBodyReadException | SesCsvParser.CsvFormatException clientFailure) {
+        } catch (SesCsvParser.CsvFormatException csvFailure) {
+            // #390: 原因（未知の列・必須の列なし・列数の不一致等）を区別して返し、logにも理由を残す。
+            // 列名・行番号だけを出し、原文の値は出さない。
+            log.warn("[取込] アップロードCSVの形式が不正です: reason={} detail={}",
+                    csvFailure.reason(), csvFailure.detail());
+            BusinessException mapped = com.ses.importcenter.foundation.ImportCsvErrorMessages
+                    .toBusinessException(csvFailure, 400);
+            primaryFailure = mapped;
+            throw mapped;
+        } catch (ClientBodyReadException clientFailure) {
             BusinessException mapped = BusinessException.of(400, "error.import.uploadReadFailed");
             primaryFailure = mapped;
             throw mapped;

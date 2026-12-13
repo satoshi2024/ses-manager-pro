@@ -50,6 +50,8 @@ public enum FeatureConditionGuide {
     // NF06
     IMPORT_KEY("importKey", null, "secret.IMPORT_ROW_REFERENCE_HMAC_KEY."),
     IMPORT_KEY_UNUSABLE("importKeyUnusable", null, "importCenter.rowReferenceKey."),
+    IMPORT_IDENTITY_KEY_UNREADABLE("importIdentityKeyUnreadable", null, "importCenter.identityKey.unverifiable"),
+    IMPORT_IDENTITY_KEY("importIdentityKey", null, "importCenter.identityKey."),
     // NF07 の保全の記録の保存先（Journal）の接続の設定と鍵
     JOURNAL_SETTINGS("journalSettings", null, "secret.PRIVACY_JOURNAL_"),
     SECRET_KEY("secretKey", null, "secret.", "nf05.credential."),

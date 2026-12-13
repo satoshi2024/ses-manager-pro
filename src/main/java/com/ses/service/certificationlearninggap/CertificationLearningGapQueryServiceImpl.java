@@ -329,13 +329,15 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
             List<TrainingEnrollment> planEnrollments = byPlan.getOrDefault(plan.getId(), List.of());
             if (planEnrollments.isEmpty()) {
                 result.add(new CertificationLearningGapTrainingDto(plan.getId(), plan.getTitle(), plan.getStatus(),
-                        plan.getPlannedStartOn(), plan.getPlannedEndOn(), plan.getPlannedCostJpy(), null, null, null, null));
+                        plan.getPlannedStartOn(), plan.getPlannedEndOn(), plan.getPlannedCostJpy(), null, null, null, null,
+                        plan.getVersion()));
             } else {
                 for (TrainingEnrollment enrollment : planEnrollments) {
                     TrainingCourse course = courses.get(enrollment.getCourseId());
                     result.add(new CertificationLearningGapTrainingDto(plan.getId(), plan.getTitle(), plan.getStatus(),
                             plan.getPlannedStartOn(), plan.getPlannedEndOn(), plan.getPlannedCostJpy(), enrollment.getId(),
-                            enrollment.getStatus(), course == null ? null : course.getName(), enrollment.getCompletedOn()));
+                            enrollment.getStatus(), course == null ? null : course.getName(), enrollment.getCompletedOn(),
+                            plan.getVersion()));
                 }
             }
         }

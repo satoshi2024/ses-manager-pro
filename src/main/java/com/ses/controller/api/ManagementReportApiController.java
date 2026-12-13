@@ -90,6 +90,17 @@ public class ManagementReportApiController {
         return ApiResult.success(recipientPreviewService.preview(versionId, YearMonth.parse(request.period())));
     }
 
+    /** 過去run配布前の受信者確認。現在の許可受信者とpreview hashを返す（#362）。 */
+    @PostMapping("/runs/{runId}/recipient-preview")
+    public ApiResult<ReportRecipientPreviewResult> previewForRun(@PathVariable Long runId) {
+        ReportRun run = snapshotService.findRun(runId);
+        snapshotService.assertAccessible(run);
+        if (!"SUCCEEDED".equals(run.getStatus())) {
+            throw BusinessException.of(400, "error.managementReport.deliveryNotReady");
+        }
+        return ApiResult.success(recipientPreviewService.previewForRun(run));
+    }
+
     @PostMapping("/runs/{runId}/regenerate")
     public ApiResult<ReportGenerationResult> regenerate(@PathVariable Long runId) {
         ReportRun previous = snapshotService.findRun(runId);
@@ -115,6 +126,33 @@ public class ManagementReportApiController {
         snapshotService.assertAccessible(run);
         List<ReportSectionSnapshot> sections = snapshotService.listSections(runId);
         return ApiResult.success(new ReportGenerationResult(run, sections, true));
+    }
+
+    /**
+     * 画面から同一immutable snapshotをPDF/Excel/CSVで出力する（#367）。
+     * tenant・組織scopeはassertAccessibleで検証し、生成済みsnapshotだけをrenderする。
+     */
+    @GetMapping("/runs/{runId}/documents/{format}/download")
+    public org.springframework.http.ResponseEntity<byte[]> downloadDocument(
+            @PathVariable Long runId, @PathVariable String format) {
+        ReportRun run = snapshotService.findRun(runId);
+        snapshotService.assertAccessible(run);
+        String normalized = format == null ? "" : format.trim().toUpperCase(java.util.Locale.ROOT);
+        byte[] bytes = reportDocumentService.render(runId, normalized);
+        String extension = normalized.toLowerCase(java.util.Locale.ROOT);
+        String fileName = "management-report-"
+                + run.getPeriodFrom().toString().substring(0, 7) + "." + extension;
+        String contentType = switch (normalized) {
+            case "PDF" -> "application/pdf";
+            case "XLSX" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            default -> "text/csv; charset=UTF-8";
+        };
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + fileName + "\"")
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(org.springframework.http.MediaType.parseMediaType(contentType))
+                .body(bytes);
     }
 
     @PostMapping("/runs/{runId}/documents/{format}")

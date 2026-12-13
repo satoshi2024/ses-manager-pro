@@ -194,6 +194,12 @@ public class ImportValidationAppendService {
                         lifecycle.appendSnapshot(current[0]), batch));
                 batch.clear();
             }
+        } catch (SesCsvParser.CsvFormatException csvFailure) {
+            // #389: 対応表と列が合わない場合は、ファイルが壊れているような文言にしない
+            if (csvFailure.reason() == SesCsvParser.CsvFormatException.Reason.HEADER_MAPPING_MISMATCH) {
+                throw com.ses.importcenter.foundation.ImportCsvErrorMessages.toBusinessException(csvFailure, 409);
+            }
+            throw BusinessException.of(409, "error.import.sourceReadFailed");
         } catch (IOException | IllegalArgumentException failure) {
             throw BusinessException.of(409, "error.import.sourceReadFailed");
         }
@@ -247,7 +253,7 @@ public class ImportValidationAppendService {
             if (!ImportValidationCodebook.isFindingCode(finding.code())) conflict();
             codes.add(finding.code());
         }
-        byte[] findingBytes = encodeFindingCodes(codes);
+        byte[] findingBytes = encodeFindings(validated.findings());
         if (findingBytes.length > 4096) conflict();
         byte[] sourceHash;
         try { sourceHash = HexFormat.of().parseHex(validated.row().metadata().sourceRowHash()); }
@@ -262,16 +268,36 @@ public class ImportValidationAppendService {
 
     static byte[] encodeFindingCodes(Set<String> codes) {
         if (codes == null) throw BusinessException.of(409, "error.import.jobStateConflict");
+        return encodeFindings(codes.stream()
+                .map(code -> new ImportFinding(0, "", code, "", null)).toList());
+    }
+
+    /**
+     * findingの保存形式v2（#391）: codeと対象項目の組を保存し、preview・エラーCSVで
+     * 「どの項目の何が悪いか」を出せるようにする。旧形式v1（codeだけ）は読取側が互換で読む。
+     * 項目名はcanonical名の形（英字始まりの英数字）だけを許し、それ以外は項目なしとして保存する。
+     */
+    static byte[] encodeFindings(java.util.List<ImportFinding> findings) {
+        if (findings == null) throw BusinessException.of(409, "error.import.jobStateConflict");
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
             writeBytes(out, FINDING_DOMAIN.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-            out.writeInt(1);
-            TreeSet<String> sorted = new TreeSet<>(codes);
-            out.writeInt(sorted.size());
-            for (String code : sorted) {
-                if (!ImportValidationCodebook.isFindingCode(code)) throw BusinessException.of(409, "error.import.jobStateConflict");
-                writeBytes(out, code.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            out.writeInt(2);
+            TreeSet<String> entries = new TreeSet<>();
+            for (ImportFinding finding : findings) {
+                if (!ImportValidationCodebook.isFindingCode(finding.code())) {
+                    throw BusinessException.of(409, "error.import.jobStateConflict");
+                }
+                String field = finding.field() != null
+                        && finding.field().matches("[A-Za-z][A-Za-z0-9]{0,63}") ? finding.field() : "";
+                entries.add(finding.code() + "\u0000" + field);
+            }
+            out.writeInt(entries.size());
+            for (String entry : entries) {
+                int split = entry.indexOf(0);
+                writeBytes(out, entry.substring(0, split).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                writeBytes(out, entry.substring(split + 1).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             }
             out.flush();
             byte[] encoded = bytes.toByteArray();

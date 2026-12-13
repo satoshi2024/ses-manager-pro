@@ -57,6 +57,39 @@ class SesCsvParserTest {
         assertEquals(1, trailingNewlineRows.size());
     }
 
+    /** #390: 原因を区別し、列名・行番号だけを詳細に持つ（原文の値は持たない）。 */
+    @Test
+    void csvFormatErrorsDistinguishReasonWithColumnOrLineDetail() {
+        var unknown = assertThrows(SesCsvParser.CsvFormatException.class, () -> parser.parse(
+                new ByteArrayInputStream(SesImportV1FixtureFactory.utf8(
+                        "externalKey,companyName,unknownColumn\nC-1,会社,値\n")),
+                "synthetic.csv", ImportEntity.CUSTOMER, ImportEncoding.UTF8, ignored -> { }));
+        assertEquals(SesCsvParser.CsvFormatException.Reason.UNKNOWN_HEADER, unknown.reason());
+        assertEquals("unknownColumn", unknown.detail());
+        assertEquals("error.import.csv.unknownHeader",
+                ImportCsvErrorMessages.toBusinessException(unknown, 400).getMessageKey());
+
+        var missing = assertThrows(SesCsvParser.CsvFormatException.class, () -> parser.parse(
+                new ByteArrayInputStream(SesImportV1FixtureFactory.utf8("companyName\n会社\n")),
+                "synthetic.csv", ImportEntity.CUSTOMER, ImportEncoding.UTF8, ignored -> { }));
+        assertEquals(SesCsvParser.CsvFormatException.Reason.MISSING_REQUIRED_HEADER, missing.reason());
+        assertEquals("externalKey", missing.detail());
+
+        var duplicate = assertThrows(SesCsvParser.CsvFormatException.class, () -> parser.parse(
+                new ByteArrayInputStream(SesImportV1FixtureFactory.utf8(
+                        "externalKey,companyName,companyName\nC-1,会社,会社\n")),
+                "synthetic.csv", ImportEntity.CUSTOMER, ImportEncoding.UTF8, ignored -> { }));
+        assertEquals(SesCsvParser.CsvFormatException.Reason.DUPLICATE_HEADER, duplicate.reason());
+        assertEquals("companyName", duplicate.detail());
+
+        var columnCount = assertThrows(SesCsvParser.CsvFormatException.class, () -> parser.parse(
+                new ByteArrayInputStream(SesImportV1FixtureFactory.utf8(
+                        "externalKey,companyName\nC-1,会社\nC-2\n")),
+                "synthetic.csv", ImportEntity.CUSTOMER, ImportEncoding.UTF8, ignored -> { }));
+        assertEquals(SesCsvParser.CsvFormatException.Reason.COLUMN_COUNT_MISMATCH, columnCount.reason());
+        assertEquals("3", columnCount.detail());
+    }
+
     @Test
     void decodesShiftJisOnlyWhenExplicitlySelected() throws Exception {
         byte[] source = SesImportV1FixtureFactory.shiftJis(SesImportV1FixtureFactory.customerCsv("C-SYN-2,架空顧客,備考\r\n"));

@@ -30,6 +30,8 @@ import java.util.stream.Collectors;
  *   <li>(a) {@value #CODE_ADMISSION}: 評価に使う snapshot の設定「取り込みを許す元のシステム」（property の源は
  *       {@code app.import-center.admission.source-codes}）が有効（1〜50件・形式が正しい。ENT-FE-C2）。</li>
  *   <li>(b) {@value #CODE_ROW_REFERENCE_KEY}: 行参照の HMAC 鍵が使える（{@code state=AVAILABLE}）。</li>
+ *   <li>(b2) {@value #CODE_IDENTITY_KEY}: 取込の識別用の鍵（{@code import-center.identity-crypto.*}。照合用・暗号用の
+ *       現在の版と鍵）が使える（#381。無いと取込元の登録ができないため、開く前に止める）。</li>
  *   <li>(c) {@value #CODE_PERMISSION}: {@code import.metadata.manage} を管理者専用の group（{@code role-admin}・{@code privacy-admin}）
  *       が明示の許可行で許可し、それ以外の有効な group には group の許可・拒否を評価した結果として実効の許可が無い
  *       （{@link AuthorizationServiceImpl#groupAllows}。拒否行の有無で判定しないため、今後の migration で拒否行の無い group が増えても、
@@ -45,6 +47,7 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
 
     public static final String CODE_ADMISSION = "importCenter.admission";
     public static final String CODE_ROW_REFERENCE_KEY = "importCenter.rowReferenceKey";
+    public static final String CODE_IDENTITY_KEY = "importCenter.identityKey";
     public static final String CODE_PERMISSION = "importCenter.permission";
     public static final String CODE_LEGAL_ENTITY = "importCenter.legalEntity";
     /** 管理者専用の group（V193 で明示の許可行を持つ）。 */
@@ -53,6 +56,7 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
 
     private final ImportAdmissionSettingSource settingSource;
     private final ImportSourceRowReference rowReference;
+    private final ImportIdentityKeyProvider identityKeys;
     private final PermissionGroupMapper groupMapper;
     private final PermissionGroupActionMapper actionMapper;
     private final LegalEntityContextService legalEntityContextService;
@@ -60,9 +64,11 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
     public ImportCenterEnablementConditions(ImportAdmissionSettingSource settingSource,
                                             ImportSourceRowReference rowReference, PermissionGroupMapper groupMapper,
                                             PermissionGroupActionMapper actionMapper,
-                                            LegalEntityContextService legalEntityContextService) {
+                                            LegalEntityContextService legalEntityContextService,
+                                            ImportIdentityKeyProvider identityKeys) {
         this.settingSource = Objects.requireNonNull(settingSource, "settingSource");
         this.rowReference = Objects.requireNonNull(rowReference, "rowReference");
+        this.identityKeys = Objects.requireNonNull(identityKeys, "identityKeys");
         this.groupMapper = Objects.requireNonNull(groupMapper, "groupMapper");
         this.actionMapper = Objects.requireNonNull(actionMapper, "actionMapper");
         this.legalEntityContextService = Objects.requireNonNull(legalEntityContextService, "legalEntityContextService");
@@ -77,6 +83,7 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
     public List<FeatureConditionCheck> evaluate(Feature feature, FeatureEvaluationContext context) {
         List<FeatureConditionCheck> checks = new ArrayList<>(each(admission(context), CODE_ADMISSION + "."));
         checks.add(rowReferenceKey());
+        checks.add(identityKey());
         checks.addAll(each(permission(context.tenantId()), ""));
         checks.add(legalEntity());
         return List.copyOf(checks);
@@ -112,6 +119,26 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
         return new FeatureConditionCheck(CODE_ROW_REFERENCE_KEY + ".notUsable", FeatureConditionCheck.Category.AUTO,
                 FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, null,
                 List.of("state=" + state));
+    }
+
+    /** (b2) 取込の識別用の鍵（#381）。不足コードは固定値だけで、鍵・版の値は出さない。 */
+    FeatureConditionCheck identityKey() {
+        List<String> problems;
+        try {
+            problems = identityKeys.configurationProblems();
+        } catch (RuntimeException e) {
+            log.warn("[機能の開放] NF06 の識別用の鍵の条件を照会できません（評価できない状態として扱います）: exceptionClass={}",
+                    e.getClass().getSimpleName());
+            return FeatureConditionCheck.unverifiable(CODE_IDENTITY_KEY + ".unverifiable",
+                    FeatureConditionCheck.Category.AUTO);
+        }
+        if (problems == null || problems.isEmpty()) {
+            return FeatureConditionCheck.satisfied(CODE_IDENTITY_KEY + ".available",
+                    FeatureConditionCheck.Category.AUTO, null);
+        }
+        return new FeatureConditionCheck(CODE_IDENTITY_KEY + ".notUsable", FeatureConditionCheck.Category.AUTO,
+                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, null,
+                List.copyOf(problems));
     }
 
     /** (c) {@code import.metadata.manage} の実効の許可。 */

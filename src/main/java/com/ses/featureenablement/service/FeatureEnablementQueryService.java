@@ -66,6 +66,7 @@ public class FeatureEnablementQueryService {
     private final FeatureEnablementTenant tenant;
     private final Clock clock;
     private final FeatureEnablementActorPolicy actorPolicy;
+    private final FeatureEnablementActorNames actorNames;
     /** 閉鎖の警告の件数（拡張点。FE-B01 の NF01 二者確認の DUAL template の件数）。 */
     private final ObjectProvider<FeatureEnablementCloseWarningSource> closeWarningSources;
     private final Map<Feature, Instant> lastDisplayEvaluation = new ConcurrentHashMap<>();
@@ -76,9 +77,11 @@ public class FeatureEnablementQueryService {
                                          FeatureEnablementStateMapper stateMapper,
                                          FeatureEnablementEventMapper eventMapper, FeatureEnablementTenant tenant,
                                          Clock clock, FeatureEnablementActorPolicy actorPolicy,
-                                         ObjectProvider<FeatureEnablementCloseWarningSource> closeWarningSources) {
+                                         ObjectProvider<FeatureEnablementCloseWarningSource> closeWarningSources,
+                                         FeatureEnablementActorNames actorNames) {
         this.closeWarningSources = closeWarningSources;
         this.actorPolicy = actorPolicy;
+        this.actorNames = actorNames;
         this.catalog = catalog;
         this.holder = holder;
         this.switches = switches;
@@ -125,8 +128,9 @@ public class FeatureEnablementQueryService {
                              List<FeatureEnablementCloseWarningSource.CloseWarning> closeWarnings, String reference) {
     }
 
-    /** 最後に開いた操作（開いた管理者・時刻・理由。一度も開いていなければ null）。 */
-    public record Opened(Long openedBy, LocalDateTime openedAt, String reason, boolean restricted) {
+    /** 最後に開いた操作（開いた管理者の表示名・時刻・理由。一度も開いていなければ null。表示名は #384）。 */
+    public record Opened(Long openedBy, LocalDateTime openedAt, String reason, boolean restricted,
+                         String openedByName, boolean openedByDeleted) {
     }
 
     /**
@@ -156,7 +160,7 @@ public class FeatureEnablementQueryService {
     public record EventView(long id, String subjectType, String subjectKey, Long subjectId, String eventType,
                             String fromState, String toState, String reasonCode, String reasonKey, String reasonGuide,
                             String detail, String reason, String actorType, Long actorUserId, Long generation,
-                            LocalDateTime occurredAt, boolean restricted) {
+                            LocalDateTime occurredAt, boolean restricted, String actorName, boolean actorDeleted) {
     }
 
     /** 一覧の頁。 */
@@ -208,11 +212,17 @@ public class FeatureEnablementQueryService {
         return new UnitDetail(summary, row == null || row.getVersion() == null
                 ? FeatureEnablementServiceImpl.VERSION_NONE : row.getVersion(), EnablementState.of(row == null ? null
                 : row.getState()).name(),
-                row == null || row.getOpenedAt() == null ? null
-                        : new Opened(row.getOpenedBy(), row.getOpenedAt(), restricted ? null : row.getOpenReason(),
-                                restricted && row.getOpenReason() != null),
+                row == null || row.getOpenedAt() == null ? null : opened(row, restricted),
                 keys, List.copyOf(settings), children, subgates, closeWarnings(feature, snapshot),
                 reference(summary, feature, evaluation));
+    }
+
+    /** 最後に開いた操作（表示名は同じ tenant の利用者だけ。#384）。 */
+    private Opened opened(FeatureEnablementState row, boolean restricted) {
+        FeatureEnablementActorNames.ActorName name = actorNames.resolve(tenant.tenantId(), row.getOpenedBy());
+        return new Opened(row.getOpenedBy(), row.getOpenedAt(), restricted ? null : row.getOpenReason(),
+                restricted && row.getOpenReason() != null, name == null ? null : name.name(),
+                name != null && name.deleted());
     }
 
     /** 画面に出す条件・理由に足りないものがあれば、その code を log に残して番号を返す。 */
@@ -302,8 +312,11 @@ public class FeatureEnablementQueryService {
                 .orderByDesc(FeatureEnablementEvent::getId);
         Page<FeatureEnablementEvent> result = eventMapper.selectPage(page, wrapper);
         boolean privacyAdmin = actorPolicy.isPrivacyAdmin(actor);
+        Map<Long, FeatureEnablementActorNames.ActorName> names = actorNames.resolve(tenant.tenantId(),
+                result.getRecords().stream().map(FeatureEnablementEvent::getActorUserId).toList());
         return new PageView<>(result.getRecords().stream()
-                .map(event -> eventView(event, !privacyAdmin && privacyEvent(event))).toList(),
+                .map(event -> eventView(event, !privacyAdmin && privacyEvent(event), names.get(event.getActorUserId())))
+                .toList(),
                 result.getTotal(), result.getCurrent(), result.getSize());
     }
 
@@ -387,7 +400,8 @@ public class FeatureEnablementQueryService {
         return false;
     }
 
-    private static EventView eventView(FeatureEnablementEvent event, boolean restricted) {
+    private static EventView eventView(FeatureEnablementEvent event, boolean restricted,
+                                       FeatureEnablementActorNames.ActorName actor) {
         String detail = "SETTING".equals(event.getSubjectType())
                 || FeatureEnablementServiceImpl.EVENT_OPENED_CONFIGURATION.equals(event.getEventType())
                 ? event.getConditionSummary() : null;
@@ -399,7 +413,8 @@ public class FeatureEnablementQueryService {
                 reasonKey, reasonGuide(reasonKey, event.getReasonCode()),
                 restricted ? null : detail, restricted ? null : event.getReason(),
                 event.getActorType(), event.getActorUserId(), event.getGeneration(), event.getOccurredAt(),
-                restricted && (detail != null || event.getReason() != null));
+                restricted && (detail != null || event.getReason() != null),
+                actor == null ? null : actor.name(), actor != null && actor.deleted());
     }
 
     private Feature feature(String key) {

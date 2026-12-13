@@ -107,7 +107,10 @@ public class ReportRecipientPreviewServiceImpl implements ReportRecipientPreview
         }
         ReportTemplateVersion version = versionMapper.selectOne(new QueryWrapper<ReportTemplateVersion>()
                 .eq("tenant_id", tenantId).eq("id", run.getTemplateVersionId()));
-        if (version == null || !"PUBLISHED".equals(version.getStatus())) {
+        // 過去runの配布では、生成後に新版公開でARCHIVEDになった版でも受信者を再評価する。
+        // 生成（preview）側のPUBLISHED必須は維持し、配布可否はscope判定で決める（#362）。
+        if (version == null || !("PUBLISHED".equals(version.getStatus())
+                || "ARCHIVED".equals(version.getStatus()))) {
             throw BusinessException.of(400, "error.managementReport.templateVersionNotPublished");
         }
         if (run.getOrganizationScopeJson() == null || run.getScopeHash() == null
@@ -187,8 +190,11 @@ public class ReportRecipientPreviewServiceImpl implements ReportRecipientPreview
         if (allowedIds.isEmpty()) {
             throw BusinessException.of(403, "error.managementReport.recipientScopeDenied");
         }
+        // owner hashはscope内容から正規化して算出する。生成時（現在principalのscope）と
+        // 配布時（保存済みscope JSONのsha256）で式が異なると、構成が変わっていなくても
+        // preview hashが一致せず配布できない（#361）。
         String previewHash = sha256(version.getId() + "|" + period + "|" + owner.ownerType() + "|"
-                + owner.ownerId() + "|" + owner.hash()
+                + owner.ownerId() + "|" + canonicalScopeHash(owner)
                 + "|" + canonicalRecipients(results) + "|" + POLICY_VERSION);
         return new ReportRecipientPreviewResult(previewHash, "APPROVED_SCOPE_CHECKED",
                 LocalDateTime.now(ZoneId.of(TIMEZONE)), results);
@@ -307,6 +313,16 @@ public class ReportRecipientPreviewServiceImpl implements ReportRecipientPreview
                 sha256("ORGANIZATION|" + sorted(ids) + "|" + sorted(directUsers) + "|"
                         + sorted(engineerIds) + "|" + sorted(contractIds) + "|" + sorted(invoiceIds)
                         + "|" + POLICY_VERSION));
+    }
+
+    /** scope内容だけから決まる正規hash。現在scope経由でも保存済みscope経由でも同じ値になる。 */
+    private String canonicalScopeHash(Scope scope) {
+        if (scope.companyWide()) {
+            return sha256("COMPANY|" + POLICY_VERSION);
+        }
+        return sha256("ORGANIZATION|" + sorted(scope.organizationIds()) + "|" + sorted(scope.directUserIds())
+                + "|" + sorted(scope.engineerIds()) + "|" + sorted(scope.contractIds())
+                + "|" + sorted(scope.invoiceIds()) + "|" + POLICY_VERSION);
     }
 
     private Scope toScope(ReportScopeSnapshot scope) {

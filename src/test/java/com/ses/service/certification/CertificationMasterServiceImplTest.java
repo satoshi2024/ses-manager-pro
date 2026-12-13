@@ -88,6 +88,44 @@ class CertificationMasterServiceImplTest {
         assertThrows(BusinessException.class, () -> service.createMaster(input, 7L));
     }
 
+    @Test
+    void 列長を超える資格名発行元外部コードは400で拒否する() {
+        Certification longName = new Certification();
+        longName.setDisplayName("あ".repeat(201));
+        BusinessException e1 = assertThrows(BusinessException.class, () -> service.createMaster(longName, 7L));
+        assertEquals(400, e1.getCode());
+        assertEquals("certification.master.nameTooLong", e1.getMessageKey());
+
+        Certification longIssuer = new Certification();
+        longIssuer.setDisplayName("資格");
+        longIssuer.setIssuerDisplay("あ".repeat(201));
+        assertEquals("certification.master.issuerTooLong",
+                assertThrows(BusinessException.class, () -> service.createMaster(longIssuer, 7L)).getMessageKey());
+
+        Certification longCode = new Certification();
+        longCode.setDisplayName("資格");
+        longCode.setExternalCode("A".repeat(101));
+        assertEquals("certification.master.externalCodeTooLong",
+                assertThrows(BusinessException.class, () -> service.createMaster(longCode, 7L)).getMessageKey());
+    }
+
+    @Test
+    void 資格名未入力と期限月数不正は項目別に拒否する() {
+        assertEquals("certification.master.nameRequired",
+                assertThrows(BusinessException.class, () -> service.createMaster(new Certification(), 7L)).getMessageKey());
+        Certification noMonths = new Certification();
+        noMonths.setDisplayName("資格");
+        noMonths.setExpiryType("FIXED_MONTHS");
+        assertEquals("certification.master.expiryMonthsInvalid",
+                assertThrows(BusinessException.class, () -> service.createMaster(noMonths, 7L)).getMessageKey());
+        Certification negative = new Certification();
+        negative.setDisplayName("資格");
+        negative.setExpiryType("FIXED_MONTHS");
+        negative.setExpiryMonths(-5);
+        assertEquals("certification.master.expiryMonthsInvalid",
+                assertThrows(BusinessException.class, () -> service.createMaster(negative, 7L)).getMessageKey());
+    }
+
     private Certification master(Long id, String name, int active) {
         Certification certification = new Certification();
         certification.setId(id);

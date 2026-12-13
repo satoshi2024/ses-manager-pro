@@ -14,6 +14,15 @@
     // OFFの間は申請・再申請とも資格番号を送らない（APIも資格番号付きの要求を拒否する）。
     const certificateNumberInput = () => document.getElementById('my-cert-number');
     const certificateNumberEntryEnabled = () => certificateNumberInput() !== null;
+    const stateLabel = (group, value) => {
+        if (!value) return '-';
+        const key = ({
+            certState: { DRAFT: 'certGap.certState.draft', SUBMITTED: 'certGap.certState.submitted', VERIFIED: 'certGap.certState.verified', ACTIVE: 'certGap.certState.active', EXPIRED: 'certGap.certState.expired', REJECTED: 'certGap.certState.rejected', CANCELLED: 'certGap.certState.cancelled', SUPERSEDED: 'certGap.certState.superseded' },
+            planState: { DRAFT: 'certGap.planState.draft', SUBMITTED: 'certGap.planState.submitted', APPROVED: 'certGap.planState.approved', REJECTED: 'certGap.planState.rejected', IN_PROGRESS: 'certGap.planState.inProgress', COMPLETED: 'certGap.planState.completed', CANCELLED: 'certGap.planState.cancelled' },
+            enrollmentState: { PLANNED: 'certGap.enrollmentState.planned', STARTED: 'certGap.enrollmentState.started', COMPLETED: 'certGap.enrollmentState.completed', CANCELLED: 'certGap.enrollmentState.cancelled' }
+        }[group] || {})[value];
+        return key ? t(key) : t('certGap.state.unknown');
+    };
     const isActiveState = state => state === 'DRAFT' || state === 'SUBMITTED' || state === 'VERIFIED' || state === 'ACTIVE';
 
     // これはSES.apiではなくmultipart fetchのレスポンスラッパーを検証する。
@@ -50,7 +59,7 @@
                 + ((state !== 'CANCELLED' && state !== 'REJECTED') ? '<button class="btn btn-sm btn-outline-primary me-1" onclick="openMyEvidenceUpload(' + record.id + ')">' + esc(t('myCertGap.evidenceButton')) + '</button>' : '')
                 + (isActiveState(state) ? '<button class="btn btn-sm btn-outline-danger" onclick="withdrawMyCertification(' + record.id + ',' + (record.version ?? 0) + ')">' + esc(t('myCertGap.withdraw')) + '</button>' : '')
                 + ((state === 'REJECTED' || state === 'CANCELLED') ? '<button class="btn btn-sm btn-outline-warning" onclick="resubmitMyCertification(' + record.id + ',' + (record.version ?? 0) + ')">' + esc(t('myCertGap.resubmit')) + '</button>' : '');
-            return '<tr><td>' + esc(record.certificationDisplayName || '-') + '</td><td>' + esc(record.acquiredOn || '-') + '</td><td>' + esc(record.expiresOn || '-') + '</td><td>' + esc(state || '-') + '</td><td class="optional-column">' + esc(t('certGap.count', (item.evidences || []).length)) + '</td><td>' + actions + '</td></tr>';
+            return '<tr><td>' + esc(record.certificationDisplayName || '-') + '</td><td>' + esc(record.acquiredOn || '-') + '</td><td>' + esc(record.expiresOn || '-') + '</td><td>' + esc(stateLabel('certState', state)) + '</td><td class="optional-column">' + esc(t('certGap.count', (item.evidences || []).length)) + '</td><td>' + actions + '</td></tr>';
         }).join('');
         const plans = data?.learningPlans || [];
         document.getElementById('my-plan-empty').classList.toggle('d-none', plans.length > 0);
@@ -67,8 +76,8 @@
         const canEnroll = status === 'APPROVED' || status === 'IN_PROGRESS';
         const courseSelect = canEnroll ? '<select id="my-plan-course-' + plan.id + '" class="form-select form-select-sm d-inline-block me-1" style="max-width:220px">' + courseOptions() + '</select><button class="btn btn-sm btn-outline-success" onclick="enrollMyPlan(' + plan.id + ')">' + esc(t('myCertGap.enroll')) + '</button>' : '';
         const enrollments = (item.enrollments || []).map(renderEnrollment).join('');
-        const cost = plan.plannedCostJpy == null ? '-' : t('certGap.course.yen', plan.plannedCostJpy);
-        return '<div class="border-bottom border-secondary py-2"><div class="fw-semibold text-light">' + esc(plan.title || '-') + '</div><div class="small text-muted">' + esc(t('myCertGap.plan.summary', status || '-', cost)) + '</div><div class="my-plan-actions mt-2">' + actions + courseSelect + '</div><div class="small text-secondary mt-2">' + (enrollments || esc(t('myCertGap.noEnrollment'))) + '</div></div>';
+        const cost = plan.plannedCostJpy == null ? '-' : t('certGap.course.yen', Number(plan.plannedCostJpy).toLocaleString('ja-JP'));
+        return '<div class="border-bottom border-secondary py-2"><div class="fw-semibold text-light">' + esc(plan.title || '-') + '</div><div class="small text-muted">' + esc(t('myCertGap.plan.summary', stateLabel('planState', status), cost)) + '</div><div class="my-plan-actions mt-2">' + actions + courseSelect + '</div><div class="small text-secondary mt-2">' + (enrollments || esc(t('myCertGap.noEnrollment'))) + '</div></div>';
     }
 
     function courseOptions() { return '<option value="">' + esc(t('myCertGap.selectCourse')) + '</option>' + catalogs.courses.map(course => '<option value="' + esc(course.id) + '">' + esc(course.name || '-') + ' / ' + esc(course.provider || '-') + '</option>').join(''); }
@@ -78,7 +87,7 @@
         if (status === 'PLANNED') action = '<button class="btn btn-sm btn-outline-primary ms-1" onclick="startMyEnrollment(' + enrollment.id + ',' + (enrollment.version ?? 0) + ')">' + esc(t('myCertGap.enrollment.start')) + '</button>';
         if (status === 'STARTED') action = '<button class="btn btn-sm btn-outline-success ms-1" onclick="completeMyEnrollment(' + enrollment.id + ',' + (enrollment.version ?? 0) + ')">' + esc(t('myCertGap.enrollment.complete')) + '</button>';
         if (status === 'PLANNED' || status === 'STARTED') action += '<button class="btn btn-sm btn-outline-danger ms-1" onclick="cancelMyEnrollment(' + enrollment.id + ',' + (enrollment.version ?? 0) + ')">' + esc(t('myCertGap.withdraw')) + '</button>';
-        return '<span class="d-block">' + esc(t('myCertGap.enrollment.line', enrollment.courseName || '-', status || '-')) + action + '</span>';
+        return '<span class="d-block">' + esc(t('myCertGap.enrollment.line', enrollment.courseName || '-', stateLabel('enrollmentState', status))) + action + '</span>';
     }
 
     window.openMyCertificationApply = () => bootstrap.Modal.getOrCreateInstance(document.getElementById('my-cert-apply-modal')).show();
@@ -107,7 +116,7 @@
                 ? (item.evidences || []).map(e => '<a href="' + base + '/certifications/' + encodeURIComponent(id) + '/evidence/' + encodeURIComponent(e.documentId) + '/versions/' + encodeURIComponent(e.versionNo) + '/download">' + esc(evidenceLabel(e)) + '</a>').join('<br>')
                 : (item.evidences || []).map(e => '<span class="text-muted">' + esc(t('certGap.evidence.pending', evidenceLabel(e))) + '</span>').join('<br>')) || esc(t('myCertGap.none'));
             const controls = '<button class="btn btn-sm btn-outline-primary me-1" onclick="openMyEvidenceUpload(' + id + '); Swal.close();">' + esc(t('myCertGap.evidenceUpload')) + '</button>' + (isActiveState(record.recordState) ? '<button class="btn btn-sm btn-outline-warning" onclick="correctMyCertification(' + id + ',' + (record.version ?? 0) + ',\'' + esc(record.expiresOn || '') + '\')">' + esc(t('myCertGap.correct')) + '</button>' : '');
-            Swal.fire({ titleText: String(record.certificationDisplayName || t('myCertGap.detailTitle')), html: '<p>' + esc(t('myCertGap.detail.state', record.recordState || '-', record.version ?? '-')) + '</p><p>' + esc(t('myCertGap.detail.acquiredOn', record.acquiredOn || '-')) + '</p><p>' + esc(t('myCertGap.detail.expiresOn', record.expiresOn || '-')) + '</p><p>' + esc(t('myCertGap.detail.evidence')) + ' ' + evidenceHtml + '</p><div>' + controls + '</div>', confirmButtonText: t('common.close') });
+            Swal.fire({ titleText: String(record.certificationDisplayName || t('myCertGap.detailTitle')), html: '<p>' + esc(t('myCertGap.detail.state', stateLabel('certState', record.recordState), record.version ?? '-')) + '</p><p>' + esc(t('myCertGap.detail.acquiredOn', record.acquiredOn || '-')) + '</p><p>' + esc(t('myCertGap.detail.expiresOn', record.expiresOn || '-')) + '</p><p>' + esc(t('myCertGap.detail.evidence')) + ' ' + evidenceHtml + '</p><div>' + controls + '</div>', confirmButtonText: t('common.close') });
         } catch (e) { showError(e); }
     };
     window.withdrawMyCertification = async function (id, version) { const result = await Swal.fire({ title: t('myCertGap.withdrawTitle'), input: 'text', inputLabel: t('certGap.reason'), showCancelButton: true, confirmButtonText: t('myCertGap.withdraw'), cancelButtonText: t('common.back') }); if (!result.isConfirmed) return; try { await SES.api.post(base + '/certifications/' + id + '/withdraw', { expectedVersion: version, reason: result.value }); await load(); } catch (e) { showError(e); } };

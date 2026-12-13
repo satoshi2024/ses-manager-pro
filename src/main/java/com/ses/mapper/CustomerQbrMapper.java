@@ -70,13 +70,19 @@ public interface CustomerQbrMapper extends BaseMapper<CustomerQbr> {
             + "AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 WHERE q.id = #{id}")
     CustomerQbr selectByIdForTenantId(@Param("id") Long id, @Param("tenantId") String tenantId);
 
-    @Update("UPDATE t_customer_qbr SET meeting_date = #{qbr.meetingDate}, title = #{qbr.title}, "
-            + "agenda = #{qbr.agenda}, discussion = #{qbr.discussion}, decisions = #{qbr.decisions}, "
-            + "attendees = #{qbr.attendees}, updated_by = #{qbr.updatedBy}, updated_at = CURRENT_TIMESTAMP "
-            + "WHERE id = #{qbr.id} AND customer_id = #{qbr.customerId} "
-            + "AND EXISTS (SELECT 1 FROM m_customer c WHERE c.id = t_customer_qbr.customer_id "
+    // 顧客の付け替え（#354）でも、元の顧客と変更先の顧客の両方が自tenantである場合だけ更新する。
+    @Update("UPDATE t_customer_qbr SET customer_id = #{qbr.customerId}, meeting_date = #{qbr.meetingDate}, "
+            + "title = #{qbr.title}, agenda = #{qbr.agenda}, discussion = #{qbr.discussion}, "
+            + "decisions = #{qbr.decisions}, attendees = #{qbr.attendees}, updated_by = #{qbr.updatedBy}, "
+            + "updated_at = CURRENT_TIMESTAMP "
+            + "WHERE id = #{qbr.id} AND customer_id = #{originalCustomerId} "
+            + "AND EXISTS (SELECT 1 FROM m_customer c WHERE c.id = #{originalCustomerId} "
+            + "AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0) "
+            + "AND EXISTS (SELECT 1 FROM m_customer c WHERE c.id = #{qbr.customerId} "
             + "AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0)")
-    int updateByIdForTenant(@Param("qbr") CustomerQbr qbr, @Param("tenantId") String tenantId);
+    int updateByIdForTenant(@Param("qbr") CustomerQbr qbr,
+                            @Param("originalCustomerId") Long originalCustomerId,
+                            @Param("tenantId") String tenantId);
 
     @org.apache.ibatis.annotations.Delete("DELETE FROM t_customer_qbr WHERE id = #{id} "
             + "AND customer_id = #{customerId} AND EXISTS (SELECT 1 FROM m_customer c "

@@ -344,13 +344,16 @@ SES.lifecycle = {
                 'PENDING': 'bg-secondary',
                 'IN_PROGRESS': 'bg-primary',
                 'COMPLETED': 'bg-success',
-                'WAIVED': 'bg-warning text-dark'
+                'WAIVED': 'bg-warning text-dark',
+                'CANCELLED': 'bg-secondary'
             };
+            // 案件中止で未完了タスクは CANCELLED になる（免除ではない。#355）。表示名で出す。
             const statusLabelMap = {
-                'PENDING': '未着手',
-                'IN_PROGRESS': '進行中',
-                'COMPLETED': '完了',
-                'WAIVED': '免除'
+                'PENDING': SES.i18n.t('lifecycle.taskStatus.PENDING'),
+                'IN_PROGRESS': SES.i18n.t('lifecycle.taskStatus.IN_PROGRESS'),
+                'COMPLETED': SES.i18n.t('lifecycle.taskStatus.COMPLETED'),
+                'WAIVED': SES.i18n.t('lifecycle.taskStatus.WAIVED'),
+                'CANCELLED': SES.i18n.t('lifecycle.taskStatus.CANCELLED')
             };
 
             const sClass = statusClassMap[t.status] || 'bg-secondary';
@@ -866,21 +869,21 @@ SES.lifecycle = {
 
     promptCancelCase: function() {
         Swal.fire({
-            title: '案件を中止しますか？',
-            text: '未完了のタスクはすべて自動免除されます。この操作は取り消せません。',
+            title: SES.i18n.t('lifecycle.cancel.title'),
+            text: SES.i18n.t('lifecycle.cancel.text'),
             input: 'text',
-            inputPlaceholder: '中止理由を入力してください',
+            inputPlaceholder: SES.i18n.t('lifecycle.cancel.reasonPlaceholder'),
             icon: 'warning',
             showCancelButton: true,
-            confirmButtonText: '中止する',
-            cancelButtonText: 'キャンセル',
+            confirmButtonText: SES.i18n.t('lifecycle.cancel.confirm'),
+            cancelButtonText: SES.i18n.t('common.cancel'),
             confirmButtonColor: '#dc3545',
             customClass: { popup: 'bg-card text-theme' }
         }).then(async (result) => {
             if (result.isConfirmed) {
                 try {
                     await SES.api.post(`/api/lifecycle/cases/${encodeURIComponent(this.currentCaseId)}/cancel`, { reason: result.value || '' });
-                    SES.toast.success('案件を中止しました');
+                    SES.toast.success(SES.i18n.t('lifecycle.cancel.done'));
                     await this.loadDetail(this.currentCaseId);
                 } catch (e) {
                     console.error(e);

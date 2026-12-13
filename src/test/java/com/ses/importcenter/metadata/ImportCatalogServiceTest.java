@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.when;
 
@@ -45,6 +47,25 @@ class ImportCatalogServiceTest {
         BusinessException invalid = assertThrows(BusinessException.class,
                 () -> catalog.createSource(new ImportSourceRequest("1-starts-with-digit", "不正")));
         assertEquals(400, invalid.getCode());
+    }
+
+    /** #382: 一覧で「取り込みを許す元のシステム」に入っている取込元かどうかが分かる（名単そのものは返さない）。 */
+    @Test
+    void sourcesShowWhetherImportIsApprovedForThem() {
+        ImportAdmissionProperties properties = new ImportAdmissionProperties();
+        properties.setSourceCodes(List.of("approved-crm"));
+        ImportCatalogService withAdmission = new ImportCatalogService(fixture.authorization, fixture.metadata,
+                fixture.jdbc, new ObjectMapper(), new ImportAdmissionSettingSource.Property(properties,
+                        com.ses.featureenablement.state.FeatureEnablementTenant.fixed(ImportA1aH2Fixture.TENANT)));
+        ImportSourceView approved = withAdmission.createSource(new ImportSourceRequest("approved-crm", "許可済み"));
+        ImportSourceView notApproved = withAdmission.createSource(new ImportSourceRequest("legacy-excel", "許可外"));
+
+        assertTrue(approved.approvedForImport());
+        assertFalse(notApproved.approvedForImport());
+        List<ImportSourceView> items = withAdmission.listSources(1, 10).items();
+        assertEquals(List.of(true, false), items.stream().map(ImportSourceView::approvedForImport).toList());
+        // 名単が無い構成では全て許可外として表示する
+        assertFalse(catalog.listSources(1, 10).items().get(0).approvedForImport());
     }
 
     @Test

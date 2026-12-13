@@ -156,6 +156,35 @@ class ReportDeliveryServiceImplTest {
     }
 
     @Test
+    void 過去runは生成時と受信者構成が変わっていても再確認したpreviewで配布できる() {
+        // #362: 保存hashは生成時点のもの。再確認した現在のpreview hashで配布でき、
+        // 許可（ALLOW）受信者だけが対象になること。
+        ReportRun run = readyRun();
+        run.setRecipientPreviewHash("generated-at-hash");
+        run.setRecipientSnapshotJson("[]");
+        when(runMapper.selectOne(any())).thenReturn(run);
+        ReportRecipientPreview allowed = new ReportRecipientPreview(2L, "マネージャー", "ALLOW", "SCOPE_MATCH", "scope");
+        ReportRecipientPreview denied = new ReportRecipientPreview(5L, "マネージャー", "DENY", "RECIPIENT_SCOPE_MISMATCH", "scope2");
+        when(previewService.previewForRun(run)).thenReturn(new ReportRecipientPreviewResult(
+                "fresh-hash", "APPROVED_SCOPE_CHECKED", LocalDateTime.now(), List.of(allowed, denied)));
+        Document document = new Document();
+        document.setId(20L);
+        DocumentVersion version = new DocumentVersion();
+        version.setVersionNo(1);
+        ReportDocumentArtifact artifact = new ReportDocumentArtifact(10L, "PDF", "hash", document, version);
+        when(documentRegistrar.registerArtifact(10L, "PDF")).thenReturn(artifact);
+        ReportDelivery issued = new ReportDelivery();
+        issued.setDeliveryStatus("ENQUEUED");
+        when(deliveryIssueService.issue(eq(run), isNull(), eq(allowed), eq(artifact))).thenReturn(issued);
+
+        ReportDeliveryResult result = service.deliverUser(10L, "fresh-hash");
+
+        assertThat(result.getDeliveries()).hasSize(1);
+        assertThat(run.getRecipientPreviewHash()).isEqualTo("fresh-hash");
+        verify(deliveryIssueService, never()).issue(eq(run), isNull(), eq(denied), eq(artifact));
+    }
+
+    @Test
     void deliverUserはpreviewHash未指定を拒否する() {
         assertThatThrownBy(() -> service.deliverUser(10L, null))
                 .hasMessageContaining("error.managementReport.recipientPreviewRequired");

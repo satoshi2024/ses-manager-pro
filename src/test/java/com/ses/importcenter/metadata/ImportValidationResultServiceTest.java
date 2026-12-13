@@ -70,6 +70,10 @@ class ImportValidationResultServiceTest {
         assertEquals(64, first.sourceRowHash().length());
         assertEquals(List.of("DUPLICATE_SOURCE_KEY"), page.rows().get(1).findingCodes());
         assertTrue(page.rows().get(2).findingCodes().containsAll(List.of("EMAIL_INVALID", "FIELD_REQUIRED")));
+        assertTrue(page.rows().get(2).findings().contains(
+                new ImportPreviewRow.Finding("EMAIL_INVALID", "contactEmail")), page.rows().get(2).findings().toString());
+        assertTrue(page.rows().get(2).findings().contains(
+                new ImportPreviewRow.Finding("FIELD_REQUIRED", "companyName")), page.rows().get(2).findings().toString());
         String rendered = page.toString();
         for (String secret : List.of("山田太郎", "taro@", "1234-5678", "東京都千代田区", "佐藤花子", "福岡県")) {
             assertFalse(rendered.contains(secret), "previewへ原文の個人情報を出さない: " + secret);
@@ -156,7 +160,7 @@ class ImportValidationResultServiceTest {
             assertFalse(csv.toLowerCase().contains(stored.toLowerCase()), "CSVへ無鍵SHA-256を出さない");
         }
         String rejectedReference = page.rows().get(1).sourceRowHash();
-        assertTrue(csv.contains("2," + rejectedReference + ",DUPLICATE_SOURCE_KEY\r\n"),
+        assertTrue(csv.contains("2," + rejectedReference + ",外部キー,ファイル内で重複しています\r\n"),
                 "previewとerror exportの行参照は同じjobで一致する");
         String otherKey = java.util.Base64.getEncoder().encodeToString(
                 "another-nf06-row-reference-key-0002-xx".getBytes(StandardCharsets.US_ASCII));
@@ -222,13 +226,14 @@ class ImportValidationResultServiceTest {
         service.writeErrorExport(export, bytes);
         String csv = bytes.toString(StandardCharsets.UTF_8);
 
-        assertTrue(csv.startsWith("﻿sourceRowNumber,sourceRowHash,code\r\n"));
+        assertTrue(csv.startsWith("﻿行番号,行参照,項目,理由\r\n"));
         String[] lines = csv.substring(1).split("\r\n");
         assertEquals(1 + 1 + 2 + 1, lines.length, "header + 行2の1件 + 行3の2件 + 最終行");
-        assertTrue(lines[1].startsWith("2,") && lines[1].endsWith(",DUPLICATE_SOURCE_KEY"));
-        assertEquals("#END,3,2", lines[lines.length - 1], "最終行はcode行3件とREJECTED行2件");
-        assertTrue(csv.endsWith("#END,3,2\r\n"));
-        assertTrue(csv.contains(",EMAIL_INVALID\r\n") && csv.contains(",FIELD_REQUIRED\r\n"));
+        assertTrue(lines[1].startsWith("2,") && lines[1].endsWith(",外部キー,ファイル内で重複しています"), lines[1]);
+        assertEquals("#END,3,2,最終行（件数の確認用）", lines[lines.length - 1], "最終行は理由行3件と却下行2件");
+        assertTrue(csv.endsWith("#END,3,2,最終行（件数の確認用）\r\n"));
+        assertTrue(csv.contains(",メール,メールの形式が正しくありません\r\n")
+                && csv.contains(",会社名,必須です\r\n"), csv);
         for (String secret : List.of("HYPERLINK", "山田", "佐藤", "example.co.jp", "株式会社")) {
             assertFalse(csv.contains(secret), "error exportへ原文を出さない: " + secret);
         }
@@ -252,7 +257,7 @@ class ImportValidationResultServiceTest {
         String csv = output.text();
         String[] lines = csv.substring(1).split("\r\n");
         assertEquals(1 + 1_200 + 1, lines.length);
-        assertEquals("#END,1200,1200", lines[lines.length - 1]);
+        assertEquals("#END,1200,1200,最終行（件数の確認用）", lines[lines.length - 1]);
         assertTrue(output.flushesWithData.get() >= 3, "500行pageごとにflushする: " + output.flushesWithData.get());
     }
 
@@ -309,8 +314,8 @@ class ImportValidationResultServiceTest {
         assertEquals("-1.5", ImportErrorCsvWriter.sanitize("-1.5"));
         assertEquals("FIELD_REQUIRED", ImportErrorCsvWriter.sanitize("FIELD_REQUIRED"));
         StringWriter writer = new StringWriter();
-        ImportErrorCsvWriter.writeRowCode(writer, 3, "=HYPERLINK(\"x\")", "@CODE");
-        assertEquals("3,\"'=HYPERLINK(\"\"x\"\")\",'@CODE\r\n", writer.toString());
+        ImportErrorCsvWriter.writeRowCode(writer, 3, "=HYPERLINK(\"x\")", "@項目", "=理由");
+        assertEquals("3,\"'=HYPERLINK(\"\"x\"\")\",'@項目,'=理由\r\n", writer.toString());
     }
 
     @Test
