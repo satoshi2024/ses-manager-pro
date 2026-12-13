@@ -475,6 +475,58 @@ class ServiceRequestServiceImplTest {
     }
 
     @Test
+    @DisplayName("社内限定の問い合わせでは返信の既定が社内限定になり、公開返信でも初回応答にならないこと (#360)")
+    void internalOnlyRequestReplyDefaultsToInternalAndDoesNotCountAsFirstResponse() {
+        ServiceRequest created = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId()).category("OTHER").priority("P2")
+                .subject("社内限定の問い合わせ").description("ポータル対象外")
+                .build(), 100L, false, null);
+        Long reqId = created.getId();
+        // test profile の公開開始時刻（2000-01-01）より前に作成された社内起票として扱う。
+        jdbcTemplate.update("UPDATE t_service_request SET created_at = ? WHERE id = ?",
+                LocalDateTime.of(1999, 1, 1, 0, 0), reqId);
+        assertEquals(Boolean.FALSE, serviceRequestService.getInternalDetail(reqId).getPortalVisible());
+
+        // 公開範囲を指定しない返信は社内限定メモになり、初回応答にもならない。
+        var defaulted = serviceRequestService.addComment(reqId,
+                ServiceCommentCreateRequest.builder().commentText("既定の返信").build(),
+                100L, "INTERNAL_USER", "管理者", false);
+        assertEquals("INTERNAL", defaulted.getVisibility());
+        ServiceRequestDto afterDefault = serviceRequestService.getInternalDetail(reqId);
+        assertNull(afterDefault.getFirstResponseAt());
+        assertNull(afterDefault.getCurrentSlaClock().getFirstRespondedAt());
+
+        // 明示的に公開返信を選んでも、顧客に届かない間は初回応答として記録しない。
+        var explicit = serviceRequestService.addComment(reqId,
+                ServiceCommentCreateRequest.builder().commentText("公開設定の返信")
+                        .visibility("PORTAL_VISIBLE").build(),
+                100L, "INTERNAL_USER", "管理者", false);
+        assertEquals("PORTAL_VISIBLE", explicit.getVisibility());
+        ServiceRequestDto afterExplicit = serviceRequestService.getInternalDetail(reqId);
+        assertNull(afterExplicit.getFirstResponseAt(), "顧客に届いていない返信で初回応答を達成にしない");
+        assertNull(afterExplicit.getCurrentSlaClock().getFirstRespondedAt());
+
+        // 未知の公開範囲は保存せず400にする（バッジ側で公開扱いになるのを防ぐ）。
+        BusinessException invalid = assertThrows(BusinessException.class, () ->
+                serviceRequestService.addComment(reqId,
+                        ServiceCommentCreateRequest.builder().commentText("不正な公開範囲")
+                                .visibility("PUBLIC").build(),
+                        100L, "INTERNAL_USER", "管理者", false));
+        assertEquals(400, invalid.getCode());
+
+        // ポータル対象の問い合わせでは従来どおり公開返信が既定で、初回応答が記録される。
+        ServiceRequest visible = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId()).category("OTHER").priority("P2")
+                .subject("ポータル対象の問い合わせ").description("公開範囲内")
+                .build(), 100L, false, null);
+        var visibleReply = serviceRequestService.addComment(visible.getId(),
+                ServiceCommentCreateRequest.builder().commentText("顧客向け返信").build(),
+                100L, "INTERNAL_USER", "管理者", false);
+        assertEquals("PORTAL_VISIBLE", visibleReply.getVisibility());
+        assertNotNull(serviceRequestService.getInternalDetail(visible.getId()).getFirstResponseAt());
+    }
+
+    @Test
     @DisplayName("顧客ポータルからの返信時に WAITING_CUSTOMER が自動的に IN_PROGRESS に復帰すること")
     void testPortalReplyResumesWaitingCustomer() {
         ServiceRequestCreateRequest req = ServiceRequestCreateRequest.builder()

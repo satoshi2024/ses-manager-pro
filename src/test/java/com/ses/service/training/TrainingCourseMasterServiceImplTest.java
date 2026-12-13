@@ -83,6 +83,67 @@ class TrainingCourseMasterServiceImplTest {
         assertThrows(BusinessException.class, () -> service.deactivate(11L, null, 7L));
     }
 
+    @Test
+    void 列長や費用桁数を超えるコースは400で拒否する() {
+        var longName = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", "provider", "あ".repeat(201), null, BigDecimal.ONE, null, null, 1, null, List.of());
+        BusinessException e1 = assertThrows(BusinessException.class, () -> service.create(longName, 7L));
+        assertEquals(400, e1.getCode());
+        assertEquals("training.course.nameTooLong", e1.getMessageKey());
+
+        var longProvider = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", "あ".repeat(201), "name", null, BigDecimal.ONE, null, null, 1, null, List.of());
+        assertEquals("training.course.providerTooLong",
+                assertThrows(BusinessException.class, () -> service.create(longProvider, 7L)).getMessageKey());
+
+        var hugeCost = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", "provider", "name", null, new BigDecimal("10000000000000"), null, null, 1, null, List.of());
+        assertEquals("training.course.costTooLarge",
+                assertThrows(BusinessException.class, () -> service.create(hugeCost, 7L)).getMessageKey());
+    }
+
+    @Test
+    void コース未入力は項目別に拒否する() {
+        var empty = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", null, null, null, null, null, null, 1, null, List.of());
+        assertEquals("training.course.nameRequired",
+                assertThrows(BusinessException.class, () -> service.create(empty, 7L)).getMessageKey());
+        var noProvider = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", null, "name", null, null, null, null, 1, null, List.of());
+        assertEquals("training.course.providerRequired",
+                assertThrows(BusinessException.class, () -> service.create(noProvider, 7L)).getMessageKey());
+        var noCost = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", "provider", "name", null, null, null, null, 1, null, List.of());
+        assertEquals("training.course.costRequired",
+                assertThrows(BusinessException.class, () -> service.create(noCost, 7L)).getMessageKey());
+        var negativePeriod = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", "provider", "name", null, BigDecimal.ONE, -1, null, 1, null, List.of());
+        assertEquals("training.course.periodDaysInvalid",
+                assertThrows(BusinessException.class, () -> service.create(negativePeriod, 7L)).getMessageKey());
+    }
+
+    @Test
+    void 費用未指定は拒否し明示的な0円は登録できる() {
+        var noCost = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", "provider", "name", null, null, null, null, 1, null, List.of());
+        assertThrows(BusinessException.class, () -> service.create(noCost, 7L));
+        var free = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", "provider", "無料コース", null, BigDecimal.ZERO, null, null, 1, null, List.of());
+        assertEquals(0, service.create(free, 7L).costJpy().signum(), "既存の0円コースの編集・再保存を壊さない");
+    }
+
+    @Test
+    void 無効化したコースを更新で有効に戻せる() {
+        TrainingCourse inactive = course(11L, 2);
+        inactive.setActiveFlag(0);
+        when(courseMapper.selectForUpdateByIdForTenant(11L, "default")).thenReturn(inactive);
+        when(courseMapper.updateForTenant(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
+        var command = new TrainingCourseMasterService.TrainingCourseCommand(
+                "default", "AWS", "AWS研修", "説明", new BigDecimal("10000"), 3, 10, 1, 2, List.of());
+        assertEquals(1, service.update(11L, command, 7L).activeFlag());
+    }
+
     private TrainingCourseMasterService.TrainingCourseCommand command(List<Long> skills, Integer version) {
         return new TrainingCourseMasterService.TrainingCourseCommand("default", "AWS", "AWS研修", "説明",
                 new BigDecimal("10000"), 3, 10, 1, version, skills);

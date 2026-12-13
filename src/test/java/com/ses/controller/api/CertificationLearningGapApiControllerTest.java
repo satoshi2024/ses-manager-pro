@@ -36,13 +36,22 @@ class CertificationLearningGapApiControllerTest {
             queryService, mock(CertificationLearningGapTrainingApprovalService.class),
             mock(CertificationEvidenceAccessService.class), mock(CertificationLearningGapAiService.class),
             mock(CertificationMasterService.class), mock(EngineerCertificationService.class),
-            mock(TrainingCourseMasterService.class));
+            mock(TrainingCourseMasterService.class), messageSource());
+
+    private static org.springframework.context.MessageSource messageSource() {
+        org.springframework.context.support.ResourceBundleMessageSource source =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        source.setBasename("messages");
+        source.setDefaultEncoding("UTF-8");
+        source.setDefaultLocale(java.util.Locale.JAPANESE);
+        return source;
+    }
     private final Authentication authentication = new TestingAuthenticationToken("100", "n", "ROLE_HR");
 
     @Test
     void listDetailCountExportは同じservice境界を使いexportに番号を含めない() {
-        CertificationLearningGapRow row = new CertificationLearningGapRow(1L, "対象 一郎", "稼動中", "ACTIVE",
-                List.of(), List.of(), "OK", null, null, List.of());
+        CertificationLearningGapRow row = new CertificationLearningGapRow(1L, "対象 一郎", "Bench", "RESIGNED",
+                List.of(), List.of(), "historical_data_unavailable", "supply_history_unavailable", null, List.of());
         Page<CertificationLearningGapRow> page = new Page<>(1, 10, 1);
         page.setRecords(List.of(row));
         when(queryService.page(any(CertificationLearningGapFilter.class), eq(1L), eq(10L), eq(authentication)))
@@ -64,7 +73,11 @@ class CertificationLearningGapApiControllerTest {
         assertEquals(1L, count.getData());
         assertEquals(1L, detail.getData().engineerId());
         String csv = new String(exported.getBody(), StandardCharsets.UTF_8);
-        assertTrue(csv.contains("engineerId,engineerName"));
+        assertTrue(csv.contains("\"要員ID\",\"要員名\",\"要員状態\",\"ライフサイクル\",\"資格数\",\"学習計画数\",\"ギャップ\",\"不足数\""));
+        assertTrue(csv.contains("\"待機\"") && csv.contains("\"退職\""));
+        assertTrue(csv.contains("履歴が不足しているため算出できません（要員のスキル履歴がありません）"));
+        assertFalse(csv.contains("engineerId") || csv.contains("Bench") || csv.contains("RESIGNED")
+                || csv.contains("historical_data_unavailable"));
         assertFalse(csv.contains("certificateNumber"));
         verify(queryService).page(any(CertificationLearningGapFilter.class), eq(1L), eq(10L), eq(authentication));
         verify(queryService).count(any(CertificationLearningGapFilter.class), eq(authentication));

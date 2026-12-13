@@ -221,9 +221,10 @@ class ImportValidationRunRealMySqlTest {
         results.writeErrorExport(export, bytes);
         String csv = bytes.toString(StandardCharsets.UTF_8);
         assertEquals(1 + 1 + 2 + 1, csv.substring(1).split("\r\n").length, "header + code行3件 + 最終行");
-        assertTrue(csv.endsWith("#END,3,2\r\n"), "全pageを書き終えたCSVだけが最終行（code行3件・REJECTED行2件）を持つ");
-        assertTrue(csv.contains(",DUPLICATE_SOURCE_KEY\r\n") && csv.contains(",EMAIL_INVALID\r\n")
-                && csv.contains(",FIELD_REQUIRED\r\n"));
+        assertTrue(csv.endsWith("#END,3,2,最終行（件数の確認用）\r\n"), "全pageを書き終えたCSVだけが最終行（理由行3件・却下行2件）を持つ");
+        assertTrue(csv.contains(",外部キー,ファイル内で重複しています\r\n")
+                && csv.contains(",メール,メールの形式が正しくありません\r\n")
+                && csv.contains(",会社名,必須です\r\n"));
         assertFalse(csv.contains("合成会社") || csv.contains("example.co.jp"));
         assertEquals(1, count("SELECT COUNT(*) FROM t_audit_log WHERE username=? AND application_code='IMPORT_PREVIEW'",
                 actorUser.getUsername()));

@@ -37,6 +37,12 @@ const FeatureEnablement = (function () {
         return SES.escapeHtml(value === null || value === undefined ? '' : String(value));
     }
 
+    /** 行為者の表示名（#384。内部の利用者IDは出さない。削除済みはその旨を添え、見つからなければ不明と出す）。 */
+    function actorText(name, deleted) {
+        if (!name) return t('featureEnablement.actor.unknown');
+        return deleted ? t('featureEnablement.actor.deleted', name) : name;
+    }
+
     function dateTime(value) {
         return value ? esc(String(value).replace('T', ' ').substring(0, 16)) : '-';
     }
@@ -51,11 +57,13 @@ const FeatureEnablement = (function () {
 
     // ---------------------------------------------------------------- 通信
 
-    function ajax(method, url, body) {
+    /** {@code handledByScreen} は、失敗を画面が dialog の中に示す要求（共通のエラートーストを重ねない。#383）。 */
+    function ajax(method, url, body, handledByScreen) {
         return new Promise(function (resolve, reject) {
             $.ajax({
                 url: url,
                 type: method,
+                sesErrorHandledByScreen: !!handledByScreen,
                 headers: SES.csrf.header(),
                 contentType: body === undefined ? undefined : 'application/json',
                 data: body === undefined ? undefined : JSON.stringify(body),
@@ -386,7 +394,7 @@ const FeatureEnablement = (function () {
             $('#featureEnablementDetailBody').html(aboutHtml(unit.key)
                 + '<div class="mb-3">' + stateCell(unit) + '</div>'
                 + (parent ? '<p class="small">' + esc(parent) + '</p>' : '')
-                + (detail.opened ? '<p class="small text-muted mb-1">' + esc(t('featureEnablement.detail.opened', detail.opened.openedBy))
+                + (detail.opened ? '<p class="small text-muted mb-1">' + esc(t('featureEnablement.detail.opened', actorText(detail.opened.openedByName, detail.opened.openedByDeleted)))
                     + ' ' + dateTime(detail.opened.openedAt) + '</p>' + (detail.opened.reason || detail.opened.restricted
                         ? '<p class="small text-muted">' + esc(t('featureEnablement.detail.openReason')) + ': '
                         + esc(detail.opened.restricted ? t('featureEnablement.event.restricted') : detail.opened.reason) + '</p>' : '') : '')
@@ -627,8 +635,8 @@ const FeatureEnablement = (function () {
             return '<tr><td class="ps-3"><div>' + esc(t('featureEnablement.setting.label.' + s.key)) + '</div>'
                 + '<div class="small text-muted">' + esc(unitName(s.unitKey)) + '</div>' + notEffective + '</td>'
                 + '<td class="text-break">' + esc(settingValueText(s)) + '</td>'
-                + '<td class="small text-muted">' + (s.changedAt ? dateTime(s.changedAt) + ' ' + esc(t('featureEnablement.actor.user',
-                    s.changedBy)) : '-') + '</td>'
+                + '<td class="small text-muted">' + (s.changedAt ? dateTime(s.changedAt) + ' '
+                    + esc(actorText(s.changedByName, s.changedByDeleted)) : '-') + '</td>'
                 + '<td class="text-end pe-3">' + changeButton + '</td></tr>';
         }).join(''));
     }
@@ -653,10 +661,10 @@ const FeatureEnablement = (function () {
             cancelButtonText: t('featureEnablement.btn.cancel'),
             preConfirm: function () {
                 const value = ($('#feSettingValue').val() || '').trim();
-                return {value: value ? value.substring(0, 16) + ':00+09:00' : null};
+                return previewSettingInDialog(key, value ? value.substring(0, 16) + ':00+09:00' : null);
             }
         }).then(function (result) {
-            if (result.isConfirmed) previewSetting(key, result.value.value);
+            if (result.isConfirmed) confirmSetting(key, result.value);
         });
     }
 
@@ -691,16 +699,16 @@ const FeatureEnablement = (function () {
             cancelButtonText: t('featureEnablement.btn.cancel'),
             preConfirm: function () {
                 // 未設定に戻すのは印を付けた時だけ（数値でない入力・画面で編集できない書き方の値は、欄の値が空になる）
-                if ($('#feSettingClear').prop('checked')) return {value: null};
+                if ($('#feSettingClear').prop('checked')) return previewSettingInDialog(setting.key, null);
                 const entered = ($('#feSettingValue').val() || '').trim();
                 if (!entered) {
                     Swal.showValidationMessage(esc(t('featureEnablement.field.settingValueRequired')));
                     return false;
                 }
-                return {value: entered + ($('#feSettingUnit').val() || '')};
+                return previewSettingInDialog(setting.key, entered + ($('#feSettingUnit').val() || ''));
             }
         }).then(function (result) {
-            if (result.isConfirmed) previewSetting(setting.key, result.value.value);
+            if (result.isConfirmed) confirmSetting(setting.key, result.value);
         });
     }
 
@@ -764,18 +772,29 @@ const FeatureEnablement = (function () {
             },
             preConfirm: function () {
                 // 入力欄に残っている code も足してから進む
-                return add() ? {value: codes.length ? codes.join(',') : null} : false;
+                return add() ? previewSettingInDialog(setting.key, codes.length ? codes.join(',') : null) : false;
             }
         }).then(function (result) {
-            if (result.isConfirmed) previewSetting(setting.key, result.value.value);
+            if (result.isConfirmed) confirmSetting(setting.key, result.value);
         });
     }
 
-    function previewSetting(key, value) {
-        request('POST', API + '/settings/' + encodeURIComponent(key) + '/preview', {value: value})
-            .then(function (preview) {
-                confirmSetting(key, preview);
-            }).catch(function () {});
+    /**
+     * 入力の dialog の中で変える前の確認を server に問い合わせる（#383）。値の形が違う・今の値と同じ・開いている間に空にできない時は、
+     * dialog を閉じずに入力欄の下へ理由を示し、入力した値を残す（false を返せば Swal は閉じない）。共通のエラートーストは重ねない。
+     */
+    function previewSettingInDialog(key, value) {
+        return ajax('POST', API + '/settings/' + encodeURIComponent(key) + '/preview', {value: value}, true)
+            .catch(function (res) {
+                showDialogFailure(res);
+                return false;
+            });
+    }
+
+    /** dialog の中の失敗表示（システムの失敗は管理担当に伝える番号も添える）。 */
+    function showDialogFailure(res) {
+        const text = (res && res.message) || t('featureEnablement.error.failed');
+        Swal.showValidationMessage(esc(res && res.reference ? text + ' ' + t('featureEnablement.reference', res.reference) : text));
     }
 
     function confirmSetting(key, preview) {
@@ -816,14 +835,18 @@ const FeatureEnablement = (function () {
                     Swal.showValidationMessage(esc(t('featureEnablement.field.ackRequired')));
                     return false;
                 }
-                return reason;
+                // 実行も dialog の中で行い、競合等で失敗したら理由の入力を残したまま理由を示す（#383）
+                return ajax('PUT', API + '/settings/' + encodeURIComponent(key),
+                    {expectedVersion: preview.version, value: preview.after, reason: reason, acknowledged: true}, true)
+                    .then(function () { return reason; })
+                    .catch(function (res) {
+                        showDialogFailure(res);
+                        return false;
+                    });
             }
         }).then(function (result) {
-            if (!result.isConfirmed) return;
-            request('PUT', API + '/settings/' + encodeURIComponent(key),
-                {expectedVersion: preview.version, value: preview.after, reason: result.value, acknowledged: true}).then(function () {
-                Toast.success(t('featureEnablement.toast.settingChanged'));
-            }).catch(function () {}).then(reloadViews);
+            if (result.isConfirmed) Toast.success(t('featureEnablement.toast.settingChanged'));
+            reloadViews();
         });
     }
 
@@ -918,7 +941,7 @@ const FeatureEnablement = (function () {
                     + subject)) + '</td><td>' + esc(eventSubject(e)) + '</td><td>' + esc(t('featureEnablement.eventType.' + type))
                 + '</td><td class="small text-break" style="white-space: pre-line">' + esc(eventTransition(e)) + '</td><td class="small">'
                 + eventReasonHtml(e) + '</td><td class="small">'
-                + esc(e.actorUserId ? t('featureEnablement.actor.user', e.actorUserId) : t('featureEnablement.actor.system')) + '</td></tr>';
+                + esc(e.actorUserId ? actorText(e.actorName, e.actorDeleted) : t('featureEnablement.actor.system')) + '</td></tr>';
         }).join('') : '<tr><td colspan="7" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
         renderPager('#featureEnablementEventsPager', data);
     }

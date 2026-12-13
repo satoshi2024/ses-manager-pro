@@ -34,6 +34,33 @@ class ImportValidationServiceTest {
         }
     }
 
+    /** #392: 商流・信用度・納品希望は顧客画面の選択肢だけ、電話は形式を検査する。空欄は受理する。 */
+    @Test
+    void customerFlowTrustDeliveryAndPhoneAreValidated() throws Exception {
+        String header = "externalKey,companyName,contactPhone,commercialFlow,trustLevel,deliveryPreference\n";
+        var bad = validator.validate(CanonicalRowFactory.create(ImportEntity.CUSTOMER,
+                parse(ImportEntity.CUSTOMER, header + "C-1,会社,abc-phone,UNKNOWN_FLOW,Z,BAD_PREF\n").get(0)),
+                context(null), new ImportValidationSession());
+        assertEquals(3, bad.findings().stream()
+                .filter(f -> f.code().equals("STATE_OR_ENUM_NOT_ALLOWED")).count());
+        assertTrue(bad.findings().stream().anyMatch(f -> f.code().equals("PHONE_INVALID")));
+
+        var good = validator.validate(CanonicalRowFactory.create(ImportEntity.CUSTOMER,
+                parse(ImportEntity.CUSTOMER, header + "C-2,会社,03-1234-5678,エンド直,S,PDF\n").get(0)),
+                context(null), new ImportValidationSession());
+        assertTrue(good.accepted(), good.findings().toString());
+
+        var blank = validator.validate(CanonicalRowFactory.create(ImportEntity.CUSTOMER,
+                parse(ImportEntity.CUSTOMER, header + "C-3,会社,,,,\n").get(0)),
+                context(null), new ImportValidationSession());
+        assertTrue(blank.accepted(), blank.findings().toString());
+
+        var international = validator.validate(CanonicalRowFactory.create(ImportEntity.CUSTOMER,
+                parse(ImportEntity.CUSTOMER, header + "C-4,会社,+81-90-1234-5678,それ以降,C,PEPPOL\n").get(0)),
+                context(null), new ImportValidationSession());
+        assertTrue(international.accepted(), international.findings().toString());
+    }
+
     @Test
     void distinguishesMissingExplicitNullAndEmptyString() throws Exception {
         List<SourceRow> missingHeader = parse(ImportEntity.CUSTOMER, "externalKey,companyName\nC-SYN-1,架空\n");

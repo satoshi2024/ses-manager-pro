@@ -505,8 +505,7 @@ class ImportMetadataRealMySqlTest {
         var firstValidated = new ImportValidationService().validate(canonical,
                 new ValidationContext(tenantId, Long.toString(LEGAL_ENTITY_ID), (type, tenant, legalEntity, key) -> null),
                 new ImportValidationSession());
-        byte[] findingBytes = ImportValidationAppendService.encodeFindingCodes(firstValidated.findings().stream()
-                .map(ImportFinding::code).collect(java.util.stream.Collectors.toSet()));
+        byte[] findingBytes = ImportValidationAppendService.encodeFindings(firstValidated.findings());
         byte[] sourceRowSha = HexFormat.of().parseHex(firstSourceRow.sourceRowHash());
         byte[] fingerprint = CanonicalImportRowFingerprint.sha256(canonical);
         byte[] commitment = testRowCommit(1, sourceRowSha, fingerprint,

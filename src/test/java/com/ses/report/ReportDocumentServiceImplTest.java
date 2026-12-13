@@ -91,6 +91,22 @@ class ReportDocumentServiceImplTest {
     }
 
     @Test
+    void 先頭空白の後の数式記号もCSVとExcelで無効化する() throws Exception {
+        ReportSectionSnapshot section = new ReportSectionSnapshot();
+        section.setSectionKey("sales");
+        section.setSectionStatus("SUCCEEDED");
+        section.setValueJson("  =SUM(A1:A2)");
+        when(snapshotService.listSections(10L)).thenReturn(List.of(section));
+
+        String csv = new String(service.render(10L, "CSV"), StandardCharsets.UTF_8);
+        assertThat(csv).contains("'  =SUM(A1:A2)");
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(service.render(10L, "XLSX")))) {
+            assertThat(workbook.getSheetAt(0).getRow(4).getCell(6).getStringCellValue())
+                    .isEqualTo("'  =SUM(A1:A2)");
+        }
+    }
+
+    @Test
     void snapshot値を画面と全形式exportで同じvalueJsonとして扱う() throws Exception {
         MonthlyRevenueCalcService.MonthlyAmount canonical =
                 new MonthlyRevenueCalcService.MonthlyAmount(123456L, 30000L, true);
@@ -136,11 +152,11 @@ class ReportDocumentServiceImplTest {
         try (PdfReader reader = new PdfReader(pdf)) {
             assertThat(new PdfTextExtractor(reader).getTextFromPage(1)).contains("123456", "30000");
         }
-        assertThat(uiJs).contains("s.valueJson || ''");
+        assertThat(uiJs).contains("reportSectionValueHtml(s.valueJson)", "exportReportDocument");
         assertThat(uiJs).contains("openReportVersionModal", "editReportVersion", "publishReportVersion");
         assertThat(uiJs).contains("/api/management-reports/templates/${reportVersionTemplateId}/versions");
         assertThat(uiJs).contains("/api/management-reports/versions/${editingReportVersionId}");
-        assertThat(uiHtml).contains("<th>value</th>");
+        assertThat(uiHtml).contains("managementReport.value", "report-export-button");
         assertThat(uiHtml).contains("report-version-list", "save-report-version");
     }
 

@@ -7,6 +7,12 @@ package com.ses.privacy.production.retention.hold;
  * @param targetType      対象種別
  * @param status          {@code ACTIVE}
  * @param journalRevision Journal 上の revision
+ * @param additionalHoldIds 同じ要求で開始した追加の DATA_ELEMENT hold の ID（#394。無ければ空）
  */
-public record PrivacyHoldStartResult(String holdId, String targetType, String status, long journalRevision) {
+public record PrivacyHoldStartResult(String holdId, String targetType, String status, long journalRevision,
+                                     java.util.List<String> additionalHoldIds) {
+
+    public PrivacyHoldStartResult(String holdId, String targetType, String status, long journalRevision) {
+        this(holdId, targetType, status, journalRevision, java.util.List.of());
+    }
 }

@@ -46,7 +46,8 @@ class CertificationLearningGapCandidateMockMvcTest {
     void setUp() {
         CertificationLearningGapApiController controller = new CertificationLearningGapApiController(
                 queryService, trainingApprovalService, evidenceAccessService, aiService,
-                certificationMasterService, engineerCertificationService, trainingCourseMasterService);
+                certificationMasterService, engineerCertificationService, trainingCourseMasterService,
+                org.mockito.Mockito.mock(org.springframework.context.MessageSource.class));
         ReflectionTestUtils.setField(controller, "aiLearningCandidateService", candidateService);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setMessageConverters(ProductionHttpMessageConverters.server()).build();

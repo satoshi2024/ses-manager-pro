@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.importcenter.foundation.ImportEntity;
 import com.ses.importcenter.foundation.SesImportV1Schema;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -38,13 +39,36 @@ public class ImportCatalogService {
     private final ImportMetadataService metadata;
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
+    private final ImportAdmissionSettingSource admissionSettings;
 
+    @Autowired
     public ImportCatalogService(ImportMetadataAuthorizationService authorization, ImportMetadataService metadata,
-                                JdbcTemplate jdbc, ObjectMapper objectMapper) {
+                                JdbcTemplate jdbc, ObjectMapper objectMapper,
+                                ImportAdmissionSettingSource admissionSettings) {
         this.authorization = Objects.requireNonNull(authorization);
         this.metadata = Objects.requireNonNull(metadata);
         this.jdbc = Objects.requireNonNull(jdbc);
         this.objectMapper = Objects.requireNonNull(objectMapper);
+        this.admissionSettings = admissionSettings;
+    }
+
+    /** test用（許可の名単なし＝全て許可外として表示する）。 */
+    ImportCatalogService(ImportMetadataAuthorizationService authorization, ImportMetadataService metadata,
+                         JdbcTemplate jdbc, ObjectMapper objectMapper) {
+        this(authorization, metadata, jdbc, objectMapper, null);
+    }
+
+    /** 設定「取り込みを許す元のシステム」にこの取込元が入っているか（#382。名単は返さない）。 */
+    private boolean approvedForImport(ImportAuthorizedContext context, String sourceCode) {
+        if (admissionSettings == null) return false;
+        try {
+            ImportAdmissionPolicy.Evaluation evaluation = admissionSettings.current();
+            return evaluation.complete()
+                    && evaluation.snapshot().tenantId().equals(context.tenantId())
+                    && evaluation.snapshot().approvesSourceCode(sourceCode);
+        } catch (RuntimeException failure) {
+            return false;
+        }
     }
 
     public ImportCatalogPage<ImportSourceView> listSources(long page, long size) {
@@ -57,7 +81,8 @@ public class ImportCatalogService {
                 SELECT id, source_code, display_name, status, version_no FROM t_import_source_system
                 WHERE tenant_id=? ORDER BY id LIMIT ? OFFSET ?
                 """, (rs, n) -> new ImportSourceView(rs.getLong(1), rs.getString(2), rs.getString(3),
-                rs.getString(4), rs.getLong(5)), context.tenantId(), normalized.getSize(), offset);
+                rs.getString(4), rs.getLong(5), approvedForImport(context, rs.getString(2))),
+                context.tenantId(), normalized.getSize(), offset);
         return new ImportCatalogPage<>(normalized.getCurrent(), normalized.getSize(), total == null ? 0 : total, items);
     }
 
@@ -118,7 +143,8 @@ public class ImportCatalogService {
                 SELECT id, source_code, display_name, status, version_no FROM t_import_source_system
                 WHERE tenant_id=? AND id=?
                 """, rs -> rs.next() ? new ImportSourceView(rs.getLong(1), rs.getString(2), rs.getString(3),
-                rs.getString(4), rs.getLong(5)) : null, context.tenantId(), sourceId);
+                rs.getString(4), rs.getLong(5), approvedForImport(context, rs.getString(2))) : null,
+                context.tenantId(), sourceId);
         if (source == null) throw BusinessException.of(404, "error.import.sourceNotFound");
         return source;
     }

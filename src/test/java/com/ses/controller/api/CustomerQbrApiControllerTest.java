@@ -131,6 +131,137 @@ class CustomerQbrApiControllerTest {
                 .andExpect(jsonPath("$.code").value(404));
     }
 
+    @Test
+    @DisplayName("タイトル256文字以上は500ではなく400の入力エラーになること (#357)")
+    void titleTooLongReturns400() throws Exception {
+        CustomerQbrCreateRequest tooLong = CustomerQbrCreateRequest.builder()
+                .customerId(testCustomerId)
+                .meetingDate(LocalDate.now())
+                .title("あ".repeat(256))
+                .build();
+        mockMvc.perform(post("/api/customer-success/qbrs").with(tenantAuthentication())
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(tooLong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("255文字以内")));
+
+        // 255文字ちょうどは登録できる。
+        CustomerQbrCreateRequest maxOk = CustomerQbrCreateRequest.builder()
+                .customerId(testCustomerId)
+                .meetingDate(LocalDate.now())
+                .title("あ".repeat(255))
+                .build();
+        String resJson = mockMvc.perform(post("/api/customer-success/qbrs").with(tenantAuthentication())
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(maxOk)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        Long qbrId = objectMapper.readTree(resJson).path("data").path("id").asLong();
+
+        // 更新でも同じく400になる。
+        CustomerQbrUpdateRequest updateTooLong = CustomerQbrUpdateRequest.builder()
+                .meetingDate(LocalDate.now())
+                .title("あ".repeat(256))
+                .build();
+        mockMvc.perform(put("/api/customer-success/qbrs/" + qbrId).with(tenantAuthentication())
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(updateTooLong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("255文字以内")));
+
+        // 本文系（TEXT列）の上限超過も400になる。
+        CustomerQbrCreateRequest attendeesTooLong = CustomerQbrCreateRequest.builder()
+                .customerId(testCustomerId)
+                .meetingDate(LocalDate.now())
+                .title("参加者が長すぎる定例会")
+                .attendees("あ".repeat(10001))
+                .build();
+        mockMvc.perform(post("/api/customer-success/qbrs").with(tenantAuthentication())
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(attendeesTooLong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("参加者は10000文字以内")));
+    }
+
+    @Test
+    @DisplayName("編集で顧客を付け替えでき、存在しない顧客への付け替えは404で変わらないこと (#354)")
+    void updateCanChangeCustomer() throws Exception {
+        Customer other = Customer.builder()
+                .companyName("付け替え先顧客-" + UUID.randomUUID().toString().substring(0, 6))
+                .tenantId("default")
+                .build();
+        customerMapper.insert(other);
+
+        CustomerQbrCreateRequest req = CustomerQbrCreateRequest.builder()
+                .customerId(testCustomerId)
+                .meetingDate(LocalDate.now())
+                .title("顧客を間違えた定例会")
+                .minutes("議事録")
+                .build();
+        String resJson = mockMvc.perform(post("/api/customer-success/qbrs").with(tenantAuthentication())
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        Long qbrId = objectMapper.readTree(resJson).path("data").path("id").asLong();
+
+        // 存在しない顧客への付け替えは404で、元の顧客のまま。
+        CustomerQbrUpdateRequest toMissing = CustomerQbrUpdateRequest.builder()
+                .customerId(999999999L)
+                .meetingDate(LocalDate.now())
+                .title("顧客を間違えた定例会")
+                .build();
+        mockMvc.perform(put("/api/customer-success/qbrs/" + qbrId).with(tenantAuthentication())
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(toMissing)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/customer-success/qbrs/" + qbrId).with(tenantAuthentication()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.customerId").value(testCustomerId));
+
+        // 実在する顧客へ付け替えできる。
+        CustomerQbrUpdateRequest toOther = CustomerQbrUpdateRequest.builder()
+                .customerId(other.getId())
+                .meetingDate(LocalDate.now())
+                .title("顧客を間違えた定例会（修正済み）")
+                .minutes("議事録")
+                .build();
+        mockMvc.perform(put("/api/customer-success/qbrs/" + qbrId).with(tenantAuthentication())
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(toOther)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/customer-success/qbrs/" + qbrId).with(tenantAuthentication()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.customerId").value(other.getId()))
+                .andExpect(jsonPath("$.data.customerName").value(other.getCompanyName()))
+                .andExpect(jsonPath("$.data.title").value("顧客を間違えた定例会（修正済み）"));
+
+        // 顧客未送信の更新では現在の顧客を保持する。
+        CustomerQbrUpdateRequest noCustomer = CustomerQbrUpdateRequest.builder()
+                .meetingDate(LocalDate.now())
+                .title("顧客未送信の更新")
+                .build();
+        mockMvc.perform(put("/api/customer-success/qbrs/" + qbrId).with(tenantAuthentication())
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(noCustomer)))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/customer-success/qbrs/" + qbrId).with(tenantAuthentication()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.customerId").value(other.getId()));
+    }
+
     private RequestPostProcessor tenantAuthentication() {
         com.ses.entity.SysUser user = new com.ses.entity.SysUser();
         user.setId(1L);

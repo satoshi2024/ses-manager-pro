@@ -83,6 +83,8 @@ class FeatureEnablementSettingChangeH2Test {
     @Autowired
     private FeatureEnablementCatalog catalog;
     @Autowired
+    private FeatureEnablementActorNames actorNames;
+    @Autowired
     private FeatureEnablementSnapshotHolder holder;
     @Autowired
     private FeatureEnablementOverlay overlay;
@@ -366,7 +368,7 @@ class FeatureEnablementSettingChangeH2Test {
         FeatureEnablementStateSource propertySource = org.mockito.Mockito.mock(FeatureEnablementStateSource.class);
         FeatureEnablementSettingChangeService local = new FeatureEnablementSettingChangeService(write, actorPolicy,
                 settingMapper, stateMapper, com.ses.featureenablement.state.FeatureEnablementTenant.fixed("default"),
-                properties, propertySource, catalog);
+                properties, propertySource, catalog, actorNames);
         assertRejected(() -> local.preview(KEY, V1, admin), 409, "error.featureEnablement.notDatabaseManaged");
         assertRejected(() -> local.change(KEY, V1, -1, REASON, true, admin), 409,
                 "error.featureEnablement.notDatabaseManaged");

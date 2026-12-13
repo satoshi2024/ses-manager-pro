@@ -771,9 +771,15 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
             assertInternalCustomerAllowed(existing.getCustomerId());
         }
 
-        String visibility = isPortal ? "PORTAL_VISIBLE" : (StringUtils.hasText(req.getVisibility()) ? req.getVisibility() : "PORTAL_VISIBLE");
-        if (isPortal && !"PORTAL_VISIBLE".equals(visibility)) {
-            visibility = "PORTAL_VISIBLE";
+        // 問い合わせ自体が顧客ポータルの対象外（社内限定）の間は、公開返信を既定にしない（#360）。
+        // 明示的に PORTAL_VISIBLE を選ぶことは将来の公開範囲拡大に備えて許すが、顧客に届いていない
+        // 返信を初回応答として記録しない（下の初回応答判定で portalVisible を見る）。
+        boolean portalVisible = isPortalVisible(existing);
+        String visibility = isPortal ? "PORTAL_VISIBLE"
+                : (StringUtils.hasText(req.getVisibility()) ? req.getVisibility().trim()
+                        : (portalVisible ? "PORTAL_VISIBLE" : "INTERNAL"));
+        if (!"PORTAL_VISIBLE".equals(visibility) && !"INTERNAL".equals(visibility)) {
+            throw BusinessException.of(400, "error.serviceDesk.commentVisibilityInvalid");
         }
 
         LocalDateTime now = executionContext.occurredAt().atZone(executionContext.zoneId()).toLocalDateTime();
@@ -796,7 +802,9 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         // 内部担当者が顧客公開コメントを投稿した際、現在ラウンドが未初回応答であれば初回応答を記録する。
         // 本体の firstResponseAt は1回目ラウンドの値が残るため、それで判定すると再オープン後の
         // ラウンドで記録されない（#335）。判定は現在ラウンドのSLAクロックで行う。
-        if (!isPortal && "PORTAL_VISIBLE".equals(visibility)) {
+        // 問い合わせ自体がポータル対象外なら返信は顧客に届かないため、初回応答にしない（#360）。
+        // 既存の記録済み初回応答は、顧客へ別経路で連絡した可能性を否定できないため遡って消さない。
+        if (!isPortal && portalVisible && "PORTAL_VISIBLE".equals(visibility)) {
             int currentRound = existing.getReopenCount() == null ? 1 : (existing.getReopenCount() + 1);
             ServiceSlaClock clockRow = slaClockMapper.selectOne(
                     new LambdaQueryWrapper<ServiceSlaClock>()

@@ -136,11 +136,13 @@ class PrivacyRequestServiceTest {
         assertThat(row.getReceivedAt()).isEqualTo(LocalDateTime.of(2026, 11, 10, 9, 30));
         assertThat(row.getDueDate()).isEqualTo(LocalDate.of(2026, 12, 10));
 
-        assertInvalid(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", "2026-11-17T09:00",
-                "T-1", null)));
-        assertInvalid(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", "2025-11-01T09:00",
-                "T-1", null)));
-        assertInvalid(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", "16/11/2026", "T-1", null)));
+        // 受付日時の誤りは項目別の文言（#387）
+        assertBusiness(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", "2026-11-17T09:00",
+                "T-1", null)), 400, "error.privacy.dsarReceivedAtFuture");
+        assertBusiness(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", "2025-11-01T09:00",
+                "T-1", null)), 400, "error.privacy.dsarReceivedAtTooOld");
+        assertBusiness(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", "16/11/2026", "T-1",
+                null)), 400, "error.privacy.dsarReceivedAtInvalid");
         assertInvalid(() -> service.intake(intake("taro@example.invalid", null)));
         assertInvalid(() -> service.intake(intake("山田 太郎", null)));
         assertInvalid(() -> service.intake(new PrivacyDsarCommands.Intake("access", "EMAIL", null, "T-1", null)));
@@ -853,6 +855,14 @@ class PrivacyRequestServiceTest {
                 .eq(PrivacyAction::getTenantId, TENANT)
                 .eq(PrivacyAction::getRequestId, requestId)
                 .orderByAsc(PrivacyAction::getId));
+    }
+
+    private static void assertBusiness(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, int code,
+                                       String key) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(code);
+            assertThat(e.getMessageKey()).isEqualTo(key);
+        });
     }
 
     private static void assertInvalid(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {

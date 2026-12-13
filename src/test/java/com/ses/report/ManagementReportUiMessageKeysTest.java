@@ -1,0 +1,51 @@
+package com.ses.report;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** #368: 定期管理レポート画面の文言keyが4言語すべてに登録されていることを固定する。 */
+class ManagementReportUiMessageKeysTest {
+
+    private static final Pattern KEY_PATTERN =
+            Pattern.compile("managementReport\\.[A-Za-z0-9]+(?:\\.[A-Za-z0-9_-]+)?");
+
+    @Test
+    void 画面が使う全keyが4言語bundleに登録されている() throws IOException {
+        Set<String> usedKeys = new TreeSet<>();
+        for (String file : new String[]{
+                "src/main/resources/static/js/modules/management-reports.js",
+                "src/main/resources/templates/management-reports/index.html"}) {
+            Matcher matcher = KEY_PATTERN.matcher(
+                    Files.readString(Path.of(file), StandardCharsets.UTF_8));
+            while (matcher.find()) {
+                usedKeys.add(matcher.group());
+            }
+        }
+        assertThat(usedKeys).isNotEmpty();
+        for (String bundle : new String[]{"messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties"}) {
+            Properties properties = new Properties();
+            try (var reader = new InputStreamReader(
+                    Files.newInputStream(Path.of("src/main/resources", bundle)), StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
+            for (String key : usedKeys) {
+                assertThat(properties.getProperty(key))
+                        .as("%s に %s が登録されていること", bundle, key)
+                        .isNotBlank();
+            }
+        }
+    }
+}

@@ -90,14 +90,11 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
         requireReady(run);
         snapshotService.assertAccessible(run);
         ReportRecipientPreviewResult preview = recipientPreviewService.previewForRun(run);
+        // 配布直前に取り直したpreview（受信者・scope判定の現在値）を操作者が確認したhashと照合する。
+        // 生成時点の保存hashとの一致は必須にしない。受信者構成が変わっていても、再確認した
+        // 現在の許可受信者（ALLOW）だけへ配布するため、権限判定は緩まない（#362）。
         assertPreviewHashMatches(requiredPreviewHash, preview.getPreviewHash());
-        if (run.getRecipientPreviewHash() != null && !run.getRecipientPreviewHash().equals(preview.getPreviewHash())) {
-            throw BusinessException.of(403, "error.managementReport.recipientPreviewStale");
-        }
-        if (run.getRecipientSnapshotJson() != null && !run.getRecipientSnapshotJson().equals(recipientSnapshotJson(preview))) {
-            throw BusinessException.of(403, "error.managementReport.recipientPreviewStale");
-        }
-        return deliverRecipients(run, preview);
+        return deliverRecipients(run, preview, true);
     }
 
     @Override
@@ -116,29 +113,53 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
         assertScheduledContext(run, systemContext);
         snapshotService.assertAccessible(run);
         ReportRecipientPreviewResult preview = recipientPreviewService.previewForRun(run);
-        return deliverRecipients(run, preview);
+        return deliverRecipients(run, preview, false);
     }
 
-    private ReportDeliveryResult deliverRecipients(ReportRun run, ReportRecipientPreviewResult preview) {
+    private ReportDeliveryResult deliverRecipients(ReportRun run, ReportRecipientPreviewResult preview,
+                                                   boolean confirmPreview) {
         String tenantId = requireTenant();
-        ReportDocumentArtifact artifact = null;
-        List<ReportDelivery> deliveries = new ArrayList<>();
-        for (ReportRecipientPreview recipient : preview.getRecipients()) {
-            if (!"ALLOW".equals(recipient.getScopeDecision())) {
-                continue;
-            }
+        List<ReportRecipientPreview> allowedRecipients = preview.getRecipients().stream()
+                .filter(r -> "ALLOW".equals(r.getScopeDecision()))
+                .toList();
+        java.util.Map<Long, ReportDelivery> reusable = new java.util.HashMap<>();
+        record PendingIssue(ReportRecipientPreview recipient, ReportDelivery cancelledPrevious) {}
+        List<PendingIssue> pendingIssues = new ArrayList<>();
+        for (ReportRecipientPreview recipient : allowedRecipients) {
             ReportDelivery delivery = find(run.getId(), recipient.getRecipientUserId(), tenantId);
             if (delivery != null && !"CANCELLED".equals(delivery.getDeliveryStatus())) {
-                deliveries.add(delivery);
+                reusable.put(recipient.getRecipientUserId(), delivery);
                 continue;
             }
             if (delivery != null) {
                 ensurePreviousOutboxSettled(delivery, tenantId);
             }
-            if (artifact == null) {
-                artifact = documentRegistrar.registerArtifact(run.getId(), "PDF");
+            pendingIssues.add(new PendingIssue(recipient, delivery));
+        }
+        // 文書生成・storage書き込みは短いDB TXの外で実行する。
+        final ReportDocumentArtifact artifact = pendingIssues.isEmpty()
+                ? null : documentRegistrar.registerArtifact(run.getId(), "PDF");
+        java.util.Map<Long, ReportDelivery> issuedByUser = new java.util.HashMap<>();
+        if (confirmPreview || !pendingIssues.isEmpty()) {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                if (confirmPreview) {
+                    recordConfirmedPreview(run, tenantId, preview);
+                }
+                for (PendingIssue item : pendingIssues) {
+                    issuedByUser.put(item.recipient().getRecipientUserId(),
+                            deliveryIssueService.issue(run, item.cancelledPrevious(), item.recipient(), artifact));
+                }
+            });
+        }
+        List<ReportDelivery> deliveries = new ArrayList<>(allowedRecipients.size());
+        for (ReportRecipientPreview recipient : allowedRecipients) {
+            ReportDelivery d = reusable.get(recipient.getRecipientUserId());
+            if (d == null) {
+                d = issuedByUser.get(recipient.getRecipientUserId());
             }
-            deliveries.add(deliveryIssueService.issue(run, delivery, recipient, artifact));
+            if (d != null) {
+                deliveries.add(d);
+            }
         }
         return new ReportDeliveryResult(preview, deliveries);
     }
@@ -391,8 +412,8 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
         ReportRun run = findRun(delivery.getRunId(), tenantId);
         snapshotService.scopeSnapshotOf(run);
         ReportRecipientPreviewResult preview = recipientPreviewService.previewForRun(run);
-        if (run.getRecipientPreviewHash() != null
-                && !run.getRecipientPreviewHash().equals(preview.getPreviewHash())) {
+        String expectedPreviewHash = run.effectivePreviewHash();
+        if (expectedPreviewHash != null && !preview.matchesHash(expectedPreviewHash)) {
             throw BusinessException.of(403, "error.managementReport.recipientPreviewStale");
         }
         boolean stillAllowed = preview.getRecipients().stream().anyMatch(item ->
@@ -449,6 +470,22 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
                 reauthenticationGrant.issue(request, tenantId, userId, deliveryId, scopeHash);
             }
         });
+    }
+
+    /** 配布時に確認したpreviewを専用列へ記録し、生成時のpreview証拠を上書きせず保持する。 */
+    private void recordConfirmedPreview(ReportRun run, String tenantId,
+                                        ReportRecipientPreviewResult preview) {
+        String snapshotJson = recipientSnapshotJson(preview);
+        if (preview.getPreviewHash().equals(run.getConfirmedPreviewHash())
+                && snapshotJson.equals(run.getConfirmedRecipientSnapshotJson())) {
+            return;
+        }
+        runMapper.update(null, new UpdateWrapper<ReportRun>()
+                .eq("tenant_id", tenantId).eq("id", run.getId())
+                .set("confirmed_preview_hash", preview.getPreviewHash())
+                .set("confirmed_recipient_snapshot_json", snapshotJson));
+        run.setConfirmedPreviewHash(preview.getPreviewHash());
+        run.setConfirmedRecipientSnapshotJson(snapshotJson);
     }
 
     private void requirePreviewHash(String previewHash) {
@@ -623,10 +660,12 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
     }
 
     private void assertPreviewFresh(ReportRun run, ReportRecipientPreviewResult preview) {
-        if (run == null || run.getRecipientPreviewHash() == null || run.getRecipientPreviewHash().isBlank()
-                || preview == null || !run.getRecipientPreviewHash().equals(preview.getPreviewHash())
-                || run.getRecipientSnapshotJson() == null
-                || !run.getRecipientSnapshotJson().equals(recipientSnapshotJson(preview))) {
+        String expectedHash = run == null ? null : run.effectivePreviewHash();
+        String expectedSnapshot = run == null ? null : run.effectiveRecipientSnapshotJson();
+        if (run == null || expectedHash == null || expectedHash.isBlank()
+                || preview == null || !preview.matchesHash(expectedHash)
+                || expectedSnapshot == null
+                || !expectedSnapshot.equals(recipientSnapshotJson(preview))) {
             throw BusinessException.of(403, "error.managementReport.recipientPreviewStale");
         }
     }

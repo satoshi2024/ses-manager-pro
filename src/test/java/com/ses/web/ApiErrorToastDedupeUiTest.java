@@ -27,6 +27,8 @@ class ApiErrorToastDedupeUiTest {
         assertThat(common).contains("_lastErrorAt")
                 .contains("message === this._lastErrorMessage && now - this._lastErrorAt < 3000")
                 .contains("Date.now() - (SES.toast._lastErrorAt || 0) < 500");
+        // #383: 画面が dialog の中に理由を示す要求は、共通ハンドラのトーストを重ねない
+        assertThat(common).contains("this.sesErrorHandledByScreen === true");
     }
 
     @Test

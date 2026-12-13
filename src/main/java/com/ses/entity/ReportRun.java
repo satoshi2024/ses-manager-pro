@@ -35,6 +35,10 @@ public class ReportRun extends BaseEntity {
     private String recipientPreviewHash;
     /** 生成時点のrecipient ID・role・scope decisionの固定JSON。 */
     private String recipientSnapshotJson;
+    /** 配布時に操作者が確認したrecipient preview hash。生成時hashを上書きせず保持する。 */
+    private String confirmedPreviewHash;
+    /** 配布時に操作者が確認したrecipient ID・role・scope decisionの固定JSON。 */
+    private String confirmedRecipientSnapshotJson;
     private LocalDate periodFrom;
     private LocalDate periodTo;
     private String cutoffKind;
@@ -53,4 +57,16 @@ public class ReportRun extends BaseEntity {
 
     @Version
     private Integer version;
+
+    /** 配布時に確認したpreviewがあればそちらを、未配布なら生成時のpreview Hashを返す。 */
+    public String effectivePreviewHash() {
+        return (confirmedPreviewHash != null && !confirmedPreviewHash.isBlank())
+                ? confirmedPreviewHash : recipientPreviewHash;
+    }
+
+    /** 配布時に確認したsnapshotがあればそちらを、未配布なら生成時のsnapshot JSONを返す。 */
+    public String effectiveRecipientSnapshotJson() {
+        return (confirmedRecipientSnapshotJson != null && !confirmedRecipientSnapshotJson.isBlank())
+                ? confirmedRecipientSnapshotJson : recipientSnapshotJson;
+    }
 }

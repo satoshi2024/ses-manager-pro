@@ -14,10 +14,23 @@ import java.util.List;
  * @param ticketRef             外部 ticket 参照
  * @param acknowledgePurgeStop  DATA_ELEMENT のとき、その element の purge が解除の開放まで止まることの確認（true 必須）
  * @param unattributableChoices SUBJECT のとき、帰属できない element ごとの選択（全 element に1件ずつ。既定値なし）
+ * @param startAdditionalDataElementHolds SUBJECT のとき、{@code DATA_ELEMENT_HOLD} を選んだ未保全の element の
+ *                                        DATA_ELEMENT hold も同じ要求で開始するか（#394）。true のときは本人と追加分の
+ *                                        全てを検査してから開始し、検査で拒否されればどれも開始しない。
+ *                                        {@code acknowledgePurgeStop=true} が必須
  */
 public record PrivacyHoldStartRequest(String targetType, String subjectRef, String dataElementId, String reasonCode,
                                       String reasonText, String ticketRef, Boolean acknowledgePurgeStop,
-                                      List<ElementChoice> unattributableChoices) {
+                                      List<ElementChoice> unattributableChoices,
+                                      Boolean startAdditionalDataElementHolds) {
+
+    /** 追加の DATA_ELEMENT hold を開始しない従来の要求。 */
+    public PrivacyHoldStartRequest(String targetType, String subjectRef, String dataElementId, String reasonCode,
+                                   String reasonText, String ticketRef, Boolean acknowledgePurgeStop,
+                                   List<ElementChoice> unattributableChoices) {
+        this(targetType, subjectRef, dataElementId, reasonCode, reasonText, ticketRef, acknowledgePurgeStop,
+                unattributableChoices, null);
+    }
 
     /** 帰属できない element の選択（{@code DATA_ELEMENT_HOLD} / {@code ACCEPT_RISK}）。 */
     public record ElementChoice(String dataElementId, String choice) {

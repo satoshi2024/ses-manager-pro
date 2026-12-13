@@ -69,6 +69,7 @@ public class FeatureEnablementSettingChangeService {
     private final FeatureEnablementProperties properties;
     private final FeatureEnablementStateSource stateSource;
     private final FeatureEnablementCatalog catalog;
+    private final FeatureEnablementActorNames actorNames;
 
     public FeatureEnablementSettingChangeService(FeatureEnablementWriteSupport write,
                                                  FeatureEnablementActorPolicy actorPolicy,
@@ -76,7 +77,8 @@ public class FeatureEnablementSettingChangeService {
                                                  FeatureEnablementStateMapper stateMapper,
                                                  FeatureEnablementTenant tenant, FeatureEnablementProperties properties,
                                                  FeatureEnablementStateSource stateSource,
-                                                 FeatureEnablementCatalog catalog) {
+                                                 FeatureEnablementCatalog catalog,
+                                                 FeatureEnablementActorNames actorNames) {
         this.write = write;
         this.actorPolicy = actorPolicy;
         this.settingMapper = settingMapper;
@@ -85,6 +87,7 @@ public class FeatureEnablementSettingChangeService {
         this.properties = properties;
         this.stateSource = stateSource;
         this.catalog = catalog;
+        this.actorNames = actorNames;
     }
 
     /**
@@ -92,9 +95,12 @@ public class FeatureEnablementSettingChangeService {
      * （{@code source=database} のとき {@code true}。{@code source=properties}（dev の既定）では変えても portal は property の値のまま。
      * review rb-fe-b-656d71b8 の P3-5・FE-E02）。{@code kind} は値の種類（{@link FeatureEnablementSettingRules.Kind}）。{@code set} は設定済みか、
      * {@code restricted} は個人情報の機能の設定のため値を出さないか（個人情報の管理者だけが値を見て変えられる。ENT-FE-C3）。
+     * {@code changedByName} は最後に変えた管理者の表示名（#384。同じ tenant に見つからなければ null で、画面は不明と出す）、
+     * {@code changedByDeleted} はその利用者が削除済みか。
      */
     public record SettingView(String key, String kind, String value, int version, Long changedBy, LocalDateTime changedAt,
-                              String unitKey, boolean effective, boolean set, boolean restricted) {
+                              String unitKey, boolean effective, boolean set, boolean restricted,
+                              String changedByName, boolean changedByDeleted) {
     }
 
     /** 変える前の確認（正規化した値・変更前の値・向き）。 */
@@ -108,8 +114,12 @@ public class FeatureEnablementSettingChangeService {
                 .collect(Collectors.toMap(FeatureEnablementSetting::getSettingKey, Function.identity(), (a, b) -> a));
         List<SettingView> views = new ArrayList<>();
         boolean privacyAdmin = actorPolicy.isPrivacyAdmin(actor);
+        Map<Long, FeatureEnablementActorNames.ActorName> names = actorNames.resolve(tenant.tenantId(),
+                rows.values().stream().map(FeatureEnablementSetting::getChangedBy).toList());
         for (String key : FeatureEnablementSettingRules.keys()) {
-            views.add(view(key, rows.get(key), !privacyAdmin && privacySetting(key)));
+            FeatureEnablementSetting row = rows.get(key);
+            views.add(view(key, row, !privacyAdmin && privacySetting(key),
+                    row == null ? null : names.get(row.getChangedBy())));
         }
         return List.copyOf(views);
     }
@@ -203,17 +213,19 @@ public class FeatureEnablementSettingChangeService {
                         : new Object[]{label, noticeValue(settingKey, before), noticeValue(settingKey, after),
                         shorten(FeatureEnablementText.singleLine(reasonText), NOTICE_REASON_MAX)},
                 "FEATURE_ENABLEMENT:SETTING_CHANGED:" + settingKey + ":" + context.correlationId());
-        return view(settingKey, row, false);
+        return view(settingKey, row, false, actorNames.resolve(context.tenantId(), row.getChangedBy()));
     }
 
     // ---------------------------------------------------------------- helper
 
-    private SettingView view(String key, FeatureEnablementSetting row, boolean restricted) {
+    private SettingView view(String key, FeatureEnablementSetting row, boolean restricted,
+                             FeatureEnablementActorNames.ActorName changedBy) {
         String value = row == null ? null : row.getSettingValue();
         return new SettingView(key, FeatureEnablementSettingRules.kind(key).name(), restricted ? null : value, version(row),
                 row == null ? null : row.getChangedBy(), row == null ? null : row.getChangedAt(),
                 FeatureEnablementSettingRules.unitOf(key).name(), stateSource != null && stateSource.database(),
-                value != null && !value.isBlank(), restricted);
+                value != null && !value.isBlank(), restricted,
+                changedBy == null ? null : changedBy.name(), changedBy != null && changedBy.deleted());
     }
 
     /** 個人情報の機能の設定か（値は個人情報の管理者だけに見せる）。 */

@@ -83,7 +83,7 @@ class ImportCenterBrowserMTest {
         jobState.set("UPLOADED");
         uploadedHeaders.set(null);
         when(catalog.listSources(anyLong(), anyLong())).thenReturn(new ImportCatalogPage<>(1, 200, 1,
-                List.of(new ImportSourceView(SOURCE_ID, "legacy-crm", "合成の旧CRM", "ACTIVE", 1))));
+                List.of(new ImportSourceView(SOURCE_ID, "legacy-crm", "合成の旧CRM", "ACTIVE", 1, true))));
         when(catalog.listMappings(eq(SOURCE_ID), anyLong(), anyLong())).thenReturn(new ImportCatalogPage<>(1, 200, 1,
                 List.of(new ImportMappingView(MAPPING_ID, SOURCE_ID, "CUSTOMER", "ses-import-v1", 1, "0123456789ab",
                         Map.of("externalKey", "externalKey", "companyName", "companyName",

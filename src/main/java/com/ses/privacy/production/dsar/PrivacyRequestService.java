@@ -736,10 +736,14 @@ public class PrivacyRequestService {
         try {
             parsed = LocalDateTime.parse(raw.trim(), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
         } catch (DateTimeParseException e) {
-            throw invalid();
+            // 項目別の文言にする（#387。どの欄の何が悪いか分かるようにする）
+            throw BusinessException.of(400, "error.privacy.dsarReceivedAtInvalid");
         }
-        if (parsed.isAfter(now) || parsed.isBefore(now.minusDays(MAX_RECEIVED_AGE_DAYS))) {
-            throw invalid();
+        if (parsed.isAfter(now)) {
+            throw BusinessException.of(400, "error.privacy.dsarReceivedAtFuture");
+        }
+        if (parsed.isBefore(now.minusDays(MAX_RECEIVED_AGE_DAYS))) {
+            throw BusinessException.of(400, "error.privacy.dsarReceivedAtTooOld");
         }
         return parsed;
     }

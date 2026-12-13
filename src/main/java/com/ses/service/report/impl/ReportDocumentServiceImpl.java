@@ -196,7 +196,15 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
 
     private String sanitize(String value) {
         if (value == null) return "";
-        if (!value.isEmpty() && "=+-@\t".indexOf(value.charAt(0)) >= 0) return "'" + value;
+        // 先頭の空白・制御文字の後に数式記号が続く形も数式として解釈され得るため対象にする。
+        int index = 0;
+        while (index < value.length() && (value.charAt(index) == ' ' || value.charAt(index) == '\t'
+                || value.charAt(index) == '\r' || value.charAt(index) == '\n')) {
+            index++;
+        }
+        if (index < value.length() && "=+-@|%".indexOf(value.charAt(index)) >= 0) {
+            return "'" + value;
+        }
         return value;
     }
 

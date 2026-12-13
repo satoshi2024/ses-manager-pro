@@ -14,5 +14,6 @@ public record CertificationLearningGapTrainingDto(
         Long enrollmentId,
         String enrollmentStatus,
         String courseName,
-        LocalDate completedOn) {
+        LocalDate completedOn,
+        Integer version) {
 }

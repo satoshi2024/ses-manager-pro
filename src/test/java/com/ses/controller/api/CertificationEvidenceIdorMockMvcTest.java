@@ -77,7 +77,7 @@ class CertificationEvidenceIdorMockMvcTest {
                         new CertificationLearningGapApiController(
                                 queryService, trainingApprovalService, evidenceAccessService, aiService,
                                 certificationMasterService, engineerCertificationService,
-                                trainingCourseMasterService))
+                                trainingCourseMasterService, org.mockito.Mockito.mock(org.springframework.context.MessageSource.class)))
                 .setMessageConverters(ProductionHttpMessageConverters.server())
                 .setControllerAdvice(handler).build();
         documentsMvc = MockMvcBuilders.standaloneSetup(

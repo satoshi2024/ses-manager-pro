@@ -539,21 +539,22 @@ public class PrivacyHoldReleaseService {
         if (holdId == null || !PrivacyHoldPartitions.HOLD_ID.matcher(holdId).matches() || request == null) {
             throw invalid();
         }
+        // 項目別の文言にする（#393）
         String reasonCode = request.reasonCode();
         if (reasonCode == null || !REASON_CODE.matcher(reasonCode).matches()
                 || PrivacyHoldService.RECONCILED.equals(reasonCode)) {
-            throw invalid();
+            throw BusinessException.of(400, "error.privacy.holdInvalidReasonCode");
         }
         String ticketRef = request.ticketRef();
         if (ticketRef == null || !TICKET_REF.matcher(ticketRef).matches()
                 || PrivacyHoldService.RECONCILED.equals(ticketRef)) {
-            throw invalid();
+            throw BusinessException.of(400, "error.privacy.holdInvalidTicketRef");
         }
         String reasonText = request.reasonText();
         // 対になっていない surrogate は Java と画面（Web Crypto）で正規形の byte 列が一致しないため受け付けない（delta review P3-1）
         if (!StringUtils.hasText(reasonText) || reasonText.length() > PrivacyHoldService.MAX_REASON_TEXT_LENGTH
                 || !HoldReleaseBinding.isWellFormed(reasonText)) {
-            throw invalid();
+            throw BusinessException.of(400, "error.privacy.holdInvalidReasonText");
         }
         PrivacyHoldReleaseRequest.Binding binding = request.binding();
         if (binding == null || binding.commandId() == null
