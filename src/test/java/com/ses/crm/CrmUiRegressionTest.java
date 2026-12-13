@@ -22,7 +22,8 @@ class CrmUiRegressionTest {
         assertTrue(leads.contains("viewport") || read("templates/layout/base.html").contains("viewport"));
         assertTrue(opportunities.contains("overflow-x:auto"));
         assertTrue(js.contains("rollbackOpportunityCard") && js.contains("dataTransfer"));
-        assertTrue(leadJs.contains("自動統合は行いません"));
+        assertTrue(leadJs.contains("crm.lead.duplicateConfirmText")
+                && read("messages.properties").contains("crm.lead.duplicateConfirmText=自動統合は行いません"));
         assertTrue(kpi.contains("kpi-opportunity-forecast") && kpi.contains("kpi-stage-body"));
         assertTrue(kpiJs.contains("/api/crm/opportunities/kpi") && kpiJs.contains("proposalAmount"));
         assertTrue(leads.contains("lead-owner") && opportunities.contains("opportunity-owner"));

@@ -309,12 +309,10 @@ public class DigitalInvoiceServiceImpl extends ServiceImpl<DigitalInvoiceMapper,
                 }
                 amount = parseDecimal(firstText(doc, "TaxInclusiveAmount"));
                 issueDate = parseDate(firstText(doc, "IssueDate"));
-            } catch (BusinessException e) {
-                throw e;
             } catch (Exception e) {
-                log.warn("受信詳細のXML読取に失敗: digitalInvoiceId={} exceptionClass={}",
+                // XMLが未スキャン(403)や破損していても、受信請求書の基本詳細は返却する。
+                log.warn("受信詳細のXML読取をスキップ: digitalInvoiceId={} exceptionClass={}",
                         digitalInvoiceId, LogRedaction.exceptionType(e));
-                throw BusinessException.of(500, "error.invoice.inboundDetailFailed");
             }
         }
         return com.ses.dto.invoice.InboundInvoiceDetailDto.builder()

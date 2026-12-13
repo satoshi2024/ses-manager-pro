@@ -931,11 +931,12 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
     @Override
     // 登録（registerReceived）はNOT_SUPPORTED＋REQUIRES_NEWで独立コミットされるため、
-    // 呼出元の外枠transaction（REPEATABLE READ snapshot）内では新規文書行が見えず
-    // 初回だけ404になる（#411）。確定も新規transactionで現在値を読んで行う。
-    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    // 呼出元の外枠transaction（REPEATABLE READ snapshot）内では通常のSELECTだと新規文書行が見えず
+    // 初回だけ404になる（#411）。REQUIRES_NEWにはせず（外枠のロールバックやロック競合を避けるため）、
+    // FOR UPDATEのcurrent readで最新行を読んで確定する。
+    @Transactional(rollbackFor = Exception.class)
     public void confirm(Long documentId) {
-        Document doc = getDocumentOrThrow(documentId);
+        Document doc = getDocumentForUpdateOrThrow(documentId);
         if (!"DRAFT".equals(doc.getStatus())) {
             throw BusinessException.of(400, "error.document.notDraft");
         }
@@ -999,6 +1000,19 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     // ----------------------------------------------------------------
     // 内部ユーティリティ
     // ----------------------------------------------------------------
+
+    private Document getDocumentForUpdateOrThrow(Long documentId) {
+        String tenantId = currentTenant(null);
+        Document doc = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
+                .eq(Document::getId, documentId)
+                .eq(Document::getTenantId, tenantId)
+                .last("FOR UPDATE"));
+        if (doc == null) {
+            throw BusinessException.of(404, "error.document.notFound");
+        }
+        assertDigitalInvoiceDocumentAccess(doc);
+        return doc;
+    }
 
     private Document getDocumentOrThrow(Long documentId) {
         String tenantId = currentTenant(null);

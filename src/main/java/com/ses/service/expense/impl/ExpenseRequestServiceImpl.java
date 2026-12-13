@@ -249,25 +249,38 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
             throw BusinessException.of(400, "error.file.empty");
         }
         validateReceiptFileType(originalName, contentType);
+        byte[] bytes;
+        try {
+            bytes = content.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw BusinessException.of(500, "error.file.readFailed");
+        }
+        if (bytes.length == 0) {
+            throw BusinessException.of(400, "error.file.empty");
+        }
         // 文書台帳へ登録（scan fail-closed: CLEAN以外はregisterReceivedが拒否）。
-        // 再添付は差し替えとして新しい文書を登録する。businessKeyは同じでも
-        // versionDiscriminatorを毎回変えないと冪等ヒットで旧ファイルが返り差し替えられない（#474）。
-        // 旧文書は台帳の資産として残し、receipt_document_idだけを新しい文書へ切り替える。
+        // 内容のSHA-256をversionDiscriminatorに含めることで、楽観ロック409や二重送信による
+        // 同一ファイル再送を冪等に収束させ、孤児文書の増殖を防ぐ（#411と同様）。
         // ※ リンクはDocumentLinkCommandServiceで作る（文書行のX lock → insert（一意keyの重複は既存linkとして照合）→ 証跡利用可否epochの増分。
         //   一意keyの既存linkは再作成しないため冪等。NF01 F3）。
-        Document document = documentService.registerReceived(DocumentRegisterRequest.builder()
-                .documentType("RECEIPT")
-                .title("経費領収書 EX-" + id)
-                .sourceType("RECEIVED")
-                .direction("INCOMING")
-                .counterpartyType("INTERNAL")
-                .transactionDate(expense.getExpenseDate())
-                .amount(expense.getAmount())
-                .businessKey("EXPENSE_RECEIPT:" + id)
-                .versionDiscriminator("receipt-" + java.util.UUID.randomUUID())
-                .originalName(originalName)
-                .contentType(contentType)
-                .build(), content);
+        Document document;
+        try (java.io.InputStream is = new java.io.ByteArrayInputStream(bytes)) {
+            document = documentService.registerReceived(DocumentRegisterRequest.builder()
+                    .documentType("RECEIPT")
+                    .title("経費領収書 EX-" + id)
+                    .sourceType("RECEIVED")
+                    .direction("INCOMING")
+                    .counterpartyType("INTERNAL")
+                    .transactionDate(expense.getExpenseDate())
+                    .amount(expense.getAmount())
+                    .businessKey("EXPENSE_RECEIPT:" + id)
+                    .versionDiscriminator("1:" + com.ses.service.impl.DocumentServiceImpl.computeSha256(bytes))
+                    .originalName(originalName)
+                    .contentType(contentType)
+                    .build(), is);
+        } catch (java.io.IOException e) {
+            throw BusinessException.of(500, "error.file.saveFailed");
+        }
         // FileScopeValidationServiceのRECEIPT規則（本人/管理者/マネージャー配下のみ）は
         // ENGINEERリンクから要員を解決するため、領収書には必ずENGINEERリンクを付ける。
         insertDocumentLink(document, "ENGINEER", expense.getEngineerId());

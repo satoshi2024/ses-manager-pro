@@ -155,6 +155,7 @@ class DigitalInvoiceLogRedactionRegressionTest {
         TenantTestSecurity.bind("default");
         TenantTestSecurity.ensureLegalEntity(jdbcTemplate, 1L);
         registerInboundParticipants("nf09-log-receiver", "nf09-log-supplier");
+        when(digitalInvoiceProvider.isConfigured()).thenReturn(true);
         appender = new ListAppender<>();
         appender.start();
 

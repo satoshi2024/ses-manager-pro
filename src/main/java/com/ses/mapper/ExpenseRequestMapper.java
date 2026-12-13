@@ -101,6 +101,7 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                 SELECT 1 FROM t_approval_request ar
                  WHERE ar.id = er.approval_request_id
                    AND ar.tenant_id = #{tenantId}
+                   AND ar.deleted_flag = 0
                    AND ar.status = #{status}
               )
             </when>
@@ -110,6 +111,7 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                 SELECT 1 FROM t_approval_request ar
                  WHERE ar.id = er.approval_request_id
                    AND ar.tenant_id = #{tenantId}
+                   AND ar.deleted_flag = 0
                    AND ar.status IN ('returned', 'conflict')
               )
             </when>

@@ -241,7 +241,7 @@ public class LeaveServiceImpl implements LeaveService {
             throw BusinessException.of(400, "error.leave.notWithdrawable");
         }
         if (comment != null && comment.trim().length() > 500) {
-            throw BusinessException.of(400, "error.leave.reasonRequired");
+            throw BusinessException.of(400, "error.leave.commentTooLong");
         }
         if (leave.getApprovalRequestId() == null) {
             throw BusinessException.of(400, "error.leave.notWithdrawable");

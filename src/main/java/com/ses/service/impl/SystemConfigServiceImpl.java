@@ -298,6 +298,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                 } catch (NumberFormatException e) {
                     throw com.ses.common.exception.BusinessException.of(400, "error.config.invalidValue");
                 }
+            } else {
+                validateStringFormat(key, value);
             }
         }
 
@@ -418,6 +420,53 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             values.put(key, row == null ? null : row.getConfigValue());
         }
         return values;
+    }
+
+    private static void validateStringFormat(String key, String value) {
+        if ("renewal.escalation-days".equals(key)) {
+            String[] parts = value.split(",");
+            boolean hasStage = false;
+            for (String part : parts) {
+                String trimmed = part.trim();
+                if (trimmed.isEmpty()) {
+                    throw BusinessException.of(400, "error.config.invalidValue");
+                }
+                String[] kv = trimmed.split(":", 2);
+                if (kv.length != 2 || kv[1].trim().isEmpty()) {
+                    throw BusinessException.of(400, "error.config.invalidValue");
+                }
+                try {
+                    int days = Integer.parseInt(kv[0].trim());
+                    if (days < 0) {
+                        throw BusinessException.of(400, "error.config.invalidValue");
+                    }
+                } catch (NumberFormatException e) {
+                    throw BusinessException.of(400, "error.config.invalidValue");
+                }
+                hasStage = true;
+            }
+            if (!hasStage) {
+                throw BusinessException.of(400, "error.config.invalidValue");
+            }
+        } else if ("accounting.timezone".equals(key) || key.startsWith("accounting.timezone.")) {
+            try {
+                java.time.ZoneId.of(value.trim());
+            } catch (java.time.DateTimeException e) {
+                throw BusinessException.of(400, "error.config.invalidValue");
+            }
+        } else if ("skillsheet.templates".equals(key)) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode node =
+                        new com.fasterxml.jackson.databind.ObjectMapper().readTree(value);
+                if (node == null || !node.isArray()) {
+                    throw BusinessException.of(400, "error.config.invalidValue");
+                }
+            } catch (BusinessException e) {
+                throw e;
+            } catch (Exception e) {
+                throw BusinessException.of(400, "error.config.invalidValue");
+            }
+        }
     }
 
     private static ConfigSchema requireSchema(String key) {
