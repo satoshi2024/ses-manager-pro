@@ -63,7 +63,20 @@ class LifecycleScreenFixesJsTest {
                     'lifecycle.my.waitingPredecessor': '先行タスクの完了待ち',
                     'lifecycle.reassign.placeholder': '担当者を選択してください',
                     'lifecycle.reassign.empty': '選択できる担当者がいません',
-                    'lifecycle.dual.label.internalStaff': '社内の担当者'
+                    'lifecycle.dual.label.internalStaff': '社内の担当者',
+                    'lifecycle.event.type.CASE_CREATED': '案件起票',
+                    'lifecycle.event.type.TASK_REASSIGNED': '担当変更',
+                    'lifecycle.event.actorType.SYSTEM': 'システム',
+                    'lifecycle.event.source.MANUAL_API': '画面操作',
+                    'lifecycle.event.source.SCHEDULER_POLL': '自動処理',
+                    'lifecycle.event.detail.caseNo': '案件番号',
+                    'lifecycle.event.detail.templateVersion': 'テンプレート版',
+                    'lifecycle.event.detail.reason': '理由',
+                    'lifecycle.event.state.ACTIVE': '進行中',
+                    'lifecycle.event.state.PENDING': '未着手',
+                    'lifecycle.event.state.IN_PROGRESS': '進行中',
+                    'lifecycle.event.type.TASK_STARTED': 'タスク着手',
+                    'lifecycle.event.detail.autoPromoted': '自動昇格'
                 };
                 global.window = { location: { search: '' } };
                 global.document = {
@@ -165,6 +178,35 @@ class LifecycleScreenFixesJsTest {
                 decisionSection = {};
                 assert.strictEqual(SES.lifecycleDual.personLabel('', 22), 'ユーザーID 22');
                 assert.strictEqual(SES.lifecycleDual.personLabel(null, null), '-');
+                // #349: イベント台帳は内部コード・内部IDではなく表示名・氏名・項目名付き詳細を出す
+                SES.lifecycle.renderEvents([
+                    { occurredAt: '2026-12-13T10:00:00', eventType: 'CASE_CREATED', actorName: '管理者一郎',
+                      actorRoleSnapshot: '管理者', actorType: 'HUMAN', confirmationSource: 'MANUAL_API',
+                      actorUserId: 2, afterState: 'ACTIVE',
+                      detailsJson: '{"caseNo":"LC-202612-0001","templateVersion":1}' },
+                    { occurredAt: '2026-12-13T11:00:00', eventType: 'TASK_REASSIGNED', actorName: '人事花子',
+                      actorType: 'HUMAN', confirmationSource: 'MANUAL_API', taskName: '貸与PC準備',
+                      beforeState: '2', afterState: '5', beforeStateLabel: '管理者一郎', afterStateLabel: '営業次郎',
+                      detailsJson: '{"reason":"担当交代","approvalRequestId":99}' },
+                    { occurredAt: '2026-12-13T12:00:00', eventType: 'TASK_STARTED', actorName: null,
+                      actorType: 'SYSTEM', confirmationSource: 'SCHEDULER_POLL',
+                      beforeState: 'PENDING', afterState: 'IN_PROGRESS', detailsJson: '{"autoPromoted":true}' }]);
+                const events = el('eventsTableBody').innerHTML;
+                assert.ok(events.includes('案件起票') && events.includes('担当変更'), 'event type labels: ' + events);
+                assert.ok(events.includes('管理者一郎（管理者） / 画面操作'), 'actor name: ' + events);
+                assert.ok(events.includes('システム / 自動処理'), 'system actor: ' + events);
+                assert.ok(events.includes('管理者一郎') && events.includes('営業次郎'), 'reassigned names');
+                assert.ok(events.includes('案件番号: LC-202612-0001 / テンプレート版: 1'), 'details labels');
+                assert.ok(events.includes('理由: 担当交代'), 'reason label');
+                assert.ok(!events.includes('CASE_CREATED') && !events.includes('MANUAL_API')
+                    && !events.includes('User#') && !events.includes('2 →') && !events.includes('approvalRequestId'),
+                    'no internal codes/ids: ' + events);
+                // #351: 自担当タスクは案件番号・対象要員で識別できる
+                SES.lifecycle.renderMyTasks([{ id: 41, caseId: 9, caseNo: 'LC-202612-0009', engineerName: '要員三郎',
+                    taskCode: 'STEP_1', taskName: '貸与資産確認・手配', dueDate: '2026-12-20',
+                    isBlocking: 1, status: 'IN_PROGRESS' }]);
+                const myTasks = el('myTasksTableBody').innerHTML;
+                assert.ok(myTasks.includes('LC-202612-0009') && myTasks.includes('要員三郎'), 'case/engineer: ' + myTasks);
                 console.log('OK');
                 """;
         Path dir = Files.createTempDirectory("lifecycle-screen-js");

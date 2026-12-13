@@ -416,6 +416,11 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         }
 
         Map<Long, LifecycleTask> taskMapById = allTasks.stream().collect(Collectors.toMap(LifecycleTask::getId, t -> t));
+        // 順序列（#347）: タスクインスタンスは並び順を持たないため、案件が参照する版のテンプレート定義から引く
+        Map<String, Integer> stepOrderByTaskCode = templateTaskMapper.selectByTemplateId(lcCase.getTemplateId()).stream()
+                .filter(t -> t.getSortOrder() != null)
+                .collect(Collectors.toMap(LifecycleTemplateTask::getTaskCode, LifecycleTemplateTask::getSortOrder,
+                        (left, right) -> left));
 
         int total = 0;
         int completed = 0;
@@ -456,6 +461,7 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                     .caseId(task.getCaseId())
                     .taskCode(task.getTaskCode())
                     .taskName(task.getTaskName())
+                    .stepOrder(stepOrderByTaskCode.get(task.getTaskCode()))
                     .description(task.getDescription())
                     .dueDate(task.getDueDate())
                     .assigneeUserId(task.getAssigneeUserId())
@@ -496,7 +502,7 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .filter(entry -> entry.getValue() != null)
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (left, right) -> left));
         List<LifecycleEventDto> eventDtos = allEvents.stream()
-                .map(event -> toEventDto(event, taskMapById, eventActorMap))
+                .map(event -> toEventDto(event, taskMapById, eventActorMap, tenantId))
                 .collect(Collectors.toList());
 
         int progressPercent = total > 0 ? (int) Math.round(((double) completed / total) * 100) : 0;
@@ -537,7 +543,8 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
 
     private LifecycleEventDto toEventDto(LifecycleEvent event,
                                          Map<Long, LifecycleTask> taskMapById,
-                                         Map<Long, SysUser> eventActorMap) {
+                                         Map<Long, SysUser> eventActorMap,
+                                         String tenantId) {
         ActorType actorType = parseActorType(event.getActorType());
         ConfirmationSource source = parseConfirmationSource(event.getConfirmationSource());
         if (actorType == null && source == null
@@ -564,6 +571,13 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         }
 
         SysUser actor = actorType == ActorType.HUMAN ? eventActorMap.get(event.getActorUserId()) : null;
+        // 担当変更の状態遷移は新旧担当者の内部IDで保存されているため、表示名へ解決する（#349。他tenantの利用者は出さない）
+        String beforeStateLabel = null;
+        String afterStateLabel = null;
+        if ("TASK_REASSIGNED".equals(event.getEventType())) {
+            beforeStateLabel = assigneeLabel(event.getBeforeState(), tenantId);
+            afterStateLabel = assigneeLabel(event.getAfterState(), tenantId);
+        }
         return LifecycleEventDto.builder()
                 .id(event.getId())
                 .caseId(event.getCaseId())
@@ -578,9 +592,30 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .confirmationSource(source.name())
                 .beforeState(event.getBeforeState())
                 .afterState(event.getAfterState())
+                .beforeStateLabel(beforeStateLabel)
+                .afterStateLabel(afterStateLabel)
                 .detailsJson(event.getDetailsJson())
                 .occurredAt(event.getOccurredAt())
                 .build();
+    }
+
+    /** 担当変更イベントの前後値（利用者ID文字列）を表示名へ解決する。解決できなければ null（画面は「-」）。 */
+    private String assigneeLabel(String userIdValue, String tenantId) {
+        if (userIdValue == null || userIdValue.isBlank() || "null".equals(userIdValue)) {
+            return null;
+        }
+        Long userId;
+        try {
+            userId = Long.valueOf(userIdValue.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+        SysUser user = sysUserMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getId, userId).eq(SysUser::getTenantId, tenantId));
+        if (user == null) {
+            return null;
+        }
+        return user.getRealName() != null ? user.getRealName() : user.getUsername();
     }
 
     private ActorType parseActorType(String value) {

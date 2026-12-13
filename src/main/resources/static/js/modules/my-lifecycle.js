@@ -153,6 +153,7 @@ SES.myLifecycle = {
             evidenceType = buttonOrTaskId.dataset.evidenceType;
         }
         document.getElementById('myTaskId').value = taskId;
+        document.getElementById('myEvidenceType').value = evidenceType || 'NONE';
         document.getElementById('myTaskTitleLabel').textContent = taskName;
         document.getElementById('myTaskDescLabel').textContent = desc || '';
         document.getElementById('myCompletionComment').value = '';
@@ -226,9 +227,19 @@ SES.myLifecycle = {
         };
     },
 
+    /** 証跡種別「コメント」は完了コメント必須（#346。サーバー側でも同じ検査をする）。 */
+    commentEvidenceMissing: function(evidenceTypeInputId, comment) {
+        const input = document.getElementById(evidenceTypeInputId);
+        return Boolean(input) && input.value === 'COMMENT' && !(comment || '').trim();
+    },
+
     submitComplete: async function() {
         const taskId = document.getElementById('myTaskId').value;
         const comment = document.getElementById('myCompletionComment').value;
+        if (this.commentEvidenceMissing('myEvidenceType', comment)) {
+            SES.toast.warning(SES.i18n.t('lifecycle.complete.commentRequired'));
+            return;
+        }
         const evidence = this.evidencePayload('myDocumentId', 'myDocumentVersionId');
         if (!evidence) return;
 
@@ -336,7 +347,7 @@ SES.myLifecycle = {
 
             html += `
                 <tr>
-                    <td class="ps-4 text-muted">${t.stepOrder || '-'}</td>
+                    <td class="ps-4 text-muted">${t.stepOrder == null ? '-' : t.stepOrder}</td>
                     <td>
                         <div class="fw-bold text-light">${SES.escapeHtml(t.taskName)}</div>
                         <div class="text-muted small">${SES.escapeHtml(t.description || '')}</div>
@@ -379,6 +390,7 @@ SES.myLifecycle = {
             evidenceType = buttonOrTaskId.dataset.evidenceType;
         }
         document.getElementById('myDetailTaskId').value = taskId;
+        document.getElementById('myDetailEvidenceType').value = evidenceType || 'NONE';
         document.getElementById('myDetailCompletionComment').value = '';
         document.getElementById('myDetailDocumentId').value = '';
         this.resetEvidenceVersions('myDetailDocumentVersionId');
@@ -394,6 +406,10 @@ SES.myLifecycle = {
     submitDetailComplete: async function() {
         const taskId = document.getElementById('myDetailTaskId').value;
         const comment = document.getElementById('myDetailCompletionComment').value;
+        if (this.commentEvidenceMissing('myDetailEvidenceType', comment)) {
+            SES.toast.warning(SES.i18n.t('lifecycle.complete.commentRequired'));
+            return;
+        }
         const evidence = this.evidencePayload('myDetailDocumentId', 'myDetailDocumentVersionId');
         if (!evidence) return;
 

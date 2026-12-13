@@ -308,6 +308,126 @@ class ServiceRequestServiceImplTest {
     }
 
     @Test
+    @DisplayName("再オープン後の顧客公開返信で新ラウンドの初回応答が記録されること (#335)")
+    void reopenedRoundRecordsFirstResponseOnPortalVisibleReply() {
+        ServiceRequest created = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId())
+                .category("SYSTEM")
+                .priority("P0")
+                .subject("再オープン初回応答テスト")
+                .description("再オープン後の初回応答記録")
+                .build(), 100L, false, null);
+        Long reqId = created.getId();
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("IN_PROGRESS").version(0).build(),
+                100L, "INTERNAL_USER", "管理者");
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("RESOLVED").version(1).build(),
+                100L, "INTERNAL_USER", "管理者");
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("REOPENED").reason("再発").version(2).build(),
+                100L, "INTERNAL_USER", "管理者");
+
+        ServiceRequestDto reopened = serviceRequestService.getInternalDetail(reqId);
+        assertEquals(2, reopened.getCurrentSlaClock().getRoundNo());
+        assertNull(reopened.getCurrentSlaClock().getFirstRespondedAt(), "再オープン直後は未応答");
+        assertNotNull(reopened.getFirstResponseAt(), "本体には1回目ラウンドの初回応答が残る");
+
+        // 社内限定メモでは初回応答にしない。
+        serviceRequestService.addComment(reqId,
+                ServiceCommentCreateRequest.builder().commentText("社内メモ").visibility("INTERNAL").build(),
+                100L, "INTERNAL_USER", "管理者", false);
+        assertNull(serviceRequestService.getInternalDetail(reqId).getCurrentSlaClock().getFirstRespondedAt());
+
+        // 顧客公開返信で2回目ラウンドの初回応答が記録される。
+        serviceRequestService.addComment(reqId,
+                ServiceCommentCreateRequest.builder().commentText("再オープン後の顧客向け返信")
+                        .visibility("PORTAL_VISIBLE").build(),
+                100L, "INTERNAL_USER", "管理者", false);
+        ServiceRequestDto after = serviceRequestService.getInternalDetail(reqId);
+        assertNotNull(after.getCurrentSlaClock().getFirstRespondedAt(),
+                "2回目ラウンドの初回応答が記録されること");
+        assertEquals(reopened.getFirstResponseAt(), after.getFirstResponseAt(),
+                "本体の初回応答日時は1回目のまま上書きしない");
+    }
+
+    @Test
+    @DisplayName("詳細に状態変更履歴と変更理由メモが含まれること (#336)")
+    void detailIncludesStateEventHistoryWithReason() {
+        ServiceRequest created = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId())
+                .category("OTHER")
+                .priority("P2")
+                .subject("履歴表示テスト")
+                .description("変更理由の表示確認")
+                .build(), 100L, false, null);
+        Long reqId = created.getId();
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("IN_PROGRESS")
+                        .reason("担当を割り当てて着手").version(0).build(),
+                100L, "INTERNAL_USER", "管理者");
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("WAITING_CUSTOMER")
+                        .reason("QA9-顧客に確認中").version(1).build(),
+                100L, "INTERNAL_USER", "管理者");
+
+        ServiceRequestDto detail = serviceRequestService.getInternalDetail(reqId);
+
+        assertEquals(3, detail.getStateEvents().size(), "起票+変更2件");
+        assertNull(detail.getStateEvents().get(0).getFromStatus());
+        assertEquals("RECEIVED", detail.getStateEvents().get(0).getToStatus());
+        assertEquals("IN_PROGRESS", detail.getStateEvents().get(2).getFromStatus());
+        assertEquals("WAITING_CUSTOMER", detail.getStateEvents().get(2).getToStatus());
+        assertEquals("QA9-顧客に確認中", detail.getStateEvents().get(2).getReason());
+        assertEquals("管理者", detail.getStateEvents().get(2).getActorName());
+        assertNotNull(detail.getStateEvents().get(2).getCreatedAt());
+        // 一覧では履歴を読まない（行ごとのquery回避）。
+        assertTrue(serviceRequestService.searchInternalRequests(1, 10, null, null, null, null, testCustomer.getId())
+                .getRecords().stream().allMatch(r -> r.getStateEvents() == null || r.getStateEvents().isEmpty()));
+    }
+
+    @Test
+    @DisplayName("担当者だけの部分更新で他の項目を消さず、明示nullで未割当に戻せること (#333)")
+    void partialUpdateAssignsOwnerWithoutWipingOtherFields() throws Exception {
+        SysUser ownerA = SysUser.builder().username("owner_a_333").password("pass123")
+                .realName("担当A").role("営業").status(1).build();
+        sysUserMapper.insert(ownerA);
+        SysUser ownerB = SysUser.builder().username("owner_b_333").password("pass123")
+                .realName("担当B").role("マネージャー").status(1).build();
+        sysUserMapper.insert(ownerB);
+        ServiceRequest created = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId()).category("CONTRACT").priority("P1")
+                .subject("部分更新テスト").description("本文は保持される").ownerUserId(ownerA.getId())
+                .build(), 100L, false, null);
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+        serviceRequestService.updateRequest(created.getId(), mapper.readValue(
+                "{\"ownerUserId\":" + ownerB.getId() + ",\"version\":0}", ServiceRequestUpdateRequest.class));
+        ServiceRequestDto afterAssign = serviceRequestService.getInternalDetail(created.getId());
+        assertEquals(ownerB.getId(), afterAssign.getOwnerUserId());
+        assertEquals("担当B", afterAssign.getOwnerUserName());
+        assertEquals("部分更新テスト", afterAssign.getSubject(), "未送信の件名を消さない");
+        assertEquals("本文は保持される", afterAssign.getDescription());
+        assertEquals("CONTRACT", afterAssign.getCategory());
+        assertEquals("P1", afterAssign.getPriority());
+
+        serviceRequestService.updateRequest(created.getId(), mapper.readValue(
+                "{\"subject\":\"新しい件名\",\"version\":1}", ServiceRequestUpdateRequest.class));
+        ServiceRequestDto afterSubject = serviceRequestService.getInternalDetail(created.getId());
+        assertEquals("新しい件名", afterSubject.getSubject());
+        assertEquals(ownerB.getId(), afterSubject.getOwnerUserId(), "未送信の担当者を消さない");
+
+        serviceRequestService.updateRequest(created.getId(), mapper.readValue(
+                "{\"ownerUserId\":null,\"version\":2}", ServiceRequestUpdateRequest.class));
+        assertNull(serviceRequestService.getInternalDetail(created.getId()).getOwnerUserId());
+
+        BusinessException blank = assertThrows(BusinessException.class, () ->
+                serviceRequestService.updateRequest(created.getId(), mapper.readValue(
+                        "{\"subject\":\"  \",\"version\":3}", ServiceRequestUpdateRequest.class)));
+        assertEquals(400, blank.getCode());
+    }
+
+    @Test
     @DisplayName("内部メモ（INTERNAL）がポータルDTOから完全に除外されること")
     void testCommentVisibilitySeparation() {
         ServiceRequestCreateRequest req = ServiceRequestCreateRequest.builder()

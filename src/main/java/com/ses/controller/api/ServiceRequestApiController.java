@@ -54,6 +54,7 @@ public class ServiceRequestApiController {
     private final AccountingTimezoneResolver timezoneResolver;
     private final Clock clock;
     private final com.ses.service.servicedesk.ServiceRequestAttachmentService attachmentService;
+    private final com.ses.mapper.SysUserMapper sysUserMapper;
 
     /**
      * 問い合わせ一覧検索（ページネーション・DataScope適用）
@@ -82,6 +83,26 @@ public class ServiceRequestApiController {
     public ApiResult<ServiceRequestDto> get(@PathVariable Long id) {
         ServiceRequestDto dto = serviceRequestService.getInternalDetail(id);
         return ApiResult.success(dto);
+    }
+
+    /**
+     * 担当者候補（#333）。担当に設定できるのは自tenantの有効な管理者・営業・マネージャーだけ
+     * （{@code validateOwnerUser} と同じ条件）なので、候補もその範囲に限る。
+     * 組織scopeで絞る汎用の候補APIでは、設定可能な担当者が候補に出ないことがあるため専用にする。
+     */
+    @GetMapping("/owner-options")
+    public ApiResult<List<com.ses.dto.organization.AssignableUserDto>> ownerOptions() {
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        List<com.ses.dto.organization.AssignableUserDto> options = new java.util.ArrayList<>();
+        for (String role : List.of("管理者", "営業", "マネージャー")) {
+            sysUserMapper.selectActiveByRoleAndTenant(role, tenantId).forEach(user ->
+                    options.add(new com.ses.dto.organization.AssignableUserDto(
+                            user.getId(), user.getUsername(), user.getRealName(), user.getRole())));
+        }
+        options.sort(java.util.Comparator.comparing(
+                com.ses.dto.organization.AssignableUserDto::realName,
+                java.util.Comparator.nullsLast(String::compareTo)));
+        return ApiResult.success(options);
     }
 
     /**

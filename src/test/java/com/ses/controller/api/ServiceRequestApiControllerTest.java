@@ -12,6 +12,7 @@ import com.ses.config.LoginUser;
 import com.ses.mapper.CustomerMapper;
 import com.ses.service.servicedesk.ServiceRequestService;
 import com.ses.mapper.ServiceRequestMapper;
+import com.ses.mapper.SysUserMapper;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -63,6 +64,9 @@ public class ServiceRequestApiControllerTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private SysUserMapper sysUserMapper;
+
     private Customer testCustomer;
     private ServiceRequest testRequest;
 
@@ -100,6 +104,39 @@ public class ServiceRequestApiControllerTest {
     @org.junit.jupiter.api.AfterEach
     void clearTenantContext() {
         AccountingTenantContextHolder.clear();
+    }
+
+    @Test
+    @DisplayName("GET /api/service-desk/requests/owner-options - 設定可能な担当者だけを返すこと (#333)")
+    void ownerOptionsReturnsOnlyAssignableUsersInTenant() throws Exception {
+        insertUser("owner_sales_333", "営業担当333", "営業", 1, "tenant-a");
+        insertUser("owner_mgr_333", "管理担当333", "マネージャー", 1, "tenant-a");
+        insertUser("owner_hr_333", "人事333", "HR", 1, "tenant-a");
+        insertUser("owner_inactive_333", "無効営業333", "営業", 0, "tenant-a");
+        insertUser("owner_foreign_333", "他tenant営業333", "営業", 1, "tenant-b");
+
+        String body = mockMvc.perform(get("/api/service-desk/requests/owner-options")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+
+        org.junit.jupiter.api.Assertions.assertTrue(body.contains("営業担当333"), body);
+        org.junit.jupiter.api.Assertions.assertTrue(body.contains("管理担当333"), body);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("人事333"), body);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("無効営業333"), body);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("他tenant営業333"), body);
+    }
+
+    private void insertUser(String username, String realName, String role, int status, String tenantId) {
+        SysUser user = new SysUser();
+        user.setUsername(username);
+        user.setPassword("pass123");
+        user.setRealName(realName);
+        user.setRole(role);
+        user.setStatus(status);
+        user.setTenantId(tenantId);
+        sysUserMapper.insert(user);
     }
 
     @Test

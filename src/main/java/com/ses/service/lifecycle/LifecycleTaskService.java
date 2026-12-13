@@ -20,6 +20,12 @@ public interface LifecycleTaskService extends IService<LifecycleTask> {
 
     void waiveTask(Long taskId, Long userId, Long approvalRequestId, String reason);
 
+    /**
+     * 例外免除の承認申請（LIFECYCLE_EXCEPTION）を作成してよいか検証する（#350）。
+     * 申請作成自体は承認engine側（adapter経由）で行うため、ここではtenant・権限・scope・状態だけを確認する。
+     */
+    void assertCanRequestWaiveException(Long taskId, Long userId);
+
     void reassignTask(Long taskId, Long newAssigneeUserId, Long actorUserId, String reason);
 
     List<LifecycleTaskDto> getTasksByCaseId(Long caseId, SysUser currentUser);

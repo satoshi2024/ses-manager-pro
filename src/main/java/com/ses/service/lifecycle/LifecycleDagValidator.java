@@ -91,8 +91,12 @@ public class LifecycleDagValidator {
 
         Set<String> taskCodes = new HashSet<>();
         for (LifecycleTemplateTaskDto task : tasks) {
-            if (task.getTaskCode() == null || task.getTaskCode().isBlank()) {
+            if (task == null || task.getTaskCode() == null || task.getTaskCode().isBlank()) {
                 throw BusinessException.of("error.lifecycle.blankTaskCode");
+            }
+            // 空白だけのタスク名は画面のtrimで空文字になり、案件のタスク名が空になるため拒否する（#344）
+            if (task.getTaskName() == null || task.getTaskName().isBlank()) {
+                throw BusinessException.of("error.lifecycle.blankTaskName");
             }
             if (!taskCodes.add(task.getTaskCode())) {
                 throw BusinessException.of("error.lifecycle.duplicateTaskCode", task.getTaskCode());

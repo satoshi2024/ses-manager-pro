@@ -41,6 +41,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
 
     private final LifecycleTaskMapper taskMapper;
     private final LifecycleTaskDepMapper taskDepMapper;
+    private final LifecycleTemplateTaskMapper templateTaskMapper;
     private final LifecycleCaseMapper caseMapper;
     private final LifecycleEvidenceLinkMapper evidenceLinkMapper;
     private final LifecycleEventMapper eventMapper;
@@ -133,6 +134,12 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
 
         // 先行タスクがすべて完了しているかチェック
         assertPredecessorsCompleted(task, lcCase.getId(), tenantId);
+
+        // COMMENT の証跡強制（#346。証跡としてコメントを求める設定なのに空で完了できてはいけない）
+        if ("COMMENT".equals(task.getEvidenceType())
+                && (cmd == null || cmd.getCompletionComment() == null || cmd.getCompletionComment().isBlank())) {
+            throw BusinessException.of(400, "error.lifecycle.evidenceCommentRequired", "証跡コメントの入力が必須です");
+        }
 
         // DOCUMENT_LINK の証跡強制
         if ("DOCUMENT_LINK".equals(task.getEvidenceType())) {
@@ -255,6 +262,31 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         promoteEligibleSuccessors(lcCase, taskId, userId, tenantId);
     }
 
+    @Override
+    public void assertCanRequestWaiveException(Long taskId, Long userId) {
+        SysUser user = requireActor(userId);
+        String tenantId = scopeService.requireTenant(user);
+        LifecycleTask task = taskMapper.selectByIdAndTenant(taskId, tenantId);
+        if (task == null) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        LifecycleCase lcCase = caseMapper.selectByIdAndTenant(task.getCaseId(), tenantId);
+        if (lcCase == null) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        Engineer engineer = findEngineerInTenant(lcCase, tenantId);
+        scopeService.assertCanEditTask(user, task, lcCase, engineer);
+        if (!"ACTIVE".equals(lcCase.getStatus())) {
+            throw BusinessException.of(400, "error.lifecycle.caseNotActive", "進行中の案件のみ例外申請が可能です");
+        }
+        if ("WAIVED".equals(task.getStatus())) {
+            throw BusinessException.of(400, "error.lifecycle.taskAlreadyWaived", "既に免除されたタスクです");
+        }
+        if ("COMPLETED".equals(task.getStatus())) {
+            throw BusinessException.of(400, "error.lifecycle.invalidStateTransition", "完了済みのタスクは免除できません");
+        }
+    }
+
     /**
      * タスクの担当者を変更する。NF01 W3-16b（細粒度epoch計画 §3.4「reassignTask」・§4.2）: 3 S{新担当（要求で既知）} →
      * 4 X{案件} → 5 X{タスク} の順にlockし、担当者が変わった時だけタスク世代を1つ進める（旧担当の提出を確認できなくする）。
@@ -319,6 +351,17 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .build());
     }
 
+    /** 順序列（#347）: 案件が参照する版のテンプレート定義の並び順をタスクコードで引く。 */
+    private Map<String, Integer> stepOrderByTaskCode(Long templateId) {
+        if (templateId == null) {
+            return Map.of();
+        }
+        return templateTaskMapper.selectByTemplateId(templateId).stream()
+                .filter(t -> t.getSortOrder() != null)
+                .collect(Collectors.toMap(LifecycleTemplateTask::getTaskCode, LifecycleTemplateTask::getSortOrder,
+                        (left, right) -> left));
+    }
+
     @Override
     public List<LifecycleTaskDto> getTasksByCaseId(Long caseId, SysUser currentUser) {
         String tenantId = scopeService.requireTenant(currentUser);
@@ -345,6 +388,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         }
 
         Map<Long, LifecycleTask> taskMapById = allTasks.stream().collect(Collectors.toMap(LifecycleTask::getId, t -> t));
+        Map<String, Integer> stepOrderByTaskCode = stepOrderByTaskCode(lcCase.getTemplateId());
         LocalDate today = LocalDate.now();
 
         return allTasks.stream()
@@ -364,6 +408,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                             .caseId(task.getCaseId())
                             .taskCode(task.getTaskCode())
                             .taskName(task.getTaskName())
+                            .stepOrder(stepOrderByTaskCode.get(task.getTaskCode()))
                             .description(task.getDescription())
                             .dueDate(task.getDueDate())
                             .assigneeUserId(task.getAssigneeUserId())
@@ -414,6 +459,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .caseId(task.getCaseId())
                 .taskCode(task.getTaskCode())
                 .taskName(task.getTaskName())
+                .stepOrder(stepOrderByTaskCode(lcCase.getTemplateId()).get(task.getTaskCode()))
                 .description(task.getDescription())
                 .dueDate(task.getDueDate())
                 .assigneeUserId(task.getAssigneeUserId())
@@ -440,20 +486,31 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         String tenantId = scopeService.requireTenant(currentUser);
         List<LifecycleTask> tasks = taskMapper.selectMyPendingByTenant(tenantId, currentUser.getId(), currentUser.getRole());
 
-        // 本人可視性チェック
+        // 本人可視性チェック（案件は順序列の解決にも使うため保持する）
+        Map<Long, LifecycleCase> caseById = new HashMap<>();
+        Map<Long, Map<String, Integer>> stepOrderByTemplateId = new HashMap<>();
+        Map<Long, String> engineerNameByCaseId = new HashMap<>();
         return tasks.stream()
                 .filter(t -> {
-                    LifecycleCase lcCase = caseMapper.selectByIdAndTenant(t.getCaseId(), tenantId);
+                    LifecycleCase lcCase = caseById.computeIfAbsent(t.getCaseId(),
+                            caseId -> caseMapper.selectByIdAndTenant(caseId, tenantId));
                     if (lcCase == null) return false;
                     Engineer engineer = findEngineerInTenant(lcCase, tenantId);
+                    engineerNameByCaseId.putIfAbsent(lcCase.getId(),
+                            engineer != null ? engineer.getFullName() : null);
                     return scopeService.canViewCase(currentUser, lcCase, engineer)
                             && scopeService.isTaskVisibleToUser(currentUser, t);
                 })
                 .map(t -> LifecycleTaskDto.builder()
                         .id(t.getId())
                         .caseId(t.getCaseId())
+                        .caseNo(caseById.get(t.getCaseId()).getCaseNo())
+                        .engineerName(engineerNameByCaseId.get(t.getCaseId()))
                         .taskCode(t.getTaskCode())
                         .taskName(t.getTaskName())
+                        .stepOrder(stepOrderByTemplateId
+                                .computeIfAbsent(caseById.get(t.getCaseId()).getTemplateId(), this::stepOrderByTaskCode)
+                                .get(t.getTaskCode()))
                         .description(t.getDescription())
                         .dueDate(t.getDueDate())
                         .assigneeUserId(t.getAssigneeUserId())

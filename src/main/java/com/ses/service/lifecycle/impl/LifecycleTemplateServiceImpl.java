@@ -50,6 +50,21 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
     public static final Set<String> EVIDENCE_TYPES = Set.of("NONE", "COMMENT", "SELF_DECLARATION", "DOCUMENT_LINK",
             "SYSTEM_CHECK", DUAL_CONFIRMATION);
 
+    /**
+     * 担当ルールの許可値一覧（#343）。DDLの列注釈・{@code LifecycleAssigneeResolver} の解決分岐・
+     * テンプレート画面の選択肢で使う値。未知の値を保存すると起票時に起票者へ黙って割り当てられるため、
+     * 保存の時点で400にする。
+     */
+    public static final Set<String> ASSIGNEE_RULES = Set.of("APPLICANT", "ROLE", "SPECIFIC_USER",
+            "ORGANIZATION_MANAGER", "PRIMARY_SALES", "ENGINEER_SELF");
+
+    /**
+     * 対象雇用形態の許可値一覧（#352）。要員の雇用形態（正社員・契約社員・BP）と完全一致で絞り込むため、
+     * 一覧外の値を保存するとそのタスクがどの要員にも展開されなくなる。保存の時点で400にする。
+     * 並び順は保存時の正規化（カンマ区切り）にも使う。
+     */
+    public static final List<String> TARGET_EMPLOYMENT_TYPES = List.of("正社員", "契約社員", "BP");
+
     private final LifecycleTemplateMapper templateMapper;
     private final LifecycleTemplateTaskMapper templateTaskMapper;
     private final LifecycleTemplateTaskDepMapper templateTaskDepMapper;
@@ -173,6 +188,8 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
             throw BusinessException.of(400, "error.lifecycle.invalidLifecycleType", "ライフサイクル種別が不正です");
         }
         rejectUnavailableEvidenceTypes(dto.getTasks());
+        rejectInvalidAssigneeRules(dto.getTasks());
+        rejectInvalidTargetEmploymentTypes(dto.getTasks());
         dagValidator.validateDtoDag(dto.getTasks());
 
         Integer maxVer = templateMapper.selectMaxVersionNo(dto.getTemplateType());
@@ -216,6 +233,8 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
         }
 
         rejectUnavailableEvidenceTypes(dto.getTasks());
+        rejectInvalidAssigneeRules(dto.getTasks());
+        rejectInvalidTargetEmploymentTypes(dto.getTasks());
         dagValidator.validateDtoDag(dto.getTasks());
 
         // 改定時は過去の進行中案件の定義を保護するため、旧バージョンを変更せず新バージョンとして保存
@@ -359,6 +378,82 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
         return BusinessException.of(400, "error.lifecycle.invalidEvidenceType", "証跡種別が不正です");
     }
 
+    /** 担当ルールを許可値一覧で検査する（書込み前に呼ぶ。保存直前にも {@link #canonicalAssigneeRule} で再確認する）。 */
+    private void rejectInvalidAssigneeRules(List<LifecycleTemplateTaskDto> tasks) {
+        if (tasks == null) {
+            return;
+        }
+        for (LifecycleTemplateTaskDto task : tasks) {
+            if (task != null) {
+                canonicalAssigneeRule(task.getAssigneeRule());
+            }
+        }
+    }
+
+    /**
+     * 保存する担当ルールの正規の表記（#343）。未指定（null）は {@code APPLICANT}、前後の空白と
+     * 大文字小文字の揺れは正規化し、空文字・ASCII印字可能文字以外を含む値・許可値一覧に無い値は
+     * 400 {@code error.lifecycle.invalidAssigneeRule}。既存の未知ルール（例: FOO）を持つテンプレートは
+     * 改定時に正しいルールへ直すまで保存できない（黙って起票者担当にしないため）。
+     */
+    static String canonicalAssigneeRule(String assigneeRule) {
+        if (assigneeRule == null) {
+            return "APPLICANT";
+        }
+        String value = assigneeRule.strip();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 0x21 || c > 0x7E) {
+                throw invalidAssigneeRule();
+            }
+        }
+        String canonical = value.toUpperCase(Locale.ROOT);
+        if (!ASSIGNEE_RULES.contains(canonical)) {
+            throw invalidAssigneeRule();
+        }
+        return canonical;
+    }
+
+    private static BusinessException invalidAssigneeRule() {
+        return BusinessException.of(400, "error.lifecycle.invalidAssigneeRule", "担当ルールが不正です");
+    }
+
+    /** 対象雇用形態を許可値一覧で検査する（書込み前に呼ぶ。保存直前にも再確認する）。 */
+    private void rejectInvalidTargetEmploymentTypes(List<LifecycleTemplateTaskDto> tasks) {
+        if (tasks == null) {
+            return;
+        }
+        for (LifecycleTemplateTaskDto task : tasks) {
+            if (task != null) {
+                canonicalTargetEmploymentTypes(task.getTargetEmploymentTypes());
+            }
+        }
+    }
+
+    /**
+     * 保存する対象雇用形態の正規の表記（#352）。未指定・空白だけは全形態として {@code null}、
+     * カンマ区切りの各値は前後の空白を除いて許可値一覧 {@link #TARGET_EMPLOYMENT_TYPES} で検査し、
+     * 重複を除いて一覧の並び順でつなぎ直す。一覧外の値・空の要素は
+     * 400 {@code error.lifecycle.invalidTargetEmploymentType}。
+     */
+    static String canonicalTargetEmploymentTypes(String targetEmploymentTypes) {
+        if (targetEmploymentTypes == null || targetEmploymentTypes.isBlank()) {
+            return null;
+        }
+        Set<String> selected = new HashSet<>();
+        for (String part : targetEmploymentTypes.split(",", -1)) {
+            String value = part.strip();
+            if (!TARGET_EMPLOYMENT_TYPES.contains(value)) {
+                throw BusinessException.of(400, "error.lifecycle.invalidTargetEmploymentType",
+                        "対象雇用形態が不正です");
+            }
+            selected.add(value);
+        }
+        return TARGET_EMPLOYMENT_TYPES.stream()
+                .filter(selected::contains)
+                .collect(Collectors.joining(","));
+    }
+
     private void requireTemplateManager(Long userId) {
         SysUser user = userId == null ? null : sysUserMapper.selectById(userId);
         if (user == null || user.getStatus() == null || user.getStatus() != 1
@@ -382,13 +477,13 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
                     .taskName(tDto.getTaskName())
                     .description(tDto.getDescription())
                     .relativeDueDays(tDto.getRelativeDueDays() != null ? tDto.getRelativeDueDays() : 0)
-                    .assigneeRule(tDto.getAssigneeRule() != null ? tDto.getAssigneeRule() : "APPLICANT")
+                    .assigneeRule(canonicalAssigneeRule(tDto.getAssigneeRule()))
                     .assigneeRuleValue(tDto.getAssigneeRuleValue())
                     .isMandatory(tDto.getIsMandatory() != null ? tDto.getIsMandatory() : 1)
                     .isBlocking(tDto.getIsBlocking() != null ? tDto.getIsBlocking() : 1)
                     .evidenceType(canonicalEvidenceType(tDto.getEvidenceType()))
                     .isEngineerVisible(tDto.getIsEngineerVisible() != null ? tDto.getIsEngineerVisible() : 1)
-                    .targetEmploymentTypes(tDto.getTargetEmploymentTypes())
+                    .targetEmploymentTypes(canonicalTargetEmploymentTypes(tDto.getTargetEmploymentTypes()))
                     .sortOrder(tDto.getSortOrder() != null ? tDto.getSortOrder() : order)
                     .build();
             templateTaskMapper.insert(tEntity);

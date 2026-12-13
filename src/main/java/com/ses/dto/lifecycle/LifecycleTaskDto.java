@@ -20,8 +20,14 @@ public class LifecycleTaskDto {
 
     private Long id;
     private Long caseId;
+    /** 所属案件番号（自担当タスク一覧で案件を識別するため。#351） */
+    private String caseNo;
+    /** 対象要員名（自担当タスク一覧で案件を識別するため。#351） */
+    private String engineerName;
     private String taskCode;
     private String taskName;
+    /** テンプレートタスク定義の並び順（m_lifecycle_template_task.sort_order。#347） */
+    private Integer stepOrder;
     private String description;
     private LocalDate dueDate;
     private Long assigneeUserId;

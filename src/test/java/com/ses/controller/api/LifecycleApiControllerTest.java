@@ -1,6 +1,8 @@
 package com.ses.controller.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.dto.lifecycle.CompleteLifecycleTaskCommand;
@@ -75,6 +77,12 @@ class LifecycleApiControllerTest {
 
     @Autowired
     private com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
+
+    @Autowired
+    private com.ses.mapper.ApprovalRouteMapper approvalRouteMapper;
+
+    @Autowired
+    private com.ses.mapper.ApprovalRouteStepMapper approvalRouteStepMapper;
 
     private SysUser adminUser;
     private Engineer engineer;
@@ -413,5 +421,47 @@ class LifecycleApiControllerTest {
                 .andExpect(jsonPath("$.code").value(409));
 
         assertEquals("IN_PROGRESS", lifecycleTaskMapper.selectById(task.getId()).getStatus());
+    }
+
+    @Test
+    @DisplayName("#350: 免除の例外申請を対象タスク指定で作成できる（必須項目不足は400）")
+    @WithMockUser(username = "admin_api_test", roles = {"管理者"})
+    void waiveExceptionRequestCanBeCreatedForTask() throws Exception {
+        SysUser hrUser = sysUserMapper.selectByUsername("hr_api_test");
+        com.ses.entity.ApprovalRoute route = com.ses.entity.ApprovalRoute.builder()
+                .tenantId("default").requestType("LIFECYCLE_EXCEPTION").organizationId(null)
+                .versionNo(1).validFrom(LocalDate.now().minusDays(1)).activeFlag(1).build();
+        approvalRouteMapper.insert(route);
+        approvalRouteStepMapper.insert(com.ses.entity.ApprovalRouteStep.builder()
+                .routeId(route.getId()).stepNo(1).parallelGroup(1)
+                .approverType("USER").approverValue(String.valueOf(hrUser.getId())).build());
+
+        var caseDto = caseService.createCase(adminUser.getId(), CreateLifecycleCaseCommand.builder()
+                .engineerId(engineer.getId()).lifecycleType("JOIN")
+                .templateId(template.getId()).anchorDate(LocalDate.now()).build());
+        Long taskId = caseDto.getTasks().get(0).getId();
+
+        // リスク所有者・是正完了期限が無い申請は adapter の必須検証で400
+        mockMvc.perform(post("/api/lifecycle/tasks/" + taskId + "/waive-exception-request")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("reason", "既存PC流用のため"))))
+                .andExpect(status().isBadRequest());
+
+        String res = mockMvc.perform(post("/api/lifecycle/tasks/" + taskId + "/waive-exception-request")
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "reason", "既存PC流用のため",
+                                "riskOwner", "管理部",
+                                "remedyDeadline", LocalDate.now().plusMonths(1).toString()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.requestType").value("LIFECYCLE_EXCEPTION"))
+                .andExpect(jsonPath("$.data.targetType").value("LIFECYCLE_TASK"))
+                .andExpect(jsonPath("$.data.targetId").value(taskId))
+                .andExpect(jsonPath("$.data.status").value("in_review"))
+                .andReturn().getResponse().getContentAsString();
+        Long requestId = objectMapper.readTree(res).get("data").get("id").asLong();
+        com.ses.entity.ApprovalRequest created = approvalRequestMapper.selectById(requestId);
+        assertTrue(created.getPayloadJson().contains("管理部"));
+        assertNotNull(created.getApplicantId());
     }
 }

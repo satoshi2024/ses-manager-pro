@@ -61,6 +61,12 @@
                         </div>
                     </div>
                     <!-- Status Actions Dropdown / Buttons -->
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-primary btn-sm" id="editRequestBtn"
+                                data-bs-toggle="modal" data-bs-target="#editRequestModal">
+                            <i class="bi bi-pencil me-1"></i><span th:text="#{servicedesk.detail.edit}">編集</span>
+                        </button>
+                    </div>
                     <div class="d-flex gap-2" id="statusActionButtons">
                         <!-- JSで動的レンダリング -->
                     </div>
@@ -190,6 +196,64 @@
             </div>
         </div>
     </div>
+    <!-- Edit Request Modal（担当者・カテゴリ・優先度・件名・詳細内容、#333） -->
+    <div class="modal fade" id="editRequestModal" tabindex="-1" aria-labelledby="editRequestModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content bg-secondary text-white border-0 shadow">
+                <div class="modal-header border-bottom border-dark">
+                    <h5 class="modal-title fw-bold" id="editRequestModalLabel">
+                        <i class="bi bi-pencil-square me-2 text-accent-blue"></i><span th:text="#{servicedesk.edit.title}">問い合わせの編集</span>
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <form id="editRequestForm">
+                    <div class="modal-body row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label" th:text="#{servicedesk.field.owner}">担当者</label>
+                            <select class="form-select" id="editOwnerUserId">
+                                <option value="" th:text="#{servicedesk.detail.unassigned}">未割当</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label required"><span th:text="#{servicedesk.field.category}">カテゴリ</span> <span class="text-danger">*</span></label>
+                            <select class="form-select" id="editCategory" required>
+                                <option value="CONTRACT" th:text="#{servicedesk.category.contract}">契約関連</option>
+                                <option value="BILLING" th:text="#{servicedesk.category.billing}">請求関連</option>
+                                <option value="ATTENDANCE" th:text="#{servicedesk.category.attendance}">勤怠関連</option>
+                                <option value="QUALITY" th:text="#{servicedesk.category.quality}">品質・成果物</option>
+                                <option value="SYSTEM" th:text="#{servicedesk.category.system}">システム障害</option>
+                                <option value="OTHER" th:text="#{servicedesk.category.other}">その他</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label required"><span th:text="#{servicedesk.field.prioritySla}">優先度 (SLAポリシー)</span> <span class="text-danger">*</span></label>
+                            <select class="form-select" id="editPriority" required>
+                                <option value="P0" th:text="#{servicedesk.priority.p0}">緊急 (P0)</option>
+                                <option value="P1" th:text="#{servicedesk.priority.p1}">高 (P1)</option>
+                                <option value="P2" th:text="#{servicedesk.priority.p2}">中 (P2)</option>
+                                <option value="P3" th:text="#{servicedesk.priority.p3}">低 (P3)</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label required"><span th:text="#{servicedesk.field.subject}">件名</span> <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control" id="editSubject" maxlength="255" required>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label required"><span th:text="#{servicedesk.field.description}">詳細内容</span> <span class="text-danger">*</span></label>
+                            <textarea class="form-control" id="editDescription" rows="4" required></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer border-top border-dark">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                        <button type="submit" class="btn btn-primary" id="saveEditBtn">
+                            <i class="bi bi-check-lg me-1"></i><span th:text="#{common.save}">保存</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
 </div>
 
 <th:block layout:fragment="page-js">

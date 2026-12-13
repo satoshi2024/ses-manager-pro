@@ -83,11 +83,11 @@ public class ResignationGateChecker {
             accountMsg = "ログインアカウント未連携のため無効化対象なし";
         } else if (linkedUser.getStatus() != null && linkedUser.getStatus() == 0) {
             accountDeactivated = true;
-            accountMsg = "ログインアカウントは既に無効化済みです (status=0)";
+            accountMsg = "ログインアカウントは既に無効化済みです";
         } else {
             // まだ有効(status=1等) — executeAutomaticGateActions で自動実行される
             accountDeactivated = true;
-            accountMsg = "案件完了確定時にログインアカウントを自動的に無効化します (現在: status=" + linkedUser.getStatus() + ")";
+            accountMsg = "案件完了確定時にログインアカウントを自動的に無効化します（現在：有効）";
         }
         items.add(GateItemResult.builder()
                 .code("USER_DEACTIVATION")
