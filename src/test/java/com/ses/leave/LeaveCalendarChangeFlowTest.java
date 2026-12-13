@@ -222,7 +222,7 @@ class LeaveCalendarChangeFlowTest {
         reject(rejected);
         LeaveApplicationResult withdrawn = apply("有給", TUESDAY, TUESDAY);
         as(applicantId, "要員");
-        approvalEngineService.withdraw(withdrawn.approvalRequestId(), applicantId);
+        approvalEngineService.withdraw(withdrawn.approvalRequestId(), applicantId, null);
         assertThat(leaveStatus(rejected)).isEqualTo("申請中");
         assertThat(leaveStatus(withdrawn)).isEqualTo("申請中");
 

@@ -206,7 +206,7 @@ public class TrainingPlanServiceImpl implements TrainingPlanService {
         }
         assertOpen(plan.getPlannedStartOn());
         if (plan.getApprovalRequestId() != null && PLAN_SUBMITTED.equals(plan.getStatus())) {
-            approvalEngineService.withdraw(plan.getApprovalRequestId(), actorUserId);
+            approvalEngineService.withdraw(plan.getApprovalRequestId(), actorUserId, reason);
         }
         casPlan(plan, PLAN_CANCELLED, plan.getExpenseRequestId(), plan.getApprovalRequestId(), actorUserId);
         appendEvent(plan, "PLAN_CANCELLED", actorUserId, reason, plan.getPlannedCostJpy());

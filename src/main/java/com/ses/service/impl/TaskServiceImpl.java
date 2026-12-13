@@ -123,6 +123,12 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Task updateTaskDetails(Long taskId, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId) {
+        return updateTaskDetails(taskId, null, null, newAssigneeUserId, newDueDate, clearDueDate, newPriority, operatorUserId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Task updateTaskDetails(Long taskId, String newTitle, String newDescription, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         Task task = getOne(new LambdaQueryWrapper<Task>()
                 .eq(Task::getId, taskId).eq(Task::getTenantId, tenantId));
@@ -133,6 +139,19 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
 
         if (TERMINAL_STATUSES.contains(task.getStatus())) {
             throw new BusinessException(400, "完了または取消済みのタスクは変更できません");
+        }
+
+        if (newTitle != null) {
+            if (!StringUtils.hasText(newTitle)) {
+                throw new BusinessException(400, "タスク件名は必須です");
+            }
+            if (newTitle.trim().length() > 255) {
+                throw new BusinessException(400, "タスク件名は255文字以内で入力してください");
+            }
+            task.setTitle(newTitle.trim());
+        }
+        if (newDescription != null) {
+            task.setDescription(newDescription.isBlank() ? null : newDescription.trim());
         }
 
         Long oldAssignee = task.getAssigneeUserId();

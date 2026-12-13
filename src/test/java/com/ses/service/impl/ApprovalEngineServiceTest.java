@@ -483,7 +483,7 @@ class ApprovalEngineServiceTest {
 
         String withdrawnKey = "engine-withdrawn-key-" + System.nanoTime();
         ApprovalRequest withdrawn = request(type, withdrawnKey);
-        approvalEngineService.withdraw(withdrawn.getId(), applicantId);
+        approvalEngineService.withdraw(withdrawn.getId(), applicantId, "取下げ");
         assertNull(approvalRequestMapper.selectById(withdrawn.getId()).getIdempotencyKey());
         ApprovalRequest afterWithdraw = request(type, withdrawnKey);
         assertNotEquals(withdrawn.getId(), afterWithdraw.getId());
@@ -512,5 +512,43 @@ class ApprovalEngineServiceTest {
                 .eq("id", req.getId()).eq("version", fresh)
                 .set("status", "approved").set("version", fresh + 1));
         assertEquals(0, staleVersionRows);
+    }
+
+    @Test
+    void 取下げはコメント付きで履歴に記録される() {
+        // #326: 承認/却下と同様にWITHDRAW actionが残り、入力コメントが保存されること。
+        insertRoute("engine.withdraw-history", List.of(List.of(approver1Id)));
+        ApprovalRequest req = request("engine.withdraw-history");
+
+        approvalEngineService.withdraw(req.getId(), applicantId, "QA4 テストの取下げ");
+
+        assertEquals("withdrawn", approvalRequestMapper.selectById(req.getId()).getStatus());
+        List<ApprovalAction> actions = approvalActionMapper.selectList(new LambdaQueryWrapper<ApprovalAction>()
+                .eq(ApprovalAction::getRequestId, req.getId()));
+        assertEquals(1, actions.size());
+        ApprovalAction action = actions.get(0);
+        assertEquals("WITHDRAW", action.getAction());
+        assertEquals(applicantId, action.getApproverUserId());
+        assertEquals(applicantId, action.getApproverSlotUserId());
+        assertEquals("QA4 テストの取下げ", action.getComment());
+        assertEquals(req.getCurrentStep(), action.getStepNo());
+        assertTrue(action.getActedAt() != null);
+    }
+
+    @Test
+    void 差戻し後の取下げも履歴に記録される() {
+        insertRoute("engine.withdraw-after-return", List.of(List.of(approver1Id)));
+        ApprovalRequest req = request("engine.withdraw-after-return");
+        approvalEngineService.returnForRevision(req.getId(), approver1Id, "見直してください");
+
+        approvalEngineService.withdraw(req.getId(), applicantId, "やめます");
+
+        List<ApprovalAction> actions = approvalActionMapper.selectList(new LambdaQueryWrapper<ApprovalAction>()
+                .eq(ApprovalAction::getRequestId, req.getId())
+                .orderByAsc(ApprovalAction::getId));
+        assertEquals(2, actions.size());
+        assertEquals("RETURN", actions.get(0).getAction());
+        assertEquals("WITHDRAW", actions.get(1).getAction());
+        assertEquals("やめます", actions.get(1).getComment());
     }
 }

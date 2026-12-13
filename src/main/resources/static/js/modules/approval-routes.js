@@ -1,6 +1,7 @@
 $(function () {
     if (!$('#approvalRoutesPage').length) return;
     loadApprovalRouteSelectOptions();
+    loadApprovalRequestTypes();
     loadApprovalRoutes();
     loadApprovalResponsibilities();
     loadApprovalDelegations();
@@ -37,6 +38,20 @@ function loadApprovalRouteSelectOptions() {
             $(this).html(placeholder + options);
         });
     });
+}
+
+async function loadApprovalRequestTypes() {
+    try {
+        const types = await SES.api.get('/api/approval/routes/request-types');
+        const options = (types || []).map(function (type) {
+            return '<option value="' + SES.escapeHtml(type) + '">' + SES.escapeHtml(type) + '</option>';
+        }).join('');
+        $('.approval-request-type-select').each(function () {
+            const placeholder = $(this).find('option[value=""]').first().prop('outerHTML') || '';
+            $(this).html(placeholder + options);
+        });
+        $('#approvalRequestTypeList').html(options);
+    } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.fetchFail', '申請種別の取得に失敗しました')); }
 }
 
 function routeApproverTypeLabel(type) {

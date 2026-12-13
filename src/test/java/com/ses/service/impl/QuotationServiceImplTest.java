@@ -32,6 +32,8 @@ public class QuotationServiceImplTest {
     private CustomerMapper customerMapper;
     @Mock
     private ProjectMapper projectMapper;
+    @Mock
+    private com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
 
     @InjectMocks
     private QuotationServiceImpl quotationService;
@@ -39,6 +41,12 @@ public class QuotationServiceImplTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(quotationService, "baseMapper", quotationMapper);
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearTenant() {
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
 
     private Quotation valid() {
@@ -308,8 +316,75 @@ public class QuotationServiceImplTest {
         Quotation q = new Quotation();
         q.setId(1L);
         q.setStatus("提出済");
-        when(quotationMapper.selectById(1L)).thenReturn(q);
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(q);
         BusinessException ex = assertThrows(BusinessException.class, () -> quotationService.removeById(1L));
         assertTrue(ex.getMessage().contains("error.quotation.deleteNonDraft"));
+    }
+
+    // ===== #325 承認待ち中の編集禁止 =====
+
+    @Test
+    void update_承認待ち申請がある見積は編集できない() {
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("下書き");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(approvalRequestMapper.countPendingByTarget("default", "QUOTATION", 1L)).thenReturn(1);
+
+        Quotation edit = valid();
+        edit.setId(1L);
+        edit.setUnitPrice(new BigDecimal("810000"));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> quotationService.updateWithBusinessRules(edit));
+        assertEquals(409, ex.getCode());
+        assertTrue(ex.getMessage().contains("error.quotation.approvalPending"));
+        verify(quotationMapper, never()).updateById(any(Quotation.class));
+    }
+
+    @Test
+    void appendRemark_承認待ち申請がある見積は備考追記できない() {
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("下書き");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(approvalRequestMapper.countPendingByTarget("default", "QUOTATION", 1L)).thenReturn(1);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> quotationService.appendRemark(1L, "追記"));
+        assertTrue(ex.getMessage().contains("error.quotation.approvalPending"));
+        verify(quotationMapper, never()).updateById(any(Quotation.class));
+    }
+
+    @Test
+    void removeById_承認待ち申請がある下書きは削除できない() {
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("下書き");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(approvalRequestMapper.countPendingByTarget("default", "QUOTATION", 1L)).thenReturn(1);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> quotationService.removeById(1L));
+        assertTrue(ex.getMessage().contains("error.quotation.approvalPending"));
+        verify(quotationMapper, never()).deleteById(any(java.io.Serializable.class));
+    }
+
+    @Test
+    void update_行ロックで読んだversionを渡して楽観ロックを進める() {
+        // version未設定の更新は承認engineの対象version再検証をすり抜けるため（#325）。
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("下書き");
+        current.setVersion(7);
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+
+        Quotation edit = valid();
+        edit.setId(1L);
+        quotationService.updateWithBusinessRules(edit);
+
+        org.mockito.ArgumentCaptor<Quotation> cap = org.mockito.ArgumentCaptor.forClass(Quotation.class);
+        verify(quotationMapper).updateById(cap.capture());
+        assertEquals(7, cap.getValue().getVersion());
     }
 }

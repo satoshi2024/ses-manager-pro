@@ -22,6 +22,7 @@ public class Task {
 
     private String tenantId;
     private String title;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private String description;
     private Long assigneeUserId;
     private Long requesterUserId;

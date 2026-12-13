@@ -40,6 +40,12 @@ public class ApprovalAdministrationApiController {
         return ApiResult.success(administrationService.listRoutes(asOf));
     }
 
+    /** ルート登録の申請種別選択肢（存在しない種別を自由入力させないため、#328）。 */
+    @GetMapping("/routes/request-types")
+    public ApiResult<List<String>> requestTypes() {
+        return ApiResult.success(administrationService.listRequestTypes());
+    }
+
     @PostMapping("/routes")
     public ApiResult<ApprovalRouteView> createRoute(@Valid @RequestBody ApprovalRouteSaveRequest request) {
         return ApiResult.success(administrationService.createRouteVersion(request, SecurityUtils.currentUserId()));

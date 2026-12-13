@@ -394,7 +394,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void withdraw(Long requestId, Long applicantId) {
+    public void withdraw(Long requestId, Long applicantId, String comment) {
         ApprovalRequest request = lockRequest(requestId);
         if (!request.getApplicantId().equals(applicantId)) {
             throw BusinessException.of(403, "error.approval.notApprover");
@@ -402,6 +402,10 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         if (isTerminal(request.getStatus())) {
             throw BusinessException.of("error.approval.invalidState");
         }
+        // 承認/却下/差戻しと同様に履歴へ記録する（#326）。slotは申請者本人で、
+        // 自己承認禁止のため同一round/stepに申請者のactionが既にあることはない。
+        insertActionIdempotent(request, request.getCurrentStep(), applicantId,
+                new ApproverResolution(applicantId, false, 0), "WITHDRAW", comment);
         boolean updated = casUpdate(request, w -> w
                 .set("status", STATUS_WITHDRAWN)
                 .set("finalized_at", LocalDateTime.now())

@@ -6,6 +6,10 @@ import java.time.LocalDate;
 
 public class TaskDetailsUpdateRequest {
 
+    private String title;
+
+    private String description;
+
     private Long assigneeUserId;
 
     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
@@ -14,6 +18,11 @@ public class TaskDetailsUpdateRequest {
     private Boolean clearDueDate;
 
     private String priority;
+
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
 
     public Long getAssigneeUserId() {
         return assigneeUserId;

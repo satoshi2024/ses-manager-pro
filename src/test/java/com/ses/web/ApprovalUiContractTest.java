@@ -48,6 +48,20 @@ class ApprovalUiContractTest {
         assertThat(closingPage).contains("締めを申請", "再開を申請");
     }
 
+    @Test
+    void detailActions_confirmBeforeSubmit() throws Exception {
+        // #327: 承認・却下・差戻し・取下げ・再申請は確認ダイアログで確定したときだけAPIを呼ぶ。
+        String js = read("static/js/modules/approval.js");
+        assertThat(js).contains("Swal.fire", "approval.confirm.withdraw", "showCancelButton: true",
+                "if (!result.isConfirmed) return;",
+                "この申請を承認しますか？", "この申請を却下しますか？",
+                "この申請を取り下げますか？");
+        int confirmAt = js.indexOf("Swal.fire");
+        int apiAt = js.indexOf("SES.api.post('/api/approval/requests/'");
+        assertThat(confirmAt).isGreaterThanOrEqualTo(0);
+        assertThat(apiAt).isGreaterThan(confirmAt);
+    }
+
     private String read(String path) throws Exception {
         return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
     }

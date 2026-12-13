@@ -44,4 +44,20 @@ class ApprovalApiControllerTest {
         assertThat(csv).doesNotContain("\\r\\n");
         assertThat(csv.chars().filter(ch -> ch == '\n').count()).isGreaterThan(1);
     }
+
+    @Test
+    void withdraw_コメントをengineへ渡す() {
+        // #326: 取下げ理由が捨てられず履歴保存用に渡ること。
+        ApprovalEngineService engine = mock(ApprovalEngineService.class);
+        ApprovalApiController controller = new ApprovalApiController(engine, mock(ApprovalViewService.class));
+        controller.withdraw(7L, new com.ses.dto.approval.ApprovalActionRequest("取下げ理由"));
+        org.mockito.Mockito.verify(engine).withdraw(
+                org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq("取下げ理由"));
+        // bodyなし（旧クライアント）でも落ちない。
+        controller.withdraw(8L, null);
+        org.mockito.Mockito.verify(engine).withdraw(
+                org.mockito.ArgumentMatchers.eq(8L), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.isNull());
+    }
 }

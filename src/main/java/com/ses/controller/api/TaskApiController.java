@@ -114,6 +114,8 @@ public class TaskApiController {
         }
         Task updated = taskService.updateTaskDetails(
                 taskId,
+                req.getTitle(),
+                req.getDescription(),
                 req.getAssigneeUserId(),
                 req.getDueDate(),
                 req.getClearDueDate(),

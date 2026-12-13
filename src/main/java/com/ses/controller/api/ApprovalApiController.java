@@ -119,8 +119,9 @@ public class ApprovalApiController {
     }
 
     @PostMapping("/{id}/withdraw")
-    public ApiResult<Void> withdraw(@PathVariable Long id) {
-        approvalEngineService.withdraw(id, SecurityUtils.currentUserId());
+    public ApiResult<Void> withdraw(@PathVariable Long id,
+                                    @RequestBody(required = false) ApprovalActionRequest body) {
+        approvalEngineService.withdraw(id, SecurityUtils.currentUserId(), comment(body));
         return ApiResult.success(null);
     }
 

@@ -23,6 +23,9 @@ public interface TaskService extends IService<Task> {
      */
     Task updateTaskDetails(Long taskId, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId);
 
+    /** 件名・詳細を含む詳細変更（title/description が null の項目は未送信として保持、description 空文字はクリア） */
+    Task updateTaskDetails(Long taskId, String newTitle, String newDescription, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId);
+
     /**
      * 担当者・期限・優先度の変更
      */

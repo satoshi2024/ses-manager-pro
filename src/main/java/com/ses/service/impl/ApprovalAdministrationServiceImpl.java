@@ -32,6 +32,7 @@ import com.ses.mapper.OrganizationUnitMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.approval.ApprovalAdministrationService;
+import com.ses.service.approval.ApprovalTargetAdapter;
 import com.ses.service.approval.ResolvedRoute;
 import com.ses.service.approval.RouteResolverService;
 import com.ses.service.approval.RouteStepGroup;
@@ -48,6 +49,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 
 @Service
 @RequiredArgsConstructor
@@ -63,6 +66,10 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
     private final SysUserMapper userMapper;
     private final RouteResolverService routeResolver;
     private final ObjectMapper objectMapper;
+    private final List<ApprovalTargetAdapter> adapters;
+
+    /** 申請者ロール条件・ROLE承認者として指定できるロール（sys_user.role の値集合）。 */
+    private static final Set<String> KNOWN_ROLES = Set.of("管理者", "営業", "HR", "マネージャー", "要員");
 
     @Override
     public List<ApprovalRouteView> listRoutes(LocalDate asOf) {
@@ -80,6 +87,13 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
     }
 
     @Override
+    public List<String> listRequestTypes() {
+        Set<String> types = new TreeSet<>();
+        adapters.forEach(adapter -> types.addAll(adapter.supportedRequestTypes()));
+        return List.copyOf(types);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public ApprovalRouteView createRouteVersion(ApprovalRouteSaveRequest request, Long actorId) {
         validateRoute(request);
@@ -89,26 +103,49 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         if (request.routeId() != null && base == null) {
             throw BusinessException.of(404, "error.approval.routeNotFound");
         }
-        if (base != null && !Objects.equals(base.getRequestType(), request.requestType())) {
+        if (base != null && !Objects.equals(base.getRequestType(), request.requestType().trim())) {
             throw BusinessException.of(400, "error.approval.routeTypeImmutable");
         }
-        List<ApprovalRoute> sameKey = routeMapper.selectList(new LambdaQueryWrapper<ApprovalRoute>()
+        String applicantRoleCondition = normalizeOptional(request.applicantRoleCondition());
+        List<ApprovalRoute> sameType = routeMapper.selectList(new LambdaQueryWrapper<ApprovalRoute>()
                 .in(ApprovalRoute::getTenantId, routeTenantValues())
-                .eq(ApprovalRoute::getRequestType, request.requestType()));
-        int version = sameKey.stream()
-                .filter(r -> Objects.equals(r.getOrganizationId(), request.organizationId()))
-                .filter(r -> Objects.equals(r.getApplicantRoleCondition(), normalizeOptional(request.applicantRoleCondition())))
-                .filter(r -> Objects.equals(r.getMinAmount(), request.minAmount()))
-                .filter(r -> Objects.equals(r.getMaxAmount(), request.maxAmount()))
+                .eq(ApprovalRoute::getRequestType, request.requestType().trim()));
+        // 対象ルート指定時は、そのルートの改版として扱う。条件（組織・申請者ロール・金額帯）を
+        // 変えた場合も別ルートの v1 にせず、対象ルートより大きい版番号を付ける（#324）。
+        int version = sameType.stream()
+                .filter(r -> sameConditions(r, request.organizationId(), applicantRoleCondition,
+                        request.minAmount(), request.maxAmount()))
                 .map(ApprovalRoute::getVersionNo).filter(Objects::nonNull)
                 .max(Comparator.naturalOrder()).orElse(0) + 1;
+        if (base != null && base.getVersionNo() != null) {
+            version = Math.max(version, base.getVersionNo() + 1);
+        }
         ApprovalRoute route = ApprovalRoute.builder()
-                .tenantId(tenant()).requestType(request.requestType())
-                .applicantRoleCondition(normalizeOptional(request.applicantRoleCondition()))
+                .tenantId(tenant()).requestType(request.requestType().trim())
+                .applicantRoleCondition(applicantRoleCondition)
                 .organizationId(request.organizationId())
                 .minAmount(request.minAmount()).maxAmount(request.maxAmount()).versionNo(version)
                 .validFrom(request.validFrom()).validTo(request.validTo()).activeFlag(1).createdBy(actorId).build();
         routeMapper.insert(route);
+        if (base != null && !sameConditions(base, request.organizationId(), applicantRoleCondition,
+                request.minAmount(), request.maxAmount())) {
+            // 条件を変えた改版では旧条件のルートが新版と並行して残り続けるため、旧条件の
+            // 有効な全版の適用終了日を新版の適用開始日の前日で閉じる（V75 の「旧行は
+            // valid_to を閉じて残す」運用）。旧版だけを閉じると更に古い版が復活するため全版が対象。
+            // 適用開始日が将来なら旧ルートはその前日まで有効で、空白期間は生じない。
+            LocalDate closeOn = request.validFrom().minusDays(1);
+            for (ApprovalRoute old : sameType) {
+                if (Objects.equals(old.getActiveFlag(), 1)
+                        && sameConditions(old, base.getOrganizationId(), base.getApplicantRoleCondition(),
+                                base.getMinAmount(), base.getMaxAmount())
+                        && (old.getValidTo() == null || !old.getValidTo().isBefore(request.validFrom()))) {
+                    routeMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ApprovalRoute>()
+                            .in("tenant_id", routeTenantValues())
+                            .eq("id", old.getId())
+                            .set("valid_to", closeOn));
+                }
+            }
+        }
         for (ApprovalRouteStepRequest source : request.steps()) {
             stepMapper.insert(ApprovalRouteStep.builder().routeId(route.getId()).stepNo(source.stepNo())
                     .parallelGroup(source.parallelGroup()).approverType(source.approverType().trim().toUpperCase())
@@ -209,6 +246,9 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         assertActiveUser(request.toUserId());
         List<String> types = request.requestTypes() == null ? List.of() : request.requestTypes().stream()
                 .filter(Objects::nonNull).map(String::trim).filter(s -> !s.isBlank()).distinct().toList();
+        if (!listRequestTypes().containsAll(types)) {
+            throw BusinessException.of(400, "error.approval.requestTypeInvalid");
+        }
         ApprovalDelegation row = ApprovalDelegation.builder().tenantId(tenant())
                 .fromUserId(request.fromUserId()).toUserId(request.toUserId())
                 .validFrom(request.validFrom()).validTo(request.validTo()).requestTypesJson(types.isEmpty() ? null : writeJson(types))
@@ -246,7 +286,25 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         }
     }
 
+    /** ルートの適用条件（組織・申請者ロール・金額帯）が一致するか。金額は scale の違いを無視する。 */
+    private boolean sameConditions(ApprovalRoute route, Long organizationId, String applicantRoleCondition,
+                                   BigDecimal minAmount, BigDecimal maxAmount) {
+        return Objects.equals(route.getOrganizationId(), organizationId)
+                && Objects.equals(route.getApplicantRoleCondition(), applicantRoleCondition)
+                && sameAmount(route.getMinAmount(), minAmount)
+                && sameAmount(route.getMaxAmount(), maxAmount);
+    }
+
+    private boolean sameAmount(BigDecimal left, BigDecimal right) {
+        return left == null ? right == null : right != null && left.compareTo(right) == 0;
+    }
+
     private void validateRoute(ApprovalRouteSaveRequest request) {
+        // 存在しない申請種別・ロールのルートは黙って適用されないまま残るため登録時点で拒否する（#328）。
+        if (request.requestType() == null || !listRequestTypes().contains(request.requestType().trim())) {
+            throw BusinessException.of(400, "error.approval.requestTypeInvalid");
+        }
+        normalizeOptional(request.applicantRoleCondition());
         if (request.validTo() != null && request.validFrom().isAfter(request.validTo())) {
             throw BusinessException.of(400, "error.approval.routePeriod");
         }
@@ -262,6 +320,9 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
             if (!supportedTypes.contains(type)
                     || (valueRequired && (step.approverValue() == null || step.approverValue().isBlank()))) {
                 throw BusinessException.of(400, "error.approval.approverType");
+            }
+            if ("ROLE".equals(type) && !KNOWN_ROLES.contains(step.approverValue().trim())) {
+                throw BusinessException.of(400, "error.approval.applicantRoleInvalid");
             }
             if ("USER".equals(type)) {
                 try {
@@ -306,7 +367,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
             return null;
         }
         String normalized = value.trim();
-        if (normalized.length() > 30) {
+        if (normalized.length() > 30 || !KNOWN_ROLES.contains(normalized)) {
             throw BusinessException.of(400, "error.approval.applicantRoleInvalid");
         }
         return normalized;

@@ -59,7 +59,7 @@ function render(rows) {
             <td class="text-nowrap">${SES.escapeHtml(r.engineerName || '')}</td>
             <td class="text-nowrap">${SES.escapeHtml(changeRequestTypeLabel(r.requestType))}</td>
             <td class="text-nowrap">${changeRequestStatusBadge(r.status)}</td>
-            <td class="text-nowrap">${SES.escapeHtml(r.approvalStatus || '—')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(approvalStatusLabel(r.approvalStatus))}</td>
             <td class="text-nowrap">${r.unappliedApproved ? '<span class="status-badge status-warning">' + SES.escapeHtml(SES.i18n.t('changeRequest.unapplied', '未反映')) + '</span>' : SES.escapeHtml(formatChangeRequestDateTime(r.appliedAt))}</td>
             <td class="text-nowrap"><button class="btn btn-sm btn-outline-primary text-nowrap" data-id="${r.id}" data-bs-toggle="modal" data-bs-target="#detailModal">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button></td>
         </tr>`).join('');
@@ -85,14 +85,14 @@ function loadDetail(id) {
                 <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.id','ID'))}</dt><dd class="col-9">${SES.escapeHtml(String(r.id))}</dd>
                 <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.type','種別'))}</dt><dd class="col-9">${SES.escapeHtml(changeRequestTypeLabel(r.requestType))}</dd>
                 <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.status','状態'))}</dt><dd class="col-9">${changeRequestStatusBadge(r.status)}</dd>
-                <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.approvalStatus','承認状態'))}</dt><dd class="col-9">${SES.escapeHtml(r.approvalStatus || '—')}</dd>
+                <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.approvalStatus','承認状態'))}</dt><dd class="col-9">${SES.escapeHtml(approvalStatusLabel(r.approvalStatus))}</dd>
                 <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.reflect','反映'))}</dt><dd class="col-9">${r.unappliedApproved ? '<span class="status-badge status-warning">' + SES.escapeHtml(SES.i18n.t('changeRequest.unapplied','未反映（監視対象）')) + '</span>' : SES.escapeHtml(formatChangeRequestDateTime(r.appliedAt))}</dd>
                 ${r.reason ? `<dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.reason','申請理由'))}</dt><dd class="col-9">${SES.escapeHtml(r.reason)}</dd>` : ''}
                 ${r.attachmentDocumentId ? `<dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.attachment','添付書類'))}</dt><dd class="col-9"><a href="/api/engineer-change-requests/${r.id}/attachment" class="btn btn-sm btn-outline-info" target="_blank"><i class="bi bi-paperclip"></i> ${SES.escapeHtml(SES.i18n.t('changeRequest.downloadAttachment','添付ダウンロード'))} (#${r.attachmentDocumentId})</a></dd>` : ''}
             </dl>`;
-            html += `<hr><h6>${SES.escapeHtml(SES.i18n.t('changeRequest.payload','申請内容'))}</h6><pre class="bg-black text-light p-2 rounded small">${SES.escapeHtml(JSON.stringify(payload, null, 2))}</pre>`;
+            html += `<hr><h6>${SES.escapeHtml(SES.i18n.t('changeRequest.payload','申請内容'))}</h6>` + renderPayloadTable(payload);
             if (Object.keys(diff).length) {
-                html += `<h6>${SES.escapeHtml(SES.i18n.t('changeRequest.diff','変更差分'))}</h6><pre class="bg-black text-light p-2 rounded small">${SES.escapeHtml(JSON.stringify(diff, null, 2))}</pre>`;
+                html += `<h6>${SES.escapeHtml(SES.i18n.t('changeRequest.diff','変更差分'))}</h6>` + renderDiffTable(diff);
             }
             document.getElementById('detail-body').innerHTML = html;
         })
@@ -105,4 +105,43 @@ function loadDetail(id) {
 function parseJson(s) {
     if (!s) return {};
     try { return JSON.parse(s); } catch (E) { return {}; }
+}
+
+function changeRequestFieldLabel(key) {
+    const labels = { before: 'changeRequest.field.before', after: 'changeRequest.field.after', fullName: 'changeRequest.field.fullName', fullNameKana: 'changeRequest.field.fullNameKana', initialName: 'changeRequest.field.initialName', gender: 'changeRequest.field.gender', birthDate: 'changeRequest.field.birthDate', nationality: 'changeRequest.field.nationality', nearestStation: 'changeRequest.field.nearestStation', prefecture: 'changeRequest.field.prefecture', railwayCompany: 'changeRequest.field.railwayCompany', expectedUnitPrice: 'changeRequest.field.expectedUnitPrice', availableDate: 'changeRequest.field.availableDate', experienceYears: 'changeRequest.field.experienceYears', japaneseLevel: 'changeRequest.field.japaneseLevel', resumeSummary: 'changeRequest.field.resumeSummary', email: 'changeRequest.field.email', phone: 'changeRequest.field.phone' };
+    return labels[key] ? SES.i18n.t(labels[key], key) : key;
+}
+
+function formatChangeRequestValue(val) {
+    if (val === null || val === undefined || val === '') return '—';
+    if (typeof val === 'object') return JSON.stringify(val);
+    return String(val);
+}
+
+function renderPayloadTable(payload) {
+    const keys = Object.keys(payload || {});
+    if (!keys.length) return '<p class="text-muted small mb-0">—</p>';
+    const rows = keys.map(k => `<tr><th class="text-nowrap" style="width:35%">${SES.escapeHtml(changeRequestFieldLabel(k))}</th><td>${SES.escapeHtml(formatChangeRequestValue(payload[k]))}</td></tr>`).join('');
+    return `<table class="table table-sm table-bordered align-middle"><tbody>${rows}</tbody></table>`;
+}
+
+function renderDiffTable(diff) {
+    const rows = Object.keys(diff || {}).map(k => {
+        const entry = diff[k] || {};
+        const label = entry.label || changeRequestFieldLabel(k);
+        return `<tr><th class="text-nowrap" style="width:25%">${SES.escapeHtml(label)}</th><td>${SES.escapeHtml(formatChangeRequestValue(entry.before))}</td><td class="text-center" style="width:2rem">→</td><td>${SES.escapeHtml(formatChangeRequestValue(entry.after))}</td></tr>`;
+    }).join('');
+    const head = `<thead><tr><th></th><th>${SES.escapeHtml(changeRequestFieldLabel('before'))}</th><th></th><th>${SES.escapeHtml(changeRequestFieldLabel('after'))}</th></tr></thead>`;
+    return `<table class="table table-sm table-bordered align-middle">${head}<tbody>${rows}</tbody></table>`;
+}
+
+function approvalStatusLabel(status) {
+    if (!status) return '—';
+    const labels = {
+        requested: 'approval.status.requested', in_review: 'approval.status.inReview',
+        returned: 'approval.status.returned', approved: 'approval.status.approved',
+        rejected: 'approval.status.rejected', withdrawn: 'approval.status.withdrawn',
+        conflict: 'approval.status.conflict'
+    };
+    return labels[status] ? SES.i18n.t(labels[status], status) : status;
 }
