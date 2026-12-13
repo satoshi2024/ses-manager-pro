@@ -265,14 +265,23 @@ class DocumentEligibilityEpochH2Test {
     }
 
     private long insertEngineer(String tenant) {
+        // 貸与先の法人範囲確認（AssetAssigneeValidator）は、管理者でも組織マスタに現れる
+        // legal_entity_id の集合で要員の法人を判定する。他テストが残した法人1の組織に
+        // 依存すると実行順で ASSIGNEE_SCOPE_MISMATCH になるため、法人1の組織を自前で用意し、
+        // 要員の法人も既定値に頼らず明示する。
+        String suffix = String.valueOf(System.nanoTime());
+        jdbc.update("INSERT INTO m_organization_unit (tenant_id, legal_entity_id, code, name, type, valid_from, status) "
+                + "VALUES (1, 1, ?, ?, '部門', '2026-01-01', '有効')",
+                "NF01-F3-" + suffix, "F3検証組織-" + suffix);
         var keyHolder = new org.springframework.jdbc.support.GeneratedKeyHolder();
         jdbc.update(connection -> {
             var ps = connection.prepareStatement(
-                    "INSERT INTO t_engineer (tenant_id, full_name, employment_type, status) VALUES (?, ?, '正社員', '稼動中')",
+                    "INSERT INTO t_engineer (tenant_id, legal_entity_id, full_name, employment_type, status) "
+                            + "VALUES (?, 1, ?, '正社員', '稼動中')",
                     // RETURN_GENERATED_KEYSだとH2は既定値付き列（created_at等）も返しgetKey()が失敗するためidだけ指定する。
                     new String[]{"id"});
             ps.setString(1, tenant);
-            ps.setString(2, "貸与先要員-" + System.nanoTime());
+            ps.setString(2, "貸与先要員-" + suffix);
             return ps;
         }, keyHolder);
         return keyHolder.getKey().longValue();

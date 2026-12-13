@@ -315,14 +315,16 @@ public class ImportIdentityCandidateService {
                         ImportIdentityCryptoService.EncryptedIdentity identity) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update((Connection connection) -> {
+            // RETURN_GENERATED_KEYSだとH2は既定値付き列もkeyとして返し単一key取得に失敗するため
+            // 採番列idだけを指定する（ImportMetadataService.insertIdと同じ方式）。
+            // 注意: このコメントをSQL text blockの中に入れるとMySQLで構文エラーになる（H2は//を
+            // コメントとして読むためfast testでは気づけない）。text block内はSQLだけにすること。
             PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO t_import_identity_registry
                       (tenant_id, source_system_id, entity_type, lookup_key_version, lookup_digest,
                        cipher_format_version, encryption_key_version, nonce, identity_ciphertext,
                        first_job_id, first_validation_run_id)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    // RETURN_GENERATED_KEYSだとH2は既定値付き列もkeyとして返し単一key取得に失敗するため
-                    // 採番列idだけを指定する（ImportMetadataService.insertIdと同じ方式）。
                     """, new String[]{"id"});
             statement.setString(1, context.tenantId()); statement.setLong(2, snapshot.sourceSystemId());
             statement.setString(3, snapshot.entity().name()); statement.setString(4, identity.lookupKeyVersion());
