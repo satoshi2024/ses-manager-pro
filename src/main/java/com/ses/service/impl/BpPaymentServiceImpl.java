@@ -112,12 +112,49 @@ public class BpPaymentServiceImpl implements BpPaymentService {
         }
     }
 
+    /** 金額上限は t_bp_payment.amount DECIMAL(12,0) に合わせる（#405）。 */
+    private static final BigDecimal MAX_AMOUNT = new BigDecimal("999999999999");
+    /** 備考上限は t_bp_payment.remarks VARCHAR(500) に合わせる（#405）。 */
+    private static final int MAX_REMARKS_LENGTH = 500;
+
+    private static void validateAmount(BigDecimal amount, boolean required) {
+        if (amount == null) {
+            if (required) {
+                throw BusinessException.of(400, "error.bpPayment.amountRequired");
+            }
+            return;
+        }
+        // 0以下・上限超過・小数（円未満）はDB制約例外の500にせず400で返す
+        if (amount.signum() <= 0 || amount.compareTo(MAX_AMOUNT) > 0
+                || amount.stripTrailingZeros().scale() > 0) {
+            throw BusinessException.of(400, "error.bpPayment.amountInvalid");
+        }
+    }
+
+    private static void validateRemarks(String remarks) {
+        if (remarks != null && remarks.length() > MAX_REMARKS_LENGTH) {
+            throw BusinessException.of(400, "error.bpPayment.remarksTooLong");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpPayment addLayer(BpPayment bpPayment) {
+        validateAmount(bpPayment.getAmount(), true);
+        validateRemarks(bpPayment.getRemarks());
         // 会社名の自由入力廃止（R2.4 / S06-P1-01）: 全write経路でBP会社ID必須。名称はマスタsnapshotのみ。
         if (bpPayment.getBpCompanyId() == null) {
             throw BusinessException.of(400, "error.bpPayment.bpCompanyRequired");
+        }
+        if (bpPayment.getLayerOrder() == null) {
+            // 未指定は従来どおりDB既定の1階層目として扱う
+            bpPayment.setLayerOrder(1);
+        } else if (bpPayment.getLayerOrder() < 1) {
+            throw BusinessException.of(400, "error.bpPayment.layerOrderInvalid");
+        }
+        if (bpPayment.getStatus() != null && !"未払".equals(bpPayment.getStatus())) {
+            // 新規階層を支払済で作る等の状態偽装は専用APIを迂回するため拒否する
+            throw BusinessException.of(400, "error.bpPayment.statusInvalid");
         }
         BpCompany company = bpCompanyMapper.selectById(bpPayment.getBpCompanyId());
         if (company == null) {
@@ -181,6 +218,8 @@ public class BpPaymentServiceImpl implements BpPaymentService {
                 || (bpPayment.getPaidDate() != null && !Objects.equals(existing.getPaidDate(), bpPayment.getPaidDate()))) {
             throw BusinessException.of("error.bpPayment.statusDedicatedApi");
         }
+        validateAmount(bpPayment.getAmount(), false);
+        validateRemarks(bpPayment.getRemarks());
         if ("支払済".equals(existing.getStatus())
                 && bpPayment.getAmount() != null
                 && existing.getAmount() != null

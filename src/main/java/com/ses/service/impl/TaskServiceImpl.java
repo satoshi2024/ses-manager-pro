@@ -32,6 +32,34 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
 
     private static final Set<String> TERMINAL_STATUSES = Set.of(STATUS_COMPLETED, STATUS_CANCELLED);
 
+    /** 優先度の許可値。画面の選択肢・バッジ表示と一致させる（#433）。 */
+    private static final Set<String> ALLOWED_PRIORITIES = Set.of("HIGH", "MEDIUM", "LOW");
+
+    /** t_task.title は VARCHAR(255)。超過はDBエラー500ではなく入力エラー400にする（#433）。 */
+    private static final int TITLE_MAX_LENGTH = 255;
+
+    /** t_task.target_type は VARCHAR(64)。 */
+    private static final int TARGET_TYPE_MAX_LENGTH = 64;
+
+    private static String validateTitle(String title) {
+        if (!StringUtils.hasText(title)) {
+            throw BusinessException.of(400, "error.task.titleRequired");
+        }
+        String trimmed = title.trim();
+        if (trimmed.length() > TITLE_MAX_LENGTH) {
+            throw BusinessException.of(400, "error.task.titleTooLong");
+        }
+        return trimmed;
+    }
+
+    private static String validatePriority(String priority) {
+        String trimmed = priority == null ? null : priority.trim();
+        if (!ALLOWED_PRIORITIES.contains(trimmed)) {
+            throw BusinessException.of(400, "error.task.priorityInvalid");
+        }
+        return trimmed;
+    }
+
     private final ObjectProvider<NotificationService> notificationServiceProvider;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.SysUserMapper sysUserMapper;
@@ -40,19 +68,25 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     @Transactional(rollbackFor = Exception.class)
     public Task createTask(Task task, Long requesterUserId) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (!StringUtils.hasText(task.getTitle())) {
-            throw BusinessException.of(400, "error.task.titleRequired");
-        }
+        task.setTitle(validateTitle(task.getTitle()));
         if (task.getAssigneeUserId() == null) {
             throw BusinessException.of(400, "error.task.assigneeRequired");
         }
+        if (task.getTargetType() != null && task.getTargetType().trim().length() > TARGET_TYPE_MAX_LENGTH) {
+            throw BusinessException.of(400, "error.task.targetTypeTooLong");
+        }
         task.setRequesterUserId(requesterUserId);
         task.setTenantId(tenantId);
-        if (!StringUtils.hasText(task.getPriority())) {
-            task.setPriority("MEDIUM");
-        }
+        task.setPriority(StringUtils.hasText(task.getPriority())
+                ? validatePriority(task.getPriority()) : "MEDIUM");
         task.setStatus(STATUS_NOT_STARTED);
         task.setCompletedAt(null);
+        // サーバー管理項目はクライアント指定を受け付けない（ID指定による衝突500や削除済み偽装を防ぐ）
+        task.setId(null);
+        task.setVersion(null);
+        task.setDeletedFlag(null);
+        task.setCreatedAt(null);
+        task.setUpdatedAt(null);
         save(task);
 
         // 新規担当者へ通知
@@ -142,13 +176,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         }
 
         if (newTitle != null) {
-            if (!StringUtils.hasText(newTitle)) {
-                throw BusinessException.of(400, "error.task.titleRequired");
-            }
-            if (newTitle.trim().length() > 255) {
-                throw BusinessException.of(400, "error.task.titleTooLong");
-            }
-            task.setTitle(newTitle.trim());
+            task.setTitle(validateTitle(newTitle));
         }
         if (newDescription != null) {
             task.setDescription(newDescription.isBlank() ? null : newDescription.trim());
@@ -166,7 +194,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
             task.setDueDate(newDueDate);
         }
         if (StringUtils.hasText(newPriority)) {
-            task.setPriority(newPriority);
+            task.setPriority(validatePriority(newPriority));
         }
         boolean updated = updateById(task);
         if (!updated) {

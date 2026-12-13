@@ -1216,6 +1216,11 @@ textarea.form-control::placeholder {
 [data-bs-theme="light"] .table-dark td {
     color: var(--text-primary) !important;
 }
+/* 表内の白文字リンク（link-light等）はライトテーマで背景に同化するため、リンク色へ戻す */
+[data-bs-theme="light"] .table-dark td a.link-light,
+[data-bs-theme="light"] .table-dark td a.text-light {
+    color: var(--accent-blue) !important;
+}
 /* 営業成績の未帰属行など table-active: 濃い帯＋深字で消えないようにする */
 [data-bs-theme="light"] .table-dark .table-active,
 [data-bs-theme="light"] .table-dark > :not(caption) > .table-active {
@@ -1664,7 +1669,9 @@ input[type="date"]::-webkit-datetime-edit-text {
     .filter-card .filter-toggle {
         display: flex;
     }
-    .filter-card[data-filter-collapsed="true"] > .card-body {
+    /* 折りたたむのは検索フォームだけ。card-body ごと隠すと、同じカード内に
+       一覧テーブルを同居させる画面（請求・支払／月次検収等）でデータまで消える（#404）。 */
+    .filter-card[data-filter-collapsed="true"] #searchForm {
         display: none;
     }
     .filter-card[data-filter-collapsed="false"] .filter-toggle-chevron {

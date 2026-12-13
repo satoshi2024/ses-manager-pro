@@ -1,25 +1,44 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
 <head>
-    <title>受信インボイス レビュー</title>
+    <title th:text="#{inboundInvoice.title}">受信インボイス レビュー</title>
 </head>
 <body>
 <div layout:fragment="content">
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2><i class="bi bi-inbox"></i> 受信インボイス (Peppol)</h2>
+        <h2><i class="bi bi-inbox"></i> <span th:text="#{inboundInvoice.heading}">受信インボイス (Peppol)</span></h2>
     </div>
 
-    <div class="card bg-dark text-light border-secondary">
+    <div class="alert alert-warning" role="alert" th:if="${providerConfigured == false}"
+         th:text="#{inboundInvoice.providerNotConfigured}">デジタルインボイスの外部プロバイダが未設定です。Peppolの送受信はできません。</div>
+
+    <div class="card">
         <div class="card-body">
+            <form id="inboundSearchForm" class="row g-2 align-items-end mb-3">
+                <div class="col-md-3">
+                    <label class="form-label" for="inboundStatusFilter" th:text="#{inboundInvoice.table.status}">ステータス</label>
+                    <select id="inboundStatusFilter" class="form-select">
+                        <option value="" th:text="#{common.all}">すべて</option>
+                        <option value="PENDING_REVIEW" th:text="#{inboundInvoice.status.pendingReview}">レビュー待ち</option>
+                        <option value="ACCEPTED" th:text="#{inboundInvoice.status.accepted}">承認済み</option>
+                        <option value="REJECTED_AUTO" th:text="#{inboundInvoice.status.rejectedAuto}">自動差戻し</option>
+                        <option value="REJECTED_MANUAL" th:text="#{inboundInvoice.status.rejectedManual}">差戻し済み</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <button type="submit" class="btn btn-outline-primary" th:text="#{common.btn.search}">検索</button>
+                </div>
+            </form>
             <div class="table-responsive">
-                <table class="table table-dark table-hover align-middle" id="inboundInvoiceTable">
+                <table class="table table-hover align-middle" id="inboundInvoiceTable">
                     <thead>
                         <tr>
-                            <th>Message ID</th>
-                            <th>Provider Message ID</th>
-                            <th>受信日時</th>
-                            <th>ステータス</th>
-                            <th>操作</th>
+                            <th th:text="#{inboundInvoice.table.invoiceNumber}">請求書番号</th>
+                            <th th:text="#{inboundInvoice.table.providerMessageId}">Provider Message ID</th>
+                            <th th:text="#{inboundInvoice.table.receivedAt}">受信日時</th>
+                            <th th:text="#{inboundInvoice.table.status}">ステータス</th>
+                            <th th:text="#{inboundInvoice.table.matchStatus}">照合状態</th>
+                            <th class="text-end" th:text="#{inboundInvoice.table.actions}">操作</th>
                         </tr>
                     </thead>
                     <tbody>

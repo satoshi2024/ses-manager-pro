@@ -15,6 +15,6 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class PortalServiceCommentCreateRequest {
 
-    @NotBlank(message = "コメント内容は必須です")
+    @NotBlank(message = "error.portal.serviceDesk.commentRequired")
     private String commentText;
 }

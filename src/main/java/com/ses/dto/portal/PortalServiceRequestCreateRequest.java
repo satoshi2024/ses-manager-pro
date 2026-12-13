@@ -29,19 +29,19 @@ public class PortalServiceRequestCreateRequest {
     private Long contactId;
 
     /** カテゴリ (CONTRACT, BILLING, ATTENDANCE, QUALITY, SYSTEM, OTHER) */
-    @NotBlank(message = "カテゴリは必須です")
+    @NotBlank(message = "error.portal.serviceDesk.categoryRequired")
     private String category;
 
     /** 優先度 (P0, P1, P2, P3) */
-    @NotBlank(message = "優先度は必須です")
+    @NotBlank(message = "error.portal.serviceDesk.priorityRequired")
     private String priority;
 
     /** 件名 */
-    @NotBlank(message = "件名は必須です")
-    @Size(max = 255, message = "件名は255文字以内で入力してください")
+    @NotBlank(message = "error.portal.serviceDesk.subjectRequired")
+    @Size(max = 255, message = "error.portal.serviceDesk.subjectTooLong")
     private String subject;
 
     /** 詳細内容 */
-    @NotBlank(message = "詳細内容は必須です")
+    @NotBlank(message = "error.portal.serviceDesk.descriptionRequired")
     private String description;
 }

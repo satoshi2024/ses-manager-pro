@@ -13,11 +13,6 @@ document.addEventListener('DOMContentLoaded', function () {
         message.textContent = text || form.dataset.msgNetwork || '';
     }
 
-    function csrfToken() {
-        // CookieCsrfTokenRepository が発行する XSRF-TOKEN Cookie を X-XSRF-TOKEN ヘッダーへ複製する。
-        var match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
-        return match ? decodeURIComponent(match[1]) : '';
-    }
 
     form.addEventListener('submit', async function (event) {
         event.preventDefault();
@@ -31,29 +26,23 @@ document.addEventListener('DOMContentLoaded', function () {
         message.textContent = '';
         submit.disabled = true;
         try {
-            var response = await fetch('/api/profile/password', {
-                method: 'PUT',
-                cache: 'no-store',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrfToken() },
-                body: JSON.stringify({ currentPassword: currentPassword, newPassword: newPassword })
-            });
-            if (response.status === 401) {
+            // 通常ログイン中の再確認（step-up）期限切れでは確認コードdialogを開いて再送する（#429）。
+            // 初回変更時はサーバー側でstep-up免除のためdialogは出ない。
+            var result = await window.SesSecurity.callWithStepUp('PUT', '/api/profile/password',
+                    { currentPassword: currentPassword, newPassword: newPassword });
+            if (result === null) {
+                return; // step-upを取り消した
+            }
+            if (result.code === 401) {
                 window.location.href = '/login?error=timeout';
                 return;
             }
-            var result = null;
-            try {
-                result = await response.json();
-            } catch (parseError) {
-                result = null;
-            }
-            if (result && result.code === 200) {
+            if (result.ok) {
                 // 遮断が解除されたので通常の振り分け（LoginSuccessHandlerと同じ /）へ進む。
                 window.location.href = '/';
                 return;
             }
-            showError(result && result.message);
+            showError(result.message);
         } catch (error) {
             showError(null);
         } finally {

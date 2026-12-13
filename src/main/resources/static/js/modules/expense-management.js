@@ -42,7 +42,7 @@ function renderExpenses(rows) {
     const body = document.getElementById('expense-table-body');
     body.innerHTML = '';
     if (rows.length === 0) {
-        body.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">' + SES.escapeHtml(SES.i18n.t('expense.empty', '該当する経費申請はありません')) + '</td></tr>';
+        body.innerHTML = '<tr><td colspan="9" class="text-center py-4 text-muted">' + SES.escapeHtml(SES.i18n.t('expense.empty', '該当する経費申請はありません')) + '</td></tr>';
         return;
     }
     rows.forEach(row => {
@@ -51,19 +51,24 @@ function renderExpenses(rows) {
         // 本人/管理者/マネージャー配下のみ可。営業・HRは不可視）。
         const canDownload = row.receiptDocumentId != null && row.receiptVersionNo != null;
         const canMarkPaid = row.status === '会計連携済';
+        const canViewApproval = row.status === '申請中' && row.approvalRequestId != null;
         const statusText = displayStatus(row);
         tr.innerHTML = `
             <td class="ps-4">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
             <td>${SES.escapeHtml(row.engineerName || '-')}</td>
             <td>${SES.escapeHtml(row.expenseDate || '-')}</td>
             <td>${SES.escapeHtml(row.category || '-')}</td>
+            <td class="text-break">${SES.escapeHtml(row.description || '-')}</td>
             <td class="text-end">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
             <td>${canDownload ? `<a href="#" class="btn btn-sm btn-outline-info" data-document="${SES.escapeHtml(String(row.receiptDocumentId))}" data-version="${SES.escapeHtml(String(row.receiptVersionNo))}"><i class="bi bi-download"></i> ${SES.escapeHtml(SES.i18n.t('expense.receipt.download', 'ダウンロード'))}</a>` : '-'}</td>
             <td><span class="status-badge ${expenseStatusBadgeClass(row)} text-nowrap">${SES.escapeHtml(statusText)}</span></td>
             <td class="text-end pe-4">
-<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${canMarkPaid ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" data-action="mark-paid" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('expense.markPaid', '支払済にする'))}</button>` : '-'}</div>
+<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1"><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-action="detail" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.detail', '詳細'))}</button>${canViewApproval ? `<a class="btn btn-sm btn-outline-primary text-nowrap" href="/approval/requests/${SES.escapeHtml(String(row.approvalRequestId))}">${SES.escapeHtml(SES.i18n.t('approval.detail.title', '承認申請詳細'))}</a>` : ''}${canMarkPaid ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" data-action="mark-paid" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('expense.markPaid', '支払済にする'))}</button>` : ''}</div>
 </td>`;
         body.appendChild(tr);
+    });
+    body.querySelectorAll('[data-action="detail"]').forEach(btn => {
+        btn.addEventListener('click', () => openExpenseDetail(btn.dataset.id));
     });
     body.querySelectorAll('[data-action="mark-paid"]').forEach(btn => {
         btn.addEventListener('click', () => markPaid(btn.dataset.id));
@@ -87,19 +92,65 @@ function renderPagination() {
     const info = document.getElementById('expense-page-info');
     const nav = document.getElementById('expense-pagination');
     if (!info || !nav) return;
-    const totalPages = Math.max(1, Math.ceil(expensePage.total / expensePage.size));
+    const totalPages = Math.ceil(expensePage.total / expensePage.size);
     const from = expensePage.total === 0 ? 0 : (expensePage.current - 1) * expensePage.size + 1;
     const to = Math.min(expensePage.current * expensePage.size, expensePage.total);
     info.textContent = SES.i18n.t('common.page.info', [expensePage.total, from, to]);
+    if (totalPages <= 1) {
+        nav.innerHTML = '';
+        return;
+    }
+    const pageItems = (SES.pagination && typeof SES.pagination.pageRange === 'function')
+        ? SES.pagination.pageRange(expensePage.current, totalPages)
+        : Array.from({length: totalPages}, (_, idx) => idx + 1);
     let html = '';
-    for (let p = 1; p <= totalPages; p++) {
+    pageItems.forEach(p => {
+        if (p === '...') {
+            html += '<li class="page-item disabled"><span class="page-link bg-dark border-secondary text-muted">...</span></li>';
+            return;
+        }
         const active = p === expensePage.current ? 'active' : '';
         html += `<li class="page-item ${active}"><a class="page-link bg-dark border-secondary text-light" href="#" data-page="${p}">${p}</a></li>`;
-    }
+    });
     nav.innerHTML = html;
     nav.querySelectorAll('[data-page]').forEach(a => {
         a.addEventListener('click', (e) => { e.preventDefault(); loadExpenses(Number(a.dataset.page)); });
     });
+}
+
+function formatExpenseDateTime(value) {
+    if (!value) return '-';
+    return String(value).replace('T', ' ').substring(0, 16);
+}
+
+/** 詳細APIから申請内容・関連顧客/案件・支払日時・関連承認を表示する。 */
+function openExpenseDetail(id) {
+    SES.api.get('/api/expense-requests/' + encodeURIComponent(id))
+        .then(row => {
+            const setText = (elementId, value) => {
+                const el = document.getElementById(elementId);
+                if (el) el.textContent = value == null || value === '' ? '-' : String(value);
+            };
+            setText('expense-detail-no', row.expenseNo || ('EX-' + row.id));
+            setText('expense-detail-engineer', row.engineerName);
+            setText('expense-detail-date', row.expenseDate);
+            setText('expense-detail-category', row.category);
+            setText('expense-detail-amount', SES.util.formatCurrency(row.amount));
+            setText('expense-detail-description', row.description);
+            setText('expense-detail-customer', row.customerName);
+            setText('expense-detail-project', row.projectName);
+            setText('expense-detail-status', displayStatus(row));
+            setText('expense-detail-paid-at', formatExpenseDateTime(row.paidAt));
+            setText('expense-detail-created-at', formatExpenseDateTime(row.createdAt));
+            const approvalEl = document.getElementById('expense-detail-approval');
+            if (approvalEl) {
+                approvalEl.innerHTML = row.approvalRequestId != null
+                    ? `<a href="/approval/requests/${SES.escapeHtml(String(row.approvalRequestId))}">${SES.escapeHtml(SES.i18n.t('expense.approval', '関連承認'))}</a>`
+                    : '-';
+            }
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('expenseDetailModal')).show();
+        })
+        .catch(() => { /* SES.apiが共通トーストを表示 */ });
 }
 
 function markPaid(id) {

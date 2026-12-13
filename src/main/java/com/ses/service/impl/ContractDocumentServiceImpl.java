@@ -63,8 +63,16 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public ContractDocument create(Long contractId, Long templateId, String name, String email) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (name == null || email == null || !email.contains("@")) {
-            throw BusinessException.of("error.contract.document.recipientInvalid");
+        // DB列上限（宛先名100・メール200）超過や空白のみ・形式不正を保存時の500にせず、
+        // 項目別の入力エラー（400）として返す（#417）。
+        String recipientName = name == null ? null : name.trim();
+        String recipientEmail = email == null ? null : email.trim();
+        if (recipientName == null || recipientName.isEmpty() || recipientName.length() > 100) {
+            throw BusinessException.of("error.contract.document.recipientNameInvalid");
+        }
+        if (recipientEmail == null || recipientEmail.isEmpty() || recipientEmail.length() > 200
+                || !recipientEmail.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+            throw BusinessException.of("error.contract.document.recipientEmailInvalid");
         }
         
         ContractTemplate t = templates.selectById(templateId);
@@ -91,8 +99,8 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
         d.setTemplateVersion(t.getVersion());
         d.setRenderedHtml(html);
         d.setStatus("下書き");
-        d.setRecipientName(name);
-        d.setRecipientEmail(email);
+        d.setRecipientName(recipientName);
+        d.setRecipientEmail(recipientEmail);
         
         assertUploadsWritable("contract-document.pdf");
         try {

@@ -87,7 +87,8 @@ public class CertificationLearningGapSelfServiceImpl implements CertificationLea
                         .eq(Certification::getTenantId, currentTenant())
                         .in(Certification::getId, certificationIds)).stream()
                 .collect(java.util.stream.Collectors.toMap(Certification::getId, item -> item, (a, b) -> a));
-        return records.stream().map(record -> toCertificationView(record, masters.get(record.getCertificationId()))).toList();
+        return records.stream().map(record -> toCertificationView(record,
+                record.getCertificationId() == null ? null : masters.get(record.getCertificationId()))).toList();
     }
 
     @Override
@@ -343,6 +344,7 @@ public class CertificationLearningGapSelfServiceImpl implements CertificationLea
                 .currentFlag(record.getCurrentFlag())
                 .certificateNumberMasked(record.getCertificateNumberMasked())
                 .canViewFullNumber(false)
+                .version(record.getVersion())
                 .build();
         if (restrictedEvidenceResolver != null) {
             List<CertificationEvidenceView> restricted = restrictedEvidenceResolver.listForDisplay(record.getId()).stream()
@@ -372,7 +374,7 @@ public class CertificationLearningGapSelfServiceImpl implements CertificationLea
                 enrollment.getVersion())).toList();
         return new LearningPlanSelfView(plan.getId(), plan.getTitle(), plan.getGoalDescription(),
                 plan.getAttainmentCriteria(), plan.getPlannedStartOn(), plan.getPlannedEndOn(), plan.getStatus(),
-                plan.getVersion(), views);
+                plan.getPlannedCostJpy(), plan.getVersion(), views);
     }
 
     private TrainingEnrollmentSelfView toEnrollmentView(TrainingEnrollment enrollment) {

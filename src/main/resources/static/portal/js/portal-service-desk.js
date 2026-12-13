@@ -89,6 +89,12 @@
             loadRequests();
         }
 
+        // 起票モーダルを開き直したら添付再試行の状態は捨てる（別問い合わせへの誤添付防止。
+        // 添付は起票済み問い合わせの詳細モーダルからも追加できる）。
+        $('#portalNewRequestModal').on('show.bs.modal', function () {
+            createdRequestIdPendingAttachment = null;
+        });
+
         // 新規起票フォーム submit
         $('#portalNewRequestForm').on('submit', function (e) {
             e.preventDefault();
@@ -99,6 +105,16 @@
         $('#portalCsatForm').on('submit', function (e) {
             e.preventDefault();
             submitCsat();
+        });
+
+        // 添付アップロード（詳細モーダル）
+        $('#btnUploadPortalAttachment').on('click', function () {
+            uploadAttachment($('#portalReplyRequestId').val(), $('#portalAttachmentFile')[0], function () {
+                $('#portalAttachmentFile').val('');
+                loadDetail($('#portalReplyRequestId').val());
+            }, function (message) {
+                $('#portalAttachmentError').removeClass('d-none').text(message);
+            });
         });
 
         // 返信フォーム submit（詳細モーダル）
@@ -206,6 +222,9 @@
         $('#portalRequestDetailStatus').empty();
         $('#portalRequestDetailDescription').text(t('common.loading'));
         $('#portalRequestDetailComments').empty();
+        $('#portalRequestDetailAttachments').empty();
+        $('#portalAttachmentError').addClass('d-none').text('');
+        $('#portalAttachmentFile').val('');
         $('#portalRequestDetailCsat').addClass('d-none');
     }
 
@@ -242,6 +261,7 @@
         $('#portalRequestDetailCategory').text(t('portal.serviceDesk.detail.category', categoryLabel(data.category)));
         $('#portalRequestDetailCreatedAt').text(t('portal.serviceDesk.createdAt', formatDateTime(data.createdAt)));
         $('#portalRequestDetailDescription').text(data.description || '');
+        renderAttachments(data.id, data.attachments);
 
         const $comments = $('#portalRequestDetailComments').empty();
         const comments = data.comments || [];
@@ -271,10 +291,69 @@
         }
     }
 
+    function formatFileSize(bytes) {
+        const size = Number(bytes);
+        if (!Number.isFinite(size) || size < 0) return '';
+        if (size < 1024) return size + ' B';
+        if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' KB';
+        return (size / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function renderAttachments(requestId, attachments) {
+        const $box = $('#portalRequestDetailAttachments').empty();
+        const list = attachments || [];
+        if (list.length === 0) {
+            $box.html(`<div class="text-muted small py-1">${escapeHtml(t('portal.serviceDesk.attachment.empty'))}</div>`);
+            return;
+        }
+        list.forEach(function (a) {
+            const href = `/api/portal/customer/service-desk/requests/${encodeURIComponent(requestId)}`
+                + `/attachments/${encodeURIComponent(a.attachmentId)}/download`;
+            $box.append(`
+                <div class="d-flex justify-content-between align-items-center border rounded px-2 py-1 mb-1">
+                    <span class="text-truncate">${escapeHtml(a.fileName || '')}
+                        <span class="text-muted small">${escapeHtml(formatFileSize(a.fileSize))}</span></span>
+                    <a class="btn btn-sm btn-outline-primary ms-2" href="${href}" target="_blank" rel="noopener">${escapeHtml(t('portal.serviceDesk.attachment.download'))}</a>
+                </div>`);
+        });
+    }
+
+    /** 添付を1件アップロードする。成功/失敗はcallbackで通知し、失敗時も入力（ファイル選択）を消さない。 */
+    function uploadAttachment(requestId, fileInput, onSuccess, onFailure) {
+        const file = fileInput && fileInput.files && fileInput.files[0];
+        if (!requestId) { onFailure(t('portal.serviceDesk.attachment.uploadFailed')); return; }
+        if (!file) { onFailure(t('portal.serviceDesk.attachment.selectFile')); return; }
+        const formData = new FormData();
+        formData.append('file', file);
+        $('#btnUploadPortalAttachment').prop('disabled', true);
+        $.ajax({
+            url: `/api/portal/customer/service-desk/requests/${encodeURIComponent(requestId)}/attachments`,
+            type: 'POST',
+            data: formData,
+            processData: false,
+            contentType: false,
+            headers: csrfHeader(),
+            success: function (res) {
+                if (res.code === 200) { onSuccess(); }
+                else { onFailure(res.message || t('portal.serviceDesk.attachment.uploadFailed')); }
+            },
+            error: function (xhr) {
+                onFailure(xhr.responseJSON && xhr.responseJSON.message
+                    ? xhr.responseJSON.message : t('portal.serviceDesk.attachment.uploadFailed'));
+            },
+            complete: function () { $('#btnUploadPortalAttachment').prop('disabled', false); }
+        });
+    }
+
     function submitReply() {
         const requestId = $('#portalReplyRequestId').val();
         const text = $('#portalReplyText').val();
-        if (!requestId || !text || !text.trim()) return;
+        if (!requestId) return;
+        if (!text || !text.trim()) {
+            $('#portalReplyError').removeClass('d-none').text(t('portal.serviceDesk.detail.replyRequired'));
+            $('#portalReplyText').focus();
+            return;
+        }
 
         $('#btnSubmitPortalReply').prop('disabled', true);
         $('#portalReplyError').addClass('d-none').text('');
@@ -304,16 +383,46 @@
         });
     }
 
+    // 起票済みだが添付だけ失敗した問い合わせID。再送信で問い合わせを二重起票せず添付だけ再試行する。
+    let createdRequestIdPendingAttachment = null;
+
     function submitNewRequest() {
+        const fileInput = $('#portalNewAttachment')[0];
+        const hasFile = !!(fileInput && fileInput.files && fileInput.files[0]);
+
+        function finishCreate() {
+            createdRequestIdPendingAttachment = null;
+            bootstrap.Modal.getInstance($('#portalNewRequestModal')[0]).hide();
+            $('#portalNewRequestForm')[0].reset();
+            loadRequests();
+        }
+
+        function uploadThenFinish(requestId) {
+            if (!hasFile) { finishCreate(); return; }
+            uploadAttachment(requestId, fileInput, finishCreate, function () {
+                // 起票自体は完了していることを明示し、モーダルとファイル選択を残して再試行できるようにする。
+                createdRequestIdPendingAttachment = requestId;
+                $('#btnSubmitPortalReq').prop('disabled', false);
+                $('#portalReqModalError').removeClass('d-none')
+                    .text(t('portal.serviceDesk.attachment.createdUploadFailed'));
+                loadRequests();
+            });
+        }
+
+        $('#btnSubmitPortalReq').prop('disabled', true);
+        $('#portalReqModalError').addClass('d-none').text('');
+
+        if (createdRequestIdPendingAttachment) {
+            uploadThenFinish(createdRequestIdPendingAttachment);
+            return;
+        }
+
         const payload = {
             category: $('#portalNewCategory').val(),
             priority: $('#portalNewPriority').val(),
             subject: $('#portalNewSubject').val(),
             description: $('#portalNewDescription').val()
         };
-
-        $('#btnSubmitPortalReq').prop('disabled', true);
-        $('#portalReqModalError').addClass('d-none').text('');
 
         $.ajax({
             url: '/api/portal/customer/service-desk/requests',
@@ -322,12 +431,10 @@
             data: JSON.stringify(payload),
             headers: csrfHeader(),
             success: function (res) {
-                $('#btnSubmitPortalReq').prop('disabled', false);
-                if (res.code === 200) {
-                    bootstrap.Modal.getInstance($('#portalNewRequestModal')[0]).hide();
-                    $('#portalNewRequestForm')[0].reset();
-                    loadRequests();
+                if (res.code === 200 && res.data && res.data.id) {
+                    uploadThenFinish(res.data.id);
                 } else {
+                    $('#btnSubmitPortalReq').prop('disabled', false);
                     $('#portalReqModalError').removeClass('d-none').text(res.message || t('portal.serviceDesk.createFailed'));
                 }
             },

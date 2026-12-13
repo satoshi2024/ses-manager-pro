@@ -12,7 +12,7 @@
                data-codes-remaining=#{securitySettings.codes.remaining},data-session-current=#{securitySettings.sessions.current},
                data-session-revoke=#{securitySettings.sessions.revoke},data-session-last=#{securitySettings.sessions.lastSeen},
                data-session-unknown=#{securitySettings.sessions.unknownDevice},data-sessions-empty=#{securitySettings.sessions.empty},
-               data-confirm-others=#{securitySettings.sessions.confirmOthers},data-confirm-reissue=#{securitySettings.codes.confirmReissue},
+               data-confirm-others=#{securitySettings.sessions.confirmOthers},data-confirm-revoke=#{securitySettings.sessions.confirmRevoke},data-confirm-reissue=#{securitySettings.codes.confirmReissue},
                data-done-sessions=#{securitySettings.sessions.revoked},
                data-pending-logins=#{securitySettings.activity.pending},data-activity-empty=#{securitySettings.activity.empty}">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -60,9 +60,9 @@
             <li data-kind="RECOVERY_CODE_USED" th:text="#{securitySettings.activity.recoveryCodeUsed}">回復コードを使いました</li>
             <li data-kind="RECOVERY_CODES_REISSUED" th:text="#{securitySettings.activity.recoveryCodesReissued}">回復コードを作り直しました</li>
             <li data-kind="AUTHENTICATOR_REGISTERED" th:text="#{securitySettings.activity.authenticatorRegistered}">認証アプリを登録しました</li>
-            <li data-kind="ACTIVATED" th:text="#{securitySettings.activity.activated}">設定コードで口座を設定しました</li>
+            <li data-kind="ACTIVATED" th:text="#{securitySettings.activity.activated}">設定コードでアカウントを設定しました</li>
             <li data-kind="RELEASED_BY_ADMINISTRATOR" th:text="#{securitySettings.activity.released}">管理者がログインの停止を解除しました</li>
-            <li data-kind="CHANGED_BY_ADMINISTRATOR" th:text="#{securitySettings.activity.changed}">管理者があなたの口座を変更しました</li>
+            <li data-kind="CHANGED_BY_ADMINISTRATOR" th:text="#{securitySettings.activity.changed}">管理者があなたのアカウントを変更しました</li>
         </ul>
     </section>
 

@@ -188,6 +188,10 @@
                         <label class="form-label required" for="portalNewDescription"><span th:text="#{portal.serviceDesk.description}">詳細内容</span> <span class="text-danger">*</span></label>
                         <textarea class="form-control" id="portalNewDescription" rows="4" th:placeholder="#{portal.serviceDesk.descriptionPlaceholder}" placeholder="詳細な内容やご要望を入力してください" required></textarea>
                     </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="portalNewAttachment" th:text="#{portal.serviceDesk.attachment.optional}">添付ファイル（任意）</label>
+                        <input type="file" class="form-control" id="portalNewAttachment">
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="submit" class="btn btn-primary" id="btnSubmitPortalReq" th:text="#{portal.serviceDesk.submit}">起票する</button>
@@ -222,6 +226,13 @@
                     <div class="fw-bold mb-1" th:text="#{portal.serviceDesk.detail.csat}">サポート満足度評価</div>
                     <div class="text-warning" id="portalRequestDetailCsatStars"></div>
                     <div class="text-muted small" id="portalRequestDetailCsatComment"></div>
+                </div>
+                <div class="fw-bold mb-2" th:text="#{portal.serviceDesk.attachment.title}">添付ファイル</div>
+                <div id="portalRequestDetailAttachments" class="mb-2"></div>
+                <div class="alert alert-danger d-none" id="portalAttachmentError" role="alert" aria-live="polite"></div>
+                <div class="d-flex gap-2 mb-3">
+                    <input type="file" class="form-control" id="portalAttachmentFile" th:aria-label="#{portal.serviceDesk.attachment.title}" aria-label="添付ファイル">
+                    <button type="button" class="btn btn-outline-primary text-nowrap" id="btnUploadPortalAttachment" th:text="#{portal.serviceDesk.attachment.upload}">アップロード</button>
                 </div>
                 <div class="fw-bold mb-2" th:text="#{portal.serviceDesk.detail.comments}">やりとり・返信履歴</div>
                 <div id="portalRequestDetailComments" class="mb-3"></div>
@@ -289,6 +300,116 @@
 
 <script th:src="@{/lib/jquery/jquery.min.js}"></script>
 <script th:src="@{/lib/bootstrap/bootstrap.bundle.min.js}"></script>
+<script th:inline="javascript">
+    window.PORTAL_MESSAGES = {
+        'portal.accept.allRequired': [[#{portal.accept.allRequired}]],
+        'portal.accept.failed': [[#{portal.accept.failed}]],
+        'portal.accept.invalidInviteUrl': [[#{portal.accept.invalidInviteUrl}]],
+        'portal.accept.passwordMismatch': [[#{portal.accept.passwordMismatch}]],
+        'portal.accept.passwordPolicy': [[#{portal.accept.passwordPolicy}]],
+        'portal.accept.passwordTooLong': [[#{portal.accept.passwordTooLong}]],
+        'portal.error.network': [[#{portal.error.network}]],
+        'portal.error.tooManyRequests': [[#{portal.error.tooManyRequests}]],
+        'portal.login.failed': [[#{portal.login.failed}]],
+        'portal.login.required': [[#{portal.login.required}]],
+        'portal.mfa.codeRequired': [[#{portal.mfa.codeRequired}]],
+        'portal.mfa.enableFailed': [[#{portal.mfa.enableFailed}]],
+        'portal.terms.consentFailed': [[#{portal.terms.consentFailed}]],
+        'portal.bp.availability.add': [[#{portal.bp.availability.add}]],
+        'portal.bp.availability.edit': [[#{portal.bp.availability.edit}]],
+        'portal.bp.availability.editTitle': [[#{portal.bp.availability.editTitle}]],
+        'portal.bp.availability.empty': [[#{portal.bp.availability.empty}]],
+        'portal.bp.availability.negativeNotAllowed': [[#{portal.bp.availability.negativeNotAllowed}]],
+        'portal.bp.availability.saveFailed': [[#{portal.bp.availability.saveFailed}]],
+        'portal.bp.availability.stop': [[#{portal.bp.availability.stop}]],
+        'portal.bp.availability.stopFailed': [[#{portal.bp.availability.stopFailed}]],
+        'portal.bp.availability.stopped': [[#{portal.bp.availability.stopped}]],
+        'portal.bp.bank.allRequired': [[#{portal.bp.bank.allRequired}]],
+        'portal.bp.bank.applied': [[#{portal.bp.bank.applied}]],
+        'portal.bp.bank.applyFailed': [[#{portal.bp.bank.applyFailed}]],
+        'portal.bp.bank.approval.approved': [[#{portal.bp.bank.approval.approved}]],
+        'portal.bp.bank.approval.pending': [[#{portal.bp.bank.approval.pending}]],
+        'portal.bp.bank.approval.rejected': [[#{portal.bp.bank.approval.rejected}]],
+        'portal.bp.bank.empty': [[#{portal.bp.bank.empty}]],
+        'portal.bp.bank.loadFailed': [[#{portal.bp.bank.loadFailed}]],
+        'portal.bp.bank.registered': [[#{portal.bp.bank.registered}]],
+        'portal.bp.payment.amount': [[#{portal.bp.payment.amount}]],
+        'portal.bp.payment.confirmFailed': [[#{portal.bp.payment.confirmFailed}]],
+        'portal.bp.payment.confirmReceipt': [[#{portal.bp.payment.confirmReceipt}]],
+        'portal.bp.payment.confirmed': [[#{portal.bp.payment.confirmed}]],
+        'portal.bp.payment.empty': [[#{portal.bp.payment.empty}]],
+        'portal.bp.payment.hours': [[#{portal.bp.payment.hours}]],
+        'portal.bp.payment.paidOn': [[#{portal.bp.payment.paidOn}]],
+        'portal.bp.payment.schedule': [[#{portal.bp.payment.schedule}]],
+        'portal.bp.payment.scheduleUndecided': [[#{portal.bp.payment.scheduleUndecided}]],
+        'portal.bp.payment.submissions': [[#{portal.bp.payment.submissions}]],
+        'portal.bp.payment.submit': [[#{portal.bp.payment.submit}]],
+        'portal.bp.submission.empty': [[#{portal.bp.submission.empty}]],
+        'portal.bp.submission.failed': [[#{portal.bp.submission.failed}]],
+        'portal.bp.submission.loadFailed': [[#{portal.bp.submission.loadFailed}]],
+        'portal.bp.submission.selectFile': [[#{portal.bp.submission.selectFile}]],
+        'portal.bp.submission.title': [[#{portal.bp.submission.title}]],
+        'portal.common.loadFailed': [[#{portal.common.loadFailed}]],
+        'portal.currency.format': [[#{portal.currency.format}]],
+        'portal.customer.acceptAction': [[#{portal.customer.acceptAction}]],
+        'portal.customer.acceptanceModalTitle': [[#{portal.customer.acceptanceModalTitle}]],
+        'portal.customer.acceptancePdf': [[#{portal.customer.acceptancePdf}]],
+        'portal.customer.contractPdf': [[#{portal.customer.contractPdf}]],
+        'portal.customer.empty.acceptances': [[#{portal.customer.empty.acceptances}]],
+        'portal.customer.empty.contracts': [[#{portal.customer.empty.contracts}]],
+        'portal.customer.empty.invoices': [[#{portal.customer.empty.invoices}]],
+        'portal.customer.empty.quotations': [[#{portal.customer.empty.quotations}]],
+        'portal.customer.empty.salesOrders': [[#{portal.customer.empty.salesOrders}]],
+        'portal.customer.esign': [[#{portal.customer.esign}]],
+        'portal.customer.esign.notDone': [[#{portal.customer.esign.notDone}]],
+        'portal.customer.invoice.billingMonth': [[#{portal.customer.invoice.billingMonth}]],
+        'portal.customer.invoice.dueDate': [[#{portal.customer.invoice.dueDate}]],
+        'portal.customer.invoice.modalTitle': [[#{portal.customer.invoice.modalTitle}]],
+        'portal.customer.invoice.receivedConfirmed': [[#{portal.customer.invoice.receivedConfirmed}]],
+        'portal.customer.invoice.receivedUnconfirmed': [[#{portal.customer.invoice.receivedUnconfirmed}]],
+        'portal.customer.invoice.registerAction': [[#{portal.customer.invoice.registerAction}]],
+        'portal.customer.invoice.registerFailed': [[#{portal.customer.invoice.registerFailed}]],
+        'portal.customer.invoice.status': [[#{portal.customer.invoice.status}]],
+        'portal.customer.invoice.total': [[#{portal.customer.invoice.total}]],
+        'portal.customer.invoicePdf': [[#{portal.customer.invoicePdf}]],
+        'portal.customer.operationFailed': [[#{portal.customer.operationFailed}]],
+        'portal.customer.rejectAction': [[#{portal.customer.rejectAction}]],
+        'portal.customer.rejectCommentRequired': [[#{portal.customer.rejectCommentRequired}]],
+        'portal.customer.rejectReason': [[#{portal.customer.rejectReason}]],
+        'portal.customer.salesOrderPdf': [[#{portal.customer.salesOrderPdf}]],
+        'portal.orgType.bp': [[#{portal.orgType.bp}]],
+        'portal.orgType.customer': [[#{portal.orgType.customer}]],
+        'portal.status.accepted': [[#{portal.status.accepted}]],
+        'portal.status.ackSubmitted': [[#{portal.status.ackSubmitted}]],
+        'portal.status.active': [[#{portal.status.active}]],
+        'portal.status.available': [[#{portal.status.available}]],
+        'portal.status.cancelled': [[#{portal.status.cancelled}]],
+        'portal.status.cancelledOrDeclined': [[#{portal.status.cancelledOrDeclined}]],
+        'portal.status.completed': [[#{portal.status.completed}]],
+        'portal.status.contracted': [[#{portal.status.contracted}]],
+        'portal.status.counterpartyReview': [[#{portal.status.counterpartyReview}]],
+        'portal.status.declined': [[#{portal.status.declined}]],
+        'portal.status.draft': [[#{portal.status.draft}]],
+        'portal.status.ended': [[#{portal.status.ended}]],
+        'portal.status.executed': [[#{portal.status.executed}]],
+        'portal.status.expired': [[#{portal.status.expired}]],
+        'portal.status.lost': [[#{portal.status.lost}]],
+        'portal.status.needsReview': [[#{portal.status.needsReview}]],
+        'portal.status.notSent': [[#{portal.status.notSent}]],
+        'portal.status.notSubmitted': [[#{portal.status.notSubmitted}]],
+        'portal.status.paid': [[#{portal.status.paid}]],
+        'portal.status.paidOut': [[#{portal.status.paidOut}]],
+        'portal.status.partiallyPaid': [[#{portal.status.partiallyPaid}]],
+        'portal.status.preparing': [[#{portal.status.preparing}]],
+        'portal.status.promoted': [[#{portal.status.promoted}]],
+        'portal.status.rejected': [[#{portal.status.rejected}]],
+        'portal.status.sent': [[#{portal.status.sent}]],
+        'portal.status.submitted': [[#{portal.status.submitted}]],
+        'portal.status.unconfirmed': [[#{portal.status.unconfirmed}]],
+        'portal.status.unpaid': [[#{portal.status.unpaid}]],
+        'portal.status.won': [[#{portal.status.won}]]
+    };
+</script>
 <script th:src="@{/portal/js/portal.js}"></script>
 <!--/*
   顧客ポータルの問い合わせscriptが使う文言。portal画面は /js/i18n.js（内部画面の全文言）を読み込まないため、
@@ -319,6 +440,12 @@
         'portal.serviceDesk.detail.authorSupport': [[#{portal.serviceDesk.detail.authorSupport}]],
         'portal.serviceDesk.detail.noCsatComment': [[#{portal.serviceDesk.detail.noCsatComment}]],
         'portal.serviceDesk.detail.replyFailed': [[#{portal.serviceDesk.detail.replyFailed}]],
+        'portal.serviceDesk.attachment.empty': [[#{portal.serviceDesk.attachment.empty}]],
+        'portal.serviceDesk.attachment.download': [[#{portal.serviceDesk.attachment.download}]],
+        'portal.serviceDesk.attachment.selectFile': [[#{portal.serviceDesk.attachment.selectFile}]],
+        'portal.serviceDesk.attachment.uploadFailed': [[#{portal.serviceDesk.attachment.uploadFailed}]],
+        'portal.serviceDesk.attachment.createdUploadFailed': [[#{portal.serviceDesk.attachment.createdUploadFailed}]],
+        'portal.serviceDesk.detail.replyRequired': [[#{portal.serviceDesk.detail.replyRequired}]],
         'servicedesk.category.contract': [[#{servicedesk.category.contract}]],
         'servicedesk.category.billing': [[#{servicedesk.category.billing}]],
         'servicedesk.category.attendance': [[#{servicedesk.category.attendance}]],

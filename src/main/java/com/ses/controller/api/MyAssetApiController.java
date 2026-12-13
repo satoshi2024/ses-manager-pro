@@ -40,11 +40,11 @@ public class MyAssetApiController {
     private Long resolveCurrentEngineerId() {
         Long userId = resolveCurrentUserId();
         if (userId == null) {
-            throw new BusinessException(401, "未ログイン状態です。");
+            throw BusinessException.of(401, "error.unauthorized");
         }
         Long engineerId = engineerAccountLinkService.findEngineerIdByUserId(userId);
         if (engineerId == null) {
-            throw new BusinessException(403, "要員アカウントに紐付いていません。");
+            throw BusinessException.of(403, "error.my.notLinked");
         }
         return engineerId;
     }
@@ -90,7 +90,7 @@ public class MyAssetApiController {
         }
 
         // 2. 有効外部アカウント参照（システム名を詰め、内部IDだけの表示を避ける。#297）
-        List<ExternalAccountReference> accounts = externalAccountService.getActiveAccountsByAssignee("ENGINEER", engineerId);
+        List<ExternalAccountReference> accounts = externalAccountService.getActiveAccountsForSelfEngineer(engineerId);
         java.util.Set<Long> systemIds = new java.util.HashSet<>();
         accounts.forEach(account -> {
             if (account.getSystemId() != null) systemIds.add(account.getSystemId());
@@ -128,18 +128,26 @@ public class MyAssetApiController {
         Long engineerId = resolveCurrentEngineerId();
         Long userId = SecurityUtils.currentUserId();
 
-        if (req.getAssetId() == null) {
-            throw new BusinessException("資産IDは必須です。");
+        if (req == null || req.getAssetId() == null) {
+            throw BusinessException.of(400, "error.my.assets.assetRequired");
+        }
+        // #505: 空白のみの状況詳細は確認・送信の前にサーバーでも弾く（画面検証の迂回防止）。
+        String incidentDetails = req.getIncidentDetails() == null ? "" : req.getIncidentDetails().trim();
+        if (incidentDetails.isEmpty()) {
+            throw BusinessException.of(400, "error.my.assets.lostDetailsRequired");
+        }
+        if (incidentDetails.length() > 2000) {
+            throw BusinessException.of(400, "error.my.assets.lostDetailsTooLong");
         }
 
         // 本人に貸与されている資産か検証
         List<AssetAssignment> activeList = assetAssignmentService.getActiveAssignmentsByAssignee("ENGINEER", engineerId);
         boolean isMine = activeList.stream().anyMatch(a -> a.getAssetId().equals(req.getAssetId()));
         if (!isMine) {
-            throw new BusinessException(403, "ご自身に貸与されている資産のみ紛失報告が可能です。");
+            throw BusinessException.of(403, "error.my.assets.lostNotMine");
         }
 
-        Asset lostAsset = assetService.reportLost(req.getAssetId(), req.getIncidentDetails(), userId, null);
+        Asset lostAsset = assetService.reportLost(req.getAssetId(), incidentDetails, userId, null);
 
         return ApiResult.success(lostAsset);
     }

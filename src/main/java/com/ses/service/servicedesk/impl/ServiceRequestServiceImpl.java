@@ -8,6 +8,7 @@ import com.ses.common.util.LogRedaction;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.portal.PortalCsatCreateRequest;
 import com.ses.dto.portal.PortalServiceCommentDto;
+import com.ses.dto.portal.PortalAttachmentResponse;
 import com.ses.dto.portal.PortalServiceRequestDto;
 import com.ses.dto.servicedesk.ServiceCommentCreateRequest;
 import com.ses.dto.servicedesk.ServiceCommentDto;
@@ -103,6 +104,10 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.RoleMenuMapper roleMenuMapper;
+
+    /** portal詳細の添付一覧用。既存constructorを保つためfield injectionにする（未注入時は空一覧）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ServiceAttachmentLinkMapper attachmentLinkMapper;
 
     private final ServiceRequestMapper serviceRequestMapper;
     private final ServiceRequestSequenceMapper sequenceMapper;
@@ -313,7 +318,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
             throw BusinessException.of(404, "error.serviceDesk.requestNotFound");
         }
 
-        return convertToPortalDto(req);
+        return convertToPortalDto(req, true);
     }
 
     @Override
@@ -393,7 +398,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
 
         Page<ServiceRequest> result = serviceRequestMapper.selectPage(mpPage, wrapper);
         List<PortalServiceRequestDto> dtos = result.getRecords().stream()
-                .map(this::convertToPortalDto)
+                .map(req -> convertToPortalDto(req, false))
                 .collect(Collectors.toList());
 
         Page<PortalServiceRequestDto> dtoPage = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
@@ -1377,7 +1382,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
                 .build();
     }
 
-    private PortalServiceRequestDto convertToPortalDto(ServiceRequest req) {
+    private PortalServiceRequestDto convertToPortalDto(ServiceRequest req, boolean includeAttachments) {
         List<ServiceComment> comments = commentMapper.selectList(
                 new LambdaQueryWrapper<ServiceComment>()
                         .eq(ServiceComment::getServiceRequestId, req.getId())
@@ -1417,10 +1422,29 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
                 .reopenCount(req.getReopenCount())
                 .createdAt(req.getCreatedAt())
                 .comments(commentDtos)
+                .attachments(includeAttachments ? portalAttachments(req) : null)
                 .csatScore(csat != null ? csat.getScore() : null)
                 .csatComment(csat != null ? csat.getFeedbackComment() : null)
                 .csatAnswerable(answerable)
                 .build();
+    }
+
+    /**
+     * portal詳細へ出す添付一覧。自tenant・当該問い合わせ・PORTAL_VISIBLE の3条件で絞り、
+     * 社内限定添付や他問い合わせの添付を出さない。返すのは公開可能な表示項目だけ。
+     */
+    private List<PortalAttachmentResponse> portalAttachments(ServiceRequest req) {
+        if (attachmentLinkMapper == null) {
+            return List.of();
+        }
+        return attachmentLinkMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.ServiceAttachmentLink>()
+                                .eq(com.ses.entity.ServiceAttachmentLink::getTenantId, currentTenant())
+                                .eq(com.ses.entity.ServiceAttachmentLink::getServiceRequestId, req.getId())
+                                .eq(com.ses.entity.ServiceAttachmentLink::getVisibility, "PORTAL_VISIBLE")
+                                .orderByAsc(com.ses.entity.ServiceAttachmentLink::getCreatedAt)
+                                .orderByAsc(com.ses.entity.ServiceAttachmentLink::getId))
+                .stream().map(PortalAttachmentResponse::from).collect(Collectors.toList());
     }
 
     /** breach時刻は最初の検知時だけ設定し、完了roundの履歴を上書きしない。 */

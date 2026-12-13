@@ -36,9 +36,21 @@ public class LeaveApiController {
         return ApiResult.success(leaveService.mine());
     }
 
+    @GetMapping("/api/my/leave/balance")
+    public ApiResult<List<LeaveBalanceDto>> myBalance() {
+        return ApiResult.success(leaveService.myBalance());
+    }
+
     @PostMapping("/api/my/leave/{id}/cancel")
     public ApiResult<Void> cancel(@PathVariable Long id, @RequestBody LeaveCancelRequest request) {
         leaveService.cancel(id, request == null ? null : request.getReason());
+        return ApiResult.success(null);
+    }
+
+    @PostMapping("/api/my/leave/{id}/withdraw")
+    public ApiResult<Void> withdraw(@PathVariable Long id,
+                                    @RequestBody(required = false) LeaveCancelRequest request) {
+        leaveService.withdraw(id, request == null ? null : request.getReason());
         return ApiResult.success(null);
     }
 

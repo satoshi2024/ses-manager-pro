@@ -24,7 +24,7 @@
             <!-- PWA通信・同期状態。下書き/queueの詳細は要員ポータル側で表示する。 -->
             <div id="pwa-status" class="pwa-status" role="status" aria-live="polite" data-state="online">
                 <span id="pwa-status-dot" class="pwa-status-dot" aria-hidden="true"></span>
-                <span id="pwa-status-label">オンライン</span>
+                <span id="pwa-status-label" th:text="#{pwa.status.online}">オンライン</span>
             </div>
             
             <!-- Current Date/Time -->
@@ -81,7 +81,8 @@
                         <span class="dropdown-item-text text-muted small py-2" th:text="#{common.loading}">読み込み中...</span>
                     </li>
                     <li><hr class="dropdown-divider border-theme my-0"></li>
-                    <li><a class="dropdown-item text-center small text-primary fw-medium py-2" href="/todo" th:text="#{notification.viewAll}">すべての通知を見る</a></li>
+                    <!-- /todo 権限の無いロール（要員等）には403になる導線を出さない（#456） -->
+                    <li th:if="${allowedMenus != null and allowedMenus.contains('todo')}"><a class="dropdown-item text-center small text-primary fw-medium py-2" href="/todo" th:text="#{notification.viewAll}">すべての通知を見る</a></li>
                 </ul>
             </div>
 

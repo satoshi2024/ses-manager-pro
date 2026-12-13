@@ -119,6 +119,10 @@ public class GlobalControllerAdvice {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.core.env.Environment environment;
 
+    /** ロール表示名の多言語化用（#458）。スライスでは存在しないため任意依存にする。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<org.springframework.context.MessageSource> messageSourceProvider;
+
     @ModelAttribute("currentUri")
     public String currentUri(HttpServletRequest request) {
         return request.getRequestURI();
@@ -342,11 +346,27 @@ public class GlobalControllerAdvice {
         if (authentication == null) {
             return "";
         }
-        return authentication.getAuthorities().stream()
+        String role = authentication.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .filter(a -> a.startsWith("ROLE_"))
                 .map(a -> a.substring("ROLE_".length()))
                 .findFirst()
                 .orElse("");
+        // 既知ロールは表示言語に合わせる（#458）。未知のロール名・MessageSource不在時は原文のまま。
+        String key = switch (role) {
+            case "管理者" -> "user.role.admin";
+            case "営業" -> "user.role.sales";
+            case "HR" -> "user.role.hr";
+            case "マネージャー" -> "user.role.manager";
+            case "要員" -> "user.role.member";
+            default -> null;
+        };
+        org.springframework.context.MessageSource source = messageSourceProvider == null
+                ? null : messageSourceProvider.getIfAvailable();
+        if (key == null || source == null) {
+            return role;
+        }
+        return source.getMessage(key, null, role,
+                org.springframework.context.i18n.LocaleContextHolder.getLocale());
     }
 }

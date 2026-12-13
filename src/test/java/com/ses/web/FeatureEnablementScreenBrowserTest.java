@@ -407,10 +407,10 @@ class FeatureEnablementScreenBrowserTest {
 
             boolean collapsedInitially = mobile.evaluateStrict("(function(){"
                     + "var card=document.getElementById('searchForm').closest('.card');"
-                    + "var body=document.getElementById('filterPanelBody');"
+                    + "var form=document.getElementById('searchForm');"
                     + "return card !== null && card.classList.contains('filter-card')"
                     + " && card.getAttribute('data-filter-collapsed') === 'true'"
-                    + " && body !== null && window.getComputedStyle(body).display === 'none';"
+                    + " && form !== null && window.getComputedStyle(form).display === 'none';"
                     + "})()").asBoolean(false);
             assertTrue(collapsedInitially, "[mobile375] 375px 幅では履歴検索フォーム #searchForm が初期状態で折りたたまれる");
             Files.write(evidenceDir.resolve("05-mobile375-filter-collapsed.png"), mobile.screenshot());
@@ -418,9 +418,9 @@ class FeatureEnablementScreenBrowserTest {
             mobile.evaluateStrict("document.querySelector('#fe-events-pane .filter-toggle').click(); true");
             assertTrue(mobile.waitForStrict("(function(){"
                     + "var card=document.getElementById('searchForm').closest('.card');"
-                    + "var body=document.getElementById('filterPanelBody');"
+                    + "var form=document.getElementById('searchForm');"
                     + "return card.getAttribute('data-filter-collapsed') === 'false'"
-                    + " && window.getComputedStyle(body).display !== 'none';"
+                    + " && window.getComputedStyle(form).display !== 'none';"
                     + "})()", Duration.ofSeconds(10)), "[mobile375] 絞り込みトグルを押すと検索フォームが展開される");
 
             recordSessionChecks(mobile, evidenceDir, summary, "mobile375", 375, 812);

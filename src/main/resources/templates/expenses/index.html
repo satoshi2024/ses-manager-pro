@@ -29,6 +29,8 @@
                         <option value="承認済" th:text="#{expense.status.approved}">承認済</option>
                         <option value="会計連携済" th:text="#{expense.status.accountingSent}">会計連携済</option>
                         <option value="支払済" th:text="#{expense.status.paid}">支払済</option>
+                        <option value="returned" th:text="#{expense.status.returned}">差戻し</option>
+                        <option value="conflict" th:text="#{expense.status.conflict}">競合</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -51,6 +53,7 @@
                             <th scope="col" th:text="#{expense.engineerName}">要員名</th>
                             <th scope="col" th:text="#{expense.date}">発生日</th>
                             <th scope="col" th:text="#{expense.category}">科目</th>
+                            <th scope="col" th:text="#{expense.description}">理由・内容</th>
                             <th scope="col" class="text-end" th:text="#{expense.amount}">金額(円)</th>
                             <th scope="col" th:text="#{expense.receipt}">領収書</th>
                             <th scope="col" th:text="#{common.status}">状態</th>
@@ -67,6 +70,48 @@
                 <nav aria-label="Page navigation">
                     <ul class="pagination pagination-sm mb-0 pe-2" id="expense-pagination"></ul>
                 </nav>
+            </div>
+        </div>
+    </div>
+    <!-- 詳細モーダル（申請内容・関連顧客/案件・支払日時・関連承認の確認用） -->
+    <div class="modal fade" id="expenseDetailModal" tabindex="-1" aria-labelledby="expenseDetailModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content bg-card border-dark text-light">
+                <div class="modal-header border-dark">
+                    <h5 class="modal-title" id="expenseDetailModalLabel" th:text="#{expense.detail.title}">経費申請の詳細</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <dl class="row mb-0">
+                        <dt class="col-sm-3" th:text="#{expense.no}">経費番号</dt>
+                        <dd class="col-sm-9" id="expense-detail-no">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.engineerName}">要員名</dt>
+                        <dd class="col-sm-9" id="expense-detail-engineer">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.date}">発生日</dt>
+                        <dd class="col-sm-9" id="expense-detail-date">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.category}">科目</dt>
+                        <dd class="col-sm-9" id="expense-detail-category">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.amount}">金額(円)</dt>
+                        <dd class="col-sm-9" id="expense-detail-amount">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.description}">理由・内容</dt>
+                        <dd class="col-sm-9 text-break" id="expense-detail-description" style="white-space:pre-wrap">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.customer}">関連顧客</dt>
+                        <dd class="col-sm-9" id="expense-detail-customer">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.project}">関連案件</dt>
+                        <dd class="col-sm-9" id="expense-detail-project">-</dd>
+                        <dt class="col-sm-3" th:text="#{common.status}">状態</dt>
+                        <dd class="col-sm-9" id="expense-detail-status">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.paidAt}">支払日時</dt>
+                        <dd class="col-sm-9" id="expense-detail-paid-at">-</dd>
+                        <dt class="col-sm-3" th:text="#{common.createdAt}">作成日時</dt>
+                        <dd class="col-sm-9" id="expense-detail-created-at">-</dd>
+                        <dt class="col-sm-3" th:text="#{expense.approval}">関連承認</dt>
+                        <dd class="col-sm-9 mb-0" id="expense-detail-approval">-</dd>
+                    </dl>
+                </div>
+                <div class="modal-footer border-dark">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
+                </div>
             </div>
         </div>
     </div>

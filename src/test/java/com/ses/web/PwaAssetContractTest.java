@@ -123,6 +123,9 @@ class PwaAssetContractTest {
         assertThat(queue).contains("function validMethod", "path === '/api/my/pwa/expenses/drafts'",
                 "return method === 'PUT'", "URL IDとpayload.idが一致しません", "row.days", "row.dailies");
         assertThat(queue).contains("QUEUE_EXPIRED", "error.pwa.queueExpired");
+        // #466/#495: オンライン即時送信の入力エラー（400/422）はERRORとして残さず呼び出し元へ通知する。
+        assertThat(queue).contains("options && options.immediate && (response.status === 400 || response.status === 422)",
+                "inputError.inputError = true");
         assertThat(queue).contains("sanitizeConflict", "REVOCATION_KEY", "SCOPE_EPOCH_KEY",
                 "BroadcastChannel", "claimAggregate", "revocationEpoch", "getOfflineDrafts", "clearDraftDom");
         assertThat(queue).contains("const DB_VERSION = 2", "const META_STORE = 'meta'",
@@ -194,7 +197,7 @@ class PwaAssetContractTest {
         String request = queue.substring(requestStart, queue.indexOf("async function flush()", requestStart));
         assertThat(request.indexOf("markSending(record)"))
                 .isNotNegative()
-                .isLessThan(request.indexOf("return await sendRecord(record)"));
+                .isLessThan(request.indexOf("return await sendRecord(record, { immediate: true })"));
         assertThat(request).contains("unmarkSending(record)", "SENDING_NOTICE_DELAY_MS", "clearTimeout(sendingNotice)");
         // 応答が遅い送信は同期パネルに「送信中」と出し、flushは送信中のaggregateを待たない（R2-P2-1、R2-P3-5）。
         assertThat(queue).contains("const SENDING_NOTICE_DELAY_MS = 1000", "pwa.queue.sendingLeaveWarning", "pwa.queue.sending",

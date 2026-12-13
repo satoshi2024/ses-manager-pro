@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja" data-bs-theme="light" xmlns:th="http://www.thymeleaf.org">
+<html lang="ja" data-bs-theme="light" xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -96,7 +96,11 @@
         </p>
 
         <div class="d-flex justify-content-center gap-2">
-            <a th:href="@{/dashboard}" class="btn btn-primary btn-home rounded-sm text-white">
+            <!-- 要員ロールは /dashboard が403のためマイダッシュボードへ戻す（#456） -->
+            <a sec:authorize="hasRole('要員')" th:href="@{/my/dashboard}" class="btn btn-primary btn-home rounded-sm text-white">
+                <i class="bi bi-house-door me-2"></i>ダッシュボードへ
+            </a>
+            <a sec:authorize="!hasRole('要員')" th:href="@{/dashboard}" class="btn btn-primary btn-home rounded-sm text-white">
                 <i class="bi bi-house-door me-2"></i>ダッシュボードへ
             </a>
             <a th:href="@{/login}" class="btn btn-outline-secondary rounded-sm">

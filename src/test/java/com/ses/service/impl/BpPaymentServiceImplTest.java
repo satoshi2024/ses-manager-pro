@@ -57,6 +57,7 @@ class BpPaymentServiceImplTest {
         payment.setWorkRecordId(1L);
         payment.setLayerOrder(1);
         payment.setBpCompanyId(10L);
+        payment.setAmount(new BigDecimal("100000"));
 
         com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
         company.setId(10L);
@@ -77,6 +78,7 @@ class BpPaymentServiceImplTest {
         payment.setWorkRecordId(1L);
         payment.setLayerOrder(1);
         payment.setBpCompanyId(10L);
+        payment.setAmount(new BigDecimal("100000"));
 
         com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
         company.setId(10L);
@@ -97,6 +99,7 @@ class BpPaymentServiceImplTest {
         payment.setLayerOrder(2);
         payment.setParentPaymentId(100L);
         payment.setBpCompanyId(10L);
+        payment.setAmount(new BigDecimal("100000"));
 
         com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
         company.setId(10L);
@@ -114,6 +117,69 @@ class BpPaymentServiceImplTest {
             bpPaymentService.addLayer(payment);
         });
         assertEquals("error.bpPayment.parentInvalid", exception.getMessage());
+    }
+
+    @Test
+    void addLayer_金額未入力負値上限超過小数は400で拒否する() {
+        for (BigDecimal invalid : new BigDecimal[]{null, new BigDecimal("-500"), BigDecimal.ZERO,
+                new BigDecimal("999999999999999"), new BigDecimal("100.5")}) {
+            BpPayment payment = new BpPayment();
+            payment.setWorkRecordId(1L);
+            payment.setLayerOrder(2);
+            payment.setBpCompanyId(10L);
+            payment.setAmount(invalid);
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> bpPaymentService.addLayer(payment));
+            assertEquals(400, ex.getCode());
+        }
+        verify(bpPaymentMapper, never()).insert(any(BpPayment.class));
+    }
+
+    @Test
+    void addLayer_備考501文字と階層番号不正と支払済作成は400で拒否する() {
+        BpPayment longRemarks = new BpPayment();
+        longRemarks.setLayerOrder(2);
+        longRemarks.setBpCompanyId(10L);
+        longRemarks.setAmount(new BigDecimal("100000"));
+        longRemarks.setRemarks("あ".repeat(501));
+        assertEquals("error.bpPayment.remarksTooLong", assertThrows(BusinessException.class,
+                () -> bpPaymentService.addLayer(longRemarks)).getMessage());
+
+        BpPayment badLayer = new BpPayment();
+        badLayer.setLayerOrder(0);
+        badLayer.setBpCompanyId(10L);
+        badLayer.setAmount(new BigDecimal("100000"));
+        assertEquals("error.bpPayment.layerOrderInvalid", assertThrows(BusinessException.class,
+                () -> bpPaymentService.addLayer(badLayer)).getMessage());
+
+        BpPayment paid = new BpPayment();
+        paid.setLayerOrder(2);
+        paid.setBpCompanyId(10L);
+        paid.setAmount(new BigDecimal("100000"));
+        paid.setStatus("支払済");
+        assertEquals("error.bpPayment.statusInvalid", assertThrows(BusinessException.class,
+                () -> bpPaymentService.addLayer(paid)).getMessage());
+        verify(bpPaymentMapper, never()).insert(any(BpPayment.class));
+    }
+
+    @Test
+    void updateLayer_負の金額と備考501文字は400で拒否する() {
+        BpPayment existing = new BpPayment();
+        existing.setId(1L);
+        existing.setStatus("未払");
+        existing.setAmount(new BigDecimal("500000"));
+        when(bpPaymentMapper.selectById(1L)).thenReturn(existing);
+
+        BpPayment negative = new BpPayment();
+        negative.setAmount(new BigDecimal("-1"));
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> bpPaymentService.updateLayer(1L, negative)).getCode());
+
+        BpPayment longRemarks = new BpPayment();
+        longRemarks.setRemarks("あ".repeat(501));
+        assertEquals("error.bpPayment.remarksTooLong", assertThrows(BusinessException.class,
+                () -> bpPaymentService.updateLayer(1L, longRemarks)).getMessage());
+        verify(bpPaymentMapper, never()).update(any(), any());
     }
 
     @Test

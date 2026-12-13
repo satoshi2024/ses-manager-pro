@@ -1,6 +1,8 @@
 package com.ses.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.ses.common.base.BaseEntity;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -38,4 +40,48 @@ public class StaffingScenario extends BaseEntity {
 
     /** 仮定メモのJSON */
     private String assumptionsJson;
+
+    // ---- 部分更新の送信有無（#438）----
+    // 未送信（setter未呼出）と明示nullを区別し、未送信項目は既存値を保持する。
+    // DB列ではなく、API応答にも出さない内部状態。
+    @TableField(exist = false)
+    @JsonIgnore
+    @EqualsAndHashCode.Exclude
+    private boolean nameSpecified;
+    @TableField(exist = false)
+    @JsonIgnore
+    @EqualsAndHashCode.Exclude
+    private boolean baseDateSpecified;
+    @TableField(exist = false)
+    @JsonIgnore
+    @EqualsAndHashCode.Exclude
+    private boolean sharedFlagSpecified;
+    @TableField(exist = false)
+    @JsonIgnore
+    @EqualsAndHashCode.Exclude
+    private boolean assumptionsJsonSpecified;
+
+    public void setName(String name) {
+        this.name = name;
+        this.nameSpecified = true;
+    }
+
+    public void setBaseDate(LocalDate baseDate) {
+        this.baseDate = baseDate;
+        this.baseDateSpecified = true;
+    }
+
+    public void setSharedFlag(Integer sharedFlag) {
+        this.sharedFlag = sharedFlag;
+        this.sharedFlagSpecified = true;
+    }
+
+    public void setAssumptionsJson(String assumptionsJson) {
+        this.assumptionsJson = assumptionsJson;
+        this.assumptionsJsonSpecified = true;
+    }
+    /** 現在ユーザーが編集・削除できるか（ownerのみtrue）。画面のボタン表示用でDB列ではない。 */
+    @TableField(exist = false)
+    @EqualsAndHashCode.Exclude
+    private Boolean editable;
 }

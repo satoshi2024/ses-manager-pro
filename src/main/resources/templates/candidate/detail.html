@@ -19,7 +19,7 @@
             <button id="btn-ingest-resume" class="btn btn-outline-info shadow-sm ms-2 d-none" onclick="startResumeIngestion()">
                 <i class="bi bi-file-earmark-arrow-up me-1"></i><th:block th:text="#{candidate.ingestFromSkillSheet}">スキルシートから要員化</th:block>
             </button>
-            <button class="btn btn-primary shadow-sm ms-2" data-bs-toggle="modal" data-bs-target="#stageModal">
+            <button id="btn-change-stage" class="btn btn-primary shadow-sm ms-2" data-bs-toggle="modal" data-bs-target="#stageModal" disabled>
                 <i class="bi bi-arrow-repeat me-1"></i><th:block th:text="#{candidate.activity.changeStage}">ステージ変更</th:block>
             </button>
         </div>
@@ -102,12 +102,12 @@
                                 <th:block th:text="#{candidate.activity.reason}">理由</th:block>
                                 <span id="stage-reason-required" class="text-danger d-none">*</span>
                             </label>
-                            <textarea id="stage-reason" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
+                            <textarea id="stage-reason" maxlength="500" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
                             <div class="form-text text-muted small" th:text="#{candidate.reasonRequired.hint}">不採用・内定辞退の場合は理由の入力が必須です</div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{candidate.activity.remarks}">備考</label>
-                            <textarea id="stage-remarks" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
+                            <textarea id="stage-remarks" maxlength="500" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
                         </div>
                     </form>
                 </div>
