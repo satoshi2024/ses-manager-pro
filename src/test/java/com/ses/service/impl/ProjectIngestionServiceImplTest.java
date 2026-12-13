@@ -47,6 +47,7 @@ public class ProjectIngestionServiceImplTest {
     @Mock private ProjectIngestionMapper projectIngestionMapper;
     @Mock private LegalEntityContextService legalEntityContextService;
     @Mock private CustomerMapper customerMapper;
+    @Mock private com.ses.service.security.DataScopeService dataScopeService;
 
     @InjectMocks
     private ProjectIngestionServiceImpl service;
@@ -273,5 +274,28 @@ public class ProjectIngestionServiceImplTest {
 
         assertEquals(100L, service.confirm(1L, dto));
         assertTrue(note.getValue().contains("スキル名の寄せ: 「Java17」→「Java」"));
+    }
+
+    @Test
+    void confirm_顧客未選択は定義済みキーの400になる() {
+        // #290: 画面に顧客欄が無く毎回汎用エラーになっていた。サーバー側は
+        // messages*.properties に定義のあるキーで理由を返すこと。
+        ProjectIngestion job = new ProjectIngestion();
+        job.setId(1L);
+        job.setLegalEntityId(1L);
+        job.setTenantId("default");
+        job.setStatus("要確認");
+        job.setVersion(0);
+        when(projectIngestionMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(job);
+
+        ReviewedProjectDto dto = new ReviewedProjectDto();
+        ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
+        projectPart.setName("Test Project");
+        dto.setProject(projectPart);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.confirm(1L, dto));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.project.validation.customerRequired", ex.getMessageKey());
+        verify(projectService, never()).save(any(com.ses.entity.Project.class));
     }
 }

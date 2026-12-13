@@ -80,7 +80,15 @@ public class NotificationServiceImpl implements NotificationService {
         return page;
     }
 
+    /** 通知日時の表示形式。created_atはAsia/TokyoのClockで書かれる現地時刻のため、そのまま整形する。 */
+    private static final java.time.format.DateTimeFormatter NOTIFICATION_DATE_FORMAT =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm");
+
     private void translateDto(NotificationDto dto) {
+        // #318: dateはどの経路でも埋められておらず常にnullだった。created_atから表示文字列を作る。
+        if (dto.getDate() == null && dto.getCreatedAt() != null) {
+            dto.setDate(dto.getCreatedAt().format(NOTIFICATION_DATE_FORMAT));
+        }
         if (dto.getMessage() != null && dto.getMessage().startsWith("[")) {
             try {
                 List<String> parts = objectMapper.readValue(dto.getMessage(), new TypeReference<List<String>>(){});

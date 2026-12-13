@@ -17,7 +17,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import java.text.Normalizer;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,19 +34,8 @@ public class BpMigrationServiceImpl implements BpMigrationService {
 
     @Override
     public String normalizeName(String rawName) {
-        if (!StringUtils.hasText(rawName)) {
-            return "";
-        }
-        // 全角英数・記号の半角化 (NFKC)
-        String normalized = Normalizer.normalize(rawName, Normalizer.Form.NFKC);
-        // 大文字変換
-        normalized = normalized.toUpperCase();
-        // 法人格記号の削除・統一
-        normalized = normalized.replaceAll("株式会社|\\(株\\)|（株）", "")
-                .replaceAll("合同会社|\\(同\\)|（同）", "")
-                .replaceAll("有限会社|\\(有\\)|（有）", "")
-                .replaceAll("\\s+", "");
-        return normalized;
+        // 重複候補判定（#317）と同一規則を使うため共通化した
+        return com.ses.common.util.BpCompanyNameNormalizer.normalize(rawName);
     }
 
     @Override

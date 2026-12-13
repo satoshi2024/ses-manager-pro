@@ -120,7 +120,7 @@
 
     function scopeLabel(row) {
         var label = t(SCOPE_KEYS[row.scopeType] || SCOPE_KEYS.COMPANY);
-        if (row.scopeType === 'LEGAL_ENTITY') { return label + ' ' + row.legalEntityId; }
+        if (row.scopeType === 'LEGAL_ENTITY') { return label + ' ' + (row.legalEntityName || row.legalEntityId); }
         if (row.scopeType === 'ORGANIZATION') { return label + ' ' + (row.organizationName || row.organizationId); }
         if (row.scopeType === 'ENGINEER') { return label + ' ' + (row.engineerName || row.engineerId); }
         return label;

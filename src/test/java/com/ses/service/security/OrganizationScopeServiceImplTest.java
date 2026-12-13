@@ -291,6 +291,54 @@ class OrganizationScopeServiceImplTest {
         }
     }
 
+    /** #304: 無効化した配下組織は通常一覧から消えるが、管理一覧（includeInactive）には残り、有効化に戻せる。 */
+    @Test
+    void 無効化した配下組織は管理一覧に残り有効化のscope検査を通る() {
+        OrganizationUnit root = organization("SCOPE-INACTIVE-ROOT", "営業本部", null);
+        organizationService.save(root);
+        OrganizationUnit child = organization("SCOPE-INACTIVE-CHILD", "営業一課", root.getId());
+        organizationService.save(child);
+        OrganizationUnit other = organization("SCOPE-INACTIVE-OTHER", "人事部", null);
+        organizationService.save(other);
+        OrganizationUnit otherChild = organization("SCOPE-INACTIVE-OTHER-CHILD", "人事一課", other.getId());
+        organizationService.save(otherChild);
+
+        SysUser manager = insertUser("scope-inactive-manager", "部門長", "マネージャー");
+        organizationService.assignUser(UserOrganization.builder()
+                .userId(manager.getId()).organizationId(root.getId()).primaryFlag(1)
+                .validFrom(LocalDate.of(2026, 1, 1)).build());
+
+        organizationService.updateStatus(child.getId(), "無効",
+                organizationService.getById(child.getId()).getVersion());
+        organizationService.updateStatus(otherChild.getId(), "無効",
+                organizationService.getById(otherChild.getId()).getVersion());
+        authenticate(manager);
+
+        LocalDate today = LocalDate.now();
+        // 通常の母集団（補完・会計など）は従来どおり有効のみ。
+        assertTrue(scopeService.listVisibleOrganizations(null, today).stream()
+                .noneMatch(unit -> unit.getId().equals(child.getId())), "通常一覧には無効を出さない");
+        assertFalse(scopeService.allowedOrganizationIds(today).contains(child.getId()),
+                "通常のscopeは広げない");
+        // 管理一覧には無効として残る。他部門の無効組織は出ない。
+        List<OrganizationUnit> managed = scopeService.listVisibleOrganizations(null, today, true);
+        assertTrue(managed.stream().anyMatch(unit -> unit.getId().equals(child.getId())
+                && "無効".equals(unit.getStatus())), "管理一覧に無効として残る");
+        assertTrue(managed.stream().noneMatch(unit -> unit.getId().equals(otherChild.getId())),
+                "他部門の無効組織は出さない");
+        // 有効化のscope検査は通る。他部門は通らない。
+        scopeService.assertAllowedOrganizationIncludingInactive(child.getId());
+        assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> scopeService.assertAllowedOrganizationIncludingInactive(otherChild.getId()));
+        // 実際に有効化へ戻せる。
+        organizationService.updateStatus(child.getId(), "有効",
+                organizationService.getById(child.getId()).getVersion());
+        // scope の cache はリクエスト単位のため、有効化後の確認は翌日時点で照会する
+        // （実画面では有効化と一覧取得は別リクエストになる）。
+        assertTrue(scopeService.listVisibleOrganizations(null, today.plusDays(1)).stream()
+                .anyMatch(unit -> unit.getId().equals(child.getId())), "有効化後は通常一覧に戻る");
+    }
+
     private OrganizationUnit organization(String code, String name, Long parentId) {
         return OrganizationUnit.builder()
                 .code(code).name(name).type("部").parentId(parentId)

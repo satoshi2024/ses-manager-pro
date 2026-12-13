@@ -102,6 +102,15 @@ public interface OrganizationScopeService {
 
     List<OrganizationUnit> listVisibleOrganizations(Long legalEntityId, LocalDate asOf);
 
+    /**
+     * 無効な組織も含めた一覧（組織管理画面専用。#304）。補完・会計など他の呼出元は
+     * 従来どおり有効な組織だけを見るため、既定は無効を含めない。
+     */
+    default List<OrganizationUnit> listVisibleOrganizations(Long legalEntityId, LocalDate asOf,
+                                                            boolean includeInactive) {
+        return listVisibleOrganizations(legalEntityId, asOf);
+    }
+
     long countVisibleOrganizations(Long legalEntityId, LocalDate asOf);
 
     List<OrganizationUnit> exportVisibleOrganizations(Long legalEntityId, LocalDate asOf);
@@ -122,6 +131,15 @@ public interface OrganizationScopeService {
     Set<Long> intersectWithDataScope(Collection<Long> organizationIds, Collection<Long> dataScopeIds);
 
     void assertAllowedOrganization(Long organizationId, LocalDate asOf);
+
+    /**
+     * 無効な組織への管理操作（有効化・編集・削除）のscope検査（#304）。
+     * 無効化した途端に自分の配下から外れて戻せなくならないよう、自組織配下の
+     * 無効な組織も許可する。通常のデータ参照のscopeは広げない。
+     */
+    default void assertAllowedOrganizationIncludingInactive(Long organizationId) {
+        assertAllowedOrganization(organizationId);
+    }
 
     default void assertAllowedOrganization(Long organizationId) {
         assertAllowedOrganization(organizationId, LocalDate.now());

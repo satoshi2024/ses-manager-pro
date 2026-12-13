@@ -21,7 +21,8 @@
     // ---------- 組織ツリー ----------
 
     function loadOrganizations() {
-        var params = asOf() ? {asOf: asOf()} : {};
+        // 無効化した組織も一覧に残し、「有効化」で戻せるようにする（#304）。
+        var params = asOf() ? {asOf: asOf(), includeInactive: true} : {includeInactive: true};
         $.get('/api/organizations', params)
             .done(function (res) {
                 if (res.code !== 200) { showError(res.message); return; }
@@ -239,7 +240,7 @@
         var preview = legalEntityPreview;
         if (!preview) { return; }
         var text = SES.i18n.t('organization.legalEntity.assign.confirm', [preview.legalEntityId, preview.organizationChange, preview.costCenterChange]);
-        confirmThen(text, function () {
+        confirmThen(text, 'common.continue', '続行する', function () {
             $('#legalEntityAssignExecute').prop('disabled', true);
             $.ajax({
                 url: '/api/organizations/legal-entity/assign', method: 'POST', contentType: 'application/json',
@@ -260,7 +261,9 @@
 
     function organizationOptionHtml(selectedId, includeBlank) {
         var html = includeBlank ? '<option value="">—</option>' : '';
-        return html + toTreeOrder(organizations).map(function (row) {
+        // 親・所属先・原価部門・統合先の候補は有効な組織だけ（一覧には無効も残る。#304）。
+        var selectable = organizations.filter(function (item) { return item.status === '有効'; });
+        return html + toTreeOrder(selectable).map(function (row) {
             var indent = new Array(row.depth + 1).join('　');
             var selected = String(row.item.id) === String(selectedId) ? ' selected' : '';
             return '<option value="' + row.item.id + '"' + selected + '>' + escapeHtml(indent + row.item.code + ' ' + row.item.name) + '</option>';
@@ -328,7 +331,7 @@
     }
 
     function deleteOrganization(id) {
-        confirmThen(message('organization.deleteConfirm', 'この組織を削除しますか？'), function () {
+        confirmThen(message('organization.deleteConfirm', 'この組織を削除しますか？'), 'common.delete', '削除', function () {
             $.ajax({url: '/api/organizations/' + id, method: 'DELETE'})
                 .done(function (res) { if (res.code === 200) { loadOrganizations(); } else { showError(res.message); } })
                 .fail(function (xhr) { showError(errorText(xhr, 'organization.saveFailed', '組織の保存に失敗しました')); });
@@ -433,7 +436,7 @@
 
     function releaseAssignment(assignmentId, version) {
         var userId = $('#assignmentUser').val();
-        confirmThen(message('organization.assignment.releaseConfirm', 'この所属を解除しますか？'), function () {
+        confirmThen(message('organization.assignment.releaseConfirm', 'この所属を解除しますか？'), 'organization.assignment.release', '所属解除', function () {
             $.ajax({
                 url: '/api/organizations/' + userId + '/assignments/' + assignmentId + '?version=' + encodeURIComponent(version),
                 method: 'DELETE'
@@ -512,7 +515,7 @@
     }
 
     function deleteCostCenter(id) {
-        confirmThen(message('organization.deleteConfirm', 'この組織を削除しますか？'), function () {
+        confirmThen(message('organization.deleteConfirm', 'この組織を削除しますか？'), 'common.delete', '削除', function () {
             $.ajax({url: '/api/organizations/cost-centers/' + id, method: 'DELETE'})
                 .done(function (res) { if (res.code === 200) { loadCostCenters(); } else { showError(res.message); } })
                 .fail(function (xhr) { showError(errorText(xhr, 'organization.costCenter.loadFailed', '原価部門一覧の取得に失敗しました')); });
@@ -569,9 +572,20 @@
         });
     }
 
-    function confirmThen(text, callback) {
+    /**
+     * 確認ダイアログ。ボタンは操作に合わせた文言を明示する（#308）。
+     * common.js の既定（common.ok / common.btn.cancel）に任せると確定ボタンが
+     * 英語の「OK」になるため、削除・解除・続行の文言キーを呼び出し側から渡す。
+     */
+    function confirmThen(text, confirmKey, confirmFallback, callback) {
         if (!window.Swal) { callback(); return; }
-        Swal.fire({title: text, icon: 'warning', showCancelButton: true}).then(function (result) {
+        Swal.fire({
+            title: text,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: message(confirmKey, confirmFallback),
+            cancelButtonText: message('common.cancel', 'キャンセル')
+        }).then(function (result) {
             if (result.isConfirmed) { callback(); }
         });
     }

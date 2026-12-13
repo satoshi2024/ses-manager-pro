@@ -11,6 +11,8 @@ public class WorkCalendarDto {
     /** COMPANY・LEGAL_ENTITY・ORGANIZATION・ENGINEER。 */
     private String scopeType;
     private Long legalEntityId;
+    /** 法人の名前（代表組織の名前。番号だけではどの法人か分からないため。#303）。 */
+    private String legalEntityName;
     private Long organizationId;
     private String organizationName;
     private Long engineerId;

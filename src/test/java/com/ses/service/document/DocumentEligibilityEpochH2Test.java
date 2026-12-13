@@ -241,7 +241,9 @@ class DocumentEligibilityEpochH2Test {
                 .assetName("F3検証端末").category("PC").status("IN_STOCK").build();
         assetService.createAsset(asset, 1L);
 
-        com.ses.entity.AssetAssignment assignment = assetAssignmentService.createAssignment(asset.getId(), "ENGINEER", 7L,
+        // 貸与先は実在＋tenant一致が確認される（#293）ため、同tenantの要員を用意する。
+        long engineerId = insertEngineer(tenant);
+        com.ses.entity.AssetAssignment assignment = assetAssignmentService.createAssignment(asset.getId(), "ENGINEER", engineerId,
                 LocalDate.now(), LocalDate.now().plusDays(30), documentId, "受渡", 1L);
 
         assertEquals(1L, epoch(documentId));
@@ -257,9 +259,22 @@ class DocumentEligibilityEpochH2Test {
         assetService.createAsset(asset, 1L);
 
         var missing = org.junit.jupiter.api.Assertions.assertThrows(com.ses.common.exception.BusinessException.class,
-                () -> assetAssignmentService.createAssignment(asset.getId(), "ENGINEER", 7L,
+                () -> assetAssignmentService.createAssignment(asset.getId(), "ENGINEER", insertEngineer("default"),
                         LocalDate.now(), LocalDate.now().plusDays(30), Long.MAX_VALUE, "受渡", 1L));
         assertEquals(404, missing.getCode());
+    }
+
+    private long insertEngineer(String tenant) {
+        var keyHolder = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            var ps = connection.prepareStatement(
+                    "INSERT INTO t_engineer (tenant_id, full_name, employment_type, status) VALUES (?, ?, '正社員', '稼動中')",
+                    java.sql.Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, tenant);
+            ps.setString(2, "貸与先要員-" + System.nanoTime());
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
     }
 
     private long insertDocument(String tenant, String type, String status, LocalDate retentionUntil) {

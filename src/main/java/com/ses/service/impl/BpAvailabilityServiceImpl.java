@@ -30,6 +30,7 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
     private final SkillTagResolver skillTagResolver;
     private final ObjectMapper objectMapper;
     private final TenantAwareBatchRunner tenantAwareBatchRunner;
+    private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -75,13 +76,33 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
             return false;
         }
         if (availability.getInitialName() != null) existing.setInitialName(availability.getInitialName());
-        if (availability.getSkillsJson() != null) existing.setSkillsJson(availability.getSkillsJson());
-        if (availability.getUnitPrice() != null) existing.setUnitPrice(availability.getUnitPrice());
-        if (availability.getAvailableFrom() != null) existing.setAvailableFrom(availability.getAvailableFrom());
-        if (availability.getExperienceYears() != null) existing.setExperienceYears(availability.getExperienceYears());
+        // 空にできる項目は「明示的に送られた場合だけ」反映する（未送信の部分更新で消さない）。
+        java.util.Set<String> present = availability.getPresentAlwaysFields();
+        if (present.contains("skillsJson")) existing.setSkillsJson(availability.getSkillsJson());
+        if (present.contains("unitPrice")) existing.setUnitPrice(availability.getUnitPrice());
+        if (present.contains("availableFrom")) existing.setAvailableFrom(availability.getAvailableFrom());
+        if (present.contains("experienceYears")) existing.setExperienceYears(availability.getExperienceYears());
         if (availability.getStatus() != null) existing.setStatus(availability.getStatus());
         if (availability.getPromotedEngineerId() != null) existing.setPromotedEngineerId(availability.getPromotedEngineerId());
-        if (availability.getRemarks() != null) existing.setRemarks(availability.getRemarks());
+        if (present.contains("remarks")) existing.setRemarks(availability.getRemarks());
+        // 所属BP（#291）: 従来は更新対象に含まれず、画面が会社名だけ送るため全件保存できなかった。
+        // BP会社IDが送られたらマスタで実在確認し、会社名はマスタの正式名に揃える。
+        // IDなしで会社名だけの場合は自由入力として拒否し、両方 null の明示送信はクリアとして扱う。
+        if (present.contains("bpCompany") || present.contains("bpCompanyId")) {
+            if (availability.getBpCompanyId() != null) {
+                com.ses.entity.BpCompany company = bpCompanyMapper.selectById(availability.getBpCompanyId());
+                if (company == null) {
+                    throw BusinessException.of(404, "error.scope.notFound");
+                }
+                existing.setBpCompanyId(company.getId());
+                existing.setBpCompany(company.getLegalName());
+            } else if (availability.getBpCompany() != null && !availability.getBpCompany().isBlank()) {
+                throw BusinessException.of(400, "error.bpAvailability.bpCompanyRequired");
+            } else {
+                existing.setBpCompanyId(null);
+                existing.setBpCompany(null);
+            }
+        }
         existing.setTenantId(tenantId);
         return baseMapper.updateByIdForTenant(id, tenantId, existing) > 0;
     }

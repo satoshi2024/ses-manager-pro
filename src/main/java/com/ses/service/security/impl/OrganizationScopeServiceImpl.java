@@ -408,18 +408,24 @@ public class OrganizationScopeServiceImpl implements OrganizationScopeService {
 
     @Override
     public List<OrganizationUnit> listVisibleOrganizations(Long legalEntityId, LocalDate asOf) {
-        return visibleOrganizationsAsOf(legalEntityId, asOf);
+        return visibleOrganizationsAsOf(legalEntityId, asOf, false);
+    }
+
+    @Override
+    public List<OrganizationUnit> listVisibleOrganizations(Long legalEntityId, LocalDate asOf,
+                                                           boolean includeInactive) {
+        return visibleOrganizationsAsOf(legalEntityId, asOf, includeInactive);
     }
 
     @Override
     public long countVisibleOrganizations(Long legalEntityId, LocalDate asOf) {
-        return visibleOrganizationsAsOf(legalEntityId, asOf).size();
+        return visibleOrganizationsAsOf(legalEntityId, asOf, false).size();
     }
 
     @Override
     public List<OrganizationUnit> exportVisibleOrganizations(Long legalEntityId, LocalDate asOf) {
         // exportも同じ母集団を使う。画面一覧を取得してから絞り込まない。
-        return visibleOrganizationsAsOf(legalEntityId, asOf);
+        return visibleOrganizationsAsOf(legalEntityId, asOf, false);
     }
 
     /**
@@ -431,8 +437,13 @@ public class OrganizationScopeServiceImpl implements OrganizationScopeService {
      * （{@code valid_from}/{@code valid_to}）と法人・scope条件はSQLへ渡し、
      * 状態と親IDだけは{@link OrganizationRelationResolver}でasOf解決する
      * （{@link com.ses.service.impl.OrganizationServiceImpl#listTree}と同じ規則）。
+     *
+     * <p>{@code includeInactive} は組織管理画面専用（#304）。無効化した組織を一覧に残して
+     * 有効化に戻せるようにする。部門責任者のscopeも無効な子孫まで広げるが、通常の
+     * データ参照（{@link #allowedOrganizationIds}）の母集団は変えない。
      */
-    private List<OrganizationUnit> visibleOrganizationsAsOf(Long legalEntityId, LocalDate asOf) {
+    private List<OrganizationUnit> visibleOrganizationsAsOf(Long legalEntityId, LocalDate asOf,
+                                                            boolean includeInactive) {
         LocalDate date = asOf == null ? LocalDate.now() : asOf;
         LambdaQueryWrapper<OrganizationUnit> query = new LambdaQueryWrapper<OrganizationUnit>()
                 .eq(legalEntityId != null, OrganizationUnit::getLegalEntityId, legalEntityId)
@@ -441,13 +452,59 @@ public class OrganizationScopeServiceImpl implements OrganizationScopeService {
                         .or().ge(OrganizationUnit::getValidTo, date))
                 .orderByAsc(OrganizationUnit::getParentId)
                 .orderByAsc(OrganizationUnit::getCode);
-        applyOrganizationScope(query, OrganizationUnit::getId, date);
+        if (includeInactive && !hasFullAccess()) {
+            Set<Long> ids = allowedOrganizationIdsIncludingInactive(date);
+            if (ids.isEmpty()) {
+                query.eq(OrganizationUnit::getId, -1L);
+            } else {
+                query.in(OrganizationUnit::getId, ids);
+            }
+        } else {
+            applyOrganizationScope(query, OrganizationUnit::getId, date);
+        }
         java.util.Map<Long, OrganizationRelationHistory> relations =
                 OrganizationRelationResolver.asOfMap(relationHistoryMapper, date);
         return organizationUnitMapper.selectList(query).stream()
-                .filter(unit -> "有効".equals(OrganizationRelationResolver.status(relations, unit)))
-                .peek(unit -> unit.setParentId(OrganizationRelationResolver.parentId(relations, unit)))
+                .filter(unit -> includeInactive
+                        || "有効".equals(OrganizationRelationResolver.status(relations, unit)))
+                .peek(unit -> {
+                    unit.setParentId(OrganizationRelationResolver.parentId(relations, unit));
+                    // 状態もasOf時点で解決する。現在値のままだと、過去日では有効だった
+                    // 組織が「無効」表示になり、有効化ボタンまで出てしまう。
+                    unit.setStatus(OrganizationRelationResolver.status(relations, unit));
+                })
                 .toList();
+    }
+
+    /**
+     * 自組織配下の無効な組織も含めた許可ID（組織管理専用。#304）。
+     * 保存済みscope（レポート）の中では広げない。
+     */
+    private Set<Long> allowedOrganizationIdsIncludingInactive(LocalDate date) {
+        if (ReportScopeContext.current() != null) {
+            return allowedOrganizationIds(date);
+        }
+        Long userId = resolveCurrentUserId();
+        if (userId == null || !ROLE_MANAGER.equals(SecurityUtils.currentRole())) {
+            return allowedOrganizationIds(date);
+        }
+        Set<Long> result = new HashSet<>();
+        for (UserOrganization assignment : activeAssignments(userId, date)) {
+            if (assignment.getOrganizationId() != null
+                    && Integer.valueOf(1).equals(assignment.getPrimaryFlag())) {
+                result.addAll(organizationServiceProvider.getObject()
+                        .descendantIds(assignment.getOrganizationId(), date, true));
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public void assertAllowedOrganizationIncludingInactive(Long organizationId) {
+        if (organizationId == null || (!hasFullAccess()
+                && !allowedOrganizationIdsIncludingInactive(LocalDate.now()).contains(organizationId))) {
+            throw BusinessException.of(404, "error.organization.scope.notFound");
+        }
     }
 
     @Override

@@ -176,6 +176,54 @@
         });
     }
 
+    // 所属BPの候補を読み込む（#292）。レビュー保存済みの選択を復元し、
+    // 未選択でも解析結果の会社名と一致するBP会社があれば自動で選択する。
+    // 一致しない場合は解析結果名をヒント表示し、黙って捨てない。
+    function loadBpCompanyOptions(data) {
+        $.ajax({
+            url: '/api/bp-availabilities/bp-company-options',
+            success: function (res) {
+                const sel = $('#rv-bpCompanyId');
+                sel.empty();
+                sel.append('<option value="">（未設定）</option>');
+                let selectedId = data.bpCompanyId != null ? String(data.bpCompanyId) : '';
+                let found = false;
+                (res.data || []).forEach(function (c) {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.name;
+                    sel.append(opt);
+                    if (selectedId && String(c.id) === selectedId) found = true;
+                    if (!selectedId && data.bpCompany && c.name === data.bpCompany) {
+                        selectedId = String(c.id);
+                        found = true;
+                    }
+                });
+                if (selectedId && !found) {
+                    const opt = document.createElement('option');
+                    opt.value = selectedId;
+                    opt.textContent = data.bpCompany || ('BP会社ID: ' + selectedId);
+                    sel.append(opt);
+                }
+                sel.val(selectedId);
+                const hint = $('#rv-bpCompanyHint');
+                if (data.bpCompany && !sel.val()) {
+                    hint.text('解析結果の所属BP「' + data.bpCompany + '」に一致するBP会社がありません。所属BPを選ぶか、未設定のまま確定してください。')
+                        .removeClass('d-none');
+                } else {
+                    hint.addClass('d-none').text('');
+                }
+            },
+            error: function () { Toast.error('BP会社一覧の取得に失敗しました。'); }
+        });
+    }
+
+    // 原本の種別は内部値（PASTE / 拡張子）をそのまま出さず、利用者向け文言にする（#299）。
+    function sourceTypeLabel(fileExt) {
+        if (!fileExt || fileExt === 'PASTE') return 'テキスト貼付';
+        return fileExt.toLowerCase() + 'ファイル';
+    }
+
     function populateForm(job) {
         let parsed = null;
         if (job.parsedJson) {
@@ -184,7 +232,7 @@
 
         const data = parsed && parsed.availability ? parsed.availability : (parsed || {});
         $('#rv-initialName').val(data.initialName || '');
-        $('#rv-bpCompany').val(data.bpCompany || '');
+        loadBpCompanyOptions(data);
         $('#rv-unitPrice').val(data.unitPrice || '');
         $('#rv-experienceYears').val(data.experienceYears || '');
         $('#rv-availableFrom').val(data.availableFrom || '');
@@ -192,7 +240,7 @@
         $('#rv-reviewNote').val(job.reviewNote || '');
         
         $('#rv-rawText').val(job.extractedText || '');
-        $('#rv-sourceType').text(job.fileExt || '');
+        $('#rv-sourceType').text(sourceTypeLabel(job.fileExt));
 
         if (parsed && parsed.warnings && parsed.warnings.length > 0) {
             $('#bpi-warnings').text(parsed.warnings.join(' / ')).removeClass('d-none');
@@ -225,7 +273,9 @@
         });
         return {
             initialName: $('#rv-initialName').val().trim() || null,
-            bpCompany: $('#rv-bpCompany').val().trim() || null,
+            bpCompanyId: parseInt($('#rv-bpCompanyId').val()) || null,
+            bpCompany: $('#rv-bpCompanyId').val()
+                ? $('#rv-bpCompanyId option:selected').text().trim() : null,
             unitPrice: parseFloat($('#rv-unitPrice').val()) || null,
             experienceYears: parseInt($('#rv-experienceYears').val()) || null,
             availableFrom: $('#rv-availableFrom').val() || null,

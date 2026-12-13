@@ -36,4 +36,65 @@ public class BpAvailability extends BaseEntity {
 
     @TableField(fill = FieldFill.INSERT)
     private Long createdBy;
+
+    /**
+     * 編集モーダルで空にできる項目について、JSON に明示的に現れた項目名を記録する。
+     * 未送信（部分更新）と明示的な null（クリア）を区別するため（Engineer と同じ方式）。
+     * Bean プロパティとして露出しないよう JsonIgnore + Setter なしにする。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @TableField(exist = false)
+    @EqualsAndHashCode.Exclude
+    @Setter(AccessLevel.NONE)
+    @Builder.Default
+    private java.util.Set<String> presentAlwaysFields = new java.util.HashSet<>();
+
+    private void markPresent(String field) {
+        if (presentAlwaysFields == null) {
+            presentAlwaysFields = new java.util.HashSet<>();
+        }
+        presentAlwaysFields.add(field);
+    }
+
+    /** 明示的に出現した項目名（変更不可ビュー）。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public java.util.Set<String> getPresentAlwaysFields() {
+        return presentAlwaysFields == null ? java.util.Set.of()
+                : java.util.Collections.unmodifiableSet(presentAlwaysFields);
+    }
+
+    public void setBpCompany(String bpCompany) {
+        this.bpCompany = bpCompany;
+        markPresent("bpCompany");
+    }
+
+    public void setBpCompanyId(Long bpCompanyId) {
+        this.bpCompanyId = bpCompanyId;
+        markPresent("bpCompanyId");
+    }
+
+    public void setSkillsJson(String skillsJson) {
+        this.skillsJson = skillsJson;
+        markPresent("skillsJson");
+    }
+
+    public void setUnitPrice(Long unitPrice) {
+        this.unitPrice = unitPrice;
+        markPresent("unitPrice");
+    }
+
+    public void setAvailableFrom(LocalDate availableFrom) {
+        this.availableFrom = availableFrom;
+        markPresent("availableFrom");
+    }
+
+    public void setExperienceYears(Integer experienceYears) {
+        this.experienceYears = experienceYears;
+        markPresent("experienceYears");
+    }
+
+    public void setRemarks(String remarks) {
+        this.remarks = remarks;
+        markPresent("remarks");
+    }
 }

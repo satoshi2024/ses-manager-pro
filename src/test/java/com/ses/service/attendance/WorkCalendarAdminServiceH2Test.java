@@ -401,6 +401,29 @@ class WorkCalendarAdminServiceH2Test {
         assertError(() -> service.detail(company, FROM, FROM.plusYears(4)), 400, "error.workCalendar.periodTooLong");
     }
 
+    /** #303: 範囲が法人の表は一覧で法人の名前（代表組織の名前）を返す。番号だけではどの法人か分からない。 */
+    @Test
+    void 法人の表の一覧は法人の名前を返す() {
+        String suffix = String.valueOf(System.nanoTime());
+        // 子組織を先に入れても、ルート組織の名前を法人の代表名にする（対象の候補と同じ規則）。
+        jdbc.update("INSERT INTO m_organization_unit (tenant_id, legal_entity_id, code, name, type, parent_id, "
+                + "valid_from, status, deleted_flag) VALUES (1, 777001, ?, '技術第一部', '部', ?, '2020-01-01', '有効', 0)",
+                "ENTUI-CHILD-" + suffix, organizationId);
+        jdbc.update("INSERT INTO m_organization_unit (tenant_id, legal_entity_id, code, name, type, "
+                + "valid_from, status, deleted_flag) VALUES (1, 777001, ?, '本社', '事業部', '2020-01-01', '有効', 0)",
+                "ENTUI-ROOT-" + suffix);
+        service.create(new WorkCalendarCreateRequest("LEGAL_ENTITY", 777001L, null, null,
+                "2026年度 標準会社カレンダー", FROM, TO, weekRules(), null, null, null, null));
+
+        IPage<WorkCalendarDto> page = service.page(1, 20, "LEGAL_ENTITY", null, null);
+        assertThat(page.getRecords()).hasSize(1);
+        assertThat(page.getRecords().get(0).getLegalEntityId()).isEqualTo(777001L);
+        assertThat(page.getRecords().get(0).getLegalEntityName()).isEqualTo("本社");
+        // 詳細でも同じ名前を返す。
+        assertThat(service.detail(page.getRecords().get(0).getId(), null, null).getCalendar().getLegalEntityName())
+                .isEqualTo("本社");
+    }
+
     private Map<LocalDate, WorkCalendarDayDto> days(Long id) {
         return service.detail(id, null, null).getDays().stream()
                 .collect(java.util.stream.Collectors.toMap(WorkCalendarDayDto::getDate, day -> day));

@@ -11,6 +11,9 @@ import com.ses.service.security.DataScopeService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -52,10 +55,39 @@ public class BpAvailabilitySearchProvider implements GlobalSearchProvider {
                 .type(getType())
                 .id(b.getId())
                 .title(b.getBpCompany() + " (" + (b.getInitialName() != null ? b.getInitialName() : "") + ")")
-                .subtitle(b.getSkillsJson() != null ? b.getSkillsJson() : "BP要員情報")
+                .subtitle(skillsLabel(b.getSkillsJson()))
                 .status(b.getStatus())
-                .url("/bp-availability/list")
+                .url("/bp-availability/list?id=" + b.getId())
                 .updatedAt(b.getUpdatedAt())
                 .build()).collect(Collectors.toList());
+    }
+
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    /**
+     * スキルJSONを表示用文字列にする（#321）。
+     * {@code ["Java", "Spring Boot"]} は「Java、Spring Boot」とし、JSONとして
+     * 読めない値・空は生のJSONを出さず既定文言へ落とす。表示側（common.js）で
+     * エスケープされるため、ここでは平文のまま返す。
+     */
+    static String skillsLabel(String skillsJson) {
+        if (skillsJson == null || skillsJson.isBlank()) {
+            return "BP要員情報";
+        }
+        String trimmed = skillsJson.trim();
+        if (!trimmed.startsWith("[")) {
+            // JSON配列でない平文（旧データ）はそのまま読めるため表示する
+            return trimmed;
+        }
+        try {
+            List<String> skills = OBJECT_MAPPER.readValue(trimmed, new TypeReference<List<String>>() {});
+            List<String> cleaned = skills.stream()
+                    .filter(s -> s != null && !s.isBlank())
+                    .map(String::trim)
+                    .toList();
+            return cleaned.isEmpty() ? "BP要員情報" : String.join("、", cleaned);
+        } catch (Exception e) {
+            return "BP要員情報";
+        }
     }
 }

@@ -44,6 +44,8 @@ public class AssetServiceImpl implements AssetService {
             throw new BusinessException("資産区分は必須です。");
         }
 
+        validateAssetFields(asset);
+
         // タグの一意性確認
         Asset existing = getByAssetTag(asset.getAssetTag().trim());
         if (existing != null) {
@@ -101,15 +103,35 @@ public class AssetServiceImpl implements AssetService {
         if (StringUtils.hasText(asset.getCategory())) {
             current.setCategory(asset.getCategory());
         }
-        current.setSerialNo(asset.getSerialNo());
-        current.setOwnerCompanyId(asset.getOwnerCompanyId());
-        current.setLocation(asset.getLocation());
-        current.setPurchaseDate(asset.getPurchaseDate());
-        current.setPurchasePrice(asset.getPurchasePrice());
-        current.setWarrantyExpiry(asset.getWarrantyExpiry());
-        current.setLeaseExpiry(asset.getLeaseExpiry());
-        current.setNote(asset.getNote());
+        // 任意項目は「出現した項目だけ」を適用する（#295）。明示的に空（null/空文字）で
+        // 送られた項目はNULL保存し、送られていない項目は既存値を保持する。
+        java.util.Set<String> present = asset.getPresentAlwaysFields();
+        if (present.contains("serialNo")) {
+            current.setSerialNo(blankToNull(asset.getSerialNo()));
+        }
+        if (present.contains("ownerCompanyId")) {
+            current.setOwnerCompanyId(asset.getOwnerCompanyId());
+        }
+        if (present.contains("location")) {
+            current.setLocation(blankToNull(asset.getLocation()));
+        }
+        if (present.contains("purchaseDate")) {
+            current.setPurchaseDate(asset.getPurchaseDate());
+        }
+        if (present.contains("purchasePrice")) {
+            current.setPurchasePrice(asset.getPurchasePrice());
+        }
+        if (present.contains("warrantyExpiry")) {
+            current.setWarrantyExpiry(asset.getWarrantyExpiry());
+        }
+        if (present.contains("leaseExpiry")) {
+            current.setLeaseExpiry(asset.getLeaseExpiry());
+        }
+        if (present.contains("note")) {
+            current.setNote(blankToNull(asset.getNote()));
+        }
 
+        validateAssetFields(current);
         assetMapper.updateById(current);
 
         assetEventService.recordEvent(
@@ -126,6 +148,45 @@ public class AssetServiceImpl implements AssetService {
         );
 
         return current;
+    }
+
+    /**
+     * 取得価格・日付の前後関係・文字数の項目別検証（#294）。
+     * 桁あふれや負の価格がそのまま保存・500になるのを防ぎ、
+     * どの項目が不正か分かる400（message key）で拒否する。
+     * 文字数上限は m_asset のカラム定義に合わせる。
+     */
+    private void validateAssetFields(Asset asset) {
+        if (asset.getAssetTag() != null && asset.getAssetTag().trim().length() > 64) {
+            throw BusinessException.of(400, "error.asset.validation.assetTagTooLong");
+        }
+        if (asset.getAssetName() != null && asset.getAssetName().length() > 128) {
+            throw BusinessException.of(400, "error.asset.validation.assetNameTooLong");
+        }
+        if (asset.getSerialNo() != null && asset.getSerialNo().length() > 128) {
+            throw BusinessException.of(400, "error.asset.validation.serialNoTooLong");
+        }
+        if (asset.getLocation() != null && asset.getLocation().length() > 128) {
+            throw BusinessException.of(400, "error.asset.validation.locationTooLong");
+        }
+        if (asset.getNote() != null && asset.getNote().length() > 1000) {
+            throw BusinessException.of(400, "error.asset.validation.noteTooLong");
+        }
+        if (asset.getPurchasePrice() != null && asset.getPurchasePrice().signum() < 0) {
+            throw BusinessException.of(400, "error.asset.validation.purchasePriceNegative");
+        }
+        if (asset.getPurchaseDate() != null && asset.getLeaseExpiry() != null
+                && asset.getLeaseExpiry().isBefore(asset.getPurchaseDate())) {
+            throw BusinessException.of(400, "error.asset.validation.leaseExpiryBeforePurchaseDate");
+        }
+        if (asset.getPurchaseDate() != null && asset.getWarrantyExpiry() != null
+                && asset.getWarrantyExpiry().isBefore(asset.getPurchaseDate())) {
+            throw BusinessException.of(400, "error.asset.validation.warrantyExpiryBeforePurchaseDate");
+        }
+    }
+
+    private String blankToNull(String value) {
+        return StringUtils.hasText(value) ? value : null;
     }
 
     @Override

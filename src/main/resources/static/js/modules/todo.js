@@ -338,7 +338,7 @@ function renderTable(records) {
                 <td>
                     <div class="d-flex align-items-center">
                         <i class="bi ${SES.escapeHtml(item.icon)} ${colorClass} me-2 fs-5"></i>
-                        <span>${SES.escapeHtml(item.message)}</span>
+                        <span>${item.title ? `<span class="fw-semibold d-block">${SES.escapeHtml(item.title)}</span>` : ''}${SES.escapeHtml(item.message)}</span>
                     </div>
                 </td>
                 <td class="text-end pe-4">

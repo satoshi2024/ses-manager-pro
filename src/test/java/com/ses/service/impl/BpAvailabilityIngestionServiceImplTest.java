@@ -53,6 +53,9 @@ public class BpAvailabilityIngestionServiceImplTest {
     @Mock
     private AiConfig aiConfig;
 
+    @Mock
+    private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(ingestionService, "baseMapper", ingestionMapper);
@@ -183,5 +186,58 @@ public class BpAvailabilityIngestionServiceImplTest {
         verify(ingestionMapper).updateParsedForTenant(eq(30L), eq("default"), eq("要確認"),
                 eq("要員A Java 5年 70万円"), anyString(), eq("mock"), eq("mock"));
         assertNull(AccountingTenantContextHolder.getExplicitTenantId());
+    }
+
+    @Test
+    void confirm_所属BPをBP会社IDで確定でき会社名はマスタ名になる() {
+        // #292: 所属BPが入っていると確定できなかった回帰テスト。
+        Long jobId = 100L;
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        when(ingestionMapper.confirmForTenant(eq(jobId), eq("default"), eq(999L), any())).thenReturn(1);
+        com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
+        company.setId(9L);
+        company.setLegalName("モックBP株式会社");
+        when(bpCompanyMapper.selectById(9L)).thenReturn(company);
+        org.mockito.ArgumentCaptor<BpAvailability> captor =
+                org.mockito.ArgumentCaptor.forClass(BpAvailability.class);
+        doAnswer(inv -> {
+            BpAvailability arg = inv.getArgument(0);
+            arg.setId(999L);
+            return true;
+        }).when(bpAvailabilityService).save(captor.capture());
+
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setInitialName("QA3-Q.A");
+        dto.setBpCompanyId(9L);
+        dto.setBpCompany("モックBP株式会社");
+
+        assertEquals(999L, ingestionService.confirm(jobId, dto));
+        assertEquals(9L, captor.getValue().getBpCompanyId());
+        assertEquals("モックBP株式会社", captor.getValue().getBpCompany());
+    }
+
+    @Test
+    void confirm_存在しないBP会社IDは404になる() {
+        Long jobId = 100L;
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        when(ingestionMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        when(bpCompanyMapper.selectById(404L)).thenReturn(null);
+
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setInitialName("QA3-Q.A");
+        dto.setBpCompanyId(404L);
+        dto.setBpCompany("存在しない会社");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ingestionService.confirm(jobId, dto));
+        assertEquals(404, ex.getCode());
+        verify(bpAvailabilityService, never()).save(any());
     }
 }

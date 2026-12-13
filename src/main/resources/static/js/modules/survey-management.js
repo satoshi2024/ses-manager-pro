@@ -136,12 +136,26 @@ async function createCampaign() {
 
 async function createTemplate() {
     const questions = [];
+    let incompleteRow = null;
     document.querySelectorAll('#question-rows .question-row').forEach(row => {
-        const key = row.querySelector('.q-key').value;
-        const text = row.querySelector('.q-text').value;
-        if (!key || !text) return;
+        const key = row.querySelector('.q-key').value.trim();
+        const text = row.querySelector('.q-text').value.trim();
+        // 両方空の行は未入力として扱うが、片方だけ入力された行を黙って捨てると
+        // 質問が減ったことに気づけないため、エラーにして作成しない（#288）。
+        if (!key && !text) return;
+        if (!key || !text) {
+            if (!incompleteRow) incompleteRow = row;
+            return;
+        }
         questions.push({ key, text, type: row.querySelector('.q-type').value, confidential: row.querySelector('.q-conf').checked });
     });
+    if (incompleteRow) {
+        SES.toast.error(SES.i18n.t('survey.questionIncomplete', '質問行のkeyと質問文の両方を入力してください'));
+        const emptyField = incompleteRow.querySelector('.q-key').value.trim()
+            ? incompleteRow.querySelector('.q-text') : incompleteRow.querySelector('.q-key');
+        if (emptyField && typeof emptyField.focus === 'function') emptyField.focus();
+        return;
+    }
     try {
         await SES.api.post('/api/surveys/templates', {
             templateKey: document.getElementById('template-key').value,
@@ -150,6 +164,11 @@ async function createTemplate() {
             questions
         });
         loadTemplates();
+        SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+        // 次に開いたときに前回の入力が残らないようリセットする（#289）。
+        document.getElementById('template-key').value = '';
+        document.getElementById('template-title').value = '';
+        document.getElementById('question-rows').innerHTML = '';
         const modal = bootstrap.Modal.getInstance(document.getElementById('templateModal'));
         if (modal) modal.hide();
     } catch (e) {

@@ -47,14 +47,18 @@ public class OrganizationApiController {
     @GetMapping
     public ApiResult<List<OrganizationUnit>> list(
             @RequestParam(required = false) Long legalEntityId,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
-        return ApiResult.success(organizationScopeService.listVisibleOrganizations(legalEntityId, asOf));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
+            @RequestParam(required = false, defaultValue = "false") boolean includeInactive) {
+        // includeInactive は組織管理画面だけが使う。無効化した組織を一覧に残し、
+        // 「有効化」で戻せるようにするため（#304）。既定は従来どおり有効のみ。
+        return ApiResult.success(
+                organizationScopeService.listVisibleOrganizations(legalEntityId, asOf, includeInactive));
     }
 
     @GetMapping("/{id}")
     public ApiResult<OrganizationUnit> get(@PathVariable Long id,
                                            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
-        organizationScopeService.assertAllowedOrganization(id, asOf);
+        organizationScopeService.assertAllowedOrganizationIncludingInactive(id);
         OrganizationUnit result = organizationService.getById(id);
         if (result == null) {
             throw BusinessException.of(404, "error.scope.notFound");
@@ -83,7 +87,7 @@ public class OrganizationApiController {
     @PutMapping("/{id}")
     public ApiResult<Boolean> update(@PathVariable Long id,
                                      @Valid @RequestBody OrganizationSaveRequest request) {
-        organizationScopeService.assertAllowedOrganization(id);
+        organizationScopeService.assertAllowedOrganizationIncludingInactive(id);
         OrganizationUnit unit = toEntity(request);
         unit.setId(id);
         assertParentScope(unit.getParentId());
@@ -103,7 +107,7 @@ public class OrganizationApiController {
     @PostMapping("/{id}/merge")
     public ApiResult<Boolean> merge(@PathVariable Long id,
                                     @Valid @RequestBody OrganizationMergeRequest request) {
-        organizationScopeService.assertAllowedOrganization(id);
+        organizationScopeService.assertAllowedOrganizationIncludingInactive(id);
         organizationScopeService.assertAllowedOrganization(request.targetOrganizationId());
         return ApiResult.success(organizationService.merge(id, request.targetOrganizationId(), request.version()));
     }
@@ -111,7 +115,7 @@ public class OrganizationApiController {
     @PutMapping("/{id}/status")
     public ApiResult<Boolean> status(@PathVariable Long id, @RequestParam String status,
                                      @RequestParam Integer version) {
-        organizationScopeService.assertAllowedOrganization(id);
+        organizationScopeService.assertAllowedOrganizationIncludingInactive(id);
         if (!"有効".equals(status) && !"無効".equals(status)) {
             throw BusinessException.of("error.organization.invalid");
         }
@@ -123,7 +127,7 @@ public class OrganizationApiController {
 
     @DeleteMapping("/{id}")
     public ApiResult<Boolean> delete(@PathVariable Long id) {
-        organizationScopeService.assertAllowedOrganization(id);
+        organizationScopeService.assertAllowedOrganizationIncludingInactive(id);
         if (!organizationService.removeById(id)) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
@@ -289,6 +293,8 @@ public class OrganizationApiController {
                 .status(blankToNull(request.status()) == null ? "有効" : request.status())
                 .version(request.version() == null ? 0 : request.version())
                 .build();
+        // builder では出現記録が付かないため、DTO の記録を引き継ぐ（#306）。
+        unit.resetPresentAlwaysFields(request.getPresentAlwaysFields());
         return unit;
     }
 

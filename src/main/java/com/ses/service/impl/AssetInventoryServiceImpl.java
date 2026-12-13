@@ -181,7 +181,28 @@ public class AssetInventoryServiceImpl extends ServiceImpl<AssetInventoryRunMapp
 
     @Override
     public List<AssetInventoryItem> getItemsByRunId(Long runId) {
-        return assetInventoryItemMapper.selectByRunId(runId);
+        List<AssetInventoryItem> items = assetInventoryItemMapper.selectByRunId(runId);
+        // 資産タグ・名称を詰める（#297。内部IDだけでは台帳と対応がつかない）。
+        java.util.Set<Long> assetIds = new java.util.HashSet<>();
+        for (AssetInventoryItem item : items) {
+            if (item.getAssetId() != null) {
+                assetIds.add(item.getAssetId());
+            }
+        }
+        if (!assetIds.isEmpty()) {
+            java.util.Map<Long, com.ses.entity.Asset> assetsById = new java.util.HashMap<>();
+            for (com.ses.entity.Asset asset : assetMapper.selectBatchIds(assetIds)) {
+                assetsById.put(asset.getId(), asset);
+            }
+            for (AssetInventoryItem item : items) {
+                com.ses.entity.Asset asset = assetsById.get(item.getAssetId());
+                if (asset != null) {
+                    item.setAssetTag(asset.getAssetTag());
+                    item.setAssetName(asset.getAssetName());
+                }
+            }
+        }
+        return items;
     }
 
     @Override

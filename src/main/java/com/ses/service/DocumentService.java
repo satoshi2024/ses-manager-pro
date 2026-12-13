@@ -189,4 +189,23 @@ public interface DocumentService {
      * DataScope フィルタをクエリラッパーに適用する。
      */
     void applyDataScopeFilter(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.Document> wrapper);
+
+    /**
+     * 取引先名称の検索条件を適用する（#310）。
+     * snapshot の部分一致に加え、snapshot が空の既存文書も取引先IDから解決して
+     * 検索できるようにする（電子帳簿保存法の取引先検索要件）。
+     */
+    default void applyCounterpartyNameFilter(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.Document> wrapper,
+            String counterpartyName, String tenantId) {
+        wrapper.like(com.ses.entity.Document::getCounterpartyNameSnapshot, counterpartyName.trim());
+    }
+
+    /**
+     * 表示用の取引先名を返す（#310）。snapshot があればそれを、無ければ
+     * 取引先IDから現在の名称を解決する。解決できない場合は snapshot（null可）のまま。
+     */
+    default String resolveCounterpartyNameSnapshot(com.ses.entity.Document doc) {
+        return doc == null ? null : doc.getCounterpartyNameSnapshot();
+    }
 }

@@ -38,6 +38,8 @@ public interface BpAvailabilityMapper extends BaseMapper<BpAvailability> {
     @org.apache.ibatis.annotations.Update("""
         UPDATE t_bp_availability
            SET initial_name = #{availability.initialName},
+               bp_company = #{availability.bpCompany},
+               bp_company_id = #{availability.bpCompanyId},
                skills_json = #{availability.skillsJson},
                unit_price = #{availability.unitPrice},
                available_from = #{availability.availableFrom},

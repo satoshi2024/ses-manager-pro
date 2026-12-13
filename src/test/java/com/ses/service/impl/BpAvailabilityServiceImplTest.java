@@ -37,6 +37,7 @@ class BpAvailabilityServiceImplTest {
     @Mock private TenantAwareBatchRunner tenantAwareBatchRunner;
     @Mock private BpAvailabilityMapper baseMapper;
     @Mock private LegalEntityContextService legalEntityContextService;
+    @Mock private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
 
     @InjectMocks
     private BpAvailabilityServiceImpl service;
@@ -79,5 +80,86 @@ class BpAvailabilityServiceImplTest {
         assertTrue(availability.getRemarks().contains("元の備考"));
         assertTrue(availability.getRemarks().contains("スキル名の寄せ: 「Java17」→「Java」"));
         verify(engineerService).updateById(engineer);
+    }
+
+    private BpAvailability existingAvailability() {
+        BpAvailability existing = new BpAvailability();
+        existing.setId(1L);
+        existing.setTenantId("default");
+        existing.setInitialName("QA3-Q.A");
+        existing.setBpCompany("旧BP株式会社");
+        existing.setBpCompanyId(5L);
+        existing.setRemarks("元の備考");
+        return existing;
+    }
+
+    @Test
+    void update_所属BPをBP会社IDで変更でき会社名はマスタ名に揃う() {
+        // #291: 所属BPのある在庫が編集保存できなかった回帰テスト。
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        com.ses.entity.BpCompany company = new com.ses.entity.BpCompany();
+        company.setId(9L);
+        company.setLegalName("架空高原システム工房");
+        when(bpCompanyMapper.selectById(9L)).thenReturn(company);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setInitialName("QA3-Q.A");
+        update.setBpCompanyId(9L);
+        update.setBpCompany("画面表示名");
+        update.setRemarks(null);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(9L, existing.getBpCompanyId());
+        assertEquals("架空高原システム工房", existing.getBpCompany());
+        // 明示的に送られた null はクリアとして反映される
+        assertEquals(null, existing.getRemarks());
+    }
+
+    @Test
+    void update_所属BP未送信の部分更新では既存の所属を保持する() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setUnitPrice(650000L);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(5L, existing.getBpCompanyId());
+        assertEquals("旧BP株式会社", existing.getBpCompany());
+        assertEquals("元の備考", existing.getRemarks());
+    }
+
+    @Test
+    void update_所属BPの明示クリアで両方nullになる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompanyId(null);
+        update.setBpCompany(null);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(null, existing.getBpCompanyId());
+        assertEquals(null, existing.getBpCompany());
+    }
+
+    @Test
+    void update_会社名のみの自由入力は400になる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+
+        BpAvailability update = new BpAvailability();
+        update.setBpCompany("架空高原システム工房");
+
+        com.ses.common.exception.BusinessException e =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, update));
+        assertEquals(400, e.getCode());
+        assertEquals("error.bpAvailability.bpCompanyRequired", e.getMessageKey());
     }
 }

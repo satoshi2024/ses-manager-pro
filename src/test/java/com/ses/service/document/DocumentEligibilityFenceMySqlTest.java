@@ -153,12 +153,12 @@ class DocumentEligibilityFenceMySqlTest {
                 }),
                 // 資産貸与の受渡証跡（資産X → 貸与insert → 文書X → link。計画 §4.3、F-3）
                 new WriterCase("資産貸与の受渡証跡link", f -> f.withAsset(newAsset(), 0L),
-                        f -> assetAssignmentService.createAssignment(f.assetId(), "ENGINEER", 7L, LocalDate.now(),
+                        f -> assetAssignmentService.createAssignment(f.assetId(), "ENGINEER", existingEngineerId(), LocalDate.now(),
                                 LocalDate.now().plusDays(30), f.documentId(), "受渡", 1L)),
                 // 資産返却の返却証跡（資産X → 貸与X → 文書X → link）
                 new WriterCase("資産返却の返却証跡link", f -> {
                     long asset = newAsset();
-                    long assignment = assetAssignmentService.createAssignment(asset, "ENGINEER", 7L, LocalDate.now(),
+                    long assignment = assetAssignmentService.createAssignment(asset, "ENGINEER", existingEngineerId(), LocalDate.now(),
                             LocalDate.now().plusDays(30), null, "受渡", 1L).getId();
                     return f.withAsset(asset, assignment);
                 }, f -> assetAssignmentService.returnAssignment(f.assignmentId(), LocalDate.now(), f.documentId(),
@@ -491,6 +491,24 @@ class DocumentEligibilityFenceMySqlTest {
                         + "VALUES (?, ?, 1, ?, 'f3.pdf', ?, 'GENERATED', ?, 'v1', 'CLEAN')",
                 tenant, documentId, "nf01/f3/" + documentId, "d".repeat(64), "NF01-F3:" + documentId);
         return new Fixture(tenant, documentId, 0L, 0L, 0L);
+    }
+
+    /** 貸与先は実在確認される（#293）ため、実在する要員を1件用意して使い回す。 */
+    private long existingEngineerId() {
+        Long id = jdbc.query("SELECT id FROM t_engineer WHERE full_name = 'F3貸与先要員' AND deleted_flag = 0",
+                rs -> rs.next() ? rs.getLong(1) : null);
+        if (id != null) {
+            return id;
+        }
+        var keyHolder = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            var ps = connection.prepareStatement(
+                    "INSERT INTO t_engineer (tenant_id, full_name, employment_type, status) "
+                            + "VALUES ('default', 'F3貸与先要員', '正社員', '稼動中')",
+                    java.sql.Statement.RETURN_GENERATED_KEYS);
+            return ps;
+        }, keyHolder);
+        return keyHolder.getKey().longValue();
     }
 
     /** 保管中（IN_STOCK）の資産をcommitして返す。 */

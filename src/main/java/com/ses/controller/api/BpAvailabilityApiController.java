@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 public class BpAvailabilityApiController {
 
     private final BpAvailabilityService bpAvailabilityService;
+    private final com.ses.service.BpCompanyService bpCompanyService;
 
     /**
      * 在庫一覧を取得する。
@@ -68,6 +69,19 @@ public class BpAvailabilityApiController {
         public void setComment(String comment) {
             this.comment = comment;
         }
+    }
+
+    /**
+     * 所属BPの選択候補（稼働中のBP会社）。
+     * HR は BP会社管理（/api/bp-companies）の権限を持たないが在庫編集・取込レビューはできるため、
+     * 候補取得は在庫API配下に置き、会社名とIDだけを返す（#291/#292）。
+     */
+    @GetMapping("/bp-company-options")
+    public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> bpCompanyOptions() {
+        return ApiResult.success(bpCompanyService.searchBpCompanies(null, null, "ACTIVE", 1, 500)
+                .getRecords().stream()
+                .map(c -> new com.ses.dto.common.OptionDto(c.getId(), c.getLegalName()))
+                .toList());
     }
 
     /**

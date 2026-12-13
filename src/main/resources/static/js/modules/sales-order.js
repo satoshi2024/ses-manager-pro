@@ -49,6 +49,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (quotationId) {
         presetFromQuotation(quotationId);
     }
+
+    // 文書台帳の業務リンクからの導線（?openId=ID。#312）
+    const openId = params.get('openId');
+    if (openId && /^\d+$/.test(openId)) {
+        openSalesOrderDetail(openId);
+    }
 });
 
 function loadSelect(url, sel, valueField, labelFn, selected) {

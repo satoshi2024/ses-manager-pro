@@ -74,6 +74,35 @@
         return map[status] || 'bg-secondary';
     }
 
+    // 所属BPの候補を読み込み、現在の所属（bpCompanyId）を選択状態にする（#291）。
+    // 候補に無い現在値（取引停止等）も選択肢として残し、編集保存で黙って消さない。
+    function loadBpCompanyOptions(bpa) {
+        $.ajax({
+            url: '/api/bp-availabilities/bp-company-options',
+            success: function (res) {
+                const sel = $('#frm-bpCompanyId');
+                sel.empty();
+                sel.append('<option value="">（未設定）</option>');
+                let found = false;
+                (res.data || []).forEach(function (c) {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.name;
+                    sel.append(opt);
+                    if (bpa.bpCompanyId != null && String(c.id) === String(bpa.bpCompanyId)) found = true;
+                });
+                if (bpa.bpCompanyId != null && !found) {
+                    const opt = document.createElement('option');
+                    opt.value = bpa.bpCompanyId;
+                    opt.textContent = bpa.bpCompany || ('BP会社ID: ' + bpa.bpCompanyId);
+                    sel.append(opt);
+                }
+                sel.val(bpa.bpCompanyId != null ? String(bpa.bpCompanyId) : '');
+            },
+            error: function () { Toast.error('BP会社一覧の取得に失敗しました。'); }
+        });
+    }
+
     function editBpa(id) {
         $.ajax({
             url: '/api/bp-availabilities/' + id,
@@ -82,10 +111,16 @@
                 const bpa = res.data;
                 $('#frm-id').val(bpa.id);
                 $('#frm-initialName').val(bpa.initialName || '');
-                $('#frm-bpCompany').val(bpa.bpCompany || '');
+                loadBpCompanyOptions(bpa);
                 $('#frm-unitPrice').val(bpa.unitPrice || '');
                 $('#frm-experienceYears').val(bpa.experienceYears || '');
                 $('#frm-availableFrom').val(bpa.availableFrom || '');
+                if (bpa.status && $('#frm-status option[value="' + bpa.status + '"]').length === 0) {
+                    const opt = document.createElement('option');
+                    opt.value = bpa.status;
+                    opt.textContent = bpa.status;
+                    $('#frm-status').append(opt);
+                }
                 $('#frm-status').val(bpa.status);
                 $('#frm-skillsJson').val(bpa.skillsJson || '');
                 $('#frm-remarks').val(bpa.remarks || '');
@@ -98,7 +133,9 @@
         const id = $('#frm-id').val();
         const data = {
             initialName: $('#frm-initialName').val().trim(),
-            bpCompany: $('#frm-bpCompany').val().trim() || null,
+            bpCompanyId: parseInt($('#frm-bpCompanyId').val()) || null,
+            bpCompany: $('#frm-bpCompanyId').val()
+                ? $('#frm-bpCompanyId option:selected').text().trim() : null,
             unitPrice: parseInt($('#frm-unitPrice').val()) || null,
             experienceYears: parseInt($('#frm-experienceYears').val()) || null,
             availableFrom: $('#frm-availableFrom').val() || null,
@@ -178,6 +215,11 @@
 
     $(function () {
         loadList(1);
+        // #321: 横断検索から ?id= で来たら該当要員の詳細（編集モーダル）を開く
+        const targetId = new URLSearchParams(window.location.search).get('id');
+        if (targetId && /^\d+$/.test(targetId)) {
+            editBpa(Number(targetId));
+        }
         $('#btn-save').on('click', saveBpa);
         $('#btn-delete').on('click', deleteBpa);
     });

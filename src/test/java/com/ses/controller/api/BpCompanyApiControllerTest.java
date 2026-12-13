@@ -123,4 +123,156 @@ class BpCompanyApiControllerTest {
                         .content("{\"applicability\":\"EXEMPT\",\"note\":\"営業からの変更試行\"}"))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    @DisplayName("重複候補APIが同名の既存BP会社を返す（#317）")
+    void duplicateCandidatesApi() throws Exception {
+        BpCompany company = BpCompany.builder()
+                .legalName("重複APIテスト株式会社")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        mockMvc.perform(get("/api/bp-companies/duplicate-candidates")
+                        .param("legalName", "重複APIテスト株式会社"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data[?(@.legalName == '重複APIテスト株式会社')]").exists())
+                .andExpect(jsonPath("$.data[0].matchedBy[0]").value("NAME"));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    @DisplayName("取引停止にしたBP会社をステータスAPIで取引中へ戻せる（#314）")
+    void adminCanResumeSuspendedCompany() throws Exception {
+        BpCompany company = BpCompany.builder()
+                .legalName("再開APIテストBP")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        mockMvc.perform(put("/api/bp-companies/{id}/status", company.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"status\":\"SUSPENDED\",\"reason\":\"画面からの変更操作\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUSPENDED"));
+
+        mockMvc.perform(put("/api/bp-companies/{id}/status", company.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"status\":\"ACTIVE\",\"reason\":\"画面からの変更操作\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.suspensionReason").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    @DisplayName("基本情報をPUTで編集でき、空欄はクリア・未送信は保持される（#315）")
+    void updateBasicInfo_clearsBlankAndKeepsUnsent() throws Exception {
+        BpCompany company = BpCompany.builder()
+                .legalName("編集前BP株式会社")
+                .nameKana("ヘンシュウマエ")
+                .entityType("CORPORATE")
+                .corporateNumber("1234567890123")
+                .representative("旧代表")
+                .address("東京都千代田区1-1")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+        Integer version = bpCompanyService.getBpCompanyDetail(company.getId()).getVersion();
+
+        // nameKana は未送信（保持）、address は空文字（明示クリア）
+        mockMvc.perform(put("/api/bp-companies/{id}", company.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"編集後BP株式会社\",\"entityType\":\"CORPORATE\","
+                                + "\"corporateNumber\":\"1234567890123\",\"representative\":\"新代表\","
+                                + "\"address\":\"\",\"version\":" + version + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.legalName").value("編集後BP株式会社"))
+                .andExpect(jsonPath("$.data.representative").value("新代表"))
+                .andExpect(jsonPath("$.data.nameKana").value("ヘンシュウマエ"))
+                .andExpect(jsonPath("$.data.address").value(org.hamcrest.Matchers.nullValue()));
+
+        // version 未送信は400、古い version は409
+        mockMvc.perform(put("/api/bp-companies/{id}", company.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"編集後BP株式会社\",\"entityType\":\"CORPORATE\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put("/api/bp-companies/{id}", company.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"編集後BP株式会社\",\"entityType\":\"CORPORATE\",\"version\":"
+                                + version + "}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    @DisplayName("法人番号・適格請求書登録番号の形式が不正なら項目別400になる（#316）")
+    void create_rejectsInvalidCorporateAndInvoiceNumbers() throws Exception {
+        mockMvc.perform(post("/api/bp-companies")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"形式テストBP株式会社\",\"entityType\":\"CORPORATE\","
+                                + "\"corporateNumber\":\"abc12\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("法人番号は13桁の数字")));
+
+        mockMvc.perform(post("/api/bp-companies")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"形式テストBP株式会社\",\"entityType\":\"CORPORATE\","
+                                + "\"invoiceRegistrationNumber\":\"X99\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("適格請求書登録番号は「T+13桁の数字」")));
+
+        // 正式名称・区分の必須も項目別400（以前は検証が効いていなかった）
+        mockMvc.perform(post("/api/bp-companies")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"\",\"entityType\":\"CORPORATE\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("正式名称を入力してください")));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    @DisplayName("正しい形式・空欄・全角や小文字tの表記ゆれは登録できる（#316）")
+    void create_acceptsValidAndNormalizedNumbers() throws Exception {
+        mockMvc.perform(post("/api/bp-companies")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"形式正常BP株式会社\",\"entityType\":\"CORPORATE\","
+                                + "\"corporateNumber\":\"1234567890123\","
+                                + "\"invoiceRegistrationNumber\":\"t1234567890123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.corporateNumber").value("1234567890123"))
+                .andExpect(jsonPath("$.data.invoiceRegistrationNumber").value("T1234567890123"));
+
+        // 全角数字は正規化して受理し、空欄の登録番号は NULL で保存する
+        mockMvc.perform(post("/api/bp-companies")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"legalName\":\"全角番号BP株式会社\",\"entityType\":\"CORPORATE\","
+                                + "\"corporateNumber\":\"１２３４５６７８９０１２３\","
+                                + "\"invoiceRegistrationNumber\":\"\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.corporateNumber").value("1234567890123"))
+                .andExpect(jsonPath("$.data.invoiceRegistrationNumber")
+                        .value(org.hamcrest.Matchers.nullValue()));
+    }
+
 }

@@ -39,6 +39,13 @@ class DocumentExportServiceImplTest {
 
     @InjectMocks DocumentExportServiceImpl exportService;
 
+    @org.junit.jupiter.api.BeforeEach
+    void stubCounterpartyNameResolution() {
+        // #310: manifestの取引先名は DocumentService 経由で解決する。mockではsnapshotをそのまま返す。
+        org.mockito.Mockito.lenient().when(documentService.resolveCounterpartyNameSnapshot(any()))
+                .thenAnswer(inv -> ((Document) inv.getArgument(0)).getCounterpartyNameSnapshot());
+    }
+
     @Test
     void exportTaxZip_createsZipWithManifestAndFiles() throws Exception {
         Document doc = new Document();
@@ -137,5 +144,28 @@ class DocumentExportServiceImplTest {
                 () -> exportService.exportTaxZip(new DocumentSearchQuery(), baos)
         );
         assertEquals("error.export.limitExceeded", ex.getMessageKey());
+    }
+
+    @Test
+    void exportTaxZip_legalHold条件も一覧検索と同じく絞り込みに含める() {
+        // #309: 画面の検索条件（法的ホールド含む）でそのまま出力できること
+        when(documentMapper.selectList(any())).thenReturn(List.of());
+        org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+        DocumentSearchQuery query = new DocumentSearchQuery();
+        query.setLegalHoldFlag(1);
+        exportService.exportTaxZip(query, new ByteArrayOutputStream());
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        org.mockito.Mockito.verify(documentMapper).selectList(captor.capture());
+        var config = new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(config, "");
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, Document.class);
+        String sqlSegment = captor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("legal_hold_flag"),
+                "legal_hold_flag の条件がクエリに含まれること: " + sqlSegment);
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(1),
+                "legal_hold_flag=1 の値がクエリに含まれること: " + captor.getValue().getParamNameValuePairs());
     }
 }

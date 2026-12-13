@@ -12,7 +12,7 @@ $(function () {
 
     $('#btnOpenStartModal').on('click', function () {
         $('#startForm')[0].reset();
-        $('#startDate').val(new Date().toISOString().substring(0, 10));
+        $('#startDate').val(SES.util.getLocalDateString());
         startModal.show();
     });
 
@@ -201,7 +201,7 @@ $(function () {
             const discBadge = getDiscrepancyBadge(it.discrepancyType);
             const tr = $(`
                 <tr>
-                    <td><strong>AST #${it.assetId}</strong></td>
+                    <td><strong>${escapeHtml(it.assetTag || '資産タグ不明')}</strong><div><small class="text-muted">${escapeHtml(it.assetName || '')}</small></div></td>
                     <td>${escapeHtml(assetStatusLabel(it.expectedStatus))}</td>
                     <td>${escapeHtml(it.expectedLocation || '-')}</td>
                     <td>${escapeHtml(assetStatusLabel(it.observedStatus))}</td>

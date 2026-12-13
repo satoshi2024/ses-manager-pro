@@ -16,6 +16,11 @@ public interface OrganizationService extends IService<OrganizationUnit> {
 
     List<Long> descendantIds(Long organizationId, LocalDate asOf);
 
+    /** 無効な組織も含めた子孫（組織管理で無効化した組織を見つけ、有効化に戻すため。#304）。 */
+    default List<Long> descendantIds(Long organizationId, LocalDate asOf, boolean includeInactive) {
+        return descendantIds(organizationId, asOf);
+    }
+
     boolean deactivate(Long organizationId);
 
     /** 状態変更を要求版番号付きCASで行う。無効化時は子組織・在籍者を検査する。 */

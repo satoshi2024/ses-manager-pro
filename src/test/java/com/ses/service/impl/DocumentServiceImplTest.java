@@ -85,6 +85,9 @@ class DocumentServiceImplTest {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, DocumentAccessLog.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, DocumentDisposalRequest.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, DocumentType.class);
+        // #310: 取引先名称検索の顧客・BP解決で LambdaQueryWrapper を組み立てるため
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, com.ses.entity.Customer.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, com.ses.entity.BpCompany.class);
 
         var principal = User.withUsername("1").password("").authorities("ROLE_管理者").build();
         SecurityContextHolder.getContext().setAuthentication(
@@ -1040,4 +1043,171 @@ class DocumentServiceImplTest {
         return document;
     }
 
+    // ---- #310 取引先名snapshotの自動補完と既存文書の名称解決 ----
+
+    private com.ses.mapper.CustomerMapper wireCustomerMapper() {
+        var customerMapper = mock(com.ses.mapper.CustomerMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "customerMapper", customerMapper);
+        return customerMapper;
+    }
+
+    @Test
+    void registerGenerated_snapshot未指定でも取引先IDから顧客名を補完する() {
+        var customerMapper = wireCustomerMapper();
+        var customer = new com.ses.entity.Customer();
+        customer.setId(4L);
+        customer.setCompanyName("架空青葉商事株式会社");
+        when(customerMapper.selectByIdForTenant(4L, "default")).thenReturn(customer);
+        when(documentVersionMapper.findByIdempotencyKey(anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+        doNothing().when(documentStorage).put(anyString(), any(InputStream.class), anyBoolean());
+        doNothing().when(documentStorage).promote(anyString());
+        when(documentMapper.insert(any(Document.class))).thenAnswer(inv -> {
+            ((Document) inv.getArgument(0)).setId(10L);
+            return 1;
+        });
+        when(documentVersionMapper.insert(any(DocumentVersion.class))).thenReturn(1);
+        when(documentAccessLogMapper.insert(any(DocumentAccessLog.class))).thenReturn(1);
+
+        var req = DocumentRegisterRequest.builder()
+                .documentType("CONTRACT")
+                .sourceType("GENERATED")
+                .businessKey("CONTRACT:310")
+                .versionDiscriminator("v1")
+                .direction("OUTGOING")
+                .counterpartyType("CUSTOMER")
+                .counterpartyId(4L)
+                .originalName("contract.pdf")
+                .build();
+        sut.registerGenerated(req, new ByteArrayInputStream("pdf".getBytes()));
+
+        ArgumentCaptor<Document> captor = ArgumentCaptor.forClass(Document.class);
+        verify(documentMapper).insert(captor.capture());
+        assertEquals("架空青葉商事株式会社", captor.getValue().getCounterpartyNameSnapshot());
+    }
+
+    @Test
+    void registerGenerated_他tenantの顧客名は補完しない() {
+        var customerMapper = wireCustomerMapper();
+        // tenant不一致では selectByIdForTenant が null を返す（名称を漏らさない）
+        when(customerMapper.selectByIdForTenant(4L, "default")).thenReturn(null);
+        when(documentVersionMapper.findByIdempotencyKey(anyString(), anyString(), anyString(), anyString())).thenReturn(null);
+        doNothing().when(documentStorage).put(anyString(), any(InputStream.class), anyBoolean());
+        doNothing().when(documentStorage).promote(anyString());
+        when(documentMapper.insert(any(Document.class))).thenAnswer(inv -> {
+            ((Document) inv.getArgument(0)).setId(11L);
+            return 1;
+        });
+        when(documentVersionMapper.insert(any(DocumentVersion.class))).thenReturn(1);
+        when(documentAccessLogMapper.insert(any(DocumentAccessLog.class))).thenReturn(1);
+
+        var req = DocumentRegisterRequest.builder()
+                .documentType("QUOTATION")
+                .sourceType("GENERATED")
+                .businessKey("QUOTATION:310")
+                .versionDiscriminator("v1")
+                .direction("OUTGOING")
+                .counterpartyType("CUSTOMER")
+                .counterpartyId(4L)
+                .originalName("quotation.pdf")
+                .build();
+        sut.registerGenerated(req, new ByteArrayInputStream("pdf".getBytes()));
+
+        ArgumentCaptor<Document> captor = ArgumentCaptor.forClass(Document.class);
+        verify(documentMapper).insert(captor.capture());
+        assertNull(captor.getValue().getCounterpartyNameSnapshot());
+    }
+
+    @Test
+    void searchDocuments_取引先名称検索はsnapshot空の既存文書も取引先IDで拾う() {
+        var customerMapper = wireCustomerMapper();
+        var bpCompanyMapper = mock(com.ses.mapper.BpCompanyMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "bpCompanyMapper", bpCompanyMapper);
+        var customer = new com.ses.entity.Customer();
+        customer.setId(4L);
+        when(customerMapper.selectList(any())).thenReturn(List.of(customer));
+        when(bpCompanyMapper.selectList(any())).thenReturn(List.of());
+        var emptyPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Document>(1, 20, 0);
+        emptyPage.setRecords(List.of());
+        when(documentMapper.selectPage(any(), any())).thenReturn(emptyPage);
+        when(documentTypeMapper.selectList(any())).thenReturn(List.of());
+
+        var query = new DocumentSearchQuery();
+        query.setCounterpartyName("架空青葉");
+        sut.searchDocuments(query);
+
+        ArgumentCaptor<LambdaQueryWrapper> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(documentMapper).selectPage(any(), captor.capture());
+        String sqlSegment = captor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("counterparty_name_snapshot"), sqlSegment);
+        assertTrue(sqlSegment.contains("counterparty_id"), sqlSegment);
+        assertTrue(captor.getValue().getParamNameValuePairs().containsValue(4L),
+                "一致した顧客IDが条件に含まれること: " + captor.getValue().getParamNameValuePairs());
+    }
+
+    @Test
+    void resolveCounterpartyNameSnapshot_snapshot空なら取引先IDから表示名を解決する() {
+        var customerMapper = wireCustomerMapper();
+        var customer = new com.ses.entity.Customer();
+        customer.setCompanyName("架空青葉商事株式会社");
+        when(customerMapper.selectByIdForTenant(4L, "default")).thenReturn(customer);
+
+        Document doc = new Document();
+        doc.setTenantId("default");
+        doc.setCounterpartyType("CUSTOMER");
+        doc.setCounterpartyId(4L);
+        assertEquals("架空青葉商事株式会社", sut.resolveCounterpartyNameSnapshot(doc));
+
+        // snapshot がある文書はそのまま（登録時点の名称を優先する）
+        doc.setCounterpartyNameSnapshot("旧名称株式会社");
+        assertEquals("旧名称株式会社", sut.resolveCounterpartyNameSnapshot(doc));
+    }
+
+    // ---- #312 文書詳細の業務リンク表示名 ----
+
+    private void stubDocumentDetailWithContractLink(com.ses.entity.Contract contract) {
+        Document doc = new Document();
+        doc.setId(1L);
+        doc.setTenantId("default");
+        doc.setDocumentType("CONTRACT");
+        doc.setStatus("CONFIRMED");
+        when(documentMapper.selectOne(any())).thenReturn(doc);
+        when(documentTypeMapper.selectOne(any())).thenReturn(null);
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 1L)).thenReturn(List.of());
+        DocumentLink link = new DocumentLink();
+        link.setId(9L);
+        link.setDocumentId(1L);
+        link.setTenantId("default");
+        link.setTargetType("CONTRACT");
+        link.setTargetId(302L);
+        when(documentLinkMapper.selectList(any())).thenReturn(List.of(link));
+        var contractMapper = mock(com.ses.mapper.ContractMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "contractMapper", contractMapper);
+        when(contractMapper.selectByIdForTenant(302L, "default")).thenReturn(contract);
+    }
+
+    @Test
+    void getDocumentDetail_業務リンクは契約番号と対象画面URLで返す() {
+        var contract = new com.ses.entity.Contract();
+        contract.setId(302L);
+        contract.setContractNo("C-202701-0106");
+        stubDocumentDetailWithContractLink(contract);
+
+        var detail = sut.getDocumentDetail(1L);
+
+        assertEquals(1, detail.getLinks().size());
+        assertEquals("C-202701-0106", detail.getLinks().get(0).getTargetName());
+        assertEquals("/contract/detail/302", detail.getLinks().get(0).getTargetUrl());
+    }
+
+    @Test
+    void getDocumentDetail_tenant不一致の契約番号は返さずリンクも付けない() {
+        // selectByIdForTenant が null（他tenant・削除済み）なら業務番号を漏らさない
+        stubDocumentDetailWithContractLink(null);
+
+        var detail = sut.getDocumentDetail(1L);
+
+        assertEquals(1, detail.getLinks().size());
+        assertNull(detail.getLinks().get(0).getTargetName());
+        assertNull(detail.getLinks().get(0).getTargetUrl());
+    }
 }

@@ -65,6 +65,7 @@ public class ProjectIngestionServiceImpl
     private final ObjectMapper objectMapper;
     private final ObjectProvider<ProjectIngestionService> selfProvider;
     private final CustomerMapper customerMapper;
+    private final com.ses.service.security.DataScopeService dataScopeService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -267,10 +268,12 @@ public class ProjectIngestionServiceImpl
             throw BusinessException.of("error.project.nameRequired");
         }
         if (pp.getCustomerId() == null) {
-            throw BusinessException.of(400, "error.project.customerRequired");
+            throw BusinessException.of(400, "error.project.validation.customerRequired");
         }
         Customer customer = customerMapper.selectByIdForTenant(pp.getCustomerId(), tenantId);
         if (customer == null) throw BusinessException.of(404, "error.scope.notFound");
+        // 案件登録（ProjectApiController）と同じく、担当外顧客での確定を防ぐ。
+        dataScopeService.assertAllowedCustomer(customer.getId());
 
         Project project = new Project();
         project.setProjectName(pp.getName());

@@ -36,6 +36,7 @@ public class AssetAlertServiceImpl implements AssetAlertService {
     private final SysUserMapper sysUserMapper;
     private final UserOrganizationMapper userOrganizationMapper;
     private final NotificationService notificationService;
+    private final AssetAssigneeNameResolver assigneeNameResolver;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -53,13 +54,13 @@ public class AssetAlertServiceImpl implements AssetAlertService {
             assetAssignmentMapper.updateById(as);
 
             Asset asset = assetMapper.selectById(as.getAssetId());
-            String assetTag = asset != null ? asset.getAssetTag() : "ID#" + as.getAssetId();
             String dedupeKey = "asset:overdue:" + as.getId() + ":" + today;
 
             publishToRelevantUsers(
                     "ASSET_OVERDUE",
-                    "【返却期限超過】資産「" + assetTag + "」が返却予定日を超過しています",
-                    "貸与先: " + as.getAssigneeType() + "#" + as.getAssigneeId() + "、予定日: " + as.getExpectedReturnDate(),
+                    "【返却期限超過】資産「" + assetLabel(asset) + "」が返却予定日を超過しています",
+                    "資産: " + assetLabel(asset) + "、貸与先: " + assigneeDisplayName(as)
+                            + "、返却予定日: " + as.getExpectedReturnDate(),
                     "/asset/list",
                     dedupeKey,
                     recipientsForAssignment(as, true)
@@ -78,7 +79,8 @@ public class AssetAlertServiceImpl implements AssetAlertService {
             for (AssetAssignment assignment : upcomingList) {
                 String dedupeKey = "asset:reminder:" + assignment.getId() + ":" + days + ":" + today;
                 String title = days == 0 ? "【返却期日】本日が貸与資産の返却期日です" : String.format("【返却リマインド】資産返却期日まであと%d日です", days);
-                String content = String.format("貸与資産ID#%d の返却期日は %s です。", assignment.getAssetId(), targetDate);
+                Asset reminderAsset = assetMapper.selectById(assignment.getAssetId());
+                String content = "資産「" + assetLabel(reminderAsset) + "」の返却期日は " + targetDate + " です。";
                 publishToRelevantUsers(
                         "ASSET_RETURN_REMINDER",
                         title,
@@ -145,9 +147,10 @@ public class AssetAlertServiceImpl implements AssetAlertService {
                 .forEach(assignment -> recipients.addAll(recipientsForAssignment(assignment, false)));
         publishToRelevantUsers(
                 "ASSET_LOST_INCIDENT",
-                "【緊急: 資産紛失インシデント】資産「" + asset.getAssetTag() + "」の紛失が報告されました",
-                "インシデントID: " + incident.getId() + "、報告者ID: " + incident.getReportedBy()
-                        + "。直ちに外部アカウント停止およびリモートワイプ等の初動対応を実施してください。",
+                "【緊急: 資産紛失インシデント】資産「" + assetLabel(asset) + "」の紛失が報告されました",
+                "資産「" + assetLabel(asset) + "」の紛失が報告されました（報告者: "
+                        + reporterDisplayName(incident.getReportedBy())
+                        + "）。直ちに外部アカウント停止およびリモートワイプ等の初動対応を実施してください。",
                 "/asset/list",
                 dedupeKey,
                 recipients
@@ -167,6 +170,23 @@ public class AssetAlertServiceImpl implements AssetAlertService {
     }
 
     /** 対象者、対象者の現行上長、管理担当（管理者/HR）へ個別通知する。全体配信へフォールバックしない。 */
+    private String assigneeDisplayName(AssetAssignment assignment) {
+        if (assigneeNameResolver != null) {
+            String name = assigneeNameResolver.resolve(assignment.getAssigneeType(), assignment.getAssigneeId());
+            if (name != null) {
+                return name;
+            }
+        } else if ("USER".equals(assignment.getAssigneeType())) {
+            return userDisplayName(assignment.getAssigneeId());
+        }
+        return AssetAssigneeNameResolver.typeLabel(assignment.getAssigneeType());
+    }
+
+    private String reporterDisplayName(Long reportedBy) {
+        // 同一tenantの利用者だけを解決し、他tenant・不明は氏名もIDも出さない（#319）。
+        return userDisplayName(reportedBy);
+    }
+
     private Set<Long> recipientsForAssignment(AssetAssignment assignment, boolean includeManagement) {
         Set<Long> recipients = new LinkedHashSet<>();
         if (assignment == null || assignment.getAssigneeId() == null) {
@@ -222,4 +242,35 @@ public class AssetAlertServiceImpl implements AssetAlertService {
             notificationService.publishToUser(recipientId, type, title, message, linkUrl, dedupeKey, menuKey);
         }
     }
+
+    /** 資産の表示名（管理番号＋資産名）。内部IDは出さない（#319）。 */
+    private String assetLabel(Asset asset) {
+        if (asset == null) {
+            return "管理番号未設定の資産";
+        }
+        String tag = asset.getAssetTag() != null && !asset.getAssetTag().isBlank()
+                ? asset.getAssetTag() : "管理番号未設定";
+        String name = asset.getAssetName();
+        return name != null && !name.isBlank() ? tag + "（" + name + "）" : tag;
+    }
+
+    /**
+     * 利用者の表示名。同一tenantの利用者だけを解決し、他tenant・不明な場合は
+     * 氏名もIDも出さず「不明」とする（#319）。
+     */
+    private String userDisplayName(Long userId) {
+        if (userId == null) {
+            return "不明";
+        }
+        SysUser user = sysUserMapper.selectByIdAndTenant(
+                userId, AccountingTenantContextHolder.requireTenantContext());
+        if (user == null) {
+            return "不明";
+        }
+        if (user.getRealName() != null && !user.getRealName().isBlank()) {
+            return user.getRealName();
+        }
+        return user.getUsername() != null && !user.getUsername().isBlank() ? user.getUsername() : "不明";
+    }
+
 }

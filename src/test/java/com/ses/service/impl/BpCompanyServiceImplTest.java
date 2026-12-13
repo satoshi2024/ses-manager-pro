@@ -237,4 +237,82 @@ class BpCompanyServiceImplTest {
                 () -> bpCompanyService.addTerms(company.getId(), overlapping));
         assertEquals(409, ex.getCode());
     }
+
+    @Test
+    @DisplayName("重複候補は正規化名称・法人番号・登録番号で同一テナント内だけ警告する（#317）")
+    void findDuplicateCandidates_matchesNameAndNumbersWithinTenant() {
+        BpCompany existing = BpCompany.builder()
+                .tenantId(1L)
+                .legalName("重複テスト株式会社")
+                .entityType("CORPORATE")
+                .corporateNumber("1234567890123")
+                .invoiceRegistrationNumber("T1234567890123")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(existing);
+
+        BpCompany otherTenant = BpCompany.builder()
+                .tenantId(2L)
+                .legalName("重複テスト株式会社")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(otherTenant);
+
+        // 法人格表記のゆらぎ（株式会社の有無）でも同名として候補になる
+        var byName = bpCompanyService.findDuplicateCandidates("重複テスト", null, null, null);
+        assertEquals(1, byName.size());
+        assertEquals(existing.getId(), byName.get(0).getId());
+        assertTrue(byName.get(0).getMatchedBy().contains("NAME"));
+
+        var byCorporate = bpCompanyService.findDuplicateCandidates(
+                "別会社", "1234567890123", null, null);
+        assertEquals(1, byCorporate.size());
+        assertTrue(byCorporate.get(0).getMatchedBy().contains("CORPORATE_NUMBER"));
+
+        var byInvoice = bpCompanyService.findDuplicateCandidates(
+                "別会社", null, "t1234567890123", null);
+        assertEquals(1, byInvoice.size());
+        assertTrue(byInvoice.get(0).getMatchedBy().contains("INVOICE_NUMBER"));
+
+        // 自分自身は除外でき、一致がなければ空
+        assertTrue(bpCompanyService.findDuplicateCandidates(
+                "重複テスト株式会社", null, null, existing.getId()).isEmpty());
+        assertTrue(bpCompanyService.findDuplicateCandidates(
+                "存在しない会社", "9999999999999", null, null).isEmpty());
+    }
+
+    @Test
+    @DisplayName("取引停止から取引中へ戻すと停止理由・期間・承認者が消える（#314）")
+    void resumeFromSuspended_clearsSuspensionFields() {
+        BpCompany company = BpCompany.builder()
+                .legalName("取引再開テストBP")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        BpCompany suspend = new BpCompany();
+        suspend.setId(company.getId());
+        suspend.setStatus("SUSPENDED");
+        suspend.setSuspensionReason("支払遅延のため");
+        suspend.setSuspensionStartDate(LocalDate.of(2026, 12, 1));
+        suspend.setSuspensionEndDate(LocalDate.of(2026, 12, 31));
+        suspend.setSuspensionApprovedBy(10L);
+        suspend.setVersion(bpCompanyService.getBpCompanyDetail(company.getId()).getVersion());
+        BpCompany suspended = bpCompanyService.updateBpCompany(suspend);
+        assertEquals("SUSPENDED", suspended.getStatus());
+        assertEquals("支払遅延のため", suspended.getSuspensionReason());
+
+        BpCompany resume = new BpCompany();
+        resume.setId(company.getId());
+        resume.setStatus("ACTIVE");
+        resume.setVersion(suspended.getVersion());
+        BpCompany resumed = bpCompanyService.updateBpCompany(resume);
+        assertEquals("ACTIVE", resumed.getStatus());
+        assertNull(resumed.getSuspensionReason());
+        assertNull(resumed.getSuspensionStartDate());
+        assertNull(resumed.getSuspensionEndDate());
+        assertNull(resumed.getSuspensionApprovedBy());
+    }
 }

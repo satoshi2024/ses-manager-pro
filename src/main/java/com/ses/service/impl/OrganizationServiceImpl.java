@@ -173,6 +173,14 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         if (entity.getLegalEntityId() == null) {
             entity.setLegalEntityId(current.getLegalEntityId());
         }
+        // parentId・validTo は ALWAYS 列。未送信（出現記録なし）なら既存値を保持し、
+        // 明示的に空で送られた時だけ NULL 保存する（#306）。
+        if (!entity.getPresentAlwaysFields().contains("parentId")) {
+            entity.setParentId(current.getParentId());
+        }
+        if (!entity.getPresentAlwaysFields().contains("validTo")) {
+            entity.setValidTo(current.getValidTo());
+        }
         validateOrganization(entity, entity.getId());
         entity.setVersion(expectedVersion);
         // OptimisticLockerInnerInterceptor が version を検査し、成功時に +1 する。
@@ -236,6 +244,9 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
             OrganizationUnit legalEntityPatch = new OrganizationUnit();
             legalEntityPatch.setId(locked.getId());
             legalEntityPatch.setLegalEntityId(legalEntityId);
+            // ALWAYS 列（parentId・validTo）を空で上書きしないよう今の値を載せる（#306）。
+            legalEntityPatch.setParentId(locked.getParentId());
+            legalEntityPatch.setValidTo(locked.getValidTo());
             legalEntityPatch.setVersion(locked.getVersion());
             if (baseMapper.updateById(legalEntityPatch) != 1) {
                 throw BusinessException.of(409, "error.organization.versionConflict");
@@ -518,6 +529,11 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
 
     @Override
     public List<Long> descendantIds(Long organizationId, LocalDate asOf) {
+        return descendantIds(organizationId, asOf, false);
+    }
+
+    @Override
+    public List<Long> descendantIds(Long organizationId, LocalDate asOf, boolean includeInactive) {
         if (organizationId == null) {
             return List.of();
         }
@@ -529,7 +545,7 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
                 .and(w -> w.isNull(OrganizationUnit::getValidTo)
                         .or().ge(OrganizationUnit::getValidTo, date)))
                 .stream()
-                .filter(unit -> "有効".equals(
+                .filter(unit -> includeInactive || "有効".equals(
                         com.ses.service.security.OrganizationRelationResolver.status(relations, unit)))
                 .toList();
         Set<Long> result = new HashSet<>();
@@ -628,6 +644,9 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         OrganizationUnit patch = new OrganizationUnit();
         patch.setId(organizationId);
         patch.setStatus(status);
+        // ALWAYS 列（parentId・validTo）を空で上書きしないよう今の値を載せる（#306）。
+        patch.setParentId(current.getParentId());
+        patch.setValidTo(current.getValidTo());
         patch.setVersion(expectedVersion);
         if (baseMapper.updateById(patch) != 1) {
             throw BusinessException.of(409, "error.organization.versionConflict");

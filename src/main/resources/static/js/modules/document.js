@@ -123,6 +123,40 @@ function renderPagination(pageData) {
     $nav.append($ul);
 }
 
+// 税務用ZIP一括エクスポート（#309）。現在の検索条件で /api/documents/export/zip を呼び、
+// 失敗時はサーバのエラーメッセージ（件数上限・同時実行上限等）を toast で表示する。
+function exportZip() {
+    const params = new URLSearchParams();
+    $.each($('#searchForm').serializeArray(), function (_, item) {
+        if (item.value) {
+            params.set(item.name, item.value);
+        }
+    });
+    const query = params.toString();
+    fetch('/api/documents/export/zip' + (query ? '?' + query : ''), {
+        headers: { 'Accept': 'application/zip' }
+    }).then(function (res) {
+        if (!res.ok) {
+            return res.json().catch(function () { return null; }).then(function (body) {
+                throw new Error((body && body.message)
+                    || SES.i18n.t('document.export.failed', 'ZIPエクスポートに失敗しました'));
+            });
+        }
+        return res.blob();
+    }).then(function (blob) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'tax_documents_export.zip';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+    }).catch(function (e) {
+        SES.toast.error(e.message || SES.i18n.t('document.export.failed', 'ZIPエクスポートに失敗しました'));
+    });
+}
+
 function resetSearch() {
     $('#searchForm')[0].reset();
     loadDocuments(1);
@@ -143,6 +177,43 @@ function loadDocumentDetail(id) {
             SES.toast.error('通信エラーが発生しました');
         }
     });
+}
+
+// 業務リンク種別の表示名（#312）。未知の種別はコードをそのまま表示する。
+function linkTypeLabel(targetType) {
+    switch (targetType) {
+        case 'CONTRACT': return SES.i18n.t('document.linkType.contract', '契約');
+        case 'SALES_ORDER': return SES.i18n.t('document.linkType.salesOrder', '注文');
+        case 'QUOTATION': return SES.i18n.t('document.linkType.quotation', '見積');
+        case 'INVOICE': return SES.i18n.t('document.linkType.invoice', '請求書');
+        case 'ENGINEER': return SES.i18n.t('document.linkType.engineer', '要員');
+        case 'PROJECT': return SES.i18n.t('document.linkType.project', '案件');
+        case 'CUSTOMER': return SES.i18n.t('document.linkType.customer', '顧客');
+        case 'BP': return SES.i18n.t('document.linkType.bp', 'BP会社');
+        case 'BP_PAYMENT': return SES.i18n.t('document.linkType.bpPayment', 'BP支払');
+        case 'WORK_RECORD': return SES.i18n.t('document.linkType.workRecord', '稼働実績');
+        case 'SERVICE_REQUEST': return SES.i18n.t('document.linkType.serviceRequest', 'サービスリクエスト');
+        case 'CERTIFICATION_RECORD': return SES.i18n.t('document.linkType.certificationRecord', '資格記録');
+        case 'RESUME_INGESTION': return SES.i18n.t('document.linkType.resumeIngestion', '履歴・スキルシート取込');
+        case 'ASSET_ASSIGNMENT': return SES.i18n.t('document.linkType.assetAssignment', '資産貸与');
+        case 'ASSET_LOST_INCIDENT': return SES.i18n.t('document.linkType.assetLostIncident', '資産紛失');
+        default: return targetType || '-';
+    }
+}
+
+// 版の取得経路の表示名（#312）。未知の経路はコードをそのまま表示する。
+function sourceTypeLabel(sourceType) {
+    switch (sourceType) {
+        case 'GENERATED': return SES.i18n.t('document.sourceType.generated', 'システム発行');
+        case 'RECEIVED': return SES.i18n.t('document.sourceType.received', '受領');
+        case 'MANUAL': return SES.i18n.t('document.sourceType.manual', '手動登録');
+        case 'CLOUDSIGN_SIGNED': return SES.i18n.t('document.sourceType.cloudsignSigned', '電子署名済');
+        case 'CLOUDSIGN_CERT': return SES.i18n.t('document.sourceType.cloudsignCert', '合意締結証明');
+        case 'COMPLIANCE_DELIVERY_RENDITION': return SES.i18n.t('document.sourceType.complianceDeliveryRendition', 'コンプライアンス交付');
+        case 'EML': return SES.i18n.t('document.sourceType.eml', 'メール取込');
+        case 'PASTE': return SES.i18n.t('document.sourceType.paste', '貼り付け取込');
+        default: return sourceType || '-';
+    }
 }
 
 function renderDetail(doc) {
@@ -179,7 +250,7 @@ function renderDetail(doc) {
                     <td>${escapeHtml(v.originalName || '-')}</td>
                     <td>${formatBytes(v.sizeBytes)}</td>
                     <td><code class="small" title="${v.sha256}">${v.sha256 ? v.sha256.substring(0, 12) + '...' : '-'}</code></td>
-                    <td><span class="badge bg-light text-dark">${v.sourceType || '-'}</span></td>
+                    <td><span class="badge bg-light text-dark">${escapeHtml(sourceTypeLabel(v.sourceType))}</span></td>
                     <td>${scanBadge}</td>
                     <td class="text-center">
                         <a href="/api/documents/${doc.id}/versions/${v.versionNo}/download" class="btn btn-outline-success btn-sm"><i class="bi bi-download"></i> DL</a>
@@ -197,8 +268,13 @@ function renderDetail(doc) {
     $linkList.empty();
     if (doc.links && doc.links.length > 0) {
         $.each(doc.links, function (_, link) {
+            // 内部コード・内部IDではなく業務表示名で表示する（#312）
+            const label = linkTypeLabel(link.targetType) + (link.targetName ? ' ' + link.targetName : '');
+            const labelHtml = link.targetUrl
+                ? '<a href="' + escapeHtml(link.targetUrl) + '">' + escapeHtml(label) + '</a>'
+                : escapeHtml(label);
             $linkList.append(`<li class="list-group-item d-flex justify-content-between align-items-center">
-                <span><i class="bi bi-link me-2 text-primary"></i>${link.targetType} (ID: ${link.targetId})</span>
+                <span><i class="bi bi-link me-2 text-primary"></i>${labelHtml}</span>
                 <span class="badge bg-light text-dark small">${link.createdAt ? link.createdAt.substring(0, 10) : ''}</span>
             </li>`);
         });

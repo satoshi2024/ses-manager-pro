@@ -3,6 +3,8 @@ package com.ses.service;
 import com.ses.BaseIntegrationTest;
 import com.ses.entity.Asset;
 import com.ses.entity.AssetAssignment;
+import com.ses.entity.Engineer;
+import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.AssetAssignmentMapper;
 import com.ses.mapper.AssetMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -36,6 +38,9 @@ class AssetAssignmentConcurrencyTest extends BaseIntegrationTest {
     @Autowired
     private AssetAssignmentMapper assetAssignmentMapper;
 
+    @Autowired
+    private EngineerMapper engineerMapper;
+
     @Test
     @DisplayName("Concurrent assignment requests for the same asset: exactly 1 succeeds, others rejected")
     void testConcurrentAssignmentOnSameAsset() throws Exception {
@@ -50,6 +55,16 @@ class AssetAssignmentConcurrencyTest extends BaseIntegrationTest {
         Long assetId = asset.getId();
 
         int threadCount = 4;
+        // 貸与先は実在確認される（#293）ため、スレッド分の実在要員を用意する。
+        java.util.List<Long> engineerIds = new java.util.ArrayList<>();
+        for (int i = 0; i < threadCount; i++) {
+            Engineer engineer = Engineer.builder()
+                    .tenantId("default").legalEntityId(1L)
+                    .fullName("並行貸与要員" + i + "-" + System.nanoTime())
+                    .employmentType("正社員").status("稼動中").build();
+            engineerMapper.insert(engineer);
+            engineerIds.add(engineer.getId());
+        }
         ExecutorService executor = Executors.newFixedThreadPool(threadCount);
         CountDownLatch startLatch = new CountDownLatch(1);
         CountDownLatch finishLatch = new CountDownLatch(threadCount);
@@ -59,7 +74,7 @@ class AssetAssignmentConcurrencyTest extends BaseIntegrationTest {
         List<String> failureReasons = Collections.synchronizedList(new ArrayList<>());
 
         for (int i = 0; i < threadCount; i++) {
-            final long engineerId = 1000L + i;
+            final long engineerId = engineerIds.get(i);
             executor.submit(() -> {
                 try {
                     startLatch.await(); // 全スレッド同時に開始
@@ -103,5 +118,6 @@ class AssetAssignmentConcurrencyTest extends BaseIntegrationTest {
         // クリーンアップ
         assetAssignmentMapper.deleteById(assignments.get(0).getId());
         assetMapper.deleteById(assetId);
+        engineerIds.forEach(engineerMapper::deleteById);
     }
 }

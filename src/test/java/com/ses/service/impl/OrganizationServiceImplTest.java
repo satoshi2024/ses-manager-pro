@@ -795,6 +795,47 @@ class OrganizationServiceImplTest {
         return user;
     }
 
+    /** #306: 有効終了日・親を空にして保存したら消え、送らなければ今のまま残る。 */
+    @Test
+    void 有効終了日と親は明示的に空にした時だけ消える() {
+        OrganizationUnit parent = organization("CLR-PARENT", "親", null,
+                LocalDate.of(2026, 1, 1), null);
+        organizationService.save(parent);
+        OrganizationUnit unit = organization("CLR-UNIT", "子", parent.getId(),
+                LocalDate.of(2026, 1, 1), LocalDate.of(2027, 3, 31));
+        organizationService.save(unit);
+
+        // 送っていない（builder の null は未送信扱い）更新では終了日・親が残る。
+        OrganizationUnit rename = organization("CLR-UNIT", "子（改名）", null,
+                LocalDate.of(2026, 1, 1), null);
+        rename.setId(unit.getId());
+        assertTrue(organizationService.updateOrganization(rename, 0));
+        OrganizationUnit kept = organizationService.getById(unit.getId());
+        assertEquals(LocalDate.of(2027, 3, 31), kept.getValidTo(), "未送信の終了日は残る");
+        assertEquals(parent.getId(), kept.getParentId(), "未送信の親は残る");
+
+        // 明示的に空（setter で null）なら無期限・親なしになる。
+        OrganizationUnit clear = organization("CLR-UNIT", "子（改名）", null,
+                LocalDate.of(2026, 1, 1), null);
+        clear.setId(unit.getId());
+        clear.setValidTo(null);
+        clear.setParentId(null);
+        assertTrue(organizationService.updateOrganization(clear, kept.getVersion()));
+        OrganizationUnit cleared = organizationService.getById(unit.getId());
+        assertNull(cleared.getValidTo(), "空にした終了日は消える");
+        assertNull(cleared.getParentId(), "空にした親は消える");
+
+        // 状態変更・法人割り当てでも終了日・親を空で上書きしない。
+        OrganizationUnit dated = organization("CLR-DATED", "期間つき", parent.getId(),
+                LocalDate.of(2026, 1, 1), LocalDate.of(2027, 3, 31));
+        organizationService.save(dated);
+        organizationService.updateStatus(dated.getId(), "無効",
+                organizationService.getById(dated.getId()).getVersion());
+        OrganizationUnit afterStatus = organizationService.getById(dated.getId());
+        assertEquals(LocalDate.of(2027, 3, 31), afterStatus.getValidTo(), "無効化で終了日が消えない");
+        assertEquals(parent.getId(), afterStatus.getParentId(), "無効化で親が消えない");
+    }
+
     private OrganizationUnit organization(String code, String name, Long parentId,
                                           LocalDate validFrom, LocalDate validTo) {
         return OrganizationUnit.builder()

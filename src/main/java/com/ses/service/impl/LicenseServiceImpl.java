@@ -26,6 +26,7 @@ public class LicenseServiceImpl extends ServiceImpl<LicensePlanMapper, LicensePl
 
     private final LicensePlanMapper licensePlanMapper;
     private final LicenseAssignmentMapper licenseAssignmentMapper;
+    private final AssetAssigneeValidator assetAssigneeValidator;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -80,9 +81,8 @@ public class LicenseServiceImpl extends ServiceImpl<LicensePlanMapper, LicensePl
         if (planId == null) {
             throw new BusinessException("プランIDは必須です。");
         }
-        if (!StringUtils.hasText(assigneeType) || assigneeId == null) {
-            throw new BusinessException("割当先は必須です。");
-        }
+        // 資産貸与と同じく、存在しない要員・ユーザーへの割当を拒否する（#293 同類横掃）。
+        assigneeType = assetAssigneeValidator.validateAndNormalize(assigneeType, assigneeId);
         if (assignedDate == null) {
             assignedDate = LocalDate.now();
         }

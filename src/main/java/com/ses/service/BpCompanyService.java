@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.ses.dto.bpcompany.BpBankAccountDto;
 import com.ses.dto.bpcompany.BpCompanyDto;
+import com.ses.dto.bpcompany.BpDuplicateCandidateDto;
 import com.ses.dto.bpcompany.BpTermsDto;
 import com.ses.entity.BpBankAccount;
 import com.ses.entity.BpCompany;
@@ -20,7 +21,21 @@ public interface BpCompanyService extends IService<BpCompany> {
 
     BpCompany createBpCompany(BpCompany bpCompany);
 
+    /**
+     * 重複候補の検索（#317、R1.5）。同一テナント内で正規化名称・法人番号・
+     * 適格請求書登録番号のいずれかが一致する会社を返す。警告用で、登録は拒否しない。
+     */
+    List<BpDuplicateCandidateDto> findDuplicateCandidates(String legalName, String corporateNumber,
+                                                          String invoiceRegistrationNumber, Long excludeId);
+
     BpCompany updateBpCompany(BpCompany bpCompany);
+
+    /**
+     * 基本情報編集用の更新（#315）。
+     * {@code presentFields} に出現し値が空の任意項目だけを NULL クリアし、
+     * 未送信の項目は既存値を保持する。
+     */
+    BpCompany updateBpCompany(BpCompany bpCompany, java.util.Set<String> presentFields);
 
     void updateComplianceApplicability(Long id, String applicability, String note, Long operatorUserId);
 

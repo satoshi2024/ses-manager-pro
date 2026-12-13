@@ -30,8 +30,11 @@
                         <input type="text" id="rv-initialName" class="form-control bg-dark border-secondary text-light">
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small">所属BP</label>
-                        <input type="text" id="rv-bpCompany" class="form-control bg-dark border-secondary text-light">
+                        <label class="form-label text-muted small" for="rv-bpCompanyId">所属BP</label>
+                        <select id="rv-bpCompanyId" class="form-select bg-dark border-secondary text-light">
+                            <option value="">（未設定）</option>
+                        </select>
+                        <div id="rv-bpCompanyHint" class="form-text text-warning d-none"></div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
@@ -68,7 +71,7 @@
             <div class="card bg-card border-dark shadow-sm mb-4 h-100">
                 <div class="card-header border-dark text-light fw-bold d-flex justify-content-between align-items-center">
                     <div><i class="bi bi-file-text me-2"></i>原本テキスト</div>
-                    <span class="badge bg-secondary" id="rv-sourceType">PASTE</span>
+                    <span class="badge bg-secondary" id="rv-sourceType"></span>
                 </div>
                 <div class="card-body p-0">
                     <textarea id="rv-rawText" class="form-control bg-dark border-0 text-light h-100 rounded-0 p-3" readonly style="font-family: monospace; resize: none; min-height: 600px;"></textarea>

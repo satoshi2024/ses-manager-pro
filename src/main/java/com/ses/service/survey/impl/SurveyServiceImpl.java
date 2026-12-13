@@ -89,6 +89,13 @@ public class SurveyServiceImpl implements SurveyService {
                                       List<QuestionDef> questions) {
         requireManagementRole();
         validateTemplate(templateKey, title, questions);
+        // 重複キーは一意制約違反の500ではなく業務エラーで返す（#289）。
+        // 論理削除済み行との衝突は事前確認をすり抜けるため、下の catch でも同じエラーにする。
+        Long existing = templateMapper.selectCount(new LambdaQueryWrapper<SurveyTemplate>()
+                .eq(SurveyTemplate::getTemplateKey, templateKey.trim()));
+        if (existing != null && existing > 0) {
+            throw BusinessException.of(409, "error.survey.duplicateTemplateKey");
+        }
         SurveyTemplate template = SurveyTemplate.builder()
                 .templateKey(templateKey.trim())
                 .title(title.trim())
@@ -98,7 +105,12 @@ public class SurveyServiceImpl implements SurveyService {
                 .version(1)
                 .createdBy(SecurityUtils.currentUserId())
                 .build();
-        templateMapper.insert(template);
+        try {
+            templateMapper.insert(template);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 事前確認と insert の間に競合した場合も同じ業務エラーにする。
+            throw BusinessException.of(409, "error.survey.duplicateTemplateKey");
+        }
         return toTemplateDto(template);
     }
 

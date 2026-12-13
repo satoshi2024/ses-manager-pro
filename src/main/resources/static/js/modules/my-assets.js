@@ -94,12 +94,14 @@ $(function () {
         }
 
         assets.forEach(function (a) {
-            const statusBadge = a.status === 'ASSIGNED' ? '<span class="badge bg-primary">貸与中</span>' : a.status === 'LOST' ? '<span class="badge bg-danger">紛失報告済</span>' : `<span class="badge bg-secondary">${escapeHtml(a.status)}</span>`;
+            const statusLabels = { IN_STOCK: '保管中', ASSIGNED: '貸与中', UNDER_MAINTENANCE: '修理/保守中', LOST: '紛失報告済', DISPOSED: '廃棄済', RESERVED: '予約済' };
+            const categoryLabels = { PC: 'PC', MONITOR: 'ディスプレイ', SMARTPHONE: 'スマートフォン', TABLET: 'タブレット', SECURITY_KEY: 'セキュリティキー', OTHER: 'その他' };
+            const statusBadge = `<span class="badge ${a.status === 'ASSIGNED' ? 'bg-primary' : a.status === 'LOST' ? 'bg-danger' : 'bg-secondary'}">${escapeHtml(statusLabels[a.status] || 'その他')}</span>`;
             const tr = $(`
                 <tr>
                     <td><strong class="text-info">${escapeHtml(a.assetTag)}</strong></td>
                     <td class="fw-bold">${escapeHtml(a.assetName)}</td>
-                    <td><span class="badge bg-dark border border-secondary">${escapeHtml(a.category)}</span></td>
+                    <td><span class="badge bg-dark border border-secondary">${escapeHtml(categoryLabels[a.category] || a.category || '-')}</span></td>
                     <td class="small">${escapeHtml(a.serialNo || '-')}</td>
                     <td>${a.startDate || '-'}</td>
                     <td>${a.expectedReturnDate || '<span class="text-muted">未定</span>'}</td>
@@ -120,10 +122,11 @@ $(function () {
         }
 
         accounts.forEach(function (acc) {
-            const statusBadge = acc.status === 'ACTIVE' ? '<span class="badge bg-success">ACTIVE</span>' : '<span class="badge bg-secondary">' + escapeHtml(acc.status) + '</span>';
+            const accountStatusLabels = { ACTIVE: '有効', PENDING_CONFIRMATION: '確認待ち', UNKNOWN: '要確認', EXCEPTION_HOLD: '保留', SUSPENDED: '停止中', REVOKED: '失効済' };
+            const statusBadge = '<span class="badge ' + (acc.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary') + '">' + escapeHtml(accountStatusLabels[acc.status] || 'その他') + '</span>';
             const tr = $(`
                 <tr>
-                    <td>System #${acc.systemId}</td>
+                    <td>${escapeHtml(acc.systemName || 'システム（名称不明）')}</td>
                     <td><strong class="text-info">${escapeHtml(acc.accountIdentifier)}</strong></td>
                     <td><span class="badge bg-dark">${escapeHtml(acc.permissionLevel || 'MEMBER')}</span></td>
                     <td>${statusBadge}</td>
@@ -143,10 +146,11 @@ $(function () {
         }
 
         licenses.forEach(function (lic) {
-            const statusBadge = lic.status === 'ACTIVE' ? '<span class="badge bg-success">ACTIVE</span>' : '<span class="badge bg-secondary">' + escapeHtml(lic.status) + '</span>';
+            const licenseStatusLabels = { ACTIVE: '有効', RELEASED: '解除済' };
+            const statusBadge = '<span class="badge ' + (lic.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary') + '">' + escapeHtml(licenseStatusLabels[lic.status] || 'その他') + '</span>';
             const tr = $(`
                 <tr>
-                    <td>Plan #${lic.planId}</td>
+                    <td>${escapeHtml(lic.planName || 'ライセンス（名称不明）')}</td>
                     <td>${lic.assignedDate || '-'}</td>
                     <td>${statusBadge}</td>
                 </tr>

@@ -8,6 +8,7 @@ import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.bpcompany.BpBankAccountDto;
 import com.ses.dto.bpcompany.BpCompanyDto;
+import com.ses.dto.bpcompany.BpDuplicateCandidateDto;
 import com.ses.dto.bpcompany.BpTermsDto;
 import com.ses.entity.BpBankAccount;
 import com.ses.entity.BpCompany;
@@ -155,11 +156,78 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     }
 
     @Override
+    public List<BpDuplicateCandidateDto> findDuplicateCandidates(String legalName, String corporateNumber,
+                                                                 String invoiceRegistrationNumber, Long excludeId) {
+        String normalizedName = com.ses.common.util.BpCompanyNameNormalizer.normalize(legalName);
+        String corporate = normalizeNumberKey(corporateNumber);
+        String invoice = normalizeNumberKey(invoiceRegistrationNumber);
+        if (normalizedName.isEmpty() && corporate == null && invoice == null) {
+            return List.of();
+        }
+        LambdaQueryWrapper<BpCompany> wrapper = new LambdaQueryWrapper<>();
+        // 登録時と同じテナント（tenant_id=1）内だけで判定する
+        wrapper.eq(BpCompany::getTenantId, 1L);
+        if (excludeId != null) {
+            wrapper.ne(BpCompany::getId, excludeId);
+        }
+        // 一覧・詳細と同じデータスコープを適用し、見えない会社の存在を漏らさない
+        applySalesDataScope(wrapper);
+        wrapper.select(BpCompany::getId, BpCompany::getLegalName, BpCompany::getCorporateNumber,
+                BpCompany::getInvoiceRegistrationNumber, BpCompany::getStatus,
+                BpCompany::getPrimarySalesUserId);
+        wrapper.orderByAsc(BpCompany::getId);
+        return this.list(wrapper).stream()
+                .map(c -> {
+                    List<String> matchedBy = new java.util.ArrayList<>();
+                    if (!normalizedName.isEmpty()
+                            && normalizedName.equals(
+                                    com.ses.common.util.BpCompanyNameNormalizer.normalize(c.getLegalName()))) {
+                        matchedBy.add("NAME");
+                    }
+                    if (corporate != null && corporate.equals(normalizeNumberKey(c.getCorporateNumber()))) {
+                        matchedBy.add("CORPORATE_NUMBER");
+                    }
+                    if (invoice != null && invoice.equals(normalizeNumberKey(c.getInvoiceRegistrationNumber()))) {
+                        matchedBy.add("INVOICE_NUMBER");
+                    }
+                    return matchedBy.isEmpty() ? null : BpDuplicateCandidateDto.builder()
+                            .id(c.getId())
+                            .legalName(c.getLegalName())
+                            .status(c.getStatus())
+                            .matchedBy(matchedBy)
+                            .build();
+                })
+                .filter(Objects::nonNull)
+                .limit(20)
+                .collect(Collectors.toList());
+    }
+
+    private static String normalizeNumberKey(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        return java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
+                .trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public BpCompany updateBpCompany(BpCompany bpCompany) {
+        return updateBpCompany(bpCompany, Set.of());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BpCompany updateBpCompany(BpCompany bpCompany, Set<String> presentFields) {
         BpCompany existing = this.getById(bpCompany.getId());
         if (existing == null) {
             throw new BusinessException(404, "更新対象のBP会社が見つかりません");
+        }
+        if (bpCompany.getLegalName() != null && bpCompany.getLegalName().isBlank()) {
+            throw new BusinessException(400, "正式名称は必須です");
+        }
+        if (bpCompany.getEntityType() != null && bpCompany.getEntityType().isBlank()) {
+            throw new BusinessException(400, "区分は必須です");
         }
         if (bpCompany.getStatus() != null && !bpCompany.getStatus().equals(existing.getStatus())) {
             Set<String> allowedNext = ALLOWED_STATUS_TRANSITIONS.getOrDefault(existing.getStatus(), Set.of());
@@ -167,6 +235,8 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 throw new BusinessException(400, "ステータス遷移が許可されていません: " + existing.getStatus() + " -> " + bpCompany.getStatus());
             }
         }
+        boolean wasSuspended = "SUSPENDED".equals(existing.getStatus());
+        boolean wasProvisional = "PROVISIONAL".equalsIgnoreCase(existing.getEntityType());
         applyNonNullFields(existing, bpCompany);
         if (bpCompany.getVersion() == null) {
             throw new BusinessException(400, "楽観ロック用のversionが必要です");
@@ -176,8 +246,23 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (!updated) {
             throw new BusinessException(409, "他のユーザーによって更新されました。画面を再読み込みしてください。");
         }
+        // 取引停止から戻す（#314）ときは停止理由・期間・承認者を残さない。
+        // applyNonNullFields は null を無視し update-strategy: not_null でも
+        // NULL は書けないため、明示的に NULL 化する。
+        if (wasSuspended && !"SUSPENDED".equals(existing.getStatus())) {
+            this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany>()
+                    .eq(BpCompany::getId, existing.getId())
+                    .set(BpCompany::getSuspensionReason, null)
+                    .set(BpCompany::getSuspensionStartDate, null)
+                    .set(BpCompany::getSuspensionEndDate, null)
+                    .set(BpCompany::getSuspensionApprovedBy, null));
+        }
+        // 明示的に空で送信された任意項目だけを NULL クリアする（#315）。
+        // 未送信項目は applyNonNullFields で既存値が保持されている。
+        clearExplicitlyBlankFields(existing.getId(), bpCompany,
+                presentFields == null ? Set.of() : presentFields);
         // 仮BPの正式化時は正規化名を外し、同名別法人の重複登録（R1.5警告・非block）を可能にする。
-        if ("PROVISIONAL".equalsIgnoreCase(existing.getEntityType())
+        if (wasProvisional
                 && bpCompany.getEntityType() != null
                 && !"PROVISIONAL".equalsIgnoreCase(bpCompany.getEntityType())) {
             this.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany>()
@@ -185,6 +270,48 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                     .set(BpCompany::getNormalizedName, null));
         }
         return this.getById(bpCompany.getId());
+    }
+
+    /**
+     * 出現記録があり値が空の任意項目を NULL 化する。
+     * update-strategy: not_null では updateById で NULL を書けないため
+     * LambdaUpdateWrapper で明示する（同一トランザクション内）。
+     */
+    private void clearExplicitlyBlankFields(Long id, BpCompany source, Set<String> presentFields) {
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpCompany>()
+                        .eq(BpCompany::getId, id);
+        boolean any = false;
+        if (presentFields.contains("nameKana") && !StringUtils.hasText(source.getNameKana())) {
+            wrapper.set(BpCompany::getNameKana, null); any = true;
+        }
+        if (presentFields.contains("corporateNumber") && !StringUtils.hasText(source.getCorporateNumber())) {
+            wrapper.set(BpCompany::getCorporateNumber, null); any = true;
+        }
+        if (presentFields.contains("invoiceRegistrationNumber") && !StringUtils.hasText(source.getInvoiceRegistrationNumber())) {
+            wrapper.set(BpCompany::getInvoiceRegistrationNumber, null); any = true;
+        }
+        if (presentFields.contains("capitalBand") && !StringUtils.hasText(source.getCapitalBand())) {
+            wrapper.set(BpCompany::getCapitalBand, null); any = true;
+        }
+        if (presentFields.contains("employeeBand") && !StringUtils.hasText(source.getEmployeeBand())) {
+            wrapper.set(BpCompany::getEmployeeBand, null); any = true;
+        }
+        if (presentFields.contains("address") && !StringUtils.hasText(source.getAddress())) {
+            wrapper.set(BpCompany::getAddress, null); any = true;
+        }
+        if (presentFields.contains("representative") && !StringUtils.hasText(source.getRepresentative())) {
+            wrapper.set(BpCompany::getRepresentative, null); any = true;
+        }
+        if (presentFields.contains("primarySalesUserId") && source.getPrimarySalesUserId() == null) {
+            wrapper.set(BpCompany::getPrimarySalesUserId, null); any = true;
+        }
+        if (presentFields.contains("applicabilityNote") && !StringUtils.hasText(source.getApplicabilityNote())) {
+            wrapper.set(BpCompany::getApplicabilityNote, null); any = true;
+        }
+        if (any) {
+            this.update(wrapper);
+        }
     }
 
     @Override
@@ -330,6 +457,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (source.getSuspensionApprovedBy() != null) target.setSuspensionApprovedBy(source.getSuspensionApprovedBy());
         if (source.getRating() != null) target.setRating(source.getRating());
         if (source.getPrimarySalesUserId() != null) target.setPrimarySalesUserId(source.getPrimarySalesUserId());
+        if (source.getApplicabilityNote() != null) target.setApplicabilityNote(source.getApplicabilityNote());
     }
 
     private String encryptAccountNumber(String plain) {

@@ -81,6 +81,55 @@ class OrganizationApiControllerTest {
         verify(organizationService).save(any(OrganizationUnit.class));
     }
 
+    /** #305: 組織名201文字・組織コード51文字は500ではなく入力エラー400になる。境界値は通る。 */
+    @Test
+    @WithMockUser(username = "admin", roles = {"管理者"})
+    void create_tooLongNameOrCode_returns400() throws Exception {
+        String longName = "{\"code\":\"QA1-ORG\",\"name\":\"" + "あ".repeat(201)
+                + "\",\"type\":\"チーム\",\"validFrom\":\"2026-01-01\"}";
+        mockMvc.perform(post("/api/organizations").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(longName))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        String longCode = "{\"code\":\"" + "A".repeat(51)
+                + "\",\"name\":\"組織\",\"type\":\"チーム\",\"validFrom\":\"2026-01-01\"}";
+        mockMvc.perform(post("/api/organizations").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(longCode))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        verify(organizationService, never()).save(any(OrganizationUnit.class));
+
+        // 境界値（コード50文字・名前200文字）は保存できる。
+        when(organizationScopeService.hasFullAccess()).thenReturn(true);
+        when(organizationService.save(any(OrganizationUnit.class))).thenAnswer(invocation -> true);
+        String boundary = "{\"code\":\"" + "A".repeat(50) + "\",\"name\":\"" + "あ".repeat(200)
+                + "\",\"type\":\"チーム\",\"validFrom\":\"2026-01-01\"}";
+        mockMvc.perform(post("/api/organizations").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(boundary))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
+
+    /** #305 と同型: 原価部門名201文字・役職101文字も入力エラー400になる。 */
+    @Test
+    @WithMockUser(username = "admin", roles = {"管理者"})
+    void createCostCenterAndAssignment_tooLong_returns400() throws Exception {
+        String longCenter = "{\"code\":\"C01\",\"name\":\"" + "あ".repeat(201)
+                + "\",\"organizationId\":1,\"validFrom\":\"2026-01-01\"}";
+        mockMvc.perform(post("/api/organizations/cost-centers").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(longCenter))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        String longPosition = "{\"organizationId\":1,\"positionName\":\"" + "あ".repeat(101)
+                + "\",\"validFrom\":\"2026-01-01\"}";
+        mockMvc.perform(post("/api/organizations/1/assignments").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(longPosition))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
     /**
      * 親なしのルート組織は誰のscopeにも属さない。scope制限を受けるロールに作らせると、
      * 作成者本人にも一覧に出ない孤立組織が無制限に増える。
@@ -110,12 +159,18 @@ class OrganizationApiControllerTest {
     @Test
     @WithMockUser(username = "manager", roles = {"マネージャー"})
     void list_usesScopeServiceQueryBoundary() throws Exception {
-        when(organizationScopeService.listVisibleOrganizations(any(), any())).thenReturn(List.of());
+        when(organizationScopeService.listVisibleOrganizations(any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(List.of());
 
         mockMvc.perform(get("/api/organizations").param("asOf", "2026-07-01"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
-        verify(organizationScopeService).listVisibleOrganizations(null, LocalDate.of(2026, 7, 1));
+        // 既定は従来どおり有効のみ（#304）。
+        verify(organizationScopeService).listVisibleOrganizations(null, LocalDate.of(2026, 7, 1), false);
+
+        mockMvc.perform(get("/api/organizations").param("includeInactive", "true"))
+                .andExpect(status().isOk());
+        verify(organizationScopeService).listVisibleOrganizations(null, null, true);
     }
 
     @Test
@@ -180,7 +235,7 @@ class OrganizationApiControllerTest {
     @WithMockUser(username = "manager", roles = {"マネージャー"})
     void get_outsideScope_returns400() throws Exception {
         doThrow(BusinessException.of("error.organization.scope.notAllowed"))
-                .when(organizationScopeService).assertAllowedOrganization(eq(99L), isNull(LocalDate.class));
+                .when(organizationScopeService).assertAllowedOrganizationIncludingInactive(99L);
 
         mockMvc.perform(get("/api/organizations/99"))
                 .andExpect(status().isBadRequest())

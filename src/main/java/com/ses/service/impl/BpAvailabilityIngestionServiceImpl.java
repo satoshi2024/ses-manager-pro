@@ -49,6 +49,7 @@ public class BpAvailabilityIngestionServiceImpl
     private final AiConfig aiConfig;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<BpAvailabilityIngestionService> selfProvider;
+    private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -259,8 +260,15 @@ public class BpAvailabilityIngestionServiceImpl
 
         BpAvailability availability = new BpAvailability();
         availability.setInitialName(dto.getInitialName());
-        availability.setBpCompany(dto.getBpCompany());
-        availability.setBpCompanyId(dto.getBpCompanyId());
+        if (dto.getBpCompanyId() != null) {
+            // 選択されたBP会社が実在するか確認し、会社名はマスタの正式名に揃える（#292）。
+            com.ses.entity.BpCompany company = bpCompanyMapper.selectById(dto.getBpCompanyId());
+            if (company == null) {
+                throw BusinessException.of(404, "error.scope.notFound");
+            }
+            availability.setBpCompany(company.getLegalName());
+            availability.setBpCompanyId(company.getId());
+        }
         
         try {
             availability.setSkillsJson(objectMapper.writeValueAsString(dto.getSkills()));
