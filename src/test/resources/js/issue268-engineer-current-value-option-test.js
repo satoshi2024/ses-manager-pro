@@ -151,7 +151,9 @@ function createPage() {
                 t: (key, args) => (args ? key + ':' + args.join(',') : key),
                 e: (g, v) => v
             },
-            escapeHtml: (s) => String(s)
+            escapeHtml: (s) => String(s),
+            // #320: engineer.js の ready が参照する。action=new でない通常表示として false。
+            util: { consumeNewActionParam: () => false }
         },
         Toast: { success() {}, error() {} },
         Swal: { fire: () => Promise.resolve({ isConfirmed: false }) },

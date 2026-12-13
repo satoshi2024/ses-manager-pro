@@ -55,8 +55,9 @@ public class OrganizationUnit extends BaseEntity {
      * <p>
      * Bean プロパティにすると BeanUtils.copyProperties が変更不可ビューをコピー先へ入れ、
      * その後の markPresent の add で失敗するため、setter は生成しない（@Setter(NONE)）。
-     * 注意: builder で明示的に null を入れても出現記録はされない（「未送信」扱い）。
-     * 項目を空にしたい場合は builder ではなく setter を使うこと。
+     * 注意: builder で入れた値（null・非nullとも）には出現記録が付かない（「未送信」扱い）。
+     * 親付替・項目クリアを意図する場合は builder ではなく setter を使うこと
+     * （API経路はDTOの出現記録を {@code resetPresentAlwaysFields} で引き継ぐ）。
      */
     @com.fasterxml.jackson.annotation.JsonIgnore
     @TableField(exist = false)

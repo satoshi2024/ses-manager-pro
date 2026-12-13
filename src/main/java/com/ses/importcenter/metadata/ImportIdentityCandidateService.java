@@ -321,7 +321,9 @@ public class ImportIdentityCandidateService {
                        cipher_format_version, encryption_key_version, nonce, identity_ciphertext,
                        first_job_id, first_validation_run_id)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, PreparedStatement.RETURN_GENERATED_KEYS);
+                    // RETURN_GENERATED_KEYSだとH2は既定値付き列もkeyとして返し単一key取得に失敗するため
+                    // 採番列idだけを指定する（ImportMetadataService.insertIdと同じ方式）。
+                    """, new String[]{"id"});
             statement.setString(1, context.tenantId()); statement.setLong(2, snapshot.sourceSystemId());
             statement.setString(3, snapshot.entity().name()); statement.setString(4, identity.lookupKeyVersion());
             statement.setBytes(5, identity.lookupDigest()); statement.setShort(6, identity.cipherFormatVersion());

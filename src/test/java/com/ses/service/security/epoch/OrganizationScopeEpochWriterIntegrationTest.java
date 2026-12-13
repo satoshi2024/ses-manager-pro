@@ -385,9 +385,11 @@ class OrganizationScopeEpochWriterIntegrationTest {
     private OrganizationUnit patchOf(long organizationId, Long parentId) {
         OrganizationUnit current = organizationUnitMapper.selectById(organizationId);
         OrganizationUnit patch = OrganizationUnit.builder().code(current.getCode()).name(current.getName())
-                .type(current.getType()).parentId(parentId).validFrom(current.getValidFrom())
+                .type(current.getType()).validFrom(current.getValidFrom())
                 .status(current.getStatus()).build();
         patch.setId(organizationId);
+        // builderではALWAYS列の出現記録が付かず親付替が「未送信」として現在値へ戻るため、setterで記録する。
+        patch.setParentId(parentId);
         return patch;
     }
 

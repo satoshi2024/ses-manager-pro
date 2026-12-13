@@ -312,8 +312,11 @@ class OrganizationLegalEntityServiceH2Test {
     }
 
     private static OrganizationUnit organization(String code, Long parentId, Long legalEntityId) {
-        return OrganizationUnit.builder().code(code).name(code + "の組織").type("部").parentId(parentId)
+        OrganizationUnit unit = OrganizationUnit.builder().code(code).name(code + "の組織").type("部")
                 .legalEntityId(legalEntityId).validFrom(FROM).status("有効").version(0).build();
+        // builderではALWAYS列の出現記録が付かないため、更新patchとして使う時も親が伝わるようsetterで記録する。
+        unit.setParentId(parentId);
+        return unit;
     }
 
     private Long legalEntityOf(String table, Long id) {

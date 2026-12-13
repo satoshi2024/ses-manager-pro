@@ -44,7 +44,8 @@ async function main() {
         $,
         SES: {
             i18n: { t: (key) => key, e: (group, value) => value },
-            escapeHtml: (s) => String(s == null ? '' : s)
+            escapeHtml: (s) => String(s == null ? '' : s),
+            util: { consumeNewActionParam: () => false }
         },
         Toast: {
             success: (m) => toastCalls.push(['success', m]),

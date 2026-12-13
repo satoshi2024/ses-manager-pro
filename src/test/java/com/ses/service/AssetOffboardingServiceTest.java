@@ -68,6 +68,9 @@ class AssetOffboardingServiceTest extends BaseIntegrationTest {
     private AssetAssignmentMapper assetAssignmentMapper;
 
     @Autowired
+    private com.ses.mapper.EngineerMapper engineerMapper;
+
+    @Autowired
     private ExternalAccountReferenceMapper externalAccountReferenceMapper;
 
     @Autowired
@@ -194,7 +197,16 @@ class AssetOffboardingServiceTest extends BaseIntegrationTest {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @DisplayName("Trigger offboarding revocations: accounts revoked and licenses released")
     void testTriggerOffboardingRevocations() {
-        Long engineerId = 9902L;
+        // ライセンス割当は貸与先の実在・tenant一致を検証する（#293）ため、実在する要員を作る。
+        Engineer engineer = Engineer.builder()
+                .tenantId("default")
+                .legalEntityId(1L)
+                .fullName("退社失効テスト要員-" + System.nanoTime())
+                .employmentType("正社員")
+                .status("稼動中")
+                .build();
+        engineerMapper.insert(engineer);
+        Long engineerId = engineer.getId();
 
         // 1. システム & 外部アカウント参照作成
         ExternalAccountSystem system = ExternalAccountSystem.builder()

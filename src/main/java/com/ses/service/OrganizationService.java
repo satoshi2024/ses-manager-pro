@@ -38,6 +38,12 @@ public interface OrganizationService extends IService<OrganizationUnit> {
      * <p>編集のたびに新しい組織行を作ると、所属・原価部門・予算・月次snapshotが旧IDを指したまま
      * 取り残される。R1.3が保持を求める「異動履歴」は {@code t_user_organization} と
      * {@code t_monthly_accounting_dimension} が別行として持っており、組織マスタ行を分岐させる必要はない。
+     *
+     * <p>ALWAYS列（{@code parentId}・{@code validTo}）は出現記録で「未送信」と「明示クリア」を
+     * 区別する。出現記録はsetter（またはDTOからの {@code resetPresentAlwaysFields}）でのみ付き、
+     * {@code OrganizationUnit.builder()} で入れた値（null含む）は記録されないため、
+     * builderで作った更新patchの親・有効終了日は「未送信」として現在値が保持される。
+     * 親付替・クリアを意図する呼出側はsetterで設定すること。
      */
     boolean updateOrganization(OrganizationUnit entity, Integer expectedVersion);
 

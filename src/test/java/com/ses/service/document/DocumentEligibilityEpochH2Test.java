@@ -269,7 +269,8 @@ class DocumentEligibilityEpochH2Test {
         jdbc.update(connection -> {
             var ps = connection.prepareStatement(
                     "INSERT INTO t_engineer (tenant_id, full_name, employment_type, status) VALUES (?, ?, '正社員', '稼動中')",
-                    java.sql.Statement.RETURN_GENERATED_KEYS);
+                    // RETURN_GENERATED_KEYSだとH2は既定値付き列（created_at等）も返しgetKey()が失敗するためidだけ指定する。
+                    new String[]{"id"});
             ps.setString(1, tenant);
             ps.setString(2, "貸与先要員-" + System.nanoTime());
             return ps;

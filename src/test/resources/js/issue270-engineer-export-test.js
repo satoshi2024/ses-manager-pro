@@ -43,7 +43,8 @@ async function main() {
         SES: {
             i18n: { t: (key) => key, e: (g, v) => v },
             escapeHtml: (s) => String(s),
-            download: async (url, name) => { downloads.push([url, name]); }
+            download: async (url, name) => { downloads.push([url, name]); },
+            util: { consumeNewActionParam: () => false }
         },
         Toast: { success() {}, error() {} },
         Swal: { fire: () => Promise.resolve({ isConfirmed: false }) },
