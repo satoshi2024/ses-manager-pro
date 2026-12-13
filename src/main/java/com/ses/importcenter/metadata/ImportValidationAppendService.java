@@ -317,8 +317,8 @@ public class ImportValidationAppendService {
                         row.disposition, row.findingCodes));
     }
 
-    private static byte[] rowCommit(long rowNumber, byte[] sourceHash, byte[] canonicalFingerprint,
-                                    String disposition, byte[] findingBytes) {
+    static byte[] rowCommit(long rowNumber, byte[] sourceHash, byte[] canonicalFingerprint,
+                            String disposition, byte[] findingBytes) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
@@ -583,7 +583,7 @@ public class ImportValidationAppendService {
      * 部署前に書き込まれた旧形式v1（codeのみ・fieldなし）のprefix行をappend時に互換比較する（#391）。
      * row_commit_sha256が保存時のv1バイト列と一致し、かつfinding code集合が一致する場合だけ同一prefixとみなす。
      */
-    private static boolean matchesPrefixRow(RowMetadata actual, RowMetadata expected) {
+    static boolean matchesPrefixRow(RowMetadata actual, RowMetadata expected) {
         if (actual.sourceRowNumber() != expected.sourceRowNumber()) {
             return false;
         }
