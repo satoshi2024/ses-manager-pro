@@ -109,31 +109,37 @@ class ServiceRequestExportServiceTest {
     }
 
     /**
-     * #337 M3: 初回応答日時列は現在ラウンドのclock値に揃える。再オープン後（現在ラウンド未応答）は
-     * 本体に残る1回目ラウンドの日時を出さず空欄にし、判定も未応答になること。
-     * 現在ラウンドで応答済みの場合はclockの日時が出ること。
+     * #337 M3: 初回応答日時列・解決日時列は現在ラウンドのclock値に揃える。再オープン後
+     * （現在ラウンド未応答・未解決）は本体に残る1回目ラウンドの日時を出さず空欄にし、
+     * 判定も未応答・未解決になること。現在ラウンドで実績がある場合はclockの日時が出ること。
      */
     @Test
-    @DisplayName("CSV初回応答日時列は現在ラウンドのclock値に揃うこと (#337)")
+    @DisplayName("CSV初回応答日時列・解決日時列は現在ラウンドのclock値に揃うこと (#337)")
     void testExportCsv_firstResponseColumnUsesCurrentRoundClock() {
-        // 本体（1回目ラウンド）の初回応答日時だけが残り、現在ラウンドは未応答の状態を作る。
-        jdbcTemplate.update("UPDATE t_service_request SET first_response_at = ?, reopen_count = 1, "
-                        + "status = 'IN_PROGRESS' WHERE id = ?",
-                java.sql.Timestamp.valueOf("2026-01-01 09:00:00"), createdRequestId);
-        jdbcTemplate.update("UPDATE t_service_sla_clock SET round_no = 2, first_responded_at = NULL "
-                + "WHERE service_request_id = ?", createdRequestId);
+        // 本体（1回目ラウンド）の初回応答日時・解決日時だけが残り、現在ラウンドは未応答・未解決の状態を作る。
+        jdbcTemplate.update("UPDATE t_service_request SET first_response_at = ?, resolved_at = ?, "
+                        + "reopen_count = 1, status = 'IN_PROGRESS' WHERE id = ?",
+                java.sql.Timestamp.valueOf("2026-01-01 09:00:00"),
+                java.sql.Timestamp.valueOf("2026-01-03 15:00:00"), createdRequestId);
+        jdbcTemplate.update("UPDATE t_service_sla_clock SET round_no = 2, first_responded_at = NULL, "
+                + "resolved_at = NULL WHERE service_request_id = ?", createdRequestId);
 
         String[] columns = exportRowColumns();
         assertEquals("", columns[7], "現在ラウンド未応答なら初回応答日時列は空欄: " + String.join(",", columns));
         assertTrue(columns[8].contains("未応答"), "SLA判定も未応答: " + columns[8]);
+        assertEquals("", columns[10], "現在ラウンド未解決なら解決日時列は空欄: " + String.join(",", columns));
+        assertTrue(columns[11].contains("未解決"), "SLA判定も未解決: " + columns[11]);
 
-        // 現在ラウンドで応答済みならclockの日時を出し、本体の古い日時を出さない。
-        jdbcTemplate.update("UPDATE t_service_sla_clock SET first_responded_at = ? "
+        // 現在ラウンドで応答・解決済みならclockの日時を出し、本体の古い日時を出さない。
+        jdbcTemplate.update("UPDATE t_service_sla_clock SET first_responded_at = ?, resolved_at = ? "
                         + "WHERE service_request_id = ?",
-                java.sql.Timestamp.valueOf("2026-02-02 10:30:00"), createdRequestId);
+                java.sql.Timestamp.valueOf("2026-02-02 10:30:00"),
+                java.sql.Timestamp.valueOf("2026-02-04 16:45:00"), createdRequestId);
         columns = exportRowColumns();
         assertTrue(columns[7].contains("2026-02-02 10:30"), "clockの初回応答日時: " + columns[7]);
         assertTrue(!columns[7].contains("2026-01-01"), "本体の旧ラウンド日時を出さない: " + columns[7]);
+        assertTrue(columns[10].contains("2026-02-04 16:45"), "clockの解決日時: " + columns[10]);
+        assertTrue(!columns[10].contains("2026-01-03"), "本体の旧ラウンド解決日時を出さない: " + columns[10]);
     }
 
     private String[] exportRowColumns() {

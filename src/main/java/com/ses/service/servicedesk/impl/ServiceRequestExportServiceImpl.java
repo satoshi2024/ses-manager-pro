@@ -77,7 +77,12 @@ public class ServiceRequestExportServiceImpl implements ServiceRequestExportServ
                         clock != null ? clock.getFirstRespondedAt() != null : r.getFirstResponseAt() != null,
                         "servicedesk.export.slaNotResponded");
                 String resDead = clock != null && clock.getResolveDeadline() != null ? clock.getResolveDeadline().toString().replace('T', ' ') : "";
-                String resolvedAt = r.getResolvedAt() != null ? r.getResolvedAt().toString().replace('T', ' ') : "";
+                // 解決日時も初回応答日時と同じく現在ラウンドのclock値に揃える。再オープン後は本体に
+                // 前ラウンドの解決日時が残るため、それを出すとSLA判定（未解決）と食い違う。
+                // clockが無いlegacy行だけ本体へfallbackする。
+                java.time.LocalDateTime resolvedAtValue = clock != null
+                        ? clock.getResolvedAt() : r.getResolvedAt();
+                String resolvedAt = resolvedAtValue != null ? resolvedAtValue.toString().replace('T', ' ') : "";
                 String resBreached = slaJudgement(
                         clock != null && Boolean.TRUE.equals(clock.getResolveBreachTimeUnknown()),
                         clock != null && Boolean.TRUE.equals(clock.getResolveBreached()),

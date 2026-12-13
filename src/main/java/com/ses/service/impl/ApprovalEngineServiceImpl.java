@@ -316,27 +316,56 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         Map<String, Object> diff = updatedDiff;
         BigDecimal amount = updatedAmountSnapshot;
         Long targetVersion = request.getTargetVersion();
-        if (conflict) {
-            ApprovalTargetAdapter adapter = adaptersByType.get(request.getRequestType());
-            if (adapter == null) {
-                throw BusinessException.of("error.approval.targetUnsupported");
+        Long organizationId = request.getOrganizationId();
+        ApprovalTargetAdapter adapter = adaptersByType.get(request.getRequestType());
+        if (conflict && adapter == null) {
+            throw BusinessException.of("error.approval.targetUnsupported");
+        }
+        // adapterを持つ対象は、クライアントが回送するpayload/diff/金額を一切信用しない
+        // （approval.jsは表示用にmask済みの旧snapshotを回送しており、金額の改竄も可能）。
+        // 差戻し中に申請者が対象を編集してversionが進んだ場合（見積等）も、旧target_versionの
+        // まま再申請すると最終承認で必ずconflictになり、routeも旧金額で解決されてしまう。
+        // そのためconflict時だけでなく、returnedでも対象versionがずれている場合と、
+        // 対象行ロックで再検証するadapter（revalidateVersionOnRequest）では、
+        // 保存済みpayloadをcommandとして現在値からsnapshotを再生成し、最新payload/金額/
+        // target_version/組織で完全置換する。versionがずれていない場合は保存済みsnapshotを
+        // そのまま使い、snapshot側の状態検証を再申請で新たに失敗させない。
+        // lock順は lockRequest（approval_request行）→ adapterの対象行ロックで、
+        // 最終承認時の currentVersion 再検証と同順（対象編集側は対象行→承認待ち件数確認のみで
+        // approval_request行ロックを取らないため循環しない）。
+        boolean refreshedSnapshot = false;
+        if (adapter != null) {
+            boolean versionDrifted = conflict || adapter.revalidateVersionOnRequest()
+                    || !Objects.equals(request.getTargetVersion(), adapter.currentVersion(request.getTargetId()));
+            if (versionDrifted) {
+                Map<String, Object> command = new java.util.LinkedHashMap<>(
+                        readJson(request.getPayloadJson(), new TypeReference<Map<String, Object>>() {}));
+                // snapshotが操作種別をcommandから読むadapter（休暇取消等）向けに、
+                // 保存済みpayloadに無いrequestTypeを補う。操作自体の差替えは再申請では行わない。
+                command.putIfAbsent("requestType", request.getRequestType());
+                com.ses.service.approval.ApprovalSnapshot refreshed = adapter.snapshot(request.getTargetId(), command);
+                adapter.validateBeforeRequest(refreshed);
+                payload = refreshed.payload();
+                diff = refreshed.diff();
+                amount = refreshed.amountSnapshot();
+                targetVersion = refreshed.targetVersion();
+                if (refreshed.organizationId() != null) {
+                    organizationId = refreshed.organizationId();
+                }
+                refreshedSnapshot = true;
+            } else {
+                payload = readJson(request.getPayloadJson(), new TypeReference<Map<String, Object>>() {});
+                diff = request.getDiffJson() == null ? null
+                        : readJson(request.getDiffJson(), new TypeReference<Map<String, Object>>() {});
+                amount = request.getAmountSnapshot();
             }
-            Map<String, Object> command = updatedPayload != null
-                    ? updatedPayload
-                    : readJson(request.getPayloadJson(), new TypeReference<Map<String, Object>>() {});
-            com.ses.service.approval.ApprovalSnapshot refreshed = adapter.snapshot(request.getTargetId(), command);
-            adapter.validateBeforeRequest(refreshed);
-            payload = refreshed.payload();
-            diff = refreshed.diff();
-            amount = refreshed.amountSnapshot();
-            targetVersion = refreshed.targetVersion();
         }
 
         // 金額変更で帯を跨いだ場合に旧routeの承認者で高額を承認させない。
         // 再申請roundでは金額帯に合わせてrouteを再解決し、snapshotを書き換える。
         BigDecimal amountForRoute = amount != null ? amount : request.getAmountSnapshot();
         ResolvedRoute resolved = routeResolverService.resolve(
-                request.getRequestType(), request.getOrganizationId(),
+                request.getRequestType(), organizationId,
                 amountForRoute, applicantId, LocalDate.now());
         RouteSnapshot snapshot = new RouteSnapshot(resolved.routeId(), resolved.versionNo(),
                 resolved.organizationId(), resolved.steps());
@@ -349,6 +378,8 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         final Map<String, Object> finalDiff = diff;
         final BigDecimal finalAmount = amount;
         final Long finalTargetVersion = targetVersion;
+        final Long finalOrganizationId = resolved.organizationId();
+        final boolean replaceSnapshot = refreshedSnapshot;
         final String routeSnapshotJson = writeJson(snapshot);
         boolean updated = casUpdate(request, w -> {
             w.set("status", STATUS_IN_REVIEW)
@@ -357,13 +388,14 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                     .set("current_step_started_at", LocalDateTime.now())
                     .set("requested_at", LocalDateTime.now())
                     .set("route_snapshot_json", routeSnapshotJson);
-            if (conflict) {
-                // conflict再申請はadapterが現在値から再生成したsnapshotを完全置換する。
+            if (replaceSnapshot) {
+                // adapterが現在値から再生成したsnapshotを完全置換する（conflict・差戻し後編集とも）。
                 // 金額なし業務ではnullも意味のある値なので、条件付きsetで旧値を残さない。
                 w.set("payload_json", writeJson(finalPayload == null ? Map.of() : finalPayload))
                         .set("diff_json", finalDiff == null ? null : writeJson(finalDiff))
                         .set("amount_snapshot", finalAmount)
-                        .set("target_version", finalTargetVersion);
+                        .set("target_version", finalTargetVersion)
+                        .set("organization_id", finalOrganizationId);
             } else {
                 if (finalPayload != null) {
                     w.set("payload_json", writeJson(finalPayload));
@@ -388,8 +420,9 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         request.setRoundNo(nextRound);
         request.setCurrentStepStartedAt(LocalDateTime.now());
         request.setRouteSnapshotJson(routeSnapshotJson);
-        if (conflict) {
+        if (replaceSnapshot) {
             request.setTargetVersion(finalTargetVersion);
+            request.setOrganizationId(finalOrganizationId);
             request.setPayloadJson(writeJson(finalPayload == null ? Map.of() : finalPayload));
             request.setDiffJson(finalDiff == null ? null : writeJson(finalDiff));
             request.setAmountSnapshot(finalAmount);

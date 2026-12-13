@@ -10,7 +10,9 @@ import com.ses.privacy.production.retention.hold.PrivacyHoldDecisions;
 import com.ses.privacy.production.retention.hold.PrivacyHoldGate;
 import com.ses.privacy.production.retention.hold.PrivacyHoldJournal;
 import com.ses.privacy.production.retention.hold.PrivacyHoldTargetType;
+import com.ses.service.lifecycle.LifecycleType;
 import com.ses.service.lifecycle.dual.LifecycleDualConfirmationEnablementConditions;
+import com.ses.service.lifecycle.impl.LifecycleTemplateServiceImpl;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 
@@ -277,6 +279,11 @@ class ComposedMessageKeyCoverageTest {
                 "案件・タスクのステータス値（イベント台帳の状態遷移。#349）"));
         registry.put("lifecycle.js|lifecycle.event.detail.", Entry.fallback(
                 "イベント詳細JSONの項目名。未知の項目は項目名そのものへfallbackする（#349）"));
+        registry.put("lifecycle.js|lifecycle.templateType.", Entry.domain(enumNames(LifecycleType.values()),
+                "LifecycleType（テンプレート種別の表示名。#348）"));
+        registry.put("lifecycle.js|lifecycle.assigneeRule.", Entry.domain(
+                new TreeSet<>(LifecycleTemplateServiceImpl.ASSIGNEE_RULES),
+                "LifecycleTemplateServiceImpl.ASSIGNEE_RULES（担当ルールの選択肢。#343）"));
         registry.put("lifecycle.js|lifecycle.evidenceType.", Entry.domain(lifecycleEvidenceTypes(),
                 "LifecycleTemplateServiceImpl.EVIDENCE_TYPES（テンプレートの保存で許す証跡種別。タスクはテンプレートから写す。"
                         + "RB-POSTLAUNCH B-1）"));

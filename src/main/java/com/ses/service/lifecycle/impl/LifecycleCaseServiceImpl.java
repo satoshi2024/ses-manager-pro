@@ -150,9 +150,11 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
             throw BusinessException.of(400, "error.lifecycle.emptyTemplateTasks", "テンプレートにタスク定義が存在しません");
         }
 
-        // 雇用形態でフィルタリング (正社員/契約社員/BP等)。legacy行の前後空白はtrimして比べ、
-        // 未知の対象雇用形態は黙って除外も展開もせず起票を400にして定義の修正を促す。
-        // 要員の雇用形態が未設定なら、制限付きタスクは制限を尊重して展開しない（安全側）。
+        // 雇用形態でフィルタリング (正社員/契約社員/BP等)。legacy行の前後空白はtrimして比べる。
+        // 未知・空のtokenは起票を止めずwarnして読み飛ばす（厳密な検証はテンプレート保存時の
+        // canonicalTargetEmploymentTypes が担う。旧データの誤記1件で全案件が起票不能になるのを防ぐ）。
+        // 要員の雇用形態が未設定（=未知）なら、制限付きタスクは制限を尊重して展開しない（安全側。
+        // 以前は展開していたが、対象外の要員へ制限付き手続きを出す方が害が大きい）。
         String empType = engineer.getEmploymentType();
         List<LifecycleTemplateTask> tplTasks = rawTplTasks.stream()
                 .filter(t -> isTargetEmploymentMatch(t.getTargetEmploymentTypes(), empType))
@@ -487,20 +489,28 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                         || (taskMapById.get(event.getTaskId()) != null
                         && scopeService.isTaskVisibleToUser(currentUser, taskMapById.get(event.getTaskId()))))
                 .collect(Collectors.toList());
-        Map<Long, SysUser> eventActorMap = allEvents.stream()
-                .map(LifecycleEvent::getActorUserId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .map(id -> {
-                    SysUser actor = sysUserMapper.selectOne(new LambdaQueryWrapper<SysUser>()
-                            .eq(SysUser::getId, id).eq(SysUser::getTenantId, tenantId));
-                    return actor == null ? null : Map.entry(id, actor);
-                })
-                .filter(Objects::nonNull)
-                .filter(entry -> entry.getValue() != null)
-                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (left, right) -> left));
+        // イベント表示に要る利用者（操作者 + 担当変更の前後担当者）は全件分を集めて1回で引く。
+        // 以前は操作者を distinct ごとに、担当変更の前後をイベントごとに selectOne しており、
+        // イベント数に比例して sys_user 照会が増えていた（N+1）。
+        Set<Long> eventUserIds = new HashSet<>();
+        for (LifecycleEvent event : allEvents) {
+            if (event.getActorUserId() != null) {
+                eventUserIds.add(event.getActorUserId());
+            }
+            if ("TASK_REASSIGNED".equals(event.getEventType())) {
+                Long beforeId = parseAssigneeUserId(event.getBeforeState());
+                Long afterId = parseAssigneeUserId(event.getAfterState());
+                if (beforeId != null) eventUserIds.add(beforeId);
+                if (afterId != null) eventUserIds.add(afterId);
+            }
+        }
+        Map<Long, SysUser> eventUserMap = eventUserIds.isEmpty() ? Map.of()
+                : sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                        .eq(SysUser::getTenantId, tenantId)
+                        .in(SysUser::getId, eventUserIds))
+                .stream().collect(Collectors.toMap(SysUser::getId, user -> user, (left, right) -> left));
         List<LifecycleEventDto> eventDtos = allEvents.stream()
-                .map(event -> toEventDto(event, taskMapById, eventActorMap, tenantId))
+                .map(event -> toEventDto(event, taskMapById, eventUserMap))
                 .collect(Collectors.toList());
 
         int progressPercent = total > 0 ? (int) Math.round(((double) completed / total) * 100) : 0;
@@ -541,20 +551,19 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
 
     private LifecycleEventDto toEventDto(LifecycleEvent event,
                                          Map<Long, LifecycleTask> taskMapById,
-                                         Map<Long, SysUser> eventActorMap,
-                                         String tenantId) {
+                                         Map<Long, SysUser> eventUserMap) {
         ActorType actorType = parseActorType(event.getActorType());
         ConfirmationSource source = parseConfirmationSource(event.getConfirmationSource());
         if (actorType == null && source == null
                 && event.getActorUserId() != null && event.getActorUserId() > 0
-                && eventActorMap.containsKey(event.getActorUserId())) {
+                && eventUserMap.containsKey(event.getActorUserId())) {
             actorType = ActorType.HUMAN;
             source = ConfirmationSource.MANUAL_API;
         }
         boolean valid = actorType != null && source != null
                 && ((actorType == ActorType.HUMAN && source == ConfirmationSource.MANUAL_API
                 && event.getActorUserId() != null && event.getActorUserId() > 0
-                && eventActorMap.containsKey(event.getActorUserId()))
+                && eventUserMap.containsKey(event.getActorUserId()))
                 || (actorType == ActorType.SYSTEM && source == ConfirmationSource.SCHEDULER_POLL
                 && event.getActorUserId() == null)
                 || (actorType == ActorType.PROVIDER
@@ -568,12 +577,12 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
             source = ConfirmationSource.LEGACY_UNRESOLVED;
         }
 
-        SysUser actor = actorType == ActorType.HUMAN ? eventActorMap.get(event.getActorUserId()) : null;
+        SysUser actor = actorType == ActorType.HUMAN ? eventUserMap.get(event.getActorUserId()) : null;
         // 担当変更の状態遷移は新旧担当者の内部IDで保存されているため、表示名へ解決する（#349。他tenantの利用者は出さない）。
         // 解決できない担当（未割当・削除済み・他tenant・legacyの "null"）は生IDを返さず「-」にする。
         boolean reassigned = "TASK_REASSIGNED".equals(event.getEventType());
-        String beforeStateLabel = reassigned ? assigneeLabel(event.getBeforeState(), tenantId) : null;
-        String afterStateLabel = reassigned ? assigneeLabel(event.getAfterState(), tenantId) : null;
+        String beforeStateLabel = reassigned ? assigneeLabel(event.getBeforeState(), eventUserMap) : null;
+        String afterStateLabel = reassigned ? assigneeLabel(event.getAfterState(), eventUserMap) : null;
         return LifecycleEventDto.builder()
                 .id(event.getId())
                 .caseId(event.getCaseId())
@@ -596,20 +605,13 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .build();
     }
 
-    /** 担当変更イベントの前後値（利用者ID文字列）を表示名へ解決する。解決できなければ「-」（生IDは出さない）。 */
-    private String assigneeLabel(String userIdValue, String tenantId) {
-        if (userIdValue == null || userIdValue.isBlank() || "null".equals(userIdValue.strip())
-                || "-".equals(userIdValue.strip())) {
-            return "-";
-        }
-        Long userId;
-        try {
-            userId = Long.valueOf(userIdValue.strip());
-        } catch (NumberFormatException ex) {
-            return "-";
-        }
-        SysUser user = sysUserMapper.selectOne(new LambdaQueryWrapper<SysUser>()
-                .eq(SysUser::getId, userId).eq(SysUser::getTenantId, tenantId));
+    /**
+     * 担当変更イベントの前後値（利用者ID文字列）を表示名へ解決する。解決できなければ「-」（生IDは出さない）。
+     * 利用者は案件詳細の取得時に全イベント分をまとめて引いた {@code eventUserMap}（tenant内のみ）から引く。
+     */
+    private String assigneeLabel(String userIdValue, Map<Long, SysUser> eventUserMap) {
+        Long userId = parseAssigneeUserId(userIdValue);
+        SysUser user = userId != null ? eventUserMap.get(userId) : null;
         if (user == null) {
             return "-";
         }
@@ -618,26 +620,54 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         return name != null && !name.isBlank() ? name : "-";
     }
 
+    /** 担当変更イベントの前後値を利用者IDへ読む。未割当・legacyの "null"・非数値は null。 */
+    private static Long parseAssigneeUserId(String userIdValue) {
+        if (userIdValue == null || userIdValue.isBlank() || "null".equals(userIdValue.strip())
+                || "-".equals(userIdValue.strip())) {
+            return null;
+        }
+        try {
+            return Long.valueOf(userIdValue.strip());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
     /** legacy行に残る文字列 "null" や空白だけの状態値を、表示用の未設定（null）へ寄せる。 */
     private static String normalizeLegacyState(String state) {
         return state == null || state.isBlank() || "null".equals(state.strip()) ? null : state;
     }
 
     /**
-     * テンプレートタスクの対象雇用形態に要員が合うか。未指定・空白だけは全形態。
-     * 各値はtrimして比べ、許可値一覧に無い値を含む定義は黙って除外も展開もせず400にする
-     * （legacyの誤記タスクが誰にも展開されない／全員に展開される事故を起票時に表面化させる）。
-     * 要員の雇用形態が未設定・空白なら、制限付きタスクは展開しない（制限を尊重する安全側）。
+     * テンプレートタスクの対象雇用形態に要員が合うか。未指定・空白だけ（空tokenだけも含む）は全形態。
+     * 各値はtrimして比べる。許可値一覧に無いtoken（旧データの未知値）と空token（末尾カンマ等）は
+     * 起票を400で止めず、warnを残して読み飛ばす。厳密な検証はテンプレート保存時
+     * （{@code LifecycleTemplateServiceImpl.canonicalTargetEmploymentTypes}）が担い、保存経路では
+     * 未知値・空要素とも400になる。未知値しか無い制限は、合う要員が居ないものとして展開しない
+     * （全員へ展開する側へ倒さない）。
+     * 要員の雇用形態が未設定・空白（=未知）なら、制限付きタスクは展開しない（制限を尊重する安全側。
+     * 以前は展開していたが、対象外の要員へ制限付き手続きを出す方が害が大きい）。
      */
     static boolean isTargetEmploymentMatch(String targetEmploymentTypes, String employmentType) {
         if (targetEmploymentTypes == null || targetEmploymentTypes.isBlank()) {
             return true;
         }
-        List<String> allowed = Arrays.stream(targetEmploymentTypes.split(",", -1))
-                .map(String::strip).toList();
-        if (!LifecycleTemplateServiceImpl.TARGET_EMPLOYMENT_TYPES.containsAll(allowed)) {
-            throw BusinessException.of(400, "error.lifecycle.invalidTargetEmploymentType",
-                    "対象雇用形態が不正です");
+        Set<String> allowed = new HashSet<>();
+        boolean hasNonEmptyToken = false;
+        for (String part : targetEmploymentTypes.split(",", -1)) {
+            String value = part.strip();
+            if (value.isEmpty()) {
+                continue;
+            }
+            hasNonEmptyToken = true;
+            if (LifecycleTemplateServiceImpl.TARGET_EMPLOYMENT_TYPES.contains(value)) {
+                allowed.add(value);
+            } else {
+                log.warn("対象雇用形態の未知の値を読み飛ばしました: {}", value);
+            }
+        }
+        if (!hasNonEmptyToken) {
+            return true;
         }
         return employmentType != null && !employmentType.isBlank()
                 && allowed.contains(employmentType.strip());

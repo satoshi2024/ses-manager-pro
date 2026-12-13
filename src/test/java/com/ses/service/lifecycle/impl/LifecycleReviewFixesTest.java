@@ -119,15 +119,25 @@ class LifecycleReviewFixesTest {
     }
 
     @Test
-    void 対象雇用形態はtrimして比べ未設定要員には制限付きを展開せず未知値は400() {
+    void 対象雇用形態はtrimして比べ未設定要員には制限付きを展開せず未知値と空tokenは読み飛ばす() {
         assertTrue(LifecycleCaseServiceImpl.isTargetEmploymentMatch(" 正社員 , BP ", " 正社員 "));
         assertTrue(LifecycleCaseServiceImpl.isTargetEmploymentMatch(null, null));
+        // 要員の雇用形態が未設定（=未知）なら制限付きタスクは展開しない（安全側）。
         assertEquals(false, LifecycleCaseServiceImpl.isTargetEmploymentMatch("BP", null));
         assertEquals(false, LifecycleCaseServiceImpl.isTargetEmploymentMatch("BP", " "));
-        BusinessException ex = assertThrows(BusinessException.class,
-                () -> LifecycleCaseServiceImpl.isTargetEmploymentMatch("派遣社員", "正社員"));
-        assertEquals(400, ex.getCode());
-        assertEquals("error.lifecycle.invalidTargetEmploymentType", ex.getMessageKey());
+        // 起票時は未知値・空tokenで400にせず読み飛ばす（厳密な検証はテンプレート保存時）。
+        // 末尾カンマの空tokenがあっても既知値で判定できる。
+        assertTrue(LifecycleCaseServiceImpl.isTargetEmploymentMatch("正社員,", "正社員"));
+        assertEquals(false, LifecycleCaseServiceImpl.isTargetEmploymentMatch("正社員,", "BP"));
+        // 未知値と既知値が混ざる場合は既知値だけで判定する。
+        assertTrue(LifecycleCaseServiceImpl.isTargetEmploymentMatch("派遣社員,正社員", "正社員"));
+        assertEquals(false, LifecycleCaseServiceImpl.isTargetEmploymentMatch("派遣社員,正社員", "派遣社員"));
+        // 未知値だけの制限は誰にも展開しない（全員へ倒さない）。
+        assertEquals(false, LifecycleCaseServiceImpl.isTargetEmploymentMatch("派遣社員", "正社員"));
+        assertEquals(false, LifecycleCaseServiceImpl.isTargetEmploymentMatch("派遣社員", null));
+        // 空tokenだけは未指定と同じく全形態。
+        assertTrue(LifecycleCaseServiceImpl.isTargetEmploymentMatch(",", "BP"));
+        assertTrue(LifecycleCaseServiceImpl.isTargetEmploymentMatch(" , ", null));
     }
 
     @Test

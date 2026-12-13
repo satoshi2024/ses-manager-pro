@@ -677,6 +677,13 @@ function labelFor(keys, code) {
     return keys[code] ? sdT(keys[code]) : String(code);
 }
 
+/** 役割の表示名。DB値（管理者・営業・マネージャー等）を既存の enum.userRole.* へ寄せる。 */
+function roleLabel(role) {
+    if (!role) return '';
+    return (typeof SES !== 'undefined' && SES.i18n && SES.i18n.e)
+        ? SES.i18n.e('userRole', role) : String(role);
+}
+
 /** コメントと状態変更履歴を時系列に混ぜる（#336）。同刻は状態変更を先に置く。 */
 function timelineItems(comments, stateEvents) {
     const items = (stateEvents || []).map(function (e) {
@@ -728,7 +735,8 @@ function ownerOptionList(options, currentId, currentName, preserveCurrent) {
         return {
             value: String(u.id),
             // usernameは候補APIが返さない（開示しない）ためfallbackにも使わない。
-            label: (u.realName || String(u.id)) + (u.role ? ' (' + u.role + ')' : ''),
+            // 役割はDB値（日本語原値）をそのまま出さず、既存の enum.userRole.* で表示する。
+            label: (u.realName || String(u.id)) + (u.role ? ' (' + roleLabel(u.role) + ')' : ''),
             selected: selected
         };
     });

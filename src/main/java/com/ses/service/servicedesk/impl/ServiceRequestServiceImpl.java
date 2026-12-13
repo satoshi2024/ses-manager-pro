@@ -401,10 +401,27 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         return dtoPage;
     }
 
+    /**
+     * 担当者候補。顧客文脈が無い呼び出し（起票画面で顧客未選択の初期表示・起票後のリセット）は
+     * 残す: 顧客選択時に候補は顧客scopeで引き直され、選択済み担当者が外れれば未割当に戻り、
+     * 最終担保は割当検証（{@link #validateOwnerUser}）が顧客scope + menu適格性で行うため、
+     * 文脈なし候補から割当できない担当者が確定することはない。開示範囲は次のとおりに絞る。
+     * <ul>
+     *   <li>呼出し側は管理者・営業・マネージャーだけ（SecurityConfig の静的境界と
+     *       service-desk action権限に加えたservice層の二重防御。認証文脈が無い内部呼出しは除く）。</li>
+     *   <li>候補は自tenantの有効な管理者・営業・マネージャーのうち menu適格者だけ。
+     *       顧客文脈がある場合はさらに顧客scopeで絞る。</li>
+     *   <li>返すのは id・氏名・役割だけで、username等の余分な項目は開示しない。</li>
+     * </ul>
+     */
     @Override
     @Transactional(readOnly = true)
     public List<ServiceDeskOwnerOptionDto> ownerOptions(Long customerId) {
         String tenantId = currentTenant();
+        String callerRole = SecurityUtils.currentRole();
+        if (callerRole != null && !Set.of("管理者", "営業", "マネージャー").contains(callerRole)) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
         if (customerId != null) {
             // 顧客が特定できる文脈では、その顧客を閲覧できる呼出し側にだけ候補を絞って返す
             // （他顧客のscope所属を候補の有無から推測させない）。

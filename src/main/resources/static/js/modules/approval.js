@@ -240,7 +240,8 @@ async function submitApprovalAction(action, data) {
     }
     const comment = $('#approvalComment').val() || '';
     const body = { comment: comment };
-    if (action === 'resubmit') Object.assign(body, { payload: data.payload || {}, diff: (data.diff || []).reduce(function (m, d) { m[d.field] = { label: d.label, before: d.before, after: d.after, changed: d.changed }; return m; }, {}), amountSnapshot: data.amountSnapshot });
+    // 再申請のpayload/金額はサーバーが対象の現在値から再生成する。表示用（mask済み）の
+    // 旧snapshotを回送すると古い金額でrouteが解決されるため、ここでは送らない。
     try { await SES.api.post('/api/approval/requests/' + encodeURIComponent(data.id) + '/' + action, body); SES.toast.success(SES.i18n.t('approval.action.done', '処理しました')); window.location.reload(); } catch (e) { showApprovalApiError(e, SES.i18n.t('approval.action.failed', '申請処理に失敗しました')); }
 }
 

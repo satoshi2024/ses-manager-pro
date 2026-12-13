@@ -33,12 +33,12 @@ public class LifecycleTemplateTaskDto {
     @NotBlank(message = "error.lifecycle.blankTaskName")
     private String taskName;
 
-    @Size(max = 2000, message = "error.validationError")
+    @Size(max = 2000, message = "error.lifecycle.validation.descriptionTooLong")
     private String description;
 
     /** 基準日からの相対日数。負は基準日前（#342）。±365日（1年）を超える値は入力誤りとして400にする。 */
-    @Min(value = -365, message = "error.validationError")
-    @Max(value = 365, message = "error.validationError")
+    @Min(value = -365, message = "error.lifecycle.validation.relativeDueDaysOutOfRange")
+    @Max(value = 365, message = "error.lifecycle.validation.relativeDueDaysOutOfRange")
     private Integer relativeDueDays;
 
     @Size(max = 30, message = "error.lifecycle.validation.assigneeRuleTooLong")

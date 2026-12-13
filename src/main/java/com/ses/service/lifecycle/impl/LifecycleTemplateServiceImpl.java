@@ -482,11 +482,10 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
 
     /**
      * 期限（相対日数）の上下限と説明の長さ検査（DTO検証を通らない呼出しでも保存しない）。
-     * 専用キーが無いため既存の汎用キー {@code error.validationError} を使う。
      */
     private void rejectInvalidTaskValues(LifecycleTemplateDto dto) {
         if (dto.getDescription() != null && dto.getDescription().length() > DESCRIPTION_MAX_LENGTH) {
-            throw BusinessException.of(400, "error.validationError", "説明は2000文字以内で入力してください");
+            throw BusinessException.of(400, "error.lifecycle.validation.descriptionTooLong", "説明は2000文字以内で入力してください");
         }
         if (dto.getTasks() == null) {
             return;
@@ -498,11 +497,11 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
             if (task.getRelativeDueDays() != null
                     && (task.getRelativeDueDays() < RELATIVE_DUE_DAYS_MIN
                     || task.getRelativeDueDays() > RELATIVE_DUE_DAYS_MAX)) {
-                throw BusinessException.of(400, "error.validationError",
+                throw BusinessException.of(400, "error.lifecycle.validation.relativeDueDaysOutOfRange",
                         "期限（日）は-365〜365の範囲で入力してください");
             }
             if (task.getDescription() != null && task.getDescription().length() > DESCRIPTION_MAX_LENGTH) {
-                throw BusinessException.of(400, "error.validationError", "説明は2000文字以内で入力してください");
+                throw BusinessException.of(400, "error.lifecycle.validation.descriptionTooLong", "説明は2000文字以内で入力してください");
             }
         }
     }

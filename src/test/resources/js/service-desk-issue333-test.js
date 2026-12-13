@@ -2,7 +2,12 @@ const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert');
 const labels = { 'servicedesk.detail.unassigned': '未割当', 'servicedesk.status.reopened': '再オープン' };
-const sandbox = { console, $: () => ({ length: 0 }), SES: { i18n: { t: (k) => labels[k] || k } } };
+const roleLabels = { '営業': 'Sales', 'マネージャー': 'Manager' };
+const sandbox = { console, $: () => ({ length: 0 }), SES: { i18n: {
+  t: (k) => labels[k] || k,
+  // 実物の SES.i18n.e('userRole', dbValue)（enum.userRole.*）の代替。
+  e: (group, dbValue) => (group === 'userRole' && roleLabels[dbValue]) || dbValue
+} } };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync('src/main/resources/static/js/modules/service-desk.js', 'utf8'), sandbox);
 
@@ -12,9 +17,10 @@ const options = [
   { id: 12, realName: '管理花子', role: 'マネージャー' },
   { id: 13, realName: null, role: '営業' }
 ];
-// 未割当が先頭、候補は氏名（役割）で表示される（#333）。
+// 未割当が先頭、候補は氏名（役割）で表示される（#333）。役割はDBの日本語原値ではなく
+// enum.userRole.* の表示名になる。
 let list = sandbox.ownerOptionList(options, null, null);
-assert.strictEqual(list.map((o) => o.label).join('|'), '未割当|営業一郎 (営業)|管理花子 (マネージャー)|13 (営業)');
+assert.strictEqual(list.map((o) => o.label).join('|'), '未割当|営業一郎 (Sales)|管理花子 (Manager)|13 (Sales)');
 assert.strictEqual(list[0].selected, true);
 // 現在担当者が選択状態になる。
 list = sandbox.ownerOptionList(options, 12, '管理花子');
