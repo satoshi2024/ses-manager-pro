@@ -52,6 +52,9 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     private EngineerMapper engineerMapper;
 
     @Autowired
+    private com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
+
+    @Autowired
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
             portalNotificationServiceProvider;
 
@@ -115,6 +118,18 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         throw BusinessException.of("error.quotation.numberGenerateFailed");
     }
 
+    /**
+     * 承認待ち（requested/in_review）の申請がある見積は編集・削除・備考追記を拒否する（#325）。
+     * 申請時snapshotの金額と見積の現在値が食い違ったまま承認されるのを防ぐ。
+     * 差戻し・競合は修正して再申請する状態なので対象外。呼出元は見積行ロック内で呼ぶこと。
+     */
+    private void assertNotApprovalPending(Long id) {
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        if (approvalRequestMapper.countPendingByTarget(tenantId, "QUOTATION", id) > 0) {
+            throw BusinessException.of(409, "error.quotation.approvalPending");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateWithBusinessRules(Quotation q) {
@@ -127,6 +142,7 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         if (CLOSED.contains(current.getStatus())) {
             throw BusinessException.of(400, "error.quotation.terminalUpdate");
         }
+        assertNotApprovalPending(q.getId());
         // 未送信の任意項目は既存値を保持する（明示的に空にした項目だけ NULL 保存）。
         java.util.Set<String> present = q.getPresentAlwaysFields();
         if (q.getProjectId() == null && !present.contains("projectId")) q.setProjectId(current.getProjectId());
@@ -139,6 +155,10 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         // 採番・ステータスは更新経路では変更しない。
         q.setQuotationNo(null);
         q.setStatus(null);
+        // 行ロックで読んだversionを渡し、楽観ロックでversionを進める（#325）。
+        // version未設定のまま更新すると承認engineの対象version再検証が
+        // 編集を検知できず、申請時snapshotと食い違う値のまま承認が通ってしまう。
+        q.setVersion(current.getVersion());
         this.updateById(q);
     }
 
@@ -194,6 +214,8 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         if (q == null) {
             throw BusinessException.of("error.quotation.notFound");
         }
+        // 備考追記もversionを進め承認を競合させるため、承認待ち中は拒否する（#325）。
+        assertNotApprovalPending(id);
         String current = q.getRemarks();
         String merged = (current == null || current.isEmpty())
                 ? additional : current + "\n" + additional;
@@ -204,10 +226,15 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean removeById(Serializable id) {
-        Quotation q = this.getById(id);
+        // 行ロック内で状態・承認待ちを判定し、申請と削除の競合で対象が消えないようにする（#325）。
+        Quotation q = id instanceof Long longId ? this.baseMapper.selectByIdForUpdate(longId) : this.getById(id);
         if (q != null && !"下書き".equals(q.getStatus())) {
             throw BusinessException.of("error.quotation.deleteNonDraft");
+        }
+        if (q != null) {
+            assertNotApprovalPending(q.getId());
         }
         return super.removeById(id);
     }

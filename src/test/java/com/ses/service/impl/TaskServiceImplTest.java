@@ -44,10 +44,24 @@ class TaskServiceImplTest {
     }
 
     @Test
+    @EnableDefaultTenantTestContext
     void createTask_missingTitle_throwsException() {
         Task task = new Task();
         task.setAssigneeUserId(100L);
 
-        assertThrows(BusinessException.class, () -> taskService.createTask(task, 200L));
+        BusinessException e = assertThrows(BusinessException.class, () -> taskService.createTask(task, 200L));
+        assertEquals(400, e.getCode());
+        assertEquals("error.task.titleRequired", e.getMessageKey());
+    }
+
+    @Test
+    @EnableDefaultTenantTestContext
+    void createTask_missingAssignee_throwsMessageKey() {
+        Task task = new Task();
+        task.setTitle("新規タスク");
+
+        BusinessException e = assertThrows(BusinessException.class, () -> taskService.createTask(task, 200L));
+        assertEquals(400, e.getCode());
+        assertEquals("error.task.assigneeRequired", e.getMessageKey());
     }
 }

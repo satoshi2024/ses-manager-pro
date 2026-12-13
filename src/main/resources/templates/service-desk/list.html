@@ -36,11 +36,11 @@
                     <div class="col-md-2">
                         <select class="form-select" id="statusFilter">
                             <option value="" th:text="#{servicedesk.list.allStatuses}">全てのステータス</option>
-                            <option value="RECEIVED" th:text="|#{servicedesk.status.received} (RECEIVED)|">受付 (RECEIVED)</option>
-                            <option value="IN_PROGRESS" th:text="|#{servicedesk.status.inProgress} (IN_PROGRESS)|">対応中 (IN_PROGRESS)</option>
-                            <option value="WAITING_CUSTOMER" th:text="|#{servicedesk.status.waitingCustomer} (WAITING_CUSTOMER)|">顧客確認待ち (WAITING_CUSTOMER)</option>
-                            <option value="RESOLVED" th:text="|#{servicedesk.status.resolved} (RESOLVED)|">解決 (RESOLVED)</option>
-                            <option value="CLOSED" th:text="|#{servicedesk.status.closed} (CLOSED)|">終了 (CLOSED)</option>
+                            <option value="RECEIVED" th:text="#{servicedesk.status.received}">受付</option>
+                            <option value="IN_PROGRESS" th:text="#{servicedesk.status.inProgress}">対応中</option>
+                            <option value="WAITING_CUSTOMER" th:text="#{servicedesk.status.waitingCustomer}">顧客確認待ち</option>
+                            <option value="RESOLVED" th:text="#{servicedesk.status.resolved}">解決</option>
+                            <option value="CLOSED" th:text="#{servicedesk.status.closed}">終了</option>
                         </select>
                     </div>
                     <div class="col-md-2">
@@ -158,6 +158,12 @@
                                 <option value="P1" th:text="#{servicedesk.priority.p1Sla}">高 (P1: 応答2h / 解決8h)</option>
                                 <option value="P2" selected th:text="#{servicedesk.priority.p2Sla}">中 (P2: 応答4h / 解決24h)</option>
                                 <option value="P3" th:text="#{servicedesk.priority.p3Sla}">低 (P3: 応答8h / 解決48h)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" th:text="#{servicedesk.field.owner}">担当者</label>
+                            <select class="form-select" id="newOwnerUserId">
+                                <option value="" th:text="#{servicedesk.detail.unassigned}">未割当</option>
                             </select>
                         </div>
                         <div class="col-12">

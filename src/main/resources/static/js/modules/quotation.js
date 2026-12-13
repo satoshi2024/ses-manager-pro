@@ -160,8 +160,11 @@ function loadQuotations(page = 1) {
                 const expired = (q.status === '下書き' || q.status === '提出済')
                     && q.validUntil && q.validUntil < todayStr;
                 const expiredBadge = expired ? `<span class="status-badge status-danger text-nowrap ms-1">${SES.escapeHtml(SES.i18n.t('quotation.badge.expired', '期限切れ'))}</span>` : '';
-                const transitions = QUOTATION_TRANSITIONS[q.status] || [];
-                let actions = `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openQuotationModalById(${q.id})">${SES.escapeHtml(SES.i18n.t('common.btn.edit', '編集'))}</button>`;
+                // 承認待ち中は編集・状態申請・削除を出さない（サーバー側でも拒否する / #325）。
+                const approvalPending = !!q.approvalPending;
+                const pendingBadge = approvalPending ? `<span class="status-badge status-warning text-nowrap ms-1">${SES.escapeHtml(SES.i18n.t('quotation.badge.approvalPending', '承認待ち'))}</span>` : '';
+                const transitions = approvalPending ? [] : (QUOTATION_TRANSITIONS[q.status] || []);
+                let actions = `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openQuotationModalById(${q.id})">${SES.escapeHtml(approvalPending ? SES.i18n.t('common.detail', '詳細') : SES.i18n.t('common.btn.edit', '編集'))}</button>`;
                 actions += `<a href="/api/quotations/${q.id}/pdf" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('quotation.btn.pdf', 'PDF'))}</a>`;
                 transitions.forEach(t => {
                     const label = t === '提出済' ? SES.i18n.t('quotation.btn.submit', '提出を申請')
@@ -170,10 +173,10 @@ function loadQuotations(page = 1) {
                     const btnCls = t === '失注' ? 'btn-outline-secondary' : 'btn-outline-success';
                     actions += `<button type="button" class="btn btn-sm ${btnCls} text-nowrap" onclick="changeQuotationStatus(${q.id}, '${t}')">${SES.escapeHtml(label)}</button>`;
                 });
-                if (q.status === '受注') {
+                if (q.status === '受注' && !approvalPending) {
                     actions += `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="createQuotationDraft(${q.id})">${SES.escapeHtml(SES.i18n.t('quotation.btn.createDraft', '契約ドラフト生成を申請'))}</button>`;
                 }
-                if (q.status === '下書き') {
+                if (q.status === '下書き' && !approvalPending) {
                     actions += `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap" onclick="deleteQuotation(${q.id})">${SES.escapeHtml(SES.i18n.t('common.btn.delete', '削除'))}</button>`;
                 }
                 const tr = document.createElement('tr');
@@ -182,7 +185,7 @@ function loadQuotations(page = 1) {
                     <td>${SES.escapeHtml(q.customerName || q.customerId || '')}</td>
                     <td>${SES.escapeHtml(q.title)}</td>
                     <td class="text-end text-nowrap">￥${Number(q.unitPrice).toLocaleString()}</td>
-                    <td class="text-nowrap">${quotationStatusBadge(q.status, expiredBadge)}</td>
+                    <td class="text-nowrap">${quotationStatusBadge(q.status, expiredBadge)}${pendingBadge}</td>
                     <td class="text-nowrap">${SES.escapeHtml(q.validUntil || '-')}</td>
                     <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${actions}</div></td>`;
                 tbody.appendChild(tr);
@@ -206,7 +209,7 @@ function openQuotationModal(q) {
     // 見出しは新規/編集/閲覧（受注・失注済み）で切り替える（#183）。
     const modalTitle = document.getElementById('quotationModalTitle');
     if (modalTitle) {
-        const isTerminalTitle = q && (q.status === '受注' || q.status === '失注');
+        const isTerminalTitle = q && (q.status === '受注' || q.status === '失注' || q.approvalPending);
         modalTitle.textContent = (q && q.id)
             ? (isTerminalTitle
                 ? SES.i18n.t('quotation.modal.view', '見積詳細')
@@ -228,6 +231,8 @@ function openQuotationModal(q) {
         }
 
         const isTerminal = q && (q.status === '受注' || q.status === '失注');
+        // 承認待ち中は閲覧のみ（備考追記もversionを進めるため出さない / #325）。
+        const isReadOnly = isTerminal || !!(q && q.approvalPending);
         const appendSection = document.getElementById('appendRemarksSection');
         const appendBtn = document.getElementById('btnAppendRemark');
         const appendText = document.getElementById('additionalRemarks');
@@ -236,17 +241,17 @@ function openQuotationModal(q) {
         Array.from(form.elements).forEach(el => {
             if (el.tagName !== 'BUTTON' && el.id !== 'additionalRemarks') {
                 if (el.tagName === 'SELECT') {
-                    el.disabled = isTerminal;
+                    el.disabled = isReadOnly;
                 } else {
-                    el.readOnly = isTerminal;
+                    el.readOnly = isReadOnly;
                 }
             }
         });
 
-        if (isTerminal) {
+        if (isReadOnly) {
             btnSave.style.display = 'none';
-            if (appendSection) {
-                appendSection.style.display = 'block';
+            if (appendSection) appendSection.style.display = isTerminal ? 'block' : 'none';
+            if (appendSection && isTerminal) {
                 appendText.value = '';
                 appendBtn.onclick = () => {
                     const txt = appendText.value.trim();

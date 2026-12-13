@@ -80,4 +80,27 @@ public class TaskServiceH2Test {
         assertEquals(1, overdueList.size());
         assertEquals("期限切れタスク", overdueList.get(0).getTitle());
     }
+
+    @Test
+    void testUpdateDetails_titleAndDescriptionSaved_blankTitleRejected() {
+        Task task = new Task();
+        task.setTitle("QA3-タスク");
+        task.setDescription("QA3説明");
+        task.setAssigneeUserId(10L);
+        Task created = taskService.createTask(task, 1L);
+
+        Task updated = taskService.updateTaskDetails(created.getId(), "QA3-タスク変更後", "QA3説明変更後",
+                null, null, null, "HIGH", 1L);
+        assertEquals("QA3-タスク変更後", updated.getTitle());
+        assertEquals("QA3説明変更後", updated.getDescription());
+        assertEquals("QA3-タスク変更後", taskService.getById(created.getId()).getTitle());
+
+        // 未送信（null）は保持、詳細の空文字はクリア
+        Task kept = taskService.updateTaskDetails(created.getId(), null, "", null, null, null, null, 1L);
+        assertEquals("QA3-タスク変更後", kept.getTitle());
+        assertNull(taskService.getById(created.getId()).getDescription());
+
+        assertThrows(BusinessException.class, () ->
+                taskService.updateTaskDetails(created.getId(), "  ", null, null, null, null, null, 1L));
+    }
 }

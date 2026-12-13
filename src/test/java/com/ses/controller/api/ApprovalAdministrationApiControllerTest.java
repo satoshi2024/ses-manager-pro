@@ -15,6 +15,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -46,7 +50,7 @@ class ApprovalAdministrationApiControllerTest {
                         .contentType("application/json")
                         .content("""
                                 {
-                                  "requestType": "api-invalid-approver-type",
+                                  "requestType": "quotation.submit",
                                   "validFrom": "2026-01-01",
                                   "steps": [{"stepNo": 1, "parallelGroup": 1, "approverType": "UNKNOWN"}]
                                 }
@@ -62,7 +66,7 @@ class ApprovalAdministrationApiControllerTest {
                         .contentType("application/json")
                         .content("""
                                 {
-                                  "requestType": "api-reverse-route-period",
+                                  "requestType": "contract.activate",
                                   "validFrom": "2026-01-02",
                                   "validTo": "2026-01-01",
                                   "steps": [{"stepNo": 1, "parallelGroup": 1, "approverType": "USER", "approverValue": "1"}]
@@ -70,6 +74,45 @@ class ApprovalAdministrationApiControllerTest {
                                 """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void 存在しない申請種別とロール条件は400で返す() throws Exception {
+        mockMvc.perform(post("/api/approval/routes")
+                        .with(admin()).with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "requestType": "qa4.test",
+                                  "applicantRoleCondition": "QA4ロール",
+                                  "validFrom": "2099-01-01",
+                                  "steps": [{"stepNo": 1, "parallelGroup": 1, "approverType": "ROLE", "approverValue": "管理者"}]
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message", containsString("申請種別が不正")));
+        mockMvc.perform(post("/api/approval/routes")
+                        .with(admin()).with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "requestType": "quotation.submit",
+                                  "applicantRoleCondition": "QA4ロール",
+                                  "validFrom": "2099-01-01",
+                                  "steps": [{"stepNo": 1, "parallelGroup": 1, "approverType": "ROLE", "approverValue": "管理者"}]
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("ロールが不正")));
+    }
+
+    @Test
+    void 申請種別の選択肢APIは実在する種別だけを返す() throws Exception {
+        mockMvc.perform(get("/api/approval/routes/request-types").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasItem("quotation.submit")))
+                .andExpect(jsonPath("$.data", not(hasItem("qa4.test"))));
     }
 
     @Test

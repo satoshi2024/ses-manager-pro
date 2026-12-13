@@ -10,7 +10,9 @@ import com.ses.privacy.production.retention.hold.PrivacyHoldDecisions;
 import com.ses.privacy.production.retention.hold.PrivacyHoldGate;
 import com.ses.privacy.production.retention.hold.PrivacyHoldJournal;
 import com.ses.privacy.production.retention.hold.PrivacyHoldTargetType;
+import com.ses.service.lifecycle.LifecycleType;
 import com.ses.service.lifecycle.dual.LifecycleDualConfirmationEnablementConditions;
+import com.ses.service.lifecycle.impl.LifecycleTemplateServiceImpl;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 
@@ -264,6 +266,24 @@ class ComposedMessageKeyCoverageTest {
                 "t_legal_hold.status の CHECK（V190）"));
         registry.put("privacy-holds.js|privacyHold.choice.", Entry.domain(
                 jsConstants("privacy-holds.js", "CHOICE_ADD", "CHOICE_ACCEPT"), "privacy-holds.js の CHOICE_ADD / CHOICE_ACCEPT"));
+        registry.put("lifecycle.js|lifecycle.event.type.", Entry.domain(Set.of(
+                "CASE_CREATED", "CASE_ON_HOLD", "CASE_RESUMED", "CASE_COMPLETED", "CASE_CANCELLED",
+                "TASK_STARTED", "TASK_COMPLETED", "TASK_WAIVED", "TASK_REASSIGNED", "TASK_CORRECTION"),
+                "t_lifecycle_event.event_type に書く値（ライフサイクル各serviceのイベント追記。#349）"));
+        registry.put("lifecycle.js|lifecycle.event.actorType.", Entry.domain(
+                enumNames(com.ses.common.audit.ActorType.values()), "ActorType（イベント台帳の確認主体。#349）"));
+        registry.put("lifecycle.js|lifecycle.event.source.", Entry.domain(
+                enumNames(com.ses.common.audit.ConfirmationSource.values()), "ConfirmationSource（イベント台帳の確認チャネル。#349）"));
+        registry.put("lifecycle.js|lifecycle.event.state.", Entry.domain(Set.of(
+                "DRAFT", "ACTIVE", "ON_HOLD", "PENDING", "IN_PROGRESS", "COMPLETED", "WAIVED", "CANCELLED"),
+                "案件・タスクのステータス値（イベント台帳の状態遷移。#349）"));
+        registry.put("lifecycle.js|lifecycle.event.detail.", Entry.fallback(
+                "イベント詳細JSONの項目名。未知の項目は項目名そのものへfallbackする（#349）"));
+        registry.put("lifecycle.js|lifecycle.templateType.", Entry.domain(enumNames(LifecycleType.values()),
+                "LifecycleType（テンプレート種別の表示名。#348）"));
+        registry.put("lifecycle.js|lifecycle.assigneeRule.", Entry.domain(
+                new TreeSet<>(LifecycleTemplateServiceImpl.ASSIGNEE_RULES),
+                "LifecycleTemplateServiceImpl.ASSIGNEE_RULES（担当ルールの選択肢。#343）"));
         registry.put("lifecycle.js|lifecycle.evidenceType.", Entry.domain(lifecycleEvidenceTypes(),
                 "LifecycleTemplateServiceImpl.EVIDENCE_TYPES（テンプレートの保存で許す証跡種別。タスクはテンプレートから写す。"
                         + "RB-POSTLAUNCH B-1）"));

@@ -8,6 +8,8 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 
 @Mapper
@@ -32,6 +34,35 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
     @Select("SELECT * FROM t_approval_request WHERE id = #{id} AND tenant_id = #{tenantId} "
             + "AND deleted_flag = 0")
     ApprovalRequest selectByIdAndTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
+
+    /**
+     * 対象に承認待ち（requested/in_review）の申請があるか（#325）。
+     * 承認待ち中に対象を編集すると承認者が見る申請時snapshotと対象の現在値が食い違うため、
+     * 対象側の更新経路がこの判定で編集を拒否する。差戻し（returned）・競合（conflict）は
+     * 修正して再申請する状態なので含めない。
+     */
+    @Select("SELECT COUNT(*) FROM t_approval_request WHERE tenant_id = #{tenantId}"
+            + " AND target_type = #{targetType} AND target_id = #{targetId}"
+            + " AND status IN ('requested', 'in_review') AND deleted_flag = 0")
+    int countPendingByTarget(@Param("tenantId") String tenantId,
+                             @Param("targetType") String targetType,
+                             @Param("targetId") Long targetId);
+
+    /** 一覧表示用に、承認待ち申請を持つ対象IDだけをまとめて返す（#325）。 */
+    @Select("""
+            <script>
+            SELECT DISTINCT target_id FROM t_approval_request
+            WHERE tenant_id = #{tenantId} AND target_type = #{targetType}
+              AND status IN ('requested', 'in_review') AND deleted_flag = 0
+              AND target_id IN
+              <foreach collection="targetIds" item="targetId" open="(" separator="," close=")">
+                #{targetId}
+              </foreach>
+            </script>
+            """)
+    List<Long> selectPendingTargetIds(@Param("tenantId") String tenantId,
+                                      @Param("targetType") String targetType,
+                                      @Param("targetIds") Collection<Long> targetIds);
 
     /**
      * participant/delegation typeを可視性のSQL境界へ置いた承認一覧。

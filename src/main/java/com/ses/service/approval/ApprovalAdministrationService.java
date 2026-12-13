@@ -15,6 +15,8 @@ import java.util.List;
 /** 管理者向けroute version/代理設定管理。 */
 public interface ApprovalAdministrationService {
     List<ApprovalRouteView> listRoutes(LocalDate asOf);
+    /** ルート登録で選択できる申請種別（登録済みadapterが扱う種別）。 */
+    List<String> listRequestTypes();
     ApprovalRouteView createRouteVersion(ApprovalRouteSaveRequest request, Long actorId);
     ApprovalRoutePreviewView preview(ApprovalRoutePreviewRequest request);
     List<ApprovalResponsibilityView> listResponsibilities(LocalDate asOf);

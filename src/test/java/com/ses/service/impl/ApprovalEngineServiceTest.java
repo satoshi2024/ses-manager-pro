@@ -10,6 +10,8 @@ import com.ses.entity.ApprovalDelegationType;
 import com.ses.entity.ApprovalRequest;
 import com.ses.entity.ApprovalRoute;
 import com.ses.entity.ApprovalRouteStep;
+import com.ses.entity.Customer;
+import com.ses.entity.Quotation;
 import com.ses.entity.OrganizationUnit;
 import com.ses.entity.SysUser;
 import com.ses.entity.UserOrganization;
@@ -19,10 +21,14 @@ import com.ses.mapper.ApprovalDelegationTypeMapper;
 import com.ses.mapper.ApprovalRequestMapper;
 import com.ses.mapper.ApprovalRouteMapper;
 import com.ses.mapper.ApprovalRouteStepMapper;
+import com.ses.mapper.CustomerMapper;
+import com.ses.mapper.QuotationMapper;
 import com.ses.mapper.OrganizationUnitMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserOrganizationMapper;
+import com.ses.service.QuotationService;
 import com.ses.service.approval.ApprovalEngineService;
+import com.ses.service.approval.ApprovalTargetAdapterRegistry;
 import com.ses.service.approval.ApprovalRequestCommand;
 import com.ses.service.approval.RouteSnapshot;
 import com.ses.service.accounting.AccountingTenantContextHolder;
@@ -80,6 +86,14 @@ class ApprovalEngineServiceTest {
     private UserOrganizationMapper userOrganizationMapper;
     @Autowired
     private ObjectMapper objectMapper;
+    @Autowired
+    private CustomerMapper customerMapper;
+    @Autowired
+    private QuotationMapper quotationMapper;
+    @Autowired
+    private QuotationService quotationService;
+    @Autowired
+    private ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
 
     private Long applicantId;
     private Long approver1Id;
@@ -463,6 +477,50 @@ class ApprovalEngineServiceTest {
     }
 
     @Test
+    void 見積は差戻し後に編集して再申請すると最新金額帯の承認者で承認できconflictにならない() {
+        // PR #353 review: 編集でversionが進んだ見積を旧target_version/旧金額で再申請していた。
+        insertRouteWithAmount("quotation.submit", null, BigDecimal.valueOf(500000),
+                List.of(List.of(approver1Id)));
+        insertRouteWithAmount("quotation.submit", BigDecimal.valueOf(500001), null,
+                List.of(List.of(approver2Id)));
+        Customer customer = new Customer();
+        customer.setTenantId("default");
+        customer.setCompanyName("再申請テスト顧客-" + System.nanoTime());
+        customerMapper.insert(customer);
+        Quotation quotation = new Quotation();
+        quotation.setCustomerId(customer.getId());
+        quotation.setTitle("再申請テスト見積");
+        quotation.setUnitPrice(BigDecimal.valueOf(400000));
+        quotationService.saveWithBusinessRules(quotation);
+
+        ApprovalRequest first = approvalTargetAdapterRegistry.request("quotation.submit", "QUOTATION",
+                quotation.getId(),
+                Map.of("operation", "status", "status", "提出済", "createDraft", false), applicantId);
+        approvalEngineService.returnForRevision(first.getId(), approver1Id, "単価を見直してください");
+
+        // 差戻し中は編集可能で、編集のたびにversionが進む（#325）。
+        Quotation edit = quotationMapper.selectById(quotation.getId());
+        edit.setUnitPrice(BigDecimal.valueOf(900000));
+        quotationService.updateWithBusinessRules(edit);
+        Quotation edited = quotationMapper.selectById(quotation.getId());
+
+        // 旧payload/旧金額を回送しても、サーバーが現在値から再生成する。
+        ApprovalRequest resubmitted = approvalEngineService.resubmit(first.getId(), applicantId,
+                Map.of("operation", "status", "status", "提出済", "createDraft", false), null,
+                BigDecimal.valueOf(400000));
+        assertEquals("in_review", resubmitted.getStatus());
+        assertEquals(edited.getVersion().longValue(), resubmitted.getTargetVersion());
+        assertEquals(0, BigDecimal.valueOf(900000).compareTo(resubmitted.getAmountSnapshot()));
+
+        BusinessException lowBandApprover = assertThrows(BusinessException.class,
+                () -> approvalEngineService.approve(first.getId(), approver1Id, "旧帯の承認者"));
+        assertEquals(403, lowBandApprover.getCode());
+        approvalEngineService.approve(first.getId(), approver2Id, "再承認");
+        assertEquals("approved", approvalRequestMapper.selectById(first.getId()).getStatus());
+        assertEquals("提出済", quotationMapper.selectById(quotation.getId()).getStatus());
+    }
+
+    @Test
     void 終端遷移でidempotencyKeyをclearして同一操作を再申請できる() {
         String type = "engine.idempotency-terminal";
         insertRoute(type, List.of(List.of(approver1Id)));
@@ -483,7 +541,7 @@ class ApprovalEngineServiceTest {
 
         String withdrawnKey = "engine-withdrawn-key-" + System.nanoTime();
         ApprovalRequest withdrawn = request(type, withdrawnKey);
-        approvalEngineService.withdraw(withdrawn.getId(), applicantId);
+        approvalEngineService.withdraw(withdrawn.getId(), applicantId, "取下げ");
         assertNull(approvalRequestMapper.selectById(withdrawn.getId()).getIdempotencyKey());
         ApprovalRequest afterWithdraw = request(type, withdrawnKey);
         assertNotEquals(withdrawn.getId(), afterWithdraw.getId());
@@ -512,5 +570,43 @@ class ApprovalEngineServiceTest {
                 .eq("id", req.getId()).eq("version", fresh)
                 .set("status", "approved").set("version", fresh + 1));
         assertEquals(0, staleVersionRows);
+    }
+
+    @Test
+    void 取下げはコメント付きで履歴に記録される() {
+        // #326: 承認/却下と同様にWITHDRAW actionが残り、入力コメントが保存されること。
+        insertRoute("engine.withdraw-history", List.of(List.of(approver1Id)));
+        ApprovalRequest req = request("engine.withdraw-history");
+
+        approvalEngineService.withdraw(req.getId(), applicantId, "QA4 テストの取下げ");
+
+        assertEquals("withdrawn", approvalRequestMapper.selectById(req.getId()).getStatus());
+        List<ApprovalAction> actions = approvalActionMapper.selectList(new LambdaQueryWrapper<ApprovalAction>()
+                .eq(ApprovalAction::getRequestId, req.getId()));
+        assertEquals(1, actions.size());
+        ApprovalAction action = actions.get(0);
+        assertEquals("WITHDRAW", action.getAction());
+        assertEquals(applicantId, action.getApproverUserId());
+        assertEquals(applicantId, action.getApproverSlotUserId());
+        assertEquals("QA4 テストの取下げ", action.getComment());
+        assertEquals(req.getCurrentStep(), action.getStepNo());
+        assertTrue(action.getActedAt() != null);
+    }
+
+    @Test
+    void 差戻し後の取下げも履歴に記録される() {
+        insertRoute("engine.withdraw-after-return", List.of(List.of(approver1Id)));
+        ApprovalRequest req = request("engine.withdraw-after-return");
+        approvalEngineService.returnForRevision(req.getId(), approver1Id, "見直してください");
+
+        approvalEngineService.withdraw(req.getId(), applicantId, "やめます");
+
+        List<ApprovalAction> actions = approvalActionMapper.selectList(new LambdaQueryWrapper<ApprovalAction>()
+                .eq(ApprovalAction::getRequestId, req.getId())
+                .orderByAsc(ApprovalAction::getId));
+        assertEquals(2, actions.size());
+        assertEquals("RETURN", actions.get(0).getAction());
+        assertEquals("WITHDRAW", actions.get(1).getAction());
+        assertEquals("やめます", actions.get(1).getComment());
     }
 }

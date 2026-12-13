@@ -28,6 +28,6 @@ public interface ApprovalEngineService {
     ApprovalRequest resubmit(Long requestId, Long applicantId, Map<String, Object> updatedPayload,
                               Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot);
 
-    /** 取下げ。申請者本人のみ、終端状態でなければ可能。 */
-    void withdraw(Long requestId, Long applicantId);
+    /** 取下げ。申請者本人のみ、終端状態でなければ可能。履歴・コメントは承認/却下と同様に記録する（#326）。 */
+    void withdraw(Long requestId, Long applicantId, String comment);
 }

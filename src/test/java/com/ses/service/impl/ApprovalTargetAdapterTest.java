@@ -54,7 +54,7 @@ class ApprovalTargetAdapterTest {
         q.setUnitPrice(new BigDecimal("600000"));
         q.setVersion(2);
         q.setCreatedBy(7L);
-        when(mapper.selectById(1L)).thenReturn(q);
+        when(mapper.selectByIdForUpdate(1L)).thenReturn(q);
         when(orgResolver.forQuotation(q)).thenReturn(42L);
         QuotationApprovalAdapter adapter = new QuotationApprovalAdapter(mapper, mock(QuotationService.class),
                 objectMapper, orgResolver);
@@ -64,6 +64,22 @@ class ApprovalTargetAdapterTest {
         assertEquals(new BigDecimal("600000"), snapshot.amountSnapshot());
         assertEquals(42L, snapshot.organizationId());
         assertEquals(2L, snapshot.targetVersion());
+        // 申請作成と削除の競合を直列化するため snapshot は見積行ロックで読む（#325 review）
+        verify(mapper).selectByIdForUpdate(1L);
+        org.junit.jupiter.api.Assertions.assertTrue(adapter.revalidateVersionOnRequest());
+    }
+
+    @Test
+    void quotationAdapterのsnapshotは削除済み見積で404になる() {
+        QuotationMapper mapper = mock(QuotationMapper.class);
+        when(mapper.selectByIdForUpdate(9L)).thenReturn(null);
+        QuotationApprovalAdapter adapter = new QuotationApprovalAdapter(mapper, mock(QuotationService.class),
+                objectMapper, mock(com.ses.service.approval.ApprovalOrganizationResolver.class));
+
+        com.ses.common.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> adapter.snapshot(9L, Map.of("status", "提出済")));
+        assertEquals(404, e.getCode());
     }
 
     @Test

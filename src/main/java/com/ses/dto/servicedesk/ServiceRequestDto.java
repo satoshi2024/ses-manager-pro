@@ -100,6 +100,9 @@ public class ServiceRequestDto {
     /** コメント一覧 */
     private List<ServiceCommentDto> comments;
 
+    /** 状態変更履歴（内部詳細のみ。一覧では空、#336） */
+    private List<ServiceStateEventDto> stateEvents;
+
     /** CSATスコア */
     private Integer csatScore;
 

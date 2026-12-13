@@ -172,7 +172,7 @@ function loadUserOptions(selectedUserId) {
 async function saveTask() {
     const taskId = document.getElementById('task-id').value;
     const title = document.getElementById('task-title').value.trim();
-    if (!title && !taskId) {
+    if (!title) {
         Toast.error('タスク件名を入力してください');
         return;
     }
@@ -196,6 +196,8 @@ async function saveTask() {
                 type: 'PUT',
                 contentType: 'application/json',
                 data: JSON.stringify({
+                    title: title,
+                    description: description,
                     assigneeUserId: parseInt(assigneeUserId),
                     dueDate: dueDate,
                     clearDueDate: clearDueDate,

@@ -85,6 +85,18 @@ public class ServiceRequestApiController {
     }
 
     /**
+     * 担当者候補（#333）。割り当て可能な利用者だけを返す。顧客が特定できる文脈
+     * （詳細編集・起票で顧客選択済み）では {@code customerId} を渡し、顧客scope +
+     * {@code service-desk} menu適格性で絞る。未指定時はmenu適格性までで絞り、
+     * 最終担保は割当検証側で行う。usernameは開示しない。
+     */
+    @GetMapping("/owner-options")
+    public ApiResult<List<com.ses.dto.servicedesk.ServiceDeskOwnerOptionDto>> ownerOptions(
+            @RequestParam(required = false) Long customerId) {
+        return ApiResult.success(serviceRequestService.ownerOptions(customerId));
+    }
+
+    /**
      * 新規問い合わせ起票
      */
     @PostMapping

@@ -150,7 +150,7 @@ SES.lifecycle = {
         const tbody = document.getElementById('myTasksTableBody');
         if (!tbody) return;
         if (tasks.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">現在自担当の未完了タスクはありません</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">現在自担当の未完了タスクはありません</td></tr>';
             return;
         }
 
@@ -161,7 +161,9 @@ SES.lifecycle = {
 
             html += `
                 <tr>
-                    <td class="ps-4 font-monospace text-theme">${SES.escapeHtml(tk.taskCode)}</td>
+                    <td class="ps-4 font-monospace text-theme">${SES.escapeHtml(tk.caseNo || '-')}</td>
+                    <td class="text-theme">${SES.escapeHtml(tk.engineerName || '-')}</td>
+                    <td class="font-monospace text-theme">${SES.escapeHtml(tk.taskCode)}</td>
                     <td class="text-theme fw-bold">${SES.escapeHtml(tk.taskName)}</td>
                     <td class="text-muted small">${SES.escapeHtml(tk.dueDate || '-')}</td>
                     <td>${isBlocking}</td>
@@ -385,7 +387,7 @@ SES.lifecycle = {
 
             html += `
                 <tr>
-                    <td class="ps-4 text-muted">${t.stepOrder || '-'}</td>
+                    <td class="ps-4 text-muted">${t.stepOrder == null ? '-' : t.stepOrder}</td>
                     <td>
                         <div class="fw-bold text-theme">${SES.escapeHtml(t.taskName)}</div>
                         <div class="font-monospace text-muted small">${SES.escapeHtml(t.taskCode)}</div>
@@ -423,6 +425,38 @@ SES.lifecycle = {
         return `<button type="button" class="btn btn-sm ${task.status === 'IN_PROGRESS' ? 'btn-success' : 'btn-outline-secondary'}" onclick="SES.lifecycleDual.open(this)" data-task-id="${SES.escapeHtml(String(task.id))}" data-task-name="${SES.escapeHtml(task.taskName || '')}"><i class="bi bi-people me-1"></i>${SES.escapeHtml(label)}</button>`;
     },
 
+    /** イベント台帳の表示名（#349。内部コード・内部IDをそのまま出さない。未知のcodeはcodeへfallback）。 */
+    eventLabel: function(prefix, code) {
+        if (!code || code === 'null' || code === '-') return '-';
+        return SES.i18n.t(prefix + code, code);
+    },
+
+    /** イベント詳細JSONを項目名付きの読める形にする（内部IDだけの項目は出さない）。 */
+    eventDetailsLabel: function(detailsJson) {
+        if (!detailsJson) return '-';
+        let details;
+        try {
+            details = JSON.parse(detailsJson);
+        } catch (e) {
+            // 壊れたJSON（legacy行）を生のまま出すと、隠蔽項目（内部ID等）まで漏れるため出さない
+            return '-';
+        }
+        if (!details || typeof details !== 'object' || Array.isArray(details)) return '-';
+        const hiddenKeys = ['approvalRequestId', 'submissionId', 'confirmationId'];
+        const parts = [];
+        Object.keys(details).forEach(key => {
+            if (hiddenKeys.includes(key)) return;
+            const label = SES.i18n.t('lifecycle.event.detail.' + key, key);
+            const value = details[key];
+            if (value === true) {
+                parts.push(label);
+            } else if (typeof value === 'string' || typeof value === 'number') {
+                if (value !== '') parts.push(label + ': ' + value);
+            }
+        });
+        return parts.length > 0 ? parts.join(' / ') : '-';
+    },
+
     renderEvents: function(events) {
         const tbody = document.getElementById('eventsTableBody');
         if (!tbody) return;
@@ -434,18 +468,28 @@ SES.lifecycle = {
         let html = '';
         events.forEach(e => {
             const time = e.occurredAt ? e.occurredAt.replace('T', ' ').substring(0, 19) : '-';
-            const actorType = e.actorType || 'LEGACY_UNRESOLVED';
-            const confirmationSource = e.confirmationSource || 'LEGACY_UNRESOLVED';
-            const actor = `${SES.escapeHtml(actorType)} / ${SES.escapeHtml(confirmationSource)}${e.actorUserId ? ' (User#' + e.actorUserId + ')' : ''}`;
-            const transition = (e.beforeState || e.afterState) ? `${e.beforeState || '-'} → <strong class="text-theme">${e.afterState || '-'}</strong>` : '-';
+            const actorName = e.actorName
+                ? e.actorName + (e.actorRoleSnapshot ? '（' + e.actorRoleSnapshot + '）' : '')
+                : this.eventLabel('lifecycle.event.actorType.', e.actorType || 'LEGACY_UNRESOLVED');
+            const actor = SES.escapeHtml(actorName) + ' / '
+                + SES.escapeHtml(this.eventLabel('lifecycle.event.source.', e.confirmationSource || 'LEGACY_UNRESOLVED'));
+            // 担当変更の前後値は内部IDのため、labelが無ければ生ID・"null"を出さず「-」にする
+            const reassigned = e.eventType === 'TASK_REASSIGNED';
+            const before = e.beforeStateLabel || (reassigned ? '-' : this.eventLabel('lifecycle.event.state.', e.beforeState));
+            const after = e.afterStateLabel || (reassigned ? '-' : this.eventLabel('lifecycle.event.state.', e.afterState));
+            const transition = (e.beforeState || e.afterState || e.beforeStateLabel || e.afterStateLabel)
+                ? SES.escapeHtml(before) + ' → <strong class="text-theme">' + SES.escapeHtml(after) + '</strong>'
+                : '-';
+            const taskName = e.taskName
+                ? '<div class="text-muted small">' + SES.escapeHtml(e.taskName) + '</div>' : '';
 
             html += `
                 <tr>
                     <td class="ps-4 text-muted font-monospace small">${time}</td>
-                    <td><span class="badge bg-tertiary border border-theme text-theme">${SES.escapeHtml(e.eventType)}</span></td>
+                    <td><span class="badge bg-tertiary border border-theme text-theme">${SES.escapeHtml(this.eventLabel('lifecycle.event.type.', e.eventType))}</span>${taskName}</td>
                     <td class="text-theme small">${actor}</td>
                     <td class="small">${transition}</td>
-                    <td class="pe-4 text-muted font-monospace small">${SES.escapeHtml(e.detailsJson || '-')}</td>
+                    <td class="pe-4 text-muted small">${SES.escapeHtml(this.eventDetailsLabel(e.detailsJson))}</td>
                 </tr>
             `;
         });
@@ -530,6 +574,7 @@ SES.lifecycle = {
             evidenceType = buttonOrTaskId.dataset.evidenceType;
         }
         document.getElementById('completeTaskId').value = taskId;
+        document.getElementById('completeEvidenceType').value = evidenceType || 'NONE';
         document.getElementById('completeComment').value = '';
         document.getElementById('completeDocumentId').value = '';
         this.resetEvidenceVersions();
@@ -593,6 +638,10 @@ SES.lifecycle = {
         const versionSelect = document.getElementById('completeDocumentVersionId');
         const versionId = versionSelect && !versionSelect.disabled ? versionSelect.value : '';
 
+        if (document.getElementById('completeEvidenceType').value === 'COMMENT' && !comment.trim()) {
+            SES.toast.warning(SES.i18n.t('lifecycle.complete.commentRequired'));
+            return;
+        }
         if (docId && !versionId) {
             SES.toast.warning('証跡にする版を選択してください');
             return;
@@ -618,8 +667,34 @@ SES.lifecycle = {
     openWaiveModal: function(taskId) {
         document.getElementById('waiveTaskId').value = taskId;
         document.getElementById('waiveReason').value = '';
+        document.getElementById('waiveRiskOwner').value = '';
+        document.getElementById('waiveRemedyDeadline').value = '';
         document.getElementById('waiveApprovalId').value = '';
         new bootstrap.Modal(document.getElementById('waiveTaskModal')).show();
+    },
+
+    /** 例外申請の作成（#350。対象タスクを指定して申請し、承認後に免除が適用される）。 */
+    submitWaiveExceptionRequest: async function() {
+        const taskId = document.getElementById('waiveTaskId').value;
+        const reason = document.getElementById('waiveReason').value.trim();
+        const riskOwner = document.getElementById('waiveRiskOwner').value.trim();
+        const remedyDeadline = document.getElementById('waiveRemedyDeadline').value;
+        if (!reason || !riskOwner || !remedyDeadline) {
+            SES.toast.warning(SES.i18n.t('lifecycle.waive.requestInputRequired'));
+            return;
+        }
+        try {
+            const created = await SES.api.post(
+                `/api/lifecycle/tasks/${encodeURIComponent(taskId)}/waive-exception-request`,
+                { reason: reason, riskOwner: riskOwner, remedyDeadline: remedyDeadline });
+            SES.toast.success(SES.i18n.t('lifecycle.waive.requestCreated')
+                + (created && created.requestNo ? '（' + created.requestNo + '）' : ''));
+            bootstrap.Modal.getInstance(document.getElementById('waiveTaskModal')).hide();
+            await this.loadDetail(this.currentCaseId);
+        } catch (e) {
+            console.error(e);
+            console.error(e.message || '例外申請の作成に失敗しました');
+        }
     },
 
     submitWaiveTask: async function() {
@@ -828,6 +903,12 @@ SES.lifecycle = {
         }
     },
 
+    /** テンプレート種別の表示名（#348。内部コードをそのまま出さない。未知のcodeはcodeへfallbackする）。 */
+    templateTypeLabel: function(templateType) {
+        const code = templateType || '';
+        return code ? SES.i18n.t('lifecycle.templateType.' + code, code) : '';
+    },
+
     renderTemplates: function(templates) {
         const tbody = document.getElementById('templatesTableBody');
         if (!tbody) return;
@@ -845,7 +926,7 @@ SES.lifecycle = {
             html += `
                 <tr>
                     <td class="ps-4 fw-bold text-theme">${SES.escapeHtml(tpl.name || '')}</td>
-                    <td><span class="badge bg-info text-dark">${SES.escapeHtml(tpl.templateType || '')}</span></td>
+                    <td><span class="badge bg-info text-dark">${SES.escapeHtml(this.templateTypeLabel(tpl.templateType))}</span></td>
                     <td class="font-monospace text-theme">v${tpl.versionNo}</td>
                     <td class="text-muted small">${SES.escapeHtml(tpl.validFrom || '-')}</td>
                     <td class="text-theme">${tpl.taskCount !== undefined ? tpl.taskCount : (tpl.tasks ? tpl.tasks.length : 0)}件</td>
@@ -924,15 +1005,19 @@ SES.lifecycle = {
                 <button type="button" class="btn btn-sm btn-outline-danger remove-template-task" title="タスクを削除" aria-label="タスクを削除"><i class="bi bi-trash"></i></button>
             </div>
             <div class="row g-2">
-                <div class="col-md-3"><label class="form-label small">コード</label><input class="form-control form-control-sm border-theme task-code" required></div>
-                <div class="col-md-5"><label class="form-label small">タスク名</label><input class="form-control form-control-sm border-theme task-name" required></div>
-                <div class="col-md-2"><label class="form-label small">期限（日）</label><input type="number" class="form-control form-control-sm border-theme task-due-days" min="0"></div>
+                <div class="col-md-3"><label class="form-label small">コード</label><input class="form-control form-control-sm border-theme task-code" maxlength="50" required pattern=".*\\S.*" title="空白だけでは入力できません"></div>
+                <div class="col-md-5"><label class="form-label small">タスク名</label><input class="form-control form-control-sm border-theme task-name" maxlength="100" required pattern=".*\\S.*" title="空白だけでは入力できません"></div>
+                <div class="col-md-2"><label class="form-label small">期限（日）</label><input type="number" class="form-control form-control-sm border-theme task-due-days" step="1" min="-365" max="365" title="基準日からの相対日数（負の値は基準日より前）"></div>
                 <div class="col-md-2"><label class="form-label small">並び順</label><input type="number" class="form-control form-control-sm border-theme task-sort-order" min="0"></div>
-                <div class="col-md-6"><label class="form-label small">説明</label><input class="form-control form-control-sm border-theme task-description"></div>
-                <div class="col-md-3"><label class="form-label small">担当ルール</label><input class="form-control form-control-sm border-theme task-assignee-rule" value="APPLICANT"></div>
-                <div class="col-md-3"><label class="form-label small">担当値</label><input class="form-control form-control-sm border-theme task-assignee-value"></div>
+                <div class="col-md-6"><label class="form-label small">説明</label><input class="form-control form-control-sm border-theme task-description" maxlength="2000"></div>
+                <div class="col-md-3"><label class="form-label small">担当ルール</label><select class="form-select form-select-sm border-theme task-assignee-rule"></select></div>
+                <div class="col-md-3"><label class="form-label small">担当値</label><input class="form-control form-control-sm border-theme task-assignee-value" maxlength="100"></div>
                 <div class="col-md-4"><label class="form-label small">証跡種別</label><select class="form-select form-select-sm border-theme task-evidence-type"><option value="NONE">なし</option><option value="COMMENT">コメント</option><option value="DOCUMENT_LINK">書類リンク</option></select></div>
                 <div class="col-md-8"><label class="form-label small">前提タスクコード（カンマ区切り）</label><input class="form-control form-control-sm border-theme task-predecessors"></div>
+                <div class="col-12">
+                    <label class="form-label small" data-target-employment-label>対象雇用形態</label>
+                    <div class="d-flex flex-wrap gap-3 task-target-employment-types"></div>
+                </div>
                 <div class="col-12 d-flex flex-wrap gap-3">
                     <label class="form-check"><input type="checkbox" class="form-check-input task-mandatory" checked> 必須</label>
                     <label class="form-check"><input type="checkbox" class="form-check-input task-blocking" checked> 阻害</label>
@@ -940,6 +1025,8 @@ SES.lifecycle = {
                 </div>
             </div>`;
         this.addDualEvidenceOption(row.querySelector('.task-evidence-type'), task.evidenceType);
+        this.addAssigneeRuleOptions(row.querySelector('.task-assignee-rule'), task.assigneeRule);
+        this.addTargetEmploymentTypeOptions(row, task.targetEmploymentTypes);
         const set = (selector, value) => { const element = row.querySelector(selector); if (element && value != null) element.value = value; };
         set('.task-code', task.taskCode || '');
         set('.task-name', task.taskName || '');
@@ -955,6 +1042,59 @@ SES.lifecycle = {
         row.querySelector('.task-engineer-visible').checked = task.isEngineerVisible == null || task.isEngineerVisible === 1;
         row.querySelector('.remove-template-task').addEventListener('click', () => row.remove());
         document.getElementById('templateTasks').appendChild(row);
+    },
+
+    /**
+     * 担当ルールは既知のルールだけを選択肢に出す（#343。自由入力で存在しないルールを保存させない）。
+     * 既存の未知の値（検査より前の定義）は、改定で黙って別のルールへ変わらないよう「不明なルール」として残す。
+     * そのまま保存するとサーバーが400を返すため、正しいルールへ選び直す必要がある。
+     */
+    addAssigneeRuleOptions: function(select, currentValue) {
+        if (!select) return;
+        const rules = ['APPLICANT', 'ROLE', 'SPECIFIC_USER', 'ORGANIZATION_MANAGER', 'PRIMARY_SALES', 'ENGINEER_SELF'];
+        rules.forEach(rule => {
+            const option = document.createElement('option');
+            option.value = rule;
+            option.textContent = SES.i18n.t('lifecycle.assigneeRule.' + rule, rule);
+            select.appendChild(option);
+        });
+        if (currentValue && !rules.includes(currentValue)) {
+            const option = document.createElement('option');
+            option.value = currentValue;
+            option.textContent = SES.i18n.t('lifecycle.assigneeRule.unknown', currentValue);
+            select.appendChild(option);
+        }
+    },
+
+    /**
+     * 対象雇用形態（正社員・契約社員・BP）の複数選択欄を作る（#352）。未選択は全形態（nullで送る）。
+     * 既存の未知の値は、改定で黙って消えないよう選択済みのまま残す（そのまま保存するとサーバーが400を返す）。
+     */
+    addTargetEmploymentTypeOptions: function(row, currentValue) {
+        const container = row.querySelector('.task-target-employment-types');
+        if (!container) return;
+        const label = row.querySelector('[data-target-employment-label]');
+        if (label) label.textContent = SES.i18n.t('lifecycle.template.targetEmploymentTypes', '対象雇用形態（未選択の場合は全形態）');
+        const known = [
+            { value: '正社員', labelKey: 'enum.employmentType.regular' },
+            { value: '契約社員', labelKey: 'enum.employmentType.contract' },
+            { value: 'BP', labelKey: 'enum.employmentType.bp' }
+        ];
+        const selected = (currentValue || '').split(',').map(value => value.trim()).filter(Boolean);
+        const values = known.map(item => item.value).concat(selected.filter(value => !known.some(item => item.value === value)));
+        values.forEach(value => {
+            const item = known.find(entry => entry.value === value);
+            const wrapper = document.createElement('label');
+            wrapper.className = 'form-check';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'form-check-input task-employment-type';
+            checkbox.value = value;
+            checkbox.checked = selected.includes(value);
+            wrapper.appendChild(checkbox);
+            wrapper.appendChild(document.createTextNode(' ' + (item ? SES.i18n.t(item.labelKey, value) : value)));
+            container.appendChild(wrapper);
+        });
     },
 
     /**
@@ -996,6 +1136,7 @@ SES.lifecycle = {
             isBlocking: row.querySelector('.task-blocking').checked ? 1 : 0,
             evidenceType: row.querySelector('.task-evidence-type').value,
             isEngineerVisible: row.querySelector('.task-engineer-visible').checked ? 1 : 0,
+            targetEmploymentTypes: Array.from(row.querySelectorAll('.task-employment-type:checked')).map(checkbox => checkbox.value).join(',') || null,
             sortOrder: Number(row.querySelector('.task-sort-order').value || ((index + 1) * 10)),
             predecessorTaskCodes: row.querySelector('.task-predecessors').value.split(',').map(value => value.trim()).filter(Boolean)
         }));

@@ -264,7 +264,7 @@ class LifecycleDomainServiceTest {
         // Assert invalidDateOrder for createTemplate
         LifecycleTemplateDto invalidTpl = LifecycleTemplateDto.builder()
                 .templateType("JOIN").name("Bad").validFrom(LocalDate.now().plusDays(10)).validTo(LocalDate.now())
-                .tasks(List.of(LifecycleTemplateTaskDto.builder().taskCode("B").taskName("B").assigneeRule("HR").sortOrder(10).build())).build();
+                .tasks(List.of(LifecycleTemplateTaskDto.builder().taskCode("B").taskName("B").assigneeRule("ROLE").assigneeRuleValue("HR").sortOrder(10).build())).build();
         assertThrows(BusinessException.class, () -> templateService.createTemplate(invalidTpl, adminUser.getId()));
 
         // 案件を起票 (v1で起票される)
@@ -452,6 +452,119 @@ class LifecycleDomainServiceTest {
                         .build(), adminUser.getId()));
         assertEquals(400, template.getCode());
         assertEquals("error.lifecycle.invalidLifecycleType", template.getMessageKey());
+    }
+
+    @Test
+    @DisplayName("#346: 証跡種別コメントのタスクは完了コメント空・空白だけでは完了できない")
+    void commentEvidenceTaskRequiresCompletionComment() {
+        LifecycleTemplateDto tpl = LifecycleTemplateDto.builder()
+                .templateType("TRANSFER")
+                .name("所属異動コメント証跡フロー")
+                .validFrom(LocalDate.now().minusDays(1))
+                .tasks(List.of(LifecycleTemplateTaskDto.builder()
+                        .taskCode("C1_COMMENT")
+                        .taskName("異動先確認コメント")
+                        .assigneeRule("APPLICANT")
+                        .evidenceType("COMMENT")
+                        .isMandatory(1)
+                        .isBlocking(1)
+                        .sortOrder(10)
+                        .build()))
+                .build();
+        LifecycleTemplateDto created = templateService.createTemplate(tpl, adminUser.getId());
+        LifecycleCaseDto caseDto = caseService.createCase(adminUser.getId(), CreateLifecycleCaseCommand.builder()
+                .engineerId(testEngineer.getId())
+                .lifecycleType("TRANSFER")
+                .templateId(created.getId())
+                .anchorDate(LocalDate.now())
+                .build());
+        LifecycleTaskDto task = caseDto.getTasks().get(0);
+        assertEquals("IN_PROGRESS", task.getStatus());
+
+        BusinessException empty = assertThrows(BusinessException.class,
+                () -> taskService.completeTask(task.getId(), adminUser.getId(),
+                        CompleteLifecycleTaskCommand.builder().build()));
+        assertEquals("error.lifecycle.evidenceCommentRequired", empty.getMessageKey());
+        BusinessException blank = assertThrows(BusinessException.class,
+                () -> taskService.completeTask(task.getId(), adminUser.getId(),
+                        CompleteLifecycleTaskCommand.builder().completionComment("   ").build()));
+        assertEquals("error.lifecycle.evidenceCommentRequired", blank.getMessageKey());
+        assertEquals("IN_PROGRESS", taskMapper.selectById(task.getId()).getStatus());
+
+        taskService.completeTask(task.getId(), adminUser.getId(),
+                CompleteLifecycleTaskCommand.builder().completionComment("異動先と確認済み").build());
+        assertEquals("COMPLETED", taskMapper.selectById(task.getId()).getStatus());
+    }
+
+    @Test
+    @DisplayName("#347: タスクDTOにテンプレート定義の並び順（stepOrder）が載る")
+    void taskDtoCarriesTemplateStepOrder() {
+        LifecycleTemplateDto tpl = LifecycleTemplateDto.builder()
+                .templateType("TRANSFER")
+                .name("所属異動順序フロー")
+                .validFrom(LocalDate.now().minusDays(1))
+                .tasks(List.of(
+                        LifecycleTemplateTaskDto.builder().taskCode("S1").taskName("先行確認")
+                                .assigneeRule("APPLICANT").sortOrder(10).build(),
+                        LifecycleTemplateTaskDto.builder().taskCode("S2").taskName("後続確認")
+                                .assigneeRule("APPLICANT").sortOrder(20)
+                                .predecessorTaskCodes(List.of("S1")).build()))
+                .build();
+        LifecycleTemplateDto created = templateService.createTemplate(tpl, adminUser.getId());
+        LifecycleCaseDto caseDto = caseService.createCase(adminUser.getId(), CreateLifecycleCaseCommand.builder()
+                .engineerId(testEngineer.getId()).lifecycleType("TRANSFER")
+                .templateId(created.getId()).anchorDate(LocalDate.now()).build());
+
+        assertEquals(List.of(10, 20),
+                caseDto.getTasks().stream().map(LifecycleTaskDto::getStepOrder).toList());
+        assertEquals(List.of(10, 20),
+                taskService.getTasksByCaseId(caseDto.getId(), adminUser).stream()
+                        .map(LifecycleTaskDto::getStepOrder).toList());
+        assertTrue(taskService.getMyPendingTasks(adminUser).stream()
+                .filter(t -> caseDto.getId().equals(t.getCaseId()))
+                .allMatch(t -> t.getStepOrder() != null));
+    }
+
+    @Test
+    @DisplayName("#349: 担当変更イベントの状態遷移は内部IDではなく新旧担当者の氏名で返る")
+    void reassignedEventCarriesAssigneeNames() {
+        LifecycleTemplateDto tpl = LifecycleTemplateDto.builder()
+                .templateType("TRANSFER").name("所属異動担当変更フロー")
+                .validFrom(LocalDate.now().minusDays(1))
+                .tasks(List.of(LifecycleTemplateTaskDto.builder().taskCode("R1").taskName("異動手続き")
+                        .assigneeRule("APPLICANT").sortOrder(10).build()))
+                .build();
+        LifecycleTemplateDto created = templateService.createTemplate(tpl, adminUser.getId());
+        LifecycleCaseDto caseDto = caseService.createCase(adminUser.getId(), CreateLifecycleCaseCommand.builder()
+                .engineerId(testEngineer.getId()).lifecycleType("TRANSFER")
+                .templateId(created.getId()).anchorDate(LocalDate.now()).build());
+        taskService.reassignTask(caseDto.getTasks().get(0).getId(), hrUser.getId(), adminUser.getId(), "担当交代");
+
+        LifecycleEventDto event = caseService.getCaseDetail(caseDto.getId(), adminUser).getEvents().stream()
+                .filter(e -> "TASK_REASSIGNED".equals(e.getEventType())).findFirst().orElseThrow();
+        assertEquals("管理者一郎", event.getBeforeStateLabel());
+        assertEquals("人事花子", event.getAfterStateLabel());
+        assertEquals("管理者一郎", event.getActorName());
+    }
+
+    @Test
+    @DisplayName("#351: 自担当タスクに案件番号と対象要員名が載る")
+    void myPendingTasksCarryCaseNoAndEngineerName() {
+        LifecycleTemplateDto tpl = LifecycleTemplateDto.builder()
+                .templateType("TRANSFER").name("所属異動自担当フロー")
+                .validFrom(LocalDate.now().minusDays(1))
+                .tasks(List.of(LifecycleTemplateTaskDto.builder().taskCode("M1").taskName("異動確認")
+                        .assigneeRule("APPLICANT").sortOrder(10).build()))
+                .build();
+        LifecycleTemplateDto created = templateService.createTemplate(tpl, adminUser.getId());
+        LifecycleCaseDto caseDto = caseService.createCase(adminUser.getId(), CreateLifecycleCaseCommand.builder()
+                .engineerId(testEngineer.getId()).lifecycleType("TRANSFER")
+                .templateId(created.getId()).anchorDate(LocalDate.now()).build());
+
+        LifecycleTaskDto mine = taskService.getMyPendingTasks(adminUser).stream()
+                .filter(t -> caseDto.getId().equals(t.getCaseId())).findFirst().orElseThrow();
+        assertEquals(caseDto.getCaseNo(), mine.getCaseNo());
+        assertEquals(testEngineer.getFullName(), mine.getEngineerName());
     }
 
     @Test

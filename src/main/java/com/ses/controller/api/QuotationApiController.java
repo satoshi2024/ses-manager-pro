@@ -39,6 +39,9 @@ public class QuotationApiController {
     @Autowired
     private com.ses.service.security.DataScopeService dataScopeService;
 
+    @Autowired
+    private com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
+
     @GetMapping
     public ApiResult<?> list(@RequestParam(defaultValue = "1") long current,
                              @RequestParam(defaultValue = "10") long size,
@@ -86,6 +89,13 @@ public class QuotationApiController {
             dtoList.forEach(dto -> dto.setCustomerName(customerMap.get(dto.getCustomerId())));
         }
         
+        // 承認待ちフラグを一覧分まとめて付ける（#325。行ごとの照会にしない）。
+        if (!dtoList.isEmpty()) {
+            java.util.Set<Long> pendingIds = new java.util.HashSet<>(approvalRequestMapper.selectPendingTargetIds(
+                    com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), "QUOTATION",
+                    dtoList.stream().map(com.ses.dto.quotation.QuotationListDto::getId).toList()));
+            dtoList.forEach(dto -> dto.setApprovalPending(pendingIds.contains(dto.getId())));
+        }
         Page<com.ses.dto.quotation.QuotationListDto> dtoPage = new Page<>(pageResult.getCurrent(), pageResult.getSize(), pageResult.getTotal());
         dtoPage.setRecords(dtoList);
         return ApiResult.success(dtoPage);
@@ -108,7 +118,12 @@ public class QuotationApiController {
 
     @GetMapping("/{id}")
     public ApiResult<?> get(@PathVariable Long id) {
-        return ApiResult.success(getVisibleQuotationOr404(id));
+        Quotation q = getVisibleQuotationOr404(id);
+        com.ses.dto.quotation.QuotationListDto dto = new com.ses.dto.quotation.QuotationListDto();
+        org.springframework.beans.BeanUtils.copyProperties(q, dto);
+        dto.setApprovalPending(approvalRequestMapper.countPendingByTarget(
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), "QUOTATION", id) > 0);
+        return ApiResult.success(dto);
     }
 
     /** payload が参照する顧客・案件・要員が担当スコープ内であることを検証する（R3R-32）。 */

@@ -157,6 +157,7 @@
                 <form id="completeTaskForm" onsubmit="event.preventDefault(); SES.lifecycle.submitCompleteTask();">
                     <div class="modal-body">
                         <input type="hidden" id="completeTaskId">
+                        <input type="hidden" id="completeEvidenceType">
                         <div class="mb-3">
                             <label class="form-label text-light">完了コメント・確認メモ</label>
                             <textarea class="form-control bg-dark border-secondary text-light" id="completeComment" rows="3" placeholder="確認内容や連絡事項"></textarea>
@@ -203,7 +204,22 @@
                             <textarea class="form-control bg-dark border-secondary text-light" id="waiveReason" rows="3" required placeholder="業務上または顧客都合による免除根拠を入力"></textarea>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-light">承認申請ID (Approval Request ID)</label>
+                            <label class="form-label text-light" for="waiveRiskOwner" th:text="#{lifecycle.waive.riskOwner}">リスク所有者</label>
+                            <input type="text" class="form-control bg-dark border-secondary text-light" id="waiveRiskOwner"
+                                   th:placeholder="#{lifecycle.waive.riskOwnerPlaceholder}" placeholder="免除に伴うリスクを引き受ける担当・部署">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-light" for="waiveRemedyDeadline" th:text="#{lifecycle.waive.remedyDeadline}">是正完了期限</label>
+                            <input type="date" class="form-control bg-dark border-secondary text-light" id="waiveRemedyDeadline">
+                        </div>
+                        <div class="mb-3">
+                            <button type="button" class="btn btn-outline-warning w-100" onclick="SES.lifecycle.submitWaiveExceptionRequest()">
+                                <i class="bi bi-send me-1"></i><th:block th:text="#{lifecycle.waive.requestButton}">例外申請を作成</th:block>
+                            </button>
+                            <div class="form-text text-muted" th:text="#{lifecycle.waive.requestHelp}">免除には承認済みの例外申請が必要です。</div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-light">承認申請ID</label>
                             <input type="number" class="form-control bg-dark border-secondary text-light" id="waiveApprovalId" placeholder="承認連携時の申請ID (任意)">
                         </div>
                     </div>

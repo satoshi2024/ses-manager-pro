@@ -37,6 +37,19 @@ class QuotationApiControllerTest {
     @MockitoBean
     private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
 
+    @MockitoBean
+    private com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setTenant() {
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearTenant() {
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
+    }
+
     @Test
     @WithMockUser
     void list_returnsOk() throws Exception {
@@ -83,5 +96,19 @@ class QuotationApiControllerTest {
         verify(approvalTargetAdapterRegistry).request(eq("quotation.accept"), eq("QUOTATION"), eq(3L),
                 argThat(command -> Boolean.TRUE.equals(command.get("createDraft"))
                         && "createDraft".equals(command.get("operation"))));
+    }
+
+    @Test
+    @WithMockUser
+    void detail_承認待ちフラグを返す() throws Exception {
+        // #325: 画面が編集操作を止められるよう詳細にもapprovalPendingを載せる。
+        Quotation q = new Quotation();
+        q.setId(9L);
+        q.setStatus("下書き");
+        when(quotationService.getById(9L)).thenReturn(q);
+        when(approvalRequestMapper.countPendingByTarget("default", "QUOTATION", 9L)).thenReturn(1);
+        mockMvc.perform(get("/api/quotations/9"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.approvalPending").value(true));
     }
 }

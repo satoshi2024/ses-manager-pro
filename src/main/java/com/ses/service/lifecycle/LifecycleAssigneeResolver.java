@@ -73,6 +73,13 @@ public class LifecycleAssigneeResolver {
 
         if (rule == null) {
             rule = "APPLICANT";
+        } else {
+            // 保存済みの表記揺れは正規化し、未知のルールは起票者へ黙って割り当てず400にする（#343）。
+            // テンプレート保存時にも同じ許可値一覧で検査するが、検査より前の既存定義が残っている場合の防御。
+            rule = rule.strip().toUpperCase(java.util.Locale.ROOT);
+            if (!com.ses.service.lifecycle.impl.LifecycleTemplateServiceImpl.ASSIGNEE_RULES.contains(rule)) {
+                throw BusinessException.of(400, "error.lifecycle.invalidAssigneeRule", "担当ルールが不正です");
+            }
         }
 
         ResolvedAssignee resolved = null;
@@ -184,7 +191,6 @@ public class LifecycleAssigneeResolver {
                 break;
 
             case "APPLICANT":
-            default:
                 if (applicantUserId != null) {
                     SysUser appUser = sysUserMapper.selectByIdAndTenant(applicantUserId, tenantId);
                     if (appUser != null && appUser.getStatus() != null && appUser.getStatus() == 1) {

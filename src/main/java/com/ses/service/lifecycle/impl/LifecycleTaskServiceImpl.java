@@ -11,6 +11,7 @@ import com.ses.dto.lifecycle.LifecycleTaskDto;
 import com.ses.entity.*;
 import com.ses.mapper.*;
 import com.ses.service.DocumentService;
+import com.ses.service.lifecycle.LifecycleEventDetailsJson;
 import com.ses.service.lifecycle.LifecycleScopeService;
 import com.ses.service.lifecycle.LifecycleTaskService;
 import com.ses.service.security.epoch.ActorShareLock;
@@ -41,6 +42,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
 
     private final LifecycleTaskMapper taskMapper;
     private final LifecycleTaskDepMapper taskDepMapper;
+    private final LifecycleTemplateTaskMapper templateTaskMapper;
     private final LifecycleCaseMapper caseMapper;
     private final LifecycleEvidenceLinkMapper evidenceLinkMapper;
     private final LifecycleEventMapper eventMapper;
@@ -114,7 +116,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         Engineer engineer = findEngineerInTenant(lcCase, tenantId);
         scopeService.assertCanEditTask(user, task, lcCase, engineer);
 
-        if ("DUAL_CONFIRMATION".equals(task.getEvidenceType())) {
+        if (isEvidenceType(task, "DUAL_CONFIRMATION")) {
             throw BusinessException.of(409, "error.lifecycle.invalidStateTransition");
         }
 
@@ -134,8 +136,15 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         // 先行タスクがすべて完了しているかチェック
         assertPredecessorsCompleted(task, lcCase.getId(), tenantId);
 
+        // COMMENT の証跡強制（#346。証跡としてコメントを求める設定なのに空で完了できてはいけない）。
+        // legacy行の小文字・前後空白（例: " comment "）でもすり抜けないよう正規化して判定する。
+        if (isEvidenceType(task, "COMMENT")
+                && (cmd == null || cmd.getCompletionComment() == null || cmd.getCompletionComment().isBlank())) {
+            throw BusinessException.of(400, "error.lifecycle.evidenceCommentRequired", "証跡コメントの入力が必須です");
+        }
+
         // DOCUMENT_LINK の証跡強制
-        if ("DOCUMENT_LINK".equals(task.getEvidenceType())) {
+        if (isEvidenceType(task, "DOCUMENT_LINK")) {
             if (cmd == null || cmd.getDocumentId() == null) {
                 if (task.getIsMandatory() != null && task.getIsMandatory() == 1) {
                     throw BusinessException.of(400, "error.lifecycle.evidenceDocumentRequired", "証跡文書の添付が必須です");
@@ -183,7 +192,8 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .confirmationSource(eventConfirmationSource(userId, user))
                 .beforeState(before)
                 .afterState("COMPLETED")
-                .detailsJson(cmd != null && cmd.getCompletionComment() != null ? "{\"comment\":\"" + cmd.getCompletionComment().replace("\"", "\\\"") + "\"}" : null)
+                .detailsJson(cmd != null && cmd.getCompletionComment() != null
+                        ? LifecycleEventDetailsJson.of("comment", cmd.getCompletionComment()) : null)
                 .occurredAt(LocalDateTime.now())
                 .build());
 
@@ -247,12 +257,38 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .confirmationSource(eventConfirmationSource(userId, user))
                 .beforeState(before)
                 .afterState("WAIVED")
-                .detailsJson("{\"approvalRequestId\":" + approvalRequestId + ",\"reason\":\"" + (reason != null ? reason.replace("\"", "\\\"") : "") + "\"}")
+                .detailsJson(LifecycleEventDetailsJson.of(java.util.Map.of(
+                        "approvalRequestId", approvalRequestId, "reason", reason != null ? reason : "")))
                 .occurredAt(LocalDateTime.now())
                 .build());
 
         // 後続タスクの自動昇格判定
         promoteEligibleSuccessors(lcCase, taskId, userId, tenantId);
+    }
+
+    @Override
+    public void assertCanRequestWaiveException(Long taskId, Long userId) {
+        SysUser user = requireActor(userId);
+        String tenantId = scopeService.requireTenant(user);
+        LifecycleTask task = taskMapper.selectByIdAndTenant(taskId, tenantId);
+        if (task == null) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        LifecycleCase lcCase = caseMapper.selectByIdAndTenant(task.getCaseId(), tenantId);
+        if (lcCase == null) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        Engineer engineer = findEngineerInTenant(lcCase, tenantId);
+        scopeService.assertCanEditTask(user, task, lcCase, engineer);
+        if (!"ACTIVE".equals(lcCase.getStatus())) {
+            throw BusinessException.of(400, "error.lifecycle.caseNotActive", "進行中の案件のみ例外申請が可能です");
+        }
+        if ("WAIVED".equals(task.getStatus())) {
+            throw BusinessException.of(400, "error.lifecycle.taskAlreadyWaived", "既に免除されたタスクです");
+        }
+        if ("COMPLETED".equals(task.getStatus())) {
+            throw BusinessException.of(400, "error.lifecycle.invalidStateTransition", "完了済みのタスクは免除できません");
+        }
     }
 
     /**
@@ -312,11 +348,23 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .actorRoleSnapshot(actor != null && actor.getRole() != null ? actor.getRole() : "SYSTEM")
                 .actorType(eventActorType(actorUserId, actor))
                 .confirmationSource(eventConfirmationSource(actorUserId, actor))
-                .beforeState(String.valueOf(oldAssigneeId))
-                .afterState(String.valueOf(newAssigneeUserId))
-                .detailsJson("{\"reason\":\"" + (reason != null ? reason : "") + "\"}")
+                // 旧担当が未割当（null）なら文字列 "null" ではなく「-」で保存する（#349。画面に null・生IDを出さない）
+                .beforeState(oldAssigneeId != null ? String.valueOf(oldAssigneeId) : "-")
+                .afterState(newAssigneeUserId != null ? String.valueOf(newAssigneeUserId) : "-")
+                .detailsJson(LifecycleEventDetailsJson.of("reason", reason))
                 .occurredAt(LocalDateTime.now())
                 .build());
+    }
+
+    /** 順序列（#347）: 案件が参照する版のテンプレート定義の並び順をタスクコードで引く。 */
+    private Map<String, Integer> stepOrderByTaskCode(Long templateId) {
+        if (templateId == null) {
+            return Map.of();
+        }
+        return templateTaskMapper.selectByTemplateId(templateId).stream()
+                .filter(t -> t.getSortOrder() != null)
+                .collect(Collectors.toMap(LifecycleTemplateTask::getTaskCode, LifecycleTemplateTask::getSortOrder,
+                        (left, right) -> left));
     }
 
     @Override
@@ -345,6 +393,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         }
 
         Map<Long, LifecycleTask> taskMapById = allTasks.stream().collect(Collectors.toMap(LifecycleTask::getId, t -> t));
+        Map<String, Integer> stepOrderByTaskCode = stepOrderByTaskCode(lcCase.getTemplateId());
         LocalDate today = LocalDate.now();
 
         return allTasks.stream()
@@ -364,6 +413,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                             .caseId(task.getCaseId())
                             .taskCode(task.getTaskCode())
                             .taskName(task.getTaskName())
+                            .stepOrder(stepOrderByTaskCode.get(task.getTaskCode()))
                             .description(task.getDescription())
                             .dueDate(task.getDueDate())
                             .assigneeUserId(task.getAssigneeUserId())
@@ -414,6 +464,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .caseId(task.getCaseId())
                 .taskCode(task.getTaskCode())
                 .taskName(task.getTaskName())
+                .stepOrder(stepOrderByTaskCode(lcCase.getTemplateId()).get(task.getTaskCode()))
                 .description(task.getDescription())
                 .dueDate(task.getDueDate())
                 .assigneeUserId(task.getAssigneeUserId())
@@ -440,20 +491,31 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         String tenantId = scopeService.requireTenant(currentUser);
         List<LifecycleTask> tasks = taskMapper.selectMyPendingByTenant(tenantId, currentUser.getId(), currentUser.getRole());
 
-        // 本人可視性チェック
+        // 本人可視性チェック（案件は順序列の解決にも使うため保持する）
+        Map<Long, LifecycleCase> caseById = new HashMap<>();
+        Map<Long, Map<String, Integer>> stepOrderByTemplateId = new HashMap<>();
+        Map<Long, String> engineerNameByCaseId = new HashMap<>();
         return tasks.stream()
                 .filter(t -> {
-                    LifecycleCase lcCase = caseMapper.selectByIdAndTenant(t.getCaseId(), tenantId);
+                    LifecycleCase lcCase = caseById.computeIfAbsent(t.getCaseId(),
+                            caseId -> caseMapper.selectByIdAndTenant(caseId, tenantId));
                     if (lcCase == null) return false;
                     Engineer engineer = findEngineerInTenant(lcCase, tenantId);
+                    engineerNameByCaseId.putIfAbsent(lcCase.getId(),
+                            engineer != null ? engineer.getFullName() : null);
                     return scopeService.canViewCase(currentUser, lcCase, engineer)
                             && scopeService.isTaskVisibleToUser(currentUser, t);
                 })
                 .map(t -> LifecycleTaskDto.builder()
                         .id(t.getId())
                         .caseId(t.getCaseId())
+                        .caseNo(caseById.get(t.getCaseId()).getCaseNo())
+                        .engineerName(engineerNameByCaseId.get(t.getCaseId()))
                         .taskCode(t.getTaskCode())
                         .taskName(t.getTaskName())
+                        .stepOrder(stepOrderByTemplateId
+                                .computeIfAbsent(caseById.get(t.getCaseId()).getTemplateId(), this::stepOrderByTaskCode)
+                                .get(t.getTaskCode()))
                         .description(t.getDescription())
                         .dueDate(t.getDueDate())
                         .assigneeUserId(t.getAssigneeUserId())
@@ -499,7 +561,6 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         }
 
         // 訂正はイベント追記INSERTのみ（タスクのステータスは変更しない）
-        String noteEscaped = correctionNote.replace("\"", "\\\"");
         eventMapper.insert(LifecycleEvent.builder()
                 .caseId(task.getCaseId())
                 .taskId(taskId)
@@ -510,7 +571,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .confirmationSource(eventConfirmationSource(actorUserId, actor))
                 .beforeState(task.getStatus())
                 .afterState(task.getStatus()) // ステータスは変更なし
-                .detailsJson("{\"correctionNote\":\"" + noteEscaped + "\"}")
+                .detailsJson(LifecycleEventDetailsJson.of("correctionNote", correctionNote))
                 .occurredAt(LocalDateTime.now())
                 .build());
 
@@ -758,6 +819,11 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         } catch (BusinessException denied) {
             throw BusinessException.of(notFoundStatus, "error.document.notFound");
         }
+    }
+
+    /** 証跡種別の判定。保存時は正規化済みだが、legacy行の大小文字・前後空白の揺れでも強制をすり抜けさせない。 */
+    private static boolean isEvidenceType(LifecycleTask task, String expected) {
+        return task.getEvidenceType() != null && expected.equalsIgnoreCase(task.getEvidenceType().strip());
     }
 
     private record LockedTask(LifecycleCase lcCase, LifecycleTask task) {

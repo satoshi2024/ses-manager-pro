@@ -1,8 +1,10 @@
 package com.ses.controller.api;
 
 import com.ses.common.result.ApiResult;
+import com.ses.dto.mail.EmailTemplateSaveDto;
 import com.ses.entity.EmailTemplate;
 import com.ses.service.EmailTemplateService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -40,7 +42,9 @@ public class EmailTemplateApiController {
      * テンプレートを作成する
      */
     @PostMapping
-    public ApiResult<Boolean> createTemplate(@RequestBody EmailTemplate emailTemplate) {
+    public ApiResult<Boolean> createTemplate(@Valid @RequestBody EmailTemplateSaveDto dto) {
+        EmailTemplate emailTemplate = new EmailTemplate();
+        org.springframework.beans.BeanUtils.copyProperties(dto, emailTemplate);
         com.ses.common.util.EntityProtectUtil.protectForCreate(emailTemplate);
         return ApiResult.success(emailTemplateService.save(emailTemplate));
     }
@@ -49,7 +53,9 @@ public class EmailTemplateApiController {
      * テンプレートを更新する
      */
     @PutMapping("/{id}")
-    public ApiResult<Boolean> updateTemplate(@PathVariable Long id, @RequestBody EmailTemplate emailTemplate) {
+    public ApiResult<Boolean> updateTemplate(@PathVariable Long id, @Valid @RequestBody EmailTemplateSaveDto dto) {
+        EmailTemplate emailTemplate = new EmailTemplate();
+        org.springframework.beans.BeanUtils.copyProperties(dto, emailTemplate);
         emailTemplate.setId(id);
         boolean success = emailTemplateService.updateById(emailTemplate);
         if (!success) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");

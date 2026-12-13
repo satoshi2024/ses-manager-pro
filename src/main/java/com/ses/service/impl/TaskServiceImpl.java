@@ -41,10 +41,10 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     public Task createTask(Task task, Long requesterUserId) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         if (!StringUtils.hasText(task.getTitle())) {
-            throw new BusinessException(400, "タスク件名は必須です");
+            throw BusinessException.of(400, "error.task.titleRequired");
         }
         if (task.getAssigneeUserId() == null) {
-            throw new BusinessException(400, "担当者は必須です");
+            throw BusinessException.of(400, "error.task.assigneeRequired");
         }
         task.setRequesterUserId(requesterUserId);
         task.setTenantId(tenantId);
@@ -71,7 +71,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         Task task = getOne(new LambdaQueryWrapper<Task>()
                 .eq(Task::getId, taskId).eq(Task::getTenantId, tenantId));
         if (task == null) {
-            throw new BusinessException(404, "タスクが見つかりません: " + taskId);
+            throw BusinessException.of(404, "error.task.notFound", taskId);
         }
         assertTaskOwnerOrAdmin(task, operatorUserId);
 
@@ -79,17 +79,17 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
 
         // 終端状態からの遷移（再オープン）を禁止
         if (TERMINAL_STATUSES.contains(currentStatus)) {
-            throw new BusinessException(400, "完了または取消済みのタスクは再オープンできません (現在の状態: " + currentStatus + ")");
+            throw BusinessException.of(400, "error.task.reopenForbidden");
         }
 
         // 許可される遷移チェック
         if (STATUS_NOT_STARTED.equals(currentStatus)) {
             if (!STATUS_IN_PROGRESS.equals(newStatus) && !STATUS_CANCELLED.equals(newStatus)) {
-                throw new BusinessException(400, "未着手からは進行中または取消へのみ遷移可能です");
+                throw BusinessException.of(400, "error.task.transitionFromNotStarted");
             }
         } else if (STATUS_IN_PROGRESS.equals(currentStatus)) {
             if (!STATUS_COMPLETED.equals(newStatus) && !STATUS_CANCELLED.equals(newStatus)) {
-                throw new BusinessException(400, "進行中からは完了または取消へのみ遷移可能です");
+                throw BusinessException.of(400, "error.task.transitionFromInProgress");
             }
         }
 
@@ -100,7 +100,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
 
         boolean updated = updateById(task);
         if (!updated) {
-            throw new BusinessException(409, "タスクの更新に失敗しました（同時更新の可能性があります）");
+            throw BusinessException.of(409, "error.task.updateConflict");
         }
 
         // R2.4: 完了/ステータス変更時に通知を発行
@@ -123,16 +123,35 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Task updateTaskDetails(Long taskId, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId) {
+        return updateTaskDetails(taskId, null, null, newAssigneeUserId, newDueDate, clearDueDate, newPriority, operatorUserId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Task updateTaskDetails(Long taskId, String newTitle, String newDescription, Long newAssigneeUserId, LocalDate newDueDate, Boolean clearDueDate, String newPriority, Long operatorUserId) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         Task task = getOne(new LambdaQueryWrapper<Task>()
                 .eq(Task::getId, taskId).eq(Task::getTenantId, tenantId));
         if (task == null) {
-            throw new BusinessException(404, "タスクが見つかりません: " + taskId);
+            throw BusinessException.of(404, "error.task.notFound", taskId);
         }
         assertTaskOwnerOrAdmin(task, operatorUserId);
 
         if (TERMINAL_STATUSES.contains(task.getStatus())) {
-            throw new BusinessException(400, "完了または取消済みのタスクは変更できません");
+            throw BusinessException.of(400, "error.task.terminalUpdateForbidden");
+        }
+
+        if (newTitle != null) {
+            if (!StringUtils.hasText(newTitle)) {
+                throw BusinessException.of(400, "error.task.titleRequired");
+            }
+            if (newTitle.trim().length() > 255) {
+                throw BusinessException.of(400, "error.task.titleTooLong");
+            }
+            task.setTitle(newTitle.trim());
+        }
+        if (newDescription != null) {
+            task.setDescription(newDescription.isBlank() ? null : newDescription.trim());
         }
 
         Long oldAssignee = task.getAssigneeUserId();
@@ -151,7 +170,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         }
         boolean updated = updateById(task);
         if (!updated) {
-            throw new BusinessException(409, "タスクの更新に失敗しました（同時更新の可能性があります）");
+            throw BusinessException.of(409, "error.task.updateConflict");
         }
 
         // R2.4: 担当者変更通知
@@ -200,7 +219,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
 
     private void assertTaskOwnerOrAdmin(Task task, Long operatorUserId) {
         if (operatorUserId == null) {
-            throw new BusinessException(403, "操作ユーザー情報が不正です");
+            throw BusinessException.of(403, "error.task.operatorInvalid");
         }
         String role = SecurityUtils.currentRole();
         if ("管理者".equals(role)) {
@@ -209,7 +228,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         boolean isAssignee = Objects.equals(task.getAssigneeUserId(), operatorUserId);
         boolean isRequester = Objects.equals(task.getRequesterUserId(), operatorUserId);
         if (!isAssignee && !isRequester) {
-            throw new BusinessException(404, "タスクが見つかりません: " + task.getId());
+            throw BusinessException.of(404, "error.task.notFound", task.getId());
         }
     }
 

@@ -187,7 +187,7 @@ function renderApprovalDetail(data) {
     if (!data.diff || data.diff.length === 0) diff.append('<tr><td colspan="4" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.diff.empty', '差分はありません')) + '</td></tr>');
     const history = $('#approvalHistory').empty();
     (data.actions || []).forEach(function (a) {
-        const actLabel = APPROVAL_ACTION_LABELS[a.action] || a.action || '-';
+        const actLabel = APPROVAL_ACTION_LABELS[a.action] || APPROVAL_ACTION_LABELS[String(a.action || '').toLowerCase()] || a.action || '-';
         const actorName = approvalUserDisplay(a.approverUserId);
         const delegateName = a.delegated ? approvalUserDisplay(a.delegatedFrom) : '';
         history.append('<div class="border-bottom border-dark py-2"><div class="d-flex justify-content-between flex-wrap gap-2"><strong>' + SES.escapeHtml(actLabel) + '</strong><span class="small text-muted text-nowrap">ステップ ' + SES.escapeHtml(a.stepNo) + ' / ' + SES.escapeHtml(approvalFormatDateTime(a.actedAt)) + '</span></div><div class="small">担当者: ' + SES.escapeHtml(actorName) + (a.delegated ? ' <span class="status-badge status-warning">代理</span> (委任元: ' + SES.escapeHtml(delegateName) + ')' : '') + '</div><div class="mt-1 text-muted">' + SES.escapeHtml(a.comment || '') + '</div></div>');
@@ -219,9 +219,29 @@ function renderApprovalActions(data) {
 function approvalActionButton(action, style, key) { return '<button type="button" class="btn ' + style + ' btn-sm text-nowrap" data-action="' + action + '">' + SES.escapeHtml(SES.i18n.t(key, APPROVAL_ACTION_LABELS[action] || action)) + '</button>'; }
 
 async function submitApprovalAction(action, data) {
+    // 承認・却下・取下げは終端操作で取り消せないため、実行前に必ず確認する（#327）。
+    // 差戻し・再申請も同じ入口で確認し、誤クリックで状態を進めない。
+    const confirms = {
+        approve: ['approval.confirm.approve', 'approval.action.approve', 'この申請を承認しますか？'],
+        reject: ['approval.confirm.reject', 'approval.action.reject', 'この申請を却下しますか？'],
+        return: ['approval.confirm.return', 'approval.action.return', 'この申請を差し戻しますか？'],
+        withdraw: ['approval.confirm.withdraw', 'approval.action.withdraw', 'この申請を取り下げますか？'],
+        resubmit: ['approval.confirm.resubmit', 'approval.action.resubmit', 'この申請を再申請しますか？']
+    };
+    if (confirms[action]) {
+        const result = await Swal.fire({
+            title: SES.i18n.t(confirms[action][0], confirms[action][2]),
+            icon: (action === 'reject' || action === 'withdraw') ? 'warning' : 'question',
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t(confirms[action][1], APPROVAL_ACTION_LABELS[action] || action),
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
+        });
+        if (!result.isConfirmed) return;
+    }
     const comment = $('#approvalComment').val() || '';
     const body = { comment: comment };
-    if (action === 'resubmit') Object.assign(body, { payload: data.payload || {}, diff: (data.diff || []).reduce(function (m, d) { m[d.field] = { label: d.label, before: d.before, after: d.after, changed: d.changed }; return m; }, {}), amountSnapshot: data.amountSnapshot });
+    // 再申請のpayload/金額はサーバーが対象の現在値から再生成する。表示用（mask済み）の
+    // 旧snapshotを回送すると古い金額でrouteが解決されるため、ここでは送らない。
     try { await SES.api.post('/api/approval/requests/' + encodeURIComponent(data.id) + '/' + action, body); SES.toast.success(SES.i18n.t('approval.action.done', '処理しました')); window.location.reload(); } catch (e) { showApprovalApiError(e, SES.i18n.t('approval.action.failed', '申請処理に失敗しました')); }
 }
 

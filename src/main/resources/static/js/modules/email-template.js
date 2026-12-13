@@ -117,7 +117,9 @@ function saveTemplate() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('common.msg.networkError'));
+            // 入力エラー（400）等はサーバーの項目別メッセージを表示し、通信エラーに丸めない（#323）
+            const message = err && err.responseJSON && err.responseJSON.message;
+            Toast.error(message || SES.i18n.t('common.msg.networkError'));
         }
     });
 }

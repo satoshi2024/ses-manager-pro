@@ -25,6 +25,15 @@ public interface ApprovalTargetAdapter {
     /** 最終承認直前に再取得する対象の楽観ロックversion。実装を省略してfail-openにしない。 */
     long currentVersion(Long targetId);
 
+    /**
+     * 申請作成時にも insert 直前に {@link #currentVersion(Long)} で対象の存在・version を
+     * 同一transaction内で再検証するか。対象行ロックを取る currentVersion 実装を持つ adapter
+     * （見積等、申請と削除の競合で削除済み対象に pending 申請が残り得るもの）が true を返す。
+     */
+    default boolean revalidateVersionOnRequest() {
+        return false;
+    }
+
     /** 申請受付前の対象固有バリデーション（既存serviceの入力検証を再利用し、再実装しない）。 */
     void validateBeforeRequest(ApprovalSnapshot snapshot);
 

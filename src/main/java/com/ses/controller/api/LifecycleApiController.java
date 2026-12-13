@@ -4,7 +4,9 @@ import com.ses.common.result.ApiResult;
 import com.ses.common.util.SecurityUtils;
 import com.ses.common.exception.BusinessException;
 import com.ses.dto.lifecycle.*;
+import com.ses.entity.ApprovalRequest;
 import com.ses.entity.SysUser;
+import com.ses.service.approval.ApprovalTargetAdapterRegistry;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.lifecycle.LifecycleCaseService;
 import com.ses.service.lifecycle.LifecycleTaskService;
@@ -30,6 +32,7 @@ public class LifecycleApiController {
     private final LifecycleTaskService taskService;
     private final LifecycleTemplateService templateService;
     private final SysUserMapper sysUserMapper;
+    private final ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
 
     private SysUser getCurrentUser() {
         Long userId = SecurityUtils.currentUserId();
@@ -184,6 +187,24 @@ public class LifecycleApiController {
                 ? Long.parseLong(body.get("approvalRequestId").toString()) : null;
         taskService.waiveTask(id, userId, approvalRequestId, reason);
         return ApiResult.success("タスクを免除しました", null);
+    }
+
+    /**
+     * タスク免除の例外申請作成（#350。免除モーダルから対象タスクを指定して申請する）。
+     * 承認されると adapter が免除を適用する。理由・リスク所有者・是正完了期限は adapter が必須検証する。
+     */
+    @PostMapping("/tasks/{id}/waive-exception-request")
+    public ApiResult<ApprovalRequest> requestWaiveException(@PathVariable("id") Long id,
+                                                            @RequestBody Map<String, Object> body) {
+        Long userId = getCurrentUserId();
+        taskService.assertCanRequestWaiveException(id, userId);
+        java.util.Map<String, Object> command = new java.util.LinkedHashMap<>();
+        command.put("reason", body != null ? body.get("reason") : null);
+        command.put("riskOwner", body != null ? body.get("riskOwner") : null);
+        command.put("remedyDeadline", body != null ? body.get("remedyDeadline") : null);
+        ApprovalRequest request = approvalTargetAdapterRegistry.request(
+                "LIFECYCLE_EXCEPTION", "LIFECYCLE_TASK", id, command, userId);
+        return ApiResult.success("例外申請を作成しました。承認後にタスクが免除されます", request);
     }
 
     /**

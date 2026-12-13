@@ -23,7 +23,18 @@ function initListPage() {
     const pageSize = 10;
 
     loadCustomersForSelect();
+    loadOwnerOptions(function (options) { fillOwnerSelect('#newOwnerUserId', options, null, null, false); });
     loadRequests(currentPage);
+
+    // 顧客が決まったら、その顧客を閲覧できる担当者だけに候補を絞る（#333）。
+    // 絞り込みで外れた選択済み担当者は保持せず未割当に戻す（最終担保はserver側検証）。
+    $('#newCustomerId').on('change', function () {
+        const customerId = $(this).val() ? Number($(this).val()) : null;
+        const selectedOwner = $('#newOwnerUserId').val() ? Number($('#newOwnerUserId').val()) : null;
+        loadOwnerOptions(function (options) {
+            fillOwnerSelect('#newOwnerUserId', options, selectedOwner, null, false);
+        }, customerId);
+    });
 
     $('#searchForm').on('submit', function (e) {
         e.preventDefault();
@@ -202,7 +213,8 @@ function initListPage() {
             category: $('#newCategory').val(),
             priority: $('#newPriority').val(),
             subject: $('#newSubject').val(),
-            description: $('#newDescription').val()
+            description: $('#newDescription').val(),
+            ownerUserId: $('#newOwnerUserId').val() ? Number($('#newOwnerUserId').val()) : null
         };
 
         $('#saveRequestBtn').prop('disabled', true);
@@ -219,6 +231,10 @@ function initListPage() {
                     if (window.Toast) window.Toast.success(sdT('servicedesk.msg.created'));
                     bootstrap.Modal.getInstance($('#newRequestModal')[0]).hide();
                     $('#newRequestForm')[0].reset();
+                    // 顧客未選択の状態に戻るため、候補も顧客文脈なしへ戻す。
+                    loadOwnerOptions(function (options) {
+                        fillOwnerSelect('#newOwnerUserId', options, null, null, false);
+                    });
                     loadRequests(currentPage);
                 } else {
                     if (window.Toast) window.Toast.error(res.message || sdT('servicedesk.msg.createFailed'));
@@ -237,7 +253,14 @@ function initListPage() {
  * 詳細画面の初期化
  */
 function initDetailPage(requestId) {
+    let currentDetail = null;
+    let ownerOptions = [];
     loadDetail(requestId);
+
+    $('#editRequestForm').on('submit', function (e) {
+        e.preventDefault();
+        saveEdit(requestId);
+    });
 
     $('#commentForm').on('submit', function (e) {
         e.preventDefault();
@@ -253,20 +276,79 @@ function initDetailPage(requestId) {
                 if (res.code === 200) {
                     renderDetail(res.data);
                 } else {
-                    if (window.Toast) window.Toast.error(res.message || sdT('servicedesk.msg.detailLoadFailed'));
+                    renderDetailError(res.message || sdT('servicedesk.msg.detailLoadFailed'));
                 }
             },
-            error: function () {
-                if (window.Toast) window.Toast.error(sdT('servicedesk.msg.detailLoadFailed'));
+            error: function (xhr) {
+                // 存在しない・削除済み・権限の無い詳細は404。読み込み中のまま残さず、
+                // 見つからない旨と一覧への誘導を画面自体に表示する（#339）。
+                const serverMessage = xhr && xhr.responseJSON ? xhr.responseJSON.message : null;
+                if (xhr && xhr.status === 404) {
+                    renderDetailError(serverMessage || sdT('error.serviceDesk.requestNotFound'));
+                } else {
+                    renderDetailError(serverMessage || sdT('servicedesk.msg.detailLoadFailed'));
+                }
             }
         });
     }
 
+    function renderDetailError(message) {
+        // 再読込失敗時に旧versionのまま保存できないよう、保持中の詳細を破棄し
+        // 編集ボタン・編集フォームも無効化する（#339）。
+        currentDetail = null;
+        ownerOptions = [];
+        $('#editRequestBtn').prop('disabled', true);
+        $('#editRequestForm :input').prop('disabled', true);
+        if (window.Toast) window.Toast.error(message);
+        $('#breadcrumbReqNo').text(message);
+        $('#requestNoBadge').text('-');
+        $('#statusBadge').text('-');
+        $('#priorityBadge').text('-');
+        $('#categoryBadge').text('-');
+        $('#portalVisibilityBadge').empty();
+        $('#subjectHeader').text(message);
+        $('#customerName').text('-');
+        $('#ownerUserName').text('-');
+        $('#createdAt').text('-');
+        $('#descriptionText').text(sdT('servicedesk.detail.notFoundHint'));
+        $('#metaContactName').text('-');
+        $('#metaContractCode').text('-');
+        $('#metaProjectName').text('-');
+        $('#metaEngineerName').text('-');
+        $('#metaChannel').text('-');
+        $('#metaReopenCount').text('-');
+        $('#statusActionButtons').empty();
+        $('#slaCardBody').html('<div class="text-secondary small">' + escapeHtml(message) + '</div>');
+        $('#commentsContainer').html('<div class="text-center py-3 text-secondary">' + escapeHtml(message) + '</div>');
+        $('#csatCard').addClass('d-none');
+        // 対象が無い状態でコメント投稿などの操作を残さない。
+        $('#commentForm :input').prop('disabled', true);
+    }
+
     function renderDetail(data) {
+        currentDetail = data;
+        $('#editRequestBtn').prop('disabled', false);
+        $('#editRequestForm :input').prop('disabled', false);
+        $('#commentForm :input').prop('disabled', false);
+        // 編集モーダルへ現在値を入れる（担当者は候補に無い現在値も保持する、#333）。
+        // 候補はこの問い合わせの顧客を閲覧できる担当者だけに絞る。
+        fillOwnerSelect('#editOwnerUserId', ownerOptions, data.ownerUserId, data.ownerUserName);
+        loadOwnerOptions(function (options) {
+            ownerOptions = options;
+            if (currentDetail && currentDetail.id === data.id) {
+                fillOwnerSelect('#editOwnerUserId', ownerOptions,
+                    currentDetail.ownerUserId, currentDetail.ownerUserName);
+            }
+        }, data.customerId);
+        $('#editCategory').val(data.category);
+        $('#editPriority').val(data.priority);
+        $('#editSubject').val(data.subject);
+        $('#editDescription').val(data.description);
         $('#breadcrumbReqNo').text(data.requestNo);
         $('#requestNoBadge').text(data.requestNo);
-        $('#statusBadge').replaceWith(getStatusBadge(data.status));
-        $('#priorityBadge').replaceWith(getPriorityBadge(data.priority));
+        // 置換後もidを残さないと次回の再描画で要素が見つからずバッジが古いままになる（#332）。
+        $('#statusBadge').replaceWith(getStatusBadge(data.status, 'statusBadge'));
+        $('#priorityBadge').replaceWith(getPriorityBadge(data.priority, 'priorityBadge'));
         $('#portalVisibilityBadge').html(getPortalVisibilityBadge(data.portalVisible));
         $('#categoryBadge').text(categoryLabel(data.category));
         $('#subjectHeader').text(data.subject);
@@ -277,7 +359,7 @@ function initDetailPage(requestId) {
 
         // メタデータ
         $('#metaContactName').text(data.contactName || '-');
-        $('#metaContractCode').text(data.contractCode || '-');
+        $('#metaContractCode').text(relatedContractLabel(data));
         $('#metaProjectName').text(data.projectName || '-');
         $('#metaEngineerName').text(data.engineerName || '-');
         $('#metaChannel').text(channelLabel(data.channel));
@@ -290,7 +372,7 @@ function initDetailPage(requestId) {
         renderSlaCard(data.currentSlaClock);
 
         // タイムライン・コメント
-        renderComments(data.comments || []);
+        renderComments(data.comments || [], data.stateEvents || []);
 
         // CSAT カード
         if (data.csatScore) {
@@ -300,6 +382,46 @@ function initDetailPage(requestId) {
         } else {
             $('#csatCard').addClass('d-none');
         }
+    }
+
+    function saveEdit(id) {
+        if (!currentDetail) return;
+        const selectedOwner = $('#editOwnerUserId').val() ? Number($('#editOwnerUserId').val()) : null;
+        const payload = {
+            category: $('#editCategory').val(),
+            priority: $('#editPriority').val(),
+            subject: $('#editSubject').val(),
+            description: $('#editDescription').val(),
+            version: currentDetail.version
+        };
+        // 担当者が変わっていない時は送らない。候補に無い現在担当者（無効化済み等）を
+        // そのまま送ると検証で弾かれ、件名だけの編集まで止まるため（部分更新、#333）。
+        if (selectedOwner !== (currentDetail.ownerUserId || null)) {
+            payload.ownerUserId = selectedOwner;
+        }
+        $('#saveEditBtn').prop('disabled', true);
+        $.ajax({
+            url: `/api/service-desk/requests/${id}`,
+            type: 'PUT',
+            contentType: 'application/json',
+            data: JSON.stringify(payload),
+            headers: window.SES && window.SES.csrf ? window.SES.csrf.header() : {},
+            success: function (res) {
+                $('#saveEditBtn').prop('disabled', false);
+                if (res.code === 200) {
+                    if (window.Toast) window.Toast.success(sdT('servicedesk.msg.updated'));
+                    bootstrap.Modal.getInstance($('#editRequestModal')[0]).hide();
+                    loadDetail(id);
+                } else {
+                    if (window.Toast) window.Toast.error(res.message || sdT('servicedesk.msg.updateFailed'));
+                }
+            },
+            error: function (xhr) {
+                $('#saveEditBtn').prop('disabled', false);
+                const msg = xhr.responseJSON ? xhr.responseJSON.message : sdT('servicedesk.msg.updateFailed');
+                if (window.Toast) window.Toast.error(msg);
+            }
+        });
     }
 
     function statusButton(cls, status, icon, labelKey) {
@@ -425,14 +547,38 @@ function initDetailPage(requestId) {
         $('#slaCardBody').html(html);
     }
 
-    function renderComments(comments) {
+    function renderComments(comments, stateEvents) {
         const $container = $('#commentsContainer').empty();
-        if (comments.length === 0) {
+        const items = timelineItems(comments, stateEvents || []);
+        if (items.length === 0) {
             $container.html('<div class="text-center py-3 text-secondary">' + escapeHtml(sdT('servicedesk.comment.empty')) + '</div>');
             return;
         }
 
-        comments.forEach(function (c) {
+        items.forEach(function (item) {
+            if (item.kind === 'stateEvent') {
+                const e = item.event;
+                const actor = e.actorName || (e.actorType === 'SYSTEM'
+                    ? sdT('servicedesk.timeline.systemActor')
+                    : sdT(e.actorType === 'PORTAL_USER'
+                        ? 'servicedesk.comment.authorCustomer' : 'servicedesk.comment.authorInternal'));
+                const reasonHtml = e.reason
+                    ? `<div class="text-white" style="white-space: pre-wrap;">${escapeHtml(sdT('servicedesk.timeline.reason', e.reason))}</div>` : '';
+                $container.append(`
+                <div class="card border-0 mb-3 comment-internal p-3 rounded shadow-sm">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <div>
+                            <span class="badge bg-secondary me-2"><i class="bi bi-arrow-repeat me-1"></i>${escapeHtml(stateEventLabel(e))}</span>
+                            <strong class="text-white">${escapeHtml(actor)}</strong>
+                        </div>
+                        <span class="text-secondary small">${formatDateTime(e.createdAt)}</span>
+                    </div>
+                    ${reasonHtml}
+                </div>
+            `);
+                return;
+            }
+            const c = item.comment;
             const isInternal = c.visibility === 'INTERNAL';
             const boxClass = isInternal ? 'comment-internal' : 'comment-portal';
             const badge = isInternal
@@ -531,6 +677,90 @@ function labelFor(keys, code) {
     return keys[code] ? sdT(keys[code]) : String(code);
 }
 
+/** 役割の表示名。DB値（管理者・営業・マネージャー等）を既存の enum.userRole.* へ寄せる。 */
+function roleLabel(role) {
+    if (!role) return '';
+    return (typeof SES !== 'undefined' && SES.i18n && SES.i18n.e)
+        ? SES.i18n.e('userRole', role) : String(role);
+}
+
+/** コメントと状態変更履歴を時系列に混ぜる（#336）。同刻は状態変更を先に置く。 */
+function timelineItems(comments, stateEvents) {
+    const items = (stateEvents || []).map(function (e) {
+        return { kind: 'stateEvent', event: e, at: e.createdAt || '' };
+    }).concat((comments || []).map(function (c) {
+        return { kind: 'comment', comment: c, at: c.createdAt || '' };
+    }));
+    return items.sort(function (a, b) {
+        if (a.at !== b.at) return a.at < b.at ? -1 : 1;
+        if (a.kind !== b.kind) return a.kind === 'stateEvent' ? -1 : 1;
+        return 0;
+    });
+}
+
+/** 状態変更履歴の見出し（内部コードではなく表示名、#336/#340）。 */
+function stateEventLabel(event) {
+    if (!event || !event.fromStatus) {
+        return sdT('servicedesk.timeline.created');
+    }
+    return sdT('servicedesk.timeline.statusChange', statusLabel(event.fromStatus), statusLabel(event.toStatus));
+}
+
+/** 担当者候補を取得する（割当可能な担当者だけ。顧客文脈では顧客scopeでも絞る、#333）。 */
+function loadOwnerOptions(callback, customerId) {
+    $.ajax({
+        url: '/api/service-desk/requests/owner-options'
+            + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''),
+        type: 'GET',
+        headers: window.SES && window.SES.csrf ? window.SES.csrf.header() : {},
+        success: function (res) {
+            callback(res.code === 200 && Array.isArray(res.data) ? res.data : []);
+        },
+        error: function () { callback([]); }
+    });
+}
+
+/**
+ * 担当者selectの選択肢。現在担当者が候補に無い場合（無効化・役割変更）も
+ * 現在値として残し、開いただけで未割当に変わらないようにする（#333）。
+ */
+function ownerOptionList(options, currentId, currentName, preserveCurrent) {
+    // preserveCurrent=false（起票時）は候補に無い選択を保持せず未割当に戻す。
+    // 既定（詳細編集）は候補に無い現在担当者も現在値として残す。
+    const preserve = preserveCurrent !== false;
+    let found = false;
+    const candidates = (options || []).map(function (u) {
+        const selected = currentId != null && Number(u.id) === Number(currentId);
+        if (selected) found = true;
+        return {
+            value: String(u.id),
+            // usernameは候補APIが返さない（開示しない）ためfallbackにも使わない。
+            // 役割はDB値（日本語原値）をそのまま出さず、既存の enum.userRole.* で表示する。
+            label: (u.realName || String(u.id)) + (u.role ? ' (' + roleLabel(u.role) + ')' : ''),
+            selected: selected
+        };
+    });
+    const list = [{
+        value: '',
+        label: sdT('servicedesk.detail.unassigned'),
+        selected: preserve ? !currentId : !found
+    }].concat(candidates);
+    if (preserve && currentId != null && !found) {
+        list.push({ value: String(currentId), label: currentName || String(currentId), selected: true });
+    }
+    return list;
+}
+
+function fillOwnerSelect(selector, options, currentId, currentName, preserveCurrent) {
+    const $sel = $(selector);
+    if (!$sel.length) return;
+    $sel.empty();
+    ownerOptionList(options, currentId, currentName, preserveCurrent).forEach(function (o) {
+        $sel.append('<option value="' + escapeHtml(o.value) + '"' + (o.selected ? ' selected' : '')
+            + '>' + escapeHtml(o.label) + '</option>');
+    });
+}
+
 function statusLabel(status) {
     return labelFor(SD_STATUS_LABEL_KEYS, status);
 }
@@ -539,39 +769,52 @@ function categoryLabel(category) {
     return labelFor(SD_CATEGORY_LABEL_KEYS, category);
 }
 
+/** API DTOの項目名は contractNo（contractCodeではない、#334）。 */
+function relatedContractLabel(data) {
+    return (data && data.contractNo) || '-';
+}
+
 function channelLabel(channel) {
     return labelFor(SD_CHANNEL_LABEL_KEYS, channel);
 }
 
-function getStatusBadge(status) {
+function badgeIdAttr(elementId) {
+    return elementId ? ' id="' + escapeHtml(elementId) + '"' : '';
+}
+
+function getStatusBadge(status, elementId) {
+    const idAttr = badgeIdAttr(elementId);
     switch (status) {
         case 'RECEIVED':
-            return '<span class="badge bg-primary">' + escapeHtml(statusLabel(status)) + ' (RECEIVED)</span>';
+            return '<span' + idAttr + ' class="badge bg-primary">' + escapeHtml(statusLabel(status)) + '</span>';
         case 'IN_PROGRESS':
-            return '<span class="badge bg-info text-dark">' + escapeHtml(statusLabel(status)) + ' (IN_PROGRESS)</span>';
+            return '<span' + idAttr + ' class="badge bg-info text-dark">' + escapeHtml(statusLabel(status)) + '</span>';
         case 'WAITING_CUSTOMER':
-            return '<span class="badge bg-warning text-dark">' + escapeHtml(statusLabel(status)) + ' (WAITING)</span>';
+            return '<span' + idAttr + ' class="badge bg-warning text-dark">' + escapeHtml(statusLabel(status)) + '</span>';
         case 'RESOLVED':
-            return '<span class="badge bg-success">' + escapeHtml(statusLabel(status)) + ' (RESOLVED)</span>';
+            return '<span' + idAttr + ' class="badge bg-success">' + escapeHtml(statusLabel(status)) + '</span>';
         case 'CLOSED':
-            return '<span class="badge bg-secondary">' + escapeHtml(statusLabel(status)) + ' (CLOSED)</span>';
+            return '<span' + idAttr + ' class="badge bg-secondary">' + escapeHtml(statusLabel(status)) + '</span>';
+        case 'REOPENED':
+            return '<span' + idAttr + ' class="badge bg-danger">' + escapeHtml(statusLabel(status)) + '</span>';
         default:
-            return `<span class="badge bg-dark">${escapeHtml(status || '-')}</span>`;
+            return `<span${idAttr} class="badge bg-dark">${escapeHtml(status || '-')}</span>`;
     }
 }
 
-function getPriorityBadge(priority) {
+function getPriorityBadge(priority, elementId) {
+    const idAttr = badgeIdAttr(elementId);
     switch (priority) {
         case 'P0':
-            return '<span class="badge bg-danger fw-bold">' + escapeHtml(sdT('servicedesk.priority.p0')) + '</span>';
+            return '<span' + idAttr + ' class="badge bg-danger fw-bold">' + escapeHtml(sdT('servicedesk.priority.p0')) + '</span>';
         case 'P1':
-            return '<span class="badge bg-warning text-dark fw-bold">' + escapeHtml(sdT('servicedesk.priority.p1')) + '</span>';
+            return '<span' + idAttr + ' class="badge bg-warning text-dark fw-bold">' + escapeHtml(sdT('servicedesk.priority.p1')) + '</span>';
         case 'P2':
-            return '<span class="badge bg-info text-dark">' + escapeHtml(sdT('servicedesk.priority.p2')) + '</span>';
+            return '<span' + idAttr + ' class="badge bg-info text-dark">' + escapeHtml(sdT('servicedesk.priority.p2')) + '</span>';
         case 'P3':
-            return '<span class="badge bg-secondary">' + escapeHtml(sdT('servicedesk.priority.p3')) + '</span>';
+            return '<span' + idAttr + ' class="badge bg-secondary">' + escapeHtml(sdT('servicedesk.priority.p3')) + '</span>';
         default:
-            return `<span class="badge bg-dark">${escapeHtml(priority || '-')}</span>`;
+            return `<span${idAttr} class="badge bg-dark">${escapeHtml(priority || '-')}</span>`;
     }
 }
 

@@ -58,20 +58,37 @@ public class ServiceRequestExportServiceImpl implements ServiceRequestExportServ
             for (ServiceRequestDto r : records) {
                 String reqNo = escapeCsv(CsvUtils.sanitizeForSpreadsheet(r.getRequestNo()));
                 String custName = escapeCsv(CsvUtils.sanitizeForSpreadsheet(r.getCustomerName()));
-                String cat = escapeCsv(CsvUtils.sanitizeForSpreadsheet(r.getCategory()));
-                String prio = escapeCsv(CsvUtils.sanitizeForSpreadsheet(r.getPriority()));
-                String st = escapeCsv(CsvUtils.sanitizeForSpreadsheet(r.getStatus()));
+                String cat = escapeCsv(CsvUtils.sanitizeForSpreadsheet(categoryLabel(r.getCategory())));
+                String prio = escapeCsv(CsvUtils.sanitizeForSpreadsheet(priorityLabel(r.getPriority())));
+                String st = escapeCsv(CsvUtils.sanitizeForSpreadsheet(statusLabel(r.getStatus())));
                 String sub = escapeCsv(CsvUtils.sanitizeForSpreadsheet(r.getSubject()));
 
                 ServiceSlaClockDto clock = r.getSlaClock();
                 String respDead = clock != null && clock.getResponseDeadline() != null ? clock.getResponseDeadline().toString().replace('T', ' ') : "";
-                String firstResp = r.getFirstResponseAt() != null ? r.getFirstResponseAt().toString().replace('T', ' ') : "";
-                String respBreached = clock != null && Boolean.TRUE.equals(clock.getResponseBreachTimeUnknown())
-                        ? "履歴不明" : (clock != null && Boolean.TRUE.equals(clock.getResponseBreached()) ? "違反" : "達成");
+                // 初回応答日時は現在ラウンドのclock値に揃える（#337）。再オープン後は本体の
+                // 初回応答日時（1回目ラウンドの値）が残るため、それを出すとSLA判定（未応答）と食い違う。
+                java.time.LocalDateTime firstRespondedAt = clock != null
+                        ? clock.getFirstRespondedAt() : r.getFirstResponseAt();
+                String firstResp = firstRespondedAt != null ? firstRespondedAt.toString().replace('T', ' ') : "";
+                String respBreached = slaJudgement(
+                        clock != null && Boolean.TRUE.equals(clock.getResponseBreachTimeUnknown()),
+                        clock != null && Boolean.TRUE.equals(clock.getResponseBreached()),
+                        // 現在ラウンドの実績で判定する。再オープン後は本体の初回応答日時が残っていても未応答（#337）。
+                        clock != null ? clock.getFirstRespondedAt() != null : r.getFirstResponseAt() != null,
+                        "servicedesk.export.slaNotResponded");
                 String resDead = clock != null && clock.getResolveDeadline() != null ? clock.getResolveDeadline().toString().replace('T', ' ') : "";
-                String resolvedAt = r.getResolvedAt() != null ? r.getResolvedAt().toString().replace('T', ' ') : "";
-                String resBreached = clock != null && Boolean.TRUE.equals(clock.getResolveBreachTimeUnknown())
-                        ? "履歴不明" : (clock != null && Boolean.TRUE.equals(clock.getResolveBreached()) ? "違反" : "達成");
+                // 解決日時も初回応答日時と同じく現在ラウンドのclock値に揃える。再オープン後は本体に
+                // 前ラウンドの解決日時が残るため、それを出すとSLA判定（未解決）と食い違う。
+                // clockが無いlegacy行だけ本体へfallbackする。
+                java.time.LocalDateTime resolvedAtValue = clock != null
+                        ? clock.getResolvedAt() : r.getResolvedAt();
+                String resolvedAt = resolvedAtValue != null ? resolvedAtValue.toString().replace('T', ' ') : "";
+                String resBreached = slaJudgement(
+                        clock != null && Boolean.TRUE.equals(clock.getResolveBreachTimeUnknown()),
+                        clock != null && Boolean.TRUE.equals(clock.getResolveBreached()),
+                        clock != null ? (clock.getResolvedAt() != null || "COMPLETED".equals(clock.getStatus()))
+                                : r.getResolvedAt() != null,
+                        "servicedesk.export.slaNotResolved");
                 String csat = r.getCsatScore() != null ? String.valueOf(r.getCsatScore()) : "";
                 String createdAt = r.getCreatedAt() != null ? r.getCreatedAt().toString().replace('T', ' ') : "";
 
@@ -95,6 +112,48 @@ public class ServiceRequestExportServiceImpl implements ServiceRequestExportServ
             log.error("CSV エクスポート中にエラーが発生しました", e);
             throw new RuntimeException("CSV エクスポートに失敗しました", e);
         }
+    }
+
+    /**
+     * SLA判定の表示値。未応答・未解決（期限前）を「達成」と出さない（#337）。
+     * 履歴不明 > 違反 > 達成（実績あり） > 未実施、の順で判定する。
+     */
+    private String slaJudgement(boolean historyUnknown, boolean breached, boolean achieved, String notDoneKey) {
+        String key = historyUnknown ? "servicedesk.export.slaHistoryUnknown"
+                : breached ? "servicedesk.export.slaBreached"
+                : achieved ? "servicedesk.export.slaAchieved"
+                : notDoneKey;
+        return messageSource.getMessage(key, null, LocaleContextHolder.getLocale());
+    }
+
+    // 画面（一覧・詳細）と同じ表示名で出力し、内部コードをそのまま出さない（#338）。
+    // 未知のコードは表示名が無いためコード自体を出す（空欄にして情報を落とさない）。
+    private String categoryLabel(String category) {
+        return label("servicedesk.category.", category == null ? null : category.toLowerCase(java.util.Locale.ROOT), category);
+    }
+
+    private String priorityLabel(String priority) {
+        return label("servicedesk.priority.", priority == null ? null : priority.toLowerCase(java.util.Locale.ROOT), priority);
+    }
+
+    private String statusLabel(String status) {
+        String suffix = switch (status == null ? "" : status) {
+            case "RECEIVED" -> "received";
+            case "IN_PROGRESS" -> "inProgress";
+            case "WAITING_CUSTOMER" -> "waitingCustomer";
+            case "RESOLVED" -> "resolved";
+            case "CLOSED" -> "closed";
+            case "REOPENED" -> "reopened";
+            default -> null;
+        };
+        return label("servicedesk.status.", suffix, status);
+    }
+
+    private String label(String keyPrefix, String suffix, String fallback) {
+        if (suffix == null) {
+            return fallback;
+        }
+        return messageSource.getMessage(keyPrefix + suffix, null, fallback, LocaleContextHolder.getLocale());
     }
 
     private String escapeCsv(String value) {

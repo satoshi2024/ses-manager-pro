@@ -10,6 +10,8 @@ import com.ses.dto.servicedesk.ServiceRequestDto;
 import com.ses.dto.servicedesk.ServiceRequestStatusChangeRequest;
 import com.ses.dto.servicedesk.ServiceRequestUpdateRequest;
 import com.ses.entity.Customer;
+import com.ses.entity.CustomerContact;
+import com.ses.entity.Project;
 import com.ses.entity.Engineer;
 import com.ses.entity.CustomerCsat;
 import com.ses.entity.ServiceRequest;
@@ -18,7 +20,9 @@ import com.ses.entity.ServiceSlaClock;
 import com.ses.entity.ServiceSlaPolicy;
 import com.ses.entity.SysUser;
 import com.ses.mapper.CustomerCsatMapper;
+import com.ses.mapper.CustomerContactMapper;
 import com.ses.mapper.CustomerMapper;
+import com.ses.mapper.ProjectMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ServiceCommentMapper;
 import com.ses.mapper.ServiceRequestMapper;
@@ -83,6 +87,15 @@ class ServiceRequestServiceImplTest {
 
     @Autowired
     private EngineerMapper engineerMapper;
+
+    @Autowired
+    private CustomerContactMapper contactMapper;
+
+    @Autowired
+    private ProjectMapper projectMapper;
+
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     private Customer testCustomer;
 
@@ -305,6 +318,127 @@ class ServiceRequestServiceImplTest {
         assertEquals("COMPLETED", completed.getStatus());
         assertNull(completed.getLastPausedAt());
         assertNotNull(completed.getTotalPauseMinutes());
+    }
+
+    @Test
+    @DisplayName("再オープン後の顧客公開返信で新ラウンドの初回応答が記録されること (#335)")
+    void reopenedRoundRecordsFirstResponseOnPortalVisibleReply() {
+        ServiceRequest created = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId())
+                .category("SYSTEM")
+                .priority("P0")
+                .subject("再オープン初回応答テスト")
+                .description("再オープン後の初回応答記録")
+                .build(), 100L, false, null);
+        Long reqId = created.getId();
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("IN_PROGRESS").version(0).build(),
+                100L, "INTERNAL_USER", "管理者");
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("RESOLVED").version(1).build(),
+                100L, "INTERNAL_USER", "管理者");
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("REOPENED").reason("再発").version(2).build(),
+                100L, "INTERNAL_USER", "管理者");
+
+        ServiceRequestDto reopened = serviceRequestService.getInternalDetail(reqId);
+        assertEquals(2, reopened.getCurrentSlaClock().getRoundNo());
+        assertNull(reopened.getCurrentSlaClock().getFirstRespondedAt(), "再オープン直後は未応答");
+        assertNotNull(reopened.getFirstResponseAt(), "本体には1回目ラウンドの初回応答が残る");
+
+        // 社内限定メモでは初回応答にしない。
+        serviceRequestService.addComment(reqId,
+                ServiceCommentCreateRequest.builder().commentText("社内メモ").visibility("INTERNAL").build(),
+                100L, "INTERNAL_USER", "管理者", false);
+        assertNull(serviceRequestService.getInternalDetail(reqId).getCurrentSlaClock().getFirstRespondedAt());
+
+        // 顧客公開返信で2回目ラウンドの初回応答が記録される。
+        serviceRequestService.addComment(reqId,
+                ServiceCommentCreateRequest.builder().commentText("再オープン後の顧客向け返信")
+                        .visibility("PORTAL_VISIBLE").build(),
+                100L, "INTERNAL_USER", "管理者", false);
+        ServiceRequestDto after = serviceRequestService.getInternalDetail(reqId);
+        assertNotNull(after.getCurrentSlaClock().getFirstRespondedAt(),
+                "2回目ラウンドの初回応答が記録されること");
+        assertEquals(reopened.getFirstResponseAt(), after.getFirstResponseAt(),
+                "本体の初回応答日時は1回目のまま上書きしない");
+    }
+
+    @Test
+    @DisplayName("詳細に状態変更履歴と変更理由メモが含まれること (#336)")
+    void detailIncludesStateEventHistoryWithReason() {
+        ServiceRequest created = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId())
+                .category("OTHER")
+                .priority("P2")
+                .subject("履歴表示テスト")
+                .description("変更理由の表示確認")
+                .build(), 100L, false, null);
+        Long reqId = created.getId();
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("IN_PROGRESS")
+                        .reason("担当を割り当てて着手").version(0).build(),
+                100L, "INTERNAL_USER", "管理者");
+        serviceRequestService.changeStatus(reqId,
+                ServiceRequestStatusChangeRequest.builder().toStatus("WAITING_CUSTOMER")
+                        .reason("QA9-顧客に確認中").version(1).build(),
+                100L, "INTERNAL_USER", "管理者");
+
+        ServiceRequestDto detail = serviceRequestService.getInternalDetail(reqId);
+
+        assertEquals(3, detail.getStateEvents().size(), "起票+変更2件");
+        assertNull(detail.getStateEvents().get(0).getFromStatus());
+        assertEquals("RECEIVED", detail.getStateEvents().get(0).getToStatus());
+        assertEquals("IN_PROGRESS", detail.getStateEvents().get(2).getFromStatus());
+        assertEquals("WAITING_CUSTOMER", detail.getStateEvents().get(2).getToStatus());
+        assertEquals("QA9-顧客に確認中", detail.getStateEvents().get(2).getReason());
+        assertEquals("管理者", detail.getStateEvents().get(2).getActorName());
+        assertNotNull(detail.getStateEvents().get(2).getCreatedAt());
+        // 一覧では履歴を読まない（行ごとのquery回避）。
+        assertTrue(serviceRequestService.searchInternalRequests(1, 10, null, null, null, null, testCustomer.getId())
+                .getRecords().stream().allMatch(r -> r.getStateEvents() == null || r.getStateEvents().isEmpty()));
+    }
+
+    @Test
+    @DisplayName("担当者だけの部分更新で他の項目を消さず、明示nullで未割当に戻せること (#333)")
+    void partialUpdateAssignsOwnerWithoutWipingOtherFields() throws Exception {
+        SysUser ownerA = SysUser.builder().username("owner_a_333").password("pass123")
+                .realName("担当A").role("営業").status(1).build();
+        sysUserMapper.insert(ownerA);
+        // 担当Bは管理者にする。組織未割当のマネージャーは顧客scope外で割当不可のため（#333）。
+        SysUser ownerB = SysUser.builder().username("owner_b_333").password("pass123")
+                .realName("担当B").role("管理者").status(1).build();
+        sysUserMapper.insert(ownerB);
+        ServiceRequest created = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId()).category("CONTRACT").priority("P1")
+                .subject("部分更新テスト").description("本文は保持される").ownerUserId(ownerA.getId())
+                .build(), 100L, false, null);
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+        serviceRequestService.updateRequest(created.getId(), mapper.readValue(
+                "{\"ownerUserId\":" + ownerB.getId() + ",\"version\":0}", ServiceRequestUpdateRequest.class));
+        ServiceRequestDto afterAssign = serviceRequestService.getInternalDetail(created.getId());
+        assertEquals(ownerB.getId(), afterAssign.getOwnerUserId());
+        assertEquals("担当B", afterAssign.getOwnerUserName());
+        assertEquals("部分更新テスト", afterAssign.getSubject(), "未送信の件名を消さない");
+        assertEquals("本文は保持される", afterAssign.getDescription());
+        assertEquals("CONTRACT", afterAssign.getCategory());
+        assertEquals("P1", afterAssign.getPriority());
+
+        serviceRequestService.updateRequest(created.getId(), mapper.readValue(
+                "{\"subject\":\"新しい件名\",\"version\":1}", ServiceRequestUpdateRequest.class));
+        ServiceRequestDto afterSubject = serviceRequestService.getInternalDetail(created.getId());
+        assertEquals("新しい件名", afterSubject.getSubject());
+        assertEquals(ownerB.getId(), afterSubject.getOwnerUserId(), "未送信の担当者を消さない");
+
+        serviceRequestService.updateRequest(created.getId(), mapper.readValue(
+                "{\"ownerUserId\":null,\"version\":2}", ServiceRequestUpdateRequest.class));
+        assertNull(serviceRequestService.getInternalDetail(created.getId()).getOwnerUserId());
+
+        BusinessException blank = assertThrows(BusinessException.class, () ->
+                serviceRequestService.updateRequest(created.getId(), mapper.readValue(
+                        "{\"subject\":\"  \",\"version\":3}", ServiceRequestUpdateRequest.class)));
+        assertEquals(400, blank.getCode());
     }
 
     @Test
@@ -690,6 +824,129 @@ class ServiceRequestServiceImplTest {
                 () -> serviceRequestService.createRequest(engineerRequest(noContract.getId()), 100L, false, null));
         assertEquals("error.serviceDesk.engineerNotFound", internalMissing.getMessageKey());
         assertEquals("error.serviceDesk.engineerNotOnCustomerContract", internalNotOnContract.getMessageKey());
+    }
+
+    /**
+     * #333 M1: service-desk menuが無い営業は、起票時指定でも更新割当でも担当にできず、
+     * 候補（顧客文脈・文脈なし）にも出ない。管理者はmenuをbypassして割当できる。
+     * menu行の削除はテストtransaction内で行い、終了時にrollbackされる。
+     */
+    @Test
+    @DisplayName("menu適格性が無い担当者は起票・割当・候補のいずれでも対象にならないこと (#333)")
+    void ownerWithoutServiceDeskMenuIsRejectedOnCreateUpdateAndOptions() throws Exception {
+        SysUser sales = SysUser.builder().tenantId("default").username("menu_revoked_sales_333")
+                .password("pass123").realName("menu無し営業333").role("営業").status(1).build();
+        sysUserMapper.insert(sales);
+        SysUser admin = SysUser.builder().tenantId("default").username("menu_admin_333")
+                .password("pass123").realName("管理者333").role("管理者").status(1).build();
+        sysUserMapper.insert(admin);
+        jdbcTemplate.update("DELETE FROM t_role_menu WHERE role = '営業' "
+                + "AND menu_id = (SELECT id FROM m_menu WHERE menu_key = 'service-desk')");
+
+        BusinessException createError = assertThrows(BusinessException.class, () ->
+                serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                        .customerId(testCustomer.getId()).category("SYSTEM").priority("P2")
+                        .subject("menu無し担当の起票").description("test")
+                        .ownerUserId(sales.getId()).build(), 100L, false, null));
+        assertEquals(400, createError.getCode());
+        assertEquals("error.serviceDesk.assigneeNotAllowed", createError.getMessage());
+
+        ServiceRequest saved = serviceRequestService.createRequest(ServiceRequestCreateRequest.builder()
+                .customerId(testCustomer.getId()).category("SYSTEM").priority("P2")
+                .subject("割当対象").description("before").build(), 100L, false, null);
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        BusinessException updateError = assertThrows(BusinessException.class, () ->
+                serviceRequestService.updateRequest(saved.getId(), mapper.readValue(
+                        "{\"ownerUserId\":" + sales.getId() + ",\"version\":0}",
+                        ServiceRequestUpdateRequest.class)));
+        assertEquals("error.serviceDesk.assigneeNotAllowed", updateError.getMessage());
+        assertNull(serviceRequestMapper.selectByIdAndTenant(saved.getId(), "default").getOwnerUserId());
+
+        assertTrue(serviceRequestService.ownerOptions(testCustomer.getId()).stream()
+                .noneMatch(o -> o.id().equals(sales.getId())), "顧客文脈の候補にmenu無し営業を出さない");
+        assertTrue(serviceRequestService.ownerOptions(null).stream()
+                .noneMatch(o -> o.id().equals(sales.getId())), "文脈なし候補にもmenu無し営業を出さない");
+        assertTrue(serviceRequestService.ownerOptions(testCustomer.getId()).stream()
+                .anyMatch(o -> o.id().equals(admin.getId())), "管理者は候補に出る");
+
+        serviceRequestService.updateRequest(saved.getId(), mapper.readValue(
+                "{\"ownerUserId\":" + admin.getId() + ",\"version\":0}",
+                ServiceRequestUpdateRequest.class));
+        assertEquals(admin.getId(),
+                serviceRequestMapper.selectByIdAndTenant(saved.getId(), "default").getOwnerUserId());
+    }
+
+    /**
+     * #333 M2: 既存の紐付け（他顧客の担当者・案件、顧客契約に無い要員）に不整合が残っていても、
+     * 未変更のまま担当者・件名だけを修正できる。変更した紐付けだけは従来どおり検証する。
+     */
+    @Test
+    @DisplayName("既存紐付けが不整合でも未変更なら担当・件名を修正でき変更項目だけ検証すること (#333)")
+    void partialUpdateExemptsUnchangedInconsistentLinks() throws Exception {
+        Customer other = new Customer();
+        other.setTenantId("default");
+        other.setCompanyName("他顧客M2");
+        customerMapper.insert(other);
+        CustomerContact otherContact = CustomerContact.builder()
+                .customerId(other.getId()).name("他顧客担当者").validFrom(java.time.LocalDate.now().minusYears(1)).build();
+        contactMapper.insert(otherContact);
+        CustomerContact otherContact2 = CustomerContact.builder()
+                .customerId(other.getId()).name("他顧客担当者2").validFrom(java.time.LocalDate.now().minusYears(1)).build();
+        contactMapper.insert(otherContact2);
+        Project otherProject = Project.builder()
+                .projectName("他顧客案件M2").customerId(other.getId()).build();
+        projectMapper.insert(otherProject);
+        Engineer noContract = Engineer.builder().tenantId("default").fullName("契約無し要員M2")
+                .status("稼動中").employmentType("正社員").build();
+        engineerMapper.insert(noContract);
+        Engineer noContract2 = Engineer.builder().tenantId("default").fullName("契約無し要員M2-2")
+                .status("稼動中").employmentType("正社員").build();
+        engineerMapper.insert(noContract2);
+        SysUser sales = SysUser.builder().tenantId("default").username("m2_owner_333")
+                .password("pass123").realName("M2担当").role("営業").status(1).build();
+        sysUserMapper.insert(sales);
+
+        // 起票検証を通らない既存不整合データを直接入れる。
+        ServiceRequest legacy = ServiceRequest.builder()
+                .tenantId("default").requestNo("REQ-M2-LEGACY")
+                .customerId(testCustomer.getId()).contactId(otherContact.getId())
+                .projectId(otherProject.getId()).engineerId(noContract.getId())
+                .category("SYSTEM").priority("P2").channel("INTERNAL")
+                .subject("既存不整合").description("本文").status("RECEIVED")
+                .reopenCount(0).version(0).build();
+        serviceRequestMapper.insert(legacy);
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+        // 件名だけの修正（紐付けは未送信）
+        serviceRequestService.updateRequest(legacy.getId(), mapper.readValue(
+                "{\"subject\":\"件名修正\",\"version\":0}", ServiceRequestUpdateRequest.class));
+        // 担当者だけの割当
+        serviceRequestService.updateRequest(legacy.getId(), mapper.readValue(
+                "{\"ownerUserId\":" + sales.getId() + ",\"version\":1}",
+                ServiceRequestUpdateRequest.class));
+        // 未変更の紐付けを同値で再送しても免除される
+        serviceRequestService.updateRequest(legacy.getId(), mapper.readValue(
+                "{\"contactId\":" + otherContact.getId() + ",\"subject\":\"同値再送\",\"version\":2}",
+                ServiceRequestUpdateRequest.class));
+        ServiceRequest after = serviceRequestMapper.selectByIdAndTenant(legacy.getId(), "default");
+        assertEquals("同値再送", after.getSubject());
+        assertEquals(sales.getId(), after.getOwnerUserId());
+        assertEquals(otherContact.getId(), after.getContactId(), "未変更の紐付けは保持される");
+
+        // 変更した担当者は検証される（他顧客の担当者への変更は拒否）
+        BusinessException contactError = assertThrows(BusinessException.class, () ->
+                serviceRequestService.updateRequest(legacy.getId(), mapper.readValue(
+                        "{\"contactId\":" + otherContact2.getId() + ",\"version\":3}",
+                        ServiceRequestUpdateRequest.class)));
+        assertEquals("error.serviceDesk.contactCustomerMismatch", contactError.getMessage());
+        // 変更した要員も検証される（顧客契約に無い要員への変更は拒否）
+        BusinessException engineerError = assertThrows(BusinessException.class, () ->
+                serviceRequestService.updateRequest(legacy.getId(), mapper.readValue(
+                        "{\"engineerId\":" + noContract2.getId() + ",\"version\":3}",
+                        ServiceRequestUpdateRequest.class)));
+        assertEquals("error.serviceDesk.engineerNotOnCustomerContract", engineerError.getMessage());
+        assertEquals(3, serviceRequestMapper.selectByIdAndTenant(legacy.getId(), "default").getVersion(),
+                "拒否された更新でversionが進まない");
     }
 
     private ServiceRequestCreateRequest engineerRequest(long engineerId) {

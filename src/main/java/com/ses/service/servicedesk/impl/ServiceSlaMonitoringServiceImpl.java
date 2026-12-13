@@ -14,25 +14,19 @@ import com.ses.mapper.ServiceSlaClockMapper;
 import com.ses.mapper.ServiceSlaEscalationMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.RoleMenuMapper;
-import com.ses.config.LoginUser;
 import com.ses.service.NotificationService;
+import com.ses.service.servicedesk.ServiceDeskAssigneeEligibility;
 import com.ses.service.servicedesk.ServiceSlaMonitoringService;
 import com.ses.service.security.CustomerScopeResolver;
-import com.ses.service.security.ReportScopeContext;
 import com.ses.common.util.LogRedaction;
 import com.ses.common.util.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.LocalDate;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
@@ -52,6 +46,10 @@ public class ServiceSlaMonitoringServiceImpl implements ServiceSlaMonitoringServ
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CustomerScopeResolver customerScopeResolver;
+
+    /** 担当者適格性の共通判定（#333）。未注入時は既存fieldから組み立てる。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ServiceDeskAssigneeEligibility assigneeEligibility;
 
     private final ServiceSlaClockMapper slaClockMapper;
     private final ServiceSlaEscalationMapper escalationMapper;
@@ -533,51 +531,14 @@ public class ServiceSlaMonitoringServiceImpl implements ServiceSlaMonitoringServ
         return Collections.emptyList();
     }
 
-    /** Scheduler/actor権限を流用せず、候補recipient本人のrole/menu/customer scopeで評価する。 */
+    /**
+     * Scheduler/actor権限を流用せず、候補recipient本人のrole/menu/customer scopeで評価する。
+     * 判定本体は担当割当と共通の {@link ServiceDeskAssigneeEligibility}（#333）。
+     */
     private boolean isEligibleNotificationRecipient(SysUser user, Long customerId, String tenantId) {
-        if (user == null || user.getId() == null || !tenantId.equals(user.getTenantId())
-                || !Integer.valueOf(1).equals(user.getStatus())
-                || !Integer.valueOf(0).equals(user.getDeletedFlag()) || customerId == null) {
-            return false;
-        }
-        String role = user.getRole();
-        if ("管理者".equals(role)) {
-            // 管理者は既存の静的security boundaryと同様にmenuをbypassする。
-            return true;
-        }
-        if (!Set.of("営業", "マネージャー").contains(role) || customerScopeResolver == null) {
-            return false;
-        }
-        SecurityContext previous = SecurityContextHolder.getContext();
-        org.springframework.web.context.request.RequestAttributes previousRequestAttributes =
-                org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
-        try {
-            // 既存DataScopeはrequest cacheのkeyを保持しないので、candidate評価ではrequest cacheも切り離す。
-            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
-            List<String> menuKeys = roleMenuMapper.selectMenuKeysByRole(role);
-            if (menuKeys == null || !menuKeys.contains("service-desk")) {
-                return false;
-            }
-            LoginUser principal = new LoginUser(user,
-                    List.of(new SimpleGrantedAuthority("ROLE_" + role)), tenantId);
-            SecurityContext recipientContext = SecurityContextHolder.createEmptyContext();
-            recipientContext.setAuthentication(new UsernamePasswordAuthenticationToken(
-                    principal, null, principal.getAuthorities()));
-            SecurityContextHolder.setContext(recipientContext);
-            return ReportScopeContext.with(null, () -> {
-                java.util.Set<Long> allowedCustomers = customerScopeResolver.resolve(LocalDate.now(clock));
-                return allowedCustomers == null || allowedCustomers.contains(customerId);
-            });
-        } catch (RuntimeException denied) {
-            return false;
-        } finally {
-            SecurityContextHolder.setContext(previous);
-            if (previousRequestAttributes == null) {
-                org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
-            } else {
-                org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(previousRequestAttributes);
-            }
-        }
+        ServiceDeskAssigneeEligibility eligibility = assigneeEligibility != null ? assigneeEligibility
+                : new ServiceDeskAssigneeEligibility(roleMenuMapper, customerScopeResolver, clock);
+        return eligibility.isEligible(user, customerId, tenantId);
     }
 
     private boolean isVisibleCustomer(Long customerId) {

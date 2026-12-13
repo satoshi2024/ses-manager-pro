@@ -219,7 +219,7 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             throw BusinessException.of(400, "error.changeRequest.invalidTransition",
                     request.getStatus(), STATUS_WITHDRAWN);
         }
-        approvalEngineService.withdraw(request.getApprovalRequestId(), SecurityUtils.currentUserId());
+        approvalEngineService.withdraw(request.getApprovalRequestId(), SecurityUtils.currentUserId(), null);
         int version = value(request.getVersion());
         int updated = changeRequestMapper.update(null, new UpdateWrapper<EngineerChangeRequest>()
                 .eq("id", id).eq("status", STATUS_APPLIED).eq("version", version)

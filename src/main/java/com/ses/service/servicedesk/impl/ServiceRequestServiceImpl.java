@@ -11,11 +11,13 @@ import com.ses.dto.portal.PortalServiceCommentDto;
 import com.ses.dto.portal.PortalServiceRequestDto;
 import com.ses.dto.servicedesk.ServiceCommentCreateRequest;
 import com.ses.dto.servicedesk.ServiceCommentDto;
+import com.ses.dto.servicedesk.ServiceDeskOwnerOptionDto;
 import com.ses.dto.servicedesk.ServiceRequestCreateRequest;
 import com.ses.dto.servicedesk.ServiceRequestDto;
 import com.ses.dto.servicedesk.ServiceRequestStatusChangeRequest;
 import com.ses.dto.servicedesk.ServiceRequestUpdateRequest;
 import com.ses.dto.servicedesk.ServiceSlaClockDto;
+import com.ses.dto.servicedesk.ServiceStateEventDto;
 import com.ses.entity.CostCenter;
 import com.ses.entity.Contract;
 import com.ses.entity.Customer;
@@ -49,6 +51,7 @@ import com.ses.mapper.SysUserMapper;
 import com.ses.service.security.DataScopeService;
 import com.ses.service.security.CustomerScopeResolver;
 import com.ses.service.security.TenantOwnershipResolver;
+import com.ses.service.servicedesk.ServiceDeskAssigneeEligibility;
 import com.ses.service.servicedesk.ServiceRequestService;
 import com.ses.service.servicedesk.ServiceSlaCalculator;
 import com.ses.service.servicedesk.ServiceDeskExecutionContext;
@@ -90,6 +93,16 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy portalVisibilityPolicy;
+
+    /**
+     * 担当者適格性（顧客scope + service-desk menu、#333）。既存constructorを保つため
+     * field injectionにする。未注入時は {@link #roleMenuMapper} 等から組み立てる。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ServiceDeskAssigneeEligibility assigneeEligibility;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.RoleMenuMapper roleMenuMapper;
 
     private final ServiceRequestMapper serviceRequestMapper;
     private final ServiceRequestSequenceMapper sequenceMapper;
@@ -173,9 +186,10 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         validateLinkedEntities(tenantId, req.getCustomerId(), req.getContactId(), req.getContractId(),
                 req.getProjectId(), req.getEngineerId(), isPortal);
 
-        // 担当者検証 (ポータル起票時は常にnull、内部起票時は存在・有効・適格ロール検証)
+        // 担当者検証 (ポータル起票時は常にnull。内部起票時は存在・有効・適格ロールに加え、
+        // 当該顧客を閲覧できるか（顧客scope + service-desk menu）まで検証する、#333)
         Long effectiveOwnerUserId = isPortal ? null : req.getOwnerUserId();
-        validateOwnerUser(effectiveOwnerUserId);
+        validateOwnerUser(effectiveOwnerUserId, req.getCustomerId());
 
         executionContext = bindCalendarScope(executionContext, req.getCustomerId(), req.getContractId());
 
@@ -286,7 +300,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         }
         assertInternalCustomerAllowed(req.getCustomerId());
 
-        return convertToInternalDto(req);
+        return convertToInternalDto(req, true);
     }
 
     @Override
@@ -345,7 +359,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
 
         Page<ServiceRequest> result = serviceRequestMapper.selectPage(mpPage, wrapper);
         List<ServiceRequestDto> dtos = result.getRecords().stream()
-                .map(this::convertToInternalDto)
+                .map(req -> convertToInternalDto(req, false))
                 .collect(Collectors.toList());
 
         Page<ServiceRequestDto> dtoPage = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
@@ -387,6 +401,55 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         return dtoPage;
     }
 
+    /**
+     * 担当者候補。顧客文脈が無い呼び出し（起票画面で顧客未選択の初期表示・起票後のリセット）は
+     * 残す: 顧客選択時に候補は顧客scopeで引き直され、選択済み担当者が外れれば未割当に戻り、
+     * 最終担保は割当検証（{@link #validateOwnerUser}）が顧客scope + menu適格性で行うため、
+     * 文脈なし候補から割当できない担当者が確定することはない。開示範囲は次のとおりに絞る。
+     * <ul>
+     *   <li>呼出し側は管理者・営業・マネージャーだけ（SecurityConfig の静的境界と
+     *       service-desk action権限に加えたservice層の二重防御。認証文脈が無い内部呼出しは除く）。</li>
+     *   <li>候補は自tenantの有効な管理者・営業・マネージャーのうち menu適格者だけ。
+     *       顧客文脈がある場合はさらに顧客scopeで絞る。</li>
+     *   <li>返すのは id・氏名・役割だけで、username等の余分な項目は開示しない。</li>
+     * </ul>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public List<ServiceDeskOwnerOptionDto> ownerOptions(Long customerId) {
+        String tenantId = currentTenant();
+        String callerRole = SecurityUtils.currentRole();
+        if (callerRole != null && !Set.of("管理者", "営業", "マネージャー").contains(callerRole)) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+        if (customerId != null) {
+            // 顧客が特定できる文脈では、その顧客を閲覧できる呼出し側にだけ候補を絞って返す
+            // （他顧客のscope所属を候補の有無から推測させない）。
+            assertInternalCustomerAllowed(customerId);
+        }
+        ServiceDeskAssigneeEligibility eligibility = assigneeEligibility();
+        List<ServiceDeskOwnerOptionDto> options = new java.util.ArrayList<>();
+        for (String role : List.of("管理者", "営業", "マネージャー")) {
+            List<SysUser> users = sysUserMapper.selectActiveByRoleAndTenant(role, tenantId);
+            if (users == null) {
+                continue;
+            }
+            for (SysUser user : users) {
+                // 顧客文脈では顧客scopeまで、無い場合はmenu適格性までで絞る（#333）。
+                // usernameは開示せず、氏名と役割だけを返す。
+                boolean eligible = customerId != null
+                        ? eligibility.isEligible(user, customerId, tenantId)
+                        : eligibility.isMenuEligible(user, tenantId);
+                if (eligible) {
+                    options.add(new ServiceDeskOwnerOptionDto(user.getId(), user.getRealName(), user.getRole()));
+                }
+            }
+        }
+        options.sort(java.util.Comparator.comparing(ServiceDeskOwnerOptionDto::realName,
+                java.util.Comparator.nullsLast(String::compareTo)));
+        return options;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateRequest(Long id, ServiceRequestUpdateRequest req) {
@@ -399,31 +462,57 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         }
         assertInternalCustomerAllowed(existing.getCustomerId());
 
-        if (!VALID_CATEGORIES.contains(req.getCategory())) {
+        // 部分更新（#333）: 未送信項目は既存値を保持し、明示nullだけをクリアする。
+        // builder等のプログラム経由（presentFieldsが空）では非nullの指定値を適用する。
+        Long contactId = effective(req, "contactId", req.getContactId(), existing.getContactId());
+        Long contractId = effective(req, "contractId", req.getContractId(), existing.getContractId());
+        Long projectId = effective(req, "projectId", req.getProjectId(), existing.getProjectId());
+        Long engineerId = effective(req, "engineerId", req.getEngineerId(), existing.getEngineerId());
+        String category = effective(req, "category", req.getCategory(), existing.getCategory());
+        String priority = effective(req, "priority", req.getPriority(), existing.getPriority());
+        String subject = effective(req, "subject", req.getSubject(), existing.getSubject());
+        String description = effective(req, "description", req.getDescription(), existing.getDescription());
+        Long ownerUserId = effective(req, "ownerUserId", req.getOwnerUserId(), existing.getOwnerUserId());
+
+        if (!VALID_CATEGORIES.contains(category)) {
             throw BusinessException.of(400, "error.serviceDesk.invalidCategory");
         }
-        if (!VALID_PRIORITIES.contains(req.getPriority())) {
+        if (!VALID_PRIORITIES.contains(priority)) {
             throw BusinessException.of(400, "error.serviceDesk.invalidPriority");
         }
+        if (!StringUtils.hasText(subject)) {
+            throw BusinessException.of(400, "error.serviceDesk.subjectRequired");
+        }
+        if (subject.length() > 255) {
+            throw BusinessException.of(400, "error.serviceDesk.subjectTooLong");
+        }
+        if (!StringUtils.hasText(description)) {
+            throw BusinessException.of(400, "error.serviceDesk.descriptionRequired");
+        }
 
-        validateLinkedEntities(currentTenant(), existing.getCustomerId(), req.getContactId(), req.getContractId(),
-                req.getProjectId(), req.getEngineerId(), false);
-        validateOwnerUser(req.getOwnerUserId());
+        // 紐付けは変更された項目だけを再検証する（#333）。既存の紐付けに不整合が残っていても、
+        // 担当者・件名だけの修正が塞がれないようにするため。未変更項目は既存値をそのまま保持する。
+        validateChangedLinkedEntities(currentTenant(), existing, contactId, contractId, projectId, engineerId);
+        // 担当者は変更された時だけ検証する（顧客scope + menu適格性込み、#333）。
+        // 既存担当者が無効化・scope外になっていても、未変更のまま件名だけの更新を止めない。
+        if (!Objects.equals(ownerUserId, existing.getOwnerUserId())) {
+            validateOwnerUser(ownerUserId, existing.getCustomerId());
+        }
 
         int expectedVersion = req.getVersion();
         int updated = serviceRequestMapper.update(null, new LambdaUpdateWrapper<ServiceRequest>()
                 .eq(ServiceRequest::getId, id)
                 .eq(ServiceRequest::getTenantId, currentTenant())
                 .eq(ServiceRequest::getVersion, expectedVersion)
-                .set(ServiceRequest::getContactId, req.getContactId())
-                .set(ServiceRequest::getContractId, req.getContractId())
-                .set(ServiceRequest::getProjectId, req.getProjectId())
-                .set(ServiceRequest::getEngineerId, req.getEngineerId())
-                .set(ServiceRequest::getCategory, req.getCategory())
-                .set(ServiceRequest::getPriority, req.getPriority())
-                .set(ServiceRequest::getSubject, req.getSubject())
-                .set(ServiceRequest::getDescription, req.getDescription())
-                .set(ServiceRequest::getOwnerUserId, req.getOwnerUserId())
+                .set(ServiceRequest::getContactId, contactId)
+                .set(ServiceRequest::getContractId, contractId)
+                .set(ServiceRequest::getProjectId, projectId)
+                .set(ServiceRequest::getEngineerId, engineerId)
+                .set(ServiceRequest::getCategory, category)
+                .set(ServiceRequest::getPriority, priority)
+                .set(ServiceRequest::getSubject, subject)
+                .set(ServiceRequest::getDescription, description)
+                .set(ServiceRequest::getOwnerUserId, ownerUserId)
                 .set(ServiceRequest::getUpdatedBy, SecurityUtils.currentUserId())
                 .set(ServiceRequest::getUpdatedAt, LocalDateTime.now(clock))
                 .set(ServiceRequest::getVersion, expectedVersion + 1));
@@ -704,45 +793,51 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
 
         commentMapper.insert(comment);
 
-        // 内部担当者が顧客公開コメントを投稿した際、未初回応答であれば初回応答日時を記録
-        if (!isPortal && "PORTAL_VISIBLE".equals(visibility) && existing.getFirstResponseAt() == null) {
-            existing.setFirstResponseAt(now);
-            int requestVersion = existing.getVersion() == null ? 0 : existing.getVersion();
-            int requestUpdated = serviceRequestMapper.update(null, new LambdaUpdateWrapper<ServiceRequest>()
-                    .eq(ServiceRequest::getId, existing.getId())
-                    .eq(ServiceRequest::getTenantId, currentTenant())
-                    .eq(ServiceRequest::getVersion, requestVersion)
-                    .set(ServiceRequest::getFirstResponseAt, existing.getFirstResponseAt())
-                    .set(ServiceRequest::getUpdatedAt, now)
-                    .set(ServiceRequest::getVersion, requestVersion + 1));
-            if (requestUpdated != 1) {
-                throw BusinessException.of(409, "error.serviceDesk.staleComment");
-            }
-            existing.setVersion(requestVersion + 1);
-
+        // 内部担当者が顧客公開コメントを投稿した際、現在ラウンドが未初回応答であれば初回応答を記録する。
+        // 本体の firstResponseAt は1回目ラウンドの値が残るため、それで判定すると再オープン後の
+        // ラウンドで記録されない（#335）。判定は現在ラウンドのSLAクロックで行う。
+        if (!isPortal && "PORTAL_VISIBLE".equals(visibility)) {
             int currentRound = existing.getReopenCount() == null ? 1 : (existing.getReopenCount() + 1);
             ServiceSlaClock clockRow = slaClockMapper.selectOne(
                     new LambdaQueryWrapper<ServiceSlaClock>()
                             .eq(ServiceSlaClock::getServiceRequestId, existing.getId())
                             .eq(ServiceSlaClock::getRoundNo, currentRound)
             );
-            if (clockRow != null && clockRow.getFirstRespondedAt() == null) {
-                clockRow.setFirstRespondedAt(now);
-                if (clockRow.getResponseDeadline() != null && now.isAfter(clockRow.getResponseDeadline())) {
-                    markResponseBreach(clockRow, now);
+            boolean clockUnresponded = clockRow != null && clockRow.getFirstRespondedAt() == null;
+            if (clockUnresponded || (clockRow == null && existing.getFirstResponseAt() == null)) {
+                if (existing.getFirstResponseAt() == null) {
+                    existing.setFirstResponseAt(now);
+                    int requestVersion = existing.getVersion() == null ? 0 : existing.getVersion();
+                    int requestUpdated = serviceRequestMapper.update(null, new LambdaUpdateWrapper<ServiceRequest>()
+                            .eq(ServiceRequest::getId, existing.getId())
+                            .eq(ServiceRequest::getTenantId, currentTenant())
+                            .eq(ServiceRequest::getVersion, requestVersion)
+                            .set(ServiceRequest::getFirstResponseAt, existing.getFirstResponseAt())
+                            .set(ServiceRequest::getUpdatedAt, now)
+                            .set(ServiceRequest::getVersion, requestVersion + 1));
+                    if (requestUpdated != 1) {
+                        throw BusinessException.of(409, "error.serviceDesk.staleComment");
+                    }
+                    existing.setVersion(requestVersion + 1);
                 }
-                clockRow.setUpdatedAt(now);
-                int clockVersion = clockRow.getVersion() == null ? 0 : clockRow.getVersion();
-                int clockUpdated = slaClockMapper.update(null, new LambdaUpdateWrapper<ServiceSlaClock>()
-                        .eq(ServiceSlaClock::getId, clockRow.getId())
-                        .eq(ServiceSlaClock::getVersion, clockVersion)
-                        .set(ServiceSlaClock::getFirstRespondedAt, clockRow.getFirstRespondedAt())
-                        .set(ServiceSlaClock::getResponseBreached, clockRow.getResponseBreached())
-                        .set(ServiceSlaClock::getResponseBreachedAt, clockRow.getResponseBreachedAt())
-                        .set(ServiceSlaClock::getUpdatedAt, clockRow.getUpdatedAt())
-                        .set(ServiceSlaClock::getVersion, clockVersion + 1));
-                if (clockUpdated != 1) {
-                    throw BusinessException.of(409, "error.serviceDesk.slaClockStaleComment");
+                if (clockUnresponded) {
+                    clockRow.setFirstRespondedAt(now);
+                    if (clockRow.getResponseDeadline() != null && now.isAfter(clockRow.getResponseDeadline())) {
+                        markResponseBreach(clockRow, now);
+                    }
+                    clockRow.setUpdatedAt(now);
+                    int clockVersion = clockRow.getVersion() == null ? 0 : clockRow.getVersion();
+                    int clockUpdated = slaClockMapper.update(null, new LambdaUpdateWrapper<ServiceSlaClock>()
+                            .eq(ServiceSlaClock::getId, clockRow.getId())
+                            .eq(ServiceSlaClock::getVersion, clockVersion)
+                            .set(ServiceSlaClock::getFirstRespondedAt, clockRow.getFirstRespondedAt())
+                            .set(ServiceSlaClock::getResponseBreached, clockRow.getResponseBreached())
+                            .set(ServiceSlaClock::getResponseBreachedAt, clockRow.getResponseBreachedAt())
+                            .set(ServiceSlaClock::getUpdatedAt, clockRow.getUpdatedAt())
+                            .set(ServiceSlaClock::getVersion, clockVersion + 1));
+                    if (clockUpdated != 1) {
+                        throw BusinessException.of(409, "error.serviceDesk.slaClockStaleComment");
+                    }
                 }
             }
         }
@@ -992,6 +1087,73 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         }
     }
 
+    /**
+     * 部分更新時の紐付け検証（#333）。既存値から変更された項目だけを検証し、
+     * 未変更の紐付けは既存不整合があっても免除する（担当者・件名だけの修正を塞がない）。
+     *
+     * <p>項目同士の整合（案件×契約、要員×契約）は、どちらか一方が変更された場合にだけ
+     * 新しい組み合わせとして検証する。要員を新規指定した場合は当該顧客の契約に
+     * 就いていることも確認し、契約を外して要員だけが残る変更でも同じ確認を行う。</p>
+     */
+    private void validateChangedLinkedEntities(String tenantId, ServiceRequest existing,
+                                               Long contactId, Long contractId, Long projectId, Long engineerId) {
+        Long customerId = existing.getCustomerId();
+        boolean contactChanged = !Objects.equals(contactId, existing.getContactId());
+        boolean contractChanged = !Objects.equals(contractId, existing.getContractId());
+        boolean projectChanged = !Objects.equals(projectId, existing.getProjectId());
+        boolean engineerChanged = !Objects.equals(engineerId, existing.getEngineerId());
+        if (!contactChanged && !contractChanged && !projectChanged && !engineerChanged) {
+            return;
+        }
+
+        if (contactChanged && contactId != null) {
+            CustomerContact contact = contactMapper.selectByIdForTenant(contactId, customerId, tenantId);
+            if (contact == null || !Objects.equals(customerId, contact.getCustomerId())) {
+                throw BusinessException.of(400, "error.serviceDesk.contactCustomerMismatch");
+            }
+        }
+
+        Contract contract = null;
+        if (contractId != null && (contractChanged || projectChanged || engineerChanged)) {
+            if (contractChanged) {
+                contract = contractMapper.selectByIdForCustomerAndTenant(contractId, customerId, tenantId);
+                if (contract == null || !Objects.equals(customerId, contract.getCustomerId())) {
+                    throw BusinessException.of(400, "error.serviceDesk.contractCustomerMismatch");
+                }
+            } else {
+                // 未変更の契約自体の顧客整合は免除し、組み合わせ判定に必要な行だけを引く。
+                contract = contractMapper.selectByIdForTenant(contractId, tenantId);
+            }
+        }
+
+        if (projectChanged && projectId != null) {
+            Project project = projectMapper.selectByIdForCustomerAndTenant(projectId, customerId, tenantId);
+            if (project == null || !Objects.equals(customerId, project.getCustomerId())) {
+                throw BusinessException.of(400, "error.serviceDesk.projectCustomerMismatch");
+            }
+        }
+        if (projectId != null && contractId != null && (projectChanged || contractChanged)
+                && (contract == null || !Objects.equals(projectId, contract.getProjectId()))) {
+            throw BusinessException.of(400, "error.serviceDesk.projectContractMismatch");
+        }
+
+        if (engineerId != null && (engineerChanged || contractChanged)) {
+            if (engineerChanged && tenantOwnershipResolver.selectEngineer(tenantId, engineerId) == null) {
+                throw BusinessException.of(400, "error.serviceDesk.engineerNotFound");
+            }
+            if (contractId != null && (engineerChanged || contractChanged)
+                    && (contract == null || !Objects.equals(engineerId, contract.getEngineerId()))) {
+                throw BusinessException.of(400, "error.serviceDesk.engineerContractMismatch");
+            }
+            // 新規指定した要員、または契約を外して残る要員は、当該顧客の契約に就いていること。
+            // （未変更の要員×未変更の契約の既存不整合はここでも免除する）
+            if ((engineerChanged || contractId == null)
+                    && contractMapper.countByCustomerAndEngineerForTenant(customerId, engineerId, tenantId) == 0) {
+                throw BusinessException.of(400, "error.serviceDesk.engineerNotOnCustomerContract");
+            }
+        }
+    }
+
     private String generateRequestNo(LocalDateTime now, String executionTenantId) {
         String month = now.format(DateTimeFormatter.ofPattern("yyyyMM"));
         ServiceRequestSequenceMapper seqMapper = requestSequenceMapper != null ? requestSequenceMapper : sequenceMapper;
@@ -1013,21 +1175,38 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         return String.format("REQ-%s-%04d", month, next);
     }
 
-    private void validateOwnerUser(Long ownerUserId) {
+    /** 部分更新の合成値。JSON出現時はその値（明示null含む）、未出現時は既存値。 */
+    private <T> T effective(ServiceRequestUpdateRequest req, String field, T value, T existingValue) {
+        if (req.getPresentFields().contains(field)) {
+            return value;
+        }
+        return value != null ? value : existingValue;
+    }
+
+    /**
+     * 担当割当の最終担保（#333）。存在・tenant・有効状態・対象ロールに加え、
+     * 当該顧客を閲覧できるか（顧客scope + {@code service-desk} menu。管理者はbypass）を
+     * SLA通知受信者と共通の判定で検証する。理由は同一のsafe errorにし、
+     * 別tenant・無効・scope外userの識別情報を返さない。
+     */
+    private void validateOwnerUser(Long ownerUserId, Long customerId) {
         if (ownerUserId == null) {
             return;
         }
         String tenantId = currentTenant();
         SysUser user = sysUserMapper.selectByIdAndTenant(ownerUserId, tenantId);
-        // 存在/tenant/有効状態は同一のsafe errorにし、別tenantや無効userの識別情報を返さない。
-        if (user == null || !tenantId.equals(user.getTenantId())
-                || !Integer.valueOf(1).equals(user.getStatus())
-                || !Integer.valueOf(0).equals(user.getDeletedFlag())) {
+        ServiceDeskAssigneeEligibility eligibility = assigneeEligibility();
+        boolean eligible = user != null && (customerId != null
+                ? eligibility.isEligible(user, customerId, tenantId)
+                : eligibility.isMenuEligible(user, tenantId));
+        if (!eligible) {
             throw BusinessException.of(400, "error.serviceDesk.assigneeNotAllowed");
         }
-        if (!Set.of("管理者", "営業", "マネージャー").contains(user.getRole())) {
-            throw BusinessException.of(400, "error.serviceDesk.assigneeNotAllowed");
-        }
+    }
+
+    private ServiceDeskAssigneeEligibility assigneeEligibility() {
+        return assigneeEligibility != null ? assigneeEligibility
+                : new ServiceDeskAssigneeEligibility(roleMenuMapper, customerScopeResolver, clock);
     }
 
     private String currentTenant() {
@@ -1064,7 +1243,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
         customerScopeResolver.assertAllowed(customerId);
     }
 
-    private ServiceRequestDto convertToInternalDto(ServiceRequest req) {
+    private ServiceRequestDto convertToInternalDto(ServiceRequest req, boolean includeStateEvents) {
         int currentRound = req.getReopenCount() == null ? 1 : (req.getReopenCount() + 1);
 
         ServiceSlaClock clockRow = slaClockMapper.selectOne(
@@ -1117,6 +1296,27 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
                         .updatedAt(c.getUpdatedAt())
                         .build())
                 .collect(Collectors.toList());
+
+        // 状態変更履歴（変更理由メモ含む）は詳細表示の時だけ読む（一覧の行ごとのqueryを増やさない、#336）。
+        List<ServiceStateEventDto> stateEventDtos = includeStateEvents
+                ? stateEventMapper.selectList(
+                        new LambdaQueryWrapper<ServiceStateEvent>()
+                                .eq(ServiceStateEvent::getServiceRequestId, req.getId())
+                                .orderByAsc(ServiceStateEvent::getCreatedAt)
+                                .orderByAsc(ServiceStateEvent::getId))
+                        .stream()
+                        .map(e -> ServiceStateEventDto.builder()
+                                .id(e.getId())
+                                .roundNo(e.getRoundNo())
+                                .fromStatus(e.getFromStatus())
+                                .toStatus(e.getToStatus())
+                                .reason(e.getReason())
+                                .actorType(e.getActorType())
+                                .actorName(e.getActorName())
+                                .createdAt(e.getCreatedAt())
+                                .build())
+                        .collect(Collectors.toList())
+                : List.of();
 
         CustomerCsat csat = csatMapper.selectOne(
                 new LambdaQueryWrapper<CustomerCsat>().eq(CustomerCsat::getServiceRequestId, req.getId())
@@ -1171,6 +1371,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
                 .updatedAt(req.getUpdatedAt())
                 .slaClock(clockDto)
                 .comments(commentDtos)
+                .stateEvents(stateEventDtos)
                 .csatScore(csat != null ? csat.getScore() : null)
                 .csatComment(csat != null ? csat.getFeedbackComment() : null)
                 .build();

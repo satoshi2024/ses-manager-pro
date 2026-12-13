@@ -28,6 +28,9 @@ public class LifecycleEventDto {
     private String confirmationSource;
     private String beforeState;
     private String afterState;
+    /** 状態遷移の表示名（担当変更では新旧担当者の氏名。内部IDを画面に出さないためサーバーで解決する。#349） */
+    private String beforeStateLabel;
+    private String afterStateLabel;
     private String detailsJson;
     private LocalDateTime occurredAt;
 }
