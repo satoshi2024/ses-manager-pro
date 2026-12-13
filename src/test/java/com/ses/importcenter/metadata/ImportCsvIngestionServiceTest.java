@@ -396,7 +396,7 @@ class ImportCsvIngestionServiceTest {
                 () -> new ByteArrayInputStream(new byte[]{'P', 'K', 3, 4})));
 
         assertEquals(400, failure.getCode());
-        assertEquals("error.import.uploadReadFailed", failure.getMessageKey());
+        assertEquals("error.import.csv.notCsv", failure.getMessageKey());
         assertNoRawTempFiles();
     }
 

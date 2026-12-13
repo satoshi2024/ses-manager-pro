@@ -58,6 +58,7 @@ public class CertificationLearningGapApiController {
     private final CertificationMasterService certificationMasterService;
     private final EngineerCertificationService engineerCertificationService;
     private final TrainingCourseMasterService trainingCourseMasterService;
+    private final org.springframework.context.MessageSource messageSource;
 
     @GetMapping("/masters/certifications")
     @PreAuthorize("hasAnyRole('管理者','HR')")
@@ -304,16 +305,21 @@ public class CertificationLearningGapApiController {
                                          Authentication authentication) {
         List<CertificationLearningGapRow> rows = queryService.export(filter(engineerId, engineerName, engineerStatus,
                 lifecycleState, certificationState, asOf, projectId, demandSource), authentication);
-        StringBuilder csv = new StringBuilder("engineerId,engineerName,engineerStatus,lifecycleState,certificationCount,trainingCount,gapStatus,gapCount\n");
+        // 見出し・値は画面と同じ表示名で出す（内部コードや英語項目名をそのまま出さない）。
+        StringBuilder csv = new StringBuilder(String.join(",",
+                csv(message("certGap.csv.engineerId")), csv(message("certGap.filter.engineerName")),
+                csv(message("certGap.filter.engineerStatus")), csv(message("certGap.filter.lifecycle")),
+                csv(message("certGap.csv.certificationCount")), csv(message("certGap.csv.trainingCount")),
+                csv(message("certGap.col.gap")), csv(message("certGap.csv.gapCount"))) + "\n");
         for (CertificationLearningGapRow row : rows) {
             csv.append(row.engineerId()).append(',')
                     .append(csv(row.engineerName())).append(',')
-                    .append(csv(row.engineerStatus())).append(',')
-                    .append(csv(row.lifecycleState())).append(',')
+                    .append(csv(engineerStatusLabel(row.engineerStatus()))).append(',')
+                    .append(csv(lifecycleLabel(row.lifecycleState()))).append(',')
                     .append(row.certifications().size()).append(',')
                     .append(row.trainings().size()).append(',')
-                    .append(csv(row.gapStatus())).append(',')
-                    .append(row.skillGaps().size()).append('\n');
+                    .append(csv(gapLabel(row))).append(',')
+                    .append(row.skillGaps().stream().filter(item -> item.gap()).count()).append('\n');
         }
         byte[] body = ("\uFEFF" + csv).getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok()
@@ -327,6 +333,49 @@ public class CertificationLearningGapApiController {
                                                    Long projectId, SkillGapService.DemandSource demandSource) {
         return new CertificationLearningGapFilter(engineerId, engineerName, engineerStatus, lifecycleState,
                 certificationState, asOf, projectId, demandSource);
+    }
+
+    private String message(String key, Object... args) {
+        return messageSource.getMessage(key, args, key,
+                org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    private String engineerStatusLabel(String status) {
+        if (!StringUtils.hasText(status)) return "";
+        String suffix = switch (status) {
+            case "稼動中" -> "active";
+            case "Bench" -> "bench";
+            case "提案中" -> "proposing";
+            case "退場予定" -> "retiring";
+            case "営業中" -> "sales";
+            case "退職" -> "resigned";
+            default -> null;
+        };
+        return suffix == null ? status : message("enum.engineerStatus." + suffix);
+    }
+
+    private String lifecycleLabel(String state) {
+        if (!StringUtils.hasText(state)) return "";
+        String suffix = switch (state) {
+            case "ACTIVE" -> "active";
+            case "ON_LEAVE" -> "onLeave";
+            case "RESIGNED" -> "resigned";
+            case "PENDING" -> "pending";
+            default -> null;
+        };
+        return suffix == null ? message("certGap.state.unknown") : message("certGap.lifecycle." + suffix);
+    }
+
+    private String gapLabel(CertificationLearningGapRow row) {
+        if (!StringUtils.hasText(row.gapStatus())) return "";
+        if ("OK".equals(row.gapStatus())) return message("certGap.gap.confirmed");
+        String reasonKey = switch (row.gapUnavailableReason() == null ? "" : row.gapUnavailableReason()) {
+            case "supply_history_unavailable" -> "certGap.gap.reason.supply";
+            case "demand_history_unavailable" -> "certGap.gap.reason.demand";
+            case "as_of_before_feature_start" -> "certGap.gap.reason.beforeFeatureStart";
+            default -> "certGap.gap.reason.unknown";
+        };
+        return message("certGap.gap.unavailableWithReason", message(reasonKey));
     }
 
     private String csv(String value) {

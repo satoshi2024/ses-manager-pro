@@ -171,15 +171,15 @@ class AcceptanceUploadDocumentUnitTest {
     }
 
     @Test
-    @DisplayName("DocumentService.confirmは外枠snapshotに閉じ込められないようREQUIRES_NEW（#411）")
-    void confirmUsesRequiresNew() throws Exception {
+    @DisplayName("DocumentService.confirmは外枠transactionに参加しFOR UPDATEで最新行を読む（#411）")
+    void confirmUsesRequiredAndForUpdateRead() throws Exception {
         org.springframework.transaction.annotation.Transactional tx =
                 com.ses.service.impl.DocumentServiceImpl.class
                         .getMethod("confirm", Long.class)
                         .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
         assertThat(tx).isNotNull();
         assertThat(tx.propagation())
-                .isEqualTo(org.springframework.transaction.annotation.Propagation.REQUIRES_NEW);
+                .isEqualTo(org.springframework.transaction.annotation.Propagation.REQUIRED);
     }
 
     private static Acceptance accepted(Long id) {

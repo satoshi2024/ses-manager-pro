@@ -32,7 +32,8 @@ class CertificationLearningGapWriteApiControllerTest {
     private final CertificationLearningGapApiController controller = new CertificationLearningGapApiController(
             mock(CertificationLearningGapQueryService.class), mock(CertificationLearningGapTrainingApprovalService.class),
             mock(CertificationEvidenceAccessService.class), mock(CertificationLearningGapAiService.class),
-            masterService, certificationService, courseService);
+            masterService, certificationService, courseService,
+            mock(org.springframework.context.MessageSource.class));
 
     @Test
     void masterとcourseのwriteは既存serviceへ委譲する() {

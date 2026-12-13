@@ -115,6 +115,12 @@ public class CustomerQbrServiceImpl implements CustomerQbrService {
             throw BusinessException.of(404, "error.customerQbr.notFound");
         }
         assertAllowed(existing.getCustomerId());
+        Long originalCustomerId = existing.getCustomerId();
+        if (req.getCustomerId() != null && !req.getCustomerId().equals(existing.getCustomerId())) {
+            // 顧客を間違えて登録した場合に直せるよう、変更先もtenant・営業範囲を検証する（#354）。
+            assertAllowed(req.getCustomerId());
+            existing.setCustomerId(req.getCustomerId());
+        }
 
         existing.setMeetingDate(req.getMeetingDate());
         existing.setTitle(req.getTitle());
@@ -125,7 +131,7 @@ public class CustomerQbrServiceImpl implements CustomerQbrService {
         existing.setUpdatedBy(SecurityUtils.currentUserId());
         existing.setUpdatedAt(LocalDateTime.now(clock));
 
-        if (qbrMapper.updateByIdForTenant(existing, currentTenant()) != 1) {
+        if (qbrMapper.updateByIdForTenant(existing, originalCustomerId, currentTenant()) != 1) {
             throw BusinessException.of(404, "error.customerQbr.notFound");
         }
     }

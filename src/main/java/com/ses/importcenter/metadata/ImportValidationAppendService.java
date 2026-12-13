@@ -17,9 +17,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
@@ -194,6 +197,12 @@ public class ImportValidationAppendService {
                         lifecycle.appendSnapshot(current[0]), batch));
                 batch.clear();
             }
+        } catch (SesCsvParser.CsvFormatException csvFailure) {
+            // #389: 対応表と列が合わない場合は、ファイルが壊れているような文言にしない
+            if (csvFailure.reason() == SesCsvParser.CsvFormatException.Reason.HEADER_MAPPING_MISMATCH) {
+                throw com.ses.importcenter.foundation.ImportCsvErrorMessages.toBusinessException(csvFailure, 409);
+            }
+            throw BusinessException.of(409, "error.import.sourceReadFailed");
         } catch (IOException | IllegalArgumentException failure) {
             throw BusinessException.of(409, "error.import.sourceReadFailed");
         }
@@ -247,7 +256,7 @@ public class ImportValidationAppendService {
             if (!ImportValidationCodebook.isFindingCode(finding.code())) conflict();
             codes.add(finding.code());
         }
-        byte[] findingBytes = encodeFindingCodes(codes);
+        byte[] findingBytes = encodeFindings(validated.findings());
         if (findingBytes.length > 4096) conflict();
         byte[] sourceHash;
         try { sourceHash = HexFormat.of().parseHex(validated.row().metadata().sourceRowHash()); }
@@ -262,16 +271,36 @@ public class ImportValidationAppendService {
 
     static byte[] encodeFindingCodes(Set<String> codes) {
         if (codes == null) throw BusinessException.of(409, "error.import.jobStateConflict");
+        return encodeFindings(codes.stream()
+                .map(code -> new ImportFinding(0, "", code, "", null)).toList());
+    }
+
+    /**
+     * findingの保存形式v2（#391）: codeと対象項目の組を保存し、preview・エラーCSVで
+     * 「どの項目の何が悪いか」を出せるようにする。旧形式v1（codeだけ）は読取側が互換で読む。
+     * 項目名はcanonical名の形（英字始まりの英数字）だけを許し、それ以外は項目なしとして保存する。
+     */
+    static byte[] encodeFindings(java.util.List<ImportFinding> findings) {
+        if (findings == null) throw BusinessException.of(409, "error.import.jobStateConflict");
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
             writeBytes(out, FINDING_DOMAIN.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-            out.writeInt(1);
-            TreeSet<String> sorted = new TreeSet<>(codes);
-            out.writeInt(sorted.size());
-            for (String code : sorted) {
-                if (!ImportValidationCodebook.isFindingCode(code)) throw BusinessException.of(409, "error.import.jobStateConflict");
-                writeBytes(out, code.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            out.writeInt(2);
+            TreeSet<String> entries = new TreeSet<>();
+            for (ImportFinding finding : findings) {
+                if (!ImportValidationCodebook.isFindingCode(finding.code())) {
+                    throw BusinessException.of(409, "error.import.jobStateConflict");
+                }
+                String field = finding.field() != null
+                        && finding.field().matches("[A-Za-z][A-Za-z0-9]{0,63}") ? finding.field() : "";
+                entries.add(finding.code() + "\u0000" + field);
+            }
+            out.writeInt(entries.size());
+            for (String entry : entries) {
+                int split = entry.indexOf(0);
+                writeBytes(out, entry.substring(0, split).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                writeBytes(out, entry.substring(split + 1).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             }
             out.flush();
             byte[] encoded = bytes.toByteArray();
@@ -288,8 +317,8 @@ public class ImportValidationAppendService {
                         row.disposition, row.findingCodes));
     }
 
-    private static byte[] rowCommit(long rowNumber, byte[] sourceHash, byte[] canonicalFingerprint,
-                                    String disposition, byte[] findingBytes) {
+    static byte[] rowCommit(long rowNumber, byte[] sourceHash, byte[] canonicalFingerprint,
+                            String disposition, byte[] findingBytes) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
@@ -453,7 +482,7 @@ public class ImportValidationAppendService {
             if (index >= page.size()) loadPage();
             if (page.isEmpty()) conflict();
             RowMetadata expected = page.get(index++);
-            if (actual.sourceRowNumber() != expected.sourceRowNumber() || !actual.sameMetadata(expected)) conflict();
+            if (!matchesPrefixRow(actual, expected)) conflict();
             consumed++;
             after = expected.sourceRowNumber();
             return true;
@@ -547,6 +576,50 @@ public class ImportValidationAppendService {
                     && MessageDigest.isEqual(canonicalFingerprint, other.canonicalFingerprint)
                     && MessageDigest.isEqual(findingCodes, other.findingCodes)
                     && MessageDigest.isEqual(rowCommitSha256, other.rowCommitSha256);
+        }
+    }
+
+    /**
+     * 部署前に書き込まれた旧形式v1（codeのみ・fieldなし）のprefix行をappend時に互換比較する（#391）。
+     * row_commit_sha256が保存時のv1バイト列と一致し、かつfinding code集合が一致する場合だけ同一prefixとみなす。
+     */
+    static boolean matchesPrefixRow(RowMetadata actual, RowMetadata expected) {
+        if (actual.sourceRowNumber() != expected.sourceRowNumber()) {
+            return false;
+        }
+        if (actual.sameMetadata(expected)) {
+            return true;
+        }
+        if (!actual.disposition().equals(expected.disposition())
+                || !MessageDigest.isEqual(actual.sourceRowSha256(), expected.sourceRowSha256())
+                || !MessageDigest.isEqual(actual.canonicalFingerprint(), expected.canonicalFingerprint())
+                || !hasValidRowCommit(expected)
+                || !isV1Findings(expected.findingCodes())) {
+            return false;
+        }
+        try {
+            Set<String> expectedCodes = Set.copyOf(ImportValidationResultService.decodeFindingCodes(expected.findingCodes()));
+            Set<String> actualCodes = Set.copyOf(ImportValidationResultService.decodeFindingCodes(actual.findingCodes()));
+            return expectedCodes.equals(actualCodes);
+        } catch (BusinessException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean isV1Findings(byte[] encoded) {
+        if (encoded == null || encoded.length > 4096) {
+            return false;
+        }
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(encoded))) {
+            int len = in.readInt();
+            if (len <= 0 || len > 64) {
+                return false;
+            }
+            byte[] domain = new byte[len];
+            in.readFully(domain);
+            return FINDING_DOMAIN.equals(new String(domain, StandardCharsets.US_ASCII)) && in.readInt() == 1;
+        } catch (IOException malformed) {
+            return false;
         }
     }
 }

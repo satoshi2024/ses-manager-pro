@@ -71,6 +71,29 @@ class ImportValidationRunServiceTest {
         assertEquals(0, fixture.runCount(jobId));
     }
 
+    /** #389: 列の合わない対応表では束縛せず、選び直して検証できる。 */
+    @Test
+    void mismatchedMappingIsRejectedBeforeBindingAndCanBeReselected() {
+        long narrowMappingId = fixture.createMapping(sourceId,
+                ImportA1aH2Fixture.mapping("externalKey", "companyName"));
+        long jobId = fixture.uploadedJob(sourceId, CSV, ImportA1aH2Fixture.LEGAL_ENTITY);
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> fixture.runService(System::nanoTime).validate(jobId, narrowMappingId));
+
+        assertEquals(409, failure.getCode());
+        assertEquals("error.import.mappingHeaderMismatch", failure.getMessageKey());
+        assertEquals("6", failure.getArgs()[0]);
+        assertEquals("2", failure.getArgs()[1]);
+        assertEquals("UPLOADED", fixture.jobState(jobId));
+        assertEquals(0, fixture.runCount(jobId));
+        assertNull(fixture.jdbc.queryForObject("SELECT mapping_id FROM t_import_job WHERE tenant_id=? AND id=?",
+                Long.class, ImportA1aH2Fixture.TENANT, jobId));
+
+        ImportValidationRunSummary summary = fixture.runService(System::nanoTime).validate(jobId, mappingId);
+        assertEquals("VALIDATED", summary.state());
+    }
+
     @Test
     void validatedJobReturnsTheCurrentRunWithoutRevalidating() {
         long jobId = fixture.uploadedJob(sourceId, CSV, ImportA1aH2Fixture.LEGAL_ENTITY);

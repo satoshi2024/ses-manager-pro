@@ -59,6 +59,37 @@
         return t(prefix + value, String(value));
     }
 
+    /** データの種類の表示名（内部コードは小さく併記する。#386。表示名は #385 の privacyDataElement.*）。 */
+    function elementLabel(id) {
+        if (!id) {
+            return '-';
+        }
+        return t('privacyDataElement.' + String(id).replace(':', '.'), t('privacyDataElement.unknown'));
+    }
+
+    function elementHtml(id) {
+        return esc(elementLabel(id)) + ' <code class="text-secondary small">' + esc(id) + '</code>';
+    }
+
+    /** 記録の保管元の表示名。 */
+    function providerHtml(id) {
+        if (!id) {
+            return '-';
+        }
+        return esc(t('privacyProvider.' + id, t('privacyDsar.provider.unknown')))
+            + ' <code class="text-secondary small">' + esc(id) + '</code>';
+    }
+
+    /** 本人の参照（ENGINEER:307 等）の表示名。 */
+    function subjectLabel(ref, type) {
+        var match = /^([A-Z_]+):([0-9]+)$/.exec(ref || '');
+        if (!match) {
+            return ref || '-';
+        }
+        return t('privacyDsar.subjectRef',
+            label('privacyDsar.subjectType.', type || match[1]), match[2]);
+    }
+
     function errorMessage(xhr) {
         return (xhr && xhr.responseJSON && xhr.responseJSON.message) || t('privacyDsar.error.load');
     }
@@ -190,6 +221,42 @@
         $('#privacy-dsar-next').prop('disabled', last >= list.total);
     }
 
+    /** 受付日時の入力範囲（未来と366日より前を選べないようにする。#387。判定の正本は server）。 */
+    function boundReceivedAt() {
+        var input = $('#dsar-received-at');
+        if (!input.length) {
+            return;
+        }
+        var format = function (date) {
+            var pad = function (n) { return ('0' + n).slice(-2); };
+            return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+                + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+        };
+        var now = new Date();
+        input.attr('max', format(now));
+        input.attr('min', format(new Date(now.getTime() - 366 * 24 * 60 * 60 * 1000)));
+    }
+
+    /** 受付日時の誤り（無ければ null）。欄の下にも出す。 */
+    function receivedAtError() {
+        var value = $('#dsar-received-at').val();
+        var message = null;
+        if (value) {
+            var parsed = new Date(value);
+            var now = new Date();
+            if (isNaN(parsed.getTime())) {
+                message = t('privacyDsar.validation.receivedAtInvalid');
+            } else if (parsed.getTime() > now.getTime()) {
+                message = t('privacyDsar.validation.receivedAtFuture');
+            } else if (parsed.getTime() < now.getTime() - 366 * 24 * 60 * 60 * 1000) {
+                message = t('privacyDsar.validation.receivedAtTooOld');
+            }
+        }
+        $('#dsar-received-at').toggleClass('is-invalid', !!message);
+        $('#dsar-received-at-error').text(message || '').toggleClass('d-none', !message);
+        return message;
+    }
+
     function submitIntake(event) {
         event.preventDefault();
         var ticketRef = $.trim($('#dsar-ticket-ref').val());
@@ -210,6 +277,9 @@
             reopenOfNo = reopenOf.toUpperCase();
         } else if (reopenOf) {
             SES.toast.error(t('privacyDsar.validation.reopenOf'));
+            return;
+        }
+        if (receivedAtError()) {
             return;
         }
         var payload = {
@@ -253,6 +323,8 @@
             }
         });
         $('#privacy-dsar-intake-form').on('submit', submitIntake);
+        $('#dsar-received-at').on('change input', receivedAtError);
+        boundReceivedAt();
         loadList();
     }
 
@@ -386,15 +458,15 @@
         $('#dsar-delivery-providers').html(providers.length === 0
             ? '<tr><td colspan="2" class="text-center text-secondary">' + esc(t('privacyDsar.delivery.noSearch')) + '</td></tr>'
             : providers.map(function (entry) {
-                return '<tr><td class="text-break"><code>' + esc(entry.providerId) + '</code></td><td>'
+                return '<tr><td class="text-break">' + providerHtml(entry.providerId) + '</td><td>'
                     + esc(t('privacyDsar.candidates.rowCount', String(entry.recordCount))) + '</td></tr>';
             }).join(''));
         var manual = section.manualReview || [];
         $('#dsar-delivery-manual').html(manual.length === 0
             ? '<tr><td colspan="4" class="text-center text-secondary">' + esc(t('privacyDsar.delivery.noManual')) + '</td></tr>'
             : manual.map(function (item) {
-                return '<tr><td class="text-break"><code>' + esc(item.providerId || '-') + '</code></td>'
-                    + '<td class="text-break"><code>' + esc(item.dataElementId || '-') + '</code></td>'
+                return '<tr><td class="text-break">' + providerHtml(item.providerId) + '</td>'
+                    + '<td class="text-break">' + (item.dataElementId ? elementHtml(item.dataElementId) : '-') + '</td>'
                     + '<td>' + esc(label('privacyDsar.manualReason.', item.reason)) + '</td>'
                     + '<td>' + esc(item.recordCount === null || item.recordCount === undefined
                         ? t('privacyDsar.delivery.notCounted') : t('privacyDsar.candidates.rowCount', String(item.recordCount)))
@@ -591,7 +663,7 @@
                     footprint = '<span class="text-warning">' + esc(t('privacyDsar.candidates.footprintUnavailable')) + '</span>';
                 } else {
                     footprint = '<ul class="list-unstyled mb-0">' + (candidate.footprint || []).map(function (entry) {
-                        return '<li class="text-break"><code>' + esc(entry.dataElementId) + '</code> '
+                        return '<li class="text-break">' + elementHtml(entry.dataElementId) + ' '
                             + esc(t('privacyDsar.candidates.rowCount', String(entry.rowCount)))
                             + ' <span class="text-secondary">' + esc(label('privacyDsar.delivery.', entry.deliveryClass)) + '</span></li>';
                     }).join('') + '</ul>';
@@ -608,8 +680,8 @@
                         + '</div>';
                 }
                 return '<tr>'
-                    + '<td class="text-break"><code>' + esc(candidate.subjectRef) + '</code><br><span class="text-secondary">'
-                    + esc(label('privacyDsar.subjectType.', candidate.subjectType)) + '</span></td>'
+                    + '<td class="text-break">' + esc(subjectLabel(candidate.subjectRef, candidate.subjectType))
+                    + '<br><code class="text-secondary small">' + esc(candidate.subjectRef) + '</code></td>'
                     + '<td>' + esc(label('privacyDsar.link.', candidate.linkState)) + '</td>'
                     + '<td>' + footprint + '</td>'
                     + '<td>' + operations + '</td>'

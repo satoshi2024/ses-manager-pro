@@ -204,10 +204,41 @@ public class CertificationMasterServiceImpl implements CertificationMasterServic
 
     private void validateInput(Certification certification) {
         if (certification == null || !StringUtils.hasText(certification.getDisplayName())) {
-            throw BusinessException.of(400, "certification.master.invalid");
+            throw BusinessException.of(400, "certification.master.nameRequired");
         }
-        if (certification.getExpiryMonths() != null && certification.getExpiryMonths() < 1) {
-            throw BusinessException.of(400, "certification.master.invalid");
+        // 列長（display_name/issuer_display VARCHAR(200)、external_code VARCHAR(100)）を超えると
+        // DBエラーで500になるため、保存前に400で返す。正規化キー列も同じ上限のため正規化後も見る。
+        if (certification.getDisplayName().length() > 200
+                || identityNormalizer.normalizeKeyPart(certification.getDisplayName()).length() > 200) {
+            throw BusinessException.of(400, "certification.master.nameTooLong");
+        }
+        if (certification.getIssuerDisplay() != null && (certification.getIssuerDisplay().length() > 200
+                || identityNormalizer.normalizeKeyPart(certification.getIssuerDisplay()).length() > 200)) {
+            throw BusinessException.of(400, "certification.master.issuerTooLong");
+        }
+        if (certification.getExternalCode() != null && (certification.getExternalCode().length() > 100
+                || identityNormalizer.normalizeKeyPart(certification.getExternalCode()).length() > 200)) {
+            throw BusinessException.of(400, "certification.master.externalCodeTooLong");
+        }
+        String expiryType = StringUtils.hasText(certification.getExpiryType())
+                ? certification.getExpiryType().trim() : "NONE";
+        // FIXEDは既存データの旧表記、EXPLICIT_DATEは取得記録側で期限日を持つ型。どちらも保存済み値を壊さない。
+        if (!java.util.Set.of("NONE", "FIXED_MONTHS", "FIXED", "EXPLICIT_DATE").contains(expiryType)) {
+            throw BusinessException.of(400, "certification.master.expiryTypeInvalid");
+        }
+        boolean monthsRequired = "FIXED_MONTHS".equals(expiryType) || "FIXED".equals(expiryType);
+        if (monthsRequired && (certification.getExpiryMonths() == null || certification.getExpiryMonths() < 1)) {
+            throw BusinessException.of(400, "certification.master.expiryMonthsInvalid");
+        }
+        if (!monthsRequired && certification.getExpiryMonths() != null) {
+            throw BusinessException.of(400, "certification.master.expiryMonthsInvalid");
+        }
+        if (certification.getRuleVersion() != null && certification.getRuleVersion() < 1) {
+            throw BusinessException.of(400, "certification.master.ruleVersionInvalid");
+        }
+        if (certification.getActiveFlag() != null && certification.getActiveFlag() != 0
+                && certification.getActiveFlag() != 1) {
+            throw BusinessException.of(400, "certification.master.activeFlagInvalid");
         }
     }
 

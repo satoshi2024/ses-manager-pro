@@ -109,8 +109,9 @@
         }
         if (!response.ok || !body || body.code !== 200) {
             const status = response.ok ? (body && body.code) || 500 : response.status;
-            // 403は権限・法人の確認手順を示す固定文言にする（server側の文言は汎用の拒否文言のため）
-            const message = status !== 403 && body && body.message ? body.message : statusMessage(status);
+            // 403でもserverの文言を使う（#382。許可されていない取込元など、原因はserverの文言にしか無い。
+            // 固定の権限文言へ置き換えると原因が隠れる）。文言が無い時だけ状態別の固定文言にする。
+            const message = body && body.message ? body.message : statusMessage(status);
             throw new ImportApiError(status, message, body !== null);
         }
         return body.data;
@@ -153,6 +154,26 @@
             + esc(message) + '</span>';
     }
 
+    function entityLabel(value) {
+        const label = t('importCenter.entity.' + value);
+        return label === 'importCenter.entity.' + value ? value : label;
+    }
+
+    function encodingLabel(value) {
+        return { UTF8: 'UTF-8', SHIFT_JIS: 'Shift_JIS' }[value] || value;
+    }
+
+    /** 却下理由を表示名にする（#391。項目名付き。未知のcodeはそのまま出す）。 */
+    function findingLabel(finding) {
+        const code = typeof finding === 'string' ? finding : finding.code;
+        const field = typeof finding === 'string' ? null : finding.field;
+        const reason = t('importCenter.finding.' + code);
+        const reasonText = reason === 'importCenter.finding.' + code ? code : reason;
+        if (!field) return reasonText;
+        const fieldText = t('importCenter.field.' + field);
+        return (fieldText === 'importCenter.field.' + field ? field : fieldText) + ': ' + reasonText;
+    }
+
     function stateLabel(value) {
         const key = 'importCenter.state.' + value;
         const label = t(key);
@@ -169,11 +190,15 @@
         return state.sources.filter(source => source.status === 'ACTIVE');
     }
 
-    function fillSourceSelect(select, selectedId) {
+    function fillSourceSelect(select, selectedId, restrictToApproved) {
         const sources = activeSources();
         let html = '<option value="">' + esc(t('importCenter.select.placeholder')) + '</option>';
         sources.forEach(source => {
-            html += '<option value="' + esc(source.id) + '">' + esc(source.sourceCode + ' / ' + source.displayName)
+            const notApproved = source.approvedForImport !== true;
+            html += '<option value="' + esc(source.id) + '"'
+                + (restrictToApproved && notApproved ? ' disabled' : '') + '>'
+                + esc(source.sourceCode + ' / ' + source.displayName
+                    + (notApproved ? ' ' + t('importCenter.source.notApproved') : ''))
                 + '</option>';
         });
         select.innerHTML = html;
@@ -239,7 +264,7 @@
             renderSourceTable(error.message);
             showAlert(error.message);
         }
-        fillSourceSelect(el('importUploadSource'), null);
+        fillSourceSelect(el('importUploadSource'), null, true);
         if (state.job && state.job.state === 'UPLOADED') {
             renderValidationControls();
         }
@@ -262,7 +287,10 @@
                 + '<td><code>' + esc(source.sourceCode) + '</code></td>'
                 + '<td class="text-break">' + esc(source.displayName) + '</td>'
                 + '<td><span class="badge ' + (active ? 'bg-success' : 'bg-secondary') + '">'
-                + esc(t('importCenter.source.status.' + source.status)) + '</span></td>'
+                + esc(t('importCenter.source.status.' + source.status)) + '</span>'
+                + '<div class="small ' + (source.approvedForImport === true ? 'text-success' : 'text-warning') + '">'
+                + esc(t(source.approvedForImport === true
+                    ? 'importCenter.source.approved' : 'importCenter.source.notApproved')) + '</div></td>'
                 + '<td>' + esc(source.version) + '</td>'
                 + '<td class="text-nowrap">'
                 + '<button type="button" class="btn btn-sm btn-outline-light me-1" data-action="mappings" data-source-id="'
@@ -504,8 +532,8 @@
         const rows = [
             ['importCenter.job.idLabel', '#' + esc(job.jobId)],
             ['importCenter.job.state', stateBadge(job.state)],
-            ['importCenter.job.entity', esc(job.entity)],
-            ['importCenter.job.encoding', esc(job.encoding)],
+            ['importCenter.job.entity', esc(entityLabel(job.entity))],
+            ['importCenter.job.encoding', esc(encodingLabel(job.encoding))],
             ['importCenter.job.hashPrefix', '<code>' + esc(job.sourceHashPrefix) + '</code>'],
             ['importCenter.job.documentVersion', 'v' + esc(job.documentVersionNo)]
         ];
@@ -560,8 +588,14 @@
                 select.innerHTML = '<option value="">' + esc(t('importCenter.validation.mappingNone')) + '</option>';
                 return;
             }
-            select.innerHTML = mappings.map(mapping => '<option value="' + esc(mapping.id) + '">v'
-                + esc(mapping.mappingVersion) + ' / ' + esc(mapping.mappingHashPrefix) + '</option>').join('');
+            // #389: 最新版を既定にしない（列の違う版を既定のまま選ぶと検証できなくなるため、未選択から選ばせる）。
+            // 列数を併記して、CSVの列数と合う版が分かるようにする。
+            select.innerHTML = '<option value="">' + esc(t('importCenter.select.placeholder')) + '</option>'
+                + mappings.map(mapping => '<option value="' + esc(mapping.id) + '">v'
+                    + esc(mapping.mappingVersion) + ' / '
+                    + esc(t('importCenter.mapping.columnCount',
+                        Object.keys(mapping.headerToCanonicalField || {}).length))
+                    + ' / ' + esc(mapping.mappingHashPrefix) + '</option>').join('');
         } catch (error) {
             select.innerHTML = '<option value="">' + esc(error.message) + '</option>';
         }
@@ -773,7 +807,8 @@
                     + '<td><span class="badge ' + (accepted ? 'bg-success' : 'bg-danger') + '">'
                     + esc(t(accepted ? 'importCenter.preview.disposition.accepted'
                         : 'importCenter.preview.disposition.rejected')) + '</span></td>'
-                    + '<td>' + (row.findingCodes || []).map(code => '<code class="d-block small">' + esc(code) + '</code>')
+                    + '<td>' + ((row.findings && row.findings.length > 0) ? row.findings : (row.findingCodes || []))
+                        .map(finding => '<span class="d-block small">' + esc(findingLabel(finding)) + '</span>')
                         .join('') + '</td>'
                     + CUSTOMER_FIELDS.map(field => '<td class="text-break">'
                         + (fields[field] === null || fields[field] === undefined || fields[field] === ''

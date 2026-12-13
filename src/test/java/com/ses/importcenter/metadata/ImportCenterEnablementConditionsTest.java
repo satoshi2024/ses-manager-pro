@@ -84,8 +84,8 @@ class ImportCenterEnablementConditionsTest {
         List<FeatureConditionCheck> specific = evaluation.checks().stream()
                 .filter(check -> check.code().startsWith("importCenter.")).toList();
         assertThat(specific).extracting(FeatureConditionCheck::code).containsExactly("importCenter.admission.complete",
-                "importCenter.rowReferenceKey.available", "importCenter.permission.adminOnly",
-                "importCenter.legalEntity.single");
+                "importCenter.rowReferenceKey.available", "importCenter.identityKey.available",
+                "importCenter.permission.adminOnly", "importCenter.legalEntity.single");
         assertThat(specific).allMatch(FeatureConditionCheck::passing);
         assertThat(specific.get(0).validUntil()).as("名単に期限は無い").isNull();
         assertThat(evaluation.summary()).doesNotContain("crm-2");
@@ -115,16 +115,18 @@ class ImportCenterEnablementConditionsTest {
         allow(group("custom-importer"), "import.*");
         ImportCenterEnablementConditions conditions = new ImportCenterEnablementConditions(
                 new ImportAdmissionSettingSource.Database(holder(snapshot(CODES)), FeatureEnablementTenant.fixed("bad tenant")),
-                new ImportSourceRowReference(PRODUCTION_LIKE_KEY, true), groupMapper, actionMapper, legalEntities);
+                new ImportSourceRowReference(PRODUCTION_LIKE_KEY, true), groupMapper, actionMapper, legalEntities,
+                usableIdentityKeys());
         List<FeatureConditionCheck> checks = conditions.evaluate(Feature.NF06, context(snapshot("9broken")));
         assertThat(checks).extracting(FeatureConditionCheck::code).containsExactlyInAnyOrder(
                 "importCenter.admission.tenantId.format", "importCenter.admission.sourceCodes.format",
-                "importCenter.rowReferenceKey.available", "importCenter.permission.adminGroup.missing[group=role-admin]",
+                "importCenter.rowReferenceKey.available", "importCenter.identityKey.available",
+                "importCenter.permission.adminGroup.missing[group=role-admin]",
                 "importCenter.permission.otherGroupAllowed[count=1]", "importCenter.legalEntity.single");
         assertThat(checks).filteredOn(check -> !check.passing()).hasSize(4)
                 .allSatisfy(check -> assertThat(check.detailCodes()).hasSize(1));
         assertThat(checks.stream().map(check -> com.ses.featureenablement.condition.FeatureConditionGuide.of(check.code()))
-                .distinct()).as("画面の区分も別になる").hasSize(6);
+                .distinct()).as("画面の区分も別になる").hasSize(7);
     }
 
     @Test
@@ -208,12 +210,49 @@ class ImportCenterEnablementConditionsTest {
         assertThat(property.fromSnapshot(snapshot(CODES)).snapshot().sourceCodes()).containsExactly("from-property");
     }
 
+    /** #381: 識別用の鍵が使えなければ NF06 を開けない（不足コードだけを出し、鍵・版の値は出さない）。 */
+    @Test
+    void 識別用の鍵が使えなければ不成立で使えれば成立する() {
+        ImportIdentityKeyProvider missing = new ImportIdentityKeyProvider() {
+            @Override public String currentLookupKeyVersion() { throw new IllegalStateException(); }
+            @Override public byte[] lookupKey(String v) { throw new IllegalStateException(); }
+            @Override public String currentEncryptionKeyVersion() { throw new IllegalStateException(); }
+            @Override public byte[] encryptionKey(String v) { throw new IllegalStateException(); }
+            @Override public java.util.List<String> configurationProblems() {
+                return java.util.List.of("lookupVersion.missing", "encryptionKey.missing");
+            }
+        };
+        ImportCenterEnablementConditions conditions = new ImportCenterEnablementConditions(
+                new ImportAdmissionSettingSource.Database(holder(snapshot(CODES)),
+                        FeatureEnablementTenant.fixed("default")),
+                new ImportSourceRowReference(PRODUCTION_LIKE_KEY, true), groupMapper, actionMapper, legalEntities,
+                missing);
+        FeatureConditionCheck check = conditions.identityKey();
+        assertThat(check.passing()).isFalse();
+        assertThat(check.code()).isEqualTo("importCenter.identityKey.notUsable");
+        assertThat(check.detailCodes()).containsExactly("lookupVersion.missing", "encryptionKey.missing");
+        assertThat(com.ses.featureenablement.condition.FeatureConditionGuide.of(check.code()))
+                .isEqualTo(com.ses.featureenablement.condition.FeatureConditionGuide.IMPORT_IDENTITY_KEY);
+        assertThat(conditions(PRODUCTION_LIKE_KEY).identityKey().code())
+                .isEqualTo("importCenter.identityKey.available");
+    }
+
+    private static ImportIdentityKeyProvider usableIdentityKeys() {
+        return new ImportIdentityKeyProvider() {
+            @Override public String currentLookupKeyVersion() { return "v1"; }
+            @Override public byte[] lookupKey(String v) { return new byte[32]; }
+            @Override public String currentEncryptionKeyVersion() { return "v1"; }
+            @Override public byte[] encryptionKey(String v) { return new byte[32]; }
+        };
+    }
+
     // ---------------------------------------------------------------- helper
 
     private ImportCenterEnablementConditions conditions(String key) {
         return new ImportCenterEnablementConditions(new ImportAdmissionSettingSource.Database(
                 holder(snapshot(CODES)), FeatureEnablementTenant.fixed("default")),
-                new ImportSourceRowReference(key, true), groupMapper, actionMapper, legalEntities);
+                new ImportSourceRowReference(key, true), groupMapper, actionMapper, legalEntities,
+                usableIdentityKeys());
     }
 
     private FeatureConditionRegistry registry(String key) {

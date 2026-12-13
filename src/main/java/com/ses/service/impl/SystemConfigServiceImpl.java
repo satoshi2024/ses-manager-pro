@@ -432,7 +432,7 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                     throw BusinessException.of(400, "error.config.invalidValue");
                 }
                 String[] kv = trimmed.split(":", 2);
-                if (kv.length != 2 || kv[1].trim().isEmpty()) {
+                if (kv.length != 2 || !Set.of("営業", "上長").contains(kv[1].trim())) {
                     throw BusinessException.of(400, "error.config.invalidValue");
                 }
                 try {

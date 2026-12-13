@@ -1266,4 +1266,25 @@ class DocumentServiceImplTest {
         assertNull(detail.getLinks().get(0).getTargetName());
         assertNull(detail.getLinks().get(0).getTargetUrl());
     }
+
+    @Test
+    void confirm_REPEATABLE_READ対策としてFOR_UPDATEで最新行を読む() {
+        Document draft = new Document();
+        draft.setId(10L);
+        draft.setTenantId("default");
+        draft.setDocumentType("ACCEPTANCE");
+        draft.setStatus("DRAFT");
+        draft.setTransactionDate(LocalDate.of(2026, 7, 31));
+        draft.setVersion(0L);
+        when(documentMapper.selectOne(any())).thenReturn(draft);
+        when(documentMapper.update(isNull(), any())).thenReturn(1);
+
+        sut.confirm(10L);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<LambdaQueryWrapper<Document>> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(documentMapper).selectOne(captor.capture());
+        assertTrue(captor.getValue().getSqlSegment().contains("FOR UPDATE"),
+                "confirmはRRの古いsnapshotを避けるためFOR UPDATEで読むこと");
+    }
 }

@@ -253,6 +253,12 @@ class ComposedMessageKeyCoverageTest {
                 checkValues("chk_import_source_status"), "t_import_source_system.status の CHECK（V184）"));
         registry.put("import-center.js|importCenter.field.", Entry.domain(jsArray("import-center.js", "CUSTOMER_FIELDS"),
                 "import-center.js の CUSTOMER_FIELDS（SesImportV1Schema と同順）"));
+        registry.put("import-center.js|importCenter.finding.", Entry.domain(
+                com.ses.importcenter.foundation.ImportValidationCodebook.findingCodes(),
+                "ImportValidationCodebook の finding code 全集合（#391）"));
+        registry.put("import-center.js|importCenter.entity.", Entry.domain(
+                enumNames(com.ses.importcenter.foundation.ImportEntity.values()),
+                "ImportEntity（ジョブの対象。#391）"));
         registry.put("privacy-holds.js|privacyHold.gate.", Entry.domain(enumNames(PrivacyHoldGate.State.values()),
                 "PrivacyHoldGate.State（overview.gateState）"));
         registry.put("privacy-holds.js|privacyHold.journal.", Entry.domain(
@@ -266,6 +272,14 @@ class ComposedMessageKeyCoverageTest {
                 "t_legal_hold.status の CHECK（V190）"));
         registry.put("privacy-holds.js|privacyHold.choice.", Entry.domain(
                 jsConstants("privacy-holds.js", "CHOICE_ADD", "CHOICE_ACCEPT"), "privacy-holds.js の CHOICE_ADD / CHOICE_ACCEPT"));
+        // #385: データの種類の表示名（catalog の全件は PrivacyDataElementLabelTest が4言語で固定する。
+        // 未知の種類は「名称未登録」へfallbackし、内部コードは小さく併記する）
+        registry.put("privacy-holds.js|privacyDataElement.", Entry.fallback(
+                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#385）"));
+        registry.put("privacy-holds.js|privacyHold.gateReason.", Entry.fallback(
+                "判定できない理由の表示名。未知の理由は privacyHold.gateReason.unknown へfallbackする（#385）"));
+        registry.put("privacy-holds.js|privacyHold.subjectType.", Entry.fallback(
+                "本人の種別の表示名。未知の種別は種別コードへfallbackする（#385）"));
         registry.put("lifecycle.js|lifecycle.event.type.", Entry.domain(Set.of(
                 "CASE_CREATED", "CASE_ON_HOLD", "CASE_RESUMED", "CASE_COMPLETED", "CASE_CANCELLED",
                 "TASK_STARTED", "TASK_COMPLETED", "TASK_WAIVED", "TASK_REASSIGNED", "TASK_CORRECTION"),
@@ -357,6 +371,11 @@ class ComposedMessageKeyCoverageTest {
                 "ph"));
         registry.put("my-timesheet.js|workRecord.status.", Entry.fallback(statusFallback));
         registry.put("privacy-dsar.js|privacyDsar.readiness.", Entry.fallback("readiness のcodeへfallbackする"));
+        // #386: データの種類・記録の保管元の表示名（未知のものは「未登録」へfallbackし、内部コードは小さく併記する）
+        registry.put("privacy-dsar.js|privacyDataElement.", Entry.fallback(
+                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#386）"));
+        registry.put("privacy-dsar.js|privacyProvider.", Entry.fallback(
+                "記録の保管元の表示名。未知の保管元は privacyDsar.provider.unknown へfallbackする（#386）"));
         registry.put("quotation.js|quotation.status.", Entry.fallback(statusFallback));
         registry.put("work-record.js|workRecord.status.", Entry.fallback(statusFallback));
         // privacy-dsar.js の label(prefix, value) は t(prefix + value, String(value)) で値そのものへfallbackする

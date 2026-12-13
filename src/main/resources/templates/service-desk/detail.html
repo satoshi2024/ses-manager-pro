@@ -111,18 +111,21 @@
                                 <label class="form-label text-secondary small fw-bold" th:text="#{servicedesk.detail.visibility}">公開範囲</label>
                                 <div class="d-flex gap-4">
                                     <div class="form-check">
-                                        <input class="form-check-input" type="radio" name="visibility" id="visPortal" value="PORTAL_VISIBLE" checked>
+                                        <input class="form-check-input" type="radio" name="visibility" id="visPortal" value="PORTAL_VISIBLE">
                                         <label class="form-check-label text-white" for="visPortal">
                                             <i class="bi bi-globe me-1 text-primary"></i><span th:text="#{servicedesk.detail.visPortal}">顧客ポータル公開返信</span>
                                         </label>
                                     </div>
                                     <div class="form-check">
-                                        <input class="form-check-input" type="radio" name="visibility" id="visInternal" value="INTERNAL">
+                                        <input class="form-check-input" type="radio" name="visibility" id="visInternal" value="INTERNAL" checked>
                                         <label class="form-check-label text-warning" for="visInternal">
                                             <i class="bi bi-lock-fill me-1"></i><span th:text="#{servicedesk.detail.visInternal}">社内限定メモ (顧客には非公開)</span>
                                         </label>
                                     </div>
                                 </div>
+                                <!-- 社内限定の問い合わせでは公開返信でも顧客に届かない旨を明示する（#360）。JSで表示切替 -->
+                                <div class="alert alert-warning py-2 px-3 mt-2 mb-0 small d-none" id="portalNotVisibleWarning" role="alert"
+                                     th:text="#{servicedesk.detail.portalNotVisibleWarning}">この問い合わせは顧客ポータルに表示されません。</div>
                             </div>
                             <div class="mb-3">
                                 <textarea class="form-control" id="commentTextInput" rows="3" th:placeholder="#{servicedesk.detail.commentPlaceholder}" placeholder="コメントまたは社内メモを入力してください..." required></textarea>

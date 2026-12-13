@@ -283,6 +283,90 @@ class PrivacyHoldServiceTest {
                 && uri.contains("element=DOCUMENT%3AIMPORT"));
     }
 
+    /** #394: 複合開始は本人と追加分を1要求で開始する。 */
+    @Test
+    void 複合開始は本人と追加のDATA_ELEMENT_holdを同じ要求で開始する() {
+        PrivacyHoldStartResult result = fixture.service.start(compositeRequest("ENGINEER:10"));
+
+        assertThat(result.status()).isEqualTo("ACTIVE");
+        assertThat(result.additionalHoldIds()).hasSize(1);
+        assertThat(fixture.count("SELECT COUNT(*) FROM t_legal_hold WHERE status = 'ACTIVE'")).isEqualTo(2);
+        assertThat(fixture.count("SELECT COUNT(*) FROM t_legal_hold WHERE target_type = 'DATA_ELEMENT' "
+                + "AND data_element_id = 'DOCUMENT:IMPORT' AND status = 'ACTIVE'")).isEqualTo(1);
+    }
+
+    /** #394: 本人の検査で拒否されれば、追加の DATA_ELEMENT hold も開始しない（tenant 全体の hold だけを残さない）。 */
+    @Test
+    void 複合開始で本人が不正なら追加のDATA_ELEMENT_holdも開始しない() {
+        assertRejected(() -> fixture.service.start(compositeRequest("UNKNOWN_TYPE:10")), 400,
+                "error.privacy.holdInvalidTarget");
+        assertThat(fixture.journal.appendCalls.get()).isZero();
+        assertThat(fixture.count("SELECT COUNT(*) FROM t_legal_hold")).isZero();
+    }
+
+    /** #394: 理由コード等の検査で拒否されても、追加分を開始しない。 */
+    @Test
+    void 複合開始で理由コードが不正なら追加のDATA_ELEMENT_holdも開始しない() {
+        PrivacyHoldStartRequest badReason = new PrivacyHoldStartRequest("SUBJECT", "ENGINEER:10", null, "qa-test",
+                "理由", "TICKET-1", true, List.of(
+                new PrivacyHoldStartRequest.ElementChoice("DOCUMENT:IMPORT", "DATA_ELEMENT_HOLD"),
+                new PrivacyHoldStartRequest.ElementChoice("INTEGRATION_HUB_AUDIT", "ACCEPT_RISK")), true);
+        assertRejected(() -> fixture.service.start(badReason), 400, "error.privacy.holdInvalidReasonCode");
+        assertThat(fixture.journal.appendCalls.get()).isZero();
+        assertThat(fixture.count("SELECT COUNT(*) FROM t_legal_hold")).isZero();
+    }
+
+    /** #394: purge 停止の確認が無ければ、本人も追加分も開始しない。 */
+    @Test
+    void 複合開始でpurge停止の確認が無ければどれも開始しない() {
+        PrivacyHoldStartRequest noAck = new PrivacyHoldStartRequest("SUBJECT", "ENGINEER:10", null, "LITIGATION",
+                "理由", "TICKET-1", false, List.of(
+                new PrivacyHoldStartRequest.ElementChoice("DOCUMENT:IMPORT", "DATA_ELEMENT_HOLD"),
+                new PrivacyHoldStartRequest.ElementChoice("INTEGRATION_HUB_AUDIT", "ACCEPT_RISK")), true);
+        assertRejected(() -> fixture.service.start(noAck), 400, "error.privacy.holdAcknowledgeRequired");
+        assertThat(fixture.journal.appendCalls.get()).isZero();
+        assertThat(fixture.count("SELECT COUNT(*) FROM t_legal_hold")).isZero();
+    }
+
+    /** #394: 既に保全中の element は二重に開始せず、本人の開始だけを行う。 */
+    @Test
+    void 複合開始で既に保全中のelementは二重に開始しない() {
+        fixture.service.start(fixture.elementRequest("DOCUMENT:IMPORT"));
+
+        PrivacyHoldStartResult result = fixture.service.start(compositeRequest("ENGINEER:10"));
+
+        assertThat(result.additionalHoldIds()).isEmpty();
+        assertThat(fixture.count("SELECT COUNT(*) FROM t_legal_hold WHERE status = 'ACTIVE'")).isEqualTo(2);
+    }
+
+    private PrivacyHoldStartRequest compositeRequest(String subjectRef) {
+        return new PrivacyHoldStartRequest("SUBJECT", subjectRef, null, "LITIGATION", "訴訟対応のため保全する",
+                "TICKET-1001", true, List.of(
+                new PrivacyHoldStartRequest.ElementChoice("DOCUMENT:IMPORT", "DATA_ELEMENT_HOLD"),
+                new PrivacyHoldStartRequest.ElementChoice("INTEGRATION_HUB_AUDIT", "ACCEPT_RISK")), true);
+    }
+
+    /** #393: 理由コード・ticket・理由の誤りは項目別の文言で拒否する。 */
+    @Test
+    void 理由コードとticketと理由の誤りは項目別に拒否する() {
+        assertRejected(() -> fixture.service.start(new PrivacyHoldStartRequest("SUBJECT", "ENGINEER:10", null,
+                "qa-test", "理由", "TICKET-1", null, List.of(
+                new PrivacyHoldStartRequest.ElementChoice("DOCUMENT:IMPORT", "ACCEPT_RISK"),
+                new PrivacyHoldStartRequest.ElementChoice("INTEGRATION_HUB_AUDIT", "ACCEPT_RISK")))),
+                400, "error.privacy.holdInvalidReasonCode");
+        assertRejected(() -> fixture.service.start(new PrivacyHoldStartRequest("SUBJECT", "ENGINEER:10", null,
+                "LITIGATION", "理由", "bad ticket!", null, List.of(
+                new PrivacyHoldStartRequest.ElementChoice("DOCUMENT:IMPORT", "ACCEPT_RISK"),
+                new PrivacyHoldStartRequest.ElementChoice("INTEGRATION_HUB_AUDIT", "ACCEPT_RISK")))),
+                400, "error.privacy.holdInvalidTicketRef");
+        assertRejected(() -> fixture.service.start(new PrivacyHoldStartRequest("SUBJECT", "ENGINEER:10", null,
+                "LITIGATION", " ", "TICKET-1", null, List.of(
+                new PrivacyHoldStartRequest.ElementChoice("DOCUMENT:IMPORT", "ACCEPT_RISK"),
+                new PrivacyHoldStartRequest.ElementChoice("INTEGRATION_HUB_AUDIT", "ACCEPT_RISK")))),
+                400, "error.privacy.holdInvalidReasonText");
+        assertThat(fixture.journal.appendCalls.get()).isZero();
+    }
+
     @Test
     void DATA_ELEMENT_holdはpurge停止の確認と分類済みのelementを要する() {
         PrivacyHoldStartRequest withoutAck = new PrivacyHoldStartRequest("DATA_ELEMENT", null, "DOCUMENT:IMPORT",

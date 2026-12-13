@@ -5,6 +5,7 @@ import com.ses.dto.certificationlearninggap.CertificationLearningGapRow;
 import com.ses.entity.Certification;
 import com.ses.entity.Engineer;
 import com.ses.entity.EngineerCertification;
+import com.ses.entity.LearningPlan;
 import com.ses.mapper.CertificationMapper;
 import com.ses.mapper.DocumentLinkMapper;
 import com.ses.mapper.DocumentVersionMapper;
@@ -172,6 +173,24 @@ class CertificationLearningGapQueryServiceImplTest {
         CertificationLearningGapRow row = service.page(filter, 1, 10, authentication).getRecords().get(0);
         assertTrue(row.skillGaps().isEmpty());
         assertEquals(SkillGapService.STATUS_OK, row.gapStatus());
+    }
+
+    @Test
+    void 学習計画の版を詳細応答に含める() {
+        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any()))
+                .thenReturn(List.of(engineer(1L, "対象 一郎")));
+        LearningPlan plan = new LearningPlan();
+        plan.setId(13L);
+        plan.setEngineerId(1L);
+        plan.setTitle("スキル強化計画");
+        plan.setStatus("SUBMITTED");
+        plan.setVersion(3);
+        when(learningPlanMapper.selectList(any())).thenReturn(List.of(plan));
+
+        CertificationLearningGapRow row = service.detail(1L, new CertificationLearningGapFilter(1L, null, null,
+                null, null, LocalDate.of(2026, 8, 28), null, SkillGapService.DemandSource.COMBINED), authentication);
+
+        assertEquals(3, row.trainings().get(0).version(), "承認・却下でexpectedVersionとして送る版");
     }
 
     private Engineer engineer(Long id, String name) {

@@ -301,8 +301,7 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
 
         if (run != null && !command.explicitRegeneration()
                 && "SUCCEEDED".equals(run.getStatus())) {
-            if (run.getRecipientPreviewHash() == null
-                    || !run.getRecipientPreviewHash().equals(preview.getPreviewHash())) {
+            if (!preview.matchesHash(run.getRecipientPreviewHash())) {
                 throw BusinessException.of(403, "error.managementReport.recipientPreviewStale");
             }
             return new ReportGenerationResult(run, listSectionsWithoutLookup(run.getId()), true);
@@ -346,7 +345,7 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
         }
 
         if (!command.explicitRegeneration()
-                && !java.util.Objects.equals(run.getRecipientPreviewHash(), preview.getPreviewHash())) {
+                && !preview.matchesHash(run.getRecipientPreviewHash())) {
             throw BusinessException.of(403, "error.managementReport.recipientPreviewStale");
         }
         run.setRecipientPreviewHash(preview.getPreviewHash());

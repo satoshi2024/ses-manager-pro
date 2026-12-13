@@ -1464,6 +1464,17 @@ $(function() {
                         // 確認を求める応答（LegalEntityConfirmation）。画面が確認の dialog を出すので、失敗のToastを重ねない
                         return;
                     }
+                    if (this.sesErrorHandledByScreen === true) {
+                        // 画面が dialog の中に理由を示す要求（#383）。入力を残したまま示すので、失敗のToastを重ねない
+                        return;
+                    }
+                    const continuationCode = xhr.getResponseHeader('X-SES-Error-Code') ||
+                        (payload && typeof payload.data === 'string' ? payload.data : null);
+                    if (continuationCode === 'OPERATION_REASON_REQUIRED' || continuationCode === 'STEP_UP_REQUIRED') {
+                        // 理由の入力・直前の確認を求める応答（#388）。正常な流れの続きを画面が dialog で求めるので、
+                        // 先に失敗したように見えるToastを出さない（理由の必須の検査は server 側で維持される）
+                        return;
+                    }
                 } catch (e) { /* non-JSON error pages are handled by CustomErrorController */ }
                 const fallback = {
                     400: '入力内容に誤りがあります。',

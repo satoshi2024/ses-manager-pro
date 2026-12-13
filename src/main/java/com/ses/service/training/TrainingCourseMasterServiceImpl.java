@@ -138,14 +138,38 @@ public class TrainingCourseMasterServiceImpl implements TrainingCourseMasterServ
     }
 
     private void validate(TrainingCourseCommand command) {
-        if (command == null || !StringUtils.hasText(command.provider()) || !StringUtils.hasText(command.name())) {
-            throw BusinessException.of(400, "training.course.invalid");
+        if (command == null || !StringUtils.hasText(command.name())) {
+            throw BusinessException.of(400, "training.course.nameRequired");
+        }
+        if (!StringUtils.hasText(command.provider())) {
+            throw BusinessException.of(400, "training.course.providerRequired");
+        }
+        // 列長（provider/name VARCHAR(200)）を超えるとDBエラーで500になるため400で返す。
+        if (command.name().length() > 200) {
+            throw BusinessException.of(400, "training.course.nameTooLong");
+        }
+        if (command.provider().length() > 200) {
+            throw BusinessException.of(400, "training.course.providerTooLong");
         }
         BigDecimal cost = command.costJpy();
-        if (cost == null || cost.signum() < 0 || cost.scale() > 0
-                || (command.periodDays() != null && command.periodDays() < 0)
-                || (command.capacity() != null && command.capacity() < 0)) {
-            throw BusinessException.of(400, "training.course.invalid");
+        if (cost == null) {
+            throw BusinessException.of(400, "training.course.costRequired");
+        }
+        if (cost.signum() < 0 || cost.stripTrailingZeros().scale() > 0) {
+            throw BusinessException.of(400, "training.course.costInvalid");
+        }
+        if (command.periodDays() != null && command.periodDays() < 0) {
+            throw BusinessException.of(400, "training.course.periodDaysInvalid");
+        }
+        if (command.capacity() != null && command.capacity() < 0) {
+            throw BusinessException.of(400, "training.course.capacityInvalid");
+        }
+        // cost_jpy DECIMAL(12,0) の上限を超えるとDBエラーで500になるため400で返す。
+        if (cost.compareTo(new BigDecimal("999999999999")) > 0) {
+            throw BusinessException.of(400, "training.course.costTooLarge");
+        }
+        if (command.activeFlag() != null && command.activeFlag() != 0 && command.activeFlag() != 1) {
+            throw BusinessException.of(400, "training.course.activeFlagInvalid");
         }
     }
 

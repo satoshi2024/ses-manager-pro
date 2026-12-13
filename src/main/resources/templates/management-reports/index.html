@@ -3,59 +3,59 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>定期管理レポート</title>
+    <title th:text="#{managementReport.title}">定期管理レポート</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 <body>
 <div layout:fragment="content" id="managementReportApp" th:attr="data-admin=${currentRoleName == '管理者'}">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
-            <h4 class="text-white fw-bold mb-1"><i class="bi bi-file-earmark-bar-graph me-2 text-accent-blue"></i>定期管理レポート</h4>
-            <p class="text-muted small mb-0">管理者は全社、マネージャーは許可された組織scopeを対象に月次レポートを生成します。</p>
+            <h4 class="text-white fw-bold mb-1"><i class="bi bi-file-earmark-bar-graph me-2 text-accent-blue"></i><span th:text="#{managementReport.title}">定期管理レポート</span></h4>
+            <p class="text-muted small mb-0" th:text="#{managementReport.subtitle}">管理者は全社、マネージャーは許可された組織の範囲を対象に月次レポートを生成します。</p>
         </div>
-        <button class="btn btn-primary bg-gradient-blue border-0 rounded-pill" id="new-template-button">テンプレートを作成</button>
+        <button class="btn btn-primary bg-gradient-blue border-0 rounded-pill" id="new-template-button" th:text="#{managementReport.createTemplate}">テンプレートを作成</button>
     </div>
 
     <div class="alert alert-dark border-secondary small" role="status">
-        <span class="badge bg-secondary me-2">固定方針</span>
-        timezone: Asia/Tokyo ／ snapshot・document: 7年保持 ／ PDF・XLSX・CSV: 同一immutable snapshot
+        <span class="badge bg-secondary me-2" th:text="#{managementReport.policyBadge}">固定方針</span>
+        <span th:text="#{managementReport.policy}">タイムゾーン: Asia/Tokyo ／ レポートの保持期間: 7年 ／ PDF・Excel・CSVは同じ生成結果から出力します</span>
     </div>
 
     <div class="row g-3">
         <div class="col-12 col-xl-5">
             <div class="card bg-card border-dark shadow-sm h-100">
-                <div class="card-header bg-dark border-dark text-white">テンプレート / version</div>
+                <div class="card-header bg-dark border-dark text-white" th:text="#{managementReport.templateAndVersion}">テンプレートと版</div>
                 <div class="card-body" id="report-template-list">
-                    <div class="text-muted small">読み込み中...</div>
+                    <div class="text-muted small" th:text="#{managementReport.loading}">読み込み中...</div>
                 </div>
                 <div class="card-footer bg-card border-dark" id="report-version-list">
-                    <div class="text-muted small">テンプレートを選択するとversionを表示します。</div>
+                    <div class="text-muted small" th:text="#{managementReport.selectTemplateHint}">テンプレートを選択すると版を表示します。</div>
                 </div>
             </div>
         </div>
         <div class="col-12 col-xl-7">
             <div class="card bg-card border-dark shadow-sm h-100">
-                <div class="card-header bg-dark border-dark text-white">月次snapshot生成</div>
+                <div class="card-header bg-dark border-dark text-white" th:text="#{managementReport.generateTitle}">月次レポート生成</div>
                 <div class="card-body">
                     <form id="report-run-form" class="row g-3">
                         <div class="col-12">
-                            <label class="form-label text-muted small" for="report-version">公開済みversion</label>
+                            <label class="form-label text-muted small" for="report-version" th:text="#{managementReport.publishedVersion}">公開済みの版</label>
                             <select class="form-select bg-secondary text-white border-dark" id="report-version" required></select>
                         </div>
                         <div class="col-12 col-sm-6">
-                            <label class="form-label text-muted small" for="report-period">対象月</label>
+                            <label class="form-label text-muted small" for="report-period" th:text="#{managementReport.targetMonth}">対象月</label>
                             <input class="form-control bg-secondary text-white border-dark" type="month" id="report-period" required>
                         </div>
                         <div class="col-12 col-sm-6">
-                            <label class="form-label text-muted small" for="report-cutoff">cutoff</label>
+                            <label class="form-label text-muted small" for="report-cutoff" th:text="#{managementReport.cutoff}">集計基準</label>
                             <select class="form-select bg-secondary text-white border-dark" id="report-cutoff">
-                                <option value="速報">速報（未締め）</option>
-                                <option value="確定">確定（締め済みのみ）</option>
+                                <option value="速報" th:text="#{managementReport.cutoffPreliminary}">速報（未締め）</option>
+                                <option value="確定" th:text="#{managementReport.cutoffConfirmed}">確定（締め済みのみ）</option>
                             </select>
                         </div>
                         <div class="col-12 d-grid d-sm-flex justify-content-sm-end gap-2">
-                            <button class="btn btn-primary bg-gradient-blue border-0" id="reportPreviewBtn" type="submit">recipient preview後に生成</button>
-                            <button class="btn btn-outline-success" id="reportDeliverBtn" type="button" disabled>配布</button>
+                            <button class="btn btn-primary bg-gradient-blue border-0" id="reportPreviewBtn" type="submit" th:text="#{managementReport.generateAfterPreview}">受信者を確認して生成</button>
+                            <button class="btn btn-outline-success" id="reportDeliverBtn" type="button" disabled th:text="#{managementReport.deliver}">配布</button>
                         </div>
                     </form>
                     <div id="runResult" class="mt-3" aria-live="polite"></div>
@@ -66,51 +66,97 @@
 
     <div class="card bg-card border-dark shadow-sm mt-3">
         <div class="card-header bg-dark border-dark text-white d-flex justify-content-between align-items-center">
-            <span>過去run</span>
-            <button class="btn btn-outline-light btn-sm" type="button" id="report-run-refresh">更新</button>
+            <span th:text="#{managementReport.pastRuns}">過去の生成結果</span>
+            <button class="btn btn-outline-light btn-sm" type="button" id="report-run-refresh" th:text="#{managementReport.refresh}">更新</button>
         </div>
         <div class="table-responsive">
             <table class="table table-dark table-hover mb-0 align-middle small">
-                <thead><tr><th>ID</th><th>期間</th><th>cutoff</th><th>状態</th><th>操作</th></tr></thead>
-                <tbody id="report-run-history"><tr><td colspan="5" class="text-muted">読み込み中...</td></tr></tbody>
+                <thead><tr><th>ID</th><th th:text="#{managementReport.period}">期間</th><th th:text="#{managementReport.cutoff}">集計基準</th><th th:text="#{managementReport.status}">状態</th><th th:text="#{managementReport.actions}">操作</th></tr></thead>
+                <tbody id="report-run-history"><tr><td colspan="5" class="text-muted" th:text="#{managementReport.loading}">読み込み中...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+
+    <div class="card bg-card border-dark shadow-sm mt-3">
+        <div class="card-header bg-dark border-dark text-white d-flex justify-content-between align-items-center">
+            <span th:text="#{managementReport.scheduleTitle}">定期実行</span>
+            <button class="btn btn-outline-light btn-sm" type="button" id="report-schedule-refresh" th:text="#{managementReport.refresh}">更新</button>
+        </div>
+        <div class="card-body">
+            <form id="report-schedule-form" class="row g-3 align-items-end">
+                <div class="col-12 col-md-4">
+                    <label class="form-label text-muted small" for="report-schedule-version" th:text="#{managementReport.scheduleVersion}">対象の公開済み版</label>
+                    <select class="form-select bg-secondary text-white border-dark" id="report-schedule-version" required></select>
+                </div>
+                <div class="col-12 col-md-3">
+                    <label class="form-label text-muted small" for="report-schedule-preset" th:text="#{managementReport.scheduleCycle}">実行の周期</label>
+                    <select class="form-select bg-secondary text-white border-dark" id="report-schedule-preset">
+                        <option value="0 0 9 1 * ?" th:text="#{managementReport.scheduleMonthly}">毎月1日 9:00</option>
+                        <option value="0 0 9 * * MON" th:text="#{managementReport.scheduleWeekly}">毎週月曜 9:00</option>
+                        <option value="0 0 9 * * ?" th:text="#{managementReport.scheduleDaily}">毎日 9:00</option>
+                        <option value="" th:text="#{managementReport.scheduleCustom}">カスタム（右欄に入力）</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-3">
+                    <label class="form-label text-muted small" for="report-schedule-cron" th:text="#{managementReport.scheduleCron}">実行周期（cron式）</label>
+                    <input class="form-control bg-secondary text-white border-dark" id="report-schedule-cron" value="0 0 9 1 * ?" required>
+                </div>
+                <div class="col-12 col-md-2 d-grid">
+                    <button class="btn btn-outline-info" type="submit" id="report-schedule-create" th:text="#{managementReport.scheduleCreate}">定期実行を作成</button>
+                </div>
+            </form>
+            <div class="form-text text-muted" th:text="#{managementReport.scheduleHint}">作成直後は停止状態です。有効化・停止は管理者のみ行えます。</div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-dark table-hover mb-0 align-middle small">
+                <thead><tr><th>ID</th><th th:text="#{managementReport.scheduleTargetVersion}">対象の版</th><th th:text="#{managementReport.scheduleCycle}">実行の周期</th><th th:text="#{managementReport.status}">状態</th><th th:text="#{managementReport.scheduleNextRun}">次回実行</th><th th:text="#{managementReport.scheduleLastRun}">直近の実行</th><th th:text="#{managementReport.scheduleLastFailure}">直近の失敗</th><th th:text="#{managementReport.actions}">操作</th></tr></thead>
+                <tbody id="report-schedule-list"><tr><td colspan="8" class="text-muted" th:text="#{managementReport.loading}">読み込み中...</td></tr></tbody>
             </table>
         </div>
     </div>
 
     <div class="card bg-card border-dark shadow-sm mt-3">
-        <div class="card-header bg-dark border-dark text-white">section snapshot</div>
+        <div class="card-header bg-dark border-dark text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <span th:text="#{managementReport.reportContents}">レポート内容</span>
+            <span class="d-flex gap-1">
+                <button class="btn btn-outline-light btn-sm report-export-button" type="button" data-format="PDF" disabled th:text="#{managementReport.exportPdf}">PDF出力</button>
+                <button class="btn btn-outline-light btn-sm report-export-button" type="button" data-format="XLSX" disabled th:text="#{managementReport.exportExcel}">Excel出力</button>
+                <button class="btn btn-outline-light btn-sm report-export-button" type="button" data-format="CSV" disabled th:text="#{managementReport.exportCsv}">CSV出力</button>
+            </span>
+        </div>
         <div class="table-responsive">
             <table class="table table-dark table-hover mb-0 align-middle">
-        <thead><tr><th>section</th><th>状態</th><th>分類</th><th>dataAsOf</th><th>freshness</th><th>hash</th><th>value</th></tr></thead>
-        <tbody id="report-section-table"><tr><td colspan="7" class="text-muted">runを生成すると表示します。</td></tr></tbody>
+        <thead><tr><th>section</th><th>状態</th><th>分類</th><th>dataAsOf</th><th>freshness</th><th>hash</th><th th:text="#{managementReport.value}">値</th></tr></thead>
+        <tbody id="report-section-table"><tr><td colspan="7" class="text-muted" th:text="#{managementReport.generateToShow}">レポートを生成すると表示します。</td></tr></tbody>
             </table>
         </div>
     </div>
 
     <div class="modal fade" id="report-template-modal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog"><div class="modal-content bg-card border-dark">
-            <div class="modal-header border-dark"><h5 class="modal-title text-white">テンプレートを作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button"></button></div>
+            <div class="modal-header border-dark"><h5 class="modal-title text-white" th:text="#{managementReport.createTemplate}">テンプレートを作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button"></button></div>
             <div class="modal-body"><form id="report-template-form">
-                <label class="form-label text-muted small" for="report-template-key">template key</label>
-                <input class="form-control bg-secondary text-white border-dark mb-3" id="report-template-key" value="monthly-management" required>
-                <label class="form-label text-muted small" for="report-template-name">名称</label>
-                <input class="form-control bg-secondary text-white border-dark" id="report-template-name" value="月次管理レポート" required>
+                <label class="form-label text-muted small" for="report-template-key" th:text="#{managementReport.templateKey}">テンプレートキー</label>
+                <input class="form-control bg-secondary text-white border-dark mb-3" id="report-template-key" placeholder="monthly-management" required>
+                <label class="form-label text-muted small" for="report-template-name" th:text="#{managementReport.name}">名称</label>
+                <input class="form-control bg-secondary text-white border-dark" id="report-template-name" placeholder="月次管理レポート" required>
             </form></div>
-            <div class="modal-footer border-dark"><button class="btn btn-primary" type="button" id="save-report-template">保存</button></div>
+            <div class="modal-footer border-dark"><button class="btn btn-primary" type="button" id="save-report-template" th:text="#{managementReport.save}">保存</button></div>
         </div></div>
     </div>
     <div class="modal fade" id="report-version-modal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog"><div class="modal-content bg-card border-dark">
-            <div class="modal-header border-dark"><h5 class="modal-title text-white" id="report-version-modal-title">テンプレートversionを作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button"></button></div>
+            <div class="modal-header border-dark"><h5 class="modal-title text-white" id="report-version-modal-title" th:text="#{managementReport.createVersionTitle}">テンプレートの版を作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button"></button></div>
             <div class="modal-body">
-                <p class="text-muted small">空欄の場合は承認済みの既定値を使用します。公開後のversionは変更できません。</p>
-                <label class="form-label text-muted small" for="report-version-sections">section設定JSON（draft編集可）</label>
+                <p class="text-muted small" th:text="#{managementReport.versionHint}">空欄の場合は承認済みの既定値を使用します。公開後の版は変更できません。</p>
+                <label class="form-label text-muted small" for="report-version-sections" th:text="#{managementReport.sectionConfig}">項目の設定（JSON、下書きのみ編集可）</label>
                 <textarea class="form-control bg-secondary text-white border-dark mb-3" id="report-version-sections" rows="4" placeholder='{"sections":["sales", "gross-profit", "revenue-forecast", "utilization", "bench", "management-accounting", "cash-flow", "ar-aging", "bp-payment-plan", "contract-renewal-outlook"]}'></textarea>
-                <label class="form-label text-muted small" for="report-version-recipients">recipient設定JSON（draft編集可）</label>
+                <label class="form-label text-muted small" for="report-version-recipients" th:text="#{managementReport.recipientConfig}">受信者の設定（JSON、下書きのみ編集可）</label>
                 <textarea class="form-control bg-secondary text-white border-dark" id="report-version-recipients" rows="2" placeholder='{"roles":["管理者","マネージャー"]}'></textarea>
-                <div class="form-text text-muted">formatはPDF/XLSX/CSV、timezoneはAsia/Tokyo、保持期間は7年に固定されます。</div>
+                <div class="form-text text-muted" th:text="#{managementReport.formatHint}">出力形式はPDF・Excel・CSV、タイムゾーンはAsia/Tokyo、保持期間は7年に固定されます。</div>
             </div>
-            <div class="modal-footer border-dark"><button class="btn btn-primary" type="button" id="save-report-version">versionを作成</button></div>
+            <div class="modal-footer border-dark"><button class="btn btn-primary" type="button" id="save-report-version" th:text="#{managementReport.createVersion}">版を作成</button></div>
         </div></div>
     </div>
 </div>

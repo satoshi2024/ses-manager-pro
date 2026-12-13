@@ -176,6 +176,36 @@ class FeatureEnablementPrivacySettingH2Test {
         assertThat(event("OPENED", privacyAdmin).reason()).isEqualTo("保全の運用を始めるため");
     }
 
+    /** #384: 最後の変更・履歴の行為者・最後に開いた管理者は、内部の利用者IDでなく表示名で返す。 */
+    @Test
+    void 行為者は表示名で返し削除済みも名前を出し他tenantの名前は出さない() {
+        settingChanges.change(RULE, PROCEDURE, -1, REASON, true, privacyAdmin);
+        fixture.openDirectly(Feature.NF03, privacyAdmin);
+        String expected = privacyAdmin.username() + "（FE試験）";
+
+        FeatureEnablementSettingChangeService.SettingView view = setting(RULE, admin);
+        assertThat(view.changedByName()).as("最後の変更は利用者名（氏名）").isEqualTo(expected);
+        assertThat(view.changedByDeleted()).isFalse();
+        assertThat(event("CHANGED", admin).actorName()).as("履歴の行為者も表示名").isEqualTo(expected);
+        assertThat(queries.unit("NF03", admin).opened().openedByName()).as("最後に開いた管理者も表示名").isEqualTo(expected);
+
+        // 削除済みの利用者も、誰が変えたか確かめられるよう名前と削除済みの印を返す
+        jdbc.update("UPDATE sys_user SET deleted_flag = 1 WHERE id = ?", privacyAdmin.userId());
+        assertThat(setting(RULE, admin).changedByName()).isEqualTo(expected);
+        assertThat(setting(RULE, admin).changedByDeleted()).isTrue();
+        assertThat(event("CHANGED", admin).actorDeleted()).isTrue();
+        assertThat(queries.unit("NF03", admin).opened().openedByDeleted()).isTrue();
+
+        // 他 tenant の利用者が変えたことになっている行は、その名前を出さない（画面は不明と出す）
+        jdbc.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status, failed_count, "
+                + "deleted_flag) VALUES ('other-tenant', 'other-admin', 'pw', '他tenantの氏名', '管理者', 1, 0, 0)");
+        Long otherId = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'other-admin'", Long.class);
+        jdbc.update("UPDATE t_feature_enablement_setting SET changed_by = ? WHERE setting_key = ?", otherId, RULE);
+        jdbc.update("UPDATE t_feature_enablement_event SET actor_user_id = ? WHERE subject_key = ?", otherId, RULE);
+        assertThat(setting(RULE, admin).changedByName()).isNull();
+        assertThat(event("CHANGED", admin).actorName()).isNull();
+    }
+
     private FeatureEnablementSettingChangeService.SettingView setting(String key, FeatureEnablementActor actor) {
         return settingChanges.settings(actor).stream().filter(view -> view.key().equals(key)).findFirst().orElseThrow();
     }

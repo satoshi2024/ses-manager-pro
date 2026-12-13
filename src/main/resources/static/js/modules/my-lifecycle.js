@@ -412,13 +412,16 @@ SES.myLifecycle = {
                 'PENDING': 'bg-secondary',
                 'IN_PROGRESS': 'bg-primary',
                 'COMPLETED': 'bg-success',
-                'WAIVED': 'bg-warning text-dark'
+                'WAIVED': 'bg-warning text-dark',
+                'CANCELLED': 'bg-secondary'
             };
+            // 案件中止で未完了タスクは CANCELLED になる（免除ではない。#355）。表示名で出す。
             const statusLabelMap = {
-                'PENDING': SES.i18n.t('lifecycle.my.taskStatus.PENDING', '未着手'),
-                'IN_PROGRESS': SES.i18n.t('lifecycle.my.taskStatus.IN_PROGRESS', '対応可能'),
-                'COMPLETED': SES.i18n.t('lifecycle.my.taskStatus.COMPLETED', '完了済み'),
-                'WAIVED': SES.i18n.t('lifecycle.my.taskStatus.WAIVED', '免除')
+                'PENDING': SES.i18n.t('lifecycle.myTaskStatus.PENDING'),
+                'IN_PROGRESS': SES.i18n.t('lifecycle.myTaskStatus.IN_PROGRESS'),
+                'COMPLETED': SES.i18n.t('lifecycle.myTaskStatus.COMPLETED'),
+                'WAIVED': SES.i18n.t('lifecycle.myTaskStatus.WAIVED'),
+                'CANCELLED': SES.i18n.t('lifecycle.myTaskStatus.CANCELLED')
             };
 
             const sClass = statusClassMap[t.status] || 'bg-secondary';

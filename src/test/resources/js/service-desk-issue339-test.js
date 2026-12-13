@@ -23,6 +23,7 @@ function el(selector) {
       replaceWith: function () { return e; },
       addClass: function (c) { e.classes.add(c); return e; },
       removeClass: function (c) { e.classes.delete(c); return e; },
+      toggleClass: function (c, on) { if (on === undefined ? !e.classes.has(c) : on) e.classes.add(c); else e.classes.delete(c); return e; },
       prop: function (name, v) { if (name === 'disabled') e.disabled = v; return e; },
       val: () => ''
     };
