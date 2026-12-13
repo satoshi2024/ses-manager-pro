@@ -47,7 +47,24 @@ $(function () {
     };
     const ASSIGNEE_TYPE_LABELS = { ENGINEER: '要員', USER: '社内ユーザー' };
     function statusLabel(status) {
-        return STATUS_LABELS[status] || status || '-';
+        if (!status) return '-';
+        // 未知の内部コードをそのまま出さず、フォールバック文言にする。
+        return STATUS_LABELS[status] || 'その他';
+    }
+    // 履歴要約に残る内部コード（貸与先 ENGINEER#123・状態 IN_STOCK -> ASSIGNED 等）を
+    // 表示名へ置き換える。名称解決できない旧イベントも内部コードのまま出さない。
+    function historySummaryLabel(e) {
+        let summary = String(e.eventSummary || '');
+        if (e.assigneeId && e.assigneeName) {
+            summary = summary.split(`${e.assigneeType}#${e.assigneeId}`).join(e.assigneeName);
+        }
+        summary = summary.replace(/\b(ENGINEER|USER)#\d+/g, function (match, type) {
+            return assigneeLabel(type, null);
+        });
+        Object.keys(STATUS_LABELS).forEach(function (code) {
+            summary = summary.replace(new RegExp('\\b' + code + '\\b', 'g'), STATUS_LABELS[code]);
+        });
+        return summary;
     }
     function assigneeLabel(type, name) {
         const typeText = ASSIGNEE_TYPE_LABELS[type] || '貸与先';
@@ -343,9 +360,7 @@ $(function () {
                     eBody.empty();
                     if (res.data && res.data.length > 0) {
                         res.data.forEach(function (e) {
-                            const summary = e.assigneeId && e.assigneeName
-                                ? String(e.eventSummary || '').replace(`${e.assigneeType}#${e.assigneeId}`, e.assigneeName)
-                                : e.eventSummary;
+                            const summary = historySummaryLabel(e);
                             eBody.append(`<tr><td><small>${e.eventTime ? e.eventTime.replace('T', ' ').substring(0, 19) : '-'}</small></td><td><span class="badge bg-secondary">${escapeHtml(EVENT_TYPE_LABELS[e.eventType] || 'その他')}</span></td><td>${escapeHtml(statusLabel(e.fromStatus))} → ${escapeHtml(statusLabel(e.toStatus))}</td><td>${escapeHtml(summary)}</td></tr>`);
                         });
                     } else {
@@ -421,7 +436,8 @@ $(function () {
             case 'RESERVED':
                 return '<span class="badge bg-info text-dark">予約済</span>';
             default:
-                return `<span class="badge bg-dark">${escapeHtml(status)}</span>`;
+                // 未知の内部コードをそのまま出さない。
+                return '<span class="badge bg-dark">その他</span>';
         }
     }
 

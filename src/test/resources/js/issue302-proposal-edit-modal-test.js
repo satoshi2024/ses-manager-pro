@@ -31,7 +31,8 @@ function wrapper(selector) {
         html() { return this; },
         empty() { return this; },
         append() { return this; },
-        find() { return { length: 0, remove() {}, text() {}, each() {} }; },
+        find() { return { length: 0, remove() {}, text() {}, each() {},
+            filter() { return { length: 0 }; } }; },
         closest() { return { find: () => ({ text() {} }) }; }
     };
 }

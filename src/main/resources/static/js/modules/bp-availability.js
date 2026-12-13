@@ -80,12 +80,17 @@
     // 「（未設定）」表示のまま保存して黙って消す事故を防ぐ。
     const LEGACY_BP_COMPANY_VALUE = '__legacy__';
     let currentBpCompany = { id: null, name: null, optionsLoaded: false };
+    // 別レコードを続けて開いたとき、旧レコード向けの詳細・候補応答が
+    // 新しい編集内容を上書きしないようリクエスト世代で判定する。
+    let editRequestSeq = 0;
+    let bpCompanyOptionsSeq = 0;
 
     // 所属BPの候補を読み込み、現在の所属（bpCompanyId）を選択状態にする（#291）。
     // 候補に無い現在値（取引停止等）も選択肢として残し、編集保存で黙って消さない。
     // 旧データ（bpCompany の自由テキストのみで bpCompanyId が無い）も旧名称の
     // 選択肢として残し、未変更なら送信せず保持、（未設定）を選んだ場合だけ明示クリアする。
     function loadBpCompanyOptions(bpa) {
+        const seq = ++bpCompanyOptionsSeq;
         currentBpCompany = {
             id: bpa.bpCompanyId != null ? String(bpa.bpCompanyId) : null,
             name: bpa.bpCompany && bpa.bpCompany.trim() ? bpa.bpCompany : null,
@@ -94,6 +99,7 @@
         $.ajax({
             url: '/api/bp-availabilities/bp-company-options',
             success: function (res) {
+                if (seq !== bpCompanyOptionsSeq) return;
                 const sel = $('#frm-bpCompanyId');
                 sel.empty();
                 sel.append('<option value="">（未設定）</option>');
@@ -122,14 +128,19 @@
                 }
                 currentBpCompany.optionsLoaded = true;
             },
-            error: function () { Toast.error('BP会社一覧の取得に失敗しました。'); }
+            error: function () {
+                if (seq !== bpCompanyOptionsSeq) return;
+                Toast.error('BP会社一覧の取得に失敗しました。');
+            }
         });
     }
 
     function editBpa(id) {
+        const seq = ++editRequestSeq;
         $.ajax({
             url: '/api/bp-availabilities/' + id,
             success: function (res) {
+                if (seq !== editRequestSeq) return;
                 if (res.code !== 200) { Toast.error(res.message); return; }
                 const bpa = res.data;
                 $('#frm-id').val(bpa.id);

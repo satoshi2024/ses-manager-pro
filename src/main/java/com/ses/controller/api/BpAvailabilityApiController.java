@@ -79,15 +79,15 @@ public class BpAvailabilityApiController {
     @GetMapping("/bp-company-options")
     public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> bpCompanyOptions() {
         // 関連付け側（BpAvailabilityServiceImpl等）と同じく同一tenantだけを候補にする。
-        // searchBpCompanies 自体はtenant条件を持たないため、ここで絞り込む。
+        // tenant条件はSQL側で適用する（取得後に絞ると500件上限で自tenant分が
+        // 打ち切られる）。営業データスコープは検索側で維持される。
         Long legacyTenantId = legacyBpTenantId(
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
         if (legacyTenantId == null) {
             return ApiResult.success(java.util.List.of());
         }
-        return ApiResult.success(bpCompanyService.searchBpCompanies(null, null, "ACTIVE", 1, 500)
+        return ApiResult.success(bpCompanyService.searchBpCompanies(null, null, "ACTIVE", 1, 500, legacyTenantId)
                 .getRecords().stream()
-                .filter(c -> legacyTenantId.equals(c.getTenantId()))
                 .map(c -> new com.ses.dto.common.OptionDto(c.getId(), c.getLegalName()))
                 .toList());
     }

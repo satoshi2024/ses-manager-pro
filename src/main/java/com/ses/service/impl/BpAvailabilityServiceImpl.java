@@ -25,6 +25,19 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper, BpAvailability> implements BpAvailabilityService {
 
+    /**
+     * 汎用PUT（編集保存）で許可するstatus遷移。未確認→提案可能/却下はreview専用、
+     * 提案可能→要員化済はpromote専用であり、汎用PUTでは迂回できない。
+     * 同一statusの再送（編集画面は常時statusを送る）は遷移として扱わない。
+     */
+    private static final java.util.Map<String, java.util.Set<String>> ALLOWED_GENERIC_STATUS_TRANSITIONS =
+            java.util.Map.of(
+                    "未確認", java.util.Set.of(),
+                    "提案可能", java.util.Set.of("失効"),
+                    "失効", java.util.Set.of("提案可能"),
+                    "却下", java.util.Set.of("未確認"),
+                    "要員化済", java.util.Set.of());
+
     private final EngineerService engineerService;
     private final EngineerSkillService engineerSkillService;
     private final SkillTagResolver skillTagResolver;
@@ -78,6 +91,33 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
         if (existing == null) {
             return false;
         }
+        // 法人境界: review/promote と同じく現在法人の行だけを更新できる。
+        // 法人未設定の旧行も fail-closed（review/promote と同じ扱い）。
+        if (legalEntityContextService != null) {
+            if (existing.getLegalEntityId() == null) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
+            }
+            legalEntityContextService.assertCurrent(existing.getLegalEntityId());
+            if (availability.getLegalEntityId() != null) {
+                legalEntityContextService.assertSame(
+                        existing.getLegalEntityId(), availability.getLegalEntityId());
+            }
+        }
+        // promotedEngineerId は promote 専用。汎用PUTで付け替え・新規設定はできない
+        // （編集画面はこの項目を送らない。同一値の再送だけは冪等として許す）。
+        if (availability.getPromotedEngineerId() != null
+                && !availability.getPromotedEngineerId().equals(existing.getPromotedEngineerId())) {
+            throw BusinessException.of(409, "error.bpAvailability.promotedEngineerIdReadOnly");
+        }
+        // status は正当な遷移だけを許可する（review/promote の迂回防止）。
+        if (availability.getStatus() != null
+                && !availability.getStatus().equals(existing.getStatus())) {
+            java.util.Set<String> allowed = ALLOWED_GENERIC_STATUS_TRANSITIONS
+                    .getOrDefault(existing.getStatus(), java.util.Set.of());
+            if (!allowed.contains(availability.getStatus())) {
+                throw BusinessException.of(409, "error.bpAvailability.statusTransitionInvalid");
+            }
+        }
         if (availability.getInitialName() != null) existing.setInitialName(availability.getInitialName());
         // 空にできる項目は「明示的に送られた場合だけ」反映する（未送信の部分更新で消さない）。
         java.util.Set<String> present = availability.getPresentAlwaysFields();
@@ -86,7 +126,7 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
         if (present.contains("availableFrom")) existing.setAvailableFrom(availability.getAvailableFrom());
         if (present.contains("experienceYears")) existing.setExperienceYears(availability.getExperienceYears());
         if (availability.getStatus() != null) existing.setStatus(availability.getStatus());
-        if (availability.getPromotedEngineerId() != null) existing.setPromotedEngineerId(availability.getPromotedEngineerId());
+        // promotedEngineerId はここでは反映しない（promote専用・上記で検証済み）。
         if (present.contains("remarks")) existing.setRemarks(availability.getRemarks());
         // 所属BP（#291）: 従来は更新対象に含まれず、画面が会社名だけ送るため全件保存できなかった。
         // 新規・変更のBP会社IDは同一tenant・稼働中（候補APIと同じ条件）で実在確認し、

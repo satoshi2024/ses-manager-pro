@@ -311,4 +311,21 @@ class BpCompanyApiControllerTest {
                 .andExpect(jsonPath("$.data.applicabilityNote").value("管理者の判定メモ"))
                 .andExpect(jsonPath("$.data.applicabilityCheckedBy").value(10));
     }
+
+    @Test
+    @WithMockUser(roles = "営業")
+    @DisplayName("リスク通知生成APIは営業ロールでは403になる（管理者限定）")
+    void salesRoleCannotGenerateRiskNotifications() throws Exception {
+        mockMvc.perform(post("/api/bp-companies/generate-risk-notifications").with(csrf()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    @DisplayName("リスク通知生成APIは管理者なら実行できる")
+    void adminCanGenerateRiskNotifications() throws Exception {
+        mockMvc.perform(post("/api/bp-companies/generate-risk-notifications").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
 }

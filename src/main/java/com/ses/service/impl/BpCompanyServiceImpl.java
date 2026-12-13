@@ -78,8 +78,18 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
 
     @Override
     public Page<BpCompanyDto> searchBpCompanies(String keyword, String entityType, String status, long current, long size) {
+        return searchBpCompanies(keyword, entityType, status, current, size, null);
+    }
+
+    @Override
+    public Page<BpCompanyDto> searchBpCompanies(String keyword, String entityType, String status, long current, long size,
+                                                Long tenantId) {
         Page<BpCompany> pageParam = PageUtils.safePage(current, size);
         LambdaQueryWrapper<BpCompany> wrapper = new LambdaQueryWrapper<>();
+        if (tenantId != null) {
+            // 取得上限（候補500件等）で自tenant分が打ち切られないようSQL側で絞る。
+            wrapper.eq(BpCompany::getTenantId, tenantId);
+        }
 
         if (StringUtils.hasText(keyword)) {
             wrapper.and(w -> w.like(BpCompany::getLegalName, keyword)
@@ -208,16 +218,21 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 w.in(BpCompany::getInvoiceRegistrationNumber, numberKeyVariants(invoice));
             }
         });
-        wrapper.select(BpCompany::getId, BpCompany::getLegalName, BpCompany::getCorporateNumber,
-                BpCompany::getInvoiceRegistrationNumber, BpCompany::getStatus,
-                BpCompany::getPrimarySalesUserId);
+        wrapper.select(BpCompany::getId, BpCompany::getLegalName, BpCompany::getNormalizedName,
+                BpCompany::getCorporateNumber, BpCompany::getInvoiceRegistrationNumber,
+                BpCompany::getStatus, BpCompany::getPrimarySalesUserId);
         wrapper.orderByAsc(BpCompany::getId);
         wrapper.last("LIMIT 100");
         return this.list(wrapper).stream()
                 .map(c -> {
                     List<String> matchedBy = new java.util.ArrayList<>();
+                    // SQL側は normalized_name 完全一致でも拾うため、matchedBy 判定にも
+                    // 保存済み正規化名称を含める。含めないと、正式名称の再正規化結果が
+                    // 保存値とずれる既存行（旧データ等）が真候補でも落とされる。
                     if (!normalizedName.isEmpty()
-                            && normalizedName.equals(BpCompanyNameNormalizer.normalize(c.getLegalName()))) {
+                            && (normalizedName.equals(c.getNormalizedName())
+                                    || normalizedName.equals(
+                                            BpCompanyNameNormalizer.normalize(c.getLegalName())))) {
                         matchedBy.add("NAME");
                     }
                     if (corporate != null && corporate.equals(normalizeNumberKey(c.getCorporateNumber()))) {
@@ -415,6 +430,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpBankAccountDto addBankAccount(Long bpCompanyId, String bankName, String branchName, String accountType, String accountNumber, String accountHolder, LocalDate validFrom, LocalDate validTo) {
+        assertBpCompanyInSalesDataScope(bpCompanyId);
         if (!StringUtils.hasText(accountNumber)) {
             throw new BusinessException(400, "口座番号は必須です");
         }
@@ -529,16 +545,19 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         }
     }
 
-    /** 子リソース用。範囲制限時のみ会社を読み、担当外・不存在を404にする。 */
+    /** 子リソース用。存在確認は常に行い、範囲制限時は担当外も404にする。 */
     private void assertBpCompanyInSalesDataScope(Long bpCompanyId) {
-        if (!dataScopeService.isSalesDataScoped()) {
-            return;
-        }
+        requireAccessibleBpCompany(bpCompanyId);
+    }
+
+    @Override
+    public BpCompany requireAccessibleBpCompany(Long bpCompanyId) {
         BpCompany entity = bpCompanyId == null ? null : this.getById(bpCompanyId);
         if (entity == null) {
             throw new BusinessException(404, "BP会社が見つかりません: " + bpCompanyId);
         }
         assertInSalesDataScope(entity, "BP会社が見つかりません: " + bpCompanyId);
+        return entity;
     }
 
     /**

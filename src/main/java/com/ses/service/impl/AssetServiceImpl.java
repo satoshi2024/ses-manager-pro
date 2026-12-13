@@ -31,6 +31,16 @@ public class AssetServiceImpl implements AssetService {
     private final AssetEventService assetEventService;
     private final AssetLostIncidentService assetLostIncidentService;
 
+    /** 資産区分の許可値（m_asset.category VARCHAR(32) の定義・画面の選択肢と一致）。 */
+    private static final Set<String> ALLOWED_CATEGORIES = Set.of(
+            "PC", "MONITOR", "SMARTPHONE", "SECURITY_KEY", "TABLET", "OTHER");
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.AttendanceScopeMapper attendanceScopeMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.LegalEntityContextService legalEntityContextService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Asset createAsset(Asset asset, Long actorUserId) {
@@ -44,7 +54,7 @@ public class AssetServiceImpl implements AssetService {
             throw new BusinessException("資産区分は必須です。");
         }
 
-        validateAssetFields(asset);
+        validateAssetFields(asset, true, true);
 
         // タグの一意性確認
         Asset existing = getByAssetTag(asset.getAssetTag().trim());
@@ -97,6 +107,10 @@ public class AssetServiceImpl implements AssetService {
             current.setAssetTag(asset.getAssetTag().trim());
         }
 
+        // 旧データの現在値（許可外区分・実在しない所有法人）は未変更なら保持し、
+        // 他項目の編集を止めない。新規・変更された値だけを厳密に検証する。
+        boolean categoryChanged = StringUtils.hasText(asset.getCategory())
+                && !asset.getCategory().trim().equals(current.getCategory());
         if (StringUtils.hasText(asset.getAssetName())) {
             current.setAssetName(asset.getAssetName());
         }
@@ -106,6 +120,8 @@ public class AssetServiceImpl implements AssetService {
         // 任意項目は「出現した項目だけ」を適用する（#295）。明示的に空（null/空文字）で
         // 送られた項目はNULL保存し、送られていない項目は既存値を保持する。
         java.util.Set<String> present = asset.getPresentAlwaysFields();
+        boolean ownerCompanyChanged = present.contains("ownerCompanyId")
+                && !java.util.Objects.equals(asset.getOwnerCompanyId(), current.getOwnerCompanyId());
         if (present.contains("serialNo")) {
             current.setSerialNo(blankToNull(asset.getSerialNo()));
         }
@@ -131,7 +147,7 @@ public class AssetServiceImpl implements AssetService {
             current.setNote(blankToNull(asset.getNote()));
         }
 
-        validateAssetFields(current);
+        validateAssetFields(current, categoryChanged, ownerCompanyChanged);
         assetMapper.updateById(current);
 
         assetEventService.recordEvent(
@@ -156,7 +172,36 @@ public class AssetServiceImpl implements AssetService {
      * どの項目が不正か分かる400（message key）で拒否する。
      * 文字数上限は m_asset のカラム定義に合わせる。
      */
-    private void validateAssetFields(Asset asset) {
+    private void validateAssetFields(Asset asset, boolean categoryMustBeAllowed,
+                                     boolean ownerCompanyMustExist) {
+        // 資産区分: VARCHAR(32) 超過は500になるため長さを弾き、新規・変更時は
+        // 許可値だけを受け付ける（未変更の旧区分は保持する）。
+        if (asset.getCategory() != null) {
+            String category = asset.getCategory().trim();
+            if (category.length() > 32) {
+                throw BusinessException.of(400, "error.asset.validation.categoryTooLong");
+            }
+            if (categoryMustBeAllowed && !ALLOWED_CATEGORIES.contains(category)) {
+                throw BusinessException.of(400, "error.asset.validation.categoryInvalid");
+            }
+            asset.setCategory(category);
+        }
+        // 所有法人: 新規・変更時は実在する法人（組織マスタの legal_entity_id）だけを
+        // 受け付け、管理者/HR以外のロールは現在法人の範囲内に限る。
+        if (ownerCompanyMustExist && asset.getOwnerCompanyId() != null
+                && attendanceScopeMapper != null) {
+            java.util.List<Long> legalEntityIds = attendanceScopeMapper.selectAllLegalEntityIds();
+            if (legalEntityIds == null || !legalEntityIds.contains(asset.getOwnerCompanyId())) {
+                throw BusinessException.of(400, "error.asset.validation.ownerCompanyNotFound");
+            }
+            String role = com.ses.common.util.SecurityUtils.currentRole();
+            if (StringUtils.hasText(role) && !"管理者".equals(role) && !"HR".equals(role)
+                    && legalEntityContextService != null
+                    && !asset.getOwnerCompanyId().equals(
+                            legalEntityContextService.requireCurrentLegalEntityId())) {
+                throw BusinessException.of(403, "error.asset.validation.ownerCompanyScopeMismatch");
+            }
+        }
         if (asset.getAssetTag() != null && asset.getAssetTag().trim().length() > 64) {
             throw BusinessException.of(400, "error.asset.validation.assetTagTooLong");
         }

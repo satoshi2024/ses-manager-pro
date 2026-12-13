@@ -231,6 +231,42 @@ class OrganizationApiControllerTest {
         verify(costCenterService, never()).removeById(any());
     }
 
+    /**
+     * 親が無効化されると通常scope（有効な組織のみ）から外れる。現在値と同一の親を
+     * 保持したままの更新は親scope検査を免除し、親を変更する場合だけ検査する。
+     */
+    @Test
+    @WithMockUser(username = "manager", roles = {"マネージャー"})
+    void update_unchangedInactiveParent_skipsParentScopeCheck() throws Exception {
+        OrganizationUnit existing = OrganizationUnit.builder()
+                .code("CHILD").name("子組織").type("課").parentId(99L)
+                .validFrom(LocalDate.of(2026, 1, 1)).status("有効").version(3).build();
+        existing.setId(10L);
+        when(organizationService.getById(10L)).thenReturn(existing);
+        doThrow(BusinessException.of(404, "error.organization.scope.notFound"))
+                .when(organizationScopeService).assertAllowedOrganization(99L);
+        doThrow(BusinessException.of(404, "error.organization.scope.notFound"))
+                .when(organizationScopeService).assertAllowedOrganization(100L);
+
+        String keepParent = "{\"code\":\"CHILD\",\"name\":\"子組織（改名）\",\"type\":\"課\","
+                + "\"parentId\":99,\"validFrom\":\"2026-01-01\",\"status\":\"有効\",\"version\":3}";
+        mockMvc.perform(put("/api/organizations/10").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(keepParent))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        verify(organizationScopeService, never()).assertAllowedOrganization(99L);
+        verify(organizationService).updateOrganization(any(OrganizationUnit.class), eq(3));
+
+        // 親を変更する場合は従来どおりscope検査で拒否される。
+        String changeParent = "{\"code\":\"CHILD\",\"name\":\"子組織\",\"type\":\"課\","
+                + "\"parentId\":100,\"validFrom\":\"2026-01-01\",\"status\":\"有効\",\"version\":3}";
+        mockMvc.perform(put("/api/organizations/10").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(changeParent))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
+        verify(organizationScopeService).assertAllowedOrganization(100L);
+    }
+
     @Test
     @WithMockUser(username = "manager", roles = {"マネージャー"})
     void get_outsideScope_returns400() throws Exception {

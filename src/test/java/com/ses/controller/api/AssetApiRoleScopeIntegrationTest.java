@@ -67,6 +67,8 @@ class AssetApiRoleScopeIntegrationTest extends BaseIntegrationTest {
             sysUserMapper.insert(engineerUser);
         }
         TenantTestSecurity.ensureLegalEntity(jdbcTemplate, 1L, engineerUser.getId());
+        // 所有法人100は実在する法人として用意する（資産登録の所有法人検証）。
+        TenantTestSecurity.ensureLegalEntity(jdbcTemplate, 100L);
         Engineer engineer = engineerMapper.selectById(28801L);
         if (engineer == null) {
             engineer = Engineer.builder()

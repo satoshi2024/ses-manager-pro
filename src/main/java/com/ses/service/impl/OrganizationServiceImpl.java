@@ -989,7 +989,12 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
                     || createsCycle(candidate.getParentId(), candidate.getId(), new HashSet<>())) {
                 throw BusinessException.of("error.organization.cycle");
             }
-            if (!"有効".equals(parent.getStatus())) {
+            // 親が現在値と同一なら無効でも許す。親の無効化後に子の名称等を直すだけの
+            // 保存まで拒否すると、画面が現在値を保持しても編集不能になる。
+            // 親を変更する場合・新規登録では従来どおり有効な親だけを受け付ける。
+            boolean parentUnchanged = current != null
+                    && Objects.equals(current.getParentId(), candidate.getParentId());
+            if (!parentUnchanged && !"有効".equals(parent.getStatus())) {
                 throw BusinessException.of("error.organization.parentInactive");
             }
             // 親の有効期間が子を完全に包含していないと、親だけ失効した時点で

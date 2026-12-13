@@ -1,6 +1,10 @@
 package com.ses.service.impl;
 
+import com.ses.entity.BpCompany;
+import com.ses.entity.Engineer;
 import com.ses.entity.EngineerBpAffiliation;
+import com.ses.mapper.EngineerMapper;
+import com.ses.service.BpCompanyService;
 import com.ses.service.EngineerBpAffiliationService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,12 +26,40 @@ class EngineerBpAffiliationServiceImplTest {
     @Autowired
     private EngineerBpAffiliationService affiliationService;
 
+    @Autowired
+    private EngineerMapper engineerMapper;
+
+    @Autowired
+    private BpCompanyService bpCompanyService;
+
+    // 所属登録は要員・BP会社の存在と会社のACTIVEを前提とするため、実在行を使う。
+    private Long createEngineer() {
+        Engineer engineer = new Engineer();
+        engineer.setFullName("所属テスト要員");
+        engineer.setEmploymentType("BP");
+        engineer.setStatus("稼動中");
+        engineer.setTenantId("default");
+        engineer.setLegalEntityId(1L);
+        engineerMapper.insert(engineer);
+        return engineer.getId();
+    }
+
+    private Long createCompany(String status) {
+        BpCompany company = BpCompany.builder()
+                .legalName("所属テストBP")
+                .entityType("CORPORATE")
+                .status(status)
+                .build();
+        bpCompanyService.createBpCompany(company);
+        return company.getId();
+    }
+
     @Test
     @DisplayName("BP乗換時の同日重複防止と期間代数ルールの検証")
     void testBpAffiliationPeriodAlgebra() {
-        Long engineerId = 999L;
-        Long companyA = 100L;
-        Long companyB = 200L;
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
 
         // 1. 最初は A社 に 2026-01-01 から無期限で所属
         EngineerBpAffiliation aff1 = affiliationService.assignBpAffiliation(
@@ -64,9 +96,9 @@ class EngineerBpAffiliationServiceImplTest {
     @Test
     @DisplayName("未来の乗換予約は現在の所属を切らず未来行を追加する")
     void testFutureReservationKeepsCurrentAffiliation() {
-        Long engineerId = 998L;
-        Long companyA = 100L;
-        Long companyB = 200L;
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
 
         affiliationService.assignBpAffiliation(engineerId, companyA, LocalDate.now().minusMonths(6), null);
         LocalDate futureStart = LocalDate.now().plusMonths(1);
@@ -86,9 +118,9 @@ class EngineerBpAffiliationServiceImplTest {
     @Test
     @DisplayName("遡及登録は既存区間を分割し、重複区間を作らない")
     void testRetroactiveRegistrationSplitsExistingInterval() {
-        Long engineerId = 997L;
-        Long companyA = 100L;
-        Long companyB = 200L;
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
 
         EngineerBpAffiliation existing = affiliationService.assignBpAffiliation(
                 engineerId, companyA, LocalDate.of(2026, 1, 1), null);
@@ -115,9 +147,9 @@ class EngineerBpAffiliationServiceImplTest {
     @Test
     @DisplayName("部分重複は未被覆区間だけを移し、隣接は別区間として保持する")
     void testPartialOverlapAndAdjacency() {
-        Long engineerId = 996L;
-        Long companyA = 100L;
-        Long companyB = 200L;
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
 
         EngineerBpAffiliation a = affiliationService.assignBpAffiliation(
                 engineerId, companyA, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31));
@@ -145,9 +177,9 @@ class EngineerBpAffiliationServiceImplTest {
     @Test
     @DisplayName("所属なし期間は直前の所属へfallbackせず、空区間は拒否する")
     void testGapIsAllowedAndEmptyIntervalRejected() {
-        Long engineerId = 995L;
-        Long companyA = 100L;
-        Long companyB = 200L;
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
 
         affiliationService.assignBpAffiliation(engineerId, companyA, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 31));
         affiliationService.assignBpAffiliation(engineerId, companyB, LocalDate.of(2026, 3, 1), null);
@@ -164,10 +196,10 @@ class EngineerBpAffiliationServiceImplTest {
     @Test
     @DisplayName("未来予約行が存在する状態での遡及登録（複合ケースでvalid_from重複が発生しないこと）")
     void testFutureReservationAndRetroactiveCombined() {
-        Long engineerId = 995L;
-        Long companyA = 100L;
-        Long companyB = 200L;
-        Long companyC = 300L;
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
+        Long companyC = createCompany("ACTIVE");
 
         // Step 1: 2026-01-01 から A社 (無期限)
         affiliationService.assignBpAffiliation(engineerId, companyA, LocalDate.of(2026, 1, 1), null);
@@ -198,5 +230,29 @@ class EngineerBpAffiliationServiceImplTest {
         EngineerBpAffiliation affB = history.stream().filter(a -> a.getBpCompanyId().equals(companyB)).findFirst().orElseThrow();
         assertEquals(LocalDate.of(2026, 9, 1), affB.getValidFrom());
         assertNull(affB.getValidTo());
+    }
+
+    @Test
+    @DisplayName("不存在の要員・BP会社、非ACTIVE会社への所属登録は404で孤児行を作らない")
+    void assignRejectsMissingOrInactiveTargets() {
+        Long engineerId = createEngineer();
+        Long companyId = createCompany("ACTIVE");
+        Long suspendedId = createCompany("SUSPENDED");
+        LocalDate from = LocalDate.of(2026, 1, 1);
+
+        var missingEngineer = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> affiliationService.assignBpAffiliation(987654321L, companyId, from, null));
+        assertEquals(404, missingEngineer.getCode());
+
+        var missingCompany = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> affiliationService.assignBpAffiliation(engineerId, 987654321L, from, null));
+        assertEquals(404, missingCompany.getCode());
+
+        var suspended = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> affiliationService.assignBpAffiliation(engineerId, suspendedId, from, null));
+        assertEquals(404, suspended.getCode());
+
+        assertTrue(affiliationService.getAffiliationHistory(engineerId).isEmpty(),
+                "拒否された登録で所属行が残らないこと");
     }
 }

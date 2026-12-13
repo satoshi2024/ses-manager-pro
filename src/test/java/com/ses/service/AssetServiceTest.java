@@ -301,6 +301,55 @@ class AssetServiceTest extends BaseIntegrationTest {
     }
 
     @Test
+    @DisplayName("資産区分の許可外・32文字超過と実在しない所有法人は項目別400で拒否される")
+    void testCategoryAndOwnerCompanyValidation() {
+        String suffix = Long.toString(System.nanoTime());
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-CAT-NG-" + suffix).assetName("検証端末").category("LAPTOP")
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.categoryInvalid");
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-CAT-LONG-" + suffix).assetName("検証端末")
+                .category("X".repeat(33))
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.categoryTooLong");
+        assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
+                .assetTag("AST-OWNER-NG-" + suffix).assetName("検証端末").category("PC")
+                .ownerCompanyId(987654321L)
+                .build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.ownerCompanyNotFound");
+
+        // 編集でも許可外区分・実在しない所有法人へは変更できず、元の値が残る。
+        Asset ok = Asset.builder()
+                .assetTag("AST-CAT-OK-" + suffix).assetName("検証端末").category("TABLET")
+                .build();
+        assetService.createAsset(ok, 1L);
+        Asset editCategory = new Asset();
+        editCategory.setId(ok.getId());
+        editCategory.setCategory("PRINTER");
+        assertThatThrownBy(() -> assetService.updateAsset(editCategory, 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.categoryInvalid");
+        Asset editOwner = new Asset();
+        editOwner.setId(ok.getId());
+        editOwner.setOwnerCompanyId(987654321L);
+        assertThatThrownBy(() -> assetService.updateAsset(editOwner, 1L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.asset.validation.ownerCompanyNotFound");
+        Asset reloaded = assetService.getById(ok.getId());
+        assertThat(reloaded.getCategory()).isEqualTo("TABLET");
+        assertThat(reloaded.getOwnerCompanyId()).isNull();
+    }
+
+    @Test
     @DisplayName("#295: 編集で空にした任意項目はNULL保存され、未送信項目は既存値が保持される")
     void testUpdateClearsExplicitlyEmptiedFieldsOnly() {
         Asset asset = Asset.builder()

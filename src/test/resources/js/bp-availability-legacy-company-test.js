@@ -24,11 +24,11 @@ function parseOptions(html) {
     return options;
 }
 
-function createPage(bpa, companyOptions) {
+function createPage(bpa, companyOptions, extraRecords) {
     const state = {}; // selector -> { value, options, selected }
     const handlers = {};
     const putPayloads = [];
-    let pendingOptionsSuccess = null;
+    const pendingOptionsSuccesses = [];
 
     function el(sel) {
         if (!state[sel]) {
@@ -90,7 +90,7 @@ function createPage(bpa, companyOptions) {
     };
     $.ajax = function (opts) {
         if (opts.url === '/api/bp-availabilities/bp-company-options') {
-            pendingOptionsSuccess = () => opts.success({ code: 200, data: companyOptions });
+            pendingOptionsSuccesses.push(() => opts.success({ code: 200, data: companyOptions }));
             return;
         }
         if (opts.method === 'PUT') {
@@ -98,8 +98,10 @@ function createPage(bpa, companyOptions) {
             opts.success({ code: 200 });
             return;
         }
-        if (opts.url === '/api/bp-availabilities/' + bpa.id) {
-            opts.success({ code: 200, data: bpa });
+        const detailMatch = opts.url.match(/^\/api\/bp-availabilities\/(\d+)$/);
+        if (detailMatch && !opts.method) {
+            const record = (extraRecords || {})[detailMatch[1]] || bpa;
+            opts.success({ code: 200, data: record });
             return;
         }
         if (opts.url === '/api/bp-availabilities') {
@@ -137,12 +139,16 @@ function createPage(bpa, companyOptions) {
     vm.runInContext(code, sandbox);
 
     return {
-        edit() { sandbox.window.editBpa(bpa.id); },
+        edit(id) { sandbox.window.editBpa(id == null ? bpa.id : id); },
         deliverOptions() {
-            assert.ok(pendingOptionsSuccess, '候補取得リクエストが発行されていること');
-            pendingOptionsSuccess();
-            pendingOptionsSuccess = null;
+            assert.ok(pendingOptionsSuccesses.length, '候補取得リクエストが発行されていること');
+            pendingOptionsSuccesses.shift()();
         },
+        deliverOptionsAt(index) {
+            assert.ok(pendingOptionsSuccesses[index], '候補取得リクエストが発行されていること');
+            pendingOptionsSuccesses.splice(index, 1)[0]();
+        },
+        formId() { return el('#frm-id').value; },
         selectValue() { return el('#frm-bpCompanyId').selected; },
         selectOptions() { return el('#frm-bpCompanyId').options; },
         setSelect(v) { chain('#frm-bpCompanyId').val(v); },
@@ -233,6 +239,25 @@ const OPTIONS = [{ id: 9, name: '新BP株式会社' }];
     const payload = page.save();
     assert.strictEqual(payload.bpCompanyId, 9);
     assert.strictEqual(payload.bpCompany, '新BP株式会社');
+}
+
+// 7. 候補読込競合: 別レコードを開いた後に旧レコード向け候補応答が来ても上書きしない
+{
+    const page = createPage(
+        { id: 1, initialName: 'AB', bpCompany: '旧BP株式会社', bpCompanyId: 5, status: '提案可能' },
+        [{ id: 5, name: '旧BP株式会社' }, { id: 9, name: '新BP株式会社' }],
+        { 2: { id: 2, initialName: 'CD', bpCompany: '新BP株式会社', bpCompanyId: 9, status: '提案可能' } });
+    page.edit(1);
+    page.edit(2);
+    // 新レコード向け候補（2件目）を先に、旧レコード向け候補（1件目）を後に届ける
+    page.deliverOptionsAt(1);
+    assert.strictEqual(page.selectValue(), '9');
+    page.deliverOptionsAt(0);
+    assert.strictEqual(page.selectValue(), '9', '旧応答で選択が上書きされないこと');
+    assert.strictEqual(String(page.formId()), '2');
+    const payload = page.save();
+    assert.ok(!('bpCompany' in payload) && !('bpCompanyId' in payload),
+        '新レコードの未変更所属BPを送らないこと');
 }
 
 console.log('bp-availability-legacy-company-test: OK');

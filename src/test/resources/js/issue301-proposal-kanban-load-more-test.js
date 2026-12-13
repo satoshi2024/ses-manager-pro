@@ -27,13 +27,18 @@ function resetDatasets(totals) {
 }
 resetDatasets({ '書類選考中': 61, '成約': 100 });
 const columns = {};
-STATUSES.forEach(status => { columns[status] = { cards: [], badge: '0', more: null }; });
+STATUSES.forEach(status => { columns[status] = { cards: [], badge: '0', more: null, spinner: false }; });
 
 function bodyWrapper(status) {
     const col = columns[status];
     return {
-        html() { return this; },
-        empty() { col.cards = []; col.more = null; return this; },
+        html(v) {
+            if (v === undefined) return '';
+            col.cards = []; col.more = null;
+            col.spinner = String(v).includes('spinner');
+            return this;
+        },
+        empty() { col.cards = []; col.more = null; col.spinner = false; return this; },
         append(html) {
             const text = String(html);
             if (text.includes('kanban-load-more-btn')) {
@@ -64,8 +69,17 @@ function bodyWrapper(status) {
 function jquery(arg) {
     if (typeof arg === 'function') return { ready() {} };
     if (arg && arg.__document) return { ready() {} };
-    if (arg === '.kanban-column-body') return { html() { return this; } };
-    if (arg === '.kanban-column .badge') return { text() { return this; } };
+    if (arg === '.kanban-column-body') return { html(v) {
+        STATUSES.forEach(status => {
+            columns[status].cards = []; columns[status].more = null;
+            columns[status].spinner = String(v).includes('spinner');
+        });
+        return this;
+    } };
+    if (arg === '.kanban-column .badge') return { text(v) {
+        STATUSES.forEach(status => { columns[status].badge = String(v); });
+        return this;
+    } };
     const status = STATUSES.find(s => SELECTORS[s] === arg);
     if (status) return bodyWrapper(status);
     return { length: 0, html() { return this; }, text() { return this; }, val: () => '', find: () => ({ length: 0 }) };
@@ -76,6 +90,11 @@ let failNext = false;
 const deferred = [];
 const pageRequests = [];
 jquery.ajax = options => {
+    if (String(options.url).includes('/status')) {
+        options.success({ code: 200 });
+        if (options.complete) options.complete();
+        return {};
+    }
     pageRequests.push(Object.assign({}, options.data));
     const respond = () => {
         const ids = datasets[options.data.status];
@@ -123,7 +142,8 @@ sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(
     fs.readFileSync(path.join(ROOT, 'src/main/resources/static/js/modules/proposal-kanban.js'), 'utf8')
-        + '\n;globalThis.__load = loadKanbanData; globalThis.__more = loadMoreKanbanColumn;',
+        + '\n;globalThis.__load = loadKanbanData; globalThis.__more = loadMoreKanbanColumn;'
+        + ' globalThis.__updateStatus = updateProposalStatus;',
     sandbox, { filename: 'proposal-kanban.js' });
 
 function assertUnique(status) {
@@ -196,5 +216,40 @@ sandbox.__more('書類選考中');
 assert.strictEqual(columns['書類選考中'].cards.length, 44);
 assert.strictEqual(columns['書類選考中'].more, null, '全件表示後はボタンが消える');
 assertUnique('書類選考中');
+
+// ドラッグ成功後は両列の「さらに表示 (shown/total)」が新しい件数になる。
+resetDatasets({ '書類選考中': 45, '一次面接': 45 });
+sandbox.__load();
+assert.deepStrictEqual(columns['書類選考中'].more, { shown: 20, total: 45, disabled: false });
+assert.deepStrictEqual(columns['一次面接'].more, { shown: 20, total: 45, disabled: false });
+const dragId = columns['書類選考中'].cards[0];
+columns['書類選考中'].cards = columns['書類選考中'].cards.filter(id => id !== dragId);
+columns['一次面接'].cards.push(dragId);
+datasets['書類選考中'] = datasets['書類選考中'].filter(id => String(id) !== dragId);
+datasets['一次面接'].push(Number(dragId));
+sandbox.__updateStatus(dragId, '書類選考中', '一次面接', {}, null, 0);
+assert.deepStrictEqual(columns['書類選考中'].more, { shown: 19, total: 44, disabled: false },
+    '移動元のさらに表示が (19/44) に更新される');
+assert.deepStrictEqual(columns['一次面接'].more, { shown: 21, total: 46, disabled: false },
+    '移動先のさらに表示が (21/46) に更新される');
+
+// 追加取得の進行中に全件再取得したら、遅れた旧応答で上書きされず spinner も残らない。
+resetDatasets({ '成約': 61 });
+sandbox.__load();
+assert.strictEqual(columns['成約'].cards.length, 20);
+deferNext = true;
+sandbox.__more('成約'); // 旧世代の追加取得（未応答）
+resetDatasets({ '成約': 25 }); // サーバー側の件数が変わった状態で再取得する
+const freshIds = datasets['成約'].slice(0, 20).map(String);
+sandbox.__load();
+assert.deepStrictEqual(columns['成約'].cards, freshIds, '再取得の結果が表示される');
+assert.deepStrictEqual(columns['成約'].more, { shown: 20, total: 25, disabled: false });
+assert.strictEqual(columns['成約'].spinner, false, 'spinner が残らない');
+deferred.shift().resolve(); // 旧世代の応答が遅れて返る
+assert.deepStrictEqual(columns['成約'].cards, freshIds, '旧応答がカードを上書きしない');
+assert.deepStrictEqual(columns['成約'].more, { shown: 20, total: 25, disabled: false },
+    '旧応答が件数を上書きしない');
+assert.strictEqual(columns['成約'].badge, '25', '旧応答がバッジを上書きしない');
+assert.strictEqual(columns['成約'].spinner, false);
 
 console.log('ok - さらに表示は累計（表示済み/実件数）を出し、連打・移動後追加で重複/欠落しない');

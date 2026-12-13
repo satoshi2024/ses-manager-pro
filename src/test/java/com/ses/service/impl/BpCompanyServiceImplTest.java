@@ -7,6 +7,7 @@ import com.ses.entity.BpBankAccount;
 import com.ses.entity.BpCompany;
 import com.ses.entity.BpTerms;
 import com.ses.mapper.BpBankAccountMapper;
+import com.ses.mapper.BpCompanyMapper;
 import com.ses.service.BpCompanyService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,9 @@ class BpCompanyServiceImplTest {
 
     @Autowired
     private BpBankAccountMapper bpBankAccountMapper;
+
+    @Autowired
+    private BpCompanyMapper bpCompanyMapper;
 
     @Test
     @DisplayName("BP会社の作成・取得とcomplianceApplicabilityがnullの時『未確認』であることの検証")
@@ -199,6 +203,25 @@ class BpCompanyServiceImplTest {
         assertTrue(page.getRecords().size() >= 2);
         assertTrue(page.getRecords().get(0).getId() < page.getRecords().get(1).getId(),
                 "ID昇順（小さい順）でソートされている必要があります");
+    }
+
+    @Test
+    @DisplayName("tenant指定検索はSQL側でtenantを絞り、取得上限で他tenantに押し出されないこと")
+    void searchBpCompanies_tenant条件はSQL側で適用される() {
+        String keyword = "tenant絞込テスト会社";
+        BpCompany otherTenant = BpCompany.builder().tenantId(2L)
+                .legalName(keyword + "他").entityType("CORPORATE").status("ACTIVE").build();
+        BpCompany ownTenant = BpCompany.builder().tenantId(1L)
+                .legalName(keyword + "自").entityType("CORPORATE").status("ACTIVE").build();
+        bpCompanyService.createBpCompany(otherTenant);
+        bpCompanyService.createBpCompany(ownTenant);
+
+        // 上限1件でも自tenantの会社が返る（取得後filterでは他tenantが先に来て消える）。
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<BpCompanyDto> page =
+                bpCompanyService.searchBpCompanies(keyword, null, "ACTIVE", 1, 1, 1L);
+        assertEquals(1, page.getRecords().size());
+        assertEquals(ownTenant.getId(), page.getRecords().get(0).getId());
+        assertEquals(1L, page.getRecords().get(0).getTenantId());
     }
 
     @Test
@@ -397,5 +420,44 @@ class BpCompanyServiceImplTest {
                 "別会社", "9876543210987", null, null);
         assertEquals(1, byCorporate.size());
         assertTrue(byCorporate.get(0).getMatchedBy().contains("CORPORATE_NUMBER"));
+    }
+
+    @Test
+    @DisplayName("不存在BP会社への条件・口座追加と子リソース読取は範囲OFFでも404（孤児行防止）")
+    void childResourcesRejectMissingCompany() {
+        Long missingId = 987654321L;
+        BpTerms terms = BpTerms.builder()
+                .effectiveFrom(LocalDate.of(2026, 1, 1))
+                .closingDay(31).paymentMonthOffset(1).paymentDay(30).maxPaymentDays(60)
+                .build();
+        assertEquals(404, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.addTerms(missingId, terms)).getCode());
+        assertEquals(404, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.addBankAccount(missingId, "銀行", "支店", "ORDINARY",
+                        "1234567", "名義", LocalDate.now(), null)).getCode());
+        assertEquals(404, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.getBankAccounts(missingId)).getCode());
+        assertEquals(404, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.getActiveTermsAsOf(missingId, LocalDate.now())).getCode());
+    }
+
+    @Test
+    @DisplayName("重複候補は保存済みnormalized_name一致だけでもNAME候補になる（正式名称とずれる旧データ）")
+    void findDuplicateCandidates_matchesStoredNormalizedName() {
+        BpCompany provisional = BpCompany.builder()
+                .legalName("旧表記テスト株式会社")
+                .entityType("PROVISIONAL")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(provisional);
+        // 旧データ等で normalized_name が正式名称の再正規化結果とずれている状態を作る
+        BpCompany stored = bpCompanyMapper.selectById(provisional.getId());
+        stored.setNormalizedName("別名キー");
+        bpCompanyMapper.updateById(stored);
+
+        var candidates = bpCompanyService.findDuplicateCandidates("別名キー", null, null, null);
+        assertEquals(1, candidates.size());
+        assertEquals(provisional.getId(), candidates.get(0).getId());
+        assertTrue(candidates.get(0).getMatchedBy().contains("NAME"));
     }
 }

@@ -90,10 +90,19 @@ public class OrganizationApiController {
         organizationScopeService.assertAllowedOrganizationIncludingInactive(id);
         OrganizationUnit unit = toEntity(request);
         unit.setId(id);
-        assertParentScope(unit.getParentId());
+        OrganizationUnit existing = organizationService.getById(id);
+        // 親が現在値と同一なら親のscope検査を免除する。親が無効化されると通常scope
+        // （有効な組織のみ）から外れるため、画面が現在値を保持して送っても保存できなくなる。
+        // 同じ親を保つだけでは新しい組織への付け替えにならないので、変更時だけ検査する。
+        // parentId 未送信も「今のまま」なので検査不要（null でも assertParentScope は素通りする）。
+        boolean parentUnchanged = existing != null
+                && (!request.getPresentAlwaysFields().contains("parentId")
+                        || java.util.Objects.equals(existing.getParentId(), unit.getParentId()));
+        if (!parentUnchanged) {
+            assertParentScope(unit.getParentId());
+        }
         // 状態を省いた更新は今の状態のまま（null は書き込まない）。既定の「有効」を入れると無効の組織が復活する。
         unit.setStatus(blankToNull(request.status()));
-        OrganizationUnit existing = organizationService.getById(id);
         unit.setLegalEntityId(organizationLegalEntityGuard.forUpdate(request.legalEntityId(),
                 existing == null ? null : existing.getLegalEntityId(), request.confirmed()));
         EntityProtectUtil.protectForUpdate(unit);

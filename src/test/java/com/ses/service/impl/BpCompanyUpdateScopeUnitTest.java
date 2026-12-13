@@ -189,4 +189,50 @@ class BpCompanyUpdateScopeUnitTest {
         verify(bpCompanyMapper).updateById(captor.capture());
         assertEquals("管理者が記録したメモ", captor.getValue().getApplicabilityNote());
     }
+
+    @Test
+    @DisplayName("範囲制限営業は他人のBP会社へ条件・口座を追加できず、子リソースも読めない")
+    void scopedSalesCannotTouchOtherSalesCompanyChildren() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(true);
+        authenticateAs(20L, "営業");
+
+        com.ses.entity.BpTerms terms = new com.ses.entity.BpTerms();
+        terms.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.addTerms(100L, terms)).getCode());
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.addBankAccount(100L, "銀行", "支店", "ORDINARY",
+                        "1234567", "名義", java.time.LocalDate.now(), null)).getCode());
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.getBankAccounts(100L)).getCode());
+        verify(termsMapper, never()).insert(any(com.ses.entity.BpTerms.class));
+        verify(bankAccountMapper, never()).insert(any(com.ses.entity.BpBankAccount.class));
+    }
+
+    @Test
+    @DisplayName("範囲制限営業は自分のBP会社へ条件を追加できる")
+    void scopedSalesCanAddTermsToOwnCompany() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(true);
+        authenticateAs(10L, "営業");
+        when(termsMapper.selectCount(any())).thenReturn(0L);
+
+        com.ses.entity.BpTerms terms = new com.ses.entity.BpTerms();
+        terms.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
+        com.ses.entity.BpTerms saved = service.addTerms(100L, terms);
+        assertEquals(100L, saved.getBpCompanyId());
+        verify(termsMapper).insert(terms);
+    }
+
+    @Test
+    @DisplayName("範囲OFFでも不存在BP会社への条件追加は404")
+    void missingCompanyRejectedEvenWhenScopeOff() {
+        when(dataScopeService.isSalesDataScoped()).thenReturn(false);
+        authenticateAs(1L, "管理者");
+        // bpCompanyMapper.selectById(999L) は未スタブのため null（不存在）
+        com.ses.entity.BpTerms terms = new com.ses.entity.BpTerms();
+        terms.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
+        assertEquals(404, assertThrows(BusinessException.class,
+                () -> service.addTerms(999L, terms)).getCode());
+        verify(termsMapper, never()).insert(any(com.ses.entity.BpTerms.class));
+    }
 }

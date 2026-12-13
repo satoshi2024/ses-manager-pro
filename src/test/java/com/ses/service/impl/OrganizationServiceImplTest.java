@@ -836,6 +836,58 @@ class OrganizationServiceImplTest {
         assertEquals(parent.getId(), afterStatus.getParentId(), "無効化で親が消えない");
     }
 
+    /**
+     * 親が無効化された後も、親を現在値のまま保持する子の編集は保存できる。
+     * 親を別の無効な組織へ変更する場合・無効な親の下へ新規登録する場合は拒否する。
+     */
+    @Test
+    void 無効な親でも現在値のままなら子の編集を保存できる() {
+        OrganizationUnit parent = organization("INACTIVE-PARENT", "親", null,
+                LocalDate.of(2026, 1, 1), null);
+        organizationService.save(parent);
+        OrganizationUnit otherInactive = organization("INACTIVE-OTHER", "別の無効な組織", null,
+                LocalDate.of(2026, 1, 1), null);
+        organizationService.save(otherInactive);
+        OrganizationUnit child = organization("INACTIVE-CHILD", "子", parent.getId(),
+                LocalDate.of(2026, 1, 1), null);
+        organizationService.save(child);
+
+        // 子を先に無効化してから親を無効化する（有効な子がいる親は無効化できない）。
+        organizationService.updateStatus(child.getId(), "無効",
+                organizationService.getById(child.getId()).getVersion());
+        organizationService.updateStatus(parent.getId(), "無効",
+                organizationService.getById(parent.getId()).getVersion());
+        organizationService.updateStatus(otherInactive.getId(), "無効",
+                organizationService.getById(otherInactive.getId()).getVersion());
+
+        // 親を現在値のまま保持した改名は保存できる。
+        OrganizationUnit rename = organization("INACTIVE-CHILD", "子（改名）", parent.getId(),
+                LocalDate.of(2026, 1, 1), null);
+        rename.setId(child.getId());
+        // builder では出現記録が付かないため、親を明示送信する形にする（#306）。
+        rename.setParentId(parent.getId());
+        rename.setStatus("無効");
+        assertTrue(organizationService.updateOrganization(rename,
+                organizationService.getById(child.getId()).getVersion()));
+        assertEquals("子（改名）", organizationService.getById(child.getId()).getName());
+        assertEquals(parent.getId(), organizationService.getById(child.getId()).getParentId());
+
+        // 親を別の無効な組織へ変更するのは拒否する。
+        OrganizationUnit reparent = organization("INACTIVE-CHILD", "子（改名）", otherInactive.getId(),
+                LocalDate.of(2026, 1, 1), null);
+        reparent.setId(child.getId());
+        reparent.setParentId(otherInactive.getId());
+        reparent.setStatus("無効");
+        Integer version = organizationService.getById(child.getId()).getVersion();
+        assertThrows(BusinessException.class,
+                () -> organizationService.updateOrganization(reparent, version));
+
+        // 無効な親の下への新規登録も拒否する。
+        OrganizationUnit newChild = organization("INACTIVE-NEW", "新しい子", parent.getId(),
+                LocalDate.of(2026, 1, 1), null);
+        assertThrows(BusinessException.class, () -> organizationService.save(newChild));
+    }
+
     private OrganizationUnit organization(String code, String name, Long parentId,
                                           LocalDate validFrom, LocalDate validTo) {
         return OrganizationUnit.builder()

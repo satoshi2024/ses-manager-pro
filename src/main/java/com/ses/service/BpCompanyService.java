@@ -17,7 +17,23 @@ public interface BpCompanyService extends IService<BpCompany> {
 
     Page<BpCompanyDto> searchBpCompanies(String keyword, String entityType, String status, long current, long size);
 
+    /**
+     * tenant条件をSQL側で適用する検索。候補取得のように取得件数上限がある経路では、
+     * 全tenant分を取得してから絞り込むと自tenantの候補が上限で打ち切られるため、
+     * tenantId（BP会社の数値tenant_id）を検索条件として渡す。営業データスコープは
+     * 通常検索と同じく適用される。tenantId が null の場合は通常検索と同じ。
+     */
+    Page<BpCompanyDto> searchBpCompanies(String keyword, String entityType, String status, long current, long size,
+                                         Long tenantId);
+
     BpCompanyDto getBpCompanyDetail(Long id);
+
+    /**
+     * 子リソース操作の前提としてBP会社の存在を確認し、営業データ範囲が
+     * 有効なときは担当外も含めて404にする。範囲OFFでも不存在は404
+     * （孤児の子行を作らせない）。
+     */
+    BpCompany requireAccessibleBpCompany(Long id);
 
     BpCompany createBpCompany(BpCompany bpCompany);
 

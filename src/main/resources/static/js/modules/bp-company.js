@@ -42,7 +42,7 @@ function renderTable(records) {
     }
 
     records.forEach(c => {
-        const entityLabel = c.entityType === 'CORPORATE' ? '法人' : (c.entityType === 'INDIVIDUAL' ? '個人事業主' : 'フリーランス');
+        const entityLabel = bpEntityTypeLabel(c.entityType);
         const statusBadge = c.status === 'ACTIVE' ? '<span class="status-badge status-success">有効</span>' :
             (c.status === 'SUSPENDED' ? '<span class="status-badge status-danger">取引停止</span>' : '<span class="status-badge status-secondary">停止</span>');
 
@@ -55,7 +55,7 @@ function renderTable(records) {
                     <a href="/bp-company/${c.id}" class="text-info fw-bold text-decoration-none">${escapeHtml(c.legalName)}</a>
                     <div class="text-muted small">${escapeHtml(c.nameKana || '')}</div>
                 </td>
-                <td><span class="status-badge status-secondary">${entityLabel}</span></td>
+                <td><span class="status-badge status-secondary">${escapeHtml(entityLabel)}</span></td>
                 <td class="small">
                     <div>法: ${escapeHtml(c.corporateNumber || '-')}</div>
                     <div>番: ${escapeHtml(c.invoiceRegistrationNumber || '-')}</div>
@@ -265,13 +265,30 @@ function submitBpCompany(data, editId) {
 }
 
 function bpEntityTypeLabel(type) {
-    const map = { CORPORATE: '法人', INDIVIDUAL: '個人事業主' };
-    return map[type] || type || '-';
+    const map = {
+        CORPORATE: '法人',
+        INDIVIDUAL: '個人事業主',
+        FREELANCE: 'フリーランス',
+        PROVISIONAL: '仮登録 (未移行)'
+    };
+    if (!map[type]) {
+        return type || '-';
+    }
+    return bpMessage('bpCompany.entityType.' + type, map[type]);
 }
 
 function bpStatusLabel(status) {
-    const map = { ACTIVE: '取引中', SUSPENDED: '取引停止', DRAFT: '下書き', CLOSED: '取引終了' };
-    return map[status] || status || '-';
+    const map = {
+        ACTIVE: '取引中',
+        INACTIVE: '停止中',
+        SUSPENDED: '取引停止',
+        DRAFT: '下書き',
+        CLOSED: '取引終了'
+    };
+    if (!map[status]) {
+        return status || '-';
+    }
+    return bpMessage('bpCompany.status.' + status, map[status]);
 }
 
 function loadBpCompanyDetail(id) {

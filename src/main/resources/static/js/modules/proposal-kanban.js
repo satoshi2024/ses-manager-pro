@@ -134,6 +134,9 @@ const kanbanColumnTotals = {};
 const kanbanStatusUpdating = new Set();
 /** 取得中の列。「さらに表示」の連打で同じ範囲を二重に取りに行かない（#301）。 */
 const kanbanColumnLoading = new Set();
+/** 列ごとの取得世代。全件再取得（loadKanbanData）が追加取得より新しい世代を発行し、
+ *  遅れて返った旧世代の応答が spinner・カード・件数を上書きしないようにする。 */
+const kanbanColumnGenerations = {};
 const KANBAN_PAGE_SIZE = 20;
 /** 提案カンバンAPIの size 上限（ProposalServiceImpl#getKanbanPage）。 */
 const KANBAN_MAX_PAGE_SIZE = 100;
@@ -157,15 +160,19 @@ function loadKanbanData() {
     statuses.forEach(status => {
         kanbanColumnPages[status] = 1;
         delete kanbanColumnTotals[status];
-        loadKanbanColumnPage(status, 1, false);
+        // 追加取得が進行中でも再取得を止めない。止めると spinner を出したまま
+        // 旧応答が追記して spinner が残り、表示も古い範囲のままになる。
+        loadKanbanColumnPage(status, 1, false, KANBAN_PAGE_SIZE, true);
     });
 }
 
-function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_SIZE) {
+function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_SIZE, forceReload = false) {
     const colSelector = KANBAN_STATUS_MAP[status];
-    if (!colSelector || kanbanColumnLoading.has(status)) return;
+    if (!colSelector || (kanbanColumnLoading.has(status) && !forceReload)) return;
     const colBody = $(colSelector);
     const colHeaderBadge = colBody.closest('.kanban-column').find('.badge');
+    const generation = (kanbanColumnGenerations[status] || 0) + 1;
+    kanbanColumnGenerations[status] = generation;
     kanbanColumnLoading.add(status);
     // 取得中は「さらに表示」を無効化して連打を防ぐ（loadMore 側のガードと二重）。
     renderKanbanLoadMore(status);
@@ -179,6 +186,8 @@ function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_S
         method: 'GET',
         data: { status: status, current: page, size: size },
         success: function(res) {
+            // 新しい取得が始まっていたら旧応答は捨てる（カード・件数の上書き防止）。
+            if (kanbanColumnGenerations[status] !== generation) return;
             if (res.code === 200 && res.data) {
                 const pageData = res.data;
                 kanbanColumnTotals[status] = pageData.total || 0;
@@ -207,10 +216,13 @@ function loadKanbanColumnPage(status, page, append = false, size = KANBAN_PAGE_S
             }
         },
         error: function(err) {
+            if (kanbanColumnGenerations[status] !== generation) return;
             console.error(err);
             if (!append) colBody.empty();
         },
         complete: function() {
+            // 旧世代の完了で新しい取得の「取得中」状態やボタンを消さない。
+            if (kanbanColumnGenerations[status] !== generation) return;
             kanbanColumnLoading.delete(status);
             // 表示済み枚数（累計）と実件数でボタンを出し直す。失敗時も有効に戻り再試行できる。
             renderKanbanLoadMore(status);
@@ -438,6 +450,9 @@ function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, 
                     kanbanColumnTotals[newStatus] += 1;
                 }
                 updateBadgeCounts();
+                // 表示済み枚数と実件数が両列で変わるため「さらに表示 (shown/total)」も出し直す。
+                renderKanbanLoadMore(oldStatus);
+                renderKanbanLoadMore(newStatus);
 
                 if (isWon) {
                     // 契約ドラフトはサーバー側(成約と同一トランザクション)で自動生成済み。
@@ -461,6 +476,8 @@ function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, 
                 Toast.error(res.message);
                 moveProposalCardBack(itemEl, fromCol, oldIndex);
                 updateBadgeCounts();
+                renderKanbanLoadMore(oldStatus);
+                renderKanbanLoadMore(newStatus);
             }
         },
         error: function(err) {
@@ -468,6 +485,8 @@ function executeStatusChange(proposalId, oldStatus, newStatus, itemEl, fromCol, 
             Toast.error(SES.i18n.t('js.common.error_network'));
             moveProposalCardBack(itemEl, fromCol, oldIndex);
             updateBadgeCounts();
+            renderKanbanLoadMore(oldStatus);
+            renderKanbanLoadMore(newStatus);
         },
         complete: function() {
             kanbanStatusUpdating.delete(String(proposalId));

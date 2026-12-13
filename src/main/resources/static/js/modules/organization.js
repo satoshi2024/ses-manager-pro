@@ -9,6 +9,8 @@
     /** 編集中の組織・原価部門の状態（新しい登録は有効）。編集の保存で無効を有効へ戻さない。 */
     var organizationStatus = '有効';
     var costCenterStatus = '有効';
+    /** 編集モーダルを開く取得の世代。連続クリックで古い応答が後から開かないようにする。 */
+    var organizationEditGeneration = 0;
 
     function message(key, fallback) {
         return window.SES && SES.i18n && SES.i18n.t ? SES.i18n.t(key) : fallback;
@@ -259,17 +261,18 @@
         });
     }
 
-    function organizationOptionHtml(selectedId, includeBlank) {
+    function organizationOptionHtml(selectedId, includeBlank, sourceItems) {
+        var source = sourceItems || organizations;
         var html = includeBlank ? '<option value="">—</option>' : '';
         // 新規に選べる候補は有効な組織だけ（一覧には無効も残る。#304）。
-        var selectable = organizations.filter(function (item) { return item.status === '有効'; });
+        var selectable = source.filter(function (item) { return item.status === '有効'; });
         // ただし現在値（編集中の親組織・原価部門の組織）が無効でも選択肢に残す。
         // 除外すると保存時に親が黙って null 化したり、空 option の無い原価部門では
         // 先頭の別組織へ黙って付け替わってしまう。基準日・scope で一覧に無い場合も
         // ID だけの option で現在値を保持する。
         if (selectedId !== '' && selectedId != null
                 && !selectable.some(function (item) { return String(item.id) === String(selectedId); })) {
-            var current = organizations.find(function (item) { return String(item.id) === String(selectedId); });
+            var current = source.find(function (item) { return String(item.id) === String(selectedId); });
             selectable = selectable.concat([current || {id: selectedId, code: '', name: '#' + selectedId, status: '無効'}]);
         }
         return html + toTreeOrder(selectable).map(function (row) {
@@ -301,8 +304,35 @@
     }
 
     function editOrganization(id) {
-        var item = organizations.find(function (entry) { return entry.id === id; });
-        if (!item) return;
+        // 一覧の status / parentId は基準日（asOf）時点の値で、version は現在版。
+        // そのまま編集モーダルへ入れて保存すると、過去の状態・親へ現在状態が
+        // 巻き戻ってしまう（CAS は現在版なので通る）。編集は現在状態への更新
+        // なので、現在値を取り直してから開く。取得できない時は開かない
+        // （基準日の値で保存させない）。親候補も現在の一覧で作る。
+        var generation = ++organizationEditGeneration;
+        $.get('/api/organizations/' + id)
+            .done(function (res) {
+                if (generation !== organizationEditGeneration) { return; }
+                if (res.code !== 200 || !res.data) {
+                    showError(res.message || message('organization.loadFailed', '組織一覧の取得に失敗しました'));
+                    return;
+                }
+                var item = res.data;
+                $.get('/api/organizations', {includeInactive: true})
+                    .done(function (listRes) {
+                        if (generation !== organizationEditGeneration) { return; }
+                        openOrganizationEditModal(item,
+                            listRes.code === 200 && listRes.data ? listRes.data : null);
+                    })
+                    .fail(function () {
+                        if (generation !== organizationEditGeneration) { return; }
+                        openOrganizationEditModal(item, null);
+                    });
+            })
+            .fail(function (xhr) { showError(errorText(xhr, 'organization.loadFailed', '組織一覧の取得に失敗しました')); });
+    }
+
+    function openOrganizationEditModal(item, currentOrganizations) {
         openOrganizationModal();
         organizationStatus = item.status || '有効';
         $('#organizationId').val(item.id); $('#organizationVersion').val(item.version == null ? 0 : item.version);
@@ -314,7 +344,7 @@
             typeSelect.append($('<option>').val(item.type).text(item.type));
         }
         typeSelect.val(item.type);
-        $('#organizationParent').html(organizationOptionHtml(item.parentId || '', true));
+        $('#organizationParent').html(organizationOptionHtml(item.parentId || '', true, currentOrganizations));
         $('#organizationValidFrom').val(item.validFrom); $('#organizationValidTo').val(item.validTo || '');
         $('#organizationLegalEntity').val(item.legalEntityId == null ? '' : item.legalEntityId);
         $('#organizationModalTitle').text(message('organization.edit', '組織編集'));

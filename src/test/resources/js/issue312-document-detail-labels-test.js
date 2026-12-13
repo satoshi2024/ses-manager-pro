@@ -58,7 +58,8 @@ sandbox.renderDetail({
     links: [
         { targetType: 'CONTRACT', targetId: 302, targetName: 'C-202701-0106', targetUrl: '/contract/detail/302', createdAt: '2026-12-12' },
         { targetType: 'SALES_ORDER', targetId: 251, targetName: 'O-202612-0248', targetUrl: '/sales-order?openId=251', createdAt: '2026-12-12' },
-        { targetType: 'WORK_RECORD', targetId: 7, targetName: null, targetUrl: null, createdAt: '2026-12-12' }
+        { targetType: 'WORK_RECORD', targetId: 7, targetName: null, targetUrl: null, createdAt: '2026-12-12' },
+        { targetType: 'EXPENSE_REQUEST', targetId: 9, targetName: 'EXP-9', targetUrl: null, createdAt: '2026-12-12' }
     ]
 });
 
@@ -70,6 +71,8 @@ assert.ok(linkHtml.includes('稼働実績'), linkHtml);
 assert.ok(!linkHtml.includes('(ID:'), '内部ID表示が残っていないこと: ' + linkHtml);
 assert.ok(!linkHtml.includes('CONTRACT'), linkHtml);
 assert.ok(!linkHtml.includes('SALES_ORDER'), linkHtml);
+assert.ok(linkHtml.includes('経費申請 EXP-9'), linkHtml);
+assert.ok(!linkHtml.includes('EXPENSE_REQUEST'), '経費申請の内部コードが残っていないこと: ' + linkHtml);
 
 const versionHtml = (appended['#versionTableBody'] || []).join('\n');
 assert.ok(versionHtml.includes('システム発行'), versionHtml);

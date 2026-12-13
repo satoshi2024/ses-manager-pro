@@ -880,7 +880,9 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         engineerMapper.insert(engineerA);
         engineerMapper.insert(engineerB);
 
-        // 1. 法人A資産と法人B資産を作成
+        // 1. 法人A資産と法人B資産を作成（所有法人は実在する法人として用意する）
+        ensureOwnerLegalEntity(100L);
+        ensureOwnerLegalEntity(200L);
         Asset assetA = Asset.builder()
                 .assetTag("AST-SCOPE-A-" + suffix)
                 .assetName("Corp A MacBook Pro")
@@ -967,10 +969,10 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
 
         Engineer engineerA = Engineer.builder().fullName("資産Scope要員A-" + suffix)
                 .employmentType("正社員").status("稼動中").organizationId(orgA.getId())
-                .tenantId("default").build();
+                .tenantId("default").legalEntityId(legalA).build();
         Engineer engineerB = Engineer.builder().fullName("資産Scope要員B-" + suffix)
                 .employmentType("正社員").status("稼動中").organizationId(orgB.getId())
-                .tenantId("default").build();
+                .tenantId("default").legalEntityId(legalB).build();
         engineerMapper.insert(engineerA);
         engineerMapper.insert(engineerB);
 
@@ -1129,6 +1131,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         long engineerBId = engineerB.getId();
 
         // 1. 実在文書を登録し、資産を要員Aに貸与する
+        ensureOwnerLegalEntity(100L);
         Asset asset = Asset.builder()
                 .assetTag("AST-DOCLINK-SCOPE-001")
                 .assetName("Evidence Test MacBook")
@@ -1338,6 +1341,20 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
                 List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole())));
         return SecurityMockMvcRequestPostProcessors.authentication(
                 new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
+    }
+
+    /** 所有法人（legal_entity_id）として実在させる組織fixture。資産登録の所有法人検証用。 */
+    private void ensureOwnerLegalEntity(long legalEntityId) {
+        List<OrganizationUnit> existing = organizationUnitMapper.selectList(
+                new LambdaQueryWrapper<OrganizationUnit>()
+                        .eq(OrganizationUnit::getLegalEntityId, legalEntityId));
+        if (existing.isEmpty()) {
+            organizationUnitMapper.insert(OrganizationUnit.builder()
+                    .tenantId(1L).legalEntityId(legalEntityId)
+                    .code("ASSET-OWNER-" + legalEntityId).name("資産所有法人" + legalEntityId)
+                    .type("COMPANY").validFrom(LocalDate.of(2020, 1, 1))
+                    .status("有効").version(0).build());
+        }
     }
 
     private Long ensureLegalEntityFixture(OrganizationUnitMapper mapper) {

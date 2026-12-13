@@ -224,7 +224,9 @@ public class BpCompanyApiController {
     }
 
     @PostMapping("/generate-risk-notifications")
+    @PreAuthorize("hasAnyRole('管理者')")
     public ApiResult<Integer> generateRiskNotifications() {
+        requireAdmin();
         return ApiResult.success(bpRiskDashboardService.generateRiskNotifications());
     }
 
