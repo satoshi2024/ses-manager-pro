@@ -33,7 +33,7 @@ public class DirectCommandRule extends AbstractComplianceRule {
     protected List<ComplianceFinding> evaluateEnabled(Contract contract, ComplianceRuleContext context) {
         if (Boolean.TRUE.equals(contract.getDirectCommandFlag())) {
             return List.of(finding(context, code(), contract.getId(), "direct-command",
-                    null, contract.getContractType()));
+                    null, localizedContractType(contract.getContractType())));
         }
         return List.of();
     }

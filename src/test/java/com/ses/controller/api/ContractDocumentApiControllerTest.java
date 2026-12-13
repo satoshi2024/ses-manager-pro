@@ -287,4 +287,51 @@ class ContractDocumentApiControllerTest {
                                 + "\"recipientEmail\":\"recipient-masked@example.invalid\"}"))
                 .andExpect(status().isOk());
     }
+
+    // ===== #418: テンプレート作成の禁止HTML・上限超過・空白のみは500でなく400 =====
+    @Test
+    @WithMockUser(roles = {"管理者"})
+    void テンプレートのscript入りHTMLは400になる() throws Exception {
+        mockMvc.perform(post("/api/contract-documents/templates")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"t\",\"contractType\":\"準委任\",\"htmlContent\":\"<script>alert(1)</script>\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        verify(templates, never()).insert(any(com.ses.entity.ContractTemplate.class));
+    }
+
+    @Test
+    @WithMockUser(roles = {"管理者"})
+    void テンプレート名201文字とタイプ31文字と空白のみは400になる() throws Exception {
+        String longName = "A".repeat(201);
+        mockMvc.perform(post("/api/contract-documents/templates")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"" + longName + "\",\"contractType\":\"準委任\",\"htmlContent\":\"<p>x</p>\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/contract-documents/templates")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"t\",\"contractType\":\"" + "B".repeat(31) + "\",\"htmlContent\":\"<p>x</p>\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/contract-documents/templates")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"   \",\"contractType\":\"   \",\"htmlContent\":\"   \"}"))
+                .andExpect(status().isBadRequest());
+        verify(templates, never()).insert(any(com.ses.entity.ContractTemplate.class));
+    }
+
+    @Test
+    @WithMockUser(roles = {"管理者"})
+    void テンプレート正常作成では内部状態をリクエストから受け付けない() throws Exception {
+        mockMvc.perform(post("/api/contract-documents/templates")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":999,\"name\":\"t\",\"contractType\":\"準委任\",\"htmlContent\":\"<p>x</p>\",\"version\":99,\"activeFlag\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(1))
+                .andExpect(jsonPath("$.data.activeFlag").value(1));
+    }
 }

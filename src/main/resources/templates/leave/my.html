@@ -10,7 +10,8 @@
 <div layout:fragment="content">
     <div class="card">
         <div class="card-body">
-            <div id="leaveState" class="mb-3" aria-live="polite"></div>
+            <div id="leaveState" class="mb-2" aria-live="polite"></div>
+            <div id="leaveBalance" class="mb-3" aria-live="polite"></div>
             <div id="leaveError" class="alert alert-danger d-none" role="alert"></div>
             <div class="table-responsive">
                 <table class="table table-sm align-middle" id="leaveTable">
@@ -20,6 +21,7 @@
                         <th th:text="#{leave.dateTo}">終了日</th>
                         <th th:text="#{leave.timeRange}">時刻</th>
                         <th th:text="#{leave.minutes}">申請分</th>
+                        <th th:text="#{leave.reason}">理由</th>
                         <th th:text="#{leave.status}">状態</th>
                         <th th:text="#{leave.actions}">操作</th>
                     </tr></thead>

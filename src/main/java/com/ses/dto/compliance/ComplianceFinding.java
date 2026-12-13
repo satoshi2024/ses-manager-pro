@@ -25,6 +25,24 @@ public class ComplianceFinding {
     private String conditionFingerprint;
     private LocalDate dueDate;
 
+    /**
+     * 永続化された対応ステータス（t_compliance_finding.status。OPEN/ACKNOWLEDGED/IN_PROGRESS/
+     * RESOLVED/EXCEPTION_APPROVED）。ルール再実行でまだ同期されていない指摘はnull（#431）。
+     * リスク一覧と契約詳細の「コンプライアンス指摘」欄で同じ状態を表示するために使う。
+     */
+    private String status;
+
+    /** rule評価結果用コンストラクタ（statusは永続化側で決まるため未設定）。 */
+    public ComplianceFinding(String code, String severity, String message, Long contractId,
+                             String conditionFingerprint, LocalDate dueDate) {
+        this.code = code;
+        this.severity = severity;
+        this.message = message;
+        this.contractId = contractId;
+        this.conditionFingerprint = conditionFingerprint;
+        this.dueDate = dueDate;
+    }
+
     /** 既存呼び出し（表示用）互換コンストラクタ。 */
     public ComplianceFinding(String code, String severity, String message, Long contractId) {
         this.code = code;

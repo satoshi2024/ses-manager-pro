@@ -17,9 +17,9 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class PortalCsatCreateRequest {
 
-    @NotNull(message = "評価スコアは必須です")
-    @Min(value = 1, message = "スコアは1以上を指定してください")
-    @Max(value = 5, message = "スコアは5以下を指定してください")
+    @NotNull(message = "error.portal.serviceDesk.csatScoreRequired")
+    @Min(value = 1, message = "error.portal.serviceDesk.csatScoreMin")
+    @Max(value = 5, message = "error.portal.serviceDesk.csatScoreMax")
     private Integer score;
 
     private String feedbackComment;

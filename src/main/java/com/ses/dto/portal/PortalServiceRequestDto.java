@@ -44,6 +44,9 @@ public class PortalServiceRequestDto {
     /** コメント一覧 (PORTAL_VISIBLEのみ) */
     private List<PortalServiceCommentDto> comments;
 
+    /** 添付ファイル一覧 (PORTAL_VISIBLEのみ。詳細取得時のみ設定し、一覧ではnull) */
+    private List<PortalAttachmentResponse> attachments;
+
     /** CSATスコア (未回答時null) */
     private Integer csatScore;
 

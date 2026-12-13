@@ -26,10 +26,11 @@ public class InboundDigitalInvoiceApiController {
     @PreAuthorize("hasAnyRole('管理者', 'マネージャー')")
     public ApiResult<Page<DigitalInvoice>> listInboundInvoices(
             @RequestParam(defaultValue = "1") long current,
-            @RequestParam(defaultValue = "10") long size) {
+            @RequestParam(defaultValue = "10") long size,
+            @RequestParam(required = false) String status) {
 
         try {
-            Page<DigitalInvoice> page = digitalInvoiceService.searchInboundInvoices(current, size);
+            Page<DigitalInvoice> page = digitalInvoiceService.searchInboundInvoices(current, size, status);
             return ApiResult.success(page);
         } catch (BusinessException e) {
             throw e;
@@ -39,6 +40,23 @@ public class InboundDigitalInvoiceApiController {
             log.warn("受信電子請求書一覧の取得に失敗: errorCode={} exceptionClass={} detail={}",
                     "INBOUND_LIST_FAILED", LogRedaction.exceptionType(e), LogRedaction.safeThrowableSummary(e));
             return ApiResult.error("error.invoice.inboundListFailed");
+        }
+    }
+
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('管理者', 'マネージャー')")
+    public ApiResult<com.ses.dto.invoice.InboundInvoiceDetailDto> inboundDetail(@PathVariable Long id) {
+        CorrelationContext.put(CorrelationContext.DIGITAL_INVOICE_ID, id);
+        try {
+            return ApiResult.success(digitalInvoiceService.getInboundDetail(id));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            CorrelationContext.put(CorrelationContext.ERROR_CODE, "INBOUND_DETAIL_FAILED");
+            CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "SYSTEM");
+            log.warn("受信電子請求書詳細の取得に失敗: digitalInvoiceId={} errorCode={} exceptionClass={} detail={}",
+                    id, "INBOUND_DETAIL_FAILED", LogRedaction.exceptionType(e), LogRedaction.safeThrowableSummary(e));
+            return ApiResult.error("error.invoice.inboundDetailFailed");
         }
     }
 

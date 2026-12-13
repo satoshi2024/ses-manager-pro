@@ -40,6 +40,30 @@ class RoleNavigationVisibilityTest {
         assertTrue(js.contains("if (!$input.length || !$('#global-search-btn').length) return;"));
     }
 
+
+    @Test
+    @DisplayName("通知の全件リンクはtodo権限のあるロールだけに表示し、エラー画面の戻り先は要員ロールで分ける（#456）")
+    void notificationAndErrorLinksAvoid403ForMemberRole() throws IOException {
+        String headerHtml = read("templates/layout/header.html");
+        assertTrue(headerHtml.contains("allowedMenus.contains('todo')"));
+        String errorHtml = read("templates/error.html");
+        assertTrue(errorHtml.contains("sec:authorize=\"hasRole('要員')\""));
+        assertTrue(errorHtml.contains("@{/my/dashboard}"));
+        assertTrue(errorHtml.contains("sec:authorize=\"!hasRole('要員')\""));
+    }
+
+    @Test
+    @DisplayName("配下メニューの無いセクション見出しは表示しない（#457）")
+    void emptySectionHeadingsAreHidden() throws IOException {
+        String sidebarHtml = read("templates/layout/sidebar.html");
+        int sales = sidebarHtml.indexOf("#{menu.section.sales}");
+        int advanced = sidebarHtml.indexOf("#{menu.section.advanced}");
+        assertTrue(sidebarHtml.substring(Math.max(0, sales - 900), sales).contains("th:if"));
+        assertTrue(sidebarHtml.substring(Math.max(0, advanced - 900), advanced).contains("th:if"));
+        assertTrue(sidebarHtml.contains("allowedMenus.contains('proposal')"));
+        assertTrue(sidebarHtml.contains("allowedMenus.contains('analytics')"));
+    }
+
     private String read(String relative) throws IOException {
         return Files.readString(RESOURCE_ROOT.resolve(relative));
     }

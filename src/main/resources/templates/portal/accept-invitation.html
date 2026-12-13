@@ -26,9 +26,9 @@
                        aria-required="true">
             </div>
             <div class="mb-3">
-                <label for="acceptPassword" class="form-label" th:text="#{portal.password}">パスワード（8文字以上）</label>
+                <label for="acceptPassword" class="form-label" th:text="#{portal.accept.passwordLabel}">パスワード（8文字以上・英字と数字を含む）</label>
                 <input type="password" class="form-control" id="acceptPassword" autocomplete="new-password"
-                       minlength="8" required aria-required="true">
+                       minlength="8" maxlength="72" required aria-required="true">
             </div>
             <div class="mb-3">
                 <label for="acceptPasswordConfirm" class="form-label" th:text="#{portal.passwordConfirm}">パスワード（確認）</label>
@@ -46,6 +46,24 @@
 <script th:src="@{/lib/jquery/jquery.min.js}"></script>
 <script th:src="@{/lib/bootstrap/bootstrap.bundle.min.js}"></script>
 <script th:src="@{/portal/js/portal.js}"></script>
+<script th:inline="javascript">
+    window.PORTAL_MESSAGES = {
+        'portal.error.network': [[#{portal.error.network}]],
+        'portal.error.tooManyRequests': [[#{portal.error.tooManyRequests}]],
+        'portal.login.required': [[#{portal.login.required}]],
+        'portal.login.failed': [[#{portal.login.failed}]],
+        'portal.accept.allRequired': [[#{portal.accept.allRequired}]],
+        'portal.accept.passwordMismatch': [[#{portal.accept.passwordMismatch}]],
+        'portal.accept.passwordTooShort': [[#{portal.accept.passwordTooShort}]],
+        'portal.accept.invalidInviteUrl': [[#{portal.accept.invalidInviteUrl}]],
+        'portal.accept.failed': [[#{portal.accept.failed}]],
+        'portal.terms.consentFailed': [[#{portal.terms.consentFailed}]]
+    };
+    window.PORTAL_MESSAGES = Object.assign(window.PORTAL_MESSAGES || {}, {
+        'portal.accept.passwordPolicy': [[#{portal.accept.passwordPolicy}]],
+        'portal.accept.passwordTooLong': [[#{portal.accept.passwordTooLong}]]
+    });
+</script>
 <script>PortalAuth.initAcceptPage();</script>
 </body>
 </html>

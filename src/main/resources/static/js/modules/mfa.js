@@ -35,6 +35,13 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
             wasConfigured = status.data.configured;
+            if (status.data.verified) {
+                // 第二要素確認済みの任意の再登録では、元の画面へ戻れる（#427）
+                document.getElementById('mfa-setup-back').classList.remove('d-none');
+                if (status.data.configured) {
+                    document.getElementById('mfa-already-registered').classList.remove('d-none');
+                }
+            }
             if (status.data.configured && !status.data.verified) {
                 message.textContent = root.dataset.msgVerifyFirst || '';
                 document.getElementById('mfa-setup-challenge').classList.remove('d-none');

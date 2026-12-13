@@ -23,6 +23,6 @@ public class PortalAcceptInvitationRequest {
     private String displayName;
 
     @NotBlank(message = "error.portal.password.required")
-    @Size(min = 8, max = 128, message = "error.portal.password.length")
+    @Size(min = 8, max = 72, message = "error.portal.password.length")
     private String password;
 }

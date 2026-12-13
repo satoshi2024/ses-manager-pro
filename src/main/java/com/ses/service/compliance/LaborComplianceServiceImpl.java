@@ -8,6 +8,7 @@ import com.ses.entity.Contract;
 import com.ses.entity.Engineer;
 import com.ses.entity.Project;
 import com.ses.mapper.BpPaymentMapper;
+import com.ses.mapper.ComplianceFindingMapper;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ProjectMapper;
@@ -41,6 +42,7 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
     private final ProjectMapper projectMapper;
     private final SystemConfigService systemConfigService;
     private final MessageSource messageSource;
+    private final ComplianceFindingMapper complianceFindingMapper;
 
     @Override
     public List<ComplianceFinding> check(Contract contract) {
@@ -70,9 +72,24 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
         Map<Long, String> projectNames = projectIds.isEmpty() ? Map.of() : projectMapper.selectBatchIds(projectIds).stream()
                 .collect(Collectors.toMap(Project::getId, Project::getProjectName, (a, b) -> a));
 
+        // #431: 契約詳細の「コンプライアンス指摘」欄（t_compliance_finding）と対応ステータスを一致させるため、
+        // 永続化済みfindingのstatusを契約+code+fingerprintで突き合わせる。未同期（再実行前）はnullのまま。
+        List<Long> contractIds = contracts.stream().map(Contract::getId).distinct().toList();
+        Map<String, String> statusByKey = complianceFindingMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.ComplianceFinding>()
+                                .in(com.ses.entity.ComplianceFinding::getContractId, contractIds)).stream()
+                .collect(Collectors.toMap(
+                        f -> f.getContractId() + "|" + f.getCode() + "|"
+                                + (f.getConditionFingerprint() == null ? "" : f.getConditionFingerprint()),
+                        com.ses.entity.ComplianceFinding::getStatus, (a, b) -> a));
+
         List<ContractComplianceDto> result = new ArrayList<>();
         for (Contract c : contracts) {
             List<ComplianceFinding> findings = evaluate(c, tierByContract.getOrDefault(c.getId(), 0));
+            for (ComplianceFinding finding : findings) {
+                finding.setStatus(statusByKey.get(c.getId() + "|" + finding.getCode() + "|"
+                        + (finding.getConditionFingerprint() == null ? "" : finding.getConditionFingerprint())));
+            }
             if (findings.isEmpty()) {
                 continue;
             }
@@ -81,7 +98,8 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
             dto.setContractNo(c.getContractNo());
             dto.setEngineerName(engineerNames.get(c.getEngineerId()));
             dto.setProjectName(projectNames.get(c.getProjectId()));
-            dto.setContractType(c.getContractType());
+            // 契約形態は表示言語の表示名で返す（DB格納値の日本語をそのまま出さない。#432）
+            dto.setContractType(AbstractComplianceRule.localizedContractType(messageSource, c.getContractType()));
             dto.setFindings(findings);
             result.add(dto);
         }

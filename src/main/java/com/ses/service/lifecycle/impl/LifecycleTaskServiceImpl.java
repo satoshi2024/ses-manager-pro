@@ -6,6 +6,7 @@ import com.ses.common.audit.ActorType;
 import com.ses.common.audit.ConfirmationSource;
 import com.ses.common.exception.BusinessException;
 import com.ses.dto.lifecycle.CompleteLifecycleTaskCommand;
+import com.ses.dto.lifecycle.LifecycleEvidenceDocumentDto;
 import com.ses.dto.lifecycle.LifecycleEvidenceVersionDto;
 import com.ses.dto.lifecycle.LifecycleTaskDto;
 import com.ses.entity.*;
@@ -50,6 +51,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
     private final SysUserMapper sysUserMapper;
     private final LifecycleScopeService scopeService;
     private final com.ses.mapper.DocumentMapper documentMapper;
+    private final DocumentLinkMapper documentLinkMapper;
     private final DocumentVersionMapper documentVersionMapper;
     private final com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
     /** タスク世代の増分（NF01 W3-16b）。 */
@@ -749,20 +751,11 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         }
     }
 
-    /**
-     * タスク証跡として選べる文書版（scan結果CLEAN）を版番号の降順で返す（Q-9: 画面で版を選択する）。
-     *
-     * <p>認可は完了操作と同じにする: actorのtenant、案件・要員のtenant一致、{@link LifecycleScopeService#assertCanEditTask}
-     * （閲覧scope・本人公開・担当者）。文書はactorのtenant内に限り、他tenant・存在しない文書は区別せず404とする。
-     * 返すのは版ID・版番号・登録日時だけで、元ファイル名・storage key・hashは返さない
-     * （文書台帳の閲覧権限を持たない担当者にも、完了時に指定できる範囲以上の情報を出さない）。</p>
-     *
-     * <p>文書は、文書のdownloadと同じACL（{@link DocumentService#assertDocumentAccessAllowed}）も通す（W3-02 P2-2）。タスクを
-     * 編集できても、閲覧できない文書（他要員・scope外のlink先・専用種別）の版の有無と版番号は出さない。要員本人の経路
-     * （{@code MyLifecycleApiController}）も同じ判定を通る。ACLの拒否は存在しない文書と同じ404にし、存在を推測させない。</p>
-     */
-    @Override
-    public List<LifecycleEvidenceVersionDto> listEvidenceVersions(Long taskId, Long documentId, SysUser currentUser) {
+    /** 証跡系の読取り共通の認可（tenant・案件・要員・担当scope）。 */
+    private record EvidenceTaskContext(String tenantId, LifecycleTask task, LifecycleCase lcCase, Engineer engineer) {
+    }
+
+    private EvidenceTaskContext requireEvidenceTask(Long taskId, SysUser currentUser) {
         String tenantId = scopeService.requireTenant(currentUser);
         LifecycleTask task = taskId == null ? null : taskMapper.selectByIdAndTenant(taskId, tenantId);
         if (task == null) {
@@ -778,6 +771,70 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
             throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
         }
         scopeService.assertCanEditTask(currentUser, task, lcCase, engineer);
+        return new EvidenceTaskContext(tenantId, task, lcCase, engineer);
+    }
+
+    @Override
+    public List<LifecycleEvidenceDocumentDto> listEvidenceDocuments(Long taskId, Long engineerId, SysUser currentUser) {
+        EvidenceTaskContext ctx = requireEvidenceTask(taskId, currentUser);
+        // 候補は案件本人の書類だけ。他要員のIDを渡されても存在しないタスクと同じ404にする。
+        if (engineerId == null || !engineerId.equals(ctx.lcCase().getEngineerId())) {
+            throw BusinessException.of(404, "error.lifecycle.taskNotFound", "タスクが見つかりません");
+        }
+        List<Long> documentIds = documentLinkMapper.findDocumentIdsByTargetForTenant(
+                ctx.tenantId(), "ENGINEER", engineerId);
+        if (documentIds == null || documentIds.isEmpty()) {
+            return List.of();
+        }
+        List<Document> documents = documentMapper.selectList(new LambdaQueryWrapper<Document>()
+                .eq(Document::getTenantId, ctx.tenantId())
+                .in(Document::getId, documentIds.stream().distinct().toList())
+                .orderByDesc(Document::getId));
+        if (documents == null || documents.isEmpty()) {
+            return List.of();
+        }
+        // 版を選べない書類（CLEAN版なし）を候補に出しても提出できないため除外する。
+        Set<Long> cleanDocumentIds = documentVersionMapper.selectList(new LambdaQueryWrapper<DocumentVersion>()
+                        .eq(DocumentVersion::getTenantId, ctx.tenantId())
+                        .eq(DocumentVersion::getScanStatus, CLEAN_SCAN_STATUS)
+                        .in(DocumentVersion::getDocumentId,
+                                documents.stream().map(Document::getId).toList()))
+                .stream().map(DocumentVersion::getDocumentId).collect(Collectors.toSet());
+        List<LifecycleEvidenceDocumentDto> result = new ArrayList<>();
+        for (Document document : documents) {
+            if (!cleanDocumentIds.contains(document.getId())) {
+                continue;
+            }
+            try {
+                assertEvidenceDocumentReadable(document, 404);
+            } catch (BusinessException denied) {
+                // ACLを通らない書類は候補にも出さない（存在を推測させない）。
+                continue;
+            }
+            result.add(LifecycleEvidenceDocumentDto.builder()
+                    .id(document.getId())
+                    .title(document.getTitle())
+                    .documentNo(document.getDocumentNo())
+                    .build());
+        }
+        return result;
+    }
+
+    /**
+     * タスク証跡として選べる文書版（scan結果CLEAN）を版番号の降順で返す（Q-9: 画面で版を選択する）。
+     *
+     * <p>認可は完了操作と同じにする: actorのtenant、案件・要員のtenant一致、{@link LifecycleScopeService#assertCanEditTask}
+     * （閲覧scope・本人公開・担当者）。文書はactorのtenant内に限り、他tenant・存在しない文書は区別せず404とする。
+     * 返すのは版ID・版番号・登録日時だけで、元ファイル名・storage key・hashは返さない
+     * （文書台帳の閲覧権限を持たない担当者にも、完了時に指定できる範囲以上の情報を出さない）。</p>
+     *
+     * <p>文書は、文書のdownloadと同じACL（{@link DocumentService#assertDocumentAccessAllowed}）も通す（W3-02 P2-2）。タスクを
+     * 編集できても、閲覧できない文書（他要員・scope外のlink先・専用種別）の版の有無と版番号は出さない。要員本人の経路
+     * （{@code MyLifecycleApiController}）も同じ判定を通る。ACLの拒否は存在しない文書と同じ404にし、存在を推測させない。</p>
+     */
+    @Override
+    public List<LifecycleEvidenceVersionDto> listEvidenceVersions(Long taskId, Long documentId, SysUser currentUser) {
+        String tenantId = requireEvidenceTask(taskId, currentUser).tenantId();
 
         Document document = documentId == null ? null : documentMapper.selectOne(new LambdaQueryWrapper<Document>()
                 .eq(Document::getId, documentId)

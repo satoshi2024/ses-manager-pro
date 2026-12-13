@@ -127,6 +127,57 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         return toDto(request, false);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<CounterpartDto> counterpartCandidates(Long engineerId) {
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        java.util.LinkedHashMap<Long, CounterpartDto> candidates = new java.util.LinkedHashMap<>();
+        // 担当営業（現任のみ）
+        engineerSalesService.list(new LambdaQueryWrapper<com.ses.entity.EngineerSales>()
+                        .eq(com.ses.entity.EngineerSales::getEngineerId, engineerId)
+                        .isNull(com.ses.entity.EngineerSales::getReleasedAt))
+                .forEach(assignment -> addCandidate(candidates, assignment.getSalesUserId(), "営業", tenantId));
+        // HR（相談窓口として常に選択可）
+        sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                        .eq(SysUser::getTenantId, tenantId).eq(SysUser::getRole, "HR")
+                        .eq(SysUser::getStatus, 1).orderByAsc(SysUser::getId))
+                .forEach(user -> candidates.putIfAbsent(user.getId(),
+                        new CounterpartDto(user.getId(), user.getRealName(), user.getRole())));
+        // 上長マネージャー（直属、または本人の所属組織を主所属とするマネージャー）
+        LocalDate asOf = LocalDate.now(clock);
+        Engineer engineer = engineerMapper.selectById(engineerId);
+        Long userId = linkedUserId(engineerId);
+        sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                        .eq(SysUser::getTenantId, tenantId).eq(SysUser::getRole, "マネージャー")
+                        .eq(SysUser::getStatus, 1).orderByAsc(SysUser::getId))
+                .forEach(manager -> {
+                    boolean direct = userId != null && userOrganizationMapper
+                            .selectActiveByManagerUserId(manager.getId(), asOf).stream()
+                            .anyMatch(uo -> uo.getUserId().equals(userId));
+                    boolean org = !direct && engineer != null && engineer.getOrganizationId() != null
+                            && engineer.getOrganizationId().equals(
+                                    userOrganizationMapper.selectPrimaryOrganizationId(manager.getId(), asOf));
+                    if (direct || org) {
+                        candidates.putIfAbsent(manager.getId(),
+                                new CounterpartDto(manager.getId(), manager.getRealName(), manager.getRole()));
+                    }
+                });
+        return List.copyOf(candidates.values());
+    }
+
+    private void addCandidate(java.util.Map<Long, CounterpartDto> candidates, Long userId,
+                              String expectedRole, String tenantId) {
+        if (userId == null || candidates.containsKey(userId)) {
+            return;
+        }
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user != null && expectedRole.equals(user.getRole())
+                && Integer.valueOf(1).equals(user.getStatus())
+                && tenantId.equals(user.getTenantId())) {
+            candidates.put(user.getId(), new CounterpartDto(user.getId(), user.getRealName(), user.getRole()));
+        }
+    }
+
     private void assertCounterpartRelationship(Long engineerId, SysUser counterpart) {
         String role = counterpart.getRole();
         if ("HR".equals(role)) {

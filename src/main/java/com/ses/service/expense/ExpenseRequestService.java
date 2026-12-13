@@ -41,7 +41,20 @@ public interface ExpenseRequestService {
             Long customerId, Long projectId, String description, Long receiptDocumentId,
             Integer receiptVersionNo, Integer version,
             String status, Long approvalRequestId, String approvalStatus,
-            LocalDateTime paidAt, LocalDateTime createdAt, Long engineerId, String engineerName) {
+            LocalDateTime paidAt, LocalDateTime createdAt, Long engineerId, String engineerName,
+            String customerName, String projectName) {
+
+        /** 関連顧客・案件名を持たない従来の組み立て（#395 で名前を追加する前の呼び出し互換）。 */
+        public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
+                                 BigDecimal amount, Long customerId, Long projectId, String description,
+                                 Long receiptDocumentId, Integer receiptVersionNo, Integer version,
+                                 String status, Long approvalRequestId, String approvalStatus,
+                                 LocalDateTime paidAt, LocalDateTime createdAt, Long engineerId,
+                                 String engineerName) {
+            this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
+                    receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
+                    paidAt, createdAt, engineerId, engineerName, null, null);
+        }
     }
 
     /** 領収書ダウンロード結果。 */

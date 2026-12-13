@@ -15,13 +15,20 @@ function loadDashboard() {
         });
 }
 
+// 要員ステータスは日本語の内部値で返るため、表示名だけ言語に合わせる（#458）。
+function engineerStatusLabel(status) {
+    const keys = { '稼動中': 'engineer.status.active', '退場予定': 'engineer.status.leavingScheduled',
+        'Bench': 'engineer.status.bench', '提案中': 'engineer.status.proposed' };
+    return keys[status] ? SES.i18n.t(keys[status], status) : status;
+}
+
 function renderProfile(data) {
     const name = document.getElementById('my-name');
     const badge = document.getElementById('my-badge');
     if (name) name.textContent = data.fullName || '—';
     if (badge) {
         const bits = [];
-        if (data.status) bits.push(SES.escapeHtml(data.status));
+        if (data.status) bits.push(SES.escapeHtml(engineerStatusLabel(data.status)));
         if (data.primarySalesUserName) {
             bits.push(SES.escapeHtml(SES.i18n.t('my.dashboard.salesRep', [data.primarySalesUserName], '担当営業: {0}')));
         }

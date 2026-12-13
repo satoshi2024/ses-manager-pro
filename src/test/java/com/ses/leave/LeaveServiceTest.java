@@ -144,6 +144,32 @@ class LeaveServiceTest {
     }
 
     @Test
+    void 開始日が終了日より後は専用エラーになり終了日未入力は同日扱いになる() {
+        stubApproval(11L);
+        BusinessException reversed = assertThrows(BusinessException.class, () ->
+                leaveService.apply(request("有給", LocalDate.of(2026, 8, 5), LocalDate.of(2026, 8, 3), null, null)));
+        assertEquals("error.leave.endBeforeStart", reversed.getMessageKey());
+
+        // 時間休で終了日未入力でも時刻検証へ到達する
+        BusinessException badTime = assertThrows(BusinessException.class, () ->
+                leaveService.apply(request("時間休", LocalDate.of(2026, 8, 3), null,
+                        LocalTime.of(15, 0), LocalTime.of(13, 0))));
+        assertEquals("error.leave.invalidTime", badTime.getMessageKey());
+
+        // 終了日未入力の時間休は同日申請として成立する
+        leaveService.apply(request("時間休", LocalDate.of(2026, 8, 3), null,
+                LocalTime.of(10, 0), LocalTime.of(12, 0)));
+        LeaveRequest row = singleRow();
+        assertEquals(LocalDate.of(2026, 8, 3), row.getEndDate());
+        assertEquals(120, row.getRequestedMinutes());
+
+        // 半休の複数日は従来どおり期間エラー
+        BusinessException multiDay = assertThrows(BusinessException.class, () ->
+                leaveService.apply(request("半休", LocalDate.of(2026, 8, 4), LocalDate.of(2026, 8, 5), null, null)));
+        assertEquals("error.leave.invalidPeriod", multiDay.getMessageKey());
+    }
+
+    @Test
     void 期間が重複する申請は拒否する() {
         stubApproval(2L);
         leaveService.apply(request("有給", LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 4), null, null));
@@ -228,6 +254,23 @@ class LeaveServiceTest {
         when(systemConfigService.getString(eq("leave.balance.source"), any())).thenReturn("internal");
         leaveService.grant(grantRequest(240));
         assertEquals(240, leaveService.balance(engineerId).get(0).getBalanceMinutes());
+    }
+
+    @Test
+    void 本人は自分の残数だけを照会でき未紐付けは拒否される() {
+        when(systemConfigService.getString(eq("leave.balance.source"), any())).thenReturn("internal");
+        authenticate(92023L, "HR");
+        leaveService.grant(grantRequest(480));
+
+        authenticate(USER_ID, "要員");
+        List<LeaveBalanceDto> mine = leaveService.myBalance();
+        assertEquals("有給", mine.get(0).getLeaveType());
+        assertEquals(480, mine.get(0).getBalanceMinutes());
+
+        // 要員リンクのない利用者は本人の残数を引けない
+        authenticate(92022L, "要員");
+        assertEquals(403, assertThrows(BusinessException.class,
+                () -> leaveService.myBalance()).getCode());
     }
 
     @Test
@@ -316,6 +359,42 @@ class LeaveServiceTest {
         BusinessException notReturned = assertThrows(BusinessException.class,
                 () -> leaveService.resubmit(applied.getId() + 999));
         assertEquals("error.leave.notFound", notReturned.getMessageKey());
+    }
+
+    @Test
+    void 申請中の休暇は本人が取り下げでき承認済と他人は拒否される() {
+        stubApproval(21L);
+        leaveService.apply(request("有給", LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 3), null, null));
+        LeaveRequest applied = singleRow();
+        jdbcTemplate.update("INSERT INTO t_approval_request (tenant_id, request_type, target_type, target_id, target_version, "
+                + "applicant_id, payload_json, route_snapshot_json, status) "
+                + "VALUES ('default', 'leave.request', 'LEAVE_REQUEST', ?, 0, ?, '{}', '{}', 'in_review')",
+                applied.getId(), USER_ID);
+        long approvalId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_approval_request WHERE target_id = ? AND status = 'in_review'",
+                Long.class, applied.getId());
+        leaveRequestMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LeaveRequest>()
+                .set(LeaveRequest::getApprovalRequestId, approvalId)
+                .eq(LeaveRequest::getId, applied.getId()));
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+        try {
+            leaveService.withdraw(applied.getId(), "予定変更のため");
+            verify(approvalEngineService).withdraw(eq(approvalId), eq(USER_ID), eq("予定変更のため"));
+
+            // 承認済は取下げできず取消申請の経路を使う
+            LeaveRequest approved = singleRow();
+            approved.setStatus("承認済");
+            leaveRequestMapper.updateById(approved);
+            assertEquals("error.leave.notWithdrawable", assertThrows(BusinessException.class,
+                    () -> leaveService.withdraw(applied.getId(), null)).getMessageKey());
+
+            // 他人（未紐付け）は取下げできない
+            authenticate(92022L, "要員");
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> leaveService.withdraw(applied.getId(), null)).getCode());
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.setTenantId(null);
+        }
     }
 
     private long engineerInOtherLegalEntity() {

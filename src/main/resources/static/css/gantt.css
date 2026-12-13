@@ -116,3 +116,18 @@
     min-width: 0;
     overflow-x: auto;
 }
+
+/* スマホ幅: 左列を抑え、ページ全体の横はみ出しを防ぐ（#448） */
+@media (max-width: 576px) {
+    .gantt-sidebar {
+        flex: 0 0 120px;
+        width: 120px;
+    }
+    .gantt-sidebar-header, .gantt-sidebar-row {
+        padding: 0 0.5rem;
+    }
+    .gantt-split-wrapper {
+        max-width: 100%;
+        overflow: hidden;
+    }
+}

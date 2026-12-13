@@ -39,7 +39,8 @@ public final class SafeErrorPolicy {
             "error.acceptance.statusTransitionInvalid", "error.attendance.invalidTransition",
             "error.leave.invalidTransition", "error.staffing.invalidTransition",
             "error.expense.invalidTransition", "error.changeRequest.invalidTransition",
-            "error.oneOnOne.invalidTransition", "error.survey.invalidTransition");
+            "error.oneOnOne.invalidTransition", "error.survey.invalidTransition",
+            "error.crm.leadStatusTransitionInvalid");
 
     /**
      * 差し込みを許可する既知の状態語彙。文字種・長さだけで判定すると、利用者が送った
@@ -61,7 +62,7 @@ public final class SafeErrorPolicy {
             "受注", "失注", "交渉", "提案準備", "要件確認", "見積提出", "見込", "新規",
             // 勤怠・休暇・経費・変更申請・1on1・配賦
             "承認済", "取消済", "締め済", "申請中", "会計連携済", "反映済", "取下げ",
-            "申請", "日程確定", "実施済", "破棄",
+            "申請", "日程確定", "実施済", "破棄", "未対応", "対応中", "転換済",
             // サーベイ（英語コード）
             "DRAFT", "ACTIVE", "CLOSED");
 

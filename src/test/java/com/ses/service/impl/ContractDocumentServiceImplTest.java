@@ -398,4 +398,38 @@ class ContractDocumentServiceImplTest {
         assertEquals("error.contract.document.invalidState", ex.getMessageKey());
         verify(baseMapper, never()).casQueue(anyLong(), anyInt(), anyString(), anyString());
     }
+
+    // ===== #417: 宛先名・メールの上限超過/空白のみ/形式不正は500でなく項目別400 =====
+    @Test
+    void 宛先名101文字以上は項目別入力エラーになる() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.create(1L, 1L, "A".repeat(101), "a@example.com"));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.contract.document.recipientNameInvalid", ex.getMessageKey());
+    }
+
+    @Test
+    void 宛先名が空白のみは項目別入力エラーになる() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.create(1L, 1L, "   ", "a@example.com"));
+        assertEquals("error.contract.document.recipientNameInvalid", ex.getMessageKey());
+    }
+
+    @Test
+    void メール201文字以上は項目別入力エラーになる() {
+        String email = "a".repeat(189) + "@example.com"; // 201文字
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.create(1L, 1L, "宛先", email));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.contract.document.recipientEmailInvalid", ex.getMessageKey());
+    }
+
+    @Test
+    void メール形式不正は項目別入力エラーになる() {
+        for (String email : java.util.List.of("not-an-email", "a@b", "a b@example.com", "  ")) {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.create(1L, 1L, "宛先", email));
+            assertEquals("error.contract.document.recipientEmailInvalid", ex.getMessageKey(), email);
+        }
+    }
 }

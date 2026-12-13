@@ -45,4 +45,16 @@ class ContractMapperProjectionTest {
         assertTrue(sql.contains("legalEntityId"));
         assertTrue(sql.contains("directUserIds"));
     }
+
+    @Test
+    void 契約選択肢SQLは顧客名と要員名を含みtenant条件を持つ() throws NoSuchMethodException {
+        // #420: 契約番号と状態だけでは判別できないため、顧客名・要員名を選択肢表示に含める。
+        Select select = ContractMapper.class
+                .getMethod("selectOptionsForTenant", String.class, java.util.Collection.class)
+                .getAnnotation(Select.class);
+        String sql = String.join("\n", select.value());
+        assertTrue(sql.contains("mc.company_name"));
+        assertTrue(sql.contains("e.full_name"));
+        assertTrue(sql.contains("e.tenant_id = #{tenantId}"));
+    }
 }

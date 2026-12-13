@@ -2,6 +2,7 @@ package com.ses.service.lifecycle;
 
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.ses.dto.lifecycle.CompleteLifecycleTaskCommand;
+import com.ses.dto.lifecycle.LifecycleEvidenceDocumentDto;
 import com.ses.dto.lifecycle.LifecycleEvidenceVersionDto;
 import com.ses.dto.lifecycle.LifecycleTaskDto;
 import com.ses.entity.LifecycleTask;
@@ -39,6 +40,13 @@ public interface LifecycleTaskService extends IService<LifecycleTask> {
      * 完了時は版IDの指定が必須で、版を固定しない（versionless）証跡は400で拒否される。
      */
     List<LifecycleEvidenceVersionDto> listEvidenceVersions(Long taskId, Long documentId, SysUser currentUser);
+
+    /**
+     * 本人（案件の要員）に紐付いた登録済み書類のうち、証跡として選択できるものの一覧（#502）。
+     * 数値の文書IDを手入力させず、タイトルで選ばせるための候補。CLEAN版が無い書類と
+     * 文書ACLを通らない書類は含めない。
+     */
+    List<LifecycleEvidenceDocumentDto> listEvidenceDocuments(Long taskId, Long engineerId, SysUser currentUser);
 
     /**
      * 完了済みタスクの訂正記録。

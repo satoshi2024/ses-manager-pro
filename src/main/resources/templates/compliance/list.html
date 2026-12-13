@@ -11,6 +11,9 @@
         <h2 class="h3 mb-0 text-light">
             <i class="bi bi-shield-exclamation me-2 text-warning"></i><th:block th:text="#{compliance.title}">コンプライアンス（リスク項目）</th:block>
         </h2>
+        <button type="button" class="btn btn-outline-warning" id="complianceRunRulesBtn" onclick="runComplianceRules()">
+            <i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{compliance.runRules}">ルール再実行</span>
+        </button>
     </div>
 
     <div class="alert alert-secondary" th:text="#{compliance.note}">

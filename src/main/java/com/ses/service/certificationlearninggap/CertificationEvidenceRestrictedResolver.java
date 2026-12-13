@@ -153,6 +153,12 @@ public class CertificationEvidenceRestrictedResolver {
                 || CertificationRecordStates.SUBMITTED.equals(record.getRecordState())) {
             return listForVerification(recordId);
         }
+        // 却下・取消・期限切れ等の過去履歴は証憑を公開しないが、一覧全体を404にしない（#485）。
+        if (!"ACTIVE".equals(record.getRecordState())
+                || !Integer.valueOf(1).equals(record.getCurrentFlag())) {
+            dataScopeService.assertAllowedEngineer(record.getEngineerId());
+            return List.of();
+        }
         return list(recordId);
     }
 
@@ -177,7 +183,10 @@ public class CertificationEvidenceRestrictedResolver {
     private EngineerCertification loadRecord(Long recordId, String tenantId) {
         EngineerCertification record = certificationMapper.selectOne(new LambdaQueryWrapper<EngineerCertification>()
                 .eq(EngineerCertification::getId, recordId).eq(EngineerCertification::getTenantId, tenantId));
-        if (record == null || !Integer.valueOf(1).equals(record.getCurrentFlag())) {
+        // currentFlag=1は承認済み現行版だけに付く。下書き・申請中・過去履歴の表示/検証候補まで
+        // 404にすると本人のダッシュボード全体が落ちるため、ここでは現行版を要求しない（#485）。
+        // download経路（resolve）は従来どおりACTIVEかつ現行版のみ許可する。
+        if (record == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
         return record;

@@ -2,6 +2,7 @@ package com.ses.service.portal.impl;
 
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.ClientIpResolver;
+import com.ses.common.util.PasswordPolicyValidator;
 import com.ses.common.util.SecurityHashUtil;
 import com.ses.config.PortalSecurityProperties;
 import com.ses.dto.portal.PortalAcceptInvitationRequest;
@@ -206,6 +207,9 @@ public class PortalAuthServiceImpl implements PortalAuthService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void acceptInvitation(PortalAcceptInvitationRequest request, HttpServletRequest httpRequest) {
+        // 社内アカウントと同じポリシー（8文字以上・英字と数字・BCryptの72バイト以内）を
+        // 招待を消費する前に検査する（#462。弱いパスワードで招待を使い切らない）。
+        PasswordPolicyValidator.validate(request.getPassword());
         String tokenHash = SecurityHashUtil.sha256(request.getToken());
         PortalInvitation invitation = invitationMapper.selectByTokenHash(tokenHash);
         if (invitation == null) {

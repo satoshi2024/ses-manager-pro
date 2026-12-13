@@ -17,6 +17,8 @@
     var DOCUMENT_NUMBER_LIKE = [/^[0-9]{10,}$/, /^[0-9]{4}-[0-9]{4}-[0-9]{4}$/, /^0[0-9]{1,4}-[0-9]{1,4}-[0-9]{3,4}$/,
         /^[A-Za-z]{2}[0-9]{7}$/];
     var POSITIVE_ID = /^[1-9][0-9]{0,17}$/;
+    /** 再申立の元 case は画面に表示される受付番号で指定する（内部IDの直接指定も互換で受け付ける）。 */
+    var REQUEST_NO = /^DSAR-[A-Za-z0-9-]{1,60}$/;
     var list = {page: 1, size: 20, total: 0};
     var detail = null;
     /** 開示資料の区画（GET /api/privacy/dsar/{id}/delivery。記録の値・保存名は含まない）。 */
@@ -39,6 +41,14 @@
             return pattern.test(value);
         });
         return numberLike ? t('privacyDsar.validation.documentNumber') : null;
+    }
+
+    /** 状態の表示名。CONFIRMED は開示請求なら交付、それ以外（訂正・削除・利用停止・異議）なら対応の記録として出す。 */
+    function statusLabel(status, requestType) {
+        if (status === 'CONFIRMED' && requestType && requestType !== 'ACCESS') {
+            return t('privacyDsar.status.CONFIRMED_MANUAL');
+        }
+        return label('privacyDsar.status.', status);
     }
 
     /** 列挙値の表示名。辞書に無い値は値そのものを出す。 */
@@ -163,10 +173,10 @@
         } else {
             $('#privacy-dsar-body').html(requests.map(function (item) {
                 return '<tr>'
-                    + '<td class="text-nowrap"><a class="link-light" href="/privacy/dsar/' + encodeURIComponent(item.id) + '">'
+                    + '<td class="text-nowrap"><a class="fw-semibold" href="/privacy/dsar/' + encodeURIComponent(item.id) + '">'
                     + esc(item.requestNo) + '</a></td>'
                     + '<td>' + esc(label('privacyDsar.type.', item.requestType)) + '</td>'
-                    + '<td>' + esc(label('privacyDsar.status.', item.status)) + '</td>'
+                    + '<td>' + esc(statusLabel(item.status, item.requestType)) + '</td>'
                     + '<td>' + esc(label('privacyDsar.channel.', item.channel)) + '</td>'
                     + '<td class="text-nowrap">' + esc(item.receivedAt) + '</td>'
                     + '<td>' + dueBadge(item) + '</td>'
@@ -192,8 +202,14 @@
             SES.toast.error(referenceError(ticketRef));
             return;
         }
-        if (reopenOf && !POSITIVE_ID.test(reopenOf)) {
-            SES.toast.error(t('privacyDsar.validation.positiveId'));
+        var reopenOfId = null;
+        var reopenOfNo = null;
+        if (reopenOf && POSITIVE_ID.test(reopenOf)) {
+            reopenOfId = Number(reopenOf);
+        } else if (reopenOf && REQUEST_NO.test(reopenOf)) {
+            reopenOfNo = reopenOf.toUpperCase();
+        } else if (reopenOf) {
+            SES.toast.error(t('privacyDsar.validation.reopenOf'));
             return;
         }
         var payload = {
@@ -201,7 +217,8 @@
             channel: $('#dsar-channel').val(),
             receivedAt: $('#dsar-received-at').val() || null,
             intakeTicketRef: ticketRef,
-            reopenOfRequestId: reopenOf ? Number(reopenOf) : null
+            reopenOfRequestId: reopenOfId,
+            reopenOfRequestNo: reopenOfNo
         };
         confirmThen(t('privacyDsar.confirm.intake'), function () {
             $('#dsar-intake-submit').prop('disabled', true);
@@ -510,13 +527,18 @@
 
     function renderDetail() {
         $('#dsar-detail-request-no').text(detail.requestNo);
-        $('#dsar-detail-status').text(label('privacyDsar.status.', detail.status));
+        $('#dsar-detail-status').text(statusLabel(detail.status, detail.requestType));
         $('#dsar-detail-type').text(label('privacyDsar.type.', detail.requestType));
         $('#dsar-detail-channel').text(label('privacyDsar.channel.', detail.channel));
         $('#dsar-detail-received').text(detail.receivedAt || '-');
         $('#dsar-detail-due').html(dueBadge(detail));
         $('#dsar-detail-ticket').text(detail.intakeTicketRef || '-');
-        $('#dsar-detail-reopen').text(detail.reopenOfRequestId ? String(detail.reopenOfRequestId) : '-');
+        if (detail.reopenOfRequestId && detail.reopenOfRequestNo) {
+            $('#dsar-detail-reopen').html('<a class="fw-semibold" href="/privacy/dsar/'
+                + encodeURIComponent(detail.reopenOfRequestId) + '">' + esc(detail.reopenOfRequestNo) + '</a>');
+        } else {
+            $('#dsar-detail-reopen').text('-');
+        }
         if (detail.closure) {
             $('#dsar-detail-closure').removeClass('d-none').text(t('privacyDsar.detail.closure',
                 label('privacyDsar.status.', detail.closure.state), label('privacyDsar.reason.', detail.closure.reasonCode),
