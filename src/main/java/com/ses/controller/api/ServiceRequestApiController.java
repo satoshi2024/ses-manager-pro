@@ -54,7 +54,6 @@ public class ServiceRequestApiController {
     private final AccountingTimezoneResolver timezoneResolver;
     private final Clock clock;
     private final com.ses.service.servicedesk.ServiceRequestAttachmentService attachmentService;
-    private final com.ses.mapper.SysUserMapper sysUserMapper;
 
     /**
      * 問い合わせ一覧検索（ページネーション・DataScope適用）
@@ -86,23 +85,15 @@ public class ServiceRequestApiController {
     }
 
     /**
-     * 担当者候補（#333）。担当に設定できるのは自tenantの有効な管理者・営業・マネージャーだけ
-     * （{@code validateOwnerUser} と同じ条件）なので、候補もその範囲に限る。
-     * 組織scopeで絞る汎用の候補APIでは、設定可能な担当者が候補に出ないことがあるため専用にする。
+     * 担当者候補（#333）。割り当て可能な利用者だけを返す。顧客が特定できる文脈
+     * （詳細編集・起票で顧客選択済み）では {@code customerId} を渡し、顧客scope +
+     * {@code service-desk} menu適格性で絞る。未指定時はmenu適格性までで絞り、
+     * 最終担保は割当検証側で行う。usernameは開示しない。
      */
     @GetMapping("/owner-options")
-    public ApiResult<List<com.ses.dto.organization.AssignableUserDto>> ownerOptions() {
-        String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        List<com.ses.dto.organization.AssignableUserDto> options = new java.util.ArrayList<>();
-        for (String role : List.of("管理者", "営業", "マネージャー")) {
-            sysUserMapper.selectActiveByRoleAndTenant(role, tenantId).forEach(user ->
-                    options.add(new com.ses.dto.organization.AssignableUserDto(
-                            user.getId(), user.getUsername(), user.getRealName(), user.getRole())));
-        }
-        options.sort(java.util.Comparator.comparing(
-                com.ses.dto.organization.AssignableUserDto::realName,
-                java.util.Comparator.nullsLast(String::compareTo)));
-        return ApiResult.success(options);
+    public ApiResult<List<com.ses.dto.servicedesk.ServiceDeskOwnerOptionDto>> ownerOptions(
+            @RequestParam(required = false) Long customerId) {
+        return ApiResult.success(serviceRequestService.ownerOptions(customerId));
     }
 
     /**

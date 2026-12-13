@@ -201,6 +201,17 @@ class LifecycleScreenFixesJsTest {
                 assert.ok(!events.includes('CASE_CREATED') && !events.includes('MANUAL_API')
                     && !events.includes('User#') && !events.includes('2 →') && !events.includes('approvalRequestId'),
                     'no internal codes/ids: ' + events);
+                // review: 旧担当未割当（legacyの "null"）・label解決不可でも生ID・nullを出さず「-」にする
+                SES.lifecycle.renderEvents([
+                    { occurredAt: '2026-12-13T13:00:00', eventType: 'TASK_REASSIGNED', actorName: '人事花子',
+                      actorType: 'HUMAN', confirmationSource: 'MANUAL_API', taskName: '貸与PC準備',
+                      beforeState: 'null', afterState: '98765', beforeStateLabel: null, afterStateLabel: null,
+                      detailsJson: '{"reason":"交代","approvalRequestId":99' }]);
+                const legacyEvents = el('eventsTableBody').innerHTML;
+                assert.ok(legacyEvents.includes('- →'), 'unassigned shown as dash: ' + legacyEvents);
+                assert.ok(!legacyEvents.includes('null') && !legacyEvents.includes('98765')
+                    && !legacyEvents.includes('approvalRequestId'),
+                    'no raw id/null/broken json leaked: ' + legacyEvents);
                 // #351: 自担当タスクは案件番号・対象要員で識別できる
                 SES.lifecycle.renderMyTasks([{ id: 41, caseId: 9, caseNo: 'LC-202612-0009', engineerName: '要員三郎',
                     taskCode: 'STEP_1', taskName: '貸与資産確認・手配', dueDate: '2026-12-20',

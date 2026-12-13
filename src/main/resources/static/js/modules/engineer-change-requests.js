@@ -108,28 +108,60 @@ function parseJson(s) {
 }
 
 function changeRequestFieldLabel(key) {
-    const labels = { before: 'changeRequest.field.before', after: 'changeRequest.field.after', fullName: 'changeRequest.field.fullName', fullNameKana: 'changeRequest.field.fullNameKana', initialName: 'changeRequest.field.initialName', gender: 'changeRequest.field.gender', birthDate: 'changeRequest.field.birthDate', nationality: 'changeRequest.field.nationality', nearestStation: 'changeRequest.field.nearestStation', prefecture: 'changeRequest.field.prefecture', railwayCompany: 'changeRequest.field.railwayCompany', expectedUnitPrice: 'changeRequest.field.expectedUnitPrice', availableDate: 'changeRequest.field.availableDate', experienceYears: 'changeRequest.field.experienceYears', japaneseLevel: 'changeRequest.field.japaneseLevel', resumeSummary: 'changeRequest.field.resumeSummary', email: 'changeRequest.field.email', phone: 'changeRequest.field.phone' };
+    const labels = { before: 'changeRequest.field.before', after: 'changeRequest.field.after', fullName: 'changeRequest.field.fullName', fullNameKana: 'changeRequest.field.fullNameKana', initialName: 'changeRequest.field.initialName', gender: 'changeRequest.field.gender', birthDate: 'changeRequest.field.birthDate', nationality: 'changeRequest.field.nationality', nearestStation: 'changeRequest.field.nearestStation', prefecture: 'changeRequest.field.prefecture', railwayCompany: 'changeRequest.field.railwayCompany', expectedUnitPrice: 'changeRequest.field.expectedUnitPrice', availableDate: 'changeRequest.field.availableDate', experienceYears: 'changeRequest.field.experienceYears', japaneseLevel: 'changeRequest.field.japaneseLevel', resumeSummary: 'changeRequest.field.resumeSummary', email: 'changeRequest.field.email', phone: 'changeRequest.field.phone', skills: 'changeRequest.field.skills', careers: 'changeRequest.field.careers', skillId: 'changeRequest.field.skillId', proficiency: 'changeRequest.field.proficiency', periodFrom: 'changeRequest.field.periodFrom', periodTo: 'changeRequest.field.periodTo', projectName: 'changeRequest.field.projectName', clientIndustry: 'changeRequest.field.clientIndustry', role: 'changeRequest.field.role', description: 'changeRequest.field.description', techStack: 'changeRequest.field.techStack', teamSize: 'changeRequest.field.teamSize' };
     return labels[key] ? SES.i18n.t(labels[key], key) : key;
 }
 
 function formatChangeRequestValue(val) {
     if (val === null || val === undefined || val === '') return '—';
-    if (typeof val === 'object') return JSON.stringify(val);
+    if (Array.isArray(val)) {
+        return val.length ? val.map(item => formatChangeRequestValue(item)).join(' / ') : '—';
+    }
+    if (typeof val === 'object') {
+        const entries = Object.keys(val).filter(k => val[k] !== null && val[k] !== undefined && val[k] !== '');
+        return entries.length
+            ? entries.map(k => changeRequestFieldLabel(k) + ': ' + formatChangeRequestValue(val[k])).join('、')
+            : '—';
+    }
     return String(val);
+}
+
+// 配列（skills/careers）は項目ごとの一覧、オブジェクトは「項目名: 値」の行として整形する。
+// JSON生表示にしない。値・項目名とも必ず escape してから HTML に埋め込む（#330）。
+function formatChangeRequestValueHtml(val) {
+    if (val === null || val === undefined || val === '') return '—';
+    if (Array.isArray(val)) {
+        if (!val.length) return '—';
+        return '<ul class="mb-0 ps-3">' + val.map(item =>
+            `<li>${formatChangeRequestValueHtml(item)}</li>`).join('') + '</ul>';
+    }
+    if (typeof val === 'object') {
+        const entries = Object.keys(val).filter(k => val[k] !== null && val[k] !== undefined && val[k] !== '');
+        if (!entries.length) return '—';
+        return entries.map(k =>
+            `${SES.escapeHtml(changeRequestFieldLabel(k))}: ${formatChangeRequestValueHtml(val[k])}`).join('<br>');
+    }
+    return SES.escapeHtml(String(val));
 }
 
 function renderPayloadTable(payload) {
     const keys = Object.keys(payload || {});
     if (!keys.length) return '<p class="text-muted small mb-0">—</p>';
-    const rows = keys.map(k => `<tr><th class="text-nowrap" style="width:35%">${SES.escapeHtml(changeRequestFieldLabel(k))}</th><td>${SES.escapeHtml(formatChangeRequestValue(payload[k]))}</td></tr>`).join('');
+    const rows = keys.map(k => `<tr><th class="text-nowrap" style="width:35%">${SES.escapeHtml(changeRequestFieldLabel(k))}</th><td>${formatChangeRequestValueHtml(payload[k])}</td></tr>`).join('');
     return `<table class="table table-sm table-bordered align-middle"><tbody>${rows}</tbody></table>`;
 }
 
 function renderDiffTable(diff) {
     const rows = Object.keys(diff || {}).map(k => {
-        const entry = diff[k] || {};
-        const label = entry.label || changeRequestFieldLabel(k);
-        return `<tr><th class="text-nowrap" style="width:25%">${SES.escapeHtml(label)}</th><td>${SES.escapeHtml(formatChangeRequestValue(entry.before))}</td><td class="text-center" style="width:2rem">→</td><td>${SES.escapeHtml(formatChangeRequestValue(entry.after))}</td></tr>`;
+        const entry = diff[k];
+        // skill/career の diff は {skills:[...]} / {careers:[...]} 形式で before/after を持たない。
+        // その場合は申請後の内容として after 側に整形表示し、before は「—」にする（#330）。
+        const hasBeforeAfter = entry !== null && typeof entry === 'object' && !Array.isArray(entry)
+            && ('before' in entry || 'after' in entry);
+        const label = (hasBeforeAfter && entry.label) || changeRequestFieldLabel(k);
+        const before = hasBeforeAfter ? entry.before : undefined;
+        const after = hasBeforeAfter ? entry.after : entry;
+        return `<tr><th class="text-nowrap" style="width:25%">${SES.escapeHtml(label)}</th><td>${formatChangeRequestValueHtml(before)}</td><td class="text-center" style="width:2rem">→</td><td>${formatChangeRequestValueHtml(after)}</td></tr>`;
     }).join('');
     const head = `<thead><tr><th></th><th>${SES.escapeHtml(changeRequestFieldLabel('before'))}</th><th></th><th>${SES.escapeHtml(changeRequestFieldLabel('after'))}</th></tr></thead>`;
     return `<table class="table table-sm table-bordered align-middle">${head}<tbody>${rows}</tbody></table>`;

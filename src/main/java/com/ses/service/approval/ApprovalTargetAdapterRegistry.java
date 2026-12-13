@@ -6,6 +6,7 @@ import com.ses.common.util.SecurityUtils;
 import com.ses.entity.ApprovalRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -20,6 +21,10 @@ public class ApprovalTargetAdapterRegistry {
     private final ApprovalEngineService engine;
     private final ObjectMapper objectMapper;
 
+    // snapshot で取った対象行ロック（見積等）を申請 insert の commit まで保持するため
+    // snapshot〜engine.request を同一transactionにする（#325 review）。
+    // 呼出元が既にtransaction内なら参加するだけなので既存経路の原子性は変わらない。
+    @Transactional(rollbackFor = Exception.class)
     public ApprovalRequest request(String requestType, String targetType, Long targetId,
                                    Map<String, Object> command) {
         return request(requestType, targetType, targetId, command, SecurityUtils.currentUserId());
@@ -29,6 +34,7 @@ public class ApprovalTargetAdapterRegistry {
      * 申請者を明示指定するoverload（portal等、内部ログインuser以外が申請する場合）。
      * 申請者は内部sys_userでなければならない（承認routeの解決・承認者通知に使用される）。
      */
+    @Transactional(rollbackFor = Exception.class)
     public ApprovalRequest request(String requestType, String targetType, Long targetId,
                                    Map<String, Object> command, Long applicantId) {
         ApprovalTargetAdapter adapter = adapters.stream()

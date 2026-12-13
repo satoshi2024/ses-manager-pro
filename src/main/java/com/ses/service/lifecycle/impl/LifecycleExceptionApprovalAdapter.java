@@ -142,6 +142,20 @@ public class LifecycleExceptionApprovalAdapter implements ApprovalTargetAdapter 
         if (remedyDeadline == null || remedyDeadline.isBlank()) {
             throw BusinessException.of(400, "error.lifecycle.waiveRemedyDeadlineRequired", "是正完了期限の指定は必須です");
         }
+        // 形式（yyyy-MM-dd）と過去日を検証する（#350）。自由文や過去の期限のまま承認されると
+        // 是正の追跡ができない。専用キーが無いため既存の汎用キーを使う。
+        java.time.LocalDate deadline;
+        try {
+            deadline = java.time.LocalDate.parse(remedyDeadline.strip(),
+                    java.time.format.DateTimeFormatter.ISO_LOCAL_DATE);
+        } catch (java.time.format.DateTimeParseException ex) {
+            throw BusinessException.of(400, "error.validationError",
+                    "是正完了期限はyyyy-MM-dd形式で入力してください");
+        }
+        if (deadline.isBefore(java.time.LocalDate.now())) {
+            throw BusinessException.of(400, "error.validationError",
+                    "是正完了期限に過去の日付は指定できません");
+        }
     }
 
     @Override

@@ -8,8 +8,11 @@ import com.ses.dto.servicedesk.ServiceCommentDto;
 import com.ses.dto.servicedesk.ServiceRequestCreateRequest;
 import com.ses.dto.servicedesk.ServiceRequestDto;
 import com.ses.dto.servicedesk.ServiceRequestStatusChangeRequest;
+import com.ses.dto.servicedesk.ServiceDeskOwnerOptionDto;
 import com.ses.dto.servicedesk.ServiceRequestUpdateRequest;
 import com.ses.entity.ServiceRequest;
+
+import java.util.List;
 
 /**
  * サービスリクエスト管理サービス
@@ -52,6 +55,14 @@ public interface ServiceRequestService {
      * ポータル向け一覧検索（自社スコープ限定）。page・sizeの正規化は {@link #searchInternalRequests} と同じ。
      */
     Page<PortalServiceRequestDto> searchPortalRequests(int page, int size, String keyword, String status, Long customerId);
+
+    /**
+     * 担当者候補（#333）。割り当て可能な利用者だけを返す。{@code customerId} が
+     * 特定できる文脈では顧客scopeまで含めて絞り込み、未指定の場合は
+     * {@code service-desk} menu適格性までで絞る（最終担保は割当検証側）。
+     * 顧客指定時は呼出し側がその顧客を閲覧できることも確認する。
+     */
+    List<ServiceDeskOwnerOptionDto> ownerOptions(Long customerId);
 
     /**
      * 属性更新（内部用）

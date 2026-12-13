@@ -150,16 +150,13 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
             throw BusinessException.of(400, "error.lifecycle.emptyTemplateTasks", "テンプレートにタスク定義が存在しません");
         }
 
-        // 雇用形態でフィルタリング (正社員/契約社員/BP等)
+        // 雇用形態でフィルタリング (正社員/契約社員/BP等)。legacy行の前後空白はtrimして比べ、
+        // 未知の対象雇用形態は黙って除外も展開もせず起票を400にして定義の修正を促す。
+        // 要員の雇用形態が未設定なら、制限付きタスクは制限を尊重して展開しない（安全側）。
         String empType = engineer.getEmploymentType();
-        List<LifecycleTemplateTask> tplTasks = rawTplTasks.stream().filter(t -> {
-            if (t.getTargetEmploymentTypes() == null || t.getTargetEmploymentTypes().isBlank()) {
-                return true;
-            }
-            if (empType == null) return true;
-            List<String> allowed = Arrays.asList(t.getTargetEmploymentTypes().split(","));
-            return allowed.contains(empType.trim());
-        }).collect(Collectors.toList());
+        List<LifecycleTemplateTask> tplTasks = rawTplTasks.stream()
+                .filter(t -> isTargetEmploymentMatch(t.getTargetEmploymentTypes(), empType))
+                .collect(Collectors.toList());
 
         List<LifecycleTemplateTaskDep> rawTplDeps = templateTaskDepMapper.selectByTemplateId(template.getId());
         Set<String> activeTaskCodes = tplTasks.stream().map(LifecycleTemplateTask::getTaskCode).collect(Collectors.toSet());
@@ -316,7 +313,8 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .actorType(eventActorType(applicantUserId, applicant))
                 .confirmationSource(eventConfirmationSource(applicantUserId, applicant))
                 .afterState("ACTIVE")
-                .detailsJson("{\"caseNo\":\"" + caseNo + "\",\"templateVersion\":" + template.getVersionNo() + "}")
+                .detailsJson(LifecycleEventDetailsJson.of(Map.of(
+                        "caseNo", caseNo, "templateVersion", template.getVersionNo())))
                 .occurredAt(LocalDateTime.now())
                 .build();
         eventMapper.insert(event);
@@ -571,13 +569,11 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         }
 
         SysUser actor = actorType == ActorType.HUMAN ? eventActorMap.get(event.getActorUserId()) : null;
-        // 担当変更の状態遷移は新旧担当者の内部IDで保存されているため、表示名へ解決する（#349。他tenantの利用者は出さない）
-        String beforeStateLabel = null;
-        String afterStateLabel = null;
-        if ("TASK_REASSIGNED".equals(event.getEventType())) {
-            beforeStateLabel = assigneeLabel(event.getBeforeState(), tenantId);
-            afterStateLabel = assigneeLabel(event.getAfterState(), tenantId);
-        }
+        // 担当変更の状態遷移は新旧担当者の内部IDで保存されているため、表示名へ解決する（#349。他tenantの利用者は出さない）。
+        // 解決できない担当（未割当・削除済み・他tenant・legacyの "null"）は生IDを返さず「-」にする。
+        boolean reassigned = "TASK_REASSIGNED".equals(event.getEventType());
+        String beforeStateLabel = reassigned ? assigneeLabel(event.getBeforeState(), tenantId) : null;
+        String afterStateLabel = reassigned ? assigneeLabel(event.getAfterState(), tenantId) : null;
         return LifecycleEventDto.builder()
                 .id(event.getId())
                 .caseId(event.getCaseId())
@@ -590,8 +586,9 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .actorRoleSnapshot(event.getActorRoleSnapshot())
                 .actorType(actorType.name())
                 .confirmationSource(source.name())
-                .beforeState(event.getBeforeState())
-                .afterState(event.getAfterState())
+                // 担当変更の前後値は内部IDなのでDTOへ出さない（表示はlabelだけ。legacyの "null" も出さない）
+                .beforeState(reassigned ? null : normalizeLegacyState(event.getBeforeState()))
+                .afterState(reassigned ? null : normalizeLegacyState(event.getAfterState()))
                 .beforeStateLabel(beforeStateLabel)
                 .afterStateLabel(afterStateLabel)
                 .detailsJson(event.getDetailsJson())
@@ -599,23 +596,51 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .build();
     }
 
-    /** 担当変更イベントの前後値（利用者ID文字列）を表示名へ解決する。解決できなければ null（画面は「-」）。 */
+    /** 担当変更イベントの前後値（利用者ID文字列）を表示名へ解決する。解決できなければ「-」（生IDは出さない）。 */
     private String assigneeLabel(String userIdValue, String tenantId) {
-        if (userIdValue == null || userIdValue.isBlank() || "null".equals(userIdValue)) {
-            return null;
+        if (userIdValue == null || userIdValue.isBlank() || "null".equals(userIdValue.strip())
+                || "-".equals(userIdValue.strip())) {
+            return "-";
         }
         Long userId;
         try {
-            userId = Long.valueOf(userIdValue.trim());
+            userId = Long.valueOf(userIdValue.strip());
         } catch (NumberFormatException ex) {
-            return null;
+            return "-";
         }
         SysUser user = sysUserMapper.selectOne(new LambdaQueryWrapper<SysUser>()
                 .eq(SysUser::getId, userId).eq(SysUser::getTenantId, tenantId));
         if (user == null) {
-            return null;
+            return "-";
         }
-        return user.getRealName() != null ? user.getRealName() : user.getUsername();
+        String name = user.getRealName() != null && !user.getRealName().isBlank()
+                ? user.getRealName() : user.getUsername();
+        return name != null && !name.isBlank() ? name : "-";
+    }
+
+    /** legacy行に残る文字列 "null" や空白だけの状態値を、表示用の未設定（null）へ寄せる。 */
+    private static String normalizeLegacyState(String state) {
+        return state == null || state.isBlank() || "null".equals(state.strip()) ? null : state;
+    }
+
+    /**
+     * テンプレートタスクの対象雇用形態に要員が合うか。未指定・空白だけは全形態。
+     * 各値はtrimして比べ、許可値一覧に無い値を含む定義は黙って除外も展開もせず400にする
+     * （legacyの誤記タスクが誰にも展開されない／全員に展開される事故を起票時に表面化させる）。
+     * 要員の雇用形態が未設定・空白なら、制限付きタスクは展開しない（制限を尊重する安全側）。
+     */
+    static boolean isTargetEmploymentMatch(String targetEmploymentTypes, String employmentType) {
+        if (targetEmploymentTypes == null || targetEmploymentTypes.isBlank()) {
+            return true;
+        }
+        List<String> allowed = Arrays.stream(targetEmploymentTypes.split(",", -1))
+                .map(String::strip).toList();
+        if (!LifecycleTemplateServiceImpl.TARGET_EMPLOYMENT_TYPES.containsAll(allowed)) {
+            throw BusinessException.of(400, "error.lifecycle.invalidTargetEmploymentType",
+                    "対象雇用形態が不正です");
+        }
+        return employmentType != null && !employmentType.isBlank()
+                && allowed.contains(employmentType.strip());
     }
 
     private ActorType parseActorType(String value) {
@@ -776,7 +801,7 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .confirmationSource(eventConfirmationSource(userId, user))
                 .beforeState(before)
                 .afterState("ON_HOLD")
-                .detailsJson("{\"reason\":\"" + (reason != null ? reason : "") + "\"}")
+                .detailsJson(LifecycleEventDetailsJson.of("reason", reason))
                 .occurredAt(LocalDateTime.now())
                 .build());
     }
@@ -1052,7 +1077,7 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
                 .confirmationSource(eventConfirmationSource(userId, user))
                 .beforeState(before)
                 .afterState("CANCELLED")
-                .detailsJson("{\"reason\":\"" + (reason != null ? reason : "") + "\"}")
+                .detailsJson(LifecycleEventDetailsJson.of("reason", reason))
                 .occurredAt(LocalDateTime.now())
                 .build());
     }

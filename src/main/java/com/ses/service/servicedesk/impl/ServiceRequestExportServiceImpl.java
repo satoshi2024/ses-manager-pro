@@ -65,7 +65,11 @@ public class ServiceRequestExportServiceImpl implements ServiceRequestExportServ
 
                 ServiceSlaClockDto clock = r.getSlaClock();
                 String respDead = clock != null && clock.getResponseDeadline() != null ? clock.getResponseDeadline().toString().replace('T', ' ') : "";
-                String firstResp = r.getFirstResponseAt() != null ? r.getFirstResponseAt().toString().replace('T', ' ') : "";
+                // 初回応答日時は現在ラウンドのclock値に揃える（#337）。再オープン後は本体の
+                // 初回応答日時（1回目ラウンドの値）が残るため、それを出すとSLA判定（未応答）と食い違う。
+                java.time.LocalDateTime firstRespondedAt = clock != null
+                        ? clock.getFirstRespondedAt() : r.getFirstResponseAt();
+                String firstResp = firstRespondedAt != null ? firstRespondedAt.toString().replace('T', ' ') : "";
                 String respBreached = slaJudgement(
                         clock != null && Boolean.TRUE.equals(clock.getResponseBreachTimeUnknown()),
                         clock != null && Boolean.TRUE.equals(clock.getResponseBreached()),

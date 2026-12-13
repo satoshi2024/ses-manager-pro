@@ -136,6 +136,16 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 .min(Comparator.comparingInt(RouteStepGroup::stepNo))
                 .orElseThrow(() -> BusinessException.of("error.approval.approverUnresolved"));
 
+        // 対象行ロックを取る adapter（見積等）は insert 直前に同一transactionで
+        // 対象の存在・version を再検証する。snapshot 後に削除・編集された対象へ
+        // pending 申請が残る競合を防ぐ（#325 review）。lock順は 対象行 → approval_request
+        // insert で、削除側の 対象行 → 承認待ち確認と同順（既存lock順序を崩さない）。
+        ApprovalTargetAdapter adapter = adaptersByType.get(command.requestType());
+        if (adapter != null && adapter.revalidateVersionOnRequest()
+                && !Objects.equals(command.targetVersion(), adapter.currentVersion(command.targetId()))) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+
         ApprovalRequest entity = ApprovalRequest.builder()
                 .tenantId(tenantId)
                 .requestType(command.requestType())

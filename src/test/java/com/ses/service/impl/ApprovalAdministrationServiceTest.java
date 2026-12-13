@@ -375,6 +375,80 @@ class ApprovalAdministrationServiceTest {
                 400, "error.approval.requestTypeInvalid");
     }
 
+    @Test
+    void 条件変更時に将来適用版は閉じずvalidToがvalidFromより前にならない() {
+        String type = "quotation.submit";
+        BigDecimal bandMin = uniqueBandMin();
+        ApprovalRouteView base = administrationService.createRouteVersion(
+                routeInBand(type, null, approver1Id, LocalDate.now().minusDays(10), bandMin), applicantId);
+        // 旧条件の将来適用版（新版開始日より後に始まる）
+        ApprovalRouteView future = administrationService.createRouteVersion(
+                routeInBand(type, base.id(), approver1Id, LocalDate.now().plusDays(10), bandMin), applicantId);
+
+        BigDecimal changedBandMin = bandMin.add(BigDecimal.valueOf(2000));
+        administrationService.createRouteVersion(
+                routeInBand(type, base.id(), approver2Id, LocalDate.now().plusDays(5), changedBandMin), applicantId);
+
+        // 現行版は新版開始日の前日で閉じるが、将来版は閉じない（valid_to < valid_from を作らない）
+        assertEquals(LocalDate.now().plusDays(4), routeMapper.selectById(base.id()).getValidTo());
+        assertNull(routeMapper.selectById(future.id()).getValidTo());
+    }
+
+    @Test
+    void 失効版を起点にした条件変更は現行版を閉じず400になる() {
+        String type = "quotation.accept";
+        BigDecimal bandMin = uniqueBandMin();
+        // 失効済みの旧版と、同じ旧条件で現在有効な版
+        ApprovalRouteView expired = administrationService.createRouteVersion(new ApprovalRouteSaveRequest(
+                null, type, null, bandMin, bandMin.add(BigDecimal.valueOf(1000)),
+                LocalDate.now().minusDays(20), LocalDate.now().minusDays(1), null,
+                List.of(new ApprovalRouteStepRequest(1, 1, "USER", String.valueOf(approver1Id), null))), applicantId);
+        ApprovalRouteView current = administrationService.createRouteVersion(
+                routeInBand(type, null, approver1Id, LocalDate.now().minusDays(5), bandMin), applicantId);
+
+        BigDecimal changedBandMin = bandMin.add(BigDecimal.valueOf(2000));
+        assertBusinessFailure(() -> administrationService.createRouteVersion(
+                        routeInBand(type, expired.id(), approver2Id, LocalDate.now(), changedBandMin), applicantId),
+                400, "error.approval.routeBaseNotCurrent");
+        // 現行版は黙って閉じられていない
+        assertNull(routeMapper.selectById(current.id()).getValidTo());
+    }
+
+    @Test
+    void 将来版を起点にした条件変更は400になり条件不変の改版は許可される() {
+        String type = "quotation.status";
+        BigDecimal bandMin = uniqueBandMin();
+        ApprovalRouteView future = administrationService.createRouteVersion(
+                routeInBand(type, null, approver1Id, LocalDate.now().plusDays(10), bandMin), applicantId);
+
+        BigDecimal changedBandMin = bandMin.add(BigDecimal.valueOf(2000));
+        assertBusinessFailure(() -> administrationService.createRouteVersion(
+                        routeInBand(type, future.id(), approver2Id, LocalDate.now().plusDays(10), changedBandMin), applicantId),
+                400, "error.approval.routeBaseNotCurrent");
+        // 条件不変なら将来版起点の改版は従来どおりできる
+        ApprovalRouteView revised = administrationService.createRouteVersion(
+                routeInBand(type, future.id(), approver2Id, LocalDate.now().plusDays(10), bandMin), applicantId);
+        assertEquals(future.versionNo() + 1, revised.versionNo());
+    }
+
+    @Test
+    void approverValueはtrimして保存され表示も正規化される() {
+        String type = "contract.activate";
+        BigDecimal bandMin = uniqueBandMin();
+        ApprovalRouteView created = administrationService.createRouteVersion(new ApprovalRouteSaveRequest(
+                null, type, null, bandMin, bandMin.add(BigDecimal.valueOf(1000)), LocalDate.now(), null, null,
+                List.of(new ApprovalRouteStepRequest(1, 1, "ROLE", "  管理者  ", null),
+                        new ApprovalRouteStepRequest(2, 1, "USER", "  " + approver1Id + "  ", null))), applicantId);
+
+        assertEquals("管理者", created.steps().get(0).approverValue());
+        assertEquals(String.valueOf(approver1Id), created.steps().get(1).approverValue());
+        // DBから読み直した表示用viewも正規化値
+        ApprovalRouteView listed = administrationService.listRoutes(null).stream()
+                .filter(r -> r.id().equals(created.id())).findFirst().orElseThrow();
+        assertEquals("管理者", listed.steps().get(0).approverValue());
+        assertEquals(String.valueOf(approver1Id), listed.steps().get(1).approverValue());
+    }
+
     private void assertBusinessFailure(Runnable action, int expectedCode, String expectedMessageKey) {
         BusinessException exception = assertThrows(BusinessException.class, action::run);
         assertEquals(expectedCode, exception.getCode());

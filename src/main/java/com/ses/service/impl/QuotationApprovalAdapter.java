@@ -59,6 +59,10 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
 
     @Override public void validateBeforeRequest(ApprovalSnapshot snapshot) { }
 
+    // 申請作成と見積削除の競合で削除済み見積に pending 申請が残らないよう、
+    // engine の insert 直前再検証（見積行ロック＋存在・version確認）を有効にする（#325 review）。
+    @Override public boolean revalidateVersionOnRequest() { return true; }
+
     @Override
     public void applyApproved(ApprovalRequest request) {
         Map<String, Object> p = ApprovalPayloads.read(objectMapper, request.getPayloadJson());
@@ -69,7 +73,11 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
     }
 
     private Quotation require(Long id) {
-        Quotation q = id == null ? null : mapper.selectById(id);
+        // snapshot 時点で見積行ロックを取る。呼出元（ApprovalTargetAdapterRegistry）の
+        // transaction 内で申請 insert まで保持されるため、削除側（見積行ロック→承認待ち確認）と
+        // 直列化され、削除済み見積に pending 申請が残らない（#325 review）。
+        // lock順は 見積行 → approval_request insert で、削除側の 見積行 → 承認待ち件数確認と同順。
+        Quotation q = id == null ? null : mapper.selectByIdForUpdate(id);
         if (q == null) throw BusinessException.of(404, "error.scope.notFound");
         return q;
     }

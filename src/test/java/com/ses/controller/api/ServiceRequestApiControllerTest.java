@@ -126,6 +126,37 @@ public class ServiceRequestApiControllerTest {
         org.junit.jupiter.api.Assertions.assertFalse(body.contains("人事333"), body);
         org.junit.jupiter.api.Assertions.assertFalse(body.contains("無効営業333"), body);
         org.junit.jupiter.api.Assertions.assertFalse(body.contains("他tenant営業333"), body);
+        // username（ログインID）は候補APIで開示しない（#333 L1）。
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("username"), body);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("owner_sales_333"), body);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("owner_mgr_333"), body);
+    }
+
+    @Test
+    @DisplayName("GET /api/service-desk/requests/owner-options?customerId - menu適格性で絞り他顧客文脈は404 (#333)")
+    void ownerOptionsWithCustomerContextFiltersByMenuEligibility() throws Exception {
+        insertUser("owner_sales_ctx_333", "文脈営業333", "営業", 1, "tenant-a");
+        // 組織未割当のマネージャーは顧客scope外のため顧客文脈の候補に出ない。
+        insertUser("owner_mgr_ctx_333", "文脈管理333", "マネージャー", 1, "tenant-a");
+        insertUser("owner_admin_ctx_333", "文脈管理者333", "管理者", 1, "tenant-a");
+        // service-desk menuを営業から外す（テストtransaction内でrollbackされる）。
+        jdbcTemplate.update("DELETE FROM t_role_menu WHERE role = '営業' "
+                + "AND menu_id = (SELECT id FROM m_menu WHERE menu_key = 'service-desk')");
+
+        String body = mockMvc.perform(get("/api/service-desk/requests/owner-options")
+                        .param("customerId", String.valueOf(testCustomer.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("文脈営業333"), body);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("文脈管理333"), body);
+        org.junit.jupiter.api.Assertions.assertTrue(body.contains("文脈管理者333"), body);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains("owner_sales_ctx_333"), body);
+
+        // 存在しない・閲覧できない顧客文脈では候補を返さない。
+        mockMvc.perform(get("/api/service-desk/requests/owner-options")
+                        .param("customerId", "999999999"))
+                .andExpect(status().isNotFound());
     }
 
     private void insertUser(String username, String realName, String role, int status, String tenantId) {

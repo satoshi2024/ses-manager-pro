@@ -11,6 +11,7 @@ import com.ses.dto.lifecycle.LifecycleTaskDto;
 import com.ses.entity.*;
 import com.ses.mapper.*;
 import com.ses.service.DocumentService;
+import com.ses.service.lifecycle.LifecycleEventDetailsJson;
 import com.ses.service.lifecycle.LifecycleScopeService;
 import com.ses.service.lifecycle.LifecycleTaskService;
 import com.ses.service.security.epoch.ActorShareLock;
@@ -115,7 +116,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         Engineer engineer = findEngineerInTenant(lcCase, tenantId);
         scopeService.assertCanEditTask(user, task, lcCase, engineer);
 
-        if ("DUAL_CONFIRMATION".equals(task.getEvidenceType())) {
+        if (isEvidenceType(task, "DUAL_CONFIRMATION")) {
             throw BusinessException.of(409, "error.lifecycle.invalidStateTransition");
         }
 
@@ -135,14 +136,15 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         // 先行タスクがすべて完了しているかチェック
         assertPredecessorsCompleted(task, lcCase.getId(), tenantId);
 
-        // COMMENT の証跡強制（#346。証跡としてコメントを求める設定なのに空で完了できてはいけない）
-        if ("COMMENT".equals(task.getEvidenceType())
+        // COMMENT の証跡強制（#346。証跡としてコメントを求める設定なのに空で完了できてはいけない）。
+        // legacy行の小文字・前後空白（例: " comment "）でもすり抜けないよう正規化して判定する。
+        if (isEvidenceType(task, "COMMENT")
                 && (cmd == null || cmd.getCompletionComment() == null || cmd.getCompletionComment().isBlank())) {
             throw BusinessException.of(400, "error.lifecycle.evidenceCommentRequired", "証跡コメントの入力が必須です");
         }
 
         // DOCUMENT_LINK の証跡強制
-        if ("DOCUMENT_LINK".equals(task.getEvidenceType())) {
+        if (isEvidenceType(task, "DOCUMENT_LINK")) {
             if (cmd == null || cmd.getDocumentId() == null) {
                 if (task.getIsMandatory() != null && task.getIsMandatory() == 1) {
                     throw BusinessException.of(400, "error.lifecycle.evidenceDocumentRequired", "証跡文書の添付が必須です");
@@ -190,7 +192,8 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .confirmationSource(eventConfirmationSource(userId, user))
                 .beforeState(before)
                 .afterState("COMPLETED")
-                .detailsJson(cmd != null && cmd.getCompletionComment() != null ? "{\"comment\":\"" + cmd.getCompletionComment().replace("\"", "\\\"") + "\"}" : null)
+                .detailsJson(cmd != null && cmd.getCompletionComment() != null
+                        ? LifecycleEventDetailsJson.of("comment", cmd.getCompletionComment()) : null)
                 .occurredAt(LocalDateTime.now())
                 .build());
 
@@ -254,7 +257,8 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .confirmationSource(eventConfirmationSource(userId, user))
                 .beforeState(before)
                 .afterState("WAIVED")
-                .detailsJson("{\"approvalRequestId\":" + approvalRequestId + ",\"reason\":\"" + (reason != null ? reason.replace("\"", "\\\"") : "") + "\"}")
+                .detailsJson(LifecycleEventDetailsJson.of(java.util.Map.of(
+                        "approvalRequestId", approvalRequestId, "reason", reason != null ? reason : "")))
                 .occurredAt(LocalDateTime.now())
                 .build());
 
@@ -344,9 +348,10 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .actorRoleSnapshot(actor != null && actor.getRole() != null ? actor.getRole() : "SYSTEM")
                 .actorType(eventActorType(actorUserId, actor))
                 .confirmationSource(eventConfirmationSource(actorUserId, actor))
-                .beforeState(String.valueOf(oldAssigneeId))
-                .afterState(String.valueOf(newAssigneeUserId))
-                .detailsJson("{\"reason\":\"" + (reason != null ? reason : "") + "\"}")
+                // 旧担当が未割当（null）なら文字列 "null" ではなく「-」で保存する（#349。画面に null・生IDを出さない）
+                .beforeState(oldAssigneeId != null ? String.valueOf(oldAssigneeId) : "-")
+                .afterState(newAssigneeUserId != null ? String.valueOf(newAssigneeUserId) : "-")
+                .detailsJson(LifecycleEventDetailsJson.of("reason", reason))
                 .occurredAt(LocalDateTime.now())
                 .build());
     }
@@ -556,7 +561,6 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         }
 
         // 訂正はイベント追記INSERTのみ（タスクのステータスは変更しない）
-        String noteEscaped = correctionNote.replace("\"", "\\\"");
         eventMapper.insert(LifecycleEvent.builder()
                 .caseId(task.getCaseId())
                 .taskId(taskId)
@@ -567,7 +571,7 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
                 .confirmationSource(eventConfirmationSource(actorUserId, actor))
                 .beforeState(task.getStatus())
                 .afterState(task.getStatus()) // ステータスは変更なし
-                .detailsJson("{\"correctionNote\":\"" + noteEscaped + "\"}")
+                .detailsJson(LifecycleEventDetailsJson.of("correctionNote", correctionNote))
                 .occurredAt(LocalDateTime.now())
                 .build());
 
@@ -815,6 +819,11 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
         } catch (BusinessException denied) {
             throw BusinessException.of(notFoundStatus, "error.document.notFound");
         }
+    }
+
+    /** 証跡種別の判定。保存時は正規化済みだが、legacy行の大小文字・前後空白の揺れでも強制をすり抜けさせない。 */
+    private static boolean isEvidenceType(LifecycleTask task, String expected) {
+        return task.getEvidenceType() != null && expected.equalsIgnoreCase(task.getEvidenceType().strip());
     }
 
     private record LockedTask(LifecycleCase lcCase, LifecycleTask task) {

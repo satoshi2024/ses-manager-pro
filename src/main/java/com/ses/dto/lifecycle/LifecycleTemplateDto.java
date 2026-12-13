@@ -33,6 +33,7 @@ public class LifecycleTemplateDto {
     @Size(max = 100, message = "error.lifecycle.validation.templateNameTooLong")
     private String name;
 
+    @Size(max = 2000, message = "error.validationError")
     private String description;
 
     private Integer versionNo;

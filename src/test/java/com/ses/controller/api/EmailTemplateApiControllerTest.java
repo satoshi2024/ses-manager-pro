@@ -95,6 +95,24 @@ class EmailTemplateApiControllerTest {
     }
 
     @Test
+    void 本文21846文字は400で上限ちょうどは登録できる() throws Exception {
+        long before = emailTemplateService.count();
+        mockMvc.perform(post("/api/email-templates").with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("名前", "件名", "あ".repeat(21846), "提案")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message", containsString("本文は21845文字以内")));
+        assertEquals(before, emailTemplateService.count());
+
+        mockMvc.perform(post("/api/email-templates").with(admin()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body("名前", "件名", "あ".repeat(21845), "提案")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
+
+    @Test
     void 上限ちょうどの登録と更新は成功し更新時の空白名は400になる() throws Exception {
         mockMvc.perform(post("/api/email-templates").with(admin()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)

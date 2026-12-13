@@ -107,6 +107,14 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
             throw BusinessException.of(400, "error.approval.routeTypeImmutable");
         }
         String applicantRoleCondition = normalizeOptional(request.applicantRoleCondition());
+        boolean conditionsChanged = base != null && !sameConditions(base, request.organizationId(),
+                applicantRoleCondition, request.minAmount(), request.maxAmount());
+        if (conditionsChanged && !isCurrentlyEffective(base)) {
+            // 条件変更は現行有効版を起点にのみ許可する。失効・無効・将来版を起点にすると、
+            // 旧条件の全版閉鎖が現在有効な別版を黙って閉じてしまう（#324 review）。
+            // 条件不変の改版（失効版の復活等）は閉鎖を伴わないため従来どおり許可する。
+            throw BusinessException.of(400, "error.approval.routeBaseNotCurrent");
+        }
         List<ApprovalRoute> sameType = routeMapper.selectList(new LambdaQueryWrapper<ApprovalRoute>()
                 .in(ApprovalRoute::getTenantId, routeTenantValues())
                 .eq(ApprovalRoute::getRequestType, request.requestType().trim()));
@@ -127,17 +135,19 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
                 .minAmount(request.minAmount()).maxAmount(request.maxAmount()).versionNo(version)
                 .validFrom(request.validFrom()).validTo(request.validTo()).activeFlag(1).createdBy(actorId).build();
         routeMapper.insert(route);
-        if (base != null && !sameConditions(base, request.organizationId(), applicantRoleCondition,
-                request.minAmount(), request.maxAmount())) {
+        if (conditionsChanged) {
             // 条件を変えた改版では旧条件のルートが新版と並行して残り続けるため、旧条件の
             // 有効な全版の適用終了日を新版の適用開始日の前日で閉じる（V75 の「旧行は
             // valid_to を閉じて残す」運用）。旧版だけを閉じると更に古い版が復活するため全版が対象。
             // 適用開始日が将来なら旧ルートはその前日まで有効で、空白期間は生じない。
+            // ただし valid_from が closeOn より後の将来適用版は閉じない。閉じると
+            // valid_to < valid_from の不正期間になり、将来版が黙って消えてしまう（#324 review）。
             LocalDate closeOn = request.validFrom().minusDays(1);
             for (ApprovalRoute old : sameType) {
                 if (Objects.equals(old.getActiveFlag(), 1)
                         && sameConditions(old, base.getOrganizationId(), base.getApplicantRoleCondition(),
                                 base.getMinAmount(), base.getMaxAmount())
+                        && old.getValidFrom() != null && !old.getValidFrom().isAfter(closeOn)
                         && (old.getValidTo() == null || !old.getValidTo().isBefore(request.validFrom()))) {
                     routeMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ApprovalRoute>()
                             .in("tenant_id", routeTenantValues())
@@ -149,10 +159,11 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         for (ApprovalRouteStepRequest source : request.steps()) {
             stepMapper.insert(ApprovalRouteStep.builder().routeId(route.getId()).stepNo(source.stepNo())
                     .parallelGroup(source.parallelGroup()).approverType(source.approverType().trim().toUpperCase())
-                    .approverValue(source.approverValue()).slaHours(source.slaHours()).build());
+                    .approverValue(normalizeApproverValue(source.approverValue())).slaHours(source.slaHours()).build());
         }
         return toRouteView(route, request.steps().stream().map(s -> new ApprovalRouteStepView(
-                s.stepNo(), s.parallelGroup(), s.approverType(), s.approverValue(), s.slaHours(), List.of())).toList());
+                s.stepNo(), s.parallelGroup(), s.approverType().trim().toUpperCase(),
+                normalizeApproverValue(s.approverValue()), s.slaHours(), List.of())).toList());
     }
 
     @Override
@@ -299,6 +310,23 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         return left == null ? right == null : right != null && left.compareTo(right) == 0;
     }
 
+    /** 本日時点で有効な版か（失効・無効・将来版は現行有効版ではない）。 */
+    private boolean isCurrentlyEffective(ApprovalRoute route) {
+        LocalDate today = LocalDate.now();
+        return Objects.equals(route.getActiveFlag(), 1)
+                && route.getValidFrom() != null && !route.getValidFrom().isAfter(today)
+                && (route.getValidTo() == null || !route.getValidTo().isBefore(today));
+    }
+
+    /**
+     * approverValue の保存・表示用正規化。検証は trim 後の値で行うため、保存値も trim し、
+     * 空白のみは null にする（ROLE/USER/PERMISSION_GROUP 共通。空白付きで保存されると
+     * 解決時に一致せず承認者が引けなくなる）。
+     */
+    private String normalizeApproverValue(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
     private void validateRoute(ApprovalRouteSaveRequest request) {
         // 存在しない申請種別・ロールのルートは黙って適用されないまま残るため登録時点で拒否する（#328）。
         if (request.requestType() == null || !listRequestTypes().contains(request.requestType().trim())) {
@@ -377,7 +405,8 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         List<ApprovalRouteStepView> steps = supplied.isEmpty() ? stepMapper.selectList(new LambdaQueryWrapper<ApprovalRouteStep>()
                 .eq(ApprovalRouteStep::getRouteId, route.getId()).orderByAsc(ApprovalRouteStep::getStepNo)
                 .orderByAsc(ApprovalRouteStep::getId)).stream().map(s -> new ApprovalRouteStepView(s.getStepNo(),
-                s.getParallelGroup(), s.getApproverType(), s.getApproverValue(), s.getSlaHours(), List.of())).toList() : supplied;
+                s.getParallelGroup(), s.getApproverType(), normalizeApproverValue(s.getApproverValue()),
+                s.getSlaHours(), List.of())).toList() : supplied;
         return new ApprovalRouteView(route.getId(), route.getRequestType(), route.getApplicantRoleCondition(),
                 route.getOrganizationId(), route.getMinAmount(), route.getMaxAmount(), route.getVersionNo(),
                 route.getValidFrom(), route.getValidTo(), route.getActiveFlag(), steps);

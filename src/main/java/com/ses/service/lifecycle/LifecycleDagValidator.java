@@ -18,13 +18,26 @@ public class LifecycleDagValidator {
      * テンプレートタスク定義と依存関係の巡回を検証する (Kahn's algorithm)。
      */
     public void validateTemplateDag(List<LifecycleTemplateTask> tasks, List<LifecycleTemplateTaskDep> deps) {
-        if (tasks == null || tasks.isEmpty() || deps == null || deps.isEmpty()) {
+        if (tasks == null || tasks.isEmpty()) {
             return;
         }
 
+        // legacy定義の防御: 依存が無くても、空白だけのタスクコード・タスク名や重複コードを
+        // 案件へ展開しない（DTO検証を通らない保存済み定義が起票経路でここを通る）。
         Set<String> taskCodes = new HashSet<>();
         for (LifecycleTemplateTask task : tasks) {
-            taskCodes.add(task.getTaskCode());
+            if (task == null || task.getTaskCode() == null || task.getTaskCode().isBlank()) {
+                throw BusinessException.of("error.lifecycle.blankTaskCode");
+            }
+            if (task.getTaskName() == null || task.getTaskName().isBlank()) {
+                throw BusinessException.of("error.lifecycle.blankTaskName");
+            }
+            if (!taskCodes.add(task.getTaskCode())) {
+                throw BusinessException.of("error.lifecycle.duplicateTaskCode", task.getTaskCode());
+            }
+        }
+        if (deps == null || deps.isEmpty()) {
+            return;
         }
 
         Map<String, Set<String>> graph = new HashMap<>();

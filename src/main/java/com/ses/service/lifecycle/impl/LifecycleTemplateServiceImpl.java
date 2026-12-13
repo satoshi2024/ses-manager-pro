@@ -65,6 +65,12 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
      */
     public static final List<String> TARGET_EMPLOYMENT_TYPES = List.of("正社員", "契約社員", "BP");
 
+    /** 期限（相対日数）の妥当な範囲。負は基準日前（#342）。範囲外は起票時の期日が大きくずれるため400にする。 */
+    static final int RELATIVE_DUE_DAYS_MIN = -365;
+    static final int RELATIVE_DUE_DAYS_MAX = 365;
+    /** 説明（テンプレート・タスク）の上限文字数。TEXT列でも際限ない長文を保存しない。 */
+    static final int DESCRIPTION_MAX_LENGTH = 2000;
+
     private final LifecycleTemplateMapper templateMapper;
     private final LifecycleTemplateTaskMapper templateTaskMapper;
     private final LifecycleTemplateTaskDepMapper templateTaskDepMapper;
@@ -187,9 +193,11 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
         if (LifecycleType.parseStrict(dto.getTemplateType()).isEmpty()) {
             throw BusinessException.of(400, "error.lifecycle.invalidLifecycleType", "ライフサイクル種別が不正です");
         }
+        String createStatus = canonicalTemplateStatus(dto.getStatus());
         rejectUnavailableEvidenceTypes(dto.getTasks());
         rejectInvalidAssigneeRules(dto.getTasks());
         rejectInvalidTargetEmploymentTypes(dto.getTasks());
+        rejectInvalidTaskValues(dto);
         dagValidator.validateDtoDag(dto.getTasks());
 
         Integer maxVer = templateMapper.selectMaxVersionNo(dto.getTemplateType());
@@ -205,7 +213,7 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
                 .name(dto.getName())
                 .description(dto.getDescription())
                 .versionNo(nextVer)
-                .status(dto.getStatus() != null ? dto.getStatus() : "ACTIVE")
+                .status(createStatus)
                 .validFrom(createValidFrom)
                 .validTo(dto.getValidTo())
                 .createdBy(userId)
@@ -235,6 +243,7 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
         rejectUnavailableEvidenceTypes(dto.getTasks());
         rejectInvalidAssigneeRules(dto.getTasks());
         rejectInvalidTargetEmploymentTypes(dto.getTasks());
+        rejectInvalidTaskValues(dto);
         dagValidator.validateDtoDag(dto.getTasks());
 
         // 改定時は過去の進行中案件の定義を保護するため、旧バージョンを変更せず新バージョンとして保存
@@ -454,6 +463,50 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
                 .collect(Collectors.joining(","));
     }
 
+    /**
+     * 作成時のステータス正規化。未指定・空白だけは {@code ACTIVE}、前後空白と大小文字の揺れは
+     * 正規化し、既知値（ACTIVE・INACTIVE）以外は400 {@code error.lifecycle.invalidTemplateStatus}
+     * （未知ステータスのテンプレートは起票で拾われず使えないまま残るため）。
+     */
+    static String canonicalTemplateStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return "ACTIVE";
+        }
+        String canonical = status.strip().toUpperCase(Locale.ROOT);
+        if (!"ACTIVE".equals(canonical) && !"INACTIVE".equals(canonical)) {
+            throw BusinessException.of(400, "error.lifecycle.invalidTemplateStatus",
+                    "テンプレートのステータスが不正です");
+        }
+        return canonical;
+    }
+
+    /**
+     * 期限（相対日数）の上下限と説明の長さ検査（DTO検証を通らない呼出しでも保存しない）。
+     * 専用キーが無いため既存の汎用キー {@code error.validationError} を使う。
+     */
+    private void rejectInvalidTaskValues(LifecycleTemplateDto dto) {
+        if (dto.getDescription() != null && dto.getDescription().length() > DESCRIPTION_MAX_LENGTH) {
+            throw BusinessException.of(400, "error.validationError", "説明は2000文字以内で入力してください");
+        }
+        if (dto.getTasks() == null) {
+            return;
+        }
+        for (LifecycleTemplateTaskDto task : dto.getTasks()) {
+            if (task == null) {
+                continue;
+            }
+            if (task.getRelativeDueDays() != null
+                    && (task.getRelativeDueDays() < RELATIVE_DUE_DAYS_MIN
+                    || task.getRelativeDueDays() > RELATIVE_DUE_DAYS_MAX)) {
+                throw BusinessException.of(400, "error.validationError",
+                        "期限（日）は-365〜365の範囲で入力してください");
+            }
+            if (task.getDescription() != null && task.getDescription().length() > DESCRIPTION_MAX_LENGTH) {
+                throw BusinessException.of(400, "error.validationError", "説明は2000文字以内で入力してください");
+            }
+        }
+    }
+
     private void requireTemplateManager(Long userId) {
         SysUser user = userId == null ? null : sysUserMapper.selectById(userId);
         if (user == null || user.getStatus() == null || user.getStatus() != 1
@@ -490,7 +543,8 @@ public class LifecycleTemplateServiceImpl extends ServiceImpl<LifecycleTemplateM
             order += 10;
 
             if (tDto.getPredecessorTaskCodes() != null) {
-                for (String pred : tDto.getPredecessorTaskCodes()) {
+                // 同じ前提タスクの重複指定は1件に寄せる（依存表の一意制約で500にしない）
+                for (String pred : new LinkedHashSet<>(tDto.getPredecessorTaskCodes())) {
                     LifecycleTemplateTaskDep dep = LifecycleTemplateTaskDep.builder()
                             .templateId(templateId)
                             .predecessorTaskCode(pred)

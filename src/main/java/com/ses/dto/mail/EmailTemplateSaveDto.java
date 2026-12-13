@@ -21,7 +21,11 @@ public class EmailTemplateSaveDto {
     @Size(max = 500, message = "error.emailTemplate.validation.subjectTooLong")
     private String subjectTemplate;
 
+    // body_template は TEXT（最大65535byte）。@Size は文字数判定のため、UTF-8で
+    // 1文字最大3byte（BMP）として 65535/3=21845 文字を安全側の上限とし、
+    // 桁あふれによる500を入力エラー（400）にする。
     @NotBlank(message = "error.emailTemplate.validation.bodyRequired")
+    @Size(max = 21845, message = "error.emailTemplate.validation.bodyTooLong")
     private String bodyTemplate;
 
     /** DB の ENUM('提案','面接依頼','お礼','フォローアップ','その他')。NULL（未指定）は従来どおり許容する。 */

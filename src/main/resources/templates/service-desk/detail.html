@@ -62,7 +62,8 @@
                     </div>
                     <!-- Status Actions Dropdown / Buttons -->
                     <div class="d-flex gap-2">
-                        <button type="button" class="btn btn-outline-primary btn-sm" id="editRequestBtn"
+                        <!-- 詳細取得成功まで無効（取得失敗・再読込失敗時に旧versionで保存させない、#339） -->
+                        <button type="button" class="btn btn-outline-primary btn-sm" id="editRequestBtn" disabled
                                 data-bs-toggle="modal" data-bs-target="#editRequestModal">
                             <i class="bi bi-pencil me-1"></i><span th:text="#{servicedesk.detail.edit}">編集</span>
                         </button>

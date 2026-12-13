@@ -427,7 +427,7 @@ SES.lifecycle = {
 
     /** イベント台帳の表示名（#349。内部コード・内部IDをそのまま出さない。未知のcodeはcodeへfallback）。 */
     eventLabel: function(prefix, code) {
-        if (!code) return '-';
+        if (!code || code === 'null' || code === '-') return '-';
         return SES.i18n.t(prefix + code, code);
     },
 
@@ -438,9 +438,10 @@ SES.lifecycle = {
         try {
             details = JSON.parse(detailsJson);
         } catch (e) {
-            return detailsJson;
+            // 壊れたJSON（legacy行）を生のまま出すと、隠蔽項目（内部ID等）まで漏れるため出さない
+            return '-';
         }
-        if (!details || typeof details !== 'object') return String(details);
+        if (!details || typeof details !== 'object' || Array.isArray(details)) return '-';
         const hiddenKeys = ['approvalRequestId', 'submissionId', 'confirmationId'];
         const parts = [];
         Object.keys(details).forEach(key => {
@@ -449,8 +450,8 @@ SES.lifecycle = {
             const value = details[key];
             if (value === true) {
                 parts.push(label);
-            } else if (value !== null && value !== undefined && value !== '') {
-                parts.push(label + ': ' + value);
+            } else if (typeof value === 'string' || typeof value === 'number') {
+                if (value !== '') parts.push(label + ': ' + value);
             }
         });
         return parts.length > 0 ? parts.join(' / ') : '-';
@@ -472,8 +473,10 @@ SES.lifecycle = {
                 : this.eventLabel('lifecycle.event.actorType.', e.actorType || 'LEGACY_UNRESOLVED');
             const actor = SES.escapeHtml(actorName) + ' / '
                 + SES.escapeHtml(this.eventLabel('lifecycle.event.source.', e.confirmationSource || 'LEGACY_UNRESOLVED'));
-            const before = e.beforeStateLabel || (e.beforeState ? this.eventLabel('lifecycle.event.state.', e.beforeState) : '-');
-            const after = e.afterStateLabel || (e.afterState ? this.eventLabel('lifecycle.event.state.', e.afterState) : '-');
+            // 担当変更の前後値は内部IDのため、labelが無ければ生ID・"null"を出さず「-」にする
+            const reassigned = e.eventType === 'TASK_REASSIGNED';
+            const before = e.beforeStateLabel || (reassigned ? '-' : this.eventLabel('lifecycle.event.state.', e.beforeState));
+            const after = e.afterStateLabel || (reassigned ? '-' : this.eventLabel('lifecycle.event.state.', e.afterState));
             const transition = (e.beforeState || e.afterState || e.beforeStateLabel || e.afterStateLabel)
                 ? SES.escapeHtml(before) + ' → <strong class="text-theme">' + SES.escapeHtml(after) + '</strong>'
                 : '-';
@@ -1004,9 +1007,9 @@ SES.lifecycle = {
             <div class="row g-2">
                 <div class="col-md-3"><label class="form-label small">コード</label><input class="form-control form-control-sm border-theme task-code" maxlength="50" required pattern=".*\\S.*" title="空白だけでは入力できません"></div>
                 <div class="col-md-5"><label class="form-label small">タスク名</label><input class="form-control form-control-sm border-theme task-name" maxlength="100" required pattern=".*\\S.*" title="空白だけでは入力できません"></div>
-                <div class="col-md-2"><label class="form-label small">期限（日）</label><input type="number" class="form-control form-control-sm border-theme task-due-days" step="1" title="基準日からの相対日数（負の値は基準日より前）"></div>
+                <div class="col-md-2"><label class="form-label small">期限（日）</label><input type="number" class="form-control form-control-sm border-theme task-due-days" step="1" min="-365" max="365" title="基準日からの相対日数（負の値は基準日より前）"></div>
                 <div class="col-md-2"><label class="form-label small">並び順</label><input type="number" class="form-control form-control-sm border-theme task-sort-order" min="0"></div>
-                <div class="col-md-6"><label class="form-label small">説明</label><input class="form-control form-control-sm border-theme task-description"></div>
+                <div class="col-md-6"><label class="form-label small">説明</label><input class="form-control form-control-sm border-theme task-description" maxlength="2000"></div>
                 <div class="col-md-3"><label class="form-label small">担当ルール</label><select class="form-select form-select-sm border-theme task-assignee-rule"></select></div>
                 <div class="col-md-3"><label class="form-label small">担当値</label><input class="form-control form-control-sm border-theme task-assignee-value" maxlength="100"></div>
                 <div class="col-md-4"><label class="form-label small">証跡種別</label><select class="form-select form-select-sm border-theme task-evidence-type"><option value="NONE">なし</option><option value="COMMENT">コメント</option><option value="DOCUMENT_LINK">書類リンク</option></select></div>

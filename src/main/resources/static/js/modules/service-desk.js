@@ -23,8 +23,18 @@ function initListPage() {
     const pageSize = 10;
 
     loadCustomersForSelect();
-    loadOwnerOptions(function (options) { fillOwnerSelect('#newOwnerUserId', options, null, null); });
+    loadOwnerOptions(function (options) { fillOwnerSelect('#newOwnerUserId', options, null, null, false); });
     loadRequests(currentPage);
+
+    // 顧客が決まったら、その顧客を閲覧できる担当者だけに候補を絞る（#333）。
+    // 絞り込みで外れた選択済み担当者は保持せず未割当に戻す（最終担保はserver側検証）。
+    $('#newCustomerId').on('change', function () {
+        const customerId = $(this).val() ? Number($(this).val()) : null;
+        const selectedOwner = $('#newOwnerUserId').val() ? Number($('#newOwnerUserId').val()) : null;
+        loadOwnerOptions(function (options) {
+            fillOwnerSelect('#newOwnerUserId', options, selectedOwner, null, false);
+        }, customerId);
+    });
 
     $('#searchForm').on('submit', function (e) {
         e.preventDefault();
@@ -221,6 +231,10 @@ function initListPage() {
                     if (window.Toast) window.Toast.success(sdT('servicedesk.msg.created'));
                     bootstrap.Modal.getInstance($('#newRequestModal')[0]).hide();
                     $('#newRequestForm')[0].reset();
+                    // 顧客未選択の状態に戻るため、候補も顧客文脈なしへ戻す。
+                    loadOwnerOptions(function (options) {
+                        fillOwnerSelect('#newOwnerUserId', options, null, null, false);
+                    });
                     loadRequests(currentPage);
                 } else {
                     if (window.Toast) window.Toast.error(res.message || sdT('servicedesk.msg.createFailed'));
@@ -241,12 +255,6 @@ function initListPage() {
 function initDetailPage(requestId) {
     let currentDetail = null;
     let ownerOptions = [];
-    loadOwnerOptions(function (options) {
-        ownerOptions = options;
-        if (currentDetail) {
-            fillOwnerSelect('#editOwnerUserId', ownerOptions, currentDetail.ownerUserId, currentDetail.ownerUserName);
-        }
-    });
     loadDetail(requestId);
 
     $('#editRequestForm').on('submit', function (e) {
@@ -285,6 +293,12 @@ function initDetailPage(requestId) {
     }
 
     function renderDetailError(message) {
+        // 再読込失敗時に旧versionのまま保存できないよう、保持中の詳細を破棄し
+        // 編集ボタン・編集フォームも無効化する（#339）。
+        currentDetail = null;
+        ownerOptions = [];
+        $('#editRequestBtn').prop('disabled', true);
+        $('#editRequestForm :input').prop('disabled', true);
         if (window.Toast) window.Toast.error(message);
         $('#breadcrumbReqNo').text(message);
         $('#requestNoBadge').text('-');
@@ -313,8 +327,19 @@ function initDetailPage(requestId) {
 
     function renderDetail(data) {
         currentDetail = data;
+        $('#editRequestBtn').prop('disabled', false);
+        $('#editRequestForm :input').prop('disabled', false);
+        $('#commentForm :input').prop('disabled', false);
         // 編集モーダルへ現在値を入れる（担当者は候補に無い現在値も保持する、#333）。
+        // 候補はこの問い合わせの顧客を閲覧できる担当者だけに絞る。
         fillOwnerSelect('#editOwnerUserId', ownerOptions, data.ownerUserId, data.ownerUserName);
+        loadOwnerOptions(function (options) {
+            ownerOptions = options;
+            if (currentDetail && currentDetail.id === data.id) {
+                fillOwnerSelect('#editOwnerUserId', ownerOptions,
+                    currentDetail.ownerUserId, currentDetail.ownerUserName);
+            }
+        }, data.customerId);
         $('#editCategory').val(data.category);
         $('#editPriority').val(data.priority);
         $('#editSubject').val(data.subject);
@@ -674,10 +699,11 @@ function stateEventLabel(event) {
     return sdT('servicedesk.timeline.statusChange', statusLabel(event.fromStatus), statusLabel(event.toStatus));
 }
 
-/** 担当者候補を取得する（設定可能な管理者・営業・マネージャーだけ、#333）。 */
-function loadOwnerOptions(callback) {
+/** 担当者候補を取得する（割当可能な担当者だけ。顧客文脈では顧客scopeでも絞る、#333）。 */
+function loadOwnerOptions(callback, customerId) {
     $.ajax({
-        url: '/api/service-desk/requests/owner-options',
+        url: '/api/service-desk/requests/owner-options'
+            + (customerId ? '?customerId=' + encodeURIComponent(customerId) : ''),
         type: 'GET',
         headers: window.SES && window.SES.csrf ? window.SES.csrf.header() : {},
         success: function (res) {
@@ -691,29 +717,37 @@ function loadOwnerOptions(callback) {
  * 担当者selectの選択肢。現在担当者が候補に無い場合（無効化・役割変更）も
  * 現在値として残し、開いただけで未割当に変わらないようにする（#333）。
  */
-function ownerOptionList(options, currentId, currentName) {
-    const list = [{ value: '', label: sdT('servicedesk.detail.unassigned'), selected: !currentId }];
+function ownerOptionList(options, currentId, currentName, preserveCurrent) {
+    // preserveCurrent=false（起票時）は候補に無い選択を保持せず未割当に戻す。
+    // 既定（詳細編集）は候補に無い現在担当者も現在値として残す。
+    const preserve = preserveCurrent !== false;
     let found = false;
-    (options || []).forEach(function (u) {
+    const candidates = (options || []).map(function (u) {
         const selected = currentId != null && Number(u.id) === Number(currentId);
         if (selected) found = true;
-        list.push({
+        return {
             value: String(u.id),
-            label: (u.realName || u.username || String(u.id)) + (u.role ? ' (' + u.role + ')' : ''),
+            // usernameは候補APIが返さない（開示しない）ためfallbackにも使わない。
+            label: (u.realName || String(u.id)) + (u.role ? ' (' + u.role + ')' : ''),
             selected: selected
-        });
+        };
     });
-    if (currentId != null && !found) {
+    const list = [{
+        value: '',
+        label: sdT('servicedesk.detail.unassigned'),
+        selected: preserve ? !currentId : !found
+    }].concat(candidates);
+    if (preserve && currentId != null && !found) {
         list.push({ value: String(currentId), label: currentName || String(currentId), selected: true });
     }
     return list;
 }
 
-function fillOwnerSelect(selector, options, currentId, currentName) {
+function fillOwnerSelect(selector, options, currentId, currentName, preserveCurrent) {
     const $sel = $(selector);
     if (!$sel.length) return;
     $sel.empty();
-    ownerOptionList(options, currentId, currentName).forEach(function (o) {
+    ownerOptionList(options, currentId, currentName, preserveCurrent).forEach(function (o) {
         $sel.append('<option value="' + escapeHtml(o.value) + '"' + (o.selected ? ' selected' : '')
             + '>' + escapeHtml(o.label) + '</option>');
     });
@@ -753,6 +787,8 @@ function getStatusBadge(status, elementId) {
             return '<span' + idAttr + ' class="badge bg-success">' + escapeHtml(statusLabel(status)) + '</span>';
         case 'CLOSED':
             return '<span' + idAttr + ' class="badge bg-secondary">' + escapeHtml(statusLabel(status)) + '</span>';
+        case 'REOPENED':
+            return '<span' + idAttr + ' class="badge bg-danger">' + escapeHtml(statusLabel(status)) + '</span>';
         default:
             return `<span${idAttr} class="badge bg-dark">${escapeHtml(status || '-')}</span>`;
     }
