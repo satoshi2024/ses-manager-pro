@@ -320,4 +320,17 @@ public class BpAvailabilityIngestionServiceImplTest {
         assertEquals("error.bpAvailability.validation.remarksTooLong",
                 confirmRejected(dto -> dto.setRemarks("あ".repeat(501))).getMessageKey());
     }
+
+    @Test
+    void confirm_負の単価は400になる() {
+        // #559: 負の単価・経験年数のまま確定され在庫一覧に「-50,000」と表示されていた
+        assertEquals("error.bpAvailability.validation.unitPriceNegative",
+                confirmRejected(dto -> dto.setUnitPrice(-50000L)).getMessageKey());
+    }
+
+    @Test
+    void confirm_負の経験年数は400になる() {
+        assertEquals("error.bpAvailability.validation.experienceYearsNegative",
+                confirmRejected(dto -> dto.setExperienceYears(-3)).getMessageKey());
+    }
 }

@@ -265,6 +265,8 @@ public class BpAvailabilityIngestionServiceImpl
         BpAvailabilityFieldRules.assertInitialName(dto.getInitialName());
         BpAvailabilityFieldRules.assertRemarks(dto.getRemarks());
         BpAvailabilityFieldRules.assertReviewNote(dto.getReviewNote());
+        BpAvailabilityFieldRules.assertUnitPrice(dto.getUnitPrice());
+        BpAvailabilityFieldRules.assertExperienceYears(dto.getExperienceYears());
 
         BpAvailability availability = new BpAvailability();
         availability.setInitialName(dto.getInitialName());

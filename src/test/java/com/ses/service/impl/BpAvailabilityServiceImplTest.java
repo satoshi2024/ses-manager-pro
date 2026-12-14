@@ -364,4 +364,39 @@ class BpAvailabilityServiceImplTest {
         assertEquals("error.bpAvailability.validation.remarksTooLong", remarksEx.getMessageKey());
         verify(baseMapper, org.mockito.Mockito.never()).updateByIdForTenant(any(), any(), any());
     }
+
+    @Test
+    void update_負の単価と経験年数は400になり保存しない() {
+        // #559: 単価・経験年数に負の値を入れても保存され、一覧に「-50,000」と表示されていた
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+
+        BpAvailability negativePrice = new BpAvailability();
+        negativePrice.setUnitPrice(-80000L);
+        assertEquals("error.bpAvailability.validation.unitPriceNegative",
+                org.junit.jupiter.api.Assertions.assertThrows(com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, negativePrice)).getMessageKey());
+
+        BpAvailability negativeYears = new BpAvailability();
+        negativeYears.setExperienceYears(-2);
+        assertEquals("error.bpAvailability.validation.experienceYearsNegative",
+                org.junit.jupiter.api.Assertions.assertThrows(com.ses.common.exception.BusinessException.class,
+                        () -> service.updateForCurrentTenant(1L, negativeYears)).getMessageKey());
+        verify(baseMapper, org.mockito.Mockito.never()).updateByIdForTenant(any(), any(), any());
+    }
+
+    @Test
+    void update_単価と経験年数の0は保存できる() {
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+
+        BpAvailability update = new BpAvailability();
+        update.setUnitPrice(0L);
+        update.setExperienceYears(0);
+
+        assertTrue(service.updateForCurrentTenant(1L, update));
+        assertEquals(0L, existing.getUnitPrice());
+        assertEquals(0, existing.getExperienceYears());
+    }
 }

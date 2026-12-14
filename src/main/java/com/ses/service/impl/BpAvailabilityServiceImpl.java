@@ -123,6 +123,10 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
         // 列長超過は DB 例外（500）にせず、項目別の入力エラーにする（#558）。
         BpAvailabilityFieldRules.assertInitialName(availability.getInitialName());
         if (present.contains("remarks")) BpAvailabilityFieldRules.assertRemarks(availability.getRemarks());
+        if (present.contains("unitPrice")) BpAvailabilityFieldRules.assertUnitPrice(availability.getUnitPrice());
+        if (present.contains("experienceYears")) {
+            BpAvailabilityFieldRules.assertExperienceYears(availability.getExperienceYears());
+        }
         if (availability.getInitialName() != null) existing.setInitialName(availability.getInitialName());
         if (present.contains("skillsJson")) existing.setSkillsJson(availability.getSkillsJson());
         if (present.contains("unitPrice")) existing.setUnitPrice(availability.getUnitPrice());

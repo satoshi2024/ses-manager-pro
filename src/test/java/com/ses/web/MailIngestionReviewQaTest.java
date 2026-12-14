@@ -88,6 +88,21 @@ class MailIngestionReviewQaTest {
                 .contains("error.bpAvailability.validation.initialNameTooLong", "validateReviewData(data)", "xhrMessage(xhr");
     }
 
+    @Test
+    void BP要員空きの単価と経験年数は負数を送信前に止め0を未入力扱いにしない_559() throws Exception {
+        assertThat(read("templates/bp-availability/list.html"))
+                .contains("id=\"frm-unitPrice\" class=\"form-control bg-dark border-secondary text-light\" min=\"0\"",
+                        "id=\"frm-experienceYears\" class=\"form-control bg-dark border-secondary text-light\" min=\"0\"");
+        for (String path : new String[]{"static/js/modules/bp-availability.js",
+                "static/js/modules/bp-availability-ingestion.js"}) {
+            assertThat(read(path))
+                    .contains("error.bpAvailability.validation.unitPriceNegative",
+                            "error.bpAvailability.validation.experienceYearsNegative", "numberOrNull(")
+                    .doesNotContain("parseInt($('#frm-unitPrice').val()) || null",
+                            "parseFloat($('#rv-unitPrice').val()) || null");
+        }
+    }
+
     static String read(String relative) throws Exception {
         return Files.readString(Paths.get("src/main/resources", relative), StandardCharsets.UTF_8);
     }

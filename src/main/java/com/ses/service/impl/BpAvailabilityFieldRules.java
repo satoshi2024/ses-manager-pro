@@ -6,6 +6,7 @@ import com.ses.common.exception.BusinessException;
  * 外部要員在庫（t_bp_availability）の入力規則。在庫編集（PUT /api/bp-availabilities/{id}）と
  * 要員空き取込の確定で同じ規則・同じメッセージキーを使う。
  * 列長を超えた値をそのまま保存すると DB 例外で 500 になるため、項目別の入力エラー（400）にする（#558）。
+ * 単価・経験年数の負数も同じく入力エラーにする（#559）。
  */
 public final class BpAvailabilityFieldRules {
 
@@ -29,6 +30,20 @@ public final class BpAvailabilityFieldRules {
 
     public static void assertReviewNote(String reviewNote) {
         assertMaxLength(reviewNote, REVIEW_NOTE_MAX_LENGTH, "error.bpAvailability.validation.reviewNoteTooLong");
+    }
+
+    /** 単価（円）は 0 以上（#559）。 */
+    public static void assertUnitPrice(Long unitPrice) {
+        if (unitPrice != null && unitPrice < 0) {
+            throw BusinessException.of(400, "error.bpAvailability.validation.unitPriceNegative");
+        }
+    }
+
+    /** 経験年数は 0 以上（#559）。 */
+    public static void assertExperienceYears(Integer experienceYears) {
+        if (experienceYears != null && experienceYears < 0) {
+            throw BusinessException.of(400, "error.bpAvailability.validation.experienceYearsNegative");
+        }
     }
 
     private static void assertMaxLength(String value, int max, String messageKey) {

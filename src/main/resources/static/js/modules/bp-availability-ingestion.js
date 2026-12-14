@@ -253,8 +253,8 @@
         const data = parsed && parsed.availability ? parsed.availability : (parsed || {});
         $('#rv-initialName').val(data.initialName || '');
         loadBpCompanyOptions(data);
-        $('#rv-unitPrice').val(data.unitPrice || '');
-        $('#rv-experienceYears').val(data.experienceYears || '');
+        $('#rv-unitPrice').val(data.unitPrice != null ? data.unitPrice : '');
+        $('#rv-experienceYears').val(data.experienceYears != null ? data.experienceYears : '');
         $('#rv-availableFrom').val(data.availableFrom || '');
         $('#rv-remarks').val(data.remarks || '');
         $('#rv-reviewNote').val(job.reviewNote || '');
@@ -302,8 +302,8 @@
             bpCompanyId: parseInt($('#rv-bpCompanyId').val()) || null,
             bpCompany: $('#rv-bpCompanyId').val()
                 ? $('#rv-bpCompanyId option:selected').text().trim() : null,
-            unitPrice: parseFloat($('#rv-unitPrice').val()) || null,
-            experienceYears: parseInt($('#rv-experienceYears').val()) || null,
+            unitPrice: numberOrNull('#rv-unitPrice'),
+            experienceYears: numberOrNull('#rv-experienceYears'),
             availableFrom: $('#rv-availableFrom').val() || null,
             remarks: $('#rv-remarks').val().trim() || null,
             skills: skills,
@@ -312,10 +312,27 @@
     }
 
     // 確定前の入力検査（在庫編集・サーバー側 BpAvailabilityFieldRules と同じ上限・同じメッセージキー、#558）。
+    // 数値欄は 0 も入力どおり送り、未入力だけを null にする（parseInt(...) || null では 0 が消える、#559）。
+    function numberOrNull(selector) {
+        const value = $(selector).val();
+        const raw = String(value == null ? '' : value).trim();
+        if (raw === '') return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+    }
+
     function reviewFieldError(data) {
         if (data.initialName && data.initialName.length > 50) {
             return { selector: '#rv-initialName', message: SES.i18n.t('error.bpAvailability.validation.initialNameTooLong',
                 'イニシャルは50文字以内で入力してください') };
+        }
+        if (data.unitPrice != null && data.unitPrice < 0) {
+            return { selector: '#rv-unitPrice', message: SES.i18n.t('error.bpAvailability.validation.unitPriceNegative',
+                '単価は0以上で入力してください') };
+        }
+        if (data.experienceYears != null && data.experienceYears < 0) {
+            return { selector: '#rv-experienceYears', message: SES.i18n.t('error.bpAvailability.validation.experienceYearsNegative',
+                '経験年数は0以上で入力してください') };
         }
         if (data.remarks && data.remarks.length > 500) {
             return { selector: '#rv-remarks', message: SES.i18n.t('error.bpAvailability.validation.remarksTooLong',

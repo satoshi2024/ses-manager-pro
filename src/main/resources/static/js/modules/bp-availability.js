@@ -12,10 +12,27 @@
 
     // 保存前の入力検査（サーバー側 BpAvailabilityFieldRules と同じ上限・同じメッセージキー、#558）。
     // 取込値など maxlength を超えて入った値も送信前に止め、該当項目を示す。
+    // 数値欄は 0 も入力どおり送り、未入力だけを null にする（parseInt(...) || null では 0 が消える、#559）。
+    function numberOrNull(selector) {
+        const value = $(selector).val();
+        const raw = String(value == null ? '' : value).trim();
+        if (raw === '') return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+    }
+
     function bpaFieldError(data) {
         if (data.initialName && data.initialName.length > 50) {
             return { selector: '#frm-initialName', message: SES.i18n.t('error.bpAvailability.validation.initialNameTooLong',
                 'イニシャルは50文字以内で入力してください') };
+        }
+        if (data.unitPrice != null && data.unitPrice < 0) {
+            return { selector: '#frm-unitPrice', message: SES.i18n.t('error.bpAvailability.validation.unitPriceNegative',
+                '単価は0以上で入力してください') };
+        }
+        if (data.experienceYears != null && data.experienceYears < 0) {
+            return { selector: '#frm-experienceYears', message: SES.i18n.t('error.bpAvailability.validation.experienceYearsNegative',
+                '経験年数は0以上で入力してください') };
         }
         if (data.remarks && data.remarks.length > 500) {
             return { selector: '#frm-remarks', message: SES.i18n.t('error.bpAvailability.validation.remarksTooLong',
@@ -166,8 +183,8 @@
                 $('#frm-id').val(bpa.id);
                 $('#frm-initialName').val(bpa.initialName || '');
                 loadBpCompanyOptions(bpa);
-                $('#frm-unitPrice').val(bpa.unitPrice || '');
-                $('#frm-experienceYears').val(bpa.experienceYears || '');
+                $('#frm-unitPrice').val(bpa.unitPrice != null ? bpa.unitPrice : '');
+                $('#frm-experienceYears').val(bpa.experienceYears != null ? bpa.experienceYears : '');
                 $('#frm-availableFrom').val(bpa.availableFrom || '');
                 if (bpa.status && $('#frm-status option[value="' + bpa.status + '"]').length === 0) {
                     const opt = document.createElement('option');
@@ -187,8 +204,8 @@
         const id = $('#frm-id').val();
         const data = {
             initialName: $('#frm-initialName').val().trim(),
-            unitPrice: parseInt($('#frm-unitPrice').val()) || null,
-            experienceYears: parseInt($('#frm-experienceYears').val()) || null,
+            unitPrice: numberOrNull('#frm-unitPrice'),
+            experienceYears: numberOrNull('#frm-experienceYears'),
             availableFrom: $('#frm-availableFrom').val() || null,
             status: $('#frm-status').val(),
             skillsJson: $('#frm-skillsJson').val().trim() || null,
