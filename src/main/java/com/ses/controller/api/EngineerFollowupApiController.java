@@ -5,6 +5,7 @@ import com.ses.common.exception.BusinessException;
 import com.ses.common.result.ApiResult;
 import com.ses.entity.EngineerFollowup;
 import com.ses.service.EngineerFollowupService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,7 +38,7 @@ public class EngineerFollowupApiController {
     }
 
     @PostMapping
-    public ApiResult<Boolean> save(@PathVariable Long engineerId, @RequestBody EngineerFollowup followup) {
+    public ApiResult<Boolean> save(@PathVariable Long engineerId, @Valid @RequestBody EngineerFollowup followup) {
         dataScopeService.assertAllowedEngineer(engineerId);
         validate(followup);
         com.ses.common.util.EntityProtectUtil.protectForCreate(followup);
@@ -46,7 +47,7 @@ public class EngineerFollowupApiController {
     }
 
     @PutMapping("/{id}")
-    public ApiResult<Boolean> update(@PathVariable Long engineerId, @PathVariable Long id, @RequestBody EngineerFollowup followup) {
+    public ApiResult<Boolean> update(@PathVariable Long engineerId, @PathVariable Long id, @Valid @RequestBody EngineerFollowup followup) {
         dataScopeService.assertAllowedEngineer(engineerId);
         // 更新対象が本当にこの要員に属するフォロー記録かを確認する（他要員のIDを指定した書き換えを防止）
         findOwnedOrThrow(engineerId, id);

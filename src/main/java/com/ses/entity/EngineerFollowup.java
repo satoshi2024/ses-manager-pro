@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.ses.common.base.BaseEntity;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -35,7 +36,8 @@ public class EngineerFollowup extends BaseEntity {
     /** 満足度 1-5 */
     private Integer satisfaction;
 
-    /** トピック */
+    /** トピック（t_engineer_followup.topic VARCHAR(200)。超過は500ではなく入力エラーにする #510） */
+    @Size(max = 200, message = "error.engineerFollowup.validation.topicTooLong")
     private String topic;
 
     /** 内容 */

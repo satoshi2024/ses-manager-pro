@@ -140,6 +140,24 @@ class EngineerFollowupServiceTest extends BaseIntegrationTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    @WithMockUser(username = "admin", roles = "管理者")
+    void トピックが200文字を超えると項目別の入力エラーになり保存されない() throws Exception {
+        Map<String, Object> body = followupPayload("2026-08-01");
+        body.put("topic", "あ".repeat(201));
+        mockMvc.perform(post("/api/engineers/" + engineer1Id + "/followups")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("トピックは200文字以内で入力してください"));
+
+        mockMvc.perform(get("/api/engineers/" + engineer1Id + "/followups"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
     private Long fetchFirstFollowupId(Long engineerId) throws Exception {
         String listRes = mockMvc.perform(get("/api/engineers/" + engineerId + "/followups"))
                 .andExpect(status().isOk())

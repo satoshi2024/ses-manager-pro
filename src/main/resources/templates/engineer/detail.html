@@ -367,16 +367,16 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small"><th:block th:text="#{engineer.career.projectName}">案件名</th:block> <span class="text-danger">*</span></label>
-                            <input type="text" id="car-projectName" class="form-control form-control-dark bg-secondary text-white border-dark" required>
+                            <input type="text" id="car-projectName" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200" required>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{engineer.career.industry}">顧客業種</label>
-                                <input type="text" id="car-clientIndustry" class="form-control form-control-dark bg-secondary text-white border-dark">
+                                <input type="text" id="car-clientIndustry" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{engineer.career.role}">役割</label>
-                                <input type="text" id="car-role" class="form-control form-control-dark bg-secondary text-white border-dark">
+                                <input type="text" id="car-role" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100">
                             </div>
                         </div>
                         <div class="mb-3">
@@ -385,7 +385,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{engineer.career.techStack}">技術スタック</label>
-                            <input type="text" id="car-techStack" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.career.placeholder.techStack}">
+                            <input type="text" id="car-techStack" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="500" th:placeholder="#{engineer.career.placeholder.techStack}">
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{engineer.career.description}">業務内容・実績</label>
@@ -478,7 +478,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{engineerFollowup.topic}">トピック</label>
-                            <input type="text" id="fu-topic" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            <input type="text" id="fu-topic" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{engineerFollowup.content}">内容</label>
