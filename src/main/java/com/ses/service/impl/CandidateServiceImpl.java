@@ -104,12 +104,19 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
 
     @Override
     public boolean updateForCurrentTenant(Long candidateId, Candidate candidate, Integer expectedVersion) {
+        return updateForCurrentTenant(candidateId, candidate, expectedVersion, Set.of());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean updateForCurrentTenant(Long candidateId, Candidate candidate, Integer expectedVersion,
+                                          Set<String> clearFields) {
         if (expectedVersion == null) {
             throw BusinessException.of(400, "error.common.expectedVersionRequired");
         }
         candidate.setId(candidateId);
         candidate.setVersion(expectedVersion);
-        return updateById(candidate);
+        return updateWithClearFields(candidate, clearFields == null ? Set.of() : clearFields);
     }
 
     @Override
@@ -130,6 +137,10 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean updateById(Candidate candidate) {
+        return updateWithClearFields(candidate, Set.of());
+    }
+
+    private boolean updateWithClearFields(Candidate candidate, Set<String> clearFields) {
         if (candidate == null || candidate.getId() == null || candidate.getVersion() == null) {
             throw BusinessException.of(400, "error.common.expectedVersionRequired");
         }
@@ -139,7 +150,9 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
         if (!candidate.getVersion().equals(existing.getVersion())) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        boolean updated = baseMapper.updateByIdForTenant(candidate, tenantId, candidate.getVersion()) == 1;
+        boolean updated = (clearFields.isEmpty()
+                ? baseMapper.updateByIdForTenant(candidate, tenantId, candidate.getVersion())
+                : baseMapper.updateByIdForTenant(candidate, tenantId, candidate.getVersion(), clearFields)) == 1;
         if (updated && existing.getConvertedEngineerId() != null) {
             Long engineerId = existing.getConvertedEngineerId();
             com.ses.entity.Engineer eng = engineerMapper.selectByIdForTenant(engineerId, tenantId);

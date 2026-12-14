@@ -320,4 +320,43 @@ class CandidateApiControllerTest {
         mockMvc.perform(get("/api/candidates").with(authentication("管理者")))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    @WithMockUser(username = "test", roles = {"管理者"})
+    void testUpdateCandidate_空にして送った任意項目は未設定へ戻り送らない項目は残る() throws Exception {
+        // #513: 編集で連絡先メール・希望単価・情報源・次アクション予定日・備考を空にしたら NULL で保存する
+        Candidate candidate = new Candidate();
+        candidate.setName("クリア検証候補者");
+        candidate.setContactEmail("qa13@example.com");
+        candidate.setContactPhone("090-1111-2222");
+        candidate.setSkillSummary("Java 3年");
+        candidate.setDesiredRate(new java.math.BigDecimal("500000"));
+        candidate.setSource("QA13src");
+        candidate.setNextActionDate(java.time.LocalDate.of(2027, 1, 10));
+        candidate.setRemarks("備考");
+        candidate.setCurrentStage("応募受付");
+        candidateService.save(candidate);
+        Integer version = candidateService.getForCurrentTenant(candidate.getId()).getVersion();
+
+        mockMvc.perform(put("/api/candidates/" + candidate.getId())
+                        .with(authentication("管理者"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"クリア検証候補者\",\"contactEmail\":null,\"desiredRate\":null,"
+                                + "\"source\":null,\"nextActionDate\":null,\"remarks\":null,"
+                                + "\"expectedVersion\":" + version + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code", is(200)));
+
+        Candidate cleared = candidateService.getForCurrentTenant(candidate.getId());
+        assertNull(cleared.getContactEmail());
+        assertNull(cleared.getDesiredRate());
+        assertNull(cleared.getSource());
+        assertNull(cleared.getNextActionDate());
+        assertNull(cleared.getRemarks());
+        // 要求に含めなかった項目は既存値のまま
+        assertEquals("090-1111-2222", cleared.getContactPhone());
+        assertEquals("Java 3年", cleared.getSkillSummary());
+        assertEquals(version + 1, cleared.getVersion());
+    }
 }

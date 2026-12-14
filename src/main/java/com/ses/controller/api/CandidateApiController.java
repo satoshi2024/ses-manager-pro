@@ -99,7 +99,9 @@ public class CandidateApiController {
         candidate.setCurrentStage(null);
         // convertedEngineerIdの直接上書きを防ぐ
         candidate.setConvertedEngineerId(null);
-        boolean success = candidateService.updateForCurrentTenant(id, candidate, dto.getExpectedVersion());
+        // 編集で空にした任意項目（null で送られた項目）は未設定へ戻す（#513）
+        boolean success = candidateService.updateForCurrentTenant(id, candidate, dto.getExpectedVersion(),
+                dto.optionalFieldsToClear());
         if (!success) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         return ApiResult.success(true);
     }

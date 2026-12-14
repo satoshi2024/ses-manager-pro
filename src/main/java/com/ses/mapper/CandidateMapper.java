@@ -56,18 +56,28 @@ public interface CandidateMapper extends BaseMapper<Candidate> {
                                        @Param("tenantId") String tenantId,
                                        @Param("expectedVersion") Integer expectedVersion);
 
+    /** 部分更新。null の項目は書かない（既存の呼出元向け）。 */
+    default int updateByIdForTenant(Candidate candidate, String tenantId, Integer expectedVersion) {
+        return updateByIdForTenant(candidate, tenantId, expectedVersion, java.util.Set.of());
+    }
+
+    /**
+     * 更新。null の項目は原則書かないが、{@code clearFields} に名前がある任意項目は null でも書き、
+     * 編集画面で空にした値を未設定（NULL）へ戻す（#513）。clearFields に入れてよいのは
+     * 下の SQL が列挙する任意項目名だけで、それ以外の名前は無視される。
+     */
     @Update("""
             <script>
             UPDATE t_candidate
             <set>
               <if test="candidate.name != null">name = #{candidate.name},</if>
-              <if test="candidate.contactEmail != null">contact_email = #{candidate.contactEmail},</if>
-              <if test="candidate.contactPhone != null">contact_phone = #{candidate.contactPhone},</if>
-              <if test="candidate.skillSummary != null">skill_summary = #{candidate.skillSummary},</if>
-              <if test="candidate.desiredRate != null">desired_rate = #{candidate.desiredRate},</if>
-              <if test="candidate.source != null">source = #{candidate.source},</if>
-              <if test="candidate.nextActionDate != null">next_action_date = #{candidate.nextActionDate},</if>
-              <if test="candidate.remarks != null">remarks = #{candidate.remarks},</if>
+              <if test="candidate.contactEmail != null or clearFields.contains('contactEmail')">contact_email = #{candidate.contactEmail},</if>
+              <if test="candidate.contactPhone != null or clearFields.contains('contactPhone')">contact_phone = #{candidate.contactPhone},</if>
+              <if test="candidate.skillSummary != null or clearFields.contains('skillSummary')">skill_summary = #{candidate.skillSummary},</if>
+              <if test="candidate.desiredRate != null or clearFields.contains('desiredRate')">desired_rate = #{candidate.desiredRate},</if>
+              <if test="candidate.source != null or clearFields.contains('source')">source = #{candidate.source},</if>
+              <if test="candidate.nextActionDate != null or clearFields.contains('nextActionDate')">next_action_date = #{candidate.nextActionDate},</if>
+              <if test="candidate.remarks != null or clearFields.contains('remarks')">remarks = #{candidate.remarks},</if>
               version = version + 1
             </set>
             WHERE id = #{candidate.id} AND tenant_id = #{tenantId}
@@ -76,7 +86,8 @@ public interface CandidateMapper extends BaseMapper<Candidate> {
             """)
     int updateByIdForTenant(@Param("candidate") Candidate candidate,
                             @Param("tenantId") String tenantId,
-                            @Param("expectedVersion") Integer expectedVersion);
+                            @Param("expectedVersion") Integer expectedVersion,
+                            @Param("clearFields") java.util.Set<String> clearFields);
 
     @Update("UPDATE t_candidate SET current_stage = #{newStage}, version = version + 1 "
             + "WHERE id = #{candidateId} AND tenant_id = #{tenantId} "
