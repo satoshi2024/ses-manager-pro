@@ -62,6 +62,14 @@ const ContractCompliance = (function () {
             .filter(v => v != null && v !== '').join(' / '));
 
         fillWorkplaceOptions(detail.workplaces || []);
+        fillSelectOptions('#cpp-commandPersonContactId', detail.customerContacts || [],
+            detail.profile ? detail.profile.commandPersonContactId : null);
+        fillSelectOptions('#cpp-clientResponsibleContactId', detail.customerContacts || [],
+            detail.profile ? detail.profile.clientResponsibleContactId : null);
+        fillSelectOptions('#cpp-dispatchResponsibleUserId', detail.dispatchResponsibleUsers || [],
+            detail.profile ? detail.profile.dispatchResponsibleUserId : null);
+        fillSelectOptions('#cpp-agreementReferenceId', detail.overtimeAgreements || [],
+            detail.profile ? detail.profile.agreementReferenceId : null);
 
         const profile = detail.profile || {};
         $('[data-key]').each(function () {
@@ -118,6 +126,26 @@ const ContractCompliance = (function () {
         });
     }
 
+    /**
+     * 担当者・責任者・36協定の選択肢を氏名・名称で埋める（#576）。
+     * 現在値が選択肢に無い（無効化・範囲外・削除済み）場合も現在値のoptionを残し、保存で黙って消さない。
+     */
+    function fillSelectOptions(selector, options, currentValue) {
+        const select = $(selector);
+        select.find('option:not([value=""])').remove();
+        let hasCurrent = currentValue == null;
+        options.forEach(function (o) {
+            select.append($('<option>').val(o.id).text(o.name));
+            if (String(o.id) === String(currentValue)) {
+                hasCurrent = true;
+            }
+        });
+        if (!hasCurrent) {
+            select.append($('<option>').val(currentValue)
+                .text(SES.i18n.t('cpp.select.currentValue', [currentValue], '現在の設定（ID: ' + currentValue + '）')));
+        }
+    }
+
     function applyContractType(contractType) {
         const isDispatch = contractType === '派遣';
         const isQuasi = contractType === '準委任' || contractType === '請負';
@@ -138,25 +166,74 @@ const ContractCompliance = (function () {
     }
 
     const FINDING_STATUS_META = {
-        OPEN: { label: '未対応', cls: 'status-danger' },
-        ACK: { label: '確認済', cls: 'status-warning' },
-        ACKNOWLEDGED: { label: '確認済', cls: 'status-warning' },
-        IN_PROGRESS: { label: '対応中', cls: 'status-warning' },
-        RESOLVED: { label: '解決済', cls: 'status-success' },
-        EXCEPTION_APPROVED: { label: SES.i18n.t('compliance.status.exceptionApproved', '例外承認'), cls: 'status-info' },
-        WAIVED: { label: '免除', cls: 'status-secondary' }
+        OPEN: { key: 'compliance.status.open', fallback: '未対応', cls: 'status-danger' },
+        ACK: { key: 'compliance.status.acknowledged', fallback: '確認済', cls: 'status-warning' },
+        ACKNOWLEDGED: { key: 'compliance.status.acknowledged', fallback: '確認済', cls: 'status-warning' },
+        IN_PROGRESS: { key: 'compliance.status.inProgress', fallback: '対応中', cls: 'status-warning' },
+        RESOLVED: { key: 'compliance.status.resolved', fallback: '解決済', cls: 'status-success' },
+        EXCEPTION_APPROVED: { key: 'compliance.status.exceptionApproved', fallback: '例外承認', cls: 'status-info' },
+        WAIVED: { key: 'compliance.status.waived', fallback: '免除', cls: 'status-secondary' }
     };
 
+    // 指摘コードの表示名（#577）。内部コードをそのまま並べず、表示言語の文言で出す。
+    // {0} を持つ文言は fingerprint から対象（帳票・保険種別）を補って重複行を区別する。
     const FINDING_CODE_LABELS = {
-        INDIVIDUAL_CONTRACT_MISSING: '個別契約書未登録',
-        DISPATCH_NOTICE_MISSING: '派遣通知書未登録',
-        LEDGER_MISSING: '派遣元管理台帳未登録',
-        WORKPLACE_MISSING: '就業事業所未設定',
-        TIME_RANGE_REQUIRED: '就業時間未設定',
-        OVERTIME_AGREEMENT_MISSING: '36協定未紐付け',
-        COMMAND_PERSON_MISSING: '指揮命令者未設定',
-        COMPLAINT_CONTACT_MISSING: '苦情申出先未設定'
+        INDIVIDUAL_CONTRACT_MISSING: { key: 'compliance.finding.individualContractMissing', fallback: '個別契約書未登録' },
+        DISPATCH_NOTICE_MISSING: { key: 'compliance.finding.dispatchNoticeMissing', fallback: '派遣通知書未登録' },
+        LEDGER_MISSING: { key: 'compliance.finding.ledgerMissing', fallback: '派遣元管理台帳未登録' },
+        WORKPLACE_MISSING: { key: 'compliance.finding.workplaceMissing', fallback: '就業事業所未設定' },
+        TIME_RANGE_REQUIRED: { key: 'compliance.finding.timeRangeRequired', fallback: '就業時間未設定' },
+        OVERTIME_AGREEMENT_MISSING: { key: 'compliance.finding.overtimeAgreementMissing', fallback: '36協定未紐付け' },
+        COMMAND_PERSON_MISSING: { key: 'compliance.finding.missingCommandPerson', fallback: '指揮命令者が未設定です' },
+        COMPLAINT_CONTACT_MISSING: { key: 'compliance.finding.complaintContactMissing', fallback: '苦情申出先未設定' },
+        MISSING_DOCUMENT_DELIVERY: { key: 'compliance.finding.missingDocumentDelivery', fallback: '法定帳票の交付記録がありません（{0}）' },
+        MISSING_INSURANCE_CONFIRMATION: { key: 'compliance.finding.missingInsuranceConfirmation', fallback: '社会保険の加入状態が未確認です（{0}）' },
+        MISSING_DISPATCH_RESPONSIBLE: { key: 'compliance.finding.missingDispatchResponsible', fallback: '派遣元責任者が未設定です' },
+        MISSING_CLIENT_RESPONSIBLE: { key: 'compliance.finding.missingClientResponsible', fallback: '派遣先責任者が未設定です' },
+        MISSING_COMMAND_PERSON: { key: 'compliance.finding.missingCommandPerson', fallback: '指揮命令者が未設定です' },
+        MISSING_ORGANIZATION_LIMITATION_DATE: { key: 'compliance.finding.missingOrganizationLimitationDate', fallback: '組織単位（個人単位）の派遣可能期間の抵触日が未算定です' },
+        MISSING_WORKPLACE_LIMITATION_DATE: { key: 'compliance.finding.missingWorkplaceLimitationDate', fallback: '事業所単位の派遣可能期間の抵触日が未算定です' },
+        MISSING_INSTRUCTION_ROUTE: { key: 'compliance.finding.missingInstructionRoute', fallback: '作業指示経路が未設定です（偽装請負リスク）' },
+        SETTLEMENT_MISMATCH: { key: 'compliance.finding.settlementMismatch', fallback: '請負契約ですが時間精算（精算基準時間）が設定されています（実態不整合の兆候）' },
+        TIER_EXCEEDED: { key: 'cpp.finding.code.tierExceeded', fallback: '多重下請けの階層数が上限を超えています' },
+        DIRECT_COMMAND: { key: 'cpp.finding.code.directCommand', fallback: '指揮命令の実態フラグが設定されています（偽装請負の兆候）' },
+        DOUBLE_DISPATCH: { key: 'cpp.finding.code.doubleDispatch', fallback: '派遣契約で階層が複数段になっています（二重派遣の兆候）' },
+        DEADLINE_DOCUMENT_DELIVERY: { key: 'cpp.finding.code.deadlineDocumentDelivery', fallback: '就業条件明示書の交付期限までに交付記録がありません' },
+        DEADLINE_DISPATCH_NOTICE: { key: 'cpp.finding.code.deadlineDispatchNotice', fallback: '派遣先通知書の交付期限までに交付記録がありません' },
+        RISK_WORK_OUTSIDE_PERIOD: { key: 'cpp.finding.code.riskWorkOutsidePeriod', fallback: '契約期間外の稼働記録があります' }
     };
+
+    /** fingerprint から重複指摘の対象名（帳票種別・保険種別）を表示言語で返す。 */
+    function findingTargetLabel(finding) {
+        const fingerprint = finding.conditionFingerprint || '';
+        if (fingerprint === 'DOC:EMPLOYMENT_CONDITIONS_STATEMENT') {
+            return SES.i18n.t('doc.title.EMPLOYMENT_CONDITIONS_STATEMENT', '就業条件明示書');
+        }
+        if (fingerprint === 'DOC:DISPATCH_NOTICE') {
+            return SES.i18n.t('doc.title.DISPATCH_NOTICE', '派遣先通知書');
+        }
+        if (fingerprint === 'HEALTH') {
+            return SES.i18n.t('cpp.insurance.health', '健康保険');
+        }
+        if (fingerprint === 'PENSION') {
+            return SES.i18n.t('cpp.insurance.pension', '厚生年金');
+        }
+        if (fingerprint === 'EMPLOYMENT') {
+            return SES.i18n.t('cpp.insurance.employment', '雇用保険');
+        }
+        return '';
+    }
+
+    function findingCodeLabel(finding) {
+        const entry = FINDING_CODE_LABELS[finding.code];
+        if (!entry) {
+            return SES.i18n.t('cpp.finding.code.unknown', 'コンプライアンス指摘');
+        }
+        const target = findingTargetLabel(finding);
+        const label = SES.i18n.t(entry.key, [target], entry.fallback);
+        // {0} の無い文言や対象不明のときは末尾の空括弧・プレースホルダーを残さない。
+        return label.replace(/\s*[（(]\s*[）)]\s*$/, '').replace(/\{\d+\}/g, '').trim();
+    }
 
     function renderFindings(findings) {
         if (!findings || findings.length === 0) {
@@ -169,10 +246,13 @@ const ContractCompliance = (function () {
         body.empty();
         const canAct = detail && detail.canEdit && detail.maskLevel !== 'LIMITED';
         findings.forEach(function (f) {
-            const statusMeta = FINDING_STATUS_META[f.status] || { label: f.status || '', cls: 'status-secondary' };
-            const statusBadge = '<span class="status-badge ' + statusMeta.cls + ' text-nowrap" title="' + SES.escapeHtml(f.status || '') + '">'
-                + SES.escapeHtml(statusMeta.label) + '</span>';
-            const codeLabel = FINDING_CODE_LABELS[f.code] || f.code || '';
+            const statusMeta = FINDING_STATUS_META[f.status];
+            const statusLabel = statusMeta
+                ? SES.i18n.t(statusMeta.key, statusMeta.fallback)
+                : SES.i18n.t('cpp.finding.status.unknown', '状態不明');
+            const statusBadge = '<span class="status-badge ' + (statusMeta ? statusMeta.cls : 'status-secondary') + ' text-nowrap">'
+                + SES.escapeHtml(statusLabel) + '</span>';
+            const codeLabel = findingCodeLabel(f);
             let actions = '';
             if (canAct) {
                 const canAck = f.status === 'OPEN' || f.status === 'IN_PROGRESS';
@@ -191,8 +271,7 @@ const ContractCompliance = (function () {
             body.append(
                 '<tr>' +
                 '<td class="px-3 py-2 text-nowrap">' + statusBadge + '</td>' +
-                '<td class="py-2 small"><div class="fw-medium">' + SES.escapeHtml(codeLabel) + '</div>'
-                    + (FINDING_CODE_LABELS[f.code] ? '<code class="text-muted small">' + SES.escapeHtml(f.code) + '</code>' : '') + '</td>' +
+                '<td class="py-2 small"><div class="fw-medium">' + SES.escapeHtml(codeLabel) + '</div></td>' +
                 '<td class="px-3 py-2 small text-muted text-nowrap">' + SES.escapeHtml(f.dueDate || '—') + '</td>' +
                 '<td class="px-3 py-2 text-end text-nowrap">' + actions + '</td>' +
                 '</tr>');
@@ -281,9 +360,16 @@ const ContractCompliance = (function () {
         body.empty();
         deliveries.forEach(function (d) {
             const typeLabel = SES.i18n.t('doc.title.' + d.documentType, d.documentType);
+            const deliveryStatusLabels = {
+                DELIVERED: SES.i18n.t('cpp.document.status.delivered', '交付済'),
+                PENDING: SES.i18n.t('cpp.document.status.pending', '交付待ち'),
+                FAILED: SES.i18n.t('cpp.document.status.failed', '交付失敗')
+            };
+            const deliveryStatusLabel = deliveryStatusLabels[d.deliveryStatus]
+                || SES.i18n.t('cpp.document.status.unknown', '状態不明');
             const statusBadge = d.deliveryStatus === 'DELIVERED'
-                ? '<span class="badge bg-success">' + SES.escapeHtml(d.deliveryStatus) + '</span>'
-                : '<span class="badge bg-secondary">' + SES.escapeHtml(d.deliveryStatus || '') + '</span>';
+                ? '<span class="badge bg-success">' + SES.escapeHtml(deliveryStatusLabel) + '</span>'
+                : '<span class="badge bg-secondary">' + SES.escapeHtml(deliveryStatusLabel) + '</span>';
             const confirmed = d.confirmedAt
                 ? '<span class="text-success small"><i class="bi bi-check-circle"></i> ' + SES.escapeHtml(String(d.confirmedAt).substring(0, 16)) + '</span>'
                 : '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="ContractCompliance.confirmDelivery(' + d.id + ')">'
@@ -424,24 +510,39 @@ Toast.error((err.responseJSON && err.responseJSON.message)
     }
 
     function exceptionFinding(findingId) {
+        // ブラウザ標準promptではなく、根拠と有効期限（日時ピッカー）を1つのモーダルで入力する（#576）。
         Swal.fire({
             title: SES.i18n.t('cpp.finding.exception', '例外承認'),
-            input: 'textarea',
-            inputLabel: SES.i18n.t('cpp.finding.notePrompt', '対応内容・根拠'),
-            inputPlaceholder: SES.i18n.t('cpp.finding.notePrompt', '対応内容・根拠'),
+            html:
+                '<label class="form-label small d-block text-start" for="cpp-exception-note">'
+                + SES.escapeHtml(SES.i18n.t('cpp.finding.notePrompt', '対応内容・根拠')) + '</label>'
+                + '<textarea id="cpp-exception-note" class="form-control mb-3" rows="3"></textarea>'
+                + '<label class="form-label small d-block text-start" for="cpp-exception-expires">'
+                + SES.escapeHtml(SES.i18n.t('cpp.finding.expiresAt', '有効期限')) + '</label>'
+                + '<input id="cpp-exception-expires" type="datetime-local" class="form-control">',
+            focusConfirm: false,
             showCancelButton: true,
             confirmButtonText: SES.i18n.t('common.register', '登録'),
-            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+            preConfirm: function () {
+                const note = document.getElementById('cpp-exception-note').value.trim();
+                const expiresAt = document.getElementById('cpp-exception-expires').value;
+                if (!note) {
+                    Swal.showValidationMessage(SES.i18n.t('cpp.finding.noteRequired', '対応内容・根拠を入力してください'));
+                    return false;
+                }
+                if (!expiresAt) {
+                    Swal.showValidationMessage(SES.i18n.t('cpp.finding.expiresRequired', '有効期限を入力してください'));
+                    return false;
+                }
+                return { note: note, expiresAt: expiresAt };
+            }
         }).then(function (result) {
             if (!result.isConfirmed || !result.value) {
                 return;
             }
-            const expiresAt = prompt(SES.i18n.t('cpp.finding.expiresPrompt', '有効期限（例: 2026-12-31T23:59）'));
-            if (!expiresAt) {
-                return;
-            }
             findingAction('/api/contracts/' + contractId + '/compliance-findings/' + findingId + '/exception',
-                { note: result.value, expiresAt: expiresAt }, 'cpp.finding.exceptionDone');
+                { note: result.value.note, expiresAt: result.value.expiresAt }, 'cpp.finding.exceptionDone');
         });
     }
 

@@ -93,6 +93,9 @@
         // 添付は起票済み問い合わせの詳細モーダルからも追加できる）。
         $('#portalNewRequestModal').on('show.bs.modal', function () {
             createdRequestIdPendingAttachment = null;
+            // 前回の起票で無効化したまま閉じても、開き直したら連続起票できるようにする（#582）。
+            $('#btnSubmitPortalReq').prop('disabled', false);
+            $('#portalReqModalError').addClass('d-none').text('');
         });
 
         // 新規起票フォーム submit
@@ -107,14 +110,19 @@
             submitCsat();
         });
 
-        // 添付アップロード（詳細モーダル）
+        // 添付アップロード（詳細モーダル）。再実行・成功時は前回のエラーを残さない（#584）。
         $('#btnUploadPortalAttachment').on('click', function () {
+            $('#portalAttachmentError').addClass('d-none').text('');
             uploadAttachment($('#portalReplyRequestId').val(), $('#portalAttachmentFile')[0], function () {
+                $('#portalAttachmentError').addClass('d-none').text('');
                 $('#portalAttachmentFile').val('');
                 loadDetail($('#portalReplyRequestId').val());
             }, function (message) {
                 $('#portalAttachmentError').removeClass('d-none').text(message);
             });
+        });
+        $('#portalAttachmentFile').on('change', function () {
+            $('#portalAttachmentError').addClass('d-none').text('');
         });
 
         // 返信フォーム submit（詳細モーダル）
@@ -169,16 +177,16 @@
             const item = `
                 <div class="portal-list-item card mb-3 p-3 border shadow-sm">
                     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
-                        <div>
-                            <div class="d-flex align-items-center gap-2 mb-1">
+                        <div style="min-width: 0; flex: 1 1 auto;">
+                            <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
                                 <strong class="text-primary">${escapeHtml(r.requestNo)}</strong>
                                 ${getStatusBadge(r.status)}
                                 <span class="badge bg-secondary">${escapeHtml(categoryLabel(r.category))}</span>
                             </div>
                             <h5 class="mb-1 fw-bold">
-                                <button type="button" class="btn btn-link p-0 text-dark text-decoration-none text-start fw-bold btn-open-detail" data-id="${escapeHtml(r.id)}">${escapeHtml(r.subject)}</button>
+                                <button type="button" class="btn btn-link p-0 text-dark text-decoration-none text-start fw-bold btn-open-detail" style="overflow-wrap: anywhere;" data-id="${escapeHtml(r.id)}">${escapeHtml(r.subject)}</button>
                             </h5>
-                            <p class="text-muted small mb-0 text-truncate" style="max-width: 600px;">${escapeHtml(r.description)}</p>
+                            <p class="text-muted small mb-0 text-truncate" style="max-width: min(600px, 100%);">${escapeHtml(r.description)}</p>
                         </div>
                         <div class="text-end">
                             <div class="text-muted small mb-2">${escapeHtml(t('portal.serviceDesk.createdAt', formatDateTime(r.createdAt)))}</div>
@@ -392,6 +400,7 @@
 
         function finishCreate() {
             createdRequestIdPendingAttachment = null;
+            $('#btnSubmitPortalReq').prop('disabled', false);
             bootstrap.Modal.getInstance($('#portalNewRequestModal')[0]).hide();
             $('#portalNewRequestForm')[0].reset();
             loadRequests();

@@ -16,6 +16,10 @@ public final class BpAvailabilityFieldRules {
     public static final int REMARKS_MAX_LENGTH = 500;
     /** t_bp_availability_ingestion.review_note VARCHAR(500)（V45）。 */
     public static final int REVIEW_NOTE_MAX_LENGTH = 500;
+    /** スキル/経歴の入力上限。LONGTEXT列だが過大入力で一覧が崩れるため画面・API共通で制限する（#590）。 */
+    public static final int SKILLS_MAX_LENGTH = 2000;
+    /** 単価（円）の上限。見積・案件の単価と同じ10桁以内に収める（#590）。 */
+    public static final long UNIT_PRICE_MAX = 9_999_999_999L;
 
     private BpAvailabilityFieldRules() {
     }
@@ -32,10 +36,17 @@ public final class BpAvailabilityFieldRules {
         assertMaxLength(reviewNote, REVIEW_NOTE_MAX_LENGTH, "error.bpAvailability.validation.reviewNoteTooLong");
     }
 
-    /** 単価（円）は 0 以上（#559）。 */
+    public static void assertSkills(String skillsJson) {
+        assertMaxLength(skillsJson, SKILLS_MAX_LENGTH, "error.bpAvailability.validation.skillsTooLong");
+    }
+
+    /** 単価（円）は 0 以上・上限以下（#559/#590）。 */
     public static void assertUnitPrice(Long unitPrice) {
         if (unitPrice != null && unitPrice < 0) {
             throw BusinessException.of(400, "error.bpAvailability.validation.unitPriceNegative");
+        }
+        if (unitPrice != null && unitPrice > UNIT_PRICE_MAX) {
+            throw BusinessException.of(400, "error.bpAvailability.validation.unitPriceTooLarge");
         }
     }
 

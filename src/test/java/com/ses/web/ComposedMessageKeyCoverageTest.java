@@ -303,6 +303,22 @@ class ComposedMessageKeyCoverageTest {
                         + "RB-POSTLAUNCH B-1）"));
         // #531: 承認ルート画面の申請種別の表示名。種別はadapterの登録で増えるため、未定義の種別はコードそのものへfallbackする
         // （全種別のkeyが4言語にあることは ApprovalNotificationServiceTest で固定する）
+        // #569/#571: BP会社の区分・状態・法適用・口座種別・承認状態の表示名（未知の値は各関数のmap外として別文言へ倒す）
+        registry.put("bp-company.js|bpCompany.compliance.", Entry.domainWith(
+                Set.of("FREELANCE_ACT", "SUBCOMMITTEE_ACT", "EXEMPT"),
+                "bpComplianceLabel の known（#313）", "entry[1]"));
+        registry.put("bp-company.js|bpCompany.entityType.", Entry.domainWith(
+                Set.of("CORPORATE", "INDIVIDUAL", "FREELANCE", "PROVISIONAL"),
+                "bpEntityTypeLabel の map", "map[type]"));
+        registry.put("bp-company.js|bpCompany.status.", Entry.domainWith(
+                Set.of("ACTIVE", "INACTIVE", "SUSPENDED", "DRAFT", "CLOSED"),
+                "bpStatusLabel の map", "map[status]"));
+        registry.put("bp-company.js|bpCompany.bankAccount.type.", Entry.domainWith(
+                Set.of("ORDINARY", "CURRENT"),
+                "bpBankAccountTypeLabel の map（#569）", "map[accountType]"));
+        registry.put("bp-company.js|bpCompany.bankAccount.approval.", Entry.domainWith(
+                Set.of("PENDING", "APPROVED", "REJECTED"),
+                "bpBankApprovalLabel の map（#569）", "map[approvalStatus]"));
         registry.put("approval-routes.js|approval.requestType.", Entry.fallback(
                 "申請種別の表示名。未定義の種別は種別コードへfallbackする（#531）"));
         // #536: ポータル管理のアクセスログの操作・対象種別・組織種別の表示名。値は portal の各APIが記録する固定値
@@ -369,6 +385,27 @@ class ComposedMessageKeyCoverageTest {
         registry.put(fe + "closeReason.", Entry.domain(new TreeSet<>(FeatureEnablementCatalog.MANUAL_CLOSE_REASONS),
                 "FeatureEnablementCatalog.MANUAL_CLOSE_REASONS（catalog の manualCloseReasons）"));
 
+        // #603: 会計連携の種別・状態・対象は表示名キーで翻訳する（CUSTOMER等の旧種別含む）
+        registry.put("accounting-integration.js|accounting.objectType.", Entry.domainWith(Set.of(
+                "CUSTOMER_PARTNER", "CUSTOMER", "BP_PARTNER", "ACCOUNT_SALES", "ACCOUNT_PURCHASE",
+                "ACCOUNT_EXPENSE", "ACCOUNT_OUTSOURCING", "TAX_SALES_10", "TAX_SALES_8", "TAX_SALES_0",
+                "TAX_PURCHASE_10", "TAX_EXPENSE_10", "SECTION", "COST_CENTER"),
+                "AccountingMappingType＋旧種別CUSTOMER", "OBJECT_TYPE_LABELS[code] || code"));
+        registry.put("accounting-integration.js|accounting.jobType.", Entry.domainWith(Set.of(
+                "SALES_INVOICE_SYNC", "INVOICE_EXPORT", "SALES_INVOICE_CANCEL", "BP_PURCHASE_SYNC",
+                "PURCHASE_DEAL_SYNC", "EXPENSE_DEAL_SYNC", "PAYMENT_SYNC", "DEPOSIT_RECONCILE_SYNC"),
+                "accounting-integration.js の JOB_TYPE_LABELS", "JOB_TYPE_LABELS[code] || code"));
+        registry.put("accounting-integration.js|accounting.targetType.", Entry.domainWith(Set.of(
+                "INVOICE", "BP_PAYMENT", "EXPENSE", "EXPENSE_REQUEST", "DEPOSIT", "BANK_DEPOSIT"),
+                "accounting-integration.js の TARGET_TYPE_LABELS",
+                "TARGET_TYPE_LABELS[targetType] || targetType"));
+        registry.put("accounting-integration.js|accounting.jobStatus.", Entry.domainWith(Set.of(
+                "PENDING", "RUNNING", "RETRYABLE", "SUCCEEDED", "FAILED", "CANCELLED", "INIT"),
+                "連携ジョブ状態", "JOB_STATUS_LABELS[code] || code"));
+        registry.put("accounting-integration.js|accounting.reconcileCategory.", Entry.domain(Set.of(
+                "SALES", "PURCHASE", "EXPENSE", "PAYMENT", "EXTERNAL_DEAL", "EXTERNAL_FETCH_ERROR"),
+                "月次照合の種別"));
+
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";
         registry.put("ai-evaluation.js|ai.evaluation.useCase.", Entry.fallback("use case のcodeへfallbackする"));
@@ -393,6 +430,9 @@ class ComposedMessageKeyCoverageTest {
                 "記録の保管元の表示名。未知の保管元は privacyDsar.provider.unknown へfallbackする（#386）"));
         registry.put("quotation.js|quotation.status.", Entry.fallback(statusFallback));
         registry.put("work-record.js|workRecord.status.", Entry.fallback(statusFallback));
+        // #597: 月次締め明細の実績・検収状態も同じ表示名キーで翻訳する
+        registry.put("monthly-closing.js|workRecord.status.", Entry.fallback(statusFallback));
+        registry.put("monthly-closing.js|acceptance.status.", Entry.fallback(statusFallback));
         // privacy-dsar.js の label(prefix, value) は t(prefix + value, String(value)) で値そのものへfallbackする
         // （RB-POSTLAUNCH E-3 で別名関数の走査を足して見えるようになった箇所）
         for (String prefix : List.of("type.", "status.", "channel.", "hold.", "resolution.", "packageStatus.",

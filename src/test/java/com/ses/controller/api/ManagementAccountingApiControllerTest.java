@@ -24,6 +24,7 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -57,7 +58,7 @@ class ManagementAccountingApiControllerTest {
     @WithMockUser(username = "admin", roles = {"管理者"})
     void export_組織名は無害化し負の予算差は数値のまま出力する() throws Exception {
         ManagementAccountingSummaryDto.Row row = ManagementAccountingSummaryDto.Row.builder()
-                .organizationId(1L).organizationName("=SUM(A1)\r営業部").costCenterId(2L)
+                .organizationId(1L).organizationName("=SUM(A1)\r営業部").costCenterId(2L).costCenterName("原価部門A")
                 .revenue(new BigDecimal("100")).cost(new BigDecimal("160"))
                 .grossProfit(new BigDecimal("-60")).budgetRevenue(new BigDecimal("300"))
                 .budgetGrossProfit(new BigDecimal("90")).revenueVariance(new BigDecimal("-200"))
@@ -78,28 +79,29 @@ class ManagementAccountingApiControllerTest {
             rows = com.ses.common.util.CsvUtils.parse(in);
         }
         List<String> data = rows.get(1);
-        assertEquals(15, data.size());
+        assertEquals(19, data.size());
         // 数式・CRを含む組織名はクォート前置で無害化される。
         assertEquals("'=SUM(A1)\r営業部", data.get(2));
         // 粗利・予算差の負数は「'」を付けずに数値のまま出す。
-        assertEquals("-60", data.get(9));
-        assertEquals("-200", data.get(12));
-        assertEquals("-150", data.get(13));
+        assertEquals("-60", data.get(13));
+        assertEquals("-200", data.get(16));
+        assertEquals("-150", data.get(17));
     }
 
     @Test
     @WithMockUser(username = "admin", roles = {"管理者"})
-    void export_summaryAndDetailHaveSameFifteenColumnsAsHeader() throws Exception {
+    void export_summaryAndDetailHaveSameNineteenColumnsAsHeaderAndNames() throws Exception {
         ManagementAccountingSummaryDto.Row row = ManagementAccountingSummaryDto.Row.builder()
-                .organizationId(1L).organizationName("営業部").costCenterId(2L)
+                .organizationId(1L).organizationName("営業部").costCenterId(2L).costCenterName("原価部門A")
                 .revenue(new BigDecimal("100")).cost(new BigDecimal("60"))
                 .grossProfit(new BigDecimal("40")).budgetRevenue(new BigDecimal("90"))
                 .budgetGrossProfit(new BigDecimal("30")).revenueVariance(new BigDecimal("10"))
                 .grossProfitVariance(new BigDecimal("10")).waitCost(new BigDecimal("5"))
                 .build();
         ManagementAccountingSummaryDto.Detail detail = ManagementAccountingSummaryDto.Detail.builder()
-                .organizationId(1L).organizationName("営業部").costCenterId(2L)
-                .customerId(3L).projectId(4L).salesUserId(5L)
+                .organizationId(1L).organizationName("営業部").costCenterId(2L).costCenterName("原価部門A")
+                .customerId(3L).customerName("顧客A").projectId(4L).projectName("案件A")
+                .salesUserId(5L).salesUserName("営業A")
                 .revenue(new BigDecimal("100")).cost(new BigDecimal("60"))
                 .grossProfit(new BigDecimal("40")).build();
         when(managementAccountingService.summary("2026-06", null, null, null, null, null, null))
@@ -112,9 +114,15 @@ class ManagementAccountingApiControllerTest {
                 .andReturn().getResponse().getContentAsByteArray(), java.nio.charset.StandardCharsets.UTF_8)
                 .replace("\uFEFF", "");
         String[] lines = csv.strip().split("\\R");
-        assertEquals(15, lines[0].split(",", -1).length);
-        assertEquals(15, lines[1].split(",", -1).length);
-        assertEquals(15, lines[2].split(",", -1).length);
+        assertEquals(19, lines[0].split(",", -1).length);
+        assertEquals(19, lines[1].split(",", -1).length);
+        assertEquals(19, lines[2].split(",", -1).length);
+        // #601: ヘッダーは表示名、内訳行には名称が出る（内部キー・IDのみにしない）
+        org.junit.jupiter.api.Assertions.assertTrue(lines[0].contains("原価部門")
+                && lines[0].contains("顧客") && !lines[0].contains("organizationName"), lines[0]);
+        org.junit.jupiter.api.Assertions.assertTrue(lines[2].contains("原価部門A")
+                && lines[2].contains("顧客A") && lines[2].contains("案件A")
+                && lines[2].contains("営業A"), lines[2]);
     }
 
     @Test
@@ -174,5 +182,20 @@ class ManagementAccountingApiControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
         verify(budgetService, times(1)).importFromCsv(any(MultipartFile.class));
+    }
+
+    /** #602: DECIMAL(15,0) 超過は500でなく400。売上・粗利の両方を確認する。 */
+    @Test
+    @WithMockUser(username = "admin", roles = {"管理者"})
+    void budget_16桁の売上と粗利は400() throws Exception {
+        for (String body : java.util.List.of(
+                "{\"organizationId\":1,\"budgetMonth\":\"2026-07-01\",\"revenue\":9999999999999999,"
+                        + "\"grossProfit\":1,\"utilizationCount\":1,\"hireCount\":1}",
+                "{\"organizationId\":1,\"budgetMonth\":\"2026-07-01\",\"revenue\":1,"
+                        + "\"grossProfit\":9999999999999999,\"utilizationCount\":1,\"hireCount\":1}")) {
+            mockMvc.perform(post("/api/management-accounting/budgets").with(csrf())
+                            .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
     }
 }

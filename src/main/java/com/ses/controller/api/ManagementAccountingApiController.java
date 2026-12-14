@@ -26,6 +26,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -42,6 +44,7 @@ public class ManagementAccountingApiController {
     private final ManagementBudgetMapper budgetMapper;
     private final MonthlyAccountingDimensionMapper dimensionMapper;
     private final OrganizationScopeService organizationScopeService;
+    private final MessageSource messageSource;
 
     @GetMapping("/summary")
     public ApiResult<ManagementAccountingSummaryDto> summary(@RequestParam String month,
@@ -65,23 +68,35 @@ public class ManagementAccountingApiController {
         // 出力は共通の CsvUtils を使う。独自実装にすると引用規則とCSVインジェクション対策が
         // 他のexportと分岐する（本specの「既存資産再利用」規約）。
         StringBuilder csv = new StringBuilder();
-        CsvUtils.appendLine(csv, "level", "organizationId", "organizationName", "costCenterId", "customerId",
-                "projectId", "salesUserId", "revenue", "cost", "grossProfit", "budgetRevenue", "budgetGrossProfit",
-                "revenueVariance", "grossProfitVariance", "waitCost");
+        // ヘッダーと粒度は画面と同じ表示名・言語で出す（#601）。名称列をIDの隣に置き、
+        // 外部ファイル単体でも原価部門・顧客・案件・営業を判別できるようにする。
+        CsvUtils.appendLine(csv, msg("managementAccounting.csv.level"),
+                msg("managementAccounting.organizationId"), msg("managementAccounting.organization"),
+                msg("managementAccounting.costCenterId"), msg("organization.costCenter"),
+                msg("managementAccounting.customerId"), msg("managementAccounting.customer"),
+                msg("managementAccounting.projectId"), msg("managementAccounting.project"),
+                msg("managementAccounting.salesUserId"), msg("managementAccounting.salesUser"),
+                msg("managementAccounting.revenue"), msg("managementAccounting.cost"),
+                msg("managementAccounting.grossProfit"), msg("managementAccounting.budgetRevenue"),
+                msg("managementAccounting.budgetGrossProfit"), msg("managementAccounting.budgetVariance"),
+                msg("managementAccounting.grossProfitVariance"), msg("managementAccounting.waitCost"));
         for (ManagementAccountingSummaryDto.Row row : summary.getRows()) {
-            CsvUtils.appendLine(csv, "summary",
+            CsvUtils.appendLine(csv, msg("managementAccounting.csv.summary"),
                     csvValue(row.getOrganizationId()), csvValue(row.getOrganizationName()),
-                    csvValue(row.getCostCenterId()), "", "", "",
+                    csvValue(row.getCostCenterId()), csvValue(row.getCostCenterName()),
+                    "", "", "", "", "", "",
                     csvValue(row.getRevenue()), csvValue(row.getCost()), csvValue(row.getGrossProfit()),
                     csvValue(row.getBudgetRevenue()), csvValue(row.getBudgetGrossProfit()),
                     csvValue(row.getRevenueVariance()), csvValue(row.getGrossProfitVariance()),
                     csvValue(row.getWaitCost()));
         }
         for (ManagementAccountingSummaryDto.Detail detail : summary.getDetails()) {
-            CsvUtils.appendLine(csv, "detail",
+            CsvUtils.appendLine(csv, msg("managementAccounting.detail"),
                     csvValue(detail.getOrganizationId()), csvValue(detail.getOrganizationName()),
-                    csvValue(detail.getCostCenterId()), csvValue(detail.getCustomerId()),
-                    csvValue(detail.getProjectId()), csvValue(detail.getSalesUserId()),
+                    csvValue(detail.getCostCenterId()), csvValue(detail.getCostCenterName()),
+                    csvValue(detail.getCustomerId()), csvValue(detail.getCustomerName()),
+                    csvValue(detail.getProjectId()), csvValue(detail.getProjectName()),
+                    csvValue(detail.getSalesUserId()), csvValue(detail.getSalesUserName()),
                     csvValue(detail.getRevenue()), csvValue(detail.getCost()), csvValue(detail.getGrossProfit()),
                     "", "", "", "", "");
         }
@@ -134,6 +149,10 @@ public class ManagementAccountingApiController {
                 .orderByAsc(MonthlyAccountingDimension::getId);
         organizationScopeService.applyOrganizationScope(query, MonthlyAccountingDimension::getOrganizationId, month);
         return ApiResult.success(dimensionMapper.selectList(query));
+    }
+
+    private String msg(String key) {
+        return messageSource.getMessage(key, null, LocaleContextHolder.getLocale());
     }
 
     /** null を空文字にするだけ。引用とCSVインジェクション対策は {@link CsvUtils} が行う。 */

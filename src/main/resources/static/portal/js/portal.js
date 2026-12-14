@@ -164,6 +164,14 @@
                     showError('loginError', portalMsg('portal.login.required', 'メールアドレスとパスワードを入力してください'));
                     return;
                 }
+                // MFAコード欄が表示済みなら空欄送信をここで止める（再送してもMFA_REQUIREDが返るだけで
+                // 無反応に見えるため。#579）。
+                const mfaCodeVisible = !$mfaGroup.hasClass('d-none');
+                if (mfaCodeVisible && !mfaCode) {
+                    showError('loginError', portalMsg('portal.mfa.codeRequired', '6桁コードを入力してください'));
+                    $('#loginMfaCode').focus();
+                    return;
+                }
                 $('#loginButton').prop('disabled', true);
                 postJson('/api/portal/auth/login', {email: email, password: password, mfaCode: mfaCode})
                     .done(function (res) {
@@ -178,6 +186,9 @@
                             showMfaSetup(result.mfaSetup);
                         } else if (result.status === 'MFA_REQUIRED') {
                             $mfaGroup.removeClass('d-none');
+                            if (mfaCodeVisible) {
+                                showError('loginError', portalMsg('portal.mfa.codeRequired', '6桁コードを入力してください'));
+                            }
                             $('#loginMfaCode').focus();
                         } else if (result.status === 'OK') {
                             redirectAfterLogin(result);
@@ -227,7 +238,7 @@
                         }
                         $('#mfaRecoveryCode').text(res.data.recoveryCode);
                         $('#mfaRecovery').removeClass('d-none');
-                        $('#mfaSetupButton').text('設定完了');
+                        $('#mfaSetupButton').text(portalMsg('portal.mfa.setupComplete', '設定完了'));
                         setTimeout(function () {
                             window.location.href = '/portal';
                         }, 4000);
@@ -847,7 +858,7 @@
                                 + '">' + escapeHtml(portalT('portal.bp.availability.stop')) + '</button>' : '';
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(a.initialName)
-                            + ' <span class="portal-badge">' + escapeHtml(a.status) + '</span></div>'
+                            + ' <span class="portal-badge">' + escapeHtml(portalStatusLabel(a.status)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(formatPortalSkills(a.skillsJson))
                             + ' / ' + money(a.unitPrice) + '</div>'
                             + '<div class="portal-row-actions">' + edit + stop + '</div></div>';

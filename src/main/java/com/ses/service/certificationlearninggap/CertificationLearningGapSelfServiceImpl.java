@@ -51,6 +51,13 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class CertificationLearningGapSelfServiceImpl implements CertificationLearningGapSelfService {
 
+    /** 証憑として許可する拡張子とContent-Typeの組（画面のacceptと一致させる。#586）。 */
+    private static final Map<String, String> EVIDENCE_CONTENT_TYPES = Map.of(
+            "pdf", "application/pdf",
+            "png", "image/png",
+            "jpg", "image/jpeg",
+            "jpeg", "image/jpeg");
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CertificationEvidenceRestrictedResolver restrictedEvidenceResolver;
 
@@ -133,10 +140,18 @@ public class CertificationLearningGapSelfServiceImpl implements CertificationLea
     @Override
     public CertificationEvidenceUpload uploadEvidence(Long actorUserId, Long recordId, MultipartFile file) {
         EngineerCertification record = ownCertification(actorUserId, recordId);
+        // 証憑は確認（VERIFY）前の候補としてだけ登録できる。ACTIVE等へ後から追加しても
+        // restricted resolverはVERIFY済み証憑しか表示・downloadさせないため、成功扱いで
+        // 見えない証憑を作らず状態で拒否する（#586）。
+        if (!com.ses.service.certification.CertificationRecordStates.DRAFT.equals(record.getRecordState())
+                && !com.ses.service.certification.CertificationRecordStates.SUBMITTED.equals(record.getRecordState())) {
+            throw BusinessException.of(409, "certification.evidence.uploadNotAllowed");
+        }
         if (file == null || file.isEmpty()) {
             throw BusinessException.of(400, "error.file.empty");
         }
         String originalName = StringUtils.hasText(file.getOriginalFilename()) ? file.getOriginalFilename() : "evidence";
+        validateEvidenceFileType(originalName, file.getContentType());
         try {
             byte[] content = file.getBytes();
             String tenantId = currentTenant();
@@ -182,6 +197,20 @@ public class CertificationLearningGapSelfServiceImpl implements CertificationLea
                     version.getOriginalName(), version.getSha256(), version.getScanStatus());
         } catch (IOException e) {
             throw BusinessException.of(400, "error.file.readFailed");
+        }
+    }
+
+    /** 拡張子とContent-Typeの組を検証する（.txt等の許可外形式・偽装MIMEを400で拒否。#586）。 */
+    private void validateEvidenceFileType(String originalName, String contentType) {
+        String name = originalName.trim();
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        String expected = EVIDENCE_CONTENT_TYPES.get(extension);
+        String actual = contentType == null ? ""
+                : contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
+        if (expected == null || !expected.equals(actual)) {
+            throw BusinessException.of(400, "error.file.extensionInvalid",
+                    com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
         }
     }
 

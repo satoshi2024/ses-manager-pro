@@ -27,6 +27,15 @@ public class ContractComplianceProfileDetailDto {
     /** 就業事業所選択肢（契約の顧客に属する有効なもの） */
     private List<OptionDto> workplaces;
 
+    /** 顧客担当者選択肢（契約の顧客に属するもの。指揮命令者・派遣先責任者で共用、#576） */
+    private List<OptionDto> customerContacts;
+
+    /** 派遣元責任者選択肢（有効な社内ユーザー、#576） */
+    private List<OptionDto> dispatchResponsibleUsers;
+
+    /** 36協定選択肢（有効期間で表示、#576） */
+    private List<OptionDto> overtimeAgreements;
+
     /** FULL / MASK / LIMITED。masked roleがsensitive fieldを保存できないことを画面へ渡す。 */
     private String maskLevel;
     private boolean canEdit;

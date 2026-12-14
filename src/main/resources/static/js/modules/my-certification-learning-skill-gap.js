@@ -22,7 +22,7 @@
         const key = ({
             certState: { DRAFT: 'certGap.certState.draft', SUBMITTED: 'certGap.certState.submitted', VERIFIED: 'certGap.certState.verified', ACTIVE: 'certGap.certState.active', EXPIRED: 'certGap.certState.expired', REJECTED: 'certGap.certState.rejected', CANCELLED: 'certGap.certState.cancelled', SUPERSEDED: 'certGap.certState.superseded' },
             planState: { DRAFT: 'certGap.planState.draft', SUBMITTED: 'certGap.planState.submitted', APPROVED: 'certGap.planState.approved', REJECTED: 'certGap.planState.rejected', IN_PROGRESS: 'certGap.planState.inProgress', COMPLETED: 'certGap.planState.completed', CANCELLED: 'certGap.planState.cancelled' },
-            enrollmentState: { PLANNED: 'certGap.enrollmentState.planned', STARTED: 'certGap.enrollmentState.started', COMPLETED: 'certGap.enrollmentState.completed', CANCELLED: 'certGap.enrollmentState.cancelled' }
+            enrollmentState: { PLANNED: 'certGap.enrollmentState.planned', ENROLLED: 'certGap.enrollmentState.enrolled', STARTED: 'certGap.enrollmentState.started', COMPLETED: 'certGap.enrollmentState.completed', CANCELLED: 'certGap.enrollmentState.cancelled' }
         }[group] || {})[value];
         return key ? t(key) : t('certGap.state.unknown');
     };
@@ -30,6 +30,12 @@
 
     // これはSES.apiではなくmultipart fetchのレスポンスラッパーを検証する。
     async function uploadCertificationEvidence(recordId, file) {
+        // 画面側でも許可形式（PDF/PNG/JPEG）以外を送る前に弾く（サーバー側でも同じ検証を行う。#586）。
+        const evidenceTypes = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+        const extension = (file.name.split('.').pop() || '').toLowerCase();
+        if (!evidenceTypes[extension] || (file.type && file.type !== evidenceTypes[extension])) {
+            throw new Error(t('myCertGap.evidence.invalidType'));
+        }
         const form = new FormData();
         form.append('file', file);
         const response = await fetch(base + '/certifications/' + encodeURIComponent(recordId) + '/evidence', { method: 'POST', body: form, headers: { 'X-XSRF-TOKEN': SES.csrf.token() }, credentials: 'same-origin', cache: 'no-store' });
@@ -59,7 +65,7 @@
             const record = item.record || {};
             const state = record.recordState || '';
             const actions = '<button class="btn btn-sm btn-outline-info me-1" onclick="showMyCertification(' + record.id + ')">' + esc(t('common.detail')) + '</button>'
-                + ((state !== 'CANCELLED' && state !== 'REJECTED') ? '<button class="btn btn-sm btn-outline-primary me-1" onclick="openMyEvidenceUpload(' + record.id + ')">' + esc(t('myCertGap.evidenceButton')) + '</button>' : '')
+                + ((state === 'DRAFT' || state === 'SUBMITTED') ? '<button class="btn btn-sm btn-outline-primary me-1" onclick="openMyEvidenceUpload(' + record.id + ')">' + esc(t('myCertGap.evidenceButton')) + '</button>' : '')
                 + (isActiveState(state) ? '<button class="btn btn-sm btn-outline-danger" onclick="withdrawMyCertification(' + record.id + ',' + (record.version ?? 0) + ')">' + esc(t('myCertGap.withdraw')) + '</button>' : '')
                 + ((state === 'REJECTED' || state === 'CANCELLED') ? '<button class="btn btn-sm btn-outline-warning" onclick="resubmitMyCertification(' + record.id + ',' + (record.version ?? 0) + ')">' + esc(t('myCertGap.resubmit')) + '</button>' : '');
             return '<tr><td>' + esc(record.certificationDisplayName || '-') + '</td><td>' + esc(record.acquiredOn || '-') + '</td><td>' + esc(record.expiresOn || '-') + '</td><td>' + esc(stateLabel('certState', state)) + '</td><td class="optional-column">' + esc(t('certGap.count', (item.evidences || []).length)) + '</td><td>' + actions + '</td></tr>';
@@ -119,7 +125,7 @@
             const evidenceHtml = (record.recordState === 'ACTIVE'
                 ? (item.evidences || []).map(e => '<a href="' + base + '/certifications/' + encodeURIComponent(id) + '/evidence/' + encodeURIComponent(e.documentId) + '/versions/' + encodeURIComponent(e.versionNo) + '/download">' + esc(evidenceLabel(e)) + '</a>').join('<br>')
                 : (item.evidences || []).map(e => '<span class="text-muted">' + esc(t('certGap.evidence.pending', evidenceLabel(e))) + '</span>').join('<br>')) || esc(t('myCertGap.none'));
-            const controls = '<button class="btn btn-sm btn-outline-primary me-1" onclick="openMyEvidenceUpload(' + id + '); Swal.close();">' + esc(t('myCertGap.evidenceUpload')) + '</button>' + (isActiveState(record.recordState) ? '<button class="btn btn-sm btn-outline-warning" onclick="correctMyCertification(' + id + ',' + (record.version ?? 0) + ',\'' + esc(record.expiresOn || '') + '\')">' + esc(t('myCertGap.correct')) + '</button>' : '');
+            const controls = ((record.recordState === 'DRAFT' || record.recordState === 'SUBMITTED') ? '<button class="btn btn-sm btn-outline-primary me-1" onclick="openMyEvidenceUpload(' + id + '); Swal.close();">' + esc(t('myCertGap.evidenceUpload')) + '</button>' : '') + (isActiveState(record.recordState) ? '<button class="btn btn-sm btn-outline-warning" onclick="correctMyCertification(' + id + ',' + (record.version ?? 0) + ',\'' + esc(record.expiresOn || '') + '\')">' + esc(t('myCertGap.correct')) + '</button>' : '');
             Swal.fire({ titleText: String(record.certificationDisplayName || t('myCertGap.detailTitle')), html: '<p>' + esc(t('myCertGap.detail.state', stateLabel('certState', record.recordState), record.version ?? '-')) + '</p><p>' + esc(t('myCertGap.detail.acquiredOn', record.acquiredOn || '-')) + '</p><p>' + esc(t('myCertGap.detail.expiresOn', record.expiresOn || '-')) + '</p><p>' + esc(t('myCertGap.detail.evidence')) + ' ' + evidenceHtml + '</p><div>' + controls + '</div>', confirmButtonText: t('common.close') });
         } catch (e) { showError(e); }
     };

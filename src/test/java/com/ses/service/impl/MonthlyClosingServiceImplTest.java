@@ -80,7 +80,7 @@ class MonthlyClosingServiceImplTest {
     private void stubEmptyAll() {
         lenient().when(workRecordMapper.selectMonthlyGrid(anyString(), anyString(), eq("default")))
                 .thenReturn(Collections.emptyList());
-        lenient().when(workRecordMapper.selectUnconfirmedByWorkMonthForTenant(anyString(), eq("default")))
+        lenient().when(workRecordMapper.selectUnconfirmedDetailByWorkMonthForTenant(anyString(), eq("default")))
                 .thenReturn(Collections.emptyList());
         lenient().when(invoiceMapper.selectUnbilledWorkRecordsAll(anyString(), eq("default")))
                 .thenReturn(Collections.emptyList());
@@ -106,9 +106,12 @@ class MonthlyClosingServiceImplTest {
         unentered.setWorkRecordId(null);
         lenient().when(workRecordMapper.selectMonthlyGrid(anyString(), anyString(), eq("default")))
                 .thenReturn(List.of(entered, unentered));
-        WorkRecord wr = new WorkRecord();
-        wr.setBillingAmount(new BigDecimal("1000"));
-        lenient().when(workRecordMapper.selectUnconfirmedByWorkMonthForTenant(anyString(), eq("default")))
+        com.ses.dto.closing.MonthlyClosingWorkRecordDto wr =
+                new com.ses.dto.closing.MonthlyClosingWorkRecordDto();
+        wr.setContractNo("C-1");
+        wr.setEngineerName("山田 太郎");
+        wr.setProjectName("案件A");
+        lenient().when(workRecordMapper.selectUnconfirmedDetailByWorkMonthForTenant(anyString(), eq("default")))
                 .thenReturn(List.of(wr));
         UnbilledWorkRecordDto unbilled = new UnbilledWorkRecordDto();
         unbilled.setBillingAmount(new BigDecimal("2000"));
@@ -132,6 +135,9 @@ class MonthlyClosingServiceImplTest {
 
         assertEquals(1, s.getUnenteredCount());
         assertEquals(1, s.getUnconfirmedCount());
+        assertEquals("C-1", s.getUnconfirmedRecords().get(0).getContractNo());
+        assertEquals("山田 太郎", s.getUnconfirmedRecords().get(0).getEngineerName());
+        assertEquals("案件A", s.getUnconfirmedRecords().get(0).getProjectName());
         assertEquals(1, s.getUnbilledCount());
         assertEquals(1, s.getUnpaidBpCount());
         assertEquals(1, s.getOverdueCount(), "期限内は除外され超過のみ計上");
@@ -169,9 +175,9 @@ class MonthlyClosingServiceImplTest {
     @Test
     void confirm_notReadyThrows() {
         stubEmptyAll();
-        WorkRecord wr = new WorkRecord();
-        wr.setBillingAmount(new BigDecimal("100"));
-        lenient().when(workRecordMapper.selectUnconfirmedByWorkMonthForTenant(anyString(), eq("default")))
+        com.ses.dto.closing.MonthlyClosingWorkRecordDto wr =
+                new com.ses.dto.closing.MonthlyClosingWorkRecordDto();
+        lenient().when(workRecordMapper.selectUnconfirmedDetailByWorkMonthForTenant(anyString(), eq("default")))
                 .thenReturn(List.of(wr));
 
         BusinessException ex = assertThrows(BusinessException.class,

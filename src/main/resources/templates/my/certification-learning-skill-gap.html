@@ -5,7 +5,13 @@
 <head>
     <title th:text="#{myCertGap.pageTitle}">資格・学習計画（本人）</title>
     <style>
-        .my-cert-table th, .my-cert-table td { white-space: normal; word-break: break-word; }
+        /* 見出し・日付・状態・証憑・操作は単語/日付の途中で折り返さない（#587）。
+           資格名だけが語境界で折り返し、狭幅では表を横スクロールさせる。 */
+        .my-cert-table { min-width: 640px; }
+        .my-cert-table th { white-space: nowrap; }
+        .my-cert-table td { white-space: normal; overflow-wrap: break-word; }
+        .my-cert-table td:nth-child(2), .my-cert-table td:nth-child(3),
+        .my-cert-table td:nth-child(4), .my-cert-table td:nth-child(5),
         .my-cert-table td:last-child { white-space: nowrap; }
         @media (max-width: 390px) {
             .my-cert-header h2 { font-size: 1.1rem; }

@@ -94,9 +94,19 @@ function loadAcceptances(page, targetAcceptanceId) {
     });
 }
 
+const ACCEPTANCE_STATUS_KEYS = {
+    '未提出': 'acceptance.status.未提出',
+    '提出済': 'acceptance.status.提出済',
+    '検収済': 'acceptance.status.検収済',
+    '差戻し': 'acceptance.status.差戻し'
+};
+function acceptanceStatusLabel(status) {
+    // 未知の値はそのまま出す（黙って消さない）。
+    return ACCEPTANCE_STATUS_KEYS[status] ? SES.i18n.t(ACCEPTANCE_STATUS_KEYS[status], status) : (status || '');
+}
 function acceptanceBadge(status) {
     const cls = status === '検収済' ? 'bg-success' : (status === '差戻し' ? 'bg-danger' : (status === '提出済' ? 'bg-warning text-dark' : 'bg-secondary'));
-    return `<span class="badge ${cls}">${SES.escapeHtml(status || '')}</span>`;
+    return `<span class="badge ${cls}">${SES.escapeHtml(acceptanceStatusLabel(status))}</span>`;
 }
 
 function actionButtons(r) {

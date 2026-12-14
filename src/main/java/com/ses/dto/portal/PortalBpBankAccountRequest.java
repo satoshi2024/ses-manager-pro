@@ -12,11 +12,11 @@ import lombok.Data;
 public class PortalBpBankAccountRequest {
 
     @NotBlank(message = "error.portal.bp.bankNameRequired")
-    @Size(max = 200, message = "error.portal.bp.bankNameTooLong")
+    @Size(max = 100, message = "error.portal.bp.bankNameTooLong")
     private String bankName;
 
     @NotBlank(message = "error.portal.bp.branchNameRequired")
-    @Size(max = 200, message = "error.portal.bp.branchNameTooLong")
+    @Size(max = 100, message = "error.portal.bp.branchNameTooLong")
     private String branchName;
 
     @NotBlank(message = "error.portal.bp.accountTypeRequired")
@@ -27,6 +27,6 @@ public class PortalBpBankAccountRequest {
     private String accountNumber;
 
     @NotBlank(message = "error.portal.bp.accountHolderRequired")
-    @Size(max = 200, message = "error.portal.bp.accountHolderTooLong")
+    @Size(max = 100, message = "error.portal.bp.accountHolderTooLong")
     private String accountHolder;
 }

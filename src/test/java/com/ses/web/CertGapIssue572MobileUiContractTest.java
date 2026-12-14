@@ -1,0 +1,33 @@
+package com.ses.web;
+
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** #572: 資格・学習・スキルギャップのモバイル幅（390px）表示崩れ。 */
+class CertGapIssue572MobileUiContractTest {
+
+    private static String read(String relative) throws Exception {
+        return Files.readString(Path.of("src/main/resources").resolve(relative), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void モバイルでCSVラベルを消さず任意列を隠して横溢れを収める() throws Exception {
+        String html = read("templates/certification-learning-skill-gap/list.html");
+        String js = read("static/js/modules/certification-learning-skill-gap.js");
+
+        // CSV出力ボタンのラベル非表示ルールが無いこと
+        assertThat(html).doesNotContain(".cert-gap-actions .btn-label");
+        assertThat(html).contains(".cert-gap-actions .btn { width: auto !important;",
+                ".cert-gap-table .optional-column { display: none; }",
+                ".cert-gap-table .cert-gap-summary { min-width: 0; }",
+                "white-space: normal");
+        // ヘッダー2列（ライフサイクル・学習計画）と本文セル2列に optional-column が付くこと（列数一致）
+        assertThat(html.split("class=\"optional-column\"", -1)).hasSize(3);
+        assertThat(js.split("class=\"optional-column\"", -1)).hasSize(3);
+    }
+}

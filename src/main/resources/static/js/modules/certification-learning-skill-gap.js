@@ -47,7 +47,7 @@
         const key = ({
             certState: { DRAFT: 'certGap.certState.draft', SUBMITTED: 'certGap.certState.submitted', VERIFIED: 'certGap.certState.verified', ACTIVE: 'certGap.certState.active', EXPIRED: 'certGap.certState.expired', REJECTED: 'certGap.certState.rejected', CANCELLED: 'certGap.certState.cancelled', SUPERSEDED: 'certGap.certState.superseded' },
             planState: { DRAFT: 'certGap.planState.draft', SUBMITTED: 'certGap.planState.submitted', APPROVED: 'certGap.planState.approved', REJECTED: 'certGap.planState.rejected', IN_PROGRESS: 'certGap.planState.inProgress', COMPLETED: 'certGap.planState.completed', CANCELLED: 'certGap.planState.cancelled' },
-            enrollmentState: { PLANNED: 'certGap.enrollmentState.planned', STARTED: 'certGap.enrollmentState.started', COMPLETED: 'certGap.enrollmentState.completed', CANCELLED: 'certGap.enrollmentState.cancelled' }
+            enrollmentState: { PLANNED: 'certGap.enrollmentState.planned', ENROLLED: 'certGap.enrollmentState.enrolled', STARTED: 'certGap.enrollmentState.started', COMPLETED: 'certGap.enrollmentState.completed', CANCELLED: 'certGap.enrollmentState.cancelled' }
         }[group] || {})[value];
         return key ? t(key) : t('certGap.state.unknown');
     }
@@ -82,8 +82,8 @@
                 const gap = esc(gapLabel(row.gapStatus, row.gapUnavailableReason));
                 const gapCount = (row.skillGaps || []).filter(function (item) { return item.gap; }).length;
                 return '<tr><td class="ps-4"><a href="#" class="text-info" onclick="showCertificationLearningGapDetail(' + row.engineerId + '); return false;">' + esc(row.engineerName) + '</a><div class="small text-muted">ID: ' + row.engineerId + '</div></td>'
-                    + '<td>' + esc(engineerStatusLabel(row.engineerStatus)) + '</td><td>' + lifecycleLabel(row.lifecycleState) + '</td>'
-                    + '<td>' + esc(t('certGap.count', (row.certifications || []).length)) + '</td><td>' + esc(t('certGap.count', (row.trainings || []).length)) + '</td><td class="cert-gap-summary">' + gap + ' / ' + esc(t('certGap.count', gapCount)) + '</td>'
+                    + '<td>' + esc(engineerStatusLabel(row.engineerStatus)) + '</td><td class="optional-column">' + lifecycleLabel(row.lifecycleState) + '</td>'
+                    + '<td>' + esc(t('certGap.count', (row.certifications || []).length)) + '</td><td class="optional-column">' + esc(t('certGap.count', (row.trainings || []).length)) + '</td><td class="cert-gap-summary">' + gap + ' / ' + esc(t('certGap.count', gapCount)) + '</td>'
                     + '<td class="text-end pe-4"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><button class="btn btn-sm btn-outline-info" title="' + esc(t('common.detail')) + '" aria-label="' + esc(t('common.detail')) + '" onclick="showCertificationLearningGapDetail(' + row.engineerId + ')"><i class="bi bi-eye" aria-hidden="true"></i><span class="visually-hidden">' + esc(t('common.detail')) + '</span></button></div></td></tr>';
             }).join('');
         }

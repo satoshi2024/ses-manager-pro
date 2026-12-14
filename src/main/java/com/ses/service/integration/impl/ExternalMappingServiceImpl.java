@@ -53,6 +53,7 @@ public class ExternalMappingServiceImpl extends ServiceImpl<ExternalMappingMappe
     public void saveOrUpdateMapping(ExternalMapping mapping) {
         String internalCode = trimToNull(mapping.getInternalCode());
         String externalId = trimToNull(mapping.getExternalId());
+        String externalCode = trimToNull(mapping.getExternalCode());
         if (mapping.getConnectionId() == null || mapping.getObjectType() == null
                 || internalCode == null || externalId == null) {
             throw BusinessException.of(400, "error.accounting.mappingRequired");
@@ -60,13 +61,24 @@ public class ExternalMappingServiceImpl extends ServiceImpl<ExternalMappingMappe
         if (AccountingMappingType.parse(mapping.getObjectType()).isEmpty()) {
             throw BusinessException.of(400, "error.accounting.mappingTypeUnsupported");
         }
+        // DBカラム VARCHAR(64) 超過は500にせず入力エラーにする（#604）
+        if (internalCode.length() > 64 || externalId.length() > 64
+                || (externalCode != null && externalCode.length() > 64)) {
+            throw BusinessException.of(400, "error.accounting.mappingTooLong");
+        }
         ExternalMapping existing = getMapping(mapping.getConnectionId(), mapping.getObjectType(), internalCode);
         if (existing != null) {
             boolean externalIdChanged = !Objects.equals(existing.getExternalId(), externalId);
             existing.setExternalId(externalId);
-            existing.setExternalCode(mapping.getExternalCode());
+            existing.setExternalCode(externalCode);
             existing.setInternalId(mapping.getInternalId());
             updateById(existing);
+            if (externalCode == null) {
+                // update-strategy: not_null では列を消せないため、明示的にNULLへ戻す（画面で消した値が残らない）
+                update(new LambdaUpdateWrapper<ExternalMapping>()
+                        .eq(ExternalMapping::getId, existing.getId())
+                        .set(ExternalMapping::getExternalCode, null));
+            }
             if (externalIdChanged) {
                 // update-strategy: not_null のため entity の null では列を消せない。列を明示して未検証へ戻す。
                 clearVerification(existing.getId(), null);
@@ -75,6 +87,7 @@ public class ExternalMappingServiceImpl extends ServiceImpl<ExternalMappingMappe
             mapping.setId(null);
             mapping.setInternalCode(internalCode);
             mapping.setExternalId(externalId);
+            mapping.setExternalCode(externalCode);
             mapping.setVerifiedAt(null);
             mapping.setPayloadSnapshot(null);
             save(mapping);

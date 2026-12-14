@@ -15,6 +15,7 @@ import com.ses.entity.Workplace;
 import com.ses.mapper.ComplianceFindingMapper;
 import com.ses.mapper.ContractComplianceProfileMapper;
 import com.ses.mapper.CustomerContactMapper;
+import com.ses.mapper.OvertimeAgreementMapper;
 import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ProjectMapper;
@@ -75,6 +76,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
     private final ProjectMapper projectMapper;
     private final SysUserMapper sysUserMapper;
     private final CustomerContactMapper customerContactMapper;
+    private final OvertimeAgreementMapper overtimeAgreementMapper;
     private final DataScopeService dataScopeService;
     private final ObjectProvider<MenuCacheService> menuCacheServiceProvider;
     private final ObjectMapper objectMapper;
@@ -111,6 +113,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                         .orderByDesc(ComplianceFinding::getDetectedAt))
                 : List.of());
         dto.setWorkplaces(workplaceOptions(contract.getCustomerId()));
+        dto.setCustomerContacts(customerContactOptions(contract.getCustomerId()));
+        dto.setDispatchResponsibleUsers(dispatchResponsibleUserOptions());
+        dto.setOvertimeAgreements(overtimeAgreementOptions());
         dto.setMaskLevel(maskLevel(role));
         dto.setCanEdit(!"営業".equals(role));
         return dto;
@@ -145,10 +150,10 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         } catch (IllegalArgumentException e) {
             throw BusinessException.of(400, "contract.compliance.invalidBody");
         }
-        validate(dto, contract);
         ContractComplianceProfile existing = profileMapper.selectOne(
                 new LambdaQueryWrapper<ContractComplianceProfile>()
                         .eq(ContractComplianceProfile::getContractId, contractId));
+        validate(dto, contract, existing);
         if (isMaskedRole(role)) {
             guardSensitiveUnchanged(root, existing);
         }
@@ -215,6 +220,43 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 .toList();
     }
 
+    /** 顧客担当者の選択肢（#576）。契約顧客に属する担当者だけを氏名で出す。 */
+    private List<OptionDto> customerContactOptions(Long customerId) {
+        if (customerId == null) {
+            return List.of();
+        }
+        return customerContactMapper.selectList(new LambdaQueryWrapper<com.ses.entity.CustomerContact>()
+                        .eq(com.ses.entity.CustomerContact::getCustomerId, customerId)
+                        .orderByAsc(com.ses.entity.CustomerContact::getName))
+                .stream()
+                .map(c -> new OptionDto(c.getId(), c.getName()
+                        + (c.getDepartment() != null && !c.getDepartment().isBlank()
+                                ? "（" + c.getDepartment() + "）" : "")))
+                .toList();
+    }
+
+    /** 派遣元責任者の選択肢（#576）。有効な社内ユーザーを氏名で出す。 */
+    private List<OptionDto> dispatchResponsibleUserOptions() {
+        return sysUserMapper.selectList(new LambdaQueryWrapper<com.ses.entity.SysUser>()
+                        .eq(com.ses.entity.SysUser::getStatus, 1)
+                        .orderByAsc(com.ses.entity.SysUser::getRealName))
+                .stream()
+                .map(u -> new OptionDto(u.getId(),
+                        u.getRealName() != null && !u.getRealName().isBlank() ? u.getRealName() : u.getUsername()))
+                .toList();
+    }
+
+    /** 36協定の選択肢（#576）。規程名が無いため有効期間で区別する。 */
+    private List<OptionDto> overtimeAgreementOptions() {
+        return overtimeAgreementMapper.selectList(new LambdaQueryWrapper<com.ses.entity.OvertimeAgreement>()
+                        .orderByDesc(com.ses.entity.OvertimeAgreement::getValidFrom))
+                .stream()
+                .map(a -> new OptionDto(a.getId(),
+                        (a.getValidFrom() != null ? a.getValidFrom().toString() : "—")
+                                + " – " + (a.getValidTo() != null ? a.getValidTo().toString() : "—")))
+                .toList();
+    }
+
     // ===== mask =====
 
     private String maskLevel(String role) {
@@ -273,7 +315,56 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         }
     }
 
-    private void validate(ContractComplianceProfileSaveDto dto, Contract contract) {
+    private void validate(ContractComplianceProfileSaveDto dto, Contract contract, ContractComplianceProfile existing) {
+        // DB列長（VARCHAR/TEXT）を超える文字列は500ではなく項目名入りの400にする（#575）。
+        // 上限は t_contract_compliance_profile の列定義に合わせ、TEXT列は10000文字を上限とする。
+        requireLength(dto.getContractTypeDetail(), 50, "contract.compliance.tooLong.contractTypeDetail");
+        requireLength(dto.getWorkDescription(), 10000, "contract.compliance.tooLong.workDescription");
+        requireLength(dto.getStatutoryJobReference(), 200, "contract.compliance.tooLong.statutoryJobReference");
+        requireLength(dto.getResponsibilityLevel(), 50, "contract.compliance.tooLong.responsibilityLevel");
+        requireLength(dto.getResponsibilityDetail(), 10000, "contract.compliance.tooLong.responsibilityDetail");
+        requireLength(dto.getCommandPersonDepartment(), 100, "contract.compliance.tooLong.commandPersonDepartment");
+        requireLength(dto.getCommandPersonTitle(), 100, "contract.compliance.tooLong.commandPersonTitle");
+        requireLength(dto.getCommandPersonName(), 100, "contract.compliance.tooLong.commandPersonName");
+        requireLength(dto.getCommandPersonPhone(), 50, "contract.compliance.tooLong.commandPersonPhone");
+        requireLength(dto.getClientResponsibleDepartment(), 100, "contract.compliance.tooLong.clientResponsibleDepartment");
+        requireLength(dto.getClientResponsibleTitle(), 100, "contract.compliance.tooLong.clientResponsibleTitle");
+        requireLength(dto.getClientResponsibleName(), 100, "contract.compliance.tooLong.clientResponsibleName");
+        requireLength(dto.getClientResponsiblePhone(), 50, "contract.compliance.tooLong.clientResponsiblePhone");
+        requireLength(dto.getDispatchResponsibleDepartment(), 100, "contract.compliance.tooLong.dispatchResponsibleDepartment");
+        requireLength(dto.getDispatchResponsibleTitle(), 100, "contract.compliance.tooLong.dispatchResponsibleTitle");
+        requireLength(dto.getDispatchResponsibleName(), 100, "contract.compliance.tooLong.dispatchResponsibleName");
+        requireLength(dto.getDispatchResponsiblePhone(), 50, "contract.compliance.tooLong.dispatchResponsiblePhone");
+        requireLength(dto.getWorkDayCode(), 30, "contract.compliance.tooLong.workDayCode");
+        requireLength(dto.getHolidayCalendarCode(), 30, "contract.compliance.tooLong.holidayCalendarCode");
+        requireLength(dto.getSafetyResponsibilityDetail(), 10000, "contract.compliance.tooLong.safetyResponsibilityDetail");
+        requireLength(dto.getSafetyRuleReference(), 200, "contract.compliance.tooLong.safetyRuleReference");
+        requireLength(dto.getBenefitsDetail(), 10000, "contract.compliance.tooLong.benefitsDetail");
+        requireLength(dto.getTreatmentScheme(), 100, "contract.compliance.tooLong.treatmentScheme");
+        requireLength(dto.getSourceComplaintContactDepartment(), 100, "contract.compliance.tooLong.sourceComplaintContactDepartment");
+        requireLength(dto.getSourceComplaintContactTitle(), 100, "contract.compliance.tooLong.sourceComplaintContactTitle");
+        requireLength(dto.getSourceComplaintContactName(), 100, "contract.compliance.tooLong.sourceComplaintContactName");
+        requireLength(dto.getSourceComplaintContactPhone(), 50, "contract.compliance.tooLong.sourceComplaintContactPhone");
+        requireLength(dto.getClientComplaintContactDepartment(), 100, "contract.compliance.tooLong.clientComplaintContactDepartment");
+        requireLength(dto.getClientComplaintContactTitle(), 100, "contract.compliance.tooLong.clientComplaintContactTitle");
+        requireLength(dto.getClientComplaintContactName(), 100, "contract.compliance.tooLong.clientComplaintContactName");
+        requireLength(dto.getClientComplaintContactPhone(), 50, "contract.compliance.tooLong.clientComplaintContactPhone");
+        requireLength(dto.getEmploymentStabilityPreference(), 10000, "contract.compliance.tooLong.employmentStabilityPreference");
+        requireLength(dto.getLimitationExemptionType(), 50, "contract.compliance.tooLong.limitationExemptionType");
+        requireLength(dto.getLimitationExemptionDetail(), 10000, "contract.compliance.tooLong.limitationExemptionDetail");
+        requireLength(dto.getLimitationExemptionBasis(), 200, "contract.compliance.tooLong.limitationExemptionBasis");
+        requireLength(dto.getDispatchFeeBasis(), 20, "contract.compliance.tooLong.dispatchFeeBasis");
+        requireLength(dto.getDispatchFeeCurrency(), 3, "contract.compliance.tooLong.dispatchFeeCurrency");
+        requireLength(dto.getSocialInsuranceProcedureIncompleteReason(), 10000, "contract.compliance.tooLong.socialInsuranceProcedureIncompleteReason");
+        requireLength(dto.getHealthInsuranceStatus(), 20, "contract.compliance.tooLong.healthInsuranceStatus");
+        requireLength(dto.getHealthInsuranceMissingReason(), 500, "contract.compliance.tooLong.healthInsuranceMissingReason");
+        requireLength(dto.getPensionInsuranceStatus(), 20, "contract.compliance.tooLong.pensionInsuranceStatus");
+        requireLength(dto.getPensionInsuranceMissingReason(), 500, "contract.compliance.tooLong.pensionInsuranceMissingReason");
+        requireLength(dto.getEmploymentInsuranceStatus(), 20, "contract.compliance.tooLong.employmentInsuranceStatus");
+        requireLength(dto.getEmploymentInsuranceMissingReason(), 500, "contract.compliance.tooLong.employmentInsuranceMissingReason");
+        requireLength(dto.getInstructionRoute(), 10000, "contract.compliance.tooLong.instructionRoute");
+        requireLength(dto.getAcceptanceMethod(), 255, "contract.compliance.tooLong.acceptanceMethod");
+
         requireMinutes("contract.compliance.invalidWorkMinutes", dto.getWorkStartMinute());
         requireMinutes("contract.compliance.invalidWorkMinutes", dto.getWorkEndMinute());
         requireMinutes("contract.compliance.invalidBreakMinutes", dto.getBreakStartMinute());
@@ -284,6 +375,15 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         requireNonNegative("contract.compliance.invalidHeadcount", dto.getDispatchHeadcount());
         if (dto.getDispatchFeeAmount() != null && dto.getDispatchFeeAmount().signum() < 0) {
             throw BusinessException.of(400, "contract.compliance.invalidFee");
+        }
+        if (dto.getDispatchFeeAmount() != null) {
+            // DECIMAL(14,2): 整数部12桁・小数部2桁を超えるとDBで溢れて500になるため400にする（#575）。
+            java.math.BigDecimal fee = dto.getDispatchFeeAmount().stripTrailingZeros();
+            int integerDigits = Math.max(0, fee.precision() - fee.scale());
+            int fractionDigits = Math.max(0, fee.scale());
+            if (integerDigits > 12 || fractionDigits > 2) {
+                throw BusinessException.of(400, "contract.compliance.invalidFeeDigits");
+            }
         }
         requireDateOrder("contract.compliance.invalidOvertimePeriod", dto.getOvertimePeriodFrom(), dto.getOvertimePeriodTo());
         requireDateOrder("contract.compliance.invalidExemptionPeriod", dto.getLimitationExemptionFrom(), dto.getLimitationExemptionTo());
@@ -312,6 +412,12 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         if (dto.getDispatchResponsibleUserId() != null && sysUserMapper.selectById(dto.getDispatchResponsibleUserId()) == null) {
             throw BusinessException.of(400, "contract.compliance.invalidUser");
         }
+        if (dto.getAgreementReferenceId() != null
+                && overtimeAgreementMapper.selectById(dto.getAgreementReferenceId()) == null
+                && (existing == null || !dto.getAgreementReferenceId().equals(existing.getAgreementReferenceId()))) {
+            // 既存profileの現在値は、協定行が消えていても保存のたびに黙って消さない（#576）。
+            throw BusinessException.of(400, "contract.compliance.invalidAgreement");
+        }
     }
 
     /** 顧客担当者IDの存在＋契約顧客との一致を検証する（cross-customer参照の防止、R12-P2-01）。 */
@@ -323,6 +429,12 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         if (contract.getCustomerId() != null && contact.getCustomerId() != null
                 && !contract.getCustomerId().equals(contact.getCustomerId())) {
             throw BusinessException.of(400, "contract.compliance.contactCustomerMismatch");
+        }
+    }
+
+    private void requireLength(String value, int max, String key) {
+        if (value != null && value.length() > max) {
+            throw BusinessException.of(400, key);
         }
     }
 

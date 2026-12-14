@@ -126,7 +126,7 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     @Transactional(readOnly = true)
     public ChangeRequestDto detailOwn(Long engineerId, Long id) {
         EngineerChangeRequest req = requireOwned(engineerId, id);
-        return toDto(req, null, null);
+        return toDto(req, null, null, true);
     }
 
     @Override
@@ -278,7 +278,28 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             query.eq(EngineerChangeRequest::getRequestType, requestType);
         }
         if (status != null && !status.isBlank()) {
-            query.eq(EngineerChangeRequest::getStatus, status);
+            // 差戻し/却下は変更申請自体の保存状態ではなく承認状態（returned/rejected）で表されるため、
+            // 承認申請経由で絞り込む。そのまま保存状態と突き合わせると常に0件になる（#611）。
+            String approvalStatus = switch (status.trim()) {
+                case "差戻し" -> "returned";
+                case "却下" -> "rejected";
+                default -> null;
+            };
+            if (approvalStatus == null) {
+                query.eq(EngineerChangeRequest::getStatus, status);
+            } else {
+                Set<Long> approvalIds = approvalRequestMapper.selectList(new LambdaQueryWrapper<ApprovalRequest>()
+                                .select(ApprovalRequest::getId)
+                                .eq(ApprovalRequest::getTenantId,
+                                        com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext())
+                                .eq(ApprovalRequest::getTargetType, "CHANGE_REQUEST")
+                                .eq(ApprovalRequest::getStatus, approvalStatus))
+                        .stream().map(ApprovalRequest::getId).collect(Collectors.toSet());
+                if (approvalIds.isEmpty()) {
+                    return new Page<>(current <= 0 ? 1 : current, size <= 0 ? PageUtils.DEFAULT_PAGE_SIZE : size);
+                }
+                query.in(EngineerChangeRequest::getApprovalRequestId, approvalIds);
+            }
         }
         if (engineerName != null && !engineerName.isBlank()) {
             Set<Long> nameIds = engineerMapper.selectList(new LambdaQueryWrapper<Engineer>()
@@ -308,7 +329,7 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
         if (scopeIds != null && (engineerId == null || !scopeIds.contains(engineerId))) {
             throw BusinessException.of(404, "error.organization.scope.notFound");
         }
-        return toDto(request, approvalOf(request), engineerNameOf(engineerId));
+        return toDto(request, approvalOf(request), engineerNameOf(engineerId), true);
     }
 
     @Override
@@ -859,13 +880,68 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     }
 
     private ChangeRequestDto toDto(EngineerChangeRequest request, ApprovalRequest approval, String engineerName) {
+        return toDto(request, approval, engineerName, false);
+    }
+
+    private ChangeRequestDto toDto(EngineerChangeRequest request, ApprovalRequest approval, String engineerName,
+                                   boolean resolveSkillNames) {
         String approvalStatus = approval == null ? null : approval.getStatus();
         boolean unappliedApproved = STATUS_APPROVED.equals(request.getStatus())
                 && request.getAppliedAt() == null;
         return new ChangeRequestDto(request.getId(), request.getRequestType(), request.getStatus(),
                 request.getPayloadJson(), request.getDiffJson(), request.getReason(), request.getAttachmentDocumentId(),
                 request.getApprovalRequestId(), approvalStatus,
-                request.getAppliedAt(), unappliedApproved, request.getCreatedAt(), engineerName);
+                request.getAppliedAt(), unappliedApproved, request.getCreatedAt(), engineerName,
+                resolveSkillNames ? skillNamesOf(request) : Map.of());
+    }
+
+    /**
+     * payload/diff 内の skillId をスキルマスタの名前へ解決する（#612）。
+     * スキルタグはtenant共通マスタ（tenant列なし）のためIDで引く。マスタから消えたIDは
+     * 名前を出さず、画面側で従来どおりID表示へfallbackさせる（値を黙って消さない）。
+     */
+    private Map<Long, String> skillNamesOf(EngineerChangeRequest request) {
+        Set<Long> skillIds = new HashSet<>();
+        collectSkillIds(request.getPayloadJson(), skillIds);
+        collectSkillIds(request.getDiffJson(), skillIds);
+        if (skillIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (SkillTag tag : skillTagMapper.selectBatchIds(skillIds)) {
+            if (tag.getId() != null && tag.getSkillName() != null && !tag.getSkillName().isBlank()) {
+                names.put(tag.getId(), tag.getSkillName());
+            }
+        }
+        return names;
+    }
+
+    private void collectSkillIds(String json, Set<Long> skillIds) {
+        if (json == null || json.isBlank()) {
+            return;
+        }
+        try {
+            collectSkillIds(objectMapper.readTree(json), skillIds);
+        } catch (JsonProcessingException e) {
+            // 壊れたJSONで詳細表示全体を落とさない（名前解決だけを諦める）
+        }
+    }
+
+    private void collectSkillIds(com.fasterxml.jackson.databind.JsonNode node, Set<Long> skillIds) {
+        if (node == null) {
+            return;
+        }
+        if (node.isObject()) {
+            node.fields().forEachRemaining(field -> {
+                if ("skillId".equals(field.getKey()) && field.getValue().isNumber()) {
+                    skillIds.add(field.getValue().longValue());
+                } else {
+                    collectSkillIds(field.getValue(), skillIds);
+                }
+            });
+        } else if (node.isArray()) {
+            node.forEach(child -> collectSkillIds(child, skillIds));
+        }
     }
 
     private String writeJson(Object value) {

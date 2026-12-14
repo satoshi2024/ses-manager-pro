@@ -435,6 +435,69 @@ class EngineerChangeRequestFlowIntegrationTest {
         assertNotNull(view);
     }
 
+    @Test
+    void 差戻しと却下の絞り込みは承認状態で効く() {
+        // #611: 差戻し/却下は保存状態ではなく承認状態（returned/rejected）で表される
+        long admin = insertUser();
+        long engineerId = createEngineer();
+        String engineerName = engineerMapper.selectById(engineerId).getFullName();
+        for (String approvalStatus : List.of("returned", "rejected", "in_review")) {
+            ApprovalRequest approval = ApprovalRequest.builder()
+                    .tenantId("default")
+                    .requestNo("AR611-" + approvalStatus.charAt(0) + "-" + (System.nanoTime() % 100_000_000L))
+                    .requestType("profile.change")
+                    .targetType("CHANGE_REQUEST")
+                    .targetId(engineerId)
+                    .targetVersion(0L)
+                    .applicantId(admin)
+                    .routeSnapshotJson("[]")
+                    .status(approvalStatus)
+                    .payloadJson("{}")
+                    .build();
+            approvalRequestMapper.insert(approval);
+            EngineerChangeRequest change = EngineerChangeRequest.builder()
+                    .engineerId(engineerId)
+                    .requestType("profile.change")
+                    .payloadJson("{}")
+                    .diffJson("{}")
+                    .status("申請中")
+                    .approvalRequestId(approval.getId())
+                    .build();
+            changeRequestMapper.insert(change);
+        }
+        authenticate(admin, "管理者");
+        var returned = changeRequestService.pageManagement(engineerName, null, "差戻し", 1, 10);
+        assertEquals(1, returned.getTotal());
+        assertEquals("returned", returned.getRecords().get(0).approvalStatus());
+        var rejected = changeRequestService.pageManagement(engineerName, null, "却下", 1, 10);
+        assertEquals(1, rejected.getTotal());
+        assertEquals("rejected", rejected.getRecords().get(0).approvalStatus());
+        var applied = changeRequestService.pageManagement(engineerName, null, "申請中", 1, 10);
+        assertEquals(3, applied.getTotal());
+    }
+
+    @Test
+    void スキル変更申請の詳細はスキル名を解決して返す() {
+        // #612: payload/diff の skillId をスキル名へ解決する。マスタに無いIDは名前を出さない。
+        long admin = insertUser();
+        long engineerId = createEngineer();
+        long tagId = insertSkillTag();
+        String skillName = skillTagMapper.selectById(tagId).getSkillName();
+        EngineerChangeRequest change = EngineerChangeRequest.builder()
+                .engineerId(engineerId)
+                .requestType("skill.change")
+                .payloadJson("{\"skills\":[{\"skillId\":" + tagId + ",\"proficiency\":\"上級\"}]}")
+                .diffJson("{\"skills\":[{\"skillId\":" + tagId + "},{\"skillId\":999999999}]}")
+                .status("申請中")
+                .build();
+        changeRequestMapper.insert(change);
+        authenticate(admin, "管理者");
+        var detail = changeRequestService.detailManagement(change.getId());
+        assertEquals(skillName, detail.skillNames().get(tagId));
+        assertTrue(!detail.skillNames().containsKey(999999999L),
+                "マスタに無いスキルIDの名前を出してはいけない: " + detail.skillNames());
+    }
+
     // ----------------------------------------------------------------
     // ヘルパー
     // ----------------------------------------------------------------

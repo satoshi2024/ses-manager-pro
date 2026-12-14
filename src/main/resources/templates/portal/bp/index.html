@@ -92,15 +92,15 @@
                 <div class="alert alert-danger d-none" id="availabilityModalError" role="alert" aria-live="polite"></div>
                 <div class="mb-3">
                     <label for="avName" class="form-label" th:text="#{portal.bp.availability.name}">氏名</label>
-                    <input type="text" class="form-control" id="avName" required aria-required="true">
+                    <input type="text" class="form-control" id="avName" maxlength="50" required aria-required="true">
                 </div>
                 <div class="mb-3">
                     <label for="avSkills" class="form-label" th:text="#{portal.bp.availability.skills}">スキル/経歴</label>
-                    <textarea class="form-control" id="avSkills" rows="3"></textarea>
+                    <textarea class="form-control" id="avSkills" rows="3" maxlength="2000"></textarea>
                 </div>
                 <div class="mb-3">
                     <label for="avUnitPrice" class="form-label" th:text="#{portal.bp.availability.unitPrice}">単価（円）</label>
-                    <input type="number" class="form-control" id="avUnitPrice" min="0" required aria-required="true">
+                    <input type="number" class="form-control" id="avUnitPrice" min="0" max="9999999999" required aria-required="true">
                 </div>
                 <div class="mb-3">
                     <label for="avAvailableFrom" class="form-label" th:text="#{portal.bp.availability.availableFrom}">稼働可能日</label>
@@ -108,11 +108,11 @@
                 </div>
                 <div class="mb-3">
                     <label for="avExperience" class="form-label" th:text="#{portal.bp.availability.experience}">経験年数</label>
-                    <input type="number" class="form-control" id="avExperience" min="0">
+                    <input type="number" class="form-control" id="avExperience" min="0" max="100">
                 </div>
                 <div class="mb-3">
                     <label for="avRemarks" class="form-label" th:text="#{portal.bp.availability.remarks}">備考</label>
-                    <textarea class="form-control" id="avRemarks" rows="2" maxlength="1000"></textarea>
+                    <textarea class="form-control" id="avRemarks" rows="2" maxlength="500"></textarea>
                 </div>
             </div>
             <div class="modal-footer">

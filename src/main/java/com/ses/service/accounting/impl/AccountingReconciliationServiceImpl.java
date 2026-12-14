@@ -546,6 +546,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
             }
         }
 
+        items.forEach(AccountingReconciliationServiceImpl::annotateDisplayKeys);
+
         // 集計
         int matched = 0, internalOnly = 0, externalOnly = 0, mismatch = 0, ignored = 0;
         for (ReconciliationItemDto item : items) {
@@ -575,6 +577,84 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                 .externalFetchFailed(externalFetchFailed)
                 .items(items)
                 .build();
+    }
+
+
+    /**
+     * 差異理由・固定の取引先名に表示名キーを付ける（#603）。
+     * discrepancyReason の日本語原文は既存の判定・テスト互換のため残し、画面表示だけをキーで翻訳する。
+     */
+    private static void annotateDisplayKeys(ReconciliationItemDto item) {
+        String partner = item.getPartnerName();
+        if ("外部サービス".equals(partner)) {
+            item.setPartnerNameKey("accounting.reconcile.externalService");
+        } else if ("外部取引先".equals(partner)) {
+            item.setPartnerNameKey("accounting.reconcile.externalPartner");
+        } else if (partner != null && partner.startsWith("顧客ID:")) {
+            item.setPartnerNameKey("accounting.reconcile.customerId");
+            item.setPartnerNameArgs(List.of(partner.substring("顧客ID:".length())));
+        } else if (partner != null && partner.startsWith("要員ID:")) {
+            item.setPartnerNameKey("accounting.reconcile.engineerId");
+            item.setPartnerNameArgs(List.of(partner.substring("要員ID:".length())));
+        } else if (partner != null && partner.startsWith("請求ID:")) {
+            item.setPartnerNameKey("accounting.reconcile.invoiceId");
+            item.setPartnerNameArgs(List.of(partner.substring("請求ID:".length())));
+        }
+        String reason = item.getDiscrepancyReason();
+        if (reason == null) {
+            return;
+        }
+        java.util.Map<String, String> exact = java.util.Map.ofEntries(
+                java.util.Map.entry("外部連携接続マスタまたは認証トークンが未設定のため外部照合を実行できませんでした (エラーコード: UNAUTHORIZED)",
+                        "accounting.reconcileReason.unauthorized"),
+                java.util.Map.entry("外部取引一覧の取得が50ページ(5,000件)上限に到達しました。絞り込みまたはfreee側の確認が必要です (エラーコード: PAGE_CAP_REACHED)",
+                        "accounting.reconcileReason.pageCap"),
+                java.util.Map.entry("外部取引一覧に重複する取引IDが含まれており、照合を実行できません (エラーコード: DUPLICATE_DEAL_ID)",
+                        "accounting.reconcileReason.duplicateDeal"),
+                java.util.Map.entry("外部取引一覧に重複する決済IDが含まれており、照合を実行できません (エラーコード: DUPLICATE_PAYMENT_ID)",
+                        "accounting.reconcileReason.duplicatePayment"),
+                java.util.Map.entry("外部取引との金額不一致", "accounting.reconcileReason.amountMismatchGeneric"),
+                java.util.Map.entry("freee売上未送信または連携未完了", "accounting.reconcileReason.salesNotSent"),
+                java.util.Map.entry("freee仕入未送信", "accounting.reconcileReason.purchaseNotSent"),
+                java.util.Map.entry("freee経費取引未送信", "accounting.reconcileReason.expenseNotSent"),
+                java.util.Map.entry("PAYMENT_AMBIGUOUS: 同額の外部決済レコードが複数件存在し、1:1の特定ができません",
+                        "accounting.reconcileReason.paymentAmbiguous"),
+                java.util.Map.entry("外部決済レコードが見つかりません", "accounting.reconcileReason.paymentNotFound"),
+                java.util.Map.entry("外部システムにのみ存在する取引（自動内部登録は行われません）",
+                        "accounting.reconcileReason.externalOnly"));
+        String key = exact.get(reason);
+        if (key != null) {
+            item.setDiscrepancyReasonKey(key);
+            return;
+        }
+        // 引数付きの理由は接頭辞で判定し、金額・ID・エラーコードを引数として渡す
+        record PatternKey(String prefix, String suffix, String key, int argCount) {}
+        java.util.List<PatternKey> patterns = java.util.List.of(
+                new PatternKey("外部システムからの取引実績取得に失敗しました (エラーコード: ", ")",
+                        "accounting.reconcileReason.fetchFailed", 1),
+                new PatternKey("freee取引の照会に失敗しました (dealId=", ")",
+                        "accounting.reconcileReason.lookupFailed", 1),
+                new PatternKey("freee仕入取引が削除または未存在 (dealId=", ")",
+                        "accounting.reconcileReason.purchaseDealMissing", 1),
+                new PatternKey("freee経費取引が削除または未存在 (dealId=", ")",
+                        "accounting.reconcileReason.expenseDealMissing", 1),
+                new PatternKey("freee取引が削除または未存在 (dealId=", ")",
+                        "accounting.reconcileReason.dealMissing", 1),
+                new PatternKey("外部経費取引金額不一致 (内部: ", ")",
+                        "accounting.reconcileReason.expenseAmountMismatch", 2),
+                new PatternKey("外部取引金額不一致 (内部: ", ")",
+                        "accounting.reconcileReason.amountMismatch", 2));
+        for (PatternKey pattern : patterns) {
+            if (reason.startsWith(pattern.prefix()) && reason.endsWith(pattern.suffix())) {
+                String inner = reason.substring(pattern.prefix().length(),
+                        reason.length() - pattern.suffix().length());
+                item.setDiscrepancyReasonKey(pattern.key());
+                item.setDiscrepancyReasonArgs(pattern.argCount() == 2
+                        ? java.util.Arrays.stream(inner.split(", 外部: ", -1)).toList()
+                        : List.of(inner));
+                return;
+            }
+        }
     }
 
     @Override

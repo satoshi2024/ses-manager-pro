@@ -1,0 +1,26 @@
+package com.ses.web;
+
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** #581: スマホ幅で領収書ボタンが縦1文字折り返しにならず、操作列へ横スクロールで届く契約。 */
+class Issue581MyExpensesMobileLayoutTest {
+
+    @Test
+    void receiptButtonsAndStatusDoNotWrapPerCharacter() throws Exception {
+        String css = Files.readString(Path.of("src/main/resources/static/css/common.css"));
+        assertTrue(css.contains(".table-responsive .btn {\n        padding: 0.3rem 0.6rem;\n"
+                + "        font-size: 0.78rem;\n        white-space: nowrap;"), css);
+        assertTrue(css.contains(".table-responsive .badge {\n        white-space: nowrap;"), css);
+
+        String html = Files.readString(Path.of("src/main/resources/templates/my-expenses/index.html"));
+        assertTrue(html.contains(".my-expenses-table { min-width: 720px; }"), html);
+        assertTrue(html.contains("align-middle my-expenses-table"), html);
+        // 列数（見出し7列）は変えない。
+        assertTrue(html.contains("id=\"expense-table-body\""), html);
+    }
+}

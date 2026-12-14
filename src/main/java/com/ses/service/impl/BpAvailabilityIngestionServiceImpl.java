@@ -285,6 +285,7 @@ public class BpAvailabilityIngestionServiceImpl
         } catch (Exception e) {
             availability.setSkillsJson("[]");
         }
+        BpAvailabilityFieldRules.assertSkills(availability.getSkillsJson());
 
         availability.setUnitPrice(dto.getUnitPrice());
         if (dto.getAvailableFrom() != null && !dto.getAvailableFrom().isBlank()) {

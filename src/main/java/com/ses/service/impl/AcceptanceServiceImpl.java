@@ -222,6 +222,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         } catch (java.io.IOException e) {
             throw BusinessException.of(400, "error.acceptance.documentReadFailed");
         }
+        validateDocumentFileType(file.getOriginalFilename(), file.getContentType(), bytes);
         Contract contract = contractMapper.selectByIdForTenant(acceptance.getContractId(),
                 AccountingTenantContextHolder.requireTenantContext());
         com.ses.dto.document.DocumentRegisterRequest req =
@@ -266,6 +267,31 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
             throw BusinessException.of(409, "error.acceptance.documentAlreadyRegistered");
         }
         return require(acceptanceId);
+    }
+
+    /**
+     * 検収書の形式をサーバ側で検証する（#595）。画面のacceptだけに頼らず、
+     * 拡張子・Content-Type・実体（magic/構造）の組が pdf/png/jpg/jpeg のいずれかと一致するものだけを通す。
+     * 一度登録すると差し替えできないため、非対応形式を登録確定させないことが重要である。
+     */
+    private void validateDocumentFileType(String originalName, String contentType, byte[] bytes) {
+        String name = originalName == null ? "" : originalName.trim();
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        if (!java.util.Set.of("pdf", "png", "jpg", "jpeg").contains(extension)) {
+            throw BusinessException.of(400, "error.file.extensionInvalid",
+                    com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
+        }
+        // FileKindの検証は拡張子ごとに組・実体を見る。pdfはCONTRACT_PDF、画像はPHOTOの規則を借りる
+        // （汎用upload経路を広げないため新しいFileKindは増やさない）。
+        com.ses.common.enums.FileKind kind = "pdf".equals(extension)
+                ? com.ses.common.enums.FileKind.CONTRACT_PDF
+                : com.ses.common.enums.FileKind.PHOTO;
+        if (!kind.isContentTypeAllowed(extension, contentType)
+                || !kind.isMagicBytesAllowed(extension, bytes)) {
+            throw BusinessException.of(400, "error.file.extensionInvalid",
+                    com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
+        }
     }
 
     @Override

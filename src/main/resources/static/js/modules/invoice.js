@@ -165,8 +165,8 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                     ${dueCell}
                     <td class="text-nowrap">${inv.paidDate || ''}</td>
                     <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1"><a href="/invoice/${inv.id}/print" target="_blank" class="btn btn-sm btn-outline-secondary text-nowrap">${SES.escapeHtml(SES.i18n.t('common.btn.print'))}</a>
-                        ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">請求書送付</button>` : ''}
-                        ${['送付済', '一部入金', '入金済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="viewDigitalInvoiceStatus(${inv.id})">送信状況</button><button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
+                        ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.send', '請求書送付'))}</button>` : ''}
+                        ${['送付済', '一部入金', '入金済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="viewDigitalInvoiceStatus(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.status', '送信状況'))}</button><button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
                         ${overdue && ['送付済', '一部入金'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
                         ${['未送付', '送付済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
                     </div></td>
@@ -882,32 +882,32 @@ function loadGenerateCustomerOptions() {
 function openDigitalInvoiceModal(invoiceId) {
     SES.api.get(`/api/digital-invoices/preview/${encodeURIComponent(invoiceId)}`).then(data => {
         if (data.alreadySent) {
-            Swal.fire({ icon: 'warning', title: '警告', text: data.reason || 'すでに送付済みです。', ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
+            Swal.fire({ icon: 'warning', title: SES.i18n.t('invoice.digital.warning', '警告'), text: data.reason || SES.i18n.t('invoice.digital.alreadySent', 'すでに送付済みです。'), ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
             return;
         }
 
-        let html = `<p>顧客の送付設定: <strong>${SES.escapeHtml(data.deliveryPreference || '-')}</strong></p>`;
+        let html = `<p>${SES.escapeHtml(SES.i18n.t('invoice.digital.deliveryPreference', '顧客の送付設定'))}: <strong>${SES.escapeHtml(data.deliveryPreference || '-')}</strong></p>`;
 
         if (data.deliveryPreference === 'PEPPOL') {
             if (data.peppolStatus === 'VERIFIED') {
-                html += '<p class="text-success"><i class="bi bi-check-circle"></i> Peppol Participant IDは検証済みです。Peppolネットワーク経由でデジタルインボイスを送信します。</p>';
+                html += `<p class="text-success"><i class="bi bi-check-circle"></i> ${SES.escapeHtml(SES.i18n.t('invoice.digital.peppolVerified', 'Peppol Participant IDは検証済みです。Peppolネットワーク経由でデジタルインボイスを送信します。'))}</p>`;
             } else {
-                const reason = data.reasonKey ? SES.i18n.t(data.reasonKey, data.reason) : (data.reason || 'Peppol Participant IDが未検証です。');
+                const reason = data.reasonKey ? SES.i18n.t(data.reasonKey, data.reason) : (data.reason || SES.i18n.t('invoice.digital.peppolUnverified', 'Peppol Participant IDが未検証です。'));
                 html += `<p class="text-danger"><i class="bi bi-x-circle"></i> ${SES.escapeHtml(reason)}</p>`;
             }
         } else if (data.deliveryPreference === 'EMAIL') {
-            html += '<p class="text-info"><i class="bi bi-envelope"></i> メールにPDFを添付して送信します。</p>';
+            html += `<p class="text-info"><i class="bi bi-envelope"></i> ${SES.escapeHtml(SES.i18n.t('invoice.digital.emailPdf', 'メールにPDFを添付して送信します。'))}</p>`;
         } else {
-            html += '<p class="text-warning"><i class="bi bi-file-pdf"></i> 手動で送付済みにマークします。（自動送信は行われません）</p>';
+            html += `<p class="text-warning"><i class="bi bi-file-pdf"></i> ${SES.escapeHtml(SES.i18n.t('invoice.digital.manual', '手動で送付済みにマークします。（自動送信は行われません）'))}</p>`;
         }
 
         Swal.fire({
-            title: '請求書送付',
+            title: SES.i18n.t('invoice.digital.send', '請求書送付'),
             html: html,
             icon: 'info',
             showCancelButton: true,
-            confirmButtonText: '送付する',
-            cancelButtonText: 'キャンセル',
+            confirmButtonText: SES.i18n.t('invoice.digital.sendButton', '送付する'),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
             showConfirmButton: data.canSend,
             ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
         }).then((result) => {
@@ -917,33 +917,33 @@ function openDigitalInvoiceModal(invoiceId) {
         });
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || '請求書送付情報の取得に失敗しました。');
+        SES.toast.error(error.message || SES.i18n.t('invoice.digital.previewFailed', '請求書送付情報の取得に失敗しました。'));
     });
 }
 
 function dispatchDigitalInvoice(invoiceId) {
     SES.api.post(`/api/digital-invoices/dispatch/${encodeURIComponent(invoiceId)}?specVersion=1.1.3`).then(() => {
-        SES.toast.success('請求書の送付処理を開始しました。');
+        SES.toast.success(SES.i18n.t('invoice.digital.dispatchStarted', '請求書の送付処理を開始しました。'));
         return updateInvoiceSentStatus(invoiceId).then(() => loadInvoices());
     }).catch(error => {
         // 送信受付に失敗したら「送付済」へ進めず、理由を画面に出す（#410）
         console.error(error);
-        SES.toast.error(error.message || '請求書の送付処理に失敗しました。');
+        SES.toast.error(error.message || SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。'));
     });
 }
 
 function viewDigitalInvoiceStatus(invoiceId) {
     SES.api.get(`/api/digital-invoices/${encodeURIComponent(invoiceId)}/status-history`).then(data => {
         if (!data.digitalInvoiceId) {
-            Swal.fire({ icon: 'info', title: '送信状況', text: 'デジタルインボイスとしての送信履歴はありません。（PDF/手動等）', ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
+            Swal.fire({ icon: 'info', title: SES.i18n.t('invoice.digital.status', '送信状況'), text: SES.i18n.t('invoice.digital.noHistory', 'デジタルインボイスとしての送信履歴はありません。（PDF/手動等）'), ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
             return;
         }
 
         let html = '<div class="text-start">';
-        html += `<p>現在のステータス: <strong>${SES.escapeHtml(data.status || '-')}</strong></p>`;
+        html += `<p>${SES.escapeHtml(SES.i18n.t('invoice.digital.currentStatus', '現在のステータス'))}: <strong>${SES.escapeHtml(data.status || '-')}</strong></p>`;
 
         if (data.events && data.events.length > 0) {
-            html += '<table class="table table-sm table-theme"><thead><tr><th>日時</th><th>ステータス</th></tr></thead><tbody>';
+            html += `<table class="table table-sm table-theme"><thead><tr><th>${SES.escapeHtml(SES.i18n.t('invoice.digital.eventAt', '日時'))}</th><th>${SES.escapeHtml(SES.i18n.t('invoice.digital.eventStatus', 'ステータス'))}</th></tr></thead><tbody>`;
             data.events.forEach(ev => {
                 html += `<tr><td>${SES.escapeHtml(ev.eventAt || '-')}</td><td>${SES.escapeHtml(ev.eventType || '-')}</td></tr>`;
             });
@@ -952,20 +952,20 @@ function viewDigitalInvoiceStatus(invoiceId) {
 
         const xmlUrl = data.canViewXml ? toSafeInvoiceUrl(data.xmlUrl) : null;
         if (xmlUrl) {
-            html += `<div class="mt-3"><a href="${SES.escapeHtml(xmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info"><i class="bi bi-file-code"></i> XMLデータをダウンロード</a></div>`;
+            html += `<div class="mt-3"><a href="${SES.escapeHtml(xmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info"><i class="bi bi-file-code"></i>${SES.escapeHtml(SES.i18n.t('invoice.digital.downloadXml', 'XMLデータをダウンロード'))}</a></div>`;
         }
 
         html += '</div>';
 
         Swal.fire({
-            title: 'デジタルインボイス送信状況',
+            title: SES.i18n.t('invoice.digital.statusTitle', 'デジタルインボイス送信状況'),
             html: html,
             width: 600,
             ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
         });
     }).catch(error => {
         console.error(error);
-        console.error(error.message || '送信状況の取得に失敗しました。');
+        console.error(error.message || SES.i18n.t('invoice.digital.statusFailed', '送信状況の取得に失敗しました。'));
     });
 }
 
