@@ -227,14 +227,14 @@
         const prj = (parsed && parsed.project) ? parsed.project : {};
         $('#rv-name').val(prj.name || '');
         loadCustomerOptions(prj.customerId != null ? prj.customerId : null);
-        $('#rv-minUnitPrice').val(prj.minUnitPrice || '');
-        $('#rv-maxUnitPrice').val(prj.maxUnitPrice || '');
+        $('#rv-minUnitPrice').val(prj.minUnitPrice != null ? prj.minUnitPrice : '');
+        $('#rv-maxUnitPrice').val(prj.maxUnitPrice != null ? prj.maxUnitPrice : '');
         $('#rv-location').val(prj.location || '');
         setRemoteType(prj.remoteAllowed);
         $('#rv-startDate').val(prj.startDate || '');
         $('#rv-endDate').val(prj.endDate || '');
         $('#rv-commercialFlow').val(prj.commercialFlow || '');
-        $('#rv-headCount').val(prj.headCount || '');
+        $('#rv-headCount').val(prj.headCount != null ? prj.headCount : '');
         $('#rv-endClientName').val(prj.endClientName || '');
         $('#rv-description').val(prj.description || '');
         $('#rv-reviewNote').val(job.reviewNote || '');
@@ -303,6 +303,48 @@
             key: 'error.projectIngestion.validation.descriptionTooLong', fallback: '備考・業務内容は10000文字以内で入力してください' }
     ];
 
+    // 数値欄は 0 や負数も入力どおり送る（parseInt(...) || null では 0 が未入力扱いになり、
+    // 募集人数 0 が既定の 1 名で登録されていた #555）。未入力だけを null にする。
+    function numberOrNull(selector) {
+        const raw = String($(selector).val() == null ? '' : $(selector).val()).trim();
+        if (raw === '') return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+    }
+
+    // 単価・募集人数・期間の検査（案件登録と同じ規則・同じメッセージキー、#555）。
+    function rangeError(prj) {
+        const priceRules = [
+            { selector: '#rv-minUnitPrice', value: prj.minUnitPrice,
+                negative: ['error.project.validation.unitPriceMinNegative', '単価下限は0以上で入力してください'],
+                digits: ['error.project.validation.unitPriceMinDigits', '単価下限は10桁以内の整数で入力してください'] },
+            { selector: '#rv-maxUnitPrice', value: prj.maxUnitPrice,
+                negative: ['error.project.validation.unitPriceMaxNegative', '単価上限は0以上で入力してください'],
+                digits: ['error.project.validation.unitPriceMaxDigits', '単価上限は10桁以内の整数で入力してください'] }
+        ];
+        for (let i = 0; i < priceRules.length; i++) {
+            const rule = priceRules[i];
+            if (rule.value == null) continue;
+            if (rule.value < 0) return { selector: rule.selector, message: SES.i18n.t(rule.negative[0], rule.negative[1]) };
+            if (!Number.isInteger(rule.value) || rule.value >= 1e10) {
+                return { selector: rule.selector, message: SES.i18n.t(rule.digits[0], rule.digits[1]) };
+            }
+        }
+        if (prj.minUnitPrice != null && prj.maxUnitPrice != null && prj.minUnitPrice > prj.maxUnitPrice) {
+            return { selector: '#rv-maxUnitPrice', message: SES.i18n.t('error.project.validation.unitPriceRange',
+                '単価上限は下限以上の値を指定してください') };
+        }
+        if (prj.headCount != null && (!Number.isInteger(prj.headCount) || prj.headCount <= 0)) {
+            return { selector: '#rv-headCount', message: SES.i18n.t('error.project.validation.requiredCountPositive',
+                '募集人数は1名以上で入力してください') };
+        }
+        if (prj.startDate && prj.endDate && prj.endDate < prj.startDate) {
+            return { selector: '#rv-endDate', message: SES.i18n.t('error.project.validation.dateRange',
+                '終了予定日は開始日以降を指定してください') };
+        }
+        return null;
+    }
+
     function clearFieldErrors() {
         $('#rv-name, #rv-customerId, #rv-minUnitPrice, #rv-maxUnitPrice, #rv-location, #rv-remoteAllowed, '
             + '#rv-startDate, #rv-endDate, #rv-commercialFlow, #rv-headCount, #rv-endClientName, #rv-description, '
@@ -321,6 +363,7 @@
             }
             return false;
         });
+        if (!error) error = rangeError(data.project);
         if (!error) {
             $('.skill-name').each(function () {
                 if (!error && $(this).val().trim().length > 100) {
@@ -354,14 +397,14 @@
             project: {
                 name: $('#rv-name').val().trim(),
                 customerId: parseInt($('#rv-customerId').val()) || null,
-                minUnitPrice: parseFloat($('#rv-minUnitPrice').val()) || null,
-                maxUnitPrice: parseFloat($('#rv-maxUnitPrice').val()) || null,
+                minUnitPrice: numberOrNull('#rv-minUnitPrice'),
+                maxUnitPrice: numberOrNull('#rv-maxUnitPrice'),
                 location: $('#rv-location').val().trim() || null,
                 remoteAllowed: $('#rv-remoteAllowed').val() || null,
                 startDate: $('#rv-startDate').val() || null,
                 endDate: $('#rv-endDate').val() || null,
                 commercialFlow: $('#rv-commercialFlow').val().trim() || null,
-                headCount: parseInt($('#rv-headCount').val()) || null,
+                headCount: numberOrNull('#rv-headCount'),
                 endClientName: $('#rv-endClientName').val().trim() || null,
                 description: $('#rv-description').val().trim() || null
             },

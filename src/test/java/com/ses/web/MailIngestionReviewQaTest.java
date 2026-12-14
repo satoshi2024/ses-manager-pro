@@ -34,6 +34,17 @@ class MailIngestionReviewQaTest {
                         "error: function () { Toast.error('取込に失敗しました。'); }");
     }
 
+    @Test
+    void 案件取込レビューは単価人数期間を送信前に検査し0を未入力扱いにしない_555() throws Exception {
+        String js = read("static/js/modules/project-ingestion.js");
+        assertThat(js)
+                .contains("numberOrNull('#rv-headCount')", "numberOrNull('#rv-minUnitPrice')",
+                        "error.project.validation.unitPriceMinNegative", "error.project.validation.unitPriceRange",
+                        "error.project.validation.requiredCountPositive", "error.project.validation.dateRange")
+                .doesNotContain("parseInt($('#rv-headCount').val()) || null",
+                        "parseFloat($('#rv-minUnitPrice').val()) || null");
+    }
+
     static String read(String relative) throws Exception {
         return Files.readString(Paths.get("src/main/resources", relative), StandardCharsets.UTF_8);
     }

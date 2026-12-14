@@ -379,12 +379,41 @@ public class ProjectIngestionServiceImpl
         if (remoteType != null && !REMOTE_TYPES.contains(remoteType)) {
             throw BusinessException.of(400, "error.projectIngestion.validation.remoteTypeInvalid");
         }
+        // 単価・募集人数・期間は案件登録（ProjectSaveDto）と同じ規則・同じメッセージで止める（#555）。
+        assertUnitPrice(pp.getMinUnitPrice(), "error.project.validation.unitPriceMinNegative",
+                "error.project.validation.unitPriceMinDigits");
+        assertUnitPrice(pp.getMaxUnitPrice(), "error.project.validation.unitPriceMaxNegative",
+                "error.project.validation.unitPriceMaxDigits");
+        if (pp.getMinUnitPrice() != null && pp.getMaxUnitPrice() != null
+                && pp.getMinUnitPrice().compareTo(pp.getMaxUnitPrice()) > 0) {
+            throw BusinessException.of(400, "error.project.validation.unitPriceRange");
+        }
+        if (pp.getHeadCount() != null && pp.getHeadCount() <= 0) {
+            throw BusinessException.of(400, "error.project.validation.requiredCountPositive");
+        }
+        if (pp.getStartDate() != null && pp.getEndDate() != null && pp.getEndDate().isBefore(pp.getStartDate())) {
+            throw BusinessException.of(400, "error.project.validation.dateRange");
+        }
         if (dto.getSkills() != null) {
             for (ReviewedProjectDto.SkillPart sp : dto.getSkills()) {
                 if (sp != null && sp.getName() != null && sp.getName().trim().length() > SKILL_NAME_MAX_LENGTH) {
                     throw BusinessException.of(400, "error.projectIngestion.validation.skillNameTooLong");
                 }
             }
+        }
+    }
+
+    /** 単価は 0 以上かつ DECIMAL(10,0)（t_project.unit_price_min/max）に収まる整数だけを受け付ける。 */
+    private static void assertUnitPrice(java.math.BigDecimal value, String negativeKey, String digitsKey) {
+        if (value == null) {
+            return;
+        }
+        if (value.signum() < 0) {
+            throw BusinessException.of(400, negativeKey);
+        }
+        java.math.BigDecimal normalized = value.stripTrailingZeros();
+        if (normalized.scale() > 0 || normalized.precision() - normalized.scale() > 10) {
+            throw BusinessException.of(400, digitsKey);
         }
     }
 

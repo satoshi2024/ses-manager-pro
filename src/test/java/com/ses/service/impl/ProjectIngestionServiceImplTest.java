@@ -373,4 +373,45 @@ public class ProjectIngestionServiceImplTest {
         assertEquals(100L, service.confirm(1L, dto));
         assertEquals("ハイブリッド", saved.getValue().getRemoteType());
     }
+
+    @Test
+    void confirm_負の単価は案件登録と同じキーの400になる() {
+        // #555: 負の単価・募集人数0・期間の逆転がそのまま案件登録されていた
+        assertRejected(reviewInReviewState(p -> p.setMinUnitPrice(new java.math.BigDecimal("-100000"))),
+                "error.project.validation.unitPriceMinNegative");
+    }
+
+    @Test
+    void confirm_負の単価上限は400になる() {
+        assertRejected(reviewInReviewState(p -> p.setMaxUnitPrice(new java.math.BigDecimal("-50000"))),
+                "error.project.validation.unitPriceMaxNegative");
+    }
+
+    @Test
+    void confirm_単価の下限が上限を超えると400になる() {
+        assertRejected(reviewInReviewState(p -> {
+            p.setMinUnitPrice(new java.math.BigDecimal("800000"));
+            p.setMaxUnitPrice(new java.math.BigDecimal("600000"));
+        }), "error.project.validation.unitPriceRange");
+    }
+
+    @Test
+    void confirm_単価の桁あふれは400になる() {
+        assertRejected(reviewInReviewState(p -> p.setMaxUnitPrice(new java.math.BigDecimal("12345678901"))),
+                "error.project.validation.unitPriceMaxDigits");
+    }
+
+    @Test
+    void confirm_募集人数0は400になる() {
+        assertRejected(reviewInReviewState(p -> p.setHeadCount(0)),
+                "error.project.validation.requiredCountPositive");
+    }
+
+    @Test
+    void confirm_開始日より前の終了日は400になる() {
+        assertRejected(reviewInReviewState(p -> {
+            p.setStartDate(java.time.LocalDate.of(2026, 12, 1));
+            p.setEndDate(java.time.LocalDate.of(2026, 1, 1));
+        }), "error.project.validation.dateRange");
+    }
 }
