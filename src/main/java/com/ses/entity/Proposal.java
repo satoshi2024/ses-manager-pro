@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import com.ses.common.base.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 
@@ -38,8 +39,9 @@ public class Proposal extends BaseEntity {
     /** ポジションID（staffing-capacity-planning。NULL=ポジション未紐付き） */
     private Long positionId;
 
-    /** 提案単価 */
+    /** 提案単価。t_proposal.proposed_unit_price は DECIMAL(10,0) のため桁あふれも500にせず400で返す（#527）。 */
     @PositiveOrZero(message = "提案単価は0以上で入力してください")
+    @Digits(integer = 10, fraction = 0, message = "error.proposal.validation.unitPriceDigits")
     private BigDecimal proposedUnitPrice;
 
     /**

@@ -89,6 +89,21 @@ class ProposalApiControllerTest {
                 .andExpect(jsonPath("$.code").value(200));
     }
 
+    // #527: 提案単価11桁は DB の DECIMAL(10,0) を超えるため、500でなく項目別メッセージ付き400で保存しない
+    @Test
+    @WithMockUser
+    void save_提案単価11桁は500でなく400() throws Exception {
+        java.util.Map<String, Object> body = java.util.Map.of("engineerId", 1, "projectId", 2,
+                "proposedUnitPrice", 99999999999L);
+        mockMvc.perform(post("/api/proposals").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("提案単価は10桁以内の整数で入力してください")));
+        org.mockito.Mockito.verify(proposalService, org.mockito.Mockito.never()).save(any());
+    }
+
     @Test
     @WithMockUser
     void kanban_重複チェックは200() throws Exception {
