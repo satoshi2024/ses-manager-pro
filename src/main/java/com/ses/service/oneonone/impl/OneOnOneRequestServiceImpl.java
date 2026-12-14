@@ -322,7 +322,8 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
     public OneOnOneDto cancel(Long id, String reason) {
         OneOnOneRequest request = require(id);
         assertManagementAction(request);
-        if (STATUS_DONE.equals(request.getStatus())) {
+        // 取消できるのは申請・日程確定のみ。実施済・取消済からの取消は不正な遷移として拒否する（#519）
+        if (!STATUS_REQUESTED.equals(request.getStatus()) && !STATUS_SCHEDULED.equals(request.getStatus())) {
             throw BusinessException.of(400, "error.oneOnOne.invalidTransition",
                     request.getStatus(), STATUS_CANCELLED);
         }

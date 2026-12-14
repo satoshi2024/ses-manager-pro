@@ -141,6 +141,35 @@ class OneOnOneSurveyFlowIntegrationTest {
     }
 
     @Test
+    void 取消済と実施済の1on1は管理側から再度取消できない() {
+        long engineerUser = insertUser("管理者");
+        long salesUser = insertUser("営業");
+        long orgId = createOrg();
+        long engineerId = createEngineer(orgId);
+        link(engineerId, engineerUser);
+        assignSales(engineerId, salesUser);
+
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto created = oneOnOneService.create(engineerId, salesUser,
+                List.of(LocalDate.now().plusDays(3)));
+
+        authenticate(salesUser, "営業");
+        assertEquals("取消", oneOnOneService.cancel(created.id(), null).status());
+        BusinessException again = assertThrows(BusinessException.class,
+                () -> oneOnOneService.cancel(created.id(), null));
+        assertEquals(400, again.getCode());
+        assertEquals("error.oneOnOne.invalidTransition", again.getMessageKey(),
+                "取消済からの取消は不正な遷移として拒否する（#519）");
+
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto second = oneOnOneService.create(engineerId, salesUser,
+                List.of(LocalDate.now().plusDays(3)));
+        authenticate(salesUser, "営業");
+        oneOnOneService.schedule(second.id(), LocalDate.now().plusDays(4));
+        assertEquals("取消", oneOnOneService.cancel(second.id(), null).status(), "日程確定は取消できる");
+    }
+
+    @Test
     void surveyは未回答を母数に含めず匿名閾値未満を非表示にする() {
         long engineerUserA = insertUser("管理者");
         long engineerUserB = insertUser("管理者");
