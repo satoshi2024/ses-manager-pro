@@ -45,6 +45,17 @@ class MailIngestionReviewQaTest {
                         "parseFloat($('#rv-minUnitPrice').val()) || null");
     }
 
+    @Test
+    void 案件取込レビューは原本種別を表示名にし再解析文言を現行の解析に合わせる_556() throws Exception {
+        String js = read("static/js/modules/project-ingestion.js");
+        assertThat(js)
+                .contains("sourceTypeLabel(job.sourceType)", "projectIngestion.source.paste",
+                        "projectIngestion.source.eml", "projectIngestion.reparseConfirm")
+                .doesNotContain("$('#rv-sourceType').text(job.sourceType)", "AIで再解析します");
+        assertThat(read("templates/project-ingestion/review.html"))
+                .doesNotContain("id=\"rv-sourceType\">PASTE<");
+    }
+
     static String read(String relative) throws Exception {
         return Files.readString(Paths.get("src/main/resources", relative), StandardCharsets.UTF_8);
     }

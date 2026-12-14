@@ -218,6 +218,12 @@
         });
     }
 
+    // 原本の種別は内部値（PASTE / EML）をそのまま出さず、一覧と同じ利用者向け文言にする（#556、BP取込の #299 と同じ）。
+    function sourceTypeLabel(sourceType) {
+        if (sourceType === 'EML') return SES.i18n.t('projectIngestion.source.eml', 'EMLファイル');
+        return SES.i18n.t('projectIngestion.source.paste', 'テキスト貼付');
+    }
+
     function populateForm(job) {
         let parsed = null;
         if (job.parsedJson) {
@@ -240,7 +246,7 @@
         $('#rv-reviewNote').val(job.reviewNote || '');
         
         $('#rv-rawText').val(job.rawText || '');
-        $('#rv-sourceType').text(job.sourceType);
+        $('#rv-sourceType').text(sourceTypeLabel(job.sourceType));
 
         if (parsed && parsed.warnings && parsed.warnings.length > 0) {
             $('#pi-warnings').text(parsed.warnings.join(' / ')).removeClass('d-none');
@@ -489,7 +495,8 @@
             });
 
             $('#btn-reparse').on('click', function () {
-                Swal.fire({ title: '再解析', text: 'AIで再解析します。編集中の内容は上書きされます。', icon: 'question',
+                Swal.fire({ title: '再解析', text: SES.i18n.t('projectIngestion.reparseConfirm',
+                    '原本テキストを読み直して再解析します。編集中の内容は上書きされます。'), icon: 'question',
                     showCancelButton: true, confirmButtonText: '再解析', cancelButtonText: 'キャンセル' })
                     .then(function (result) {
                         if (!result.isConfirmed) return;
