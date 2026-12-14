@@ -31,10 +31,10 @@ public class SysUser extends BaseEntity {
     private String tenantId;
 
     /**
-     * ユーザー名（ログインID）
+     * ユーザー名（ログインID）。検証メッセージはキーにし、汎用文言ではなく項目と条件を示す（#515）
      */
-    @NotBlank(message = "ユーザー名は必須です")
-    @Size(min = 4, max = 50, message = "ユーザー名は4〜50文字で入力してください")
+    @NotBlank(message = "error.user.validation.usernameRequired")
+    @Size(min = 4, max = 50, message = "error.user.validation.usernameLength")
     private String username;
 
     /**

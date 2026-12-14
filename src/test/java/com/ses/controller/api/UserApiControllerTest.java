@@ -152,7 +152,22 @@ class UserApiControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(body)))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400));
+                .andExpect(jsonPath("$.code").value(400))
+                // #515: 汎用の「入力内容に誤りがあります。」ではなく項目と条件を示す
+                .andExpect(jsonPath("$.message").value("ログインIDは4〜50文字で入力してください"));
+        verify(sysUserService, never()).createUser(any(), any());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void save_ユーザー名が長いと項目別の400() throws Exception {
+        Map<String, Object> body = Map.of("username", "qa14-" + "x".repeat(80), "role", "営業");
+        mockMvc.perform(post("/api/users").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("ログインIDは4〜50文字で入力してください"));
         verify(sysUserService, never()).createUser(any(), any());
     }
 

@@ -520,7 +520,7 @@
                         <input type="hidden" id="user-id">
                         <div class="mb-3">
                             <label class="form-label text-muted small"><th:block th:text="#{user.label.loginId}">ログインID</th:block> <span class="text-danger">*</span></label>
-                            <input type="text" id="user-username" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{user.placeholder.loginId}" required>
+                            <input type="text" id="user-username" class="form-control form-control-dark bg-secondary text-white border-dark" minlength="4" maxlength="50" th:placeholder="#{user.placeholder.loginId}" required>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" id="user-password-label" for="user-password"><th:block th:text="#{user.label.password}">パスワード</th:block> <span class="text-danger" id="user-password-required" th:if="${newUserPassword == 'REQUIRED'}">*</span></label>
