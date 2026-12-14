@@ -71,6 +71,21 @@ class OpportunityApiControllerReferenceValidationTest {
                 .andExpect(jsonPath("$.message").value("顧客が存在しないか、アクセス権限がありません"));
     }
 
+    @Test
+    @WithMockUser(roles = "管理者")
+    void update_負の単価は項目別メッセージの400で保存しない() throws Exception {
+        OpportunitySaveRequest request = request(1L, 2);
+        request.setUnitPrice(new java.math.BigDecimal("-1"));
+
+        mockMvc.perform(put("/api/crm/opportunities/10").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("想定単価は0以上で入力してください"));
+        org.mockito.Mockito.verify(opportunityService, org.mockito.Mockito.never()).updateBasic(any(), any());
+    }
+
     private OpportunitySaveRequest request(Long customerId, Integer version) {
         OpportunitySaveRequest request = new OpportunitySaveRequest();
         request.setCustomerId(customerId);

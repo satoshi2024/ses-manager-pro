@@ -1,5 +1,6 @@
 package com.ses.dto.crm;
 
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -14,18 +15,22 @@ import java.time.LocalDate;
 @Data
 public class OpportunitySaveRequest {
     private Long id;
-    @NotNull
+    @NotNull(message = "error.opportunity.validation.customerRequired")
     private Long customerId;
-    @NotBlank
-    @Size(max = 200)
+    @NotBlank(message = "error.opportunity.validation.titleRequired")
+    @Size(max = 200, message = "error.opportunity.validation.titleTooLong")
     private String title;
     private String expectedStartMonth;
+    @Min(value = 1, message = "error.opportunity.validation.durationMonthsMin")
     private Integer durationMonths;
+    @Min(value = 1, message = "error.opportunity.validation.requiredCountMin")
     private Integer requiredCount;
+    @DecimalMin(value = "0", message = "error.opportunity.validation.unitPriceNegative")
     private BigDecimal unitPrice;
+    @DecimalMin(value = "0", message = "error.opportunity.validation.expectedAmountNegative")
     private BigDecimal expectedAmount;
-    @Min(0)
-    @Max(100)
+    @Min(value = 0, message = "error.opportunity.probabilityInvalid")
+    @Max(value = 100, message = "error.opportunity.probabilityInvalid")
     private Integer probability;
     private String probabilityOverrideReason;
     private Long ownerUserId;
