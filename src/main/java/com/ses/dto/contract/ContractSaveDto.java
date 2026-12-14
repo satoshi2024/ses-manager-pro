@@ -5,6 +5,7 @@ import lombok.Getter;
 import lombok.Setter;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.groups.Default;
 import java.math.BigDecimal;
@@ -78,15 +79,22 @@ public class ContractSaveDto {
 
     @NotNull(message = "売上単価は必須です")
     @PositiveOrZero(message = "売上単価は0以上で入力してください")
+    // t_contract.selling_price は DECIMAL(10,0)。超える桁はDBで500になるため入力エラーにする（#534）。
+    @Digits(integer = 10, fraction = 0, message = "error.contract.validation.sellingPriceDigits")
     private BigDecimal sellingPrice;
 
     @NotNull(message = "原価は必須です")
     @PositiveOrZero(message = "原価は0以上で入力してください")
+    // t_contract.cost_price は DECIMAL(10,0)（#534）。
+    @Digits(integer = 10, fraction = 0, message = "error.contract.validation.costPriceDigits")
     private BigDecimal costPrice;
     /** 明示指定時のみ。NULLは要員既定原価部門へフォールバックする。 */
     private Long costCenterId;
 
+    /** t_contract.settlement_hours_min/max は DECIMAL(5,1)（#534）。 */
+    @Digits(integer = 4, fraction = 1, message = "error.contract.validation.settlementMinDigits")
     private BigDecimal settlementHoursMin;
+    @Digits(integer = 4, fraction = 1, message = "error.contract.validation.settlementMaxDigits")
     private BigDecimal settlementHoursMax;
     private String fractionRule;
     private Integer autoRenew;
