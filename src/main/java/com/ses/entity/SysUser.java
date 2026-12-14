@@ -43,9 +43,10 @@ public class SysUser extends BaseEntity {
     private String password;
 
     /**
-     * 実名（表示名）
+     * 実名（表示名）。sys_user.real_name VARCHAR(50)。超過は500ではなく項目別の入力エラーにする（#514）
      */
     @TableField("real_name")
+    @Size(max = 50, message = "error.user.validation.realNameTooLong")
     private String realName;
 
     /**
@@ -57,6 +58,7 @@ public class SysUser extends BaseEntity {
      * メールアドレス（空欄可。入力時は形式を検証し、項目別メッセージで400にする。#213）
      */
     @Email(message = "error.user.email.invalid")
+    @Size(max = 100, message = "error.user.validation.emailTooLong")
     private String email;
 
     /**

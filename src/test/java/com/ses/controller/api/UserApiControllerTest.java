@@ -158,6 +158,22 @@ class UserApiControllerTest {
 
     @Test
     @WithMockUser(roles = "管理者")
+    void save_氏名とメールアドレスが列長を超えると500ではなく項目別の400() throws Exception {
+        // #514: sys_user.real_name VARCHAR(50) / email VARCHAR(100) の桁あふれをDBまで流さない
+        Map<String, Object> body = Map.of("username", "qa14-u2", "realName", "QA14-" + "あ".repeat(46),
+                "role", "要員", "email", "a".repeat(89) + "@example.com");
+        mockMvc.perform(post("/api/users").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("氏名は50文字以内で入力してください")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("メールアドレスは100文字以内で入力してください")));
+        verify(sysUserService, never()).createUser(any(), any());
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
     void save_弱いパスワードは業務エラー() throws Exception {
         // Bean Validationの@Size等ではなくサービス側ポリシー違反を想定
         doThrow(BusinessException.of(400, "error.user.passwordPolicy"))

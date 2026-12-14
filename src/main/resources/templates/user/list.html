@@ -531,7 +531,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{user.table.name}">氏名</label>
-                            <input type="text" id="user-realName" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{user.placeholder.name}">
+                            <input type="text" id="user-realName" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="50" th:placeholder="#{user.placeholder.name}">
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{user.label.role}">ロール</label>
@@ -546,7 +546,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{user.table.email}">メールアドレス</label>
-                            <input type="email" id="user-email" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{user.placeholder.email}">
+                            <input type="email" id="user-email" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{user.placeholder.email}">
                         </div>
                     </form>
                 </div>
