@@ -303,7 +303,9 @@ function createReportTemplate() {
             $('#report-template-form')[0].reset();
             Toast.success(SES.i18n.t('managementReport.templateCreated', 'テンプレートを作成しました。版を作成して公開してください。'));
             loadReportTemplates();
-        }
+        },
+        // 入力エラー（400）は項目が分かるサーバの文言を表示する（#553）
+        error: function (xhr) { Toast.error(reportFailureMessage(xhr, SES.i18n.t('managementReport.templateCreateFailed', 'テンプレートの作成に失敗しました。'))); }
     });
 }
 
