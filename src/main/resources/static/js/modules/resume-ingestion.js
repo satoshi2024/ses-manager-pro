@@ -6,6 +6,26 @@
     'use strict';
 
     const IS_REVIEW_PAGE = typeof JOB_ID !== 'undefined' && JOB_ID != null;
+
+    /** 表示言語の文言（#549）。args を渡すときは {0} 等へ差し込む。辞書に無いときは日本語の既定文言を使う。 */
+    function t(key, fallback, args) {
+        return args ? SES.i18n.t(key, args, fallback) : SES.i18n.t(key, fallback);
+    }
+
+    /** 取込ステータス（DB値は日本語のまま）の表示名。 */
+    const STATUS_LABEL_KEYS = {
+        '取込待ち': 'resumeIngestion.status.pending',
+        '抽出中': 'resumeIngestion.status.parsing',
+        '要確認': 'resumeIngestion.status.review',
+        '確定済': 'resumeIngestion.status.done',
+        '却下': 'resumeIngestion.status.rejected',
+        '失敗': 'resumeIngestion.status.failed'
+    };
+
+    function statusLabel(status) {
+        return Object.prototype.hasOwnProperty.call(STATUS_LABEL_KEYS, status)
+            ? t(STATUS_LABEL_KEYS[status], status) : (status || '');
+    }
     let currentPage = 1;
     let hasInProgress = false;
 
@@ -20,7 +40,7 @@
             data: { current: currentPage, size: 10, status: status },
             success: function (res) {
                 if (res.code !== 200) {
-                    Toast.error(res.message || '取得に失敗しました。');
+                    Toast.error(res.message || t('resumeIngestion.js.loadFailed', '取得に失敗しました。'));
                     return;
                 }
                 renderTable(res.data.records);
@@ -37,7 +57,7 @@
         tbody.empty();
         hasInProgress = Array.isArray(rows) && rows.some(r => r.status === '取込待ち' || r.status === '抽出中');
         if (!rows || rows.length === 0) {
-            tbody.append(`<tr><td colspan="4" class="text-center text-muted py-4">データがありません。</td></tr>`);
+            tbody.append(`<tr><td colspan="4" class="text-center text-muted py-4">${SES.escapeHtml(t('common.noData', 'データがありません'))}</td></tr>`);
             return;
         }
         rows.forEach(function (row) {
@@ -48,12 +68,12 @@
             tbody.append(`
                 <tr>
                     <td class="ps-4">${SES.escapeHtml(row.originalFileName || '-')}</td>
-                    <td><span class="badge ${badgeClass}">${SES.escapeHtml(row.status)}</span>${errorDetail}</td>
+                    <td><span class="badge ${badgeClass}">${SES.escapeHtml(statusLabel(row.status))}</span>${errorDetail}</td>
                     <td class="text-nowrap">${row.createdAt ? SES.escapeHtml(String(row.createdAt).replace('T', ' ').substring(0, 16)) : '-'}</td>
                     <td class="text-end pe-4">
-<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">レビュー</a>` : ''}
-                        ${(row.status === '失敗' || (row.status === '抽出中' && isStaleParsing(row))) ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">再解析</button>` : ''}
-                        ${row.status === '確定済' && row.convertedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.convertedEngineerId)}" class="btn btn-sm btn-outline-success text-nowrap">要員詳細</a>` : ''}
+<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">${SES.escapeHtml(t('resumeIngestion.js.action.review', 'レビュー'))}</a>` : ''}
+                        ${(row.status === '失敗' || (row.status === '抽出中' && isStaleParsing(row))) ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">${SES.escapeHtml(t('resumeIngestion.reparse', '再解析'))}</button>` : ''}
+                        ${row.status === '確定済' && row.convertedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.convertedEngineerId)}" class="btn btn-sm btn-outline-success text-nowrap">${SES.escapeHtml(t('resumeIngestion.js.action.engineerDetail', '要員詳細'))}</a>` : ''}
                     </div>
 </td>
                 </tr>
@@ -75,8 +95,9 @@
         const size = pageData.size || 10;
         const current = pageData.current || 1;
         const pages = Math.ceil(total / size);
-        if (pages <= 1) { container.append(`<small class="text-muted">全${total}件</small>`); return; }
-        let nav = `<small class="text-muted">全${total}件</small><nav><ul class="pagination pagination-sm mb-0">`;
+        const totalLabel = SES.escapeHtml(t('common.page.totalCount', '全 {0} 件', [total]));
+        if (pages <= 1) { container.append(`<small class="text-muted">${totalLabel}</small>`); return; }
+        let nav = `<small class="text-muted">${totalLabel}</small><nav><ul class="pagination pagination-sm mb-0">`;
         for (let i = 1; i <= Math.min(pages, 10); i++) {
             nav += `<li class="page-item${i === current ? ' active' : ''}"><a class="page-link" href="#" onclick="${callback.name}(${i});return false;">${i}</a></li>`;
         }
@@ -103,10 +124,10 @@
             headers: SES.csrf.header(),
             success: function (res) {
                 if (res.code === 200) {
-                    Toast.success('再解析を開始しました。');
+                    Toast.success(t('resumeIngestion.js.reparseStarted', '再解析を開始しました。'));
                     loadList(currentPage);
                 } else {
-                    Toast.error(res.message || '失敗しました。');
+                    Toast.error(res.message || t('resumeIngestion.js.failed', '失敗しました。'));
                 }
             }
         });
@@ -114,7 +135,7 @@
 
     function uploadFile() {
         const file = document.getElementById('resumeFile').files[0];
-        if (!file) { Toast.error('ファイルを選択してください。'); return; }
+        if (!file) { Toast.error(t('resumeIngestion.js.selectFile', 'ファイルを選択してください。')); return; }
         const fd = new FormData();
         fd.append('file', file);
         
@@ -124,7 +145,7 @@
             fd.append('candidateId', candidateId);
         }
 
-        $('#btn-do-upload').prop('disabled', true).text('アップロード中...');
+        $('#btn-do-upload').prop('disabled', true).text(t('resumeIngestion.js.uploading', 'アップロード中...'));
         $.ajax({
             url: '/api/resume-ingestions',
             method: 'POST',
@@ -135,18 +156,18 @@
             success: function (res) {
                 if (res.code === 200) {
                     bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
-                    Toast.success('アップロードしました。解析中...');
+                    Toast.success(t('resumeIngestion.js.uploaded', 'アップロードしました。解析中...'));
                     loadList(1);
                 } else {
-                    Toast.error(res.message || 'アップロードに失敗しました。');
+                    Toast.error(res.message || t('resumeIngestion.js.uploadFailed', 'アップロードに失敗しました。'));
                 }
             },
             error: function (xhr) {
                 const msg = xhr && xhr.responseJSON && xhr.responseJSON.message;
-                Toast.error(msg || 'アップロードに失敗しました。');
+                Toast.error(msg || t('resumeIngestion.js.uploadFailed', 'アップロードに失敗しました。'));
             },
             complete: function () {
-                $('#btn-do-upload').prop('disabled', false).text('アップロード');
+                $('#btn-do-upload').prop('disabled', false).text(t('resumeIngestion.upload', 'アップロード'));
             }
         });
     }
@@ -173,17 +194,41 @@
      *  INFERRED  : 推定して入れた。確認するまで確定できない
      *  CORRECTED : 補正して入れた（スキル名など）。確認するまで確定できない
      * ---------------------------------------------------------------- */
+    // 項目名の表示（[辞書のkey, 辞書に無いときの既定文言]）。表示は fieldLabel() で表示言語に合わせる（#549）
     const FIELD_LABELS = {
-        fullName: '氏名', fullNameKana: 'フリガナ', gender: '性別', birthDate: '生年月日', nationality: '国籍',
-        nearestStation: '最寄駅', prefecture: '都道府県', railwayCompany: '路線', experienceYears: '経験年数',
-        japaneseLevel: '日本語', expectedUnitPrice: '希望単価', availableDate: '稼働可能日', resumeSummary: '自己PR',
-        name: 'スキル名', proficiency: 'レベル', periodFrom: '開始', periodTo: '終了', projectName: 'プロジェクト名',
-        clientIndustry: '業種', role: '役割', techStack: '技術スタック', teamSize: '人数', description: '業務内容'
+        fullName: ['resumeIngestion.js.field.fullName', '氏名'],
+        fullNameKana: ['resumeIngestion.js.field.fullNameKana', 'フリガナ'],
+        gender: ['resumeIngestion.js.field.gender', '性別'],
+        birthDate: ['resumeIngestion.js.field.birthDate', '生年月日'],
+        nationality: ['resumeIngestion.js.field.nationality', '国籍'],
+        nearestStation: ['resumeIngestion.js.field.nearestStation', '最寄駅'],
+        prefecture: ['resumeIngestion.js.field.prefecture', '都道府県'],
+        railwayCompany: ['resumeIngestion.js.field.railwayCompany', '路線'],
+        experienceYears: ['resumeIngestion.js.field.experienceYears', '経験年数'],
+        japaneseLevel: ['resumeIngestion.js.field.japaneseLevel', '日本語'],
+        expectedUnitPrice: ['resumeIngestion.js.field.expectedUnitPrice', '希望単価'],
+        availableDate: ['resumeIngestion.js.field.availableDate', '稼働可能日'],
+        resumeSummary: ['resumeIngestion.js.field.resumeSummary', '自己PR'],
+        name: ['resumeIngestion.js.field.name', 'スキル名'],
+        proficiency: ['resumeIngestion.js.field.proficiency', 'レベル'],
+        periodFrom: ['resumeIngestion.js.field.periodFrom', '開始'],
+        periodTo: ['resumeIngestion.js.field.periodTo', '終了'],
+        projectName: ['resumeIngestion.js.field.projectName', 'プロジェクト名'],
+        clientIndustry: ['resumeIngestion.js.field.clientIndustry', '業種'],
+        role: ['resumeIngestion.js.field.role', '役割'],
+        techStack: ['resumeIngestion.js.field.techStack', '技術スタック'],
+        teamSize: ['resumeIngestion.js.field.teamSize', '人数'],
+        description: ['resumeIngestion.js.field.description', '業務内容']
     };
+    function fieldLabel(field) {
+        return Object.prototype.hasOwnProperty.call(FIELD_LABELS, field)
+            ? t(FIELD_LABELS[field][0], FIELD_LABELS[field][1]) : field;
+    }
+
     const STATUS_BADGE = {
-        UNREAD: ['未読取', 'bg-secondary'],
-        INFERRED: ['推定', 'bg-warning text-dark'],
-        CORRECTED: ['補正', 'bg-info text-dark']
+        UNREAD: ['resumeIngestion.js.note.unread', '未読取', 'bg-secondary'],
+        INFERRED: ['resumeIngestion.js.note.inferred', '推定', 'bg-warning text-dark'],
+        CORRECTED: ['resumeIngestion.js.note.corrected', '補正', 'bg-info text-dark']
     };
     const SKILL_INPUTS = { name: '.skill-name', proficiency: '.skill-prof', experienceYears: '.skill-years' };
     const CAREER_INPUTS = {
@@ -209,19 +254,18 @@
      */
     function noteElement(note, $input, showLabel) {
         // status / field は解析結果由来の文字列。自前の表にある値だけを引く
-        const badge = Object.prototype.hasOwnProperty.call(STATUS_BADGE, note.status)
-            ? STATUS_BADGE[note.status] : [note.status, 'bg-secondary'];
+        const badgeDef = Object.prototype.hasOwnProperty.call(STATUS_BADGE, note.status) ? STATUS_BADGE[note.status] : null;
+        const badge = badgeDef ? [t(badgeDef[0], badgeDef[1]), badgeDef[2]] : [note.status, 'bg-secondary'];
         const infoOnly = isInfoNote(note);
         const $el = $('<div class="ri-note small mt-1 p-2 rounded border"></div>')
             .addClass(needsCheck(note) ? 'border-warning' : 'border-secondary');
         const $head = $('<div></div>');
         if (infoOnly) {
-            $head.append($('<span class="badge bg-secondary me-1"></span>').text('参考'));
+            $head.append($('<span class="badge bg-secondary me-1"></span>').text(t('resumeIngestion.js.note.info', '参考')));
         }
         $head.append($('<span class="badge me-1"></span>').addClass(badge[1]).text(badge[0]));
         if (showLabel) {
-            const label = Object.prototype.hasOwnProperty.call(FIELD_LABELS, note.field)
-                ? FIELD_LABELS[note.field] : note.field;
+            const label = fieldLabel(note.field);
             $head.append($('<span class="fw-bold me-1"></span>').text(label));
         }
         $head.append($('<span class="text-light"></span>').text(note.message || ''));
@@ -229,11 +273,12 @@
         if (note.raw || note.source) {
             const $raw = $('<div class="text-muted"></div>');
             if (note.raw) {
-                $raw.append(document.createTextNode('原文「')).append($('<span class="text-light"></span>').text(note.raw))
-                    .append(document.createTextNode('」'));
+                $raw.append(document.createTextNode(t('resumeIngestion.js.note.rawOpen', '原文「')))
+                    .append($('<span class="text-light"></span>').text(note.raw))
+                    .append(document.createTextNode(t('resumeIngestion.js.note.rawClose', '」')));
             }
             if (note.source) {
-                $raw.append(document.createTextNode('（' + note.source + '）'));
+                $raw.append(document.createTextNode(t('resumeIngestion.js.note.source', '（{0}）', [note.source])));
             }
             $el.append($raw);
         }
@@ -242,7 +287,7 @@
             const $chk = $('<input type="checkbox" class="form-check-input ri-note-check">').attr('id', id)
                 .prop('checked', note.confirmed === true);
             const $wrap = $('<div class="form-check mt-1 mb-0"></div>').append($chk)
-                .append($('<label class="form-check-label"></label>').attr('for', id).text('確認しました'));
+                .append($('<label class="form-check-label"></label>').attr('for', id).text(t('resumeIngestion.js.note.checked', '確認しました')));
             $el.append($wrap);
             $chk.on('change', function () {
                 note.confirmed = this.checked;
@@ -262,7 +307,8 @@
             }
             markInput($input, note);
         } else if (note.status === 'UNREAD' && note.raw && $input && $input.is('input[type=text], textarea')) {
-            const $use = $('<button type="button" class="btn btn-sm btn-outline-secondary mt-1">原文を入れる</button>');
+            const $use = $('<button type="button" class="btn btn-sm btn-outline-secondary mt-1"></button>')
+                .text(t('resumeIngestion.js.note.useRaw', '原文を入れる'));
             $use.on('click', function () { $input.val(note.raw).trigger('change'); });
             $el.append($use);
         }
@@ -283,14 +329,14 @@
         if (hasUnchecked || onlyCheck) {
             $btn.removeClass('d-none');
         } else {
-            $btn.addClass('d-none').removeClass('active').data('onlyCheck', false).text('要確認のみ');
+            $btn.addClass('d-none').removeClass('active').data('onlyCheck', false).text(t('resumeIngestion.js.filter.onlyCheck', '要確認のみ'));
             $(rowSelector).removeClass('d-none');
         }
     }
 
     function resetFilter($btn, rowSelector) {
         if ($btn.data('onlyCheck')) {
-            $btn.removeClass('active').data('onlyCheck', false).text('要確認のみ');
+            $btn.removeClass('active').data('onlyCheck', false).text(t('resumeIngestion.js.filter.onlyCheck', '要確認のみ'));
             $(rowSelector).removeClass('d-none');
         }
     }
@@ -335,10 +381,11 @@
         const $hint = $('#ri-confirm-hint');
         if (hasBlockers) {
             const reasons = [];
-            if (missingFullName) reasons.push('氏名を入力');
-            if (missingEmploymentType) reasons.push('雇用形態を選択');
-            if (open > 0) reasons.push('要確認 ' + open + ' 件を確認');
-            $hint.text('確定するには: ' + reasons.join('・')).removeClass('d-none');
+            if (missingFullName) reasons.push(t('resumeIngestion.js.hint.enterName', '氏名を入力'));
+            if (missingEmploymentType) reasons.push(t('resumeIngestion.js.hint.selectEmploymentType', '雇用形態を選択'));
+            if (open > 0) reasons.push(t('resumeIngestion.js.hint.checkNotes', '要確認 {0} 件を確認', [open]));
+            $hint.text(t('resumeIngestion.js.hint.toConfirm', '確定するには: {0}',
+                [reasons.join(t('resumeIngestion.js.hint.separator', '・'))])).removeClass('d-none');
         } else {
             $hint.addClass('d-none').empty();
         }
@@ -354,17 +401,19 @@
             .addClass(hasBlockers ? 'alert-warning' : 'alert-info');
 
         if (hasBlockers) {
-            const $title = $('<div class="fw-bold mb-1">確定の前に必要なこと</div>');
+            const $title = $('<div class="fw-bold mb-1"></div>').text(t('resumeIngestion.js.summary.title', '確定の前に必要なこと'));
             const $ul = $('<ul class="mb-1 ps-3"></ul>');
             if (missingFullName) {
-                const $a = $('<a href="#" class="alert-link">氏名が未入力です（入力欄へ移動）</a>').on('click', function (e) {
+                const $a = $('<a href="#" class="alert-link"></a>')
+                    .text(t('resumeIngestion.js.summary.missingName', '氏名が未入力です（入力欄へ移動）')).on('click', function (e) {
                     e.preventDefault();
                     $('#rv-fullName').trigger('focus')[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
                 });
                 $ul.append($('<li></li>').append($a));
             }
             if (missingEmploymentType) {
-                const $a = $('<a href="#" class="alert-link">雇用形態が未選択です（選択欄へ移動）</a>').on('click', function (e) {
+                const $a = $('<a href="#" class="alert-link"></a>')
+                    .text(t('resumeIngestion.js.summary.missingEmploymentType', '雇用形態が未選択です（選択欄へ移動）')).on('click', function (e) {
                     e.preventDefault();
                     $('#rv-employmentType').trigger('focus')[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
                 });
@@ -372,7 +421,7 @@
             }
             if (open > 0) {
                 const $a = $('<a href="#" class="alert-link"></a>')
-                    .text('確認が必要な推定・補正が ' + open + ' 件あります（先頭へ移動）')
+                    .text(t('resumeIngestion.js.summary.openNotes', '確認が必要な推定・補正が {0} 件あります（先頭へ移動）', [open]))
                     .on('click', function (e) {
                         e.preventDefault();
                         const $first = $('.ri-note-check').filter(function () { return !this.checked; }).first();
@@ -385,10 +434,10 @@
             $box.append($title).append($ul);
         }
         if (unread > 0) {
-            $box.append($('<div class="small"></div>').text('読み取れずに空欄にした項目が ' + unread + ' 件あります。原文を見て入力してください。'));
+            $box.append($('<div class="small"></div>').text(t('resumeIngestion.js.summary.unread', '読み取れずに空欄にした項目が {0} 件あります。原文を見て入力してください。', [unread])));
         }
         if (infoCount > 0) {
-            $box.append($('<div class="small"></div>').text('参考（自動推定・表記寄せ）が ' + infoCount + ' 件あります（確認チェック不要）。'));
+            $box.append($('<div class="small"></div>').text(t('resumeIngestion.js.summary.info', '参考（自動推定・表記寄せ）が {0} 件あります（確認チェック不要）。', [infoCount])));
         }
     }
 
@@ -427,7 +476,8 @@
             }
         });
         if (infoNotes.length > 0) {
-            const $details = $('<details class="mt-1"><summary class="small text-muted" style="cursor:pointer;">参考注記 (' + infoNotes.length + '件)</summary></details>');
+            const $details = $('<details class="mt-1"><summary class="small text-muted" style="cursor:pointer;"></summary></details>');
+            $details.children('summary').text(t('resumeIngestion.js.note.infoSummary', '参考注記 ({0}件)', [infoNotes.length]));
             infoNotes.forEach(function (item) {
                 $details.append(noteElement(item.note, item.$input, true));
             });
@@ -488,15 +538,15 @@
         const $row = $(`
             <div class="mb-2 pb-2 border-bottom border-dark skill-row" data-index="${index != null ? index : ''}">
                 <div class="d-flex gap-2 align-items-center">
-                    <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light skill-name" maxlength="100" value="${SES.escapeHtml(s.name || '')}" placeholder="スキル名">
+                    <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light skill-name" maxlength="100" value="${SES.escapeHtml(s.name || '')}" placeholder="${SES.escapeHtml(fieldLabel('name'))}">
                     <select class="form-select form-select-sm bg-dark border-secondary text-light skill-prof" style="max-width:110px;">
-                        <option value="">レベル</option>
-                        <option value="初級"${s.proficiency === '初級' ? ' selected' : ''}>初級</option>
-                        <option value="中級"${s.proficiency === '中級' ? ' selected' : ''}>中級</option>
-                        <option value="上級"${s.proficiency === '上級' ? ' selected' : ''}>上級</option>
+                        <option value="">${SES.escapeHtml(fieldLabel('proficiency'))}</option>
+                        <option value="初級"${s.proficiency === '初級' ? ' selected' : ''}>${SES.escapeHtml(t('enum.proficiency.beginner', '初級'))}</option>
+                        <option value="中級"${s.proficiency === '中級' ? ' selected' : ''}>${SES.escapeHtml(t('enum.proficiency.intermediate', '中級'))}</option>
+                        <option value="上級"${s.proficiency === '上級' ? ' selected' : ''}>${SES.escapeHtml(t('enum.proficiency.advanced', '上級'))}</option>
                     </select>
-                    <input type="number" class="form-control form-control-sm bg-dark border-secondary text-light skill-years" value="${s.experienceYears || ''}" min="0" style="max-width:80px;" placeholder="年数">
-                    <button type="button" class="btn btn-sm btn-outline-danger text-nowrap" onclick="$(this).closest('.skill-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">削除</button>
+                    <input type="number" class="form-control form-control-sm bg-dark border-secondary text-light skill-years" value="${s.experienceYears || ''}" min="0" style="max-width:80px;" placeholder="${SES.escapeHtml(t('resumeIngestion.js.skill.years', '年数'))}">
+                    <button type="button" class="btn btn-sm btn-outline-danger text-nowrap" onclick="$(this).closest('.skill-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">${SES.escapeHtml(t('resumeIngestion.js.skill.delete', '削除'))}</button>
                 </div>
                 <div class="ri-notes"></div>
             </div>
@@ -520,18 +570,18 @@
                 <div class="card-body p-3">
                     <div class="ri-notes mb-2"></div>
                     <div class="row g-2 mb-2">
-                        <div class="col-6"><label class="small text-muted">開始</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-from" value="${career.periodFrom || ''}"></div>
-                        <div class="col-6"><label class="small text-muted">終了</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-to" value="${career.periodTo || ''}"></div>
+                        <div class="col-6"><label class="small text-muted">${SES.escapeHtml(fieldLabel('periodFrom'))}</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-from" value="${career.periodFrom || ''}"></div>
+                        <div class="col-6"><label class="small text-muted">${SES.escapeHtml(fieldLabel('periodTo'))}</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-to" value="${career.periodTo || ''}"></div>
                     </div>
-                    <div class="mb-2"><label class="small text-muted">プロジェクト名</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-project" maxlength="200" value="${SES.escapeHtml(career.projectName || '')}"></div>
+                    <div class="mb-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('projectName'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-project" maxlength="200" value="${SES.escapeHtml(career.projectName || '')}"></div>
                     <div class="row g-2 mb-2">
-                        <div class="col-5"><label class="small text-muted">業種</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry" maxlength="100" value="${SES.escapeHtml(career.clientIndustry || '')}"></div>
-                        <div class="col-4"><label class="small text-muted">役割</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" maxlength="100" value="${SES.escapeHtml(career.role || '')}"></div>
-                        <div class="col-3"><label class="small text-muted">人数</label><input type="number" min="0" class="form-control form-control-sm bg-dark border-secondary text-light career-team" value="${career.teamSize || ''}"></div>
+                        <div class="col-5"><label class="small text-muted">${SES.escapeHtml(fieldLabel('clientIndustry'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry" maxlength="100" value="${SES.escapeHtml(career.clientIndustry || '')}"></div>
+                        <div class="col-4"><label class="small text-muted">${SES.escapeHtml(fieldLabel('role'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" maxlength="100" value="${SES.escapeHtml(career.role || '')}"></div>
+                        <div class="col-3"><label class="small text-muted">${SES.escapeHtml(fieldLabel('teamSize'))}</label><input type="number" min="0" class="form-control form-control-sm bg-dark border-secondary text-light career-team" value="${career.teamSize || ''}"></div>
                     </div>
-                    <div class="mb-2"><label class="small text-muted">技術スタック</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" maxlength="500" value="${SES.escapeHtml(career.techStack || '')}"></div>
-                    <div class="mb-2"><label class="small text-muted">業務内容</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(career.description || '')}</textarea></div>
-                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">経歴削除</button>
+                    <div class="mb-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('techStack'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" maxlength="500" value="${SES.escapeHtml(career.techStack || '')}"></div>
+                    <div class="mb-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('description'))}</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(career.description || '')}</textarea></div>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">${SES.escapeHtml(t('resumeIngestion.js.career.delete', '経歴削除'))}</button>
                 </div>
             </div>
         `);
@@ -621,7 +671,8 @@
                 $btn.on('click', function () {
                     const onlyCheck = !$(this).data('onlyCheck');
                     $(this).data('onlyCheck', onlyCheck).toggleClass('active', onlyCheck)
-                        .text(onlyCheck ? 'すべて表示' : '要確認のみ');
+                        .text(onlyCheck ? t('resumeIngestion.js.filter.showAll', 'すべて表示')
+                            : t('resumeIngestion.js.filter.onlyCheck', '要確認のみ'));
                     $(rowSelector).each(function () {
                         const hasUnchecked = $(this).find('.ri-note-check:not(:checked)').length > 0;
                         $(this).toggleClass('d-none', onlyCheck && !hasUnchecked);
@@ -655,20 +706,22 @@
                     data: JSON.stringify(data),
                     headers: SES.csrf.header(),
                     success: function (res) {
-                        if (res.code === 200) Toast.success('中間保存しました。');
+                        if (res.code === 200) Toast.success(t('resumeIngestion.js.saved', '中間保存しました。'));
                         else Toast.error(res.message);
                     },
                     error: function (xhr) {
                         const msg = xhr && xhr.responseJSON && xhr.responseJSON.message;
-                        Toast.error(msg || '中間保存に失敗しました。');
+                        Toast.error(msg || t('resumeIngestion.js.saveFailed', '中間保存に失敗しました。'));
                     }
                 });
             });
 
             $('#btn-reparse').on('click', function () {
-                const confirmText = $(this).data('confirmText') || 'スキルシートを読み直して再解析します。編集中の内容は上書きされます。';
-                Swal.fire({ title: '再解析', text: confirmText, icon: 'question',
-                    showCancelButton: true, confirmButtonText: '再解析', cancelButtonText: 'キャンセル' })
+                const confirmText = $(this).data('confirmText')
+                    || t('resumeIngestion.reparseConfirm', 'スキルシートを読み直して再解析します。編集中の内容は上書きされます。');
+                Swal.fire({ title: t('resumeIngestion.reparse', '再解析'), text: confirmText, icon: 'question',
+                    showCancelButton: true, confirmButtonText: t('resumeIngestion.reparse', '再解析'),
+                    cancelButtonText: t('common.btn.cancel', 'キャンセル') })
                     .then(function (result) {
                         if (!result.isConfirmed) return;
                         $.ajax({
@@ -676,7 +729,7 @@
                             method: 'POST',
                             headers: SES.csrf.header(),
                             success: function (res) {
-                                if (res.code === 200) { Toast.success('再解析を開始しました。'); setTimeout(() => location.reload(), 3000); }
+                                if (res.code === 200) { Toast.success(t('resumeIngestion.js.reparseStarted', '再解析を開始しました。')); setTimeout(() => location.reload(), 3000); }
                                 else Toast.error(res.message);
                             }
                         });
@@ -684,8 +737,10 @@
             });
 
             $('#btn-reject').on('click', function () {
-                Swal.fire({ title: '却下', input: 'text', inputLabel: '却下理由', showCancelButton: true,
-                    confirmButtonText: '却下', cancelButtonText: 'キャンセル', confirmButtonColor: '#dc3545' })
+                Swal.fire({ title: t('resumeIngestion.reject', '却下'), input: 'text',
+                    inputLabel: t('resumeIngestion.js.rejectReason', '却下理由'), showCancelButton: true,
+                    confirmButtonText: t('resumeIngestion.reject', '却下'), cancelButtonText: t('common.btn.cancel', 'キャンセル'),
+                    confirmButtonColor: '#dc3545' })
                     .then(function (result) {
                         if (!result.isConfirmed) return;
                         $.ajax({
@@ -695,7 +750,7 @@
                             data: JSON.stringify({ reason: result.value || '' }),
                             headers: SES.csrf.header(),
                             success: function (res) {
-                                if (res.code === 200) { Toast.success('却下しました。'); setTimeout(() => location.href = '/resume-ingestion', 1500); }
+                                if (res.code === 200) { Toast.success(t('resumeIngestion.js.rejected', '却下しました。')); setTimeout(() => location.href = '/resume-ingestion', 1500); }
                                 else Toast.error(res.message);
                             }
                         });
@@ -714,12 +769,12 @@
                     if (!firstInvalid) firstInvalid = $('#rv-employmentType');
                 }
                 if (!data.engineer.fullName) {
-                    Toast.error('氏名は必須です。');
+                    Toast.error(t('resumeIngestion.js.nameRequired', '氏名は必須です。'));
                     firstInvalid.trigger('focus');
                     return;
                 }
                 if (!data.engineer.employmentType) {
-                    Toast.error('雇用形態を選んでください。');
+                    Toast.error(t('resumeIngestion.js.employmentTypeRequired', '雇用形態を選んでください。'));
                     firstInvalid.trigger('focus');
                     return;
                 }
@@ -729,18 +784,20 @@
                 });
                 if ($badNumber.length > 0) {
                     $badNumber.addClass('border-danger').one('input', function () { $(this).removeClass('border-danger'); });
-                    Toast.error('経験年数・希望単価・人数は0以上の整数で入力してください。');
+                    Toast.error(t('resumeIngestion.js.numberInvalid', '経験年数・希望単価・人数は0以上の整数で入力してください。'));
                     $badNumber.first()[0].reportValidity();
                     return;
                 }
                 const $open = $('.ri-note-check').filter(function () { return !this.checked; });
                 if ($open.length > 0) {
-                    Toast.error('推定・補正した値のうち、まだ確認していないものが ' + $open.length + ' 件あります。');
+                    Toast.error(t('resumeIngestion.js.openNotes', '推定・補正した値のうち、まだ確認していないものが {0} 件あります。', [$open.length]));
                     $open.first().closest('.ri-note')[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
                     return;
                 }
-                Swal.fire({ title: '確定', text: '要員・スキル・経歴を登録します。よろしいですか？', icon: 'info',
-                    showCancelButton: true, confirmButtonText: '確定', cancelButtonText: 'キャンセル' })
+                Swal.fire({ title: t('resumeIngestion.js.confirmTitle', '確定'),
+                    text: t('resumeIngestion.js.confirmText', '要員・スキル・経歴を登録します。よろしいですか？'), icon: 'info',
+                    showCancelButton: true, confirmButtonText: t('resumeIngestion.js.confirmTitle', '確定'),
+                    cancelButtonText: t('common.btn.cancel', 'キャンセル') })
                     .then(function (result) {
                         if (!result.isConfirmed) return;
                         $.ajax({
@@ -751,16 +808,16 @@
                             headers: SES.csrf.header(),
                             success: function (res) {
                                 if (res.code === 200) {
-                                    Toast.success('確定しました。要員画面へ移動します。');
+                                    Toast.success(t('resumeIngestion.js.confirmed', '確定しました。要員画面へ移動します。'));
                                     setTimeout(() => location.href = '/engineer/detail?id=' + encodeURIComponent(res.data), 2000);
                                 } else {
-                                    Toast.error(res.message || '確定に失敗しました。');
+                                    Toast.error(res.message || t('resumeIngestion.js.confirmFailed', '確定に失敗しました。'));
                                 }
                             },
                             error: function (xhr) {
                                 // 入力エラー（400）等は項目が分かるサーバの文言をそのまま案内する（#546）
                                 const msg = xhr && xhr.responseJSON && xhr.responseJSON.message;
-                                Toast.error(msg || '確定に失敗しました。');
+                                Toast.error(msg || t('resumeIngestion.js.confirmFailed', '確定に失敗しました。'));
                             }
                         });
                     });

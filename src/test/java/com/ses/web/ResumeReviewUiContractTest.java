@@ -93,4 +93,38 @@ class ResumeReviewUiContractTest {
                 .contains("requiresConfirmation !== false")
                 .contains("'参考'");
     }
+
+    @Test
+    void 一覧とレビュー画面のJS文言は表示言語の辞書を通す() throws IOException {
+        // #549: ?lang=en でステータス・ボタン・注記・スキル/経歴ラベルが日本語のまま残らない
+        String js = read("static/js/modules/resume-ingestion.js");
+        String html = read("templates/resume-ingestion/review.html");
+
+        assertThat(js).contains("SES.escapeHtml(statusLabel(row.status))")
+                .contains("'common.page.totalCount'")
+                .contains("fieldLabel('projectName')")
+                .doesNotContain("全${total}件")
+                .doesNotContain("SES.escapeHtml(row.status)")
+                .doesNotContain("<label class=\"small text-muted\">プロジェクト名</label>");
+        assertThat(html).contains("th:text=\"#{resumeIngestion.js.filter.onlyCheck}\"");
+
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("'(resumeIngestion\\.js\\.[A-Za-z.]+[A-Za-z])'").matcher(js);
+        java.util.Set<String> keys = new java.util.TreeSet<>();
+        while (m.find()) {
+            keys.add(m.group(1));
+        }
+        for (String field : new String[] {"fullName", "name", "proficiency", "periodFrom", "periodTo", "projectName",
+                "clientIndustry", "role", "techStack", "teamSize", "description"}) {
+            keys.add("resumeIngestion.js.field." + field);
+        }
+        assertThat(keys).hasSizeGreaterThan(40);
+        for (String bundle : new String[] {"messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties"}) {
+            String text = read(bundle);
+            for (String key : keys) {
+                assertThat(text).as(bundle + " " + key).contains("\n" + key + "=");
+            }
+        }
+    }
 }
