@@ -54,6 +54,16 @@ class CrmUiRegressionTest {
                         key + "=" + messages.getProperty(key)));
     }
 
+    // #543: 失注理由はwindow.promptではなくSwalの必須入力で受け取り、キャンセル時はカードを戻す。
+    @Test
+    void lostReasonUsesInPageModalInsteadOfWindowPrompt() throws Exception {
+        String js = read("static/js/modules/crm-opportunities.js");
+        assertFalse(js.contains("window.prompt"), "ブラウザ標準のpromptを使わない");
+        assertTrue(js.contains("function promptOpportunityLostReason") && js.contains("input: 'textarea'")
+                && js.contains("error.opportunity.lostReasonRequired"));
+        assertTrue(js.contains("if (reason == null) { rollbackOpportunityCard(card, from, to); return; }"));
+    }
+
     private String read(String path) throws Exception {
         return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
     }

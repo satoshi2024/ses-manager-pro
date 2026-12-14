@@ -170,11 +170,40 @@ function initOpportunityDragDrop() {
 }
 
 function changeOpportunityStage(card, from, to) {
+    if (to === '失注') {
+        // 失注理由はブラウザ標準のpromptではなく画面内モーダルで必須入力させる（#543）。キャンセル時は元の列へ戻す。
+        promptOpportunityLostReason().then(reason => {
+            if (reason == null) { rollbackOpportunityCard(card, from, to); return; }
+            submitOpportunityStageChange(card, from, to, reason);
+        });
+        return;
+    }
+    submitOpportunityStageChange(card, from, to, null);
+}
+
+function promptOpportunityLostReason() {
+    return Swal.fire({
+        title: SES.i18n.t('crm.opportunity.lostReasonPrompt'),
+        input: 'textarea',
+        inputAttributes: { maxlength: 500 },
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('crm.opportunity.lostReasonConfirm'),
+        cancelButtonText: SES.i18n.t('common.cancel'),
+        inputValidator: (value) => {
+            if (!value || !value.trim()) return SES.i18n.t('error.opportunity.lostReasonRequired');
+            if (value.trim().length > 500) return SES.i18n.t('error.opportunity.lostReasonTooLong');
+            return undefined;
+        },
+        ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+    }).then(result => (result.isConfirmed ? result.value.trim() : null));
+}
+
+function submitOpportunityStageChange(card, from, to, lostReason) {
     const oldVersion = Number(card.dataset.version || 1);
     // 移動成功後は2列とも表示済み件数がずれるが、「もっと見る」は表示済み件数を
     // offset代わりに先頭から再取得する方式（loadMoreOpportunities）なので、
     // ここで2列を再取得しなくても次の追加取得で重複・欠落しない。
-    $.ajax({ url: `/api/crm/opportunities/${card.dataset.id}/stage`, method: 'PUT', contentType: 'application/json', data: JSON.stringify({ stage: to, version: oldVersion, lostReason: to === '失注' ? window.prompt(SES.i18n.t('crm.opportunity.lostReasonPrompt')) : null }) }).done(res => { if (res.code === 200) { card.dataset.stage = to; card.dataset.version = res.data.version; if (opportunityStageTotals[from] != null) opportunityStageTotals[from] = Math.max(0, opportunityStageTotals[from] - 1); if (opportunityStageTotals[to] != null) opportunityStageTotals[to] += 1; const item = (window.crmOpportunities || []).find(x => String(x.id) === String(card.dataset.id)); if (item) item.stage = to; updateOpportunityCounts(); renderOpportunityLoadMore(from); renderOpportunityLoadMore(to); } else { rollbackOpportunityCard(card, from, to); Toast.error(res.message); } }).fail(xhr => { rollbackOpportunityCard(card, from, to); Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('crm.opportunity.stageChangeFailed')); });
+    $.ajax({ url: `/api/crm/opportunities/${card.dataset.id}/stage`, method: 'PUT', contentType: 'application/json', data: JSON.stringify({ stage: to, version: oldVersion, lostReason: lostReason }) }).done(res => { if (res.code === 200) { card.dataset.stage = to; card.dataset.version = res.data.version; if (opportunityStageTotals[from] != null) opportunityStageTotals[from] = Math.max(0, opportunityStageTotals[from] - 1); if (opportunityStageTotals[to] != null) opportunityStageTotals[to] += 1; const item = (window.crmOpportunities || []).find(x => String(x.id) === String(card.dataset.id)); if (item) item.stage = to; updateOpportunityCounts(); renderOpportunityLoadMore(from); renderOpportunityLoadMore(to); } else { rollbackOpportunityCard(card, from, to); Toast.error(res.message); } }).fail(xhr => { rollbackOpportunityCard(card, from, to); Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('crm.opportunity.stageChangeFailed')); });
 }
 
 function rollbackOpportunityCard(card, from, to) { $(`#opportunity-board .crm-kanban-list[data-stage="${CSS.escape(from)}"]`).append(card); card.dataset.stage = from; updateOpportunityCounts(); renderOpportunityLoadMore(from); if (to) renderOpportunityLoadMore(to); }
