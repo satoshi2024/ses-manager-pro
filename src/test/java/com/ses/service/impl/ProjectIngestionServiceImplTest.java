@@ -298,4 +298,79 @@ public class ProjectIngestionServiceImplTest {
         assertEquals("error.project.validation.customerRequired", ex.getMessageKey());
         verify(projectService, never()).save(any(com.ses.entity.Project.class));
     }
+
+    private ReviewedProjectDto reviewInReviewState(java.util.function.Consumer<ReviewedProjectDto.ProjectPart> edit) {
+        ProjectIngestion job = new ProjectIngestion();
+        job.setId(1L);
+        job.setLegalEntityId(1L);
+        job.setTenantId("default");
+        job.setStatus("要確認");
+        job.setVersion(0);
+        when(projectIngestionMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(job);
+        ReviewedProjectDto dto = new ReviewedProjectDto();
+        ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
+        projectPart.setName("Test Project");
+        projectPart.setCustomerId(10L);
+        edit.accept(projectPart);
+        dto.setProject(projectPart);
+        return dto;
+    }
+
+    private void assertRejected(ReviewedProjectDto dto, String expectedKey) {
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.confirm(1L, dto));
+        assertEquals(400, ex.getCode());
+        assertEquals(expectedKey, ex.getMessageKey());
+        verify(projectService, never()).save(any(com.ses.entity.Project.class));
+    }
+
+    @Test
+    void confirm_リモート可否の選択肢外は500でなく項目別の400になる() {
+        // #554: t_project.remote_type は ENUM。自由文のまま保存すると DB 例外で500になっていた
+        assertRejected(reviewInReviewState(p -> p.setRemoteAllowed("一部リモート")),
+                "error.projectIngestion.validation.remoteTypeInvalid");
+    }
+
+    @Test
+    void confirm_列長超過は500でなく項目別の400になる() {
+        // #554: project_name VARCHAR(200) / commercial_flow VARCHAR(50) / work_location VARCHAR(200)
+        assertRejected(reviewInReviewState(p -> p.setName("あ".repeat(201))),
+                "error.projectIngestion.validation.nameTooLong");
+    }
+
+    @Test
+    void confirm_商流と勤務地の列長超過も項目別の400になる() {
+        assertRejected(reviewInReviewState(p -> p.setCommercialFlow("x".repeat(51))),
+                "error.projectIngestion.validation.commercialFlowTooLong");
+    }
+
+    @Test
+    void confirm_勤務地の列長超過は項目別の400になる() {
+        assertRejected(reviewInReviewState(p -> p.setLocation("x".repeat(201))),
+                "error.projectIngestion.validation.locationTooLong");
+    }
+
+    @Test
+    void confirm_上限ちょうどと選択肢のリモート可否は保存できる() {
+        ReviewedProjectDto dto = reviewInReviewState(p -> {
+            p.setName("あ".repeat(200));
+            p.setCommercialFlow("x".repeat(50));
+            p.setLocation("x".repeat(200));
+            p.setRemoteAllowed("ハイブリッド");
+        });
+        Customer customer = new Customer();
+        customer.setId(10L);
+        customer.setTenantId("default");
+        when(customerMapper.selectByIdForTenant(10L, "default")).thenReturn(customer);
+        when(projectIngestionMapper.confirmForTenant(eq(1L), eq("default"), eq(100L), any(), eq(0))).thenReturn(1);
+        org.mockito.ArgumentCaptor<com.ses.entity.Project> saved =
+                org.mockito.ArgumentCaptor.forClass(com.ses.entity.Project.class);
+        doAnswer(invocation -> {
+            com.ses.entity.Project p = invocation.getArgument(0);
+            p.setId(100L);
+            return true;
+        }).when(projectService).save(saved.capture());
+
+        assertEquals(100L, service.confirm(1L, dto));
+        assertEquals("ハイブリッド", saved.getValue().getRemoteType());
+    }
 }

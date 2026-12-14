@@ -8,6 +8,13 @@
     let currentPage = 1;
     let hasInProgress = false;
 
+    // サーバーが返した利用者向けメッセージ（ApiResult.message）を優先し、無ければ画面側の文言を出す。
+    // 固定文言だけを出すと「ファイルが空です」等の原因が利用者に伝わらない（#554）。
+    function xhrMessage(xhr, fallback) {
+        const payload = xhr && xhr.responseJSON;
+        return (payload && payload.message) || fallback;
+    }
+
     /* ================================================================
      * 一覧画面
      * ================================================================ */
@@ -127,7 +134,7 @@
                     Toast.error(res.message || 'アップロードに失敗しました。');
                 }
             },
-            error: function () { Toast.error('アップロードに失敗しました。'); },
+            error: function (xhr) { Toast.error(xhrMessage(xhr, 'アップロードに失敗しました。')); },
             complete: function () {
                 $('#btn-do-upload').prop('disabled', false).text('アップロード');
             }
@@ -154,7 +161,7 @@
                     Toast.error(res.message || '取込に失敗しました。');
                 }
             },
-            error: function () { Toast.error('取込に失敗しました。'); },
+            error: function (xhr) { Toast.error(xhrMessage(xhr, '取込に失敗しました。')); },
             complete: function () {
                 $('#btn-do-paste').prop('disabled', false).text('取込開始');
             }
@@ -223,7 +230,7 @@
         $('#rv-minUnitPrice').val(prj.minUnitPrice || '');
         $('#rv-maxUnitPrice').val(prj.maxUnitPrice || '');
         $('#rv-location').val(prj.location || '');
-        $('#rv-remoteAllowed').val(prj.remoteAllowed || '');
+        setRemoteType(prj.remoteAllowed);
         $('#rv-startDate').val(prj.startDate || '');
         $('#rv-endDate').val(prj.endDate || '');
         $('#rv-commercialFlow').val(prj.commercialFlow || '');
@@ -249,11 +256,84 @@
         skills.forEach(function (sk, i) {
             container.append(`
                 <div class="d-flex gap-2 mb-2 skill-row">
-                    <input type="text" class="form-control bg-dark border-secondary text-light skill-name" value="${SES.escapeHtml(sk.name || '')}" placeholder="スキル名">
+                    <input type="text" class="form-control bg-dark border-secondary text-light skill-name" value="${SES.escapeHtml(sk.name || '')}" maxlength="100" placeholder="スキル名">
                     <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove()">削除</button>
                 </div>
             `);
         });
+    }
+
+    // リモート可否は t_project.remote_type の ENUM から選ぶ（#554）。解析結果は自由文のため、
+    // 判別できる表現だけを区分へ寄せ、判別できない値は未選択にして原文をヒントに残す（黙って捨てない）。
+    const REMOTE_TYPES = ['フル出社', 'フルリモート', 'ハイブリッド'];
+    function normalizeRemoteType(raw) {
+        const v = String(raw == null ? '' : raw).trim();
+        if (!v) return '';
+        if (REMOTE_TYPES.indexOf(v) >= 0) return v;
+        if (/不可|常駐|フル出社|完全出社|出社のみ/.test(v)) return 'フル出社';
+        if (/一部|ハイブリッド|併用|週\s*[0-9０-９一二三四五]/.test(v)) return 'ハイブリッド';
+        if (/フルリモート|完全リモート|フル在宅|完全在宅/.test(v)) return 'フルリモート';
+        return null;
+    }
+
+    function setRemoteType(raw) {
+        const normalized = normalizeRemoteType(raw);
+        const hint = $('#rv-remoteHint');
+        $('#rv-remoteAllowed').val(normalized || '');
+        if (normalized === null) {
+            hint.text(SES.i18n.t('projectIngestion.remoteHint.unmatched', [String(raw).trim()],
+                '解析結果のリモート可否「{0}」は選択肢に無いため未選択にしました。該当する区分を選んでください。'))
+                .removeClass('d-none');
+        } else {
+            hint.addClass('d-none').text('');
+        }
+    }
+
+    // 確定前に t_project の列長と同じ上限で検査する（サーバー側 ProjectIngestionServiceImpl と同じ上限、#554）。
+    const LENGTH_LIMITS = [
+        { selector: '#rv-name', field: 'name', max: 200,
+            key: 'error.projectIngestion.validation.nameTooLong', fallback: '案件名は200文字以内で入力してください' },
+        { selector: '#rv-location', field: 'location', max: 200,
+            key: 'error.projectIngestion.validation.locationTooLong', fallback: '勤務地は200文字以内で入力してください' },
+        { selector: '#rv-commercialFlow', field: 'commercialFlow', max: 50,
+            key: 'error.projectIngestion.validation.commercialFlowTooLong', fallback: '商流は50文字以内で入力してください' },
+        { selector: '#rv-endClientName', field: 'endClientName', max: 200,
+            key: 'error.projectIngestion.validation.endClientNameTooLong', fallback: 'エンド顧客名は200文字以内で入力してください' },
+        { selector: '#rv-description', field: 'description', max: 10000,
+            key: 'error.projectIngestion.validation.descriptionTooLong', fallback: '備考・業務内容は10000文字以内で入力してください' }
+    ];
+
+    function clearFieldErrors() {
+        $('#rv-name, #rv-customerId, #rv-minUnitPrice, #rv-maxUnitPrice, #rv-location, #rv-remoteAllowed, '
+            + '#rv-startDate, #rv-endDate, #rv-commercialFlow, #rv-headCount, #rv-endClientName, #rv-description, '
+            + '.skill-name').removeClass('is-invalid');
+    }
+
+    // 入力エラーを該当項目に示し、内容をトーストで伝える。エラーが無ければ true。
+    function validateReviewData(data) {
+        clearFieldErrors();
+        let error = null;
+        LENGTH_LIMITS.some(function (limit) {
+            const value = data.project[limit.field];
+            if (value && value.length > limit.max) {
+                error = { selector: limit.selector, message: SES.i18n.t(limit.key, limit.fallback) };
+                return true;
+            }
+            return false;
+        });
+        if (!error) {
+            $('.skill-name').each(function () {
+                if (!error && $(this).val().trim().length > 100) {
+                    error = { element: this, message: SES.i18n.t('error.projectIngestion.validation.skillNameTooLong',
+                        'スキル名は100文字以内で入力してください') };
+                }
+            });
+        }
+        if (!error) return true;
+        const target = error.element ? $(error.element) : $(error.selector);
+        target.addClass('is-invalid').trigger('focus');
+        Toast.error(error.message);
+        return false;
     }
 
     function ensureCustomerOptionsLoaded() {
@@ -277,7 +357,7 @@
                 minUnitPrice: parseFloat($('#rv-minUnitPrice').val()) || null,
                 maxUnitPrice: parseFloat($('#rv-maxUnitPrice').val()) || null,
                 location: $('#rv-location').val().trim() || null,
-                remoteAllowed: $('#rv-remoteAllowed').val().trim() || null,
+                remoteAllowed: $('#rv-remoteAllowed').val() || null,
                 startDate: $('#rv-startDate').val() || null,
                 endDate: $('#rv-endDate').val() || null,
                 commercialFlow: $('#rv-commercialFlow').val().trim() || null,
@@ -342,7 +422,7 @@
             $('#btn-add-skill').on('click', function () {
                 $('#rv-skills-container').append(`
                     <div class="d-flex gap-2 mb-2 skill-row">
-                        <input type="text" class="form-control bg-dark border-secondary text-light skill-name" placeholder="スキル名">
+                        <input type="text" class="form-control bg-dark border-secondary text-light skill-name" maxlength="100" placeholder="スキル名">
                         <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove()">削除</button>
                     </div>
                 `);
@@ -360,7 +440,8 @@
                     success: function (res) {
                         if (res.code === 200) Toast.success('一時保存しました。');
                         else Toast.error(res.message);
-                    }
+                    },
+                    error: function (xhr) { Toast.error(xhrMessage(xhr, '一時保存に失敗しました。')); }
                 });
             });
 
@@ -405,6 +486,7 @@
                 const data = collectReviewData();
                 if (!data.project.name) { Toast.error('案件名は必須です。'); return; }
                 if (!data.project.customerId) { Toast.error(SES.i18n.t('error.project.validation.customerRequired', '顧客を選択してください')); return; }
+                if (!validateReviewData(data)) return;
                 Swal.fire({ title: '確定', text: '案件を登録します。よろしいですか？', icon: 'info',
                     showCancelButton: true, confirmButtonText: '確定', cancelButtonText: 'キャンセル' })
                     .then(function (result) {
@@ -421,7 +503,9 @@
                                 } else {
                                     Toast.error(res.message || '確定に失敗しました。');
                                 }
-                            }
+                            },
+                            // 400（入力エラー）等はサーバーの項目別メッセージを示す（#554）
+                            error: function (xhr) { Toast.error(xhrMessage(xhr, '確定に失敗しました。')); }
                         });
                     });
             });

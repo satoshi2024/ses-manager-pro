@@ -27,7 +27,7 @@
                 <div class="card-body">
                     <div class="mb-3">
                         <label class="form-label text-muted small">案件名 <span class="text-danger">*</span></label>
-                        <input type="text" id="rv-name" class="form-control bg-dark border-secondary text-light">
+                        <input type="text" id="rv-name" class="form-control bg-dark border-secondary text-light" maxlength="200">
                     </div>
                     <div class="mb-3">
                         <label class="form-label text-muted small" for="rv-customerId">顧客 <span class="text-danger">*</span></label>
@@ -48,11 +48,18 @@
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
                             <label class="form-label text-muted small">勤務地</label>
-                            <input type="text" id="rv-location" class="form-control bg-dark border-secondary text-light">
+                            <input type="text" id="rv-location" class="form-control bg-dark border-secondary text-light" maxlength="200">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label text-muted small">リモート可否</label>
-                            <input type="text" id="rv-remoteAllowed" class="form-control bg-dark border-secondary text-light">
+                            <!-- t_project.remote_type の ENUM から選ぶ（自由入力は確定時に500になっていた #554） -->
+                            <select id="rv-remoteAllowed" class="form-select bg-dark border-secondary text-light">
+                                <option value="" th:text="#{projectIngestion.remoteType.unset}">（未設定）</option>
+                                <option value="フル出社" th:text="#{project.remoteType.onsite}">フル出社</option>
+                                <option value="フルリモート" th:text="#{project.remoteType.remote}">フルリモート</option>
+                                <option value="ハイブリッド" th:text="#{project.remoteType.hybrid}">ハイブリッド</option>
+                            </select>
+                            <div id="rv-remoteHint" class="form-text text-warning d-none"></div>
                         </div>
                     </div>
                     <div class="row g-3 mb-3">
@@ -68,7 +75,7 @@
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
                             <label class="form-label text-muted small">商流</label>
-                            <input type="text" id="rv-commercialFlow" class="form-control bg-dark border-secondary text-light">
+                            <input type="text" id="rv-commercialFlow" class="form-control bg-dark border-secondary text-light" maxlength="50">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label text-muted small">募集人数</label>
@@ -77,11 +84,11 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label text-muted small">エンド顧客名</label>
-                        <input type="text" id="rv-endClientName" class="form-control bg-dark border-secondary text-light">
+                        <input type="text" id="rv-endClientName" class="form-control bg-dark border-secondary text-light" maxlength="200">
                     </div>
                     <div class="mb-3">
                         <label class="form-label text-muted small">備考・業務内容</label>
-                        <textarea id="rv-description" class="form-control bg-dark border-secondary text-light" rows="4"></textarea>
+                        <textarea id="rv-description" class="form-control bg-dark border-secondary text-light" rows="4" maxlength="10000"></textarea>
                     </div>
 
                     <!-- スキル -->

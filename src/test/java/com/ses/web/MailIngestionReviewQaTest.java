@@ -1,0 +1,40 @@
+package com.ses.web;
+
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 案件メール取込・BP要員空き（取込）画面のブラウザQA（#554〜#560）の画面契約テスト。
+ * 入力上限・選択肢・エラー表示・多言語化の配線が画面に残っていることを固定する。
+ */
+class MailIngestionReviewQaTest {
+
+    @Test
+    void 案件取込レビューはリモート可否を選択肢にし列長の上限とエラー表示を持つ_554() throws Exception {
+        String html = read("templates/project-ingestion/review.html");
+        assertThat(html)
+                .contains("<select id=\"rv-remoteAllowed\"", "value=\"フル出社\"", "value=\"フルリモート\"",
+                        "value=\"ハイブリッド\"", "id=\"rv-remoteHint\"")
+                .doesNotContain("<input type=\"text\" id=\"rv-remoteAllowed\"")
+                .contains("id=\"rv-name\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"200\"",
+                        "id=\"rv-commercialFlow\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"50\"",
+                        "id=\"rv-location\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"200\"");
+        String js = read("static/js/modules/project-ingestion.js");
+        assertThat(js)
+                .contains("normalizeRemoteType", "projectIngestion.remoteHint.unmatched",
+                        "error.projectIngestion.validation.nameTooLong", "validateReviewData(data)",
+                        "xhrMessage(xhr")
+                // アップロード・貼付の失敗はサーバーの理由（例: ファイルが空です）を捨てない
+                .doesNotContain("error: function () { Toast.error('アップロードに失敗しました。'); }",
+                        "error: function () { Toast.error('取込に失敗しました。'); }");
+    }
+
+    static String read(String relative) throws Exception {
+        return Files.readString(Paths.get("src/main/resources", relative), StandardCharsets.UTF_8);
+    }
+}
