@@ -164,6 +164,16 @@ public class LifecycleApiController {
     }
 
     /**
+     * タスク証跡として選択できる書類（案件の要員に紐付いた登録済み書類）の一覧（#562）。
+     * 数値の文書ID手入力の代わりにタイトルで選ばせる。認可は完了操作と同じ。
+     */
+    @GetMapping("/tasks/{id}/evidence-documents")
+    public ApiResult<List<LifecycleEvidenceDocumentDto>> listEvidenceDocuments(@PathVariable("id") Long id) {
+        SysUser user = getCurrentUser();
+        return ApiResult.success(taskService.listCaseEvidenceDocuments(id, user));
+    }
+
+    /**
      * タスク証跡として選択できる文書版（scan結果CLEAN）の一覧（NF01 Q-9）。
      * 完了時は版IDの指定が必須のため、画面はここで得た版から利用者に選ばせる。認可は完了操作と同じ。
      */

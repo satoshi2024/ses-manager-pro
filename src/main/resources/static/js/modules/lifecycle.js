@@ -247,7 +247,45 @@ SES.lifecycle = {
             this.renderDetail(caseDto);
         } catch (e) {
             console.error(e);
-            console.error(e.message || '詳細の読み込みに失敗しました');
+            this.renderDetailError();
+        }
+    },
+
+    /** #562: 存在しない・参照権限の無い案件で「読み込み中...」のまま固まらせず、案内と一覧への導線を出す。 */
+    renderDetailError: function() {
+        const title = SES.i18n.t('lifecycle.detail.caseNotFoundTitle', '案件が見つかりません');
+        const setText = (id, text) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = text;
+        };
+        setText('breadcrumbCaseNo', title);
+        setText('caseTitleHeader', title);
+        setText('caseTypeBadge', '-');
+        setText('caseStatusBadge', '-');
+        setText('engineerNameHeader', '-');
+        setText('anchorDateHeader', '-');
+        setText('templateVersionHeader', '-');
+        setText('createdAtHeader', '-');
+        setText('progressSummary', SES.i18n.t('lifecycle.my.progressSummary', [0, 0]));
+        setText('progressPercentage', '0%');
+        const bar = document.getElementById('progressBar');
+        if (bar) bar.style.width = '0%';
+        ['btnHoldCase', 'btnResumeCase', 'btnCancelCase', 'btnCompleteCase'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (btn) btn.style.display = 'none';
+        });
+        const gateCard = document.getElementById('resignationGateCard');
+        if (gateCard) gateCard.style.display = 'none';
+        const tbody = document.getElementById('tasksTableBody');
+        if (tbody) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4">'
+                + '<div class="text-muted mb-3">'
+                + SES.escapeHtml(SES.i18n.t('lifecycle.my.caseNotFoundGuide',
+                    '案件が存在しないか、参照する権限がありません。一覧から開き直してください。'))
+                + '</div>'
+                + '<a href="/lifecycle" class="btn btn-sm btn-outline-secondary">'
+                + SES.escapeHtml(SES.i18n.t('lifecycle.detail.backToList', 'ライフサイクル管理の一覧へ戻る'))
+                + '</a></td></tr>';
         }
     },
 
@@ -579,11 +617,12 @@ SES.lifecycle = {
         document.getElementById('completeTaskId').value = taskId;
         document.getElementById('completeEvidenceType').value = evidenceType || 'NONE';
         document.getElementById('completeComment').value = '';
-        document.getElementById('completeDocumentId').value = '';
+        this.resetEvidenceDocuments();
         this.resetEvidenceVersions();
         const evSection = document.getElementById('evidenceSection');
         if (evidenceType === 'DOCUMENT_LINK') {
             evSection.style.display = 'block';
+            this.loadEvidenceDocuments(taskId);
         } else {
             evSection.style.display = 'none';
         }
@@ -591,13 +630,54 @@ SES.lifecycle = {
     },
 
     // ==========================================
-    // 証跡文書の版選択
+    // 証跡書類・版の選択
+    // #562: 数値の文書ID手入力ではなく、案件の要員に紐付いた登録済み書類を名称から選ばせる。
     // 版を固定しない証跡はサーバーが400で拒否するため、ウイルス検査済み（CLEAN）の版から選ばせて版IDを送る。
     // ==========================================
+    resetEvidenceDocuments: function() {
+        const select = document.getElementById('completeDocumentId');
+        if (!select) return;
+        select.innerHTML = '<option value="">'
+            + SES.escapeHtml(SES.i18n.t('lifecycle.my.documentPlaceholder', '書類を選択してください')) + '</option>';
+        select.disabled = true;
+    },
+
+    loadEvidenceDocuments: async function(taskId) {
+        const select = document.getElementById('completeDocumentId');
+        if (!select) return;
+        try {
+            const documents = (await SES.api.get(
+                `/api/lifecycle/tasks/${encodeURIComponent(taskId)}/evidence-documents`)) || [];
+            this.renderEvidenceDocuments(select, documents);
+        } catch (e) {
+            console.error(e);
+            this.renderEvidenceDocuments(select, []);
+        }
+    },
+
+    renderEvidenceDocuments: function(select, documents) {
+        if (!select) return;
+        if (!documents || documents.length === 0) {
+            select.innerHTML = '<option value="">'
+                + SES.escapeHtml(SES.i18n.t('lifecycle.detail.evidenceDocumentNone',
+                    '選択できる書類がありません（文書管理で対象要員に書類を登録してください）')) + '</option>';
+            select.disabled = true;
+            return;
+        }
+        select.innerHTML = '<option value="">'
+            + SES.escapeHtml(SES.i18n.t('lifecycle.my.documentPlaceholder', '書類を選択してください')) + '</option>'
+            + documents.map(d => {
+                const label = d.documentNo ? `${d.title || ''}（${d.documentNo}）` : (d.title || '');
+                return `<option value="${SES.escapeHtml(String(d.id))}">${SES.escapeHtml(label)}</option>`;
+            }).join('');
+        select.disabled = false;
+    },
+
     resetEvidenceVersions: function() {
         const select = document.getElementById('completeDocumentVersionId');
         if (!select) return;
-        select.innerHTML = '<option value="">文書IDを入力して版を読み込んでください</option>';
+        select.innerHTML = '<option value="">'
+            + SES.escapeHtml(SES.i18n.t('lifecycle.my.versionPlaceholder', '書類を選んで版を読み込んでください')) + '</option>';
         select.disabled = true;
     },
 
@@ -606,7 +686,7 @@ SES.lifecycle = {
         const docId = document.getElementById('completeDocumentId').value;
         const select = document.getElementById('completeDocumentVersionId');
         if (!docId) {
-            SES.toast.warning('文書IDを入力してください');
+            SES.lifecycle.resetEvidenceVersions();
             return;
         }
         try {
@@ -623,13 +703,15 @@ SES.lifecycle = {
     renderEvidenceVersions: function(select, versions) {
         if (!select) return;
         if (versions.length === 0) {
-            select.innerHTML = '<option value="">選択できる版がありません（ウイルス検査済みの版がありません）</option>';
+            select.innerHTML = '<option value="">'
+                + SES.escapeHtml(SES.i18n.t('lifecycle.my.versionNone', '選択できる版がありません（ウイルス検査済みの版がありません）'))
+                + '</option>';
             select.disabled = true;
             return;
         }
         select.innerHTML = versions.map(v => {
             const registered = v.createdAt ? String(v.createdAt).replace('T', ' ').substring(0, 16) : '-';
-            return `<option value="${SES.escapeHtml(String(v.id))}">第${SES.escapeHtml(String(v.versionNo))}版（登録 ${SES.escapeHtml(registered)}）</option>`;
+            return `<option value="${SES.escapeHtml(String(v.id))}">${SES.escapeHtml(SES.i18n.t('lifecycle.my.versionOption', [String(v.versionNo), registered]))}</option>`;
         }).join('');
         select.disabled = false;
     },
@@ -645,8 +727,12 @@ SES.lifecycle = {
             SES.toast.warning(SES.i18n.t('lifecycle.complete.commentRequired'));
             return;
         }
+        if (document.getElementById('completeEvidenceType').value === 'DOCUMENT_LINK' && !docId) {
+            SES.toast.warning(SES.i18n.t('lifecycle.detail.evidenceDocumentRequired', '証跡にする書類を選択してください'));
+            return;
+        }
         if (docId && !versionId) {
-            SES.toast.warning('証跡にする版を選択してください');
+            SES.toast.warning(SES.i18n.t('lifecycle.detail.evidenceVersionRequired', '証跡にする版を選択してください'));
             return;
         }
 

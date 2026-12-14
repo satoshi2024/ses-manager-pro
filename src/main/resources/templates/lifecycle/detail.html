@@ -163,20 +163,25 @@
                             <textarea class="form-control bg-dark border-secondary text-light" id="completeComment" rows="3" placeholder="確認内容や連絡事項"></textarea>
                         </div>
                         <div class="mb-3" id="evidenceSection" style="display: none;">
-                            <label class="form-label text-light" for="completeDocumentId">証跡文書ID (DOCUMENT_LINK)</label>
+                            <!-- #562: 数値の文書ID手入力ではなく、対象要員に紐付いた登録済み書類を名称から選ばせる -->
+                            <label class="form-label text-light" for="completeDocumentId" th:text="#{lifecycle.detail.evidenceDocument}">証跡書類</label>
+                            <div class="form-text text-muted mb-1" th:text="#{lifecycle.detail.evidenceDocumentHelp}">対象要員に紐付いて登録済みの書類から選択できます。書類が表示されない場合は文書管理で要員に紐付けて登録してください。</div>
                             <div class="input-group">
-                                <input type="number" class="form-control bg-dark border-secondary text-light" id="completeDocumentId" placeholder="文書ID"
-                                       onchange="SES.lifecycle.resetEvidenceVersions()">
+                                <select class="form-select bg-dark border-secondary text-light" id="completeDocumentId" disabled
+                                        onchange="SES.lifecycle.loadEvidenceVersions()">
+                                    <option value="" th:text="#{lifecycle.my.documentPlaceholder}">書類を選択してください</option>
+                                </select>
                                 <button type="button" class="btn btn-outline-info" onclick="SES.lifecycle.loadEvidenceVersions()"
-                                        title="文書の版を読み込む" aria-label="文書の版を読み込む">
-                                    <i class="bi bi-arrow-repeat me-1"></i>版を読み込む
+                                        th:title="#{lifecycle.my.loadVersionsTitle}" th:aria-label="#{lifecycle.my.loadVersionsTitle}"
+                                        title="書類の版を読み込む" aria-label="書類の版を読み込む">
+                                    <i class="bi bi-arrow-repeat me-1"></i><th:block th:text="#{lifecycle.my.loadVersions}">版を読み込む</th:block>
                                 </button>
                             </div>
-                            <label class="form-label text-light mt-2" for="completeDocumentVersionId">証跡にする版</label>
+                            <label class="form-label text-light mt-2" for="completeDocumentVersionId" th:text="#{lifecycle.detail.evidenceVersion}">証跡にする版</label>
                             <select class="form-select bg-dark border-secondary text-light" id="completeDocumentVersionId" disabled>
-                                <option value="">文書IDを入力して版を読み込んでください</option>
+                                <option value="" th:text="#{lifecycle.my.versionPlaceholder}">書類を選んで版を読み込んでください</option>
                             </select>
-                            <div class="form-text text-muted">ウイルス検査済み（CLEAN）の版だけが表示されます。版を選ばない証跡は登録できません。</div>
+                            <div class="form-text text-muted" th:text="#{lifecycle.detail.evidenceVersionHelp}">ウイルス検査済み（CLEAN）の版だけが表示されます。版を選ばない証跡は登録できません。</div>
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">

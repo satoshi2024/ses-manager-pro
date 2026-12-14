@@ -234,6 +234,21 @@ class LifecycleEvidenceVersionSelectionApiTest {
     }
 
     @Test
+    @DisplayName("#562: 管理画面の証跡書類候補は案件の要員に紐付いたCLEAN版のある書類を名称付きで返し、他要員の案件には出さない")
+    void 管理画面の証跡書類候補は案件の要員の書類だけを返す() throws Exception {
+        mockMvc.perform(get("/api/lifecycle/tasks/" + internalDocTaskId + "/evidence-documents")
+                        .with(asRole(adminUser, "管理者")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data", hasSize(1)))
+                .andExpect(jsonPath("$.data[0].id").value(document.getId()))
+                .andExpect(jsonPath("$.data[0].title").value(document.getTitle()));
+        mockMvc.perform(get("/api/lifecycle/tasks/987654321/evidence-documents")
+                        .with(asRole(adminUser, "管理者")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     @DisplayName("他tenantの文書は存在しない文書と同じ404で拒否し、版を一覧に出さない")
     void 他tenantの文書は存在しない文書と同じ404で拒否する() throws Exception {
         Document foreign = document("tenant-evv-foreign", "他tenant書類");
