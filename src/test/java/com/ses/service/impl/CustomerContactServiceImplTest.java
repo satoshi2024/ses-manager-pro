@@ -113,6 +113,55 @@ class CustomerContactServiceImplTest {
         assertEquals(existing.getId(), candidates.get(0).getId());
     }
 
+    @Test
+    void 電話番号でない文字列は400で拒否し登録しない() {
+        CustomerContactServiceImpl service = service();
+        for (String invalid : new String[]{"abc-phone", "090-1234-567a", "12-34", "0123456789012345"}) {
+            var request = request("[]");
+            request.setPhone(invalid);
+            var exception = assertThrows(com.ses.common.exception.BusinessException.class,
+                    () -> service.create(10L, request), invalid);
+            assertEquals(400, exception.getCode());
+            assertEquals("error.crm.contact.validation.phoneInvalid", exception.getMessageKey());
+        }
+        verify(mapper, never()).insert(any(CustomerContact.class));
+    }
+
+    @Test
+    void 国内_国際_全角の電話番号は受け付ける() {
+        CustomerContactServiceImpl service = service();
+        when(mapper.insert(any(CustomerContact.class))).thenAnswer(invocation -> {
+            CustomerContact value = invocation.getArgument(0);
+            value.setId(1L);
+            return 1;
+        });
+        when(mapper.selectByIdForTenant(1L, 10L, "default")).thenReturn(contact("[]"));
+        for (String valid : new String[]{"03-1234-5678", "090 1234 5678", "+81 (3) 1234-5678", "０３－１２３４－５６７８"}) {
+            var request = request("[]");
+            request.setPhone(valid);
+            service.create(10L, request);
+        }
+        verify(mapper, times(4)).insert(any(CustomerContact.class));
+    }
+
+    @Test
+    void マスク表示の電話番号を送り返す更新は形式検査で妨げない() {
+        CustomerContactServiceImpl service = service();
+        CustomerContact current = contact("[]");
+        when(mapper.selectForUpdateForTenant(1L, 10L, "default")).thenReturn(current);
+        when(mapper.updateByIdForTenant(any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(mapper.selectByIdForTenant(1L, 10L, "default")).thenReturn(current);
+        when(authorizationService.isAllowed(any(), eq("customer.pii.view"))).thenReturn(false);
+        var request = request("[]");
+        request.setPhone("***5678");
+        request.setVersion(1);
+
+        service.update(10L, 1L, request);
+
+        verify(mapper).updateByIdForTenant(eq(1L), eq(10L), eq("default"), eq(1), any(), any(), any(),
+                eq("090-1234-5678"), any());
+    }
+
     private CustomerContactServiceImpl service() {
         AccountingTenantContextHolder.setTenantId("default");
         SecurityContextHolder.getContext().setAuthentication(

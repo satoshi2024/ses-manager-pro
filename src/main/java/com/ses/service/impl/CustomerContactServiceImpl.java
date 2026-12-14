@@ -94,6 +94,7 @@ public class CustomerContactServiceImpl implements CustomerContactService {
         assertCustomerScope(customerId);
         validateStatus(request.getStatus());
         validatePeriod(request.getValidFrom(), request.getValidTo());
+        validatePhone(request.getPhone());
         lockCustomerContacts(customerId);
         validatePrimaryPeriod(customerId, null, request.getPrimaryFlag(), request.getStatus(),
                 request.getValidFrom(), request.getValidTo());
@@ -124,6 +125,10 @@ public class CustomerContactServiceImpl implements CustomerContactService {
         String rolesJson = normalizeRolesJson(request.getRolesJson());
         String email = preserveMasked(current.getEmail(), request.getEmail(), true);
         String phone = preserveMasked(current.getPhone(), request.getPhone(), false);
+        // 変更された電話番号だけを検査する（マスク表示のまま送り返された既存値・既存データは妨げない。#521）
+        if (!Objects.equals(phone, current.getPhone())) {
+            validatePhone(phone);
+        }
         Integer primaryFlag = request.getPrimaryFlag() == null ? 0 : request.getPrimaryFlag();
         if (mapper.updateByIdForTenant(contactId, customerId, tenantId, current.getVersion(), request,
                 rolesJson, email, phone, primaryFlag) != 1) {
@@ -203,6 +208,22 @@ public class CustomerContactServiceImpl implements CustomerContactService {
 
     private LocalDate bToOrMax(LocalDate date) {
         return date != null ? date : LocalDate.of(9999, 12, 31);
+    }
+
+    /**
+     * 電話番号の形式（#521）。取込センターの顧客電話（#392）と同じ基準で、数字・+・-・括弧・空白だけから成り、
+     * 数字が9〜15桁のものを受け付ける。全角数字・全角ハイフン・全角括弧は桁数を保ったまま判定する。
+     */
+    private void validatePhone(String phone) {
+        if (phone == null || phone.isBlank()) {
+            return;
+        }
+        String normalized = phone.strip()
+                .replaceAll("[０-９]", "0").replace('－', '-').replace('（', '(').replace('）', ')');
+        long digits = normalized.chars().filter(Character::isDigit).count();
+        if (!normalized.matches("\\+?[0-9][0-9\\-() ]*") || digits < 9 || digits > 15) {
+            throw BusinessException.of(400, "error.crm.contact.validation.phoneInvalid");
+        }
     }
 
     private void validatePeriod(LocalDate from, LocalDate to) {
