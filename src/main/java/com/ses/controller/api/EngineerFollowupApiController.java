@@ -91,5 +91,9 @@ public class EngineerFollowupApiController {
         if (followup.getSatisfaction() != null && (followup.getSatisfaction() < 1 || followup.getSatisfaction() > 5)) {
             throw BusinessException.of("error.engineerFollowup.satisfactionRange");
         }
+        // 次回フォロー予定日が実施日より前だと、次回フォロー期日が過去日になり定着管理の予定として意味をなさない（#512）
+        if (followup.getNextDate() != null && followup.getNextDate().isBefore(followup.getFollowupDate())) {
+            throw BusinessException.of("error.engineerFollowup.nextDateBeforeFollowupDate");
+        }
     }
 }
