@@ -36,15 +36,21 @@ const INBOUND_STATUS_META = {
     DLQ: { label: '失敗 (DLQ)', cls: 'status-danger' }
 };
 
-const INBOUND_RESULT_LABELS = {
-    ERR_DLQ: '処理失敗（要再実行）',
-    ERR_CONFLICT: 'データ競合エラー',
-    ERR_VALIDATION: '入力・形式検証エラー',
-    ERR_AUTH: '認証エラー',
-    OK: '正常処理',
-    SUCCESS: '正常処理',
-    DUPLICATE_IGNORED: '重複のためスキップ'
-};
+/**
+ * 処理結果コードの表示名（#567）。内部コードは画面に出さず、表示名だけを出してコードはtitle（ツールチップ）に残す。
+ * 未知のコードは汎用の「その他の結果」にする（ERR_DUPLICATE 等の生コードを本文に露出しない）。
+ */
+const INBOUND_RESULT_CODE_PATTERN = /^[A-Z0-9_]{1,64}$/;
+
+function inboundResultLabel(code) {
+    if (!code) return '-';
+    if (INBOUND_RESULT_CODE_PATTERN.test(code)) {
+        const key = 'integrationHub.inbound.result.' + code;
+        const label = SES.i18n.t(key);
+        if (label && label !== key) return label;
+    }
+    return SES.i18n.t('integrationHub.inbound.result.unknown', 'その他の結果');
+}
 
 function renderInboundEvents(records) {
     const tbody = $('#inbound-event-table-body').empty();
@@ -60,10 +66,9 @@ function renderInboundEvents(records) {
         const meta = INBOUND_STATUS_META[event.status] || { label: event.status || '-', cls: 'status-secondary' };
         const statusBadge = `<span class="status-badge ${meta.cls} text-nowrap" title="${SES.escapeHtml(event.status || '')}">${SES.escapeHtml(meta.label)}</span>`;
         const receivedText = event.receivedAt ? String(event.receivedAt).replace('T', ' ').substring(0, 16) : '-';
-        const resultLabel = event.resultCode ? (INBOUND_RESULT_LABELS[event.resultCode] || event.resultCode) : '-';
-        const resultHtml = event.resultCode && INBOUND_RESULT_LABELS[event.resultCode]
-            ? `${SES.escapeHtml(resultLabel)} <span class="text-muted font-monospace ms-1" title="${SES.escapeHtml(event.resultCode)}">(${SES.escapeHtml(event.resultCode)})</span>`
-            : SES.escapeHtml(resultLabel);
+        const resultHtml = event.resultCode
+            ? `<span title="${SES.escapeHtml(event.resultCode)}">${SES.escapeHtml(inboundResultLabel(event.resultCode))}</span>`
+            : '-';
         tbody.append(`<tr>
             <td class="ps-4 text-muted small text-nowrap">${SES.escapeHtml(receivedText)}</td>
             <td class="small text-nowrap">${SES.escapeHtml(event.clientId || '-')}</td>
