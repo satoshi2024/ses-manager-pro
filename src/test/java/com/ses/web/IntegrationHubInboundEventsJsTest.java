@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /**
  * 連携の受信イベント画面（/integration-hub/inbound-events）の回帰テスト。
  * #567: 連携元欄の pattern がブラウザの /v フラグでも有効な正規表現であること、処理結果に内部コードを出さないこと。
+ * #568: 検索欄・表見出し・状態・再実行・ページネーションが言語切替に追従すること。
  */
 class IntegrationHubInboundEventsJsTest {
 
@@ -35,7 +36,8 @@ class IntegrationHubInboundEventsJsTest {
                     on: () => api,
                     ready: () => {},
                     val: () => '',
-                    html: () => api
+                    html: () => api,
+                    attr: () => api
                 };
                 return api;
             }
@@ -91,6 +93,36 @@ class IntegrationHubInboundEventsJsTest {
                 assert.ok(text.includes('その他の結果'), rows);
                 assert.ok(!text.includes('ERR_'), 'raw code leaked: ' + text);
                 assert.ok(rows.includes('title="ERR_DUPLICATE"'), 'code kept as tooltip');
+                console.log('OK');
+                """, messages, true);
+    }
+
+    @Test
+    void 画面の文言はメッセージキーから表示する() throws Exception {
+        String html = Files.readString(TEMPLATE, StandardCharsets.UTF_8);
+        for (String key : new String[]{"integrationHub.inbound.filter.status", "integrationHub.inbound.filter.provider",
+                "integrationHub.inbound.filter.providerPlaceholder", "integrationHub.inbound.status.DLQ",
+                "integrationHub.inbound.col.receivedAt", "integrationHub.inbound.col.result",
+                "integrationHub.inbound.col.actions", "common.search", "common.label.all"}) {
+            assertTrue(html.contains("#{" + key + "}"), key);
+        }
+        String js = Files.readString(SCRIPT, StandardCharsets.UTF_8);
+        for (String literal : new String[]{"label: '受信済'", "confirmButtonText: '再実行'", "cancelButtonText: 'キャンセル'",
+                "全 ${total} 件", "Toast.success('再実行を記録しました')", "title=\"Replay\">再実行<"}) {
+            assertTrue(!js.contains(literal), "日本語の直書きが残っています: " + literal);
+        }
+
+        String messages = "{\"integrationHub.inbound.status.DLQ\":\"Failed (DLQ)\","
+                + "\"integrationHub.inbound.replay\":\"Replay\","
+                + "\"integrationHub.inbound.pageSummary\":\"{0} total / page {1}\"}";
+        runNode(HARNESS + """
+                renderInboundEvents([{ status: 'DLQ', resultCode: null, reference: 'r1' }]);
+                renderInboundPagination({ total: 15, current: 1, size: 25 });
+                const rows = appended.join('\\n');
+                assert.ok(rows.includes('>Failed (DLQ)<'), rows);
+                assert.ok(rows.includes('>Replay</button>'), rows);
+                assert.ok(rows.includes('15 total / page 1'), rows);
+                assert.ok(!/[\\u3040-\\u30ff]/.test(rows), 'Japanese left: ' + rows);
                 console.log('OK');
                 """, messages, true);
     }
