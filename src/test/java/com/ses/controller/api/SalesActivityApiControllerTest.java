@@ -85,6 +85,22 @@ public class SalesActivityApiControllerTest {
 
     @Test
     @WithMockUser(username = "test", roles = {"営業"})
+    void タイトル超過は項目別の文言で400になる() throws Exception {
+        // #520: 汎用の「入力内容に誤りがあります。」ではなく、誤りの項目が分かる文言を返す
+        java.util.Map<String, Object> body = java.util.Map.of(
+                "activityType", "商談",
+                "activityDate", LocalDate.now().toString(),
+                "title", "あ".repeat(201));
+        mockMvc.perform(post("/api/customers/" + testCustomer.getId() + "/activities")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", is("タイトルは200文字以内で入力してください")));
+    }
+
+    @Test
+    @WithMockUser(username = "test", roles = {"営業"})
     void testGetActivities() throws Exception {
         SalesActivity activity = new SalesActivity();
         activity.setCustomerId(testCustomer.getId());

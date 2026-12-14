@@ -327,7 +327,8 @@ function saveActivity() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            // 入力エラー（400）は項目別文言をそのまま出し、通信エラーと誤表示しない（#520）
+            Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
         }
     });
 }
