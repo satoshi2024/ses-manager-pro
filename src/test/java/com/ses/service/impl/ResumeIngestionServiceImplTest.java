@@ -748,4 +748,39 @@ public class ResumeIngestionServiceImplTest {
 
         assertTrue(saved.getValue().contains("\"requiresConfirmation\":true"));
     }
+
+    @Test
+    void confirm_氏名や経歴の項目が列長を超えたら項目別の400で止め登録しない() {
+        // #546: 桁あふれのまま INSERT して 500 にしない
+        com.ses.dto.resume.ReviewedResumeDto nameDto = reviewedWith("正社員");
+        nameDto.getEngineer().setFullName("あ".repeat(101));
+        BusinessException nameEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, nameDto));
+        assertEquals(400, nameEx.getCode());
+        assertEquals("error.engineer.validation.nameTooLong", nameEx.getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto careerDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart cp = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        cp.setProjectName("あ".repeat(201));
+        careerDto.setCareers(java.util.List.of(cp));
+        BusinessException careerEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, careerDto));
+        assertEquals("error.resume.validation.careerProjectNameTooLong", careerEx.getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto techDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart tech = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        tech.setTechStack("a".repeat(501));
+        techDto.setCareers(java.util.List.of(tech));
+        assertEquals("error.resume.validation.careerTechStackTooLong", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, techDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto skillDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart sp = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        sp.setName("J".repeat(101));
+        skillDto.setSkills(java.util.List.of(sp));
+        assertEquals("error.resume.validation.skillNameTooLong", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, skillDto)).getMessage());
+
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
 }

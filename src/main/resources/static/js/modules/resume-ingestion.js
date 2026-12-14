@@ -488,7 +488,7 @@
         const $row = $(`
             <div class="mb-2 pb-2 border-bottom border-dark skill-row" data-index="${index != null ? index : ''}">
                 <div class="d-flex gap-2 align-items-center">
-                    <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light skill-name" value="${SES.escapeHtml(s.name || '')}" placeholder="スキル名">
+                    <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light skill-name" maxlength="100" value="${SES.escapeHtml(s.name || '')}" placeholder="スキル名">
                     <select class="form-select form-select-sm bg-dark border-secondary text-light skill-prof" style="max-width:110px;">
                         <option value="">レベル</option>
                         <option value="初級"${s.proficiency === '初級' ? ' selected' : ''}>初級</option>
@@ -523,13 +523,13 @@
                         <div class="col-6"><label class="small text-muted">開始</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-from" value="${career.periodFrom || ''}"></div>
                         <div class="col-6"><label class="small text-muted">終了</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-to" value="${career.periodTo || ''}"></div>
                     </div>
-                    <div class="mb-2"><label class="small text-muted">プロジェクト名</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-project" value="${SES.escapeHtml(career.projectName || '')}"></div>
+                    <div class="mb-2"><label class="small text-muted">プロジェクト名</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-project" maxlength="200" value="${SES.escapeHtml(career.projectName || '')}"></div>
                     <div class="row g-2 mb-2">
-                        <div class="col-5"><label class="small text-muted">業種</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry" value="${SES.escapeHtml(career.clientIndustry || '')}"></div>
-                        <div class="col-4"><label class="small text-muted">役割</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" value="${SES.escapeHtml(career.role || '')}"></div>
+                        <div class="col-5"><label class="small text-muted">業種</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry" maxlength="100" value="${SES.escapeHtml(career.clientIndustry || '')}"></div>
+                        <div class="col-4"><label class="small text-muted">役割</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" maxlength="100" value="${SES.escapeHtml(career.role || '')}"></div>
                         <div class="col-3"><label class="small text-muted">人数</label><input type="number" min="0" class="form-control form-control-sm bg-dark border-secondary text-light career-team" value="${career.teamSize || ''}"></div>
                     </div>
-                    <div class="mb-2"><label class="small text-muted">技術スタック</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" value="${SES.escapeHtml(career.techStack || '')}"></div>
+                    <div class="mb-2"><label class="small text-muted">技術スタック</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" maxlength="500" value="${SES.escapeHtml(career.techStack || '')}"></div>
                     <div class="mb-2"><label class="small text-muted">業務内容</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(career.description || '')}</textarea></div>
                     <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">経歴削除</button>
                 </div>
@@ -657,6 +657,10 @@
                     success: function (res) {
                         if (res.code === 200) Toast.success('中間保存しました。');
                         else Toast.error(res.message);
+                    },
+                    error: function (xhr) {
+                        const msg = xhr && xhr.responseJSON && xhr.responseJSON.message;
+                        Toast.error(msg || '中間保存に失敗しました。');
                     }
                 });
             });
@@ -742,6 +746,11 @@
                                 } else {
                                     Toast.error(res.message || '確定に失敗しました。');
                                 }
+                            },
+                            error: function (xhr) {
+                                // 入力エラー（400）等は項目が分かるサーバの文言をそのまま案内する（#546）
+                                const msg = xhr && xhr.responseJSON && xhr.responseJSON.message;
+                                Toast.error(msg || '確定に失敗しました。');
                             }
                         });
                     });

@@ -358,6 +358,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             // 雇用形態はスキルシートに書かれないことが多い。既定値で入れず、確認者に選んでもらう
             throw BusinessException.of("error.resume.employmentTypeRequired");
         }
+        assertReviewedLengths(dto);
         assertNotesConfirmed(job, dto);
         if (dto.getCareers() != null) {
             for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
@@ -835,6 +836,47 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             return a.decimalValue().compareTo(b.decimalValue()) == 0;
         }
         return a.equals(b);
+    }
+
+    /**
+     * 確定で登録する要員・スキル・経歴の文字数を、t_engineer / m_skill / t_engineer_career の列長に合わせて検査する。
+     * 列長を超えたまま INSERT すると MySQL の桁あふれで 500 になるため、項目が分かる 400 で止める（#546）。
+     */
+    private static void assertReviewedLengths(ReviewedResumeDto dto) {
+        ReviewedResumeDto.EngineerPart ep = dto.getEngineer();
+        assertMaxLength(ep.getFullName(), 100, "error.engineer.validation.nameTooLong");
+        assertMaxLength(ep.getFullNameKana(), 100, "error.engineer.validation.nameKanaTooLong");
+        assertMaxLength(ep.getInitialName(), 10, "error.engineer.validation.initialNameTooLong");
+        assertMaxLength(ep.getNationality(), 50, "error.resume.validation.nationalityTooLong");
+        assertMaxLength(ep.getNearestStation(), 100, "error.engineer.validation.nearestStationTooLong");
+        assertMaxLength(ep.getPrefecture(), 50, "error.engineer.validation.prefectureTooLong");
+        assertMaxLength(ep.getRailwayCompany(), 150, "error.engineer.validation.railwayCompanyTooLong");
+        assertMaxLength(ep.getJapaneseLevel(), 20, "error.resume.validation.japaneseLevelTooLong");
+        if (dto.getSkills() != null) {
+            for (ReviewedResumeDto.SkillPart sp : dto.getSkills()) {
+                if (sp != null) {
+                    assertMaxLength(sp.getName(), 100, "error.resume.validation.skillNameTooLong");
+                }
+            }
+        }
+        if (dto.getCareers() != null) {
+            for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
+                if (cp == null) {
+                    continue;
+                }
+                assertMaxLength(cp.getProjectName(), 200, "error.resume.validation.careerProjectNameTooLong");
+                assertMaxLength(cp.getClientIndustry(), 100, "error.resume.validation.careerIndustryTooLong");
+                assertMaxLength(cp.getRole(), 100, "error.resume.validation.careerRoleTooLong");
+                assertMaxLength(cp.getTechStack(), 500, "error.resume.validation.careerTechStackTooLong");
+            }
+        }
+    }
+
+    private static void assertMaxLength(String value, int max, String messageKey) {
+        // 列長（VARCHAR(n)）は文字数で数えるため、サロゲートペアも1文字として数える
+        if (value != null && value.codePointCount(0, value.length()) > max) {
+            throw BusinessException.of(messageKey);
+        }
     }
 
     /** レビューメモは確定時に技能名の寄せを追記する分を空けるため、入力時点で上限を明示して止める。 */
