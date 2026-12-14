@@ -23,6 +23,16 @@ import java.util.List;
 @Mapper
 public interface NotificationMapper extends BaseMapper<Notification> {
 
+    /**
+     * 通知種別の絞り込み。{@code category:<分類>} は {@link com.ses.service.notification.NotificationTypeCategory}
+     * の LIKE パターンへ展開し（#540）、それ以外の値は従来どおり完全一致で絞り込む。
+     */
+    String TYPE_FILTER = "<if test='type != null and type != \"\"'> AND "
+            + "<choose><when test='@com.ses.service.notification.NotificationTypeCategory@isCategory(type)'>"
+            + "<foreach collection='@com.ses.service.notification.NotificationTypeCategory@likePatterns(type)' "
+            + "item='typePattern' open='(' separator=' OR ' close=')'>n.type LIKE #{typePattern}</foreach>"
+            + "</when><otherwise>n.type = #{type}</otherwise></choose> </if>";
+
     @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} "
             + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
@@ -35,7 +45,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
     @Select("<script>SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} LEFT JOIN t_notification_read r ON r.notification_id=n.id AND r.user_id=#{userId} "
             + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) "
             + "AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>) "
-            + "<if test='type != null and type != \"\"'> AND n.type = #{type} </if><if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if></script>")
+            + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if></script>")
     long countPageForUserScoped(@Param("userId") Long userId, @Param("type") String type,
                                 @Param("unreadOnly") Boolean unreadOnly, @Param("fullAccess") boolean fullAccess,
                                 @Param("organizationIds") List<Long> organizationIds);
@@ -43,7 +53,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
     @Select("<script>SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} LEFT JOIN t_notification_read r ON r.notification_id=n.id AND r.user_id=#{userId} "
             + "WHERE ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) "
             + "AND (#{fullAccess} = true OR n.recipient_user_id IS NOT NULL OR (n.type = 'SYSTEM' AND n.organization_id IS NULL) OR <choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN <foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach></when><otherwise>1=0</otherwise></choose>) "
-            + "<if test='type != null and type != \"\"'> AND n.type = #{type} </if><if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if>"
+            + TYPE_FILTER + "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if>"
             + " ORDER BY is_read ASC, n.created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<NotificationDto> selectPageForUserScoped(@Param("userId") Long userId, @Param("type") String type,
                                                    @Param("unreadOnly") Boolean unreadOnly, @Param("limit") int limit,
@@ -77,7 +87,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             "SELECT COUNT(*) FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} " +
             "LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} " +
             "<where> ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) " +
-            "<if test='type != null and type != \"\"'> AND n.type = #{type} </if> " +
+            TYPE_FILTER + " " +
             "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if> " +
             "</where> " +
             "</script>")
@@ -87,7 +97,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             "SELECT n.*, (r.id IS NOT NULL) AS is_read FROM t_notification n LEFT JOIN sys_user u ON u.id=#{userId} " +
             "LEFT JOIN t_notification_read r ON r.notification_id = n.id AND r.user_id = #{userId} " +
             "<where> ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS (SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) AND (n.recipient_user_id IS NULL OR n.recipient_user_id = #{userId})) " +
-            "<if test='type != null and type != \"\"'> AND n.type = #{type} </if> " +
+            TYPE_FILTER + " " +
             "<if test='unreadOnly != null and unreadOnly == true'> AND r.id IS NULL </if> " +
             "</where> " +
             "ORDER BY is_read ASC, n.created_at DESC LIMIT #{limit} OFFSET #{offset}" +
@@ -127,7 +137,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             + "<choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN "
             + "<foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
             + "</when><otherwise>1=0</otherwise></choose>) "
-            + "<if test='type != null and type != \"\"'>AND n.type=#{type}</if> "
+            + TYPE_FILTER + " "
             + "<if test='unreadOnly != null and unreadOnly == true'>AND r.id IS NULL</if></script>")
     long countPageForUserScopedByTenant(@Param("tenantId") String tenantId, @Param("userId") Long userId,
                                         @Param("type") String type, @Param("unreadOnly") Boolean unreadOnly,
@@ -138,7 +148,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             + "WHERE n.tenant_id=#{tenantId} AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
-            + "<if test='type != null and type != \"\"'>AND n.type=#{type}</if> "
+            + TYPE_FILTER + " "
             + "<if test='unreadOnly != null and unreadOnly == true'>AND NOT EXISTS "
             + "(SELECT 1 FROM t_notification_read r WHERE r.notification_id=n.id AND r.user_id=#{userId})</if></script>")
     long countPageForUserByTenant(@Param("tenantId") String tenantId, @Param("userId") Long userId,
@@ -150,7 +160,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             + "AND ((u.role IS NULL OR u.role='管理者' OR (n.type='ACCOUNT_SECURITY' AND n.recipient_user_id=u.id) OR (n.menu_key IS NOT NULL AND EXISTS "
             + "(SELECT 1 FROM t_role_menu rm JOIN m_menu m ON m.id=rm.menu_id WHERE rm.role=u.role AND m.menu_key=n.menu_key))) "
             + "AND (n.recipient_user_id IS NULL OR n.recipient_user_id=#{userId})) "
-            + "<if test='type != null and type != \"\"'>AND n.type=#{type}</if> "
+            + TYPE_FILTER + " "
             + "<if test='unreadOnly != null and unreadOnly == true'>AND r.id IS NULL</if> "
             + "ORDER BY is_read ASC, n.created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<NotificationDto> selectPageForUserByTenant(@Param("tenantId") String tenantId, @Param("userId") Long userId,
@@ -167,7 +177,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
             + "<choose><when test=\"organizationIds != null and organizationIds.size() > 0\">n.organization_id IN "
             + "<foreach collection='organizationIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
             + "</when><otherwise>1=0</otherwise></choose>) "
-            + "<if test='type != null and type != \"\"'>AND n.type=#{type}</if> "
+            + TYPE_FILTER + " "
             + "<if test='unreadOnly != null and unreadOnly == true'>AND r.id IS NULL</if> "
             + "ORDER BY is_read ASC, n.created_at DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<NotificationDto> selectPageForUserScopedByTenant(@Param("tenantId") String tenantId,

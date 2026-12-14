@@ -144,6 +144,17 @@
                                 <option value="PROJECT_URGENT" th:text="#{todo.filter.type.project_urgent}">急募案件</option>
                                 <option value="RETIRING_ENGINEER" th:text="#{todo.filter.type.retiring_engineer}">退場予定</option>
                                 <option value="AI_MATCHING" th:text="#{todo.filter.type.ai_matching}">AIマッチング完了</option>
+                                <!-- #540: 承認・セキュリティ等は複数の種別をまとめた分類で絞り込む（NotificationTypeCategory） -->
+                                <optgroup th:label="#{todo.filter.category.group}" label="分類">
+                                    <option value="category:approval" th:text="#{todo.filter.category.approval}">承認</option>
+                                    <option value="category:security" th:text="#{todo.filter.category.security}">セキュリティ</option>
+                                    <option value="category:asset" th:text="#{todo.filter.category.asset}">資産</option>
+                                    <option value="category:acceptance" th:text="#{todo.filter.category.acceptance}">検収</option>
+                                    <option value="category:order" th:text="#{todo.filter.category.order}">注文</option>
+                                    <option value="category:expense" th:text="#{todo.filter.category.expense}">経費</option>
+                                    <option value="category:task" th:text="#{todo.filter.category.task}">タスク</option>
+                                    <option value="category:attendance" th:text="#{todo.filter.category.attendance}">勤怠・工数</option>
+                                </optgroup>
                             </select>
                         </div>
                         <div class="col-md-3">

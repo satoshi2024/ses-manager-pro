@@ -142,6 +142,36 @@ class NotificationMapperIntegrationTest {
         assertEquals(LocalDateTime.of(2026, 12, 13, 1, 23, 45), row.getCreatedAt());
     }
 
+    /** #540: 通知種別の分類（category:*）で、複数の種別をまとめて絞り込める。個別種別は従来どおり完全一致。 */
+    @Test
+    void 通知種別の分類で承認やセキュリティの通知を絞り込める() {
+        Long requested = insertAccountSecurity("cat-1", 1L, "APPROVAL_REQUESTED");
+        Long gap = insertAccountSecurity("cat-2", 1L, "APPROVAL_CONFIG_GAP");
+        Long lookalike = insertAccountSecurity("cat-3", 1L, "APPROVALXREQUESTED");
+        Long security = insertAccountSecurity("cat-4", 1L, "ACCOUNT_SECURITY");
+        Long fileScan = insertAccountSecurity("cat-5", 1L, "FILE_RESCAN");
+        Long contract = insertAccountSecurity("cat-6", 1L, "CONTRACT_END");
+        String tenant = notificationMapper.selectById(requested).getTenantId();
+        java.util.Set<Long> mine = java.util.Set.of(requested, gap, lookalike, security, fileScan, contract);
+
+        java.util.function.Function<String, java.util.Set<Long>> ids = type -> notificationMapper
+                .selectPageForUserByTenant(tenant, 1L, type, null, 100, 0).stream()
+                .map(com.ses.dto.notification.NotificationDto::getId).filter(mine::contains)
+                .collect(java.util.stream.Collectors.toSet());
+
+        assertEquals(java.util.Set.of(requested, gap), ids.apply("category:approval"),
+                "APPROVAL_ の前方一致。_ はワイルドカードとして扱わない");
+        assertEquals(java.util.Set.of(security, fileScan), ids.apply("category:security"));
+        assertEquals(java.util.Set.of(contract), ids.apply("CONTRACT_END"));
+        assertEquals(java.util.Set.of(), ids.apply("category:unknown"), "未知の分類は何にも一致しない");
+        assertEquals(notificationMapper.selectPageForUserByTenant(tenant, 1L, "category:approval", null, 100, 0).size(),
+                notificationMapper.countPageForUserByTenant(tenant, 1L, "category:approval", null));
+        assertEquals(java.util.Set.of(requested, gap), notificationMapper
+                .selectPageForUserScopedByTenant(tenant, 1L, "category:approval", null, 100, 0, true, java.util.List.of())
+                .stream().map(com.ses.dto.notification.NotificationDto::getId).filter(mine::contains)
+                .collect(java.util.stream.Collectors.toSet()));
+    }
+
     private Long insertAccountSecurity(String dedupeKey, Long recipientUserId, String type) {
         Notification n = new Notification();
         n.setType(type);
