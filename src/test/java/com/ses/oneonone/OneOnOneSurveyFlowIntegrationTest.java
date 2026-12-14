@@ -417,6 +417,53 @@ class OneOnOneSurveyFlowIntegrationTest {
         assertTrue(agg.questions().get(0).hidden(), "質問別集計も非表示");
     }
 
+    @Test
+    void コメント形式の設問はコメント件数で匿名閾値を判定し非表示の理由を返す() {
+        long hrUser = insertUser("HR");
+        long orgId = createOrg();
+        long[] engineers = new long[3];
+        long[] users = new long[3];
+        for (int i = 0; i < 3; i++) {
+            users[i] = insertUser("要員");
+            engineers[i] = createEngineer(orgId);
+            link(engineers[i], users[i]);
+        }
+
+        authenticate(hrUser, "HR");
+        SurveyService.TemplateDto t = surveyService.createTemplate("KEY-COMMENT-" + System.nanoTime(), "コメント集計", null,
+                List.of(new SurveyService.QuestionDef("q1", "現場での困りごとはありますか", "COMMENT", false),
+                        new SurveyService.QuestionDef("q2", "人事への相談", "COMMENT", true)));
+        SurveyService.CampaignDto c = surveyService.createCampaign(t.id(), "コメント集計キャンペーン", null, null);
+        surveyService.activateCampaign(c.id());
+
+        for (int i = 0; i < 3; i++) {
+            authenticate(users[i], "要員");
+            surveyService.submitAnswers(engineers[i], c.id(), true, List.of(
+                    new SurveyService.AnswerInput("q1", null, "困りごと" + i, "PUBLIC"),
+                    new SurveyService.AnswerInput("q2", null, i < 2 ? "相談" + i : null, "CONFIDENTIAL")));
+        }
+
+        systemConfigService.put("survey.min-answers", "3", "テスト用閾値3");
+        authenticate(hrUser, "HR");
+        SurveyService.AggregateResult agg = surveyService.aggregate(c.id());
+        SurveyService.QuestionAggregate q1 = agg.questions().get(0);
+        assertEquals("COMMENT", q1.type());
+        assertEquals(3, q1.commentCount());
+        assertTrue(!q1.hidden(), "コメント3件は閾値3以上なので表示する（点数回答0件でも非表示にしない）");
+        assertNull(q1.hiddenReason());
+        SurveyService.QuestionAggregate q2 = agg.questions().get(1);
+        assertTrue(q2.hidden(), "コメント2件は閾値3未満なので非表示");
+        assertEquals(SurveyService.HIDDEN_INSUFFICIENT_ANSWERS, q2.hiddenReason());
+
+        long managerUser = insertUser("マネージャー");
+        assignManager(managerUser, orgId);
+        authenticate(managerUser, "マネージャー");
+        SurveyService.AggregateResult managerAgg = surveyService.aggregate(c.id());
+        assertTrue(managerAgg.questions().get(1).hidden());
+        assertEquals(SurveyService.HIDDEN_CONFIDENTIAL, managerAgg.questions().get(1).hiddenReason(),
+                "機密設問は回答数不足ではなく機密である理由で非表示にする");
+    }
+
     // ----------------------------------------------------------------
     // ヘルパー
     // ----------------------------------------------------------------

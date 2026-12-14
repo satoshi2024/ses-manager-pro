@@ -473,7 +473,8 @@ public class SurveyServiceImpl implements SurveyService {
         for (QuestionDef def : questions) {
             boolean confidential = def.confidential();
             if (confidential && !confidentialVisible) {
-                result.add(new QuestionAggregate(def.key(), def.text(), true, true, 0, null, 0));
+                result.add(new QuestionAggregate(def.key(), def.text(), true, true, 0, null, 0,
+                        def.type(), HIDDEN_CONFIDENTIAL));
                 continue;
             }
             List<SurveyResponse> answered = responses.stream()
@@ -484,14 +485,18 @@ public class SurveyServiceImpl implements SurveyService {
                             && r.getComment() != null && !r.getComment().isBlank()
                             && (confidentialVisible || !"CONFIDENTIAL".equals(r.getCommentVisibility())))
                     .count();
-            boolean hidden = answered.size() < minAnswers;
+            // コメント形式は点数を持たないため、点数回答ではなくコメント件数で匿名閾値を判定する（#525）。
+            boolean hidden = "COMMENT".equals(def.type())
+                    ? commentCount < minAnswers
+                    : answered.size() < minAnswers;
             BigDecimal average = null;
             if (!hidden && !answered.isEmpty()) {
                 average = BigDecimal.valueOf(answered.stream().mapToInt(SurveyResponse::getAnswerValue).sum())
                         .divide(BigDecimal.valueOf(answered.size()), 2, RoundingMode.HALF_UP);
             }
             result.add(new QuestionAggregate(def.key(), def.text(), confidential, hidden,
-                    answered.size(), average, commentCount));
+                    answered.size(), average, commentCount, def.type(),
+                    hidden ? HIDDEN_INSUFFICIENT_ANSWERS : null));
         }
         return result;
     }

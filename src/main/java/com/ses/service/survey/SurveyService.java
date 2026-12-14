@@ -80,9 +80,19 @@ public interface SurveyService {
     record RiskFactor(String questionKey, String questionText, java.math.BigDecimal averageScore, String reason) {
     }
 
+    /**
+     * 設問別集計。type は設問形式（SCALE1_5 / COMMENT / SCALE1_5_COMMENT）、hiddenReason は非表示の理由
+     * （{@link #HIDDEN_CONFIDENTIAL} / {@link #HIDDEN_INSUFFICIENT_ANSWERS}、表示時は null）。画面が理由を出し分ける（#525）。
+     */
     record QuestionAggregate(String questionKey, String text, boolean confidential, boolean hidden,
-                             long answeredCount, java.math.BigDecimal average, long commentCount) {
+                             long answeredCount, java.math.BigDecimal average, long commentCount,
+                             String type, String hiddenReason) {
     }
+
+    /** 機密設問（HR限定）を閲覧権限のない利用者へ出さないための非表示。 */
+    String HIDDEN_CONFIDENTIAL = "CONFIDENTIAL";
+    /** 匿名閾値（最低回答数）に満たないための非表示。 */
+    String HIDDEN_INSUFFICIENT_ANSWERS = "INSUFFICIENT_ANSWERS";
 
     record OrganizationSegment(Long organizationId, String organizationName, boolean hidden, long answeredEngineers,
                                List<QuestionAggregate> questions) {

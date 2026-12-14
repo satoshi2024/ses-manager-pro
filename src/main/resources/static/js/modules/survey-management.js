@@ -76,9 +76,21 @@ function loadCampaigns() {
 function loadAggregate(campaignId) {
     SES.api.get('/api/surveys/' + campaignId + '/aggregate').then(a => {
         const el = document.getElementById('aggregate-body');
-        const fmt = q => q.hidden
-            ? `<div class="text-muted">${SES.escapeHtml(SES.i18n.t('survey.hidden','回答数不足のため非表示（最低{n}件）').replace('{n}', a.minAnswers))} : ${SES.escapeHtml(q.text)}</div>`
-            : `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(SES.i18n.t('survey.average','平均'))}: ${q.average != null ? q.average : '—'}（${q.answeredCount}件回答）${q.commentCount > 0 ? '・コメント' + q.commentCount + '件' : ''}</div>`;
+        // 非表示は理由（機密設問 / 回答数不足）を出し分け、コメント形式は平均ではなくコメント件数を表示する（#525）
+        const commentText = q => SES.i18n.t('survey.aggregate.commentCount', 'コメント{n}件').replace('{n}', q.commentCount);
+        const hiddenText = q => q.hiddenReason === 'CONFIDENTIAL'
+            ? SES.i18n.t('survey.aggregate.hiddenConfidential', '機密設問のため非表示（HR・管理者のみ閲覧可）')
+            : SES.i18n.t('survey.hidden', '回答数不足のため非表示（最低{n}件）').replace('{n}', a.minAnswers);
+        const fmt = q => {
+            if (q.hidden) {
+                return `<div class="text-muted">${SES.escapeHtml(hiddenText(q))} : ${SES.escapeHtml(q.text)}</div>`;
+            }
+            if (q.type === 'COMMENT') {
+                return `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(commentText(q))}</div>`;
+            }
+            const answered = SES.i18n.t('survey.aggregate.answeredCount', '{n}件回答').replace('{n}', q.answeredCount);
+            return `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(SES.i18n.t('survey.average','平均'))}: ${q.average != null ? q.average : '—'}（${SES.escapeHtml(answered)}）${q.commentCount > 0 ? '・' + SES.escapeHtml(commentText(q)) : ''}</div>`;
+        };
         let html = `<h6>${SES.escapeHtml(a.title)}</h6>`;
         html += (a.questions || []).map(fmt).join('');
         html += '<hr><div class="text-muted small">' + SES.escapeHtml(SES.i18n.t('survey.segments','組織別（匿名閾値適用）')) + '</div>';
