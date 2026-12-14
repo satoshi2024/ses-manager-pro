@@ -29,18 +29,18 @@ public class Proposal extends BaseEntity {
     private LocalDateTime createdAt;
 
     /** エンジニアID */
-    @NotNull(message = "要員は必須です")
+    @NotNull(message = "error.proposal.validation.engineerRequired")
     private Long engineerId;
 
     /** 案件ID */
-    @NotNull(message = "案件は必須です")
+    @NotNull(message = "error.proposal.validation.projectRequired")
     private Long projectId;
 
     /** ポジションID（staffing-capacity-planning。NULL=ポジション未紐付き） */
     private Long positionId;
 
     /** 提案単価。t_proposal.proposed_unit_price は DECIMAL(10,0) のため桁あふれも500にせず400で返す（#527）。 */
-    @PositiveOrZero(message = "提案単価は0以上で入力してください")
+    @PositiveOrZero(message = "error.proposal.validation.unitPriceNegative")
     @Digits(integer = 10, fraction = 0, message = "error.proposal.validation.unitPriceDigits")
     private BigDecimal proposedUnitPrice;
 
