@@ -56,6 +56,24 @@ class MailIngestionReviewQaTest {
                 .doesNotContain("id=\"rv-sourceType\">PASTE<");
     }
 
+    @Test
+    void 案件取込の一覧とレビューは表示文言をメッセージキーで出す_557() throws Exception {
+        assertThat(read("templates/project-ingestion/list.html"))
+                .contains("#{mailIngestion.paste}", "#{mailIngestion.uploadEml}", "#{mailIngestion.col.sourceOrFile}",
+                        "#{resumeIngestion.status.review}", "#{mailIngestion.pasteLabel}", "#{mailIngestion.startImport}")
+                // ステータス絞込みの送信値（DB値）は変えない
+                .contains("value=\"要確認\"", "value=\"確定済\"");
+        assertThat(read("templates/project-ingestion/review.html"))
+                .contains("#{projectIngestion.reviewTitle}", "#{projectIngestion.section.project}",
+                        "#{projectIngestion.field.name}", "#{projectIngestion.field.selectCustomer}",
+                        "#{mailIngestion.rawText}", "#{projectIngestion.saveReview}", "#{projectIngestion.confirm}");
+        String js = read("static/js/modules/project-ingestion.js");
+        assertThat(js)
+                .contains("statusLabel(row.status)", "common.page.totalCount", "projectIngestion.action.projectDetail",
+                        "mailIngestion.msg.draftSaved", "projectIngestion.msg.confirmText", "mailIngestion.skillName")
+                .doesNotContain("${SES.escapeHtml(row.status)}", "全${total}件", "title: '確定'", "title: '却下'");
+    }
+
     static String read(String relative) throws Exception {
         return Files.readString(Paths.get("src/main/resources", relative), StandardCharsets.UTF_8);
     }
