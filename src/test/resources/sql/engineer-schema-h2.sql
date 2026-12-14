@@ -83,7 +83,7 @@ DROP TABLE IF EXISTS m_skill_tag CASCADE;
 CREATE TABLE m_skill_tag (
   id         BIGINT       AUTO_INCREMENT PRIMARY KEY,
   skill_name VARCHAR(100) NOT NULL,
-  category   VARCHAR(50),
+  category   VARCHAR(50) CHECK (category IS NULL OR category IN ('言語','FW','DB','クラウド','OS','ツール','その他')),
   created_at DATETIME
 );
 

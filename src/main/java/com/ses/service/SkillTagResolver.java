@@ -22,7 +22,7 @@ import java.util.Locale;
  * スキル名文字列を m_skill_tag の skill_id に解決するユーティリティサービス。
  * 既存タグは正規化（trim・全半角・大文字小文字）で突合し、次に同梱のスキル辞書の表記ゆれ（{@code SpringBoot} と
  * {@code Spring Boot}、{@code Java17} と {@code Java} 等）と承認済みの別名（{@code t_skill_tag_alias}）で突合する。
- * どれにも当たらなければ、辞書にある名前は辞書の正式な表記で、それ以外は入力のまま '未分類' で新規作成する。
+ * どれにも当たらなければ、辞書にある名前は辞書の正式な表記で、それ以外は入力のまま 'その他' で新規作成する。
  * 外部データ（AIスキルシート解析・CSV取込等）からのスキル登録に使用する。
  */
 @Slf4j
@@ -198,7 +198,7 @@ public class SkillTagResolver {
         // 未登録 → 新規作成（辞書にある名前は正式な表記で作る）
         SkillTag newTag = SkillTag.builder()
                 .skillName(known ? resolution.name() : skillName.trim())
-                .category("未分類")
+                .category("その他")
                 .build();
         skillTagMapper.insert(newTag);
         boolean merged = !normalize(newTag.getSkillName()).equals(normalized);

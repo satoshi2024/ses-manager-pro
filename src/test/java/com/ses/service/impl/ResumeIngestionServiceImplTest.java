@@ -699,4 +699,53 @@ public class ResumeIngestionServiceImplTest {
                 () -> resumeIngestionService.confirm(1L, dto));
         assertEquals("error.ingestion.reviewNoteTooLong", confirmEx.getMessage());
     }
+
+    @Test
+    void confirm_参考注記は未確認でも確定でき必須注記はブロックする() {
+        String storedInfoOnly = "{\"engineer\":{\"fullName\":\"Test User\"},"
+                + "\"skills\":[{\"name\":\"Java\",\"experienceYears\":3,"
+                + "\"notes\":[{\"field\":\"proficiency\",\"status\":\"INFERRED\",\"raw\":\"○\","
+                + "\"source\":\"スキルシート!B3\",\"message\":\"推定\",\"requiresConfirmation\":false}]}],"
+                + "\"careers\":[],\"warnings\":[]}";
+        com.ses.dto.resume.ReviewedResumeDto dtoInfo = reviewedWithStored(storedInfoOnly, 5);
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart javaSkill = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        javaSkill.setName("Java");
+        javaSkill.setExperienceYears(3);
+        dtoInfo.setSkills(new java.util.ArrayList<>(java.util.List.of(javaSkill)));
+        when(skillTagResolver.resolveOrCreateDetailed("Java"))
+                .thenReturn(new com.ses.service.SkillTagResolver.ResolvedSkill(1L, "Java", "Java", false));
+        when(baseMapper.confirmForTenant(eq(1L), eq("default"), any(), any(), eq(0))).thenReturn(1);
+
+        assertDoesNotThrow(() -> resumeIngestionService.confirm(1L, dtoInfo));
+
+        // requiresConfirmation=true は未確認ならブロックされる
+        String storedRequired = "{\"engineer\":{\"fullName\":\"Test User\"},"
+                + "\"skills\":[{\"name\":\"Struts\",\"experienceYears\":3,"
+                + "\"notes\":[{\"field\":\"name\",\"status\":\"CORRECTED\",\"raw\":\"Strtus2\","
+                + "\"source\":\"スキルシート!B3\",\"message\":\"補正\",\"requiresConfirmation\":true}]}],"
+                + "\"careers\":[],\"warnings\":[]}";
+        com.ses.dto.resume.ReviewedResumeDto dtoReq = reviewedWithSkill(storedRequired, "Struts");
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, dtoReq));
+        assertEquals("error.resume.unconfirmedFields", ex.getMessage());
+    }
+
+    @Test
+    void saveReview_クライアントがrequiresConfirmationをfalseに下げても保存済みのtrueを保持する() {
+        String storedRequired = "{\"engineer\":{\"fullName\":\"Test User\"},"
+                + "\"skills\":[{\"name\":\"Struts\",\"experienceYears\":3,"
+                + "\"notes\":[{\"field\":\"name\",\"status\":\"CORRECTED\",\"raw\":\"Strtus2\","
+                + "\"source\":\"スキルシート!B3\",\"message\":\"補正\",\"requiresConfirmation\":true}]}],"
+                + "\"careers\":[],\"warnings\":[]}";
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithSkill(storedRequired, "Struts");
+        com.ses.dto.resume.ParsedResumeDto.FieldNote downgraded = new com.ses.dto.resume.ParsedResumeDto.FieldNote(
+                "name", "CORRECTED", "Strtus2", "スキルシート!B3", "補正", false);
+        dto.getSkills().get(0).setNotes(new java.util.ArrayList<>(java.util.List.of(downgraded)));
+        org.mockito.ArgumentCaptor<String> saved = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(baseMapper.saveReviewForTenant(eq(1L), eq("default"), saved.capture(), eq(null), eq(0))).thenReturn(1);
+
+        resumeIngestionService.saveReview(1L, dto);
+
+        assertTrue(saved.getValue().contains("\"requiresConfirmation\":true"));
+    }
 }

@@ -48,3 +48,4 @@ SecondFactorStorageMySqlTest
 PrivacyContinuityLockOrderMySqlTest
 EmergencyAccessModeMySqlTest
 ContractNumberingMySqlTest
+ResumeIngestionConfirmUnknownSkillMySqlTest

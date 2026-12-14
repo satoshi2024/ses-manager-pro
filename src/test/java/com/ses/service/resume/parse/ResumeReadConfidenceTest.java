@@ -84,10 +84,16 @@ class ResumeReadConfidenceTest {
         EngineerPart e = parser.parse(f.grid(), skills).getEngineer();
 
         assertThat(note(e.getNotes(), "expectedUnitPrice")).get()
-                .extracting(FieldNote::getStatus).isEqualTo(FieldNote.INFERRED);
+                .satisfies(n -> {
+                    assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
+                    assertThat(n.needsConfirmation()).isTrue();
+                });
         assertThat(e.getExperienceYears()).isEqualTo(11);
         assertThat(note(e.getNotes(), "experienceYears")).get()
-                .extracting(FieldNote::getStatus).isEqualTo(FieldNote.INFERRED);
+                .satisfies(n -> {
+                    assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
+                    assertThat(n.needsConfirmation()).isFalse();
+                });
     }
 
     @Test
@@ -103,10 +109,14 @@ class ResumeReadConfidenceTest {
                 .satisfies(n -> {
                     assertThat(n.getStatus()).isEqualTo(FieldNote.CORRECTED);
                     assertThat(n.getRaw()).isEqualTo("Strtus2");
+                    assertThat(n.needsConfirmation()).isTrue();
                 });
-        // 凡例が無いので ○/△ の意味は一般的な読み方で推定している
+        // 凡例が無いので ○/△ の意味は一般的な読み方で推定している（参考注記）
         assertThat(note(struts.getNotes(), "proficiency")).get()
-                .extracting(FieldNote::getStatus).isEqualTo(FieldNote.INFERRED);
+                .satisfies(n -> {
+                    assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
+                    assertThat(n.needsConfirmation()).isFalse();
+                });
     }
 
     @Test
@@ -203,13 +213,14 @@ class ResumeReadConfidenceTest {
         assertThat(note(e.getNotes(), "birthDate")).get()
                 .satisfies(n -> {
                     assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
-                    assertThat(n.needsConfirmation()).isTrue();
+                    assertThat(n.needsConfirmation()).isFalse();
                 });
         assertThat(e.getAvailableDate()).isEqualTo(TODAY);
         assertThat(note(e.getNotes(), "availableDate")).get()
                 .satisfies(n -> {
                     assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
                     assertThat(n.getRaw()).isEqualTo("即日");
+                    assertThat(n.needsConfirmation()).isFalse();
                 });
     }
 
@@ -256,7 +267,7 @@ class ResumeReadConfidenceTest {
         assertThat(note(e.getNotes(), "birthDate")).get()
                 .satisfies(n -> {
                     assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
-                    assertThat(n.needsConfirmation()).isTrue();
+                    assertThat(n.needsConfirmation()).isFalse();
                 });
         assertThat(dto.getCareers()).hasSize(1);
         assertThat(dto.getCareers().get(0).getPeriodFrom()).isEqualTo(LocalDate.of(2020, 4, 1));

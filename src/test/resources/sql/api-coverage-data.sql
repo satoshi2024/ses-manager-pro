@@ -22,7 +22,7 @@ INSERT INTO t_proposal (id, project_id, engineer_id, status)
 VALUES (1, 1, 1, '提案中');
 
 INSERT INTO m_skill_tag (id, skill_name, category)
-VALUES (1, 'Java', 'Language');
+VALUES (1, 'Java', '言語');
 
 INSERT INTO t_engineer_skill (id, engineer_id, skill_id, experience_years)
 VALUES (1, 1, 1, 5);

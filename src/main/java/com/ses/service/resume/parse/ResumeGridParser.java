@@ -452,7 +452,7 @@ public class ResumeGridParser {
                 e.setBirthDate(date.get());
                 if (!tokens.get(0).hasDay()) {
                     // 「1988年7月」のように日が無い表記は 1 日に寄せている。書かれていない日を黙って入れない
-                    e.note(FieldNote.inferred("birthDate", birth.text(), birth.source(),
+                    e.note(FieldNote.inferredInfo("birthDate", birth.text(), birth.source(),
                             "日が書かれていないため、1日として入れました"));
                 }
             } else {
@@ -511,7 +511,7 @@ public class ResumeGridParser {
             if (months > 0) {
                 e.setExperienceYears(months / 12);
                 warnings.add("経験年数は業務経歴の期間から計算しました（" + months / 12 + "年" + months % 12 + "ヶ月）");
-                e.note(FieldNote.inferred("experienceYears", null, null,
+                e.note(FieldNote.inferredInfo("experienceYears", null, null,
                         "経験年数の欄が無いため、業務経歴の期間から計算しました（" + months / 12 + "年" + months % 12 + "ヶ月）"));
             }
         }
@@ -537,7 +537,7 @@ public class ResumeGridParser {
             if (e.getAvailableDate() == null) {
                 noteUnread(e, "availableDate", available.text(), available.source(), "日付として読めないため、入れませんでした");
             } else if (dated.inferredMessage() != null) {
-                e.note(FieldNote.inferred("availableDate", available.text(), available.source(), dated.inferredMessage()));
+                e.note(FieldNote.inferredInfo("availableDate", available.text(), available.source(), dated.inferredMessage()));
             }
         }
         Located pr = v.get(Field.PR);
@@ -703,7 +703,7 @@ public class ResumeGridParser {
                 }
                 Integer years = mark.months() >= 12 ? mark.months() / 12 : null;
                 FieldNote levelNote = mark.levelNote() == null ? null
-                        : FieldNote.inferred("proficiency", mark.rawName(), mark.address(), mark.levelNote());
+                        : FieldNote.inferredInfo("proficiency", mark.rawName(), mark.address(), mark.levelNote());
                 SkillPart part = merge(byName, res.name(), mark.proficiency(), years, levelNote);
                 if (res.kind() == SkillNameNormalizer.Kind.FUZZY) {
                     warnings.add("スキル名「" + rawName + "」を「" + res.name() + "」に補正しました（" + mark.address() + "、要確認）");
@@ -746,7 +746,7 @@ public class ResumeGridParser {
             if (existing != null) {
                 if (existing.getExperienceYears() == null && years != null) {
                     existing.setExperienceYears(years);
-                    existing.note(FieldNote.inferred("experienceYears", null, null, fromCareers));
+                    existing.note(FieldNote.inferredInfo("experienceYears", null, null, fromCareers));
                 }
             } else {
                 SkillPart part = new SkillPart();
@@ -754,10 +754,10 @@ public class ResumeGridParser {
                 part.setExperienceYears(years);
                 part.setProficiency(months >= 60 ? SkillMatrixExtractor.ADVANCED
                         : months >= 24 ? SkillMatrixExtractor.INTERMEDIATE : SkillMatrixExtractor.BEGINNER);
-                part.note(FieldNote.inferred("proficiency", null, null,
+                part.note(FieldNote.inferredInfo("proficiency", null, null,
                         "スキル表に無く業務経歴の使用技術にあったため追加し、レベルは経験月数（" + months + "ヶ月）から推定しました"));
                 if (years != null) {
-                    part.note(FieldNote.inferred("experienceYears", null, null, fromCareers));
+                    part.note(FieldNote.inferredInfo("experienceYears", null, null, fromCareers));
                 }
                 SkillNameNormalizer.Resolution alias = aliasBySkill.get(entry.getKey());
                 if (alias != null) {
@@ -781,7 +781,7 @@ public class ResumeGridParser {
                     continue;
                 }
                 if (STUDY.matcher(sentenceAround(text, name)).find()) {
-                    merge(byName, name, SkillMatrixExtractor.BEGINNER, null, FieldNote.inferred("proficiency",
+                    merge(byName, name, SkillMatrixExtractor.BEGINNER, null, FieldNote.inferredInfo("proficiency",
                             sentenceAround(text, name).strip(), "自己PR", "自己PR で学習中と書かれているため、初級として追加しました"));
                     studying.add(name);
                 } else {
@@ -840,7 +840,7 @@ public class ResumeGridParser {
         String message = res.kind() == SkillNameNormalizer.Kind.VERSION
                 ? "版番号を外して「" + rawName + "」を「" + res.name() + "」に寄せました"
                 : "別名「" + rawName + "」を正式名「" + res.name() + "」に寄せました";
-        part.note(FieldNote.corrected("name", rawName, source, message));
+        part.note(FieldNote.correctedInfo("name", rawName, source, message));
     }
 
     /** 同じスキルの記号をまとめる。習熟度は高い方を採り、その習熟度を推定したときの注記だけを残す。 */
