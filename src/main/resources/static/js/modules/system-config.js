@@ -69,6 +69,7 @@ function renderConfigs(configs) {
 }
 
 function saveConfigs() {
+    markInvalidConfig(null);
     const configs = [];
     $('#configTableBody tr[data-key]').each(function() {
         const $descEl = $(this).find('.cfg-desc');
@@ -89,14 +90,35 @@ function saveConfigs() {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('systemConfig.msg.saveSuccess'));
             } else {
+                markInvalidConfig(res.message);
                 Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
             }
         },
         error: function(xhr) {
             const msg = (xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('common.msg.saveFail');
+            markInvalidConfig(msg);
             Toast.error(msg);
         }
     });
+}
+
+// #545: 検証エラーのメッセージは不正な設定キーを「キー」または "キー" で含むため、その行の入力欄を強調して表示位置へ移る。
+function markInvalidConfig(message) {
+    $('#configTableBody .cfg-value').removeClass('is-invalid').removeAttr('aria-invalid');
+    if (!message) return;
+    let first = null;
+    $('#configTableBody tr[data-key]').each(function() {
+        const key = String($(this).attr('data-key'));
+        if (message.indexOf('「' + key + '」') !== -1 || message.indexOf('"' + key + '"') !== -1) {
+            const $input = $(this).find('.cfg-value');
+            $input.addClass('is-invalid').attr('aria-invalid', 'true');
+            if (!first) first = $input;
+        }
+    });
+    if (first) {
+        first[0].scrollIntoView({ block: 'center' });
+        first.trigger('focus');
+    }
 }
 
 // 単位が紛らわしい設定キーの注記(小数/百分率)。i18n から取得。

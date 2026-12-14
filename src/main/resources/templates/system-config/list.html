@@ -20,7 +20,7 @@
                 <i class="bi bi-info-circle me-1"></i><th:block th:text="#{systemConfig.subtitle}">通知の日数閾値・消費税率・会社情報などを変更できます。保存後は即時反映されます。</th:block>
             </p>
             <div class="table-responsive">
-                <table class="table table-dark table-hover align-middle mb-0">
+                <table class="table table-dark table-hover align-middle mb-0 system-config-table">
                     <thead>
                         <tr class="text-muted small">
                             <th style="width: 28%;" th:text="#{systemConfig.table.key}">キー</th>
@@ -36,6 +36,22 @@
         </div>
     </div>
 </div>
+
+<th:block layout:fragment="page-css">
+    <style>
+        /* #545: スマホ幅では3列表を縦積みのカードにし、値の入力欄と説明を全幅で表示する */
+        @media (max-width: 768px) {
+            .system-config-table thead { display: none; }
+            .system-config-table,
+            .system-config-table tbody,
+            .system-config-table tr,
+            .system-config-table td { display: block; width: 100%; }
+            .system-config-table tr[data-key] { padding: 0.5rem 0; border-bottom: 1px solid var(--bs-border-color, #3a3f4b); }
+            .system-config-table td { border: 0; padding: 0.25rem 0.5rem; }
+            .system-config-table code { word-break: break-all; }
+        }
+    </style>
+</th:block>
 
 <th:block layout:fragment="page-js">
     <script th:src="@{/js/modules/system-config.js}"></script>
