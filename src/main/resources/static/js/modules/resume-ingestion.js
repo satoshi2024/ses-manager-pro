@@ -286,11 +286,12 @@
             $btn.addClass('d-none').removeClass('active').data('onlyCheck', false).text('要確認のみ');
             $(rowSelector).removeClass('d-none');
         }
-        if (onlyCheck) {
-            $(rowSelector).each(function () {
-                const unchecked = $(this).find('.ri-note-check:not(:checked)').length > 0;
-                $(this).toggleClass('d-none', !unchecked);
-            });
+    }
+
+    function resetFilter($btn, rowSelector) {
+        if ($btn.data('onlyCheck')) {
+            $btn.removeClass('active').data('onlyCheck', false).text('要確認のみ');
+            $(rowSelector).removeClass('d-none');
         }
     }
 
@@ -633,12 +634,14 @@
             loadJob();
 
             $('#btn-add-skill').on('click', function () {
+                resetFilter($('#btn-filter-skills-check'), '.skill-row');
                 const count = $('.skill-row').length;
                 $('#rv-skills-container').append(buildSkillRow({}, count));
                 refreshCheckSummary();
             });
 
             $('#btn-add-career').on('click', function () {
+                resetFilter($('#btn-filter-careers-check'), '.career-row');
                 $('#rv-careers-container').append(buildCareerRow({}));
                 refreshCheckSummary();
             });
