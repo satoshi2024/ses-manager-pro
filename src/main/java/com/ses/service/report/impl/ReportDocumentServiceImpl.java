@@ -106,7 +106,9 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
         if (document.getTenantId() == null || !tenantId.equals(document.getTenantId())) {
             throw BusinessException.of(403, "error.tenant.contextMismatch");
         }
-        DocumentVersion version = documentVersionMapper.findLatestByTenantAndDocumentId(tenantId, document.getId());
+        // 文書・版は registerGenerated が別transactionでcommitする。配布の外枠transactionでは通常のSELECTだと
+        // snapshot開始後の版が見えず初回の配布だけ403になるため、current readで読む（#550。confirm と同じ扱い）。
+        DocumentVersion version = documentVersionMapper.findLatestByTenantAndDocumentIdForUpdate(tenantId, document.getId());
         return new ReportDocumentArtifact(runId, normalized, hash, document, version);
     }
 
