@@ -77,6 +77,9 @@ public interface ComplianceGateAdminService {
     /** 自テナントの担当割当一覧（就業場所名・担当者名付き。有効・終了済みの両方）。 */
     List<com.ses.dto.compliance.ComplianceAssignmentDto> listAssignments();
 
+    /** 担当割当・内部承認の就業場所の選択肢（自テナントのみ。名前順。#517）。 */
+    List<com.ses.dto.compliance.ComplianceWorkplaceOptionDto> listWorkplaceOptions();
+
     List<ComplianceMappingReviewRequirementGroup> listRequirementGroups(Long mappingId);
 
     /** mappingにrequirement groupを追加し、policy変更をmapping versionのreview_policy_hashへ反映する。 */

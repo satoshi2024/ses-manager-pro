@@ -33,6 +33,7 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
     private final com.ses.mapper.ComplianceMappingVersionMapper versionMapper;
     private final com.ses.mapper.WorkplaceMapper workplaceMapper;
     private final com.ses.mapper.SysUserMapper sysUserMapper;
+    private final com.ses.mapper.CustomerMapper customerMapper;
     private final com.ses.service.compliance.ComplianceMappingCanonicalizer canonicalizer;
     private final com.ses.mapper.ComplianceExternalReviewEventMapper externalReviewEventMapper;
     private final com.ses.mapper.ComplianceExternalReviewerSubjectMapper reviewerSubjectMapper;
@@ -216,6 +217,40 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
             throw BusinessException.of(409, "contract.compliance.versionConflict");
         }
         return assignment;
+    }
+
+    @Override
+    public List<com.ses.dto.compliance.ComplianceWorkplaceOptionDto> listWorkplaceOptions() {
+        List<com.ses.entity.Workplace> workplaces = workplaceMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.Workplace>()
+                        .eq(com.ses.entity.Workplace::getTenantId, tenantId())
+                        .orderByAsc(com.ses.entity.Workplace::getName)
+                        .orderByAsc(com.ses.entity.Workplace::getId));
+        if (workplaces.isEmpty()) {
+            return List.of();
+        }
+        // 顧客名は一括解決する（N+1回避）。他テナントの顧客名は出さない。
+        java.util.Set<Long> customerIds = workplaces.stream()
+                .map(com.ses.entity.Workplace::getCustomerId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> customerNames = customerIds.isEmpty() ? java.util.Map.of()
+                : customerMapper.selectBatchIds(customerIds).stream()
+                        .filter(c -> tenantId().equals(c.getTenantId()))
+                        .filter(c -> c.getCompanyName() != null)
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.Customer::getId, com.ses.entity.Customer::getCompanyName,
+                                (a, b) -> a));
+        return workplaces.stream().map(w -> {
+            com.ses.dto.compliance.ComplianceWorkplaceOptionDto dto =
+                    new com.ses.dto.compliance.ComplianceWorkplaceOptionDto();
+            dto.setId(w.getId());
+            dto.setName(w.getName());
+            dto.setOrganizationUnit(w.getOrganizationUnit());
+            dto.setCustomerName(customerNames.get(w.getCustomerId()));
+            dto.setStatus(w.getStatus());
+            return dto;
+        }).toList();
     }
 
     @Override

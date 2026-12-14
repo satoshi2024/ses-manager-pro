@@ -163,6 +163,12 @@ public class ComplianceGateApiController {
         return ApiResult.success(complianceGateAdminService.listAssignments());
     }
 
+    /** 担当割当・内部承認の就業場所を名前から選ぶための選択肢（#517）。 */
+    @GetMapping("/workplaces")
+    public ApiResult<List<com.ses.dto.compliance.ComplianceWorkplaceOptionDto>> workplaceOptions() {
+        return ApiResult.success(complianceGateAdminService.listWorkplaceOptions());
+    }
+
     @PostMapping("/assignments")
     public ApiResult<ComplianceAssignmentDto> createAssignment(
             @RequestBody ComplianceAssignmentRequest request) {
