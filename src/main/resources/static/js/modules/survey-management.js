@@ -99,7 +99,7 @@ function loadAggregate(campaignId) {
         let html = `<h6>${SES.escapeHtml(a.title)}</h6>`;
         html += (a.questions || []).map(fmt).join('');
         html += '<hr><div class="text-muted small">' + SES.escapeHtml(SES.i18n.t('survey.segments','組織別（匿名閾値適用）')) + '</div>';
-        html += (a.segments || []).map(s => `<div class="mt-1"><b>${SES.escapeHtml(s.organizationName)}</b>（回答要員${s.answeredEngineers}名）
+        html += (a.segments || []).map(s => `<div class="mt-1"><b>${SES.escapeHtml(s.organizationName)}</b>${s.hidden ? '' : '（回答要員' + s.answeredEngineers + '名）'}
             ${s.hidden ? '<span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('survey.hiddenSegment','非表示')) + '</span>' : (s.questions || []).map(fmt).join('')}</div>`).join('');
         el.innerHTML = html;
         const card = document.getElementById('aggregate-card') || el.closest('.card');
@@ -226,7 +226,7 @@ function runSurveyAction(id, action) {
             })
             .catch(error => {
                 console.error(error);
-                console.error(error.message || 'サーベイの状態更新に失敗しました');
+                SES.toast.error(error.message || SES.i18n.t('error.networkError', '通信エラーが発生しました'));
             });
     });
 }

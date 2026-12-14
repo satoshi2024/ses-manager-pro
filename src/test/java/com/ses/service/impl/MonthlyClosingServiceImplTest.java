@@ -6,7 +6,6 @@ import com.ses.dto.closing.MonthlyClosingSummaryDto;
 import com.ses.dto.invoice.InvoiceBalanceDto;
 import com.ses.dto.invoice.UnbilledWorkRecordDto;
 import com.ses.entity.MonthlyClosing;
-import com.ses.entity.WorkRecord;
 import com.ses.mapper.BpPaymentMapper;
 import com.ses.mapper.InvoiceMapper;
 import com.ses.mapper.MonthlyClosingMapper;

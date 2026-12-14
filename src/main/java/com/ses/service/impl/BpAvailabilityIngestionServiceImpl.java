@@ -234,6 +234,9 @@ public class BpAvailabilityIngestionServiceImpl
         if (!STATUS_REVIEW.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
+        if (dto == null) {
+            throw BusinessException.of("error.bpAvailability.nameRequired");
+        }
         try {
             String parsedJson = objectMapper.writeValueAsString(dto);
             baseMapper.updateReviewForTenant(id, requireTenant(), parsedJson, dto.getReviewNote());

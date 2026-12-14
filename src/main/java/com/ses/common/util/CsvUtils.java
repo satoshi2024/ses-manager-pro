@@ -48,7 +48,7 @@ public final class CsvUtils {
     }
 
     /**
-     * Excel等の表計算ソフトが数式として解釈しうる先頭文字（= + - @ タブ CR）を持つ場合、
+     * Excel等の表計算ソフトが数式として解釈しうる先頭文字（空白を除いて = + - @）を持つ場合、
      * シングルクォートを前置して文字列として扱わせる（CWE-1236対策）。
      *
      * <p>ただし数値そのものは無害化しない。管理会計の予算差(revenueVariance/grossProfitVariance)は
@@ -60,11 +60,25 @@ public final class CsvUtils {
         if (field == null || field.isEmpty()) {
             return field;
         }
-        char c = field.charAt(0);
-        if (c == '=' || c == '+' || c == '-' || c == '@' || c == '\t' || c == '\r') {
-            return isNumeric(field) ? field : "'" + field;
+        // 表計算ソフトは先頭の空白を読み飛ばして数式として解釈しうるため、
+        // 空白を除いた先頭文字で判定する（" =SUM(...)" の迂回を防ぐ）。
+        int start = 0;
+        while (start < field.length() && isLeadingWhitespace(field.charAt(start))) {
+            start++;
+        }
+        if (start == field.length()) {
+            return field;
+        }
+        char c = field.charAt(start);
+        if (c == '=' || c == '+' || c == '-' || c == '@') {
+            // 数値そのもの（空白付きの負数金額を含む）は数式になり得ないため無害化しない。
+            return isNumeric(field.substring(start).trim()) ? field : "'" + field;
         }
         return field;
+    }
+
+    private static boolean isLeadingWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\u3000';
     }
 
     /** 符号付き十進数（指数表記を含む）として解釈できるか。 */

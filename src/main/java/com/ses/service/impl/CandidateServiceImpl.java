@@ -161,6 +161,12 @@ public class CandidateServiceImpl extends ServiceImpl<CandidateMapper, Candidate
                 if (candidate.getDesiredRate() != null && !candidate.getDesiredRate().equals(eng.getExpectedUnitPrice())) {
                     eng.setExpectedUnitPrice(candidate.getDesiredRate());
                     engChanged = true;
+                } else if (candidate.getDesiredRate() == null && clearFields.contains("desiredRate")
+                        && eng.getExpectedUnitPrice() != null) {
+                    // 希望単価を明示的に空にした場合だけ、変換済み要員の希望単価も未設定へ戻す。
+                    // 未送信（clearFieldsに無い）nullでは要員側を触らない。
+                    eng.setExpectedUnitPrice(null);
+                    engChanged = true;
                 }
                 if (engChanged) {
                     if (eng.getVersion() == null

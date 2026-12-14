@@ -7,6 +7,7 @@ import com.ses.common.result.ApiResult;
 import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.accounting.AccountingSendPreviewDto;
+import com.ses.dto.accounting.ExternalMappingSaveDto;
 import com.ses.dto.accounting.canonical.CanonicalExpenseDeal;
 import com.ses.dto.accounting.canonical.CanonicalPurchaseDeal;
 import com.ses.dto.accounting.canonical.CanonicalSalesInvoice;
@@ -189,17 +190,19 @@ public class AccountingIntegrationApiController {
 
     @PostMapping("/mappings")
     @PreAuthorize("hasRole('管理者')")
-    public ApiResult<Void> saveMapping(@RequestBody ExternalMapping mapping) {
+    public ApiResult<Void> saveMapping(@RequestBody ExternalMappingSaveDto request) {
         // R1-P1-06: 管理者も current tenant に属する接続のマッピングのみ変更可 (他tenantは404)
-        if (mapping.getConnectionId() == null) {
+        if (request.getConnectionId() == null) {
             return ApiResult.error(400, "接続IDが必要です");
         }
         IntegrationConnection conn = connectionService.getByIdScoped(
-                mapping.getConnectionId(), AccountingTenantContextHolder.requireTenantContext(), null);
+                request.getConnectionId(), AccountingTenantContextHolder.requireTenantContext(), null);
         if (conn == null) {
             return ApiResult.error(404, "接続マスタが見つかりません");
         }
-        mappingService.saveOrUpdateMapping(mapping);
+        // externalCode/internalId の未送信と明示クリアを区別する（#604）。画面は常に
+        // externalCode を送るため、画面で消した値は従来どおりクリアされる。
+        mappingService.saveOrUpdateMapping(request.toEntity(), request.getPresentFields());
         return ApiResult.success(null);
     }
 

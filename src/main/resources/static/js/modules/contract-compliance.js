@@ -61,7 +61,8 @@ const ContractCompliance = (function () {
         $('#cd-subtitle').text([detail.customerName, detail.projectName, detail.engineerName]
             .filter(v => v != null && v !== '').join(' / '));
 
-        fillWorkplaceOptions(detail.workplaces || []);
+        fillWorkplaceOptions(detail.workplaces || [],
+            detail.profile ? detail.profile.workplaceId : null);
         fillSelectOptions('#cpp-commandPersonContactId', detail.customerContacts || [],
             detail.profile ? detail.profile.commandPersonContactId : null);
         fillSelectOptions('#cpp-clientResponsibleContactId', detail.customerContacts || [],
@@ -118,12 +119,10 @@ const ContractCompliance = (function () {
         }
     }
 
-    function fillWorkplaceOptions(workplaces) {
-        const select = $('#cpp-workplaceId');
-        select.find('option:not([value=""])').remove();
-        workplaces.forEach(function (w) {
-            select.append($('<option>').val(w.id).text(w.name));
-        });
+    // 就業事業所も他の選択欄と同様に現在値を保持する。候補外（無効化・範囲外）の現在値を
+    // optionなしで描くと、後の data-key 反映で空になり保存時に黙って消えてしまう。
+    function fillWorkplaceOptions(workplaces, currentValue) {
+        fillSelectOptions('#cpp-workplaceId', workplaces, currentValue);
     }
 
     /**

@@ -56,6 +56,7 @@ class ApprovalAdministrationServiceTest {
     @Autowired SysUserMapper userMapper;
     @Autowired PermissionGroupMapper permissionGroupMapper;
     @Autowired com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
+    @Autowired com.ses.mapper.ApprovalResponsibilityMapper responsibilityMapper;
 
     private Long applicantId;
     private Long approver1Id;
@@ -313,6 +314,26 @@ class ApprovalAdministrationServiceTest {
                 new ApprovalResponsibilitySaveRequest("FINANCE_MANAGER", null, approver2Id, LocalDate.now(), null),
                 applicantId);
         assertNull(companyWide.organizationName());
+    }
+
+    @Test
+    void 他tenantの組織は責任者登録で404になり一覧でも組織名を出さない() {
+        com.ses.entity.OrganizationUnit other = com.ses.entity.OrganizationUnit.builder()
+                .tenantId(999L).code("QA-OTHER-" + System.nanoTime()).name("他tenant営業部")
+                .type("部").validFrom(LocalDate.now().minusDays(1)).status("有効").version(0).build();
+        organizationUnitMapper.insert(other);
+        assertBusinessFailure(() -> administrationService.createResponsibility(
+                        new ApprovalResponsibilitySaveRequest("ORGANIZATION_MANAGER", other.getId(), approver1Id,
+                                LocalDate.now(), null), applicantId),
+                404, "error.approval.organizationNotFound");
+        // 既存行が他tenant組織を指していても名称は解決しない
+        com.ses.entity.ApprovalResponsibility row = com.ses.entity.ApprovalResponsibility.builder()
+                .tenantId("default").responsibilityType("ORGANIZATION_MANAGER").organizationId(other.getId())
+                .userId(approver1Id).validFrom(LocalDate.now()).activeFlag(1).createdBy(applicantId).build();
+        responsibilityMapper.insert(row);
+        assertTrue(administrationService.listResponsibilities(LocalDate.now()).stream()
+                .filter(r -> r.id().equals(row.getId()))
+                .allMatch(r -> r.organizationName() == null));
     }
 
     @Test

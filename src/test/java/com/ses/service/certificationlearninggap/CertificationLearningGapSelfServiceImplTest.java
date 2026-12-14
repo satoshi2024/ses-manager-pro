@@ -124,7 +124,8 @@ class CertificationLearningGapSelfServiceImplTest {
         when(documentLinkMapper.selectOne(any())).thenReturn(typedLink);
 
         var result = service.uploadEvidence(100L, 11L,
-                new MockMultipartFile("file", "evidence.pdf", "application/pdf", "pdf".getBytes()));
+                new MockMultipartFile("file", "evidence.pdf", "application/pdf",
+                        "%PDF-1.4\n%%EOF".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
         assertEquals(77L, result.documentId());
         assertEquals("CLEAN", result.scanStatus());
@@ -156,6 +157,15 @@ class CertificationLearningGapSelfServiceImplTest {
                 () -> service.uploadEvidence(100L, 11L,
                         new MockMultipartFile("file", "evidence.pdf", "text/plain", "x".getBytes())));
         assertEquals(400, spoofed.getCode());
+
+        // #586: HTMLを.pdfへ改名し宣言MIMEもpdfに偽った実体偽装はmagic検証で400。
+        var htmlSpoofed = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.uploadEvidence(100L, 11L,
+                        new MockMultipartFile("file", "evidence.pdf", "application/pdf",
+                                "<html><script>alert(1)</script></html>"
+                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        assertEquals(400, htmlSpoofed.getCode());
+        assertEquals("error.file.extensionInvalid", htmlSpoofed.getMessageKey());
         verify(documentService, org.mockito.Mockito.never()).registerReceived(any(), any());
     }
 

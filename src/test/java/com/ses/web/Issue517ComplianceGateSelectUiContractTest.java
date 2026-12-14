@@ -44,7 +44,8 @@ class Issue517ComplianceGateSelectUiContractTest {
     @Test
     void 承認イベントIDは直前の承認から補完しマッピング一覧から履歴を開ける() throws Exception {
         String js = js();
-        assertThat(js).contains("gateLastApprovalByMapping[body.mappingId] = res.data.id;",
+        assertThat(js).contains("gateSelectHtml('activeApprovalId'", "/approval-events`",
+                "gateLastApprovalByMapping[body.mappingId] = res.data.id;",
                 "const remembered = gateLastApprovalByMapping[Number($(this).val())];",
                 "onclick=\"openMappingHistory(${r.id})\"", "bootstrap.Tab.getOrCreateInstance(tab).show();");
     }

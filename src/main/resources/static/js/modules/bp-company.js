@@ -422,7 +422,7 @@ function loadBankAccounts() {
                             <td>${escapeHtml(bpBankAccountTypeLabel(b.accountType))}</td>
                             <td>${escapeHtml(b.accountHolder || '')}</td>
                             <td class="fw-bold text-info">${escapeHtml(b.maskedLabel)}</td>
-                            <td>${b.validFrom || ''} ～ ${b.validTo || escapeHtml(bpMessage('bpCompany.bank.noExpiry', '無期限'))}</td>
+                            <td>${escapeHtml(b.validFrom || '')} ～ ${escapeHtml(b.validTo || bpMessage('bpCompany.bank.noExpiry', '無期限'))}</td>
                             <td><span class="badge ${bpBankApprovalBadgeClass(b.approvalStatus)}">${escapeHtml(bpBankApprovalLabel(b.approvalStatus))}</span></td>
                         </tr>
                     `);

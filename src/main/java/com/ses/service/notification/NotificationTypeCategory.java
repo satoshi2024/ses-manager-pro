@@ -18,7 +18,7 @@ public final class NotificationTypeCategory {
     private static final Map<String, List<String>> CATEGORIES = Map.of(
             "approval", List.of("APPROVAL_*"),
             "security", List.of("ACCOUNT_SECURITY", "BREAK_GLASS_ACTIVE", "EXTERNAL_ACCOUNT_REVOKE_ALERT",
-                    "FILE_RESCAN", "PRIVACY_ADMIN_*"),
+                    "FILE_RESCAN", "PRIVACY_ADMIN_*", "PRIVACY_DSAR_*"),
             "asset", List.of("ASSET_*"),
             "acceptance", List.of("ACCEPTANCE_*"),
             "order", List.of("ORDER_*"),

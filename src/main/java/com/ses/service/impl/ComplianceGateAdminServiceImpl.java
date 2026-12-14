@@ -524,6 +524,20 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
     }
 
     @Override
+    public List<com.ses.dto.compliance.ComplianceApprovalEventOptionDto> listApprovalEvents(Long mappingId) {
+        Long mappingCount = versionMapper.selectCount(
+                new LambdaQueryWrapper<com.ses.entity.ComplianceMappingVersion>()
+                        .eq(com.ses.entity.ComplianceMappingVersion::getId, mappingId)
+                        .eq(com.ses.entity.ComplianceMappingVersion::getTenantId, tenantId()));
+        if (mappingCount == null || mappingCount == 0) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return complianceApprovalEventMapper.selectByMapping(tenantId(), mappingId, "APPROVE").stream()
+                .map(com.ses.dto.compliance.ComplianceApprovalEventOptionDto::fromEntity)
+                .toList();
+    }
+
+    @Override
     public List<com.ses.entity.ComplianceExternalReviewerSubject> listSubjects() {
         return reviewerSubjectMapper.selectList(new LambdaQueryWrapper<com.ses.entity.ComplianceExternalReviewerSubject>()
                 .eq(com.ses.entity.ComplianceExternalReviewerSubject::getTenantId, tenantId())

@@ -3,6 +3,10 @@
  */
 SES.lifecycle = {
     currentCaseId: null,
+    // 証跡書類・版候補の非同期競合対策の連番。新しい要求やモーダル開き直し（reset）で進め、
+    // 古い応答が別のタスク・書類の候補を描かないようにする。
+    evidenceDocumentsRequestSeq: 0,
+    evidenceVersionsRequestSeq: 0,
 
     /** 画面文言（#564）。HTMLへ埋め込む文言は必ずこれを通し、言語切替に追従させる。 */
     msg: function(key, fallback) {
@@ -646,6 +650,7 @@ SES.lifecycle = {
     // 版を固定しない証跡はサーバーが400で拒否するため、ウイルス検査済み（CLEAN）の版から選ばせて版IDを送る。
     // ==========================================
     resetEvidenceDocuments: function() {
+        this.evidenceDocumentsRequestSeq++;
         const select = document.getElementById('completeDocumentId');
         if (!select) return;
         select.innerHTML = '<option value="">'
@@ -656,12 +661,20 @@ SES.lifecycle = {
     loadEvidenceDocuments: async function(taskId) {
         const select = document.getElementById('completeDocumentId');
         if (!select) return;
+        const seq = ++this.evidenceDocumentsRequestSeq;
+        const isCurrent = () => {
+            if (seq !== this.evidenceDocumentsRequestSeq) return false;
+            const taskEl = document.getElementById('completeTaskId');
+            return !taskEl || !taskEl.value || String(taskEl.value) === String(taskId);
+        };
         try {
             const documents = (await SES.api.get(
                 `/api/lifecycle/tasks/${encodeURIComponent(taskId)}/evidence-documents`)) || [];
+            if (!isCurrent()) return;
             this.renderEvidenceDocuments(select, documents);
         } catch (e) {
             console.error(e);
+            if (!isCurrent()) return;
             this.renderEvidenceDocuments(select, []);
         }
     },
@@ -685,6 +698,7 @@ SES.lifecycle = {
     },
 
     resetEvidenceVersions: function() {
+        this.evidenceVersionsRequestSeq++;
         const select = document.getElementById('completeDocumentVersionId');
         if (!select) return;
         select.innerHTML = '<option value="">'
@@ -700,13 +714,24 @@ SES.lifecycle = {
             SES.lifecycle.resetEvidenceVersions();
             return;
         }
+        const seq = ++SES.lifecycle.evidenceVersionsRequestSeq;
+        const isCurrent = () => {
+            if (seq !== SES.lifecycle.evidenceVersionsRequestSeq) return false;
+            const taskEl = document.getElementById('completeTaskId');
+            const docEl = document.getElementById('completeDocumentId');
+            return !!taskEl && !!docEl
+                && String(taskEl.value) === String(taskId)
+                && String(docEl.value) === String(docId);
+        };
         try {
             const versions = (await SES.api.get(
                 `/api/lifecycle/tasks/${encodeURIComponent(taskId)}/evidence-versions`,
                 { documentId: parseInt(docId, 10) })) || [];
+            if (!isCurrent()) return;
             SES.lifecycle.renderEvidenceVersions(select, versions);
         } catch (e) {
             console.error(e);
+            if (!isCurrent()) return;
             SES.lifecycle.resetEvidenceVersions();
         }
     },

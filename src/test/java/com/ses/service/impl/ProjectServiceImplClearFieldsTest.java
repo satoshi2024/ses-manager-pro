@@ -23,7 +23,6 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -62,12 +61,14 @@ class ProjectServiceImplClearFieldsTest {
         old.setId(325L);
         old.setCustomerId(1L);
         old.setLegalEntityId(7L);
+        old.setVersion(3);
         when(projectMapper.selectByIdForTenant(eq(325L), eq("default"))).thenReturn(old);
         Customer customer = new Customer();
         customer.setId(1L);
         customer.setLegalEntityId(7L);
         when(customerMapper.selectByIdForTenant(eq(1L), eq("default"))).thenReturn(customer);
         when(projectMapper.updateById(any(Project.class))).thenReturn(1);
+        when(projectMapper.update(isNull(), any())).thenReturn(1);
     }
 
     @AfterEach
@@ -89,7 +90,12 @@ class ProjectServiceImplClearFieldsTest {
         verify(projectMapper).update(isNull(), captor.capture());
         String sqlSet = captor.getValue().getSqlSet();
         assertThat(sqlSet).contains("unit_price_min=").contains("required_count=")
+                .contains("version = COALESCE(version, 0) + 1")
                 .doesNotContain("unit_price_max=");
+        // 法人・読取時versionを条件にし、並行更新を上書きしない
+        assertThat(captor.getValue().getSqlSegment()).contains("legal_entity_id").contains("version");
+        assertThat(((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) captor.getValue())
+                .getParamNameValuePairs().values()).contains(7L, 3);
     }
 
     @Test
@@ -103,5 +109,29 @@ class ProjectServiceImplClearFieldsTest {
 
         verify(projectMapper, never()).update(any(), any());
         verify(projectMapper).updateById(any(Project.class));
+    }
+
+    @Test
+    void update_本体更新が失敗したらNULLクリアしない() throws Exception {
+        when(projectMapper.updateById(any(Project.class))).thenReturn(0);
+        ProjectSaveDto dto = new ObjectMapper().readValue(
+                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"unitPriceMin\":null}",
+                ProjectSaveDto.class);
+
+        assertThat(service.updateProjectWithSkills(dto)).isFalse();
+        verify(projectMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void update_NULLクリアが競合したら409になる() throws Exception {
+        when(projectMapper.update(isNull(), any())).thenReturn(0);
+        ProjectSaveDto dto = new ObjectMapper().readValue(
+                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"unitPriceMin\":null}",
+                ProjectSaveDto.class);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.updateProjectWithSkills(dto))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .extracting(e -> ((com.ses.common.exception.BusinessException) e).getCode())
+                .isEqualTo(409);
     }
 }

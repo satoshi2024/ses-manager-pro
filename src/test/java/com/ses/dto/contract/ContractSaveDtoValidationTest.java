@@ -155,4 +155,13 @@ class ContractSaveDtoValidationTest {
         assertBundled(Set.of("error.contract.validation.sellingPriceDigits", "error.contract.validation.costPriceDigits",
                 "error.contract.validation.settlementMinDigits", "error.contract.validation.settlementMaxDigits"));
     }
+
+    @Test
+    void インセンティブ率の桁超過は項目別keyになる() {
+        ContractSaveDto dto = valid();
+        dto.setCommissionRate(new BigDecimal("12.345"));
+        assertThat(messages(dto)).containsExactly("error.contract.commissionRateInvalid");
+        dto.setCommissionRate(new BigDecimal("100.00"));
+        assertThat(messages(dto)).isEmpty();
+    }
 }

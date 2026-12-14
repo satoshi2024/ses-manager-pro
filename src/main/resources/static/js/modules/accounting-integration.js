@@ -1021,6 +1021,10 @@ window.AccountingIntegration = (function () {
                 externalId: $('#modalExternalId').val().trim(),
                 externalCode: $('#modalExternalCode').val().trim()
             };
+            if (!payload.objectType) {
+                SES.toast.warning(t('objectTypeRequired'));
+                return;
+            }
             if (!payload.internalCode || !payload.externalId) {
                 SES.toast.warning(t('keyAndIdRequired'));
                 return;
@@ -1040,6 +1044,9 @@ window.AccountingIntegration = (function () {
                 let modal = getMapModal();
                 if (modal) modal.hide();
                 loadMappings(currentConnId);
+            }).fail(function (xhr) {
+                // 通信失敗等で共通ハンドラが文言を出せない場合も、保存失敗を黙らせない。
+                SES.toast.error((xhr.responseJSON && xhr.responseJSON.message) || t('loadError'));
             });
         });
 

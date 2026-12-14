@@ -167,6 +167,21 @@ class OneOnOneSurveyFlowIntegrationTest {
         authenticate(salesUser, "営業");
         oneOnOneService.schedule(second.id(), LocalDate.now().plusDays(4));
         assertEquals("取消", oneOnOneService.cancel(second.id(), null).status(), "日程確定は取消できる");
+
+        // 実施済は取消できない（実施記録を取消で消さない）
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto third = oneOnOneService.create(engineerId, salesUser,
+                List.of(LocalDate.now().plusDays(3)));
+        authenticate(salesUser, "営業");
+        oneOnOneService.schedule(third.id(), LocalDate.now().plusDays(4));
+        assertEquals("実施済", oneOnOneService.complete(third.id(), "面談実施。").status());
+        BusinessException completed = assertThrows(BusinessException.class,
+                () -> oneOnOneService.cancel(third.id(), null));
+        assertEquals(400, completed.getCode());
+        assertEquals("error.oneOnOne.invalidTransition", completed.getMessageKey(),
+                "実施済からの取消は不正な遷移として拒否する");
+        assertEquals("実施済", oneOnOneService.detailManagement(third.id()).status(),
+                "拒否後も実施済のままである");
     }
 
     @Test
@@ -235,6 +250,11 @@ class OneOnOneSurveyFlowIntegrationTest {
         systemConfigService.put("survey.min-answers", "3", "テスト用閾値");
         SurveyService.AggregateResult thresholdAgg = surveyService.aggregate(campaign.id());
         assertTrue(thresholdAgg.questions().get(0).hidden(), "最低回答数未満の質問は非表示（design §5）");
+        assertEquals(0, thresholdAgg.questions().get(0).answeredCount(), "非表示時は実回答数も伏せる");
+        assertEquals(0, thresholdAgg.questions().get(0).commentCount(), "非表示時は実コメント数も伏せる");
+        assertTrue(thresholdAgg.segments().stream().filter(seg -> seg.hidden())
+                .allMatch(seg -> seg.answeredEngineers() == 0), "非表示segmentは回答要員数も伏せる");
+        assertEquals(0, thresholdAgg.retentionRisk().totalEvaluatedEngineers(), "非表示時は評価対象数も伏せる");
 
         // 個別回答はHR/管理者のみ。マネージャーは403
         authenticate(managerUser, "マネージャー");

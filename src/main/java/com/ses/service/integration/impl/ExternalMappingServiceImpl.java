@@ -51,6 +51,14 @@ public class ExternalMappingServiceImpl extends ServiceImpl<ExternalMappingMappe
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void saveOrUpdateMapping(ExternalMapping mapping) {
+        saveOrUpdateMapping(mapping, java.util.Set.of("externalCode", "internalId"));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void saveOrUpdateMapping(ExternalMapping mapping, java.util.Set<String> presentFields) {
+        boolean externalCodePresent = presentFields != null && presentFields.contains("externalCode");
+        boolean internalIdPresent = presentFields != null && presentFields.contains("internalId");
         String internalCode = trimToNull(mapping.getInternalCode());
         String externalId = trimToNull(mapping.getExternalId());
         String externalCode = trimToNull(mapping.getExternalCode());
@@ -70,14 +78,25 @@ public class ExternalMappingServiceImpl extends ServiceImpl<ExternalMappingMappe
         if (existing != null) {
             boolean externalIdChanged = !Objects.equals(existing.getExternalId(), externalId);
             existing.setExternalId(externalId);
-            existing.setExternalCode(externalCode);
-            existing.setInternalId(mapping.getInternalId());
+            // 未送信（presentFieldsに無い）の任意項目は既存値を保持する。明示的に空で
+            // 送信された場合だけNULLクリアする（部分更新で値が誤って消えるのを防ぐ。#604）。
+            if (externalCodePresent) {
+                existing.setExternalCode(externalCode);
+            }
+            if (internalIdPresent) {
+                existing.setInternalId(mapping.getInternalId());
+            }
             updateById(existing);
-            if (externalCode == null) {
+            if (externalCodePresent && externalCode == null) {
                 // update-strategy: not_null では列を消せないため、明示的にNULLへ戻す（画面で消した値が残らない）
                 update(new LambdaUpdateWrapper<ExternalMapping>()
                         .eq(ExternalMapping::getId, existing.getId())
                         .set(ExternalMapping::getExternalCode, null));
+            }
+            if (internalIdPresent && mapping.getInternalId() == null) {
+                update(new LambdaUpdateWrapper<ExternalMapping>()
+                        .eq(ExternalMapping::getId, existing.getId())
+                        .set(ExternalMapping::getInternalId, null));
             }
             if (externalIdChanged) {
                 // update-strategy: not_null のため entity の null では列を消せない。列を明示して未検証へ戻す。

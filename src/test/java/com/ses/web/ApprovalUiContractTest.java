@@ -45,7 +45,7 @@ class ApprovalUiContractTest {
         String closingPage = read("templates/monthly-closing/list.html");
         assertThat(closing).contains("/api/monthly-closing/confirm", "/api/monthly-closing/reopen",
                 "approval.requestSubmitted");
-        assertThat(closingPage).contains("締めを申請", "再開を申請");
+        assertThat(closingPage).contains("締めを申請", "締め解除を申請");
     }
 
     @Test

@@ -274,10 +274,12 @@ class ComposedMessageKeyCoverageTest {
                 jsConstants("privacy-holds.js", "CHOICE_ADD", "CHOICE_ACCEPT"), "privacy-holds.js の CHOICE_ADD / CHOICE_ACCEPT"));
         // #385: データの種類の表示名（catalog の全件は PrivacyDataElementLabelTest が4言語で固定する。
         // 未知の種類は「名称未登録」へfallbackし、内部コードは小さく併記する）
-        registry.put("privacy-holds.js|privacyDataElement.", Entry.fallback(
-                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#385）"));
-        registry.put("privacy-holds.js|privacyHold.gateReason.", Entry.fallback(
-                "判定できない理由の表示名。未知の理由は privacyHold.gateReason.unknown へfallbackする（#385）"));
+        registry.put("privacy-holds.js|privacyDataElement.", Entry.fallbackTo(
+                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#385）",
+                "t('privacyDataElement.unknown')"));
+        registry.put("privacy-holds.js|privacyHold.gateReason.", Entry.fallbackTo(
+                "判定できない理由の表示名。未知の理由は privacyHold.gateReason.unknown へfallbackする（#385）",
+                "t('privacyHold.gateReason.unknown')"));
         registry.put("privacy-holds.js|privacyHold.subjectType.", Entry.fallback(
                 "本人の種別の表示名。未知の種別は種別コードへfallbackする（#385）"));
         registry.put("lifecycle.js|lifecycle.event.type.", Entry.domain(Set.of(
@@ -332,8 +334,11 @@ class ComposedMessageKeyCoverageTest {
                 "portal APIのaudit対象種別（#536）"));
         registry.put("portal-admin.js|portalAdmin.logs.orgType.", Entry.domain(Set.of("CUSTOMER", "BP"),
                 "PortalAdminServiceImpl.ORG_TYPES（#536）"));
-        registry.put("user-security.js|user.security.purpose.", Entry.domain(
+        registry.put("user-security.js|user.security.purposeName.", Entry.domain(
                 enumNames(com.ses.service.security.UserActivationPurpose.values()), "UserActivationPurpose（state.activations）"));
+        // 勤怠同期の連携先の表示名。値は同期statusのprovider（mock／freee）で、未知の値は値そのものへfallbackする
+        registry.put("attendance-management.js|attendance.sync.provider.", Entry.domainWith(
+                Set.of("mock", "freee"), "勤怠同期statusのprovider（mock／freee）", "status.provider || ''"));
         // 機能の開放の画面（feature-enablement-console FE-A10。段階 A〜D の整合で台帳に足した）
         String fe = "feature-enablement.js|featureEnablement.";
         registry.put(fe + "closeWarning.", Entry.domainWith(
@@ -424,10 +429,12 @@ class ComposedMessageKeyCoverageTest {
         registry.put("my-timesheet.js|workRecord.status.", Entry.fallback(statusFallback));
         registry.put("privacy-dsar.js|privacyDsar.readiness.", Entry.fallback("readiness のcodeへfallbackする"));
         // #386: データの種類・記録の保管元の表示名（未知のものは「未登録」へfallbackし、内部コードは小さく併記する）
-        registry.put("privacy-dsar.js|privacyDataElement.", Entry.fallback(
-                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#386）"));
-        registry.put("privacy-dsar.js|privacyProvider.", Entry.fallback(
-                "記録の保管元の表示名。未知の保管元は privacyDsar.provider.unknown へfallbackする（#386）"));
+        registry.put("privacy-dsar.js|privacyDataElement.", Entry.fallbackTo(
+                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#386）",
+                "t('privacyDataElement.unknown')"));
+        registry.put("privacy-dsar.js|privacyProvider.", Entry.fallbackTo(
+                "記録の保管元の表示名。未知の保管元は privacyDsar.provider.unknown へfallbackする（#386）",
+                "t('privacyDsar.provider.unknown')"));
         registry.put("quotation.js|quotation.status.", Entry.fallback(statusFallback));
         registry.put("work-record.js|workRecord.status.", Entry.fallback(statusFallback));
         // #597: 月次締め明細の実績・検収状態も同じ表示名キーで翻訳する

@@ -248,6 +248,9 @@ public class ProjectIngestionServiceImpl
         if (!STATUS_REVIEW.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
+        if (dto == null) {
+            throw BusinessException.of("error.project.nameRequired");
+        }
         try {
             String parsedJson = objectMapper.writeValueAsString(dto);
             if (baseMapper.saveReviewForTenant(id, tenantId, parsedJson, dto.getReviewNote(),
@@ -275,7 +278,7 @@ public class ProjectIngestionServiceImpl
         if (!STATUS_REVIEW.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
-        ReviewedProjectDto.ProjectPart pp = dto.getProject();
+        ReviewedProjectDto.ProjectPart pp = dto == null ? null : dto.getProject();
         if (pp == null || pp.getName() == null || pp.getName().isBlank()) {
             throw BusinessException.of("error.project.nameRequired");
         }
@@ -313,7 +316,7 @@ public class ProjectIngestionServiceImpl
         if (dto.getSkills() != null && !dto.getSkills().isEmpty()) {
             List<ProjectSkill> skillEntities = new ArrayList<>();
             for (ReviewedProjectDto.SkillPart sp : dto.getSkills()) {
-                if (sp.getName() == null || sp.getName().isBlank()) continue;
+                if (sp == null || sp.getName() == null || sp.getName().isBlank()) continue;
                 try {
                     com.ses.service.SkillTagResolver.ResolvedSkill resolved =
                             skillTagResolver.resolveOrCreateDetailed(sp.getName());

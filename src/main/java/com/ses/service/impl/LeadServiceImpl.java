@@ -164,13 +164,19 @@ public class LeadServiceImpl implements LeadService {
         });
         if (excludeId != null) query.ne("id", excludeId);
         applyCrmScope(query);
-        List<Lead> candidates = leadMapper.selectList(query.orderByDesc("id").last("LIMIT 20"));
-        if (emailKey == null) return candidates;
+        if (emailKey == null) {
+            return leadMapper.selectList(query.orderByDesc("id").last("LIMIT 20"));
+        }
+        // 旧キー（記号除去）で拾われた別アドレスの行が LIMIT 20 を先に埋めると、
+        // 実アドレスが一致する真の重複が候補から押し出される。取得上限を広げてから
+        // 実アドレスで絞り込み、最後に 20 件へ切り詰める。
+        List<Lead> candidates = leadMapper.selectList(query.orderByDesc("id").last("LIMIT 100"));
         // email だけで拾われた候補は、実アドレスを現行規則で比べて別アドレス（記号違い）を除く。
         return candidates.stream()
                 .filter(lead -> (companyKey != null && companyKey.equals(lead.getCompanyNameNormalized()))
                         || (phoneKey != null && phoneKey.equals(lead.getContactPhoneNormalized()))
                         || emailKey.equals(CrmNormalize.emailKey(lead.getContactEmail())))
+                .limit(20)
                 .toList();
     }
 

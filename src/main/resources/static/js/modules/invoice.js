@@ -726,6 +726,12 @@ function submitReminder() {
     const templateId = document.getElementById('reminderTemplate').value;
     if (!templateId) return;
 
+    // 送信中はボタンを無効化して二重督促を防ぎ、成功・失敗どちらでも finally で戻す。
+    const submitButton = document.getElementById('btnSubmitReminder');
+    if (submitButton && submitButton.disabled) return;
+    if (submitButton) submitButton.disabled = true;
+    const reenableSubmitButton = () => { if (submitButton) submitButton.disabled = false; };
+
     if (isBulkReminder) {
         fetch('/api/invoices/reminders', {
             method: 'POST',
@@ -754,7 +760,7 @@ function submitReminder() {
             } else {
                 SES.toast.error(data.message);
             }
-        });
+        }).finally(reenableSubmitButton);
         return;
     }
 
@@ -775,7 +781,7 @@ function submitReminder() {
         } else {
             SES.toast.error(data.message);
         }
-    });
+    }).finally(reenableSubmitButton);
 }
 
 document.addEventListener('DOMContentLoaded', () => {

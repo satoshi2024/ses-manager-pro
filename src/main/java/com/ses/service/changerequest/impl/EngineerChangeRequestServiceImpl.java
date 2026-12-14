@@ -288,17 +288,14 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             if (approvalStatus == null) {
                 query.eq(EngineerChangeRequest::getStatus, status);
             } else {
-                Set<Long> approvalIds = approvalRequestMapper.selectList(new LambdaQueryWrapper<ApprovalRequest>()
-                                .select(ApprovalRequest::getId)
-                                .eq(ApprovalRequest::getTenantId,
-                                        com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext())
-                                .eq(ApprovalRequest::getTargetType, "CHANGE_REQUEST")
-                                .eq(ApprovalRequest::getStatus, approvalStatus))
-                        .stream().map(ApprovalRequest::getId).collect(Collectors.toSet());
-                if (approvalIds.isEmpty()) {
-                    return new Page<>(current <= 0 ? 1 : current, size <= 0 ? PageUtils.DEFAULT_PAGE_SIZE : size);
-                }
-                query.in(EngineerChangeRequest::getApprovalRequestId, approvalIds);
+                // 全tenant分の承認IDをメモリへ読み込んでINリストを組み立てると件数に上限が無いため、
+                // サブクエリで絞る（#611）。tenant・target_type・status・論理削除の条件は従来どおり。
+                // apply の {0}/{1} はバインド変数になる（H2/MySQL共通）。
+                query.apply("approval_request_id IN (SELECT id FROM t_approval_request"
+                                + " WHERE tenant_id = {0} AND target_type = 'CHANGE_REQUEST'"
+                                + " AND status = {1} AND deleted_flag = 0)",
+                        com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(),
+                        approvalStatus);
             }
         }
         if (engineerName != null && !engineerName.isBlank()) {
@@ -634,7 +631,7 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             }
             if (m.get("teamSize") != null) {
                 Long teamSize = parseIntegral(m.get("teamSize"));
-                if (teamSize == null || teamSize < 0 || teamSize > 100000) {
+                if (teamSize == null || teamSize < 1 || teamSize > 100000) {
                     throw BusinessException.of(400, "error.changeRequest.invalidTeamSize");
                 }
             }
@@ -935,12 +932,32 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             node.fields().forEachRemaining(field -> {
                 if ("skillId".equals(field.getKey()) && field.getValue().isNumber()) {
                     skillIds.add(field.getValue().longValue());
+                } else if ("skillId".equals(field.getKey()) && field.getValue().isTextual()) {
+                    // 文字列で保存された skillId（"25"）も名前解決の対象にする（#612）。
+                    parseSkillId(field.getValue().asText()).ifPresent(skillIds::add);
                 } else {
                     collectSkillIds(field.getValue(), skillIds);
                 }
             });
         } else if (node.isArray()) {
             node.forEach(child -> collectSkillIds(child, skillIds));
+        }
+    }
+
+    /** 正の整数として解釈できる文字列だけを skillId とみなす（"25" は可、"0"/"-1"/"abc" は不可）。 */
+    private java.util.Optional<Long> parseSkillId(String text) {
+        if (text == null) {
+            return java.util.Optional.empty();
+        }
+        String trimmed = text.trim();
+        if (!trimmed.matches("[0-9]+")) {
+            return java.util.Optional.empty();
+        }
+        try {
+            long value = Long.parseLong(trimmed);
+            return value > 0 ? java.util.Optional.of(value) : java.util.Optional.empty();
+        } catch (NumberFormatException e) {
+            return java.util.Optional.empty();
         }
     }
 

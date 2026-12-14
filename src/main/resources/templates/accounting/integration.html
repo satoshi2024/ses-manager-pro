@@ -126,6 +126,10 @@
                         <option value="TAX_SALES_0" th:text="#{accounting.objectType.TAX_SALES_0}">売上税区分 (0%)</option>
                         <option value="TAX_PURCHASE_10" th:text="#{accounting.objectType.TAX_PURCHASE_10}">仕入税区分 (10%)</option>
                         <option value="SECTION" th:text="#{accounting.objectType.SECTION}">部門</option>
+                        <option value="CUSTOMER" th:text="#{accounting.objectType.CUSTOMER}">顧客取引先</option>
+                        <option value="ACCOUNT_OUTSOURCING" th:text="#{accounting.objectType.ACCOUNT_OUTSOURCING}">外注費勘定科目</option>
+                        <option value="TAX_EXPENSE_10" th:text="#{accounting.objectType.TAX_EXPENSE_10}">経費税区分 (10%)</option>
+                        <option value="COST_CENTER" th:text="#{accounting.objectType.COST_CENTER}">原価部門</option>
                     </select>
                     <button type="button" class="btn btn-sm btn-outline-primary text-nowrap flex-shrink-0" id="btnSearchMappings">
                         <i class="bi bi-funnel me-1"></i><span th:text="#{common.filter}">絞り込み</span>
@@ -378,6 +382,10 @@
                                 <option value="TAX_SALES_0" th:text="#{accounting.objectType.TAX_SALES_0}">売上税区分 (0%)</option>
                                 <option value="TAX_PURCHASE_10" th:text="#{accounting.objectType.TAX_PURCHASE_10}">仕入税区分 (10%)</option>
                                 <option value="SECTION" th:text="#{accounting.objectType.SECTION}">部門</option>
+                                <option value="CUSTOMER" th:text="#{accounting.objectType.CUSTOMER}">顧客取引先</option>
+                                <option value="ACCOUNT_OUTSOURCING" th:text="#{accounting.objectType.ACCOUNT_OUTSOURCING}">外注費勘定科目</option>
+                                <option value="TAX_EXPENSE_10" th:text="#{accounting.objectType.TAX_EXPENSE_10}">経費税区分 (10%)</option>
+                                <option value="COST_CENTER" th:text="#{accounting.objectType.COST_CENTER}">原価部門</option>
                             </select>
                         </div>
                         <div class="mb-3">
@@ -407,6 +415,7 @@
     <div id="i18n-data" style="display:none;"
          th:data-select-conn="#{accounting.msg.selectConn}"
          th:data-key-and-id-required="#{accounting.msg.keyAndIdRequired}"
+         th:data-object-type-required="#{accounting.msg.objectTypeRequired}"
          th:data-mapping-saved="#{accounting.msg.mappingSaved}"
          th:data-mapping-verified="#{accounting.msg.mappingVerified}"
          th:data-verify-failed="#{accounting.msg.verifyFailed}"

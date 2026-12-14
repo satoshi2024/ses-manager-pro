@@ -195,7 +195,9 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         }
         Map<Long, SysUser> users = new LinkedHashMap<>();
         rows.forEach(row -> users.putIfAbsent(row.getUserId(), userMapper.selectByIdAndTenant(row.getUserId(), tenant())));
-        return rows.stream().map(row -> toResponsibilityView(row, users)).toList();
+        Map<Long, String> organizationNames = organizationNames(
+                rows.stream().map(ApprovalResponsibility::getOrganizationId).toList());
+        return rows.stream().map(row -> toResponsibilityView(row, users, organizationNames)).toList();
     }
 
     @Override
@@ -216,7 +218,8 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
             throw BusinessException.of("error.approval.responsibilitySaveFailed");
         }
         SysUser user = userMapper.selectByIdAndTenant(row.getUserId(), tenant());
-        return toResponsibilityView(row, Map.of(row.getUserId(), user));
+        return toResponsibilityView(row, Map.of(row.getUserId(), user),
+                organizationNames(java.util.Collections.singletonList(row.getOrganizationId())));
     }
 
     @Override
@@ -336,6 +339,9 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
             throw BusinessException.of(400, "error.approval.requestTypeInvalid");
         }
         normalizeOptional(request.applicantRoleCondition());
+        if (request.organizationId() != null && organizationNames(List.of(request.organizationId())).isEmpty()) {
+            throw BusinessException.of(404, "error.approval.organizationNotFound");
+        }
         if (request.validTo() != null && request.validFrom().isAfter(request.validTo())) {
             throw BusinessException.of(400, "error.approval.routePeriod");
         }
@@ -387,7 +393,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         if ("ORGANIZATION_MANAGER".equals(type) && request.organizationId() == null) {
             throw BusinessException.of(400, "error.approval.organizationRequired");
         }
-        if (request.organizationId() != null && organizationUnitMapper.selectById(request.organizationId()) == null) {
+        if (request.organizationId() != null && organizationNames(List.of(request.organizationId())).isEmpty()) {
             throw BusinessException.of(404, "error.approval.organizationNotFound");
         }
         assertActiveUser(request.userId());
@@ -415,11 +421,13 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
                 route.getValidFrom(), route.getValidTo(), route.getActiveFlag(), steps);
     }
 
-    private ApprovalResponsibilityView toResponsibilityView(ApprovalResponsibility row, Map<Long, SysUser> users) {
+    private ApprovalResponsibilityView toResponsibilityView(ApprovalResponsibility row, Map<Long, SysUser> users,
+                                                            Map<Long, String> organizationNames) {
         SysUser user = users.get(row.getUserId());
         return new ApprovalResponsibilityView(row.getId(), row.getResponsibilityType(), row.getOrganizationId(),
                 row.getUserId(), user == null ? null : user.getRealName(), row.getValidFrom(), row.getValidTo(),
-                row.getActiveFlag(), organizationName(row.getOrganizationId()));
+                row.getActiveFlag(),
+                row.getOrganizationId() == null ? null : organizationNames.get(row.getOrganizationId()));
     }
 
     private ApprovalDelegationView toDelegationView(ApprovalDelegation row, Map<Long, SysUser> users) {
@@ -437,13 +445,37 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
                 row.getReason(), row.getApprovedBy(), row.getCreatedBy(), displayName(approver));
     }
 
-    /** 責任者一覧の組織名（#531）。組織IDのままでは画面で組織が分からないため名称を引く。 */
-    private String organizationName(Long organizationId) {
-        if (organizationId == null) {
+    /**
+     * 組織名を一括解決する（#531・N+1回避）。他tenantの組織は存在しないものとして除く。
+     * m_organization_unit.tenant_id は数値の旧列で NULL（移行組織等）はtenant共通として許す。
+     * 文字列tenant "default" は数値 1 に対応する（routeTenantValues と同じ対応）。
+     */
+    private Map<Long, String> organizationNames(List<Long> organizationIds) {
+        List<Long> ids = organizationIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Long numericTenant = numericTenantId();
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (OrganizationUnit unit : organizationUnitMapper.selectList(new LambdaQueryWrapper<OrganizationUnit>()
+                .in(OrganizationUnit::getId, ids))) {
+            if (unit.getTenantId() == null || unit.getTenantId().equals(numericTenant)) {
+                names.put(unit.getId(), unit.getName());
+            }
+        }
+        return names;
+    }
+
+    private Long numericTenantId() {
+        String tenant = tenant();
+        if ("default".equals(tenant)) {
+            return 1L;
+        }
+        try {
+            return Long.parseLong(tenant);
+        } catch (NumberFormatException e) {
             return null;
         }
-        com.ses.entity.OrganizationUnit unit = organizationUnitMapper.selectById(organizationId);
-        return unit == null ? null : unit.getName();
     }
 
     /** 利用者の表示名（#531）。氏名が無ければログインIDで補う。 */

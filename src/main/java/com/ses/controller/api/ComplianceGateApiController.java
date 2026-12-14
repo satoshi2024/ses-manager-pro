@@ -213,6 +213,13 @@ public class ComplianceGateApiController {
         return ApiResult.success(com.ses.dto.compliance.ComplianceExternalReviewEventDto.fromEntity(event));
     }
 
+    /** 有効化時に承認イベントをID手入力ではなく一覧から選ぶための選択肢（#517）。管理者限定は既存の /api/compliance-gate/** 規則による。 */
+    @GetMapping("/mappings/{id}/approval-events")
+    public ApiResult<List<com.ses.dto.compliance.ComplianceApprovalEventOptionDto>> listApprovalEvents(
+            @PathVariable Long id) {
+        return ApiResult.success(complianceGateAdminService.listApprovalEvents(id));
+    }
+
     @GetMapping("/mappings/{id}/external-reviews")
     public ApiResult<List<com.ses.dto.compliance.ComplianceExternalReviewEventDto>> listExternalReviews(@PathVariable Long id) {
         return ApiResult.success(complianceGateAdminService.listExternalReviews(id).stream()

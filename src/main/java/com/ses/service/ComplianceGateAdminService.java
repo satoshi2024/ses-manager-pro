@@ -98,6 +98,9 @@ public interface ComplianceGateAdminService {
 
     List<com.ses.entity.ComplianceExternalReviewEvent> listExternalReviews(Long mappingId);
 
+    /** 有効化で選ぶ承認イベント（APPROVE）の選択肢。自tenantに無いmappingは404（#517）。 */
+    List<com.ses.dto.compliance.ComplianceApprovalEventOptionDto> listApprovalEvents(Long mappingId);
+
     /** R23-P1-01 §5: external reviewer subject一覧（person-stable正本・fingerprint masked表現）。 */
     List<com.ses.entity.ComplianceExternalReviewerSubject> listSubjects();
 

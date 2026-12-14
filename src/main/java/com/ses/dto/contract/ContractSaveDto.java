@@ -110,6 +110,8 @@ public class ContractSaveDto {
 
     @DecimalMin(value = "0", message = "error.contract.commissionRateInvalid")
     @DecimalMax(value = "100", message = "error.contract.commissionRateInvalid")
+    // t_contract.commission_rate は DECIMAL(5,2)。桁あふれ・丸めを500/黙認にせず入力エラーにする。
+    @Digits(integer = 3, fraction = 2, message = "error.contract.commissionRateInvalid")
     private BigDecimal commissionRate;
 
     private Long renewedFromContractId;

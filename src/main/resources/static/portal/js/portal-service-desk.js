@@ -92,9 +92,12 @@
         // 起票モーダルを開き直したら添付再試行の状態は捨てる（別問い合わせへの誤添付防止。
         // 添付は起票済み問い合わせの詳細モーダルからも追加できる）。
         $('#portalNewRequestModal').on('show.bs.modal', function () {
-            createdRequestIdPendingAttachment = null;
-            // 前回の起票で無効化したまま閉じても、開き直したら連続起票できるようにする（#582）。
-            $('#btnSubmitPortalReq').prop('disabled', false);
+            // 送信中に閉じて開き直した場合に再有効化・pendingクリアすると二重起票になるため、
+            // in-flightでない場合だけ初期化する。前回完了後に閉じた場合は連続起票できる（#582）。
+            if (!submittingNewRequest) {
+                createdRequestIdPendingAttachment = null;
+                $('#btnSubmitPortalReq').prop('disabled', false);
+            }
             $('#portalReqModalError').addClass('d-none').text('');
         });
 
@@ -394,11 +397,18 @@
     // 起票済みだが添付だけ失敗した問い合わせID。再送信で問い合わせを二重起票せず添付だけ再試行する。
     let createdRequestIdPendingAttachment = null;
 
+    // 起票（添付アップロード含む）の送信中フラグ。ボタン無効化だけではEnter送信や
+    // モーダル開き直しで二重起票できるため、submit入口でも弾き、全ての終端で解除する。
+    let submittingNewRequest = false;
+
     function submitNewRequest() {
+        if (submittingNewRequest) return;
+        submittingNewRequest = true;
         const fileInput = $('#portalNewAttachment')[0];
         const hasFile = !!(fileInput && fileInput.files && fileInput.files[0]);
 
         function finishCreate() {
+            submittingNewRequest = false;
             createdRequestIdPendingAttachment = null;
             $('#btnSubmitPortalReq').prop('disabled', false);
             bootstrap.Modal.getInstance($('#portalNewRequestModal')[0]).hide();
@@ -411,6 +421,7 @@
             uploadAttachment(requestId, fileInput, finishCreate, function () {
                 // 起票自体は完了していることを明示し、モーダルとファイル選択を残して再試行できるようにする。
                 createdRequestIdPendingAttachment = requestId;
+                submittingNewRequest = false;
                 $('#btnSubmitPortalReq').prop('disabled', false);
                 $('#portalReqModalError').removeClass('d-none')
                     .text(t('portal.serviceDesk.attachment.createdUploadFailed'));
@@ -443,11 +454,13 @@
                 if (res.code === 200 && res.data && res.data.id) {
                     uploadThenFinish(res.data.id);
                 } else {
+                    submittingNewRequest = false;
                     $('#btnSubmitPortalReq').prop('disabled', false);
                     $('#portalReqModalError').removeClass('d-none').text(res.message || t('portal.serviceDesk.createFailed'));
                 }
             },
             error: function (xhr) {
+                submittingNewRequest = false;
                 $('#btnSubmitPortalReq').prop('disabled', false);
                 const msg = xhr.responseJSON ? xhr.responseJSON.message : t('portal.serviceDesk.createError');
                 $('#portalReqModalError').removeClass('d-none').text(msg);

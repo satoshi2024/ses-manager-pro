@@ -414,4 +414,34 @@ public class ProjectIngestionServiceImplTest {
             p.setEndDate(java.time.LocalDate.of(2026, 1, 1));
         }), "error.project.validation.dateRange");
     }
+
+    @Test
+    void confirm_dtoがnullならNPEでなく400になる() {
+        reviewInReviewState(p -> { }); // 要確認ジョブのモックを用意する
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.confirm(1L, null));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.project.nameRequired", ex.getMessageKey());
+        verify(projectService, never()).save(any(com.ses.entity.Project.class));
+    }
+
+    @Test
+    void confirm_スキルのnull要素は読み飛ばして確定できる() {
+        // {"skills":[null]} のような入力で NPE にしない。
+        ReviewedProjectDto dto = reviewInReviewState(p -> { });
+        dto.setSkills(new java.util.ArrayList<>(java.util.Arrays.asList(
+                (ReviewedProjectDto.SkillPart) null)));
+        Customer customer = new Customer();
+        customer.setId(10L);
+        customer.setTenantId("default");
+        when(customerMapper.selectByIdForTenant(10L, "default")).thenReturn(customer);
+        when(projectIngestionMapper.confirmForTenant(eq(1L), eq("default"), eq(100L), any(), eq(0))).thenReturn(1);
+        doAnswer(invocation -> {
+            com.ses.entity.Project project = invocation.getArgument(0);
+            project.setId(100L);
+            return true;
+        }).when(projectService).save(any(com.ses.entity.Project.class));
+
+        assertEquals(100L, service.confirm(1L, dto));
+        verify(projectSkillService, never()).replaceSkills(eq(100L), any(com.ses.dto.skill.SkillReplaceRequest.class));
+    }
 }

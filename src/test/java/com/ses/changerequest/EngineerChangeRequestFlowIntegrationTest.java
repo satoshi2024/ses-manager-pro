@@ -465,6 +465,28 @@ class EngineerChangeRequestFlowIntegrationTest {
                     .build();
             changeRequestMapper.insert(change);
         }
+        // 他tenantの returned 承認に紐付く申請はサブクエリのtenant条件で除外される（#611）。
+        ApprovalRequest otherTenantApproval = ApprovalRequest.builder()
+                .tenantId("other-tenant-611")
+                .requestNo("AR611-other-" + (System.nanoTime() % 100_000_000L))
+                .requestType("profile.change")
+                .targetType("CHANGE_REQUEST")
+                .targetId(engineerId)
+                .targetVersion(0L)
+                .applicantId(admin)
+                .routeSnapshotJson("[]")
+                .status("returned")
+                .payloadJson("{}")
+                .build();
+        approvalRequestMapper.insert(otherTenantApproval);
+        changeRequestMapper.insert(EngineerChangeRequest.builder()
+                .engineerId(engineerId)
+                .requestType("profile.change")
+                .payloadJson("{}")
+                .diffJson("{}")
+                .status("申請中")
+                .approvalRequestId(otherTenantApproval.getId())
+                .build());
         authenticate(admin, "管理者");
         var returned = changeRequestService.pageManagement(engineerName, null, "差戻し", 1, 10);
         assertEquals(1, returned.getTotal());
@@ -473,12 +495,12 @@ class EngineerChangeRequestFlowIntegrationTest {
         assertEquals(1, rejected.getTotal());
         assertEquals("rejected", rejected.getRecords().get(0).approvalStatus());
         var applied = changeRequestService.pageManagement(engineerName, null, "申請中", 1, 10);
-        assertEquals(3, applied.getTotal());
+        assertEquals(4, applied.getTotal());
     }
 
     @Test
     void スキル変更申請の詳細はスキル名を解決して返す() {
-        // #612: payload/diff の skillId をスキル名へ解決する。マスタに無いIDは名前を出さない。
+        // #612: payload/diff の skillId をスキル名へ解決する。文字列skillId（payload側）も対象。マスタに無いIDは名前を出さない。
         long admin = insertUser();
         long engineerId = createEngineer();
         long tagId = insertSkillTag();
@@ -486,7 +508,7 @@ class EngineerChangeRequestFlowIntegrationTest {
         EngineerChangeRequest change = EngineerChangeRequest.builder()
                 .engineerId(engineerId)
                 .requestType("skill.change")
-                .payloadJson("{\"skills\":[{\"skillId\":" + tagId + ",\"proficiency\":\"上級\"}]}")
+                .payloadJson("{\"skills\":[{\"skillId\":\"" + tagId + "\",\"proficiency\":\"上級\"}]}")
                 .diffJson("{\"skills\":[{\"skillId\":" + tagId + "},{\"skillId\":999999999}]}")
                 .status("申請中")
                 .build();

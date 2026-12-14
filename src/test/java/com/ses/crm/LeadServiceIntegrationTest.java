@@ -124,6 +124,31 @@ class LeadServiceIntegrationTest {
         assertEquals(legacy.getId(), candidates.get(0).getId());
     }
 
+    @Test
+    void duplicateCandidatesLegacyKeyRowsDoNotCrowdOutTrueDuplicate() {
+        // 旧キー（記号除去）が同じ別アドレスの行が20件を超えても、実アドレスが
+        // 一致する真の重複（より古い行）が候補から押し出されないこと。
+        Lead trueDuplicate = leadService.create(request("真重複社", "old-key@example.com"));
+        java.util.List<Long> falseIds = new java.util.ArrayList<>();
+        for (int i = 1; i <= 25; i++) {
+            Lead falseCandidate = leadService.create(
+                    request("別アドレス社" + i, "o" + "-".repeat(i) + "ldkey@example.com"));
+            falseIds.add(falseCandidate.getId());
+        }
+        // #538 以前の保存規則（記号除去）で保存された行を再現する
+        leadMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Lead>()
+                .eq("id", trueDuplicate.getId()).set("contact_email_normalized", "oldkey@example.com"));
+        for (Long falseId : falseIds) {
+            leadMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Lead>()
+                    .eq("id", falseId).set("contact_email_normalized", "oldkey@example.com"));
+        }
+
+        List<Lead> candidates = leadService.duplicateCandidates("新規社", "old-key@example.com", null, null);
+
+        assertEquals(1, candidates.size());
+        assertEquals(trueDuplicate.getId(), candidates.get(0).getId());
+    }
+
     private LeadSaveRequest request(String company, String email) {
         LeadSaveRequest request = new LeadSaveRequest();
         request.setCompanyName(company);

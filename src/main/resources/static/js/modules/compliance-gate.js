@@ -1014,6 +1014,35 @@ function submitVerification() {
     });
 }
 
+// 承認イベントの候補（#517）。現在値・直前の承認は候補読込の成否によらず選択肢として残す。
+function gateLoadApprovalEventOptions(mappingId, remembered) {
+    const $select = $('#activeApprovalId');
+    const current = remembered ? String(remembered) : $select.val();
+    if (current && !$select.find('option').filter(function () { return this.value === String(current); }).length) {
+        $select.append($('<option>').val(String(current)).text('#' + current));
+    }
+    if (current) {
+        $select.val(String(current));
+    }
+    if (!mappingId) {
+        return;
+    }
+    // 読込失敗時は gateGet が toast のみで選択欄を触らないため、現在値は消えない。
+    gateGet(`/api/compliance-gate/mappings/${mappingId}/approval-events`, function (rows) {
+        if (String($('#activeMappingId').val() || '') !== String(mappingId)) {
+            return;
+        }
+        gateFillSelect($select, rows, function (e) {
+            const when = e.occurredAt ? String(e.occurredAt).replace('T', ' ').substring(0, 16) : '';
+            const who = e.actorDisplayName || '';
+            return { value: e.id, label: '#' + e.id + (when ? ' ' + when : '') + (who ? ' ' + who : '') };
+        }, 'compliance.gate.select.approvalEvent', '承認イベントを選択');
+        if (current && $select.find('option').filter(function () { return this.value === String(current); }).length) {
+            $select.val(String(current));
+        }
+    });
+}
+
 // ===== ACTIVE（P0-1） =====
 
 function loadActiveTab() {
@@ -1023,7 +1052,7 @@ function loadActiveTab() {
     if (canManage) {
         html += `<div class="d-flex gap-2 mb-1 flex-wrap">
             ${gateSelectHtml('activeMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 300)}
-            ${gateInputHtml('activeApprovalId', 'compliance.gate.active.approvalId', '承認イベントID', 160)}
+            ${gateSelectHtml('activeApprovalId', 'compliance.gate.select.approvalEvent', '承認イベントを選択', 340)}
             <button class="btn btn-sm btn-outline-success" onclick="activateMapping()">${SES.escapeHtml(SES.i18n.t('compliance.gate.active.activate', '有効化'))}</button>
         </div>
         <p class="text-muted small mb-3">${SES.escapeHtml(SES.i18n.t('compliance.gate.active.approvalIdHint', '内部承認タブで承認した場合は、そのマッピングの承認イベントIDが自動で入ります。'))}</p>`;
@@ -1033,11 +1062,14 @@ function loadActiveTab() {
     if (canManage) {
         $('#activeMappingId').on('change', function () {
             const remembered = gateLastApprovalByMapping[Number($(this).val())];
-            if (remembered) {
-                $('#activeApprovalId').val(String(remembered));
+            gateLoadApprovalEventOptions($(this).val(), remembered);
+        });
+        gateLoadMappingOptions($('#activeMappingId'), function () {
+            const mappingId = $('#activeMappingId').val();
+            if (mappingId) {
+                gateLoadApprovalEventOptions(mappingId, gateLastApprovalByMapping[Number(mappingId)]);
             }
         });
-        gateLoadMappingOptions($('#activeMappingId'));
     }
 }
 

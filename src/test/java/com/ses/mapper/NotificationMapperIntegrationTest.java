@@ -151,8 +151,11 @@ class NotificationMapperIntegrationTest {
         Long security = insertAccountSecurity("cat-4", 1L, "ACCOUNT_SECURITY");
         Long fileScan = insertAccountSecurity("cat-5", 1L, "FILE_RESCAN");
         Long contract = insertAccountSecurity("cat-6", 1L, "CONTRACT_END");
+        Long dsarDue = insertAccountSecurity("cat-7", 1L, "PRIVACY_DSAR_DUE");
+        Long dsarClosed = insertAccountSecurity("cat-8", 1L, "PRIVACY_DSAR_CLOSED_PENDING");
         String tenant = notificationMapper.selectById(requested).getTenantId();
-        java.util.Set<Long> mine = java.util.Set.of(requested, gap, lookalike, security, fileScan, contract);
+        java.util.Set<Long> mine = java.util.Set.of(requested, gap, lookalike, security, fileScan, contract,
+                dsarDue, dsarClosed);
 
         java.util.function.Function<String, java.util.Set<Long>> ids = type -> notificationMapper
                 .selectPageForUserByTenant(tenant, 1L, type, null, 100, 0).stream()
@@ -161,7 +164,8 @@ class NotificationMapperIntegrationTest {
 
         assertEquals(java.util.Set.of(requested, gap), ids.apply("category:approval"),
                 "APPROVAL_ の前方一致。_ はワイルドカードとして扱わない");
-        assertEquals(java.util.Set.of(security, fileScan), ids.apply("category:security"));
+        assertEquals(java.util.Set.of(security, fileScan, dsarDue, dsarClosed), ids.apply("category:security"),
+                "DSAR の期限・完了待ち通知もセキュリティ分類に含める");
         assertEquals(java.util.Set.of(contract), ids.apply("CONTRACT_END"));
         assertEquals(java.util.Set.of(), ids.apply("category:unknown"), "未知の分類は何にも一致しない");
         assertEquals(notificationMapper.selectPageForUserByTenant(tenant, 1L, "category:approval", null, 100, 0).size(),
