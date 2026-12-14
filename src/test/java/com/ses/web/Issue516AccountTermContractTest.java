@@ -18,7 +18,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class Issue516AccountTermContractTest {
 
     private static final List<String> BANK_ACCOUNT_KEY_PREFIXES = List.of(
-            "portal.bp.", "error.portal.bp.", "portalAdmin.logs.guide", "error.accounting.bpBankAccountPending");
+            "portal.bp.", "error.portal.bp.", "portalAdmin.logs.guide", "error.accounting.bpBankAccountPending",
+            // #531/#536 で追加した BP 振込先口座の表示名（銀行口座を指す）
+            "approval.requestType.bp_bank_account.", "portalAdmin.logs.action.BANK_REQUEST",
+            "portalAdmin.logs.targetType.BP_BANK_ACCOUNT");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {
