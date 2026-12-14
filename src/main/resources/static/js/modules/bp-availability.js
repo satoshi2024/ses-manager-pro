@@ -4,6 +4,26 @@
 (function () {
     'use strict';
 
+    // サーバーが返した利用者向けメッセージ（ApiResult.message）を優先して示す（#558）。
+    function xhrMessage(xhr, fallback) {
+        const payload = xhr && xhr.responseJSON;
+        return (payload && payload.message) || fallback;
+    }
+
+    // 保存前の入力検査（サーバー側 BpAvailabilityFieldRules と同じ上限・同じメッセージキー、#558）。
+    // 取込値など maxlength を超えて入った値も送信前に止め、該当項目を示す。
+    function bpaFieldError(data) {
+        if (data.initialName && data.initialName.length > 50) {
+            return { selector: '#frm-initialName', message: SES.i18n.t('error.bpAvailability.validation.initialNameTooLong',
+                'イニシャルは50文字以内で入力してください') };
+        }
+        if (data.remarks && data.remarks.length > 500) {
+            return { selector: '#frm-remarks', message: SES.i18n.t('error.bpAvailability.validation.remarksTooLong',
+                '備考は500文字以内で入力してください') };
+        }
+        return null;
+    }
+
     function loadList(page) {
         const status = $('#filterStatus').val();
         $.ajax({
@@ -175,6 +195,13 @@
             remarks: $('#frm-remarks').val().trim() || null
         };
         if (!data.initialName) { Toast.error('イニシャルは必須です。'); return; }
+        $('#frm-initialName, #frm-unitPrice, #frm-experienceYears, #frm-remarks').removeClass('is-invalid');
+        const fieldError = bpaFieldError(data);
+        if (fieldError) {
+            $(fieldError.selector).addClass('is-invalid').trigger('focus');
+            Toast.error(fieldError.message);
+            return;
+        }
 
         // 所属BPは変更された場合だけ送信する。未変更（旧データの旧名称選択・
         // 候補読込前/失敗を含む）では項目自体を送らず、サーバー側で現在値を保持させる。
@@ -205,7 +232,8 @@
                 } else {
                     Toast.error(res.message || '保存に失敗しました。');
                 }
-            }
+            },
+            error: function (xhr) { Toast.error(xhrMessage(xhr, '保存に失敗しました。')); }
         });
     }
 

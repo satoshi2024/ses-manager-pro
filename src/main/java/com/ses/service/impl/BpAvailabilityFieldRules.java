@@ -1,0 +1,39 @@
+package com.ses.service.impl;
+
+import com.ses.common.exception.BusinessException;
+
+/**
+ * 外部要員在庫（t_bp_availability）の入力規則。在庫編集（PUT /api/bp-availabilities/{id}）と
+ * 要員空き取込の確定で同じ規則・同じメッセージキーを使う。
+ * 列長を超えた値をそのまま保存すると DB 例外で 500 になるため、項目別の入力エラー（400）にする（#558）。
+ */
+public final class BpAvailabilityFieldRules {
+
+    /** t_bp_availability.initial_name VARCHAR(50)（V45）。画面の maxlength と揃える。 */
+    public static final int INITIAL_NAME_MAX_LENGTH = 50;
+    /** t_bp_availability.remarks VARCHAR(500)（V45）。 */
+    public static final int REMARKS_MAX_LENGTH = 500;
+    /** t_bp_availability_ingestion.review_note VARCHAR(500)（V45）。 */
+    public static final int REVIEW_NOTE_MAX_LENGTH = 500;
+
+    private BpAvailabilityFieldRules() {
+    }
+
+    public static void assertInitialName(String initialName) {
+        assertMaxLength(initialName, INITIAL_NAME_MAX_LENGTH, "error.bpAvailability.validation.initialNameTooLong");
+    }
+
+    public static void assertRemarks(String remarks) {
+        assertMaxLength(remarks, REMARKS_MAX_LENGTH, "error.bpAvailability.validation.remarksTooLong");
+    }
+
+    public static void assertReviewNote(String reviewNote) {
+        assertMaxLength(reviewNote, REVIEW_NOTE_MAX_LENGTH, "error.bpAvailability.validation.reviewNoteTooLong");
+    }
+
+    private static void assertMaxLength(String value, int max, String messageKey) {
+        if (value != null && value.length() > max) {
+            throw BusinessException.of(400, messageKey);
+        }
+    }
+}

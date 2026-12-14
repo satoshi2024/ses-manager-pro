@@ -74,6 +74,20 @@ class MailIngestionReviewQaTest {
                 .doesNotContain("${SES.escapeHtml(row.status)}", "全${total}件", "title: '確定'", "title: '却下'");
     }
 
+    @Test
+    void BP要員空きの編集と取込確定は列長の上限とエラー表示を持つ_558() throws Exception {
+        assertThat(read("templates/bp-availability/list.html"))
+                .contains("id=\"frm-initialName\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"50\"",
+                        "id=\"frm-remarks\" class=\"form-control bg-dark border-secondary text-light\" rows=\"3\" maxlength=\"500\"");
+        assertThat(read("templates/bp-availability-ingestion/review.html"))
+                .contains("id=\"rv-initialName\" class=\"form-control bg-dark border-secondary text-light\" maxlength=\"50\"",
+                        "id=\"rv-remarks\" class=\"form-control bg-dark border-secondary text-light\" rows=\"4\" maxlength=\"500\"");
+        assertThat(read("static/js/modules/bp-availability.js"))
+                .contains("error.bpAvailability.validation.initialNameTooLong", "bpaFieldError(data)", "xhrMessage(xhr");
+        assertThat(read("static/js/modules/bp-availability-ingestion.js"))
+                .contains("error.bpAvailability.validation.initialNameTooLong", "validateReviewData(data)", "xhrMessage(xhr");
+    }
+
     static String read(String relative) throws Exception {
         return Files.readString(Paths.get("src/main/resources", relative), StandardCharsets.UTF_8);
     }

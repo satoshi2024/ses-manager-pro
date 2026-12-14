@@ -8,6 +8,12 @@
     let currentPage = 1;
     let hasInProgress = false;
 
+    // サーバーが返した利用者向けメッセージ（ApiResult.message）を優先して示す（#558）。
+    function xhrMessage(xhr, fallback) {
+        const payload = xhr && xhr.responseJSON;
+        return (payload && payload.message) || fallback;
+    }
+
     /* ================================================================
      * 一覧画面
      * ================================================================ */
@@ -126,7 +132,7 @@
                     Toast.error(res.message || 'アップロードに失敗しました。');
                 }
             },
-            error: function () { Toast.error('アップロードに失敗しました。'); },
+            error: function (xhr) { Toast.error(xhrMessage(xhr, 'アップロードに失敗しました。')); },
             complete: function () {
                 $('#btn-do-upload').prop('disabled', false).text('アップロード');
             }
@@ -153,7 +159,7 @@
                     Toast.error(res.message || '取込に失敗しました。');
                 }
             },
-            error: function () { Toast.error('取込に失敗しました。'); },
+            error: function (xhr) { Toast.error(xhrMessage(xhr, '取込に失敗しました。')); },
             complete: function () {
                 $('#btn-do-paste').prop('disabled', false).text('取込開始');
             }
@@ -305,6 +311,28 @@
         };
     }
 
+    // 確定前の入力検査（在庫編集・サーバー側 BpAvailabilityFieldRules と同じ上限・同じメッセージキー、#558）。
+    function reviewFieldError(data) {
+        if (data.initialName && data.initialName.length > 50) {
+            return { selector: '#rv-initialName', message: SES.i18n.t('error.bpAvailability.validation.initialNameTooLong',
+                'イニシャルは50文字以内で入力してください') };
+        }
+        if (data.remarks && data.remarks.length > 500) {
+            return { selector: '#rv-remarks', message: SES.i18n.t('error.bpAvailability.validation.remarksTooLong',
+                '備考は500文字以内で入力してください') };
+        }
+        return null;
+    }
+
+    function validateReviewData(data) {
+        $('#rv-initialName, #rv-unitPrice, #rv-experienceYears, #rv-remarks').removeClass('is-invalid');
+        const fieldError = reviewFieldError(data);
+        if (!fieldError) return true;
+        $(fieldError.selector).addClass('is-invalid').trigger('focus');
+        Toast.error(fieldError.message);
+        return false;
+    }
+
     /* ================================================================
      * 初期化
      * ================================================================ */
@@ -333,7 +361,8 @@
                     success: function (res) {
                         if (res.code === 200) Toast.success('一時保存しました。');
                         else Toast.error(res.message);
-                    }
+                    },
+                    error: function (xhr) { Toast.error(xhrMessage(xhr, '一時保存に失敗しました。')); }
                 });
             });
 
@@ -377,6 +406,7 @@
                 if (!ensureBpCompanyOptionsLoaded()) return;
                 const data = collectReviewData();
                 if (!data.initialName) { Toast.error('イニシャルは必須です。'); return; }
+                if (!validateReviewData(data)) return;
                 Swal.fire({ title: '確定', text: '外部要員在庫に登録します。よろしいですか？', icon: 'info',
                     showCancelButton: true, confirmButtonText: '確定', cancelButtonText: 'キャンセル' })
                     .then(function (result) {
@@ -394,7 +424,9 @@
                                 } else {
                                     Toast.error(res.message || '確定に失敗しました。');
                                 }
-                            }
+                            },
+                            // 400（入力エラー）等はサーバーの項目別メッセージを示す（#558）
+                            error: function (xhr) { Toast.error(xhrMessage(xhr, '確定に失敗しました。')); }
                         });
                     });
             });

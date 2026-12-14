@@ -343,4 +343,25 @@ class BpAvailabilityServiceImplTest {
             assertEquals(pair[1], existing.getStatus());
         }
     }
+
+    @Test
+    void update_イニシャルと備考の列長超過は500でなく項目別の400になる() {
+        // #558: initial_name VARCHAR(50) / remarks VARCHAR(500) を超えると DB 例外で500になっていた
+        BpAvailability existing = existingAvailability();
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(existing);
+
+        BpAvailability longName = new BpAvailability();
+        longName.setInitialName("A".repeat(51));
+        com.ses.common.exception.BusinessException nameEx = org.junit.jupiter.api.Assertions.assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.updateForCurrentTenant(1L, longName));
+        assertEquals(400, nameEx.getCode());
+        assertEquals("error.bpAvailability.validation.initialNameTooLong", nameEx.getMessageKey());
+
+        BpAvailability longRemarks = new BpAvailability();
+        longRemarks.setRemarks("あ".repeat(501));
+        com.ses.common.exception.BusinessException remarksEx = org.junit.jupiter.api.Assertions.assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.updateForCurrentTenant(1L, longRemarks));
+        assertEquals("error.bpAvailability.validation.remarksTooLong", remarksEx.getMessageKey());
+        verify(baseMapper, org.mockito.Mockito.never()).updateByIdForTenant(any(), any(), any());
+    }
 }

@@ -61,6 +61,10 @@ function createPage(bpa, companyOptions, extraRecords) {
             },
             text() { return this; },
             html() { return this; },
+            addClass() { return this; },
+            removeClass() { return this; },
+            trigger() { return this; },
+            prop() { return this; },
             empty() { s.options = []; s.selected = null; return this; },
             append(x) {
                 if (typeof x === 'string') {
@@ -126,7 +130,10 @@ function createPage(bpa, companyOptions, extraRecords) {
         },
         SES: {
             escapeHtml: (s) => String(s),
-            csrf: { header: () => ({}) }
+            csrf: { header: () => ({}) },
+            // 実装の i18n は既定文言（末尾の文字列）へ戻すため、ここでも同じ扱いにする
+            i18n: { t: (key, ...args) => (args.length && typeof args[args.length - 1] === 'string'
+                ? args[args.length - 1] : key) }
         },
         Toast: { success() {}, error() {} },
         Swal: { fire: () => Promise.resolve({ isConfirmed: false }) },
