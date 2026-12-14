@@ -308,7 +308,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         String expected = RECEIPT_CONTENT_TYPES.get(extension);
         String actual = contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
         if (expected == null || !expected.equals(actual)) {
-            throw BusinessException.of(400, "error.file.extensionInvalid", "pdf, png, jpg, jpeg");
+            throw BusinessException.of(400, "error.file.extensionInvalid",
+                    com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
         }
     }
 

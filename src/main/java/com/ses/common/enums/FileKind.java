@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -25,22 +26,22 @@ public enum FileKind {
 
     /** スキルシート: pdf / xlsx / xls / docx、最大10MB（xls はマクロ・埋め込みオブジェクト・暗号化の無いものだけ） */
     SKILL_SHEET(
-            Set.of("pdf", "xlsx", "xls", "docx"),
+            List.of("pdf", "xlsx", "xls", "docx"),
             10L * 1024 * 1024),
 
     /** 顔写真: png / jpg / jpeg、最大2MB */
     PHOTO(
-            Set.of("png", "jpg", "jpeg"),
+            List.of("png", "jpg", "jpeg"),
             2L * 1024 * 1024),
 
     /** 案件メール: eml / txt、最大10MB */
     PROJECT_EMAIL(
-            Set.of("eml", "txt"),
+            List.of("eml", "txt"),
             10L * 1024 * 1024),
 
     /** 外部要員メール: eml / txt、最大10MB */
     BP_EMAIL(
-            Set.of("eml", "txt"),
+            List.of("eml", "txt"),
             10L * 1024 * 1024),
 
     /**
@@ -48,12 +49,12 @@ public enum FileKind {
      * 公式body上限50MBを自システム上限とする。SKILL_SHEETを代用しない。
      */
     CONTRACT_PDF(
-            Set.of("pdf"),
+            List.of("pdf"),
             50L * 1024 * 1024),
 
     /** import center用raw CSV。内容の上限はsource body 64MiB。 */
     IMPORT(
-            Set.of("csv"),
+            List.of("csv"),
             64L * 1024 * 1024),
 
     /**
@@ -61,7 +62,7 @@ public enum FileKind {
      * （{@link #isServerGeneratedOnly()}。{@code FileApiController} が拒否する）。
      */
     PRIVACY_EXPORT(
-            Set.of("json"),
+            List.of("json"),
             32L * 1024 * 1024);
 
     /**
@@ -77,10 +78,13 @@ public enum FileKind {
             RETIRED_DEDICATED_KINDS.stream()).collect(Collectors.toUnmodifiableSet());
 
     private final Set<String> allowedExtensions;
+    /** 表示用の許可拡張子（宣言順。Set.of の反復順は実行ごとに変わるため、案内文言の並びを固定する。#548） */
+    private final List<String> allowedExtensionsInOrder;
     private final long maxBytes;
 
-    FileKind(Set<String> allowedExtensions, long maxBytes) {
-        this.allowedExtensions = allowedExtensions;
+    FileKind(List<String> allowedExtensions, long maxBytes) {
+        this.allowedExtensions = Set.copyOf(allowedExtensions);
+        this.allowedExtensionsInOrder = List.copyOf(allowedExtensions);
         this.maxBytes = maxBytes;
     }
 
@@ -452,6 +456,6 @@ public enum FileKind {
     }
 
     public String allowedExtensionsLabel() {
-        return String.join(" / ", allowedExtensions);
+        return String.join(", ", allowedExtensionsInOrder);
     }
 }
