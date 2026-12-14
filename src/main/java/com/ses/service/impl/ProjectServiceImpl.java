@@ -1,6 +1,7 @@
 package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.common.exception.BusinessException;
 import com.ses.entity.Contract;
@@ -119,10 +120,37 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         org.springframework.beans.BeanUtils.copyProperties(dto, project);
         bindLegalEntity(project, dto.getCustomerId(), old);
         boolean updated = this.updateById(project);
+        clearEmptiedOptionalFields(dto);
         if (dto.getSkills() != null) {
             replaceProjectSkills(dto.getId(), dto.getSkills(), "案件更新");
         }
         return updated;
+    }
+
+    /**
+     * 編集で空にした任意項目（単価下限・上限、募集人数）を NULL に戻す（#524）。
+     * updateById は update-strategy: not_null で null を飛ばすため、明示送信された null だけを
+     * 列指定の UpdateWrapper で書く。FieldStrategy.ALWAYS は疎な更新で他経路の値まで消すため使わない。
+     */
+    private void clearEmptiedOptionalFields(com.ses.dto.project.ProjectSaveDto dto) {
+        java.util.Set<String> present = dto.getPresentClearableFields();
+        LambdaUpdateWrapper<Project> wrapper = new LambdaUpdateWrapper<Project>().eq(Project::getId, dto.getId());
+        boolean clear = false;
+        if (present.contains("unitPriceMin") && dto.getUnitPriceMin() == null) {
+            wrapper.set(Project::getUnitPriceMin, null);
+            clear = true;
+        }
+        if (present.contains("unitPriceMax") && dto.getUnitPriceMax() == null) {
+            wrapper.set(Project::getUnitPriceMax, null);
+            clear = true;
+        }
+        if (present.contains("requiredCount") && dto.getRequiredCount() == null) {
+            wrapper.set(Project::getRequiredCount, null);
+            clear = true;
+        }
+        if (clear) {
+            baseMapper.update(null, wrapper);
+        }
     }
 
     private void bindLegalEntity(Project project, Long customerId, Project old) {
