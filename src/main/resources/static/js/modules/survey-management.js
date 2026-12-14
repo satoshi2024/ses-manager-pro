@@ -50,10 +50,15 @@ function loadTemplates() {
     });
 }
 
+// 配信開始・締め切りの確認ダイアログで対象キャンペーン名を示すための id → タイトル（#526）
+const surveyCampaignTitles = new Map();
+
 function loadCampaigns() {
     SES.api.get('/api/surveys', { current: 1, size: 100 }).then(d => {
         const body = document.getElementById('campaign-body');
         const rows = d.records || [];
+        surveyCampaignTitles.clear();
+        rows.forEach(c => surveyCampaignTitles.set(Number(c.id), c.title || ''));
         body.innerHTML = rows.length ? rows.map(c => `<tr>
             <td>${SES.escapeHtml(c.title)}</td>
             <td class="text-nowrap">${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</td>
@@ -138,6 +143,7 @@ async function createCampaign() {
             periodTo: document.getElementById('campaign-to').value || null
         });
         loadCampaigns();
+        SES.toast.success(SES.i18n.t('survey.toast.campaignCreated', 'キャンペーンを作成しました'));
         const modal = bootstrap.Modal.getInstance(document.getElementById('campaignModal'));
         if (modal) modal.hide();
     } catch (e) {
@@ -189,13 +195,40 @@ async function createTemplate() {
     }
 }
 
+// 配信開始は全対象要員へ配信され、締め切りは以後回答できなくなる（どちらも取り消せない）ため、
+// 対象キャンペーン名と影響を示して確認してから実行し、成功時にトーストを出す（#526）。
 function runSurveyAction(id, action) {
-    SES.api.post('/api/surveys/' + encodeURIComponent(id) + '/' + action, {})
-        .then(() => loadCampaigns())
-        .catch(error => {
-            console.error(error);
-            console.error(error.message || 'サーベイの状態更新に失敗しました');
-        });
+    const activate = action === 'activate';
+    const name = surveyCampaignTitles.get(Number(id)) || '';
+    Swal.fire({
+        title: activate
+            ? SES.i18n.t('survey.confirm.activate.title', '配信を開始しますか？')
+            : SES.i18n.t('survey.confirm.close.title', '締め切りますか？'),
+        text: activate
+            ? SES.i18n.t('survey.confirm.activate.text', { name: name },
+                '「{name}」を対象の全要員へ配信します。配信後は取り消せません。')
+            : SES.i18n.t('survey.confirm.close.text', { name: name },
+                '「{name}」を締め切ります。以後は回答できなくなり、元に戻せません。'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: activate
+            ? SES.i18n.t('survey.activate', '配信開始')
+            : SES.i18n.t('survey.close', '締め切り'),
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        SES.api.post('/api/surveys/' + encodeURIComponent(id) + '/' + action, {})
+            .then(() => {
+                SES.toast.success(activate
+                    ? SES.i18n.t('survey.toast.activated', '配信を開始しました')
+                    : SES.i18n.t('survey.toast.closed', '締め切りました'));
+                loadCampaigns();
+            })
+            .catch(error => {
+                console.error(error);
+                console.error(error.message || 'サーベイの状態更新に失敗しました');
+            });
+    });
 }
 
 document.addEventListener('click', (e) => {
