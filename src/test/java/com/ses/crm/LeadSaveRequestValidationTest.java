@@ -60,6 +60,19 @@ class LeadSaveRequestValidationTest {
     }
 
     @Test
+    void contactPhoneMustLookLikePhoneNumber() {
+        LeadSaveRequest request = valid();
+        request.setContactPhone("abc-phone");
+        assertTrue(messages(request).contains("error.crm.leadContactPhoneInvalid"));
+        request.setContactPhone("---");
+        assertTrue(messages(request).contains("error.crm.leadContactPhoneInvalid"));
+        for (String ok : new String[]{"03-1234-5678", "+81 (3) 1234-5678", "０３－１２３４－５６７８", "", null}) {
+            request.setContactPhone(ok);
+            assertTrue(messages(request).isEmpty(), "許容されるべき電話番号: " + ok);
+        }
+    }
+
+    @Test
     void statusTransitionMessageResolvesWithStatusNames() {
         ResourceBundleMessageSource source = new ResourceBundleMessageSource();
         source.setBasename("messages");
