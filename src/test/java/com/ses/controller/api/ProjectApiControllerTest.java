@@ -197,6 +197,31 @@ class ProjectApiControllerTest {
         verify(projectService, never()).updateProjectWithSkills(any());
     }
 
+    // #523: 案件名201文字は500でなく項目別メッセージ付き400で保存しない
+    @Test
+    void save_案件名201文字は500でなく400() throws Exception {
+        Map<String, Object> body = Map.of("projectName", "あ".repeat(201), "customerId", 1);
+        mockMvc.perform(post("/api/projects").with(tenantAuthentication("管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("案件名は200文字以内で入力してください")));
+        verify(projectService, never()).saveProjectWithSkills(any());
+    }
+
+    @Test
+    void update_案件名201文字は400で更新しない() throws Exception {
+        Map<String, Object> body = Map.of("id", 10, "projectName", "a".repeat(201), "customerId", 1);
+        mockMvc.perform(put("/api/projects").with(tenantAuthentication("管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("案件名は200文字以内で入力してください")));
+        verify(projectService, never()).updateProjectWithSkills(any());
+    }
+
     @Test
     void save_単価11桁は500でなく400() throws Exception {
         Map<String, Object> body = Map.of("projectName", "案件", "customerId", 1,

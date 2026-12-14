@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -20,7 +21,9 @@ import com.ses.entity.ProjectSkill;
 public class ProjectSaveDto {
     private Long id;
     
+    /** t_project.project_name は VARCHAR(200)。超過を500にせず400で返す（#523）。 */
     @NotBlank(message = "error.project.nameRequired")
+    @Size(max = 200, message = "error.project.validation.projectNameTooLong")
     private String projectName;
 
     @NotNull(message = "error.project.validation.customerRequired")
