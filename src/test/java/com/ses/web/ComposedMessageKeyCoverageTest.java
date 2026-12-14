@@ -301,6 +301,10 @@ class ComposedMessageKeyCoverageTest {
         registry.put("lifecycle.js|lifecycle.evidenceType.", Entry.domain(lifecycleEvidenceTypes(),
                 "LifecycleTemplateServiceImpl.EVIDENCE_TYPES（テンプレートの保存で許す証跡種別。タスクはテンプレートから写す。"
                         + "RB-POSTLAUNCH B-1）"));
+        // #531: 承認ルート画面の申請種別の表示名。種別はadapterの登録で増えるため、未定義の種別はコードそのものへfallbackする
+        // （全種別のkeyが4言語にあることは ApprovalNotificationServiceTest で固定する）
+        registry.put("approval-routes.js|approval.requestType.", Entry.fallback(
+                "申請種別の表示名。未定義の種別は種別コードへfallbackする（#531）"));
         registry.put("user-security.js|user.security.purpose.", Entry.domain(
                 enumNames(com.ses.service.security.UserActivationPurpose.values()), "UserActivationPurpose（state.activations）"));
         // 機能の開放の画面（feature-enablement-console FE-A10。段階 A〜D の整合で台帳に足した）

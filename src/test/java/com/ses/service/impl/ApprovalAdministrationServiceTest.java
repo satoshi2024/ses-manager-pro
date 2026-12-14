@@ -55,6 +55,7 @@ class ApprovalAdministrationServiceTest {
     @Autowired ApprovalDelegationTypeMapper delegationTypeMapper;
     @Autowired SysUserMapper userMapper;
     @Autowired PermissionGroupMapper permissionGroupMapper;
+    @Autowired com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
 
     private Long applicantId;
     private Long approver1Id;
@@ -233,6 +234,10 @@ class ApprovalAdministrationServiceTest {
         assertEquals(List.of("contract.activate"), delegationTypeMapper.selectRequestTypes(created.id()));
         assertEquals("長期休暇", created.reason());
         assertEquals(applicantId, created.approvedBy());
+        // #531: 承認者は数値IDではなく氏名で表示する。
+        assertEquals("a2-applicant", created.approvedByName());
+        assertTrue(administrationService.listDelegations().stream()
+                .anyMatch(row -> row.id().equals(created.id()) && "a2-applicant".equals(row.approvedByName())));
 
         administrationService.deleteDelegation(created.id());
         assertTrue(delegationTypeMapper.selectRequestTypes(created.id()).isEmpty());
@@ -288,6 +293,26 @@ class ApprovalAdministrationServiceTest {
         administrationService.deleteResponsibility(created.id());
         assertTrue(administrationService.listResponsibilities(LocalDate.now()).stream()
                 .noneMatch(row -> row.id().equals(created.id())));
+    }
+
+    @Test
+    void 責任者一覧は組織IDではなく組織名を返す() {
+        // #531: 責任者一覧の組織列が組織IDのまま表示されていた。
+        com.ses.entity.OrganizationUnit organization = com.ses.entity.OrganizationUnit.builder()
+                .tenantId(1L).code("QA531-" + System.nanoTime()).name("QA531営業部")
+                .type("部").validFrom(LocalDate.now().minusDays(1)).status("有効").version(0).build();
+        organizationUnitMapper.insert(organization);
+        ApprovalResponsibilityView created = administrationService.createResponsibility(
+                new ApprovalResponsibilitySaveRequest("ORGANIZATION_MANAGER", organization.getId(), approver1Id,
+                        LocalDate.now(), null), applicantId);
+
+        assertEquals("QA531営業部", created.organizationName());
+        assertTrue(administrationService.listResponsibilities(LocalDate.now()).stream()
+                .anyMatch(row -> row.id().equals(created.id()) && "QA531営業部".equals(row.organizationName())));
+        ApprovalResponsibilityView companyWide = administrationService.createResponsibility(
+                new ApprovalResponsibilitySaveRequest("FINANCE_MANAGER", null, approver2Id, LocalDate.now(), null),
+                applicantId);
+        assertNull(companyWide.organizationName());
     }
 
     @Test

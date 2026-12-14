@@ -239,7 +239,10 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
                 .eq(ApprovalDelegation::getTenantId, tenant())
                 .orderByDesc(ApprovalDelegation::getValidFrom).orderByDesc(ApprovalDelegation::getId));
         rows.forEach(d -> { users.putIfAbsent(d.getFromUserId(), userMapper.selectByIdAndTenant(d.getFromUserId(), tenant()));
-            users.putIfAbsent(d.getToUserId(), userMapper.selectByIdAndTenant(d.getToUserId(), tenant())); });
+            users.putIfAbsent(d.getToUserId(), userMapper.selectByIdAndTenant(d.getToUserId(), tenant()));
+            if (d.getApprovedBy() != null && !users.containsKey(d.getApprovedBy())) {
+                users.put(d.getApprovedBy(), userMapper.selectByIdAndTenant(d.getApprovedBy(), tenant()));
+            } });
         return rows.stream().map(d -> toDelegationView(d, users)).toList();
     }
 
@@ -416,7 +419,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         SysUser user = users.get(row.getUserId());
         return new ApprovalResponsibilityView(row.getId(), row.getResponsibilityType(), row.getOrganizationId(),
                 row.getUserId(), user == null ? null : user.getRealName(), row.getValidFrom(), row.getValidTo(),
-                row.getActiveFlag());
+                row.getActiveFlag(), organizationName(row.getOrganizationId()));
     }
 
     private ApprovalDelegationView toDelegationView(ApprovalDelegation row, Map<Long, SysUser> users) {
@@ -426,9 +429,29 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         }
         SysUser from = users.get(row.getFromUserId());
         SysUser to = users.get(row.getToUserId());
+        SysUser approver = row.getApprovedBy() == null ? null
+                : users.containsKey(row.getApprovedBy()) ? users.get(row.getApprovedBy())
+                : userMapper.selectByIdAndTenant(row.getApprovedBy(), tenant());
         return new ApprovalDelegationView(row.getId(), row.getFromUserId(), from == null ? null : from.getRealName(),
                 row.getToUserId(), to == null ? null : to.getRealName(), row.getValidFrom(), row.getValidTo(), types,
-                row.getReason(), row.getApprovedBy(), row.getCreatedBy());
+                row.getReason(), row.getApprovedBy(), row.getCreatedBy(), displayName(approver));
+    }
+
+    /** 責任者一覧の組織名（#531）。組織IDのままでは画面で組織が分からないため名称を引く。 */
+    private String organizationName(Long organizationId) {
+        if (organizationId == null) {
+            return null;
+        }
+        com.ses.entity.OrganizationUnit unit = organizationUnitMapper.selectById(organizationId);
+        return unit == null ? null : unit.getName();
+    }
+
+    /** 利用者の表示名（#531）。氏名が無ければログインIDで補う。 */
+    private static String displayName(SysUser user) {
+        if (user == null) {
+            return null;
+        }
+        return user.getRealName() != null && !user.getRealName().isBlank() ? user.getRealName() : user.getUsername();
     }
 
     private List<String> readTypes(String json) {
