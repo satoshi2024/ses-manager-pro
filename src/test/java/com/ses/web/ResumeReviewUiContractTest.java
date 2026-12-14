@@ -74,7 +74,23 @@ class ResumeReviewUiContractTest {
         for (String bundle : new String[] {"messages.properties", "messages_en.properties",
                 "messages_ko.properties", "messages_zh_CN.properties"}) {
             assertThat(read(bundle)).as(bundle).contains("resumeIngestion.employmentTypeHint=")
-                    .contains("resumeIngestion.japaneseLevel.native=");
+                    .contains("resumeIngestion.japaneseLevel.native=")
+                    .contains("resumeIngestion.reparseConfirm=");
         }
+    }
+
+    @Test
+    void 再解析文言はAI前提でなく必須項目と参考注記が画面に反映されている() throws IOException {
+        String html = read("templates/resume-ingestion/review.html");
+        String js = read("static/js/modules/resume-ingestion.js");
+
+        assertThat(html).contains("#{resumeIngestion.reparseConfirm}")
+                .contains("<span class=\"text-danger\">*</span>")
+                .contains("id=\"rv-skills-count\"")
+                .contains("id=\"rv-careers-count\"")
+                .contains("id=\"ri-confirm-hint\"");
+        assertThat(js).doesNotContain("AIで再解析します")
+                .contains("requiresConfirmation !== false")
+                .contains("'参考'");
     }
 }

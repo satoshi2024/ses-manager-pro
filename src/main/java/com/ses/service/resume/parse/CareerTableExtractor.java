@@ -437,7 +437,7 @@ final class CareerTableExtractor {
             String first = texts.get(ColumnType.CONTENT).get(0);
             projectName = projectTitle(first);
             if (projectName != null && !projectName.isBlank()) {
-                part.note(FieldNote.inferred("projectName", ResumeText.truncate(ResumeText.tidy(first), 120), loc,
+                part.note(FieldNote.inferredInfo("projectName", ResumeText.truncate(ResumeText.tidy(first), 120), loc,
                         "案件名の欄が無いため、業務内容の書き出しから取り出しました"));
             }
         }
@@ -459,7 +459,7 @@ final class CareerTableExtractor {
         if (techTokens.isEmpty()) {
             techTokens = skills.findMentions(content);
             if (!techTokens.isEmpty()) {
-                part.note(FieldNote.inferred("techStack", null, loc, "使用技術の欄が無いため、業務内容の文中に出てくる技術名を拾いました"));
+                part.note(FieldNote.inferredInfo("techStack", null, loc, "使用技術の欄が無いため、業務内容の文中に出てくる技術名を拾いました"));
             }
         }
         part.setTechStack(techTokens.isEmpty() ? null : ResumeText.truncate(String.join(", ", techTokens), 500));
@@ -471,7 +471,7 @@ final class CareerTableExtractor {
             Matcher team = TEAM_IN_TEXT.matcher(ResumeText.nfkc(content));
             if (team.find()) {
                 part.setTeamSize(Integer.parseInt(team.group(1) != null ? team.group(1) : team.group(2)));
-                part.note(FieldNote.inferred("teamSize", team.group(), loc, "人数の欄が無いため、業務内容の文中の人数を使いました"));
+                part.note(FieldNote.inferredInfo("teamSize", team.group(), loc, "人数の欄が無いため、業務内容の文中の人数を使いました"));
             }
         }
         part.setRole(ResumeText.truncate(firstLine(texts.get(ColumnType.ROLE)), 100));

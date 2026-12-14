@@ -146,33 +146,52 @@ public class ParsedResumeDto {
         private String message;
         /** 確認画面で確認者が確かめた（値を直した場合も含む）。解析時は常に null */
         private Boolean confirmed;
+        /** 確認必須か。false は参考表示のみ（確定を止めない）。null（旧解析結果）は安全側で確認必須として扱う */
+        private Boolean requiresConfirmation;
 
-        /** 確定の前に確認者の確認が要る注記か（推定・補正した値）。 */
+        /** 確定の前に確認者の確認が要る注記か（推定・補正した値のうち確認必須のもの）。 */
         public boolean needsConfirmation() {
-            return INFERRED.equals(status) || CORRECTED.equals(status);
+            if (!INFERRED.equals(status) && !CORRECTED.equals(status)) {
+                return false;
+            }
+            return requiresConfirmation == null || Boolean.TRUE.equals(requiresConfirmation);
         }
 
         public FieldNote() {
         }
 
         public FieldNote(String field, String status, String raw, String source, String message) {
+            this(field, status, raw, source, message, null);
+        }
+
+        public FieldNote(String field, String status, String raw, String source, String message,
+                         Boolean requiresConfirmation) {
             this.field = field;
             this.status = status;
             this.raw = raw;
             this.source = source;
             this.message = message;
+            this.requiresConfirmation = requiresConfirmation;
         }
 
         public static FieldNote unread(String field, String raw, String source, String message) {
-            return new FieldNote(field, UNREAD, raw, source, message);
+            return new FieldNote(field, UNREAD, raw, source, message, Boolean.FALSE);
         }
 
         public static FieldNote inferred(String field, String raw, String source, String message) {
-            return new FieldNote(field, INFERRED, raw, source, message);
+            return new FieldNote(field, INFERRED, raw, source, message, Boolean.TRUE);
+        }
+
+        public static FieldNote inferredInfo(String field, String raw, String source, String message) {
+            return new FieldNote(field, INFERRED, raw, source, message, Boolean.FALSE);
         }
 
         public static FieldNote corrected(String field, String raw, String source, String message) {
-            return new FieldNote(field, CORRECTED, raw, source, message);
+            return new FieldNote(field, CORRECTED, raw, source, message, Boolean.TRUE);
+        }
+
+        public static FieldNote correctedInfo(String field, String raw, String source, String message) {
+            return new FieldNote(field, CORRECTED, raw, source, message, Boolean.FALSE);
         }
     }
 }

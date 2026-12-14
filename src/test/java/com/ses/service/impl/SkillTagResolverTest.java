@@ -92,6 +92,7 @@ public class SkillTagResolverTest {
         ArgumentCaptor<SkillTag> created = ArgumentCaptor.forClass(SkillTag.class);
         verify(skillTagMapper).insert(created.capture());
         assertEquals("Vue.js", created.getValue().getSkillName());
+        assertEquals("その他", created.getValue().getCategory());
     }
 
     @Test

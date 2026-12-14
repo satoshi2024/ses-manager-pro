@@ -582,9 +582,19 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                     ? new ArrayList<>() : new ArrayList<>(match.submittedNotes());
             boolean changed = false;
             for (JsonNode note : notesOf(match.stored())) {
-                if (notes.stream().noneMatch(n -> sameNote(note, n))) {
+                ParsedResumeDto.FieldNote matchedSubmitted = notes.stream()
+                        .filter(n -> sameNote(note, n))
+                        .findFirst()
+                        .orElse(null);
+                if (matchedSubmitted == null) {
                     notes.add(toFieldNote(note));
                     changed = true;
+                } else {
+                    Boolean storedRequired = booleanOrNull(note.get("requiresConfirmation"));
+                    if (!java.util.Objects.equals(matchedSubmitted.getRequiresConfirmation(), storedRequired)) {
+                        matchedSubmitted.setRequiresConfirmation(storedRequired);
+                        changed = true;
+                    }
                 }
             }
             if (changed) {
@@ -780,8 +790,12 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
     private static boolean needsConfirmation(JsonNode note) {
         String status = textOrNull(note.get("status"));
-        return ParsedResumeDto.FieldNote.INFERRED.equals(status)
-                || ParsedResumeDto.FieldNote.CORRECTED.equals(status);
+        if (!ParsedResumeDto.FieldNote.INFERRED.equals(status)
+                && !ParsedResumeDto.FieldNote.CORRECTED.equals(status)) {
+            return false;
+        }
+        Boolean req = booleanOrNull(note.get("requiresConfirmation"));
+        return req == null || Boolean.TRUE.equals(req);
     }
 
     /** 同じ注記か（項目・種別・原文・場所で見る。説明文の違いでは別物にしない）。 */
@@ -799,6 +813,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                 textOrNull(note.get("raw")), textOrNull(note.get("source")),
                 textOrNull(note.get("message")));
         result.setConfirmed(booleanOrNull(note.get("confirmed")));
+        result.setRequiresConfirmation(booleanOrNull(note.get("requiresConfirmation")));
         return result;
     }
 

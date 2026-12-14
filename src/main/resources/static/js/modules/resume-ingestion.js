@@ -192,20 +192,32 @@
     };
 
     function needsCheck(note) {
-        return note && (note.status === 'INFERRED' || note.status === 'CORRECTED');
+        if (!note || (note.status !== 'INFERRED' && note.status !== 'CORRECTED')) {
+            return false;
+        }
+        return note.requiresConfirmation !== false;
+    }
+
+    function isInfoNote(note) {
+        return !!(note && (note.status === 'INFERRED' || note.status === 'CORRECTED') && note.requiresConfirmation === false);
     }
 
     /**
-     * 注記 1 件の表示。推定・補正は「確認しました」のチェックで確認済みにする（値を書き換えても確認済みになる）。
+     * 注記 1 件の表示。確認必須の推定・補正は「確認しました」のチェックで確認済みにする（値を書き換えても確認済みになる）。
+     * 参考（requiresConfirmation === false）は表示のみとし、確定を止めない。
      * 読めなかった項目は空のまま原文と場所を見せ、文字の欄なら原文をそのまま入れるボタンを付ける。
      */
     function noteElement(note, $input, showLabel) {
         // status / field は解析結果由来の文字列。自前の表にある値だけを引く
         const badge = Object.prototype.hasOwnProperty.call(STATUS_BADGE, note.status)
             ? STATUS_BADGE[note.status] : [note.status, 'bg-secondary'];
+        const infoOnly = isInfoNote(note);
         const $el = $('<div class="ri-note small mt-1 p-2 rounded border"></div>')
             .addClass(needsCheck(note) ? 'border-warning' : 'border-secondary');
         const $head = $('<div></div>');
+        if (infoOnly) {
+            $head.append($('<span class="badge bg-secondary me-1"></span>').text('参考'));
+        }
         $head.append($('<span class="badge me-1"></span>').addClass(badge[1]).text(badge[0]));
         if (showLabel) {
             const label = Object.prototype.hasOwnProperty.call(FIELD_LABELS, note.field)
@@ -263,25 +275,101 @@
         }
     }
 
-    /** 未確認の推定・補正の数を上に出す。0 件なら隠す。 */
+    function updateCountsAndFilter() {
+        const skillCount = $('.skill-row').length;
+        const careerCount = $('.career-row').length;
+        $('#rv-skills-count').text(skillCount);
+        $('#rv-careers-count').text(careerCount);
+
+        const hasCheckSkills = $('.skill-row').filter(function () {
+            return $(this).find('.ri-note-check').length > 0;
+        }).length > 0;
+        const $filterBtn = $('#btn-filter-skills-check');
+        if (hasCheckSkills) {
+            $filterBtn.removeClass('d-none');
+        } else {
+            $filterBtn.addClass('d-none').removeClass('active').data('onlyCheck', false).text('要確認のみ');
+            $('.skill-row').removeClass('d-none');
+        }
+    }
+
+    /** 必須項目の不足・未確認の注記・参考注記の件数を上に出し、確定ボタンの状態をそろえる。 */
     function refreshCheckSummary() {
+        updateCountsAndFilter();
+        const missingFullName = !($('#rv-fullName').val() || '').trim();
+        const missingEmploymentType = !$('#rv-employmentType').val();
+
         let open = 0;
         let unread = 0;
+        let infoCount = 0;
         $('[data-ri-notes]').each(function () {
             ($(this).data('riNotes') || []).forEach(function (n) {
                 if (needsCheck(n) && !n.confirmed) open++;
                 if (n.status === 'UNREAD') unread++;
+                if (isInfoNote(n)) infoCount++;
             });
         });
+
+        const hasBlockers = missingFullName || missingEmploymentType || open > 0;
+        $('#btn-confirm').prop('disabled', hasBlockers);
+        const $hint = $('#ri-confirm-hint');
+        if (hasBlockers) {
+            const reasons = [];
+            if (missingFullName) reasons.push('氏名を入力');
+            if (missingEmploymentType) reasons.push('雇用形態を選択');
+            if (open > 0) reasons.push('要確認 ' + open + ' 件を確認');
+            $hint.text('確定するには: ' + reasons.join('・')).removeClass('d-none');
+        } else {
+            $hint.addClass('d-none').empty();
+        }
+
         const $box = $('#ri-check-summary');
-        if (open === 0 && unread === 0) {
+        if (!hasBlockers && unread === 0 && infoCount === 0) {
             $box.addClass('d-none').empty();
             return;
         }
-        const parts = [];
-        if (open > 0) parts.push('推定・補正した値が ' + open + ' 件あります。確認するまで確定できません。');
-        if (unread > 0) parts.push('読み取れずに空欄にした項目が ' + unread + ' 件あります。原文を見て入力してください。');
-        $box.text(parts.join(' ')).removeClass('d-none');
+
+        $box.empty()
+            .removeClass('alert-info alert-warning d-none')
+            .addClass(hasBlockers ? 'alert-warning' : 'alert-info');
+
+        if (hasBlockers) {
+            const $title = $('<div class="fw-bold mb-1">確定の前に必要なこと</div>');
+            const $ul = $('<ul class="mb-1 ps-3"></ul>');
+            if (missingFullName) {
+                const $a = $('<a href="#" class="alert-link">氏名が未入力です（入力欄へ移動）</a>').on('click', function (e) {
+                    e.preventDefault();
+                    $('#rv-fullName').trigger('focus')[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+                });
+                $ul.append($('<li></li>').append($a));
+            }
+            if (missingEmploymentType) {
+                const $a = $('<a href="#" class="alert-link">雇用形態が未選択です（選択欄へ移動）</a>').on('click', function (e) {
+                    e.preventDefault();
+                    $('#rv-employmentType').trigger('focus')[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+                });
+                $ul.append($('<li></li>').append($a));
+            }
+            if (open > 0) {
+                const $a = $('<a href="#" class="alert-link"></a>')
+                    .text('確認が必要な推定・補正が ' + open + ' 件あります（先頭へ移動）')
+                    .on('click', function (e) {
+                        e.preventDefault();
+                        const $first = $('.ri-note-check').filter(function () { return !this.checked; }).first();
+                        if ($first.length) {
+                            $first.closest('.ri-note')[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                    });
+                $ul.append($('<li></li>').append($a));
+            }
+            $box.append($title).append($ul);
+        }
+        if (unread > 0) {
+            $box.append($('<div class="small"></div>').text('読み取れずに空欄にした項目が ' + unread + ' 件あります。原文を見て入力してください。'));
+        }
+        if (infoCount > 0) {
+            $box.append($('<div class="small"></div>').text('参考（自動推定・表記寄せ）が ' + infoCount + ' 件あります（確認チェック不要）。'));
+        }
     }
 
     function notesOf(part) {
@@ -304,15 +392,27 @@
         });
     }
 
-    function attachRowNotes($row, notes, inputs) {
+    function attachRowNotes($row, notes, inputs, compactInfo) {
         $row.attr('data-ri-notes', '').data('riNotes', notes);
         const $box = $row.find('.ri-notes');
+        const infoNotes = [];
         notes.forEach(function (note) {
             // 自前の表にある項目名だけを引く（'constructor' 等の値で表の外を引かない）
             const selector = Object.prototype.hasOwnProperty.call(inputs, note.field) ? inputs[note.field] : null;
             const $input = selector ? $row.find(selector) : null;
-            $box.append(noteElement(note, $input, true));
+            if (compactInfo && isInfoNote(note)) {
+                infoNotes.push({ note: note, $input: $input });
+            } else {
+                $box.append(noteElement(note, $input, true));
+            }
         });
+        if (infoNotes.length > 0) {
+            const $details = $('<details class="mt-1"><summary class="small text-muted" style="cursor:pointer;">参考注記 (' + infoNotes.length + '件)</summary></details>');
+            infoNotes.forEach(function (item) {
+                $details.append(noteElement(item.note, item.$input, true));
+            });
+            $box.append($details);
+        }
     }
 
     function collectNotes($el) {
@@ -363,57 +463,67 @@
         refreshCheckSummary();
     }
 
+    function buildSkillRow(sk, index) {
+        const s = sk || {};
+        const $row = $(`
+            <div class="mb-2 pb-2 border-bottom border-dark skill-row" data-index="${index != null ? index : ''}">
+                <div class="d-flex gap-2 align-items-center">
+                    <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light skill-name" value="${SES.escapeHtml(s.name || '')}" placeholder="スキル名">
+                    <select class="form-select form-select-sm bg-dark border-secondary text-light skill-prof" style="max-width:110px;">
+                        <option value="">レベル</option>
+                        <option value="初級"${s.proficiency === '初級' ? ' selected' : ''}>初級</option>
+                        <option value="中級"${s.proficiency === '中級' ? ' selected' : ''}>中級</option>
+                        <option value="上級"${s.proficiency === '上級' ? ' selected' : ''}>上級</option>
+                    </select>
+                    <input type="number" class="form-control form-control-sm bg-dark border-secondary text-light skill-years" value="${s.experienceYears || ''}" min="0" style="max-width:80px;" placeholder="年数">
+                    <button type="button" class="btn btn-sm btn-outline-danger text-nowrap" onclick="$(this).closest('.skill-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">削除</button>
+                </div>
+                <div class="ri-notes"></div>
+            </div>
+        `);
+        attachRowNotes($row, notesOf(s), SKILL_INPUTS, true);
+        return $row;
+    }
+
     function renderSkills(skills) {
         const container = $('#rv-skills-container');
         container.empty();
         skills.forEach(function (sk, i) {
-            const $row = $(`
-                <div class="mb-2 skill-row" data-index="${i}">
-                <div class="d-flex gap-2">
-                    <input type="text" class="form-control bg-dark border-secondary text-light skill-name" value="${SES.escapeHtml(sk.name || '')}" placeholder="スキル名">
-                    <select class="form-select bg-dark border-secondary text-light skill-prof" style="max-width:130px;">
-                        <option value="">レベル</option>
-                        <option value="初級"${sk.proficiency === '初級' ? ' selected' : ''}>初級</option>
-                        <option value="中級"${sk.proficiency === '中級' ? ' selected' : ''}>中級</option>
-                        <option value="上級"${sk.proficiency === '上級' ? ' selected' : ''}>上級</option>
-                    </select>
-                    <input type="number" class="form-control bg-dark border-secondary text-light skill-years" value="${sk.experienceYears || ''}" min="0" style="max-width:90px;" placeholder="年数">
-                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">削除</button>
-                </div>
-                <div class="ri-notes"></div>
-                </div>
-            `);
-            container.append($row);
-            attachRowNotes($row, notesOf(sk), SKILL_INPUTS);
+            container.append(buildSkillRow(sk, i));
         });
+    }
+
+    function buildCareerRow(c) {
+        const career = c || {};
+        const $row = $(`
+            <div class="card bg-dark border-secondary mb-3 career-row">
+                <div class="card-body p-3">
+                    <div class="ri-notes mb-2"></div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6"><label class="small text-muted">開始</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-from" value="${career.periodFrom || ''}"></div>
+                        <div class="col-6"><label class="small text-muted">終了</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-to" value="${career.periodTo || ''}"></div>
+                    </div>
+                    <div class="mb-2"><label class="small text-muted">プロジェクト名</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-project" value="${SES.escapeHtml(career.projectName || '')}"></div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-5"><label class="small text-muted">業種</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry" value="${SES.escapeHtml(career.clientIndustry || '')}"></div>
+                        <div class="col-4"><label class="small text-muted">役割</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" value="${SES.escapeHtml(career.role || '')}"></div>
+                        <div class="col-3"><label class="small text-muted">人数</label><input type="number" min="0" class="form-control form-control-sm bg-dark border-secondary text-light career-team" value="${career.teamSize || ''}"></div>
+                    </div>
+                    <div class="mb-2"><label class="small text-muted">技術スタック</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" value="${SES.escapeHtml(career.techStack || '')}"></div>
+                    <div class="mb-2"><label class="small text-muted">業務内容</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(career.description || '')}</textarea></div>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">経歴削除</button>
+                </div>
+            </div>
+        `);
+        attachRowNotes($row, notesOf(career), CAREER_INPUTS, false);
+        return $row;
     }
 
     function renderCareers(careers) {
         const container = $('#rv-careers-container');
         container.empty();
-        careers.forEach(function (c, i) {
-            const $row = $(`
-                <div class="card bg-dark border-secondary mb-3 career-row">
-                    <div class="card-body p-3">
-                        <div class="ri-notes mb-2"></div>
-                        <div class="row g-2 mb-2">
-                            <div class="col-6"><label class="small text-muted">開始</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-from" value="${c.periodFrom || ''}"></div>
-                            <div class="col-6"><label class="small text-muted">終了</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-to" value="${c.periodTo || ''}"></div>
-                        </div>
-                        <div class="mb-2"><label class="small text-muted">プロジェクト名</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-project" value="${SES.escapeHtml(c.projectName || '')}"></div>
-                        <div class="row g-2 mb-2">
-                            <div class="col-5"><label class="small text-muted">業種</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry" value="${SES.escapeHtml(c.clientIndustry || '')}"></div>
-                            <div class="col-4"><label class="small text-muted">役割</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" value="${SES.escapeHtml(c.role || '')}"></div>
-                            <div class="col-3"><label class="small text-muted">人数</label><input type="number" min="0" class="form-control form-control-sm bg-dark border-secondary text-light career-team" value="${c.teamSize || ''}"></div>
-                        </div>
-                        <div class="mb-2"><label class="small text-muted">技術スタック</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" value="${SES.escapeHtml(c.techStack || '')}"></div>
-                        <div class="mb-2"><label class="small text-muted">業務内容</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(c.description || '')}</textarea></div>
-                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">経歴削除</button>
-                    </div>
-                </div>
-            `);
-            container.append($row);
-            attachRowNotes($row, notesOf(c), CAREER_INPUTS);
+        careers.forEach(function (c) {
+            container.append(buildCareerRow(c));
         });
     }
 
@@ -475,47 +585,39 @@
 
     $(function () {
         if (IS_REVIEW_PAGE) {
-            $('#rv-employmentType').on('change', function () { $(this).removeClass('border-danger'); });
+            $('#rv-fullName').on('input', function () {
+                if ($(this).val().trim()) {
+                    $(this).removeClass('border-danger');
+                }
+                refreshCheckSummary();
+            });
+            $('#rv-employmentType').on('change', function () {
+                if ($(this).val()) {
+                    $(this).removeClass('border-danger');
+                }
+                refreshCheckSummary();
+            });
+            $('#btn-filter-skills-check').on('click', function () {
+                const onlyCheck = !$(this).data('onlyCheck');
+                $(this).data('onlyCheck', onlyCheck).toggleClass('active', onlyCheck)
+                    .text(onlyCheck ? 'すべて表示' : '要確認のみ');
+                $('.skill-row').each(function () {
+                    const hasCheck = $(this).find('.ri-note-check').length > 0;
+                    $(this).toggleClass('d-none', onlyCheck && !hasCheck);
+                });
+            });
             // レビュー画面の初期化
             loadJob();
 
             $('#btn-add-skill').on('click', function () {
                 const count = $('.skill-row').length;
-                $('#rv-skills-container').append(`
-                    <div class="d-flex gap-2 mb-2 skill-row">
-                        <input type="text" class="form-control bg-dark border-secondary text-light skill-name" placeholder="スキル名">
-                        <select class="form-select bg-dark border-secondary text-light skill-prof" style="max-width:130px;">
-                            <option value="">レベル</option>
-                            <option value="初級">初級</option>
-                            <option value="中級">中級</option>
-                            <option value="上級">上級</option>
-                        </select>
-                        <input type="number" class="form-control bg-dark border-secondary text-light skill-years" min="0" style="max-width:90px;" placeholder="年数">
-                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove()">削除</button>
-                    </div>
-                `);
+                $('#rv-skills-container').append(buildSkillRow({}, count));
+                refreshCheckSummary();
             });
 
             $('#btn-add-career').on('click', function () {
-                $('#rv-careers-container').append(`
-                    <div class="card bg-dark border-secondary mb-3 career-row">
-                        <div class="card-body p-3">
-                            <div class="row g-2 mb-2">
-                                <div class="col-6"><label class="small text-muted">開始</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-from"></div>
-                                <div class="col-6"><label class="small text-muted">終了</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-to"></div>
-                            </div>
-                            <div class="mb-2"><label class="small text-muted">プロジェクト名</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-project"></div>
-                            <div class="row g-2 mb-2">
-                                <div class="col-5"><label class="small text-muted">業種</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry"></div>
-                                <div class="col-4"><label class="small text-muted">役割</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role"></div>
-                                <div class="col-3"><label class="small text-muted">人数</label><input type="number" min="0" class="form-control form-control-sm bg-dark border-secondary text-light career-team"></div>
-                            </div>
-                            <div class="mb-2"><label class="small text-muted">技術スタック</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech"></div>
-                            <div class="mb-2"><label class="small text-muted">業務内容</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2"></textarea></div>
-                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove()">経歴削除</button>
-                        </div>
-                    </div>
-                `);
+                $('#rv-careers-container').append(buildCareerRow({}));
+                refreshCheckSummary();
             });
 
             $('#btn-save-review').on('click', function () {
@@ -534,7 +636,8 @@
             });
 
             $('#btn-reparse').on('click', function () {
-                Swal.fire({ title: '再解析', text: 'AIで再解析します。編集中の内容は上書きされます。', icon: 'question',
+                const confirmText = $(this).data('confirmText') || 'スキルシートを読み直して再解析します。編集中の内容は上書きされます。';
+                Swal.fire({ title: '再解析', text: confirmText, icon: 'question',
                     showCancelButton: true, confirmButtonText: '再解析', cancelButtonText: 'キャンセル' })
                     .then(function (result) {
                         if (!result.isConfirmed) return;
@@ -571,10 +674,23 @@
 
             $('#btn-confirm').on('click', function () {
                 const data = collectReviewData();
-                if (!data.engineer.fullName) { Toast.error('氏名は必須です。'); return; }
+                let firstInvalid = null;
+                if (!data.engineer.fullName) {
+                    $('#rv-fullName').addClass('border-danger');
+                    firstInvalid = $('#rv-fullName');
+                }
+                if (!data.engineer.employmentType) {
+                    $('#rv-employmentType').addClass('border-danger');
+                    if (!firstInvalid) firstInvalid = $('#rv-employmentType');
+                }
+                if (!data.engineer.fullName) {
+                    Toast.error('氏名は必須です。');
+                    firstInvalid.trigger('focus');
+                    return;
+                }
                 if (!data.engineer.employmentType) {
                     Toast.error('雇用形態を選んでください。');
-                    $('#rv-employmentType').addClass('border-danger').trigger('focus');
+                    firstInvalid.trigger('focus');
                     return;
                 }
                 const $open = $('.ri-note-check').filter(function () { return !this.checked; });

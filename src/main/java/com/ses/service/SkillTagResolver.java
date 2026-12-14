@@ -198,7 +198,7 @@ public class SkillTagResolver {
         // 未登録 → 新規作成（辞書にある名前は正式な表記で作る）
         SkillTag newTag = SkillTag.builder()
                 .skillName(known ? resolution.name() : skillName.trim())
-                .category("未分類")
+                .category("その他")
                 .build();
         skillTagMapper.insert(newTag);
         boolean merged = !normalize(newTag.getSkillName()).equals(normalized);
