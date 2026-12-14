@@ -322,6 +322,30 @@ class PortalBpApiTest extends PortalTestSupport {
     }
 
     @Test
+    void 空き要員の単価と経験年数の負値と単価の小数は400で拒否される() throws Exception {
+        BpFixture bp = bpFixture();
+        CsrfPair csrf = fetchPortalCsrf(mockMvc);
+        MockCookie session = issueSession(bp.user());
+
+        mockMvc.perform(portalPost("/api/portal/bp/availabilities", csrf, session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"initialName\":\"[QAテスト] 負値検証\",\"unitPrice\":-50000,\"experienceYears\":-3}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("単価は0以上")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("経験年数は0以上")));
+
+        mockMvc.perform(portalPost("/api/portal/bp/availabilities", csrf, session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"initialName\":\"小数単価\",\"unitPrice\":100.5,\"experienceYears\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("単価は整数")));
+
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_bp_availability WHERE bp_company_id = ?", Integer.class, bp.bpCompanyId());
+        assertEquals(0, count, "負値・小数の空き要員は保存されないはず");
+    }
+
+    @Test
     void 口座変更は承認前は支払先へ反映されず承認後にAPPROVEDになる() throws Exception {
         BpFixture bp = bpFixture();
         // 申請者=BP担当営業（bp.salesUserId）。承認者は職務分離のため別ユーザー（管理者）

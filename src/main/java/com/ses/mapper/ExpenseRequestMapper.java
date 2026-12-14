@@ -32,8 +32,26 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                AND u.tenant_id = #{tenantId}
         WHERE er.engineer_id = #{engineerId}
           AND er.deleted_flag = 0
+          <if test="approvalStatus != null and approvalStatus != ''">
+            AND EXISTS (
+              SELECT 1 FROM t_approval_request ar
+               WHERE ar.id = er.approval_request_id
+                 AND ar.tenant_id = #{tenantId}
+                 AND ar.deleted_flag = 0
+                 AND ar.status = #{approvalStatus}
+            )
+          </if>
           <if test="status != null and status != ''">
             AND er.status = #{status}
+            <if test="status == '申請中'">
+              AND NOT EXISTS (
+                SELECT 1 FROM t_approval_request ar2
+                 WHERE ar2.id = er.approval_request_id
+                   AND ar2.tenant_id = #{tenantId}
+                   AND ar2.deleted_flag = 0
+                   AND ar2.status IN ('returned', 'conflict')
+              )
+            </if>
           </if>
         ORDER BY er.id DESC
         </script>
@@ -41,6 +59,7 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
     Page<ExpenseRequest> selectPageForEngineerTenant(Page<ExpenseRequest> page,
                                                       @Param("engineerId") Long engineerId,
                                                       @Param("status") String status,
+                                                      @Param("approvalStatus") String approvalStatus,
                                                       @Param("tenantId") String tenantId);
 
     /**
@@ -76,9 +95,30 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
           <if test="engineerName != null and engineerName != ''">
             AND LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', LOWER(#{engineerName}), '%')
           </if>
-          <if test="status != null and status != ''">
-            AND er.status = #{status}
-          </if>
+          <choose>
+            <when test="status == 'returned' or status == 'conflict'">
+              AND EXISTS (
+                SELECT 1 FROM t_approval_request ar
+                 WHERE ar.id = er.approval_request_id
+                   AND ar.tenant_id = #{tenantId}
+                   AND ar.deleted_flag = 0
+                   AND ar.status = #{status}
+              )
+            </when>
+            <when test="status == '申請中'">
+              AND er.status = #{status}
+              AND NOT EXISTS (
+                SELECT 1 FROM t_approval_request ar
+                 WHERE ar.id = er.approval_request_id
+                   AND ar.tenant_id = #{tenantId}
+                   AND ar.deleted_flag = 0
+                   AND ar.status IN ('returned', 'conflict')
+              )
+            </when>
+            <when test="status != null and status != ''">
+              AND er.status = #{status}
+            </when>
+          </choose>
         ORDER BY er.id DESC
         </script>
         """)

@@ -409,10 +409,28 @@ public class TrainingPlanServiceImpl implements TrainingPlanService {
     }
 
     private void validatePlanDraft(LearningPlan plan) {
-        if (plan == null || plan.getEngineerId() == null || !StringUtils.hasText(plan.getTitle())
-                || !StringUtils.hasText(plan.getAttainmentCriteria()) || plan.getPlannedCostJpy() == null
-                || plan.getPlannedCostJpy().signum() < 0 || plan.getPlannedCostJpy().scale() > 0) {
+        // #488: DBカラム長（title VARCHAR(200)・planned_cost_jpy DECIMAL(12,0)）超過を
+        // 500にせず、項目別の400で返す。
+        if (plan == null || plan.getEngineerId() == null) {
             throw BusinessException.of(400, "training.plan.invalid");
+        }
+        if (!StringUtils.hasText(plan.getTitle())) {
+            throw BusinessException.of(400, "training.plan.titleRequired");
+        }
+        if (plan.getTitle().length() > 200) {
+            throw BusinessException.of(400, "training.plan.titleTooLong");
+        }
+        if (!StringUtils.hasText(plan.getAttainmentCriteria())) {
+            throw BusinessException.of(400, "training.plan.criteriaRequired");
+        }
+        if (plan.getAttainmentCriteria().length() > 2000
+                || (plan.getGoalDescription() != null && plan.getGoalDescription().length() > 2000)) {
+            throw BusinessException.of(400, "training.plan.textTooLong");
+        }
+        if (plan.getPlannedCostJpy() == null || plan.getPlannedCostJpy().signum() < 0
+                || plan.getPlannedCostJpy().scale() > 0
+                || plan.getPlannedCostJpy().compareTo(new java.math.BigDecimal("999999999999")) > 0) {
+            throw BusinessException.of(400, "training.plan.invalidAmount");
         }
         if (plan.getPlannedStartOn() != null && plan.getPlannedEndOn() != null
                 && plan.getPlannedEndOn().isBefore(plan.getPlannedStartOn())) {

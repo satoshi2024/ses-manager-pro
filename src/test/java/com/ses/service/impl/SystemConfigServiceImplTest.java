@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
@@ -191,6 +192,61 @@ class SystemConfigServiceImplTest {
         }
         verify(mapper, never()).insert(any(SystemConfig.class));
         verify(mapper, never()).updateById(any(SystemConfig.class));
+    }
+
+    /**
+     * #430: コンプライアンス閾値・ルール有効化キー（V53 seed）が未登録で、システム設定画面の
+     * 全行一括保存が未知キー400になり他設定まで道連れで失敗していた。seed済み他キーも含め
+     * 一括保存が通ること、不正値は項目別に400になることを検証する。
+     */
+    @Test
+    void updateAll_コンプライアンスキーとseed済み他キーを一括保存できる() {
+        seed();
+        when(mapper.selectById(anyString())).thenReturn(null);
+
+        service.updateAll(List.of(
+                new SystemConfig("compliance.max-tier", "2", "上限"),
+                new SystemConfig("compliance.rule.tier-exceeded.enabled", "false", "有効化"),
+                new SystemConfig("compliance.rule.actual-mismatch.enabled", "true", "有効化"),
+                new SystemConfig("compliance.rule.missing-command-person.enabled", "false", "有効化"),
+                new SystemConfig("company.name", "テスト会社", "会社名"),
+                new SystemConfig("cashflow.alert-months", "6", "先読み月数"),
+                new SystemConfig("leave.balance.source", "internal", "残数の正"),
+                new SystemConfig("overtime.limit.month-normal", "2700", "月上限"),
+                new SystemConfig("overtime.prorate-partial-month", "false", "按分"),
+                new SystemConfig("renewal.escalation-days", "30:営業,14:上長", "段階"),
+                new SystemConfig("skillsheet.templates", "[]", "様式"),
+                new SystemConfig("legal_entity.1.address", "東京都", "法人住所")));
+
+        verify(mapper, times(12)).insert(any(SystemConfig.class));
+    }
+
+    @Test
+    void updateAll_コンプライアンスキーの不正値は400で拒否する() {
+        seed();
+        for (SystemConfig invalid : List.of(
+                new SystemConfig("compliance.max-tier", "-1", "上限"),
+                new SystemConfig("compliance.max-tier", "abc", "上限"),
+                new SystemConfig("compliance.rule.direct-command.enabled", "yes", "有効化"),
+                new SystemConfig("leave.balance.source", "unknown", "残数の正"))) {
+            com.ses.common.exception.BusinessException rejected = assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> service.updateAll(List.of(invalid)), invalid.getConfigKey());
+            assertEquals(400, rejected.getCode());
+            assertEquals("error.config.invalidValue", rejected.getMessageKey());
+        }
+        verify(mapper, never()).insert(any(SystemConfig.class));
+    }
+
+    @Test
+    void updateAll_運用状態の動的キーはシステム管理キーとして拒否する() {
+        seed();
+        com.ses.common.exception.BusinessException rejected = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.updateAll(List.of(
+                        new SystemConfig("accounting.reconciliation.ignore.2026-12", "{}", "無視リスト"))));
+        assertEquals(400, rejected.getCode());
+        assertEquals("error.config.systemKey", rejected.getMessageKey());
     }
 
     @Test

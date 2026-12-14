@@ -44,12 +44,25 @@ public final class PrivacyDsarViews {
     public record Detail(long id, String requestNo, String requestType, String status, String channel,
                          String receivedAt, String dueDate, boolean overdue, String intakeTicketRef,
                          String identityState, String identityEvidenceRef, String identityRuleRef,
-                         String identityVerifiedAt, Long reopenOfRequestId, long rowVersion,
+                         String identityVerifiedAt, Long reopenOfRequestId, String reopenOfRequestNo,
+                         long rowVersion,
                          List<Candidate> candidates, int selectedCount, ScopeRecord scope, ClosureRecord closure,
                          List<String> nextActions, Readiness readiness) {
         public Detail {
             candidates = candidates == null ? List.of() : List.copyOf(candidates);
             nextActions = nextActions == null ? List.of() : List.copyOf(nextActions);
+        }
+
+        /** 元 case の受付番号を持たない従来の組み立て互換。 */
+        public Detail(long id, String requestNo, String requestType, String status, String channel,
+                      String receivedAt, String dueDate, boolean overdue, String intakeTicketRef,
+                      String identityState, String identityEvidenceRef, String identityRuleRef,
+                      String identityVerifiedAt, Long reopenOfRequestId, long rowVersion,
+                      List<Candidate> candidates, int selectedCount, ScopeRecord scope, ClosureRecord closure,
+                      List<String> nextActions, Readiness readiness) {
+            this(id, requestNo, requestType, status, channel, receivedAt, dueDate, overdue, intakeTicketRef,
+                    identityState, identityEvidenceRef, identityRuleRef, identityVerifiedAt, reopenOfRequestId,
+                    null, rowVersion, candidates, selectedCount, scope, closure, nextActions, readiness);
         }
     }
 

@@ -212,6 +212,35 @@ class PortalCustomerServiceDeskApiTest extends PortalTestSupport {
     }
 
     @Test
+    @DisplayName("ポータル詳細の添付一覧は自tenantのPORTAL_VISIBLEだけを返し社内限定・他tenantを出さないこと（#463）")
+    void testCustomerGetRequest_attachmentsOnlyPortalVisibleOwnTenant() throws Exception {
+        String u = unique();
+        ServiceAttachmentLink visible = ServiceAttachmentLink.builder()
+                .tenantId("default").serviceRequestId(customerARequest.getId()).documentId(9101L)
+                .visibility("PORTAL_VISIBLE").businessKey("visible-" + u)
+                .fileName("qa-test.pdf").fileSize(123L).build();
+        attachmentLinkMapper.insert(visible);
+        attachmentLinkMapper.insert(ServiceAttachmentLink.builder()
+                .tenantId("default").serviceRequestId(customerARequest.getId()).documentId(9102L)
+                .visibility("INTERNAL").businessKey("internal-" + u)
+                .fileName("internal-secret.pdf").fileSize(1L).build());
+        attachmentLinkMapper.insert(ServiceAttachmentLink.builder()
+                .tenantId("other-tenant").serviceRequestId(customerARequest.getId()).documentId(9103L)
+                .visibility("PORTAL_VISIBLE").businessKey("other-tenant-" + u)
+                .fileName("other-tenant.pdf").fileSize(1L).build());
+
+        mockMvc.perform(get("/api/portal/customer/service-desk/requests/" + customerARequest.getId())
+                        .cookie(customerAUser.sessionCookie()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.attachments.length()").value(1))
+                .andExpect(jsonPath("$.data.attachments[0].attachmentId").value(visible.getId()))
+                .andExpect(jsonPath("$.data.attachments[0].fileName").value("qa-test.pdf"))
+                .andExpect(jsonPath("$.data.attachments[0].fileSize").value(123))
+                .andExpect(jsonPath("$.data.attachments[0].documentId").doesNotExist())
+                .andExpect(jsonPath("$.data.attachments[0].businessKey").doesNotExist());
+    }
+
+    @Test
     @DisplayName("顧客Bのポータルユーザーが顧客Aの問い合わせIDを指定した場合に404拒否されること (IDOR防止)")
     void testOtherCustomerRequest_returns404() throws Exception {
         mockMvc.perform(get("/api/portal/customer/service-desk/requests/" + customerARequest.getId())
@@ -305,6 +334,50 @@ class PortalCustomerServiceDeskApiTest extends PortalTestSupport {
             fields.add(names.next());
         }
         org.junit.jupiter.api.Assertions.assertEquals(Set.of("attachmentId", "fileName", "fileSize", "createdAt"), fields);
+    }
+
+    @Test
+    @DisplayName("起票の件名255文字超過・空白入力は汎用文言でなく項目別メッセージで400になること（#465）")
+    void testCreateRequest_validationMessagesAreFieldSpecific() throws Exception {
+        CsrfPair csrf = fetchPortalCsrf(mockMvc);
+
+        PortalServiceRequestCreateRequest tooLong = PortalServiceRequestCreateRequest.builder()
+                .category("OTHER").priority("P2")
+                .subject("あ".repeat(260)).description("詳細").build();
+        mockMvc.perform(post("/api/portal/customer/service-desk/requests")
+                        .cookie(customerAUser.sessionCookie(), csrf.cookie())
+                        .header("X-XSRF-TOKEN-PORTAL", csrf.headerValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(tooLong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("件名は255文字以内")));
+
+        PortalServiceRequestCreateRequest blank = PortalServiceRequestCreateRequest.builder()
+                .category("OTHER").priority("P2")
+                .subject("   ").description("   ").build();
+        mockMvc.perform(post("/api/portal/customer/service-desk/requests")
+                        .cookie(customerAUser.sessionCookie(), csrf.cookie())
+                        .header("X-XSRF-TOKEN-PORTAL", csrf.headerValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(blank)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("件名は必須です")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("詳細内容は必須です")));
+    }
+
+    @Test
+    @DisplayName("返信の空白送信は項目別メッセージで400になること（#465）")
+    void testReplyComment_blankIsFieldSpecificError() throws Exception {
+        CsrfPair csrf = fetchPortalCsrf(mockMvc);
+        PortalServiceCommentCreateRequest blank = PortalServiceCommentCreateRequest.builder()
+                .commentText("   ").build();
+        mockMvc.perform(post("/api/portal/customer/service-desk/requests/" + customerARequest.getId() + "/comments")
+                        .cookie(customerAUser.sessionCookie(), csrf.cookie())
+                        .header("X-XSRF-TOKEN-PORTAL", csrf.headerValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(blank)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("コメント内容は必須です")));
     }
 
     @Test

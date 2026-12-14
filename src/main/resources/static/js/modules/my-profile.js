@@ -54,6 +54,16 @@ function loadRequests() {
         });
 }
 
+const ENGINEER_STATUS_KEYS = { '稼動中': 'engineer.status.active', '稼働中': 'engineer.status.active', '退場予定': 'engineer.status.leavingScheduled', Bench: 'engineer.status.bench', '提案中': 'engineer.status.proposed' };
+const CONTRACT_STATUS_KEYS = { '稼動中': 'contract.status.active', '稼働中': 'contract.status.active', '準備中': 'contract.status.preparing', '終了': 'contract.status.ended', '解約': 'contract.status.cancelled' };
+const CONTRACT_TYPE_KEYS = { '準委任': 'enum.contractType.ses', '請負': 'enum.contractType.contract', '派遣': 'enum.contractType.dispatch' };
+const PROFICIENCY_KEYS = { '初級': 'my.skill.proficiency.beginner', '中級': 'my.skill.proficiency.intermediate', '上級': 'my.skill.proficiency.advanced' };
+const CHANGE_REQUEST_STATUS_KEYS = { '下書き': 'changeRequest.status.draft', '申請中': 'changeRequest.status.applied', '承認済': 'changeRequest.status.approved', '反映済': 'changeRequest.status.reflected', '取下げ': 'changeRequest.status.withdrawn' };
+function labelFromKeys(keys, value) {
+    if (!value) return value || '';
+    return keys[value] ? SES.i18n.t(keys[value], value) : value;
+}
+
 function renderProfile(data) {
     const b = (v, fallback) => v == null || v === '' ? (fallback || '—') : SES.escapeHtml(String(v));
     document.getElementById('profile-body').innerHTML = `
@@ -65,27 +75,31 @@ function renderProfile(data) {
             <div class="col-6"><label class="text-muted">${SES.escapeHtml(SES.i18n.t('my.profile.field.available','稼働可能日'))}</label> ${b(data.availableDate)}</div>
             <div class="col-6"><label class="text-muted">${SES.escapeHtml(SES.i18n.t('my.profile.field.experience','経験年数'))}</label> ${b(data.experienceYears)}</div>
             <div class="col-6"><label class="text-muted">${SES.escapeHtml(SES.i18n.t('my.profile.field.japanese','日本語レベル'))}</label> ${b(data.japaneseLevel)}</div>
-            <div class="col-6"><label class="text-muted">${SES.escapeHtml(SES.i18n.t('my.profile.field.status','ステータス'))}</label> ${b(data.status)}</div>
+            <div class="col-6"><label class="text-muted">${SES.escapeHtml(SES.i18n.t('my.profile.field.status','ステータス'))}</label> ${b(labelFromKeys(ENGINEER_STATUS_KEYS, data.status))}</div>
         </div>`;
 }
 
 function renderContracts(contracts) {
     const el = document.getElementById('contracts-body');
     if (!contracts.length) { el.textContent = SES.i18n.t('my.profile.noData', 'データがありません'); return; }
-    el.innerHTML = contracts.map(c => `
+    el.innerHTML = contracts.map(c => {
+        const parties = [c.customerName, c.projectName].filter(v => v).join(' / ');
+        const location = [c.workLocation, c.jobDescription].filter(v => v).join(' / ');
+        return `
         <div class="border-bottom py-2">
-            <div class="fw-bold">${SES.escapeHtml(c.contractNo || '')} <span class="badge bg-primary">${SES.escapeHtml(c.status || '')}</span></div>
-            <div>${SES.escapeHtml(c.customerName || '')} / ${SES.escapeHtml(c.projectName || '')}</div>
-            <div class="text-muted">${SES.escapeHtml(c.startDate || '')} 〜 ${SES.escapeHtml(c.endDate || '未定')}・${SES.escapeHtml(c.contractType || '')}</div>
-            <div class="text-muted small">${SES.escapeHtml(c.workLocation || '')} / ${SES.escapeHtml(c.jobDescription || '')}</div>
-        </div>`).join('');
+            <div class="fw-bold">${SES.escapeHtml(c.contractNo || '')} <span class="badge bg-primary">${SES.escapeHtml(labelFromKeys(CONTRACT_STATUS_KEYS, c.status))}</span></div>
+            ${parties ? `<div>${SES.escapeHtml(parties)}</div>` : ''}
+            <div class="text-muted">${SES.escapeHtml(c.startDate || '')} 〜 ${SES.escapeHtml(c.endDate || SES.i18n.t('my.profile.undecided', '未定'))}・${SES.escapeHtml(labelFromKeys(CONTRACT_TYPE_KEYS, c.contractType))}</div>
+            ${location ? `<div class="text-muted small">${SES.escapeHtml(location)}</div>` : ''}
+        </div>`;
+    }).join('');
 }
 
 function renderSkills(skills) {
     const el = document.getElementById('skills-body');
     if (!skills.length) { el.textContent = SES.i18n.t('my.profile.noData', 'データがありません'); return; }
     el.innerHTML = skills.map(s => `<div class="d-flex justify-content-between border-bottom py-1">
-        <span>${SES.escapeHtml(s.skillName || '')}</span><span class="text-muted">${SES.escapeHtml(s.proficiency || '')}・${SES.escapeHtml(String(s.experienceYears ?? ''))}年</span>
+        <span>${SES.escapeHtml(s.skillName || '')}</span><span class="text-muted">${SES.escapeHtml(labelFromKeys(PROFICIENCY_KEYS, s.proficiency))}${s.experienceYears == null ? '' : '・' + SES.escapeHtml(SES.i18n.t('my.skill.years', [s.experienceYears], '{0}年'))}</span>
     </div>`).join('');
 }
 
@@ -99,17 +113,24 @@ function renderCareers(careers) {
     </div>`).join('');
 }
 
+const CHANGE_REQUEST_TYPE_KEYS = { 'profile.change': 'my.changeRequest.type.profile', 'skill.change': 'my.changeRequest.type.skill', 'career.change': 'my.changeRequest.type.career' };
+const APPROVAL_STATUS_KEYS = { draft: 'changeRequest.status.draft', requested: 'approval.status.requested', in_review: 'approval.status.inReview', returned: 'approval.status.returned', approved: 'approval.status.approved', rejected: 'approval.status.rejected', withdrawn: 'approval.status.withdrawn', conflict: 'approval.status.conflict' };
+function approvalStatusLabel(status) {
+    if (!status) return '—';
+    return APPROVAL_STATUS_KEYS[status] ? SES.i18n.t(APPROVAL_STATUS_KEYS[status], status) : status;
+}
+
 function renderRequests(requests) {
     const el = document.getElementById('requests-body');
     if (!requests || !requests.length) { el.innerHTML = '<tr><td colspan="4">—</td></tr>'; return; }
     el.innerHTML = requests.map(r => {
-        const type = SES.i18n.t('my.changeRequest.type.' + r.requestType, r.requestType);
+        const type = CHANGE_REQUEST_TYPE_KEYS[r.requestType] ? SES.i18n.t(CHANGE_REQUEST_TYPE_KEYS[r.requestType], r.requestType) : r.requestType;
         const ops = r.status === '下書き'
             ? `<button class="btn btn-sm btn-outline-primary" data-id="${r.id}" data-action="submit">${SES.escapeHtml(SES.i18n.t('my.changeRequest.apply','申請'))}</button>`
             : (r.approvalStatus === 'returned' || r.approvalStatus === 'conflict')
                 ? `<button class="btn btn-sm btn-outline-warning" data-id="${r.id}" data-action="resubmit">${SES.escapeHtml(SES.i18n.t('my.changeRequest.resubmit','再申請'))}</button>`
                 : (r.status === '申請中' ? `<button class="btn btn-sm btn-outline-secondary" data-id="${r.id}" data-action="withdraw">${SES.escapeHtml(SES.i18n.t('my.changeRequest.withdraw','取下げ'))}</button>` : '&nbsp;');
-        return `<tr><td>${SES.escapeHtml(type)}</td><td>${SES.escapeHtml(r.status)}${r.unappliedApproved ? ' <span class="badge bg-warning text-dark">未反映</span>' : ''}</td><td>${SES.escapeHtml(r.approvalStatus || '—')}</td><td>${ops}</td></tr>`;
+        return `<tr><td>${SES.escapeHtml(type)}</td><td>${SES.escapeHtml(labelFromKeys(CHANGE_REQUEST_STATUS_KEYS, r.status))}${r.unappliedApproved ? ' <span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('my.changeRequest.unapplied', '未反映')) + '</span>' : ''}</td><td>${SES.escapeHtml(approvalStatusLabel(r.approvalStatus))}</td><td>${ops}</td></tr>`;
     }).join('');
     el.querySelectorAll('button[data-action]').forEach(btn => {
         btn.addEventListener('click', () => changeRequestAction(btn.dataset.action, btn.dataset.id));
@@ -117,12 +138,22 @@ function renderRequests(requests) {
 }
 
 async function changeRequestAction(action, id) {
+    const confirmKeys = { submit: 'my.changeRequest.confirmApply', withdraw: 'my.changeRequest.confirmWithdraw', resubmit: 'my.changeRequest.confirmResubmit' };
+    const buttonKeys = { submit: 'my.changeRequest.apply', withdraw: 'my.changeRequest.withdraw', resubmit: 'my.changeRequest.resubmit' };
+    const result = await Swal.fire({
+        title: SES.i18n.t(confirmKeys[action], '実行しますか？'),
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t(buttonKeys[action], action),
+        cancelButtonText: SES.i18n.t('common.back', '戻る')
+    });
+    if (!result.isConfirmed) return;
     try {
         await SES.api.post('/api/my/change-requests/' + id + '/' + action, {});
         loadProfile();
+        loadRequests();
     } catch (e) {
         console.error(e);
-        console.error(e.message || '変更申請の処理に失敗しました');
+        SES.toast.error(e.message || '変更申請の処理に失敗しました');
     }
 }
 
@@ -356,8 +387,7 @@ async function doCreate(type, payload, reason, attachmentDocumentId) {
         if (modal) modal.hide();
         Toast.success(SES.i18n.t('my.changeRequest.created', '変更申請の下書きを作成しました'));
     } catch (e) {
-        console.error(e);
-        console.error(e.message || '変更申請の保存に失敗しました');
+        SES.toast.error((e && e.message) || SES.i18n.t('common.error', '処理に失敗しました'));
     }
 }
 
@@ -391,6 +421,6 @@ async function confirmSkillSheet(fingerprint) {
         Toast.success(SES.i18n.t('my.skillSheet.confirmed', '確認を記録しました'));
     } catch (e) {
         console.error(e);
-        console.error(e.message || 'スキルシート確認の保存に失敗しました');
+        SES.toast.error(e.message || 'スキルシート確認の保存に失敗しました');
     }
 }

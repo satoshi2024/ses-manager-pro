@@ -191,6 +191,14 @@ public final class ActionPermissionResolver {
                 || uri.matches("/api/documents/\\d+/versions/\\d+/download"))) {
             return "my.asset.view";
         }
+        // 本人ポータルの資格CSV出力・証憑downloadは本人scopeをserviceで再認可する本人向けaction。
+        // 要員はmy.*しか持たないためexport.execute/file.downloadへ解決すると常に403になる（#487）。
+        // 対象はこの2経路だけに限定し、他人のデータへの権限は広げない。
+        if ("GET".equals(method)
+                && ("/api/my/certification-learning-gap/export".equals(uri)
+                || uri.matches("/api/my/certification-learning-gap/certifications/\\d+/evidence/\\d+/versions/\\d+/download"))) {
+            return "my.view";
+        }
         if (isExportPath(uri)) {
             return "export.execute";
         }

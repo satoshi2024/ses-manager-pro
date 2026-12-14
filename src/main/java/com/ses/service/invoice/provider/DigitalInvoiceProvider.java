@@ -3,7 +3,12 @@ package com.ses.service.invoice.provider;
 import com.ses.dto.invoice.CanonicalInvoice;
 
 public interface DigitalInvoiceProvider {
-    
+
+    /** 外部プロバイダが実際に送信可能な状態か（未設定fail-closed実装はfalse。#410）。 */
+    default boolean isConfigured() {
+        return true;
+    }
+
     /**
      * デジタルインボイスを送信する。
      * @param xml 送信するXMLコンテンツ

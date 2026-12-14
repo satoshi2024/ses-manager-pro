@@ -211,6 +211,7 @@ public class MyTimesheetApiController {
         @jakarta.validation.constraints.Min(0)
         @jakarta.validation.constraints.Max(1440)
         private Integer breakMinutes;
+        @jakarta.validation.constraints.Size(max = 200, message = "error.workRecord.dailyRemarksTooLong")
         private String remarks;
         public Long getContractId() { return contractId; }
         public void setContractId(Long v) { this.contractId = v; }

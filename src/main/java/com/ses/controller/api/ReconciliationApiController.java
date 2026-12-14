@@ -5,6 +5,7 @@ import com.ses.dto.reconciliation.PendingDepositDto;
 import com.ses.dto.reconciliation.ReconciliationApplyRequest;
 import com.ses.dto.reconciliation.ReconciliationFetchRequest;
 import com.ses.dto.reconciliation.ReconciliationFetchResultDto;
+import com.ses.dto.reconciliation.ReconciliationInvoiceOptionDto;
 import com.ses.service.billing.PaymentReconciliationService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +34,12 @@ public class ReconciliationApiController {
     @GetMapping("/pending")
     public ApiResult<List<PendingDepositDto>> pending() {
         return ApiResult.success(paymentReconciliationService.listPending());
+    }
+
+    /** 手動消込の選択肢（未回収のみ・顧客名/残高付き）。 */
+    @GetMapping("/invoice-options")
+    public ApiResult<List<ReconciliationInvoiceOptionDto>> invoiceOptions() {
+        return ApiResult.success(paymentReconciliationService.listInvoiceOptions());
     }
 
     @PostMapping("/{depositId}/apply")

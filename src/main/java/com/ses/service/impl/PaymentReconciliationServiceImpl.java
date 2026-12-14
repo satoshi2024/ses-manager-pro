@@ -11,6 +11,7 @@ import com.ses.dto.reconciliation.BankDepositDto;
 import com.ses.dto.reconciliation.PendingDepositDto;
 import com.ses.dto.reconciliation.ReconciliationCandidateDto;
 import com.ses.dto.reconciliation.ReconciliationFetchResultDto;
+import com.ses.dto.reconciliation.ReconciliationInvoiceOptionDto;
 import com.ses.entity.BankDeposit;
 import com.ses.mapper.BankDepositMapper;
 import com.ses.mapper.InvoiceMapper;
@@ -170,6 +171,17 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     }
 
     @Override
+    public List<ReconciliationInvoiceOptionDto> listInvoiceOptions() {
+        // selectOutstandingBalancesはtenant内・入金済除外・残高>0に限定済み（#422）。
+        // 全請求書一覧（件数上限付き）を選択肢に流用しない。
+        return invoiceMapper.selectOutstandingBalances().stream()
+                .map(inv -> new ReconciliationInvoiceOptionDto(
+                        inv.getInvoiceId(), inv.getInvoiceNo(), inv.getCustomerName(),
+                        inv.getBillingMonth(), inv.getStatus(), inv.getBalance(), inv.getDueDate()))
+                .toList();
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void apply(Long depositId, Long invoiceId) {
         if (invoiceId == null) {
@@ -246,10 +258,12 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         boolean dateNear = inv.getDueDate() != null && deposit.getDepositDate() != null
                 && Math.abs(ChronoUnit.DAYS.between(inv.getDueDate(), deposit.getDepositDate())) <= DATE_WINDOW_DAYS;
 
-        int score = (amountMatch ? WEIGHT_AMOUNT : 0) + (nameMatch ? WEIGHT_NAME : 0) + (dateNear ? WEIGHT_DATE : 0);
-        if (score == 0) {
+        // 期日近傍だけ（金額も名義も不一致）の請求書を候補にしない。無関係な候補が上位5件を占め、
+        // 本来の請求書への消込を妨げるため（#421）。時期は金額/名義一致時の順位付け補助に限る。
+        if (!amountMatch && !nameMatch) {
             return null;
         }
+        int score = (amountMatch ? WEIGHT_AMOUNT : 0) + (nameMatch ? WEIGHT_NAME : 0) + (dateNear ? WEIGHT_DATE : 0);
 
         ReconciliationCandidateDto dto = new ReconciliationCandidateDto();
         dto.setInvoiceId(inv.getInvoiceId());

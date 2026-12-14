@@ -77,7 +77,8 @@ public class AcceptanceApiController {
     public ResponseEntity<org.springframework.core.io.InputStreamResource> downloadDocument(@PathVariable Long id) {
         java.io.InputStream stream = acceptanceService.downloadDocument(id);
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"acceptance_" + id + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + acceptanceService.downloadDocumentFileName(id) + "\"")
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .body(new org.springframework.core.io.InputStreamResource(stream));
     }
@@ -86,10 +87,16 @@ public class AcceptanceApiController {
     @PostMapping("/{id}/cancel-approval")
     public ApiResult<?> requestCancelApproval(@PathVariable Long id,
                                               @RequestBody(required = false) Map<String, Object> body) {
-        Map<String, Object> command = new LinkedHashMap<>();
-        if (body != null) {
-            command.put("reason", body.getOrDefault("reason", ""));
+        Object reasonRaw = body == null ? null : body.get("reason");
+        String reason = reasonRaw == null ? "" : String.valueOf(reasonRaw).trim();
+        if (reason.isEmpty()) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.acceptance.cancelReasonRequired");
         }
+        if (reason.length() > 500) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.acceptance.cancelReasonTooLong");
+        }
+        Map<String, Object> command = new LinkedHashMap<>();
+        command.put("reason", reason);
         return ApiResult.success(approvalRegistry.request("acceptance.cancel", "ACCEPTANCE", id, command));
     }
 }

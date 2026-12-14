@@ -430,6 +430,19 @@ class TrainingPlanServiceTest {
         }
     }
 
+    @Test
+    void 計画名201文字と費用14桁は項目別400で拒否する() {
+        // #488: DBカラム長超過の500ではなく項目別400。
+        LearningPlan longTitle = draft(1L, BigDecimal.ONE);
+        longTitle.setTitle("あ".repeat(201));
+        BusinessException e1 = assertThrows(BusinessException.class, () -> service.createDraft(longTitle, 7L));
+        assertEquals(400, e1.getCode());
+        LearningPlan bigCost = draft(1L, new BigDecimal("12345678901234"));
+        BusinessException e2 = assertThrows(BusinessException.class, () -> service.createDraft(bigCost, 7L));
+        assertEquals(400, e2.getCode());
+        verify(planMapper, never()).insert(any(LearningPlan.class));
+    }
+
     private LearningPlan draft(Long id, BigDecimal amount) {
         LearningPlan plan = new LearningPlan();
         plan.setId(id);

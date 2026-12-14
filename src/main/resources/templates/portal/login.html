@@ -14,6 +14,8 @@
     <!-- ログインフォーム -->
     <section class="portal-card" id="loginSection" aria-label="ログイン">
         <h2 th:text="#{portal.login.title}">ログイン</h2>
+        <div class="alert alert-success" id="acceptedNotice" role="status" th:if="${param.accepted != null}"
+             th:text="#{portal.login.accepted}">登録が完了しました。メールアドレスとパスワードでログインしてください。</div>
         <div class="alert alert-danger d-none" id="loginError" role="alert" aria-live="polite"></div>
         <form id="loginForm" novalidate>
             <div class="mb-3">
@@ -43,6 +45,7 @@
     <!-- MFA初期設定 -->
     <section class="portal-card d-none" id="mfaSetupSection" aria-label="MFA設定">
         <h2 th:text="#{portal.mfa.setupTitle}">認証アプリの設定</h2>
+        <div class="alert alert-danger d-none" id="mfaSetupError" role="alert" aria-live="polite"></div>
         <p th:text="#{portal.mfa.setupGuide}">認証アプリ（Google Authenticator等）で下のQRコードまたは秘密鍵を登録してください。</p>
         <div id="mfaQr" class="portal-qr" aria-hidden="true"></div>
         <p class="text-break" id="mfaSecretLabel"></p>
@@ -68,6 +71,22 @@
 <script th:src="@{/lib/jquery/jquery.min.js}"></script>
 <script th:src="@{/lib/bootstrap/bootstrap.bundle.min.js}"></script>
 <script th:src="@{/portal/js/portal.js}"></script>
+<script th:inline="javascript">
+    window.PORTAL_MESSAGES = {
+        'portal.mfa.codeRequired': [[#{portal.mfa.codeRequired}]],
+        'portal.mfa.enableFailed': [[#{portal.mfa.enableFailed}]],
+        'portal.error.network': [[#{portal.error.network}]],
+        'portal.error.tooManyRequests': [[#{portal.error.tooManyRequests}]],
+        'portal.login.required': [[#{portal.login.required}]],
+        'portal.login.failed': [[#{portal.login.failed}]],
+        'portal.accept.allRequired': [[#{portal.accept.allRequired}]],
+        'portal.accept.passwordMismatch': [[#{portal.accept.passwordMismatch}]],
+        'portal.accept.passwordTooShort': [[#{portal.accept.passwordTooShort}]],
+        'portal.accept.invalidInviteUrl': [[#{portal.accept.invalidInviteUrl}]],
+        'portal.accept.failed': [[#{portal.accept.failed}]],
+        'portal.terms.consentFailed': [[#{portal.terms.consentFailed}]]
+    };
+</script>
 <script>
     PortalAuth.initLoginPage({
         returnUrl: /*[[${returnUrl}]]*/ '/portal'

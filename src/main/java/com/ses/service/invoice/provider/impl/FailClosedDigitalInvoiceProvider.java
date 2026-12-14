@@ -17,6 +17,11 @@ import org.springframework.stereotype.Component;
 public class FailClosedDigitalInvoiceProvider implements DigitalInvoiceProvider {
 
     @Override
+    public boolean isConfigured() {
+        return false;
+    }
+
+    @Override
     public String sendInvoice(String xml, String specificationVersion, String messageId) {
         throw new BusinessException(503,
                 "デジタルインボイスプロバイダが未設定です。本番送信は拒否されます。");

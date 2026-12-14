@@ -57,7 +57,7 @@ function renderExpenses(rows) {
         tr.innerHTML = `
             <td class="ps-4">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
             <td>${SES.escapeHtml(row.expenseDate || '-')}</td>
-            <td>${SES.escapeHtml(row.category || '-')}</td>
+            <td>${SES.escapeHtml(categoryLabel(row.category))}</td>
             <td class="text-end">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
             <td>${receiptCell}</td>
             <td><span class="badge ${STATUS_BADGE[row.status] || 'bg-secondary'}">${SES.escapeHtml(statusText)}</span></td>
@@ -73,6 +73,17 @@ function renderExpenses(rows) {
             SES.api.download('/api/my/expenses/' + encodeURIComponent(link.dataset.downloadReceipt) + '/receipt', 'receipt.pdf');
         });
     });
+}
+
+// 科目の内部値（日本語）を表示言語へ変換する。未知の値はそのまま表示する（#476）。
+function categoryLabel(category) {
+    const keys = {
+        '交通費': 'my.expense.category.transport',
+        '立替経費': 'my.expense.category.reimbursement',
+        '研修費': 'my.expense.category.training'
+    };
+    if (!category) return '-';
+    return keys[category] ? SES.i18n.t(keys[category], category) : category;
 }
 
 // 差戻し・競合はapproval engineのstatusを導出して表示する（leaveと同じ扱い）。
@@ -93,7 +104,7 @@ function receiptCellHtml(row) {
 }
 
 function actionCellHtml(row) {
-    const buttons = [];
+    const buttons = [`<button type="button" class="btn btn-sm btn-outline-info me-1" data-action="detail" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.detail', '詳細'))}</button>`];
     if (row.status === '下書き') {
         buttons.push(`<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-action="edit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>`);
         buttons.push(`<button type="button" class="btn btn-sm btn-primary me-1" data-action="submit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.submit', '申請'))}</button>`);
@@ -105,7 +116,8 @@ function actionCellHtml(row) {
 }
 
 function handleAction(action, id) {
-    if (action === 'edit') openEditModal(id);
+    if (action === 'detail') openDetailModal(id);
+    else if (action === 'edit') openEditModal(id);
     else if (action === 'receipt') openReceiptModal(id);
     else if (action === 'submit') submitExpense(id);
     else if (action === 'resubmit') resubmitExpense(id);
@@ -116,7 +128,7 @@ function renderPagination() {
     const info = document.getElementById('expense-page-info');
     const nav = document.getElementById('expense-pagination');
     if (!info || !nav) return;
-    const totalPages = Math.max(1, Math.ceil(expensePage.total / expensePage.size));
+    const totalPages = expensePage.total === 0 ? 0 : Math.ceil(expensePage.total / expensePage.size);
     const from = expensePage.total === 0 ? 0 : (expensePage.current - 1) * expensePage.size + 1;
     const to = Math.min(expensePage.current * expensePage.size, expensePage.total);
     info.textContent = SES.i18n.t('common.page.info', [expensePage.total, from, to]);
@@ -129,6 +141,19 @@ function renderPagination() {
     nav.querySelectorAll('[data-page]').forEach(a => {
         a.addEventListener('click', (e) => { e.preventDefault(); loadExpenses(Number(a.dataset.page)); });
     });
+}
+
+function openDetailModal(id) {
+    const row = findRow(id);
+    if (!row) return;
+    document.getElementById('detail-expense-no').textContent = row.expenseNo || ('EX-' + row.id);
+    document.getElementById('detail-expense-date').textContent = row.expenseDate || '-';
+    document.getElementById('detail-expense-amount').textContent = SES.util.formatCurrency(row.amount);
+    document.getElementById('detail-expense-status').textContent = displayStatus(row);
+    document.getElementById('detail-expense-description').textContent = row.description || '-';
+    document.getElementById('detail-expense-paid-at').textContent = row.paidAt
+        ? String(row.paidAt).replace('T', ' ').slice(0, 16) : '-';
+    new bootstrap.Modal(document.getElementById('expenseDetailModal')).show();
 }
 
 function openEditModal(id) {
@@ -182,7 +207,11 @@ function saveExpense() {
             SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
             loadExpenses(expensePage.current);
         }
-    }).catch(() => { /* SES.apiが共通トーストを表示 */ });
+    }).catch(error => {
+        // pwaQueue経由はSES.apiの共通トーストを通らないため、入力エラーをここで表示する（#475）。
+        // モーダルは閉じず入力を残し、修正して再保存できるようにする。
+        SES.toast.error((error && error.message) || SES.i18n.t('common.error', '処理に失敗しました'));
+    });
 }
 
 function openReceiptModal(id) {
@@ -196,6 +225,13 @@ function uploadReceipt() {
     const file = fileInput.files && fileInput.files[0];
     if (!file) {
         SES.toast.error(SES.i18n.t('my.expense.receipt.selectFile', 'ファイルを選択してください'));
+        return;
+    }
+    // 画面側でも許可形式（PDF/PNG/JPEG）以外を送る前に弾く（サーバー側でも同じ検証を行う。#474）。
+    const receiptTypes = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
+    const extension = (file.name.split('.').pop() || '').toLowerCase();
+    if (!receiptTypes[extension] || (file.type && file.type !== receiptTypes[extension])) {
+        SES.toast.error(SES.i18n.t('my.expense.receipt.invalidType', '領収書はPDF・PNG・JPEG形式のファイルを選択してください'));
         return;
     }
     document.getElementById('receipt-progress').classList.remove('d-none');

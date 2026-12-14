@@ -66,11 +66,33 @@ public class PortalPageController {
 
     @GetMapping("/portal/customer")
     public String customer() {
-        return "portal/customer/index";
+        return portalViewFor("CUSTOMER", "portal/customer/index");
     }
 
     @GetMapping("/portal/bp")
     public String bp() {
-        return "portal/bp/index";
+        return portalViewFor("BP", "portal/bp/index");
+    }
+
+    /**
+     * 組織種別と異なるポータル画面は開かせず、自組織のポータルへ戻す（#460）。
+     * API側の認可に頼ると画面だけ開いて種別が誤表示され、読み込み失敗になるため画面側でも検査する。
+     */
+    private String portalViewFor(String requiredOrgType, String view) {
+        org.springframework.security.core.Authentication authentication =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null
+                && authentication.getPrincipal() instanceof com.ses.portal.PortalLoginUser user) {
+            if (requiredOrgType.equals(user.getOrgType())) {
+                return view;
+            }
+            if ("CUSTOMER".equals(user.getOrgType())) {
+                return "redirect:/portal/customer";
+            }
+            if ("BP".equals(user.getOrgType())) {
+                return "redirect:/portal/bp";
+            }
+        }
+        return "redirect:/portal/login";
     }
 }

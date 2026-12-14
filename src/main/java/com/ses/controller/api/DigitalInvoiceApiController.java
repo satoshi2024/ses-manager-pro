@@ -34,6 +34,12 @@ public class DigitalInvoiceApiController {
     private final InvoiceDeliveryDispatcher deliveryDispatcher;
     private final DataScopeService dataScopeService;
     private final com.ses.service.DocumentService documentService;
+    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.invoice.provider.DigitalInvoiceProvider> providerProvider;
+
+    private boolean providerConfigured() {
+        com.ses.service.invoice.provider.DigitalInvoiceProvider provider = providerProvider.getIfAvailable();
+        return provider != null && provider.isConfigured();
+    }
 
     @GetMapping("/preview/{invoiceId}")
     public ApiResult<Map<String, Object>> previewDelivery(@PathVariable Long invoiceId) {
@@ -55,15 +61,23 @@ public class DigitalInvoiceApiController {
             result.put("deliveryPreference", customer.getDeliveryPreference());
 
             if ("PEPPOL".equalsIgnoreCase(customer.getDeliveryPreference())) {
-                PeppolParticipant participant = peppolParticipantService.findCurrent("CUSTOMER", customer.getId());
-
-                if (participant != null && participant.getVerifiedAt() != null) {
-                    result.put("peppolStatus", "VERIFIED");
-                    result.put("canSend", true);
-                } else {
-                    result.put("peppolStatus", "UNVERIFIED");
+                if (!providerConfigured()) {
+                    // 未連携のまま送信を受け付けて「送付済」に進めない（#410）
+                    result.put("peppolStatus", "PROVIDER_NOT_CONFIGURED");
                     result.put("canSend", false);
-                    result.put("reason", "宛先のPeppol Participant IDが未検証です。");
+                    result.put("providerConfigured", false);
+                    result.put("reasonKey", "error.digitalInvoice.providerNotConfigured");
+                    result.put("reason", "デジタルインボイスの外部プロバイダが未設定のため、Peppol送信はできません。");
+                } else {
+                    PeppolParticipant participant = peppolParticipantService.findCurrent("CUSTOMER", customer.getId());
+                    if (participant != null && participant.getVerifiedAt() != null) {
+                        result.put("peppolStatus", "VERIFIED");
+                        result.put("canSend", true);
+                    } else {
+                        result.put("peppolStatus", "UNVERIFIED");
+                        result.put("canSend", false);
+                        result.put("reason", "宛先のPeppol Participant IDが未検証です。");
+                    }
                 }
             } else {
                 result.put("canSend", true);
@@ -98,6 +112,11 @@ public class DigitalInvoiceApiController {
                 return ApiResult.error("error.invoice.notFound");
             }
             dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
+            Customer customer = customerService.getById(invoice.getCustomerId());
+            if (customer != null && "PEPPOL".equalsIgnoreCase(customer.getDeliveryPreference())
+                    && !providerConfigured()) {
+                throw BusinessException.of(503, "error.digitalInvoice.providerNotConfigured");
+            }
             deliveryDispatcher.dispatch(invoiceId, invoice.getCustomerId(), specVersion);
             return ApiResult.success(null);
         } catch (BusinessException e) {

@@ -95,10 +95,29 @@ public class PortalBpServiceImpl implements PortalBpService {
         return result;
     }
 
+    /** 単価・経験年数の負値や単価の小数を、Bean Validationを経ない呼出しでも400で拒否する（#470）。 */
+    private void validateAvailabilityRequest(PortalBpAvailabilityRequest request) {
+        if (request.getUnitPrice() != null) {
+            if (request.getUnitPrice().signum() < 0) {
+                throw BusinessException.of(400, "error.portal.bp.unitPriceNegative");
+            }
+            if (request.getUnitPrice().stripTrailingZeros().scale() > 0) {
+                throw BusinessException.of(400, "error.portal.bp.unitPriceInvalid");
+            }
+        }
+        if (request.getExperienceYears() != null && request.getExperienceYears() < 0) {
+            throw BusinessException.of(400, "error.portal.bp.experienceYearsNegative");
+        }
+        if (request.getExperienceYears() != null && request.getExperienceYears() > 100) {
+            throw BusinessException.of(400, "error.portal.bp.experienceYearsTooLarge");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public PortalBpAvailabilityDto createAvailability(Long bpCompanyId, PortalBpAvailabilityRequest request) {
         requireBpTenant(bpCompanyId);
+        validateAvailabilityRequest(request);
         BpAvailability entity = new BpAvailability();
         entity.setTenantId(tenantId());
         entity.setBpCompanyId(bpCompanyId);
@@ -126,6 +145,7 @@ public class PortalBpServiceImpl implements PortalBpService {
     public PortalBpAvailabilityDto updateAvailability(Long availabilityId, Long bpCompanyId,
                                                       PortalBpAvailabilityRequest request) {
         requireBpTenant(bpCompanyId);
+        validateAvailabilityRequest(request);
         BpAvailability existing = availabilityMapper.selectOne(new LambdaQueryWrapper<BpAvailability>()
                 .eq(BpAvailability::getId, availabilityId)
                 .eq(BpAvailability::getBpCompanyId, bpCompanyId)

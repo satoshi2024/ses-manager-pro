@@ -140,12 +140,15 @@ public interface ContractMapper extends BaseMapper<Contract> {
     Contract selectByIdForUpdateForTenant(@org.apache.ibatis.annotations.Param("id") Long id,
                                           @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
-    /** 契約選択肢も契約・顧客のownershipを同時に検証する。 */
+    /** 契約選択肢も契約・顧客・要員のownershipを同時に検証し、顧客名・要員名で判別できる表示にする（#420）。 */
     @Select("""
         <script>
-        SELECT c.id, CONCAT(COALESCE(c.contract_no, 'No Number'), ' - ', c.status) AS name
+        SELECT c.id, CONCAT(COALESCE(c.contract_no, 'No Number'), ' - ', COALESCE(c.status, ''),
+               ' / ', mc.company_name, ' / ', e.full_name) AS name
         FROM t_contract c INNER JOIN m_customer mc ON mc.id = c.customer_id
              AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0
+             INNER JOIN t_engineer e ON e.id = c.engineer_id
+             AND e.tenant_id IS NOT NULL AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
         WHERE c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0
         """ + CONTRACT_REFERENCE_OWNERSHIP_C + """
         <if test="allowedIds != null">

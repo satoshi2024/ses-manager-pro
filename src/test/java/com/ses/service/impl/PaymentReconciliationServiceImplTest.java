@@ -407,4 +407,42 @@ class PaymentReconciliationServiceImplTest {
         InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "関係ない会社", new BigDecimal("999999999"), LocalDate.of(2000, 1, 1));
         assertNull(PaymentReconciliationServiceImpl.score(deposit, inv));
     }
+
+    @Test
+    void score_期日近傍だけでは候補にならない() {
+        // #421: 金額も名義も一致しない他社請求書が一致度20で候補を占めないこと
+        BankDeposit deposit = depositEntity(1L, LocalDate.of(2026, 7, 20), new BigDecimal("401500"), "架空青葉商事カ）", "未消込");
+        InvoiceBalanceDto inv = invoiceBalance(1L, "INV-1", 1L, "全く関係ない会社", new BigDecimal("999999"), LocalDate.of(2026, 7, 25));
+        assertNull(PaymentReconciliationServiceImpl.score(deposit, inv));
+    }
+
+    @Test
+    void listPending_期日近傍だけの請求書しかなければ保留になる() {
+        BankDeposit unresolved = depositEntity(1L, LocalDate.of(2026, 7, 20), new BigDecimal("401500"), "架空青葉商事カ）", "未消込");
+        when(bankDepositMapper.selectList(any())).thenReturn(List.of(unresolved));
+        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(
+                invoiceBalance(1L, "INV-1", 1L, "全く関係ない会社", new BigDecimal("999999"), LocalDate.of(2026, 7, 25))
+        ));
+
+        List<PendingDepositDto> pending = service.listPending();
+
+        assertEquals("pending", pending.get(0).getClassification());
+        assertTrue(pending.get(0).getCandidates().isEmpty());
+    }
+
+    @Test
+    void listInvoiceOptions_未回収請求書を顧客名と残高付きで返す() {
+        InvoiceBalanceDto inv = invoiceBalance(7L, "INV-7", 3L, "サンプル商事", new BigDecimal("120000"), LocalDate.of(2026, 8, 31));
+        inv.setBillingMonth("2026-07");
+        inv.setStatus("一部入金");
+        when(invoiceMapper.selectOutstandingBalances()).thenReturn(List.of(inv));
+
+        var options = service.listInvoiceOptions();
+
+        assertEquals(1, options.size());
+        assertEquals(7L, options.get(0).invoiceId());
+        assertEquals("サンプル商事", options.get(0).customerName());
+        assertEquals(new BigDecimal("120000"), options.get(0).balance());
+        assertEquals("2026-07", options.get(0).billingMonth());
+    }
 }

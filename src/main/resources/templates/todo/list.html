@@ -6,12 +6,32 @@
     <title th:text="#{todo.title}">ToDo・通知</title>
 </head>
 <body>
+<th:block layout:fragment="page-css">
+    <style>
+        /* #436: スマホ幅ではタスク一覧をカード化し、期限・操作列が見切れないようにする */
+        @media (max-width: 767.98px) {
+            .task-table thead { display: none; }
+            .task-table, .task-table tbody, .task-table tr, .task-table td { display: block; width: 100%; }
+            .task-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--bs-border-color); }
+            .task-table td {
+                display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+                padding: 0.35rem 1rem; border: 0; white-space: normal !important; text-align: right;
+            }
+            .task-table td::before {
+                content: attr(data-label); flex: 0 0 auto;
+                color: var(--bs-secondary-color); font-size: 0.8rem; text-align: left;
+            }
+            .task-table td.task-title-cell { text-align: right; }
+            .task-table td .d-inline-flex { flex-wrap: wrap !important; justify-content: flex-end; }
+        }
+    </style>
+</th:block>
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-check2-square me-2 text-primary"></i><span th:text="#{todo.title}">ToDo・通知</span></h2>
         <div>
             <button class="btn btn-primary me-2" data-bs-toggle="modal" data-bs-target="#taskModal" onclick="openNewTaskModal()">
-                <i class="bi bi-plus-lg me-1"></i>新規タスク
+                <i class="bi bi-plus-lg me-1"></i><span th:text="#{todo.task.btn.new}">新規タスク</span>
             </button>
             <button class="btn btn-outline-secondary text-muted hover-text-white border-dark shadow-sm" onclick="markAllAsRead()">
                 <i class="bi bi-check-all me-1"></i><span th:text="#{todo.btn.mark_all_read}">すべて既読にする</span>
@@ -23,12 +43,12 @@
     <ul class="nav nav-tabs border-dark mb-4" id="todoTabs" role="tablist">
         <li class="nav-item" role="presentation">
             <button class="nav-link active bg-dark text-white border-secondary me-2" id="tasks-tab" data-bs-toggle="tab" data-bs-target="#tasks-pane" type="button" role="tab" aria-controls="tasks-pane" aria-selected="true">
-                <i class="bi bi-list-check me-1 text-primary"></i>タスク一覧
+                <i class="bi bi-list-check me-1 text-primary"></i><span th:text="#{todo.task.tab.tasks}">タスク一覧</span>
             </button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link bg-dark text-muted border-secondary" id="notifications-tab" data-bs-toggle="tab" data-bs-target="#notifications-pane" type="button" role="tab" aria-controls="notifications-pane" aria-selected="false">
-                <i class="bi bi-bell me-1 text-warning"></i>通知履歴
+                <i class="bi bi-bell me-1 text-warning"></i><span th:text="#{todo.task.tab.notifications}">通知履歴</span>
             </button>
         </li>
     </ul>
@@ -40,18 +60,44 @@
                 <div class="card-body">
                     <form id="taskFilterForm" onsubmit="event.preventDefault(); loadTasks(1);" class="row g-3 align-items-end">
                         <div class="col-md-3">
-                            <label for="taskStatusFilter" class="form-label text-muted small">ステータス</label>
+                            <label for="taskKeywordFilter" class="form-label text-muted small" th:text="#{todo.task.filter.keyword}">件名検索</label>
+                            <input type="search" class="form-control bg-dark border-secondary text-light" id="taskKeywordFilter" name="keyword"
+                                   th:placeholder="#{todo.task.filter.keywordPlaceholder}" placeholder="件名・詳細で検索">
+                        </div>
+                        <div class="col-md-2">
+                            <label for="taskStatusFilter" class="form-label text-muted small" th:text="#{todo.task.filter.status}">ステータス</label>
                             <select class="form-select bg-dark border-secondary text-light" id="taskStatusFilter" name="status">
-                                <option value="">すべて</option>
-                                <option value="NOT_STARTED">未着手</option>
-                                <option value="IN_PROGRESS">進行中</option>
-                                <option value="COMPLETED">完了</option>
-                                <option value="CANCELLED">取消</option>
+                                <option value="" th:text="#{common.all}">すべて</option>
+                                <option value="NOT_STARTED" th:text="#{todo.task.status.notStarted}">未着手</option>
+                                <option value="IN_PROGRESS" th:text="#{todo.task.status.inProgress}">進行中</option>
+                                <option value="COMPLETED" th:text="#{todo.task.status.completed}">完了</option>
+                                <option value="CANCELLED" th:text="#{todo.task.status.cancelled}">取消</option>
                             </select>
                         </div>
                         <div class="col-md-2">
+                            <label for="taskPriorityFilter" class="form-label text-muted small" th:text="#{todo.task.filter.priority}">優先度</label>
+                            <select class="form-select bg-dark border-secondary text-light" id="taskPriorityFilter" name="priority">
+                                <option value="" th:text="#{common.all}">すべて</option>
+                                <option value="HIGH" th:text="#{todo.task.priority.high}">高</option>
+                                <option value="MEDIUM" th:text="#{todo.task.priority.medium}">中</option>
+                                <option value="LOW" th:text="#{todo.task.priority.low}">低</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label for="taskAssigneeFilter" class="form-label text-muted small" th:text="#{todo.task.filter.assignee}">担当者</label>
+                            <select class="form-select bg-dark border-secondary text-light" id="taskAssigneeFilter" name="assigneeUserId">
+                                <option value="" th:text="#{common.all}">すべて</option>
+                            </select>
+                        </div>
+                        <div class="col-md-1">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="taskOverdueFilter" name="overdue">
+                                <label class="form-check-label text-light small" for="taskOverdueFilter" th:text="#{todo.task.filter.overdueOnly}">期限超過のみ</label>
+                            </div>
+                        </div>
+                        <div class="col-md-2">
                             <button type="submit" class="btn btn-outline-primary w-100">
-                                <i class="bi bi-filter me-1"></i>絞り込み
+                                <i class="bi bi-filter me-1"></i><span th:text="#{todo.btn.filter}">絞り込み</span>
                             </button>
                         </div>
                     </form>
@@ -60,19 +106,19 @@
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-dark table-hover table-striped mb-0 align-middle">
+                        <table class="table table-dark table-hover table-striped mb-0 align-middle task-table">
                             <thead class="table-dark-header border-bottom border-dark">
                                 <tr>
-                                    <th scope="col" class="ps-4" style="width: 110px;">ステータス</th>
-                                    <th scope="col" style="width: 90px;">優先度</th>
-                                    <th scope="col" style="width: 120px;">担当者</th>
-                                    <th scope="col">タスク件名 / 詳細</th>
-                                    <th scope="col" style="width: 130px;">期限</th>
-                                    <th scope="col" class="text-end pe-4">操作</th>
+                                    <th scope="col" class="ps-4" style="width: 110px;" th:text="#{todo.task.col.status}">ステータス</th>
+                                    <th scope="col" style="width: 90px;" th:text="#{todo.task.col.priority}">優先度</th>
+                                    <th scope="col" style="width: 120px;" th:text="#{todo.task.col.assignee}">担当者</th>
+                                    <th scope="col" th:text="#{todo.task.col.title}">タスク件名 / 詳細</th>
+                                    <th scope="col" style="width: 130px;" th:text="#{todo.task.col.due}">期限</th>
+                                    <th scope="col" class="text-end pe-4" th:text="#{todo.task.col.action}">操作</th>
                                 </tr>
                             </thead>
                             <tbody id="task-table-body">
-                                <tr><td colspan="6" class="text-center text-muted py-4">読み込み中...</td></tr>
+                                <tr><td colspan="6" class="text-center text-muted py-4" th:text="#{js.common.loading}">読み込み中...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -157,45 +203,45 @@
         <div class="modal-dialog">
             <div class="modal-content bg-secondary text-white border-dark">
                 <div class="modal-header border-dark">
-                    <h5 class="modal-title" id="taskModalLabel">新規タスク登録</h5>
+                    <h5 class="modal-title" id="taskModalLabel" th:text="#{todo.task.modal.newTitle}">新規タスク登録</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <form id="taskForm">
                         <input type="hidden" id="task-id">
                         <div class="mb-3">
-                            <label for="task-title" class="form-label">タスク件名 <span class="text-danger">*</span></label>
+                            <label for="task-title" class="form-label"><span th:text="#{todo.task.form.title}">タスク件名</span> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control bg-dark text-white border-secondary" id="task-title" maxlength="255" required>
                         </div>
                         <div class="mb-3">
-                            <label for="task-description" class="form-label">詳細・説明</label>
+                            <label for="task-description" class="form-label" th:text="#{todo.task.form.description}">詳細・説明</label>
                             <textarea class="form-control bg-dark text-white border-secondary" id="task-description" rows="3"></textarea>
                         </div>
                         <div class="row">
                             <div class="col-md-6 mb-3">
-                                <label for="task-assignee-user-id" class="form-label">担当者 <span class="text-danger">*</span></label>
+                                <label for="task-assignee-user-id" class="form-label"><span th:text="#{todo.task.form.assignee}">担当者</span> <span class="text-danger">*</span></label>
                                 <select class="form-select bg-dark text-white border-secondary" id="task-assignee-user-id" required>
-                                    <option value="">読み込み中...</option>
+                                    <option value="" th:text="#{js.common.loading}">読み込み中...</option>
                                 </select>
                             </div>
                             <div class="col-md-6 mb-3">
-                                <label for="task-priority" class="form-label">優先度</label>
+                                <label for="task-priority" class="form-label" th:text="#{todo.task.form.priority}">優先度</label>
                                 <select class="form-select bg-dark text-white border-secondary" id="task-priority">
-                                    <option value="HIGH">高 (HIGH)</option>
-                                    <option value="MEDIUM" selected>中 (MEDIUM)</option>
-                                    <option value="LOW">低 (LOW)</option>
+                                    <option value="HIGH" th:text="#{todo.task.priority.high}">高</option>
+                                    <option value="MEDIUM" selected th:text="#{todo.task.priority.medium}">中</option>
+                                    <option value="LOW" th:text="#{todo.task.priority.low}">低</option>
                                 </select>
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label for="task-due-date" class="form-label">期限 (未設定は期限なし)</label>
+                            <label for="task-due-date" class="form-label" th:text="#{todo.task.form.due}">期限（未設定は期限なし）</label>
                             <input type="date" class="form-control bg-dark text-white border-secondary" id="task-due-date">
                         </div>
                     </form>
                 </div>
                 <div class="modal-footer border-dark">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">キャンセル</button>
-                    <button type="button" class="btn btn-primary" onclick="saveTask()">登録</button>
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="taskSubmitBtn" onclick="saveTask()" th:text="#{common.register}">登録</button>
                 </div>
             </div>
         </div>

@@ -25,6 +25,70 @@
         return headers;
     }
 
+    /** 画面がserver側localeで解決して渡す文言（window.PORTAL_MESSAGES）を引く。未登録keyはkey名を返す。 */
+    function portalT(key, ...args) {
+        const messages = window.PORTAL_MESSAGES || {};
+        const template = typeof messages[key] === 'string' && messages[key] ? messages[key] : key;
+        return template.replace(/\{(\d+)\}/g, function (match, index) {
+            return args[index] === undefined ? match : String(args[index]);
+        });
+    }
+
+    // DBに日本語で保存された業務ステータスの表示名。未知の値はそのまま出す（黙って消さない）。
+    const PORTAL_STATUS_KEYS = {
+        '提出済': 'portal.status.submitted', '受注': 'portal.status.won', '失注': 'portal.status.lost',
+        '注文請提出': 'portal.status.ackSubmitted', '契約化': 'portal.status.contracted',
+        '完了': 'portal.status.completed', '準備中': 'portal.status.preparing',
+        '稼動中': 'portal.status.active', '終了': 'portal.status.ended', '解約': 'portal.status.cancelled',
+        '検収済': 'portal.status.accepted', '差戻し': 'portal.status.rejected',
+        '未提出': 'portal.status.notSubmitted', '送付済': 'portal.status.sent',
+        '一部入金': 'portal.status.partiallyPaid', '入金済': 'portal.status.paid',
+        '未送付': 'portal.status.notSent', '未払': 'portal.status.unpaid',
+        '支払済': 'portal.status.paidOut', '未確認': 'portal.status.unconfirmed',
+        '提案可能': 'portal.status.available', '却下': 'portal.status.declined',
+        '失効': 'portal.status.expired', '要員化済': 'portal.status.promoted',
+        '下書き': 'portal.status.draft', '先方確認中': 'portal.status.counterpartyReview',
+        '締結済': 'portal.status.executed', '取消・却下': 'portal.status.cancelledOrDeclined',
+        '要確認': 'portal.status.needsReview'
+    };
+
+    function portalStatusLabel(value) {
+        if (value == null || value === '') return '';
+        const key = PORTAL_STATUS_KEYS[value];
+        return key ? portalT(key) : String(value);
+    }
+
+    function portalMoney(value) {
+        if (value == null) return '-';
+        return portalT('portal.currency.format', Number(value).toLocaleString());
+    }
+
+    /** 口座承認状態コード（PENDING/APPROVED/REJECTED）の表示名。未知の値はそのまま出す。 */
+    function portalApprovalLabel(value) {
+        const keys = {
+            PENDING: 'portal.bp.bank.approval.pending',
+            APPROVED: 'portal.bp.bank.approval.approved',
+            REJECTED: 'portal.bp.bank.approval.rejected'
+        };
+        return keys[value] ? portalT(keys[value]) : String(value || '');
+    }
+
+    /** スキルJSON配列文字列を表示用に整形する。JSONでない自由記述はそのまま出す（#472）。 */
+    function formatPortalSkills(skillsJson) {
+        if (!skillsJson) return '';
+        try {
+            const parsed = JSON.parse(skillsJson);
+            if (Array.isArray(parsed)) {
+                return parsed.map(function (item) {
+                    if (item == null) return '';
+                    if (typeof item === 'object') return item.name || item.skill || item.label || '';
+                    return String(item);
+                }).filter(Boolean).join(', ');
+            }
+        } catch (e) { /* 自由記述はそのまま表示する */ }
+        return String(skillsJson);
+    }
+
     function postJson(url, data) {
         return $.ajax({
             url: url,
@@ -33,6 +97,10 @@
             headers: csrfHeader(),
             data: data == null ? undefined : JSON.stringify(data)
         });
+    }
+
+    function portalMsg(key, fallback) {
+        return (window.PORTAL_MESSAGES && window.PORTAL_MESSAGES[key]) || fallback;
     }
 
     function showError(elementId, message) {
@@ -45,12 +113,12 @@
     }
 
     function handleApiFailure(xhr, elementId) {
-        let message = '通信に失敗しました。しばらくしてから再度お試しください。';
+        let message = portalMsg('portal.error.network', '通信に失敗しました。しばらくしてから再度お試しください。');
         if (xhr && xhr.responseJSON) {
             if (xhr.responseJSON.message) {
                 message = xhr.responseJSON.message;
             } else if (xhr.responseJSON.code === 429) {
-                message = 'リクエストが多すぎます。しばらくしてから再度お試しください。';
+                message = portalMsg('portal.error.tooManyRequests', 'リクエストが多すぎます。しばらくしてから再度お試しください。');
             }
         }
         showError(elementId, message);
@@ -93,14 +161,14 @@
                 const password = $('#loginPassword').val();
                 const mfaCode = $('#loginMfaCode').val().trim();
                 if (!email || !password) {
-                    showError('loginError', 'メールアドレスとパスワードを入力してください');
+                    showError('loginError', portalMsg('portal.login.required', 'メールアドレスとパスワードを入力してください'));
                     return;
                 }
                 $('#loginButton').prop('disabled', true);
                 postJson('/api/portal/auth/login', {email: email, password: password, mfaCode: mfaCode})
                     .done(function (res) {
                         if (!res || res.code !== 200) {
-                            showError('loginError', res ? res.message : 'ログインに失敗しました');
+                            showError('loginError', res ? res.message : portalMsg('portal.login.failed', 'ログインに失敗しました'));
                             return;
                         }
                         const result = res.data;
@@ -128,6 +196,7 @@
                 $mfaSetupSection.removeClass('d-none');
                 $('#mfaSecretLabel').text('Secret: ' + setup.secret);
                 renderQr(setup.otpauthUri);
+                hideError('mfaSetupError');
                 $('#mfaSetupCode').val('').focus();
             }
 
@@ -137,9 +206,14 @@
             }
 
             $('#mfaSetupButton').on('click', function () {
-                hideError('loginError');
+                hideError('mfaSetupError');
                 const code = $('#mfaSetupCode').val().trim();
-                if (!code || !pendingEmail) {
+                if (!code) {
+                    showError('mfaSetupError', portalMsg('portal.mfa.codeRequired', '6桁コードを入力してください'));
+                    $('#mfaSetupCode').focus();
+                    return;
+                }
+                if (!pendingEmail) {
                     return;
                 }
                 $(this).prop('disabled', true);
@@ -148,7 +222,7 @@
                     {email: pendingEmail, code: code})
                     .done(function (res) {
                         if (!res || res.code !== 200) {
-                            showError('loginError', res ? res.message : 'MFAの有効化に失敗しました');
+                            showError('mfaSetupError', res ? res.message : portalMsg('portal.mfa.enableFailed', 'MFAの有効化に失敗しました'));
                             return;
                         }
                         $('#mfaRecoveryCode').text(res.data.recoveryCode);
@@ -159,7 +233,7 @@
                         }, 4000);
                     })
                     .fail(function (xhr) {
-                        handleApiFailure(xhr, 'loginError');
+                        handleApiFailure(xhr, 'mfaSetupError');
                     })
                     .always(function () {
                         $('#mfaSetupButton').prop('disabled', false);
@@ -182,21 +256,27 @@
                 const password = $('#acceptPassword').val();
                 const confirm = $('#acceptPasswordConfirm').val();
                 if (!email || !displayName || !password || !confirm) {
-                    showError('acceptError', 'すべての項目を入力してください');
+                    showError('acceptError', portalMsg('portal.accept.allRequired', 'すべての項目を入力してください'));
                     return;
                 }
                 if (password !== confirm) {
-                    showError('acceptError', 'パスワード（確認）が一致しません');
+                    showError('acceptError', portalMsg('portal.accept.passwordMismatch', 'パスワード（確認）が一致しません'));
                     return;
                 }
-                if (password.length < 8) {
-                    showError('acceptError', 'パスワードは8文字以上で入力してください');
+                if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+                    showError('acceptError', portalMsg('portal.accept.passwordPolicy',
+                        'パスワードは8文字以上で英字と数字を含めてください'));
+                    return;
+                }
+                if (new TextEncoder().encode(password).length > 72) {
+                    showError('acceptError', portalMsg('portal.accept.passwordTooLong',
+                        'パスワードが長すぎます。72バイト以内で入力してください'));
                     return;
                 }
                 const params = new URLSearchParams(window.location.search);
                 const token = params.get('token') || '';
                 if (!token) {
-                    showError('acceptError', '招待URLが正しくありません。招待メールのリンクから開いてください。');
+                    showError('acceptError', portalMsg('portal.accept.invalidInviteUrl', '招待URLが正しくありません。招待メールのリンクから開いてください。'));
                     return;
                 }
                 $('#acceptButton').prop('disabled', true);
@@ -207,7 +287,7 @@
                     password: password
                 }).done(function (res) {
                     if (!res || res.code !== 200) {
-                        showError('acceptError', res ? res.message : '受諾に失敗しました');
+                        showError('acceptError', res ? res.message : portalMsg('portal.accept.failed', '受諾に失敗しました'));
                         return;
                     }
                     window.location.href = '/portal/login?accepted=1';
@@ -227,7 +307,7 @@
                 postJson('/api/portal/auth/consent', {termsVersion: options.termsVersion})
                     .done(function (res) {
                         if (!res || res.code !== 200) {
-                            showError('termsError', res ? res.message : '同意の記録に失敗しました');
+                            showError('termsError', res ? res.message : portalMsg('portal.terms.consentFailed', '同意の記録に失敗しました'));
                             return;
                         }
                         window.location.href = '/portal';
@@ -254,7 +334,7 @@
                     return;
                 }
                 const me = res.data;
-                $('#portalHeaderUser').text(me.displayName + ' (' + (me.orgType === 'BP' ? 'BP' : '顧客') + ')');
+                $('#portalHeaderUser').text(me.displayName + portalT(me.orgType === 'BP' ? 'portal.orgType.bp' : 'portal.orgType.customer'));
                 $('#portalIndexOrg').text(me.email);
                 if (me.termsPending) {
                     $('#termsPendingAlert').removeClass('d-none');
@@ -300,7 +380,7 @@
                 if (value == null) {
                     return '-';
                 }
-                return Number(value).toLocaleString('ja-JP') + ' 円';
+                return portalMoney(value);
             }
 
             function showError(message) {
@@ -317,7 +397,7 @@
                         window.location.href = '/portal/login';
                         return;
                     }
-                    $('#portalHeaderUser').text(res.data.displayName + '（顧客）');
+                    $('#portalHeaderUser').text(res.data.displayName + portalT('portal.orgType.customer'));
                     if (res.data.termsPending) {
                         window.location.href = '/portal/terms';
                     }
@@ -372,7 +452,7 @@
                     const rows = (res.data.records || []).map(function (q) {
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(q.title)
-                            + ' <span class="portal-badge">' + escapeHtml(q.status) + '</span></div>'
+                            + ' <span class="portal-badge">' + escapeHtml(portalStatusLabel(q.status)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(q.quotationNo || '')
                             + ' / ' + money(q.unitPrice) + '</div>'
                             + '<div class="portal-row-actions">'
@@ -380,8 +460,8 @@
                             + q.id + '/download" target="_blank" rel="noopener">PDF</a>'
                             + '</div></div>';
                     }).join('');
-                    $('#quotationList').html(rows || '<p class="portal-muted">表示できる見積はありません</p>');
-                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError('読み込みに失敗しました'); });
+                    $('#quotationList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.customer.empty.quotations')) + '</p>');
+                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError(portalT('portal.common.loadFailed')); });
             }
 
             // ===== 注文請 =====
@@ -391,16 +471,16 @@
                     const rows = (res.data.records || []).map(function (o) {
                         const pdf = o.acknowledgementAvailable
                             ? '<a class="btn btn-sm btn-outline-primary" href="/api/portal/customer/sales-orders/'
-                                + o.id + '/acknowledgement/download" target="_blank" rel="noopener">注文請PDF</a>' : '';
+                                + o.id + '/acknowledgement/download" target="_blank" rel="noopener">' + escapeHtml(portalT('portal.customer.salesOrderPdf')) + '</a>' : '';
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(o.orderNo || '')
-                            + ' <span class="portal-badge">' + escapeHtml(o.status) + '</span></div>'
+                            + ' <span class="portal-badge">' + escapeHtml(portalStatusLabel(o.status)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(o.customerPoNo || '') + ' / '
                             + money(o.totalAmountSnapshot) + '</div>'
                             + '<div class="portal-row-actions">' + pdf + '</div></div>';
                     }).join('');
-                    $('#salesOrderList').html(rows || '<p class="portal-muted">表示できる注文請はありません</p>');
-                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError('読み込みに失敗しました'); });
+                    $('#salesOrderList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.customer.empty.salesOrders')) + '</p>');
+                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError(portalT('portal.common.loadFailed')); });
             }
 
             // ===== 契約 =====
@@ -410,18 +490,19 @@
                     const rows = (res.data.records || []).map(function (c) {
                         const doc = c.contractDocumentAvailable
                             ? '<a class="btn btn-sm btn-outline-primary" href="/api/portal/customer/contracts/'
-                                + c.id + '/document/download" target="_blank" rel="noopener">契約書PDF</a>' : '';
+                                + c.id + '/document/download" target="_blank" rel="noopener">' + escapeHtml(portalT('portal.customer.contractPdf')) + '</a>' : '';
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(c.contractNo || '')
-                            + ' <span class="portal-badge">' + escapeHtml(c.status) + '</span></div>'
+                            + ' <span class="portal-badge">' + escapeHtml(portalStatusLabel(c.status)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(c.engineerName || '') + ' / '
                             + escapeHtml(c.projectName || '') + '</div>'
                             + '<div class="portal-muted">' + escapeHtml(c.jobDescription || '') + '</div>'
-                            + '<div class="portal-muted">電子署名: ' + escapeHtml(c.esignStatus || '未実施') + '</div>'
+                            + '<div class="portal-muted">' + escapeHtml(portalT('portal.customer.esign',
+                                c.esignStatus ? portalStatusLabel(c.esignStatus) : portalT('portal.customer.esign.notDone'))) + '</div>'
                             + '<div class="portal-row-actions">' + doc + '</div></div>';
                     }).join('');
-                    $('#contractList').html(rows || '<p class="portal-muted">表示できる契約はありません</p>');
-                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError('読み込みに失敗しました'); });
+                    $('#contractList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.customer.empty.contracts')) + '</p>');
+                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError(portalT('portal.common.loadFailed')); });
             }
 
             // ===== 検収 =====
@@ -431,36 +512,36 @@
                     const rows = (res.data.records || []).map(function (a) {
                         const doc = a.documentAvailable
                             ? '<a class="btn btn-sm btn-outline-primary" href="/api/portal/customer/acceptances/'
-                                + a.id + '/document/download" target="_blank" rel="noopener">検収書PDF</a>' : '';
+                                + a.id + '/document/download" target="_blank" rel="noopener">' + escapeHtml(portalT('portal.customer.acceptancePdf')) + '</a>' : '';
                         const operate = a.status === '提出済'
                             ? '<button type="button" class="btn btn-sm btn-success" data-acceptance-id="' + a.id
-                                + '" data-month="' + escapeHtml(a.workMonth) + '">検収</button>'
+                                + '" data-month="' + escapeHtml(a.workMonth) + '">' + escapeHtml(portalT('portal.customer.acceptAction')) + '</button>'
                                 + '<button type="button" class="btn btn-sm btn-warning" data-reject-id="' + a.id
-                                + '" data-month="' + escapeHtml(a.workMonth) + '">差戻し</button>' : '';
+                                + '" data-month="' + escapeHtml(a.workMonth) + '">' + escapeHtml(portalT('portal.customer.rejectAction')) + '</button>' : '';
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(a.workMonth) + ' '
                             + escapeHtml(a.contractNo || '')
-                            + ' <span class="portal-badge">' + escapeHtml(a.status) + '</span></div>'
+                            + ' <span class="portal-badge">' + escapeHtml(portalStatusLabel(a.status)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(a.engineerName || '') + ' / '
                             + money(a.amountSnapshot) + '</div>'
-                            + (a.rejectComment ? '<div class="portal-reject-comment">差戻し理由: '
-                                + escapeHtml(a.rejectComment) + '</div>' : '')
+                            + (a.rejectComment ? '<div class="portal-reject-comment">'
+                                + escapeHtml(portalT('portal.customer.rejectReason', a.rejectComment)) + '</div>' : '')
                             + '<div class="portal-row-actions">' + operate + doc + '</div></div>';
                     }).join('');
-                    $('#acceptanceList').html(rows || '<p class="portal-muted">表示できる検収はありません</p>');
+                    $('#acceptanceList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.customer.empty.acceptances')) + '</p>');
                     $('[data-acceptance-id]').on('click', function () {
                         openAcceptanceModal($(this).data('acceptance-id'), $(this).data('month'), 'accept');
                     });
                     $('[data-reject-id]').on('click', function () {
                         openAcceptanceModal($(this).data('reject-id'), $(this).data('month'), 'reject');
                     });
-                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError('読み込みに失敗しました'); });
+                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError(portalT('portal.common.loadFailed')); });
             }
 
             function openAcceptanceModal(id, month, mode) {
                 $('#acceptanceModalError').addClass('d-none');
                 $('#rejectCommentGroup').toggleClass('d-none', mode !== 'reject');
-                $('#acceptanceModalTitle').text('検収 ' + month + '（' + id + '）');
+                $('#acceptanceModalTitle').text(portalT('portal.customer.acceptanceModalTitle', month, id));
                 $('#acceptButton').prop('disabled', mode !== 'accept');
                 $('#rejectButton').prop('disabled', mode !== 'reject');
                 bootstrap.Modal.getOrCreateInstance('#acceptanceModal').show();
@@ -470,7 +551,7 @@
                 $('#rejectButton').off('click').on('click', function () {
                     const comment = $('#rejectComment').val().trim();
                     if (!comment) {
-                        $('#acceptanceModalError').text('差戻し理由を入力してください').removeClass('d-none');
+                        $('#acceptanceModalError').text(portalT('portal.customer.rejectCommentRequired')).removeClass('d-none');
                         return;
                     }
                     submitAcceptance(id, 'reject', comment);
@@ -490,7 +571,7 @@
                         loadAcceptances();
                     })
                     .fail(function (xhr) {
-                        let message = '操作に失敗しました';
+                        let message = portalT('portal.customer.operationFailed');
                         if (xhr.responseJSON && xhr.responseJSON.message) {
                             message = xhr.responseJSON.message;
                         }
@@ -503,23 +584,23 @@
                 $.get('/api/portal/customer/invoices?current=1&size=100').done(function (res) {
                     if (res.code !== 200) { showError(res.message); return; }
                     const rows = (res.data.records || []).map(function (inv) {
-                        const received = inv.receivedConfirmedAt ? '受領確認済み' : '未確認';
+                        const received = portalT(inv.receivedConfirmedAt ? 'portal.customer.invoice.receivedConfirmed' : 'portal.customer.invoice.receivedUnconfirmed');
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(inv.invoiceNo || '')
-                            + ' <span class="portal-badge">' + escapeHtml(inv.status) + '</span></div>'
+                            + ' <span class="portal-badge">' + escapeHtml(portalStatusLabel(inv.status)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(inv.billingMonth || '') + ' / '
                             + money(inv.total) + ' / ' + received + '</div>'
                             + '<div class="portal-row-actions">'
                             + '<a class="btn btn-sm btn-outline-primary" href="/api/portal/customer/invoices/'
-                            + inv.id + '/download" target="_blank" rel="noopener">請求書PDF</a>'
+                            + inv.id + '/download" target="_blank" rel="noopener">' + escapeHtml(portalT('portal.customer.invoicePdf')) + '</a>'
                             + '<button type="button" class="btn btn-sm btn-outline-secondary" data-invoice-id="'
-                            + inv.id + '">受領確認・登録</button></div></div>';
+                            + inv.id + '">' + escapeHtml(portalT('portal.customer.invoice.registerAction')) + '</button></div></div>';
                     }).join('');
-                    $('#invoiceList').html(rows || '<p class="portal-muted">表示できる請求はありません</p>');
+                    $('#invoiceList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.customer.empty.invoices')) + '</p>');
                     $('[data-invoice-id]').on('click', function () {
                         openInvoiceModal($(this).data('invoice-id'));
                     });
-                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError('読み込みに失敗しました'); });
+                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError(portalT('portal.common.loadFailed')); });
             }
 
             function openInvoiceModal(id) {
@@ -527,12 +608,12 @@
                 $.get('/api/portal/customer/invoices/' + id).done(function (res) {
                     if (res.code !== 200) { showError(res.message); return; }
                     const inv = res.data;
-                    $('#invoiceModalTitle').text('請求 ' + (inv.invoiceNo || id));
+                    $('#invoiceModalTitle').text(portalT('portal.customer.invoice.modalTitle', inv.invoiceNo || id));
                     $('#invoiceModalBody').html(
-                        '<dt>請求月</dt><dd>' + escapeHtml(inv.billingMonth || '-') + '</dd>'
-                        + '<dt>合計</dt><dd>' + money(inv.total) + '</dd>'
-                        + '<dt>状態</dt><dd>' + escapeHtml(inv.status) + '</dd>'
-                        + '<dt>支払期日</dt><dd>' + escapeHtml(inv.dueDate || '-') + '</dd>');
+                        '<dt>' + escapeHtml(portalT('portal.customer.invoice.billingMonth')) + '</dt><dd>' + escapeHtml(inv.billingMonth || '-') + '</dd>'
+                        + '<dt>' + escapeHtml(portalT('portal.customer.invoice.total')) + '</dt><dd>' + money(inv.total) + '</dd>'
+                        + '<dt>' + escapeHtml(portalT('portal.customer.invoice.status')) + '</dt><dd>' + escapeHtml(portalStatusLabel(inv.status)) + '</dd>'
+                        + '<dt>' + escapeHtml(portalT('portal.customer.invoice.dueDate')) + '</dt><dd>' + escapeHtml(inv.dueDate || '-') + '</dd>');
                     $('#invoiceReceived').prop('checked', !!inv.receivedConfirmedAt);
                     $('#invoicePaymentDate').val(inv.paymentExpectedDate || '');
                     $('#invoiceInquiry').val(inv.portalInquiry || '');
@@ -560,7 +641,7 @@
                         loadInvoices();
                     })
                     .fail(function (xhr) {
-                        let message = '登録に失敗しました';
+                        let message = portalT('portal.customer.invoice.registerFailed');
                         if (xhr.responseJSON && xhr.responseJSON.message) {
                             message = xhr.responseJSON.message;
                         }
@@ -587,7 +668,7 @@
                 if (value == null) {
                     return '-';
                 }
-                return Number(value).toLocaleString('ja-JP') + ' 円';
+                return portalMoney(value);
             }
 
             function showError(message) {
@@ -611,7 +692,7 @@
                         window.location.href = '/portal/login';
                         return;
                     }
-                    $('#portalHeaderUser').text(res.data.displayName + '（BP）');
+                    $('#portalHeaderUser').text(res.data.displayName + portalT('portal.orgType.bp'));
                     if (res.data.termsPending) {
                         window.location.href = '/portal/terms';
                     }
@@ -657,46 +738,47 @@
                     const rows = (res.data.records || []).map(function (p) {
                         const confirmBtn = (!p.receivedConfirmedAt && p.status === '未払')
                             ? '<button type="button" class="btn btn-sm btn-outline-success" data-confirm-id="'
-                                + p.id + '">受領確認</button>' : '';
+                                + p.id + '">' + escapeHtml(portalT('portal.bp.payment.confirmReceipt')) + '</button>' : '';
                         const submitBtn = '<button type="button" class="btn btn-sm btn-outline-primary" data-submit-id="'
-                            + p.id + '" data-title="' + escapeHtml(p.workMonth || '') + '">提出</button>';
+                            + p.id + '" data-title="' + escapeHtml(p.workMonth || '') + '">' + escapeHtml(portalT('portal.bp.payment.submit')) + '</button>';
                         const paid = p.status === '支払済'
-                            ? '<span class="portal-badge">支払済 ' + escapeHtml(p.paidDate || '') + '</span>'
-                            : '<span class="portal-badge">' + escapeHtml(p.status || '') + '</span>';
+                            ? '<span class="portal-badge">' + escapeHtml(portalT('portal.bp.payment.paidOn', p.paidDate || '')) + '</span>'
+                            : '<span class="portal-badge">' + escapeHtml(portalStatusLabel(p.status)) + '</span>';
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(p.workMonth || '-') + ' ' + paid + '</div>'
-                            + '<div class="portal-muted">工数: ' + escapeHtml(p.actualHours == null ? '-' : p.actualHours) + 'h'
-                            + ' / 金額: ' + money(p.amount) + '</div>'
-                            + '<div class="portal-muted">支払予定: ' + escapeHtml(p.paymentScheduleDate || '未確定')
-                            + ' / 提出物: ' + p.submissionCount + '件</div>'
+                            + '<div class="portal-muted">' + escapeHtml(portalT('portal.bp.payment.hours', p.actualHours == null ? '-' : p.actualHours))
+                            + ' / ' + escapeHtml(portalT('portal.bp.payment.amount', money(p.amount))) + '</div>'
+                            + '<div class="portal-muted">' + escapeHtml(portalT('portal.bp.payment.schedule',
+                                p.paymentScheduleDate || portalT('portal.bp.payment.scheduleUndecided')))
+                            + ' / ' + escapeHtml(portalT('portal.bp.payment.submissions', p.submissionCount)) + '</div>'
                             + '<div class="portal-row-actions">' + confirmBtn + submitBtn + '</div></div>';
                     }).join('');
-                    $('#paymentList').html(rows || '<p class="portal-muted">表示できる発注はありません</p>');
+                    $('#paymentList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.bp.payment.empty')) + '</p>');
                     $('[data-confirm-id]').on('click', function () {
                         confirmReceipt($(this).data('confirm-id'));
                     });
                     $('[data-submit-id]').on('click', function () {
                         openSubmissionModal($(this).data('submit-id'), $(this).data('title'));
                     });
-                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError('読み込みに失敗しました'); });
+                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError(portalT('portal.common.loadFailed')); });
             }
 
             function confirmReceipt(id) {
                 self.request({url: '/api/portal/bp/payments/' + id + '/confirm-receipt', method: 'POST'})
                     .done(function (res) {
                         if (res.code !== 200) { showError(res.message); return; }
-                        showSuccess('受領確認しました');
+                        showSuccess(portalT('portal.bp.payment.confirmed'));
                         loadPayments();
                     })
                     .fail(function (xhr) {
                         showError(xhr.responseJSON && xhr.responseJSON.message
-                            ? xhr.responseJSON.message : '受領確認に失敗しました');
+                            ? xhr.responseJSON.message : portalT('portal.bp.payment.confirmFailed'));
                     });
             }
 
             function openSubmissionModal(id, title) {
                 $('#submissionModalError').addClass('d-none');
-                $('#submissionModalTitle').text('提出 ' + title);
+                $('#submissionModalTitle').text(portalT('portal.bp.submission.title', title));
                 $('#submissionFile').val('');
                 loadSubmissions(id);
                 bootstrap.Modal.getOrCreateInstance('#submissionModal').show();
@@ -716,14 +798,14 @@
                             + '<div class="portal-row-title">' + escapeHtml(s.originalName || s.title || '') + '</div>'
                             + '<div class="portal-row-actions">' + dl + '</div></div>';
                     }).join('');
-                    $('#submissionList').html(rows || '<p class="portal-muted">提出物はありません</p>');
-                }).fail(function () { showError('提出物の読み込みに失敗しました'); });
+                    $('#submissionList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.bp.submission.empty')) + '</p>');
+                }).fail(function () { showError(portalT('portal.bp.submission.loadFailed')); });
             }
 
             function uploadSubmission(id) {
                 const fileInput = $('#submissionFile')[0];
                 if (!fileInput.files || !fileInput.files[0]) {
-                    $('#submissionModalError').text('ファイルを選択してください').removeClass('d-none');
+                    $('#submissionModalError').text(portalT('portal.bp.submission.selectFile')).removeClass('d-none');
                     return;
                 }
                 const formData = new FormData();
@@ -744,7 +826,7 @@
                     loadSubmissions(id);
                     loadPayments();
                 }).fail(function (xhr) {
-                    let message = '提出に失敗しました';
+                    let message = portalT('portal.bp.submission.failed');
                     if (xhr.responseJSON && xhr.responseJSON.message) {
                         message = xhr.responseJSON.message;
                     }
@@ -759,25 +841,25 @@
                     const rows = (res.data.records || []).map(function (a) {
                         const edit = (a.status === '未確認' || a.status === '却下')
                             ? '<button type="button" class="btn btn-sm btn-outline-secondary" data-edit-id="' + a.id
-                                + '">編集</button>' : '';
+                                + '">' + escapeHtml(portalT('portal.bp.availability.edit')) + '</button>' : '';
                         const stop = a.status === '提案可能'
                             ? '<button type="button" class="btn btn-sm btn-outline-danger" data-stop-id="' + a.id
-                                + '">停止</button>' : '';
+                                + '">' + escapeHtml(portalT('portal.bp.availability.stop')) + '</button>' : '';
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(a.initialName)
                             + ' <span class="portal-badge">' + escapeHtml(a.status) + '</span></div>'
-                            + '<div class="portal-muted">' + escapeHtml(a.skillsJson || '')
+                            + '<div class="portal-muted">' + escapeHtml(formatPortalSkills(a.skillsJson))
                             + ' / ' + money(a.unitPrice) + '</div>'
                             + '<div class="portal-row-actions">' + edit + stop + '</div></div>';
                     }).join('');
-                    $('#availabilityList').html(rows || '<p class="portal-muted">登録した空き要員はありません</p>');
+                    $('#availabilityList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('portal.bp.availability.empty')) + '</p>');
                     $('[data-edit-id]').on('click', function () {
                         openAvailabilityModal($(this).data('edit-id'));
                     });
                     $('[data-stop-id]').on('click', function () {
                         stopAvailability($(this).data('stop-id'));
                     });
-                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError('読み込みに失敗しました'); });
+                }).fail(function (xhr) { if (!self.handleTermsRequired(xhr)) showError(portalT('portal.common.loadFailed')); });
             }
 
             $('#availabilityAddButton').on('click', function () {
@@ -786,7 +868,7 @@
 
             function openAvailabilityModal(id) {
                 $('#availabilityModalError').addClass('d-none');
-                $('#availabilityModalTitle').text(id ? '空き要員を編集' : '空き要員を登録');
+                $('#availabilityModalTitle').text(portalT(id ? 'portal.bp.availability.editTitle' : 'portal.bp.availability.add'));
                 $('#avName').val('');
                 $('#avSkills').val('');
                 $('#avUnitPrice').val('');
@@ -821,6 +903,12 @@
                     experienceYears: $('#avExperience').val() ? Number($('#avExperience').val()) : null,
                     remarks: $('#avRemarks').val().trim() || null
                 };
+                if ((payload.unitPrice != null && (!Number.isInteger(payload.unitPrice) || payload.unitPrice < 0))
+                        || (payload.experienceYears != null
+                            && (!Number.isInteger(payload.experienceYears) || payload.experienceYears < 0))) {
+                    $('#availabilityModalError').text(portalT('portal.bp.availability.negativeNotAllowed')).removeClass('d-none');
+                    return;
+                }
                 const url = id ? '/api/portal/bp/availabilities/' + id : '/api/portal/bp/availabilities';
                 const method = id ? 'PUT' : 'POST';
                 self.request({url: url, method: method, contentType: 'application/json', data: JSON.stringify(payload)})
@@ -834,7 +922,7 @@
                     })
                     .fail(function (xhr) {
                         $('#availabilityModalError').text(
-                            xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : '保存に失敗しました'
+                            xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : portalT('portal.bp.availability.saveFailed')
                         ).removeClass('d-none');
                     });
             }
@@ -843,12 +931,12 @@
                 self.request({url: '/api/portal/bp/availabilities/' + id + '/stop', method: 'POST'})
                     .done(function (res) {
                         if (res.code !== 200) { showError(res.message); return; }
-                        showSuccess('停止しました');
+                        showSuccess(portalT('portal.bp.availability.stopped'));
                         loadAvailabilities();
                     })
                     .fail(function (xhr) {
                         showError(xhr.responseJSON && xhr.responseJSON.message
-                            ? xhr.responseJSON.message : '停止に失敗しました');
+                            ? xhr.responseJSON.message : portalT('portal.bp.availability.stopFailed'));
                     });
             }
 
@@ -859,15 +947,15 @@
                     const rows = (res.data || []).map(function (b) {
                         return '<div class="portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(b.maskedLabel || '')
-                            + ' <span class="portal-badge">' + escapeHtml(b.approvalStatus || '') + '</span></div>'
+                            + ' <span class="portal-badge">' + escapeHtml(portalApprovalLabel(b.approvalStatus)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(b.bankName || '') + ' '
                             + escapeHtml(b.branchName || '') + ' / ' + escapeHtml(b.accountHolder || '') + '</div>'
                             + '</div>';
                     }).join('');
                     $('#bankAccountList').html(rows
-                        ? '<h3 class="portal-list-heading">登録済み口座</h3>' + rows
-                        : '<p class="portal-muted">登録済み口座はありません</p>');
-                }).fail(function () { showError('口座の読み込みに失敗しました'); });
+                        ? '<h3 class="portal-list-heading">' + escapeHtml(portalT('portal.bp.bank.registered')) + '</h3>' + rows
+                        : '<p class="portal-muted">' + escapeHtml(portalT('portal.bp.bank.empty')) + '</p>');
+                }).fail(function () { showError(portalT('portal.bp.bank.loadFailed')); });
             }
 
             $('#bankAccountForm').on('submit', function (event) {
@@ -880,20 +968,20 @@
                     accountHolder: $('#accountHolder').val().trim()
                 };
                 if (!payload.bankName || !payload.branchName || !payload.accountNumber || !payload.accountHolder) {
-                    showError('すべての項目を入力してください');
+                    showError(portalT('portal.bp.bank.allRequired'));
                     return;
                 }
                 self.request({url: '/api/portal/bp/bank-accounts', method: 'POST',
                         contentType: 'application/json', data: JSON.stringify(payload)})
                     .done(function (res) {
                         if (res.code !== 200) { showError(res.message); return; }
-                        showSuccess('口座変更を申請しました。内部承認後に反映されます。');
+                        showSuccess(portalT('portal.bp.bank.applied'));
                         $('#bankAccountForm')[0].reset();
                         loadBankAccounts();
                     })
                     .fail(function (xhr) {
                         showError(xhr.responseJSON && xhr.responseJSON.message
-                            ? xhr.responseJSON.message : '申請に失敗しました');
+                            ? xhr.responseJSON.message : portalT('portal.bp.bank.applyFailed'));
                     });
             });
 

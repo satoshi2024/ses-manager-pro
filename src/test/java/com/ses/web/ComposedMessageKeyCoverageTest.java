@@ -366,7 +366,7 @@ class ComposedMessageKeyCoverageTest {
         registry.put("my-expenses.js|my.expense.status.", Entry.fallback(statusFallback));
         registry.put("my-payroll.js|my.payroll.calcStatus.", Entry.fallback("freeeの計算状態のcodeへfallbackする"));
         registry.put("my-payroll.js|my.payroll.category.", Entry.fallback("給与明細の区分のcodeへfallbackする"));
-        registry.put("my-profile.js|my.changeRequest.type.", Entry.fallback("申請種別のcodeへfallbackする"));
+        registry.put("payroll.js|payroll.category.", Entry.fallback("給与明細の区分のcodeへfallbackする"));
         registry.put("my-profile.js|my.changeRequest.career.", Entry.fallbackTo("入力欄のplaceholder文言へfallbackする",
                 "ph"));
         registry.put("my-timesheet.js|workRecord.status.", Entry.fallback(statusFallback));

@@ -51,7 +51,13 @@ const ContractCompliance = (function () {
 
         const contractNo = detail.contractNo != null ? detail.contractNo : ('C-' + detail.contractId);
         $('#cd-contractNo').text(contractNo);
-        $('#cd-contractType').text(detail.contractType || '');
+        // 契約形態の表示名は表示言語に合わせる（判定ロジックはDB格納値のまま使う。#432）
+        const contractTypeLabels = {
+            '請負': SES.i18n.t('contract.contractType.contract', '請負'),
+            '準委任': SES.i18n.t('contract.contractType.quasiMandate', '準委任'),
+            '派遣': SES.i18n.t('contract.contractType.dispatch', '派遣')
+        };
+        $('#cd-contractType').text(contractTypeLabels[detail.contractType] || detail.contractType || '');
         $('#cd-subtitle').text([detail.customerName, detail.projectName, detail.engineerName]
             .filter(v => v != null && v !== '').join(' / '));
 
@@ -137,6 +143,7 @@ const ContractCompliance = (function () {
         ACKNOWLEDGED: { label: '確認済', cls: 'status-warning' },
         IN_PROGRESS: { label: '対応中', cls: 'status-warning' },
         RESOLVED: { label: '解決済', cls: 'status-success' },
+        EXCEPTION_APPROVED: { label: SES.i18n.t('compliance.status.exceptionApproved', '例外承認'), cls: 'status-info' },
         WAIVED: { label: '免除', cls: 'status-secondary' }
     };
 

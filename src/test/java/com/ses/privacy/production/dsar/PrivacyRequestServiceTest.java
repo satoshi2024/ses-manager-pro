@@ -704,6 +704,28 @@ class PrivacyRequestServiceTest {
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
     }
 
+    @Test
+    void 再申立は受付番号で元caseを指定でき詳細にも受付番号が出る() {
+        PrivacyDsarViews.Transition original = service.intake(intake("T-REOPEN-NO-1", null));
+        service.cancel(original.requestId(), new PrivacyDsarCommands.Closure(0L, "WITHDRAWN", null));
+
+        long reopened = service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", null,
+                "T-REOPEN-NO-2", null, original.requestNo().toLowerCase(java.util.Locale.ROOT))).requestId();
+        assertThat(requestMapper.selectById(reopened).getReopenOfRequestId()).isEqualTo(original.requestId());
+        assertThat(service.detail(reopened).reopenOfRequestNo()).isEqualTo(original.requestNo());
+        assertThat(service.detail(reopened).reopenOfRequestId()).isEqualTo(original.requestId());
+
+        // 存在しない受付番号・書式違反・IDと受付番号の不一致は受け付けない
+        assertThatThrownBy(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", null,
+                "T-REOPEN-NO-3", null, "DSAR-00000000-NONE")))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+        assertInvalid(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", null,
+                "T-REOPEN-NO-4", null, "not-a-request-no")));
+        assertThatThrownBy(() -> service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", null,
+                "T-REOPEN-NO-5", reopened, original.requestNo())))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+    }
+
     // ---------------------------------------------------------------- tenant・一覧・入口
 
     @Test

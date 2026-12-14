@@ -41,6 +41,9 @@ public interface AcceptanceService extends IService<Acceptance> {
     /** 検収書原本をscopeチェック付きで開く（download）。 */
     java.io.InputStream downloadDocument(Long acceptanceId);
 
+    /** 検収書download時のファイル名（元拡張子付き）。 */
+    String downloadDocumentFileName(Long acceptanceId);
+
     /** 検収が現在のscopeで参照可能か検証する（404秘匿）。 */
     void assertAllowedAcceptance(Long acceptanceId);
 

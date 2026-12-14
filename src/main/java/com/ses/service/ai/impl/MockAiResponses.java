@@ -8,8 +8,13 @@ import com.ses.service.ai.copilot.summary.CopilotSummaryPromptTemplate;
 public final class MockAiResponses {
 
     public static final String COPILOT_RESPONSE_VERSION = CopilotSummaryPromptTemplate.MOCK_RESPONSE_VERSION;
+    public static final String MOCK_UNAVAILABLE_PREFIX = "【モック応答】現在、外部AI連携は無効";
 
     private MockAiResponses() {
+    }
+
+    public static boolean isMockUnavailableMessage(String text) {
+        return text != null && text.startsWith(MOCK_UNAVAILABLE_PREFIX);
     }
 
     public static String generate(String prompt) {
@@ -22,10 +27,12 @@ public final class MockAiResponses {
                     }
                     """.formatted(claimKeysJson);
         }
-        if (prompt != null && (prompt.contains("提案メール") || prompt.contains("[TASK:PROPOSAL_DRAFT]"))) {
+        // 提案ドラフトはtask markerでのみ判定する。チャット本文に「提案メール」と
+        // 書かれただけで架空のJSONドラフトを返さない（#442）。
+        if (prompt != null && prompt.contains("[TASK:PROPOSAL_DRAFT]")) {
             return """
                     {
-                      "emailText": "この度はお世話になります。株式会社SESの営業担当です。貴社の「Webシステム開発」案件につきまして、弊社の優秀なエンジニア（Y.T）をご提案させていただきます。",
+                      "emailText": "【モック応答】この度はお世話になります。株式会社SESの営業担当です。貴社の「Webシステム開発」案件につきまして、弊社の優秀なエンジニア（Y.T）をご提案させていただきます。",
                       "matchReason": "JavaおよびSpring BootでのAPI開発経験が豊富であり、貴社案件の要件に合致しています。",
                       "sellingPoints": "コミュニケーション能力が高く、チーム開発でのリーダー経験もあります。",
                       "matchScore": 85,
@@ -35,32 +42,21 @@ public final class MockAiResponses {
                     }
                     """;
         }
-        return """
-            {
-              "engineer": {
-                "fullName": "山田 太郎",
-                "fullNameKana": "ヤマダ タロウ",
-                "gender": "男性",
-                "birthDate": "1990-01-01",
-                "nationality": "日本",
-                "japaneseLevel": "ネイティブ",
-                "experienceYears": 5,
-                "expectedUnitPrice": 700000,
-                "resumeSummary": "JavaおよびSpring Bootを中心としたバックエンド開発経験5年。"
-              },
-              "skills": [
-                {"name": "Java", "proficiency": "上級", "experienceYears": 5}
-              ],
-              "careers": [],
-              "warnings": [],
-              "reason": "必須スキルと単価が適合しています。",
-              "sellingPoints": "即戦力として期待できます。",
-              "score": 80,
-              "emailText": "ご提案申し上げます。",
-              "matchReason": "スキルが適合しています。",
-              "matchScore": 80
-            }
-            """;
+        // 取込タスク（[TASK:INGEST]）では架空要員データを返さず空の構造化JSONを返す（#442）。
+        if (prompt != null && prompt.contains("[TASK:INGEST]")) {
+            return """
+                    {
+                      "engineer": {},
+                      "skills": [],
+                      "careers": [],
+                      "warnings": ["外部AI連携が無効（モックモード）のため解析結果は空です。"]
+                    }
+                    """;
+        }
+        // 通常チャット等では架空要員の固定JSONを返さず、モックである旨を明示する（#442）。
+        return MOCK_UNAVAILABLE_PREFIX + "（モックモード）のため、実際のAI回答は生成されません。"
+                + "架空の要員・案件データは表示しません。AIプロバイダー設定（AI_PROVIDER）と"
+                + "外部送信設定をご確認ください。";
     }
 
     private static String extractCopilotClaimKeysJson(String prompt) {

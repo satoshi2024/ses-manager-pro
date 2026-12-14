@@ -126,6 +126,33 @@ class PayrollJsDisconnectTest {
             """);
     }
 
+    @Test
+    @DisplayName("misconfigured_hidesConnectButton")
+    void misconfigured_hidesConnectButton() throws Exception {
+        String js = Files.readString(PAYROLL_JS);
+        int start = js.indexOf("status.status === 'MISCONFIGURED'");
+        assertTrue(start >= 0, "MISCONFIGURED分岐が存在すること");
+        int end = js.indexOf("} else {", start);
+        assertTrue(end > start, "MISCONFIGURED分岐の終端が読めること");
+        String branch = js.substring(start, end);
+        assertFalse(branch.contains("setBtnVisible(connectBtn, true)"),
+                "設定不備では接続ボタンを表示しないこと: " + branch);
+        assertFalse(branch.contains("setBtnVisible(reconnectBtn, true)"),
+                "設定不備では再接続ボタンも表示しないこと: " + branch);
+    }
+
+    @Test
+    @DisplayName("statementDetailTitleIsNotDoubleEscaped")
+    void statementDetailTitleIsNotDoubleEscaped() throws Exception {
+        String js = Files.readString(PAYROLL_JS);
+        int start = js.indexOf("statementDetailModalLabel");
+        assertTrue(start >= 0, "明細モーダル見出しの設定が存在すること");
+        String around = js.substring(start, Math.min(js.length(), start + 300));
+        assertTrue(around.contains(".text("), "見出しは text() で入れること: " + around);
+        assertFalse(around.contains("esc(s.engineerName)"),
+                "text() に escape 済み氏名を渡さないこと（二重エスケープ）: " + around);
+    }
+
     private void runNodeScript(String script) throws IOException, InterruptedException {
         if ("true".equals(System.getenv("CI"))) {
             assertTrue(nodeAvailable(), "CI環境では Node.js が必須です");

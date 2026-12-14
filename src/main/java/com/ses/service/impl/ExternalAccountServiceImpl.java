@@ -353,6 +353,22 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
     }
 
     @Override
+    public List<ExternalAccountReference> getActiveAccountsForSelfEngineer(Long engineerId) {
+        // #503: 本人scopeは連携済み engineerId そのもの。組織所属から法人を一意に決められない
+        // 要員でも403にせず、tenant照合と要員の同tenant確認だけを行って本人の行だけを返す。
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        String securityTenantId = legalEntityContextService.requireTenantId();
+        if (!tenantId.equals(securityTenantId)) {
+            throw BusinessException.of(403, "TENANT_CONTEXT_MISMATCH");
+        }
+        Engineer engineer = engineerId == null ? null : engineerMapper.selectByIdForTenant(engineerId, tenantId);
+        if (engineer == null) {
+            throw BusinessException.of(403, "error.my.notLinked");
+        }
+        return externalAccountReferenceMapper.selectActiveForSelfEngineer(tenantId, engineerId);
+    }
+
+    @Override
     public List<ExternalAccountReference> getUnrevokedAccountsForEngineer(String tenantId, Long engineerId) {
         if (!AccountingTenantContextHolder.requireTenantContext().equals(tenantId)) {
             throw BusinessException.of(403, "TENANT_CONTEXT_MISMATCH");

@@ -29,14 +29,14 @@ $(function () {
             method: 'GET',
             success: function (res) {
                 if (res.code !== 200) {
-                    showError(res.message || 'エラー');
+                    showError(res.message || t('js.common.error_fetch', 'エラー'));
                     return;
                 }
                 currentData = res.data || {};
                 render();
             },
             error: function (xhr) {
-                showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || 'エラー');
+                showError((xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || t('js.common.error_fetch', 'エラー'));
             }
         });
     }
@@ -74,7 +74,7 @@ $(function () {
             html += '<td>' +
                 'D ' + fmt(cell.demandFte) + '<br>' +
                 'S ' + fmt(cell.supplyFte) + '<br>' +
-                '差 ' + fmt(cell.shortfall) + ' / 余 ' + fmt(cell.surplus) +
+                t('staffing.heatmap.gap', '差') + ' ' + fmt(cell.shortfall) + ' / ' + t('staffing.heatmap.surplus', '余') + ' ' + fmt(cell.surplus) +
                 (cell.benchCost != null ? '<br>BC ¥' + fmtMoney(cell.benchCost) : '') +
                 '</td>';
         });
@@ -89,11 +89,11 @@ $(function () {
         if (cell.shortfall && Number(cell.shortfall) > 0) {
             const group = groupOf(cell, dimension);
             html += '<span class="cell-shortfall" data-dim="' + dimension + '" data-month="' + cell.month
-                + '" data-group="' + encodeURIComponent(group) + '">不足 ' + fmt(cell.shortfall) + '</span>';
+                + '" data-group="' + encodeURIComponent(group) + '">' + t('staffing.heatmap.shortfall', '不足') + ' ' + fmt(cell.shortfall) + '</span>';
         } else {
-            html += '差 ' + fmt(cell.shortfall);
+            html += t('staffing.heatmap.gap', '差') + ' ' + fmt(cell.shortfall);
         }
-        html += ' / 余 ' + fmt(cell.surplus);
+        html += ' / ' + t('staffing.heatmap.surplus', '余') + ' ' + fmt(cell.surplus);
         if (cell.benchCost != null) {
             html += '<br><span class="text-muted">BC ¥' + fmtMoney(cell.benchCost) + '</span>';
         }

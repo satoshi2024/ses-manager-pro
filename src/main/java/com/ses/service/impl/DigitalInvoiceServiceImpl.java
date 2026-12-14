@@ -253,13 +253,26 @@ public class DigitalInvoiceServiceImpl extends ServiceImpl<DigitalInvoiceMapper,
         }
     }
 
+    private static final Set<String> INBOUND_STATUSES =
+            Set.of("PENDING_REVIEW", "ACCEPTED", "REJECTED_AUTO", "REJECTED_MANUAL");
+
     @Override
     public com.baomidou.mybatisplus.extension.plugins.pagination.Page<DigitalInvoice> searchInboundInvoices(long current, long size) {
+        return searchInboundInvoices(current, size, null);
+    }
+
+    @Override
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<DigitalInvoice> searchInboundInvoices(
+            long current, long size, String status) {
+        if (status != null && !status.isBlank() && !INBOUND_STATUSES.contains(status)) {
+            throw BusinessException.of(400, "error.invoice.inboundStatusInvalid");
+        }
         InvoiceScope scope = currentScope();
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<DigitalInvoice> requested =
                 com.ses.common.util.PageUtils.safePage(current, size);
         LambdaQueryWrapper<DigitalInvoice> query = scopedInvoiceQuery(scope)
                 .eq(DigitalInvoice::getDirection, "RECEIVE")
+                .eq(status != null && !status.isBlank(), DigitalInvoice::getStatus, status)
                 .orderByDesc(DigitalInvoice::getReceivedAt);
         if (!dataScopeService.isScoped() || "管理者".equals(SecurityUtils.currentRole())) {
             return page(requested, query);
@@ -274,6 +287,46 @@ public class DigitalInvoiceServiceImpl extends ServiceImpl<DigitalInvoiceMapper,
         requested.setTotal(visible.size());
         requested.setRecords(from >= to ? Collections.emptyList() : visible.subList((int) from, (int) to));
         return requested;
+    }
+
+    @Override
+    public com.ses.dto.invoice.InboundInvoiceDetailDto getInboundDetail(Long digitalInvoiceId) {
+        assertInboundAccessAllowed(digitalInvoiceId);
+        DigitalInvoice di = getScopedById(digitalInvoiceId);
+        if (di == null || !"RECEIVE".equals(di.getDirection())) {
+            throw BusinessException.of(404, "error.invoice.notFound");
+        }
+        String supplierName = null;
+        BigDecimal amount = null;
+        LocalDate issueDate = null;
+        if (di.getXmlDocumentId() != null) {
+            try (java.io.InputStream is = documentService.download(di.getXmlDocumentId(), null)) {
+                String xml = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                org.w3c.dom.Document doc = renderer.parseSecurely(xml);
+                supplierName = firstNestedText(doc, "AccountingSupplierParty", "Name");
+                if (supplierName == null || supplierName.isBlank()) {
+                    supplierName = firstNestedText(doc, "AccountingSupplierParty", "RegistrationName");
+                }
+                amount = parseDecimal(firstText(doc, "TaxInclusiveAmount"));
+                issueDate = parseDate(firstText(doc, "IssueDate"));
+            } catch (Exception e) {
+                // XMLが未スキャン(403)や破損していても、受信請求書の基本詳細は返却する。
+                log.warn("受信詳細のXML読取をスキップ: digitalInvoiceId={} exceptionClass={}",
+                        digitalInvoiceId, LogRedaction.exceptionType(e));
+            }
+        }
+        return com.ses.dto.invoice.InboundInvoiceDetailDto.builder()
+                .id(di.getId())
+                .invoiceNumber(di.getMessageId())
+                .providerMessageId(di.getProviderMessageId())
+                .receivedAt(di.getReceivedAt())
+                .status(di.getStatus())
+                .matchStatus(di.getMatchStatus())
+                .supplierName(supplierName == null ? null : supplierName.trim())
+                .amount(amount)
+                .issueDate(issueDate)
+                .xmlAvailable(di.getXmlDocumentId() != null)
+                .build();
     }
 
     @Override

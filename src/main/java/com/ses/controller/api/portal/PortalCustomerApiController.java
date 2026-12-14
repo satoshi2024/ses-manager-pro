@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 
 /**
  * 顧客ポータルAPI（/api/portal/customer/**。R2）。
@@ -72,7 +71,7 @@ public class PortalCustomerApiController {
     @GetMapping("/quotations/{id}/download")
     public ResponseEntity<byte[]> quotationPdf(@PathVariable Long id, jakarta.servlet.http.HttpServletRequest request) {
         audit("DOWNLOAD_QUOTATION", "QUOTATION", id, request);
-        byte[] bytes = customerService.quotationPdf(id, customerId(), Locale.getDefault());
+        byte[] bytes = customerService.quotationPdf(id, customerId(), org.springframework.context.i18n.LocaleContextHolder.getLocale());
         return pdfResponse(bytes, "見積書_" + id + ".pdf");
     }
 
@@ -173,7 +172,7 @@ public class PortalCustomerApiController {
     @GetMapping("/invoices/{id}/download")
     public ResponseEntity<byte[]> invoicePdf(@PathVariable Long id, jakarta.servlet.http.HttpServletRequest request) {
         audit("DOWNLOAD_INVOICE", "INVOICE", id, request);
-        byte[] bytes = customerService.invoicePdf(id, customerId(), Locale.getDefault());
+        byte[] bytes = customerService.invoicePdf(id, customerId(), org.springframework.context.i18n.LocaleContextHolder.getLocale());
         return pdfResponse(bytes, "請求書_" + id + ".pdf");
     }
 

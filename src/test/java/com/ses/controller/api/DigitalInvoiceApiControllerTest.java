@@ -76,9 +76,13 @@ class DigitalInvoiceApiControllerTest {
     @MockitoBean
     private DocumentService documentService;
 
+    @MockitoBean
+    private com.ses.service.invoice.provider.DigitalInvoiceProvider digitalInvoiceProvider;
+
     @BeforeEach
     void tenant付き認証主体を設定する() {
         TenantTestSecurity.bind("default");
+        org.mockito.Mockito.when(digitalInvoiceProvider.isConfigured()).thenReturn(true);
         TenantTestSecurity.ensureLegalEntity(jdbcTemplate, 1L);
     }
 
@@ -99,6 +103,25 @@ class DigitalInvoiceApiControllerTest {
                 .andExpect(jsonPath("$.data.canSend", is(true)))
                 .andExpect(jsonPath("$.data.deliveryPreference", is("PEPPOL")))
                 .andExpect(jsonPath("$.data.peppolStatus", is("VERIFIED")));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void プロバイダ未設定時は検証済みでもプレビュー送信不可でdispatchも503() throws Exception {
+        org.mockito.Mockito.when(digitalInvoiceProvider.isConfigured()).thenReturn(false);
+        Customer c = customer("Test Co None", "PEPPOL");
+        verifiedParticipant(c, "test-id-none");
+        Invoice inv = invoice(c, "INV-NONE");
+
+        mockMvc.perform(get("/api/digital-invoices/preview/" + inv.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.canSend", is(false)))
+                .andExpect(jsonPath("$.data.peppolStatus", is("PROVIDER_NOT_CONFIGURED")))
+                .andExpect(jsonPath("$.data.reasonKey", is("error.digitalInvoice.providerNotConfigured")));
+
+        mockMvc.perform(post("/api/digital-invoices/dispatch/" + inv.getId()).with(csrf()))
+                .andExpect(status().isServiceUnavailable());
+        verify(deliveryDispatcher, never()).dispatch(anyLong(), anyLong(), anyString());
     }
 
     @Test

@@ -52,15 +52,19 @@ public interface SurveyService {
                        List<QuestionDef> questions, Integer version) {
     }
 
+    /** answered は本人一覧（myActiveCampaigns）でのみ意味を持つ（#498。管理用一覧では false）。 */
     record CampaignDto(Long id, Long templateId, String title, LocalDate periodFrom, LocalDate periodTo,
-                       String status, Integer templateVersion) {
+                       String status, Integer templateVersion, boolean answered) {
     }
 
+    /** comments は質問キー→既存コメント本文（#496。再表示時の復元用。未入力の質問は含めない）。 */
     record MyCampaignDetail(Long campaignId, String title, LocalDate periodFrom, LocalDate periodTo,
                             List<QuestionDef> questions, Map<String, Integer> answers,
+                            Map<String, String> comments,
                             Integer templateVersion, boolean consentFlag) {
     }
 
+    /** comment が null は「未送信」（既存コメントを保持）、空文字は「明示クリア」（#496）。 */
     record AnswerInput(String questionKey, Integer answerValue, String comment, String commentVisibility) {
     }
 

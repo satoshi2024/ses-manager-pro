@@ -2,6 +2,7 @@ package com.ses.service.billing;
 
 import com.ses.dto.reconciliation.PendingDepositDto;
 import com.ses.dto.reconciliation.ReconciliationFetchResultDto;
+import com.ses.dto.reconciliation.ReconciliationInvoiceOptionDto;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -23,6 +24,9 @@ public interface PaymentReconciliationService {
 
     /** 未消込の入金一覧を、突合候補（信頼度順）付きで返す。 */
     List<PendingDepositDto> listPending();
+
+    /** 手動消込の選択肢。入金済・残高0を除いた未回収請求書だけを返す（#422）。 */
+    List<ReconciliationInvoiceOptionDto> listInvoiceOptions();
 
     /** 入金を指定の請求書へ手動で消込確定する（候補提示からの選択・保留の手動割当の両方に使用）。 */
     void apply(Long depositId, Long invoiceId);

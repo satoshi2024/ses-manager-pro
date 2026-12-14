@@ -229,6 +229,34 @@ public class LeaveServiceImpl implements LeaveService {
                 Map.of("beforeStatus", leave.getStatus(), "afterStatus", APPROVED), null);
     }
 
+    /** 申請中・差戻しの本人取下げ。承認済は取消申請（cancel）の経路を使う（#483）。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void withdraw(Long leaveId, String comment) {
+        LeaveRequest leave = requireLeave(leaveId);
+        if (!leave.getEngineerId().equals(currentEngineerId())) {
+            throw BusinessException.of(403, "error.leave.roleDenied");
+        }
+        if (!APPLIED.equals(leave.getStatus()) && !RETURNED.equals(leave.getStatus())) {
+            throw BusinessException.of(400, "error.leave.notWithdrawable");
+        }
+        if (comment != null && comment.trim().length() > 500) {
+            throw BusinessException.of(400, "error.leave.commentTooLong");
+        }
+        if (leave.getApprovalRequestId() == null) {
+            throw BusinessException.of(400, "error.leave.notWithdrawable");
+        }
+        ApprovalRequest approval = approvalRequestMapper.selectByIdAndTenant(leave.getApprovalRequestId(),
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+        if (approval == null || TERMINAL_APPROVAL.contains(approval.getStatus())
+                || "approved".equals(approval.getStatus()) || "conflict".equals(approval.getStatus())) {
+            throw BusinessException.of(400, "error.leave.notWithdrawable");
+        }
+        // engine側でも申請者本人・終端状態を再検証し、履歴へWITHDRAWを記録する。
+        approvalEngineService.withdraw(approval.getId(), SecurityUtils.currentUserId(),
+                comment == null || comment.isBlank() ? null : comment.trim());
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public LeaveLedger grant(LeaveGrantRequest request) {
@@ -285,6 +313,17 @@ public class LeaveServiceImpl implements LeaveService {
     @Transactional(readOnly = true)
     public List<LeaveBalanceDto> balance(Long engineerId) {
         assertBalanceViewable(engineerId);
+        return balanceFor(engineerId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LeaveBalanceDto> myBalance() {
+        // 本人scope: 他人のengineerIdを指定する経路を作らない（#481）。
+        return balanceFor(currentEngineerId());
+    }
+
+    private List<LeaveBalanceDto> balanceFor(Long engineerId) {
         String mode = systemConfigService.getString("leave.balance.source", null);
         if (mode == null || mode.isBlank()) {
             throw BusinessException.of(400, "error.leave.balanceUnknown");
@@ -347,12 +386,16 @@ public class LeaveServiceImpl implements LeaveService {
     }
 
     private void validate(LeaveApplyRequest request) {
-        if (request == null || request.getStartDate() == null || request.getEndDate() == null
+        if (request == null || request.getStartDate() == null
                 || request.getLeaveType() == null || !LEAVE_TYPES.contains(request.getLeaveType())) {
             throw BusinessException.of(400, "error.leave.invalidType");
         }
+        // 終了日は任意入力のため、未入力は開始日と同日（1日申請）として扱う（#482）。
+        if (request.getEndDate() == null) {
+            request.setEndDate(request.getStartDate());
+        }
         if (request.getEndDate().isBefore(request.getStartDate())) {
-            throw BusinessException.of(400, "error.leave.invalidPeriod");
+            throw BusinessException.of(400, "error.leave.endBeforeStart");
         }
         String allocation = LeaveMinutesCalculator.allocationType(request.getLeaveType());
         if (!"full".equals(allocation) && !request.getStartDate().equals(request.getEndDate())) {

@@ -225,11 +225,14 @@ public class PrivacyRequestService {
         LocalDate today = PrivacyBusinessDate.businessDate(clock);
         boolean overdue = PrivacyDsarVocabulary.DEADLINE_TRACKED_STATES.contains(request.getStatus())
                 && request.getDueDate() != null && request.getDueDate().isBefore(today);
+        PrivacyRequest reopenOriginal = request.getReopenOfRequestId() == null ? null
+                : find(context.tenantId(), request.getReopenOfRequestId());
         return new PrivacyDsarViews.Detail(request.getId(), request.getRequestNo(), request.getRequestType(),
                 request.getStatus(), request.getChannel(), display(request.getReceivedAt()),
                 date(request.getDueDate()), overdue, request.getIntakeTicketRef(), request.getIdentityState(),
                 request.getIdentityEvidenceRef(), request.getIdentityRuleRef(),
-                display(request.getIdentityVerifiedAt()), request.getReopenOfRequestId(), version(request),
+                display(request.getIdentityVerifiedAt()), request.getReopenOfRequestId(),
+                reopenOriginal == null ? null : reopenOriginal.getRequestNo(), version(request),
                 candidates, selected, scope, closure, nextActions, decisions.evaluate().toView());
     }
 
@@ -252,18 +255,30 @@ public class PrivacyRequestService {
         if (reopenOf != null && reopenOf <= 0) {
             throw invalid();
         }
+        String reopenOfRequestNo = command.reopenOfRequestNo() == null ? null
+                : command.reopenOfRequestNo().trim().toUpperCase(java.util.Locale.ROOT);
+        if (reopenOfRequestNo != null && (reopenOfRequestNo.isEmpty()
+                || !reopenOfRequestNo.matches("DSAR-[A-Z0-9-]{1,60}"))) {
+            throw invalid();
+        }
         LocalDateTime now = now();
         LocalDateTime receivedAt = receivedAt(command.receivedAt(), now);
         PrivacyDsarDecisions.Readiness readiness = decisions.evaluate();
         LocalDate dueDate = readiness.dueDays() == null ? null : receivedAt.toLocalDate().plusDays(readiness.dueDays());
         return execute(() -> {
-            if (reopenOf != null) {
-                PrivacyRequest original = find(context.tenantId(), reopenOf);
-                boolean terminal = original != null && PrivacyDsarVocabulary.state(original.getStatus())
+            Long resolvedReopenOf = reopenOf;
+            if (reopenOf != null || reopenOfRequestNo != null) {
+                PrivacyRequest original = reopenOfRequestNo != null
+                        ? findByRequestNo(context.tenantId(), reopenOfRequestNo)
+                        : find(context.tenantId(), reopenOf);
+                boolean sameCase = original != null
+                        && (reopenOf == null || reopenOf.equals(original.getId()));
+                boolean terminal = sameCase && PrivacyDsarVocabulary.state(original.getStatus())
                         .filter(PrivacyDsarVocabulary.TERMINAL_STATES::contains).isPresent();
                 if (!terminal) {
                     throw BusinessException.of(409, ERROR_REOPEN_INVALID);
                 }
+                resolvedReopenOf = original.getId();
             }
             PrivacyRequest row = new PrivacyRequest();
             row.setTenantId(context.tenantId());
@@ -276,7 +291,7 @@ public class PrivacyRequestService {
             row.setIntakeTicketRef(ticketRef);
             row.setIdentityState(PrivacyDsarVocabulary.IdentityState.UNVERIFIED.name());
             row.setCaseOwnerId(context.actor().userId());
-            row.setReopenOfRequestId(reopenOf);
+            row.setReopenOfRequestId(resolvedReopenOf);
             row.setRowVersion(0L);
             row.setCreatedBy(context.actor().userId());
             row.setCreatedAt(now);
@@ -615,6 +630,16 @@ public class PrivacyRequestService {
         return requestMapper.selectOne(new LambdaQueryWrapper<PrivacyRequest>()
                 .eq(PrivacyRequest::getTenantId, tenantId)
                 .eq(PrivacyRequest::getId, requestId));
+    }
+
+    /** 受付番号から元 case を引く（自tenant内だけ。他tenantの受付番号は存在しないものとして扱う）。 */
+    private PrivacyRequest findByRequestNo(String tenantId, String requestNo) {
+        List<PrivacyRequest> found = requestMapper.selectList(new LambdaQueryWrapper<PrivacyRequest>()
+                .eq(PrivacyRequest::getTenantId, tenantId)
+                .eq(PrivacyRequest::getRequestNo, requestNo)
+                .orderByAsc(PrivacyRequest::getId)
+                .last("LIMIT 1"));
+        return found.isEmpty() ? null : found.get(0);
     }
 
     private List<PrivacyRequestSubjectLink> links(String tenantId, long requestId) {

@@ -940,6 +940,9 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
     }
 
     private void assertJson(String text) {
+        if (MockAiResponses.isMockUnavailableMessage(text)) {
+            throw BusinessException.of(503, "error.ai.mockUnavailable");
+        }
         try {
             String json = text == null ? "" : text.trim();
             if (json.startsWith("```")) {

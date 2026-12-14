@@ -14,10 +14,14 @@
     document.getElementById('attendanceDayBody').addEventListener('click', event => {
         const button = event.target.closest('[data-action="delete"]');
         if (!button) return;
-        pwaRequest('DELETE', {
-            month: month.value,
-            workDate: button.dataset.date
-        }).then(handleMutation).catch(showError);
+        confirmDialog(t('attendance.delete', '削除'),
+            t('attendance.deleteConfirm', 'この日の勤怠を削除しますか？'), true).then(confirmed => {
+            if (!confirmed) return;
+            pwaRequest('DELETE', {
+                month: month.value,
+                workDate: button.dataset.date
+            }).then(handleMutation).catch(showError);
+        });
     });
     load();
 
@@ -32,11 +36,32 @@
 
     function render(row) {
         const state = document.getElementById('attendanceState');
-        state.textContent = row ? `${t('attendance.status', '状態')}: ${row.status} / ${t('attendance.totalMinutes', '実働(分)')}: ${row.workedMinutes || 0}` : t('attendance.noRecord', 'まだ入力がありません');
+        state.textContent = row ? `${t('attendance.status', '状態')}: ${statusLabel(row.status)} / ${t('attendance.totalMinutes', '実働(分)')}: ${row.workedMinutes || 0}` : t('attendance.noRecord', 'まだ入力がありません');
         const locked = row && !['入力中', '差戻し'].includes(row.status);
         document.getElementById('attendanceSubmit').disabled = !row || locked;
         form.querySelectorAll('input,select,button').forEach(el => { el.disabled = !!locked; });
-        document.getElementById('attendanceDayBody').innerHTML = (row?.days || []).map(day => `<tr><td>${esc(day.workDate)}</td><td>${esc(day.clockIn || '')}</td><td>${esc(day.clockOut || '')}</td><td>${esc(day.breakMinutes || 0)}</td><td>${esc(breakText(day))}</td><td>${esc(day.workType || '')}</td><td>${locked ? '' : `<button type="button" class="btn btn-sm btn-outline-danger" data-action="delete" data-date="${esc(day.workDate)}">${esc(t('attendance.delete','削除'))}</button>`}</td></tr>`).join('');
+        document.getElementById('attendanceDayBody').innerHTML = (row?.days || []).map(day => `<tr><td>${esc(day.workDate)}</td><td>${esc(day.clockIn || '')}</td><td>${esc(day.clockOut || '')}</td><td>${esc(day.breakMinutes || 0)}</td><td>${esc(breakText(day))}</td><td>${esc(workTypeLabel(day.workType))}</td><td>${locked ? '' : `<button type="button" class="btn btn-sm btn-outline-danger" data-action="delete" data-date="${esc(day.workDate)}">${esc(t('attendance.delete','削除'))}</button>`}</td></tr>`).join('');
+    }
+
+    // 状態・勤務区分の内部値（日本語）を表示言語へ変換する。未知の値はそのまま表示する（#480）。
+    function statusLabel(status) {
+        const keys = {
+            '入力中': 'attendance.status.input',
+            '提出済': 'attendance.status.submitted',
+            '差戻し': 'attendance.status.returned',
+            '承認済': 'attendance.status.approved',
+            '締め済': 'attendance.status.closed'
+        };
+        return status && keys[status] ? t(keys[status], status) : (status || '');
+    }
+
+    function workTypeLabel(workType) {
+        const keys = {
+            '通常': 'attendance.workType.normal',
+            '所定休日': 'attendance.workType.scheduledHoliday',
+            '法定休日': 'attendance.workType.legalHoliday'
+        };
+        return workType && keys[workType] ? t(keys[workType], workType) : (workType || '');
     }
 
     function breakText(day) {
@@ -74,8 +99,25 @@
     }
 
     function submit() {
-        fetch(`/api/my/attendance/submit?month=${encodeURIComponent(month.value)}`, { method: 'POST', headers: SES.csrf.header() })
-            .then(read).then(handle).catch(showError);
+        // 提出後は本人で編集・取消できないため、実行前に必ず確認する（#479）。
+        confirmDialog(t('attendance.submit', '提出'),
+            t('attendance.submitConfirm', 'この月の勤怠を提出します。提出後は編集できません。よろしいですか？'), false)
+            .then(confirmed => {
+                if (!confirmed) return;
+                fetch(`/api/my/attendance/submit?month=${encodeURIComponent(month.value)}`, { method: 'POST', headers: SES.csrf.header() })
+                    .then(read).then(handle).catch(showError);
+            });
+    }
+
+    function confirmDialog(title, text, danger) {
+        return Swal.fire({
+            title, text,
+            icon: danger ? 'warning' : 'question',
+            showCancelButton: true,
+            confirmButtonColor: danger ? '#d33' : undefined,
+            confirmButtonText: t('common.ok', 'OK'),
+            cancelButtonText: t('common.cancel', 'キャンセル')
+        }).then(result => result.isConfirmed);
     }
 
     function handle(data) { if (data.code !== 200) return showError(data.message); clearError(); load(); }
@@ -103,5 +145,11 @@
     function t(key, fallback) { return SES.i18n.t(key, fallback); }
     function esc(value) { return SES.escapeHtml(String(value ?? '')); }
     function clearError() { document.getElementById('attendanceError').classList.add('d-none'); }
-    function showError(error) { const el = document.getElementById('attendanceError'); el.textContent = error || t('attendance.error', '勤怠の処理に失敗しました'); el.classList.remove('d-none'); }
+    function showError(error) {
+        const el = document.getElementById('attendanceError');
+        // Errorインスタンスをそのまま文字列化すると「Error: ...」になるため本文だけ出す（#478）。
+        const message = error && error.message ? error.message : error;
+        el.textContent = message || t('attendance.error', '勤怠の処理に失敗しました');
+        el.classList.remove('d-none');
+    }
 })();

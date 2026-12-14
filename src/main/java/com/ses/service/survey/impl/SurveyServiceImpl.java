@@ -149,7 +149,7 @@ public class SurveyServiceImpl implements SurveyService {
         Page<CampaignDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(page.getRecords().stream()
                 .map(c -> new CampaignDto(c.getId(), c.getTemplateId(), c.getTitle(), c.getPeriodFrom(),
-                        c.getPeriodTo(), c.getStatus(), templateVersionOf(c.getTemplateId())))
+                        c.getPeriodTo(), c.getStatus(), templateVersionOf(c.getTemplateId()), false))
                 .toList());
         return result;
     }
@@ -232,13 +232,25 @@ public class SurveyServiceImpl implements SurveyService {
     @Transactional(readOnly = true)
     public List<CampaignDto> myActiveCampaigns(Long engineerId) {
         LocalDate today = LocalDate.now(clock);
-        return campaignMapper.selectList(new LambdaQueryWrapper<SurveyCampaign>()
+        List<SurveyCampaign> campaigns = campaignMapper.selectList(new LambdaQueryWrapper<SurveyCampaign>()
                         .eq(SurveyCampaign::getStatus, "ACTIVE")
                         .and(w -> w.isNull(SurveyCampaign::getPeriodFrom).or().le(SurveyCampaign::getPeriodFrom, today))
                         .and(w -> w.isNull(SurveyCampaign::getPeriodTo).or().ge(SurveyCampaign::getPeriodTo, today))
-                        .orderByDesc(SurveyCampaign::getId))
-                .stream()
-                .map(this::toCampaignDto)
+                        .orderByDesc(SurveyCampaign::getId));
+        // #498: 一覧で回答済/未回答が分かるよう、本人の回答があるキャンペーンを一括で引く。
+        Set<Long> answeredCampaignIds = campaigns.isEmpty() ? Set.of()
+                : responseMapper.selectList(new LambdaQueryWrapper<SurveyResponse>()
+                                .eq(SurveyResponse::getEngineerId, engineerId)
+                                .in(SurveyResponse::getCampaignId,
+                                        campaigns.stream().map(SurveyCampaign::getId).toList()))
+                        .stream().map(SurveyResponse::getCampaignId).collect(Collectors.toSet());
+        return campaigns.stream()
+                .map(c -> {
+                    CampaignDto dto = toCampaignDto(c);
+                    return new CampaignDto(dto.id(), dto.templateId(), dto.title(), dto.periodFrom(),
+                            dto.periodTo(), dto.status(), dto.templateVersion(),
+                            answeredCampaignIds.contains(c.getId()));
+                })
                 .toList();
     }
 
@@ -258,11 +270,15 @@ public class SurveyServiceImpl implements SurveyService {
                 ? campaign.getTemplateSnapshotJson()
                 : requireTemplate(campaign.getTemplateId()).getQuestionsJson();
         List<QuestionDef> questions = readQuestions(questionsJson);
-        Map<String, Integer> answers = responseMapper.selectList(new LambdaQueryWrapper<SurveyResponse>()
+        List<SurveyResponse> myResponses = responseMapper.selectList(new LambdaQueryWrapper<SurveyResponse>()
                         .eq(SurveyResponse::getCampaignId, campaignId)
-                        .eq(SurveyResponse::getEngineerId, engineerId))
-                .stream().collect(Collectors.toMap(SurveyResponse::getQuestionKey,
-                        r -> r.getAnswerValue() == null ? -1 : r.getAnswerValue()));
+                        .eq(SurveyResponse::getEngineerId, engineerId));
+        Map<String, Integer> answers = myResponses.stream().collect(Collectors.toMap(SurveyResponse::getQuestionKey,
+                r -> r.getAnswerValue() == null ? -1 : r.getAnswerValue()));
+        // #496: 既存コメント本文も返し、再表示時にテキストエリアへ復元できるようにする。
+        Map<String, String> comments = myResponses.stream()
+                .filter(r -> r.getComment() != null)
+                .collect(Collectors.toMap(SurveyResponse::getQuestionKey, SurveyResponse::getComment));
         boolean consent = responseMapper.selectCount(new LambdaQueryWrapper<SurveyResponse>()
                 .eq(SurveyResponse::getCampaignId, campaignId)
                 .eq(SurveyResponse::getEngineerId, engineerId)
@@ -271,7 +287,7 @@ public class SurveyServiceImpl implements SurveyService {
                 ? campaign.getTemplateSnapshotVersion()
                 : templateVersionOf(campaign.getTemplateId());
         return new MyCampaignDetail(campaignId, campaign.getTitle(), campaign.getPeriodFrom(), campaign.getPeriodTo(),
-                questions, answers, version, consent);
+                questions, answers, comments, version, consent);
     }
 
     @Override
@@ -301,6 +317,16 @@ public class SurveyServiceImpl implements SurveyService {
                 ? campaign.getTemplateSnapshotVersion()
                 : templateVersionOf(campaign.getTemplateId());
         int v = version == null ? 0 : version;
+        // #498: 同一設問の重複送信は設問が分かるエラーにする。なお一部設問だけの回答は
+        // 未回答を集計母数から除外する既存設計（design §6.1）のため、送信から欠けた設問は許容し、
+        // 画面側で必須設問の未選択を特定して知らせる。
+        Set<String> submittedKeys = new java.util.HashSet<>();
+        for (AnswerInput input : answers) {
+            if (input == null || !submittedKeys.add(input.questionKey())) {
+                throw BusinessException.of(400, "error.survey.duplicateQuestionKey",
+                        input == null ? "" : input.questionKey());
+            }
+        }
         for (AnswerInput input : answers) {
             QuestionDef def = defs.get(input.questionKey());
             if (def == null) {
@@ -327,14 +353,19 @@ public class SurveyServiceImpl implements SurveyService {
                         .templateVersion(v)
                         .build());
             } else {
-                responseMapper.update(null, new UpdateWrapper<SurveyResponse>()
+                UpdateWrapper<SurveyResponse> update = new UpdateWrapper<SurveyResponse>()
                         .eq("id", existing.getId())
                         .set("answer_value", input.answerValue())
-                        .set("comment", trimToNull(input.comment()))
-                        .set("comment_visibility", visibility)
                         .set("consent_flag", 1)
                         .set("template_version", v)
-                        .set("updated_at", java.time.LocalDateTime.now(clock)));
+                        .set("updated_at", java.time.LocalDateTime.now(clock));
+                // #496: comment 未送信（null）は既存コメントと公開範囲を保持し、
+                // 明示送信（空文字含む）のときだけ上書き・クリアする。
+                if (input.comment() != null) {
+                    update.set("comment", trimToNull(input.comment()))
+                            .set("comment_visibility", visibility);
+                }
+                responseMapper.update(null, update);
             }
         }
     }
@@ -523,11 +554,14 @@ public class SurveyServiceImpl implements SurveyService {
     private void validateAnswer(QuestionDef def, AnswerInput input) {
         boolean scale = "SCALE1_5".equals(def.type()) || "SCALE1_5_COMMENT".equals(def.type());
         boolean comment = "COMMENT".equals(def.type()) || "SCALE1_5_COMMENT".equals(def.type());
-        if (scale && (input.answerValue() == null || input.answerValue() < 1 || input.answerValue() > 5)) {
-            throw BusinessException.of(400, "error.survey.invalidAnswer");
+        if (scale && input.answerValue() == null) {
+            throw BusinessException.of(400, "error.survey.answerRequiredForQuestion", def.text());
+        }
+        if (scale && (input.answerValue() < 1 || input.answerValue() > 5)) {
+            throw BusinessException.of(400, "error.survey.invalidAnswerForQuestion", def.text());
         }
         if (!scale && input.answerValue() != null) {
-            throw BusinessException.of(400, "error.survey.invalidAnswer");
+            throw BusinessException.of(400, "error.survey.invalidAnswerForQuestion", def.text());
         }
         if (comment && input.comment() != null && input.comment().length() > 1000) {
             throw BusinessException.of(400, "error.survey.commentTooLong");
@@ -635,7 +669,7 @@ public class SurveyServiceImpl implements SurveyService {
                 : templateVersionOf(campaign.getTemplateId());
         return new CampaignDto(campaign.getId(), campaign.getTemplateId(), campaign.getTitle(),
                 campaign.getPeriodFrom(), campaign.getPeriodTo(), campaign.getStatus(),
-                version);
+                version, false);
     }
 
     private List<QuestionDef> readQuestions(String json) {

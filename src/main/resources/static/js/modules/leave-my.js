@@ -6,12 +6,41 @@
     document.getElementById('leaveBody').addEventListener('click', event => {
         const button = event.target.closest('[data-action="cancel"]');
         if (button) {
-            const reason = window.prompt(t('leave.cancelPrompt', '取消理由を入力してください'));
-            if (reason === null) return;
-            fetch(`/api/my/leave/${encodeURIComponent(button.dataset.id)}/cancel`, {
-                method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()),
-                body: JSON.stringify({ reason })
-            }).then(read).then(handle).catch(showError);
+            Swal.fire({
+                title: t('leave.cancel', '取消申請'),
+                input: 'text',
+                inputLabel: t('leave.cancelPrompt', '取消理由を入力してください'),
+                inputAttributes: { maxlength: 500 },
+                showCancelButton: true,
+                confirmButtonText: t('common.ok', 'OK'),
+                cancelButtonText: t('common.cancel', 'キャンセル'),
+                inputValidator: value => !value || !value.trim()
+                    ? t('leave.cancelPrompt', '取消理由を入力してください') : undefined
+            }).then(result => {
+                if (!result.isConfirmed) return;
+                fetch(`/api/my/leave/${encodeURIComponent(button.dataset.id)}/cancel`, {
+                    method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()),
+                    body: JSON.stringify({ reason: result.value.trim() })
+                }).then(read).then(handle).catch(showError);
+            });
+            return;
+        }
+        const withdraw = event.target.closest('[data-action="withdraw"]');
+        if (withdraw) {
+            Swal.fire({
+                title: t('leave.withdraw', '取下げ'),
+                text: t('leave.withdrawConfirm', 'この休暇申請を取り下げますか？'),
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: t('common.ok', 'OK'),
+                cancelButtonText: t('common.cancel', 'キャンセル')
+            }).then(result => {
+                if (!result.isConfirmed) return;
+                fetch(`/api/my/leave/${encodeURIComponent(withdraw.dataset.id)}/withdraw`, {
+                    method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, SES.csrf.header()),
+                    body: JSON.stringify({})
+                }).then(read).then(handle).catch(showError);
+            });
             return;
         }
         const resubmit = event.target.closest('[data-action="resubmit"]');
@@ -22,6 +51,36 @@
         }
     });
     load();
+    loadBalance();
+
+    function loadBalance() {
+        fetch('/api/my/leave/balance').then(read).then(data => {
+            const el = document.getElementById('leaveBalance');
+            if (!el) return;
+            if (data.code !== 200) { el.textContent = ''; return; }
+            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(leaveTypeLabel(b.leaveType))}: ${b.mode === 'internal' ? esc(formatBalance(b.balanceMinutes)) : esc(t('leave.balanceExternal', '外部参照'))}</span>`).join('');
+            el.innerHTML = `<span class="text-muted small me-2">${esc(t('leave.balance', '残数照会'))}</span>` + rows;
+        }).catch(() => { /* 残数が取れなくても申請一覧は表示する */ });
+    }
+
+    function formatBalance(balanceMinutes) {
+        const mins = Number(balanceMinutes != null ? balanceMinutes : 0);
+        const days = String(Math.round((mins / 480) * 100) / 100);
+        return `${days}${t('common.unit.days', '日')}（${(mins / 60).toFixed(1)}h）`;
+    }
+
+    function formatMinutes(minutes) {
+        const mins = Number(minutes != null ? minutes : 0);
+        return `${(mins / 60).toFixed(1)}h (${mins}${t('leave.minutesUnit', '分')})`;
+    }
+
+    function leaveTypeLabel(leaveType) {
+        const keys = {
+            '有給': 'leave.type.paid', '半休': 'leave.type.half', '時間休': 'leave.type.hourly',
+            '代休': 'leave.type.substitute', '欠勤': 'leave.type.absence', '特別休暇': 'leave.type.special'
+        };
+        return leaveType && keys[leaveType] ? t(keys[leaveType], leaveType) : (leaveType || '');
+    }
 
     function load() {
         fetch('/api/my/leave').then(read).then(data => {
@@ -32,17 +91,27 @@
 
     function render(rows) {
         const state = document.getElementById('leaveState');
-        state.textContent = `${t('leave.my.title', '休暇申請')}: ${rows.length} ${t('leave.countSuffix', '件')}`;
+        state.textContent = `${t('leave.my.title', '休暇申請')}: ${t('leave.count', [rows.length])}`;
+        if (rows.length === 0) {
+            document.getElementById('leaveBody').innerHTML =
+                `<tr><td colspan="8" class="text-center text-muted py-3">${esc(t('leave.empty', '該当する休暇申請はありません'))}</td></tr>`;
+            return;
+        }
         document.getElementById('leaveBody').innerHTML = rows.map(row => {
             const status = approvalLabel(row);
             const actions = [];
             if (row.status === '承認済' && row.approvalStatus !== 'rejected' && row.approvalStatus !== 'withdrawn') {
                 actions.push(`<button type="button" class="btn btn-sm btn-outline-danger" data-action="cancel" data-id="${esc(row.id)}">${esc(t('leave.cancel','取消申請'))}</button>`);
             }
+            if ((row.status === '申請中' || row.status === '差戻し')
+                    && row.approvalStatus !== 'rejected' && row.approvalStatus !== 'withdrawn'
+                    && row.approvalStatus !== 'approved' && row.approvalStatus !== 'conflict') {
+                actions.push(`<button type="button" class="btn btn-sm btn-outline-secondary" data-action="withdraw" data-id="${esc(row.id)}">${esc(t('leave.withdraw','取下げ'))}</button>`);
+            }
             if (row.approvalStatus === 'returned' && row.status !== '承認済' && row.status !== '取消済') {
                 actions.push(`<button type="button" class="btn btn-sm btn-outline-primary" data-action="resubmit" data-id="${esc(row.id)}">${esc(t('leave.resubmit','再提出'))}</button>`);
             }
-            return `<tr><td>${esc(row.leaveType)}</td><td>${esc(row.startDate)}</td><td>${esc(row.endDate || '')}</td><td>${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td>${esc(row.requestedMinutes)}</td><td>${esc(status)}</td><td>${actions.join(' ')}</td></tr>`;
+            return `<tr><td>${esc(leaveTypeLabel(row.leaveType))}</td><td>${esc(row.startDate)}</td><td>${esc(row.endDate || '')}</td><td>${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td>${esc(formatMinutes(row.requestedMinutes))}</td><td>${esc(row.reason || '')}</td><td>${esc(status)}</td><td>${actions.join(' ')}</td></tr>`;
         }).join('');
     }
 
@@ -60,7 +129,7 @@
         const body = {
             leaveType: value('leaveType'),
             startDate: value('leaveStartDate'),
-            endDate: value('leaveEndDate') || null,
+            endDate: value('leaveEndDate') || value('leaveStartDate') || null,
             startTime: value('leaveStartTime') || null,
             endTime: value('leaveEndTime') || null,
             reason: value('leaveReason') || null
@@ -69,11 +138,16 @@
             .then(read).then(handle).catch(showError);
     }
 
-    function handle(data) { if (data.code !== 200) return showError(data.message); clearError(); form.reset(); load(); }
+    function handle(data) { if (data.code !== 200) return showError(data.message); clearError(); form.reset(); load(); loadBalance(); }
     function read(response) { return response.json(); }
     function value(id) { return document.getElementById(id).value; }
     function t(key, fallback) { return SES.i18n.t(key, fallback); }
     function esc(value) { return SES.escapeHtml(String(value ?? '')); }
     function clearError() { document.getElementById('leaveError').classList.add('d-none'); }
-    function showError(error) { const el = document.getElementById('leaveError'); el.textContent = error || t('leave.error', '休暇の処理に失敗しました'); el.classList.remove('d-none'); }
+    function showError(error) {
+        const el = document.getElementById('leaveError');
+        const message = error && error.message ? error.message : error;
+        el.textContent = message || t('leave.error', '休暇の処理に失敗しました');
+        el.classList.remove('d-none');
+    }
 })();

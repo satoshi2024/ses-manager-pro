@@ -60,6 +60,13 @@ public class ContractApiController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodTo,
             org.springframework.security.core.Authentication authentication) {
+        // 期間の逆転は入力エラーとして400で案内する（#447。同種の終了日範囲も横扫）
+        if (periodFrom != null && periodTo != null && periodFrom.isAfter(periodTo)) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.contract.invalidPeriod");
+        }
+        if (endDateFrom != null && endDateTo != null && endDateFrom.isAfter(endDateTo)) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.contract.invalidPeriod");
+        }
         // 契約一覧は画面密度に合わせて最大100件に制限する。共通上限1000件は他APIとの互換のため変更しない。
         long boundedSize = Math.min(size, MAX_CONTRACT_PAGE_SIZE);
         Page<ContractListDto> page = PageUtils.safePage(current, boundedSize, DEFAULT_CONTRACT_PAGE_SIZE);

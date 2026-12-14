@@ -66,8 +66,17 @@ public class SystemConfigServiceImpl implements SystemConfigService {
     /** 法人別cursor等、動的システム管理キーのprefix（R5-P2-03） */
     private static final String SYSTEM_MANAGED_PREFIX = "attendance.sync.freee.cursor.le.";
 
+    /**
+     * 月別の運用状態JSON（会計照合の無視リスト）。画面の一覧に出すと全行一括保存に混ざって
+     * 未知キー400で他設定の保存まで道連れになるため、システム管理キーとして隠し・拒否する（#430）。
+     */
+    private static final String SYSTEM_MANAGED_IGNORE_PREFIX = "accounting.reconciliation.ignore.";
+
     private boolean isSystemManagedKey(String key) {
-        return SYSTEM_MANAGED_KEYS.contains(key) || key.startsWith(SYSTEM_MANAGED_PREFIX);
+        return SYSTEM_MANAGED_KEYS.contains(key)
+                || com.ses.service.integrationhub.IntegrationHubOutboundStartupBarrier.CONFIG_KEY.equals(key)
+                || key.startsWith(SYSTEM_MANAGED_PREFIX)
+                || key.startsWith(SYSTEM_MANAGED_IGNORE_PREFIX);
     }
 
     private enum ConfigType { STRING, INT, DECIMAL, BOOLEAN, ENUM }
@@ -157,6 +166,51 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("expense.accounting.provider", ConfigSchema.enumOf("freee", "manual", "mock"));
         // FE-A07（feature-enablement-console design §6.5）: 機能の開放の署名の失効の接近を通知し始める日数（既定 30）
         SCHEMAS.put("feature-enablement.expiry-warning-days", ConfigSchema.integer(1, 366));
+        // #430: V53 seedのコンプライアンス閾値・ルール有効化キー。未登録だと一覧に表示されるのに
+        // 全行一括保存が未知キー400になり、他設定の保存まで道連れで失敗していた。
+        // ルール有効化キーは AbstractComplianceRule.enabledKey() の生成規則（codeを小文字化し
+        // '_'→'-'）に対応する全11ルール分を登録する（SETTLEMENT_MISMATCHは旧キー actual-mismatch を維持）。
+        SCHEMAS.put("compliance.max-tier", ConfigSchema.integer(0, null));
+        SCHEMAS.put("compliance.rule.tier-exceeded.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.direct-command.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.double-dispatch.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.actual-mismatch.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.missing-workplace-limitation-date.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.missing-command-person.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.missing-insurance-confirmation.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.missing-document-delivery.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.missing-instruction-route.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.risk-work-outside-period.enabled", ConfigSchema.bool());
+        SCHEMAS.put("compliance.rule.deadline-document-delivery.enabled", ConfigSchema.bool());
+        // 抵触日算定の上限月数・クーリング日数（LimitationDateCalculator。法定値gate確認待ちのconfig既定値）
+        SCHEMAS.put("compliance.cooling-period-days", ConfigSchema.integer(0, null));
+        SCHEMAS.put("compliance.limitation.workplace-months", ConfigSchema.integer(1, null));
+        SCHEMAS.put("compliance.limitation.organization-months", ConfigSchema.integer(1, null));
+        // #430 横扫: seed済み（V50/V55/V56/V83/V98）またはコードから読まれるのに未登録だったキー。
+        // 一覧（GET /api/system-configs）はDB行をそのまま返すため、1件でも未登録だと
+        // 全行一括保存が未知キー400で全体失敗する。型・範囲は読取側の意味に合わせる。
+        SCHEMAS.put("cashflow.alert-months", ConfigSchema.integer(0, null));
+        SCHEMAS.put("renewal.escalation-days", ConfigSchema.string()); // "30:営業,14:上長" 形式
+        SCHEMAS.put("renewal.escalation-max-overdue-days", ConfigSchema.integer(null, null)); // 0以下で無期限
+        SCHEMAS.put("skillsheet.templates", ConfigSchema.string()); // JSON形式
+        SCHEMAS.put("leave.balance.source", ConfigSchema.enumOf("internal", "external"));
+        SCHEMAS.put("leave.balance.types", ConfigSchema.string()); // カンマ区切りの休暇種別
+        SCHEMAS.put("leave.sales-notification.types", ConfigSchema.string());
+        SCHEMAS.put("overtime.limit.month-normal", ConfigSchema.integer(0, null));
+        SCHEMAS.put("overtime.limit.year-normal", ConfigSchema.integer(0, null));
+        SCHEMAS.put("overtime.limit.year-special", ConfigSchema.integer(0, null));
+        SCHEMAS.put("overtime.limit.month-total", ConfigSchema.integer(0, null));
+        SCHEMAS.put("overtime.limit.multi-month-average", ConfigSchema.integer(0, null));
+        SCHEMAS.put("overtime.limit.exceed-month-count", ConfigSchema.integer(0, null));
+        SCHEMAS.put("overtime.prorate-partial-month", ConfigSchema.bool());
+        SCHEMAS.put("overtime.warning.threshold-percent", ConfigSchema.integer(0, 100));
+        SCHEMAS.put("overtime.warning.recipients", ConfigSchema.string()); // カンマ区切り
+        SCHEMAS.put("acceptance.accept-notify-days", ConfigSchema.integer(0, null));
+        SCHEMAS.put("acceptance.submission-target-month-offset", ConfigSchema.integer(null, null));
+        SCHEMAS.put("attendance.submission-closing-day", ConfigSchema.integer(1, 31));
+        SCHEMAS.put("order.ack-notify-days", ConfigSchema.integer(0, null));
+        SCHEMAS.put("order.receipt-notify-days", ConfigSchema.integer(0, null));
+        SCHEMAS.put("accounting.timezone", ConfigSchema.string());
     }
 
     private void ensureLoaded() {
@@ -244,6 +298,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                 } catch (NumberFormatException e) {
                     throw com.ses.common.exception.BusinessException.of(400, "error.config.invalidValue");
                 }
+            } else {
+                validateStringFormat(key, value);
             }
         }
 
@@ -366,11 +422,64 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         return values;
     }
 
+    private static void validateStringFormat(String key, String value) {
+        if ("renewal.escalation-days".equals(key)) {
+            String[] parts = value.split(",");
+            boolean hasStage = false;
+            for (String part : parts) {
+                String trimmed = part.trim();
+                if (trimmed.isEmpty()) {
+                    throw BusinessException.of(400, "error.config.invalidValue");
+                }
+                String[] kv = trimmed.split(":", 2);
+                if (kv.length != 2 || !Set.of("営業", "上長").contains(kv[1].trim())) {
+                    throw BusinessException.of(400, "error.config.invalidValue");
+                }
+                try {
+                    int days = Integer.parseInt(kv[0].trim());
+                    if (days < 0) {
+                        throw BusinessException.of(400, "error.config.invalidValue");
+                    }
+                } catch (NumberFormatException e) {
+                    throw BusinessException.of(400, "error.config.invalidValue");
+                }
+                hasStage = true;
+            }
+            if (!hasStage) {
+                throw BusinessException.of(400, "error.config.invalidValue");
+            }
+        } else if ("accounting.timezone".equals(key) || key.startsWith("accounting.timezone.")) {
+            try {
+                java.time.ZoneId.of(value.trim());
+            } catch (java.time.DateTimeException e) {
+                throw BusinessException.of(400, "error.config.invalidValue");
+            }
+        } else if ("skillsheet.templates".equals(key)) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode node =
+                        new com.fasterxml.jackson.databind.ObjectMapper().readTree(value);
+                if (node == null || !node.isArray()) {
+                    throw BusinessException.of(400, "error.config.invalidValue");
+                }
+            } catch (BusinessException e) {
+                throw e;
+            } catch (Exception e) {
+                throw BusinessException.of(400, "error.config.invalidValue");
+            }
+        }
+    }
+
     private static ConfigSchema requireSchema(String key) {
         ConfigSchema schema = SCHEMAS.get(key);
-        if (schema == null) {
-            throw BusinessException.of(400, "error.config.unknownKey");
+        if (schema != null) {
+            return schema;
         }
-        return schema;
+        // 動的キー（法人別・テナント別）。行が存在すると一覧に表示されるため、未対応だと
+        // 全行一括保存が未知キー400で全体失敗する（#430）。許可する形は読取側の生成規則に限定する。
+        if (key != null && (key.matches("legal_entity\\.\\d+\\.(address|invoice-registration-number)")
+                || key.matches("accounting\\.timezone\\..+"))) {
+            return ConfigSchema.string();
+        }
+        throw BusinessException.of(400, "error.config.unknownKey");
     }
 }

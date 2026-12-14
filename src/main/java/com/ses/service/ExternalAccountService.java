@@ -109,6 +109,13 @@ public interface ExternalAccountService {
     List<ExternalAccountReference> getActiveAccountsByAssignee(String assigneeType, Long assigneeId);
 
     /**
+     * 本人ポータル用（#503）。engineerId はアカウント連携から解決済みの本人IDであること。
+     * 組織・法人に紐付かない要員でも本人の付与アカウントだけを返し、他人のものは返さない。
+     * tenant は security context と照合し、要員が同tenantにいなければ403。
+     */
+    List<ExternalAccountReference> getActiveAccountsForSelfEngineer(Long engineerId);
+
+    /**
      * 外部システム一覧を取得する
      */
     List<ExternalAccountSystem> getAllSystems();

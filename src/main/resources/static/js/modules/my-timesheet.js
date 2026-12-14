@@ -144,9 +144,9 @@ function renderMy(rows, engineerName) {
         const rejectBanner = (row.status === '差戻し' && row.rejectComment)
             ? `<div class="alert alert-warning py-1">${SES.escapeHtml(SES.i18n.t('my.timesheet.rejectComment', '差戻しコメント'))}: ${SES.escapeHtml(row.rejectComment)}</div>` : '';
         card.innerHTML = `
-            <div class="card-header d-flex justify-content-between">
+            <div class="card-header d-flex justify-content-between align-items-center gap-2">
                 <span>${SES.escapeHtml(row.projectName || '')} <small class="text-muted">${SES.escapeHtml(row.contractNo || '')}</small></span>
-                <span class="badge bg-info">${SES.escapeHtml(SES.i18n.t('workRecord.status.' + (row.status || '入力中'), row.status || '入力中'))}</span>
+                <span class="badge bg-info align-self-center flex-shrink-0">${SES.escapeHtml(SES.i18n.t('workRecord.status.' + (row.status || '入力中'), row.status || '入力中'))}</span>
             </div>
             <div class="card-body">
                 ${rejectBanner}
@@ -189,13 +189,27 @@ function wireMyHandlers(container) {
 
 function dailyForm(contractId) {
     // 日次入力は6列圧縮レイアウトを維持（col-12/col-6 + col-md）。ロールバックしない。
+    // 日付は対象月内に制限し（#468）、スマホ幅の折り返しでも何の欄か分かるよう
+    // 各入力にラベルを付ける（#469）。
+    const monthEnd = myMonthValue ? myMonthEnd(myMonthValue).iso : '';
+    const id = name => `daily-${name}-${contractId}`;
+    const field = (colClass, name, labelKey, fallback, input) => `
+            <div class="${colClass}">
+                <label class="form-label small mb-1" for="${id(name)}">${SES.escapeHtml(SES.i18n.t(labelKey, fallback))}</label>
+                ${input}
+            </div>`;
     return `
         <div class="row g-2 align-items-end" id="dailyForm-${contractId}">
-            <div class="col-12 col-md"><input type="date" class="form-control form-control-sm" name="workDate"></div>
-            <div class="col-6 col-md"><input type="time" class="form-control form-control-sm" name="startTime"></div>
-            <div class="col-6 col-md"><input type="time" class="form-control form-control-sm" name="endTime"></div>
-            <div class="col-6 col-md"><input type="number" class="form-control form-control-sm" name="breakMinutes" value="60"></div>
-            <div class="col-6 col-md"><input type="text" class="form-control form-control-sm" name="remarks" placeholder="${SES.escapeHtml(SES.i18n.t('my.timesheet.remarks', '備考'))}"></div>
+            ${field('col-12 col-md', 'workDate', 'my.timesheet.date', '日付',
+                `<input type="date" class="form-control form-control-sm" id="${id('workDate')}" name="workDate" min="${myMonthValue ? myMonthValue + '-01' : ''}" max="${monthEnd}">`)}
+            ${field('col-6 col-md', 'startTime', 'my.timesheet.start', '開始',
+                `<input type="time" class="form-control form-control-sm" id="${id('startTime')}" name="startTime">`)}
+            ${field('col-6 col-md', 'endTime', 'my.timesheet.end', '終了',
+                `<input type="time" class="form-control form-control-sm" id="${id('endTime')}" name="endTime">`)}
+            ${field('col-6 col-md', 'breakMinutes', 'my.timesheet.break', '休憩(分)',
+                `<input type="number" class="form-control form-control-sm" id="${id('breakMinutes')}" name="breakMinutes" value="60" min="0" max="1440">`)}
+            ${field('col-6 col-md', 'remarks', 'my.timesheet.remarks', '備考',
+                `<input type="text" class="form-control form-control-sm" id="${id('remarks')}" name="remarks" maxlength="200" placeholder="${SES.escapeHtml(SES.i18n.t('my.timesheet.remarks', '備考'))}">`)}
             <div class="col-12 col-md-auto"><button class="btn btn-sm btn-success w-100" data-action="save-daily" data-contract-id="${SES.escapeHtml(String(contractId))}">${SES.escapeHtml(SES.i18n.t('my.timesheet.add', '追加'))}</button></div>
         </div>`;
 }
@@ -215,12 +229,29 @@ function saveMyDaily(contractId) {
         SES.toast.error(SES.i18n.t('validation.required', SES.i18n.t('my.timesheet.date', '日付')));
         return;
     }
+    if (myMonthValue && !body.workDate.startsWith(myMonthValue + '-')) {
+        SES.toast.error(SES.i18n.t('error.pwa.dateOutsideTargetMonth', '対象月内の日付を指定してください'));
+        return;
+    }
+    // 開始・終了未入力や休憩の負値・超過は送信前に止め、入力を残したまま修正させる（#466）。
+    if (!body.startTime || !body.endTime
+            || !Number.isInteger(body.breakMinutes) || body.breakMinutes < 0 || body.breakMinutes > 1440) {
+        SES.toast.error(SES.i18n.t('error.workRecord.dailyInvalidTime', '勤務時間が不正です（0〜24時間で入力してください）'));
+        return;
+    }
+    const toMinutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+    let workedMinutes = toMinutes(body.endTime) - toMinutes(body.startTime);
+    if (workedMinutes < 0) workedMinutes += 24 * 60;
+    if (body.breakMinutes > workedMinutes) {
+        SES.toast.error(SES.i18n.t('error.workRecord.dailyInvalidTime', '勤務時間が不正です（0〜24時間で入力してください）'));
+        return;
+    }
     const row = myRowMap.get(String(contractId)) || {};
     SES.pwaQueue.request({
         screen: 'timesheet', method: 'POST', path: '/api/my/pwa/timesheet/daily',
         month: myMonthValue, baseVersion: Number(row.version || 0),
         resourceKey: `timesheet:${contractId}:${myMonthValue}`, payload: body
-    }).then(handleMyMutation).catch(() => { /* 共通queueが画面へ状態を表示 */ });
+    }).then(handleMyMutation).catch(err => SES.toast.error((err && err.message) || SES.i18n.t('error.general', 'エラーが発生しました')));
 }
 
 function deleteMyDaily(contractId, workDate) {
@@ -240,7 +271,7 @@ function deleteMyDaily(contractId, workDate) {
             month: myMonthValue, baseVersion: Number(row.version || 0),
             resourceKey: `timesheet:${contractId}:${myMonthValue}`,
             payload: { contractId, workMonth: myMonthValue, workDate }
-        }).then(handleMyMutation).catch(() => { /* 共通queueが画面へ状態を表示 */ });
+         }).then(handleMyMutation).catch(err => SES.toast.error((err && err.message) || SES.i18n.t('error.general', 'エラーが発生しました')));
     });
 }
 

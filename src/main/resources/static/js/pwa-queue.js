@@ -1296,18 +1296,18 @@
         return { expired: true, clientRequestId: record.clientRequestId };
     }
 
-    function sendRecord(record) {
+    function sendRecord(record, options) {
         const key = record.resourceKey;
         const previous = state.resourceLocks.get(key) || Promise.resolve();
-        const current = previous.catch(() => undefined).then(() => sendRecordAcrossTabs(record));
+        const current = previous.catch(() => undefined).then(() => sendRecordAcrossTabs(record, options));
         state.resourceLocks.set(key, current);
-        current.finally(() => {
+        current.catch(() => undefined).finally(() => {
             if (state.resourceLocks.get(key) === current) state.resourceLocks.delete(key);
         });
         return current;
     }
 
-    async function sendRecordAcrossTabs(record) {
+    async function sendRecordAcrossTabs(record, options) {
         const ticket = scopeTicket();
         if (!hasCurrentSendAuthorization(record, ticket)) return { skipped: true };
         let claim = await claimAggregate(record.resourceKey, ticket);
@@ -1324,11 +1324,11 @@
                     || latest.revocationEpoch !== ticket.epoch
                     || latest.userScope !== ticket.scope) return { skipped: true };
             record = latest;
-            return await sendClaimedRecord(record, ticket, claim);
+            return await sendClaimedRecord(record, ticket, claim, options);
         } finally { await releaseAggregate(claim); }
     }
 
-    async function sendClaimedRecord(record, ticket, claim) {
+    async function sendClaimedRecord(record, ticket, claim, options) {
         if (!hasCurrentSendAuthorization(record, ticket)) return { skipped: true };
         if (!record.createdAt || record.createdAt < now() - MAX_AGE_MS) {
             return markExpired(record, undefined, ticket, claim);
@@ -1376,8 +1376,22 @@
                     await render();
                     return { queued: true, clientRequestId: record.clientRequestId };
                 }
+                if (options && options.immediate && (response.status === 400 || response.status === 422)) {
+                    // オンラインで今入力した内容への入力エラーは、画面に入力が残っているため
+                    // 同期キューへERRORとして残さず、呼び出し側へ例外で返してその場で修正させる（#466）。
+                    // オフラインで溜めたcommandの再送時（immediateでない）は、入力が画面に無いため
+                    // 黙って消さず従来どおりERRORとして残し、破棄・再入力を人に委ねる。
+                    await removeClaimed(record.clientRequestId, ticket, claim);
+                    await render();
+                    const inputError = new Error(message);
+                    inputError.status = response.status;
+                    inputError.inputError = true;
+                    throw inputError;
+                }
                 await markError(record, message, ticket, claim);
-                throw new Error(message);
+                const error = new Error(message);
+                error.httpStatus = response.status;
+                throw error;
             }
             if (!hasCurrentSendAuthorization(record, ticket)) return { skipped: true };
             if (!await removeClaimed(record.clientRequestId, ticket, claim)) return { skipped: true };
@@ -1435,7 +1449,7 @@
                 if (state.sendingRequestIds.has(record.clientRequestId)) render();
             }, SENDING_NOTICE_DELAY_MS);
             try {
-                return await sendRecord(record);
+                return await sendRecord(record, { immediate: true });
             } finally {
                 clearTimeout(sendingNotice);
                 unmarkSending(record);
@@ -1444,7 +1458,8 @@
             }
         })();
         state.inFlight.set(dedupeKey, operation);
-        operation.finally(() => setTimeout(() => state.inFlight.delete(dedupeKey), 250));
+        // finallyだけだと派生Promiseが未処理拒否（pageerror）になるため、catchで受けてから掃除する（#475）。
+        operation.catch(() => undefined).finally(() => setTimeout(() => state.inFlight.delete(dedupeKey), 250));
         return operation;
     }
 
@@ -1467,7 +1482,15 @@
                     blocked.add(record.resourceKey);
                     continue;
                 }
-                const result = await sendRecord(record);
+                let result;
+                try {
+                    result = await sendRecord(record);
+                } catch (error) {
+                    // 1件の入力エラー等で後続の別aggregateまで止めない（#466）。
+                    // 失敗したrecord自体はERRORとして残っており、同aggregateの後続だけを止める。
+                    blocked.add(record.resourceKey);
+                    continue;
+                }
                 // 送信できなかった（応答喪失・5xx・offline）recordより後の同aggregateは送らない。
                 // serverが先行commandをcommit済みでも応答を失った場合、後続を旧baseVersionで送ると
                 // 自己生成の409になるため、次回flushで同じIDを再送しledger replayで版を進めてから送る（PRD-NF04-002）。

@@ -1,5 +1,6 @@
 package com.ses.dto.certificationlearninggap;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -12,6 +13,7 @@ public record LearningPlanSelfView(
         LocalDate plannedStartOn,
         LocalDate plannedEndOn,
         String status,
+        BigDecimal plannedCostJpy,
         Integer version,
         List<TrainingEnrollmentSelfView> enrollments) {
 }

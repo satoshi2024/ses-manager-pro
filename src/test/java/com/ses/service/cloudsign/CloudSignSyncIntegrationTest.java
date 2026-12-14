@@ -165,8 +165,11 @@ class CloudSignSyncIntegrationTest {
         d.setCompletedAt(LocalDateTime.now());
         mapper.updateById(d);
 
-        syncService.syncDocument(d.getId());
+        com.ses.common.exception.BusinessException ex = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> syncService.syncDocument(d.getId()));
 
+        assertEquals("error.contract.document.invalidState", ex.getMessage());
         verify(api, never()).getDocument(any());
         assertEquals(DispatchState.COMPLETED.name(), mapper.selectById(d.getId()).getDispatchState());
     }

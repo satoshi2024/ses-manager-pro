@@ -18,10 +18,18 @@ public final class PrivacyDsarCommands {
      * @param channel           受付経路（{@link PrivacyDsarVocabulary.Channel}）
      * @param receivedAt        受付日時（JST の {@code yyyy-MM-ddTHH:mm}。省略時は現在時刻）
      * @param intakeTicketRef   受付 ticket の参照（必須。依頼者の連絡先は外部 ticket にだけ置く）
-     * @param reopenOfRequestId 再申立・再開の元 case（終了済みの case だけ。元 case は書き換えない）
+     * @param reopenOfRequestId 再申立・再開の元 case の内部ID（終了済みの case だけ。元 case は書き換えない）
+     * @param reopenOfRequestNo 再申立・再開の元 case の受付番号（{@code DSAR-...}。画面はこちらで指定する。
+     *                          両方指定された場合は同じ case を指すこと）
      */
     public record Intake(String requestType, String channel, String receivedAt, String intakeTicketRef,
-                         Long reopenOfRequestId) {
+                         Long reopenOfRequestId, String reopenOfRequestNo) {
+
+        /** 受付番号を持たない従来の組み立て互換。 */
+        public Intake(String requestType, String channel, String receivedAt, String intakeTicketRef,
+                      Long reopenOfRequestId) {
+            this(requestType, channel, receivedAt, intakeTicketRef, reopenOfRequestId, null);
+        }
     }
 
     /**

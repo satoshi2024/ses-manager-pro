@@ -50,6 +50,13 @@ public interface ExternalAccountReferenceMapper extends BaseMapper<ExternalAccou
                                                           @Param("tenantId") String tenantId,
                                                           @Param("legalEntityId") Long legalEntityId);
 
+    /** 本人ポータル用（#503）。tenantと本人（assignee）だけで絞り、操作者の法人contextは要求しない。 */
+    @Select("SELECT * FROM t_external_account_reference WHERE tenant_id = #{tenantId} "
+            + "AND assignee_type = 'ENGINEER' AND assignee_id = #{engineerId} "
+            + "AND status != 'REVOKED' AND deleted_flag = 0 ORDER BY id")
+    List<ExternalAccountReference> selectActiveForSelfEngineer(@Param("tenantId") String tenantId,
+                                                               @Param("engineerId") Long engineerId);
+
     /** 退社対象は操作者の法人で絞らず、tenant内の全法人を列挙する。 */
     @Select("SELECT * FROM t_external_account_reference WHERE tenant_id = #{tenantId} "
             + "AND assignee_type = 'ENGINEER' AND assignee_id = #{engineerId} "

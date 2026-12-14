@@ -17,7 +17,11 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('acceptanceWorkMonth').value = SES.util.getLocalDateString().slice(0, 7);
     }
     loadAcceptances(1, targetAcceptanceId);
-    document.getElementById('btnSearchAcceptance').addEventListener('click', () => loadAcceptances(1));
+    // Enterキーでも検索できるようform送信で受ける（#415）
+    document.getElementById('searchForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        loadAcceptances(1);
+    });
     loadSelectOptions('/api/customers/options', document.getElementById('acceptanceCustomerFilter'), 'id', r => r.name);
     loadSelectOptions('/api/engineers/options', document.getElementById('acceptanceEngineerFilter'), 'id', r => r.name);
 });
@@ -96,26 +100,29 @@ function acceptanceBadge(status) {
 }
 
 function actionButtons(r) {
+    const target = ` data-target="${SES.escapeHtml([r.contractNo, r.engineerName, r.workMonth].filter(Boolean).join(' / '))}"`;
     let html = '';
     if (r.status === '未提出') {
-        html += `<button type="button" class="btn btn-sm btn-primary btn-submit" data-contract="${r.contractId}" data-month="${r.workMonth}">${SES.i18n.t('acceptance.btn.submit', '提出')}</button>`;
+        html += `<button type="button" class="btn btn-sm btn-primary btn-submit"${target} data-contract="${r.contractId}" data-month="${r.workMonth}">${SES.i18n.t('acceptance.btn.submit', '提出')}</button>`;
     }
     if (r.status === '提出済') {
-        html += `<button type="button" class="btn btn-sm btn-success btn-accept" data-id="${r.id}">${SES.i18n.t('acceptance.btn.accept', '検収')}</button>`;
+        html += `<button type="button" class="btn btn-sm btn-success btn-accept"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.accept', '検収')}</button>`;
         html += `<button type="button" class="btn btn-sm btn-danger btn-reject" data-id="${r.id}">${SES.i18n.t('acceptance.btn.reject', '差戻し')}</button>`;
     }
     if (r.status === '差戻し') {
-        html += `<button type="button" class="btn btn-sm btn-primary btn-resubmit" data-id="${r.id}">${SES.i18n.t('acceptance.btn.resubmit', '再提出')}</button>`;
+        html += `<button type="button" class="btn btn-sm btn-primary btn-resubmit"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.resubmit', '再提出')}</button>`;
         if (r.rejectComment) {
             html += `<span class="text-danger small ms-1" title="${SES.escapeHtml(r.rejectComment)}">${SES.i18n.t('acceptance.table.rejectReason', '差戻し理由')}</span>`;
         }
     }
     if (r.status === '検収済') {
-        html += `<button type="button" class="btn btn-sm btn-outline-primary btn-doc-upload" data-id="${r.id}">${SES.i18n.t('acceptance.btn.docUpload', '検収書登録')}</button>`;
+        if (!r.documentId) {
+            html += `<button type="button" class="btn btn-sm btn-outline-primary btn-doc-upload" data-id="${r.id}">${SES.i18n.t('acceptance.btn.docUpload', '検収書登録')}</button>`;
+        }
         if (r.documentId) {
             html += `<a class="btn btn-sm btn-outline-secondary" href="/api/acceptances/${r.id}/document/download">${SES.i18n.t('acceptance.btn.docDownload', '検収書DL')}</a>`;
         }
-        html += `<button type="button" class="btn btn-sm btn-outline-danger btn-cancel-approval" data-id="${r.id}">${SES.i18n.t('acceptance.btn.cancelApproval', '取消を承認申請')}</button>`;
+        html += `<button type="button" class="btn btn-sm btn-outline-danger btn-cancel-approval"${target} data-id="${r.id}">${SES.i18n.t('acceptance.btn.cancelApproval', '取消を承認申請')}</button>`;
     }
     return html;
 }
@@ -135,52 +142,111 @@ async function uploadAcceptanceDocument(acceptanceId, file) {
     }
 }
 
-document.addEventListener('click', (e) => {
+// 状態遷移の誤クリック防止（#414）。対象（契約番号/要員/対象月）を出して確認する。
+async function confirmAcceptanceAction(btn, actionKey, actionFallback) {
+    const action = SES.i18n.t(actionKey, actionFallback);
+    const result = await Swal.fire({
+        title: SES.i18n.t('common.title.confirm', '確認'),
+        text: SES.i18n.t('acceptance.confirm.action', '{target} を{action}しますか？')
+            .replace('{target}', btn.dataset.target || '')
+            .replace('{action}', action),
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: action,
+        cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+        ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+    });
+    return result.isConfirmed;
+}
+
+document.addEventListener('click', async (e) => {
     if (e.target.closest('.btn-submit')) {
         const btn = e.target.closest('.btn-submit');
+        if (!await confirmAcceptanceAction(btn, 'acceptance.btn.submit', '提出')) return;
         SES.api.post('/api/acceptances/submit', { contractId: btn.dataset.contract, workMonth: btn.dataset.month }).then(() => {
             SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            console.error(error.message || '提出に失敗しました');
+            SES.toast.error(error.message || '提出に失敗しました');
         });
     } else if (e.target.closest('.btn-accept')) {
         const btn = e.target.closest('.btn-accept');
+        if (!await confirmAcceptanceAction(btn, 'acceptance.btn.accept', '検収')) return;
         SES.api.post(`/api/acceptances/${btn.dataset.id}/accept`, { customerContactId: null }).then(() => {
             SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            console.error(error.message || '検収に失敗しました');
+            SES.toast.error(error.message || '検収に失敗しました');
         });
     } else if (e.target.closest('.btn-reject')) {
         const btn = e.target.closest('.btn-reject');
-        const comment = window.prompt(SES.i18n.t('acceptance.rejectPrompt', '差戻し理由を入力してください'));
-        if (comment === null) return;
-        SES.api.post(`/api/acceptances/${btn.dataset.id}/reject`, { comment }).then(() => {
-            SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
-            loadAcceptances(1);
-        }).catch(error => {
-            console.error(error);
-            console.error(error.message || '差戻しに失敗しました');
+        Swal.fire({
+            title: SES.i18n.t('acceptance.rejectPrompt', '差戻し理由を入力してください'),
+            input: 'textarea',
+            inputAttributes: { maxlength: 500 },
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('acceptance.btn.reject', '差戻し'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+            inputValidator: (value) => {
+                if (!value || !value.trim()) {
+                    return SES.i18n.t('error.acceptance.rejectCommentRequired', '差戻し理由は必須です');
+                }
+                if (value.trim().length > 500) {
+                    return SES.i18n.t('error.acceptance.rejectCommentTooLong', '差戻し理由は500文字以内で入力してください');
+                }
+                return undefined;
+            },
+            ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+        }).then(result => {
+            if (!result.isConfirmed) return;
+            SES.api.post(`/api/acceptances/${btn.dataset.id}/reject`, { comment: result.value }).then(() => {
+                SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+                loadAcceptances(1);
+            }).catch(error => {
+                console.error(error);
+                SES.toast.error(error.message || '差戻しに失敗しました');
+            });
         });
     } else if (e.target.closest('.btn-resubmit')) {
         const btn = e.target.closest('.btn-resubmit');
+        if (!await confirmAcceptanceAction(btn, 'acceptance.btn.resubmit', '再提出')) return;
         SES.api.post(`/api/acceptances/${btn.dataset.id}/resubmit`, {}).then(() => {
             SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            console.error(error.message || '再提出に失敗しました');
+            SES.toast.error(error.message || '再提出に失敗しました');
         });
     } else if (e.target.closest('.btn-cancel-approval')) {
         const btn = e.target.closest('.btn-cancel-approval');
-        SES.api.post(`/api/acceptances/${btn.dataset.id}/cancel-approval`, { reason: '' }).then(() => {
+        const result = await Swal.fire({
+            title: SES.i18n.t('acceptance.cancelReasonPrompt', '取消理由を入力してください'),
+            text: btn.dataset.target || '',
+            input: 'textarea',
+            inputAttributes: { maxlength: 500 },
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('acceptance.btn.cancelApproval', '取消を承認申請'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+            inputValidator: (value) => {
+                if (!value || !value.trim()) {
+                    return SES.i18n.t('error.acceptance.cancelReasonRequired', '取消理由は必須です');
+                }
+                if (value.trim().length > 500) {
+                    return SES.i18n.t('error.acceptance.cancelReasonTooLong', '取消理由は500文字以内で入力してください');
+                }
+                return undefined;
+            },
+            ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+        });
+        if (!result.isConfirmed) return;
+        SES.api.post(`/api/acceptances/${btn.dataset.id}/cancel-approval`, { reason: result.value.trim() }).then(() => {
             SES.toast.success(SES.i18n.t('salesOrder.approvalRequested', '承認申請しました'));
+            loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            console.error(error.message || '承認申請に失敗しました');
+            SES.toast.error(error.message || '承認申請に失敗しました');
         });
     } else if (e.target.closest('.btn-doc-upload')) {
         const btn = e.target.closest('.btn-doc-upload');
@@ -194,7 +260,7 @@ document.addEventListener('click', (e) => {
                 loadAcceptances(1);
             }).catch(error => {
                 console.error(error);
-                console.error(error.message || SES.i18n.t('error.networkError', '通信エラー'));
+                SES.toast.error(error.message || SES.i18n.t('error.networkError', '通信エラー'));
             });
         };
         input.click();

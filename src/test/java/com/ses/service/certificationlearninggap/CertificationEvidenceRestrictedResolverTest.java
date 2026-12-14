@@ -97,6 +97,30 @@ class CertificationEvidenceRestrictedResolverTest {
         assertTrue(result.isEmpty());
     }
 
+    @Test
+    void displayDoesNotFailForDraftOrHistoryWithoutCurrentFlag() {
+        // #485: 新規申請（DRAFT・currentFlag=0）や過去履歴が1件あるだけで
+        // 本人ダッシュボード全体が404にならないこと。
+        EngineerCertification draft = certificationRecord("tenant-a", "DRAFT");
+        draft.setCurrentFlag(0);
+        when(certificationMapper.selectOne(any())).thenReturn(draft);
+        when(linkMapper.selectList(any())).thenReturn(List.of());
+        CertificationEvidenceRestrictedResolver resolver = new CertificationEvidenceRestrictedResolver(
+                certificationMapper, linkMapper, documentMapper, versionMapper, eventMapper,
+                dataScopeService, fileScopeValidationService);
+        List<CertificationEvidenceRestrictedResolver.ResolvedEvidence> draftResult =
+                AccountingTenantContextHolder.runWithTenant("tenant-a", () -> resolver.listForDisplay(10L));
+        assertTrue(draftResult.isEmpty());
+
+        EngineerCertification rejected = certificationRecord("tenant-a", "REJECTED");
+        rejected.setCurrentFlag(0);
+        when(certificationMapper.selectOne(any())).thenReturn(rejected);
+        List<CertificationEvidenceRestrictedResolver.ResolvedEvidence> rejectedResult =
+                AccountingTenantContextHolder.runWithTenant("tenant-a", () -> resolver.listForDisplay(10L));
+        assertTrue(rejectedResult.isEmpty());
+        verify(dataScopeService, org.mockito.Mockito.atLeastOnce()).assertAllowedEngineer(20L);
+    }
+
     private EngineerCertification certificationRecord(String tenantId, String state) {
         EngineerCertification record = new EngineerCertification();
         record.setId(10L);

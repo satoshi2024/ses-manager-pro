@@ -136,6 +136,34 @@ class CertificationLearningGapSelfServiceImplTest {
     }
 
     @Test
+    void 学習計画と資格の表示DTOは予定費用と版数を含む() {
+        // #486: フラットDTOにplannedCostJpyが無く、資格record.versionがnullだった。
+        LearningPlan plan = new LearningPlan();
+        plan.setId(5L);
+        plan.setEngineerId(42L);
+        plan.setTenantId("default");
+        plan.setTitle("スキル強化計画");
+        plan.setStatus("DRAFT");
+        plan.setPlannedCostJpy(new java.math.BigDecimal("120000"));
+        plan.setVersion(3);
+        when(planMapper.selectList(any())).thenReturn(List.of(plan));
+        when(enrollmentMapper.selectList(any())).thenReturn(List.of());
+        var plans = service.learningPlans(100L);
+        assertEquals("スキル強化計画", plans.get(0).title());
+        assertEquals(new java.math.BigDecimal("120000"), plans.get(0).plannedCostJpy());
+        assertEquals(3, plans.get(0).version());
+
+        EngineerCertification record = new EngineerCertification();
+        record.setId(11L);
+        record.setEngineerId(42L);
+        record.setTenantId("default");
+        record.setVersion(7);
+        when(certificationMapper.selectList(any())).thenReturn(List.of(record));
+        var certs = service.certifications(100L);
+        assertEquals(7, certs.get(0).record().getVersion());
+    }
+
+    @Test
     void 学習計画作成も入力engineerIdを上書きする() {
         LearningPlan incoming = new LearningPlan();
         incoming.setEngineerId(999L);

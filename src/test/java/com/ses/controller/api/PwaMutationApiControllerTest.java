@@ -280,7 +280,22 @@ class PwaMutationApiControllerTest {
         assertThatThrownBy(() -> controller.saveAttendance(body, "req-id", "0".repeat(64), 0,
                 System.currentTimeMillis(), "scope-A"))
                 .isInstanceOf(com.ses.common.exception.BusinessException.class)
-                .hasMessage("error.pwa.commandInvalid");
+                .hasMessage("error.pwa.dateOutsideTargetMonth");
         verifyNoInteractions(ledger, attendanceService);
+    }
+
+    @Test
+    void timesheetは対象月と異なる日付を分かりやすい文言で業務処理前に拒否する() {
+        ObjectNode payload = new ObjectMapper().createObjectNode()
+                .put("contractId", 1L).put("workMonth", "2026-12").put("workDate", "2026-01-05")
+                .put("startTime", "09:00").put("endTime", "18:00").put("breakMinutes", 60);
+        PwaMutationApiController.PwaMutationCommandBody body =
+                new PwaMutationApiController.PwaMutationCommandBody("timesheet", "2026-12", payload);
+
+        assertThatThrownBy(() -> controller.saveTimesheet(body, "req-id", "0".repeat(64), 0,
+                System.currentTimeMillis(), "scope-A"))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .hasMessage("error.pwa.dateOutsideTargetMonth");
+        verifyNoInteractions(ledger, workRecordService);
     }
 }

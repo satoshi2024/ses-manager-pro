@@ -10,12 +10,14 @@
 <div layout:fragment="content">
     <div class="card">
         <div class="card-body">
-            <form id="searchForm" class="row mb-3 align-items-end" onsubmit="event.preventDefault();">
+            <form id="searchForm" class="row mb-3 align-items-end">
                 <div class="col-md-2">
-                    <input type="month" id="acceptanceWorkMonth" name="workMonth" class="form-control" aria-label="対象月">
+                    <label class="form-label" for="acceptanceWorkMonth" th:text="#{acceptance.table.workMonth}">対象月</label>
+                    <input type="month" id="acceptanceWorkMonth" name="workMonth" class="form-control" th:aria-label="#{acceptance.table.workMonth}">
                 </div>
                 <div class="col-md-2">
-                    <select id="acceptanceStatusFilter" name="status" class="form-select" aria-label="状態">
+                    <label class="form-label" for="acceptanceStatusFilter" th:text="#{acceptance.table.status}">状態</label>
+                    <select id="acceptanceStatusFilter" name="status" class="form-select" th:aria-label="#{acceptance.table.status}">
                         <option value="" th:text="#{common.all}">すべて</option>
                         <option value="未提出" th:text="#{acceptance.status.未提出}">未提出</option>
                         <option value="提出済" th:text="#{acceptance.status.提出済}">提出済</option>
@@ -24,19 +26,27 @@
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <select id="acceptanceCustomerFilter" name="customerId" class="form-select" aria-label="顧客">
+                    <label class="form-label" for="acceptanceCustomerFilter" th:text="#{acceptance.table.customer}">顧客</label>
+                    <select id="acceptanceCustomerFilter" name="customerId" class="form-select" th:aria-label="#{acceptance.table.customer}">
                         <option value="" th:text="#{common.all}">すべて</option>
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <select id="acceptanceEngineerFilter" name="engineerId" class="form-select" aria-label="要員">
+                    <label class="form-label" for="acceptanceEngineerFilter" th:text="#{acceptance.table.engineer}">要員</label>
+                    <select id="acceptanceEngineerFilter" name="engineerId" class="form-select" th:aria-label="#{acceptance.table.engineer}">
                         <option value="" th:text="#{common.all}">すべて</option>
                     </select>
                 </div>
                 <div class="col-md-4">
-                    <button type="button" id="btnSearchAcceptance" class="btn btn-secondary" th:text="#{common.btn.search}">検索</button>
+                    <button type="submit" id="btnSearchAcceptance" class="btn btn-secondary" th:text="#{common.btn.search}">検索</button>
                 </div>
             </form>
+        </div>
+    </div>
+    <!-- 一覧は絞り込みカードと分ける。スマホ幅で絞り込みが折りたたまれても
+         テーブルとページネーションが一緒に消えないようにする（#412） -->
+    <div class="card mt-3">
+        <div class="card-body">
             <div class="table-responsive">
                 <table class="table table-bordered table-striped" id="acceptanceTable">
                     <thead>

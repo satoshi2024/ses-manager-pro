@@ -183,4 +183,17 @@ class ActionPermissionResolverTest {
         assertEquals(PageUtils.MAX_PAGE_SIZE, huge.getSize());
         assertTrue(huge.getSize() <= 1000);
     }
+
+    @Test
+    void 本人資格の出力と証憑downloadはmyViewに解決する() {
+        // #487: 要員（my.*のみ）が本人データを取得できること。他経路は従来どおり。
+        assertEquals("my.view", ActionPermissionResolver.resolve(
+                "GET", "/api/my/certification-learning-gap/export"));
+        assertEquals("my.view", ActionPermissionResolver.resolve(
+                "GET", "/api/my/certification-learning-gap/certifications/1/evidence/2/versions/3/download"));
+        assertEquals("export.execute", ActionPermissionResolver.resolve(
+                "GET", "/api/certification-learning-gap/export"));
+        assertEquals("file.download", ActionPermissionResolver.resolve(
+                "GET", "/api/certification-learning-gap/certifications/1/evidence/2/versions/3/download"));
+    }
 }

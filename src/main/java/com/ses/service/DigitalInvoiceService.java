@@ -9,6 +9,13 @@ public interface DigitalInvoiceService extends IService<DigitalInvoice> {
     /** 受信電子請求書一覧を同一のDataScope境界で検索する。 */
     com.baomidou.mybatisplus.extension.plugins.pagination.Page<DigitalInvoice> searchInboundInvoices(long current, long size);
 
+    /** ステータス絞り込み付き受信一覧（#409）。不正なステータスは400。 */
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<DigitalInvoice> searchInboundInvoices(
+            long current, long size, String status);
+
+    /** 受信詳細（発行元・請求番号・金額・照合状態）。scope外は404/403（#409）。 */
+    com.ses.dto.invoice.InboundInvoiceDetailDto getInboundDetail(Long digitalInvoiceId);
+
     /** 現在のtenant・法人に属する請求書であることを検証する。 */
     void assertInvoiceAccessAllowed(Long invoiceId, Long customerId);
 

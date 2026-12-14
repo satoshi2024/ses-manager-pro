@@ -24,6 +24,9 @@ public interface OneOnOneRequestService {
 
     OneOnOneDto create(Long engineerId, Long counterpartUserId, List<LocalDate> candidateDates);
 
+    /** 申請可能な相手候補（担当営業・HR・上長マネージャー）。createの関係検証と同一母集団（#490）。 */
+    List<CounterpartDto> counterpartCandidates(Long engineerId);
+
     /** 本人による取消（申請中のみ可能。日程確定後は相手方との調整のため管理側取消を使用）。 */
     OneOnOneDto cancelOwn(Long engineerId, Long id);
 
@@ -43,6 +46,9 @@ public interface OneOnOneRequestService {
 
     /** confidential相談の保存・更新（HR/管理者のみ）。private_note_refを文書台帳(PRIVATE_NOTE)へ固定する。 */
     OneOnOneDto savePrivateNote(Long id, String note);
+
+    record CounterpartDto(Long userId, String name, String role) {
+    }
 
     record OneOnOneDto(Long id, Long engineerId, String engineerName, Long counterpartUserId,
                        String counterpartName, List<LocalDate> candidateDates, LocalDate scheduledAt,

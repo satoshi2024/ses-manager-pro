@@ -150,6 +150,19 @@ class ExpenseRequestFlowIntegrationTest {
                 cmd(LocalDate.of(2026, 8, 10), "交通費", BigDecimal.ZERO)));
         assertThrows(BusinessException.class, () -> expenseRequestService.createDraft(engineerId,
                 cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("-100"))));
+        // DECIMAL(14,0)上限超過（15桁）は500でなく400の入力エラーにする（#475）
+        BusinessException tooLarge = assertThrows(BusinessException.class, () ->
+                expenseRequestService.createDraft(engineerId,
+                        cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("100000000000000"))));
+        assertEquals(400, tooLarge.getCode());
+        // 上限ちょうどは受け付ける
+        assertNotNull(expenseRequestService.createDraft(engineerId,
+                cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("99999999999999"))).id());
+        // 理由1001文字も400
+        BusinessException longReason = assertThrows(BusinessException.class, () ->
+                expenseRequestService.createDraft(engineerId, new ExpenseRequestService.ExpenseDraftCommand(
+                        LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("100"), null, null, "あ".repeat(1001))));
+        assertEquals(400, longReason.getCode());
         // 任意の科目code（allowlist外）は拒否される
         assertThrows(BusinessException.class, () -> expenseRequestService.createDraft(engineerId,
                 cmd(LocalDate.of(2026, 8, 10), "接待費", new BigDecimal("1000"))));
@@ -320,6 +333,59 @@ class ExpenseRequestFlowIntegrationTest {
     }
 
     @Test
+    void 差戻しと競合で絞り込め申請中には差戻しが混ざらない() {
+        long applicant = insertUser("管理者");
+        long approver = insertUser("管理者");
+        long engineerId = createEngineer(null);
+        link(engineerId, applicant);
+        insertRoute(List.of(List.of(approver)));
+        authenticate(applicant, "要員");
+        ExpenseRequestService.ExpenseRequestDto returned = expenseRequestService.createDraft(engineerId,
+                cmd(LocalDate.of(2026, 8, 13), "交通費", new BigDecimal("1000")));
+        ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, returned.id());
+        ExpenseRequestService.ExpenseRequestDto inReview = expenseRequestService.createDraft(engineerId,
+                cmd(LocalDate.of(2026, 8, 14), "交通費", new BigDecimal("2000")));
+        expenseRequestService.submit(engineerId, inReview.id());
+
+        authenticate(approver, "管理者");
+        approvalEngineService.returnForRevision(applied.approvalRequestId(), approver, "確認してください");
+
+        authenticate(applicant, "要員");
+        Page<ExpenseRequestService.ExpenseRequestDto> returnedPage =
+                expenseRequestService.pageForEngineer(engineerId, "returned", 1, 100);
+        assertTrue(returnedPage.getRecords().stream().anyMatch(d -> d.id().equals(returned.id())));
+        assertTrue(returnedPage.getRecords().stream().noneMatch(d -> d.id().equals(inReview.id())));
+        Page<ExpenseRequestService.ExpenseRequestDto> appliedPage =
+                expenseRequestService.pageForEngineer(engineerId, "申請中", 1, 100);
+        assertTrue(appliedPage.getRecords().stream().anyMatch(d -> d.id().equals(inReview.id())));
+        assertTrue(appliedPage.getRecords().stream().noneMatch(d -> d.id().equals(returned.id())));
+        Page<ExpenseRequestService.ExpenseRequestDto> conflictPage =
+                expenseRequestService.pageForEngineer(engineerId, "conflict", 1, 100);
+        assertTrue(conflictPage.getRecords().stream()
+                .noneMatch(d -> d.id().equals(returned.id()) || d.id().equals(inReview.id())));
+        // 詳細確認に必要な理由・支払日時がDTOに含まれる
+        ExpenseRequestService.ExpenseRequestDto row = returnedPage.getRecords().stream()
+                .filter(d -> d.id().equals(returned.id())).findFirst().orElseThrow();
+        assertEquals("出張交通費", row.description());
+        assertNull(row.paidAt());
+        authenticate(applicant, "管理者");
+        // 管理一覧側も同じ母集団で絞れる（#396）
+        assertTrue(expenseRequestService.pageManagement(null, "returned", 1, 100).getRecords().stream()
+                .anyMatch(d -> d.id().equals(returned.id())));
+        assertFalse(expenseRequestService.pageManagement(null, "申請中", 1, 100).getRecords().stream()
+                .anyMatch(d -> d.id().equals(returned.id())));
+        assertFalse(expenseRequestService.pageManagement(null, "conflict", 1, 100).getRecords().stream()
+                .anyMatch(d -> d.id().equals(returned.id())));
+
+        jdbcTemplate.update("UPDATE t_approval_request SET status = 'conflict' WHERE id = ?",
+                applied.approvalRequestId());
+        assertTrue(expenseRequestService.pageManagement(null, "conflict", 1, 100).getRecords().stream()
+                .anyMatch(d -> d.id().equals(returned.id())));
+        assertFalse(expenseRequestService.pageManagement(null, "returned", 1, 100).getRecords().stream()
+                .anyMatch(d -> d.id().equals(returned.id())));
+    }
+
+    @Test
     void 感染スキャンで領収書登録が拒否され承認後は差替え不可() {
         long applicant = insertUser("管理者");
         long approver = insertUser("管理者");
@@ -333,7 +399,7 @@ class ExpenseRequestFlowIntegrationTest {
 
         // EICAR（感染相当）は文書台帳のscan fail-closedで登録拒否される
         BusinessException scan = assertThrows(BusinessException.class, () ->
-                expenseRequestService.attachReceipt(engineerId, draft.id(), "eicar.txt", "text/plain",
+                expenseRequestService.attachReceipt(engineerId, draft.id(), "eicar.pdf", "application/pdf",
                         new java.io.ByteArrayInputStream(EICAR.getBytes(StandardCharsets.US_ASCII))));
         assertEquals(400, scan.getCode());
         assertNull(expenseRequestMapper.selectById(draft.id()).getReceiptDocumentId());
@@ -347,6 +413,50 @@ class ExpenseRequestFlowIntegrationTest {
                 expenseRequestService.attachReceipt(engineerId, draft.id(), "r2.pdf", "application/pdf",
                         new java.io.ByteArrayInputStream("%PDF-1.4 ok".getBytes(StandardCharsets.UTF_8))));
         assertEquals(400, locked.getCode());
+    }
+
+    @Test
+    void 領収書は許可外拡張子とMIME不一致を拒否し再添付で差し替わる() {
+        long user = insertUser("管理者");
+        long other = insertUser("管理者");
+        long engineerId = createEngineer(null);
+        long otherEngineerId = createEngineer(null);
+        link(engineerId, user);
+        link(otherEngineerId, other);
+        authenticate(user, "要員");
+        ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
+                cmd(LocalDate.of(2026, 8, 22), "交通費", new BigDecimal("2000")));
+
+        BusinessException txt = assertThrows(BusinessException.class, () ->
+                expenseRequestService.attachReceipt(engineerId, draft.id(), "bad_script.txt", "text/plain",
+                        new java.io.ByteArrayInputStream("bad".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(400, txt.getCode());
+        // 拡張子だけPDFへ偽装しMIMEが合わないものも拒否する
+        BusinessException spoofed = assertThrows(BusinessException.class, () ->
+                expenseRequestService.attachReceipt(engineerId, draft.id(), "receipt.pdf", "text/plain",
+                        new java.io.ByteArrayInputStream("bad".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(400, spoofed.getCode());
+        assertNull(expenseRequestMapper.selectById(draft.id()).getReceiptDocumentId());
+
+        ExpenseRequestService.ExpenseRequestDto first = expenseRequestService.attachReceipt(
+                engineerId, draft.id(), "first.pdf", "application/pdf",
+                new java.io.ByteArrayInputStream("%PDF-1.4 first".getBytes(StandardCharsets.UTF_8)));
+        ExpenseRequestService.ExpenseRequestDto replaced = expenseRequestService.attachReceipt(
+                engineerId, draft.id(), "second.pdf", "application/pdf",
+                new java.io.ByteArrayInputStream("%PDF-1.4 second".getBytes(StandardCharsets.UTF_8)));
+        assertNotNull(first.receiptDocumentId());
+        assertNotNull(replaced.receiptDocumentId());
+        assertFalse(first.receiptDocumentId().equals(replaced.receiptDocumentId()),
+                "再添付で新しい文書へ差し替わること");
+        assertEquals(replaced.receiptDocumentId(),
+                expenseRequestMapper.selectById(draft.id()).getReceiptDocumentId());
+
+        // 本人以外は差し替えもできない（本人scope）
+        authenticate(other, "要員");
+        BusinessException denied = assertThrows(BusinessException.class, () ->
+                expenseRequestService.attachReceipt(otherEngineerId, draft.id(), "evil.pdf", "application/pdf",
+                        new java.io.ByteArrayInputStream("%PDF-1.4 evil".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(404, denied.getCode());
     }
 
     @Test
@@ -371,6 +481,31 @@ class ExpenseRequestFlowIntegrationTest {
 
         Page<ExpenseRequestService.ExpenseRequestDto> mine = expenseRequestService.pageForEngineer(engineerB, null, 1, 100);
         assertTrue(mine.getRecords().stream().noneMatch(d -> d.id().equals(draft.id())));
+    }
+
+    @Test
+    void 本人は領収書をダウンロードできアクセスログが記録される() throws Exception {
+        long user = insertUser("管理者");
+        long engineerId = createEngineer(null);
+        link(engineerId, user);
+        authenticate(user, "要員");
+        ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
+                cmd(LocalDate.of(2026, 8, 21), "交通費", new BigDecimal("1500")));
+        ExpenseRequestService.ExpenseRequestDto withReceipt = expenseRequestService.attachReceipt(
+                engineerId, draft.id(), "receipt-473.pdf", "application/pdf",
+                new java.io.ByteArrayInputStream("%PDF-1.4 receipt-473".getBytes(StandardCharsets.UTF_8)));
+
+        ExpenseRequestService.ReceiptDownload download = expenseRequestService.downloadReceipt(engineerId, draft.id());
+        assertEquals("application/pdf", download.contentType());
+        assertEquals("receipt-473.pdf", download.originalName());
+        try (java.io.InputStream stream = download.stream()) {
+            assertEquals("%PDF-1.4 receipt-473", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        Integer logs = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_document_access_log WHERE document_id = ? AND action = 'DOWNLOAD'",
+                Integer.class, withReceipt.receiptDocumentId());
+        assertNotNull(logs);
+        assertTrue(logs >= 1, "ダウンロードのアクセスログが記録されること");
     }
 
     @Test
@@ -417,6 +552,54 @@ class ExpenseRequestFlowIntegrationTest {
         BusinessException denied = assertThrows(BusinessException.class, () ->
                 expenseRequestService.pageManagement(null, null, 1, 10));
         assertEquals(403, denied.getCode());
+    }
+
+    @Test
+    void 管理詳細は要員名と関連顧客案件名と承認状態を返し他tenantの名称は出さない() {
+        long admin = insertUser("管理者");
+        long approver = insertUser("管理者");
+        long engineerId = createEngineer(null);
+        link(engineerId, admin);
+        insertRoute(List.of(List.of(approver)));
+        String suffix = String.valueOf(System.nanoTime());
+        jdbcTemplate.update("INSERT INTO m_customer (company_name, tenant_id, deleted_flag) VALUES (?, 'default', 0)",
+                "経費詳細顧客-" + suffix);
+        long customerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name = ?", Long.class, "経費詳細顧客-" + suffix);
+        jdbcTemplate.update("INSERT INTO t_project (project_name, customer_id, status, deleted_flag) VALUES (?, ?, '募集中', 0)",
+                "経費詳細案件-" + suffix, customerId);
+        long projectId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_project WHERE project_name = ?", Long.class, "経費詳細案件-" + suffix);
+        jdbcTemplate.update("INSERT INTO m_customer (company_name, tenant_id, deleted_flag) VALUES (?, 'other-tenant', 0)",
+                "他tenant顧客-" + suffix);
+        long otherCustomerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name = ?", Long.class, "他tenant顧客-" + suffix);
+        jdbcTemplate.update("INSERT INTO t_project (project_name, customer_id, status, deleted_flag) VALUES (?, ?, '募集中', 0)",
+                "他tenant案件-" + suffix, otherCustomerId);
+        long otherProjectId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_project WHERE project_name = ?", Long.class, "他tenant案件-" + suffix);
+
+        authenticate(admin, "要員");
+        ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
+                new ExpenseRequestService.ExpenseDraftCommand(LocalDate.of(2026, 8, 3), "交通費",
+                        new BigDecimal("1200"), customerId, projectId, "顧客訪問の交通費"));
+        expenseRequestService.submit(engineerId, draft.id());
+        ExpenseRequestService.ExpenseRequestDto other = expenseRequestService.createDraft(engineerId,
+                new ExpenseRequestService.ExpenseDraftCommand(LocalDate.of(2026, 8, 4), "交通費",
+                        new BigDecimal("800"), otherCustomerId, otherProjectId, "他tenant参照"));
+
+        authenticate(admin, "管理者");
+        ExpenseRequestService.ExpenseRequestDto detail = expenseRequestService.detailManagement(draft.id());
+        assertTrue(detail.engineerName() != null && detail.engineerName().startsWith("経費テスト要員-"));
+        assertEquals("経費詳細顧客-" + suffix, detail.customerName());
+        assertEquals("経費詳細案件-" + suffix, detail.projectName());
+        assertEquals("顧客訪問の交通費", detail.description());
+        assertNotNull(detail.approvalRequestId());
+        assertEquals("in_review", detail.approvalStatus());
+
+        ExpenseRequestService.ExpenseRequestDto otherDetail = expenseRequestService.detailManagement(other.id());
+        assertNull(otherDetail.customerName());
+        assertNull(otherDetail.projectName());
     }
 
     @Test

@@ -139,6 +139,10 @@ public class AttendanceServiceImpl implements AttendanceService {
         if (request == null || request.getWorkDate() == null) {
             throw BusinessException.of(400, "error.attendance.invalidDate");
         }
+        // t_employee_attendance.remarks は VARCHAR(500)。超過をDB例外（500）にせず入力エラー（400）にする。
+        if (request.getRemarks() != null && request.getRemarks().length() > 500) {
+            throw BusinessException.of(400, "error.attendance.remarksTooLong");
+        }
         Long engineerId = currentEngineerId();
         YearMonth target = YearMonth.from(request.getWorkDate());
         Long userId = SecurityUtils.currentUserId();

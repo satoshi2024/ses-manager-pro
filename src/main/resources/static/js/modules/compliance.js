@@ -21,6 +21,48 @@ function loadComplianceFindings() {
     });
 }
 
+// ルール再実行: 全ルールを評価して t_compliance_finding へ同期し、
+// 契約詳細の「コンプライアンス指摘」欄と結果・対応ステータスを一致させる（#431）
+function runComplianceRules() {
+    const $btn = $('#complianceRunRulesBtn');
+    $btn.prop('disabled', true);
+    $.ajax({
+        url: '/api/compliance/rules/run',
+        method: 'POST',
+        success: function(res) {
+            if (res.code === 200 && res.data) {
+                Toast.success(SES.i18n.t('compliance.runDone',
+                    [res.data.contractsEvaluated, res.data.opened, res.data.resolved]));
+                loadComplianceFindings();
+            } else {
+                Toast.error(res.message || SES.i18n.t('compliance.runFailed'));
+            }
+        },
+        error: function(xhr) {
+            const msg = xhr.responseJSON && xhr.responseJSON.message;
+            Toast.error(msg || SES.i18n.t('compliance.runFailed'));
+        },
+        complete: function() {
+            $btn.prop('disabled', false);
+        }
+    });
+}
+
+function complianceStatusBadge(status) {
+    const meta = {
+        OPEN: ['compliance.status.open', 'status-danger'],
+        ACKNOWLEDGED: ['compliance.status.acknowledged', 'status-warning'],
+        IN_PROGRESS: ['compliance.status.inProgress', 'status-warning'],
+        RESOLVED: ['compliance.status.resolved', 'status-success'],
+        EXCEPTION_APPROVED: ['compliance.status.exceptionApproved', 'status-info']
+    }[status];
+    if (!meta) {
+        // 再実行前で未同期の指摘。契約詳細へは再実行後に反映される
+        return `<span class="status-badge status-secondary text-nowrap">${SES.escapeHtml(SES.i18n.t('compliance.status.notSynced'))}</span>`;
+    }
+    return `<span class="status-badge ${meta[1]} text-nowrap">${SES.escapeHtml(SES.i18n.t(meta[0]))}</span>`;
+}
+
 function renderCompliance(rows) {
     const $body = $('#complianceTableBody');
     if (!rows.length) {
@@ -30,10 +72,16 @@ function renderCompliance(rows) {
     let html = '';
     rows.forEach(function(r) {
         const badges = (r.findings || []).map(f =>
-            `<span class="status-badge status-warning text-wrap text-start d-inline-block me-1 mb-1" title="${SES.escapeHtml(f.message)}">${SES.escapeHtml(f.message)}</span>`
+            `<span class="d-inline-flex align-items-center gap-1 me-1 mb-1">`
+            + `<span class="status-badge status-warning text-wrap text-start d-inline-block" title="${SES.escapeHtml(f.message)}">${SES.escapeHtml(f.message)}</span>`
+            + complianceStatusBadge(f.status)
+            + `</span>`
         ).join('');
+        const contractCell = r.contractId != null
+            ? `<a href="/contract/detail/${encodeURIComponent(r.contractId)}" title="${SES.escapeHtml(SES.i18n.t('contract.action.detail'))}">${SES.escapeHtml(r.contractNo || '')}</a>`
+            : SES.escapeHtml(r.contractNo || '');
         html += `<tr>
-            <td>${SES.escapeHtml(r.contractNo || '')}</td>
+            <td>${contractCell}</td>
             <td>${SES.escapeHtml(r.engineerName || '')}</td>
             <td>${SES.escapeHtml(r.projectName || '')}</td>
             <td>${SES.escapeHtml(r.contractType || '')}</td>

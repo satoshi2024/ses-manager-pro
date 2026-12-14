@@ -5,6 +5,7 @@ let sendTarget = null;
 const roleFlags = $('#roleFlags');
 const CAN_SEND = roleFlags.data('canSend') === true;
 const CAN_SYNC = roleFlags.data('canSync') === true;
+const CLOUDSIGN_ENABLED = roleFlags.data('cloudsignEnabled') === true;
 
 $(document).ready(function() {
     loadContracts();
@@ -20,7 +21,7 @@ function loadContracts() {
     $.get('/api/contracts/options', function(res) {
         if (res.code === 200) {
             allContracts = res.data || [];
-            let options = '<option value="">契約を選択...</option>';
+            let options = '<option value="">' + SES.escapeHtml(SES.i18n.t('contractDocument.selectContractPlaceholder')) + '</option>';
             allContracts.forEach(c => {
                 options += `<option value="${c.id}">${SES.escapeHtml(c.name)}</option>`;
             });
@@ -44,7 +45,7 @@ function loadTemplates() {
     $.get('/api/contract-documents/templates', function(res) {
         if (res.code === 200) {
             allTemplates = res.data;
-            let options = '<option value="">選択してください</option>';
+            let options = '<option value="">' + SES.escapeHtml(SES.i18n.t('common.select')) + '</option>';
             let trs = '';
             allTemplates.forEach(t => {
                 options += `<option value="${t.id}">${SES.escapeHtml(t.name)} (Ver ${SES.escapeHtml(String(t.version))})</option>`;
@@ -64,13 +65,13 @@ function loadTemplates() {
 function loadDocuments() {
     const contractId = $('#contractIdSelect').val();
     if (!contractId) {
-        $('#document-table-body').html('<tr><td colspan="6" class="text-center text-muted py-4">契約を選択してください</td></tr>');
+        $('#document-table-body').html('<tr><td colspan="6" class="text-center text-muted py-4">' + SES.escapeHtml(SES.i18n.t('contractDocument.selectContractFirst')) + '</td></tr>');
         return;
     }
     $.get(`/api/contract-documents/contract/${contractId}`, function(res) {
         if (res.code === 200) {
             if (res.data.length === 0) {
-                $('#document-table-body').html('<tr><td colspan="6" class="text-center text-muted py-4">ドキュメントがありません</td></tr>');
+                $('#document-table-body').html('<tr><td colspan="6" class="text-center text-muted py-4">' + SES.escapeHtml(SES.i18n.t('contractDocument.noDocuments')) + '</td></tr>');
                 return;
             }
             let html = '';
@@ -91,15 +92,16 @@ function renderRow(d) {
     const lastSync = d.lastSyncedAt ? d.lastSyncedAt.replace('T', ' ').substring(0, 16) : '-';
 
     // 業務状態バッジ（色だけに依存せずtext/iconも併用。HFP-02-AC-10-04）
-    let statusBadge = `<span class="badge bg-secondary">${SES.escapeHtml(d.status)}</span>`;
+    const statusLabel = statusLabelOf(d.status);
+    let statusBadge = `<span class="badge bg-secondary">${SES.escapeHtml(statusLabel)}</span>`;
     if (d.status === '締結済') {
-        statusBadge = `<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>${SES.escapeHtml(d.status)}</span>`;
+        statusBadge = `<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>${SES.escapeHtml(statusLabel)}</span>`;
     } else if (d.status === '取消・却下') {
-        statusBadge = `<span class="badge bg-danger">${SES.escapeHtml(d.status)}</span>`;
+        statusBadge = `<span class="badge bg-danger">${SES.escapeHtml(statusLabel)}</span>`;
     } else if (d.status === '要確認' || d.dispatchState === 'RECONCILIATION_REQUIRED') {
-        statusBadge = `<span class="badge bg-danger"><i class="bi bi-exclamation-triangle me-1"></i>結果不明</span>`;
+        statusBadge = `<span class="badge bg-danger"><i class="bi bi-exclamation-triangle me-1"></i>${SES.escapeHtml(SES.i18n.t('contractDocument.unknownResult'))}</span>`;
     } else if (d.status === '先方確認中') {
-        statusBadge = `<span class="badge bg-info text-dark"><i class="bi bi-hourglass-split me-1"></i>${SES.escapeHtml(d.status)}</span>`;
+        statusBadge = `<span class="badge bg-info text-dark"><i class="bi bi-hourglass-split me-1"></i>${SES.escapeHtml(statusLabel)}</span>`;
     }
 
     // 配送工程
@@ -111,24 +113,26 @@ function renderRow(d) {
 
     // 操作ボタン（API認可が正。UIは表示制御のみ。送信は下書き+NONEのみ。HFP-02-BUG-07）
     let actions = '';
-    if (CAN_SEND && d.dispatchState === 'NONE' && d.status === '下書き') {
-        actions += `<button class="btn btn-sm btn-outline-success" onclick="openSendConfirm(${d.id})"><i class="bi bi-send" aria-hidden="true"></i> 送信</button>`;
+    if (CLOUDSIGN_ENABLED && CAN_SEND && d.dispatchState === 'NONE' && d.status === '下書き') {
+        actions += `<button class="btn btn-sm btn-outline-success" onclick="openSendConfirm(${d.id})"><i class="bi bi-send" aria-hidden="true"></i> ${SES.escapeHtml(SES.i18n.t('contractDocument.send'))}</button>`;
     }
-    if (CAN_SYNC && (d.dispatchState === 'SENT' || d.dispatchState === 'RECONCILIATION_REQUIRED')) {
-        actions += `<button class="btn btn-sm btn-outline-info" onclick="syncDoc(${d.id})"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> 同期</button>`;
+    if (CLOUDSIGN_ENABLED && CAN_SYNC && (d.dispatchState === 'SENT' || d.dispatchState === 'RECONCILIATION_REQUIRED')) {
+        actions += `<button class="btn btn-sm btn-outline-info" onclick="syncDoc(${d.id})"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> ${SES.escapeHtml(SES.i18n.t('contractDocument.sync'))}</button>`;
     }
-    // 三artifact（availabilityごと）
-    actions += `<button class="btn btn-sm btn-outline-primary" onclick="downloadArtifact(${d.id},'source')"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> 原本</button>`;
+    // 三artifact（availabilityごと）。原本未生成行では「原本」を出さない（#420）
+    if (d.sourcePdfSha256) {
+        actions += `<button class="btn btn-sm btn-outline-primary" onclick="downloadArtifact(${d.id},'source')"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> ${SES.escapeHtml(SES.i18n.t('contractDocument.source'))}</button>`;
+    }
     if (d.signedPdfAvailable) {
-        actions += `<button class="btn btn-sm btn-outline-primary" onclick="downloadArtifact(${d.id},'signed')"><i class="bi bi-file-earmark-check" aria-hidden="true"></i> 署名済</button>`;
+        actions += `<button class="btn btn-sm btn-outline-primary" onclick="downloadArtifact(${d.id},'signed')"><i class="bi bi-file-earmark-check" aria-hidden="true"></i> ${SES.escapeHtml(SES.i18n.t('contractDocument.signed'))}</button>`;
     }
     if (d.certificateAvailable) {
-        actions += `<button class="btn btn-sm btn-outline-primary" onclick="downloadArtifact(${d.id},'certificate')"><i class="bi bi-award"></i> 証明書</button>`;
+        actions += `<button class="btn btn-sm btn-outline-primary" onclick="downloadArtifact(${d.id},'certificate')"><i class="bi bi-award"></i> ${SES.escapeHtml(SES.i18n.t('contractDocument.certificate'))}</button>`;
     }
 
     return `<tr>
         <td class="px-4">${d.id}</td>
-        <td>${SES.escapeHtml(d.recipientName)}</td>
+        <td>${SES.escapeHtml(d.recipientName)}<div class="text-muted small">${SES.escapeHtml(d.recipientEmail || '')}</div></td>
         <td>${statusBadge}</td>
         <td>${dispatchHtml}</td>
         <td>${lastSync}</td>
@@ -136,15 +140,29 @@ function renderRow(d) {
     </tr>`;
 }
 
-function dispatchLabelOf(state) {
-    const labels = {
-        NONE: '未送信', QUEUED: '送信待ち', CREATING: '外部準備中', DOCUMENT_CREATED: '外部準備中',
-        UPLOADING: '外部準備中', FILE_UPLOADED: '外部準備中', ADDING_PARTICIPANT: '外部準備中',
-        READY_TO_SEND: '外部準備中', SENDING: '送信中', SENT: '送信済', COMPLETED: '締結済',
-        CANCELED: '取消・却下', RETRY_WAIT: '再試行待ち', FAILED_FINAL: '恒久エラー',
-        RECONCILIATION_REQUIRED: '結果不明'
+function statusLabelOf(status) {
+    const keys = {
+        '下書き': 'contractDocument.statusDraft',
+        '締結済': 'contractDocument.statusCompleted',
+        '取消・却下': 'contractDocument.statusCanceled',
+        '先方確認中': 'contractDocument.statusConfirming',
+        '要確認': 'contractDocument.statusNeedsReview'
     };
-    return labels[state] || SES.escapeHtml(String(state || ''));
+    return keys[status] ? SES.i18n.t(keys[status]) : String(status || '');
+}
+
+function dispatchLabelOf(state) {
+    const keys = {
+        NONE: 'contractDocument.dispatchNone', QUEUED: 'contractDocument.dispatchQueued',
+        CREATING: 'contractDocument.dispatchPreparing', DOCUMENT_CREATED: 'contractDocument.dispatchPreparing',
+        UPLOADING: 'contractDocument.dispatchPreparing', FILE_UPLOADED: 'contractDocument.dispatchPreparing',
+        ADDING_PARTICIPANT: 'contractDocument.dispatchPreparing', READY_TO_SEND: 'contractDocument.dispatchPreparing',
+        SENDING: 'contractDocument.dispatchSending', SENT: 'contractDocument.dispatchSent',
+        COMPLETED: 'contractDocument.statusCompleted', CANCELED: 'contractDocument.statusCanceled',
+        RETRY_WAIT: 'contractDocument.dispatchRetry', FAILED_FINAL: 'contractDocument.dispatchFailed',
+        RECONCILIATION_REQUIRED: 'contractDocument.unknownResult'
+    };
+    return keys[state] ? SES.escapeHtml(SES.i18n.t(keys[state])) : SES.escapeHtml(String(state || ''));
 }
 
 function openCreateModal() {
@@ -165,7 +183,7 @@ function createDocument() {
     const remail = $('#newDocRecipientEmail').val();
 
     if(!cid || !tid || !rname || !remail) {
-        SES.toast.warning('すべての項目を入力してください');
+        SES.toast.warning(SES.i18n.t('contractDocument.fillAll'));
         return;
     }
 
@@ -182,7 +200,7 @@ function createDocument() {
         success: function(res) {
             if (res.code === 200) {
                 bootstrap.Modal.getInstance(document.getElementById('createDocModal')).hide();
-                SES.toast.success('契約書を作成しました');
+                SES.toast.success(SES.i18n.t('contractDocument.created'));
                 $('#contractIdSelect').val(cid);
                 loadDocuments();
             }
@@ -207,12 +225,12 @@ function openSendConfirm(id) {
             const hashPrefix = d.sourcePdfSha256 ? d.sourcePdfSha256.substring(0, 8) : '-';
             const company = d.recipientCompany || '-';
             $('#sendConfirmBody').html(`
-                <tr><th class="px-3 py-2 text-muted small">契約番号</th><td class="px-3 py-2">${SES.escapeHtml(sendTarget.contractNo)}</td></tr>
-                <tr><th class="px-3 py-2 text-muted small">原本SHA-256</th><td class="px-3 py-2"><code>${SES.escapeHtml(hashPrefix)}...</code></td></tr>
-                <tr><th class="px-3 py-2 text-muted small">宛先名</th><td class="px-3 py-2">${SES.escapeHtml(d.recipientName)}</td></tr>
-                <tr><th class="px-3 py-2 text-muted small">宛先会社</th><td class="px-3 py-2">${SES.escapeHtml(company)}</td></tr>
-                <tr><th class="px-3 py-2 text-muted small">宛先メール</th><td class="px-3 py-2">${SES.escapeHtml(d.recipientEmail)}</td></tr>
-                <tr><th class="px-3 py-2 text-muted small">送信言語</th><td class="px-3 py-2">日本語（ja）</td></tr>
+                <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.contractNo'))}</th><td class="px-3 py-2">${SES.escapeHtml(sendTarget.contractNo)}</td></tr>
+                <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.sourceHash'))}</th><td class="px-3 py-2"><code>${SES.escapeHtml(hashPrefix)}...</code></td></tr>
+                <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.recipientName'))}</th><td class="px-3 py-2">${SES.escapeHtml(d.recipientName)}</td></tr>
+                <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.recipientCompany'))}</th><td class="px-3 py-2">${SES.escapeHtml(company)}</td></tr>
+                <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.recipientEmail'))}</th><td class="px-3 py-2">${SES.escapeHtml(d.recipientEmail)}</td></tr>
+                <tr><th class="px-3 py-2 text-muted small">${SES.escapeHtml(SES.i18n.t('contractDocument.sendLanguage'))}</th><td class="px-3 py-2">${SES.escapeHtml(SES.i18n.t('contractDocument.languageJa'))}</td></tr>
             `);
             $('#sendConfirmCheck').prop('checked', false);
             $('#sendConfirmButton').prop('disabled', true);
@@ -241,7 +259,7 @@ function confirmSend() {
         success: function(res) {
             if (res.code === 200) {
                 bootstrap.Modal.getInstance(document.getElementById('sendConfirmModal')).hide();
-                SES.toast.success(res.message || '送信処理を受け付けました');
+                SES.toast.success(res.message || SES.i18n.t('contractDocument.sendAccepted'));
                 loadDocuments();
             }
         }
@@ -251,14 +269,40 @@ function confirmSend() {
 function syncDoc(id) {
     $.post(`/api/contract-documents/${id}/sync`, function(r) {
         if (r.code === 200) {
-            SES.toast.success('同期しました');
+            SES.toast.success(SES.i18n.t('contractDocument.synced'));
             loadDocuments();
         }
     });
 }
 
-function downloadArtifact(id, kind) {
-    window.open(`/api/contract-documents/${id}/artifacts/${kind}`, '_blank');
+async function downloadArtifact(id, kind) {
+    // 別タブに生JSONエラーを露出しない。取得失敗は画面上のトーストで知らせる（#420）。
+    try {
+        const response = await fetch(`/api/contract-documents/${id}/artifacts/${kind}`, {
+            credentials: 'same-origin',
+            cache: 'no-store'
+        });
+        if (!response.ok) {
+            let message = SES.i18n.t('contractDocument.fileNotFound');
+            try {
+                const body = await response.json();
+                if (body && body.message) message = body.message;
+            } catch (e) { /* JSONでないエラーは既定文言 */ }
+            SES.toast.error(message);
+            return;
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `document-${id}-${kind}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+        SES.toast.error(SES.i18n.t('contractDocument.downloadFailed'));
+    }
 }
 
 function openTemplateModal() {
@@ -266,6 +310,10 @@ function openTemplateModal() {
 }
 
 function showCreateTemplateForm() {
+    // 前回の入力を残さない（#418）
+    $('#newTplName').val('');
+    $('#newTplType').val('');
+    $('#newTplHtml').val('');
     $('#createTemplateFormArea').show();
 }
 function hideCreateTemplateForm() {
@@ -279,8 +327,8 @@ function createTemplate() {
         htmlContent: $('#newTplHtml').val()
     };
 
-    if (!data.name || !data.contractType || !data.htmlContent) {
-        SES.toast.warning('すべての項目を入力してください');
+    if (!data.name.trim() || !data.contractType.trim() || !data.htmlContent.trim()) {
+        SES.toast.warning(SES.i18n.t('contractDocument.fillAll'));
         return;
     }
 
@@ -291,7 +339,7 @@ function createTemplate() {
         data: JSON.stringify(data),
         success: function(res) {
             if (res.code === 200) {
-                SES.toast.success('テンプレートを作成しました');
+                SES.toast.success(SES.i18n.t('contractDocument.templateCreated'));
                 hideCreateTemplateForm();
                 loadTemplates();
             }

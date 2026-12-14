@@ -98,7 +98,7 @@
                 </li>
                 <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('my-assets')}">
                     <a th:href="@{/my/assets}" class="nav-link px-3 py-2 rounded-md" th:classappend="${#strings.startsWith(currentUri, '/my/assets') ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-laptop me-2"></i><span>貸与資産・アカウント</span>
+                        <i class="bi bi-laptop me-2"></i><span th:text="#{menu.myAssetsAccounts}">貸与資産・アカウント</span>
                     </a>
                 </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('engineer')}">
@@ -197,7 +197,7 @@
                     </a>
                 </li>
 
-                <li class="nav-item mt-3 mb-1 px-3">
+                <li class="nav-item mt-3 mb-1 px-3" th:if="${allowedMenus != null and (allowedMenus.contains('proposal') or allowedMenus.contains('quotation') or allowedMenus.contains('sales-order') or allowedMenus.contains('acceptance') or allowedMenus.contains('contract') or allowedMenus.contains('contract-document') or allowedMenus.contains('document-archive') or allowedMenus.contains('work-record') or allowedMenus.contains('leaveManagement') or allowedMenus.contains('approval') or allowedMenus.contains('engineerChangeRequests') or allowedMenus.contains('invoice') or allowedMenus.contains('reconciliation'))}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.sales}">営業・契約</span>
                 </li>
 
@@ -283,6 +283,12 @@
                         <span th:text="#{menu.invoice}">請求・支払</span>
                     </a>
                 </li>
+                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('inbound-invoice')}">
+                    <a th:href="@{/inbound-invoice}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/inbound-invoice' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                        <i class="bi bi-inbox me-2"></i>
+                        <span th:text="#{menu.inboundInvoice}">受信インボイス</span>
+                    </a>
+                </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('reconciliation')}">
                     <a th:href="@{/reconciliation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/reconciliation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-cash-coin me-2"></i>
@@ -318,7 +324,7 @@
                     </a>
                 </li>
 
-                <li class="nav-item mt-3 mb-1 px-3">
+                <li class="nav-item mt-3 mb-1 px-3" th:if="${allowedMenus != null and (allowedMenus.contains('analytics') or allowedMenus.contains('sales-performance') or allowedMenus.contains('management-report') or allowedMenus.contains('monthly-closing') or allowedMenus.contains('compliance') or allowedMenus.contains('todo') or allowedMenus.contains('ai') or allowedMenus.contains('ai-evaluation') or allowedMenus.contains('email'))}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.advanced}">高度な機能</span>
                 </li>
 

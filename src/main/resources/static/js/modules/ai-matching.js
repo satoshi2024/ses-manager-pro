@@ -161,8 +161,10 @@ function fetchAndRenderMatches(loadingId) {
             }
             renderMatchResultsHTML(loadingId, results);
         },
-        error: function() {
-            showMatchError(loadingId, null);
+        error: function(xhr) {
+            // 503（モック等でマッチング利用不可）の案内文をそのまま表示する（#443）
+            showMatchError(loadingId,
+                xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error));
         }
     });
 }

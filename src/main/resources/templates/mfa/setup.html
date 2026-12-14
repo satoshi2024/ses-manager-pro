@@ -20,11 +20,16 @@
     <!-- 設定コードで管理する利用者の初めての登録は、設定コードの画面でだけ行う -->
     <p class="alert alert-warning small" id="mfa-activation-required" th:if="${activationRequired}" th:text="#{mfaSetup.activationRequired}">認証アプリの登録には設定コードが必要です。管理者に発行を依頼してください。</p>
     <section id="mfa-step-1" th:classappend="${activationRequired} ? 'd-none' : ''">
+        <!-- 登録済みで再登録に来た人向け（JSが状態確認後に表示。未登録強制時は出さない。#427） -->
+        <p class="alert alert-info small d-none" id="mfa-already-registered" th:text="#{mfaSetup.alreadyRegistered}">認証アプリは登録済みです。進むと新しい認証アプリへの登録し直しになります（確認が終わるまでは今の認証アプリが使えます）。</p>
         <p th:text="#{mfaSetup.step1.description}">ログインの時に、パスワードに加えて、スマートフォンの認証アプリが表示する6桁の確認コードを入力します。</p>
         <p class="small text-muted" th:text="#{mfaSetup.step1.apps}">認証アプリが無い場合は、会社が指定するアプリ（Microsoft Authenticator、Google Authenticator など）を先に入れてください。</p>
         <button type="button" class="btn btn-primary w-100" id="mfa-setup-button" th:text="#{mfaSetup.start}">アプリの用意ができたので進む</button>
         <p class="small mt-3 d-none" id="mfa-setup-challenge">
             <a th:href="@{/mfa/challenge}" th:text="#{mfaSetup.toChallenge}">登録済みの認証アプリで確認する</a>
+        </p>
+        <p class="small mt-3 d-none" id="mfa-setup-back">
+            <a th:href="@{/security/settings}" th:text="#{securitySettings.back}">元の画面へ戻る</a>
         </p>
     </section>
 

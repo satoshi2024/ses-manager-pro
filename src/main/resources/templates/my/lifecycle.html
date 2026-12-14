@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>マイライフサイクル</title>
+    <title th:text="#{lifecycle.myTitle}">マイライフサイクル</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
@@ -11,9 +11,9 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h2 class="h3 mb-0 text-light">
-                <i class="bi bi-person-lines-fill me-2 text-primary"></i>マイライフサイクル
+                <i class="bi bi-person-lines-fill me-2 text-primary"></i><th:block th:text="#{lifecycle.myTitle}">マイライフサイクル</th:block>
             </h2>
-            <p class="text-muted small mb-0 mt-1">入社・配属・休職・復職・退社等の手続きと提出タスク</p>
+            <p class="text-muted small mb-0 mt-1" th:text="#{lifecycle.my.subtitle}">入社・配属・休職・復職・退社等の手続きと提出タスク</p>
         </div>
     </div>
 
@@ -24,7 +24,7 @@
             <div class="card bg-card border-dark shadow-sm h-100">
                 <div class="card-header bg-dark border-dark py-3">
                     <h5 class="card-title text-light mb-0 fs-6">
-                        <i class="bi bi-folder2-open me-2 text-primary"></i>進行中・完了の手続き案件
+                        <i class="bi bi-folder2-open me-2 text-primary"></i><th:block th:text="#{lifecycle.my.cases}">進行中・完了の手続き案件</th:block>
                     </h5>
                 </div>
                 <div class="card-body p-0">
@@ -32,16 +32,16 @@
                         <table class="table table-dark table-hover table-striped mb-0 align-middle">
                             <thead class="table-dark-header border-bottom border-dark">
                                 <tr>
-                                    <th scope="col" class="ps-4">手続き種別</th>
-                                    <th scope="col">基準日</th>
-                                    <th scope="col">進捗</th>
-                                    <th scope="col">ステータス</th>
-                                    <th scope="col" class="text-end pe-4">操作</th>
+                                    <th scope="col" class="ps-4" th:text="#{lifecycle.my.colType}">手続き種別</th>
+                                    <th scope="col" th:text="#{lifecycle.anchorDate}">基準日</th>
+                                    <th scope="col" th:text="#{lifecycle.progress}">進捗</th>
+                                    <th scope="col" th:text="#{common.status}">ステータス</th>
+                                    <th scope="col" class="text-end pe-4" th:text="#{common.actions}">操作</th>
                                 </tr>
                             </thead>
                             <tbody id="myCasesTableBody">
                                 <tr>
-                                    <td colspan="5" class="text-center py-4 text-muted">読み込み中...</td>
+                                    <td colspan="5" class="text-center py-4 text-muted" th:text="#{common.loading}">読み込み中...</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -55,13 +55,13 @@
             <div class="card bg-card border-dark shadow-sm h-100">
                 <div class="card-header bg-dark border-dark py-3 d-flex justify-content-between align-items-center">
                     <h5 class="card-title text-warning mb-0 fs-6">
-                        <i class="bi bi-exclamation-circle-fill me-2"></i>要対応・提出タスク
+                        <i class="bi bi-exclamation-circle-fill me-2"></i><th:block th:text="#{lifecycle.my.pendingTasks}">要対応・提出タスク</th:block>
                     </h5>
                     <span class="badge bg-danger" id="myPendingTasksBadge" style="display:none;">0</span>
                 </div>
                 <div class="card-body p-0">
                     <ul class="list-group list-group-flush" id="myPendingTasksList">
-                        <li class="list-group-item bg-transparent text-center py-4 text-muted">読み込み中...</li>
+                        <li class="list-group-item bg-transparent text-center py-4 text-muted" th:text="#{common.loading}">読み込み中...</li>
                     </ul>
                 </div>
             </div>
@@ -73,7 +73,7 @@
         <div class="modal-dialog">
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
-                    <h5 class="modal-title"><i class="bi bi-check2-circle me-2 text-success"></i>タスク完了・提出報告</h5>
+                    <h5 class="modal-title"><i class="bi bi-check2-circle me-2 text-success"></i><th:block th:text="#{lifecycle.my.modalTitle}">タスク完了・提出報告</th:block></h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <form id="myCompleteForm" onsubmit="event.preventDefault(); SES.myLifecycle.submitComplete();">
@@ -81,34 +81,37 @@
                         <input type="hidden" id="myTaskId">
                         <input type="hidden" id="myEvidenceType">
                         <div class="mb-3">
-                            <label class="form-label text-light fw-bold" id="myTaskTitleLabel">タスク名</label>
+                            <label class="form-label text-light fw-bold" id="myTaskTitleLabel" th:text="#{lifecycle.my.taskName}">タスク名</label>
                             <p class="text-muted small" id="myTaskDescLabel"></p>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-light">完了報告コメント / 備考</label>
-                            <textarea class="form-control bg-dark border-secondary text-light" id="myCompletionComment" rows="3" placeholder="提出内容・受領確認メモ等"></textarea>
+                            <label class="form-label text-light" th:text="#{lifecycle.my.completionComment}">完了報告コメント / 備考</label>
+                            <textarea class="form-control bg-dark border-secondary text-light" id="myCompletionComment" rows="3" th:placeholder="#{lifecycle.my.completionCommentPlaceholder}" placeholder="提出内容・受領確認メモ等"></textarea>
                         </div>
                         <div class="mb-3" id="myDocIdSection" style="display:none;">
-                            <label class="form-label text-light" for="myDocumentId">提出文書ID (DOCUMENT_LINK)</label>
+                            <label class="form-label text-light" for="myDocumentId" th:text="#{lifecycle.my.document}">提出書類</label>
+                            <div class="form-text text-muted mb-1" th:text="#{lifecycle.my.documentHelp}">あなたに紐付いて登録済みの書類から選択できます。書類が表示されない場合は担当者へ登録を依頼してください。</div>
                             <div class="input-group">
-                                <input type="number" class="form-control bg-dark border-secondary text-light" id="myDocumentId" placeholder="添付文書ID"
-                                       onchange="SES.myLifecycle.resetEvidenceVersions('myDocumentVersionId')">
+                                <select class="form-select bg-dark border-secondary text-light" id="myDocumentId"
+                                        onchange="SES.myLifecycle.loadEvidenceVersions('myTaskId', 'myDocumentId', 'myDocumentVersionId')">
+                                    <option value="" th:text="#{lifecycle.my.documentPlaceholder}">書類を選択してください</option>
+                                </select>
                                 <button type="button" class="btn btn-outline-info"
                                         onclick="SES.myLifecycle.loadEvidenceVersions('myTaskId', 'myDocumentId', 'myDocumentVersionId')"
-                                        title="文書の版を読み込む" aria-label="文書の版を読み込む">
-                                    <i class="bi bi-arrow-repeat me-1"></i>版を読み込む
+                                        th:title="#{lifecycle.my.loadVersionsTitle}" th:aria-label="#{lifecycle.my.loadVersionsTitle}" title="書類の版を読み込む" aria-label="書類の版を読み込む">
+                                    <i class="bi bi-arrow-repeat me-1"></i><th:block th:text="#{lifecycle.my.loadVersions}">版を読み込む</th:block>
                                 </button>
                             </div>
-                            <label class="form-label text-light mt-2" for="myDocumentVersionId">提出する版</label>
+                            <label class="form-label text-light mt-2" for="myDocumentVersionId" th:text="#{lifecycle.my.versionToSubmit}">提出する版</label>
                             <select class="form-select bg-dark border-secondary text-light" id="myDocumentVersionId" disabled>
-                                <option value="">文書IDを入力して版を読み込んでください</option>
+                                <option value="" th:text="#{lifecycle.my.versionPlaceholder}">書類を選んで版を読み込んでください</option>
                             </select>
-                            <div class="form-text text-muted">ウイルス検査済み（CLEAN）の版だけが表示されます。版を選ばない提出はできません。</div>
+                            <div class="form-text text-muted" th:text="#{lifecycle.my.versionHelp}">ウイルス検査済みの版だけが表示されます。版を選ばない提出はできません。</div>
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">キャンセル</button>
-                        <button type="submit" class="btn btn-success"><i class="bi bi-send me-1"></i>完了報告を送信</button>
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                        <button type="submit" class="btn btn-success"><i class="bi bi-send me-1"></i><th:block th:text="#{lifecycle.my.submitReport}">完了報告を送信</th:block></button>
                     </div>
                 </form>
             </div>

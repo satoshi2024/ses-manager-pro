@@ -758,6 +758,10 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WorkRecord saveDaily(Long contractId, String workMonth, WorkRecordDaily daily) {
+        // t_work_record_daily.remarks は VARCHAR(200)。超過をDB例外（500）にせず入力エラー（400）にする（#467）。
+        if (daily != null && daily.getRemarks() != null && daily.getRemarks().length() > 200) {
+            throw BusinessException.of(400, "error.workRecord.dailyRemarksTooLong");
+        }
         checkClosing(workMonth);
         if (!YearMonth.from(daily.getWorkDate()).equals(com.ses.common.util.DateUtils.parseYearMonth(workMonth))) {
             throw BusinessException.of("error.workRecord.invalidMonth");

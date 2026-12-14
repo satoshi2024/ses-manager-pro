@@ -1,28 +1,33 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
-<head><title>契約書・電子署名</title></head>
+<head><title th:text="#{contractDocument.title}">契約書・電子署名</title></head>
 <body>
 <div layout:fragment="content">
   <!-- ロールフラグ（JSの操作ボタン制御用。API認可が正でありUIは表示制御のみ） -->
   <div id="roleFlags" th:attr="data-can-send=${#authorization.expression('hasAnyRole(''管理者'',''営業'',''マネージャー'')')},
-       data-can-sync=${#authorization.expression('hasAnyRole(''管理者'',''営業'',''マネージャー'')')}"
+       data-can-sync=${#authorization.expression('hasAnyRole(''管理者'',''営業'',''マネージャー'')')},
+       data-cloudsign-enabled=${cloudSignEnabled}"
        style="display:none"></div>
 
   <div class="d-flex justify-content-between align-items-center mb-4">
-    <h4 class="fw-bold"><i class="bi bi-file-earmark-check me-2 text-accent-blue"></i>契約書・電子署名</h4>
+    <h4 class="fw-bold"><i class="bi bi-file-earmark-check me-2 text-accent-blue"></i><span th:text="#{contractDocument.title}">契約書・電子署名</span></h4>
     <div>
-        <button class="btn btn-outline-info me-2" onclick="openTemplateModal()"><i class="bi bi-list me-1"></i>テンプレート一覧</button>
-        <button sec:authorize="hasAnyRole('管理者','営業','マネージャー')" class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="openCreateModal()"><i class="bi bi-plus-lg me-1"></i>新規作成</button>
+        <button class="btn btn-outline-info me-2" onclick="openTemplateModal()"><i class="bi bi-list me-1"></i><span th:text="#{contractDocument.templates}">テンプレート一覧</span></button>
+        <button sec:authorize="hasAnyRole('管理者','営業','マネージャー')" class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" onclick="openCreateModal()"><i class="bi bi-plus-lg me-1"></i><span th:text="#{common.create}">新規作成</span></button>
     </div>
+  </div>
+
+  <div class="alert alert-warning" role="alert" th:if="${!cloudSignEnabled}">
+      <i class="bi bi-exclamation-triangle me-2"></i><span th:text="#{contractDocument.cloudsignNotConfigured}">クラウドサイン連携が設定されていません。送信・同期は実行できません。管理者に連携設定を依頼してください。</span>
   </div>
 
   <div class="card bg-card border-theme shadow-sm mb-4">
       <div class="card-body p-3">
           <form class="row g-3 align-items-end" id="searchForm">
               <div class="col-md-6">
-                  <label class="form-label text-muted small mb-1">対象の契約を選択</label>
+                  <label class="form-label text-muted small mb-1" th:text="#{contractDocument.selectContract}">対象の契約を選択</label>
                   <select class="form-select form-select-sm border-theme" id="contractIdSelect" onchange="loadDocuments()">
-                      <option value="">契約を選択...</option>
+                      <option value="" th:text="#{contractDocument.selectContractPlaceholder}">契約を選択...</option>
                   </select>
               </div>
           </form>
@@ -36,15 +41,15 @@
                   <thead class="table-theme-header border-theme">
                       <tr>
                           <th class="px-4 py-3 text-muted small">ID</th>
-                          <th class="py-3 text-muted small">宛先名</th>
-                          <th class="py-3 text-muted small">状態</th>
-                          <th class="py-3 text-muted small">配送工程</th>
-                          <th class="py-3 text-muted small">最終同期</th>
-                          <th class="px-4 py-3 text-end text-muted small">操作</th>
+                          <th class="py-3 text-muted small" th:text="#{contractDocument.recipientName}">宛先名</th>
+                          <th class="py-3 text-muted small" th:text="#{contractDocument.status}">状態</th>
+                          <th class="py-3 text-muted small" th:text="#{contractDocument.dispatchState}">配送工程</th>
+                          <th class="py-3 text-muted small" th:text="#{contractDocument.lastSynced}">最終同期</th>
+                          <th class="px-4 py-3 text-end text-muted small" th:text="#{common.actions}">操作</th>
                       </tr>
                   </thead>
                   <tbody class="border-top-0" id="document-table-body">
-                      <tr><td colspan="6" class="text-center text-muted py-4">契約を選択してください</td></tr>
+                      <tr><td colspan="6" class="text-center text-muted py-4" th:text="#{contractDocument.selectContractFirst}">契約を選択してください</td></tr>
                   </tbody>
               </table>
           </div>
@@ -54,12 +59,12 @@
   <!-- 結果不明の運用確認手順（runbook） -->
   <div class="card bg-card border-theme shadow-sm mt-3" id="reconciliationRunbook" style="display:none">
       <div class="card-body p-3">
-          <h6 class="text-danger fw-bold mb-2"><i class="bi bi-exclamation-triangle me-2"></i>結果不明の運用確認手順</h6>
+          <h6 class="text-danger fw-bold mb-2"><i class="bi bi-exclamation-triangle me-2"></i><span th:text="#{contractDocument.runbookTitle}">結果不明の運用確認手順</span></h6>
           <ol class="text-muted small mb-0 ps-3">
-              <li>CloudSign管理画面でoperation IDを検索し、外部書類の状態を確認してください。</li>
-              <li>外部書類が1件だけ作成されていることを確認してください（自動再送は行われません）。</li>
-              <li>状態が確定したら「同期」を実行して反映してください。</li>
-              <li>外部書類が見つからない場合や複数ある場合は、管理者へ連絡して手動照合を受けてください。</li>
+              <li th:text="#{contractDocument.runbook1}">CloudSign管理画面でoperation IDを検索し、外部書類の状態を確認してください。</li>
+              <li th:text="#{contractDocument.runbook2}">外部書類が1件だけ作成されていることを確認してください（自動再送は行われません）。</li>
+              <li th:text="#{contractDocument.runbook3}">状態が確定したら「同期」を実行して反映してください。</li>
+              <li th:text="#{contractDocument.runbook4}">外部書類が見つからない場合や複数ある場合は、管理者へ連絡して手動照合を受けてください。</li>
           </ol>
       </div>
   </div>
@@ -69,36 +74,36 @@
       <div class="modal-dialog modal-dialog-centered">
           <div class="modal-content bg-card border-theme shadow-lg">
               <div class="modal-header border-theme bg-tertiary">
-                  <h5 class="modal-title fw-bold"><i class="bi bi-file-earmark-plus me-2 text-accent-green"></i>契約書作成</h5>
-                  <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                  <h5 class="modal-title fw-bold"><i class="bi bi-file-earmark-plus me-2 text-accent-green"></i><span th:text="#{contractDocument.createTitle}">契約書作成</span></h5>
+                  <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
               </div>
               <div class="modal-body p-4">
                   <form id="createDocForm">
                       <div class="mb-3">
-                          <label class="form-label text-muted small">契約</label>
+                          <label class="form-label text-muted small" th:text="#{contractDocument.contract}">契約</label>
                           <select id="newDocContractId" class="form-select border-theme" required>
-                              <option value="">選択してください</option>
+                              <option value="" th:text="#{common.select}">選択してください</option>
                           </select>
                       </div>
                       <div class="mb-3">
-                          <label class="form-label text-muted small">テンプレート</label>
+                          <label class="form-label text-muted small" th:text="#{contractDocument.template}">テンプレート</label>
                           <select id="newDocTemplateId" class="form-select border-theme" required>
-                              <option value="">選択してください</option>
+                              <option value="" th:text="#{common.select}">選択してください</option>
                           </select>
                       </div>
                       <div class="mb-3">
-                          <label class="form-label text-muted small">宛先名</label>
-                          <input type="text" id="newDocRecipientName" class="form-control border-theme" required>
+                          <label class="form-label text-muted small" th:text="#{contractDocument.recipientName}">宛先名</label>
+                          <input type="text" id="newDocRecipientName" class="form-control border-theme" maxlength="100" required>
                       </div>
                       <div class="mb-3">
-                          <label class="form-label text-muted small">メールアドレス</label>
-                          <input type="email" id="newDocRecipientEmail" class="form-control border-theme" required>
+                          <label class="form-label text-muted small" th:text="#{contractDocument.recipientEmail}">メールアドレス</label>
+                          <input type="email" id="newDocRecipientEmail" class="form-control border-theme" maxlength="200" required>
                       </div>
                   </form>
               </div>
               <div class="modal-footer border-theme bg-tertiary">
-                  <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-theme" data-bs-dismiss="modal">キャンセル</button>
-                  <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="createDocument()">作成</button>
+                  <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-theme" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                  <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="createDocument()" th:text="#{common.create}">作成</button>
               </div>
           </div>
       </div>
@@ -109,22 +114,22 @@
       <div class="modal-dialog modal-dialog-centered">
           <div class="modal-content bg-card border-theme shadow-lg">
               <div class="modal-header border-theme bg-tertiary">
-                  <h5 class="modal-title fw-bold"><i class="bi bi-send me-2 text-accent-blue"></i>送信確認</h5>
-                  <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                  <h5 class="modal-title fw-bold"><i class="bi bi-send me-2 text-accent-blue"></i><span th:text="#{contractDocument.sendConfirmTitle}">送信確認</span></h5>
+                  <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
               </div>
               <div class="modal-body p-4">
-                  <p class="text-muted small mb-3">以下の内容でCloudSignへ送信処理を受け付けます。送信後に宛先・原本を変更しないでください。</p>
+                  <p class="text-muted small mb-3" th:text="#{contractDocument.sendConfirmDescription}">以下の内容でCloudSignへ送信処理を受け付けます。送信後に宛先・原本を変更しないでください。</p>
                   <table class="table table-sm table-theme table-striped mb-0">
                       <tbody id="sendConfirmBody"></tbody>
                   </table>
                   <div class="form-check mt-3">
                       <input class="form-check-input" type="checkbox" id="sendConfirmCheck">
-                      <label class="form-check-label small text-muted" for="sendConfirmCheck">内容を確認しました</label>
+                      <label class="form-check-label small text-muted" for="sendConfirmCheck" th:text="#{contractDocument.confirmChecked}">内容を確認しました</label>
                   </div>
               </div>
               <div class="modal-footer border-theme bg-tertiary">
-                  <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-theme" data-bs-dismiss="modal">キャンセル</button>
-                  <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" id="sendConfirmButton" onclick="confirmSend()" disabled>送信処理を受け付ける</button>
+                  <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-theme" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                  <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" id="sendConfirmButton" onclick="confirmSend()" disabled th:text="#{contractDocument.acceptSend}">送信処理を受け付ける</button>
               </div>
           </div>
       </div>
@@ -135,39 +140,39 @@
       <div class="modal-dialog modal-lg modal-dialog-centered">
           <div class="modal-content bg-card border-theme shadow-lg">
               <div class="modal-header border-theme bg-tertiary">
-                  <h5 class="modal-title fw-bold"><i class="bi bi-list me-2 text-accent-blue"></i>テンプレート管理</h5>
-                  <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                  <h5 class="modal-title fw-bold"><i class="bi bi-list me-2 text-accent-blue"></i><span th:text="#{contractDocument.templateManage}">テンプレート管理</span></h5>
+                  <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
               </div>
               <div class="modal-body p-4">
                   <div class="mb-3 text-end">
-                      <button sec:authorize="hasRole('管理者')" class="btn btn-sm btn-success rounded-pill px-3" onclick="showCreateTemplateForm()"><i class="bi bi-plus-lg me-1"></i>新規</button>
+                      <button sec:authorize="hasRole('管理者')" class="btn btn-sm btn-success rounded-pill px-3" onclick="showCreateTemplateForm()"><i class="bi bi-plus-lg me-1"></i><span th:text="#{contractDocument.newTemplate}">新規</span></button>
                   </div>
                   <div class="table-responsive">
                       <table class="table table-sm table-theme table-striped">
                           <thead>
-                              <tr><th class="text-muted small">ID</th><th class="text-muted small">名前</th><th class="text-muted small">タイプ</th><th class="text-muted small">Ver</th></tr>
+                              <tr><th class="text-muted small">ID</th><th class="text-muted small" th:text="#{contractDocument.name}">名前</th><th class="text-muted small" th:text="#{contractDocument.type}">タイプ</th><th class="text-muted small">Ver</th></tr>
                           </thead>
                           <tbody id="template-table-body"></tbody>
                       </table>
                   </div>
                   <div id="createTemplateFormArea" style="display:none;" class="mt-4 p-3 border border-theme rounded bg-card">
-                      <h6 class="mb-3">テンプレート新規作成</h6>
+                      <h6 class="mb-3" th:text="#{contractDocument.templateCreateTitle}">テンプレート新規作成</h6>
                       <form id="createTemplateForm">
                           <div class="mb-2">
-                              <label class="form-label small text-muted">名前</label>
-                              <input type="text" id="newTplName" class="form-control form-control-sm border-theme" required>
+                              <label class="form-label small text-muted" th:text="#{contractDocument.name}">名前</label>
+                              <input type="text" id="newTplName" class="form-control form-control-sm border-theme" maxlength="200" required>
                           </div>
                           <div class="mb-2">
-                              <label class="form-label small text-muted">タイプ</label>
-                              <input type="text" id="newTplType" class="form-control form-control-sm border-theme" required>
+                              <label class="form-label small text-muted" th:text="#{contractDocument.type}">タイプ</label>
+                              <input type="text" id="newTplType" class="form-control form-control-sm border-theme" maxlength="30" required>
                           </div>
                           <div class="mb-2">
-                              <label class="form-label small text-muted">HTMLコンテンツ</label>
+                              <label class="form-label small text-muted" th:text="#{contractDocument.htmlContent}">HTMLコンテンツ</label>
                               <textarea id="newTplHtml" class="form-control form-control-sm border-theme" rows="5" required></textarea>
                           </div>
                           <div class="text-end mt-3">
-                              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="hideCreateTemplateForm()">キャンセル</button>
-                              <button type="button" class="btn btn-sm btn-primary px-3" onclick="createTemplate()">登録</button>
+                              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="hideCreateTemplateForm()" th:text="#{common.cancel}">キャンセル</button>
+                              <button type="button" class="btn btn-sm btn-primary px-3" onclick="createTemplate()" th:text="#{common.register}">登録</button>
                           </div>
                       </form>
                   </div>

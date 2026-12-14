@@ -37,16 +37,19 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function loadInvoiceOptions(done) {
         $.ajax({
-            url: '/api/invoices',
+            // 入金済・残高0を除いた未回収請求書だけを、顧客名・残高付きで取得する（#422）
+            url: '/api/reconciliation/invoice-options',
             type: 'GET',
-            data: { current: 1, size: 1000 },
             success: function (res) {
                 var placeholder = '<option value="">' + escapeHtml(SES.i18n.t('reconciliation.selectInvoice', '請求書を選択...')) + '</option>';
                 if (res && res.code === 200) {
-                    var records = (res.data && res.data.records) || [];
+                    var records = res.data || [];
                     invoiceOptionsHtml = placeholder + records.map(function (inv) {
-                        var label = (inv.invoiceNo || ('#' + inv.id)) + (inv.billingMonth ? ' / ' + inv.billingMonth : '');
-                        return '<option value="' + escapeHtml(String(inv.id)) + '">' + escapeHtml(label) + '</option>';
+                        var label = (inv.invoiceNo || ('#' + inv.invoiceId))
+                            + (inv.customerName ? ' / ' + inv.customerName : '')
+                            + (inv.billingMonth ? ' / ' + inv.billingMonth : '')
+                            + ' / ' + SES.i18n.t('reconciliation.balance', [formatCurrency(inv.balance)]);
+                        return '<option value="' + escapeHtml(String(inv.invoiceId)) + '">' + escapeHtml(label) + '</option>';
                     }).join('');
                 } else {
                     invoiceOptionsHtml = placeholder;
@@ -74,20 +77,18 @@ document.addEventListener('DOMContentLoaded', function () {
             success: function (res) {
                 if (res && res.code === 200) {
                     var d = res.data || {};
-                    var msg = (d.fetchedCount || 0) + '件取得、'
-                        + (d.newCount || 0) + '件新規、'
-                        + (d.autoMatchedCount || 0) + '件自動消込、'
-                        + (d.pendingCount || 0) + '件要確認';
+                    var msg = SES.i18n.t('reconciliation.fetchSummary',
+                        [d.fetchedCount || 0, d.newCount || 0, d.autoMatchedCount || 0, d.pendingCount || 0]);
                     fetchSummary.textContent = msg;
                     fetchSummary.style.display = '';
                     Toast.success(msg);
                     loadPending();
                 } else {
-                    Toast.error((res && res.message) || '入金データの取得に失敗しました');
+                    Toast.error((res && res.message) || SES.i18n.t('reconciliation.fetchFailed'));
                 }
             },
             error: function (xhr) {
-                var msg = '入金データの取得に失敗しました';
+                var msg = SES.i18n.t('reconciliation.fetchFailed');
                 if (xhr && xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
                 Toast.error(msg);
             },
@@ -105,23 +106,23 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (res && res.code === 200) {
                     renderTable(res.data || []);
                 } else {
-                    Toast.error((res && res.message) || '未消込入金の取得に失敗しました');
+                    Toast.error((res && res.message) || SES.i18n.t('reconciliation.pendingFailed'));
                 }
             },
             error: function () {
-                Toast.error('未消込入金の取得に失敗しました');
+                Toast.error(SES.i18n.t('reconciliation.pendingFailed'));
             }
         });
     }
 
     function confirmAndApply(depositId, invoiceId, invoiceLabel) {
         Swal.fire({
-            title: '確認',
-            text: 'この入金を請求書「' + invoiceLabel + '」に消込しますか？',
+            title: SES.i18n.t('reconciliation.confirmTitle'),
+            text: SES.i18n.t('reconciliation.confirmText', [invoiceLabel]),
             icon: 'warning',
             showCancelButton: true,
-            confirmButtonText: '消込する',
-            cancelButtonText: 'キャンセル'
+            confirmButtonText: SES.i18n.t('reconciliation.applyButton'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel')
         }).then(function (result) {
             if (!result.isConfirmed) return;
             applyDeposit(depositId, invoiceId);
@@ -136,14 +137,14 @@ document.addEventListener('DOMContentLoaded', function () {
             data: JSON.stringify({ invoiceId: Number(invoiceId) }),
             success: function (res) {
                 if (res && res.code === 200) {
-                    Toast.success('消込しました');
+                    Toast.success(SES.i18n.t('reconciliation.applied'));
                     loadPending();
                 } else {
-                    Toast.error((res && res.message) || '消込に失敗しました');
+                    Toast.error((res && res.message) || SES.i18n.t('reconciliation.applyFailed'));
                 }
             },
             error: function (xhr) {
-                var msg = '消込に失敗しました';
+                var msg = SES.i18n.t('reconciliation.applyFailed');
                 if (xhr && xhr.responseJSON && xhr.responseJSON.message) msg = xhr.responseJSON.message;
                 Toast.error(msg);
             }
@@ -153,7 +154,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function renderTable(data) {
         tableBody.innerHTML = '';
         if (!data || data.length === 0) {
-            tableBody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-4">未消込の入金はありません</td></tr>';
+            tableBody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-4">' + escapeHtml(SES.i18n.t('reconciliation.noPending')) + '</td></tr>';
             return;
         }
 
@@ -161,9 +162,17 @@ document.addEventListener('DOMContentLoaded', function () {
             var tr = document.createElement('tr');
 
             var statusBadge = deposit.classification === 'candidate'
-                ? '<span class="status-badge status-info text-nowrap">候補あり</span>'
-                : '<span class="status-badge status-secondary text-nowrap">要確認</span>';
+                ? '<span class="status-badge status-info text-nowrap">' + escapeHtml(SES.i18n.t('reconciliation.hasCandidate')) + '</span>'
+                : '<span class="status-badge status-secondary text-nowrap">' + escapeHtml(SES.i18n.t('reconciliation.needsReview')) + '</span>';
 
+            // 自動候補がある行でも、候補以外の請求書へ手動消込できるよう手動選択を常に出す（#421）
+            var manualHtml = '' +
+                '<div class="input-group input-group-sm mt-2" style="max-width: 420px;">' +
+                '  <select class="form-select bg-dark text-white border-secondary" id="manualInvoiceId-' + escapeHtml(String(deposit.depositId)) + '">' +
+                (invoiceOptionsHtml || ('<option value="">' + escapeHtml(SES.i18n.t('reconciliation.selectInvoice', '請求書を選択...')) + '</option>')) +
+                '  </select>' +
+                '  <button type="button" class="btn btn-outline-primary text-nowrap btn-apply-manual" data-deposit-id="' + escapeHtml(String(deposit.depositId)) + '">' + escapeHtml(SES.i18n.t('reconciliation.apply')) + '</button>' +
+                '</div>';
             var actionHtml;
             if (deposit.classification === 'candidate' && deposit.candidates && deposit.candidates.length > 0) {
                 actionHtml = '<div class="d-flex flex-column gap-2">' + deposit.candidates.map(function (c) {
@@ -171,23 +180,17 @@ document.addEventListener('DOMContentLoaded', function () {
                         '<div class="d-flex justify-content-between align-items-center border border-secondary rounded p-2 gap-2">' +
                         '  <div class="small">' +
                         '    <div><span class="fw-bold">' + escapeHtml(c.invoiceNo) + '</span>' +
-                        '      <span class="status-badge status-info text-nowrap ms-1">一致度 ' + escapeHtml(String(c.score)) + '</span></div>' +
-                        '    <div class="text-muted">' + escapeHtml(c.customerName) + ' / 期日: ' + escapeHtml(c.dueDate || '-') + ' / 残高: ' + formatCurrency(c.balance) + '</div>' +
+                        '      <span class="status-badge status-info text-nowrap ms-1">' + escapeHtml(SES.i18n.t('reconciliation.score', [c.score])) + '</span></div>' +
+                        '    <div class="text-muted">' + escapeHtml(c.customerName) + ' / ' + escapeHtml(SES.i18n.t('reconciliation.dueDate', [c.dueDate || '-'])) + ' / ' + escapeHtml(SES.i18n.t('reconciliation.balance', [formatCurrency(c.balance)])) + '</div>' +
                         '  </div>' +
                         '  <button type="button" class="btn btn-sm btn-outline-primary text-nowrap btn-apply-candidate" ' +
                         '    data-deposit-id="' + escapeHtml(String(deposit.depositId)) + '" ' +
                         '    data-invoice-id="' + escapeHtml(String(c.invoiceId)) + '" ' +
-                        '    data-invoice-no="' + escapeHtml(c.invoiceNo) + '">消込</button>' +
+                        '    data-invoice-no="' + escapeHtml(c.invoiceNo) + '">' + escapeHtml(SES.i18n.t('reconciliation.apply')) + '</button>' +
                         '</div>';
-                }).join('') + '</div>';
+                }).join('') + '</div>' + manualHtml;
             } else {
-                actionHtml = '' +
-                    '<div class="input-group input-group-sm" style="max-width: 320px;">' +
-                    '  <select class="form-select bg-dark text-white border-secondary" id="manualInvoiceId-' + escapeHtml(String(deposit.depositId)) + '">' +
-                    (invoiceOptionsHtml || ('<option value="">' + escapeHtml(SES.i18n.t('reconciliation.selectInvoice', '請求書を選択...')) + '</option>')) +
-                    '  </select>' +
-                    '  <button type="button" class="btn btn-outline-primary text-nowrap btn-apply-manual" data-deposit-id="' + escapeHtml(String(deposit.depositId)) + '">消込</button>' +
-                    '</div>';
+                actionHtml = manualHtml;
             }
 
             tr.className = 'align-top';

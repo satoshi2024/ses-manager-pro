@@ -392,6 +392,9 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
      * 黙って捨てると利用者は保存されたと誤認するため、値がある場合は明示的に400で拒否する。
      */
     private void requireCertificateNumberEntryAllowed(String certificateNumberPlaintext) {
+        if (certificateNumberPlaintext != null && certificateNumberPlaintext.length() > 200) {
+            throw BusinessException.of(400, "certification.record.numberTooLong");
+        }
         if (StringUtils.hasText(certificateNumberPlaintext)
                 && !com.ses.config.feature.FeatureSwitches.allows(featureSwitches,
                 com.ses.config.feature.Feature.NF03_CERTIFICATION_PII)) {

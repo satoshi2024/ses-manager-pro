@@ -96,6 +96,10 @@ document.addEventListener('DOMContentLoaded', function () {
             revoke.className = 'btn btn-outline-danger btn-sm';
             revoke.textContent = root.dataset.sessionRevoke || '';
             revoke.addEventListener('click', async function () {
+                // 誤操作で別端末の作業中セッションを即断しないよう確認する（#428）
+                if (!window.confirm(root.dataset.confirmRevoke || '')) {
+                    return;
+                }
                 revoke.disabled = true;
                 await finishRevoke(await api.call('DELETE', '/api/security/sessions/' + session.id));
                 revoke.disabled = false;

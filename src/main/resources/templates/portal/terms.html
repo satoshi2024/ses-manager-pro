@@ -29,6 +29,13 @@
 <script th:src="@{/lib/jquery/jquery.min.js}"></script>
 <script th:src="@{/lib/bootstrap/bootstrap.bundle.min.js}"></script>
 <script th:src="@{/portal/js/portal.js}"></script>
+<script th:inline="javascript">
+    window.PORTAL_MESSAGES = {
+        'portal.error.network': [[#{portal.error.network}]],
+        'portal.error.tooManyRequests': [[#{portal.error.tooManyRequests}]],
+        'portal.terms.consentFailed': [[#{portal.terms.consentFailed}]]
+    };
+</script>
 <script>
     PortalAuth.initTermsPage({
         termsVersion: /*[[${termsVersion}]]*/ '1'

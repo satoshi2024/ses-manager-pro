@@ -2,6 +2,7 @@ package com.ses.service.cloudsign;
 
 import com.ses.common.enums.CloudSignErrorCode;
 import com.ses.common.enums.DispatchState;
+import com.ses.common.exception.BusinessException;
 import com.ses.config.CloudSignProperties;
 import com.ses.dto.cloudsign.CloudSignDocument;
 import com.ses.entity.ContractDocument;
@@ -66,20 +67,24 @@ public class CloudSignSyncService {
      */
     public void syncDocument(Long id) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        // 未設定のまま正常終了すると、manual syncがHTTP 200で「同期しました」と偽成功表示になる（#416）。
+        // pollはpollDue側でenabled=falseを0件として扱うため、ここでは例外で明示する。
         if (!properties.isEnabled()) {
-            return;
+            throw BusinessException.of("error.contract.document.cloudsignNotConfigured");
         }
         ContractDocument doc = mapper.selectByIdForTenant(id, tenantId);
         if (doc == null) {
-            return;
+            throw BusinessException.of(404, "error.scope.notFound");
         }
         String state = doc.getDispatchState();
         if (TERMINAL_STATES.contains(state)) {
-            return; // terminal逆戻り禁止（HFP-02-AC-05-03）
+            // terminal逆戻り禁止（HFP-02-AC-05-03）。同期対象でないことも成功として見せない。
+            throw BusinessException.of("error.contract.document.invalidState");
         }
         String documentId = doc.getCloudsignDocumentId();
         if (documentId == null || documentId.isBlank()) {
-            return; // 未送信/送信前は対象外
+            // 未送信/送信前は同期対象外。何も同期していないのに成功表示にしない（#416）。
+            throw BusinessException.of("error.contract.document.invalidState");
         }
         rateLimiter.acquire();
         CloudSignDocument remote;

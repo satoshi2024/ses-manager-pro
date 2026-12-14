@@ -732,6 +732,30 @@ class FreeeHrContractTest {
         server.verify();
     }
 
+    @Test
+    @DisplayName("年月不正はerror.payroll.invalidPeriodで400になり文言が4言語に定義されている")
+    void invalidPeriodHasDefinedMessageInAllBundles() throws Exception {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.statements(0, 13, "salary"));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.payroll.invalidPeriod", ex.getMessageKey());
+
+        for (String bundle : new String[]{"messages.properties", "messages_en.properties",
+                "messages_zh_CN.properties", "messages_ko.properties"}) {
+            java.util.Properties properties = new java.util.Properties();
+            try (var reader = new java.io.InputStreamReader(
+                    java.nio.file.Files.newInputStream(
+                            java.nio.file.Path.of("src/main/resources", bundle)),
+                    java.nio.charset.StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
+            assertTrue(properties.getProperty("error.payroll.invalidPeriod") != null
+                    && !properties.getProperty("error.payroll.invalidPeriod").isBlank(), bundle);
+            assertTrue(properties.getProperty("error.payroll.bpExcluded") != null
+                    && !properties.getProperty("error.payroll.bpExcluded").isBlank(), bundle);
+        }
+    }
+
     private FreeeConnection seedConnectionWithCaptor() throws Exception {
         FreeeConnection c = new FreeeConnection();
         c.setId(1L);

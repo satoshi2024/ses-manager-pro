@@ -148,7 +148,9 @@ public class TaskApiController {
         }
 
         Task task = new Task();
-        task.setTitle(notification.getTitle() != null ? notification.getTitle() : "通知関連タスク");
+        String notificationTitle = notification.getTitle() != null ? notification.getTitle() : "通知関連タスク";
+        // t_task.title は VARCHAR(255)。長い通知件名でも変換が入力エラーにならないよう切り詰める（#433）
+        task.setTitle(notificationTitle.length() > 255 ? notificationTitle.substring(0, 255) : notificationTitle);
         task.setDescription(notification.getMessage());
         task.setAssigneeUserId(userId);
         task.setDueDate(dueDate);

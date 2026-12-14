@@ -92,7 +92,7 @@
 
                         <!-- BP支払タブ -->
                         <div class="tab-pane fade" id="bp-payment" role="tabpanel" aria-labelledby="bp-payment-tab">
-                            <div class="row g-2 align-items-center mb-3">
+                            <form id="bpSearchForm" class="row g-2 align-items-center mb-3">
                                 <div class="col-md-3">
                                     <input type="month" id="bpWorkMonth" class="form-control" th:placeholder="#{invoice.filter.month}">
                                 </div>
@@ -104,9 +104,9 @@
                                     </select>
                                 </div>
                                 <div class="col-md-3">
-                                    <button id="btnSearchBpPayment" class="btn btn-outline-primary" th:text="#{common.btn.search}">検索</button>
+                                    <button type="submit" id="btnSearchBpPayment" class="btn btn-outline-primary" th:text="#{common.btn.search}">検索</button>
                                 </div>
-                            </div>
+                            </form>
                             <div class="table-responsive">
                                 <table class="table table-bordered table-striped align-middle" id="bpPaymentTable">
                                     <thead>
@@ -203,7 +203,7 @@
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{invoice.payment.amount}">入金額</label>
-                            <input type="number" class="form-control" name="amount" required>
+                            <input type="number" class="form-control" name="amount" min="1" max="999999999999" step="1" required>
                         </div>
                         <div class="col-md-2">
                             <label class="form-label" th:text="#{invoice.payment.fee}">手数料</label>
@@ -348,7 +348,7 @@
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">階層追加</h5>
+                    <h5 class="modal-title" th:text="#{invoice.bpPayment.layerAdd}">階層追加</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
@@ -356,23 +356,23 @@
                         <input type="hidden" name="workRecordId">
                         <input type="hidden" name="parentPaymentId">
                         <div class="mb-3">
-                            <label class="form-label">階層番号</label>
+                            <label class="form-label" th:text="#{invoice.bpPayment.layerOrder}">階層番号</label>
                             <input type="number" class="form-control" name="layerOrder" readonly>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label">支払先BP会社</label>
+                            <label class="form-label" th:text="#{invoice.bpPayment.payeeBpCompany}">支払先BP会社</label>
                             <select class="form-select" name="bpCompanyId" id="bpPaymentBpCompanyId" required>
-                                <option value="">選択してください</option>
+                                <option value="" th:text="#{common.select}">選択してください</option>
                             </select>
-                            <div class="form-text">会社名の自由入力は廃止されています。BPマスタから選択してください。</div>
+                            <div class="form-text" th:text="#{invoice.bpPayment.payeeHint}">会社名の自由入力は廃止されています。BPマスタから選択してください。</div>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label">金額(円)</label>
-                            <input type="number" class="form-control" name="amount" required>
+                            <label class="form-label" th:text="#{invoice.bpPayment.amountYen}">金額(円)</label>
+                            <input type="number" class="form-control" name="amount" min="1" max="999999999999" step="1" required>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label">備考</label>
-                            <textarea class="form-control" name="remarks"></textarea>
+                            <label class="form-label" th:text="#{invoice.bpPayment.remarks}">備考</label>
+                            <textarea class="form-control" name="remarks" maxlength="500"></textarea>
                         </div>
                     </form>
                 </div>

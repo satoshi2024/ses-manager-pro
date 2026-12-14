@@ -106,6 +106,7 @@ class DocumentEligibilityFenceMySqlTest {
     @Autowired private DocumentEligibilityService eligibility;
     @Autowired private DocumentMetadataCommitService metadataCommit;
     @Autowired private DocumentMapper documentMapper;
+    @Autowired private com.ses.service.DocumentService documentService;
 
     @Autowired private com.ses.service.AssetService assetService;
     @Autowired private com.ses.service.AssetAssignmentService assetAssignmentService;
@@ -569,5 +570,40 @@ class DocumentEligibilityFenceMySqlTest {
             return statement;
         }, keys);
         return keys.getKey().longValue();
+    }
+
+    @Test
+    void confirmは外枠REPEATABLE_READでSELECT後にREQUIRES_NEW登録された文書を確定できる() {
+        String tenant = "rr-confirm-" + SEQUENCE.incrementAndGet();
+        com.ses.test.TenantTestSecurity.bindAs(tenant, "管理者");
+        AtomicLong docIdHolder = new AtomicLong();
+        try {
+            TransactionTemplate outerTx = new TransactionTemplate(transactionManager);
+            outerTx.executeWithoutResult(status -> {
+                // 外枠REPEATABLE READのsnapshotを先に確定させる
+                count("SELECT COUNT(*) FROM t_document WHERE tenant_id = ?", tenant);
+
+                // registerReceived相当の独立コミット(REQUIRES_NEW)で新規DRAFT文書を挿入
+                TransactionTemplate innerTx = new TransactionTemplate(transactionManager);
+                innerTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                long docId = innerTx.execute(innerStatus -> insert(
+                        "INSERT INTO t_document (tenant_id, document_type, direction, status, legal_hold_flag, "
+                                + "version, retention_until, title) "
+                                + "VALUES (?, 'ACCEPTANCE', 'OUTGOING', 'DRAFT', 0, 0, NULL, 'RR検証')",
+                        tenant));
+                docIdHolder.set(docId);
+
+                // 外枠snapshotより後の新規行でもFOR UPDATEなら404にならず確定できる
+                documentService.confirm(docId);
+            });
+            String status = jdbc.queryForObject("SELECT status FROM t_document WHERE id = ?",
+                    String.class, docIdHolder.get());
+            assertEquals("CONFIRMED", status);
+        } finally {
+            com.ses.test.TenantTestSecurity.clear();
+            if (docIdHolder.get() > 0) {
+                jdbc.update("DELETE FROM t_document WHERE id = ?", docIdHolder.get());
+            }
+        }
     }
 }

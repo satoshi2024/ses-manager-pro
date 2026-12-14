@@ -20,12 +20,24 @@ $(document).ready(function() {
     $('#sendBtn').click(function() {
         sendMessage();
     });
+
+    // 設定パネル展開分だけチャット領域を縮める（見出しの見切れ防止。#445）
+    const settingsPanel = document.getElementById('settingsPanel');
+    if (settingsPanel) {
+        settingsPanel.addEventListener('shown.bs.collapse', function() {
+            document.documentElement.style.setProperty(
+                '--ai-settings-h', (settingsPanel.offsetHeight + 24) + 'px');
+        });
+        settingsPanel.addEventListener('hidden.bs.collapse', function() {
+            document.documentElement.style.setProperty('--ai-settings-h', '0px');
+        });
+    }
 });
 
 // --- Typing Animation Functions ---
 
 function startWelcomeAnimation() {
-    const welcomeText = 'こんにちは！SES Manager ProのAIアシスタントです。\n要員と案件のマッチング分析や、提案メールの作成、スキルシートの要約などをサポートします。\n右上の「設定」から対象の要員・案件を選び、ご質問ください。';
+    const welcomeText = SES.i18n.t('ai.chat.welcome');
 
     // Show typing dots for 2 seconds, then start typewriter
     setTimeout(function() {
@@ -207,28 +219,34 @@ function sendMessage() {
             $('#thinkingMessage').remove();
 
             if (res.code === 200) {
-                appendMessage('ai', res.data);
+                // タイプライター完了まで入力欄を再有効化しない（#445）
+                appendMessage('ai', res.data, true, restoreSendUi);
             } else {
-                appendMessage('ai', `エラー: ${res.message}`, false);
+                appendMessage('ai', SES.i18n.t('ai.chat.error', [res.message || '']), false);
+                restoreSendUi();
             }
         },
         error: function(err) {
             console.error(err);
             // Remove thinking dots
             $('#thinkingMessage').remove();
-            appendMessage('ai', 'サーバー通信エラーが発生しました。', false);
-        },
-        complete: function() {
-            // Restore UI state
-            $('#sendIcon').removeClass('d-none');
-            $('#sendSpinner').addClass('d-none');
-            $('#sendBtn').prop('disabled', false);
-            $('#chatInput').prop('disabled', false).focus();
+            appendMessage('ai', SES.i18n.t('ai.chat.networkError'), false);
+            restoreSendUi();
         }
     });
 }
 
-function appendMessage(sender, text, parseMarkdown = true) {
+function restoreSendUi() {
+    $('#sendIcon').removeClass('d-none');
+    $('#sendSpinner').addClass('d-none');
+    $('#sendBtn').prop('disabled', false);
+    const input = document.getElementById('chatInput');
+    $('#chatInput').prop('disabled', false);
+    // フォーカスでページがスクロールして見出しが見切れないようにする（#445）
+    if (input) { input.focus({ preventScroll: true }); }
+}
+
+function appendMessage(sender, text, parseMarkdown = true, onDone) {
     const chatBox = $('#chatBox');
     
     if (sender === 'user') {
@@ -266,6 +284,7 @@ function appendMessage(sender, text, parseMarkdown = true) {
                 const $container = $(contentEl).find('.typewriter-html-container');
                 const finalHtml = $container.html();
                 $(contentEl).html(sanitizeHtml(finalHtml));
+                if (onDone) { onDone(); }
             });
         } else {
             // Error messages - render icon and escaped text safely
@@ -273,6 +292,7 @@ function appendMessage(sender, text, parseMarkdown = true) {
             $errSpan.append(document.createTextNode(text));
             $(contentEl).empty().append($errSpan);
             chatBox.scrollTop(chatBox[0].scrollHeight);
+            if (onDone) { onDone(); }
         }
     }
 }

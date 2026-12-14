@@ -69,7 +69,7 @@ class InboundDigitalInvoiceApiControllerTest {
         Page<DigitalInvoice> page = new Page<>(1, 10);
         page.setTotal(1);
         page.setRecords(List.of(inbound));
-        when(digitalInvoiceService.searchInboundInvoices(1, 10)).thenReturn(page);
+        when(digitalInvoiceService.searchInboundInvoices(1, 10, null)).thenReturn(page);
 
         mockMvc.perform(get("/api/inbound-invoices").param("current", "1").param("size", "10"))
                 .andExpect(status().isOk())
@@ -83,12 +83,42 @@ class InboundDigitalInvoiceApiControllerTest {
     @Test
     @WithMockUser(roles = "マネージャー")
     void inbound一覧のscope拒否は403のJSON応答になる() throws Exception {
-        when(digitalInvoiceService.searchInboundInvoices(1, 10))
+        when(digitalInvoiceService.searchInboundInvoices(1, 10, null))
                 .thenThrow(BusinessException.of(403, "error.accessDenied"));
 
         mockMvc.perform(get("/api/inbound-invoices").param("current", "1").param("size", "10"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code", is(403)));
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void inbound一覧はステータス絞り込みをserviceへ渡す() throws Exception {
+        Page<DigitalInvoice> page = new Page<>(1, 10);
+        page.setTotal(0);
+        page.setRecords(List.of());
+        when(digitalInvoiceService.searchInboundInvoices(1, 10, "PENDING_REVIEW")).thenReturn(page);
+
+        mockMvc.perform(get("/api/inbound-invoices").param("status", "PENDING_REVIEW"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total", is(0)));
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void inbound詳細は発行元と金額を返す() throws Exception {
+        when(digitalInvoiceService.getInboundDetail(7L)).thenReturn(
+                com.ses.dto.invoice.InboundInvoiceDetailDto.builder()
+                        .id(7L).invoiceNumber("INV-7").supplierName("発行元株式会社")
+                        .amount(new java.math.BigDecimal("110000"))
+                        .status("PENDING_REVIEW").matchStatus("MATCHED").xmlAvailable(true).build());
+
+        mockMvc.perform(get("/api/inbound-invoices/7"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.invoiceNumber", is("INV-7")))
+                .andExpect(jsonPath("$.data.supplierName", is("発行元株式会社")))
+                .andExpect(jsonPath("$.data.amount", is(110000)))
+                .andExpect(jsonPath("$.data.xmlAvailable", is(true)));
     }
 
     @Test

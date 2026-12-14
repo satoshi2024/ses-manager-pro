@@ -10,9 +10,15 @@
     <script src="/lib/dompurify/purify.min.js"></script>
     <style>
         .chat-container {
-            height: calc(100vh - 250px);
+            /* 設定パネル展開時はその高さ分だけ縮め、見出し・設定ボタンが見切れないようにする（#445） */
+            height: calc(100dvh - 250px - var(--ai-settings-h, 0px));
+            min-height: 280px;
             display: flex;
             flex-direction: column;
+        }
+        @media (max-width: 576px) {
+            .chat-container { height: calc(100dvh - 210px - var(--ai-settings-h, 0px)); min-height: 240px; }
+            .ai-settings { padding: 1rem; }
         }
         .chat-messages {
             flex-grow: 1;
@@ -102,6 +108,8 @@
                 <i class="bi bi-gear-fill me-1"></i><th:block th:text="#{common.btn.settings}">設定</th:block>
             </button>
         </div>
+
+        <div class="alert alert-warning py-2 small" role="alert" th:if="${aiMockMode}" th:text="#{ai.mock.notice}">モックモード</div>
 
         <div class="collapse mb-4" id="settingsPanel">
             <div class="ai-settings shadow-sm">

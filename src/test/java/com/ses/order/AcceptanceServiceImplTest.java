@@ -140,6 +140,14 @@ class AcceptanceServiceImplTest {
     void rejectRequiresCommentAndNotRequiredContractRejected() {
         Acceptance submitted = acceptanceService.submit(contractId, "2026-07");
         assertThrows(BusinessException.class, () -> acceptanceService.reject(submitted.getId(), "  "));
+        // 501文字はDB桁溢れの500ではなく400（#413）。500文字ちょうどは通る
+        com.ses.common.exception.BusinessException tooLong = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> acceptanceService.reject(submitted.getId(), "あ".repeat(501)));
+        assertEquals(400, tooLong.getCode());
+        assertEquals("error.acceptance.rejectCommentTooLong", tooLong.getMessage());
+        Acceptance rejected = acceptanceService.reject(submitted.getId(), "あ".repeat(500));
+        assertEquals(500, rejected.getRejectComment().length());
 
         // 検収不要契約
         jdbcTemplate.update("UPDATE t_contract SET acceptance_required = 0, acceptance_exemption_reason = 'テスト免除理由' WHERE id = ?", contractId);

@@ -145,6 +145,9 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
     public ChangeRequestDto createDraft(Long engineerId, String requestType, Map<String, Object> payload,
                                         String reason, Long attachmentDocumentId) {
         validatePayload(requestType, payload);
+        if (reason != null && reason.length() > 1000) {
+            throw BusinessException.of(400, "error.changeRequest.fieldTooLong", 1000);
+        }
         if (attachmentDocumentId != null) {
             validateAttachment(engineerId, attachmentDocumentId);
         }
@@ -488,67 +491,184 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
             throw BusinessException.of(400, "error.changeRequest.payloadRequired");
         }
         switch (requestType == null ? "" : requestType) {
-            case TYPE_PROFILE -> {
-                Set<String> unknown = payload.keySet().stream()
-                        .filter(k -> !PROFILE_ALLOWED.contains(k)).collect(Collectors.toSet());
-                if (!unknown.isEmpty()) {
-                    throw BusinessException.of(400, "error.changeRequest.unknownField", String.join(", ", unknown));
-                }
-                if (payload.isEmpty()) {
-                    throw BusinessException.of(400, "error.changeRequest.emptyPayload");
-                }
-                Object exp = payload.get("expectedUnitPrice");
-                if (exp != null) {
-                    BigDecimal v;
-                    try {
-                        v = new BigDecimal(String.valueOf(exp));
-                    } catch (NumberFormatException e) {
-                        throw BusinessException.of(400, "error.changeRequest.invalidExpectedUnitPrice");
-                    }
-                    if (v.compareTo(BigDecimal.ZERO) < 0) {
-                        throw BusinessException.of(400, "error.changeRequest.invalidExpectedUnitPrice");
-                    }
-                }
-            }
-            case TYPE_SKILL -> {
-                Object skills = payload.get("skills");
-                if (!(skills instanceof List<?> list) || list.isEmpty()) {
-                    throw BusinessException.of(400, "error.changeRequest.skillsRequired");
-                }
-                if (list.size() > 200) {
-                    throw BusinessException.of(400, "error.changeRequest.tooManySkills");
-                }
-                for (Object item : list) {
-                    if (!(item instanceof Map<?, ?> m)) {
-                        throw BusinessException.of(400, "error.changeRequest.invalidSkill");
-                    }
-                    Set<Object> allowed = Set.of("skillId", "proficiency", "experienceYears");
-                    if (!m.keySet().stream().allMatch(allowed::contains) || m.get("skillId") == null) {
-                        throw BusinessException.of(400, "error.changeRequest.invalidSkill");
-                    }
-                }
-            }
-            case TYPE_CAREER -> {
-                Object careers = payload.get("careers");
-                if (!(careers instanceof List<?> list) || list.isEmpty()) {
-                    throw BusinessException.of(400, "error.changeRequest.careersRequired");
-                }
-                if (list.size() > 200) {
-                    throw BusinessException.of(400, "error.changeRequest.tooManyCareers");
-                }
-                for (Object item : list) {
-                    if (!(item instanceof Map<?, ?> m)) {
-                        throw BusinessException.of(400, "error.changeRequest.invalidCareer");
-                    }
-                    Set<Object> allowed = Set.of("periodFrom", "periodTo", "projectName", "clientIndustry", "role",
-                            "description", "techStack", "teamSize");
-                    if (!m.keySet().stream().allMatch(allowed::contains) || m.get("projectName") == null) {
-                        throw BusinessException.of(400, "error.changeRequest.invalidCareer");
-                    }
-                }
-            }
+            case TYPE_PROFILE -> validateProfilePayload(payload);
+            case TYPE_SKILL -> validateSkillPayload(payload);
+            case TYPE_CAREER -> validateCareerPayload(payload);
             default -> throw BusinessException.of(400, "error.changeRequest.invalidType");
         }
+    }
+
+    /** #494: 下書き作成時点で形式・負数・カラム長を項目別400で検証する。 */
+    private void validateProfilePayload(Map<String, Object> payload) {
+        Set<String> unknown = payload.keySet().stream()
+                .filter(k -> !PROFILE_ALLOWED.contains(k)).collect(Collectors.toSet());
+        if (!unknown.isEmpty()) {
+            throw BusinessException.of(400, "error.changeRequest.unknownField", String.join(", ", unknown));
+        }
+        if (payload.isEmpty()) {
+            throw BusinessException.of(400, "error.changeRequest.emptyPayload");
+        }
+        checkText(payload, "fullName", 100);
+        checkText(payload, "fullNameKana", 100);
+        checkText(payload, "initialName", 10);
+        checkText(payload, "nationality", 50);
+        checkText(payload, "nearestStation", 100);
+        checkText(payload, "prefecture", 50);
+        checkText(payload, "railwayCompany", 150);
+        checkText(payload, "japaneseLevel", 20);
+        checkText(payload, "resumeSummary", 5000);
+        String gender = textValue(payload.get("gender"));
+        if (gender != null && !gender.isBlank() && !Set.of("男性", "女性").contains(gender)) {
+            throw BusinessException.of(400, "error.changeRequest.invalidGender");
+        }
+        String email = checkText(payload, "email", 100);
+        if (email != null && !email.isBlank()
+                && !email.matches("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")) {
+            throw BusinessException.of(400, "error.changeRequest.invalidEmail");
+        }
+        String phone = checkText(payload, "phone", 50);
+        if (phone != null && !phone.isBlank()) {
+            long digits = phone.chars().filter(Character::isDigit).count();
+            if (!phone.matches("\\+?[0-9][0-9\\- ()]*") || digits < 10 || digits > 15) {
+                throw BusinessException.of(400, "error.changeRequest.invalidPhone");
+            }
+        }
+        checkDate(payload.get("birthDate"));
+        checkDate(payload.get("availableDate"));
+        if (payload.get("experienceYears") != null) {
+            checkExperienceYears(payload.get("experienceYears"));
+        }
+        Object exp = payload.get("expectedUnitPrice");
+        if (exp != null) {
+            BigDecimal v;
+            try {
+                v = new BigDecimal(String.valueOf(exp));
+            } catch (NumberFormatException e) {
+                throw BusinessException.of(400, "error.changeRequest.invalidExpectedUnitPrice");
+            }
+            if (v.compareTo(BigDecimal.ZERO) < 0 || v.scale() > 0
+                    || v.compareTo(new BigDecimal("9999999999")) > 0) {
+                throw BusinessException.of(400, "error.changeRequest.invalidExpectedUnitPrice");
+            }
+        }
+    }
+
+    private void validateSkillPayload(Map<String, Object> payload) {
+        Object skills = payload.get("skills");
+        if (!(skills instanceof List<?> list) || list.isEmpty()) {
+            throw BusinessException.of(400, "error.changeRequest.skillsRequired");
+        }
+        if (list.size() > 200) {
+            throw BusinessException.of(400, "error.changeRequest.tooManySkills");
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> m)) {
+                throw BusinessException.of(400, "error.changeRequest.invalidSkill");
+            }
+            Set<Object> allowed = Set.of("skillId", "proficiency", "experienceYears");
+            if (!m.keySet().stream().allMatch(allowed::contains) || m.get("skillId") == null
+                    || parsePositiveLong(m.get("skillId")) == null) {
+                throw BusinessException.of(400, "error.changeRequest.invalidSkill");
+            }
+            String proficiency = textValue(m.get("proficiency"));
+            if (proficiency != null && !proficiency.isBlank()
+                    && !Set.of("初級", "中級", "上級").contains(proficiency)) {
+                throw BusinessException.of(400, "error.changeRequest.invalidProficiency");
+            }
+            if (m.get("experienceYears") != null) {
+                checkExperienceYears(m.get("experienceYears"));
+            }
+        }
+    }
+
+    private void validateCareerPayload(Map<String, Object> payload) {
+        Object careers = payload.get("careers");
+        if (!(careers instanceof List<?> list) || list.isEmpty()) {
+            throw BusinessException.of(400, "error.changeRequest.careersRequired");
+        }
+        if (list.size() > 200) {
+            throw BusinessException.of(400, "error.changeRequest.tooManyCareers");
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> m)) {
+                throw BusinessException.of(400, "error.changeRequest.invalidCareer");
+            }
+            Set<Object> allowed = Set.of("periodFrom", "periodTo", "projectName", "clientIndustry", "role",
+                    "description", "techStack", "teamSize");
+            if (!m.keySet().stream().allMatch(allowed::contains)) {
+                throw BusinessException.of(400, "error.changeRequest.invalidCareer");
+            }
+            String projectName = checkText(m, "projectName", 200);
+            if (projectName == null || projectName.isBlank()) {
+                throw BusinessException.of(400, "error.changeRequest.invalidCareer");
+            }
+            checkText(m, "clientIndustry", 100);
+            checkText(m, "role", 100);
+            checkText(m, "description", 5000);
+            checkText(m, "techStack", 500);
+            LocalDate from = checkDate(m.get("periodFrom"));
+            LocalDate to = checkDate(m.get("periodTo"));
+            if (from != null && to != null && to.isBefore(from)) {
+                throw BusinessException.of(400, "error.changeRequest.invalidPeriod");
+            }
+            if (m.get("teamSize") != null) {
+                Long teamSize = parseIntegral(m.get("teamSize"));
+                if (teamSize == null || teamSize < 0 || teamSize > 100000) {
+                    throw BusinessException.of(400, "error.changeRequest.invalidTeamSize");
+                }
+            }
+        }
+    }
+
+    private String textValue(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String text)) {
+            throw BusinessException.of(400, "error.changeRequest.invalidType");
+        }
+        return text;
+    }
+
+    private String checkText(Map<?, ?> payload, String field, int maxLength) {
+        String value = textValue(payload.get(field));
+        if (value != null && value.length() > maxLength) {
+            throw BusinessException.of(400, "error.changeRequest.fieldTooLong", maxLength);
+        }
+        return value;
+    }
+
+    private LocalDate checkDate(Object value) {
+        if (value == null || (value instanceof String text && text.isBlank())) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(String.valueOf(value));
+        } catch (RuntimeException e) {
+            throw BusinessException.of(400, "error.changeRequest.invalidDate");
+        }
+    }
+
+    private void checkExperienceYears(Object value) {
+        Long years = parseIntegral(value);
+        if (years == null || years < 0 || years > 100) {
+            throw BusinessException.of(400, "error.changeRequest.invalidExperienceYears");
+        }
+    }
+
+    private Long parseIntegral(Object value) {
+        try {
+            BigDecimal number = new BigDecimal(String.valueOf(value));
+            return number.scale() > 0 && number.stripTrailingZeros().scale() > 0
+                    ? null : number.longValueExact();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private Long parsePositiveLong(Object value) {
+        Long parsed = parseIntegral(value);
+        return parsed == null || parsed <= 0 ? null : parsed;
     }
 
     private String buildDiff(String requestType, Long engineerId, Map<String, Object> payload) {

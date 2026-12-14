@@ -83,7 +83,13 @@ document.addEventListener('DOMContentLoaded', () => {
         loadInvoices(1);
     });
 
-    document.getElementById('btnSearchBpPayment').addEventListener('click', loadBpPayments);
+    // Enterキーでも検索できるようform送信で受ける（#406）
+    document.getElementById('bpSearchForm')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        loadBpPayments();
+    });
+    // タブ表示時に自動読込する（エイジングタブと同様。#406）
+    document.getElementById('bp-payment-tab')?.addEventListener('shown.bs.tab', loadBpPayments);
 });
 
 function invoiceStatusBadge(status) {
@@ -262,6 +268,16 @@ function loadBpPayments() {
         if (data.code === 200) {
             const tbody = document.querySelector('#bpPaymentTable tbody');
             tbody.innerHTML = '';
+            if (!data.data || data.data.length === 0) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = 7;
+                td.className = 'text-center text-muted';
+                td.textContent = SES.i18n.t('invoice.bpPayment.empty', '該当するBP支払はありません');
+                tr.appendChild(td);
+                tbody.appendChild(tr);
+                return;
+            }
             data.data.forEach(bp => {
                 const tr = document.createElement('tr');
                 let indentStyle = '';
@@ -274,17 +290,22 @@ function loadBpPayments() {
                     <td class="text-nowrap" style="${indentStyle}">${prefix}${bp.workMonth}</td>
                     <td>${SES.escapeHtml(bp.engineerName)}<br><small class="text-muted">${bp.payeeCompanyName ? SES.escapeHtml(bp.payeeCompanyName) : ''}</small></td>
                     <td>${SES.escapeHtml(bp.projectName)}</td>
-                    <td class="text-end text-nowrap">￥${bp.amount.toLocaleString()}</td>
+                    <td class="text-end text-nowrap">￥${Number(bp.amount || 0).toLocaleString()}</td>
                     <td class="text-nowrap">${invoiceStatusBadge(bp.status)}</td>
                     <td class="text-nowrap">${bp.paidDate || ''}</td>
                     <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${bp.status === '未払' ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '支払済')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpConfirmPaymentRequest', '支払確定を申請'))}</button>` : ''}
                         ${bp.status === '支払済' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '未払')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpChangePaymentRequest', '支払状態変更を申請'))}</button>` : ''}
-                        <button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="openBpPaymentLayerModal(${bp.workRecordId}, ${bp.id}, ${bp.layerOrder ? bp.layerOrder + 1 : 2})">階層追加</button>
+                        <button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="openBpPaymentLayerModal(${bp.workRecordId}, ${bp.id}, ${bp.layerOrder ? bp.layerOrder + 1 : 2})">${SES.escapeHtml(SES.i18n.t('invoice.bpPayment.layerAdd', '階層追加'))}</button>
                     </div></td>
                 `;
                 tbody.appendChild(tr);
             });
+        } else {
+            SES.toast.error(data.message || SES.i18n.t('error.getDataFailed', 'BP支払一覧の取得に失敗しました。'));
         }
+    }).catch(error => {
+        console.error(error);
+        SES.toast.error(error.message || SES.i18n.t('error.getDataFailed', 'BP支払一覧の取得に失敗しました。'));
     });
 }
 
@@ -305,7 +326,7 @@ function loadBpCompanySelector() {
     if (!select) {
         return Promise.resolve();
     }
-    select.innerHTML = '<option value="">選択してください</option>';
+    select.innerHTML = '<option value="">' + SES.escapeHtml(SES.i18n.t('common.select', '選択してください')) + '</option>';
     return fetch('/api/bp-companies?status=ACTIVE&page=1&size=500')
         .then(res => res.json())
         .then(resData => {
@@ -338,12 +359,25 @@ document.addEventListener('DOMContentLoaded', () => {
                     '支払先はBP会社IDで指定してください（会社名の自由入力は廃止されています）'));
                 return;
             }
+            const amountRaw = form.querySelector('[name="amount"]').value;
+            const amount = Number(amountRaw);
+            if (!amountRaw || !Number.isFinite(amount) || amount <= 0
+                    || amount > 999999999999 || !Number.isInteger(amount)) {
+                alert(SES.i18n.t('error.bpPayment.amountInvalid',
+                    '金額は1円以上999,999,999,999円以下の整数で入力してください'));
+                return;
+            }
+            const remarks = form.querySelector('[name="remarks"]').value;
+            if (remarks.length > 500) {
+                alert(SES.i18n.t('error.bpPayment.remarksTooLong', '備考は500文字以内で入力してください'));
+                return;
+            }
             const data = {
                 parentPaymentId: form.querySelector('[name="parentPaymentId"]').value,
                 layerOrder: parseInt(form.querySelector('[name="layerOrder"]').value, 10),
                 bpCompanyId: bpCompanyId,
-                amount: parseFloat(form.querySelector('[name="amount"]').value),
-                remarks: form.querySelector('[name="remarks"]').value,
+                amount: amount,
+                remarks: remarks,
                 status: '未払'
             };
 
@@ -363,13 +397,39 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
-function updateBpPaymentStatus(id, status) {
+async function updateBpPaymentStatus(id, status) {
+    // ブラウザ標準prompt/confirmではなくSwalで日付形式を検証してから申請する（#407）
     let paidDate = null;
+    const theme = (SES.swal && typeof SES.swal.themeConfig === 'function') ? SES.swal.themeConfig() : {};
     if (status === '支払済') {
-        paidDate = prompt(SES.i18n.t('invoice.prompt.paymentDate'), getLocalDateString());
-        if (!paidDate) return;
+        const result = await Swal.fire({
+            title: SES.i18n.t('invoice.prompt.paymentDate', '支払日を入力してください'),
+            input: 'date',
+            inputValue: getLocalDateString(),
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+            inputValidator: (value) => {
+                if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                    return SES.i18n.t('invoice.bpPayment.paymentDateInvalid', '支払日を正しい日付で入力してください');
+                }
+                return undefined;
+            },
+            ...theme
+        });
+        if (!result.isConfirmed) return;
+        paidDate = result.value;
     } else {
-        if (!confirm(SES.i18n.t('invoice.confirm.changeStatus', { status: SES.i18n.t('invoice.status.' + status, status) }))) return;
+        const result = await Swal.fire({
+            title: SES.i18n.t('common.title.confirm', '確認'),
+            text: SES.i18n.t('invoice.confirm.changeStatus', { status: SES.i18n.t('invoice.status.' + status, status) }),
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+            ...theme
+        });
+        if (!result.isConfirmed) return;
     }
 
     fetch(`/api/invoices/bp-payments/${id}`, {
@@ -378,11 +438,14 @@ function updateBpPaymentStatus(id, status) {
         body: JSON.stringify({ status, paidDate })
     }).then(res => res.json()).then(data => {
         if (data.code === 200) {
-            if (window.SES && SES.toast) SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
+            SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
             loadBpPayments();
         } else {
-            alert(data.message);
+            SES.toast.error(data.message || SES.i18n.t('error.getDataFailed', '支払状態の変更申請に失敗しました。'));
         }
+    }).catch(error => {
+        console.error(error);
+        SES.toast.error(error.message || SES.i18n.t('error.getDataFailed', '支払状態の変更申請に失敗しました。'));
     });
 }
 
@@ -823,7 +886,8 @@ function openDigitalInvoiceModal(invoiceId) {
             if (data.peppolStatus === 'VERIFIED') {
                 html += '<p class="text-success"><i class="bi bi-check-circle"></i> Peppol Participant IDは検証済みです。Peppolネットワーク経由でデジタルインボイスを送信します。</p>';
             } else {
-                html += `<p class="text-danger"><i class="bi bi-x-circle"></i> ${SES.escapeHtml(data.reason || 'Peppol Participant IDが未検証です。')}</p>`;
+                const reason = data.reasonKey ? SES.i18n.t(data.reasonKey, data.reason) : (data.reason || 'Peppol Participant IDが未検証です。');
+                html += `<p class="text-danger"><i class="bi bi-x-circle"></i> ${SES.escapeHtml(reason)}</p>`;
             }
         } else if (data.deliveryPreference === 'EMAIL') {
             html += '<p class="text-info"><i class="bi bi-envelope"></i> メールにPDFを添付して送信します。</p>';
@@ -856,8 +920,9 @@ function dispatchDigitalInvoice(invoiceId) {
         SES.toast.success('請求書の送付処理を開始しました。');
         return updateInvoiceSentStatus(invoiceId).then(() => loadInvoices());
     }).catch(error => {
+        // 送信受付に失敗したら「送付済」へ進めず、理由を画面に出す（#410）
         console.error(error);
-        console.error(error.message || '請求書の送付処理に失敗しました。');
+        SES.toast.error(error.message || '請求書の送付処理に失敗しました。');
     });
 }
 

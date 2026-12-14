@@ -141,11 +141,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
             throw BusinessException.of(409, "error.acceptance.statusTransitionInvalid",
                     acceptance.getStatus(), StatusConstants.ACCEPTANCE_REJECTED);
         }
-        if (!StringUtils.hasText(comment)) {
-            throw BusinessException.of(400, "error.acceptance.rejectCommentRequired");
-        }
         acceptance.setStatus(StatusConstants.ACCEPTANCE_REJECTED);
-        acceptance.setRejectComment(comment.trim());
+        acceptance.setRejectComment(validateRejectComment(comment));
         acceptance.setAcceptedAt(null);
         baseMapper.updateById(acceptance);
         notifyCustomerRejected(acceptance.getContractId(), workMonth(acceptance));
@@ -244,7 +241,9 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
                         .contentType(file.getContentType())
                         .sourceType("RECEIVED")
                         .businessKey("ACCEPTANCE:" + acceptance.getId())
-                        .versionDiscriminator("1")
+                        // 内容hashを識別子に含める: 失敗した前回ファイルの孤児文書が
+                        // 別ファイルの再送で誤って紐付くのを防ぎ、同一ファイル再送は冪等に収束する（#411）
+                        .versionDiscriminator("1:" + com.ses.service.impl.DocumentServiceImpl.computeSha256(bytes))
                         // 検収書は契約のscope（DataScope）で見せるためCONTRACTへリンクする
                         .targetType("CONTRACT")
                         .targetId(acceptance.getContractId())
@@ -255,7 +254,9 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         } catch (java.io.IOException e) {
             throw BusinessException.of(500, "error.acceptance.documentSaveFailed");
         }
-        documentService.confirm(doc.getId());
+        if ("DRAFT".equals(doc.getStatus())) {
+            documentService.confirm(doc.getId());
+        }
         int updated = this.baseMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Acceptance>()
                         .eq("id", acceptanceId)
@@ -275,6 +276,27 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
             throw BusinessException.of(404, "error.scope.notFound");
         }
         return documentService.download(acceptance.getDocumentId(), null);
+    }
+
+    @Override
+    public String downloadDocumentFileName(Long acceptanceId) {
+        Acceptance acceptance = require(acceptanceId);
+        assertAllowedAcceptance(acceptanceId);
+        String base = "acceptance_" + acceptanceId;
+        if (acceptance.getDocumentId() == null) {
+            return base;
+        }
+        String original = documentService.getLatestOriginalName(acceptance.getDocumentId());
+        if (original != null) {
+            int dot = original.lastIndexOf('.');
+            if (dot >= 0 && dot < original.length() - 1) {
+                String ext = original.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+                if (ext.matches("[a-z0-9]{1,10}")) {
+                    return base + "." + ext;
+                }
+            }
+        }
+        return base;
     }
 
     @Override
@@ -348,11 +370,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
             throw BusinessException.of(409, "error.acceptance.statusTransitionInvalid",
                     acceptance.getStatus(), StatusConstants.ACCEPTANCE_REJECTED);
         }
-        if (!StringUtils.hasText(comment)) {
-            throw BusinessException.of(400, "error.acceptance.rejectCommentRequired");
-        }
         acceptance.setStatus(StatusConstants.ACCEPTANCE_REJECTED);
-        acceptance.setRejectComment(comment.trim());
+        acceptance.setRejectComment(validateRejectComment(comment));
         acceptance.setAcceptedAt(null);
         baseMapper.updateById(acceptance);
         return acceptance;
@@ -401,6 +420,18 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
 
     private static String workMonth(Acceptance acceptance) {
         return acceptance == null ? null : acceptance.getWorkMonth();
+    }
+
+    /** 差戻し理由は t_acceptance.reject_comment VARCHAR(500) に合わせ、超過は500でなく400（#413）。 */
+    private static String validateRejectComment(String comment) {
+        if (!StringUtils.hasText(comment)) {
+            throw BusinessException.of(400, "error.acceptance.rejectCommentRequired");
+        }
+        String trimmed = comment.trim();
+        if (trimmed.length() > 500) {
+            throw BusinessException.of(400, "error.acceptance.rejectCommentTooLong");
+        }
+        return trimmed;
     }
 
     private void applySnapshot(Acceptance acceptance, WorkRecord workRecord) {

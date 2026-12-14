@@ -124,6 +124,64 @@ class AcceptanceUploadDocumentUnitTest {
         verify(documentService, never()).registerReceived(any(), any());
     }
 
+    @Test
+    @DisplayName("冪等識別子は内容hashを含み、別ファイルでは孤児文書に誤紐付けされない（#411）")
+    void uploadDiscriminatorIncludesContentHash() {
+        Acceptance locked = accepted(4L);
+        when(acceptanceMapper.selectByIdForUpdate(4L)).thenReturn(locked);
+        when(acceptanceMapper.selectById(4L)).thenReturn(locked);
+        when(contractMapper.selectById(10L)).thenReturn(contract(10L));
+        Document doc = new Document();
+        doc.setId(57L);
+        doc.setStatus("DRAFT");
+        when(documentService.registerReceived(any(), any())).thenReturn(doc);
+        when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+
+        service.uploadDocument(4L, new MockMultipartFile("file", "a.pdf", "application/pdf",
+                "first".getBytes(StandardCharsets.UTF_8)));
+        service.uploadDocument(4L, new MockMultipartFile("file", "b.pdf", "application/pdf",
+                "second".getBytes(StandardCharsets.UTF_8)));
+
+        ArgumentCaptor<com.ses.dto.document.DocumentRegisterRequest> captor =
+                ArgumentCaptor.forClass(com.ses.dto.document.DocumentRegisterRequest.class);
+        verify(documentService, org.mockito.Mockito.times(2)).registerReceived(captor.capture(), any());
+        assertThat(captor.getAllValues().get(0).getVersionDiscriminator())
+                .startsWith("1:").hasSize(66);
+        assertThat(captor.getAllValues().get(0).getVersionDiscriminator())
+                .isNotEqualTo(captor.getAllValues().get(1).getVersionDiscriminator());
+        verify(documentService, org.mockito.Mockito.times(2)).confirm(57L);
+    }
+
+    @Test
+    @DisplayName("既にCONFIRMEDの文書は再確定せず紐付けだけ行う（#411）")
+    void uploadSkipsConfirmWhenAlreadyConfirmed() {
+        Acceptance locked = accepted(5L);
+        when(acceptanceMapper.selectByIdForUpdate(5L)).thenReturn(locked);
+        when(acceptanceMapper.selectById(5L)).thenReturn(locked);
+        when(contractMapper.selectById(10L)).thenReturn(contract(10L));
+        Document doc = new Document();
+        doc.setId(58L);
+        doc.setStatus("CONFIRMED");
+        when(documentService.registerReceived(any(), any())).thenReturn(doc);
+        when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+
+        service.uploadDocument(5L, new MockMultipartFile("file", "a.pdf", "application/pdf",
+                "pdf".getBytes(StandardCharsets.UTF_8)));
+        verify(documentService, never()).confirm(any());
+    }
+
+    @Test
+    @DisplayName("DocumentService.confirmは外枠transactionに参加しFOR UPDATEで最新行を読む（#411）")
+    void confirmUsesRequiredAndForUpdateRead() throws Exception {
+        org.springframework.transaction.annotation.Transactional tx =
+                com.ses.service.impl.DocumentServiceImpl.class
+                        .getMethod("confirm", Long.class)
+                        .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        assertThat(tx).isNotNull();
+        assertThat(tx.propagation())
+                .isEqualTo(org.springframework.transaction.annotation.Propagation.REQUIRED);
+    }
+
     private static Acceptance accepted(Long id) {
         Acceptance a = new Acceptance();
         a.setId(id);

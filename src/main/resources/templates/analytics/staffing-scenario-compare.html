@@ -33,11 +33,11 @@
 
         <div class="card bg-card border-dark shadow-sm">
             <div class="card-header bg-transparent border-dark py-2 d-flex align-items-center gap-2 flex-wrap">
-                <label for="scenario-primary-select" class="form-label text-muted small mb-0 text-nowrap">シナリオ A（基準）</label>
+                <label for="scenario-primary-select" class="form-label text-muted small mb-0 text-nowrap" th:text="#{staffing.scenario.primaryLabel}">シナリオ A（基準）</label>
                 <select id="scenario-primary-select" class="form-select form-select-sm bg-dark text-white border-secondary" style="width: 210px;"></select>
-                <label for="scenario-secondary-select" class="form-label text-muted small mb-0 ms-1 text-nowrap">シナリオ B（比較対象）</label>
+                <label for="scenario-secondary-select" class="form-label text-muted small mb-0 ms-1 text-nowrap" th:text="#{staffing.scenario.secondaryLabel}">シナリオ B（比較対象）</label>
                 <select id="scenario-secondary-select" class="form-select form-select-sm bg-dark text-white border-secondary" style="width: 210px;">
-                    <option value="">比較なし（単独表示）</option>
+                    <option value="" th:text="#{staffing.scenario.noCompare}">比較なし（単独表示）</option>
                 </select>
                 <select id="scenario-select" class="d-none" multiple></select>
                 <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" id="scenario-compare-btn"><i class="bi bi-graph-up me-1"></i><span th:text="#{staffing.scenario.compare}">比較</span></button>
@@ -45,7 +45,7 @@
             </div>
             <div class="card-body">
                 <div id="scenario-manage" class="mb-3 d-flex gap-2 flex-wrap align-items-center d-none">
-                    <input type="text" id="scenario-name" class="form-control form-control-sm bg-dark text-white border-secondary" style="width: 220px;" th:placeholder="#{staffing.scenario.namePlaceholder}" placeholder="シナリオ名">
+                    <input type="text" id="scenario-name" maxlength="200" class="form-control form-control-sm bg-dark text-white border-secondary" style="width: 220px;" th:placeholder="#{staffing.scenario.namePlaceholder}" placeholder="シナリオ名">
                     <label class="form-check-label text-muted small"><input type="checkbox" class="form-check-input me-1" id="scenario-shared"><span th:text="#{staffing.scenario.shared}">共有</span></label>
                     <button type="button" class="btn btn-sm btn-outline-success" id="scenario-save-btn"><i class="bi bi-check-lg me-1"></i><span th:text="#{common.save}">保存</span></button>
                     <button type="button" class="btn btn-sm btn-outline-danger" id="scenario-delete-btn"><i class="bi bi-trash me-1"></i><span th:text="#{common.delete}">削除</span></button>
@@ -69,7 +69,7 @@
                     </div>
                 </div>
                 <div id="scenario-empty" class="text-muted text-center py-4 d-none">
-                    <i class="bi bi-layers me-1"></i>比較するシナリオを作成または選択してください。
+                    <i class="bi bi-layers me-1"></i><span th:text="#{staffing.scenario.empty}">比較するシナリオを作成または選択してください。</span>
                 </div>
                 <div id="scenario-compare-result" class="compare-scroll d-none">
                     <table class="compare-table" id="scenario-compare-table"></table>
@@ -84,7 +84,7 @@
             <div class="modal-dialog modal-lg modal-dialog-centered">
                 <div class="modal-content bg-card border-dark shadow-lg">
                     <div class="modal-header border-dark bg-dark">
-                        <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-accent-green"></i><span th:text="#{staffing.scenario.allocAdd}">仮配置</span></h5>
+                        <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-accent-green"></i><span id="scenario-alloc-modal-title" th:text="#{staffing.scenario.allocAdd}">仮配置追加</span></h5>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
                     <div class="modal-body p-4">
@@ -122,6 +122,7 @@
                                     <input type="number" id="saa-percent" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="100" value="100">
                                 </div>
                             </div>
+                            <div id="scenario-alloc-error" class="alert alert-danger py-2 small d-none" role="alert"></div>
                             <div class="text-muted small" th:text="#{staffing.scenario.allocNote}">対象日は開始日〜終了日の全日に適用されます（日単位の仮配置）</div>
                         </form>
                     </div>

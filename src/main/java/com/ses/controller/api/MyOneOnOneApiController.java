@@ -45,6 +45,11 @@ public class MyOneOnOneApiController {
         return ApiResult.success(oneOnOneService.pageOwn(currentEngineerId(), status, current, size));
     }
 
+    @GetMapping("/counterparts")
+    public ApiResult<java.util.List<OneOnOneRequestService.CounterpartDto>> counterparts() {
+        return ApiResult.success(oneOnOneService.counterpartCandidates(currentEngineerId()));
+    }
+
     @GetMapping("/{id}")
     public ApiResult<OneOnOneRequestService.OneOnOneDto> detail(@PathVariable Long id) {
         return ApiResult.success(oneOnOneService.detailOwn(currentEngineerId(), id));

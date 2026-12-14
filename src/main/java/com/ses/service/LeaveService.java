@@ -31,9 +31,15 @@ public interface LeaveService {
     /** 差戻し（approval status=returned）からの再提出。engineのresubmitへ委譲する。 */
     void resubmit(Long leaveId);
 
+    /** 申請中（未承認）の本人取下げ。approval engineのwithdrawへ委譲する（#483）。 */
+    void withdraw(Long leaveId, String comment);
+
     /** HR/管理者が付与（GRANT）を台帳へ追加する。 */
     LeaveLedger grant(LeaveGrantRequest request);
 
     /** 残数照会（本システム正のみ。外部正はmode=externalで参照表示）。 */
     List<LeaveBalanceDto> balance(Long engineerId);
+
+    /** 本人の残数照会。engineerIdは受けず、ログイン中の要員リンクから解決する（#481）。 */
+    List<LeaveBalanceDto> myBalance();
 }
