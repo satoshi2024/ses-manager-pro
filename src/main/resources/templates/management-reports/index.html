@@ -127,7 +127,7 @@
         </div>
         <div class="table-responsive">
             <table class="table table-dark table-hover mb-0 align-middle">
-        <thead><tr><th>section</th><th>状態</th><th>分類</th><th>dataAsOf</th><th>freshness</th><th>hash</th><th th:text="#{managementReport.value}">値</th></tr></thead>
+        <thead><tr><th th:text="#{managementReport.section}">項目</th><th th:text="#{managementReport.status}">状態</th><th th:text="#{managementReport.classification}">分類</th><th th:text="#{managementReport.dataAsOf}">データ基準日時</th><th th:text="#{managementReport.freshness}">鮮度</th><th th:text="#{managementReport.hash}">検証コード</th><th th:text="#{managementReport.value}">値</th></tr></thead>
         <tbody id="report-section-table"><tr><td colspan="7" class="text-muted" th:text="#{managementReport.generateToShow}">レポートを生成すると表示します。</td></tr></tbody>
             </table>
         </div>
