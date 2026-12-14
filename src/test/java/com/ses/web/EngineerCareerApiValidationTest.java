@@ -106,4 +106,20 @@ class EngineerCareerApiValidationTest extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
     }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "管理者")
+    void チーム規模が0以下だと入力エラーになり保存されない() throws Exception {
+        Map<String, Object> negative = careerPayload();
+        negative.put("teamSize", -5);
+        postCareerExpectBadRequest(negative, "チーム規模は1以上で入力してください");
+
+        Map<String, Object> zero = careerPayload();
+        zero.put("teamSize", 0);
+        postCareerExpectBadRequest(zero, "チーム規模は1以上で入力してください");
+
+        mockMvc.perform(get("/api/engineers/" + engineerId + "/careers"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
 }

@@ -3,6 +3,7 @@ package com.ses.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 import java.time.LocalDate;
@@ -25,5 +26,7 @@ public class EngineerCareer {
     private String description;
     @Size(max = 500, message = "error.engineerCareer.validation.techStackTooLong")
     private String techStack;
+    /** チーム規模（1人以上。負の値・0は入力エラーにする #511） */
+    @Min(value = 1, message = "error.engineerCareer.validation.teamSizeMin")
     private Integer teamSize;
 }
