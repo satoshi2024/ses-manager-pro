@@ -27,4 +27,12 @@ class StaffingScenarioUiContractTest {
         // 入力検証エラーがモーダル背後の#scenario-errorへ出ない
         assertThat(js).doesNotContain("showError(t('staffing.scenario.allocRequired'");
     }
+
+    @Test
+    void 他ユーザー所有の共有シナリオでは仮配置の追加編集破棄を出さない() throws Exception {
+        String js = read("static/js/modules/staffing-scenario.js");
+        // #518: シナリオ本体と同じeditableで仮配置追加ボタンと行の編集・破棄を切り替える
+        assertThat(js).contains("$('#scenario-alloc-add').toggleClass('d-none', !editable);");
+        assertThat(js).contains("(editable ? (");
+    }
 }
