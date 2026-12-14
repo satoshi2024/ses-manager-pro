@@ -53,13 +53,16 @@ SES.lifecycle = {
             return;
         }
 
-        const typeMap = {
-            'JOIN': { label: '入社', class: 'bg-primary' },
-            'ASSIGNMENT': { label: '現場配属', class: 'bg-info text-dark' },
-            'TRANSFER': { label: '所属異動', class: 'bg-secondary' },
-            'LEAVE': { label: '休職', class: 'bg-warning text-dark' },
-            'REINSTATEMENT': { label: '復職', class: 'bg-success' },
-            'RESIGNATION': { label: '退社', class: 'bg-danger' }
+        // 種別の表示名は templateTypeLabel（lifecycle.templateType.*）で引く（#563。ONBOARDING 等もコードのまま出さない）
+        const typeClassMap = {
+            'JOIN': 'bg-primary',
+            'ONBOARDING': 'bg-primary',
+            'ASSIGNMENT': 'bg-info text-dark',
+            'PROJECT_ASSIGN': 'bg-info text-dark',
+            'TRANSFER': 'bg-secondary',
+            'LEAVE': 'bg-warning text-dark',
+            'REINSTATEMENT': 'bg-success',
+            'RESIGNATION': 'bg-danger'
         };
 
         const statusMap = {
@@ -71,7 +74,7 @@ SES.lifecycle = {
 
         let html = '';
         cases.forEach(c => {
-            const t = typeMap[c.lifecycleType] || { label: c.lifecycleType, class: 'bg-secondary' };
+            const t = { label: SES.lifecycle.templateTypeLabel(c.lifecycleType) || '-', class: typeClassMap[c.lifecycleType] || 'bg-secondary' };
             const s = statusMap[c.status] || { label: c.status, class: 'bg-secondary' };
             const progress = SES.lifecycle.caseProgress(c);
             const total = progress.total;
@@ -81,7 +84,7 @@ SES.lifecycle = {
             html += `
                 <tr>
                     <td class="ps-4 fw-bold font-monospace text-theme">${SES.escapeHtml(c.caseNo)}</td>
-                    <td><span class="badge ${t.class}">${t.label}</span></td>
+                    <td><span class="badge ${t.class}">${SES.escapeHtml(t.label)}</span></td>
                     <td class="text-theme">${SES.escapeHtml(c.engineerName || '-')}</td>
                     <td class="text-muted small">${SES.escapeHtml(c.anchorDate || '-')}</td>
                     <td><span class="badge ${s.class}">${s.label}</span></td>
@@ -297,10 +300,6 @@ SES.lifecycle = {
         document.getElementById('templateVersionHeader').textContent = caseDto.templateVersion ? `v${caseDto.templateVersion}` : '-';
         document.getElementById('createdAtHeader').textContent = caseDto.createdAt ? caseDto.createdAt.replace('T', ' ').substring(0, 16) : '-';
 
-        const typeMap = {
-            'JOIN': '入社 (JOIN)', 'ASSIGNMENT': '現場配属 (ASSIGNMENT)', 'TRANSFER': '所属異動 (TRANSFER)',
-            'LEAVE': '休職 (LEAVE)', 'REINSTATEMENT': '復職 (REINSTATEMENT)', 'RESIGNATION': '退社 (RESIGNATION)'
-        };
         const statusMap = {
             'ACTIVE': { label: '進行中', class: 'bg-primary' },
             'ON_HOLD': { label: '保留中', class: 'bg-warning text-dark' },
@@ -308,7 +307,7 @@ SES.lifecycle = {
             'CANCELLED': { label: '中止', class: 'bg-danger' }
         };
 
-        document.getElementById('caseTypeBadge').textContent = typeMap[caseDto.lifecycleType] || caseDto.lifecycleType;
+        document.getElementById('caseTypeBadge').textContent = this.templateTypeLabel(caseDto.lifecycleType) || '-';
         const s = statusMap[caseDto.status] || { label: caseDto.status, class: 'bg-secondary' };
         const statusBadge = document.getElementById('caseStatusBadge');
         statusBadge.textContent = s.label;
@@ -372,8 +371,11 @@ SES.lifecycle = {
             return;
         }
 
+        // 順序（#563）: テンプレート定義から並び順を引けない既存案件（全タスクが null）は表示順の連番で示す
+        const noStepOrder = tasks.every(task => task.stepOrder == null);
         let html = '';
-        tasks.forEach(t => {
+        tasks.forEach((t, index) => {
+            const stepOrder = t.stepOrder != null ? t.stepOrder : (noStepOrder ? index + 1 : '-');
             const isBlocking = t.isBlocking === 1
                 ? '<span class="badge bg-danger">阻害</span>'
                 : '<span class="badge bg-secondary">任意</span>';
@@ -428,7 +430,7 @@ SES.lifecycle = {
 
             html += `
                 <tr>
-                    <td class="ps-4 text-muted">${t.stepOrder == null ? '-' : t.stepOrder}</td>
+                    <td class="ps-4 text-muted">${SES.escapeHtml(String(stepOrder))}</td>
                     <td>
                         <div class="fw-bold text-theme">${SES.escapeHtml(t.taskName)}</div>
                         <div class="font-monospace text-muted small">${SES.escapeHtml(t.taskCode)}</div>
