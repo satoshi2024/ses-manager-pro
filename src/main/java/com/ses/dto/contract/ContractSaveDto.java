@@ -5,6 +5,8 @@ import lombok.Getter;
 import lombok.Setter;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.groups.Default;
@@ -61,30 +63,30 @@ public class ContractSaveDto {
     private String contractNo;
     private Long proposalId;
 
-    @NotNull(message = "要員は必須です")
+    @NotNull(message = "error.contract.validation.engineerRequired")
     private Long engineerId;
 
-    @NotNull(message = "案件は必須です")
+    @NotNull(message = "error.contract.validation.projectRequired")
     private Long projectId;
 
-    @NotNull(message = "顧客は必須です")
+    @NotNull(message = "error.contract.validation.customerRequired")
     private Long customerId;
 
     private String contractType;
 
-    @NotNull(message = "契約開始日は必須です")
+    @NotNull(message = "error.contract.validation.startDateRequired")
     private LocalDate startDate;
 
     private LocalDate endDate;
 
-    @NotNull(message = "売上単価は必須です")
-    @PositiveOrZero(message = "売上単価は0以上で入力してください")
+    @NotNull(message = "error.contract.validation.sellingPriceRequired")
+    @PositiveOrZero(message = "error.contract.validation.sellingPriceNegative")
     // t_contract.selling_price は DECIMAL(10,0)。超える桁はDBで500になるため入力エラーにする（#534）。
     @Digits(integer = 10, fraction = 0, message = "error.contract.validation.sellingPriceDigits")
     private BigDecimal sellingPrice;
 
-    @NotNull(message = "原価は必須です")
-    @PositiveOrZero(message = "原価は0以上で入力してください")
+    @NotNull(message = "error.contract.validation.costPriceRequired")
+    @PositiveOrZero(message = "error.contract.validation.costPriceNegative")
     // t_contract.cost_price は DECIMAL(10,0)（#534）。
     @Digits(integer = 10, fraction = 0, message = "error.contract.validation.costPriceDigits")
     private BigDecimal costPrice;
@@ -92,8 +94,10 @@ public class ContractSaveDto {
     private Long costCenterId;
 
     /** t_contract.settlement_hours_min/max は DECIMAL(5,1)（#534）。 */
+    @PositiveOrZero(message = "error.contract.settlementHoursInvalid")
     @Digits(integer = 4, fraction = 1, message = "error.contract.validation.settlementMinDigits")
     private BigDecimal settlementHoursMin;
+    @PositiveOrZero(message = "error.contract.settlementHoursInvalid")
     @Digits(integer = 4, fraction = 1, message = "error.contract.validation.settlementMaxDigits")
     private BigDecimal settlementHoursMax;
     private String fractionRule;
@@ -104,7 +108,8 @@ public class ContractSaveDto {
     private Long salesUserId;
     private String commissionBaseType;
 
-    @PositiveOrZero(message = "インセンティブ率は0以上で入力してください")
+    @DecimalMin(value = "0", message = "error.contract.commissionRateInvalid")
+    @DecimalMax(value = "100", message = "error.contract.commissionRateInvalid")
     private BigDecimal commissionRate;
 
     private Long renewedFromContractId;
@@ -115,8 +120,8 @@ public class ContractSaveDto {
     private String acceptanceExemptionReason;
 
     /** 更新対象としてクライアントが読み取った契約行の版番号。 */
-    @NotNull(groups = Update.class, message = "契約更新時はversionが必須です")
-    @PositiveOrZero(groups = Update.class, message = "versionは0以上で指定してください")
+    @NotNull(groups = Update.class, message = "error.contract.validation.versionRequired")
+    @PositiveOrZero(groups = Update.class, message = "error.contract.validation.versionRequired")
     private Integer version;
 
     /**
@@ -172,12 +177,12 @@ public class ContractSaveDto {
         return Collections.unmodifiableSet(presentAlwaysFields);
     }
 
-    @AssertTrue(message = "契約終了日は開始日以降を指定してください")
+    @AssertTrue(message = "error.contract.endDateInvalid")
     public boolean isDateRangeValid() {
         return startDate == null || endDate == null || !endDate.isBefore(startDate);
     }
 
-    @AssertTrue(message = "精算基準時間の上限は下限以上を指定してください")
+    @AssertTrue(message = "error.contract.settlementRangeInvalid")
     public boolean isSettlementHoursRangeValid() {
         return settlementHoursMin == null || settlementHoursMax == null
                 || settlementHoursMin.compareTo(settlementHoursMax) <= 0;

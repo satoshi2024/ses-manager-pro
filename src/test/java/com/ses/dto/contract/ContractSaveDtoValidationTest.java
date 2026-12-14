@@ -88,6 +88,52 @@ class ContractSaveDtoValidationTest {
                 "error.contract.validation.settlementMinDigits");
     }
 
+    @Test
+    void 負数_期間逆転_手数料率範囲外_精算幅の誤りは項目別keyになる() {
+        // #535: 日本語の原文は GlobalExceptionHandler に捨てられ「入力内容に誤りがあります。」だけになっていた
+        ContractSaveDto negative = valid();
+        negative.setSellingPrice(new BigDecimal("-1"));
+        assertThat(messages(negative)).containsExactly("error.contract.validation.sellingPriceNegative");
+
+        ContractSaveDto period = valid();
+        period.setStartDate(LocalDate.of(2027, 4, 1));
+        assertThat(messages(period)).containsExactly("error.contract.endDateInvalid");
+
+        for (String rate : List.of("150", "-5")) {
+            ContractSaveDto commission = valid();
+            commission.setCommissionRate(new BigDecimal(rate));
+            assertThat(messages(commission)).as(rate).containsExactly("error.contract.commissionRateInvalid");
+        }
+        ContractSaveDto boundary = valid();
+        boundary.setCommissionRate(new BigDecimal("100"));
+        assertThat(messages(boundary)).isEmpty();
+
+        ContractSaveDto reversed = valid();
+        reversed.setSettlementHoursMin(new BigDecimal("200"));
+        reversed.setSettlementHoursMax(new BigDecimal("100"));
+        assertThat(messages(reversed)).containsExactly("error.contract.settlementRangeInvalid");
+
+        ContractSaveDto negativeHours = valid();
+        negativeHours.setSettlementHoursMin(new BigDecimal("-10"));
+        assertThat(messages(negativeHours)).containsExactly("error.contract.settlementHoursInvalid");
+
+        ContractSaveDto missing = new ContractSaveDto();
+        assertThat(messages(missing)).containsExactlyInAnyOrder("error.contract.validation.engineerRequired",
+                "error.contract.validation.projectRequired", "error.contract.validation.customerRequired",
+                "error.contract.validation.startDateRequired", "error.contract.validation.sellingPriceRequired",
+                "error.contract.validation.costPriceRequired", "error.contract.validation.versionRequired");
+    }
+
+    @Test
+    void 全ての検証メッセージは4言語のbundleにあるkeyである() {
+        Set<String> keys = new TreeSet<>();
+        validator.getConstraintsForClass(ContractSaveDto.class).getConstrainedProperties().forEach(property ->
+                property.getConstraintDescriptors().forEach(descriptor ->
+                        keys.add(String.valueOf(descriptor.getAttributes().get("message")))));
+        assertThat(keys).isNotEmpty().allMatch(key -> key.startsWith("error."), "メッセージkey");
+        assertBundled(keys);
+    }
+
     /** 違反のメッセージはすべて4言語のbundleにあるkey（日本語の原文は GlobalExceptionHandler に捨てられる）。 */
     static void assertBundled(Set<String> keys) {
         for (String bundle : List.of("messages", "messages_en", "messages_zh_CN", "messages_ko")) {
