@@ -90,6 +90,41 @@ class NotificationServiceImplTest {
         assertEquals(1, result.size());
     }
 
+    /** #537: 承認申請の通知は申請種別コードを閲覧者の言語の表示名で出す（保存済みの通知も表示時に置き換える）。 */
+    @Test
+    void 承認申請の通知は申請種別コードを表示名で出す() {
+        org.springframework.context.support.ResourceBundleMessageSource messages =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        messages.setBasename("messages");
+        messages.setDefaultEncoding("UTF-8");
+        messages.setFallbackToSystemLocale(false);
+        org.springframework.test.util.ReflectionTestUtils.setField(notificationService, "messageSource", messages);
+        java.util.Locale previous = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+        try {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+            assertEquals("承認申請 AR-911414（経費申請）が届きました",
+                    recentMessage("[\"notification.msg.APPROVAL_REQUESTED\",\"AR-911414\",\"expense.request\"]"));
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+            assertFalse(recentMessage("[\"notification.msg.APPROVAL_REQUESTED\",\"AR-1\",\"attendance.reopen\"]")
+                    .contains("attendance.reopen"));
+            // 未定義の種別は設定の確認に必要なためコードのまま出す
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+            assertEquals("承認申請 AR-2（unknown.type）が届きました",
+                    recentMessage("[\"notification.msg.APPROVAL_REQUESTED\",\"AR-2\",\"unknown.type\"]"));
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(previous);
+        }
+    }
+
+    private String recentMessage(String storedMessage) {
+        NotificationDto dto = new NotificationDto();
+        dto.setId(1L);
+        dto.setMessage(storedMessage);
+        when(notificationMapper.selectPageForUserByTenant("default", 1L, null, null, 10, 0))
+                .thenReturn(Collections.singletonList(dto));
+        return notificationService.getRecentNotifications(1L).get(0).getMessage();
+    }
+
     /** #318: created_atが表示用dateへ整形され、ベル・通知履歴の両経路で日時が出る。 */
     @Test
     void 通知の作成日時が表示用dateへ整形される() {
