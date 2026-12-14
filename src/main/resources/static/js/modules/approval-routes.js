@@ -127,15 +127,50 @@ function renderApprovalResponsibilities(rows) {
         body.append('<tr><td>' + SES.escapeHtml(r.id) + '</td><td>' + SES.escapeHtml(routeApproverTypeLabel(r.responsibilityType)) + '</td><td>' + SES.escapeHtml(organization) + '</td><td>' + SES.escapeHtml(user) + '</td><td>' + SES.escapeHtml(period) + '</td><td><button class="btn btn-outline-danger btn-sm" data-responsibility-id="' + SES.escapeHtml(r.id) + '">削除</button></td></tr>');
     });
     if (!rows || !rows.length) body.append('<tr><td colspan="6" class="text-center text-muted py-3">責任者割当てがありません</td></tr>');
-    body.find('button[data-responsibility-id]').on('click', function () { deleteApprovalResponsibility($(this).data('responsibility-id')); });
+    const byId = {};
+    (rows || []).forEach(function (r) { byId[r.id] = r; });
+    body.find('button[data-responsibility-id]').on('click', function () {
+        const id = $(this).data('responsibility-id');
+        deleteApprovalResponsibility(id, byId[id]);
+    });
 }
 async function saveApprovalResponsibility() {
     const f = $('#approvalResponsibilityForm');
     const body = { responsibilityType: f.find('[name=responsibilityType]').val(), organizationId: routeNumber(f.find('[name=organizationId]').val()), userId: routeNumber(f.find('[name=userId]').val()), validFrom: f.find('[name=validFrom]').val(), validTo: routeDate(f.find('[name=validTo]').val()) };
     try { await SES.api.post('/api/approval/responsibilities', body); SES.toast.success('責任者割当てを登録しました'); f[0].reset(); loadApprovalResponsibilities(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '責任者の保存に失敗しました')); }
 }
-async function deleteApprovalResponsibility(id) {
-    try { await SES.api.delete('/api/approval/responsibilities/' + encodeURIComponent(id)); loadApprovalResponsibilities(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.deleteFail', '責任者の削除に失敗しました')); }
+/** 削除前の確認（#532）。承認の振り分けに直結し取消できないため、対象を示して確認してから実行する。 */
+function confirmApprovalDelete(text) {
+    return Swal.fire({
+        title: SES.i18n.t('common.deleteConfirmTitle', '削除確認'),
+        text: text,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: SES.i18n.t('common.delete', '削除'),
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+        ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+    }).then(function (result) { return result.isConfirmed; });
+}
+function approvalPeriodText(from, to) {
+    return (from || '-') + '〜' + (to || SES.i18n.t('approval.routes.openEnded', '無期限'));
+}
+async function deleteApprovalResponsibility(id, row) {
+    const r = row || {};
+    const organization = r.organizationId == null
+        ? SES.i18n.t('approval.routes.companyWide', '全社')
+        : (r.organizationName || '#' + r.organizationId);
+    const user = r.userName || (r.userId != null ? '#' + r.userId : '-');
+    const text = SES.i18n.t('approval.routes.responsibilityDeleteConfirm',
+        [routeApproverTypeLabel(r.responsibilityType), organization, user, approvalPeriodText(r.validFrom, r.validTo)],
+        '責任者割当て（' + routeApproverTypeLabel(r.responsibilityType) + '・' + organization + '・' + user + '・' + approvalPeriodText(r.validFrom, r.validTo) + '）を削除しますか？');
+    if (!(await confirmApprovalDelete(text))) return;
+    try {
+        await SES.api.delete('/api/approval/responsibilities/' + encodeURIComponent(id));
+        SES.toast.success(SES.i18n.t('approval.routes.responsibilityDeleted', '責任者割当てを削除しました'));
+        loadApprovalResponsibilities();
+    } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.deleteFail', '責任者の削除に失敗しました')); }
 }
 
 async function loadApprovalDelegations() {
@@ -149,8 +184,24 @@ function renderApprovalDelegations(rows) {
         const approver = d.approvedByName || (d.approvedBy != null ? '#' + d.approvedBy : '-');
         body.append('<tr><td>' + SES.escapeHtml(d.id) + '</td><td>' + SES.escapeHtml(d.fromUserName || d.fromUserId) + '</td><td>' + SES.escapeHtml(d.toUserName || d.toUserId) + '</td><td>' + SES.escapeHtml(period) + '</td><td>' + SES.escapeHtml(d.reason || '-') + '<div class="small text-muted">' + SES.escapeHtml(target) + '</div></td><td>' + SES.escapeHtml(approver) + '</td><td><button class="btn btn-outline-danger btn-sm" data-delegation-id="' + SES.escapeHtml(d.id) + '">' + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></td></tr>');
     });
-    body.find('button[data-delegation-id]').on('click', function () { deleteApprovalDelegation($(this).data('delegation-id')); });
+    const byId = {};
+    (rows || []).forEach(function (d) { byId[d.id] = d; });
+    body.find('button[data-delegation-id]').on('click', function () {
+        const id = $(this).data('delegation-id');
+        deleteApprovalDelegation(id, byId[id]);
+    });
 }
-async function deleteApprovalDelegation(id) {
-    try { await SES.api.delete('/api/approval/delegations/' + encodeURIComponent(id)); loadApprovalDelegations(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.deleteFail', '代理の削除に失敗しました')); }
+async function deleteApprovalDelegation(id, row) {
+    const d = row || {};
+    const from = d.fromUserName || (d.fromUserId != null ? '#' + d.fromUserId : '-');
+    const to = d.toUserName || (d.toUserId != null ? '#' + d.toUserId : '-');
+    const text = SES.i18n.t('approval.routes.delegationDeleteConfirm',
+        [from, to, approvalPeriodText(d.validFrom, d.validTo)],
+        '代理設定（委任者 ' + from + ' → 代理者 ' + to + '・' + approvalPeriodText(d.validFrom, d.validTo) + '）を削除しますか？');
+    if (!(await confirmApprovalDelete(text))) return;
+    try {
+        await SES.api.delete('/api/approval/delegations/' + encodeURIComponent(id));
+        SES.toast.success(SES.i18n.t('approval.routes.delegationDeleted', '代理設定を削除しました'));
+        loadApprovalDelegations();
+    } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.deleteFail', '代理の削除に失敗しました')); }
 }
