@@ -2,6 +2,7 @@ package com.ses.dto.lifecycle;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -22,13 +23,13 @@ public class CreateLifecycleCaseCommand {
     /**
      * 対象要員ID
      */
-    @NotNull(message = "対象要員は必須です")
+    @NotNull(message = "error.lifecycle.engineerRequired")
     private Long engineerId;
 
     /**
      * ライフサイクル種別 (JOIN, ASSIGNMENT, TRANSFER, LEAVE, REINSTATEMENT, RESIGNATION)
      */
-    @NotBlank(message = "ライフサイクル種別は必須です")
+    @NotBlank(message = "error.lifecycle.validation.lifecycleTypeRequired")
     private String lifecycleType;
 
     /**
@@ -39,12 +40,13 @@ public class CreateLifecycleCaseCommand {
     /**
      * 基準日 (入社日、異動日、退社日等)
      */
-    @NotNull(message = "基準日は必須です")
+    @NotNull(message = "error.lifecycle.validation.anchorDateRequired")
     private LocalDate anchorDate;
 
     /**
-     * 案件タイトル
+     * 案件タイトル（t_lifecycle_case.title は VARCHAR(150)。超過は DB の切り捨てエラー=500 になるため 400 で止める。#561）
      */
+    @Size(max = 150, message = "error.lifecycle.validation.caseTitleTooLong")
     private String title;
 
     /**

@@ -53,6 +53,8 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     static final String ACTIVE_RESIGNATION_UNIQUE_KEY = "uk_lifecycle_case_active_resignation";
 
     /** 終結した案件の状態。これ以外（DRAFT・ACTIVE・ON_HOLD・想定外の値）は未終結として扱う。 */
+    /** t_lifecycle_case.title の列長（V109: VARCHAR(150)） */
+    private static final int CASE_TITLE_MAX_LENGTH = 150;
     private static final List<String> TERMINAL_CASE_STATUSES = List.of("COMPLETED", "CANCELLED");
 
     /** 終端のタスク状態。保留でタスク世代を進めない（提出の対象にならない）状態。 */
@@ -93,6 +95,11 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         String tenantId = scopeService.requireTenant(applicantUser);
         if (cmd.getEngineerId() == null) {
             throw BusinessException.of(400, "error.lifecycle.engineerRequired", "対象要員は必須です");
+        }
+        // API の @Size をすり抜ける呼び出しでも、列長超過を DB の切り捨てエラー（500）にせず入力エラーで返す（#561）
+        if (cmd.getTitle() != null
+                && cmd.getTitle().codePointCount(0, cmd.getTitle().length()) > CASE_TITLE_MAX_LENGTH) {
+            throw BusinessException.of(400, "error.lifecycle.validation.caseTitleTooLong");
         }
         // 種別は正規の表記との完全一致だけを受け付ける（W3-02 review P3-3）。小文字等の表記揺れはDBの照合順序では退社案件に
         // 数えられるが、以降の完全一致の判定（退社gate・自動処理・失効要求）を通らないため、正規化せずに拒否する。
@@ -224,6 +231,10 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
         String title = cmd.getTitle();
         if (title == null || title.isBlank()) {
             title = engineer.getFullName() + " " + template.getName();
+            // 自動生成タイトルは利用者が直せないため、列長（VARCHAR(150)）に収まるよう文字単位で切り詰める（#561）
+            if (title.codePointCount(0, title.length()) > CASE_TITLE_MAX_LENGTH) {
+                title = title.substring(0, title.offsetByCodePoints(0, CASE_TITLE_MAX_LENGTH));
+            }
         }
 
         LifecycleCase lcCase = LifecycleCase.builder()
