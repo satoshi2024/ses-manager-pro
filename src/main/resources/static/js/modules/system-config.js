@@ -28,6 +28,18 @@ function formatConfigDescription(desc) {
         .replace(/\(true\/false\)/g, '（true / false）');
 }
 
+// 説明文はDBに日本語で保存されているため、日本語以外の表示では systemConfig.desc.<キー> の翻訳を使う（#544）。
+// 翻訳の無いキー（法人別の動的キー等）はDBの説明をそのまま表示する。保存時は表示文ではなくDBの説明を送り返す。
+function configDescription(key, rawDesc) {
+    const lang = String((SES.i18n && SES.i18n.lang) || 'ja').toLowerCase();
+    if (lang.indexOf('ja') !== 0) {
+        const messages = window.SES_MESSAGES || {};
+        const translated = messages['systemConfig.desc.' + key];
+        if (translated) return translated;
+    }
+    return formatConfigDescription(rawDesc);
+}
+
 function renderConfigs(configs) {
     const $body = $('#configTableBody');
     if (!configs.length) {
@@ -39,7 +51,7 @@ function renderConfigs(configs) {
         const key = escapeHtml(c.configKey);
         const val = c.configValue != null ? escapeHtml(c.configValue) : '';
         const rawDesc = c.description != null ? c.description : '';
-        const displayDesc = escapeHtml(formatConfigDescription(rawDesc));
+        const displayDesc = escapeHtml(configDescription(c.configKey, rawDesc));
         const isMasked = MASKED_CONFIG_KEYS.indexOf(c.configKey) !== -1;
         const inputType = isMasked ? 'password' : 'text';
         // 単位の紛らわしいキーには画面側の注記を添える(DBのdescriptionは変更しない)。
