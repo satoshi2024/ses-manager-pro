@@ -305,6 +305,17 @@ class ComposedMessageKeyCoverageTest {
         // （全種別のkeyが4言語にあることは ApprovalNotificationServiceTest で固定する）
         registry.put("approval-routes.js|approval.requestType.", Entry.fallback(
                 "申請種別の表示名。未定義の種別は種別コードへfallbackする（#531）"));
+        // #536: ポータル管理のアクセスログの操作・対象種別・組織種別の表示名。値は portal の各APIが記録する固定値
+        // （PortalCustomerApiController / PortalBpApiController の audit 呼出し）で、未定義の値は値そのものへfallbackする
+        registry.put("portal-admin.js|portalAdmin.logs.action.", Entry.domain(Set.of(
+                "DOWNLOAD_QUOTATION", "DOWNLOAD_SALES_ORDER", "DOWNLOAD_CONTRACT", "ACCEPT", "REJECT",
+                "DOWNLOAD_ACCEPTANCE", "DOWNLOAD_INVOICE", "INVOICE_REGISTER", "CONFIRM_RECEIPT", "SUBMIT",
+                "DOWNLOAD_SUBMISSION", "BANK_REQUEST"), "portal APIのaudit操作（#536）"));
+        registry.put("portal-admin.js|portalAdmin.logs.targetType.", Entry.domain(Set.of(
+                "QUOTATION", "SALES_ORDER", "CONTRACT", "ACCEPTANCE", "INVOICE", "BP_PAYMENT", "BP_BANK_ACCOUNT"),
+                "portal APIのaudit対象種別（#536）"));
+        registry.put("portal-admin.js|portalAdmin.logs.orgType.", Entry.domain(Set.of("CUSTOMER", "BP"),
+                "PortalAdminServiceImpl.ORG_TYPES（#536）"));
         registry.put("user-security.js|user.security.purpose.", Entry.domain(
                 enumNames(com.ses.service.security.UserActivationPurpose.values()), "UserActivationPurpose（state.activations）"));
         // 機能の開放の画面（feature-enablement-console FE-A10。段階 A〜D の整合で台帳に足した）

@@ -1,6 +1,5 @@
 package com.ses.service.portal;
 
-import com.ses.entity.PortalAccessLog;
 import com.ses.entity.PortalInvitation;
 import com.ses.entity.PortalOrganization;
 import com.ses.entity.PortalSession;
@@ -76,7 +75,7 @@ public interface PortalAdminService {
     /**
      * 監査ログ一覧。allowedOrgIds=null は全件（管理者）。営業は可視の顧客組織のみ（design §6.2）。
      */
-    com.baomidou.mybatisplus.extension.plugins.pagination.Page<PortalAccessLog> accessLogs(
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.portal.PortalAccessLogAdminDto> accessLogs(
             long current, long size, Long orgId, String action, Set<Long> allowedOrgIds);
 
     // ===== 利用規約 =====

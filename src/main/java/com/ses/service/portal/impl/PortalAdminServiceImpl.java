@@ -65,6 +65,7 @@ public class PortalAdminServiceImpl implements PortalAdminService {
     private final com.ses.mapper.CustomerMapper customerMapper;
     private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
     private final Clock clock;
+    private final PortalAccessLogTargetResolver accessLogTargetResolver;
     private final SecureRandom secureRandom = new SecureRandom();
 
     /**
@@ -369,14 +370,55 @@ public class PortalAdminServiceImpl implements PortalAdminService {
     }
 
     @Override
-    public Page<PortalAccessLog> accessLogs(long current, long size, Long orgId, String action,
-                                            Set<Long> allowedOrgIds) {
+    public Page<com.ses.dto.portal.PortalAccessLogAdminDto> accessLogs(long current, long size, Long orgId,
+                                                                       String action, Set<Long> allowedOrgIds) {
         LambdaQueryWrapper<PortalAccessLog> wrapper = new LambdaQueryWrapper<PortalAccessLog>()
                 .eq(orgId != null, PortalAccessLog::getPortalOrgId, orgId)
                 .eq(StringUtils.hasText(action), PortalAccessLog::getAction, action)
                 .orderByDesc(PortalAccessLog::getId);
         applyOrgScope(wrapper, allowedOrgIds, PortalAccessLog::getPortalOrgId);
-        return accessLogMapper.selectPage(PageUtils.safePage(current, size), wrapper);
+        Page<PortalAccessLog> page = accessLogMapper.selectPage(PageUtils.safePage(current, size), wrapper);
+        // 可視範囲を通過したログについてだけ、組織名と対象の業務番号を一括解決する（#536）。
+        // 組織名は組織一覧と同じtenant一致規則で解決し、番号は対象が当該組織に属する場合だけ出す。
+        java.util.List<PortalAccessLog> logs = page.getRecords();
+        java.util.Set<Long> orgIds = logs.stream().map(PortalAccessLog::getPortalOrgId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, PortalOrganization> orgsById = orgIds.isEmpty() ? java.util.Map.of()
+                : organizationMapper.selectBatchIds(orgIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(PortalOrganization::getId, o -> o, (a, b) -> a));
+        java.util.Map<Long, String> orgNames = organizationNames(orgsById.values());
+        java.util.Map<Long, String> targetNumbers = accessLogTargetResolver.targetNumbers(logs, orgsById);
+        Page<com.ses.dto.portal.PortalAccessLogAdminDto> dtoPage =
+                new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        dtoPage.setRecords(logs.stream().map(log -> com.ses.dto.portal.PortalAccessLogAdminDto.from(
+                log,
+                log.getPortalOrgId() == null ? null : orgNames.get(log.getPortalOrgId()),
+                targetNumbers.get(log.getId()))).toList());
+        return dtoPage;
+    }
+
+    /** 組織ID→組織名（顧客名/BP会社名）。tenant不一致・未解決の組織は含めない。 */
+    private java.util.Map<Long, String> organizationNames(java.util.Collection<PortalOrganization> orgs) {
+        java.util.Set<Long> customerIds = orgs.stream().map(PortalOrganization::getCustomerId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, com.ses.entity.Customer> customersById = customerIds.isEmpty() ? java.util.Map.of()
+                : customerMapper.selectBatchIds(customerIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.Customer::getId, c -> c, (a, b) -> a));
+        java.util.Set<Long> bpCompanyIds = orgs.stream().map(PortalOrganization::getBpCompanyId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, com.ses.entity.BpCompany> bpCompaniesById = bpCompanyIds.isEmpty() ? java.util.Map.of()
+                : bpCompanyMapper.selectBatchIds(bpCompanyIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.BpCompany::getId, c -> c, (a, b) -> a));
+        java.util.Map<Long, String> names = new java.util.HashMap<>();
+        for (PortalOrganization org : orgs) {
+            String name = organizationName(org, customersById, bpCompaniesById);
+            if (name != null) {
+                names.put(org.getId(), name);
+            }
+        }
+        return names;
     }
 
     /** 営業scope: 可視組織ID集合（null=全件、空集合=0件）をSQL条件へ適用する。 */
