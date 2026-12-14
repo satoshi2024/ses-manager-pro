@@ -359,6 +359,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             throw BusinessException.of("error.resume.employmentTypeRequired");
         }
         assertReviewedLengths(dto);
+        assertReviewedNumbers(dto);
         assertNotesConfirmed(job, dto);
         if (dto.getCareers() != null) {
             for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
@@ -868,6 +869,41 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                 assertMaxLength(cp.getClientIndustry(), 100, "error.resume.validation.careerIndustryTooLong");
                 assertMaxLength(cp.getRole(), 100, "error.resume.validation.careerRoleTooLong");
                 assertMaxLength(cp.getTechStack(), 500, "error.resume.validation.careerTechStackTooLong");
+            }
+        }
+    }
+
+    /**
+     * 経験年数・希望単価・スキルの経験年数・経歴の人数は 0 以上だけを受け付ける（#547）。
+     * 希望単価は t_engineer.expected_unit_price（DECIMAL(10,0)）に収まる整数であることも確かめる。
+     */
+    private static void assertReviewedNumbers(ReviewedResumeDto dto) {
+        ReviewedResumeDto.EngineerPart ep = dto.getEngineer();
+        if (ep.getExperienceYears() != null && ep.getExperienceYears() < 0) {
+            throw BusinessException.of("error.resume.validation.experienceYearsNegative");
+        }
+        java.math.BigDecimal price = ep.getExpectedUnitPrice();
+        if (price != null) {
+            if (price.signum() < 0) {
+                throw BusinessException.of("error.engineer.validation.expectedUnitPriceNegative");
+            }
+            java.math.BigDecimal integral = price.stripTrailingZeros();
+            if (integral.scale() > 0 || integral.precision() - integral.scale() > 10) {
+                throw BusinessException.of("error.engineer.validation.expectedUnitPriceDigits");
+            }
+        }
+        if (dto.getSkills() != null) {
+            for (ReviewedResumeDto.SkillPart sp : dto.getSkills()) {
+                if (sp != null && sp.getExperienceYears() != null && sp.getExperienceYears() < 0) {
+                    throw BusinessException.of("error.resume.validation.skillExperienceYearsNegative");
+                }
+            }
+        }
+        if (dto.getCareers() != null) {
+            for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
+                if (cp != null && cp.getTeamSize() != null && cp.getTeamSize() < 0) {
+                    throw BusinessException.of("error.resume.validation.careerTeamSizeNegative");
+                }
             }
         }
     }

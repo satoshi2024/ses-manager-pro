@@ -783,4 +783,42 @@ public class ResumeIngestionServiceImplTest {
 
         verify(engineerService, never()).save(any(Engineer.class));
     }
+
+    @Test
+    void confirm_経験年数や希望単価や人数が負なら400で止め登録しない() {
+        // #547: 負の値のまま要員を登録しない
+        com.ses.dto.resume.ReviewedResumeDto yearsDto = reviewedWith("正社員");
+        yearsDto.getEngineer().setExperienceYears(-5);
+        assertEquals("error.resume.validation.experienceYearsNegative", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, yearsDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto priceDto = reviewedWith("正社員");
+        priceDto.getEngineer().setExpectedUnitPrice(new java.math.BigDecimal("-100000"));
+        BusinessException priceEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, priceDto));
+        assertEquals(400, priceEx.getCode());
+        assertEquals("error.engineer.validation.expectedUnitPriceNegative", priceEx.getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto digitsDto = reviewedWith("正社員");
+        digitsDto.getEngineer().setExpectedUnitPrice(new java.math.BigDecimal("12345678901"));
+        assertEquals("error.engineer.validation.expectedUnitPriceDigits", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, digitsDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto skillDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart sp = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        sp.setName("Java");
+        sp.setExperienceYears(-1);
+        skillDto.setSkills(java.util.List.of(sp));
+        assertEquals("error.resume.validation.skillExperienceYearsNegative", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, skillDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto teamDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart cp = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        cp.setTeamSize(-3);
+        teamDto.setCareers(java.util.List.of(cp));
+        assertEquals("error.resume.validation.careerTeamSizeNegative", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, teamDto)).getMessage());
+
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
 }

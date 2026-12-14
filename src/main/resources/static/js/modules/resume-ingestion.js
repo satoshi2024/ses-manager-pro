@@ -723,6 +723,16 @@
                     firstInvalid.trigger('focus');
                     return;
                 }
+                // 経験年数・希望単価・人数の min="0" 等を確定前に確かめる（負の値のまま登録しない。#547）
+                const $badNumber = $('#rv-experienceYears, #rv-expectedUnitPrice, .skill-years, .career-team').filter(function () {
+                    return this.validity && !this.validity.valid;
+                });
+                if ($badNumber.length > 0) {
+                    $badNumber.addClass('border-danger').one('input', function () { $(this).removeClass('border-danger'); });
+                    Toast.error('経験年数・希望単価・人数は0以上の整数で入力してください。');
+                    $badNumber.first()[0].reportValidity();
+                    return;
+                }
                 const $open = $('.ri-note-check').filter(function () { return !this.checked; });
                 if ($open.length > 0) {
                     Toast.error('推定・補正した値のうち、まだ確認していないものが ' + $open.length + ' 件あります。');
