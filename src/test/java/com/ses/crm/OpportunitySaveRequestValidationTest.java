@@ -11,7 +11,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** #541: 商機の金額・人数・期間の範囲外が項目別のメッセージキーで400になること。 */
+/** #541/#542: 商機の金額・人数・期間の範囲外や桁超過が項目別のメッセージキーで400になること。 */
 class OpportunitySaveRequestValidationTest {
 
     private final Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
@@ -69,5 +69,36 @@ class OpportunitySaveRequestValidationTest {
         assertTrue(messages.contains("error.opportunity.validation.customerRequired"));
         assertTrue(messages.contains("error.opportunity.validation.titleRequired"));
         assertTrue(messages.contains("error.opportunity.probabilityInvalid"));
+    }
+
+    @Test
+    void amountsOverColumnDigitsAreValidationErrorsNot500() {
+        OpportunitySaveRequest request = valid();
+        request.setUnitPrice(new BigDecimal("99999999999999"));
+        request.setExpectedAmount(new BigDecimal("99999999999999999"));
+        Set<String> messages = messages(request);
+        assertTrue(messages.contains("error.opportunity.validation.unitPriceDigits"));
+        assertTrue(messages.contains("error.opportunity.validation.expectedAmountDigits"));
+
+        OpportunitySaveRequest max = valid();
+        max.setUnitPrice(new BigDecimal("999999999999"));
+        max.setExpectedAmount(new BigDecimal("99999999999999"));
+        assertTrue(messages(max).isEmpty(), "列の最大桁（12桁・14桁）は許容する");
+    }
+
+    @Test
+    void textFieldsOverColumnLengthAndMalformedStartMonthAreRejected() {
+        OpportunitySaveRequest request = valid();
+        request.setCompetitor("x".repeat(501));
+        request.setProbabilityOverrideReason("y".repeat(501));
+        request.setExpectedStartMonth("2026-13");
+        Set<String> messages = messages(request);
+        assertTrue(messages.contains("error.opportunity.validation.competitorTooLong"));
+        assertTrue(messages.contains("error.opportunity.validation.overrideReasonTooLong"));
+        assertTrue(messages.contains("error.opportunity.expectedStartMonthInvalid"));
+
+        OpportunitySaveRequest ok = valid();
+        ok.setExpectedStartMonth("2026-12");
+        assertTrue(messages(ok).isEmpty());
     }
 }
