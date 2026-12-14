@@ -199,13 +199,13 @@ class CloudFormationReadmeTest {
         assertThat(opening.get(1)).doesNotContain("空");
         assertThat(closing.get(1)).contains("両方とも空にして");
         // 期限の値の確かめ（日付として読めるかと残りの時間）と、緊急の口座の登録の確かめ方（画面の帯の文言）
-        assertThat(section).contains("TZ=JST-9 date -d \"$V\"", "残り", "240 分以下", "**平時に**", "「緊急の口座 0/1 件」")
+        assertThat(section).contains("TZ=JST-9 date -d \"$V\"", "残り", "240 分以下", "**平時に**", "「緊急のアカウント 0/1 件」")
                 .doesNotContain("確かめ方は製品の手順書", "SELECT ");
         java.util.Properties messages = new java.util.Properties();
         try (java.io.Reader reader = Files.newBufferedReader(Path.of("src", "main", "resources", "messages.properties"), StandardCharsets.UTF_8)) {
             messages.load(reader);
         }
-        assertThat(messages.getProperty("admin.readiness.shortage")).contains("緊急の口座 {2}/{3} 件");
+        assertThat(messages.getProperty("admin.readiness.shortage")).contains("緊急のアカウント {2}/{3} 件");
         assertThat(String.valueOf(asMap(parameters.get("BreakGlassUsernames")).get("Description"))).contains("日常の管理者が login できない時")
                 .doesNotContain("single sign-on");
         // 付録A: LOCAL の方式の作成、緊急の入口の開け閉め、保全の記録の DB の app 用の利用者と開放の条件

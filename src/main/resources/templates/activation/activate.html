@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html th:lang="${#locale.toLanguageTag()}" data-bs-theme="light" xmlns:th="http://www.thymeleaf.org">
 <head th:replace="~{security/fragments :: head(#{activation.title})}">
-    <title>口座の設定</title>
+    <title>アカウントの設定</title>
 </head>
 <body class="account-security">
 <!-- 設定コードでの本人の設定（ENT-AUTH-E A3）。未認証で開く独立の画面。コードは URL の fragment か手入力で受け、server へは body だけで送る。 -->
@@ -10,7 +10,7 @@
       data-title-password=#{activation.purpose.PASSWORD_RESET},data-title-mfa=#{activation.purpose.MFA_RESET},
       data-title-break-glass=#{activation.purpose.BREAK_GLASS_RESET}">
     <h1 class="h4 fw-bold mb-3">
-        <i class="bi bi-person-check me-2" aria-hidden="true"></i><span th:text="#{activation.title}">口座の設定</span>
+        <i class="bi bi-person-check me-2" aria-hidden="true"></i><span th:text="#{activation.title}">アカウントの設定</span>
     </h1>
     <div id="activation-message" class="small text-danger mb-3" role="alert" aria-live="polite"></div>
 

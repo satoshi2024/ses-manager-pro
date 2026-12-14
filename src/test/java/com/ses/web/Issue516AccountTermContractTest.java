@@ -1,0 +1,49 @@
+package com.ses.web;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
+
+import java.io.Reader;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Properties;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * #516（#426 の残り）: 利用者のアカウントを指す語は「アカウント」に揃え、銀行口座と紛らわしい「口座」を画面に出さない。
+ * 「口座」を残してよいのは、BP の振込先（銀行口座）を指す文言だけ。
+ */
+class Issue516AccountTermContractTest {
+
+    private static final List<String> BANK_ACCOUNT_KEY_PREFIXES = List.of(
+            "portal.bp.", "error.portal.bp.", "portalAdmin.logs.guide", "error.accounting.bpBankAccountPending");
+
+    @Test
+    void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {
+        Properties messages = new Properties();
+        try (Reader reader = new StringReader(
+                new ClassPathResource("messages.properties").getContentAsString(StandardCharsets.UTF_8))) {
+            messages.load(reader);
+        }
+        List<String> offending = messages.stringPropertyNames().stream()
+                .filter(key -> messages.getProperty(key).contains("口座"))
+                .filter(key -> BANK_ACCOUNT_KEY_PREFIXES.stream().noneMatch(key::startsWith))
+                .sorted()
+                .toList();
+        assertThat(offending).isEmpty();
+        assertThat(messages.getProperty("user.security.button")).isEqualTo("アカウントの安全");
+        assertThat(messages.getProperty("activation.title")).isEqualTo("アカウントの設定");
+        assertThat(messages.getProperty("securityNotice.accountChanged.title")).isEqualTo("あなたのアカウントが管理者に変更されました");
+    }
+
+    @Test
+    void 利用者管理とログインと設定の画面の既定文言にも口座を残さない() throws Exception {
+        for (String template : List.of("templates/user/list.html", "templates/login.html", "templates/activation/activate.html")) {
+            String html = new ClassPathResource(template).getContentAsString(StandardCharsets.UTF_8);
+            html = html.replaceAll("(?s)<!--.*?-->", "");
+            assertThat(html).as(template).doesNotContain("口座");
+        }
+    }
+}
