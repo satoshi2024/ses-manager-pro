@@ -48,7 +48,7 @@ class MyLifecycleI18nIssue501JsTest {
                     'lifecycle.my.detailSubmit': 'Details / submit',
                     'lifecycle.my.emptyCases': 'No procedure cases',
                     'lifecycle.my.emptyPending': 'No tasks currently require submission',
-                    'lifecycle.my.taskStatus.IN_PROGRESS': 'Ready',
+                    'lifecycle.myTaskStatus.IN_PROGRESS': 'Ready',
                     'lifecycle.my.completeSubmit': 'Complete / submit',
                     'lifecycle.my.completeTask': 'Complete task',
                     'common.label.other': 'Other'

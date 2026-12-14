@@ -30,7 +30,7 @@ class MyCertificationLearningGapUiContractTest {
         assertTrue(js.contains("SES.escapeHtml"));
         assertTrue(!js.contains("engineerId:"), "本人UIはengineerIdを入力・送信しない");
         // #489: 状態は表示ラベル化し、スマホ幅でボタン文字を消さない。
-        assertTrue(js.contains("myCertGap.state.ACTIVE"));
+        assertTrue(js.contains("certGap.certState.active"));
         assertTrue(!html.contains(".btn-label { display: none"));
         // #488: 学習計画モーダルにラベルとモーダル内エラー表示がある。
         assertTrue(html.contains("my-plan-error"));

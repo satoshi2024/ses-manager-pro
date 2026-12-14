@@ -587,9 +587,9 @@ class DocumentEligibilityFenceMySqlTest {
                 TransactionTemplate innerTx = new TransactionTemplate(transactionManager);
                 innerTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
                 long docId = innerTx.execute(innerStatus -> insert(
-                        "INSERT INTO t_document (tenant_id, document_type, title, source_type, direction, "
-                                + "status, transaction_date, version, deleted_flag) "
-                                + "VALUES (?, 'ACCEPTANCE', 'RR検証', 'RECEIVED', 'OUTGOING', 'DRAFT', '2026-07-31', 0, 0)",
+                        "INSERT INTO t_document (tenant_id, document_type, direction, status, legal_hold_flag, "
+                                + "version, retention_until, title) "
+                                + "VALUES (?, 'ACCEPTANCE', 'OUTGOING', 'DRAFT', 0, 0, NULL, 'RR検証')",
                         tenant));
                 docIdHolder.set(docId);
 
