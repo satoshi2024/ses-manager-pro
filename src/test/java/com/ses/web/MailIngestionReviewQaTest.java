@@ -103,6 +103,29 @@ class MailIngestionReviewQaTest {
         }
     }
 
+    @Test
+    void BP要員空きの一覧と取込画面は表示文言をメッセージキーで出し再解析文言を更新する_560() throws Exception {
+        assertThat(read("templates/bp-availability/list.html"))
+                .contains("#{menu.bpAvailability}", "#{bpAvailability.field.initialName}", "#{bpAvailability.modal.title}",
+                        "#{bpAvailability.status.proposable}", "#{common.save}")
+                // ステータス絞込みの送信値（DB値）は変えない
+                .contains("value=\"未確認\"", "value=\"提案可能\"");
+        assertThat(read("templates/bp-availability-ingestion/list.html"))
+                .contains("#{bpAvailabilityIngestion.title}", "#{mailIngestion.paste}", "#{resumeIngestion.status.review}",
+                        "#{mailIngestion.startImport}");
+        assertThat(read("templates/bp-availability-ingestion/review.html"))
+                .contains("#{bpAvailabilityIngestion.reviewTitle}", "#{bpAvailabilityIngestion.section.engineer}",
+                        "#{bpAvailability.field.initialName}", "#{projectIngestion.confirm}");
+        assertThat(read("static/js/modules/bp-availability.js"))
+                .contains("statusLabel(row.status)", "common.page.totalCount", "bpAvailability.action.promote",
+                        "bpAvailability.msg.deleteConfirm")
+                .doesNotContain("${SES.escapeHtml(row.status)}", "全${total}件");
+        assertThat(read("static/js/modules/bp-availability-ingestion.js"))
+                .contains("statusLabel(row.status)", "projectIngestion.reparseConfirm",
+                        "bpAvailabilityIngestion.msg.confirmText", "bpAvailabilityIngestion.hint.bpCompanyUnmatched")
+                .doesNotContain("AIで再解析します", "全${total}件", "${SES.escapeHtml(row.status)}");
+    }
+
     static String read(String relative) throws Exception {
         return Files.readString(Paths.get("src/main/resources", relative), StandardCharsets.UTF_8);
     }

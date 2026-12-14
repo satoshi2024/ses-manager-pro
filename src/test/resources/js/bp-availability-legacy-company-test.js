@@ -132,8 +132,14 @@ function createPage(bpa, companyOptions, extraRecords) {
             escapeHtml: (s) => String(s),
             csrf: { header: () => ({}) },
             // 実装の i18n は既定文言（末尾の文字列）へ戻すため、ここでも同じ扱いにする
-            i18n: { t: (key, ...args) => (args.length && typeof args[args.length - 1] === 'string'
-                ? args[args.length - 1] : key) }
+            i18n: {
+                t: (key, ...args) => {
+                    let msg = args.length && typeof args[args.length - 1] === 'string' ? args.pop() : key;
+                    const params = Array.isArray(args[0]) ? args[0] : args;
+                    params.forEach((v, i) => { msg = msg.split('{' + i + '}').join(String(v)); });
+                    return msg;
+                }
+            }
         },
         Toast: { success() {}, error() {} },
         Swal: { fire: () => Promise.resolve({ isConfirmed: false }) },
