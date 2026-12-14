@@ -108,6 +108,13 @@ const REPORT_VALUE_KEYS = {
     noDueDate: 'managementReport.valueKey.noDueDate',
     unsent: 'managementReport.valueKey.unsent'
 };
+// 分類（実績/予測・確定/速報）はDB値が日本語のため、表示言語に合わせて表示名へ変換する（#552）。
+const REPORT_FACT_TYPE_KEYS = {
+    '実績': 'managementReport.factType.ACTUAL', '予測': 'managementReport.factType.FORECAST'
+};
+const REPORT_CONFIRMATION_KEYS = {
+    '確定': 'managementReport.confirmation.CONFIRMED', '速報': 'managementReport.confirmation.PRELIMINARY'
+};
 function reportCodeLabel(keys, code) {
     if (!code) return '';
     const key = keys[code];
@@ -117,6 +124,8 @@ function reportStatusLabel(code) { return reportCodeLabel(REPORT_STATUS_KEYS, co
 function reportCutoffLabel(code) { return reportCodeLabel(REPORT_CUTOFF_KEYS, code); }
 function reportFreshnessLabel(code) { return reportCodeLabel(REPORT_FRESHNESS_KEYS, code || 'UNKNOWN'); }
 function reportSectionLabel(code) { return reportCodeLabel(REPORT_SECTION_KEYS, code); }
+function reportFactTypeLabel(code) { return reportCodeLabel(REPORT_FACT_TYPE_KEYS, code); }
+function reportConfirmationLabel(code) { return reportCodeLabel(REPORT_CONFIRMATION_KEYS, code); }
 function reportValueKeyLabel(code) {
     return Object.prototype.hasOwnProperty.call(REPORT_VALUE_KEYS, code) ? reportCodeLabel(REPORT_VALUE_KEYS, code) : code;
 }
@@ -442,7 +451,7 @@ function exportReportDocument(format) {
 }
 
 function renderReportSections(sections) {
-    $('#report-section-table').html(sections.map(s => `<tr><td>${SES.escapeHtml(reportSectionLabel(s.sectionKey))}</td><td>${SES.escapeHtml(reportStatusLabel(s.sectionStatus))}</td><td>${SES.escapeHtml(s.factType)} / ${SES.escapeHtml(s.confirmation)}</td><td>${SES.escapeHtml(reportDateTimeLabel(s.dataAsOfAt))}</td><td>${SES.escapeHtml(reportFreshnessLabel(s.freshnessStatus))}</td><td class="font-monospace small" title="${SES.escapeHtml(s.snapshotHash || '')}">${SES.escapeHtml((s.snapshotHash || '').slice(0, 12))}…</td><td class="small">${reportSectionValueHtml(s.valueJson)}</td></tr>`).join('') || '<tr><td colspan="7" class="text-muted">' + SES.i18n.t('managementReport.noSections', '項目なし') + '</td></tr>');
+    $('#report-section-table').html(sections.map(s => `<tr><td>${SES.escapeHtml(reportSectionLabel(s.sectionKey))}</td><td>${SES.escapeHtml(reportStatusLabel(s.sectionStatus))}</td><td>${SES.escapeHtml(reportFactTypeLabel(s.factType))} / ${SES.escapeHtml(reportConfirmationLabel(s.confirmation))}</td><td>${SES.escapeHtml(reportDateTimeLabel(s.dataAsOfAt))}</td><td>${SES.escapeHtml(reportFreshnessLabel(s.freshnessStatus))}</td><td class="font-monospace small" title="${SES.escapeHtml(s.snapshotHash || '')}">${SES.escapeHtml((s.snapshotHash || '').slice(0, 12))}…</td><td class="small">${reportSectionValueHtml(s.valueJson)}</td></tr>`).join('') || '<tr><td colspan="7" class="text-muted">' + SES.i18n.t('managementReport.noSections', '項目なし') + '</td></tr>');
 }
 
 function scheduleCronLabel(cron) {

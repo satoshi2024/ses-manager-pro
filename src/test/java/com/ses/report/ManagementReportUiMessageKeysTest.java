@@ -48,4 +48,14 @@ class ManagementReportUiMessageKeysTest {
             }
         }
     }
+
+    @Test
+    void 管理者の判定は表示言語に依存しない() throws IOException {
+        // #552: currentRoleName は表示言語で翻訳されるため（?lang=en では Administrator）、ロール名の文字列比較で判定しない
+        String html = Files.readString(Path.of("src/main/resources/templates/management-reports/index.html"),
+                StandardCharsets.UTF_8);
+        assertThat(html).doesNotContain("currentRoleName == '管理者'")
+                .contains("data-admin=${#authorization.expression('hasRole(''管理者'')')}")
+                .doesNotContain("<th>状態</th>").doesNotContain("<th>分類</th>").doesNotContain("<th>section</th>");
+    }
 }

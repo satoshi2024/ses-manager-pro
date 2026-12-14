@@ -143,6 +143,9 @@ for (const raw of ['>month<', '>grossProfit<', '>isActual<', 'yearMonth', 'bench
   assert(!sectionHtml.includes(raw), 'レポート内容に内部キー・ISO日時が出ないこと: ' + raw + ' / ' + sectionHtml);
 }
 assert(sectionHtml.includes('Gross profit'), '値の項目名が英語で表示されること: ' + sectionHtml);
+// #552: 分類（実績/予測・確定/速報）も表示言語で出す
+assert(sectionHtml.includes('Actual / Preliminary'), '分類が英語で表示されること: ' + sectionHtml);
+assert(!sectionHtml.includes('実績') && !sectionHtml.includes('速報'), '分類に日本語が残らないこと: ' + sectionHtml);
 assert(sectionHtml.includes('2026-12-14 12:03'), 'データ基準日時が読める形で表示されること: ' + sectionHtml);
 
 getResponses['/api/management-reports/schedules'].data[0].nextRunAt = '2027-01-01T09:00:00';
