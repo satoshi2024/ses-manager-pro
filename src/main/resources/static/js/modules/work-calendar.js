@@ -146,6 +146,7 @@
                 status += '<span class="status-badge status-info text-nowrap">' + esc(t('workCalendar.status.current')) + '</span>';
             }
             status += '</div>';
+            // #565: 4つの操作ボタンを1行に固定すると1440px幅でも表の右端で見切れるため、収まらない分は折り返す
             var actions = button('days', row.id, 'bi-calendar3', editable() ? 'workCalendar.days.edit' : 'workCalendar.days.view', 'primary');
             if (editable()) {
                 actions += button('edit', row.id, 'bi-pencil', 'workCalendar.edit', 'secondary')
@@ -155,7 +156,7 @@
             return '<tr><td class="ps-3">' + esc(row.name) + '</td><td class="text-nowrap">' + esc(scopeLabel(row)) + '</td><td class="text-nowrap">'
                 + esc(row.validFrom) + ' 〜 ' + esc(row.validTo || '') + '</td><td class="text-end text-nowrap">'
                 + esc(row.dayCount) + ' (' + esc(row.holidayCount) + ')</td><td class="text-nowrap">' + status
-                + '</td><td class="text-end pe-3 text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">' + actions + '</div></td></tr>';
+                + '</td><td class="text-end pe-3"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">' + actions + '</div></td></tr>';
         }).join(''));
     }
 
