@@ -64,6 +64,7 @@ public class SalesActivityServiceImpl extends ServiceImpl<SalesActivityMapper, S
     public SalesActivity create(Long customerId, SalesActivityCreateRequest request) {
         assertCustomerScope(customerId);
         assertCustomerExists(customerId);
+        validateNextActionDate(request.getActivityDate(), request.getNextActionDate());
         SalesActivity activity = new SalesActivity();
         activity.setCustomerId(customerId);
         applyRelations(activity, customerId, request.getContactId(), request.getOpportunityId());
@@ -86,6 +87,7 @@ public class SalesActivityServiceImpl extends ServiceImpl<SalesActivityMapper, S
         if (request.getVersion() == null || !java.util.Objects.equals(request.getVersion(), activity.getVersion())) {
             throw BusinessException.of(409, "error.salesActivity.concurrentModified");
         }
+        validateNextActionDate(request.getActivityDate(), request.getNextActionDate());
         activity.setActivityType(request.getActivityType());
         activity.setActivityDate(request.getActivityDate());
         activity.setTitle(request.getTitle());
@@ -166,6 +168,16 @@ public class SalesActivityServiceImpl extends ServiceImpl<SalesActivityMapper, S
             crmScopeService.assertAllowedCustomer(customerId, java.time.LocalDate.now());
         } else {
             dataScopeService.assertAllowedCustomer(customerId);
+        }
+    }
+
+    /**
+     * 次回アクション日は活動日以降に限る（#522）。活動日より前を許すと、保存した瞬間に
+     * 期日超過のフォロー対象（要フォロー）になってしまう。
+     */
+    private void validateNextActionDate(java.time.LocalDate activityDate, java.time.LocalDate nextActionDate) {
+        if (activityDate != null && nextActionDate != null && nextActionDate.isBefore(activityDate)) {
+            throw BusinessException.of(400, "error.salesActivity.validation.nextActionBeforeActivity");
         }
     }
 }
