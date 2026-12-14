@@ -1268,6 +1268,33 @@ class DocumentServiceImplTest {
     }
 
     @Test
+    void getDocumentDetail_取込ジョブの業務リンクはジョブ番号で返し遷移先は付けない() {
+        // #533: 取込センターCSV原本の紐付けは種別コードだけでなくジョブ番号（取込センターのジョブID）を出す
+        Document doc = new Document();
+        doc.setId(1L);
+        doc.setTenantId("default");
+        doc.setDocumentType("CONTRACT");
+        doc.setStatus("CONFIRMED");
+        when(documentMapper.selectOne(any())).thenReturn(doc);
+        when(documentTypeMapper.selectOne(any())).thenReturn(null);
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 1L)).thenReturn(List.of());
+        DocumentLink link = new DocumentLink();
+        link.setId(9L);
+        link.setDocumentId(1L);
+        link.setTenantId("default");
+        link.setTargetType("IMPORT_JOB");
+        link.setTargetId(920331L);
+        when(documentLinkMapper.selectList(any())).thenReturn(List.of(link));
+
+        var detail = sut.getDocumentDetail(1L);
+
+        assertEquals(1, detail.getLinks().size());
+        assertEquals("IMPORT_JOB", detail.getLinks().get(0).getTargetType());
+        assertEquals("#920331", detail.getLinks().get(0).getTargetName());
+        assertNull(detail.getLinks().get(0).getTargetUrl());
+    }
+
+    @Test
     void confirm_REPEATABLE_READ対策としてFOR_UPDATEで最新行を読む() {
         Document draft = new Document();
         draft.setId(10L);
