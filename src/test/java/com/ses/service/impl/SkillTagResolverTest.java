@@ -93,6 +93,10 @@ public class SkillTagResolverTest {
         verify(skillTagMapper).insert(created.capture());
         assertEquals("Vue.js", created.getValue().getSkillName());
         assertEquals("その他", created.getValue().getCategory());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                java.util.Set.of("言語", "FW", "DB", "クラウド", "OS", "ツール", "その他")
+                        .contains(created.getValue().getCategory()),
+                "既定カテゴリは m_skill_tag.category の ENUM 値であること");
     }
 
     @Test

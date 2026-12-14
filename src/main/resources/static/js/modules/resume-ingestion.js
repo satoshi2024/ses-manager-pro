@@ -275,22 +275,41 @@
         }
     }
 
+    function updateFilterButton($btn, rowSelector) {
+        const hasUnchecked = $(rowSelector).filter(function () {
+            return $(this).find('.ri-note-check:not(:checked)').length > 0;
+        }).length > 0;
+        const onlyCheck = !!$btn.data('onlyCheck');
+        if (hasUnchecked || onlyCheck) {
+            $btn.removeClass('d-none');
+        } else {
+            $btn.addClass('d-none').removeClass('active').data('onlyCheck', false).text('要確認のみ');
+            $(rowSelector).removeClass('d-none');
+        }
+        if (onlyCheck) {
+            $(rowSelector).each(function () {
+                const unchecked = $(this).find('.ri-note-check:not(:checked)').length > 0;
+                $(this).toggleClass('d-none', !unchecked);
+            });
+        }
+    }
+
     function updateCountsAndFilter() {
         const skillCount = $('.skill-row').length;
         const careerCount = $('.career-row').length;
         $('#rv-skills-count').text(skillCount);
         $('#rv-careers-count').text(careerCount);
 
-        const hasCheckSkills = $('.skill-row').filter(function () {
-            return $(this).find('.ri-note-check').length > 0;
-        }).length > 0;
-        const $filterBtn = $('#btn-filter-skills-check');
-        if (hasCheckSkills) {
-            $filterBtn.removeClass('d-none');
+        // スキル件数が多いとき（10件超）だけ内側スクロールを有効にし、通常時はページ全体スクロールに任せる
+        const $skillsContainer = $('#rv-skills-container');
+        if (skillCount > 10) {
+            $skillsContainer.css({ maxHeight: '55vh', overflowY: 'auto' });
         } else {
-            $filterBtn.addClass('d-none').removeClass('active').data('onlyCheck', false).text('要確認のみ');
-            $('.skill-row').removeClass('d-none');
+            $skillsContainer.css({ maxHeight: '', overflowY: '' });
         }
+
+        updateFilterButton($('#btn-filter-skills-check'), '.skill-row');
+        updateFilterButton($('#btn-filter-careers-check'), '.career-row');
     }
 
     /** 必須項目の不足・未確認の注記・参考注記の件数を上に出し、確定ボタンの状態をそろえる。 */
@@ -515,7 +534,7 @@
                 </div>
             </div>
         `);
-        attachRowNotes($row, notesOf(career), CAREER_INPUTS, false);
+        attachRowNotes($row, notesOf(career), CAREER_INPUTS, true);
         return $row;
     }
 
@@ -597,15 +616,19 @@
                 }
                 refreshCheckSummary();
             });
-            $('#btn-filter-skills-check').on('click', function () {
-                const onlyCheck = !$(this).data('onlyCheck');
-                $(this).data('onlyCheck', onlyCheck).toggleClass('active', onlyCheck)
-                    .text(onlyCheck ? 'すべて表示' : '要確認のみ');
-                $('.skill-row').each(function () {
-                    const hasCheck = $(this).find('.ri-note-check').length > 0;
-                    $(this).toggleClass('d-none', onlyCheck && !hasCheck);
+            function bindFilterToggle($btn, rowSelector) {
+                $btn.on('click', function () {
+                    const onlyCheck = !$(this).data('onlyCheck');
+                    $(this).data('onlyCheck', onlyCheck).toggleClass('active', onlyCheck)
+                        .text(onlyCheck ? 'すべて表示' : '要確認のみ');
+                    $(rowSelector).each(function () {
+                        const hasUnchecked = $(this).find('.ri-note-check:not(:checked)').length > 0;
+                        $(this).toggleClass('d-none', onlyCheck && !hasUnchecked);
+                    });
                 });
-            });
+            }
+            bindFilterToggle($('#btn-filter-skills-check'), '.skill-row');
+            bindFilterToggle($('#btn-filter-careers-check'), '.career-row');
             // レビュー画面の初期化
             loadJob();
 
