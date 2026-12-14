@@ -49,7 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const billingMonth = document.querySelector('#generateForm [name="billingMonth"]').value;
 
         if (!customerId || !billingMonth) {
-            alert(SES.i18n.t('invoice.alert.inputRequired'));
+            SES.toast.error(SES.i18n.t('invoice.alert.inputRequired'));
             return;
         }
 
@@ -60,11 +60,11 @@ document.addEventListener('DOMContentLoaded', () => {
             body: JSON.stringify({ customerId, billingMonth })
         }).then(res => res.json()).then(data => {
             if (data.code === 200) {
-                alert(SES.i18n.t('invoice.alert.generateSuccess'));
+                SES.toast.success(SES.i18n.t('invoice.alert.generateSuccess'));
                 bootstrap.Modal.getInstance(document.getElementById('generateModal')).hide();
                 loadInvoices();
             } else {
-                alert(data.message || SES.i18n.t('invoice.alert.generateFail'));
+                SES.toast.error(data.message || SES.i18n.t('invoice.alert.generateFail'));
             }
         }).finally(() => { btn.disabled = false; });
     });
@@ -203,25 +203,40 @@ function loadInvoices(page = window.invoiceCurrentPage) {
 }
 
 function updateInvoiceStatus(id, status, requireDate = false) {
-    let paidDate = null;
-    if (requireDate) {
-        paidDate = prompt(SES.i18n.t('invoice.prompt.paidDate'), getLocalDateString());
-        if (!paidDate) return;
-    } else {
-        if (!confirm(SES.i18n.t('invoice.confirm.changeStatus', { status: SES.i18n.t('invoice.status.' + status, status) }))) return;
-    }
-
-    fetch(`/api/invoices/${id}/status`, {
-        method: 'PUT',
-        headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
-        body: JSON.stringify({ status, paidDate })
-    }).then(res => res.json()).then(data => {
-        if (data.code === 200) {
-            SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
-            loadInvoices();
-        } else {
-            alert(data.message);
-        }
+    // 標準の prompt / confirm はページ全体を止めるため、画面内の他の確認と同じ SweetAlert2 で尋ねる（#530）
+    const ask = requireDate
+        ? Swal.fire({
+            title: SES.i18n.t('invoice.prompt.paidDate'),
+            input: 'date',
+            inputValue: getLocalDateString(),
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel')
+        })
+        : Swal.fire({
+            title: SES.i18n.t('common.title.confirm'),
+            text: SES.i18n.t('invoice.confirm.changeStatus', { status: SES.i18n.t('invoice.status.' + status, status) }),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel')
+        });
+    ask.then(result => {
+        if (!result.isConfirmed) return;
+        const paidDate = requireDate ? result.value : null;
+        if (requireDate && !paidDate) return;
+        fetch(`/api/invoices/${id}/status`, {
+            method: 'PUT',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+            body: JSON.stringify({ status, paidDate })
+        }).then(res => res.json()).then(data => {
+            if (data.code === 200) {
+                SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
+                loadInvoices();
+            } else {
+                SES.toast.error(data.message);
+            }
+        });
     });
 }
 
@@ -240,18 +255,10 @@ function voidInvoice(id, invoiceNo) {
                 headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header())
             }).then(res => res.json()).then(data => {
                 if (data.code === 200) {
-                    if (window.SES && SES.toast) {
-                        SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
-                    } else {
-                        alert(SES.i18n.t('invoice.toast.voidSuccess'));
-                    }
+                    SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
                     loadInvoices();
                 } else {
-                    if (window.SES && SES.toast) {
-                        SES.toast.error(data.message);
-                    } else {
-                        alert(data.message);
-                    }
+                    SES.toast.error(data.message);
                 }
             });
         }
@@ -355,7 +362,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const bpCompanyIdRaw = form.querySelector('[name="bpCompanyId"]').value;
             const bpCompanyId = bpCompanyIdRaw ? Number(bpCompanyIdRaw) : null;
             if (!bpCompanyId) {
-                alert(SES.i18n.t('error.bpPayment.bpCompanyRequired',
+                SES.toast.error(SES.i18n.t('error.bpPayment.bpCompanyRequired',
                     '支払先はBP会社IDで指定してください（会社名の自由入力は廃止されています）'));
                 return;
             }
@@ -363,13 +370,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const amount = Number(amountRaw);
             if (!amountRaw || !Number.isFinite(amount) || amount <= 0
                     || amount > 999999999999 || !Number.isInteger(amount)) {
-                alert(SES.i18n.t('error.bpPayment.amountInvalid',
+                SES.toast.error(SES.i18n.t('error.bpPayment.amountInvalid',
                     '金額は1円以上999,999,999,999円以下の整数で入力してください'));
                 return;
             }
             const remarks = form.querySelector('[name="remarks"]').value;
             if (remarks.length > 500) {
-                alert(SES.i18n.t('error.bpPayment.remarksTooLong', '備考は500文字以内で入力してください'));
+                SES.toast.error(SES.i18n.t('error.bpPayment.remarksTooLong', '備考は500文字以内で入力してください'));
                 return;
             }
             const data = {
@@ -390,7 +397,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     bootstrap.Modal.getInstance(document.getElementById('bpPaymentLayerModal')).hide();
                     loadBpPayments();
                 } else {
-                    alert(resData.message || 'Error occurred');
+                    SES.toast.error(resData.message || SES.i18n.t('common.msg.saveFail', '保存に失敗しました'));
                 }
             });
         });
@@ -507,7 +514,8 @@ function submitPayment() {
     const paidDate = document.querySelector('#paymentForm [name="paidDate"]').value;
     const remarks = document.querySelector('#paymentForm [name="remarks"]').value;
     if (!amount || amount <= 0 || !paidDate) {
-        alert(SES.i18n.t('invoice.alert.inputRequired', '入力してください'));
+        // 生成モーダル用の「顧客IDと対象月」ではなく、入金の入力項目を示す（#530）
+        SES.toast.error(SES.i18n.t('invoice.payment.inputRequired', '入金額（0より大きい金額）と入金日を入力してください'));
         return;
     }
     if (btnPay) btnPay.disabled = true;
@@ -523,7 +531,7 @@ function submitPayment() {
             loadPayments();
             loadInvoices();
         } else {
-            alert(data.message);
+            SES.toast.error(data.message);
         }
     }).finally(() => { if (btnPay) btnPay.disabled = false; });
 }
@@ -553,7 +561,7 @@ function deletePayment(paymentId) {
                     });
                 }
             } else {
-                alert(data.message);
+                SES.toast.error(data.message);
             }
         });
     });
@@ -744,7 +752,7 @@ function submitReminder() {
                 document.getElementById('bulkFailedCount').textContent = counts.failed;
                 new bootstrap.Modal(document.getElementById('bulkReminderResultModal')).show();
             } else {
-                alert(data.message);
+                SES.toast.error(data.message);
             }
         });
         return;
@@ -759,15 +767,13 @@ function submitReminder() {
         if (data.code === 200) {
             bootstrap.Modal.getInstance(document.getElementById('reminderModal')).hide();
             if (data.data && data.data.status === 'FAILED') {
-                if (window.SES && SES.toast) SES.toast.error('メール送信に失敗しました');
-                else alert('メール送信に失敗しました');
+                SES.toast.error(SES.i18n.t('invoice.reminder.sendFailed', 'メール送信に失敗しました'));
             } else {
                 // 送信は非同期のため、成功の応答は送信の受付（QUEUED / DRY_RUN）で送信の完了ではない（RB-POSTLAUNCH E-1）
-                if (window.SES && SES.toast) SES.toast.success(SES.i18n.t('invoice.reminder.sent', '督促メールの送信を受け付けました。送信結果は督促履歴で確認できます'));
-                else alert(SES.i18n.t('invoice.reminder.sent', '督促メールの送信を受け付けました。送信結果は督促履歴で確認できます'));
+                SES.toast.success(SES.i18n.t('invoice.reminder.sent', '督促メールの送信を受け付けました。送信結果は督促履歴で確認できます'));
             }
         } else {
-            alert(data.message);
+            SES.toast.error(data.message);
         }
     });
 }
@@ -786,7 +792,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btnBulk.addEventListener('click', () => {
             const checkedCbs = document.querySelectorAll('.invoice-select:checked');
             if (checkedCbs.length === 0) {
-                alert(SES.i18n.t('invoice.alert.selectRequired', '請求書を選択してください'));
+                SES.toast.error(SES.i18n.t('invoice.alert.selectRequired', '請求書を選択してください'));
                 return;
             }
             selectedInvoiceIds = Array.from(checkedCbs).map(cb => Number(cb.value));
