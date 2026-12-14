@@ -13,7 +13,7 @@
             <h2 class="h3 mb-0 text-light">
                 <i class="bi bi-arrow-repeat me-2 text-primary"></i><th:block th:text="#{lifecycle.title}">ライフサイクル管理</th:block>
             </h2>
-            <p class="text-muted small mb-0 mt-1">入社・配属・異動・休職・復職・退社の全フェーズを統制するワークフロー基盤</p>
+            <p class="text-muted small mb-0 mt-1" th:text="#{lifecycle.list.subtitle}">入社・配属・異動・休職・復職・退社の全フェーズを統制するワークフロー基盤</p>
         </div>
         <div class="d-flex gap-2">
             <a th:href="@{/lifecycle/templates}" class="btn btn-outline-light">
@@ -51,23 +51,23 @@
                         <div class="col-md-3">
                             <label class="form-label text-muted small" th:text="#{lifecycle.type}">種別</label>
                             <select class="form-select bg-dark border-secondary text-light" id="filterType">
-                                <option value="">すべて</option>
-                                <option value="JOIN">入社 (JOIN)</option>
-                                <option value="ASSIGNMENT">現場配属 (ASSIGNMENT)</option>
-                                <option value="TRANSFER">所属異動 (TRANSFER)</option>
-                                <option value="LEAVE">休職 (LEAVE)</option>
-                                <option value="REINSTATEMENT">復職 (REINSTATEMENT)</option>
-                                <option value="RESIGNATION">退社 (RESIGNATION)</option>
+                                <option value="" th:text="#{common.label.all}">すべて</option>
+                                <option value="JOIN" th:text="#{lifecycle.templateType.JOIN}">入社</option>
+                                <option value="ASSIGNMENT" th:text="#{lifecycle.templateType.ASSIGNMENT}">現場配属</option>
+                                <option value="TRANSFER" th:text="#{lifecycle.templateType.TRANSFER}">所属異動</option>
+                                <option value="LEAVE" th:text="#{lifecycle.templateType.LEAVE}">休職</option>
+                                <option value="REINSTATEMENT" th:text="#{lifecycle.templateType.REINSTATEMENT}">復職</option>
+                                <option value="RESIGNATION" th:text="#{lifecycle.templateType.RESIGNATION}">退社</option>
                             </select>
                         </div>
                         <div class="col-md-3">
                             <label class="form-label text-muted small" th:text="#{lifecycle.status}">ステータス</label>
                             <select class="form-select bg-dark border-secondary text-light" id="filterStatus">
-                                <option value="">すべて</option>
-                                <option value="ACTIVE">進行中 (ACTIVE)</option>
-                                <option value="ON_HOLD">保留中 (ON_HOLD)</option>
-                                <option value="COMPLETED">完了 (COMPLETED)</option>
-                                <option value="CANCELLED">中止 (CANCELLED)</option>
+                                <option value="" th:text="#{common.label.all}">すべて</option>
+                                <option value="ACTIVE" th:text="#{lifecycle.caseStatus.ACTIVE}">進行中</option>
+                                <option value="ON_HOLD" th:text="#{lifecycle.caseStatus.ON_HOLD}">保留中</option>
+                                <option value="COMPLETED" th:text="#{lifecycle.caseStatus.COMPLETED}">完了</option>
+                                <option value="CANCELLED" th:text="#{lifecycle.caseStatus.CANCELLED}">中止</option>
                             </select>
                         </div>
                         <div class="col-md-4">
@@ -80,7 +80,7 @@
                         </div>
                         <div class="col-md-2">
                             <button type="submit" class="btn btn-outline-primary w-100">
-                                <i class="bi bi-filter me-1"></i>絞り込み
+                                <i class="bi bi-filter me-1"></i><th:block th:text="#{lifecycle.list.filter}">絞り込み</th:block>
                             </button>
                         </div>
                     </form>
@@ -100,12 +100,12 @@
                                     <th scope="col" th:text="#{lifecycle.anchorDate}">基準日</th>
                                     <th scope="col" th:text="#{lifecycle.status}">ステータス</th>
                                     <th scope="col" class="text-center" th:text="#{lifecycle.progress}">進捗</th>
-                                    <th scope="col" class="text-end pe-4">操作</th>
+                                    <th scope="col" class="text-end pe-4" th:text="#{common.actions}">操作</th>
                                 </tr>
                             </thead>
                             <tbody id="casesTableBody">
                                 <tr>
-                                    <td colspan="7" class="text-center py-4 text-muted">読み込み中...</td>
+                                    <td colspan="7" class="text-center py-4 text-muted" th:text="#{common.loading}">読み込み中...</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -124,17 +124,17 @@
                                 <tr>
                                     <th scope="col" class="ps-4" th:text="#{lifecycle.caseNo}">案件番号</th>
                                     <th scope="col" th:text="#{lifecycle.engineer}">対象要員</th>
-                                    <th scope="col">タスクコード</th>
-                                    <th scope="col">タスク名</th>
-                                    <th scope="col">期日</th>
-                                    <th scope="col">阻害区分</th>
-                                    <th scope="col">ステータス</th>
-                                    <th scope="col" class="text-end pe-4">操作</th>
+                                    <th scope="col" th:text="#{lifecycle.task.code}">タスクコード</th>
+                                    <th scope="col" th:text="#{lifecycle.task.name}">タスク名</th>
+                                    <th scope="col" th:text="#{lifecycle.task.dueDate}">期日</th>
+                                    <th scope="col" th:text="#{lifecycle.task.blockingType}">阻害区分</th>
+                                    <th scope="col" th:text="#{lifecycle.status}">ステータス</th>
+                                    <th scope="col" class="text-end pe-4" th:text="#{common.actions}">操作</th>
                                 </tr>
                             </thead>
                             <tbody id="myTasksTableBody">
                                 <tr>
-                                    <td colspan="8" class="text-center py-4 text-muted">読み込み中...</td>
+                                    <td colspan="8" class="text-center py-4 text-muted" th:text="#{common.loading}">読み込み中...</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -149,46 +149,46 @@
         <div class="modal-dialog modal-lg">
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
-                    <h5 class="modal-title"><i class="bi bi-plus-circle me-2 text-primary"></i>ライフサイクル案件起票</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <h5 class="modal-title"><i class="bi bi-plus-circle me-2 text-primary"></i><th:block th:text="#{lifecycle.create.title}">ライフサイクル案件起票</th:block></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:attr="aria-label=#{common.close}" aria-label="Close"></button>
                 </div>
                 <form id="createCaseForm" onsubmit="event.preventDefault(); SES.lifecycle.submitCreateCase();">
                     <div class="modal-body">
                         <div class="row g-3">
                             <div class="col-md-6">
-                                <label class="form-label text-light required">対象要員 <span class="text-danger">*</span></label>
+                                <label class="form-label text-light required"><th:block th:text="#{lifecycle.engineer}">対象要員</th:block> <span class="text-danger">*</span></label>
                                 <select class="form-select bg-dark border-secondary text-light" id="createEngineerId" required>
-                                    <option value="">要員を選択してください</option>
+                                    <option value="" th:text="#{lifecycle.create.engineerPlaceholder}">要員を選択してください</option>
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-light required">ライフサイクル種別 <span class="text-danger">*</span></label>
+                                <label class="form-label text-light required"><th:block th:text="#{lifecycle.create.lifecycleType}">ライフサイクル種別</th:block> <span class="text-danger">*</span></label>
                                 <select class="form-select bg-dark border-secondary text-light" id="createLifecycleType" required>
-                                    <option value="JOIN">入社 (JOIN)</option>
-                                    <option value="ASSIGNMENT">現場配属 (ASSIGNMENT)</option>
-                                    <option value="TRANSFER">所属異動 (TRANSFER)</option>
-                                    <option value="LEAVE">休職 (LEAVE)</option>
-                                    <option value="REINSTATEMENT">復職 (REINSTATEMENT)</option>
-                                    <option value="RESIGNATION">退社 (RESIGNATION)</option>
+                                    <option value="JOIN" th:text="#{lifecycle.templateType.JOIN}">入社</option>
+                                    <option value="ASSIGNMENT" th:text="#{lifecycle.templateType.ASSIGNMENT}">現場配属</option>
+                                    <option value="TRANSFER" th:text="#{lifecycle.templateType.TRANSFER}">所属異動</option>
+                                    <option value="LEAVE" th:text="#{lifecycle.templateType.LEAVE}">休職</option>
+                                    <option value="REINSTATEMENT" th:text="#{lifecycle.templateType.REINSTATEMENT}">復職</option>
+                                    <option value="RESIGNATION" th:text="#{lifecycle.templateType.RESIGNATION}">退社</option>
                                 </select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-light required">基準日 <span class="text-danger">*</span></label>
+                                <label class="form-label text-light required"><th:block th:text="#{lifecycle.anchorDate}">基準日</th:block> <span class="text-danger">*</span></label>
                                 <input type="date" class="form-control bg-dark border-secondary text-light" id="createAnchorDate" required>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-light">案件タイトル</label>
-                                <input type="text" class="form-control bg-dark border-secondary text-light" id="createTitle" maxlength="150" placeholder="未入力時は自動生成">
+                                <label class="form-label text-light" th:text="#{lifecycle.create.caseTitle}">案件タイトル</label>
+                                <input type="text" class="form-control bg-dark border-secondary text-light" id="createTitle" maxlength="150" th:placeholder="#{lifecycle.create.titlePlaceholder}" placeholder="未入力時は自動生成">
                             </div>
                             <div class="col-12">
-                                <label class="form-label text-light">備考・特記事項</label>
-                                <textarea class="form-control bg-dark border-secondary text-light" id="createRemarks" rows="3" placeholder="引き継ぎ連絡や注意事項"></textarea>
+                                <label class="form-label text-light" th:text="#{lifecycle.create.remarks}">備考・特記事項</label>
+                                <textarea class="form-control bg-dark border-secondary text-light" id="createRemarks" rows="3" th:placeholder="#{lifecycle.create.remarksPlaceholder}" placeholder="引き継ぎ連絡や注意事項"></textarea>
                             </div>
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">キャンセル</button>
-                        <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg me-1"></i>起票する</button>
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                        <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg me-1"></i><th:block th:text="#{lifecycle.create.submit}">起票する</th:block></button>
                     </div>
                 </form>
             </div>

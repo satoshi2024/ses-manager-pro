@@ -4,6 +4,24 @@
 SES.lifecycle = {
     currentCaseId: null,
 
+    /** 画面文言（#564）。HTMLへ埋め込む文言は必ずこれを通し、言語切替に追従させる。 */
+    msg: function(key, fallback) {
+        return SES.escapeHtml(SES.i18n.t(key, fallback));
+    },
+
+    /** 案件ステータスのバッジ（#564。表示名は lifecycle.caseStatus.*）。 */
+    caseStatusMeta: function(status) {
+        const metaMap = {
+            'ACTIVE': { key: 'lifecycle.caseStatus.ACTIVE', class: 'bg-primary' },
+            'ON_HOLD': { key: 'lifecycle.caseStatus.ON_HOLD', class: 'bg-warning text-dark' },
+            'COMPLETED': { key: 'lifecycle.caseStatus.COMPLETED', class: 'bg-success' },
+            'CANCELLED': { key: 'lifecycle.caseStatus.CANCELLED', class: 'bg-danger' }
+        };
+        const meta = Object.prototype.hasOwnProperty.call(metaMap, status) ? metaMap[status] : null;
+        if (!meta) return { label: status || '-', class: 'bg-secondary' };
+        return { label: SES.i18n.t(meta.key), class: meta.class };
+    },
+
     init: function() {
         const container = document.querySelector('[data-case-id]');
         if (container) {
@@ -49,7 +67,7 @@ SES.lifecycle = {
         const tbody = document.getElementById('casesTableBody');
         if (!tbody) return;
         if (cases.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">該当する案件はありません</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">' + this.msg('lifecycle.list.emptyCases', '該当する案件はありません') + '</td></tr>';
             return;
         }
 
@@ -65,17 +83,10 @@ SES.lifecycle = {
             'RESIGNATION': 'bg-danger'
         };
 
-        const statusMap = {
-            'ACTIVE': { label: '進行中', class: 'bg-primary' },
-            'ON_HOLD': { label: '保留中', class: 'bg-warning text-dark' },
-            'COMPLETED': { label: '完了', class: 'bg-success' },
-            'CANCELLED': { label: '中止', class: 'bg-danger' }
-        };
-
         let html = '';
         cases.forEach(c => {
             const t = { label: SES.lifecycle.templateTypeLabel(c.lifecycleType) || '-', class: typeClassMap[c.lifecycleType] || 'bg-secondary' };
-            const s = statusMap[c.status] || { label: c.status, class: 'bg-secondary' };
+            const s = SES.lifecycle.caseStatusMeta(c.status);
             const progress = SES.lifecycle.caseProgress(c);
             const total = progress.total;
             const completed = progress.completed;
@@ -87,7 +98,7 @@ SES.lifecycle = {
                     <td><span class="badge ${t.class}">${SES.escapeHtml(t.label)}</span></td>
                     <td class="text-theme">${SES.escapeHtml(c.engineerName || '-')}</td>
                     <td class="text-muted small">${SES.escapeHtml(c.anchorDate || '-')}</td>
-                    <td><span class="badge ${s.class}">${s.label}</span></td>
+                    <td><span class="badge ${s.class}">${SES.escapeHtml(s.label)}</span></td>
                     <td style="min-width: 160px;">
                         <div class="d-flex align-items-center gap-2">
                             <div class="progress flex-grow-1 bg-tertiary" style="height: 6px;">
@@ -98,7 +109,7 @@ SES.lifecycle = {
                     </td>
                     <td class="text-end pe-4">
                         <a href="/lifecycle/${encodeURIComponent(c.id)}" class="btn btn-sm btn-outline-secondary">
-                            <i class="bi bi-eye me-1"></i>詳細
+                            <i class="bi bi-eye me-1"></i>${SES.lifecycle.msg('common.detail', '詳細')}
                         </a>
                     </td>
                 </tr>
@@ -153,14 +164,18 @@ SES.lifecycle = {
         const tbody = document.getElementById('myTasksTableBody');
         if (!tbody) return;
         if (tasks.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">現在自担当の未完了タスクはありません</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">' + this.msg('lifecycle.list.emptyMyTasks', '現在自担当の未完了タスクはありません') + '</td></tr>';
             return;
         }
 
         let html = '';
         tasks.forEach(tk => {
-            const isBlocking = tk.isBlocking === 1 ? '<span class="badge bg-danger">阻害</span>' : '<span class="badge bg-secondary">任意</span>';
-            const statusBadge = tk.status === 'IN_PROGRESS' ? '<span class="badge bg-primary">着手可能</span>' : '<span class="badge bg-secondary">待機中</span>';
+            const isBlocking = tk.isBlocking === 1
+                ? `<span class="badge bg-danger">${SES.lifecycle.msg('lifecycle.task.blocking', '阻害')}</span>`
+                : `<span class="badge bg-secondary">${SES.lifecycle.msg('lifecycle.task.optional', '任意')}</span>`;
+            const statusBadge = tk.status === 'IN_PROGRESS'
+                ? `<span class="badge bg-primary">${SES.lifecycle.msg('lifecycle.task.ready', '着手可能')}</span>`
+                : `<span class="badge bg-secondary">${SES.lifecycle.msg('lifecycle.task.waiting', '待機中')}</span>`;
 
             html += `
                 <tr>
@@ -173,7 +188,7 @@ SES.lifecycle = {
                     <td>${statusBadge}</td>
                     <td class="text-end pe-4">
                         <a href="/lifecycle/${encodeURIComponent(tk.caseId)}" class="btn btn-sm btn-primary">
-                            <i class="bi bi-box-arrow-up-right me-1"></i>案件へ
+                            <i class="bi bi-box-arrow-up-right me-1"></i>${SES.lifecycle.msg('lifecycle.task.openCase', '案件へ')}
                         </a>
                     </td>
                 </tr>
@@ -191,7 +206,7 @@ SES.lifecycle = {
             try {
                 const page = await SES.api.get('/api/engineers', { size: 500 });
                 if (page && page.records) {
-                    let opts = '<option value="">要員を選択してください</option>';
+                    let opts = '<option value="">' + this.msg('lifecycle.create.engineerPlaceholder', '要員を選択してください') + '</option>';
                     page.records.forEach(e => {
                         opts += `<option value="${e.id}">${SES.escapeHtml(e.fullName)} (${SES.escapeHtml(e.employmentType || '-')})</option>`;
                     });
@@ -218,7 +233,7 @@ SES.lifecycle = {
         const remarks = document.getElementById('createRemarks').value;
 
         if (!engineerId || !lifecycleType || !anchorDate) {
-            SES.toast.warning('必須項目を入力してください');
+            SES.toast.warning(SES.i18n.t('lifecycle.create.requiredFields', '必須項目を入力してください'));
             return;
         }
 
@@ -232,7 +247,7 @@ SES.lifecycle = {
 
         try {
             const created = await SES.api.post('/api/lifecycle/cases', payload);
-            SES.toast.success('案件を起票しました');
+            SES.toast.success(SES.i18n.t('lifecycle.create.done', '案件を起票しました'));
             bootstrap.Modal.getInstance(document.getElementById('createCaseModal')).hide();
             window.location.href = '/lifecycle/' + encodeURIComponent(created.id);
         } catch (e) {
@@ -300,15 +315,9 @@ SES.lifecycle = {
         document.getElementById('templateVersionHeader').textContent = caseDto.templateVersion ? `v${caseDto.templateVersion}` : '-';
         document.getElementById('createdAtHeader').textContent = caseDto.createdAt ? caseDto.createdAt.replace('T', ' ').substring(0, 16) : '-';
 
-        const statusMap = {
-            'ACTIVE': { label: '進行中', class: 'bg-primary' },
-            'ON_HOLD': { label: '保留中', class: 'bg-warning text-dark' },
-            'COMPLETED': { label: '完了', class: 'bg-success' },
-            'CANCELLED': { label: '中止', class: 'bg-danger' }
-        };
 
         document.getElementById('caseTypeBadge').textContent = this.templateTypeLabel(caseDto.lifecycleType) || '-';
-        const s = statusMap[caseDto.status] || { label: caseDto.status, class: 'bg-secondary' };
+        const s = this.caseStatusMeta(caseDto.status);
         const statusBadge = document.getElementById('caseStatusBadge');
         statusBadge.textContent = s.label;
         statusBadge.className = `badge ${s.class}`;
@@ -341,7 +350,7 @@ SES.lifecycle = {
         const total = tasks.length;
         const done = tasks.filter(t => t.status === 'COMPLETED' || t.status === 'WAIVED').length;
         const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-        document.getElementById('progressSummary').textContent = `${done} / ${total} 完了`;
+        document.getElementById('progressSummary').textContent = SES.i18n.t('lifecycle.my.progressSummary', [done, total]);
         document.getElementById('progressPercentage').textContent = `${pct}%`;
         document.getElementById('progressBar').style.width = `${pct}%`;
 
@@ -367,7 +376,7 @@ SES.lifecycle = {
         const tbody = document.getElementById('tasksTableBody');
         if (!tbody) return;
         if (tasks.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">タスクはありません</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">' + this.msg('lifecycle.detail.noTasks', 'タスクはありません') + '</td></tr>';
             return;
         }
 
@@ -377,8 +386,8 @@ SES.lifecycle = {
         tasks.forEach((t, index) => {
             const stepOrder = t.stepOrder != null ? t.stepOrder : (noStepOrder ? index + 1 : '-');
             const isBlocking = t.isBlocking === 1
-                ? '<span class="badge bg-danger">阻害</span>'
-                : '<span class="badge bg-secondary">任意</span>';
+                ? `<span class="badge bg-danger">${this.msg('lifecycle.task.blocking', '阻害')}</span>`
+                : `<span class="badge bg-secondary">${this.msg('lifecycle.task.optional', '任意')}</span>`;
 
             const statusClassMap = {
                 'PENDING': 'bg-secondary',
@@ -403,17 +412,17 @@ SES.lifecycle = {
             const isDual = this.isDualConfirmationTask(t);
             if (caseStatus === 'ACTIVE') {
                 if (t.status === 'PENDING') {
-                    actionBtns += `<button type="button" class="btn btn-sm btn-outline-primary" onclick="SES.lifecycle.startTask(${t.id})">着手</button>`;
+                    actionBtns += `<button type="button" class="btn btn-sm btn-outline-primary" onclick="SES.lifecycle.startTask(${t.id})">${this.msg('lifecycle.task.start', '着手')}</button>`;
                 }
                 if (t.status === 'IN_PROGRESS' && isDual) {
                     // 二者確認タスクは通常の完了APIでは完了できない（409）。提出・確認・差戻しの画面を開く
                     actionBtns += this.dualConfirmationAction(t);
                 } else if (t.status === 'IN_PROGRESS') {
-                    actionBtns += `<button type="button" class="btn btn-sm btn-success" onclick="SES.lifecycle.openCompleteModal(this)" data-task-id="${t.id}" data-evidence-type="${SES.escapeHtml(t.evidenceType || 'NONE')}" title="タスクを完了" aria-label="タスクを完了"><i class="bi bi-check-lg me-1"></i>完了</button>`;
+                    actionBtns += `<button type="button" class="btn btn-sm btn-success" onclick="SES.lifecycle.openCompleteModal(this)" data-task-id="${t.id}" data-evidence-type="${SES.escapeHtml(t.evidenceType || 'NONE')}" title="${this.msg('lifecycle.my.completeTask', 'タスクを完了')}" aria-label="${this.msg('lifecycle.my.completeTask', 'タスクを完了')}"><i class="bi bi-check-lg me-1"></i>${this.msg('lifecycle.task.complete', '完了')}</button>`;
                 }
                 if (t.status === 'PENDING' || t.status === 'IN_PROGRESS') {
-                    actionBtns += `<button type="button" class="btn btn-sm btn-outline-warning" onclick="SES.lifecycle.openWaiveModal(${t.id})">免除</button>`;
-                    actionBtns += `<button type="button" class="btn btn-sm btn-outline-info" onclick="SES.lifecycle.openReassignModal(${t.id})">担当変更</button>`;
+                    actionBtns += `<button type="button" class="btn btn-sm btn-outline-warning" onclick="SES.lifecycle.openWaiveModal(${t.id})">${this.msg('lifecycle.task.waive', '免除')}</button>`;
+                    actionBtns += `<button type="button" class="btn btn-sm btn-outline-info" onclick="SES.lifecycle.openReassignModal(${t.id})">${this.msg('lifecycle.task.reassign', '担当変更')}</button>`;
                 }
             }
             if (isDual && t.status === 'COMPLETED') {
@@ -422,7 +431,7 @@ SES.lifecycle = {
 
             const assignee = t.assigneeNameSnapshot
                 ? `${SES.escapeHtml(t.assigneeNameSnapshot)} <span class="text-muted small">(${SES.escapeHtml(t.assigneeRole || '-')})</span>`
-                : (t.assigneeRole ? `<span class="text-info">${SES.escapeHtml(t.assigneeRole)}担当</span>` : '-');
+                : (t.assigneeRole ? `<span class="text-info">${SES.escapeHtml(SES.i18n.t('lifecycle.task.roleAssignee', [t.assigneeRole]))}</span>` : '-');
 
             const deps = t.predecessorTaskCodes && t.predecessorTaskCodes.length > 0
                 ? t.predecessorTaskCodes.map(c => `<span class="badge bg-tertiary border border-theme text-theme">${SES.escapeHtml(c)}</span>`).join(' ')
@@ -504,7 +513,7 @@ SES.lifecycle = {
         const tbody = document.getElementById('eventsTableBody');
         if (!tbody) return;
         if (events.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-3 text-muted">履歴はありません</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-3 text-muted">' + this.msg('lifecycle.detail.noEvents', '履歴はありません') + '</td></tr>';
             return;
         }
 
@@ -548,9 +557,9 @@ SES.lifecycle = {
             const data = await SES.api.get(`/api/lifecycle/cases/${encodeURIComponent(this.currentCaseId)}/gate`);
             const badge = document.getElementById('gateStatusBadge');
             if (data.passed) {
-                badge.innerHTML = '<span class="badge bg-success px-3 py-2 fs-6"><i class="bi bi-shield-check me-1"></i>ゲート通過 (PASS)</span>';
+                badge.innerHTML = '<span class="badge bg-success px-3 py-2 fs-6"><i class="bi bi-shield-check me-1"></i>' + this.msg('lifecycle.gate.passed', 'ゲート通過') + '</span>';
             } else {
-                badge.innerHTML = '<span class="badge bg-danger px-3 py-2 fs-6"><i class="bi bi-shield-x me-1"></i>ゲート未通過 (BLOCKED)</span>';
+                badge.innerHTML = '<span class="badge bg-danger px-3 py-2 fs-6"><i class="bi bi-shield-x me-1"></i>' + this.msg('lifecycle.gate.blocked', 'ゲート未通過') + '</span>';
             }
             document.getElementById('gateSummaryText').textContent = data.summary || '';
 
@@ -572,7 +581,7 @@ SES.lifecycle = {
                         border = 'border-success';
                     }
                     const pendingIds = pending && Array.isArray(c.pendingPortalUserIds) && c.pendingPortalUserIds.length > 0
-                        ? `<div class="text-warning small">要確認のポータルユーザーID: ${SES.escapeHtml(c.pendingPortalUserIds.join(', '))}</div>`
+                        ? `<div class="text-warning small">${SES.escapeHtml(SES.i18n.t('lifecycle.gate.pendingPortalUsers', [c.pendingPortalUserIds.join(', ')]))}</div>`
                         : '';
                     html += `
                         <div class="col-md-6">
@@ -601,7 +610,7 @@ SES.lifecycle = {
     startTask: async function(taskId) {
         try {
             await SES.api.post(`/api/lifecycle/tasks/${encodeURIComponent(taskId)}/start`, {});
-            SES.toast.success('タスクを開始しました');
+            SES.toast.success(SES.i18n.t('lifecycle.taskStart.done', 'タスクを開始しました'));
             await this.loadDetail(this.currentCaseId);
         } catch (e) {
             console.error(e);
@@ -746,7 +755,7 @@ SES.lifecycle = {
 
         try {
             await SES.api.post(`/api/lifecycle/tasks/${encodeURIComponent(taskId)}/complete`, payload);
-            SES.toast.success('タスクを完了しました');
+            SES.toast.success(SES.i18n.t('lifecycle.complete.done', 'タスクを完了しました'));
             bootstrap.Modal.getInstance(document.getElementById('completeTaskModal')).hide();
             await this.loadDetail(this.currentCaseId);
         } catch (e) {
@@ -794,7 +803,7 @@ SES.lifecycle = {
         const approvalId = document.getElementById('waiveApprovalId').value;
 
         if (!reason) {
-            SES.toast.warning('免除理由を入力してください');
+            SES.toast.warning(SES.i18n.t('lifecycle.waive.reasonRequired', '免除理由を入力してください'));
             return;
         }
 
@@ -805,7 +814,7 @@ SES.lifecycle = {
 
         try {
             await SES.api.post(`/api/lifecycle/tasks/${encodeURIComponent(taskId)}/waive`, payload);
-            SES.toast.success('タスクを免除しました');
+            SES.toast.success(SES.i18n.t('lifecycle.waive.done', 'タスクを免除しました'));
             bootstrap.Modal.getInstance(document.getElementById('waiveTaskModal')).hide();
             await this.loadDetail(this.currentCaseId);
         } catch (e) {
@@ -886,7 +895,7 @@ SES.lifecycle = {
 
         try {
             await SES.api.post(`/api/lifecycle/tasks/${encodeURIComponent(taskId)}/reassign`, payload);
-            SES.toast.success('タスク担当者を変更しました');
+            SES.toast.success(SES.i18n.t('lifecycle.reassign.done', 'タスク担当者を変更しました'));
             bootstrap.Modal.getInstance(document.getElementById('reassignTaskModal')).hide();
             await this.loadDetail(this.currentCaseId);
         } catch (e) {
@@ -900,18 +909,18 @@ SES.lifecycle = {
     // ==========================================
     promptHoldCase: function() {
         Swal.fire({
-            title: '案件を保留にしますか？',
+            title: SES.i18n.t('lifecycle.hold.title', '案件を保留にしますか？'),
             input: 'text',
-            inputPlaceholder: '保留理由を入力してください',
+            inputPlaceholder: SES.i18n.t('lifecycle.hold.reasonPlaceholder', '保留理由を入力してください'),
             showCancelButton: true,
-            confirmButtonText: '保留にする',
-            cancelButtonText: 'キャンセル',
+            confirmButtonText: SES.i18n.t('lifecycle.hold.confirm', '保留にする'),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
             customClass: { popup: 'bg-card text-theme' }
         }).then(async (result) => {
             if (result.isConfirmed) {
                 try {
                     await SES.api.post(`/api/lifecycle/cases/${encodeURIComponent(this.currentCaseId)}/hold`, { reason: result.value || '' });
-                    SES.toast.success('案件を保留にしました');
+                    SES.toast.success(SES.i18n.t('lifecycle.hold.done', '案件を保留にしました'));
                     await this.loadDetail(this.currentCaseId);
                 } catch (e) {
                     console.error(e);
@@ -924,7 +933,7 @@ SES.lifecycle = {
     resumeCase: async function() {
         try {
             await SES.api.post(`/api/lifecycle/cases/${encodeURIComponent(this.currentCaseId)}/resume`, {});
-            SES.toast.success('案件を再開しました');
+            SES.toast.success(SES.i18n.t('lifecycle.resume.done', '案件を再開しました'));
             await this.loadDetail(this.currentCaseId);
         } catch (e) {
             console.error(e);
@@ -934,18 +943,18 @@ SES.lifecycle = {
 
     completeCase: function() {
         Swal.fire({
-            title: '案件を完了確定しますか？',
-            text: 'すべての阻害タスクおよび退社ゲート条件が満たされている必要があります。',
+            title: SES.i18n.t('lifecycle.completeCase.title', '案件を完了確定しますか？'),
+            text: SES.i18n.t('lifecycle.completeCase.text', 'すべての阻害タスクおよび退社ゲート条件が満たされている必要があります。'),
             icon: 'question',
             showCancelButton: true,
-            confirmButtonText: '完了確定',
-            cancelButtonText: 'キャンセル',
+            confirmButtonText: SES.i18n.t('lifecycle.completeCase.confirm', '完了確定'),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
             customClass: { popup: 'bg-card text-theme' }
         }).then(async (result) => {
             if (result.isConfirmed) {
                 try {
                     await SES.api.post(`/api/lifecycle/cases/${encodeURIComponent(this.currentCaseId)}/complete`, {});
-                    SES.toast.success('案件を正常に完了しました');
+                    SES.toast.success(SES.i18n.t('lifecycle.completeCase.done', '案件を正常に完了しました'));
                     await this.loadDetail(this.currentCaseId);
                 } catch (e) {
                     console.error(e);
@@ -1004,15 +1013,15 @@ SES.lifecycle = {
         const tbody = document.getElementById('templatesTableBody');
         if (!tbody) return;
         if (templates.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">テンプレートはありません</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">' + this.msg('lifecycle.templates.empty', 'テンプレートはありません') + '</td></tr>';
             return;
         }
 
         let html = '';
         templates.forEach(tpl => {
             const statusBadge = tpl.status === 'ACTIVE'
-                ? '<span class="badge bg-success">有効</span>'
-                : '<span class="badge bg-secondary">無効</span>';
+                ? `<span class="badge bg-success">${this.msg('lifecycle.templates.status.ACTIVE', '有効')}</span>`
+                : `<span class="badge bg-secondary">${this.msg('lifecycle.templates.status.INACTIVE', '無効')}</span>`;
 
             html += `
                 <tr>
@@ -1020,15 +1029,15 @@ SES.lifecycle = {
                     <td><span class="badge bg-info text-dark">${SES.escapeHtml(this.templateTypeLabel(tpl.templateType))}</span></td>
                     <td class="font-monospace text-theme">v${tpl.versionNo}</td>
                     <td class="text-muted small">${SES.escapeHtml(tpl.validFrom || '-')}</td>
-                    <td class="text-theme">${tpl.taskCount !== undefined ? tpl.taskCount : (tpl.tasks ? tpl.tasks.length : 0)}件</td>
+                    <td class="text-theme">${SES.escapeHtml(SES.i18n.t('lifecycle.templates.taskCountValue', [tpl.taskCount !== undefined ? tpl.taskCount : (tpl.tasks ? tpl.tasks.length : 0)]))}</td>
                     <td>${statusBadge}</td>
                     <td class="text-end pe-4">
                         <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="SES.lifecycle.openTemplateModal(${tpl.id})" title="テンプレートを改定" aria-label="テンプレートを改定">
-                                <i class="bi bi-pencil me-1"></i>改定
+                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="SES.lifecycle.openTemplateModal(${tpl.id})" title="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}" aria-label="${this.msg('lifecycle.templates.reviseTitle', 'テンプレートを改定')}">
+                                <i class="bi bi-pencil me-1"></i>${this.msg('lifecycle.templates.revise', '改定')}
                             </button>
                             <button type="button" class="btn btn-sm btn-outline-secondary" onclick="SES.lifecycle.toggleTemplateStatus(${tpl.id}, '${tpl.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'}')">
-                                ${tpl.status === 'ACTIVE' ? '無効化' : '有効化'}
+                                ${tpl.status === 'ACTIVE' ? this.msg('lifecycle.templates.deactivate', '無効化') : this.msg('lifecycle.templates.activate', '有効化')}
                             </button>
                         </div>
                     </td>
@@ -1041,7 +1050,7 @@ SES.lifecycle = {
     toggleTemplateStatus: async function(templateId, newStatus) {
         try {
             await SES.api.post(`/api/lifecycle/templates/${encodeURIComponent(templateId)}/toggle-status`, { status: newStatus });
-            SES.toast.success('ステータスを更新しました');
+            SES.toast.success(SES.i18n.t('lifecycle.templates.statusUpdated', 'ステータスを更新しました'));
             await this.loadTemplates();
         } catch (e) {
             console.error(e);
@@ -1055,8 +1064,12 @@ SES.lifecycle = {
 
         form.reset();
         document.getElementById('templateId').value = id || '';
-        document.getElementById('templateModalTitle').textContent = id ? 'テンプレート改定' : 'テンプレート新規作成';
-        document.getElementById('templateSaveButton').textContent = id ? '改定して保存' : '作成';
+        document.getElementById('templateModalTitle').textContent = id
+            ? SES.i18n.t('lifecycle.templates.modal.revise', 'テンプレート改定')
+            : SES.i18n.t('lifecycle.templates.modal.new', 'テンプレート新規作成');
+        document.getElementById('templateSaveButton').textContent = id
+            ? SES.i18n.t('lifecycle.templates.saveRevision', '改定して保存')
+            : SES.i18n.t('lifecycle.templates.create', '作成');
         document.getElementById('templateType').disabled = Boolean(id);
         document.getElementById('templateTasks').replaceChildren();
 
@@ -1090,29 +1103,31 @@ SES.lifecycle = {
     addTemplateTask: function(task = {}) {
         const row = document.createElement('div');
         row.className = 'template-task-row border-theme rounded p-3 mb-2';
+        const m = (key, fallback) => this.msg(key, fallback);
+        const blankTitle = m('lifecycle.templates.task.blankTitle', '空白だけでは入力できません');
         row.innerHTML = `
             <div class="d-flex justify-content-between align-items-center mb-2">
-                <span class="fw-bold">タスク</span>
-                <button type="button" class="btn btn-sm btn-outline-danger remove-template-task" title="タスクを削除" aria-label="タスクを削除"><i class="bi bi-trash"></i></button>
+                <span class="fw-bold">${m('lifecycle.templates.task.heading', 'タスク')}</span>
+                <button type="button" class="btn btn-sm btn-outline-danger remove-template-task" title="${m('lifecycle.templates.task.remove', 'タスクを削除')}" aria-label="${m('lifecycle.templates.task.remove', 'タスクを削除')}"><i class="bi bi-trash"></i></button>
             </div>
             <div class="row g-2">
-                <div class="col-md-3"><label class="form-label small">コード</label><input class="form-control form-control-sm border-theme task-code" maxlength="50" required pattern=".*\\S.*" title="空白だけでは入力できません"></div>
-                <div class="col-md-5"><label class="form-label small">タスク名</label><input class="form-control form-control-sm border-theme task-name" maxlength="100" required pattern=".*\\S.*" title="空白だけでは入力できません"></div>
-                <div class="col-md-2"><label class="form-label small">期限（日）</label><input type="number" class="form-control form-control-sm border-theme task-due-days" step="1" min="-365" max="365" title="基準日からの相対日数（負の値は基準日より前）"></div>
-                <div class="col-md-2"><label class="form-label small">並び順</label><input type="number" class="form-control form-control-sm border-theme task-sort-order" min="0"></div>
-                <div class="col-md-6"><label class="form-label small">説明</label><input class="form-control form-control-sm border-theme task-description" maxlength="2000"></div>
-                <div class="col-md-3"><label class="form-label small">担当ルール</label><select class="form-select form-select-sm border-theme task-assignee-rule"></select></div>
-                <div class="col-md-3"><label class="form-label small">担当値</label><input class="form-control form-control-sm border-theme task-assignee-value" maxlength="100"></div>
-                <div class="col-md-4"><label class="form-label small">証跡種別</label><select class="form-select form-select-sm border-theme task-evidence-type"><option value="NONE">なし</option><option value="COMMENT">コメント</option><option value="DOCUMENT_LINK">書類リンク</option></select></div>
-                <div class="col-md-8"><label class="form-label small">前提タスクコード（カンマ区切り）</label><input class="form-control form-control-sm border-theme task-predecessors"></div>
+                <div class="col-md-3"><label class="form-label small">${m('lifecycle.templates.task.code', 'コード')}</label><input class="form-control form-control-sm border-theme task-code" maxlength="50" required pattern=".*\\S.*" title="${blankTitle}"></div>
+                <div class="col-md-5"><label class="form-label small">${m('lifecycle.task.name', 'タスク名')}</label><input class="form-control form-control-sm border-theme task-name" maxlength="100" required pattern=".*\\S.*" title="${blankTitle}"></div>
+                <div class="col-md-2"><label class="form-label small">${m('lifecycle.templates.task.dueDays', '期限（日）')}</label><input type="number" class="form-control form-control-sm border-theme task-due-days" step="1" min="-365" max="365" title="${m('lifecycle.templates.task.dueDaysTitle', '基準日からの相対日数（負の値は基準日より前）')}"></div>
+                <div class="col-md-2"><label class="form-label small">${m('lifecycle.templates.task.sortOrder', '並び順')}</label><input type="number" class="form-control form-control-sm border-theme task-sort-order" min="0"></div>
+                <div class="col-md-6"><label class="form-label small">${m('lifecycle.templates.field.description', '説明')}</label><input class="form-control form-control-sm border-theme task-description" maxlength="2000"></div>
+                <div class="col-md-3"><label class="form-label small">${m('lifecycle.templates.task.assigneeRule', '担当ルール')}</label><select class="form-select form-select-sm border-theme task-assignee-rule"></select></div>
+                <div class="col-md-3"><label class="form-label small">${m('lifecycle.templates.task.assigneeValue', '担当値')}</label><input class="form-control form-control-sm border-theme task-assignee-value" maxlength="100"></div>
+                <div class="col-md-4"><label class="form-label small">${m('lifecycle.detail.col.evidenceType', '証跡種別')}</label><select class="form-select form-select-sm border-theme task-evidence-type"><option value="NONE">${m('lifecycle.evidenceType.NONE', 'なし')}</option><option value="COMMENT">${m('lifecycle.evidenceType.COMMENT', 'コメント')}</option><option value="DOCUMENT_LINK">${m('lifecycle.evidenceType.DOCUMENT_LINK', '書類リンク')}</option></select></div>
+                <div class="col-md-8"><label class="form-label small">${m('lifecycle.templates.task.predecessors', '前提タスクコード（カンマ区切り）')}</label><input class="form-control form-control-sm border-theme task-predecessors"></div>
                 <div class="col-12">
                     <label class="form-label small" data-target-employment-label>対象雇用形態</label>
                     <div class="d-flex flex-wrap gap-3 task-target-employment-types"></div>
                 </div>
                 <div class="col-12 d-flex flex-wrap gap-3">
-                    <label class="form-check"><input type="checkbox" class="form-check-input task-mandatory" checked> 必須</label>
-                    <label class="form-check"><input type="checkbox" class="form-check-input task-blocking" checked> 阻害</label>
-                    <label class="form-check"><input type="checkbox" class="form-check-input task-engineer-visible" checked> 要員に公開</label>
+                    <label class="form-check"><input type="checkbox" class="form-check-input task-mandatory" checked> ${m('lifecycle.templates.task.mandatory', '必須')}</label>
+                    <label class="form-check"><input type="checkbox" class="form-check-input task-blocking" checked> ${m('lifecycle.task.blocking', '阻害')}</label>
+                    <label class="form-check"><input type="checkbox" class="form-check-input task-engineer-visible" checked> ${m('lifecycle.templates.task.engineerVisible', '要員に公開')}</label>
                 </div>
             </div>`;
         this.addDualEvidenceOption(row.querySelector('.task-evidence-type'), task.evidenceType);
@@ -1245,7 +1260,9 @@ SES.lifecycle = {
             } else {
                 await SES.api.post('/api/lifecycle/templates', payload);
             }
-            SES.toast.success(id ? 'テンプレートを改定しました' : 'テンプレートを作成しました');
+            SES.toast.success(id
+                ? SES.i18n.t('lifecycle.templates.revised', 'テンプレートを改定しました')
+                : SES.i18n.t('lifecycle.templates.created', 'テンプレートを作成しました'));
             bootstrap.Modal.getInstance(document.getElementById('templateModal')).hide();
             await this.loadTemplates();
         } catch (e) {
