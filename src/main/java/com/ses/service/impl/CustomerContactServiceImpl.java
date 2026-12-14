@@ -267,8 +267,8 @@ public class CustomerContactServiceImpl implements CustomerContactService {
     }
 
     private boolean sameEmail(String left, String right) {
-        String a = CrmNormalize.contactKey(left);
-        String b = CrmNormalize.contactKey(right);
+        String a = CrmNormalize.emailKey(left);
+        String b = CrmNormalize.emailKey(right);
         return a != null && a.equals(b);
     }
 

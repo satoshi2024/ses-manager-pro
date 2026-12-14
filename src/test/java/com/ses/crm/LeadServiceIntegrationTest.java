@@ -35,6 +35,7 @@ class LeadServiceIntegrationTest {
     @Autowired private CustomerMapper customerMapper;
     @Autowired private CustomerContactMapper contactMapper;
     @Autowired private OpportunityMapper opportunityMapper;
+    @Autowired private com.ses.mapper.LeadMapper leadMapper;
 
     @org.junit.jupiter.api.BeforeEach
     void setUp() {
@@ -92,6 +93,35 @@ class LeadServiceIntegrationTest {
         assertEquals(1, customerMapper.selectCount(new LambdaQueryWrapper<Customer>().eq(Customer::getId, first.getCustomerId())));
         assertEquals(1, contactMapper.selectCount(new LambdaQueryWrapper<CustomerContact>().eq(CustomerContact::getCustomerId, first.getCustomerId())));
         assertEquals(1, opportunityMapper.selectCount(new LambdaQueryWrapper<Opportunity>().eq(Opportunity::getId, first.getOpportunityId())));
+    }
+
+    @Test
+    void duplicateCandidatesDistinguishEmailSymbolsButIgnoreCaseAndSurroundingSpaces() {
+        Lead hyphen = leadService.create(request("QA11-リード会社", "qa11-lead@example.com"));
+        assertEquals("qa11-lead@example.com", leadMapper.selectById(hyphen.getId()).getContactEmailNormalized(),
+                "emailキーはハイフンを除去しない");
+
+        assertTrue(leadService.duplicateCandidates("QA11-別会社", "qa11lead@example.com", null, null).isEmpty(),
+                "ハイフンの有無が違う別アドレスは重複候補にしない");
+        List<Lead> same = leadService.duplicateCandidates("QA11-別会社", "  QA11-Lead@Example.com ", null, null);
+        assertEquals(1, same.size());
+        assertEquals(hyphen.getId(), same.get(0).getId());
+    }
+
+    @Test
+    void duplicateCandidatesStillMatchLegacyEmailKeysByActualAddress() {
+        Lead legacy = leadService.create(request("旧キー社", "old-key@example.com"));
+        Lead other = leadService.create(request("旧キー別社", "oldkey@example.com"));
+        // #538 以前の保存規則（記号除去）で保存された行を再現する
+        for (Lead lead : List.of(legacy, other)) {
+            leadMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Lead>()
+                    .eq("id", lead.getId()).set("contact_email_normalized", "oldkey@example.com"));
+        }
+
+        List<Lead> candidates = leadService.duplicateCandidates("新規社", "OLD-KEY@example.com", null, null);
+
+        assertEquals(1, candidates.size());
+        assertEquals(legacy.getId(), candidates.get(0).getId());
     }
 
     private LeadSaveRequest request(String company, String email) {
