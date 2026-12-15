@@ -164,6 +164,14 @@
                     showError('loginError', portalMsg('portal.login.required', 'メールアドレスとパスワードを入力してください'));
                     return;
                 }
+                // MFAコード欄が表示済みなら空欄送信をここで止める（再送してもMFA_REQUIREDが返るだけで
+                // 無反応に見えるため。#579）。
+                const mfaCodeVisible = !$mfaGroup.hasClass('d-none');
+                if (mfaCodeVisible && !mfaCode) {
+                    showError('loginError', portalMsg('portal.mfa.codeRequired', '6桁コードを入力してください'));
+                    $('#loginMfaCode').focus();
+                    return;
+                }
                 $('#loginButton').prop('disabled', true);
                 postJson('/api/portal/auth/login', {email: email, password: password, mfaCode: mfaCode})
                     .done(function (res) {
@@ -178,6 +186,9 @@
                             showMfaSetup(result.mfaSetup);
                         } else if (result.status === 'MFA_REQUIRED') {
                             $mfaGroup.removeClass('d-none');
+                            if (mfaCodeVisible) {
+                                showError('loginError', portalMsg('portal.mfa.codeRequired', '6桁コードを入力してください'));
+                            }
                             $('#loginMfaCode').focus();
                         } else if (result.status === 'OK') {
                             redirectAfterLogin(result);
@@ -195,20 +206,14 @@
                 $loginSection.addClass('d-none');
                 $mfaSetupSection.removeClass('d-none');
                 $('#mfaSecretLabel').text('Secret: ' + setup.secret);
-                renderQr(setup.qrSvg);
+                renderQr(setup.otpauthUri);
                 hideError('mfaSetupError');
                 $('#mfaSetupCode').val('').focus();
             }
 
-            function renderQr(qrSvg) {
-                // serverが作ったSVG（図形だけ）を文書として解析してから置く（社内mfa.jsと同じ方式。#655）。
-                // otpauthのURI文字列は画面に出さない。QRが読めない場合は秘密鍵で登録できる。
-                const qr = document.getElementById('mfaQr');
-                qr.textContent = '';
-                const parsed = new DOMParser().parseFromString(qrSvg || '', 'image/svg+xml');
-                if (parsed.documentElement && parsed.documentElement.nodeName === 'svg') {
-                    qr.appendChild(document.importNode(parsed.documentElement, true));
-                }
+            function renderQr(otpauthUri) {
+                // QR描画は外部ライブラリへ依存しない（秘密鍵の文字列出力でも登録可能）
+                $('#mfaQr').text(otpauthUri).addClass('portal-qr-text');
             }
 
             $('#mfaSetupButton').on('click', function () {
@@ -233,10 +238,10 @@
                         }
                         $('#mfaRecoveryCode').text(res.data.recoveryCode);
                         $('#mfaRecovery').removeClass('d-none');
-                        // 復旧コードは1回しか表示されない。自動遷移せず、控えたことの確認を待つ（#654）
-                        $('#mfaSetupButton, #mfaSetupBack').addClass('d-none');
-                        $('#mfaSetupCode').prop('disabled', true);
-                        $('#mfaRecoverySaved').prop('checked', false).focus();
+                        $('#mfaSetupButton').text(portalMsg('portal.mfa.setupComplete', '設定完了'));
+                        setTimeout(function () {
+                            window.location.href = '/portal';
+                        }, 4000);
                     })
                     .fail(function (xhr) {
                         handleApiFailure(xhr, 'mfaSetupError');
@@ -244,17 +249,6 @@
                     .always(function () {
                         $('#mfaSetupButton').prop('disabled', false);
                     });
-            });
-
-            $('#mfaRecoverySaved').on('change', function () {
-                $('#mfaRecoveryContinue').prop('disabled', !$(this).is(':checked'));
-            });
-
-            $('#mfaRecoveryContinue').on('click', function () {
-                if (!$('#mfaRecoverySaved').is(':checked')) {
-                    return;
-                }
-                window.location.href = '/portal';
             });
 
             $('#mfaSetupBack').on('click', function () {
@@ -864,7 +858,7 @@
                                 + '">' + escapeHtml(portalT('portal.bp.availability.stop')) + '</button>' : '';
                         return '<div class="portal-card portal-row">'
                             + '<div class="portal-row-title">' + escapeHtml(a.initialName)
-                            + ' <span class="portal-badge">' + escapeHtml(a.status) + '</span></div>'
+                            + ' <span class="portal-badge">' + escapeHtml(portalStatusLabel(a.status)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(formatPortalSkills(a.skillsJson))
                             + ' / ' + money(a.unitPrice) + '</div>'
                             + '<div class="portal-row-actions">' + edit + stop + '</div></div>';
