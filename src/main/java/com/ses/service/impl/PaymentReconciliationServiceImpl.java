@@ -105,34 +105,40 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
 
         List<BankDepositDto> fetched = bankDepositSource.fetch(resolvedFrom, resolvedTo);
 
-        int newCount = 0;
+        List<BankDepositDto> newlyPersisted = new ArrayList<>();
         for (BankDepositDto d : fetched) {
             if (persistIfNew(d)) {
-                newCount++;
+                newlyPersisted.add(d);
             }
         }
 
         List<BankDeposit> unresolved = bankDepositMapper.selectList(
                 new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"));
 
+        boolean scoped = viewerScoped();
+        // 自動消込の前（残高がまだ残っている時点）の範囲内請求書。scope中の取得・新規件数は
+        // この母集団と強く一致する分だけを数え、全社の取得件数を返さない（#638）。
+        List<InvoiceBalanceDto> balances = scoped || !unresolved.isEmpty()
+                ? outstandingBalances() : List.of();
         int autoMatchedCount = 0;
-        if (!unresolved.isEmpty()) {
-            List<InvoiceBalanceDto> balances = outstandingBalances();
-            for (BankDeposit deposit : unresolved) {
-                List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
-                Long autoInvoiceId = resolveAutoMatch(candidates);
-                if (autoInvoiceId != null && tryAutoApply(deposit.getId(), autoInvoiceId)) {
-                    autoMatchedCount++;
-                }
+        for (BankDeposit deposit : unresolved) {
+            List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
+            Long autoInvoiceId = resolveAutoMatch(candidates);
+            if (autoInvoiceId != null && tryAutoApply(deposit.getId(), autoInvoiceId)) {
+                autoMatchedCount++;
             }
         }
 
-        // scope中は全社の未消込件数を返さず、自分に見える入金の件数にする。
-        long pendingCount = viewerScoped() ? listPending().size()
-                : bankDepositMapper.selectCount(
-                        new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"));
-
-        return new ReconciliationFetchResultDto(fetched.size(), newCount, autoMatchedCount, (int) pendingCount);
+        if (!scoped) {
+            long pendingCount = bankDepositMapper.selectCount(
+                    new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"));
+            return new ReconciliationFetchResultDto(
+                    fetched.size(), newlyPersisted.size(), autoMatchedCount, (int) pendingCount);
+        }
+        return new ReconciliationFetchResultDto(
+                (int) fetched.stream().filter(d -> stronglyMatchesAny(asDeposit(d), balances)).count(),
+                (int) newlyPersisted.stream().filter(d -> stronglyMatchesAny(asDeposit(d), balances)).count(),
+                autoMatchedCount, listPending().size());
     }
 
     private boolean persistIfNew(BankDepositDto d) {
@@ -165,6 +171,27 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         return highConfidence.size() == 1 ? highConfidence.get(0).getInvoiceId() : null;
     }
 
+    /**
+     * 入金行を範囲内のものと証明できる強い一致か（#638）。入金行そのものは組織を持たないため、
+     * 自動消込と同じ「金額一致＋名義一致」を帰属の根拠にする。金額だけの一致は他部門の
+     * 振込でも普通に起こるため、名義の表示にも消込にも使わない。
+     */
+    private static boolean isStrongMatch(ReconciliationCandidateDto candidate) {
+        return candidate != null && candidate.isAmountMatch() && candidate.isNameMatch();
+    }
+
+    private boolean stronglyMatchesAny(BankDeposit deposit, List<InvoiceBalanceDto> balances) {
+        return balances.stream().anyMatch(inv -> isStrongMatch(score(deposit, inv)));
+    }
+
+    private static BankDeposit asDeposit(BankDepositDto dto) {
+        BankDeposit deposit = new BankDeposit();
+        deposit.setDepositDate(dto.getDepositDate());
+        deposit.setAmount(dto.getAmount());
+        deposit.setPayerName(dto.getPayerName());
+        return deposit;
+    }
+
     /** 自動消込を試みる。他の入金との競合等で失敗しても呼び出し元(fetch)全体は継続する。 */
     private boolean tryAutoApply(Long depositId, Long invoiceId) {
         try {
@@ -191,9 +218,10 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         for (BankDeposit deposit : unresolved) {
             List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
             List<ReconciliationCandidateDto> top = candidates.stream().limit(MAX_CANDIDATES).toList();
-            // 入金行そのものは組織を持たない。scope中は範囲内の請求書が候補になる入金だけを見せ、
-            // 他部門の振込名義・金額を返さない（#638。候補の無い入金は全社権限の利用者が処理する）。
-            if (viewerScoped() && top.isEmpty()) {
+            // 入金行そのものは組織を持たない。scope中は範囲内の請求書と強く一致する入金だけを見せ、
+            // 金額が同じだけの他部門の振込名義・金額を返さない（#638。それ以外は全社権限の利用者が処理する）。
+            if (viewerScoped() && candidates.stream().noneMatch(
+                    PaymentReconciliationServiceImpl::isStrongMatch)) {
                 continue;
             }
 
@@ -233,6 +261,17 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         }
         if ("消込済".equals(deposit.getStatus())) {
             throw BusinessException.of(409, "error.reconciliation.alreadyReconciled");
+        }
+        if (viewerScoped()) {
+            // 請求書側のscope検査（addPayment）だけでは、範囲外の入金行を範囲内の請求書へ
+            // 消込できてしまう。行ロックを取ったこのトランザクションの中で、入金が対象の
+            // 範囲内請求書と強く一致することを証明できない限り、存在しない入金として拒否する（#638）。
+            boolean proven = outstandingBalances().stream()
+                    .filter(inv -> invoiceId.equals(inv.getInvoiceId()))
+                    .anyMatch(inv -> isStrongMatch(score(deposit, inv)));
+            if (!proven) {
+                throw BusinessException.of(404, "error.reconciliation.depositNotFound");
+            }
         }
 
         InvoicePaymentCreateRequest request = new InvoicePaymentCreateRequest();

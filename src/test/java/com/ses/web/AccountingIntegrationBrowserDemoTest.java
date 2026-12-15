@@ -360,8 +360,11 @@ class AccountingIntegrationBrowserDemoTest {
                 VALUES ('default', ?, ?, ?, CURRENT_TIMESTAMP)
                 """, demoEngineer.getId(), managerUser.getId(), adminUser.getId());
 
+        // 対象は実在する自組織のBP支払にする。ジョブの組織IDだけでなく対象が業務母集団に
+        // 入ることを確かめるため（#638）、存在しない請求書IDのジョブはマネージャーに見えない。
+        // 種別は月次照合が最新ジョブとして読む BP_PURCHASE_SYNC と分ける。
         IntegrationJob job2 = jobService.createJob(
-                conn.getId(), "SALES_INVOICE_SYNC", "INVOICE", 202L, "INV-DEMO-002", "hash-demo-202",
+                conn.getId(), "PAYMENT_SYNC", "BP_PAYMENT", bpPayment.getId(), "BP-DEMO-002", "hash-demo-202",
                 null, conn.getTenantId(), conn.getLegalEntityId(), orgX.getId());
         jobService.claimJob(job2.getId());
         jobService.markRetryable(job2.getId(), "TIMEOUT", "一時的タイムアウト", 300);
@@ -504,12 +507,13 @@ class AccountingIntegrationBrowserDemoTest {
             assertTrue(jobText.contains("#" + managerJobId), "[manager-" + viewport + "] 自組織ジョブが可視であること");
             assertTrue(!jobText.contains("#" + adminJobId), "[manager-" + viewport + "] 全社共通 (organization_id NULL) ジョブが不可視であること (認可境界)");
 
-            // 照合: 組織外の内部データは不可視のため外部のみ取引となり「要確認 (締不可)」
+            // 照合: scope限定の照合は範囲外の差異も外部のみ取引も見ていないため、
+            // 見える範囲が一致していても「要確認 (締不可)」で、締可とは断言しない（#638）
             browser.evaluate("document.querySelector('#reconciliation-tab') && document.querySelector('#reconciliation-tab').click()");
             browser.waitFor("document.querySelector('#summaryClosingBadge') !== null && document.querySelector('#summaryClosingBadge').textContent.includes('締')", java.time.Duration.ofSeconds(30));
             String managerBadge = browser.evaluate("document.querySelector('#summaryClosingBadge').textContent").asText("");
             assertTrue(managerBadge.contains("要確認") || managerBadge.contains("締不可"),
-                    "[manager-" + viewport + "] 組織外データ不可視により締め不可 (要確認) 表示になること (badge=" + managerBadge + ")");
+                    "[manager-" + viewport + "] scope限定の照合が締め不可 (要確認) 表示になること (badge=" + managerBadge + ")");
 
             assertConsoleErrorsZero(browser, "manager-" + viewport);
 

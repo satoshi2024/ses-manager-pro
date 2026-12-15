@@ -90,8 +90,8 @@
             </div>
         </div>
 
-        <!-- 粗利率 KPI -->
-        <div class="col-12 col-sm-6 col-xl-4">
+        <!-- 粗利率 KPI（原価を見られない利用者にはAPIがnullを返し、JSがカードごと隠す。#626） -->
+        <div class="col-12 col-sm-6 col-xl-4" id="kpi-profit-margin-card">
             <div class="card bg-card border-dark shadow-sm h-100 hover-lift transition-base">
                 <div class="card-body p-4 position-relative overflow-hidden">
                     <div class="position-absolute top-0 end-0 p-3 opacity-25 kpi-watermark">

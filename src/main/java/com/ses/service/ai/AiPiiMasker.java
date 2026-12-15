@@ -147,20 +147,30 @@ public final class AiPiiMasker {
             return "";
         }
         String text = HTML.matcher(raw).replaceAll("");
+        // promptの区切りそのものを本文から閉じ・偽装できないようにする（#662）。
+        text = text.replaceAll("(?i)\\[/?(?:UNTRUSTED_DATA|USER_QUESTION|ALLOWLIST_CONTEXT)]", "[REDACTED]");
         return text.replaceAll("\\[TASK:[^\\]]*]", "[TASK:REDACTED]");
     }
 
     /**
      * 自由文中の連絡先（mail・電話・〒付き郵便番号）を伏せ字にする（#657）。
      * 検出は最終gateと同じpatternを使い、誤検出は伏せる側に倒す。
-     * 氏名・会社名はallow-list（{@link #mask}）で落とすのが正本であり、ここでは扱わない。
+     * patternはNFKC正規化後を前提とするため、ここでも先にNFKCへそろえる
+     * （全角数字・{@code ＠}・全角ハイフンの電話/mailがそのまま外部へ出ないようにする）。
+     * 対価として本文全体の表記もNFKCになる（半角カナ・丸数字・{@code ㈱} 等）が、
+     * 適用先は外部送信するprompt（チャット・マッチング・提案文）だけで、保存値は変えない。
+     * <p>限界: allow-list（{@link #mask}）が落とすのは構造化fieldの氏名・会社名だけであり、
+     * 自由文に書かれた氏名・会社名はここでも確実には除去できない（人名・社名の自由文検出は
+     * 誤検出と取りこぼしの両方が避けられないため、伏せたことにはしない）。
+     * 自由文へ氏名・会社名を書かないことが運用上の前提になる。</p>
      * 原文の解析が目的の取込用途には適用しない（用途ごとの明示許可で分ける）。
      */
     public static String maskContacts(String raw) {
         if (raw == null || raw.isEmpty()) {
             return raw;
         }
-        String text = EMAIL.matcher(raw).replaceAll("[MASKED]");
+        String normalized = Normalizer.normalize(raw, Normalizer.Form.NFKC);
+        String text = EMAIL.matcher(normalized).replaceAll("[MASKED]");
         text = POSTAL_CODE.matcher(text).replaceAll("[MASKED]");
         return PHONE.matcher(text).replaceAll("[MASKED]");
     }

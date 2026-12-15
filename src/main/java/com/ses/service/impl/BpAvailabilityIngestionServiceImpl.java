@@ -50,6 +50,7 @@ public class BpAvailabilityIngestionServiceImpl
     private final ObjectMapper objectMapper;
     private final ObjectProvider<BpAvailabilityIngestionService> selfProvider;
     private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+    private final org.springframework.context.MessageSource messageSource;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -205,7 +206,9 @@ public class BpAvailabilityIngestionServiceImpl
                     aiConfig.getProvider(), aiConfig.getModel());
 
         } catch (BusinessException e) {
-            updateFailed(id, e.getMessage());
+            // keyのまま保存しない（#661。モデル不可はmodel名入りの文言になる）。
+            updateFailed(id,
+                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessage(e, messageSource));
         } catch (Exception e) {
             log.error("要員空き状況メール解析失敗（予期しないエラー）: jobId={}", id, e);
             updateFailed(id, "内部エラーが発生しました。");

@@ -12,11 +12,12 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('receipt-progress').classList.add('d-none');
         document.getElementById('receipt-upload-btn').disabled = false;
     });
-    // #640: 経費日は当日まで（サーバーでも同じ検証を行う）。
-    const today = new Date();
-    const pad = n => String(n).padStart(2, '0');
-    document.getElementById('expense-date').max =
-        `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+    // #640: 経費日は当日まで（サーバーでも同じ検証を行う）。サーバーの今日は Asia/Tokyo
+    // 基準のため、ブラウザの現地日付ではなく Asia/Tokyo の今日で max を決める。
+    const tokyo = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date()).map(part => [part.type, part.value]));
+    document.getElementById('expense-date').max = `${tokyo.year}-${tokyo.month}-${tokyo.day}`;
     loadExpenses(1);
 });
 

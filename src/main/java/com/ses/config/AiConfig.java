@@ -111,7 +111,7 @@ public class AiConfig {
     public static class OrdinaryExternalSend {
         /** 通常機能の外部送信そのものの明示有効化。用途許可だけでは送信しない。 */
         private boolean enabled = false;
-        /** チャット（CHAT）。allow-listのPIIマスキングと連絡先の伏せ字を通す。 */
+        /** チャット（CHAT）。構造化fieldのallow-listと自由文の連絡先の伏せ字を通す。自由文中の氏名・会社名は確実には除去できない。 */
         private boolean chat = false;
         /** マッチング（MATCHING）。同上。 */
         private boolean matching = false;

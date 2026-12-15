@@ -1,6 +1,10 @@
 package com.ses.service.approval;
 
+import com.ses.entity.Acceptance;
+import com.ses.entity.AllocationPlan;
 import com.ses.entity.ApprovalRequest;
+import com.ses.entity.EngineerChangeRequest;
+import com.ses.entity.LeaveRequest;
 import com.ses.entity.AttendanceMonth;
 import com.ses.entity.BpPayment;
 import com.ses.entity.Contract;
@@ -10,7 +14,11 @@ import com.ses.entity.ExpenseRequest;
 import com.ses.entity.Invoice;
 import com.ses.entity.Quotation;
 import com.ses.entity.WorkRecord;
+import com.ses.mapper.AcceptanceMapper;
+import com.ses.mapper.AllocationPlanMapper;
 import com.ses.mapper.AttendanceMonthMapper;
+import com.ses.mapper.EngineerChangeRequestMapper;
+import com.ses.mapper.LeaveRequestMapper;
 import com.ses.mapper.BpPaymentMapper;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.CustomerMapper;
@@ -19,9 +27,10 @@ import com.ses.mapper.ExpenseRequestMapper;
 import com.ses.mapper.InvoiceMapper;
 import com.ses.mapper.QuotationMapper;
 import com.ses.mapper.WorkRecordMapper;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,7 +46,6 @@ import java.util.Map;
  * 残した番号へ落とし、それも無ければ {@code null}（画面は内部IDを出す）。</p>
  */
 @Component
-@RequiredArgsConstructor
 public class ApprovalTargetLabelResolver {
 
     private final ContractMapper contractMapper;
@@ -49,6 +57,55 @@ public class ApprovalTargetLabelResolver {
     private final ExpenseRequestMapper expenseRequestMapper;
     private final QuotationMapper quotationMapper;
     private final AttendanceMonthMapper attendanceMonthMapper;
+    private final AcceptanceMapper acceptanceMapper;
+    private final LeaveRequestMapper leaveRequestMapper;
+    private final AllocationPlanMapper allocationPlanMapper;
+    private final EngineerChangeRequestMapper changeRequestMapper;
+
+    @Autowired
+    public ApprovalTargetLabelResolver(ContractMapper contractMapper, EngineerMapper engineerMapper,
+                                       CustomerMapper customerMapper, InvoiceMapper invoiceMapper,
+                                       BpPaymentMapper bpPaymentMapper, WorkRecordMapper workRecordMapper,
+                                       ExpenseRequestMapper expenseRequestMapper, QuotationMapper quotationMapper,
+                                       AttendanceMonthMapper attendanceMonthMapper,
+                                       AcceptanceMapper acceptanceMapper, LeaveRequestMapper leaveRequestMapper,
+                                       AllocationPlanMapper allocationPlanMapper,
+                                       EngineerChangeRequestMapper changeRequestMapper) {
+        this.contractMapper = contractMapper;
+        this.engineerMapper = engineerMapper;
+        this.customerMapper = customerMapper;
+        this.invoiceMapper = invoiceMapper;
+        this.bpPaymentMapper = bpPaymentMapper;
+        this.workRecordMapper = workRecordMapper;
+        this.expenseRequestMapper = expenseRequestMapper;
+        this.quotationMapper = quotationMapper;
+        this.attendanceMonthMapper = attendanceMonthMapper;
+        this.acceptanceMapper = acceptanceMapper;
+        this.leaveRequestMapper = leaveRequestMapper;
+        this.allocationPlanMapper = allocationPlanMapper;
+        this.changeRequestMapper = changeRequestMapper;
+    }
+
+    /** 既存の直接テストconstructorを維持する（検収・休暇・配置・変更申請のmapper未配線slice）。 */
+    public ApprovalTargetLabelResolver(ContractMapper contractMapper, EngineerMapper engineerMapper,
+                                       CustomerMapper customerMapper, InvoiceMapper invoiceMapper,
+                                       BpPaymentMapper bpPaymentMapper, WorkRecordMapper workRecordMapper,
+                                       ExpenseRequestMapper expenseRequestMapper, QuotationMapper quotationMapper,
+                                       AttendanceMonthMapper attendanceMonthMapper) {
+        this(contractMapper, engineerMapper, customerMapper, invoiceMapper, bpPaymentMapper,
+                workRecordMapper, expenseRequestMapper, quotationMapper, attendanceMonthMapper,
+                null, null, null, null);
+    }
+
+    /**
+     * 現在tenantの契約で終了日が無いか。旧い契約差分の読み替えで、終了申請が
+     * 実際に終了日を書く場合だけ終了日を出すために使う（#615）。
+     */
+    public boolean contractEndDateMissing(Long contractId, String tenantId) {
+        Contract contract = contractId == null ? null
+                : contractMapper.selectByIdForTenant(contractId, tenantId);
+        return contract != null && contract.getEndDate() == null;
+    }
 
     /** 表示名。解決できない対象は {@code null}。 */
     public String label(ApprovalRequest request, Map<String, Object> payload, String tenantId) {
@@ -63,6 +120,10 @@ public class ApprovalTargetLabelResolver {
             case "EXPENSE_REQUEST" -> expense(id, payload, tenantId);
             case "QUOTATION" -> quotation(id, tenantId);
             case "ATTENDANCE_MONTH" -> attendance(id, payload, tenantId);
+            case "ACCEPTANCE" -> acceptance(id, payload, tenantId);
+            case "LEAVE_REQUEST" -> leave(id, tenantId);
+            case "ALLOCATION_PLAN" -> allocation(id, tenantId);
+            case "CHANGE_REQUEST" -> changeRequest(id, tenantId);
             // 月次締めは対象行を持たず、申請の対象月そのものが対象。
             case "MONTHLY_CLOSING" -> blankToNull(ApprovalPayloads.displayText(payload, "month"));
             // 注文・ライフサイクル等は申請時payloadに番号／名称が残っている。
@@ -99,7 +160,72 @@ public class ApprovalTargetLabelResolver {
                 : workRecordMapper.selectByIdForTenant(payment.getWorkRecordId(), tenantId);
         String payee = payment.getPayeeCompanyName() != null && !payment.getPayeeCompanyName().isBlank()
                 ? payment.getPayeeCompanyName() : payment.getBpCompanyNameSnapshot();
-        return join(payee, record == null ? null : record.getWorkMonth());
+        // 同じ支払先・同じ月の支払が複数あるため、契約番号と要員名まで出して区別する（#617）。
+        Contract contract = record == null || record.getContractId() == null ? null
+                : contractMapper.selectByIdForTenant(record.getContractId(), tenantId);
+        return join(payee, contract == null ? null : contract.getContractNo(),
+                contract == null ? null : engineerName(contract.getEngineerId(), tenantId),
+                record == null ? null : record.getWorkMonth());
+    }
+
+    /** 検収はtenant列を持たないため、契約ownershipを確認できた場合だけ名前を出す。 */
+    private String acceptance(Long id, Map<String, Object> payload, String tenantId) {
+        Acceptance acceptance = id == null || acceptanceMapper == null ? null
+                : acceptanceMapper.selectById(id);
+        Contract contract = acceptance == null || acceptance.getContractId() == null ? null
+                : contractMapper.selectByIdForTenant(acceptance.getContractId(), tenantId);
+        if (contract == null) {
+            return blankToNull(ApprovalPayloads.displayText(payload, "workMonth"));
+        }
+        return join(contract.getContractNo(), engineerName(contract.getEngineerId(), tenantId),
+                acceptance.getWorkMonth());
+    }
+
+    /** 休暇・配置・変更申請は要員ownershipを確認できた場合だけ名前と期間を出す。 */
+    private String leave(Long id, String tenantId) {
+        LeaveRequest leave = id == null || leaveRequestMapper == null ? null
+                : leaveRequestMapper.selectById(id);
+        String name = leave == null ? null : engineerName(leave.getEngineerId(), tenantId);
+        return name == null ? null
+                : join(name, leave.getLeaveType(), period(leave.getStartDate(), leave.getEndDate()));
+    }
+
+    private String allocation(Long id, String tenantId) {
+        AllocationPlan plan = id == null || allocationPlanMapper == null ? null
+                : allocationPlanMapper.selectById(id);
+        String name = plan == null ? null : engineerName(plan.getEngineerId(), tenantId);
+        if (name == null) {
+            return null;
+        }
+        Contract contract = plan.getSourceContractId() == null ? null
+                : contractMapper.selectByIdForTenant(plan.getSourceContractId(), tenantId);
+        return join(name, contract == null ? null : contract.getContractNo(),
+                period(plan.getStartDate(), plan.getEndDate()),
+                plan.getAllocationPercent() == null ? null
+                        : plan.getAllocationPercent().stripTrailingZeros().toPlainString() + "%");
+    }
+
+    private String changeRequest(Long id, String tenantId) {
+        EngineerChangeRequest change = id == null || changeRequestMapper == null ? null
+                : changeRequestMapper.selectById(id);
+        String name = change == null ? null : engineerName(change.getEngineerId(), tenantId);
+        if (name == null) {
+            return null;
+        }
+        String kind = switch (change.getRequestType() == null ? "" : change.getRequestType()) {
+            case "skill.change" -> "スキル";
+            case "career.change" -> "職務経歴";
+            case "profile.change" -> "プロフィール";
+            default -> null;
+        };
+        return join(name, kind);
+    }
+
+    private String period(LocalDate start, LocalDate end) {
+        if (start == null) {
+            return end == null ? null : "〜" + end;
+        }
+        return start + "〜" + (end == null ? "" : end.toString());
     }
 
     private String expense(Long id, Map<String, Object> payload, String tenantId) {

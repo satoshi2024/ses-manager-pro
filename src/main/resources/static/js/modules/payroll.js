@@ -253,9 +253,10 @@
         const salaryExtra = type === 'salary'
             ? '<th scope="col" class="text-end">' + esc(t('payroll.statement.employerShare', '会社負担')) + '</th>' : '';
         const rows = list.map(s => {
+            // #649: 確定は fixed === true のときだけ。null・未設定を確定と誤表示しない。
             const statusBadge = s.calculationStatus === 'calculating'
                 ? '<span class="badge bg-warning-subtle text-warning-emphasis">' + esc(t('payroll.calc.calculating', '計算中')) + '</span>'
-                : (s.fixed === false
+                : (s.fixed !== true
                     ? '<span class="badge bg-secondary-subtle text-secondary-emphasis">' + esc(t('payroll.calc.unfixed', '未確定')) + '</span>'
                     : '<span class="badge bg-success-subtle text-success-emphasis">' + esc(t('payroll.calc.fixed', '確定')) + '</span>');
             const payDate = s.payDate || '—';

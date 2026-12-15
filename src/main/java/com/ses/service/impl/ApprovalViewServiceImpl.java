@@ -50,6 +50,9 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     private final AuthorizationService authorizationService;
     private final ApprovalDelegationTypeMapper delegationTypeMapper;
     private final ApprovalTargetLabelResolver targetLabelResolver;
+    /** 差分の未指定マーカーを閲覧者の言語で出す。未配線sliceでは日本語の既定文言。 */
+    @Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
 
     /** 既存の直接テストconstructorを維持する。child mapperが無いsliceでは全種別扱いにする。 */
     public ApprovalViewServiceImpl(ApprovalRequestMapper requestMapper, ApprovalActionMapper actionMapper,
@@ -151,6 +154,12 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 && "void".equals(ApprovalPayloads.displayText(payload, "operation"))) {
             return "請求書の取消";
         }
+        // BP支払は確定と未払への戻しが同じ種別に寄る。戻しを「確定」と出すと
+        // 承認者が逆の操作を承認したつもりになる（#617）。
+        if ("bp_payment.confirm".equals(request.getRequestType())) {
+            return "未払".equals(ApprovalPayloads.displayText(payload, "status"))
+                    ? "BP支払の未払戻し" : "BP支払の確定";
+        }
         return ApprovalNotificationService.requestTypeLabel(request.getRequestType());
     }
 
@@ -234,7 +243,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         String type = request.getRequestType() == null ? "" : request.getRequestType();
         if (type.startsWith("contract.") && diff.get("operation") instanceof Map<?, ?> operation
                 && List.of("status", "revisePrice").contains(String.valueOf(operation.get("after")))) {
-            return legacyContractDiff(payload, operation);
+            return legacyContractDiff(request, payload, operation);
         }
         if (("invoice.void".equals(type)
                 || "void".equals(ApprovalPayloads.displayText(payload, "operation")))
@@ -243,7 +252,10 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             diff.put("status", ApprovalPayloads.diff("請求ステータス", before, "無効（取消）"));
             return diff;
         }
-        if ("bp_payment.confirm".equals(type) && !diff.containsKey("paidDate")) {
+        if ("bp_payment.confirm".equals(type) && !diff.containsKey("paidDate")
+                && "支払済".equals(ApprovalPayloads.displayText(payload, "status"))) {
+            // 未払へ戻す旧申請のpayloadに残った支払日は適用時に消えるため、
+            // その日付で支払われるかのように補わない（#615）。
             String paidDate = ApprovalPayloads.displayText(payload, "paidDate");
             if (!paidDate.isEmpty()) {
                 diff.put("paidDate", ApprovalPayloads.diff("支払日", "", paidDate));
@@ -271,7 +283,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         return diff;
     }
 
-    private Map<String, Object> legacyContractDiff(Map<String, Object> payload, Map<?, ?> operation) {
+    private Map<String, Object> legacyContractDiff(ApprovalRequest request, Map<String, Object> payload,
+                                                   Map<?, ?> operation) {
         Map<String, Object> diff = new LinkedHashMap<>();
         if ("revisePrice".equals(String.valueOf(operation.get("after")))) {
             diff.put("sellingPrice", ApprovalPayloads.diff("売上単価", "",
@@ -289,9 +302,15 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         String next = ApprovalPayloads.displayText(payload, "status");
         diff.put("status", ApprovalPayloads.diff("契約状態", operation.get("before"), next));
         String cancelDate = ApprovalPayloads.displayText(payload, "cancelDate");
-        if (!cancelDate.isEmpty()) {
-            diff.put("cancelDate", ApprovalPayloads.diff(
-                    "解約".equals(next) ? "解約日" : "終了日", "", cancelDate));
+        // 新しい差分と同じ規則（#615）: 終了日を書くのは解約と、終了日が無い契約の
+        // 終了だけ。旧差分には変更前の終了日が無いため、終了は現在の契約で
+        // 終了日が無いことを確認できた場合だけ出す（確認できなければ推測で出さない）。
+        if ("解約".equals(next) && !cancelDate.isEmpty()) {
+            diff.put("cancelDate", ApprovalPayloads.diff("解約日", "", cancelDate));
+        } else if ("終了".equals(next) && targetLabelResolver != null
+                && targetLabelResolver.contractEndDateMissing(request.getTargetId(), tenant())) {
+            diff.put("cancelDate", ApprovalPayloads.diff("終了日", "",
+                    cancelDate.isEmpty() ? ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE : cancelDate));
         }
         return diff;
     }
@@ -322,8 +341,18 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         boolean changed = value instanceof Map<?, ?> m && m.get("changed") instanceof Boolean b ? b
                 : !Objects.equals(before, after);
         boolean masked = sensitive(field) && !canViewField(field, authentication);
-        result.add(new ApprovalDiffItem(field, label, masked ? null : before, masked ? null : after,
-                changed, masked));
+        result.add(new ApprovalDiffItem(field, label, masked ? null : localizeDiffValue(before),
+                masked ? null : localizeDiffValue(after), changed, masked));
+    }
+
+    /** 保存用マーカー（未指定＝承認日）を閲覧者の言語で解決する。 */
+    private Object localizeDiffValue(Object value) {
+        if (!ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE.equals(value)) {
+            return value;
+        }
+        return messageSource == null ? "未指定（承認日）"
+                : messageSource.getMessage(ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE, null,
+                        "未指定（承認日）", org.springframework.context.i18n.LocaleContextHolder.getLocale());
     }
 
     private Map<String, Object> maskMap(Map<String, Object> source, Authentication authentication) {

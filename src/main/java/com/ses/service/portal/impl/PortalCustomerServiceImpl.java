@@ -72,6 +72,7 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
     private final Clock clock;
     private final org.springframework.beans.factory.ObjectProvider<NotificationService> notificationServiceProvider;
     private final SysUserMapper sysUserMapper;
+    private final com.ses.service.MenuCacheService menuCacheService;
 
     // ===== 見積 =====
 
@@ -346,6 +347,8 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
      * 顧客ポータルの問い合わせを社内へ知らせる（#652）。
      * 宛先は支払期限超過通知と同じ請求明細の組織、無ければ請求書の作成者、
      * それも無ければ管理者・マネージャー（誰にも届かない状態を作らない）。
+     * 作成者は今も同じtenantの有効な利用者で、請求書画面を見られる場合だけ宛先にする
+     * （退職・無効化・権限変更・別tenantの行へ送ると、誰も見ないまま通知済みになる）。
      * 問い合わせ本文は通知へ載せない（webhook等の外部配送へ顧客の文面を出さない）。
      */
     private void notifyPortalInquiry(Invoice invoice) {
@@ -358,20 +361,21 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         String message = "請求書 " + label + " に顧客ポータルから問い合わせが登録されました。"
                 + "請求書一覧で内容を確認してください。";
         String dedupeKey = "PORTAL_INVOICE_INQUIRY:" + invoice.getId() + ":" + clock.millis();
+        String link = com.ses.common.constant.NotificationLinks.invoiceMonth(invoice.getBillingMonth());
         List<Long> organizationIds = invoiceMapper.selectOrganizationIdsByInvoiceId(
                 invoice.getId(), LocalDate.now(clock));
         if (organizationIds != null && !organizationIds.isEmpty()) {
             for (Long organizationId : organizationIds) {
                 notifications.publishToOrganization(organizationId, "PORTAL_INVOICE_INQUIRY",
                         "顧客ポータルの問い合わせ", message,
-                        com.ses.common.constant.NotificationLinks.INVOICE, dedupeKey + "#o" + organizationId);
+                        link, dedupeKey + "#o" + organizationId);
             }
             return;
         }
-        if (invoice.getCreatedBy() != null) {
+        if (creatorCanSeeInvoices(invoice.getCreatedBy())) {
             notifications.publishToUser(invoice.getCreatedBy(), "PORTAL_INVOICE_INQUIRY",
                     "顧客ポータルの問い合わせ", message,
-                    com.ses.common.constant.NotificationLinks.INVOICE, dedupeKey);
+                    link, dedupeKey);
             return;
         }
         for (SysUser user : sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
@@ -380,8 +384,30 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
                 .eq(SysUser::getStatus, 1))) {
             notifications.publishToUser(user.getId(), "PORTAL_INVOICE_INQUIRY",
                     "顧客ポータルの問い合わせ", message,
-                    com.ses.common.constant.NotificationLinks.INVOICE, dedupeKey);
+                    link, dedupeKey);
         }
+    }
+
+    /**
+     * 作成者が今も請求書一覧を見られるか（#652）。同じtenant・有効（status=1）で、
+     * 管理者（menu設定によらず遮断されない。MenuPermissionFilterと同じ）か、
+     * 役割に {@code invoice} menuがある場合だけtrue。行が無い・判定できない場合はfalseで、
+     * 管理者・マネージャーへのfallbackに倒す。
+     */
+    private boolean creatorCanSeeInvoices(Long createdBy) {
+        if (createdBy == null) {
+            return false;
+        }
+        SysUser creator = sysUserMapper.selectById(createdBy);
+        if (creator == null || !tenantId().equals(creator.getTenantId())
+                || !Integer.valueOf(1).equals(creator.getStatus())) {
+            return false;
+        }
+        if (StatusConstants.ROLE_ADMIN.equals(creator.getRole())) {
+            return true;
+        }
+        List<String> menus = menuCacheService == null ? null : menuCacheService.getMenuKeysByRole(creator.getRole());
+        return menus != null && menus.contains("invoice");
     }
 
     // ===== ヘルパー =====

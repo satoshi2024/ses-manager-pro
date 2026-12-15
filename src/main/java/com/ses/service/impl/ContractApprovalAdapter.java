@@ -11,6 +11,8 @@ import com.ses.service.approval.ApprovalOrganizationResolver;
 import com.ses.service.approval.ApprovalPayloads;
 import com.ses.service.approval.ApprovalSnapshot;
 import com.ses.service.approval.ApprovalTargetAdapter;
+import com.ses.service.billing.ContractPriceResolver;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -24,13 +26,23 @@ public class ContractApprovalAdapter implements ApprovalTargetAdapter {
     private final ContractService service;
     private final ObjectMapper objectMapper;
     private final ApprovalOrganizationResolver organizationResolver;
+    private final ContractPriceResolver priceResolver;
 
+    @Autowired
     public ContractApprovalAdapter(ContractMapper mapper, ContractService service, ObjectMapper objectMapper,
-                                   ApprovalOrganizationResolver organizationResolver) {
+                                   ApprovalOrganizationResolver organizationResolver,
+                                   ContractPriceResolver priceResolver) {
         this.mapper = mapper;
         this.service = service;
         this.objectMapper = objectMapper;
         this.organizationResolver = organizationResolver;
+        this.priceResolver = priceResolver;
+    }
+
+    /** 既存の直接テストconstructorを維持する（単価履歴未配線sliceでは現在単価を使う）。 */
+    public ContractApprovalAdapter(ContractMapper mapper, ContractService service, ObjectMapper objectMapper,
+                                   ApprovalOrganizationResolver organizationResolver) {
+        this(mapper, service, objectMapper, organizationResolver, null);
     }
     @Override public String requestType() { return "contract.activate"; }
     @Override public Set<String> supportedRequestTypes() { return Set.of("contract.activate", "contract.revisePrice", "contract.status"); }
@@ -42,7 +54,8 @@ public class ContractApprovalAdapter implements ApprovalTargetAdapter {
         BigDecimal amount = c.getSellingPrice();
         if ("revisePrice".equals(operation)) {
             BigDecimal next = ApprovalPayloads.decimal(command, "sellingPrice");
-            amount = next == null || c.getSellingPrice() == null ? null : next.subtract(c.getSellingPrice()).abs();
+            BigDecimal before = priceBeforeRevision(c, command).getSellingPrice();
+            amount = next == null || before == null ? null : next.subtract(before).abs();
         }
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         // ApprovalSnapshot は対象IDを持たないため、validateBeforeRequest が契約を
@@ -62,15 +75,17 @@ public class ContractApprovalAdapter implements ApprovalTargetAdapter {
      * 承認者が申請内容そのものを見て判断できる差分（#615）。
      * 以前は操作名（{@code status}/{@code revisePrice}）を変更後に出していたため、
      * 新しい状態・単価・解約日がpayloadにしか無く画面に出なかった。
-     * 単価改定の変更前は契約の現在単価（金額帯の算定と同じ基準）。原価は表示側の
+     * 単価改定の変更前は適用開始月に有効な単価（同月・それ以前の既存改定履歴を含む）。
+     * 契約の現在単価で出すと、未来の改定が既にある月の再改定で差分が実際と食い違う。原価は表示側の
      * field masking（{@code cost}）で原価閲覧権限が無い承認者には値が出ない。
      */
     private Map<String, Object> diff(Contract c, String operation, Map<String, Object> command) {
         Map<String, Object> diff = new java.util.LinkedHashMap<>();
         if ("revisePrice".equals(operation)) {
-            diff.put("sellingPrice", ApprovalPayloads.diff("売上単価", c.getSellingPrice(),
+            ContractPriceResolver.ResolvedPrice before = priceBeforeRevision(c, command);
+            diff.put("sellingPrice", ApprovalPayloads.diff("売上単価", before.getSellingPrice(),
                     ApprovalPayloads.decimalOrNull(command, "sellingPrice")));
-            diff.put("costPrice", ApprovalPayloads.diff("原価単価", c.getCostPrice(),
+            diff.put("costPrice", ApprovalPayloads.diff("原価単価", before.getCostPrice(),
                     ApprovalPayloads.decimalOrNull(command, "costPrice")));
             diff.put("applyFromMonth", ApprovalPayloads.diff("適用開始月", "",
                     ApprovalPayloads.displayText(command, "applyFromMonth")));
@@ -83,12 +98,36 @@ public class ContractApprovalAdapter implements ApprovalTargetAdapter {
         String nextStatus = ApprovalPayloads.displayText(command, "status");
         diff.put("status", ApprovalPayloads.diff("契約状態", c.getStatus(), nextStatus));
         String cancelDate = ApprovalPayloads.displayText(command, "cancelDate");
-        if (!cancelDate.isEmpty()) {
-            // 解約は解約日で終了日を上書きする。終了でも指定日が終了日になるため項目名を分ける。
-            diff.put("cancelDate", ApprovalPayloads.diff("解約".equals(nextStatus) ? "解約日" : "終了日",
+        // 適用側（ContractServiceImpl.changeStatus）が終了日を書くのは、解約と、
+        // 終了日が無い契約の終了だけ。終了日がある契約の終了や稼動開始に日付が
+        // 付いてきても終了日は変わらないため、変わるかのように差分へ出さない。
+        if ("解約".equals(nextStatus) && !cancelDate.isEmpty()) {
+            diff.put("cancelDate", ApprovalPayloads.diff("解約日",
                     c.getEndDate() == null ? "" : c.getEndDate().toString(), cancelDate));
+        } else if ("終了".equals(nextStatus) && c.getEndDate() == null) {
+            // 未指定の終了は承認日（業務日）が終了日になる。
+            diff.put("cancelDate", ApprovalPayloads.diff("終了日", "",
+                    cancelDate.isEmpty() ? ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE : cancelDate));
         }
         return diff;
+    }
+
+    /**
+     * 適用開始月に有効な単価。同月の既存改定履歴があればその行、それ以前の履歴が
+     * あれば直近の行、無ければ契約の現在単価（{@link ContractPriceResolver}）。
+     * 適用開始月が読めない入力は業務検査（validateBeforeRequest）が拒否するため、
+     * ここでは現在単価で差分だけ組み立てて落とさない。
+     */
+    private ContractPriceResolver.ResolvedPrice priceBeforeRevision(Contract c, Map<String, Object> command) {
+        String month = ApprovalPayloads.displayText(command, "applyFromMonth");
+        if (priceResolver != null && !month.isEmpty()) {
+            try {
+                return priceResolver.resolve(c, java.time.YearMonth.parse(month));
+            } catch (java.time.format.DateTimeParseException e) {
+                // 形式不正は申請の業務検査で拒否される。
+            }
+        }
+        return new ContractPriceResolver.ResolvedPrice(c.getSellingPrice(), c.getCostPrice(), false);
     }
 
     @Override

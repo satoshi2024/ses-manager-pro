@@ -137,7 +137,8 @@ class EngineerCertificationLifecycleServiceTest {
         when(recordMapper.countNonTerminalAcquisition(any(), anyLong(), anyLong(), any(), any())).thenReturn(0L);
         doReturn(1).when(recordMapper).insert(any(EngineerCertification.class));
 
-        EngineerCertification renewed = service.renew(1L, 0, LocalDate.of(2027, 1, 1),
+        // #642: 更新の取得日も今日以前（固定時計は2026-08-28）。
+        EngineerCertification renewed = service.renew(1L, 0, LocalDate.of(2026, 8, 20),
                 LocalDate.of(2027, 12, 31), 7L, "更新");
         assertEquals(CertificationRecordStates.ACTIVE, renewed.getRecordState());
         assertEquals(old.getContinuityGroupId(), renewed.getContinuityGroupId());

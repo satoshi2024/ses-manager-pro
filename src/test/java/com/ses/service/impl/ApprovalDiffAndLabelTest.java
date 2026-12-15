@@ -326,6 +326,186 @@ class ApprovalDiffAndLabelTest {
                 Map.of("month", "2026-11"), "default")).isEqualTo("2026-11");
     }
 
+    @Test
+    void 単価改定の変更前は適用月に有効な既存履歴で出す() {
+        // self review #615: 未来の改定が既にある月の再改定で、現在単価を
+        // 変更前に出していたため差分も金額帯も実際と食い違っていた。
+        Contract contract = contract("稼動中");
+        com.ses.entity.ContractPriceHistory history = new com.ses.entity.ContractPriceHistory();
+        history.setContractId(304L);
+        history.setApplyFromMonth("2027-01");
+        history.setSellingPrice(new BigDecimal("800000"));
+        history.setCostPrice(new BigDecimal("630000"));
+        com.ses.service.billing.ContractPriceResolver resolver =
+                mock(com.ses.service.billing.ContractPriceResolver.class);
+        when(resolver.resolve(any(), any())).thenAnswer(inv ->
+                com.ses.service.billing.ContractPriceResolver.resolveFrom(
+                        inv.getArgument(0), inv.getArgument(1), List.of(history)));
+        ContractMapper mapper = mock(ContractMapper.class);
+        when(mapper.selectByIdForUpdateForTenant(304L, "default")).thenReturn(contract);
+        ContractApprovalAdapter adapter = new ContractApprovalAdapter(mapper, mock(ContractService.class),
+                objectMapper, mock(ApprovalOrganizationResolver.class), resolver);
+
+        // 同月の再改定も、それより後の月も、変更前は既存履歴の単価。
+        for (String month : List.of("2027-01", "2027-04")) {
+            ApprovalSnapshot snapshot = adapter.snapshot(304L,
+                    command("operation", "revisePrice", "applyFromMonth", month,
+                            "sellingPrice", new BigDecimal("850000"),
+                            "costPrice", new BigDecimal("650000"), "reason", "再交渉"));
+            assertThat(item(snapshot, "sellingPrice")).as(month)
+                    .containsEntry("before", new BigDecimal("800000"));
+            assertThat(item(snapshot, "costPrice")).as(month)
+                    .containsEntry("before", new BigDecimal("630000"));
+            assertThat(snapshot.amountSnapshot()).as(month).isEqualByComparingTo("50000");
+        }
+        // 履歴より前の月は現在単価。
+        ApprovalSnapshot before = adapter.snapshot(304L,
+                command("operation", "revisePrice", "applyFromMonth", "2026-12",
+                        "sellingPrice", new BigDecimal("780000"),
+                        "costPrice", new BigDecimal("620000"), "reason", ""));
+        assertThat(item(before, "sellingPrice")).containsEntry("before", new BigDecimal("750000"));
+    }
+
+    @Test
+    void 終了日の差分は実際に終了日を書く遷移だけに出す() throws Exception {
+        // self review #615: 適用側は解約と終了日なしの終了でしか終了日を書かない。
+        Contract withEnd = contract("稼動中");
+        withEnd.setEndDate(LocalDate.of(2027, 3, 31));
+        assertThat(contractAdapter(withEnd).snapshot(304L,
+                command("operation", "status", "status", "終了", "cancelDate", "2026-12-31")).diff())
+                .containsOnlyKeys("status");
+        assertThat(contractAdapter(contract("準備中")).snapshot(304L,
+                command("operation", "status", "status", "稼動中", "cancelDate", "2026-12-31")).diff())
+                .containsOnlyKeys("status");
+
+        ApprovalSnapshot dated = contractAdapter(contract("稼動中")).snapshot(304L,
+                command("operation", "status", "status", "終了", "cancelDate", "2026-12-31"));
+        assertThat(item(dated, "cancelDate")).containsEntry("label", "終了日")
+                .containsEntry("after", "2026-12-31");
+        // 未指定は承認日が入る。保存はi18nマーカーで、表示側が言語を解決する。
+        ApprovalSnapshot undated = contractAdapter(contract("稼動中")).snapshot(304L,
+                command("operation", "status", "status", "終了", "cancelDate", null));
+        assertThat(item(undated, "cancelDate"))
+                .containsEntry("after", com.ses.service.approval.ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE);
+        var shown = detail("contract.status", "CONTRACT", "{\"status\":\"終了\"}",
+                "{\"cancelDate\":{\"label\":\"終了日\",\"before\":\"\","
+                        + "\"after\":\"approval.diff.unspecifiedApprovalDate\"}}");
+        assertThat(diff(shown.diff(), "cancelDate").after()).isEqualTo("未指定（承認日）");
+
+        // 旧い差分形も同じ規則: 稼動開始・終了日を確認できない終了には日付を出さず、
+        // 解約だけ解約日を出す。
+        String legacy = "{\"operation\":{\"label\":\"契約操作\",\"before\":\"稼動中\",\"after\":\"status\"}}";
+        assertThat(detail("contract.status", "CONTRACT",
+                "{\"status\":\"終了\",\"cancelDate\":\"2026-12-31\"}", legacy).diff())
+                .noneMatch(d -> d.field().equals("cancelDate"));
+        assertThat(detail("contract.activate", "CONTRACT",
+                "{\"status\":\"稼動中\",\"cancelDate\":\"2026-12-31\"}", legacy).diff())
+                .noneMatch(d -> d.field().equals("cancelDate"));
+        assertThat(diff(detail("contract.status", "CONTRACT",
+                "{\"status\":\"解約\",\"cancelDate\":\"2026-12-31\"}", legacy).diff(),
+                "cancelDate").label()).isEqualTo("解約日");
+    }
+
+    @Test
+    void BP支払の未払戻しは確定と出さず旧支払日も補わない() throws Exception {
+        var unpaid = detail("bp_payment.confirm", "BP_PAYMENT",
+                "{\"status\":\"未払\",\"paidDate\":\"2026-12-25\"}",
+                "{\"status\":{\"label\":\"BP支払ステータス\",\"before\":\"支払済\",\"after\":\"未払\"}}");
+        assertThat(unpaid.requestTypeLabel()).isEqualTo("BP支払の未払戻し");
+        // 適用時に消える支払日を、その日付で支払われるかのように出さない。
+        assertThat(unpaid.diff()).noneMatch(d -> d.field().equals("paidDate"));
+        assertThat(detail("bp_payment.confirm", "BP_PAYMENT",
+                "{\"status\":\"支払済\",\"paidDate\":\"2026-12-25\"}", "{}")
+                .requestTypeLabel()).isEqualTo("BP支払の確定");
+    }
+
+    @Test
+    void 検収休暇配置変更申請とBP支払も名前で出し他tenantは出さない() {
+        ContractMapper contracts = mock(ContractMapper.class);
+        EngineerMapper engineers = mock(EngineerMapper.class);
+        BpPaymentMapper payments = mock(BpPaymentMapper.class);
+        WorkRecordMapper records = mock(WorkRecordMapper.class);
+        com.ses.mapper.AcceptanceMapper acceptances = mock(com.ses.mapper.AcceptanceMapper.class);
+        com.ses.mapper.LeaveRequestMapper leaves = mock(com.ses.mapper.LeaveRequestMapper.class);
+        com.ses.mapper.AllocationPlanMapper plans = mock(com.ses.mapper.AllocationPlanMapper.class);
+        com.ses.mapper.EngineerChangeRequestMapper changes =
+                mock(com.ses.mapper.EngineerChangeRequestMapper.class);
+        ApprovalTargetLabelResolver resolver = new ApprovalTargetLabelResolver(contracts, engineers,
+                mock(CustomerMapper.class), mock(InvoiceMapper.class), payments, records,
+                mock(ExpenseRequestMapper.class), mock(QuotationMapper.class),
+                mock(AttendanceMonthMapper.class), acceptances, leaves, plans, changes);
+
+        Contract contract = contract("稼動中");
+        contract.setEngineerId(20L);
+        when(contracts.selectByIdForTenant(304L, "default")).thenReturn(contract);
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田 太郎");
+        when(engineers.selectByIdForTenant(20L, "default")).thenReturn(engineer);
+
+        com.ses.entity.Acceptance acceptance = new com.ses.entity.Acceptance();
+        acceptance.setContractId(304L);
+        acceptance.setWorkMonth("2026-11");
+        when(acceptances.selectById(1L)).thenReturn(acceptance);
+        assertThat(resolver.label(ApprovalRequest.builder().targetType("ACCEPTANCE").targetId(1L).build(),
+                Map.of(), "default")).isEqualTo("CT-2026-304 / 山田 太郎 / 2026-11");
+
+        com.ses.entity.LeaveRequest leave = com.ses.entity.LeaveRequest.builder().engineerId(20L)
+                .leaveType("有給").startDate(LocalDate.of(2026, 12, 24))
+                .endDate(LocalDate.of(2026, 12, 25)).build();
+        when(leaves.selectById(2L)).thenReturn(leave);
+        assertThat(resolver.label(ApprovalRequest.builder().targetType("LEAVE_REQUEST").targetId(2L).build(),
+                Map.of(), "default")).isEqualTo("山田 太郎 / 有給 / 2026-12-24〜2026-12-25");
+
+        com.ses.entity.AllocationPlan plan = new com.ses.entity.AllocationPlan();
+        plan.setEngineerId(20L);
+        plan.setSourceContractId(304L);
+        plan.setStartDate(LocalDate.of(2027, 1, 1));
+        plan.setAllocationPercent(new BigDecimal("120.00"));
+        when(plans.selectById(3L)).thenReturn(plan);
+        assertThat(resolver.label(ApprovalRequest.builder().targetType("ALLOCATION_PLAN").targetId(3L).build(),
+                Map.of(), "default")).isEqualTo("山田 太郎 / CT-2026-304 / 2027-01-01〜 / 120%");
+
+        com.ses.entity.EngineerChangeRequest change = new com.ses.entity.EngineerChangeRequest();
+        change.setEngineerId(20L);
+        change.setRequestType("skill.change");
+        when(changes.selectById(4L)).thenReturn(change);
+        assertThat(resolver.label(ApprovalRequest.builder().targetType("CHANGE_REQUEST").targetId(4L).build(),
+                Map.of(), "default")).isEqualTo("山田 太郎 / スキル");
+
+        BpPayment payment = new BpPayment();
+        payment.setWorkRecordId(8L);
+        payment.setPayeeCompanyName("BP株式会社");
+        when(payments.selectByIdForTenant(5L, "default")).thenReturn(payment);
+        com.ses.entity.WorkRecord record = new com.ses.entity.WorkRecord();
+        record.setContractId(304L);
+        record.setWorkMonth("2026-11");
+        when(records.selectByIdForTenant(8L, "default")).thenReturn(record);
+        assertThat(resolver.label(ApprovalRequest.builder().targetType("BP_PAYMENT").targetId(5L).build(),
+                Map.of(), "default")).isEqualTo("BP株式会社 / CT-2026-304 / 山田 太郎 / 2026-11");
+
+        // 要員が現在tenantで引けなければ、名前も期間も出さない。
+        leave.setEngineerId(99L);
+        assertThat(resolver.label(ApprovalRequest.builder().targetType("LEAVE_REQUEST").targetId(2L).build(),
+                Map.of(), "default")).isNull();
+        acceptance.setContractId(999L);
+        assertThat(resolver.label(ApprovalRequest.builder().targetType("ACCEPTANCE").targetId(1L).build(),
+                Map.of(), "default")).isNull();
+    }
+
+    @Test
+    void 月次締めの対象月なしは実在するi18nキーで拒否する() {
+        MonthlyClosingApprovalAdapter adapter = new MonthlyClosingApprovalAdapter(
+                mock(MonthlyClosingService.class), objectMapper, mock(com.ses.mapper.ApprovalActionMapper.class),
+                mock(com.ses.mapper.SysUserMapper.class));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.snapshot(null, Map.of()))
+                .isInstanceOfSatisfying(com.ses.common.exception.BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("error.closing.invalidMonth"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.validateBeforeRequest(
+                new ApprovalSnapshot(1L, null, null, Map.of(), Map.of())))
+                .isInstanceOfSatisfying(com.ses.common.exception.BusinessException.class,
+                        e -> assertThat(e.getMessageKey()).isEqualTo("error.closing.invalidMonth"));
+    }
+
     // ===== helpers =====
 
     private Contract contract(String status) {

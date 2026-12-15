@@ -104,7 +104,6 @@ $(function () {
             loadApprovalList(1);
         });
         $('#approvalSearchForm').on('submit', function (e) { e.preventDefault(); loadApprovalList(1); });
-        loadApprovalCreateOptions();
     }
     if ($('#approvalDetailPage').length) {
         ensureApprovalUserMap().always(function () {
@@ -116,28 +115,6 @@ $(function () {
 function showApprovalApiError(error, fallback) {
     console.error(error);
     console.error(error && error.message ? error.message : fallback);
-}
-
-function loadApprovalCreateOptions() {
-    const targetSel = $('#approvalCreateForm [name=targetId]');
-    const orgSel = $('#approvalCreateForm [name=organizationId]');
-    if (!targetSel.length && !orgSel.length) return;
-    $.get('/api/contracts/options', function (res) {
-        if (res.code !== 200 || !targetSel.length) return;
-        const placeholder = targetSel.find('option[value=""]').first().prop('outerHTML')
-            || '<option value="">' + SES.escapeHtml(SES.i18n.t('approval.create.selectTarget', '対象を選択...')) + '</option>';
-        targetSel.html(placeholder + (res.data || []).map(function (c) {
-            return '<option value="' + c.id + '">' + SES.escapeHtml(c.name || '') + '</option>';
-        }).join(''));
-    });
-    $.get('/api/autocomplete/organizations', function (res) {
-        if (res.code !== 200 || !orgSel.length) return;
-        const placeholder = orgSel.find('option[value=""]').first().prop('outerHTML')
-            || '<option value="">' + SES.escapeHtml(SES.i18n.t('approval.create.selectOrganization', '組織を選択...')) + '</option>';
-        orgSel.html(placeholder + (res.data || []).map(function (o) {
-            return '<option value="' + o.id + '">' + SES.escapeHtml((o.code ? o.code + ' ' : '') + (o.name || '')) + '</option>';
-        }).join(''));
-    });
 }
 
 function approvalView() {
@@ -295,12 +272,4 @@ async function submitApprovalAction(action, data) {
         SES.toast.success(SES.i18n.t('approval.action.done', '処理しました'));
         window.location.reload();
     } catch (e) { showApprovalApiError(e, SES.i18n.t('approval.action.failed', '申請処理に失敗しました')); }
-}
-
-async function createApprovalRequest() {
-    const form = $('#approvalCreateForm'); let body = {};
-    form.serializeArray().forEach(function (item) { if (item.name === 'payload' || item.name === 'diff') { try { body[item.name] = item.value ? JSON.parse(item.value) : {}; } catch (e) { SES.toast.error(SES.i18n.t('approval.create.invalidJson', 'JSON形式を確認してください')); body = null; } } else if (item.value !== '') body[item.name] = item.value; });
-    if (!body) return;
-    ['targetId', 'targetVersion', 'organizationId'].forEach(function (k) { if (body[k]) body[k] = Number(body[k]); }); if (body.amountSnapshot) body.amountSnapshot = Number(body.amountSnapshot);
-    try { const result = await SES.api.post('/api/approval/requests', body); bootstrap.Modal.getInstance(document.getElementById('approvalCreateModal')).hide(); window.location.href = '/approval/requests/' + result.id; } catch (e) { showApprovalApiError(e, SES.i18n.t('approval.create.failed', '申請の作成に失敗しました')); }
 }

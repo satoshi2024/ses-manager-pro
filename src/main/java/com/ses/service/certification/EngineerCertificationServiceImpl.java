@@ -194,6 +194,10 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
                 || CertificationRecordStates.VERIFIED.equals(record.getRecordState()))) {
             throw BusinessException.of(400, "certification.record.invalidTransition");
         }
+        // #642: 検証導入前に未来日で保存された行も、確認で有効化しない。
+        if (record.getAcquiredOn() != null) {
+            assertAcquiredOnNotFuture(record.getAcquiredOn());
+        }
         requireEvidenceForVerify(evidenceDocumentId, evidenceDocumentVersionId, evidenceHash);
         if (evidenceValidator == null) {
             throw BusinessException.of(400, "certification.evidence.versionRequired");
@@ -270,6 +274,7 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
         if (acquiredOn == null || (expiresOn != null && expiresOn.isBefore(acquiredOn))) {
             throw BusinessException.of(400, "certification.record.invalidDates");
         }
+        assertAcquiredOnNotFuture(acquiredOn);
         EngineerCertification old = locked(recordId, expectedVersion);
         if (!CertificationRecordStates.ACTIVE.equals(old.getRecordState())
                 || !Integer.valueOf(1).equals(old.getCurrentFlag())) {
@@ -305,9 +310,9 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
     }
 
     /**
-     * 取得日は今日以前だけを受け付ける（#642。申請と訂正の両方。訂正だけ許すと
-     * 過去日で申請して未来日へ直せてしまう）。更新（renew）は期限前に次期の開始日で
-     * 申請する既存の使い方があるため対象にしない。
+     * 取得日は今日以前だけを受け付ける（#642。申請・訂正・確認・更新のすべて。
+     * 訂正だけ許すと過去日で申請して未来日へ直せてしまい、更新だけ許すと未来日の
+     * 取得で現行資格を差し替えられてしまう。次期分は取得日が来てから更新する）。
      */
     private void assertAcquiredOnNotFuture(LocalDate acquiredOn) {
         if (acquiredOn.isAfter(LocalDate.now(clock))) {

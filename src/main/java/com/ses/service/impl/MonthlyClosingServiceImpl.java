@@ -136,6 +136,16 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
      *                         絞ったまま確定すると、範囲外に未入力・未請求が残っていても月が締まってしまう。
      */
     private MonthlyClosingSummaryDto summary(String month, boolean applyViewerScope) {
+        return summary(month, applyViewerScope, true);
+    }
+
+    /**
+     * @param includeAccounting 会計照合（外部API取得を伴う）まで行うか。締め可否の判定は
+     *                          {@code assertReconciledForClosing} が全社母集団で別途行うため、
+     *                          確定経路でここでも照合すると外部取得が1回の締めで2回走る（#625）。
+     */
+    private MonthlyClosingSummaryDto summary(String month, boolean applyViewerScope,
+                                             boolean includeAccounting) {
         validateMonth(month);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         String monthEnd = YearMonth.parse(month).atEndOfMonth().toString();
@@ -210,6 +220,12 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
                 ? bpPaymentMapper.selectListWithDetailsForTenant(month, "未払", tenantId)
                 : bpPaymentMapper.selectListWithDetailsScoped(month, "未払", allowedContractIdList,
                         null, null, scopeAsOf));
+        if (!com.ses.service.security.ContractCostVisibility.canViewCurrent(authorizationService)) {
+            // BP支払額は原価から計算した支払額そのもの。原価を見られない利用者へは件数だけを残す（#626）。
+            // 同じDTOの他の金額は未請求の請求額・期限超過請求の残高（売上側）で、工数未入力の
+            // 原価・支払額は上で伏せ済み、未確定・未検収・コンプライアンス明細に金額は無い。
+            dto.getUnpaidBp().forEach(row -> row.setAmount(null));
+        }
 
         // (e) 期限超過請求（残高付き）: 未回収残高一覧のうち due_date<today
         LocalDate today = LocalDate.now();
@@ -229,7 +245,7 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
                 : java.util.List.of());
 
         // (h) 会計連携の未解消差異件数（R3.3/B3）
-        if (accountingReconciliationService != null) {
+        if (includeAccounting && accountingReconciliationService != null) {
             try {
                 var recon = accountingReconciliationService.reconcileMonth(month);
                 dto.setAccountingDiscrepancyCount(recon.getAmountMismatchCount() + recon.getInternalOnlyCount()
@@ -348,7 +364,8 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     /** 締め成立条件の正本。申請時（#631）と承認時（ロック取得後）の両方から同じ内容で実行する。 */
     private void assertReadyToClose(String month) {
         // 締め可否は閲覧者scopeで狭めない全社母集団で判定する（#625）。
-        MonthlyClosingSummaryDto s = summary(month, false);
+        // 会計照合は直後の assertReconciledForClosing（全社母集団）が正本。ここでは外部取得を繰り返さない。
+        MonthlyClosingSummaryDto s = summary(month, false, false);
         if (!s.isReadyToClose()) {
             throw BusinessException.of(400, "error.closing.notReady");
         }
