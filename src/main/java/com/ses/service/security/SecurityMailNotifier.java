@@ -22,8 +22,9 @@ import java.util.Locale;
  * 同じ宛先（本人と、管理者の操作なら有効な管理者）へ、登録されたメールの宛先に送る。
  *
  * <ul>
- *   <li>本文は日本語・英語・韓国語・中国語（簡体）を並べる（受け取る人の言語を server は知らない）。文言は通知と同じ
- *       {@code securityNotice.*} で、secret・コード・利用者名・URL を入れない。</li>
+ *   <li>本文は日本語・英語・韓国語・中国語（簡体）を並べる（受け取る人の言語を server は知らない）。文言は
+ *       {@code securityNotice.*} で、secret・コード・利用者名・URL を入れない。画面の通知が対象のログインID・氏名を
+ *       出す管理者宛の出来事は、呼出側が対象を名指ししないメール専用の文言（{@code …messageMail}）を渡す。</li>
  *   <li>呼ぶ側（{@link SecurityNotifier}）が commit の後に別の thread で呼ぶ。送れなくても操作の結果は変えない（log だけ）。送信は
  *       {@link MailService}（配信の履歴を残し、非同期に送る）。</li>
  * </ul>

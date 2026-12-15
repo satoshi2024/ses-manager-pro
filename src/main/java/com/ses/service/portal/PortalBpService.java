@@ -43,6 +43,9 @@ public interface PortalBpService {
 
     InputStream downloadSubmission(Long documentId, Long paymentId, Long bpCompanyId);
 
+    /** ダウンロード時のファイル名（元の拡張子を安全な形で保持する。#692）。 */
+    String downloadSubmissionFileName(Long documentId, Long paymentId, Long bpCompanyId);
+
     // ===== 支払状況（R3.3。参照のみ） =====
     PortalBpPaymentDto payment(Long paymentId, Long bpCompanyId);
 

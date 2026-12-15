@@ -251,7 +251,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         Set<Long> allowedOrganizationIds = organizationScopeService.allowedOrganizationIds(asOf);
 
         if (record != null && Integer.valueOf(1).equals(record.getAccountingDimensionFrozen())) {
-            if (record.getOrganizationId() != null && allowedOrganizationIds.contains(record.getOrganizationId())) {
+            // #681: 履歴を見ずにNULLで凍結された既存行だけ、対象月の要員会計履歴（証明できる帰属）で補う。
+            // 履歴が無い・UNKNOWN・NULLの行は現在の所属へ推測で広げない（mapper側のscope条件と同じ規則）。
+            Long frozenOrganizationId = record.getOrganizationId() != null ? record.getOrganizationId()
+                    : historyOrganizationId(contract.getEngineerId(), asOf);
+            if (frozenOrganizationId != null && allowedOrganizationIds.contains(frozenOrganizationId)) {
                 return;
             }
             if (isDirectUserAllowed(contract, asOf)) {
@@ -568,6 +572,17 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         }
     }
 
+    /** 対象日時点の要員会計履歴の所属組織。履歴なし・UNKNOWN・NULLはいずれもnull（推測しない。#681）。 */
+    private Long historyOrganizationId(Long engineerId, LocalDate asOf) {
+        if (engineerAccountingHistoryMapper == null || engineerId == null) {
+            return null;
+        }
+        com.ses.entity.EngineerAccountingHistory history =
+                engineerAccountingHistoryMapper.selectAt(engineerId, asOf);
+        return history == null || "UNKNOWN".equals(history.getOrganizationHistoryStatus())
+                ? null : history.getOrganizationId();
+    }
+
     /** 確定時点の帰属を勤怠レコードへ保存する。旧データはsnapshot側のfallbackを許容する。 */
     private void freezeAccountingDimension(WorkRecord record, Contract contract) {
         if (record == null || contract == null || Integer.valueOf(1).equals(record.getAccountingDimensionFrozen())) {
@@ -579,10 +594,15 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         LocalDate asOf = record.getWorkMonth() == null || record.getWorkMonth().isBlank()
                 ? LocalDate.now().withDayOfMonth(1)
                 : com.ses.common.util.DateUtils.parseYearMonth(record.getWorkMonth()).atDay(1);
-        // 履歴所属を先に解決する。要員マスタのorganization_idは現在値なので、
-        // 過去月の遅延確認で先に読むと異動後の組織へ過去実績を移してしまう。
-        Long organizationId = null;
-        if (engineerAccountLinkMapper != null && userOrganizationMapper != null
+        // 対象月の要員会計履歴を正とする（#681。以前はアカウント連携しか見ず、連携の無い
+        // 大半の要員の過去月がorganization_id=NULLで凍結され、組織scopeから全滅した）。
+        // 履歴行がある場合はUNKNOWN/NULLも履歴値そのものとして扱い、連携・現在値で補完しない。
+        com.ses.entity.EngineerAccountingHistory history = engineerAccountingHistoryMapper == null
+                || contract.getEngineerId() == null ? null
+                : engineerAccountingHistoryMapper.selectAt(contract.getEngineerId(), asOf);
+        Long organizationId = history == null || "UNKNOWN".equals(history.getOrganizationHistoryStatus())
+                ? null : history.getOrganizationId();
+        if (history == null && engineerAccountLinkMapper != null && userOrganizationMapper != null
                 && contract.getEngineerId() != null) {
             com.ses.entity.EngineerAccountLink link = engineerAccountLinkMapper
                     .selectByEngineerIdAndTenant(contract.getEngineerId(), tenantId);
@@ -593,15 +613,21 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         }
         // 直接所属しか持たない要員は当月分だけ現在マスタを使う。過去月に履歴が
         // 無い場合は誤った現組織へ付け替えず「未配賦」のまま凍結する。
-        if (organizationId == null && engineer != null
+        if (history == null && organizationId == null && engineer != null
                 && !YearMonth.from(asOf).isBefore(YearMonth.now())) {
             organizationId = engineer.getOrganizationId();
         }
-        Long costCenterId = !YearMonth.from(asOf).isBefore(YearMonth.now())
-                ? contract.getCostCenterId() : null;
-        if (costCenterId == null && engineer != null
-                && !YearMonth.from(asOf).isBefore(YearMonth.now())) {
+        // 原価部門は組織と違い契約単位の指定が正（PR #693 review）。#681 は組織の回復が目的で、
+        // 履歴行があるだけで契約の原価部門を要員の原価部門（やNULL）へ置き換えない。
+        // 当月以降は従来どおり契約→要員（凍結しない snapshot 経路と同じ順）で、どちらにも
+        // 無い時だけ対象月の履歴で補う。過去月は現在の契約・要員マスタを使わず履歴だけを見る。
+        boolean currentOrLater = !YearMonth.from(asOf).isBefore(YearMonth.now());
+        Long costCenterId = currentOrLater ? contract.getCostCenterId() : null;
+        if (costCenterId == null && currentOrLater && engineer != null) {
             costCenterId = engineer.getCostCenterId();
+        }
+        if (costCenterId == null && history != null) {
+            costCenterId = history.getCostCenterId();
         }
         record.setOrganizationId(organizationId);
         record.setCostCenterId(costCenterId);

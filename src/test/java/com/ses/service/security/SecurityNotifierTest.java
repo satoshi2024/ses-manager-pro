@@ -135,6 +135,54 @@ class SecurityNotifierTest {
         }
     }
 
+    /** #537: 管理者宛の対象は画面に出ない内部IDではなくログインIDと氏名で出し、確認できなければIDも出さない。 */
+    @Test
+    void 管理者宛の対象はログインIDと氏名で出す() {
+        SysUser target = user(910524L);
+        target.setUsername("qa-admin3");
+        target.setRealName("QA一般管理者3");
+        when(sysUserMapper.selectByIdAndTenant(910524L, "default")).thenReturn(target);
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default"))
+                .thenReturn(List.of(user(1L), user(910524L)));
+
+        localized().administratorAccountChanged(910524L, AccountSecurityEventType.ROLE_CHANGED, AT);
+
+        org.mockito.ArgumentCaptor<String> body = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), eq("ACCOUNT_SECURITY"),
+                any(), body.capture(), any(), any(), isNull());
+        org.assertj.core.api.Assertions.assertThat(body.getValue())
+                .contains("管理者 qa-admin3（QA一般管理者3）")
+                .doesNotContain("910524", "番号");
+    }
+
+    @Test
+    void 対象を確認できない時は内部IDを出さず監査へ案内する() {
+        when(sysUserMapper.selectByIdAndTenant(910524L, "default")).thenReturn(null);
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default")).thenReturn(List.of(user(1L)));
+
+        localized().authenticatorResetByAdministrator(910524L, AT);
+        localized().secondFactorStopped(910524L, AT.plusDays(1));
+
+        org.mockito.ArgumentCaptor<String> bodies = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notifications, org.mockito.Mockito.times(2)).publishToUserAndGetOutboxIdWithoutDispatch(
+                eq(1L), eq("ACCOUNT_SECURITY"), any(), bodies.capture(), any(), any(), isNull());
+        org.assertj.core.api.Assertions.assertThat(bodies.getAllValues()).allSatisfy(body ->
+                org.assertj.core.api.Assertions.assertThat(body)
+                        .contains("氏名を確認できませんでした")
+                        .doesNotContain("910524", "番号", "ID "));
+    }
+
+    private SecurityNotifier localized() {
+        org.springframework.context.support.ResourceBundleMessageSource messages =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        messages.setBasename("messages");
+        messages.setDefaultEncoding("UTF-8");
+        messages.setFallbackToSystemLocale(false);
+        messages.setUseCodeAsDefaultMessage(true);
+        return new SecurityNotifier(provider(notifications), provider(transactionManager), sysUserMapper,
+                new OidcSecurityProperties(), messages, null);
+    }
+
     private SecurityNotifier dispatchingTo(TaskExecutor executor) {
         return new SecurityNotifier(provider(notifications), provider(transactionManager), sysUserMapper,
                 new OidcSecurityProperties(), new StaticMessageSource(), provider(executor));

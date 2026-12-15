@@ -175,7 +175,8 @@ function renderWorkRecordActions(item) {
     if (!item || !item.workRecordId) {
         return '<span class="text-muted small">-</span>';
     }
-    let html = '<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">';
+    // 英語等の長いボタン文言でも操作列の外へはみ出さず、列内で折り返す（#666）。
+    let html = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">';
     if (item.status === '提出済') {
         html += `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="approveWorkRecord(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.approve'))}</button>`;
         html += `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="rejectWorkRecord(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.reject'))}</button>`;
@@ -209,7 +210,6 @@ function renderWorkRecords(list, month) {
                                 onblur="saveHours(this)">`;
 
         const remarksInput = `<input type="text" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark remarks-input"
-                                style="min-width: 140px;"
                                 data-contract-id="${item.contractId}"
                                 data-work-month="${SES.escapeHtml(month || '')}"
                                 data-version="${item.version != null ? item.version : ''}"
@@ -225,7 +225,7 @@ function renderWorkRecords(list, month) {
                     <div class="small text-muted" style="overflow-wrap: anywhere;">${SES.escapeHtml(item.projectName || '-')}</div>
                 </td>
                 <td class="py-3 text-nowrap"><span class="font-monospace text-muted">${SES.escapeHtml(item.contractNo || '-')}</span></td>
-                <td class="py-3 text-muted small text-nowrap">
+                <td class="py-3 text-muted small">
                     ${item.settlementHoursMin ? item.settlementHoursMin + 'h' : SES.i18n.t('workRecord.table.fixed')} ~ ${item.settlementHoursMax ? item.settlementHoursMax + 'h' : SES.i18n.t('workRecord.table.fixed')}
                 </td>
                 <td class="py-3">
@@ -237,13 +237,13 @@ function renderWorkRecords(list, month) {
                 <td class="py-3 text-end text-nowrap text-white payment-amount-${item.contractId}">
                     ${item.paymentAmount != null ? '¥' + item.paymentAmount.toLocaleString() : '-'}
                 </td>
-                <td class="py-3 text-nowrap status-cell-${item.contractId}">
+                <td class="py-3 status-cell-${item.contractId}">
                     ${getStatusBadge(item.status)}
                 </td>
                 <td class="py-3">
                     ${remarksInput}
                 </td>
-                <td class="px-4 py-3 text-end text-nowrap actions-cell-${item.contractId}">
+                <td class="py-3 text-end actions-cell-${item.contractId}">
                     ${renderWorkRecordActions(item)}
                 </td>
             </tr>
@@ -252,37 +252,78 @@ function renderWorkRecords(list, month) {
     });
 }
 
-function approveWorkRecord(id) {
-    fetch(`/api/work-records/${id}/approve`, { method: 'POST', headers: SES.csrf.header() })
-        .then(res => res.json()).then(data => {
-            if (data.code === 200) loadWorkRecords();
-            else alert(data.message);
+// 承認・差戻しの共通送信。業務エラーも通信エラーもブラウザ標準ダイアログではなく
+// 画面内トーストで知らせる（#665）。
+function postWorkRecordAction(url, options, successKey) {
+    return fetch(url, options)
+        .then(res => res.json())
+        .then(data => {
+            if (data.code === 200) {
+                Toast.success(SES.i18n.t(successKey));
+                loadWorkRecords();
+            } else {
+                Toast.error(data.message || SES.i18n.t('common.msg.saveFail'));
+            }
+        })
+        .catch(error => {
+            console.error(error);
+            Toast.error(SES.i18n.t('common.msg.networkError'));
         });
 }
 
+function approveWorkRecord(id) {
+    // 承認は確定・請求計算へ進むため、誤クリックで即時実行しない（#665）。
+    return Swal.fire({
+        title: SES.i18n.t('workRecord.approveConfirm.title'),
+        text: SES.i18n.t('workRecord.approveConfirm.text'),
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonColor: '#198754',
+        confirmButtonText: SES.i18n.t('workRecord.approve'),
+        cancelButtonText: SES.i18n.t('common.back', '戻る')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        return postWorkRecordAction(`/api/work-records/${encodeURIComponent(id)}/approve`,
+            { method: 'POST', headers: SES.csrf.header() }, 'workRecord.toast.approved');
+    });
+}
+
 function rejectWorkRecord(id) {
-    const comment = prompt(SES.i18n.t('my.timesheet.rejectComment', '差戻しコメント'));
-    if (comment === null) return;
-    fetch(`/api/work-records/${id}/reject`, {
-        method: 'POST',
-        headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
-        body: JSON.stringify({ comment })
-    }).then(res => res.json()).then(data => {
-        if (data.code === 200) loadWorkRecords();
-        else alert(data.message);
+    // 差戻しコメントはサーバでもtrim後必須・500文字以内。入力時点で同じ条件を示す（#665）。
+    return Swal.fire({
+        title: SES.i18n.t('workRecord.rejectConfirm.title'),
+        text: SES.i18n.t('workRecord.rejectConfirm.text'),
+        icon: 'warning',
+        input: 'textarea',
+        inputLabel: SES.i18n.t('my.timesheet.rejectComment', '差戻しコメント'),
+        inputAttributes: { maxlength: 500 },
+        inputValidator: value => value && value.trim()
+            ? undefined
+            : SES.i18n.t('error.workRecord.rejectCommentRequired'),
+        showCancelButton: true,
+        confirmButtonColor: '#d97706',
+        confirmButtonText: SES.i18n.t('workRecord.reject'),
+        cancelButtonText: SES.i18n.t('common.back', '戻る')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        return postWorkRecordAction(`/api/work-records/${encodeURIComponent(id)}/reject`, {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+            body: JSON.stringify({ comment: String(result.value || '').trim() })
+        }, 'workRecord.toast.rejected');
     });
 }
 
 function getStatusBadge(status) {
     if (!status) {
-        return `<span class="status-badge status-secondary text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.status.未入力'))}</span>`;
+        return `<span class="status-badge status-secondary">${SES.escapeHtml(SES.i18n.t('workRecord.status.未入力'))}</span>`;
     }
     let cls = 'status-secondary';
     if (status === '入力中') cls = 'status-primary';
     else if (status === '提出済') cls = 'status-info';
     else if (status === '差戻し') cls = 'status-warning';
     else if (status === '確定') cls = 'status-success';
-    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.status.' + status, status))}</span>`;
+    return `<span class="status-badge ${cls}">${SES.escapeHtml(SES.i18n.t('workRecord.status.' + status, status))}</span>`;
 }
 
 function saveHours(element) {

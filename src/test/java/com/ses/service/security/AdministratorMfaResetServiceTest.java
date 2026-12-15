@@ -106,10 +106,11 @@ class AdministratorMfaResetServiceTest {
         assertThat(recipients.getAllValues()).containsExactly(5L, 1L, 2L);
         assertThat(titles.getAllValues()).containsExactly("認証アプリの登録が解除されました",
                 "利用者の認証アプリの登録が解除されました", "利用者の認証アプリの登録が解除されました");
-        assertThat(bodies.getAllValues().get(1)).contains("ID 5");
+        // #537: 管理者宛は内部IDでなくログインID（氏名があれば併記）で対象を示す
+        assertThat(bodies.getAllValues().get(1)).contains("bg-1").doesNotContain("ID 5").doesNotContain("番号");
         assertThat(new TreeSet<>(keys.getAllValues())).as("宛先ごとに別の重複を除く key").hasSize(3);
         assertThat(String.join("", titles.getAllValues()) + String.join("", bodies.getAllValues()))
-                .doesNotContain("紛失").doesNotContain("bg-1");
+                .doesNotContain("紛失");
     }
 
     /** ENT-AUTH-E2 P2-6・P3-17: 解除は、発行済みの設定コードを全て終え、それまでの送信元と端末を忘れる。 */

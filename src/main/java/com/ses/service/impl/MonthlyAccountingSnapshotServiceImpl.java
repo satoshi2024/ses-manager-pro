@@ -56,6 +56,8 @@ public class MonthlyAccountingSnapshotServiceImpl implements MonthlyAccountingSn
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private BpPaymentMapper bpPaymentMapper;
     private final MonthlyAccountingDimensionMapper dimensionMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerAccountingHistoryMapper engineerAccountingHistoryMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -152,6 +154,28 @@ public class MonthlyAccountingSnapshotServiceImpl implements MonthlyAccountingSn
         for (BpPayment payment : bpPayments) {
             if (payment.getCostCenterId() != null) bpCostByRecord.putIfAbsent(payment.getWorkRecordId(), payment.getCostCenterId());
         }
+        // #681の補完対象（凍結済み・組織NULL・未snapshot）の履歴は、他の参照と同じく
+        // 対象要員をまとめて1回で引く。要員ごとの先頭が selectAt の1件と一致する並び。
+        java.util.Map<Long, com.ses.entity.EngineerAccountingHistory> historyByEngineer =
+                new java.util.HashMap<>();
+        if (engineerAccountingHistoryMapper != null) {
+            List<Long> historyEngineerIds = records.stream()
+                    .filter(record -> record.getId() != null && !existingIds.contains(record.getId())
+                            && Integer.valueOf(1).equals(record.getAccountingDimensionFrozen())
+                            && record.getOrganizationId() == null)
+                    .map(record -> contractById.get(record.getContractId()))
+                    .filter(java.util.Objects::nonNull)
+                    .map(Contract::getEngineerId)
+                    .filter(java.util.Objects::nonNull)
+                    .distinct().toList();
+            if (!historyEngineerIds.isEmpty()) {
+                List<com.ses.entity.EngineerAccountingHistory> histories =
+                        engineerAccountingHistoryMapper.selectAtByEngineerIds(historyEngineerIds, asOf);
+                if (histories != null) {
+                    histories.forEach(history -> historyByEngineer.putIfAbsent(history.getEngineerId(), history));
+                }
+            }
+        }
         int inserted = 0;
         for (WorkRecord record : records) {
             if (record.getId() == null || existingIds.contains(record.getId())) {
@@ -165,6 +189,19 @@ public class MonthlyAccountingSnapshotServiceImpl implements MonthlyAccountingSn
             // 対象月所属を優先し、過去月に履歴が無い現在マスタは推測に使わない。
             Engineer engineer = contract == null ? null : engineerById.get(contract.getEngineerId());
             boolean frozen = Integer.valueOf(1).equals(record.getAccountingDimensionFrozen());
+            if (frozen && organizationId == null
+                    && contract != null && contract.getEngineerId() != null) {
+                // #681: 履歴を見ずにNULLで凍結された既存行は対象月の要員会計履歴だけで補う
+                // （V217回填前の行・履歴なし/UNKNOWNは未配賦のまま。現在の所属は推測に使わない）。
+                com.ses.entity.EngineerAccountingHistory history =
+                        historyByEngineer.get(contract.getEngineerId());
+                if (history != null && !"UNKNOWN".equals(history.getOrganizationHistoryStatus())) {
+                    organizationId = history.getOrganizationId();
+                    if (costCenterId == null) {
+                        costCenterId = history.getCostCenterId();
+                    }
+                }
+            }
             if (!frozen && organizationId == null) {
                 if (contract != null && contract.getEngineerId() != null) {
                     EngineerAccountLink link = linkByEngineer.get(contract.getEngineerId());

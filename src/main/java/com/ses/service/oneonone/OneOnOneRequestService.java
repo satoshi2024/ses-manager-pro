@@ -41,7 +41,7 @@ public interface OneOnOneRequestService {
     /** 実施済（日程確定→実施済。本人公開noteを記録）。 */
     OneOnOneDto complete(Long id, String employeeVisibleNote);
 
-    /** 取消（管理側。日程確定前後を問わず取消可能）。 */
+    /** 取消（管理側。申請・日程確定のみ。理由は必須で管理側の記録に残す。#519）。 */
     OneOnOneDto cancel(Long id, String reason);
 
     /** confidential相談の保存・更新（HR/管理者のみ）。private_note_refを文書台帳(PRIVATE_NOTE)へ固定する。 */
@@ -52,7 +52,7 @@ public interface OneOnOneRequestService {
 
     record OneOnOneDto(Long id, Long engineerId, String engineerName, Long counterpartUserId,
                        String counterpartName, List<LocalDate> candidateDates, LocalDate scheduledAt,
-                       String status, String employeeVisibleNote, String privateNoteRef,
-                       java.time.LocalDateTime createdAt) {
+                       String status, String employeeVisibleNote, String cancellationReason,
+                       String privateNoteRef, java.time.LocalDateTime createdAt) {
     }
 }

@@ -58,7 +58,7 @@
             const el = document.getElementById('leaveBalance');
             if (!el) return;
             if (data.code !== 200) { el.textContent = ''; return; }
-            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(leaveTypeLabel(b.leaveType))}: ${b.mode === 'internal' ? esc(formatBalance(b.balanceMinutes) + pendingText(b)) : esc(t('leave.balanceExternal', '外部参照'))}</span>`).join('');
+            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2 text-wrap text-start">${esc(leaveTypeLabel(b.leaveType))}: ${b.mode === 'internal' ? esc(formatBalance(b.balanceMinutes) + pendingText(b)) : esc(t('leave.balanceExternal', '外部参照'))}</span>`).join('');
             el.innerHTML = `<span class="text-muted small me-2">${esc(t('leave.balance', '残数照会'))}</span>` + rows;
         }).catch(() => { /* 残数が取れなくても申請一覧は表示する */ });
     }

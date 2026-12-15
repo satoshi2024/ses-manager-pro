@@ -145,6 +145,47 @@ class InvoiceOrganizationScopeTest extends BaseIntegrationTest {
                 List.of(100L), List.of(), null) != null, "直属組織Aの勤怠はaccount-linkなしでも可視");
     }
 
+    @Test
+    void 凍結NULLは対象月の要員履歴の帰属だけで可視になりUNKNOWNや履歴なしは不可視() {
+        // #681: 履歴を見ずにNULLで凍結された既存行。要員9004の対象月履歴は組織100
+        // （現在の所属を200へ変えても、履歴の100だけが帰属になる）。
+        jdbcTemplate.update("UPDATE t_work_record SET organization_id = NULL, accounting_dimension_frozen = 1 WHERE id = 9004");
+        jdbcTemplate.update("UPDATE t_engineer SET organization_id = 200 WHERE id = 9004");
+        jdbcTemplate.update("INSERT INTO t_engineer_accounting_history "
+                + "(engineer_id, organization_id, organization_history_status, valid_from, valid_to, deleted_flag) "
+                + "VALUES (9004, 100, 'KNOWN', '2026-01-01', NULL, 0)");
+        insertInvoice(9004L, "SCOPE-FROZEN-NULL-HISTORY");
+        insertInvoiceItem(9004L, 9004L);
+
+        assertTrue(invoiceMapper.selectInvoiceIdsByOrganizationScope(
+                List.of(100L), List.of(), LocalDate.of(2026, 7, 1)).contains(9004L),
+                "履歴組織100の請求書が可視");
+        assertTrue(!invoiceMapper.selectInvoiceIdsByOrganizationScope(
+                List.of(200L), List.of(), LocalDate.of(2026, 7, 1)).contains(9004L),
+                "現在の所属200へは漏えいしない");
+        assertEquals(List.of(100L), invoiceMapper.selectOrganizationIdsByInvoiceId(
+                9004L, LocalDate.of(2026, 7, 1)));
+        assertTrue(bpPaymentMapper.selectListWithDetailsScoped(
+                "2026-07", null, null, List.of(100L), List.of(), LocalDate.of(2026, 7, 1))
+                .stream().anyMatch(row -> row.getId() == 9401L), "BP支払も履歴組織で可視");
+        assertTrue(workRecordMapper.selectByIdScoped(9004L, LocalDate.of(2026, 7, 1), false,
+                List.of(100L), List.of(), null) != null, "勤怠詳細も履歴組織で可視");
+        assertTrue(workRecordMapper.selectMonthlyGridScoped("2026-07", "2026-07-31",
+                LocalDate.of(2026, 7, 1), false, List.of(100L), List.of(), null)
+                .stream().anyMatch(row -> row.getContractId() == 9004L), "過去月グリッドも履歴組織で可視");
+        assertNull(workRecordMapper.selectByIdScoped(9004L, LocalDate.of(2026, 7, 1), false,
+                List.of(200L), List.of(), null), "他組織からは不可視");
+
+        // UNKNOWN履歴は証明できる帰属ではない
+        jdbcTemplate.update("UPDATE t_engineer_accounting_history SET organization_history_status = 'UNKNOWN' "
+                + "WHERE engineer_id = 9004");
+        assertTrue(!invoiceMapper.selectInvoiceIdsByOrganizationScope(
+                List.of(100L), List.of(), LocalDate.of(2026, 7, 1)).contains(9004L),
+                "UNKNOWN履歴の凍結NULLは不可視");
+        assertNull(workRecordMapper.selectByIdScoped(9004L, LocalDate.of(2026, 7, 1), false,
+                List.of(100L), List.of(), null));
+    }
+
     private void insertEngineer(long id, long organizationId) {
         jdbcTemplate.update("INSERT INTO t_engineer (id, full_name, employment_type, organization_id, tenant_id, deleted_flag) VALUES (?, ?, '正社員', ?, 'default', 0)",
                 id, "scope-engineer-" + id, organizationId);

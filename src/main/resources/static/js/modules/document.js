@@ -33,11 +33,11 @@ function loadDocuments(page) {
             if (res.code === 200) {
                 renderTable(res.data);
             } else {
-                SES.toast.error(res.message || 'データの取得に失敗しました');
+                SES.toast.error(res.message || SES.i18n.t('js.common.error_fetch', 'データの取得に失敗しました'));
             }
         },
         error: function () {
-            SES.toast.error('通信エラーが発生しました');
+            SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
         }
     });
 }
@@ -47,8 +47,8 @@ function renderTable(pageData) {
     $tbody.empty();
 
     if (!pageData.records || pageData.records.length === 0) {
-        $tbody.append('<tr><td colspan="10" class="text-center py-4 text-muted">条件に該当する文書が見つかりません</td></tr>');
-        $('#paginationInfo').text('全 0 件');
+        $tbody.append('<tr><td colspan="10" class="text-center py-4 text-muted">' + escapeHtml(SES.i18n.t('document.list.empty', '条件に該当する文書が見つかりません')) + '</td></tr>');
+        $('#paginationInfo').text(SES.i18n.t('common.page.totalZero', '全 0 件'));
         $('#paginationNav').empty();
         return;
     }
@@ -57,8 +57,8 @@ function renderTable(pageData) {
         const typeBadge = '<span class="badge bg-body-secondary text-body border fw-normal text-nowrap">' + escapeHtml(doc.documentTypeName || doc.documentType) + '</span>';
         const statusBadge = getStatusBadge(doc.status);
         const holdBadge = doc.legalHoldFlag === 1
-            ? '<span class="status-badge status-warning text-nowrap"><i class="bi bi-shield-lock me-1"></i>Hold中</span>'
-            : '<span class="status-badge status-secondary text-nowrap">なし</span>';
+            ? '<span class="status-badge status-warning text-nowrap"><i class="bi bi-shield-lock me-1"></i>' + escapeHtml(SES.i18n.t('document.detail.holdActive', 'Hold中')) + '</span>'
+            : '<span class="status-badge status-secondary text-nowrap">' + escapeHtml(SES.i18n.t('document.detail.holdNone', 'なし')) + '</span>';
 
         const amountFormatted = doc.amount ? '¥' + Number(doc.amount).toLocaleString() : '-';
 
@@ -74,27 +74,27 @@ function renderTable(pageData) {
                 <td class="text-nowrap">${doc.transactionDate || '-'}</td>
                 <td class="text-end text-nowrap fw-bold">${amountFormatted}</td>
                 <td class="text-nowrap">${statusBadge}</td>
-                <td class="text-nowrap">${doc.retentionUntil || '<span class="text-muted small">未確定</span>'}</td>
+                <td class="text-nowrap">${doc.retentionUntil || '<span class="text-muted small">' + escapeHtml(SES.i18n.t('document.detail.retentionShort', '未確定')) + '</span>'}</td>
                 <td class="text-nowrap">${holdBadge}</td>
                 <td class="text-end text-nowrap">
-                    <a href="/document/detail/${doc.id}" class="btn btn-outline-primary btn-sm text-nowrap"><i class="bi bi-eye me-1"></i>詳細</a>
+                    <a href="/document/detail/${doc.id}" class="btn btn-outline-primary btn-sm text-nowrap"><i class="bi bi-eye me-1"></i>${escapeHtml(SES.i18n.t('common.detail', '詳細'))}</a>
                 </td>
             </tr>
         `;
         $tbody.append(tr);
     });
 
-    $('#paginationInfo').text(`全 ${pageData.total} 件 (${pageData.current} / ${pageData.pages} ページ)`);
+    $('#paginationInfo').text(SES.i18n.t('common.page.infoWithPages', [pageData.total, pageData.current, pageData.pages]));
     renderPagination(pageData);
 }
 
 function getStatusBadge(status) {
     switch (status) {
-        case 'DRAFT': return '<span class="status-badge status-info text-nowrap">下書き</span>';
-        case 'CONFIRMED': return '<span class="status-badge status-success text-nowrap">確定</span>';
-        case 'AMENDED': return '<span class="status-badge status-warning text-nowrap">訂正済</span>';
-        case 'CANCELLED': return '<span class="status-badge status-secondary text-nowrap">取消</span>';
-        case 'DISPOSED': return '<span class="status-badge status-danger text-nowrap">廃棄済</span>';
+        case 'DRAFT': return '<span class="status-badge status-info text-nowrap">' + escapeHtml(SES.i18n.t('document.statusBadge.draft', '下書き')) + '</span>';
+        case 'CONFIRMED': return '<span class="status-badge status-success text-nowrap">' + escapeHtml(SES.i18n.t('document.statusBadge.confirmed', '確定')) + '</span>';
+        case 'AMENDED': return '<span class="status-badge status-warning text-nowrap">' + escapeHtml(SES.i18n.t('document.statusBadge.amended', '訂正済')) + '</span>';
+        case 'CANCELLED': return '<span class="status-badge status-secondary text-nowrap">' + escapeHtml(SES.i18n.t('document.statusBadge.cancelled', '取消')) + '</span>';
+        case 'DISPOSED': return '<span class="status-badge status-danger text-nowrap">' + escapeHtml(SES.i18n.t('document.statusBadge.disposed', '廃棄済')) + '</span>';
         case 'ARCHIVED': return '<span class="status-badge status-secondary text-nowrap">' + escapeHtml(SES.i18n.t('document.status.archived', 'アーカイブ済')) + '</span>';
         default: return '<span class="status-badge status-secondary text-nowrap">' + escapeHtml(status || '-') + '</span>';
     }
@@ -109,7 +109,7 @@ function renderPagination(pageData) {
 
     // 前へ
     let prevDisabled = pageData.current === 1 ? 'disabled' : '';
-    $ul.append(`<li class="page-item ${prevDisabled}"><a class="page-link" href="#" onclick="loadDocuments(${pageData.current - 1}); return false;">前へ</a></li>`);
+    $ul.append(`<li class="page-item ${prevDisabled}"><a class="page-link" href="#" onclick="loadDocuments(${pageData.current - 1}); return false;">${escapeHtml(SES.i18n.t('common.page.prev', '前へ'))}</a></li>`);
 
     for (let i = 1; i <= pageData.pages; i++) {
         let active = i === pageData.current ? 'active' : '';
@@ -118,7 +118,7 @@ function renderPagination(pageData) {
 
     // 次へ
     let nextDisabled = pageData.current === pageData.pages ? 'disabled' : '';
-    $ul.append(`<li class="page-item ${nextDisabled}"><a class="page-link" href="#" onclick="loadDocuments(${pageData.current + 1}); return false;">次へ</a></li>`);
+    $ul.append(`<li class="page-item ${nextDisabled}"><a class="page-link" href="#" onclick="loadDocuments(${pageData.current + 1}); return false;">${escapeHtml(SES.i18n.t('common.page.next', '次へ'))}</a></li>`);
 
     $nav.append($ul);
 }
@@ -170,11 +170,11 @@ function loadDocumentDetail(id) {
             if (res.code === 200) {
                 renderDetail(res.data);
             } else {
-                SES.toast.error(res.message || '詳細データの取得に失敗しました');
+                SES.toast.error(res.message || SES.i18n.t('document.msg.detailFetchFailed', '詳細データの取得に失敗しました'));
             }
         },
         error: function () {
-            SES.toast.error('通信エラーが発生しました');
+            SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
         }
     });
 }
@@ -219,7 +219,7 @@ function sourceTypeLabel(sourceType) {
 }
 
 function renderDetail(doc) {
-    $('#docTitleHeader').text(doc.title || '文書詳細');
+    $('#docTitleHeader').text(doc.title || SES.i18n.t('document.detail.title', '文書詳細'));
     $('#detailDocId').text(doc.id);
     $('#detailDocType').html('<span class="badge bg-secondary">' + (doc.documentTypeName || doc.documentType) + '</span>');
     $('#detailDocNo').text(doc.documentNo || '-');
@@ -228,15 +228,16 @@ function renderDetail(doc) {
     $('#detailTransactionDate').text(doc.transactionDate || '-');
     $('#detailAmount').text(doc.amount ? '¥' + Number(doc.amount).toLocaleString() : '-');
     $('#detailStatus').html(getStatusBadge(doc.status));
-    $('#detailRetentionUntil').text(doc.retentionUntil || '未確定 (確定後に自動算出)');
-    $('#detailLegalHold').html(doc.legalHoldFlag === 1 ? '<span class="badge bg-warning text-dark"><i class="bi bi-shield-lock me-1"></i>Hold中</span>' : '<span class="badge bg-light text-dark">なし</span>');
+    $('#detailRetentionUntil').text(doc.retentionUntil || SES.i18n.t('document.detail.retentionUndecided', '未確定 (確定後に自動算出)'));
+    $('#detailLegalHold').html(doc.legalHoldFlag === 1 ? '<span class="badge bg-warning text-dark"><i class="bi bi-shield-lock me-1"></i>' + escapeHtml(SES.i18n.t('document.detail.holdActive', 'Hold中')) + '</span>' : '<span class="badge bg-light text-dark">' + escapeHtml(SES.i18n.t('document.detail.holdNone', 'なし')) + '</span>');
 
     // ボタンの状態制御
+    $('#toggleHoldBtn').attr('data-legal-hold', doc.legalHoldFlag === 1 ? '1' : '0');
     if (doc.legalHoldFlag === 1) {
-        $('#toggleHoldBtn').removeClass('btn-warning').addClass('btn-outline-warning').html('<i class="bi bi-shield-slash me-1"></i>法的Hold解除');
+        $('#toggleHoldBtn').removeClass('btn-warning').addClass('btn-outline-warning').html('<i class="bi bi-shield-slash me-1"></i>' + escapeHtml(SES.i18n.t('document.button.releaseLegalHold', '法的ホールド解除')));
         $('#requestDisposalBtn').prop('disabled', true);
     } else {
-        $('#toggleHoldBtn').removeClass('btn-outline-warning').addClass('btn-warning').html('<i class="bi bi-shield-lock me-1"></i>法的Hold設定');
+        $('#toggleHoldBtn').removeClass('btn-outline-warning').addClass('btn-warning').html('<i class="bi bi-shield-lock me-1"></i>' + escapeHtml(SES.i18n.t('document.button.legalHold', '法的ホールド設定')));
         $('#requestDisposalBtn').prop('disabled', doc.status === 'DISPOSED');
     }
 
@@ -262,7 +263,7 @@ function renderDetail(doc) {
             $vBody.append(tr);
         });
     } else {
-        $vBody.append('<tr><td colspan="7" class="text-center py-3 text-muted">版履歴がありません</td></tr>');
+        $vBody.append('<tr><td colspan="7" class="text-center py-3 text-muted">' + escapeHtml(SES.i18n.t('document.detail.noVersions', '版履歴がありません')) + '</td></tr>');
     }
 
     // 業務リンク
@@ -281,37 +282,40 @@ function renderDetail(doc) {
             </li>`);
         });
     } else {
-        $linkList.append('<li class="list-group-item text-muted small">紐付け情報がありません</li>');
+        $linkList.append('<li class="list-group-item text-muted small">' + escapeHtml(SES.i18n.t('document.detail.noLinks', '紐付けエンティティなし')) + '</li>');
     }
 }
 
 function toggleLegalHold() {
     const id = $('#documentId').val();
-    const isHold = $('#toggleHoldBtn').text().includes('設定');
-    const actionText = isHold ? '法的ホールドを設定' : '法的ホールドを解除';
+    // 現在Hold中でなければ設定、Hold中なら解除（文言でなく data 属性で判定する。#678）
+    const setHold = $('#toggleHoldBtn').attr('data-legal-hold') !== '1';
 
     Swal.fire({
-        title: actionText + 'しますか？',
-        text: isHold ? 'ホールド中の文書は保存期限が過ぎても自動廃棄されません。' : 'ホールドを解除します。',
+        title: setHold ? SES.i18n.t('document.legalHold.setConfirmTitle', '法的ホールドを設定しますか？')
+            : SES.i18n.t('document.legalHold.releaseConfirmTitle', '法的ホールドを解除しますか？'),
+        text: setHold ? SES.i18n.t('document.legalHold.setConfirmText', 'ホールド中の文書は保存期限が過ぎても自動廃棄されません。')
+            : SES.i18n.t('document.legalHold.releaseConfirmText', 'ホールドを解除します。'),
         icon: 'warning',
         showCancelButton: true,
-        confirmButtonText: '実行',
-        cancelButtonText: 'キャンセル'
+        confirmButtonText: SES.i18n.t('document.legalHold.execute', '実行'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
     }).then((result) => {
         if (result.isConfirmed) {
             $.ajax({
-                url: `/api/documents/${id}/legal-hold?hold=${isHold}&reason=画面操作`,
+                url: `/api/documents/${id}/legal-hold?hold=${setHold}&reason=画面操作`,
                 type: 'POST',
                 success: function (res) {
                     if (res.code === 200) {
-                        SES.toast.success(actionText + 'しました');
+                        SES.toast.success(setHold ? SES.i18n.t('document.legalHold.setDone', '法的ホールドを設定しました')
+                            : SES.i18n.t('document.legalHold.releaseDone', '法的ホールドを解除しました'));
                         loadDocumentDetail(id);
                     } else {
-                        SES.toast.error(res.message || '操作に失敗しました');
+                        SES.toast.error(res.message || SES.i18n.t('document.msg.operationFailed', '操作に失敗しました'));
                     }
                 },
                 error: function () {
-                    SES.toast.error('通信エラーが発生しました');
+                    SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
                 }
             });
         }
@@ -328,7 +332,7 @@ function submitDisposalRequest() {
     const id = $('#documentId').val();
     const reason = $('#disposalReason').val().trim();
     if (!reason) {
-        SES.toast.error('廃棄申請理由を入力してください');
+        SES.toast.error(SES.i18n.t('document.disposal.reasonRequired', '廃棄申請理由を入力してください'));
         return;
     }
 
@@ -338,14 +342,14 @@ function submitDisposalRequest() {
         success: function (res) {
             if (res.code === 200) {
                 bootstrap.Modal.getInstance(document.getElementById('disposalModal')).hide();
-                SES.toast.success('廃棄申請を送信しました');
+                SES.toast.success(SES.i18n.t('document.disposal.sent', '廃棄申請を送信しました'));
                 loadDocumentDetail(id);
             } else {
-                SES.toast.error(res.message || '申請送信に失敗しました');
+                SES.toast.error(res.message || SES.i18n.t('document.disposal.sendFailed', '申請送信に失敗しました'));
             }
         },
         error: function () {
-            SES.toast.error('通信エラーが発生しました');
+            SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
         }
     });
 }

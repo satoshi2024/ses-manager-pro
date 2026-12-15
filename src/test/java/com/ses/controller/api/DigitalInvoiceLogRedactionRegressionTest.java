@@ -313,7 +313,7 @@ class DigitalInvoiceLogRedactionRegressionTest {
         String correlationId = "corr-dispatch-e2e";
         MvcResult result = mockMvc.perform(post("/api/digital-invoices/dispatch/" + invoice.getId())
                         .header("X-Correlation-ID", correlationId).with(csrf()))
-                .andExpect(status().isOk())
+                .andExpect(status().isInternalServerError()) // #668: 業務例外の実status（従来は200+code500）
                 .andExpect(header().string("X-Correlation-ID", correlationId))
                 .andReturn();
 
@@ -354,7 +354,7 @@ class DigitalInvoiceLogRedactionRegressionTest {
                 .when(digitalInvoiceService).cancelInvoice(di.getId());
 
         MvcResult result = mockMvc.perform(post("/api/digital-invoices/" + di.getId() + "/cancel").with(csrf()))
-                .andExpect(status().isOk())
+                .andExpect(status().isInternalServerError()) // #668: 業務例外の実status（従来は200+code500）
                 .andReturn();
 
         String responseJson = result.getResponse().getContentAsString();

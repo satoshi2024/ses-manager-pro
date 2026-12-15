@@ -103,6 +103,25 @@ public final class SafeErrorPolicy {
             java.util.stream.Stream.of(RECEIPT_EXTENSIONS_LABEL))
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
+    /**
+     * 取込CSVの形式エラー（#672）。差し込み値は {@code ImportCsvErrorMessages} が作る
+     * 列名・行番号・列数だけだが、列名は利用者のファイル由来なのでkey別に形を限る。
+     * 行番号・列数のkeyは数字だけ、列名のkeyは64文字以内の文字・数字・一般的な見出し記号
+     * だけを通す（日本語の見出しは通し、{@code @} を含むメール形式・8桁以上の数字列
+     * （電話・口座番号の類）・制御文字・長すぎる値は「入力値」に倒す）。
+     * 列名は parser 側でも制御文字除去・64文字切り詰め済みで、ここは最後の防線。
+     */
+    private static final Set<String> IMPORT_CSV_NUMBER_ARG_KEYS = Set.of(
+            "error.import.csv.columnCountMismatch", "error.import.csv.structure",
+            "error.import.mappingHeaderMismatch");
+    private static final Set<String> IMPORT_CSV_HEADER_ARG_KEYS = Set.of(
+            "error.import.csv.unknownHeader", "error.import.csv.missingRequiredHeader",
+            "error.import.csv.duplicateHeader");
+    private static final Pattern IMPORT_CSV_NUMBER = Pattern.compile("[0-9]{1,10}");
+    private static final Pattern IMPORT_CSV_HEADER =
+            Pattern.compile("[\\p{L}\\p{N}\\p{M}_.:\\-/()（）・ ]{1,64}");
+    private static final Pattern LONG_DIGIT_RUN = Pattern.compile(".*[0-9]{8,}.*", Pattern.DOTALL);
+
     private static Set<String> loadAllowedMessageKeys() {
         Set<String> keys = new HashSet<>(Set.of(
             "error.accessDenied", "error.invoice.acceptFailed", "error.invoice.cancelFailed",
@@ -358,6 +377,13 @@ public final class SafeErrorPolicy {
             } else if (configArgs && arg instanceof String value && CONFIG_ARG_VALUE.matcher(value).matches()) {
                 result[i] = value;
             } else if (extensionArgs && arg instanceof String value && KNOWN_EXTENSION_LABELS.contains(value)) {
+                result[i] = value;
+            } else if (messageKey != null && IMPORT_CSV_NUMBER_ARG_KEYS.contains(messageKey)
+                    && arg instanceof String value && IMPORT_CSV_NUMBER.matcher(value).matches()) {
+                result[i] = value;
+            } else if (messageKey != null && IMPORT_CSV_HEADER_ARG_KEYS.contains(messageKey)
+                    && arg instanceof String value && IMPORT_CSV_HEADER.matcher(value).matches()
+                    && !LONG_DIGIT_RUN.matcher(value).matches()) {
                 result[i] = value;
             } else {
                 result[i] = "入力値";

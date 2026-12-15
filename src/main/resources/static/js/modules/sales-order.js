@@ -254,7 +254,7 @@ function loadSalesOrders(page) {
                 <td class="text-end text-nowrap">${r.totalAmountSnapshot ? Number(r.totalAmountSnapshot).toLocaleString() : '-'}</td>
                 <td class="text-nowrap">${statusBadge(r.status)}</td>
                 <td class="text-end text-nowrap">
-                    <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap btn-open-detail" data-id="${r.id}">詳細</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap btn-open-detail" data-id="${r.id}">${SES.escapeHtml(SES.i18n.t('common.detail', '詳細'))}</button>
                 </td>
             `;
             tr.querySelector('.btn-open-detail').addEventListener('click', () => openSalesOrderDetail(r.id));

@@ -61,7 +61,7 @@ class WebhookNotifierLogRedactionTest {
         n.setTitle("SENSITIVE_TITLE_SHOULD_NOT_LOG");
         n.setMessage("body");
 
-        WebhookNotifier notifier = new WebhookNotifier(config, rest, guard);
+        WebhookNotifier notifier = new WebhookNotifier(config, rest, guard, new org.springframework.context.support.StaticMessageSource());
         assertThat(notifier.notifyNow(n)).isFalse();
 
         String logs = appender.list.stream()

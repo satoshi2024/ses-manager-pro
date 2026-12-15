@@ -116,4 +116,62 @@ class ApprovalUiContractTest {
     private String read(String path) throws Exception {
         return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
     }
+
+    /** #667: 英語表示でも対象種別・差分・履歴・ルートのステップ／責任者／見出しが日本語固定にならない。 */
+    @Test
+    void 承認画面の表示名は文言keyで引く() throws Exception {
+        String js = read("static/js/modules/approval.js");
+        String routes = read("static/js/modules/approval-routes.js");
+        String html = read("templates/approval/routes.html");
+        assertThat(js).contains("approval.targetType.MONTHLY_CLOSING", "approval.targetType.BP_BANK_ACCOUNT",
+                "approval.diffValue.CLOSED", "approval.historyAction.withdraw", "approval.diff.changed",
+                "approval.history.step", "approval.history.actor", "approval.history.delegatedFrom");
+        assertThat(js).doesNotContain("APPROVAL_TARGET_LABELS", "APPROVAL_DIFF_VALUE_LABELS",
+                "APPROVAL_ACTION_LABELS", ">変更</span>", "'ステップ '", "'担当者: '");
+        assertThat(routes).contains("approval.approverType.ORGANIZATION_MANAGER",
+                "approval.approverType.FINANCE_MANAGER", "approval.routes.stepLabel",
+                "approval.routes.responsibilitiesEmpty", "routeApproverValueLabel(s)",
+                "approvalRoleLabel(r.applicantRoleCondition)");
+        assertThat(routes).doesNotContain("'ステップ' +", ">削除</button>", "toast.success('責任者割当てを登録しました')");
+        assertThat(html).contains("#{approval.routes.tools}", "#{approval.routes.listTitle}",
+                "#{approval.routes.listSubtitle}", "#{approval.routes.responsibilitySection}",
+                "#{approval.routes.responsibilityType}", "#{approval.routes.type}",
+                "#{approval.routes.user}", "#{approval.routes.period}", "#{approval.routes.targetRoute}",
+                "#{approval.approverType.FINANCE_MANAGER}");
+        assertThat(html).doesNotContain("<h2 class=\"h5 mb-0\">承認ルート一覧</h2>",
+                "<h2 class=\"h5 mb-0\">承認責任者の割当て</h2>", "<label class=\"form-label\">対象ルート</label>");
+
+        // 画面が引く表示名keyは4言語すべてにあり、英語は日本語のままになっていない
+        java.util.Set<String> keys = new java.util.TreeSet<>();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("'(approval\\.(?:targetType|diffValue|historyAction|approverType)\\.[A-Za-z_]+)'")
+                .matcher(js + routes);
+        while (matcher.find()) {
+            keys.add(matcher.group(1));
+        }
+        keys.addAll(java.util.List.of("approval.diff.changed", "approval.history.step",
+                "approval.history.actor", "approval.history.delegate", "approval.history.delegatedFrom",
+                "approval.routes.tools", "approval.routes.listTitle", "approval.routes.listSubtitle",
+                "approval.routes.stepLabel", "approval.routes.responsibilitiesEmpty",
+                "approval.routes.responsibilitySaved", "approval.requestTypeVariant.contractCancel",
+                "approval.diffLabel.contractStatus", "approval.diffLabel.leaveType"));
+        assertThat(keys).hasSizeGreaterThan(40);
+        java.util.Map<String, java.util.Properties> bundles = new java.util.LinkedHashMap<>();
+        for (String bundle : java.util.List.of("messages", "messages_en", "messages_ko", "messages_zh_CN")) {
+            java.util.Properties properties = new java.util.Properties();
+            try (var reader = new java.io.InputStreamReader(
+                    getClass().getResourceAsStream("/" + bundle + ".properties"),
+                    java.nio.charset.StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
+            bundles.put(bundle, properties);
+            for (String key : keys) {
+                assertThat(properties.getProperty(key)).as(bundle + ": " + key).isNotBlank();
+            }
+        }
+        for (String key : keys) {
+            assertThat(bundles.get("messages_en").getProperty(key))
+                    .as(key).doesNotMatch(".*[\\u3040-\\u30ff\\u4e00-\\u9fff].*");
+        }
+    }
 }

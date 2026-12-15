@@ -12,6 +12,7 @@ const source = fs.readFileSync(
     path.join(ROOT, 'src/main/resources/static/js/modules/document.js'), 'utf8');
 
 const appended = {};
+const attributes = {};
 function element(selector) {
     return {
         length: 0,
@@ -22,7 +23,15 @@ function element(selector) {
         append(html) { (appended[selector] = appended[selector] || []).push(html); return this; },
         removeClass() { return this; },
         addClass() { return this; },
-        prop() { return this; }
+        prop() { return this; },
+        // #678: 法的Holdの状態はボタン文言でなく data 属性で持つ。jQuery と同じく
+        // 値があれば設定して連鎖し、無ければ保持した値を返す。
+        attr(name, value) {
+            const attrs = (attributes[selector] = attributes[selector] || {});
+            if (value === undefined) return attrs[name];
+            attrs[name] = value;
+            return this;
+        }
     };
 }
 const sandbox = {
@@ -77,5 +86,8 @@ assert.ok(!linkHtml.includes('EXPENSE_REQUEST'), '経費申請の内部コード
 const versionHtml = (appended['#versionTableBody'] || []).join('\n');
 assert.ok(versionHtml.includes('システム発行'), versionHtml);
 assert.ok(!versionHtml.includes('GENERATED'), versionHtml);
+
+assert.strictEqual((attributes['#toggleHoldBtn'] || {})['data-legal-hold'], '0',
+    '法的Holdでない文書は data-legal-hold=0 で描画されること');
 
 console.log('issue312 document detail labels: OK');

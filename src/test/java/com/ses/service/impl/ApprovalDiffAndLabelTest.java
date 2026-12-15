@@ -546,6 +546,12 @@ class ApprovalDiffAndLabelTest {
 
     private com.ses.dto.approval.ApprovalRequestView detail(String requestType, String targetType,
                                                             String payload, String diff) throws Exception {
+        return detail(requestType, targetType, payload, diff, false);
+    }
+
+    private com.ses.dto.approval.ApprovalRequestView detail(String requestType, String targetType,
+                                                            String payload, String diff,
+                                                            boolean localized) throws Exception {
         ApprovalRequestMapper requestMapper = mock(ApprovalRequestMapper.class);
         ApprovalActionMapper actionMapper = mock(ApprovalActionMapper.class);
         when(actionMapper.selectList(any())).thenReturn(List.of());
@@ -562,6 +568,47 @@ class ApprovalDiffAndLabelTest {
         when(delegationMapper.selectList(any())).thenReturn(List.of());
         ApprovalViewServiceImpl service = new ApprovalViewServiceImpl(requestMapper, actionMapper,
                 delegationMapper, objectMapper, mock(AuthorizationService.class));
+        if (localized) {
+            org.springframework.context.support.ResourceBundleMessageSource messages =
+                    new org.springframework.context.support.ResourceBundleMessageSource();
+            messages.setBasename("messages");
+            messages.setDefaultEncoding("UTF-8");
+            messages.setFallbackToSystemLocale(false);
+            messages.setUseCodeAsDefaultMessage(true);
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "messageSource", messages);
+        }
         return service.detail(1L, 10L, "営業", mock(Authentication.class));
+    }
+
+    /** #667: 申請種別と差分ラベルは閲覧者の言語で出す（保存済みの日本語ラベル・ラベル無しのfieldも）。 */
+    @Test
+    void 英語表示では申請種別と差分ラベルが英語になる() throws Exception {
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+        try {
+            var contract = detail("contract.status", "CONTRACT", "{\"status\":\"解約\"}",
+                    "{\"status\":{\"label\":\"契約状態\",\"before\":\"稼動中\",\"after\":\"解約\"},"
+                            + "\"cancelDate\":{\"label\":\"解約日\",\"before\":\"\",\"after\":\"2027-01-31\"}}",
+                    true);
+            assertThat(contract.requestTypeLabel()).isEqualTo("Contract cancellation");
+            assertThat(diff(contract.diff(), "status").label()).isEqualTo("Contract status");
+            assertThat(diff(contract.diff(), "cancelDate").label()).isEqualTo("Cancellation date");
+
+            assertThat(detail("expense.request", "EXPENSE_REQUEST", "{}", "{}", true).requestTypeLabel())
+                    .isEqualTo("Expense request");
+            assertThat(detail("closing.confirm", "MONTHLY_CLOSING", "{}", "{}", true).requestTypeLabel())
+                    .isEqualTo("Monthly closing confirmation");
+            assertThat(detail("bp_payment.confirm", "BP_PAYMENT", "{\"status\":\"未払\"}", "{}", true)
+                    .requestTypeLabel()).isEqualTo("BP payment returned to unpaid");
+            // 未知種別は設定確認のためコードを残し、key名そのものは出さない
+            assertThat(detail("future.type", "CONTRACT", "{}", "{}", true).requestTypeLabel())
+                    .isEqualTo("Request type (code: future.type)");
+            // ラベル無しで保存される休暇の差分も項目名になる
+            var leave = detail("leave.request", "LEAVE_REQUEST", "{}",
+                    "{\"leaveType\":\"有給\",\"requestedMinutes\":480}", true);
+            assertThat(diff(leave.diff(), "leaveType").label()).isEqualTo("Leave type");
+            assertThat(diff(leave.diff(), "requestedMinutes").label()).isEqualTo("Requested minutes");
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+        }
     }
 }

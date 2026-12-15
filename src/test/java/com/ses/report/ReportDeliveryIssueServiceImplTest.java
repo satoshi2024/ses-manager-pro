@@ -59,7 +59,7 @@ class ReportDeliveryIssueServiceImplTest {
     void duplicate通知は受信者suffix付きdedupeから既存outboxへ収束する() {
         ReportRun run = run();
         ReportRecipientPreview recipient = recipient();
-        when(bridge.publish(2L, "MANAGEMENT_REPORT", "月次管理レポート", "snapshotを確認できます（ダウンロード時に再認証が必要です）。",
+        when(bridge.publish(2L, "MANAGEMENT_REPORT", "月次管理レポート", "[\"notification.msg.MANAGEMENT_REPORT\"]",
                 "/api/management-reports/deliveries/7/download", "REPORT:10:2:a1", "management-report"))
                 .thenReturn(null);
         NotificationOutbox existing = new NotificationOutbox();

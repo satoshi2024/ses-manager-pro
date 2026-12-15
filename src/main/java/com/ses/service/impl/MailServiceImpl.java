@@ -120,6 +120,10 @@ public class MailServiceImpl implements MailService {
     @Override
     public MailDispatchResult send(String to, String subject, String body, Long invoiceId,
                                    Long contactId, Long opportunityId) {
+        // recipientはNOT NULL。宛先なしを制約違反（500）にせず業務エラーで返す（#668）。
+        if (!StringUtils.hasText(to)) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.mail.recipientRequired");
+        }
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         MailDelivery delivery = new MailDelivery();
         delivery.setRecipient(to);

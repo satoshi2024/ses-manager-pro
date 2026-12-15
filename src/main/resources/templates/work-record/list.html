@@ -2,6 +2,33 @@
 <html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" xmlns:sec="http://www.thymeleaf.org/extras/spring-security" layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{workRecord.title}">勤怠・実績</title>
+    <th:block layout:fragment="page-css">
+        <style>
+            /* #666: 1440px表示のコンテンツ幅1130pxへ全列を収める。列幅の合計は
+               200+126+90+100+96+96+88+94+214=1104pxで、1130px以下。
+               table-layout: fixed により他列の内容に押されて実績欄が潰れることもない。
+               それより狭い画面では table-responsive の横スクロールで列幅を保つ。 */
+            .work-record-grid {
+                table-layout: fixed;
+                min-width: 1104px;
+            }
+            .work-record-grid > :not(caption) > * > * {
+                padding-left: 6px;
+                padding-right: 6px;
+            }
+            .work-record-grid .actual-hours-input { min-width: 88px; }
+            .work-record-grid .remarks-input { min-width: 80px; }
+            .work-record-grid .font-monospace { font-size: 0.82rem; }
+            .work-record-grid tbody td:nth-child(5),
+            .work-record-grid tbody td:nth-child(6) { font-size: 0.85rem; }
+            .work-record-grid .status-badge { text-align: center; }
+            .work-record-grid th { white-space: normal; }
+            .work-record-grid .btn {
+                padding: 0.2rem 0.35rem;
+                font-size: 0.78rem;
+            }
+        </style>
+    </th:block>
 </head>
 <body>
 
@@ -35,11 +62,11 @@
                     <label class="form-label text-muted small mb-1" th:text="#{workRecord.table.status}">ステータス</label>
                     <select class="form-select form-select-sm bg-secondary text-white border-dark" id="workRecordStatus">
                         <option value="" th:text="#{common.all}">すべて</option>
-                        <option value="未入力">未入力</option>
-                        <option value="入力中">入力中</option>
-                        <option value="提出済">提出済</option>
-                        <option value="確定">確定</option>
-                        <option value="差戻し">差戻し</option>
+                        <option value="未入力" th:text="#{workRecord.status.未入力}">未入力</option>
+                        <option value="入力中" th:text="#{workRecord.status.入力中}">入力中</option>
+                        <option value="提出済" th:text="#{workRecord.status.提出済}">提出済</option>
+                        <option value="確定" th:text="#{workRecord.status.確定}">確定</option>
+                        <option value="差戻し" th:text="#{workRecord.status.差戻し}">差戻し</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -82,18 +109,29 @@
     <div class="card bg-card border-dark shadow-sm mb-3">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0 align-middle">
+                <table class="table table-dark table-hover table-striped mb-0 align-middle work-record-grid">
+                    <colgroup>
+                        <col style="width: 200px;">
+                        <col style="width: 126px;">
+                        <col style="width: 90px;">
+                        <col style="width: 100px;">
+                        <col style="width: 96px;">
+                        <col style="width: 96px;">
+                        <col style="width: 88px;">
+                        <col style="width: 94px;">
+                        <col style="width: 214px;">
+                    </colgroup>
                     <thead class="table-secondary border-dark">
-                        <tr class="text-nowrap">
+                        <tr>
                             <th class="px-4 py-3 text-muted small text-uppercase" style="min-width: 200px;" th:text="#{workRecord.table.engineerProject}">要員・案件</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.contractNo}">契約番号</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.settlementRange}">精算幅</th>
-                            <th class="py-3 text-muted small text-uppercase" style="width: 120px;" th:text="#{workRecord.table.actualHours}">実績(h)</th>
+                            <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.actualHours}">実績(h)</th>
                             <th class="py-3 text-end text-muted small text-uppercase" th:text="#{workRecord.table.billingAmount}">請求額(円)</th>
                             <th class="py-3 text-end text-muted small text-uppercase" th:text="#{workRecord.table.paymentAmount}">支払額(円)</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.status}">ステータス</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.remarks}">備考</th>
-                            <th class="px-4 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
+                            <th class="py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
                         </tr>
                     </thead>
                     <tbody class="border-top-0" id="work-record-table-body">
@@ -109,9 +147,9 @@
         <div class="text-muted small" id="work-record-page-info"></div>
         <div class="d-flex align-items-center gap-2">
             <select class="form-select form-select-sm" id="work-record-page-size" style="width: auto;" onchange="changeWorkRecordPageSize(this.value)">
-                <option value="20">20件</option>
-                <option value="50" selected>50件</option>
-                <option value="100">100件</option>
+                <option value="20" th:text="#{common.page.sizeOption(20)}">20件</option>
+                <option value="50" selected th:text="#{common.page.sizeOption(50)}">50件</option>
+                <option value="100" th:text="#{common.page.sizeOption(100)}">100件</option>
             </select>
             <nav aria-label="Page navigation">
                 <ul class="pagination pagination-sm mb-0" id="work-record-pagination"></ul>

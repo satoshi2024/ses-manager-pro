@@ -410,6 +410,55 @@ function loadRoleMenus() {
     });
 }
 
+// m_menu.menu_name は日本語固定のため、menu_key からサイドバーと同じ文言キーへ変換する（#676）。
+// 未知のメニューはDBの名称をそのまま出す（追加時にここへ1行足す）。
+const ROLE_MENU_LABEL_KEYS = {
+    'acceptance': 'menu.acceptance', 'accounting-integration': 'menu.accounting',
+    'ai': 'menu.ai', 'ai-evaluation': 'menu.ai.evaluation',
+    'analytics': 'menu.analytics', 'approval': 'menu.approval',
+    'asset-management': 'menu.asset.management', 'audit-log': 'menu.auditLog',
+    'batch-operations': 'menu.batchOperations', 'bp-availability': 'menu.bpAvailability',
+    'bp-availability-ingestion': 'menu.bpAvailabilityIngestion', 'bp-company': 'menu.bpCompany',
+    'candidate': 'menu.candidate', 'certification-learning-skill-gap': 'certGap.title',
+    'compliance': 'menu.compliance', 'compliance-gate': 'compliance.gate.title',
+    'contract': 'menu.contract', 'contract-document': 'menu.contractDocument',
+    'crm-lead': 'menu.crm.lead', 'crm-opportunity': 'menu.crm.opportunity',
+    'customer': 'menu.customer', 'customer-success': 'menu.customerSuccess',
+    'dashboard': 'menu.dashboard', 'digital-invoice': 'menu.digitalInvoice',
+    'document-archive': 'menu.documentArchive', 'email': 'menu.email.template',
+    'engineer': 'menu.engineer', 'engineerChangeRequests': 'menu.engineerChangeRequests',
+    'expenseManagement': 'menu.expenseManagement', 'feature-enablement': 'menu.featureEnablement',
+    'file-quarantine': 'menu.fileQuarantine', 'import-center': 'menu.importCenter',
+    'inbound-invoice': 'menu.inboundInvoice', 'invoice': 'menu.invoice',
+    'leaveManagement': 'menu.leaveManagement', 'lifecycle': 'menu.lifecycle',
+    'management-accounting': 'menu.management.accounting', 'management-copilot': 'menu.management.copilot',
+    'management-report': 'menu.managementReport', 'monthly-closing': 'menu.monthlyClosing',
+    'my-assets': 'menu.myAssetsAccounts', 'my-timesheet': 'menu.myTimesheet',
+    'myCertificationLearningGap': 'myCertGap.title', 'myDashboard': 'menu.myDashboard',
+    'myExpenses': 'menu.myExpenses', 'myLeave': 'menu.myLeave',
+    'myLifecycle': 'menu.myLifecycle', 'myOneOnOnes': 'menu.myOneOnOnes',
+    'myPayroll': 'menu.myPayroll', 'myProfile': 'menu.myProfile',
+    'mySurveys': 'menu.mySurveys', 'oneOnOneManagement': 'menu.oneOnOneManagement',
+    'organization': 'menu.organization', 'payroll': 'menu.payroll',
+    'portal-admin': 'portalAdmin.title', 'privacy-dsar': 'menu.privacyDsar',
+    'privacy-retention': 'menu.privacyHolds', 'project': 'menu.project',
+    'project-ingestion': 'menu.projectIngestion', 'proposal': 'menu.proposal',
+    'quotation': 'menu.quotation', 'reconciliation': 'menu.reconciliation',
+    'resume-ingestion': 'menu.resumeIngestion', 'sales-order': 'menu.salesOrder',
+    'sales-performance': 'menu.salesPerformance', 'saved-views': 'productivity.savedview.title',
+    'search': 'menu.globalSearch', 'service-desk': 'menu.serviceDesk',
+    'skill-tag': 'menu.skill', 'surveyManagement': 'menu.surveyManagement',
+    'system-config': 'menu.system.config', 'tasks': 'productivity.task.title',
+    'todo': 'menu.todo', 'user': 'menu.user',
+    'work-calendar': 'menu.workCalendar', 'work-record': 'menu.workRecord'
+};
+
+function roleMenuLabel(menu) {
+    const fallback = (menu.menuName || '').replace(/稼動/g, '稼働');
+    const key = ROLE_MENU_LABEL_KEYS[menu.menuKey];
+    return key ? SES.i18n.t(key, fallback) : fallback;
+}
+
 function renderRoleMenuCheckboxes(allowedKeys) {
     const container = $('#role-menu-checkboxes');
     container.empty();
@@ -419,7 +468,7 @@ function renderRoleMenuCheckboxes(allowedKeys) {
         container.append(`
             <div class="form-check form-switch">
                 <input class="form-check-input role-menu-checkbox" type="checkbox" role="switch" id="menu-${menu.id}" value="${menu.id}" ${checked}>
-                <label class="form-check-label text-light" for="menu-${menu.id}">${SES.escapeHtml((menu.menuName || '').replace(/稼動/g, '稼働'))}</label>
+                <label class="form-check-label text-light" for="menu-${menu.id}">${SES.escapeHtml(roleMenuLabel(menu))}</label>
             </div>
         `);
     });

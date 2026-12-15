@@ -6,50 +6,39 @@ $(function () {
 
     let currentPage = 1;
     const pageSize = 10;
+    // 内部コードは画面に出さず表示名で表示する（#297/#685）。
     const CATEGORY_LABELS = {
-        PC: 'PC',
-        MONITOR: 'ディスプレイ',
-        SMARTPHONE: 'スマートフォン',
-        TABLET: 'タブレット',
-        SECURITY_KEY: 'セキュリティキー',
-        OTHER: 'その他'
+        PC: SES.i18n.t('asset.category.PC'), MONITOR: SES.i18n.t('asset.category.MONITOR'),
+        SMARTPHONE: SES.i18n.t('asset.category.SMARTPHONE'), TABLET: SES.i18n.t('asset.category.TABLET'),
+        SECURITY_KEY: SES.i18n.t('asset.category.SECURITY_KEY'), OTHER: SES.i18n.t('asset.category.OTHER')
     };
-    // 内部コードは画面に出さず日本語ラベルで表示する（#297）。
     const STATUS_LABELS = {
-        IN_STOCK: '保管中 (貸出可)',
-        ASSIGNED: '貸与中',
-        UNDER_MAINTENANCE: '修理/保守中',
-        LOST: '紛失',
-        DISPOSED: '廃棄済',
-        RESERVED: '予約済'
+        IN_STOCK: SES.i18n.t('asset.status.IN_STOCK'), ASSIGNED: SES.i18n.t('asset.status.ASSIGNED'),
+        UNDER_MAINTENANCE: SES.i18n.t('asset.status.UNDER_MAINTENANCE'), LOST: SES.i18n.t('asset.status.LOST'),
+        DISPOSED: SES.i18n.t('asset.status.DISPOSED'), RESERVED: SES.i18n.t('asset.status.RESERVED')
     };
     const EVENT_TYPE_LABELS = {
-        CREATED: '登録',
-        UPDATED: '情報更新',
-        ASSIGNED: '貸与',
-        RETURNED: '返却',
-        TRANSFERRED: '移管',
-        STATUS_CHANGED: '状態変更',
-        REPAIRED: '修理完了',
-        RESERVATION_CANCELLED: '予約取消',
-        REPORTED_LOST: '紛失報告',
-        LOST_INCIDENT_UPDATED: '紛失対応更新',
-        REMOTE_WIPED: '遠隔消去',
-        DISPOSED: '廃棄',
-        WAIVED: '返却免除',
-        INVENTORIED: '棚卸し'
+        CREATED: SES.i18n.t('asset.event.CREATED'), UPDATED: SES.i18n.t('asset.event.UPDATED'),
+        ASSIGNED: SES.i18n.t('asset.event.ASSIGNED'), RETURNED: SES.i18n.t('asset.event.RETURNED'),
+        TRANSFERRED: SES.i18n.t('asset.event.TRANSFERRED'), STATUS_CHANGED: SES.i18n.t('asset.event.STATUS_CHANGED'),
+        REPAIRED: SES.i18n.t('asset.event.REPAIRED'), RESERVATION_CANCELLED: SES.i18n.t('asset.event.RESERVATION_CANCELLED'),
+        REPORTED_LOST: SES.i18n.t('asset.event.REPORTED_LOST'), LOST_INCIDENT_UPDATED: SES.i18n.t('asset.event.LOST_INCIDENT_UPDATED'),
+        REMOTE_WIPED: SES.i18n.t('asset.event.REMOTE_WIPED'), DISPOSED: SES.i18n.t('asset.event.DISPOSED'),
+        WAIVED: SES.i18n.t('asset.event.WAIVED'), INVENTORIED: SES.i18n.t('asset.event.INVENTORIED')
     };
     const ASSIGNMENT_STATUS_LABELS = {
-        ACTIVE: '貸与中',
-        RETURNED: '返却済',
-        OVERDUE: '返却期限超過',
-        WAIVED: '免除済'
+        ACTIVE: SES.i18n.t('asset.assignmentStatus.ACTIVE'), RETURNED: SES.i18n.t('asset.assignmentStatus.RETURNED'),
+        OVERDUE: SES.i18n.t('asset.assignmentStatus.OVERDUE'), WAIVED: SES.i18n.t('asset.assignmentStatus.WAIVED')
     };
-    const ASSIGNEE_TYPE_LABELS = { ENGINEER: '要員', USER: '社内ユーザー' };
+    const ASSIGNEE_TYPE_LABELS = {
+        ENGINEER: SES.i18n.t('asset.assigneeType.engineer', '要員'),
+        USER: SES.i18n.t('asset.assigneeType.user', '社内ユーザー')
+    };
+    const ASSET_OTHER = SES.i18n.t('asset.other', 'その他');
     function statusLabel(status) {
         if (!status) return '-';
         // 未知の内部コードをそのまま出さず、フォールバック文言にする。
-        return STATUS_LABELS[status] || 'その他';
+        return STATUS_LABELS[status] || ASSET_OTHER;
     }
     // 履歴要約に残る内部コード（貸与先 ENGINEER#123・状態 IN_STOCK -> ASSIGNED 等）を
     // 表示名へ置き換える。名称解決できない旧イベントも内部コードのまま出さない。
@@ -67,8 +56,9 @@ $(function () {
         return summary;
     }
     function assigneeLabel(type, name) {
-        const typeText = ASSIGNEE_TYPE_LABELS[type] || '貸与先';
-        return name ? `${name}（${typeText}）` : `${typeText}（名称不明）`;
+        const typeText = ASSIGNEE_TYPE_LABELS[type] || SES.i18n.t('asset.history.assignee', '貸与先');
+        return name ? SES.i18n.t('asset.assigneeWithType', [name, typeText])
+            : SES.i18n.t('asset.assigneeUnknown', [typeText]);
     }
     let assetModal = null;
     let assignModal = null;
@@ -109,7 +99,7 @@ $(function () {
         $('#assetForm')[0].reset();
         $('#assetId').val('');
         $('#inputAssetTag').prop('readonly', false);
-        $('#assetModalTitle').text('資産新規登録');
+        $('#assetModalTitle').text(SES.i18n.t('asset.new', '資産新規登録'));
         assetModal.show();
     });
 
@@ -142,14 +132,14 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     assetModal.hide();
-                    SES.toast.success(isEdit ? '資産情報を更新しました。' : '資産を登録しました。');
+                    SES.toast.success(isEdit ? SES.i18n.t('asset.msg.updated', '資産情報を更新しました。') : SES.i18n.t('asset.msg.created', '資産を登録しました。'));
                     loadAssets(currentPage);
                 } else {
-                    SES.toast.error(res.message || '保存に失敗しました。');
+                    SES.toast.error(res.message || SES.i18n.t('asset.msg.saveFailed', '保存に失敗しました。'));
                 }
             },
             error: function (xhr) {
-                const msg = xhr.responseJSON ? xhr.responseJSON.message : 'エラーが発生しました。';
+                const msg = xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。');
                 SES.toast.error(msg);
             }
         });
@@ -176,14 +166,14 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     assignModal.hide();
-                    SES.toast.success('資産を貸与しました。');
+                    SES.toast.success(SES.i18n.t('asset.msg.assigned', '資産を貸与しました。'));
                     loadAssets(currentPage);
                 } else {
-                    SES.toast.error(res.message || '貸与に失敗しました。');
+                    SES.toast.error(res.message || SES.i18n.t('asset.msg.assignFailed', '貸与に失敗しました。'));
                 }
             },
             error: function (xhr) {
-                const msg = xhr.responseJSON ? xhr.responseJSON.message : '貸与エラーが発生しました。';
+                const msg = xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.assignError', '貸与エラーが発生しました。');
                 SES.toast.error(msg);
             }
         });
@@ -207,14 +197,14 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     returnModal.hide();
-                    SES.toast.success('資産の返却を確認しました。');
+                    SES.toast.success(SES.i18n.t('asset.msg.returned', '資産の返却を確認しました。'));
                     loadAssets(currentPage);
                 } else {
-                    SES.toast.error(res.message || '返却処理に失敗しました。');
+                    SES.toast.error(res.message || SES.i18n.t('asset.msg.returnFailed', '返却処理に失敗しました。'));
                 }
             },
             error: function (xhr) {
-                const msg = xhr.responseJSON ? xhr.responseJSON.message : '返却処理エラーが発生しました。';
+                const msg = xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.returnError', '返却処理エラーが発生しました。');
                 SES.toast.error(msg);
             }
         });
@@ -249,7 +239,7 @@ $(function () {
         tbody.empty();
 
         if (!records || records.length === 0) {
-            tbody.append('<tr><td colspan="8" class="text-center py-4 text-muted">該当する資産がありません</td></tr>');
+            tbody.append('<tr><td colspan="8" class="text-center py-4 text-muted">' + escapeHtml(SES.i18n.t('asset.empty', '該当する資産がありません')) + '</td></tr>');
             return;
         }
 
@@ -268,15 +258,15 @@ $(function () {
                     <td>${escapeHtml(a.location || '-')}</td>
                     <td class="small">
                         <div>${a.purchaseDate || '-'}</div>
-                        <div class="text-muted">${a.purchasePrice ? Number(a.purchasePrice).toLocaleString() + ' 円' : '-'}</div>
+                        <div class="text-muted">${a.purchasePrice ? escapeHtml(SES.i18n.t('asset.priceYen', [Number(a.purchasePrice).toLocaleString()])) : '-'}</div>
                     </td>
                     <td class="text-end text-nowrap">
                         <div class="btn-group btn-group-sm text-nowrap">
-                            ${a.status === 'IN_STOCK' ? `<button class="btn btn-outline-primary btn-sm text-nowrap btn-assign" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}" data-name="${escapeHtml(a.assetName)}">貸与</button>` : ''}
-                            ${a.status === 'ASSIGNED' ? `<button class="btn btn-outline-success btn-sm text-nowrap btn-return-open" data-id="${a.id}">返却</button>` : ''}
-                            <button class="btn btn-outline-secondary btn-sm text-nowrap btn-edit" data-id="${a.id}">編集</button>
-                            <button class="btn btn-outline-info btn-sm text-nowrap btn-history" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">履歴</button>
-                            ${a.status !== 'DISPOSED' && a.status !== 'ASSIGNED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-dispose" data-id="${a.id}">廃棄</button>` : ''}
+                            ${a.status === 'IN_STOCK' ? `<button class="btn btn-outline-primary btn-sm text-nowrap btn-assign" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}" data-name="${escapeHtml(a.assetName)}">${escapeHtml(SES.i18n.t('asset.action.assign', '貸与'))}</button>` : ''}
+                            ${a.status === 'ASSIGNED' ? `<button class="btn btn-outline-success btn-sm text-nowrap btn-return-open" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.return', '返却'))}</button>` : ''}
+                            <button class="btn btn-outline-secondary btn-sm text-nowrap btn-edit" data-id="${a.id}">${escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>
+                            <button class="btn btn-outline-info btn-sm text-nowrap btn-history" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">${escapeHtml(SES.i18n.t('asset.action.history', '履歴'))}</button>
+                            ${a.status !== 'DISPOSED' && a.status !== 'ASSIGNED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-dispose" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.dispose', '廃棄'))}</button>` : ''}
                         </div>
                     </td>
                 </tr>
@@ -309,7 +299,7 @@ $(function () {
                             $('#returnActualDate').val(SES.util.getLocalDateString());
                             returnModal.show();
                         } else {
-                            SES.toast.error('有効な貸与レコードが見つかりません。');
+                            SES.toast.error(SES.i18n.t('asset.msg.noActiveAssignment', '有効な貸与レコードが見つかりません。'));
                         }
                     }
                 }
@@ -339,7 +329,7 @@ $(function () {
                         $('#inputPurchasePrice').val(a.purchasePrice);
                         $('#inputLeaseExpiry').val(a.leaseExpiry);
                         $('#inputNote').val(a.note);
-                        $('#assetModalTitle').text('資産情報編集');
+                        $('#assetModalTitle').text(SES.i18n.t('asset.editTitle', '資産情報編集'));
                         assetModal.show();
                     }
                 }
@@ -350,7 +340,7 @@ $(function () {
         $('.btn-history').on('click', function () {
             const id = $(this).data('id');
             const tag = $(this).data('tag');
-            $('#historyModalTitle').text(`資産履歴 [${tag}]`);
+            $('#historyModalTitle').text(SES.i18n.t('asset.history.titleWithTag', [tag]));
 
             $.ajax({
                 url: `/api/assets/${id}/events`,
@@ -361,10 +351,10 @@ $(function () {
                     if (res.data && res.data.length > 0) {
                         res.data.forEach(function (e) {
                             const summary = historySummaryLabel(e);
-                            eBody.append(`<tr><td><small>${e.eventTime ? e.eventTime.replace('T', ' ').substring(0, 19) : '-'}</small></td><td><span class="badge bg-secondary">${escapeHtml(EVENT_TYPE_LABELS[e.eventType] || 'その他')}</span></td><td>${escapeHtml(statusLabel(e.fromStatus))} → ${escapeHtml(statusLabel(e.toStatus))}</td><td>${escapeHtml(summary)}</td></tr>`);
+                            eBody.append(`<tr><td><small>${e.eventTime ? e.eventTime.replace('T', ' ').substring(0, 19) : '-'}</small></td><td><span class="badge bg-secondary">${escapeHtml(EVENT_TYPE_LABELS[e.eventType] || ASSET_OTHER)}</span></td><td>${escapeHtml(statusLabel(e.fromStatus))} → ${escapeHtml(statusLabel(e.toStatus))}</td><td>${escapeHtml(summary)}</td></tr>`);
                         });
                     } else {
-                        eBody.append('<tr><td colspan="4" class="text-center text-muted">イベント履歴なし</td></tr>');
+                        eBody.append('<tr><td colspan="4" class="text-center text-muted">' + escapeHtml(SES.i18n.t('asset.history.noEvents', 'イベント履歴なし')) + '</td></tr>');
                     }
                 }
             });
@@ -377,10 +367,10 @@ $(function () {
                     aBody.empty();
                     if (res.data && res.data.length > 0) {
                         res.data.forEach(function (as) {
-                            aBody.append(`<tr><td>${escapeHtml(assigneeLabel(as.assigneeType, as.assigneeName))}</td><td>${as.startDate || '-'}</td><td>${as.expectedReturnDate || '-'}</td><td>${as.actualReturnDate || '<span class="text-warning">貸与中</span>'}</td><td><span class="badge bg-dark">${escapeHtml(ASSIGNMENT_STATUS_LABELS[as.status] || 'その他')}</span></td></tr>`);
+                            aBody.append(`<tr><td>${escapeHtml(assigneeLabel(as.assigneeType, as.assigneeName))}</td><td>${as.startDate || '-'}</td><td>${as.expectedReturnDate || '-'}</td><td>${as.actualReturnDate || '<span class="text-warning">' + escapeHtml(STATUS_LABELS.ASSIGNED) + '</span>'}</td><td><span class="badge bg-dark">${escapeHtml(ASSIGNMENT_STATUS_LABELS[as.status] || ASSET_OTHER)}</span></td></tr>`);
                         });
                     } else {
-                        aBody.append('<tr><td colspan="5" class="text-center text-muted">貸与履歴なし</td></tr>');
+                        aBody.append('<tr><td colspan="5" class="text-center text-muted">' + escapeHtml(SES.i18n.t('asset.history.noAssignments', '貸与履歴なし')) + '</td></tr>');
                     }
                 }
             });
@@ -392,12 +382,12 @@ $(function () {
         $('.btn-dispose').on('click', function () {
             const id = $(this).data('id');
             Swal.fire({
-                title: '資産を廃棄しますか？',
-                text: 'この操作を行うとステータスが「廃棄済」に変更されます。',
+                title: SES.i18n.t('asset.dispose.title', '資産を廃棄しますか？'),
+                text: SES.i18n.t('asset.dispose.text', 'この操作を行うとステータスが「廃棄済」に変更されます。'),
                 icon: 'warning',
                 showCancelButton: true,
-                confirmButtonText: '廃棄する',
-                cancelButtonText: 'キャンセル',
+                confirmButtonText: SES.i18n.t('asset.dispose.confirm', '廃棄する'),
+                cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
                 confirmButtonColor: '#d33'
             }).then((result) => {
                 if (result.isConfirmed) {
@@ -409,10 +399,10 @@ $(function () {
                         headers: SES.csrf.header(),
                         success: function (res) {
                             if (res.code === 200) {
-                                SES.toast.success('資産を廃棄処理しました。');
+                                SES.toast.success(SES.i18n.t('asset.msg.disposed', '資産を廃棄処理しました。'));
                                 loadAssets(currentPage);
                             } else {
-                                SES.toast.error(res.message || '廃棄に失敗しました。');
+                                SES.toast.error(res.message || SES.i18n.t('asset.msg.disposeFailed', '廃棄に失敗しました。'));
                             }
                         }
                     });
@@ -424,32 +414,32 @@ $(function () {
     function getStatusBadge(status) {
         switch (status) {
             case 'IN_STOCK':
-                return '<span class="badge bg-success">保管中 (貸出可)</span>';
+                return '<span class="badge bg-success">' + escapeHtml(STATUS_LABELS.IN_STOCK) + '</span>';
             case 'ASSIGNED':
-                return '<span class="badge bg-primary">貸与中</span>';
+                return '<span class="badge bg-primary">' + escapeHtml(STATUS_LABELS.ASSIGNED) + '</span>';
             case 'UNDER_MAINTENANCE':
-                return '<span class="badge bg-warning text-dark">修理/保守中</span>';
+                return '<span class="badge bg-warning text-dark">' + escapeHtml(STATUS_LABELS.UNDER_MAINTENANCE) + '</span>';
             case 'LOST':
-                return '<span class="badge bg-danger">紛失</span>';
+                return '<span class="badge bg-danger">' + escapeHtml(STATUS_LABELS.LOST) + '</span>';
             case 'DISPOSED':
-                return '<span class="badge bg-secondary">廃棄済</span>';
+                return '<span class="badge bg-secondary">' + escapeHtml(STATUS_LABELS.DISPOSED) + '</span>';
             case 'RESERVED':
-                return '<span class="badge bg-info text-dark">予約済</span>';
+                return '<span class="badge bg-info text-dark">' + escapeHtml(STATUS_LABELS.RESERVED) + '</span>';
             default:
                 // 未知の内部コードをそのまま出さない。
-                return '<span class="badge bg-dark">その他</span>';
+                return '<span class="badge bg-dark">' + escapeHtml(ASSET_OTHER) + '</span>';
         }
     }
 
     function renderPagination(pageData) {
-        $('#paginationInfo').text(`全 ${pageData.total} 件 (${pageData.current} / ${pageData.pages || 1} ページ)`);
+        $('#paginationInfo').text(SES.i18n.t('common.page.infoWithPages', [pageData.total, pageData.current, pageData.pages || 1]));
         const p = $('#pagination');
         p.empty();
 
         if (pageData.pages <= 1) return;
 
         if (pageData.current > 1) {
-            p.append(`<li class="page-item"><a class="page-link bg-dark text-white border-secondary" href="javascript:void(0)" onclick="loadAssets(${pageData.current - 1})">前へ</a></li>`);
+            p.append(`<li class="page-item"><a class="page-link bg-dark text-white border-secondary" href="javascript:void(0)" onclick="loadAssets(${pageData.current - 1})">${escapeHtml(SES.i18n.t('common.page.prev', '前へ'))}</a></li>`);
         }
 
         for (let i = 1; i <= pageData.pages; i++) {
@@ -461,7 +451,7 @@ $(function () {
         }
 
         if (pageData.current < pageData.pages) {
-            p.append(`<li class="page-item"><a class="page-link bg-dark text-white border-secondary" href="javascript:void(0)" onclick="loadAssets(${pageData.current + 1})">次へ</a></li>`);
+            p.append(`<li class="page-item"><a class="page-link bg-dark text-white border-secondary" href="javascript:void(0)" onclick="loadAssets(${pageData.current + 1})">${escapeHtml(SES.i18n.t('common.page.next', '次へ'))}</a></li>`);
         }
     }
 

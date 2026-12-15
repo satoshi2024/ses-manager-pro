@@ -11,8 +11,11 @@
         .my-cert-table th { white-space: nowrap; }
         .my-cert-table td { white-space: normal; overflow-wrap: break-word; }
         .my-cert-table td:nth-child(2), .my-cert-table td:nth-child(3),
-        .my-cert-table td:nth-child(4), .my-cert-table td:nth-child(5),
-        .my-cert-table td:last-child { white-space: nowrap; }
+        .my-cert-table td:nth-child(4), .my-cert-table td:nth-child(5) { white-space: nowrap; }
+        /* 操作列はボタン単位で折り返す（#689。ボタン内の単語は折らない） */
+        .my-cert-table .my-cert-row-actions { display: flex; flex-wrap: wrap; gap: .25rem; }
+        .my-cert-table .my-cert-row-actions .btn { white-space: nowrap; }
+        .my-plan-actions { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
         @media (max-width: 390px) {
             .my-cert-header h2 { font-size: 1.1rem; }
             .my-cert-table th, .my-cert-table td { font-size: .78rem; }
@@ -33,14 +36,15 @@
     </div>
     <div id="my-cert-error" class="alert alert-danger d-none"></div>
     <div class="row g-3">
-        <div class="col-12 col-xl-7">
+        <!-- #689: 1440px英語で col-xl-7 の表領域は638px、必要幅728pxだった。col-xl-8 は同じ行幅で約732px（(638+18)*8/7-18）となり、操作ボタンの折り返しと合わせて横スクロールなしに収まる -->
+        <div class="col-12 col-xl-8">
             <div class="card bg-card border-dark shadow-sm h-100">
                 <div class="card-header border-dark text-light" th:text="#{myCertGap.certHistory}">資格履歴</div>
                 <div class="table-responsive"><table class="table table-dark table-hover mb-0 my-cert-table"><thead><tr><th th:text="#{myCertGap.col.certification}">資格</th><th th:text="#{myCertGap.col.acquiredOn}">取得日</th><th th:text="#{myCertGap.col.expiresOn}">期限</th><th th:text="#{myCertGap.col.state}">状態</th><th class="optional-column" th:text="#{myCertGap.col.evidence}">証憑</th><th th:text="#{common.actions}">操作</th></tr></thead><tbody id="my-cert-rows"></tbody></table></div>
                 <div id="my-cert-empty" class="alert alert-secondary m-3 d-none" th:text="#{myCertGap.certEmpty}">資格履歴はありません。</div>
             </div>
         </div>
-        <div class="col-12 col-xl-5">
+        <div class="col-12 col-xl-4">
             <div class="card bg-card border-dark shadow-sm h-100">
                 <div class="card-header border-dark text-light d-flex justify-content-between"><span th:text="#{myCertGap.plans}">学習計画</span><button class="btn btn-sm btn-outline-primary" type="button" onclick="openMyPlanForm()" th:text="#{common.create}">新規作成</button></div>
                 <div id="my-plan-list" class="card-body"></div>

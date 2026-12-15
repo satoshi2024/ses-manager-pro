@@ -16,6 +16,24 @@
         return window.SES && SES.i18n && SES.i18n.t ? SES.i18n.t(key) : fallback;
     }
 
+    // DBの日本語値（種別・状態）は表示時だけ変換する（#688）。種別は自由入力のため未知の値はそのまま出す。
+    var ORGANIZATION_TYPE_KEYS = {
+        '法人': 'organization.type.legal', '事業部': 'organization.type.division',
+        '部': 'organization.type.department', '課': 'organization.type.section',
+        'チーム': 'organization.type.team'
+    };
+
+    function organizationTypeLabel(type) {
+        var key = ORGANIZATION_TYPE_KEYS[type];
+        return key ? message(key, type) : (type || '');
+    }
+
+    function organizationStatusLabel(status) {
+        if (status === '有効') { return message('organization.active', '有効'); }
+        if (status === '無効') { return message('organization.inactive', '無効'); }
+        return status || '';
+    }
+
     function asOf() {
         return $('#organizationAsOf').val();
     }
@@ -76,10 +94,10 @@
                 + '<button class="btn btn-sm btn-outline-secondary me-1" onclick="toggleOrganizationStatus(' + item.id + ', \'' + (item.status === '有効' ? '無効' : '有効') + '\')">' + escapeHtml(toggleLabel) + '</button>'
                 + '<button class="btn btn-sm btn-outline-danger" onclick="deleteOrganization(' + item.id + ')" title="' + escapeAttr(message('common.delete', '削除')) + '"><i class="bi bi-trash"></i></button>';
             var statusBadge = item.status === '有効'
-                ? '<span class="badge bg-success">' + escapeHtml(item.status) + '</span>'
-                : '<span class="badge bg-secondary">' + escapeHtml(item.status) + '</span>';
+                ? '<span class="badge bg-success">' + escapeHtml(organizationStatusLabel(item.status)) + '</span>'
+                : '<span class="badge bg-secondary">' + escapeHtml(organizationStatusLabel(item.status)) + '</span>';
             return '<tr><td>' + escapeHtml(indent) + escapeHtml(item.name) + '</td><td>' + escapeHtml(item.code)
-                + '</td><td>' + escapeHtml(item.type) + '</td><td>' + legalEntityCell(item.legalEntityId)
+                + '</td><td>' + escapeHtml(organizationTypeLabel(item.type)) + '</td><td>' + legalEntityCell(item.legalEntityId)
                 + '</td><td>' + escapeHtml(item.validFrom) + '</td><td>' + statusBadge
                 + '</td><td class="text-end">' + action + '</td></tr>';
         }).join('');
@@ -517,7 +535,7 @@
                 + '<button class="btn btn-sm btn-outline-danger" onclick="deleteCostCenter(' + item.id + ')"><i class="bi bi-trash"></i></button>';
             return '<tr><td>' + escapeHtml(item.code) + '</td><td>' + escapeHtml(item.name) + '</td><td>'
                 + escapeHtml(org ? org.name : (item.organizationId || '—')) + '</td><td>' + legalEntityCell(item.legalEntityId)
-                + '</td><td>' + escapeHtml(item.status)
+                + '</td><td>' + escapeHtml(organizationStatusLabel(item.status))
                 + '</td><td class="text-end">' + action + '</td></tr>';
         }).join('');
         $('#costCenterTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">—</td></tr>');

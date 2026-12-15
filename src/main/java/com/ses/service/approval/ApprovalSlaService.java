@@ -111,7 +111,16 @@ public class ApprovalSlaService {
     }
 
     private String message(ApprovalRequest request, LocalDateTime deadline) {
-        return "[\"notification.msg.APPROVAL_SLA_ESCALATED\", \""
-                + request.getRequestNo() + "\", \"" + request.getCurrentStep() + "\", \"" + deadline + "\"]";
+        // #537: 申請種別コードも付け、表示時に閲覧者の言語の表示名へ写す。
+        // 手組みのJSON文字列にすると番号・種別の記号で壊れるため、ObjectMapperで書く。
+        try {
+            return objectMapper.writeValueAsString(List.of(
+                    "notification.msg.APPROVAL_SLA_ESCALATED.withType",
+                    String.valueOf(request.getRequestNo()), String.valueOf(request.getCurrentStep()),
+                    String.valueOf(deadline),
+                    request.getRequestType() == null ? "" : request.getRequestType()));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("承認SLA通知のJSONシリアライズに失敗しました", e);
+        }
     }
 }

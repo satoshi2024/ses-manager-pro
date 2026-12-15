@@ -1,44 +1,59 @@
 /** 承認inbox・申請一覧・詳細(A1)。更新系はSES.apiを通しCSRF headerを付与する。 */
-const APPROVAL_TARGET_LABELS = {
-    MONTHLY_CLOSING: '月次締め',
-    LEAVE_REQUEST: '休暇申請',
-    EXPENSE_REQUEST: '経費申請',
-    INVOICE: '請求書',
-    INVOICE_EXPORT: '請求書連携',
-    CONTRACT: '契約',
-    QUOTATION: '見積',
-    LIFECYCLE_TASK: 'ライフサイクル',
-    BP_PAYMENT: 'BP支払',
-    ENGINEER_CHANGE_REQUEST: '要員変更申請',
-    PURCHASE_ORDER: '発注書',
-    SALES_ORDER: '受注',
-    ACCEPTANCE: '検収',
-    ATTENDANCE_MONTH: '勤怠',
-    ALLOCATION_PLAN: '配置計画',
-    CHANGE_REQUEST: '要員変更申請'
+// 表示名は日本語を直書きせず、表示言語の文言keyで引く（#667）。表に無い値は値そのものを出す。
+const APPROVAL_TARGET_LABEL_KEYS = {
+    MONTHLY_CLOSING: 'approval.targetType.MONTHLY_CLOSING',
+    LEAVE_REQUEST: 'approval.targetType.LEAVE_REQUEST',
+    EXPENSE_REQUEST: 'approval.targetType.EXPENSE_REQUEST',
+    INVOICE: 'approval.targetType.INVOICE',
+    INVOICE_EXPORT: 'approval.targetType.INVOICE_EXPORT',
+    CONTRACT: 'approval.targetType.CONTRACT',
+    QUOTATION: 'approval.targetType.QUOTATION',
+    LIFECYCLE_TASK: 'approval.targetType.LIFECYCLE_TASK',
+    BP_PAYMENT: 'approval.targetType.BP_PAYMENT',
+    BP_BANK_ACCOUNT: 'approval.targetType.BP_BANK_ACCOUNT',
+    ENGINEER_CHANGE_REQUEST: 'approval.targetType.ENGINEER_CHANGE_REQUEST',
+    PURCHASE_ORDER: 'approval.targetType.PURCHASE_ORDER',
+    SALES_ORDER: 'approval.targetType.SALES_ORDER',
+    ACCEPTANCE: 'approval.targetType.ACCEPTANCE',
+    ATTENDANCE_MONTH: 'approval.targetType.ATTENDANCE_MONTH',
+    ALLOCATION_PLAN: 'approval.targetType.ALLOCATION_PLAN',
+    CHANGE_REQUEST: 'approval.targetType.CHANGE_REQUEST'
 };
 
-const APPROVAL_DIFF_VALUE_LABELS = {
-    OPEN: '未締め',
-    CLOSED: '締め済',
-    DRAFT: '下書き',
-    SUBMITTED: '提出済',
-    APPROVED: '承認済',
-    REJECTED: '差戻し',
-    CANCELLED: '取消',
-    PENDING: '承認待ち'
+const APPROVAL_DIFF_VALUE_KEYS = {
+    OPEN: 'approval.diffValue.OPEN',
+    CLOSED: 'approval.diffValue.CLOSED',
+    DRAFT: 'approval.diffValue.DRAFT',
+    SUBMITTED: 'approval.diffValue.SUBMITTED',
+    APPROVED: 'approval.diffValue.APPROVED',
+    REJECTED: 'approval.diffValue.REJECTED',
+    CANCELLED: 'approval.diffValue.CANCELLED',
+    PENDING: 'approval.diffValue.PENDING',
+    WAIVED: 'approval.diffValue.WAIVED'
 };
 
-const APPROVAL_ACTION_LABELS = {
-    submit: '申請',
-    approve: '承認',
-    reject: '却下',
-    return: '差戻し',
-    withdraw: '取下げ',
-    resubmit: '再申請',
-    comment: 'コメント',
-    delegate: '代理'
+const APPROVAL_ACTION_KEYS = {
+    submit: 'approval.historyAction.submit',
+    approve: 'approval.historyAction.approve',
+    reject: 'approval.historyAction.reject',
+    return: 'approval.historyAction.return',
+    withdraw: 'approval.historyAction.withdraw',
+    resubmit: 'approval.historyAction.resubmit',
+    comment: 'approval.historyAction.comment',
+    delegate: 'approval.historyAction.delegate'
 };
+
+function approvalCodeLabel(keys, code) {
+    const key = keys[code];
+    return key ? SES.i18n.t(key, code) : code;
+}
+
+/** 履歴の操作（APPROVE等の大文字でも引く）。未知の操作は値そのものを出す。 */
+function approvalActionLabel(action) {
+    if (!action) return '-';
+    const key = APPROVAL_ACTION_KEYS[String(action).toLowerCase()];
+    return key ? SES.i18n.t(key, action) : action;
+}
 
 let approvalUserNameMap = null;
 let approvalUserMapPromise = null;
@@ -72,7 +87,7 @@ function approvalUserDisplay(userId) {
 
 function approvalTargetLabel(targetType) {
     if (!targetType) return '-';
-    return APPROVAL_TARGET_LABELS[targetType] || targetType;
+    return approvalCodeLabel(APPROVAL_TARGET_LABEL_KEYS, targetType);
 }
 
 /**
@@ -192,14 +207,14 @@ function renderApprovalDetail(data) {
     if (data.targetUrl) $('#approvalTargetLink').attr('href', data.targetUrl).removeClass('d-none'); else $('#approvalTargetLink').addClass('d-none');
     $('#approvalExportLink').attr('href', '/api/approval/requests/' + encodeURIComponent(data.id) + '/export');
     const diff = $('#approvalDiffBody').empty();
-    (data.diff || []).forEach(function (d) { diff.append('<tr><td>' + SES.escapeHtml(d.label || d.field) + '</td><td>' + approvalValue(d.before, d.masked, d.field) + '</td><td>' + approvalValue(d.after, d.masked, d.field) + '</td><td>' + (d.masked ? '<span class="status-badge status-secondary text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.masked', '変更あり（値非表示）')) + '</span>' : d.changed ? '<span class="status-badge status-warning text-nowrap">変更</span>' : '-') + '</td></tr>'); });
+    (data.diff || []).forEach(function (d) { diff.append('<tr><td>' + SES.escapeHtml(d.label || d.field) + '</td><td>' + approvalValue(d.before, d.masked, d.field) + '</td><td>' + approvalValue(d.after, d.masked, d.field) + '</td><td>' + (d.masked ? '<span class="status-badge status-secondary text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.masked', '変更あり（値非表示）')) + '</span>' : d.changed ? '<span class="status-badge status-warning text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.diff.changed', '変更')) + '</span>' : '-') + '</td></tr>'); });
     if (!data.diff || data.diff.length === 0) diff.append('<tr><td colspan="4" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.diff.empty', '差分はありません')) + '</td></tr>');
     const history = $('#approvalHistory').empty();
     (data.actions || []).forEach(function (a) {
-        const actLabel = APPROVAL_ACTION_LABELS[a.action] || APPROVAL_ACTION_LABELS[String(a.action || '').toLowerCase()] || a.action || '-';
+        const actLabel = approvalActionLabel(a.action);
         const actorName = approvalUserDisplay(a.approverUserId);
         const delegateName = a.delegated ? approvalUserDisplay(a.delegatedFrom) : '';
-        history.append('<div class="border-bottom border-dark py-2"><div class="d-flex justify-content-between flex-wrap gap-2"><strong>' + SES.escapeHtml(actLabel) + '</strong><span class="small text-muted text-nowrap">ステップ ' + SES.escapeHtml(a.stepNo) + ' / ' + SES.escapeHtml(approvalFormatDateTime(a.actedAt)) + '</span></div><div class="small">担当者: ' + SES.escapeHtml(actorName) + (a.delegated ? ' <span class="status-badge status-warning">代理</span> (委任元: ' + SES.escapeHtml(delegateName) + ')' : '') + '</div><div class="mt-1 text-muted">' + SES.escapeHtml(a.comment || '') + '</div></div>');
+        history.append('<div class="border-bottom border-dark py-2"><div class="d-flex justify-content-between flex-wrap gap-2"><strong>' + SES.escapeHtml(actLabel) + '</strong><span class="small text-muted text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.history.step', [a.stepNo], 'ステップ {0}')) + ' / ' + SES.escapeHtml(approvalFormatDateTime(a.actedAt)) + '</span></div><div class="small">' + SES.escapeHtml(SES.i18n.t('approval.history.actor', [actorName], '担当者: {0}')) + (a.delegated ? ' <span class="status-badge status-warning">' + SES.escapeHtml(SES.i18n.t('approval.history.delegate', '代理')) + '</span> (' + SES.escapeHtml(SES.i18n.t('approval.history.delegatedFrom', [delegateName], '委任元: {0}')) + ')' : '') + '</div><div class="mt-1 text-muted">' + SES.escapeHtml(a.comment || '') + '</div></div>');
     });
     if (!data.actions || data.actions.length === 0) history.append('<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('approval.history.empty', '履歴はありません')) + '</div>');
     renderApprovalActions(data);
@@ -213,7 +228,7 @@ function approvalValue(value, masked, field) {
         return SES.escapeHtml(value.toLocaleString('ja-JP'));
     }
     if (typeof value === 'string') {
-        const mapped = APPROVAL_DIFF_VALUE_LABELS[value] || value;
+        const mapped = approvalCodeLabel(APPROVAL_DIFF_VALUE_KEYS, value);
         return SES.escapeHtml(mapped);
     }
     return SES.escapeHtml(JSON.stringify(value));
@@ -229,7 +244,7 @@ function renderApprovalActions(data) {
     if (actions.children().length) actions.find('button').on('click', function () { submitApprovalAction($(this).data('action'), data); });
 }
 
-function approvalActionButton(action, style, key) { return '<button type="button" class="btn ' + style + ' btn-sm text-nowrap" data-action="' + action + '">' + SES.escapeHtml(SES.i18n.t(key, APPROVAL_ACTION_LABELS[action] || action)) + '</button>'; }
+function approvalActionButton(action, style, key) { return '<button type="button" class="btn ' + style + ' btn-sm text-nowrap" data-action="' + action + '">' + SES.escapeHtml(SES.i18n.t(key, approvalCodeLabel(APPROVAL_ACTION_KEYS, action))) + '</button>'; }
 
 async function submitApprovalAction(action, data) {
     // 承認・却下・取下げは終端操作で取り消せないため、実行前に必ず確認する（#327）。
@@ -246,7 +261,7 @@ async function submitApprovalAction(action, data) {
             title: SES.i18n.t(confirms[action][0], confirms[action][2]),
             icon: (action === 'reject' || action === 'withdraw') ? 'warning' : 'question',
             showCancelButton: true,
-            confirmButtonText: SES.i18n.t(confirms[action][1], APPROVAL_ACTION_LABELS[action] || action),
+            confirmButtonText: SES.i18n.t(confirms[action][1], approvalCodeLabel(APPROVAL_ACTION_KEYS, action)),
             cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
         });
         if (!result.isConfirmed) return;

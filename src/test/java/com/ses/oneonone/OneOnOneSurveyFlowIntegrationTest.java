@@ -154,9 +154,32 @@ class OneOnOneSurveyFlowIntegrationTest {
                 List.of(LocalDate.now().plusDays(3)));
 
         authenticate(salesUser, "営業");
-        assertEquals("取消", oneOnOneService.cancel(created.id(), null).status());
+        // 理由なしの取消は画面を経由しないAPI直叩きでも拒否し、状態を変えない（#519）
+        for (String blank : new String[] {null, "", "  "}) {
+            BusinessException required = assertThrows(BusinessException.class,
+                    () -> oneOnOneService.cancel(created.id(), blank));
+            assertEquals(400, required.getCode());
+            assertEquals("error.oneOnOne.cancelReasonRequired", required.getMessageKey());
+        }
+        BusinessException tooLong = assertThrows(BusinessException.class,
+                () -> oneOnOneService.cancel(created.id(), "あ".repeat(2001)));
+        assertEquals("error.oneOnOne.cancelReasonTooLong", tooLong.getMessageKey());
+        assertEquals("申請", oneOnOneService.detailManagement(created.id()).status(),
+                "理由の検証で拒否した取消は状態を変えない");
+
+        OneOnOneRequestService.OneOnOneDto cancelled =
+                oneOnOneService.cancel(created.id(), "  日程調整がつかないため  ");
+        assertEquals("取消", cancelled.status());
+        assertEquals("日程調整がつかないため", cancelled.cancellationReason(),
+                "理由はtrimして管理側の記録に残す（#519）");
+        assertEquals("日程調整がつかないため",
+                oneOnOneService.detailManagement(created.id()).cancellationReason());
+        authenticate(engineerUser, "要員");
+        assertNull(oneOnOneService.detailOwn(engineerId, created.id()).cancellationReason(),
+                "管理側の取消理由は要員本人のDTOに出さない");
+        authenticate(salesUser, "営業");
         BusinessException again = assertThrows(BusinessException.class,
-                () -> oneOnOneService.cancel(created.id(), null));
+                () -> oneOnOneService.cancel(created.id(), "再度取消"));
         assertEquals(400, again.getCode());
         assertEquals("error.oneOnOne.invalidTransition", again.getMessageKey(),
                 "取消済からの取消は不正な遷移として拒否する（#519）");
@@ -166,7 +189,7 @@ class OneOnOneSurveyFlowIntegrationTest {
                 List.of(LocalDate.now().plusDays(3)));
         authenticate(salesUser, "営業");
         oneOnOneService.schedule(second.id(), LocalDate.now().plusDays(4));
-        assertEquals("取消", oneOnOneService.cancel(second.id(), null).status(), "日程確定は取消できる");
+        assertEquals("取消", oneOnOneService.cancel(second.id(), "相手都合").status(), "日程確定は取消できる");
 
         // 実施済は取消できない（実施記録を取消で消さない）
         authenticate(engineerUser, "要員");
@@ -176,7 +199,7 @@ class OneOnOneSurveyFlowIntegrationTest {
         oneOnOneService.schedule(third.id(), LocalDate.now().plusDays(4));
         assertEquals("実施済", oneOnOneService.complete(third.id(), "面談実施。").status());
         BusinessException completed = assertThrows(BusinessException.class,
-                () -> oneOnOneService.cancel(third.id(), null));
+                () -> oneOnOneService.cancel(third.id(), "取消希望"));
         assertEquals(400, completed.getCode());
         assertEquals("error.oneOnOne.invalidTransition", completed.getMessageKey(),
                 "実施済からの取消は不正な遷移として拒否する");

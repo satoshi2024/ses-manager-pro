@@ -160,4 +160,30 @@ class EngineerAccountingHistoryMapperTest {
         assertEquals(0, new BigDecimal("400000").compareTo(unknownAggregate.getWaitCost()),
                 "未配賦のclosed行も集計から消さない");
     }
+    /** PR #693 review: 一括取得は selectAt と同じ条件で、要員ごとの先頭が selectAt の1件に一致する。 */
+    @Test
+    void 対象月の履歴の一括取得は要員ごとの先頭が単件取得と一致する() {
+        // 重なる版が2つある要員（valid_from の新しい方が先頭）と、対象月外だけの要員
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910001L).organizationId(100L).costCenterId(10L)
+                .validFrom(LocalDate.of(2026, 1, 1)).validTo(null).build());
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910001L).organizationId(200L).costCenterId(20L)
+                .validFrom(LocalDate.of(2026, 5, 1)).validTo(null).build());
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910002L).organizationId(300L).costCenterId(30L)
+                .validFrom(LocalDate.of(2026, 7, 1)).validTo(null).build());
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910003L).organizationId(400L).costCenterId(40L)
+                .validFrom(LocalDate.of(2026, 1, 1)).validTo(LocalDate.of(2026, 6, 30)).build());
+
+        List<EngineerAccountingHistory> rows = historyMapper.selectAtByEngineerIds(
+                List.of(910001L, 910002L, 910003L), LocalDate.of(2026, 6, 1));
+
+        assertEquals(List.of(910001L, 910001L, 910003L),
+                rows.stream().map(EngineerAccountingHistory::getEngineerId).toList());
+        assertEquals(historyMapper.selectAt(910001L, LocalDate.of(2026, 6, 1)).getId(), rows.get(0).getId());
+        assertEquals(200L, rows.get(0).getOrganizationId());
+        assertEquals(historyMapper.selectAt(910003L, LocalDate.of(2026, 6, 1)).getId(), rows.get(2).getId());
+    }
 }

@@ -17,8 +17,17 @@ function approvalRequestTypeLabel(code) {
     return SES.i18n.t('approval.requestType.' + code, code);
 }
 
+/** ロールはDB値が日本語のため表示言語へ写す（#667。未知のロールは値そのもの）。 */
+function approvalRoleLabel(role) {
+    const keys = {
+        '管理者': 'user.role.admin', '営業': 'user.role.sales', 'HR': 'user.role.hr',
+        'マネージャー': 'user.role.manager', '要員': 'user.role.member'
+    };
+    return keys[role] ? SES.i18n.t(keys[role], role) : role;
+}
+
 function approvalUserLabel(u) {
-    return (u.realName || u.username || '') + (u.role ? ' (' + u.role + ')' : '');
+    return (u.realName || u.username || '') + (u.role ? ' (' + approvalRoleLabel(u.role) + ')' : '');
 }
 
 function loadApprovalRouteSelectOptions() {
@@ -61,15 +70,22 @@ async function loadApprovalRequestTypes() {
 }
 
 function routeApproverTypeLabel(type) {
-    const map = {
-        USER: 'ユーザー',
-        ROLE: 'ロール',
-        PERMISSION_GROUP: '権限グループ',
-        APPLICANT_MANAGER: '申請者上長',
-        ORGANIZATION_MANAGER: '組織責任者',
-        FINANCE_MANAGER: '財務責任者'
+    const keys = {
+        USER: 'approval.approverType.USER',
+        ROLE: 'approval.approverType.ROLE',
+        PERMISSION_GROUP: 'approval.approverType.PERMISSION_GROUP',
+        APPLICANT_MANAGER: 'approval.approverType.APPLICANT_MANAGER',
+        ORGANIZATION_MANAGER: 'approval.approverType.ORGANIZATION_MANAGER',
+        FINANCE_MANAGER: 'approval.approverType.FINANCE_MANAGER'
     };
-    return map[type] || type || '-';
+    if (!type) return '-';
+    return keys[type] ? SES.i18n.t(keys[type], type) : type;
+}
+
+/** ステップの承認者値。ROLEは日本語のロール名で保存されるため表示言語へ写す（#667）。 */
+function routeApproverValueLabel(step) {
+    if (!step || !step.approverValue) return '';
+    return step.approverType === 'ROLE' ? approvalRoleLabel(step.approverValue) : step.approverValue;
 }
 
 function routeNumber(value) { return value === '' ? null : Number(value); }
@@ -92,8 +108,8 @@ function renderApprovalRoutes(routes) {
     }
     (routes || []).forEach(function (r) {
         const period = (r.validFrom || '-') + '〜' + (r.validTo || SES.i18n.t('approval.routes.openEnded', '無期限'));
-        const steps = (r.steps || []).map(function (s) { return 'ステップ' + SES.escapeHtml(s.stepNo) + ': ' + SES.escapeHtml(routeApproverTypeLabel(s.approverType)) + (s.approverValue ? ' ' + SES.escapeHtml(s.approverValue) : ''); }).join('<br>');
-        body.append('<tr><td class="text-nowrap">' + SES.escapeHtml(r.id) + '</td><td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal">v' + SES.escapeHtml(r.versionNo) + '</span></td><td class="text-nowrap"><span title="' + SES.escapeHtml(r.requestType || '') + '">' + SES.escapeHtml(approvalRequestTypeLabel(r.requestType)) + '</span><div class="small text-muted">' + SES.escapeHtml(SES.i18n.t('approval.routes.applicantRoleCondition', '申請者ロール条件')) + ': ' + SES.escapeHtml(r.applicantRoleCondition || SES.i18n.t('approval.routes.allRoles', '全ロール')) + '</div></td><td class="text-nowrap">' + SES.escapeHtml(period) + '</td><td>' + steps + '</td></tr>');
+        const steps = (r.steps || []).map(function (s) { return SES.escapeHtml(SES.i18n.t('approval.routes.stepLabel', [s.stepNo], 'ステップ{0}')) + ': ' + SES.escapeHtml(routeApproverTypeLabel(s.approverType)) + (s.approverValue ? ' ' + SES.escapeHtml(routeApproverValueLabel(s)) : ''); }).join('<br>');
+        body.append('<tr><td class="text-nowrap">' + SES.escapeHtml(r.id) + '</td><td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal">v' + SES.escapeHtml(r.versionNo) + '</span></td><td class="text-nowrap"><span title="' + SES.escapeHtml(r.requestType || '') + '">' + SES.escapeHtml(approvalRequestTypeLabel(r.requestType)) + '</span><div class="small text-muted">' + SES.escapeHtml(SES.i18n.t('approval.routes.applicantRoleCondition', '申請者ロール条件')) + ': ' + SES.escapeHtml(r.applicantRoleCondition ? approvalRoleLabel(r.applicantRoleCondition) : SES.i18n.t('approval.routes.allRoles', '全ロール')) + '</div></td><td class="text-nowrap">' + SES.escapeHtml(period) + '</td><td>' + steps + '</td></tr>');
     });
     if (!routes || !routes.length) body.append('<tr><td colspan="5" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.routes.empty', '承認ルートがありません')) + '</td></tr>');
 }
@@ -124,9 +140,9 @@ function renderApprovalResponsibilities(rows) {
         const organization = r.organizationId == null
             ? SES.i18n.t('approval.routes.companyWide', '全社')
             : (r.organizationName || '#' + r.organizationId);
-        body.append('<tr><td>' + SES.escapeHtml(r.id) + '</td><td>' + SES.escapeHtml(routeApproverTypeLabel(r.responsibilityType)) + '</td><td>' + SES.escapeHtml(organization) + '</td><td>' + SES.escapeHtml(user) + '</td><td>' + SES.escapeHtml(period) + '</td><td><button class="btn btn-outline-danger btn-sm" data-responsibility-id="' + SES.escapeHtml(r.id) + '">削除</button></td></tr>');
+        body.append('<tr><td>' + SES.escapeHtml(r.id) + '</td><td>' + SES.escapeHtml(routeApproverTypeLabel(r.responsibilityType)) + '</td><td>' + SES.escapeHtml(organization) + '</td><td>' + SES.escapeHtml(user) + '</td><td>' + SES.escapeHtml(period) + '</td><td><button class="btn btn-outline-danger btn-sm" data-responsibility-id="' + SES.escapeHtml(r.id) + '">' + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></td></tr>');
     });
-    if (!rows || !rows.length) body.append('<tr><td colspan="6" class="text-center text-muted py-3">責任者割当てがありません</td></tr>');
+    if (!rows || !rows.length) body.append('<tr><td colspan="6" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.routes.responsibilitiesEmpty', '責任者割当てがありません')) + '</td></tr>');
     const byId = {};
     (rows || []).forEach(function (r) { byId[r.id] = r; });
     body.find('button[data-responsibility-id]').on('click', function () {
@@ -137,7 +153,7 @@ function renderApprovalResponsibilities(rows) {
 async function saveApprovalResponsibility() {
     const f = $('#approvalResponsibilityForm');
     const body = { responsibilityType: f.find('[name=responsibilityType]').val(), organizationId: routeNumber(f.find('[name=organizationId]').val()), userId: routeNumber(f.find('[name=userId]').val()), validFrom: f.find('[name=validFrom]').val(), validTo: routeDate(f.find('[name=validTo]').val()) };
-    try { await SES.api.post('/api/approval/responsibilities', body); SES.toast.success('責任者割当てを登録しました'); f[0].reset(); loadApprovalResponsibilities(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '責任者の保存に失敗しました')); }
+    try { await SES.api.post('/api/approval/responsibilities', body); SES.toast.success(SES.i18n.t('approval.routes.responsibilitySaved', '責任者割当てを登録しました')); f[0].reset(); loadApprovalResponsibilities(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '責任者の保存に失敗しました')); }
 }
 /** 削除前の確認（#532）。承認の振り分けに直結し取消できないため、対象を示して確認してから実行する。 */
 function confirmApprovalDelete(text) {

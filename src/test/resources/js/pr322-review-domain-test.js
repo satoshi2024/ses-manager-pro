@@ -101,17 +101,31 @@ function loadModule(file, sandbox) {
 }
 
 /**
- * common.js の SES.i18n.t(key, ...args) と同じ呼出し形式を受けるスタブ。
- * SES_MESSAGES が無い前提では common.js と同じく末尾の文字列を fallback として取り、
- * 配列引数（[args]）・オブジェクト引数・位置引数のプレースホルダーを置換する。
- * t(key, fallback) だけを想定すると t(key, [args], fallback) で配列が返ってしまう。
+ * 本番の /js/i18n.js（I18nJsController）が配信する SES_MESSAGES と同じく、
+ * 実 messages.properties（日本語）を読む。fallback 文字列を持たない呼出し
+ * （#685 の asset.assigneeUnknown・asset.status.* 等）も本番どおり解決でき、
+ * 文言keyの欠落はkey名のまま出て断言で落ちる。
  */
+const SES_MESSAGES = {};
+for (const line of fs.readFileSync(path.join(ROOT, 'src/main/resources/messages.properties'), 'utf8').split(/\r?\n/)) {
+    const i = line.indexOf('=');
+    if (i > 0 && !line.startsWith('#')) SES_MESSAGES[line.slice(0, i).trim()] = line.slice(i + 1);
+}
+
+/** common.js の SES.i18n.t(key, ...args) と同じ解決（末尾文字列のfallback判定を含む）。 */
 function i18nT(key, ...args) {
+    let msg = SES_MESSAGES[key] ? SES_MESSAGES[key] : null;
     let fallback = null;
-    if (args.length >= 1 && typeof args[args.length - 1] === 'string') {
+    if (args.length >= 2 && typeof args[args.length - 1] === 'string'
+            && (Array.isArray(args[0]) || (args[0] !== null && typeof args[0] === 'object'))) {
         fallback = args.pop();
+    } else if (args.length >= 1 && typeof args[args.length - 1] === 'string') {
+        const hasPlaceholder = msg && /\{(\d+|[a-zA-Z_][a-zA-Z0-9_]*)\}/.test(msg);
+        if (!hasPlaceholder) {
+            fallback = args.pop();
+        }
     }
-    let msg = fallback || key;
+    if (!msg) msg = fallback || key;
     if (args.length === 0) return msg;
     if (args.length === 1 && args[0] !== null && typeof args[0] === 'object' && !Array.isArray(args[0])) {
         Object.keys(args[0]).forEach(function (k) {

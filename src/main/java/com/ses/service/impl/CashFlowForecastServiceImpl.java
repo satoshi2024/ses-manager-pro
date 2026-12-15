@@ -281,6 +281,7 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
         dto.setKpiSales(kpiSales);
         dto.setInvoicedSubtotal(invoicedSubtotal);
         dto.setDifference(invoicedSubtotal.subtract(kpiSales));
+        dto.setScoped(scope != null && !scope.companyWide());
         return dto;
     }
 

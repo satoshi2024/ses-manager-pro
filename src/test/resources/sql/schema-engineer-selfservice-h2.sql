@@ -89,6 +89,7 @@ CREATE TABLE t_one_on_one_request (
   scheduled_at          DATE,
   status                VARCHAR(20) NOT NULL DEFAULT '申請',
   employee_visible_note VARCHAR(2000),
+  cancellation_reason   VARCHAR(2000),
   private_note_ref      VARCHAR(64),
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,

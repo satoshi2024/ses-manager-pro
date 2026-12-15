@@ -40,9 +40,11 @@ import java.util.function.Supplier;
  *       設定の tenant の文脈で書く（{@code FeatureEnablementNotifier} と同じ規則）。</li>
  *   <li>通知の失敗は操作の結果を変えない（log だけ）。操作の記録は別に必須監査が残る。</li>
  *   <li>本人宛で、menu に結ばない（通知の一覧は、この種類の本人宛を menu の有無に依らず出す。{@code NotificationMapper}）。</li>
- *   <li>文言に secret・code・利用者名を入れない。</li>
- *   <li>SMTP を設定した構成では、同じ宛先へ同じ文言のメールも送る（{@link SecurityMailNotifier}。commit の後・別の thread。ENT-AUTH-F1
- *       裁定10）。</li>
+ *   <li>文言に secret・code を入れない。管理者宛で対象を確かめる必要がある通知だけ、画面に出ない内部の
+ *       利用者IDではなくログインIDと氏名を出す（#537。対象を確認できない時はIDも出さず監査へ案内する）。</li>
+ *   <li>SMTP を設定した構成では、同じ宛先へメールも送る（{@link SecurityMailNotifier}。commit の後・別の thread。ENT-AUTH-F1
+ *       裁定10）。ただし対象のログインID・氏名は画面の通知だけに出し、メールは対象を名指しせず監査の記録へ案内する
+ *       別文言にする（PR #693 review。メールは転送・保管の経路が画面より広い）。</li>
  * </ul>
  */
 @Slf4j
@@ -107,18 +109,22 @@ public class SecurityNotifier {
     public void secondFactorStopped(Long userId, LocalDateTime until) {
         send(() -> List.of(userId), "securityNotice.secondFactorStopped.title", "securityNotice.secondFactorStopped.message",
                 new Object[0], "SECOND_FACTOR_STOPPED:" + until);
+        UserMessage stopped = userMessage("securityNotice.secondFactorStoppedAdmin.message", userId);
         send(() -> administratorsExcept(userId), "securityNotice.secondFactorStoppedAdmin.title",
-                "securityNotice.secondFactorStoppedAdmin.message", new Object[]{String.valueOf(userId)},
-                "SECOND_FACTOR_STOPPED_ADMIN:" + userId + ":" + until);
+                stopped.key(), stopped.args(),
+                "SECOND_FACTOR_STOPPED_ADMIN:" + userId + ":" + until,
+                stopped.mailKey(), new Object[0]);
     }
 
     /** 管理者が利用者の認証アプリの登録を解除した（本人と、有効な管理者全員へ）。 */
     public void authenticatorResetByAdministrator(Long targetUserId, LocalDateTime at) {
         send(() -> List.of(targetUserId), "securityNotice.authenticatorReset.title", "securityNotice.authenticatorReset.message",
                 new Object[0], "AUTHENTICATOR_RESET:" + at);
+        UserMessage reset = userMessage("securityNotice.authenticatorResetAdmin.message", targetUserId);
         send(() -> administratorsExcept(targetUserId), "securityNotice.authenticatorResetAdmin.title",
-                "securityNotice.authenticatorResetAdmin.message", new Object[]{String.valueOf(targetUserId)},
-                "AUTHENTICATOR_RESET_ADMIN:" + targetUserId + ":" + at);
+                reset.key(), reset.args(),
+                "AUTHENTICATOR_RESET_ADMIN:" + targetUserId + ":" + at,
+                reset.mailKey(), new Object[0]);
     }
 
     /** 管理者の口座（設定コードの発行・認証アプリの解除・停止の解除・role・権限 group・有効化）を別の管理者が変えた（本人と全ての管理者へ）。 */
@@ -126,9 +132,11 @@ public class SecurityNotifier {
         sendNow(() -> List.of(targetUserId), "securityNotice.accountChanged.title", event.isCooling()
                         ? "securityNotice.accountChanged.message" : "securityNotice.accountChanged.messageWithoutCooling",
                 new Object[0], "ACCOUNT_" + event.name() + ":" + at);
+        UserMessage changed = userMessage("securityNotice.accountChangedAdmin.message", targetUserId);
         sendNow(() -> administratorsExcept(targetUserId), "securityNotice.accountChangedAdmin.title",
-                "securityNotice.accountChangedAdmin.message", new Object[]{String.valueOf(targetUserId)},
-                "ACCOUNT_ADMIN_" + event.name() + ":" + targetUserId + ":" + at);
+                changed.key(), changed.args(),
+                "ACCOUNT_ADMIN_" + event.name() + ":" + targetUserId + ":" + at,
+                changed.mailKey(), new Object[0]);
     }
 
     /** 設定コードで、パスワードか認証アプリが設定された（本人へ。本人でなければ、コードか本人の資格情報が漏れている）。 */
@@ -162,6 +170,41 @@ public class SecurityNotifier {
                 new Object[0], "LOGIN_STOP_RELEASED:" + at);
     }
 
+    /**
+     * 対象利用者を示す画面の文言と引数（対象を確認できない時は内部IDを出さない別文言）と、
+     * 対象を名指ししないメールの文言（{@code messageKey + "Mail"}。引数なし）。
+     */
+    private record UserMessage(String key, Object[] args, String mailKey) {
+    }
+
+    /**
+     * 管理者宛の対象表示（#537）。内部の利用者IDは利用者管理の画面にも出ず誰か確かめられないため、
+     * ログインIDと氏名で出す。対象が居ない・照会できない時は、IDで補わず監査の記録へ案内する文言
+     * （{@code messageKey + "UnknownUser"}）にし、通知の失敗で操作の結果も変えない。
+     * 行の競合と transaction の例外だけは {@link #sendNow} と同じく握らない。
+     */
+    private UserMessage userMessage(String messageKey, Long userId) {
+        String display = null;
+        try {
+            SysUser user = userId == null ? null : sysUserMapper.selectByIdAndTenant(userId, tenantId());
+            if (user != null) {
+                String loginId = StringUtils.hasText(user.getUsername()) ? user.getUsername().trim() : null;
+                String realName = StringUtils.hasText(user.getRealName()) ? user.getRealName().trim() : null;
+                display = loginId == null ? realName
+                        : realName == null || realName.equals(loginId) ? loginId
+                        : loginId + "（" + realName + "）";
+            }
+        } catch (PessimisticLockingFailureException | TransactionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("[口座の安全] 通知の対象を照会できません: event={} exceptionClass={}",
+                    messageKey, e.getClass().getSimpleName());
+        }
+        return display == null
+                ? new UserMessage(messageKey + "UnknownUser", new Object[0], messageKey + "Mail")
+                : new UserMessage(messageKey, new Object[]{display}, messageKey + "Mail");
+    }
+
     private List<Long> administratorsExcept(Long userId) {
         List<Long> administrators = new ArrayList<>();
         for (SysUser administrator : sysUserMapper.selectActiveByRoleAndTenant(StatusConstants.ROLE_ADMIN, tenantId())) {
@@ -174,7 +217,13 @@ public class SecurityNotifier {
 
     /** @param recipients 宛先（送る時に照会する。照会の失敗も通知の失敗として扱い、操作を取り消さない） */
     private void send(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
-        Runnable delivery = () -> deliver(recipients, titleKey, messageKey, args, dedupeKey);
+        send(recipients, titleKey, messageKey, args, dedupeKey, messageKey, args);
+    }
+
+    /** @param mailMessageKey メールの本文（対象を名指しする通知は画面と分ける） */
+    private void send(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey,
+                      String mailMessageKey, Object[] mailArgs) {
+        Runnable delivery = () -> deliver(recipients, titleKey, messageKey, args, dedupeKey, mailMessageKey, mailArgs);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
@@ -223,6 +272,11 @@ public class SecurityNotifier {
      * savepoint も消えている。握ると、役割の変更・記録・必須監査が全て消えたまま、画面は成功と答える。</p>
      */
     private void sendNow(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
+        sendNow(recipients, titleKey, messageKey, args, dedupeKey, messageKey, args);
+    }
+
+    private void sendNow(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey,
+                         String mailMessageKey, Object[] mailArgs) {
         NotificationService notifications = notificationService.getIfAvailable();
         if (notifications == null) {
             return;
@@ -250,7 +304,7 @@ public class SecurityNotifier {
         Set<Long> mailTargets = new LinkedHashSet<>(targets);
         mailTargets.removeIf(Objects::isNull);
         if (mailEnabled() && !mailTargets.isEmpty()) {
-            Runnable mail = () -> mail(mailTargets, titleKey, messageKey, args);
+            Runnable mail = () -> mail(mailTargets, titleKey, mailMessageKey, mailArgs);
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
@@ -282,7 +336,8 @@ public class SecurityNotifier {
         }
     }
 
-    private void deliver(Supplier<List<Long>> recipientLookup, String titleKey, String messageKey, Object[] args, String dedupeKey) {
+    private void deliver(Supplier<List<Long>> recipientLookup, String titleKey, String messageKey, Object[] args, String dedupeKey,
+                         String mailMessageKey, Object[] mailArgs) {
         NotificationService notifications = notificationService.getIfAvailable();
         if (notifications == null && !mailEnabled()) {
             return;
@@ -309,7 +364,7 @@ public class SecurityNotifier {
                         e.getClass().getSimpleName());
             }
         }
-        mail(recipients, titleKey, messageKey, args);
+        mail(recipients, titleKey, mailMessageKey, mailArgs);
     }
 
     private void inNewTransaction(Runnable action) {

@@ -50,7 +50,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     private final AuthorizationService authorizationService;
     private final ApprovalDelegationTypeMapper delegationTypeMapper;
     private final ApprovalTargetLabelResolver targetLabelResolver;
-    /** 差分の未指定マーカーを閲覧者の言語で出す。未配線sliceでは日本語の既定文言。 */
+    /** 申請種別・差分ラベル・未指定マーカーを閲覧者の言語で出す（#667）。未配線sliceでは日本語の既定文言。 */
     @Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
 
@@ -143,24 +143,85 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
      * 解約・終了・稼動開始まで分ける。
      */
     private String requestTypeLabel(ApprovalRequest request, Map<String, Object> payload) {
+        // #667: 日本語固定で返さず、閲覧者（LocaleContextHolder。APIでもcookieの表示言語が入る）の
+        // 言語で出す。種別の表示名は通知・ルート画面と同じ approval.requestType.* を使う。
         if ("contract.status".equals(request.getRequestType())
                 || "contract.activate".equals(request.getRequestType())) {
             String next = ApprovalPayloads.displayText(payload, "status");
-            if ("解約".equals(next)) return "契約の解約";
-            if ("終了".equals(next)) return "契約の終了";
-            if ("稼動中".equals(next)) return "契約の稼動開始";
+            if ("解約".equals(next)) return localized("approval.requestTypeVariant.contractCancel", "契約の解約");
+            if ("終了".equals(next)) return localized("approval.requestTypeVariant.contractEnd", "契約の終了");
+            if ("稼動中".equals(next)) return localized("approval.requestType.contract.activate", "契約の稼動開始");
         }
         if ("invoice.status".equals(request.getRequestType())
                 && "void".equals(ApprovalPayloads.displayText(payload, "operation"))) {
-            return "請求書の取消";
+            return localized("approval.requestType.invoice.void", "請求書の取消");
         }
         // BP支払は確定と未払への戻しが同じ種別に寄る。戻しを「確定」と出すと
         // 承認者が逆の操作を承認したつもりになる（#617）。
         if ("bp_payment.confirm".equals(request.getRequestType())) {
             return "未払".equals(ApprovalPayloads.displayText(payload, "status"))
-                    ? "BP支払の未払戻し" : "BP支払の確定";
+                    ? localized("approval.requestTypeVariant.bpPaymentUnpaid", "BP支払の未払戻し")
+                    : localized("approval.requestType.bp_payment.confirm", "BP支払の確定");
         }
-        return ApprovalNotificationService.requestTypeLabel(request.getRequestType());
+        String type = request.getRequestType();
+        if (messageSource == null) {
+            return ApprovalNotificationService.requestTypeLabel(type);
+        }
+        if (type == null || type.isBlank()) {
+            return localized("approval.requestTypeVariant.unspecified", "申請種別不明");
+        }
+        // use-code-as-default-message=true のため、既定値nullだと欠落時にkey名そのものが返る。
+        String label = messageSource.getMessage("approval.requestType." + type, null, "",
+                org.springframework.context.i18n.LocaleContextHolder.getLocale());
+        // 未知種別は設定の確認に必要なため、#319と同じくコードを落とさない。
+        return label != null && !label.isBlank() ? label
+                : messageSource.getMessage("approval.requestTypeVariant.unknown", new Object[]{type},
+                        ApprovalNotificationService.requestTypeLabel(type),
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    private String localized(String key, String japaneseDefault) {
+        return messageSource == null ? japaneseDefault
+                : messageSource.getMessage(key, null, japaneseDefault,
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    /**
+     * 差分ラベルの表示名key（#667）。adapterは差分JSONへ日本語ラベルを保存し、休暇・配置・
+     * 要員変更はラベル無し（field名のまま）で保存するため、表示時に保存済みの申請も含めて写す。
+     * 同じfieldでも対象で意味が違う（status・cancelDate）ため、保存ラベルを先に見る。
+     */
+    private static final Map<String, String> DIFF_LABEL_KEYS = Map.ofEntries(
+            Map.entry("BP支払ステータス", "bpPaymentStatus"), Map.entry("内容", "description"),
+            Map.entry("勤怠の状態", "attendanceStatus"), Map.entry("原価単価", "costPrice"),
+            Map.entry("売上単価", "sellingPrice"), Map.entry("契約状態", "contractStatus"),
+            Map.entry("対象月", "targetMonth"), Map.entry("支払日", "paidDate"),
+            Map.entry("理由", "reason"), Map.entry("発生日", "expenseDate"),
+            Map.entry("科目", "category"), Map.entry("終了日", "endDate"),
+            Map.entry("経費申請の状態", "expenseStatus"), Map.entry("締め状態", "closingStatus"),
+            Map.entry("解約日", "cancelDate"), Map.entry("請求ステータス", "invoiceStatus"),
+            Map.entry("適用開始月", "applyFromMonth"), Map.entry("金額", "amount"),
+            Map.entry("領収書", "receipt"), Map.entry("検収状態", "acceptanceStatus"),
+            Map.entry("見積ステータス", "quotationStatus"), Map.entry("注文操作", "orderOperation"),
+            Map.entry("タスクステータス", "taskStatus"), Map.entry("免除理由", "waiverReason"),
+            Map.entry("是正完了期限", "remedyDeadline"), Map.entry("休暇申請の状態", "leaveStatus"),
+            Map.entry("配置計画の状態", "allocationStatus"), Map.entry("状態", "status"));
+    private static final java.util.Set<String> DIFF_FIELD_KEYS = java.util.Set.of(
+            "leaveType", "requestedMinutes", "engineerId", "allocationType", "startDate", "endDate",
+            "allocationPercent", "skills", "careers", "fullName", "fullNameKana", "initialName",
+            "gender", "birthDate", "nationality", "nearestStation", "prefecture", "railwayCompany",
+            "expectedUnitPrice", "availableDate", "experienceYears", "japaneseLevel", "resumeSummary",
+            "email", "phone", "before", "after");
+
+    private String localizeDiffLabel(String field, String label) {
+        if (messageSource == null || label == null) {
+            return label;
+        }
+        String suffix = DIFF_LABEL_KEYS.get(label);
+        if (suffix == null && label.equals(field) && DIFF_FIELD_KEYS.contains(field)) {
+            suffix = field;
+        }
+        return suffix == null ? label : localized("approval.diffLabel." + suffix, label);
     }
 
     private String targetLabel(ApprovalRequest request, Map<String, Object> payload) {
@@ -341,7 +402,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         boolean changed = value instanceof Map<?, ?> m && m.get("changed") instanceof Boolean b ? b
                 : !Objects.equals(before, after);
         boolean masked = sensitive(field) && !canViewField(field, authentication);
-        result.add(new ApprovalDiffItem(field, label, masked ? null : localizeDiffValue(before),
+        result.add(new ApprovalDiffItem(field, localizeDiffLabel(field, label),
+                masked ? null : localizeDiffValue(before),
                 masked ? null : localizeDiffValue(after), changed, masked));
     }
 

@@ -46,8 +46,17 @@ class ReportDocumentServiceImplTest {
         snapshotService = mock(ReportSnapshotService.class);
         documentService = mock(DocumentService.class);
         documentVersionMapper = mock(DocumentVersionMapper.class);
-        pdfFontUtils = mock(PdfFontUtils.class);
-        service = new ReportDocumentServiceImpl(snapshotService, documentService, documentVersionMapper, pdfFontUtils);
+        // #673: PDFの日本語表示名まで読み取って確かめるため、同梱フォントの実物を使う
+        pdfFontUtils = new PdfFontUtils(new com.ses.config.PdfProperties());
+        org.springframework.context.support.ResourceBundleMessageSource messages =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        messages.setBasename("messages");
+        messages.setDefaultEncoding("UTF-8");
+        messages.setFallbackToSystemLocale(false);
+        // 本番と同じ設定（欠落keyでkey名が返る経路も含めて確かめる）
+        messages.setUseCodeAsDefaultMessage(true);
+        service = new ReportDocumentServiceImpl(snapshotService, documentService, documentVersionMapper,
+                pdfFontUtils, messages, new com.fasterxml.jackson.databind.ObjectMapper());
 
         ReportRun run = new ReportRun();
         run.setId(10L);
@@ -75,6 +84,7 @@ class ReportDocumentServiceImplTest {
     @AfterEach
     void clearTenant() {
         AccountingTenantContextHolder.clear();
+        org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
     }
 
     @Test
@@ -82,7 +92,7 @@ class ReportDocumentServiceImplTest {
         byte[] csv = service.render(10L, "CSV");
         byte[] xlsx = service.render(10L, "XLSX");
 
-        assertThat(new String(csv, java.nio.charset.StandardCharsets.UTF_8)).contains("sales", "'=SUM(A1:A2)");
+        assertThat(new String(csv, java.nio.charset.StandardCharsets.UTF_8)).contains("売上", "'=SUM(A1:A2)");
         assertThat(xlsx).startsWith(new byte[]{0x50, 0x4b});
         try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
             assertThat(workbook.getSheetAt(0).getRow(4).getCell(6).getStringCellValue())
@@ -144,13 +154,14 @@ class ReportDocumentServiceImplTest {
         assertThat(screen.getCharts().getRevenue().getSales().get(0)).isEqualTo(export.getSales());
         assertThat(screen.getCharts().getRevenue().getProfit().get(0)).isEqualTo(export.getProfit());
         assertThat(screen.getCharts().getRevenue().getIsActual().get(0)).isEqualTo(export.isActual());
-        assertThat(new String(csv, StandardCharsets.UTF_8)).contains("123456", "30000");
+        assertThat(new String(csv, StandardCharsets.UTF_8)).contains("売上: 123,456", "粗利: 30,000");
         try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+            // #673: 生JSONではなく画面と同じ「項目名: 値」で出す
             assertThat(workbook.getSheetAt(0).getRow(4).getCell(6).getStringCellValue())
-                    .isEqualTo(metric.getValueJson());
+                    .isEqualTo("売上: 123,456\n粗利: 30,000\n実績値: はい");
         }
         try (PdfReader reader = new PdfReader(pdf)) {
-            assertThat(new PdfTextExtractor(reader).getTextFromPage(1)).contains("123456", "30000");
+            assertThat(new PdfTextExtractor(reader).getTextFromPage(1)).contains("123,456", "30,000");
         }
         assertThat(uiJs).contains("reportSectionValueHtml(s.valueJson)", "exportReportDocument");
         assertThat(uiJs).contains("openReportVersionModal", "editReportVersion", "publishReportVersion");
@@ -201,5 +212,75 @@ class ReportDocumentServiceImplTest {
         verify(documentService).confirm(20L);
         // #550: 別transactionでcommitされた版を外枠のsnapshotで見落とさないよう、current readで読む
         verify(documentVersionMapper, org.mockito.Mockito.never()).findLatestByTenantAndDocumentId(any(), any());
+    }
+
+    /** #673: PDF・Excel・CSVの見出し・集計基準・項目名・状態・値が表示名で、内部コード・生JSONが出ない。 */
+    @Test
+    void 全形式の出力に内部コードと生JSONを出さない() throws Exception {
+        ReportSectionSnapshot section = new ReportSectionSnapshot();
+        section.setSectionKey("gross-profit");
+        section.setSectionStatus("SUCCEEDED");
+        section.setFactType("実績");
+        section.setConfirmation("速報");
+        section.setDataAsOfAt(LocalDateTime.of(2026, 8, 31, 23, 59));
+        section.setSnapshotHash("abc123");
+        section.setValueJson("{\"month\":\"2026-10\",\"sales\":125806267,\"grossProfit\":38943607,"
+                + "\"isActual\":true,\"rows\":[{\"organizationName\":\"技術部\",\"revenue\":1000}],"
+                + "\"futureMetric\":7}");
+        when(snapshotService.listSections(10L)).thenReturn(List.of(section));
+
+        String csv = new String(service.render(10L, "CSV"), StandardCharsets.UTF_8);
+        StringBuilder xlsx = new StringBuilder();
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(service.render(10L, "XLSX")))) {
+            workbook.getSheetAt(0).forEach(row -> row.forEach(cell -> xlsx.append(cell).append(' ')));
+        }
+        String pdf;
+        try (PdfReader reader = new PdfReader(service.render(10L, "PDF"))) {
+            pdf = new PdfTextExtractor(reader).getTextFromPage(1);
+        }
+        for (String out : List.of(csv, xlsx.toString(), pdf)) {
+            assertThat(out).contains("粗利", "速報（生成時点）", "対象月: 2026-10", "売上: 125,806,267",
+                    "粗利: 38,943,607", "実績値: はい", "内訳 / 1 / 組織名: 技術部");
+            assertThat(out).doesNotContain("cutoff", "dataAsOf", "valueJson", "snapshotHash", "snapshot schema",
+                    "GENERATED_AT", "SUCCEEDED", "gross-profit", "grossProfit", "factType", "confirmation",
+                    "{\"month\"", "report-1.0");
+            // 未知の項目はデータを失わないよう項目名のまま展開する（生JSONにはしない。画面と同じ）
+            assertThat(out).contains("futureMetric: 7");
+        }
+        assertThat(csv).contains("集計基準", "データ基準日時", "タイムゾーン", "項目", "状態", "生成完了",
+                "実績・予測", "確定・速報", "検証コード", "2026-08-31 23:59");
+
+        // 画面の表示言語が英語なら出力も英語（要求の文脈が無い配布経路は上の日本語のまま）
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+        String english = new String(service.render(10L, "CSV"), StandardCharsets.UTF_8);
+        assertThat(english).contains("Gross profit", "Preliminary (at generation)", "Month: 2026-10",
+                "Sales: 125,806,267", "Succeeded", "Verification code");
+        assertThat(english).doesNotContain("grossProfit", "GENERATED_AT", "valueJson");
+    }
+
+    @Test
+    void 共有される登録文書は非日本語の文脈でも日本語で直接出力だけ閲覧者言語に従う() throws Exception {
+        Document document = new Document();
+        document.setId(20L);
+        document.setTenantId("default");
+        document.setStatus("CONFIRMED");
+        DocumentVersion version = new DocumentVersion();
+        version.setDocumentId(20L);
+        version.setVersionNo(1);
+        java.util.concurrent.atomic.AtomicReference<byte[]> registered =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(documentService.registerGenerated(any(), any())).thenAnswer(invocation -> {
+            registered.set(((java.io.InputStream) invocation.getArgument(1)).readAllBytes());
+            return document;
+        });
+        when(documentVersionMapper.findLatestByTenantAndDocumentIdForUpdate("default", 20L)).thenReturn(version);
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.KOREAN);
+
+        service.register(10L, "CSV");
+
+        String shared = new String(registered.get(), StandardCharsets.UTF_8);
+        assertThat(shared).contains("項目", "売上").doesNotContain("항목", "매출");
+        assertThat(new String(service.render(10L, "CSV"), StandardCharsets.UTF_8))
+                .contains("항목", "매출");
     }
 }

@@ -68,7 +68,7 @@
                 + ((state === 'DRAFT' || state === 'SUBMITTED') ? '<button class="btn btn-sm btn-outline-primary me-1" onclick="openMyEvidenceUpload(' + record.id + ')">' + esc(t('myCertGap.evidenceButton')) + '</button>' : '')
                 + (isActiveState(state) ? '<button class="btn btn-sm btn-outline-danger" onclick="withdrawMyCertification(' + record.id + ',' + (record.version ?? 0) + ')">' + esc(t('myCertGap.withdraw')) + '</button>' : '')
                 + ((state === 'REJECTED' || state === 'CANCELLED') ? '<button class="btn btn-sm btn-outline-warning" onclick="resubmitMyCertification(' + record.id + ',' + (record.version ?? 0) + ')">' + esc(t('myCertGap.resubmit')) + '</button>' : '');
-            return '<tr><td>' + esc(record.certificationDisplayName || '-') + '</td><td>' + esc(record.acquiredOn || '-') + '</td><td>' + esc(record.expiresOn || '-') + '</td><td>' + esc(stateLabel('certState', state)) + '</td><td class="optional-column">' + esc(t('certGap.count', (item.evidences || []).length)) + '</td><td>' + actions + '</td></tr>';
+            return '<tr><td>' + esc(record.certificationDisplayName || '-') + '</td><td>' + esc(record.acquiredOn || '-') + '</td><td>' + esc(record.expiresOn || '-') + '</td><td>' + esc(stateLabel('certState', state)) + '</td><td class="optional-column">' + esc(t('certGap.count', (item.evidences || []).length)) + '</td><td><div class="my-cert-row-actions">' + actions + '</div></td></tr>';
         }).join('');
         const plans = data?.learningPlans || [];
         document.getElementById('my-plan-empty').classList.toggle('d-none', plans.length > 0);

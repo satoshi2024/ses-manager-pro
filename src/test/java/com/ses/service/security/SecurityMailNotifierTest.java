@@ -107,6 +107,44 @@ class SecurityMailNotifierTest {
         verify(mail, times(1)).send(anyString(), anyString(), anyString(), any());
     }
 
+    /** PR #693 review: 対象のログインID・氏名は画面の通知だけに出し、メールは監査への案内だけにする。 */
+    @Test
+    void 管理者宛メールの3種はログインIDと氏名を含まず画面の通知は含む() {
+        SysUser target = user(5L, "target@example.invalid");
+        target.setUsername("qa-target-login");
+        target.setRealName("対象の氏名");
+        when(users.selectByIdAndTenant(5L, "default")).thenReturn(target);
+        when(users.selectByIdAndTenant(1L, "default")).thenReturn(user(1L, "admin@example.invalid"));
+        when(users.selectActiveByRoleAndTenant("管理者", "default")).thenReturn(List.of(user(1L, null), target));
+        com.ses.service.NotificationService notifications = mock(com.ses.service.NotificationService.class);
+        SecurityNotifier securityNotifier = new SecurityNotifier(provider(notifications),
+                provider(mock(PlatformTransactionManager.class)), users, new OidcSecurityProperties(), bundles(), null);
+        securityNotifier.setMailNotifier(notifier("smtp.example.invalid"));
+
+        securityNotifier.administratorAccountChanged(5L, AccountSecurityEventType.ROLE_CHANGED, AT);
+        securityNotifier.authenticatorResetByAdministrator(5L, AT);
+        securityNotifier.secondFactorStopped(5L, AT.plusDays(1));
+
+        ArgumentCaptor<String> mailBodies = ArgumentCaptor.forClass(String.class);
+        verify(mail, times(3)).send(eq("admin@example.invalid"), anyString(), mailBodies.capture(), isNull());
+        List<String> mailKeys = List.of("securityNotice.accountChangedAdmin.messageMail",
+                "securityNotice.authenticatorResetAdmin.messageMail",
+                "securityNotice.secondFactorStoppedAdmin.messageMail");
+        ResourceBundleMessageSource bundles = bundles();
+        for (int i = 0; i < mailKeys.size(); i++) {
+            String body = mailBodies.getAllValues().get(i);
+            assertThat(body).doesNotContain("qa-target-login", "対象の氏名");
+            for (java.util.Locale locale : SecurityMailNotifier.LOCALES) {
+                assertThat(body).contains(bundles.getMessage(mailKeys.get(i), null, locale));
+            }
+        }
+        ArgumentCaptor<String> noticeBodies = ArgumentCaptor.forClass(String.class);
+        verify(notifications, times(3)).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L),
+                eq("ACCOUNT_SECURITY"), anyString(), noticeBodies.capture(), any(), anyString(), isNull());
+        assertThat(noticeBodies.getAllValues()).allSatisfy(body ->
+                assertThat(body).contains("qa-target-login（対象の氏名）"));
+    }
+
     private SecurityMailNotifier notifier(String host) {
         OidcSecurityProperties oidc = new OidcSecurityProperties();
         oidc.setTenantId("default");
