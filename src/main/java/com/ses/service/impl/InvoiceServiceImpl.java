@@ -161,6 +161,16 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired(required = false)
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
+    /** 共通Clock Bean（Asia/Tokyo）。法人contextの日付が取れない場合の業務日。 */
+    @Autowired(required = false)
+    private java.time.Clock clock;
+
+    /** 業務日。共通Clock Bean（Asia/Tokyo）で決める。承認適用など法人contextを前提にできない
+     *  経路（BP支払確定）でも同じ判定になるよう、requireCurrentDateには依存しない。 */
+    private LocalDate today() {
+        return com.ses.common.util.DateUtils.currentDate(clock);
+    }
+
     private void checkClosing(String month) {
         // 締め設定行をロックし confirm と直列化する（締め成立後の請求差分commit防止 / R3R-05）。
         monthlyClosingService.assertOpenForUpdate(month);
@@ -169,6 +179,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Invoice generate(Long customerId, String billingMonth) {
+        // まだ来ていない月は請求できない。当月は可（#621）。締めロックや採番より前に拒否する。
+        com.ses.common.util.DateUtils.assertMonthNotFuture(billingMonth, today(), "error.invoice.futureMonth");
         assertSalesDataScopeCustomer(customerId);
         checkClosing(billingMonth);
         Customer customer = customerMapper.selectById(customerId);
@@ -179,15 +191,26 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         legalEntityContextService.assertCurrent(legalEntityId);
         LocalDate billingAsOf = com.ses.common.util.DateUtils.parseYearMonth(billingMonth).atDay(1);
         List<UnbilledWorkRecordDto> unbilledList;
-        if (organizationScopeService != null && !organizationScopeService.hasFullAccess()) {
+        boolean scoped = organizationScopeService != null && !organizationScopeService.hasFullAccess();
+        java.util.List<Long> scopedOrganizationIds = scoped
+                ? new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(billingAsOf)) : null;
+        java.util.List<Long> scopedDirectUserIds = scoped
+                ? new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(billingAsOf)) : null;
+        if (scoped) {
             unbilledList = baseMapper.selectUnbilledWorkRecordsScoped(customerId, billingMonth, billingAsOf,
-                    new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(billingAsOf)),
-                    new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(billingAsOf)));
+                    scopedOrganizationIds, scopedDirectUserIds);
         } else {
             unbilledList = baseMapper.selectUnbilledWorkRecords(customerId, billingMonth);
         }
         if (unbilledList == null || unbilledList.isEmpty()) {
-            throw BusinessException.of("error.invoice.noWorkRecord");
+            // 確定実績はあるが検収（または検収不要の理由）が足りないだけの場合は、次にすることが
+            // 分かる文言を返す（#624）。件数確認も同じ組織scope内で行い、範囲外の実績の有無を漏らさない。
+            long confirmed = scoped
+                    ? baseMapper.countConfirmedUnbilledWorkRecordsScoped(customerId, billingMonth, billingAsOf,
+                            scopedOrganizationIds, scopedDirectUserIds)
+                    : baseMapper.countConfirmedUnbilledWorkRecords(customerId, billingMonth);
+            throw BusinessException.of(confirmed > 0
+                    ? "error.invoice.acceptancePending" : "error.invoice.noWorkRecord");
         }
 
         // 検収済acceptance行をFOR UPDATEでロックし、検収取消（applyCancellation）と直列化する
@@ -325,6 +348,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
 
         invoice.setStatus(status);
+        // 送付の事実はstatusと別に刻む。入金でstatusが変わっても、入金削除時に元の送付状態へ戻せる（#622）。
+        invoice.setSentAt("送付済".equals(status)
+                ? java.time.LocalDateTime.now(clock != null ? clock : java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo")))
+                : null);
         // この行は直前の FOR UPDATE で取得し、法人・DataScope・締め状態を
         // 既に検証済みの同一エンティティであるため、再SELECTを挟まず更新する。
         // updateById(entity) の再読込は通常の外部更新には必要だが、ここでは
@@ -376,6 +403,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (request.getPaidDate() == null) {
             throw BusinessException.of("error.invoice.paymentDateRequired");
         }
+        // まだ受け取っていない入金で一部入金/入金済にしない。当日は可（#623）。
+        com.ses.common.util.DateUtils.assertDateNotFuture(request.getPaidDate(), today(),
+                "error.invoice.paymentDateFuture");
 
         BigDecimal existingPaid = sumPaid(invoiceId);
         BigDecimal newTotal = existingPaid.add(request.getAmount()).add(fee);
@@ -516,7 +546,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
      * paidTotal = Σ(amount+fee):
      *   >= total  → 入金済 + paid_date=最終入金日
      *   > 0       → 一部入金 + paid_date=null
-     *   == 0      → 送付済 + paid_date=null
+     *   == 0      → 送付済/未送付（sent_atの有無） + paid_date=null
      * addPayment / deletePayment の双方から呼ぶ。
      */
     private void recalcPaymentStatus(Invoice invoice) {
@@ -527,7 +557,13 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                                  .add(p.getFee() != null ? p.getFee() : BigDecimal.ZERO);
         }
 
-        String status = resolvePaymentStatus(paidTotal, invoice.getTotal(), invoice.getStatus());
+        // 入金0件へ戻るときの行き先は現在のstatus（一部入金等）ではなく送付の事実で決める（#622）。
+        // sent_at導入前の送付済行はここで送付済として刻み直し、以後も事実を失わない。
+        boolean sent = invoice.getSentAt() != null || "送付済".equals(invoice.getStatus());
+        java.time.LocalDateTime sentAt = invoice.getSentAt() != null ? invoice.getSentAt()
+                : sent ? java.time.LocalDateTime.now(clock != null ? clock
+                        : java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo"))) : null;
+        String status = resolvePaymentStatus(paidTotal, invoice.getTotal(), sent ? "送付済" : "未送付");
         LocalDate paidDate = null;
         if ("入金済".equals(status)) {
             paidDate = payments.stream()
@@ -541,6 +577,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         this.update(new UpdateWrapper<Invoice>()
                 .eq("id", invoice.getId())
                 .set("status", status)
+                .set("sent_at", sentAt)
                 .set("paid_date", paidDate)
                 .setSql("version = version + 1"));
     }
@@ -711,6 +748,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Override
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void changeBpPaymentStatus(Long id, String status, LocalDate paidDate) {
+        // 未来の支払日で支払済にしない。当日は可（#623。承認申請時にもadapterで同じ検証をする）。
+        if ("支払済".equals(status)) {
+            com.ses.common.util.DateUtils.assertDateNotFuture(paidDate, today(), "error.bpPayment.paidDateFuture");
+        }
         // 直接更新経路も承認経路と同じBP支払行をロックし、状態確認からCAS更新まで保持する。
         BpPayment bpPayment = bpPaymentMapper.selectByIdForUpdate(id);
         if (bpPayment == null) {

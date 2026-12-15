@@ -39,6 +39,8 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
     public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         Quotation q = require(targetId);
         String status = ApprovalPayloads.text(command, "status");
+        // 期限切れは申請の時点で止める（承認時に初めて失敗して審査中が残らないように / #634）。
+        QuotationService.assertNotExpired(q, status);
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("operation", command.getOrDefault("operation", "status"));
         payload.put("status", status == null ? "" : status);

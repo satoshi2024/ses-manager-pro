@@ -66,8 +66,13 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
             "png", "image/png",
             "jpg", "image/jpeg",
             "jpeg", "image/jpeg");
-    /** 金額カラム DECIMAL(14,0) に収まる上限。超過はDBエラー500にせず400で返す（#475）。 */
-    private static final BigDecimal MAX_AMOUNT = new BigDecimal("99999999999999");
+    /**
+     * 1件の経費として受け付ける上限（1,000万円、#640）。要員本人の交通費・立替経費と
+     * 学習計画の研修費が対象で、999億円のような桁外れの入力（桁の打ち間違い）を400で返す。
+     * 以前は金額カラム DECIMAL(14,0) の物理上限（#475）しか無く、物理上限以下なら申請できた。
+     * 社内規程で別の上限が決まったらここ（と画面の max・文言）を変える。
+     */
+    private static final BigDecimal MAX_AMOUNT = new BigDecimal("10000000");
 
     private final ExpenseRequestMapper expenseRequestMapper;
     private final EngineerMapper engineerMapper;
@@ -100,9 +105,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (engineerId == null) {
             throw BusinessException.of(404, "error.expense.notFound");
         }
-        // 差戻し・競合は経費本体のstatusではなく承認申請のstatusで絞り込む（#477）。
+        // 差戻し・競合・却下・取下げは経費本体のstatusではなく承認申請のstatusで絞り込む（#477・#645）。
         String requested = trimToNull(status);
-        String approvalStatus = "returned".equals(requested) || "conflict".equals(requested) ? requested : null;
+        String approvalStatus = Set.of("returned", "conflict", "rejected", "withdrawn").contains(
+                requested == null ? "" : requested) ? requested : null;
         Page<ExpenseRequest> page = expenseRequestMapper.selectPageForEngineerTenant(
                 PageUtils.safePage(current, size), engineerId,
                 approvalStatus == null ? requested : null, approvalStatus, tenantId);
@@ -112,7 +118,17 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto createDraft(Long engineerId, ExpenseDraftCommand command) {
-        validateDraft(command);
+        return createDraft(engineerId, command, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto createPlannedDraft(Long engineerId, ExpenseDraftCommand command) {
+        return createDraft(engineerId, command, true);
+    }
+
+    private ExpenseRequestDto createDraft(Long engineerId, ExpenseDraftCommand command, boolean planned) {
+        validateDraft(command, planned);
         assertOpenForExpenseDate(command.expenseDate());
         ExpenseRequest expense = ExpenseRequest.builder()
                 .engineerId(engineerId)
@@ -132,18 +148,25 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto updateDraft(Long engineerId, Long id, ExpenseDraftCommand command) {
-        validateDraft(command);
+        validateDraft(command, false);
         ExpenseRequest expense = requireOwned(engineerId, id);
-        if (!STATUS_DRAFT.equals(expense.getStatus())) {
+        // #645: 却下・取下げは承認の行だけが終端になり経費の行は申請中のままだったため、
+        // 直して出し直す経路が無かった。その2状態だけ編集で下書きへ戻す（古い承認申請との
+        // 紐付けは切り、再申請で新しい承認申請を作る。冪等キーは終端時に engine が消している）。
+        String approvalStatus = STATUS_APPLIED.equals(expense.getStatus()) ? approvalStatusOf(expense) : null;
+        boolean terminalApproval = approvalStatus != null
+                && Set.of("rejected", "withdrawn").contains(approvalStatus);
+        if (!STATUS_DRAFT.equals(expense.getStatus()) && !terminalApproval) {
             throw BusinessException.of(400, "error.expense.invalidTransition", expense.getStatus(), STATUS_DRAFT);
         }
         assertOpenForExpenseDate(expense.getExpenseDate());
         assertOpenForExpenseDate(command.expenseDate());
         int version = value(expense.getVersion());
-        int updated = expenseRequestMapper.update(null, new UpdateWrapper<ExpenseRequest>()
+        UpdateWrapper<ExpenseRequest> update = new UpdateWrapper<ExpenseRequest>()
                 .eq("id", id)
-                .eq("status", STATUS_DRAFT)
+                .eq("status", expense.getStatus())
                 .eq("version", version)
+                .set("status", STATUS_DRAFT)
                 .set("expense_date", command.expenseDate())
                 .set("category", command.category())
                 .set("amount", command.amount())
@@ -151,11 +174,25 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 .set("project_id", command.projectId())
                 .set("description", trimToNull(command.description()))
                 .set("version", version + 1)
-                .set("updated_at", LocalDateTime.now(clock)));
+                .set("updated_at", LocalDateTime.now(clock));
+        if (terminalApproval) {
+            update.set("approval_request_id", null);
+        }
+        int updated = expenseRequestMapper.update(null, update);
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         return toDto(requireOwned(engineerId, id), null);
+    }
+
+    /** 経費に紐付く承認申請のstatus（無ければnull）。 */
+    private String approvalStatusOf(ExpenseRequest expense) {
+        if (expense.getApprovalRequestId() == null) {
+            return null;
+        }
+        ApprovalRequest approval = approvalRequestMapper.selectByIdAndTenant(expense.getApprovalRequestId(),
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+        return approval == null ? null : approval.getStatus();
     }
 
     @Override
@@ -173,10 +210,22 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto submit(Long engineerId, Long id) {
+        return submit(engineerId, id, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto submitPlanned(Long engineerId, Long id) {
+        return submit(engineerId, id, true);
+    }
+
+    private ExpenseRequestDto submit(Long engineerId, Long id, boolean planned) {
         ExpenseRequest expense = requireOwned(engineerId, id);
         if (!STATUS_DRAFT.equals(expense.getStatus())) {
             throw BusinessException.of(400, "error.expense.invalidTransition", expense.getStatus(), STATUS_DRAFT);
         }
+        // #640: 上限・未来日チェック前に保存された下書きも、そのまま申請できないよう申請時にも検証する。
+        validateDateAndAmount(expense.getExpenseDate(), expense.getAmount(), planned);
         assertOpenForExpenseDate(expense.getExpenseDate());
         // 申請受付（snapshot内で下書き遷移を検証。engine.requestは冪等キーで二重申請を返す）。
         ApprovalRequest approval = approvalTargetAdapterRegistry.request(
@@ -403,21 +452,35 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     // 内部
     // ----------------------------------------------------------------
 
-    private void validateDraft(ExpenseDraftCommand command) {
+    private void validateDraft(ExpenseDraftCommand command, boolean planned) {
         if (command == null || command.expenseDate() == null) {
             throw BusinessException.of(400, "error.expense.dateRequired");
         }
         if (command.category() == null || !CATEGORIES.contains(command.category())) {
             throw BusinessException.of(400, "error.expense.invalidCategory");
         }
-        if (command.amount() == null || command.amount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw BusinessException.of(400, "error.expense.invalidAmount");
-        }
-        if (command.amount().compareTo(MAX_AMOUNT) > 0) {
-            throw BusinessException.of(400, "error.expense.amountTooLarge");
-        }
+        validateDateAndAmount(command.expenseDate(), command.amount(), planned);
         if (command.description() != null && command.description().length() > MAX_DESCRIPTION_LENGTH) {
             throw BusinessException.of(400, "error.expense.descriptionTooLong");
+        }
+    }
+
+    /**
+     * 経費日と金額の検証（#640）。発生済みの経費なので未来日は受け付けない（当日まで。
+     * 学習計画の予定費用だけ {@code planned} で未来日を許す）。金額は1円以上・上限以下。
+     */
+    private void validateDateAndAmount(LocalDate expenseDate, BigDecimal amount, boolean planned) {
+        if (expenseDate == null) {
+            throw BusinessException.of(400, "error.expense.dateRequired");
+        }
+        if (!planned && expenseDate.isAfter(LocalDate.now(clock))) {
+            throw BusinessException.of(400, "error.expense.futureDate");
+        }
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw BusinessException.of(400, "error.expense.invalidAmount");
+        }
+        if (amount.compareTo(MAX_AMOUNT) > 0) {
+            throw BusinessException.of(400, "error.expense.amountTooLarge");
         }
     }
 

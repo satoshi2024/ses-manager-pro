@@ -56,9 +56,22 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         payload.put("projectId", expense.getProjectId());
         payload.put("description", expense.getDescription());
         payload.put("receiptDocumentId", expense.getReceiptDocumentId());
-        Map<String, Object> diff = Map.of(
-                "beforeStatus", expense.getStatus(),
-                "afterStatus", ExpenseRequestService.STATUS_APPROVED);
+        // 平らな beforeStatus/afterStatus は内部キーのまま2行に出る（#618）。
+        // 他adapterと同じ {項目: {label, before, after}} 形にし、承認の判断に要る
+        // 金額・科目・内容も載せる（承認で変わらない項目は変更前後とも同じ値）。
+        Map<String, Object> diff = new LinkedHashMap<>();
+        diff.put("status", com.ses.service.approval.ApprovalPayloads.diff("経費申請の状態",
+                expense.getStatus(), ExpenseRequestService.STATUS_APPROVED));
+        diff.put("expenseDate", com.ses.service.approval.ApprovalPayloads.diff("発生日",
+                payload.get("expenseDate"), payload.get("expenseDate")));
+        diff.put("category", com.ses.service.approval.ApprovalPayloads.diff("科目",
+                expense.getCategory(), expense.getCategory()));
+        diff.put("amount", com.ses.service.approval.ApprovalPayloads.diff("金額",
+                expense.getAmount(), expense.getAmount()));
+        diff.put("description", com.ses.service.approval.ApprovalPayloads.diff("内容",
+                expense.getDescription(), expense.getDescription()));
+        String receipt = expense.getReceiptDocumentId() == null ? "なし" : "あり";
+        diff.put("receipt", com.ses.service.approval.ApprovalPayloads.diff("領収書", receipt, receipt));
         return new ApprovalSnapshot(version(expense), expense.getAmount(), organizationId(expense),
                 payload, diff);
     }

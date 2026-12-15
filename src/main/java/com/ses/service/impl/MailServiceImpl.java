@@ -34,6 +34,10 @@ public class MailServiceImpl implements MailService {
     /** send() が返す受付結果の状態。送信の結果（SENT・FAILED・DRY_RUN）は配信履歴に残る。 */
     static final String STATUS_QUEUED = "QUEUED";
 
+    /** URLのクエリに載る1回限りtoken（ポータル招待の受諾リンク等）。配信履歴へは伏せて保存する（#651）。 */
+    private static final java.util.regex.Pattern TOKEN_QUERY_PARAMETER = java.util.regex.Pattern.compile(
+            "(?i)([?&](?:token|access_token|refresh_token|auth_token|id_token)=)[^\\s&#]+");
+
     private final EmailTemplateService emailTemplateService;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
     private final ObjectProvider<NotificationService> notificationServiceProvider;
@@ -120,7 +124,10 @@ public class MailServiceImpl implements MailService {
         MailDelivery delivery = new MailDelivery();
         delivery.setRecipient(to);
         delivery.setSubject(subject == null ? "" : subject);
-        delivery.setBody(body == null ? "" : body);
+        // 実送信の本文（招待token入りリンク等）はDBへ残さない。履歴にはtokenを伏せた本文を保存し、
+        // 原文は非同期送信へ渡す複製にだけ載せる（#651。招待テーブルがhashだけを保存する設計と揃える）。
+        String originalBody = body == null ? "" : body;
+        delivery.setBody(redactTokenParameters(originalBody));
         delivery.setStatus(STATUS_QUEUED);
         delivery.setAttemptCount(0);
         delivery.setQueuedAt(java.time.LocalDateTime.now());
@@ -135,6 +142,7 @@ public class MailServiceImpl implements MailService {
         // 共有すると返却値が QUEUED / DRY_RUN のどちらになるか定まらず、一括督促が送信受付を失敗と数えた）。
         MailDispatchResult accepted = new MailDispatchResult(delivery.getId(), STATUS_QUEUED);
         MailDelivery handoff = copyForSend(delivery);
+        handoff.setBody(originalBody);
         // thisで直接呼ぶと@Asyncのproxyを通らず、呼出元のthreadでSMTP送信まで行ってしまう。
         MailService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {
@@ -183,7 +191,7 @@ public class MailServiceImpl implements MailService {
         if (!StringUtils.hasText(host) || sender == null) {
             delivery.setStatus("DRY_RUN");
             delivery.setAttemptCount(1);
-            if (mailDeliveryMapper != null) mailDeliveryMapper.updateById(delivery);
+            persistResult(delivery);
             // 本文・件名・宛先アドレス・招待トークン等の機密情報はログに残さない（ACC-SEC-P1-006）。
             // 配信ID・状態・宛先ドメインのみ記録する。
             log.info("【メールドライラン】deliveryId={} recipientDomain={} status=DRY_RUN",
@@ -204,7 +212,7 @@ public class MailServiceImpl implements MailService {
             }
             delivery.setStatus("SENT");
             delivery.setSentAt(java.time.LocalDateTime.now());
-            if (mailDeliveryMapper != null) mailDeliveryMapper.updateById(delivery);
+            persistResult(delivery);
             // 宛先アドレス・件名・本文はログに残さない（ACC-SEC-P1-006）。
             log.info("メールを送信しました: deliveryId={} recipientDomain={} status=SENT",
                     delivery.getId(), recipientDomain(delivery.getRecipient()));
@@ -212,7 +220,7 @@ public class MailServiceImpl implements MailService {
             delivery.setStatus("FAILED");
             delivery.setFailedAt(java.time.LocalDateTime.now());
             delivery.setErrorMessage(safeErrorMessage(e));
-            if (mailDeliveryMapper != null) mailDeliveryMapper.updateById(delivery);
+            persistResult(delivery);
             // 例外メッセージやスタックトレースには本文・トークンが混入し得るため、例外の型のみを記録する。
             // 宛先アドレス・件名・本文は残さない（ACC-SEC-P1-006）。
             log.error("メール送信に失敗しました: deliveryId={} recipientDomain={} status=FAILED errorType={}",
@@ -222,6 +230,22 @@ public class MailServiceImpl implements MailService {
                             ns.publish("MAIL_FAILED", "メール送信失敗", maskEmail(delivery.getRecipient()) + " 宛のメール送信に失敗しました",
                                     null, "MAIL_FAILED:" + delivery.getId() + ":" + System.currentTimeMillis())));
         }
+    }
+
+    /**
+     * 送信結果を配信履歴へ書く。非同期送信の複製は実送信のため原文（token入り）を持つので、
+     * {@code updateById} で原文がDBへ書き戻らないよう、保存直前に必ずtokenを伏せる（#651）。
+     */
+    private void persistResult(MailDelivery delivery) {
+        delivery.setBody(redactTokenParameters(delivery.getBody()));
+        if (mailDeliveryMapper != null) {
+            mailDeliveryMapper.updateById(delivery);
+        }
+    }
+
+    /** URLクエリのtoken値だけを伏せる（本文の他の内容は履歴としてそのまま残す）。 */
+    static String redactTokenParameters(String body) {
+        return body == null ? null : TOKEN_QUERY_PARAMETER.matcher(body).replaceAll("$1***");
     }
 
     /** 宛先アドレスのドメイン部分のみを返す（ローカルパートは記録しない）。 */

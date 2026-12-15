@@ -99,6 +99,7 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
         if (acquiredOn == null) {
             throw BusinessException.of(400, "certification.record.acquiredOnRequired");
         }
+        assertAcquiredOnNotFuture(acquiredOn);
         expiresOn = resolveExpiry(certification, acquiredOn, expiresOn);
         if (expiresOn != null && expiresOn.isBefore(acquiredOn)) {
             throw BusinessException.of(400, "certification.record.expiryBeforeAcquired");
@@ -228,6 +229,7 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
         if (acquiredOn == null) {
             throw BusinessException.of(400, "certification.record.acquiredOnRequired");
         }
+        assertAcquiredOnNotFuture(acquiredOn);
         if (expiresOn != null && expiresOn.isBefore(acquiredOn)) {
             throw BusinessException.of(400, "certification.record.expiryBeforeAcquired");
         }
@@ -300,6 +302,17 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
         engineerCertificationMapper.insert(renewed);
         appendEvent(renewed, "RENEW", actorUserId, reason, null, null, null);
         return renewed;
+    }
+
+    /**
+     * 取得日は今日以前だけを受け付ける（#642。申請と訂正の両方。訂正だけ許すと
+     * 過去日で申請して未来日へ直せてしまう）。更新（renew）は期限前に次期の開始日で
+     * 申請する既存の使い方があるため対象にしない。
+     */
+    private void assertAcquiredOnNotFuture(LocalDate acquiredOn) {
+        if (acquiredOn.isAfter(LocalDate.now(clock))) {
+            throw BusinessException.of(400, "certification.record.acquiredOnFuture");
+        }
     }
 
     private EngineerCertification locked(Long recordId, Integer expectedVersion) {

@@ -15,8 +15,12 @@ public interface ApprovalEngineService {
     /** 申請を作成し、route解決・自己承認除外を経て最初のstepまで進める（R1.1〜R1.4、R3.4）。 */
     ApprovalRequest request(ApprovalRequestCommand command);
 
-    /** 承認。並列group全員承認で次stepへ、最終stepなら終端（design §6.4）。 */
-    void approve(Long requestId, Long actingUserId, String comment);
+    /**
+     * 承認。並列group全員承認で次stepへ、最終stepなら終端（design §6.4）。
+     * 戻り値は操作後の申請状態。対象versionがずれていて適用しなかった場合は
+     * {@code conflict} を返し、呼出元が成功として扱わないようにする（#628）。
+     */
+    String approve(Long requestId, Long actingUserId, String comment);
 
     /** 却下。1人の却下で即終端。 */
     void reject(Long requestId, Long actingUserId, String comment);

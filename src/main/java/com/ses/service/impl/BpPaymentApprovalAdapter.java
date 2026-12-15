@@ -22,6 +22,9 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
     private final InvoiceService service;
     private final ObjectMapper objectMapper;
     private final ApprovalOrganizationResolver organizationResolver;
+    /** 共通Clock Bean（Asia/Tokyo）。未来の支払日を申請時点で拒否するため（#623）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private java.time.Clock clock;
 
     public BpPaymentApprovalAdapter(BpPaymentMapper mapper, InvoiceService service, ObjectMapper objectMapper,
                                     ApprovalOrganizationResolver organizationResolver) {
@@ -34,16 +37,22 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
     @Override public Set<String> supportedRequestTypes() { return Set.of("bp_payment.confirm"); }
     @Override public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         BpPayment p = require(targetId);
+        String requested = ApprovalPayloads.displayText(command, "status");
+        String nextStatus = requested.isEmpty() ? "支払済" : requested;
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
-        payload.put("status", command.getOrDefault("status", "支払済")); payload.put("paidDate", command.getOrDefault("paidDate", ""));
-        Object nextStatus = command.get("status");
-        if (nextStatus == null) nextStatus = "支払済";
+        payload.put("status", nextStatus); payload.put("paidDate", command.getOrDefault("paidDate", ""));
         Map<String, Object> diff = new java.util.LinkedHashMap<>();
-        Map<String, Object> statusDiff = new java.util.LinkedHashMap<>();
-        statusDiff.put("label", "BP支払ステータス");
-        statusDiff.put("before", p.getStatus() == null ? "" : p.getStatus());
-        statusDiff.put("after", nextStatus);
-        diff.put("status", statusDiff);
+        diff.put("status", ApprovalPayloads.diff("BP支払ステータス", p.getStatus(), nextStatus));
+        // 申請者が入れた支払日を差分へ出す（#615）。未指定の支払済は承認日が入り、
+        // 未払へ戻すと支払日は消える（InvoiceServiceImpl.changeBpPaymentStatus）。
+        String paidDate = ApprovalPayloads.displayText(command, "paidDate");
+        String beforePaidDate = p.getPaidDate() == null ? "" : p.getPaidDate().toString();
+        if ("支払済".equals(nextStatus)) {
+            diff.put("paidDate", ApprovalPayloads.diff("支払日", beforePaidDate,
+                    paidDate.isEmpty() ? "未指定（承認日）" : paidDate));
+        } else if (!beforePaidDate.isEmpty()) {
+            diff.put("paidDate", ApprovalPayloads.diff("支払日", beforePaidDate, ""));
+        }
         return new ApprovalSnapshot(version(p.getVersion()), p.getAmount(), organizationResolver.forBpPayment(p), payload, diff);
     }
     @Override
@@ -52,7 +61,17 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
         if (p == null) throw BusinessException.of(404, "error.scope.notFound");
         return version(p.getVersion());
     }
-    @Override public void validateBeforeRequest(ApprovalSnapshot snapshot) { }
+    @Override public void validateBeforeRequest(ApprovalSnapshot snapshot) {
+        // 承認が終わるまで待たず、未来の支払日は申請時点で拒否する（#623）。適用時にもservice側で再検証する。
+        if (snapshot == null || snapshot.payload() == null) return;
+        Object status = snapshot.payload().get("status");
+        Object paidDate = snapshot.payload().get("paidDate");
+        if ("支払済".equals(status) && paidDate != null && !String.valueOf(paidDate).isBlank()) {
+            com.ses.common.util.DateUtils.assertDateNotFuture(
+                    java.time.LocalDate.parse(String.valueOf(paidDate)),
+                    com.ses.common.util.DateUtils.currentDate(clock), "error.bpPayment.paidDateFuture");
+        }
+    }
     @Override public void applyApproved(ApprovalRequest request) {
         Map<String, Object> p = ApprovalPayloads.read(objectMapper, request.getPayloadJson());
         service.changeBpPaymentStatus(request.getTargetId(), ApprovalPayloads.text(p, "status"), parseDate(ApprovalPayloads.text(p, "paidDate")));

@@ -114,6 +114,10 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
             if (existing != null) {
                 return existing;
             }
+            // 終了状態（競合を含む）の旧行にキーが残っていると insert が一意制約に当たって
+            // 500 になり、同じ操作を二度と申請できない（#627）。進行中行が無いことを
+            // 確認したうえで、終了状態・削除済み行のキーだけを外してから新規申請を作る。
+            approvalRequestMapper.clearTerminalIdempotencyKey(command.idempotencyKey(), tenantId);
         }
 
         ResolvedRoute route;
@@ -179,7 +183,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void approve(Long requestId, Long actingUserId, String comment) {
+    public String approve(Long requestId, Long actingUserId, String comment) {
         ApprovalRequest request = lockRequest(requestId);
         requireStatus(request, STATUS_IN_REVIEW);
 
@@ -192,14 +196,14 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
         boolean inserted = insertActionIdempotent(request, currentStep.stepNo(), actingUserId, resolution, "APPROVE", comment);
         if (!inserted) {
-            return; // 同一slotへの二重click/retry。既に記録済みのため何もしない（冪等）。
+            return request.getStatus(); // 同一slotへの二重click/retry。既に記録済みのため何もしない（冪等）。
         }
         notifyApplicant(request, "APPROVAL_APPROVED", "承認申請が承認されました",
                 ApprovalNotificationKeys.approved(requestId, roundNo(request), currentStep.stepNo(),
                         resolution.slotOwnerId()));
 
         if (!allSlotsSatisfied(request, currentStep)) {
-            return; // 各slotはany-of、stepは全slotが揃うまで進めない
+            return STATUS_IN_REVIEW; // 各slotはany-of、stepは全slotが揃うまで進めない
         }
 
         RouteStepGroup nextStep = findNextStep(snapshot, currentStep.stepNo());
@@ -212,7 +216,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 throw BusinessException.of("error.common.optimisticLock");
             }
             notifyApprovers(request, nextStep);
-            return;
+            return STATUS_IN_REVIEW;
         }
 
         // 最終step完了。request lock後に対象versionを再検証し、古いsnapshotを適用しない。
@@ -220,14 +224,21 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         if (adapter != null) {
             long currentVersion = adapter.currentVersion(request.getTargetId());
             if (!Objects.equals(request.getTargetVersion(), currentVersion)) {
-                boolean conflicted = casUpdate(request, w -> w.set("status", STATUS_CONFLICT));
+                // 承認・却下・取下げと同じく冪等キーを外す。残すと selectByIdempotencyKey は
+                // 競合行を返さないのに insert だけが一意制約に当たり、同内容の再申請が
+                // 500 になる（#627）。競合行自体は resubmit で現在値から再申請できる。
+                boolean conflicted = casUpdate(request, w -> w
+                        .set("status", STATUS_CONFLICT)
+                        .set("idempotency_key", null));
                 if (!conflicted) {
                     throw BusinessException.of("error.common.optimisticLock");
                 }
                 request.setStatus(STATUS_CONFLICT);
+                request.setIdempotencyKey(null);
                 notifyApplicant(request, "APPROVAL_CONFLICT", "承認対象が変更されたため再申請が必要です",
                         ApprovalNotificationKeys.conflict(requestId, roundNo(request), currentStep.stepNo()));
-                return;
+                // 適用されなかったことを承認者へ返し、画面が成功表示にしないようにする（#628）。
+                return STATUS_CONFLICT;
             }
         }
         boolean finalized = casUpdate(request, w -> w
@@ -244,6 +255,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         if (adapter != null) {
             adapter.applyApproved(request);
         }
+        return STATUS_APPROVED;
     }
 
     @Override

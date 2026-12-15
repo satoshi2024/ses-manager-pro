@@ -39,7 +39,18 @@ public class AttendanceReopenApprovalAdapter implements ApprovalTargetAdapter {
         requireReason(reason);
         return new ApprovalSnapshot(version(month), null, month.getOrganizationId(),
                 command == null ? Map.of("reason", reason) : Map.copyOf(command),
-                Map.of("beforeStatus", CLOSED, "afterStatus", APPROVED, "reason", reason));
+                diff(month, reason.trim()));
+    }
+
+    /** 平らな beforeStatus/afterStatus を画面が読む差分形にする（#618）。申請作成側も同じ形を使う。 */
+    public static Map<String, Object> diff(AttendanceMonth month, String reason) {
+        Map<String, Object> diff = new java.util.LinkedHashMap<>();
+        String workMonth = month.getWorkMonth() == null ? ""
+                : java.time.YearMonth.from(month.getWorkMonth()).toString();
+        diff.put("workMonth", com.ses.service.approval.ApprovalPayloads.diff("対象月", workMonth, workMonth));
+        diff.put("status", com.ses.service.approval.ApprovalPayloads.diff("勤怠の状態", CLOSED, APPROVED));
+        diff.put("reason", com.ses.service.approval.ApprovalPayloads.diff("理由", "", reason));
+        return diff;
     }
 
     @Override

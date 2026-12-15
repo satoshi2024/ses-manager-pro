@@ -148,12 +148,12 @@ public class TrainingPlanServiceImpl implements TrainingPlanService {
             return plan;
         }
 
-        ExpenseRequestService.ExpenseRequestDto expense = expenseRequestService.createDraft(plan.getEngineerId(),
+        ExpenseRequestService.ExpenseRequestDto expense = expenseRequestService.createPlannedDraft(plan.getEngineerId(),
                 new ExpenseRequestService.ExpenseDraftCommand(
                         plan.getPlannedStartOn() == null ? LocalDate.now(clock) : plan.getPlannedStartOn(),
                         ExpenseRequestService.CATEGORY_TRAINING, amount, null, null,
                         "学習計画費用 planId=" + plan.getId()));
-        ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(plan.getEngineerId(), expense.id());
+        ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submitPlanned(plan.getEngineerId(), expense.id());
         casPlan(plan, PLAN_SUBMITTED, expense.id(), applied.approvalRequestId(), actorUserId);
         appendEvent(plan, "PLAN_SUBMITTED", actorUserId, null, amount);
         return plan;

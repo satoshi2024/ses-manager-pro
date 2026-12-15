@@ -56,7 +56,8 @@ public class PortalMfaServiceImpl implements PortalMfaService {
                 .set("totp_secret_key_version", currentKeyVersion())
                 .set("last_used_step", null));
         String uri = otpauthUri(user.getEmail(), secret);
-        return new PortalMfaSetupDto(secret, uri);
+        // 社内MFAと同じ自前encoderでQRのSVGを作る（外部library・CDNへsecretを出さない。#655）
+        return new PortalMfaSetupDto(secret, com.ses.common.qr.QrCode.encodeUtf8(uri).toSvg());
     }
 
     @Override

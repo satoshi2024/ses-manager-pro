@@ -63,6 +63,38 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     /** freeeへの反映ジョブを登録できなかった消込を要対応として残す（記録の失敗は消込に影響させない）。 */
     private final com.ses.service.AuditLogService auditLogService;
 
+    /** 組織scope ∩ DataScope（#638）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
+    private boolean viewerScoped() {
+        return com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService);
+    }
+
+    /**
+     * 消込候補・選択肢の請求書母集団。請求書一覧と同じ条件（組織scopeは請求書ID、
+     * 営業DataScopeは担当顧客）でSQL側を絞る。絞らないと、詳細が404になる範囲外の請求書が
+     * 請求番号・顧客名・残高付きで返る（#638）。
+     */
+    private List<InvoiceBalanceDto> outstandingBalances() {
+        if (!viewerScoped()) {
+            return invoiceMapper.selectOutstandingBalances();
+        }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        java.time.LocalDate asOf = LocalDate.now();
+        if (com.ses.service.security.EffectiveScopeIds.isOrganizationScoped(organizationScopeService)) {
+            return invoiceMapper.selectOutstandingBalancesScoped(tenantId,
+                    new ArrayList<>(organizationScopeService.allowedInvoiceIds(asOf)), null);
+        }
+        java.util.Set<Long> customerIds = dataScopeService == null ? java.util.Set.of()
+                : dataScopeService.allowedCustomerIds(asOf);
+        return invoiceMapper.selectOutstandingBalancesScoped(tenantId, null,
+                customerIds == null ? List.of() : new ArrayList<>(customerIds));
+    }
+
     @Override
     public ReconciliationFetchResultDto fetchAndReconcile(LocalDate from, LocalDate to) {
         LocalDate resolvedTo = to != null ? to : LocalDate.now();
@@ -85,7 +117,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
 
         int autoMatchedCount = 0;
         if (!unresolved.isEmpty()) {
-            List<InvoiceBalanceDto> balances = invoiceMapper.selectOutstandingBalances();
+            List<InvoiceBalanceDto> balances = outstandingBalances();
             for (BankDeposit deposit : unresolved) {
                 List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
                 Long autoInvoiceId = resolveAutoMatch(candidates);
@@ -95,8 +127,10 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             }
         }
 
-        long pendingCount = bankDepositMapper.selectCount(
-                new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"));
+        // scope中は全社の未消込件数を返さず、自分に見える入金の件数にする。
+        long pendingCount = viewerScoped() ? listPending().size()
+                : bankDepositMapper.selectCount(
+                        new LambdaQueryWrapper<BankDeposit>().eq(BankDeposit::getStatus, "未消込"));
 
         return new ReconciliationFetchResultDto(fetched.size(), newCount, autoMatchedCount, (int) pendingCount);
     }
@@ -152,11 +186,16 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
             return List.of();
         }
 
-        List<InvoiceBalanceDto> balances = invoiceMapper.selectOutstandingBalances();
+        List<InvoiceBalanceDto> balances = outstandingBalances();
         List<PendingDepositDto> out = new ArrayList<>();
         for (BankDeposit deposit : unresolved) {
             List<ReconciliationCandidateDto> candidates = scoreCandidates(deposit, balances);
             List<ReconciliationCandidateDto> top = candidates.stream().limit(MAX_CANDIDATES).toList();
+            // 入金行そのものは組織を持たない。scope中は範囲内の請求書が候補になる入金だけを見せ、
+            // 他部門の振込名義・金額を返さない（#638。候補の無い入金は全社権限の利用者が処理する）。
+            if (viewerScoped() && top.isEmpty()) {
+                continue;
+            }
 
             PendingDepositDto dto = new PendingDepositDto();
             dto.setDepositId(deposit.getId());
@@ -174,7 +213,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
     public List<ReconciliationInvoiceOptionDto> listInvoiceOptions() {
         // selectOutstandingBalancesはtenant内・入金済除外・残高>0に限定済み（#422）。
         // 全請求書一覧（件数上限付き）を選択肢に流用しない。
-        return invoiceMapper.selectOutstandingBalances().stream()
+        return outstandingBalances().stream()
                 .map(inv -> new ReconciliationInvoiceOptionDto(
                         inv.getInvoiceId(), inv.getInvoiceNo(), inv.getCustomerName(),
                         inv.getBillingMonth(), inv.getStatus(), inv.getBalance(), inv.getDueDate()))
@@ -202,6 +241,7 @@ public class PaymentReconciliationServiceImpl implements PaymentReconciliationSe
         request.setFee(BigDecimal.ZERO);
         request.setRemarks("入金消込(freee) 振込名義: " + (deposit.getPayerName() != null ? deposit.getPayerName() : ""));
 
+        // 範囲外の請求書への消込は addPayment の組織scope検査（対象月時点）が404で拒否する（#638）。
         InvoicePaymentResponse payment = invoiceService.addPayment(invoiceId, request);
 
         int updated = bankDepositMapper.update(null, new UpdateWrapper<BankDeposit>()

@@ -8,12 +8,12 @@ import com.ses.service.ai.AiGatewayRequest;
 import com.ses.service.skillsheet.BpAvailabilityParseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Slf4j
 @Service
-@ConditionalOnProperty(name = "ai.provider", havingValue = "gemini")
+// #657 AiExecutionGateway経由でprovider非依存。外部provider（gemini / openai-compatible）で共用する。
+@org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("'gemini'.equalsIgnoreCase('${ai.provider:mock}') || 'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}')")
 @RequiredArgsConstructor
 public class GeminiBpAvailabilityParseServiceImpl implements BpAvailabilityParseService {
 

@@ -20,11 +20,21 @@ public class EngineerStatusServiceImpl implements EngineerStatusService {
     private final EngineerMapper engineerMapper;
     private final ProposalMapper proposalMapper;
     private final ContractMapper contractMapper;
+    private final java.time.Clock clock;
 
-    public EngineerStatusServiceImpl(EngineerMapper engineerMapper, ProposalMapper proposalMapper, ContractMapper contractMapper) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public EngineerStatusServiceImpl(EngineerMapper engineerMapper, ProposalMapper proposalMapper,
+                                     ContractMapper contractMapper, java.time.Clock clock) {
         this.engineerMapper = engineerMapper;
         this.proposalMapper = proposalMapper;
         this.contractMapper = contractMapper;
+        this.clock = clock;
+    }
+
+    /** 既存の直接テストconstructorを維持する。 */
+    public EngineerStatusServiceImpl(EngineerMapper engineerMapper, ProposalMapper proposalMapper, ContractMapper contractMapper) {
+        this(engineerMapper, proposalMapper, contractMapper,
+                java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo")));
     }
 
     @Override
@@ -60,8 +70,16 @@ public class EngineerStatusServiceImpl implements EngineerStatusService {
                 .notIn(Proposal::getStatus, Arrays.asList("成約", "見送り")));
 
         long contractCount = contractMapper.countActiveByEngineerForTenant(engineerId, tenantId);
+        // 解約日が先の解約では、解約日までの稼動が残るため承認時点で Bench にしない（#630）。
+        // 解約日を過ぎたら日次バッチ（CancelledContractEngineerStatusScheduler）が
+        // この判定を再実行して Bench へ戻す。基準日は tenant の時刻帯で解釈する。
+        java.time.LocalDate today = java.time.LocalDate.now(
+                clock.withZone(com.ses.service.accounting.AccountingTenantContextHolder.getZoneId()));
+        long cancelledInPeriod = contractMapper.countCancelledInPeriodByEngineerForTenant(
+                engineerId, tenantId, today);
 
-        if ((proposalCount == null || proposalCount == 0L) && contractCount == 0L) {
+        if ((proposalCount == null || proposalCount == 0L) && contractCount == 0L
+                && cancelledInPeriod == 0L) {
             engineer.setStatus("Bench");
             engineerMapper.updateById(engineer);
         }

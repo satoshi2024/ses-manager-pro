@@ -48,6 +48,13 @@ public class ComplianceRuleEngine {
     private final MessageSource messageSource;
     private final LimitationDateCalculator limitationDateCalculator;
 
+    /** 組織scope ∩ DataScope（#638）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
     public ComplianceRuleEngine(ContractMapper contractMapper, BpPaymentMapper bpPaymentMapper,
                                 ContractComplianceProfileMapper profileMapper,
                                 DocumentDeliveryMapper deliveryMapper,
@@ -76,8 +83,21 @@ public class ComplianceRuleEngine {
     /** 全active契約に対してruleを実行し、findingをupsertする。 */
     @Transactional(rollbackFor = Exception.class)
     public RunResult runActiveContracts() {
-        List<Contract> contracts = contractMapper.selectListForTenant(new LambdaQueryWrapper<Contract>()
-                .in(Contract::getStatus, ACTIVE_CONTRACT_STATUSES)
+        // 一覧と同じ実効母集団だけを実行する（#638）。範囲外の件数を返さず、範囲外のfindingも書き換えない。
+        java.util.Set<Long> allowedContractIds =
+                com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService)
+                        ? com.ses.service.security.EffectiveScopeIds.contractIds(
+                                dataScopeService, organizationScopeService, java.time.LocalDate.now())
+                        : null;
+        if (allowedContractIds != null && allowedContractIds.isEmpty()) {
+            return new RunResult(0, 0, 0, 0);
+        }
+        LambdaQueryWrapper<Contract> contractQuery = new LambdaQueryWrapper<Contract>()
+                .in(Contract::getStatus, ACTIVE_CONTRACT_STATUSES);
+        if (allowedContractIds != null) {
+            contractQuery.in(Contract::getId, allowedContractIds);
+        }
+        List<Contract> contracts = contractMapper.selectListForTenant(contractQuery
                 .select(Contract::getId, Contract::getEngineerId, Contract::getContractType,
                         Contract::getStartDate, Contract::getEndDate, Contract::getCustomerId,
                          Contract::getDirectCommandFlag, Contract::getSettlementHoursMin,

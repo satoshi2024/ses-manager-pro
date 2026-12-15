@@ -595,27 +595,13 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         }
         // 状態変更も契約のwrite入口であり、通常更新と同じ法人・関連行を再検証する。
         validateLegalEntityRelations(contract, contract);
-        if (newStatus == null || !ALLOWED_STATUS_TRANSITIONS
-                .getOrDefault(contract.getStatus(), Set.of()).contains(newStatus)) {
-            throw BusinessException.of(409, "error.contract.statusTransitionInvalid",
-                    contract.getStatus(), newStatus);
-        }
+        // 申請時に検査済みでも、承認までの間に契約・実績が変わり得るため適用時に再検査する。
+        validateStatusChange(contract, newStatus, cancelDate, tenantId);
         String oldStatus = contract.getStatus();
         LocalDate originalEndDate = contract.getEndDate();
-        // 解約遷移では解約日(実質終了日)を必須とし、end_date を上書きする。
+        // 解約遷移では解約日(実質終了日)で end_date を上書きする。
         // 解約日以降の月は集計対象から自然に外れる(R2/R3)。
         if (StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
-            if (cancelDate == null) {
-                throw BusinessException.of("error.contract.cancelDateRequired");
-            }
-            if (contract.getStartDate() != null && cancelDate.isBefore(contract.getStartDate())) {
-                throw BusinessException.of("error.contract.cancelDateInvalid");
-            }
-            // 解約は前倒しの打ち切りであり、契約期間を延長するものではない。
-            // 元の終了日より後の解約日は矛盾のため拒否する(計上月数の無警告な増加を防ぐ)。
-            if (contract.getEndDate() != null && cancelDate.isAfter(contract.getEndDate())) {
-                throw BusinessException.of("error.contract.cancelDateAfterEnd");
-            }
             contract.setEndDate(cancelDate);
         } else if (StatusConstants.CONTRACT_ENDED.equals(newStatus) || "終了".equals(newStatus)) {
             if (contract.getEndDate() == null) {
@@ -641,6 +627,51 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         staffingSync.syncActual(contract.getId());
         if (StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
             recordAiOutcome(svc -> svc.onContractCancelled(contract, originalEndDate, cancelDate));
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void validateStatusChange(Long contractId, String newStatus, LocalDate cancelDate) {
+        String tenantId = requireTenant();
+        // 申請作成まで契約行ロックを保持し、検査した状態と申請snapshotの版を直列化する。
+        Contract contract = this.baseMapper.selectByIdForUpdateForTenant(contractId, tenantId);
+        if (contract == null) {
+            throw BusinessException.of(404, "error.contract.notFound");
+        }
+        validateStatusChange(contract, newStatus, cancelDate, tenantId);
+    }
+
+    /** 状態変更の業務検査の正本。申請時（#631）と承認時の両方から同じ内容で実行する。 */
+    private void validateStatusChange(Contract contract, String newStatus, LocalDate cancelDate,
+                                      String tenantId) {
+        if (newStatus == null || !ALLOWED_STATUS_TRANSITIONS
+                .getOrDefault(contract.getStatus(), Set.of()).contains(newStatus)) {
+            throw BusinessException.of(409, "error.contract.statusTransitionInvalid",
+                    contract.getStatus(), newStatus);
+        }
+        if (!StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
+            return;
+        }
+        if (cancelDate == null) {
+            throw BusinessException.of("error.contract.cancelDateRequired");
+        }
+        if (contract.getStartDate() != null && cancelDate.isBefore(contract.getStartDate())) {
+            throw BusinessException.of("error.contract.cancelDateInvalid");
+        }
+        // 解約は前倒しの打ち切りであり、契約期間を延長するものではない。
+        // 元の終了日より後の解約日は矛盾のため拒否する(計上月数の無警告な増加を防ぐ)。
+        if (contract.getEndDate() != null && cancelDate.isAfter(contract.getEndDate())) {
+            throw BusinessException.of("error.contract.cancelDateAfterEnd");
+        }
+        // 解約日より後の月に確定・検収・請求済みの実績が残る解約は通さない（#630）。
+        // 通すと請求書だけが残り、契約期間外の請求を後から説明できなくなる。
+        // 解約日を含む月は解約日までの稼動があり得るため対象にしない。
+        List<String> settledMonths = workRecordMapper.selectSettledMonthsAfterForTenant(
+                contract.getId(), java.time.YearMonth.from(cancelDate).toString(), tenantId);
+        if (settledMonths != null && !settledMonths.isEmpty()) {
+            throw BusinessException.of("error.contract.cancelHasSettledMonths",
+                    String.join(", ", settledMonths));
         }
     }
 
@@ -906,15 +937,20 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public boolean revisePrice(Long contractId, String applyFromMonth, BigDecimal selling,
-                               BigDecimal cost, String reason) {
+    public void validatePriceRevision(Long contractId, String applyFromMonth, BigDecimal selling,
+                                      BigDecimal cost) {
         String tenantId = requireTenant();
-        // 行ロックで同月改定同士・通常更新・同期と直列化する（R3R-29）。
+        // 申請作成まで契約行ロックを保持し、検査した状態と申請snapshotの版を直列化する。
         Contract contract = this.baseMapper.selectByIdForUpdateForTenant(contractId, tenantId);
         if (contract == null) {
             throw BusinessException.of("error.contract.notFound");
         }
-        validateLegalEntityRelations(contract, contract);
+        validatePriceRevision(contract, applyFromMonth, selling, cost);
+    }
+
+    /** 単価改定の業務検査の正本。申請時（#631）と承認時の両方から同じ内容で実行する。 */
+    private java.time.YearMonth validatePriceRevision(Contract contract, String applyFromMonth,
+                                                      BigDecimal selling, BigDecimal cost) {
         if (selling == null || selling.signum() < 0 || cost == null || cost.signum() < 0) {
             throw BusinessException.of("error.contract.priceRevision.invalidAmount");
         }
@@ -928,6 +964,22 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 && applyFrom.isBefore(java.time.YearMonth.from(contract.getStartDate()))) {
             throw BusinessException.of("error.contract.priceRevision.beforeStart");
         }
+        return applyFrom;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean revisePrice(Long contractId, String applyFromMonth, BigDecimal selling,
+                               BigDecimal cost, String reason) {
+        String tenantId = requireTenant();
+        // 行ロックで同月改定同士・通常更新・同期と直列化する（R3R-29）。
+        Contract contract = this.baseMapper.selectByIdForUpdateForTenant(contractId, tenantId);
+        if (contract == null) {
+            throw BusinessException.of("error.contract.notFound");
+        }
+        validateLegalEntityRelations(contract, contract);
+        // 申請時に検査済みでも、承認までの間に契約が変わり得るため適用時に再検査する。
+        java.time.YearMonth applyFrom = validatePriceRevision(contract, applyFromMonth, selling, cost);
 
         List<com.ses.entity.ContractPriceHistory> histories = priceHistoryMapper.selectByContractIdForTenant(
                 contractId, tenantId);

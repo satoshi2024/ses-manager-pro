@@ -69,6 +69,13 @@ public interface ExpenseRequestService {
 
     ExpenseRequestDto createDraft(Long engineerId, ExpenseDraftCommand command);
 
+    /**
+     * 学習計画の予定費用（開始日が未来になり得る研修費）専用の下書き作成（#640）。
+     * 本人の経費申請（{@link #createDraft}）は未来の経費日を拒否するが、計画費用は
+     * 予定日で申請するのが正しいため入口を分ける。金額上限は同じ。
+     */
+    ExpenseRequestDto createPlannedDraft(Long engineerId, ExpenseDraftCommand command);
+
     ExpenseRequestDto updateDraft(Long engineerId, Long id, ExpenseDraftCommand command);
 
     /** 下書きの削除（論理削除。領収書は文書台帳のため残す）。 */
@@ -79,6 +86,9 @@ public interface ExpenseRequestService {
      * approval engineへ申請を作成して approval_request_id を記録する。同一transaction。
      */
     ExpenseRequestDto submit(Long engineerId, Long id);
+
+    /** {@link #createPlannedDraft} で作った予定費用の申請（未来日を許す。#640）。 */
+    ExpenseRequestDto submitPlanned(Long engineerId, Long id);
 
     /** 差戻し/競合（approval status=returned/conflict）からの再申請。 */
     ExpenseRequestDto resubmit(Long engineerId, Long id);

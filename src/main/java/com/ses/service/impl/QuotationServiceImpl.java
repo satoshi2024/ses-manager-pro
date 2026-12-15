@@ -173,6 +173,7 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         if (!ALLOWED.getOrDefault(q.getStatus(), Set.of()).contains(newStatus)) {
             throw BusinessException.of("error.quotation.statusTransitionInvalid", q.getStatus(), newStatus);
         }
+        QuotationService.assertNotExpired(q, newStatus);
         if ("受注".equals(newStatus)) {
             if (q.getEngineerId() == null) {
                 throw BusinessException.of(409, "error.quotation.engineerRequired");

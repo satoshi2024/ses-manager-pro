@@ -61,14 +61,24 @@ public class MonthlyClosingApprovalAdapter implements ApprovalTargetAdapter {
     public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         String month = ApprovalPayloads.text(command, "month");
         if (month == null || month.isBlank()) throw BusinessException.of(400, "error.validation.required");
-        service.summary(month);
+        com.ses.dto.closing.MonthlyClosingSummaryDto summary = service.summary(month);
+        // freee有効で会計接続が無い締めは申請の時点で理由付きで止める
+        // （承認時に初めて失敗して審査中が残らないように / #650）。reopenは照合を要しない。
+        if (!"reopen".equals(ApprovalPayloads.text(command, "operation"))
+                && summary != null && summary.isAccountingConnectionMissing()) {
+            throw BusinessException.of(400, "error.accounting.connectionRequiredForClosing");
+        }
         List<String> closedMonths = currentClosedMonths();
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("operation", command.getOrDefault("operation", "confirm"));
         payload.put("month", month);
         payload.put("closedMonths", closedMonths);
         Map<String, Object> diff = new java.util.LinkedHashMap<>();
-        diff.put("month", Map.of("label", "対象月", "before", "", "after", month));
+        diff.put("month", ApprovalPayloads.diff("対象月", month, month));
+        // 対象月だけでは締めと締め解除が区別できない（#617）。現在の締め済み月集合から変更前を出す。
+        boolean reopen = "reopen".equals(String.valueOf(payload.get("operation")));
+        diff.put("status", ApprovalPayloads.diff("締め状態",
+                closedMonths.contains(month) ? "締め済" : "未締め", reopen ? "未締め" : "締め済"));
         return new ApprovalSnapshot(fingerprint(closedMonths), null, null, payload, diff);
     }
 
@@ -77,7 +87,24 @@ public class MonthlyClosingApprovalAdapter implements ApprovalTargetAdapter {
         return fingerprint(currentClosedMonths());
     }
 
-    @Override public void validateBeforeRequest(ApprovalSnapshot snapshot) { }
+    /**
+     * 適用時と同じ業務検査を申請受付時に行う（#631）。残件のある月の締めや、
+     * 締めていない月の締め解除はその場でエラーにして申請を作らない。
+     * 承認時の applyApproved も既存service経由で同じ検査を再実行する。
+     */
+    @Override
+    public void validateBeforeRequest(ApprovalSnapshot snapshot) {
+        Map<String, Object> p = snapshot == null || snapshot.payload() == null ? Map.of() : snapshot.payload();
+        String month = ApprovalPayloads.text(p, "month");
+        if (month == null || month.isBlank()) {
+            throw BusinessException.of(400, "error.validation.required");
+        }
+        if ("reopen".equals(ApprovalPayloads.text(p, "operation"))) {
+            service.validateReopenClosing(month);
+        } else {
+            service.validateConfirmClosing(month);
+        }
+    }
 
     @Override
     public void applyApproved(ApprovalRequest request) {

@@ -157,7 +157,7 @@ public class NotificationServiceImpl implements NotificationService {
         return switch (type) {
             case "TIMESHEET_SUBMITTED" -> "work-record";
             case "TIMESHEET_REJECTED" -> "my-timesheet";
-            case "INVOICE_OVERDUE", "BP_AMOUNT_MISMATCH" -> "invoice";
+            case "INVOICE_OVERDUE", "BP_AMOUNT_MISMATCH", "PORTAL_INVOICE_INQUIRY" -> "invoice";
             case "CONTRACT_END", "CONTRACT_DRAFT", "CONTRACT_RENEWAL_DRAFT", "RENEWAL_ESCALATION" -> "contract";
             case "BENCH_LONG", "FOLLOWUP_OVERDUE" -> "engineer";
             case "PROJECT_URGENT" -> "project";

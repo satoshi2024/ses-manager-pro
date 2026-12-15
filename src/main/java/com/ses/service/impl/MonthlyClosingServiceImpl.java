@@ -63,6 +63,14 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.DataScopeService dataScopeService;
 
+    /** 組織scope（#625）。DataScopeだけではマネージャーの組織母集団を表せない経路がある。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
+    /** 原価閲覧（#626）。工数未入力の明細は勤怠グリッドと同じDTOで原価・支払額を持つ。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.AuthorizationService authorizationService;
+
     /** 会計月次照合サービス（R3.3/B3）。既存テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.accounting.AccountingReconciliationService accountingReconciliationService;
@@ -119,6 +127,15 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
 
     @Override
     public MonthlyClosingSummaryDto summary(String month) {
+        return summary(month, true);
+    }
+
+    /**
+     * @param applyViewerScope 閲覧者の組織scope ∩ DataScopeで母集団を絞るか（#625）。
+     *                         締め可否の判定は全社の残件で決まるため、確定経路では絞らない。
+     *                         絞ったまま確定すると、範囲外に未入力・未請求が残っていても月が締まってしまう。
+     */
+    private MonthlyClosingSummaryDto summary(String month, boolean applyViewerScope) {
         validateMonth(month);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         String monthEnd = YearMonth.parse(month).atEndOfMonth().toString();
@@ -126,17 +143,38 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         MonthlyClosingSummaryDto dto = new MonthlyClosingSummaryDto();
         dto.setMonth(month);
 
+        // 対象月末時点の実効契約母集団（null=制限なし、空=該当なし）。各明細はSQLへ渡す。
+        java.time.LocalDate scopeAsOf = YearMonth.parse(month).atEndOfMonth();
+        java.util.Set<Long> allowedContractIds = applyViewerScope
+                && com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService)
+                ? com.ses.service.security.EffectiveScopeIds.contractIds(
+                        dataScopeService, organizationScopeService, scopeAsOf)
+                : null;
+        List<Long> allowedContractIdList = allowedContractIds == null ? null
+                : new ArrayList<>(allowedContractIds);
+
         // (a) 工数未入力: 勤怠グリッドと完全同一条件（workRecordId==null）
-        dto.setUnenteredWork(workRecordMapper.selectMonthlyGrid(month, monthEnd, tenantId).stream()
+        // scoped版へ契約母集団を渡す（組織条件は母集団の解決で適用済みのためfullAccess=true）。
+        dto.setUnenteredWork((allowedContractIdList == null
+                ? workRecordMapper.selectMonthlyGrid(month, monthEnd, tenantId)
+                : workRecordMapper.selectMonthlyGridScoped(month, monthEnd, scopeAsOf, true,
+                        List.of(), List.of(), allowedContractIdList, tenantId)).stream()
                 .filter(g -> g.getWorkRecordId() == null)
                 .toList());
+        if (!com.ses.service.security.ContractCostVisibility.canViewCurrent(authorizationService)) {
+            com.ses.service.security.ContractCostVisibility.maskWorkRecordGrid(dto.getUnenteredWork());
+        }
 
         // (b) 未確定実績
-        dto.setUnconfirmedRecords(workRecordMapper.selectUnconfirmedByWorkMonthForTenant(month, tenantId)
+        dto.setUnconfirmedRecords((allowedContractIdList == null
+                ? workRecordMapper.selectUnconfirmedByWorkMonthForTenant(month, tenantId)
+                : workRecordMapper.selectUnconfirmedByWorkMonthScoped(month, tenantId, allowedContractIdList))
                 .stream().map(this::toPublicWorkRecord).toList());
 
         // (c) 確定済み未請求（全顧客）
-        List<UnbilledWorkRecordDto> items = invoiceMapper.selectUnbilledWorkRecordsAll(month, tenantId);
+        List<UnbilledWorkRecordDto> items = allowedContractIdList == null
+                ? invoiceMapper.selectUnbilledWorkRecordsAll(month, tenantId)
+                : invoiceMapper.selectUnbilledWorkRecordsAllScoped(month, tenantId, allowedContractIdList);
         Map<Long, MonthlyClosingSummaryDto.CustomerUnbilledDto> map = new LinkedHashMap<>();
         for (UnbilledWorkRecordDto item : items) {
             Long cid = item.getCustomerId();
@@ -158,7 +196,7 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         // (g) 未検収件数（R4.2）: 閲覧者のscopeで数える（design §5.2。全社件数を全員へ見せない）。
         if (acceptanceMapper != null) {
             // 未検収件数は対象月時点の契約母集団で数える（R09-P1-04: 異動前後の過去月でも一致）
-            List<Long> closingContractIds = scopedContractIdsForClosing(month);
+            List<Long> closingContractIds = applyViewerScope ? scopedContractIdsForClosing(month) : null;
             // 明細も同じ条件・scopeで返し、件数は明細から導出して食い違いを防ぐ（#224）。
             dto.setUnaccepted(acceptanceMapper.selectUnacceptedForClosing(month, closingContractIds, tenantId));
             dto.setUnacceptedCount(dto.getUnaccepted().size());
@@ -168,12 +206,15 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         }
 
         // (d) 未払BP
-        dto.setUnpaidBp(bpPaymentMapper.selectListWithDetailsForTenant(month, "未払", tenantId));
+        dto.setUnpaidBp(allowedContractIdList == null
+                ? bpPaymentMapper.selectListWithDetailsForTenant(month, "未払", tenantId)
+                : bpPaymentMapper.selectListWithDetailsScoped(month, "未払", allowedContractIdList,
+                        null, null, scopeAsOf));
 
         // (e) 期限超過請求（残高付き）: 未回収残高一覧のうち due_date<today
         LocalDate today = LocalDate.now();
         List<InvoiceBalanceDto> overdue = new ArrayList<>();
-        for (InvoiceBalanceDto b : invoiceMapper.selectOutstandingBalancesForTenant(tenantId)) {
+        for (InvoiceBalanceDto b : outstandingBalances(tenantId, allowedContractIds, scopeAsOf)) {
             if (com.ses.service.InvoiceService.isOverdue(b.getStatus(), b.getDueDate(), today)) {
                 overdue.add(b);
             }
@@ -191,7 +232,9 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         if (accountingReconciliationService != null) {
             try {
                 var recon = accountingReconciliationService.reconcileMonth(month);
-                dto.setAccountingDiscrepancyCount(recon.getAmountMismatchCount() + recon.getInternalOnlyCount());
+                dto.setAccountingDiscrepancyCount(recon.getAmountMismatchCount() + recon.getInternalOnlyCount()
+                        + recon.getExternalOnlyCount());
+                dto.setAccountingConnectionMissing(recon.isExternalConnectionMissing());
             } catch (Exception e) {
                 log.warn("Failed to check accounting reconciliation for month={}", month, e);
                 dto.setAccountingDiscrepancyCount(0);
@@ -256,13 +299,8 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
             return;
         }
         // ロック取得後に summary を再計算する（締め成立直前の残件を確実に検出する / R3R-05）。
-        MonthlyClosingSummaryDto s = summary(month);
-        if (!s.isReadyToClose()) {
-            throw BusinessException.of(400, "error.closing.notReady");
-        }
-        if (accountingReconciliationService != null) {
-            accountingReconciliationService.assertReconciledForClosing(month);
-        }
+        // 申請時に検査済みでも、承認までの間に残件が増え得るため適用時に再検査する。
+        assertReadyToClose(month);
         if (monthlyAccountingSnapshotService != null) {
             monthlyAccountingSnapshotService.snapshotMonth(month);
         }
@@ -290,6 +328,36 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     }
 
     @Override
+    public void validateConfirmClosing(String month) {
+        validateMonth(month);
+        // 締め済み月への confirm は冪等な no-op なので、申請時も残件では弾かない。
+        if (isClosed(month)) {
+            return;
+        }
+        assertReadyToClose(month);
+    }
+
+    @Override
+    public void validateReopenClosing(String month) {
+        validateMonth(month);
+        if (!isClosed(month)) {
+            throw BusinessException.of(400, "error.closing.notClosed");
+        }
+    }
+
+    /** 締め成立条件の正本。申請時（#631）と承認時（ロック取得後）の両方から同じ内容で実行する。 */
+    private void assertReadyToClose(String month) {
+        // 締め可否は閲覧者scopeで狭めない全社母集団で判定する（#625）。
+        MonthlyClosingSummaryDto s = summary(month, false);
+        if (!s.isReadyToClose()) {
+            throw BusinessException.of(400, "error.closing.notReady");
+        }
+        if (accountingReconciliationService != null) {
+            accountingReconciliationService.assertReconciledForClosing(month);
+        }
+    }
+
+    @Override
     public boolean isClosed(String month) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         return isConfirmed(findRecord(tenantId, month));
@@ -304,6 +372,26 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         if (isConfirmed(locked)) {
             throw BusinessException.of(400, "error.closing.hardLocked");
         }
+    }
+
+    /**
+     * 未回収残高。scope中は組織scopeでは請求書ID、営業DataScopeだけの場合は担当顧客で
+     * SQL側を絞る（請求書一覧と同じ条件）。
+     */
+    private List<InvoiceBalanceDto> outstandingBalances(String tenantId,
+                                                        java.util.Set<Long> allowedContractIds,
+                                                        java.time.LocalDate asOf) {
+        if (allowedContractIds == null) {
+            return invoiceMapper.selectOutstandingBalancesForTenant(tenantId);
+        }
+        if (com.ses.service.security.EffectiveScopeIds.isOrganizationScoped(organizationScopeService)) {
+            return invoiceMapper.selectOutstandingBalancesScoped(tenantId,
+                    new ArrayList<>(organizationScopeService.allowedInvoiceIds(asOf)), null);
+        }
+        java.util.Set<Long> customerIds = dataScopeService == null ? java.util.Set.of()
+                : dataScopeService.allowedCustomerIds(asOf);
+        return invoiceMapper.selectOutstandingBalancesScoped(tenantId, null,
+                customerIds == null ? List.of() : new ArrayList<>(customerIds));
     }
 
     /** 未検収件数のscope母集団（対象月時点。空集合=全件ではなく、条件を付けない＝全件の意図を呼出側へ明示）。 */

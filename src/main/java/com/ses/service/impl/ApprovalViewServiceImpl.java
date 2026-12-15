@@ -17,6 +17,9 @@ import com.ses.mapper.ApprovalDelegationMapper;
 import com.ses.mapper.ApprovalDelegationTypeMapper;
 import com.ses.mapper.ApprovalRequestMapper;
 import com.ses.common.util.PageUtils;
+import com.ses.service.approval.ApprovalNotificationService;
+import com.ses.service.approval.ApprovalPayloads;
+import com.ses.service.approval.ApprovalTargetLabelResolver;
 import com.ses.service.approval.ApprovalViewService;
 import com.ses.service.approval.RouteSnapshot;
 import com.ses.service.approval.RouteStepGroup;
@@ -46,25 +49,28 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     private final ObjectMapper objectMapper;
     private final AuthorizationService authorizationService;
     private final ApprovalDelegationTypeMapper delegationTypeMapper;
+    private final ApprovalTargetLabelResolver targetLabelResolver;
 
     /** 既存の直接テストconstructorを維持する。child mapperが無いsliceでは全種別扱いにする。 */
     public ApprovalViewServiceImpl(ApprovalRequestMapper requestMapper, ApprovalActionMapper actionMapper,
                                    ApprovalDelegationMapper delegationMapper, ObjectMapper objectMapper,
                                    AuthorizationService authorizationService) {
-        this(requestMapper, actionMapper, delegationMapper, objectMapper, authorizationService, null);
+        this(requestMapper, actionMapper, delegationMapper, objectMapper, authorizationService, null, null);
     }
 
     @Autowired
     public ApprovalViewServiceImpl(ApprovalRequestMapper requestMapper, ApprovalActionMapper actionMapper,
                                    ApprovalDelegationMapper delegationMapper, ObjectMapper objectMapper,
                                    AuthorizationService authorizationService,
-                                   ApprovalDelegationTypeMapper delegationTypeMapper) {
+                                   ApprovalDelegationTypeMapper delegationTypeMapper,
+                                   ApprovalTargetLabelResolver targetLabelResolver) {
         this.requestMapper = requestMapper;
         this.actionMapper = actionMapper;
         this.delegationMapper = delegationMapper;
         this.objectMapper = objectMapper;
         this.authorizationService = authorizationService;
         this.delegationTypeMapper = delegationTypeMapper;
+        this.targetLabelResolver = targetLabelResolver;
     }
 
     @Override
@@ -101,10 +107,15 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 request.getTargetType(), request.getTargetId(), request.getTargetVersion(), request.getApplicantId(),
                 request.getOrganizationId(), request.getAmountSnapshot(), request.getStatus(), request.getCurrentStep(),
                 request.getRequestedAt(), request.getFinalizedAt(), targetUrl(request.getTargetType(), request.getTargetId()),
-                diffItems(request.getDiffJson(), authentication), actions,
+                diffItems(request, payload, authentication), actions,
                 maskMap(payload, authentication), approver && "in_review".equals(request.getStatus()),
                 approver && "in_review".equals(request.getStatus()), approver && "in_review".equals(request.getStatus()),
-                applicant && !TERMINAL.contains(request.getStatus()), applicant && "returned".equals(request.getStatus()));
+                applicant && !TERMINAL.contains(request.getStatus()),
+                // エンジンの resubmit は差戻しと競合の両方を受け付ける（競合は現在値から
+                // snapshot を再生成する）。競合で再申請ボタンを出さないと、申請者は
+                // 取り下げも再申請もできない申請を抱えることになる（#627）。
+                applicant && ("returned".equals(request.getStatus()) || "conflict".equals(request.getStatus())),
+                requestTypeLabel(request, payload), targetLabel(request, payload));
     }
 
     private boolean viewMatches(ApprovalRequest request, String view, Long userId) {
@@ -116,9 +127,36 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     }
 
     private ApprovalRequestListItem toListItem(ApprovalRequest r) {
+        Map<String, Object> payload = readMap(r.getPayloadJson());
         return new ApprovalRequestListItem(r.getId(), r.getRequestNo(), r.getRequestType(), r.getTargetType(),
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
-                r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId()));
+                r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId()),
+                requestTypeLabel(r, payload), targetLabel(r, payload));
+    }
+
+    /**
+     * 申請種別の表示名（#617）。対象種別だけでは締め／締め解除、送付／取消が区別できない。
+     * 契約の状態変更は種別が {@code contract.status} に寄るため、申請した状態で
+     * 解約・終了・稼動開始まで分ける。
+     */
+    private String requestTypeLabel(ApprovalRequest request, Map<String, Object> payload) {
+        if ("contract.status".equals(request.getRequestType())
+                || "contract.activate".equals(request.getRequestType())) {
+            String next = ApprovalPayloads.displayText(payload, "status");
+            if ("解約".equals(next)) return "契約の解約";
+            if ("終了".equals(next)) return "契約の終了";
+            if ("稼動中".equals(next)) return "契約の稼動開始";
+        }
+        if ("invoice.status".equals(request.getRequestType())
+                && "void".equals(ApprovalPayloads.displayText(payload, "operation"))) {
+            return "請求書の取消";
+        }
+        return ApprovalNotificationService.requestTypeLabel(request.getRequestType());
+    }
+
+    private String targetLabel(ApprovalRequest request, Map<String, Object> payload) {
+        return targetLabelResolver == null ? null
+                : targetLabelResolver.label(request, payload, tenant());
     }
 
     /** design §6.3: applicant OR snapshot承認者 OR delegation当事者。組織scopeは加えない。 */
@@ -161,12 +199,14 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         return types == null || types.isEmpty() || types.contains(requestType);
     }
 
-    private List<ApprovalDiffItem> diffItems(String json, Authentication authentication) {
-        if (json == null || json.isBlank()) return List.of();
-        Object parsed = read(json, Object.class);
+    private List<ApprovalDiffItem> diffItems(ApprovalRequest request, Map<String, Object> payload,
+                                             Authentication authentication) {
+        String json = request.getDiffJson();
+        Object parsed = json == null || json.isBlank() ? Map.of() : read(json, Object.class);
         List<ApprovalDiffItem> result = new ArrayList<>();
         if (parsed instanceof Map<?, ?> map) {
-            map.forEach((key, value) -> addDiff(result, String.valueOf(key), value, authentication));
+            normalizeDiff(request, payload, map)
+                    .forEach((key, value) -> addDiff(result, key, value, authentication));
         } else if (parsed instanceof List<?> list) {
             for (Object value : list) {
                 if (value instanceof Map<?, ?> item) {
@@ -176,6 +216,103 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             }
         }
         return result;
+    }
+
+    /**
+     * 保存済みの旧い差分形を表示できる形へ読み替える（#615/#616/#618）。
+     * adapterを直しても、既に承認待ちの申請は「準備中 → status」「送付済 → 送付済」
+     * 「afterStatus／beforeStatus」のまま残り、承認者は内容を知らないまま承認することになる。
+     * 申請内容はpayloadに残っているため、旧形と分かるものだけpayloadから組み直す。
+     * 変更前が保存されていない項目（旧い単価改定の単価等）は空欄のままにし、現在値で埋めない。
+     */
+    private Map<String, Object> normalizeDiff(ApprovalRequest request, Map<String, Object> payload,
+                                              Map<?, ?> stored) {
+        Map<String, Object> diff = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : stored.entrySet()) {
+            diff.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        String type = request.getRequestType() == null ? "" : request.getRequestType();
+        if (type.startsWith("contract.") && diff.get("operation") instanceof Map<?, ?> operation
+                && List.of("status", "revisePrice").contains(String.valueOf(operation.get("after")))) {
+            return legacyContractDiff(payload, operation);
+        }
+        if (("invoice.void".equals(type)
+                || "void".equals(ApprovalPayloads.displayText(payload, "operation")))
+                && type.startsWith("invoice.")) {
+            Object before = diff.get("status") instanceof Map<?, ?> status ? status.get("before") : "";
+            diff.put("status", ApprovalPayloads.diff("請求ステータス", before, "無効（取消）"));
+            return diff;
+        }
+        if ("bp_payment.confirm".equals(type) && !diff.containsKey("paidDate")) {
+            String paidDate = ApprovalPayloads.displayText(payload, "paidDate");
+            if (!paidDate.isEmpty()) {
+                diff.put("paidDate", ApprovalPayloads.diff("支払日", "", paidDate));
+            }
+        }
+        if (diff.containsKey("beforeStatus") || diff.containsKey("afterStatus")) {
+            Map<String, Object> normalized = new LinkedHashMap<>();
+            normalized.put("status", ApprovalPayloads.diff(statusLabel(request.getTargetType()),
+                    diff.remove("beforeStatus"), diff.remove("afterStatus")));
+            Object reason = diff.remove("reason");
+            if (reason != null && !(reason instanceof Map)) {
+                normalized.put("reason", ApprovalPayloads.diff("理由", "", reason));
+            } else if (reason != null) {
+                normalized.put("reason", reason);
+            }
+            normalized.putAll(diff);
+            diff = normalized;
+            if ("expense.request".equals(type)) {
+                putPayloadItem(diff, payload, "expenseDate", "発生日");
+                putPayloadItem(diff, payload, "category", "科目");
+                putPayloadItem(diff, payload, "amount", "金額");
+                putPayloadItem(diff, payload, "description", "内容");
+            }
+        }
+        return diff;
+    }
+
+    private Map<String, Object> legacyContractDiff(Map<String, Object> payload, Map<?, ?> operation) {
+        Map<String, Object> diff = new LinkedHashMap<>();
+        if ("revisePrice".equals(String.valueOf(operation.get("after")))) {
+            diff.put("sellingPrice", ApprovalPayloads.diff("売上単価", "",
+                    ApprovalPayloads.decimalOrNull(payload, "sellingPrice")));
+            diff.put("costPrice", ApprovalPayloads.diff("原価単価", "",
+                    ApprovalPayloads.decimalOrNull(payload, "costPrice")));
+            diff.put("applyFromMonth", ApprovalPayloads.diff("適用開始月", "",
+                    ApprovalPayloads.displayText(payload, "applyFromMonth")));
+            String reason = ApprovalPayloads.displayText(payload, "reason");
+            if (!reason.isEmpty()) {
+                diff.put("reason", ApprovalPayloads.diff("理由", "", reason));
+            }
+            return diff;
+        }
+        String next = ApprovalPayloads.displayText(payload, "status");
+        diff.put("status", ApprovalPayloads.diff("契約状態", operation.get("before"), next));
+        String cancelDate = ApprovalPayloads.displayText(payload, "cancelDate");
+        if (!cancelDate.isEmpty()) {
+            diff.put("cancelDate", ApprovalPayloads.diff(
+                    "解約".equals(next) ? "解約日" : "終了日", "", cancelDate));
+        }
+        return diff;
+    }
+
+    private String statusLabel(String targetType) {
+        return switch (targetType == null ? "" : targetType.toUpperCase()) {
+            case "EXPENSE_REQUEST" -> "経費申請の状態";
+            case "ATTENDANCE_MONTH" -> "勤怠の状態";
+            case "LEAVE_REQUEST" -> "休暇申請の状態";
+            case "ALLOCATION_PLAN" -> "配置計画の状態";
+            default -> "状態";
+        };
+    }
+
+    /** 承認で変わらない申請内容。変更前後とも同じ値で出し、変更扱いにしない。 */
+    private void putPayloadItem(Map<String, Object> diff, Map<String, Object> payload,
+                                String field, String label) {
+        Object value = payload.get(field);
+        if (value != null && !String.valueOf(value).isBlank() && !diff.containsKey(field)) {
+            diff.put(field, ApprovalPayloads.diff(label, value, value));
+        }
     }
 
     private void addDiff(List<ApprovalDiffItem> result, String field, Object value, Authentication authentication) {

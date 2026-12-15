@@ -21,6 +21,9 @@ import com.ses.mapper.DocumentLinkMapper;
 import com.ses.mapper.InvoiceMapper;
 import com.ses.mapper.QuotationMapper;
 import com.ses.mapper.SalesOrderMapper;
+import com.ses.entity.SysUser;
+import com.ses.mapper.SysUserMapper;
+import com.ses.service.NotificationService;
 import com.ses.service.AcceptanceService;
 import com.ses.service.DocumentService;
 import com.ses.service.InvoiceService;
@@ -67,6 +70,8 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
     private final InvoiceService invoiceService;
     private final com.ses.service.cloudsign.CloudSignStatusMapper cloudSignStatusMapper;
     private final Clock clock;
+    private final org.springframework.beans.factory.ObjectProvider<NotificationService> notificationServiceProvider;
+    private final SysUserMapper sysUserMapper;
 
     // ===== 見積 =====
 
@@ -291,25 +296,92 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
             throw BusinessException.of(404, "error.scope.notFound");
         }
         // 入金済状態は変更できない（R2.3）。portalが変更できるのは登録3項目のみ。
+        // 支払予定日に過去日を新規登録させない（#652補足）。保存済みの日付が過ぎた後に
+        // 問い合わせだけを送り直す場合（画面が保存値を再送する）は弾かない。
+        if (request.getPaymentExpectedDate() != null
+                && !request.getPaymentExpectedDate().equals(invoice.getPaymentExpectedDate())
+                && request.getPaymentExpectedDate().isBefore(LocalDate.now(clock))) {
+            throw BusinessException.of(400, "error.portal.invoice.paymentExpectedDatePast");
+        }
         com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Invoice> update =
                 new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Invoice>()
                         .eq("id", invoiceId)
                         .eq("version", invoice.getVersion());
+        int columns = 0;
         if (Boolean.TRUE.equals(request.getReceivedConfirmed()) && invoice.getReceivedConfirmedAt() == null) {
             update.set("received_confirmed_at", LocalDateTime.now(clock));
+            columns++;
         }
         if (request.getPaymentExpectedDate() != null) {
             update.set("payment_expected_date", request.getPaymentExpectedDate());
+            columns++;
         }
+        String previousInquiry = invoice.getPortalInquiry();
+        String newInquiry = request.getInquiry() == null ? null
+                : (StringUtils.hasText(request.getInquiry()) ? request.getInquiry().trim() : null);
         if (request.getInquiry() != null) {
-            update.set("portal_inquiry",
-                    StringUtils.hasText(request.getInquiry()) ? request.getInquiry().trim() : null);
+            update.set("portal_inquiry", newInquiry);
+            columns++;
+        }
+        if (columns == 0) {
+            // 更新列が無いまま update すると SET 句のない SQL で 500 になる（#656）。
+            // 確認済みの請求書へ受領確認だけを再送した場合は現状を返し、何も入力が無ければ入力を求める。
+            if (Boolean.TRUE.equals(request.getReceivedConfirmed()) && invoice.getReceivedConfirmedAt() != null) {
+                return toInvoiceDto(invoice);
+            }
+            throw BusinessException.of(400, "error.portal.invoice.nothingToRegister");
         }
         int updated = invoiceMapper.update(null, update);
         if (updated == 0) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        // 問い合わせが新しく入った／変わったときは社内へ通知する（#652。本文は請求書一覧で見る）
+        if (StringUtils.hasText(newInquiry) && !newInquiry.equals(previousInquiry)) {
+            notifyPortalInquiry(invoice);
+        }
         return toInvoiceDto(invoiceMapper.selectById(invoiceId));
+    }
+
+    /**
+     * 顧客ポータルの問い合わせを社内へ知らせる（#652）。
+     * 宛先は支払期限超過通知と同じ請求明細の組織、無ければ請求書の作成者、
+     * それも無ければ管理者・マネージャー（誰にも届かない状態を作らない）。
+     * 問い合わせ本文は通知へ載せない（webhook等の外部配送へ顧客の文面を出さない）。
+     */
+    private void notifyPortalInquiry(Invoice invoice) {
+        NotificationService notifications = notificationServiceProvider.getIfAvailable();
+        if (notifications == null) {
+            return;
+        }
+        String label = StringUtils.hasText(invoice.getInvoiceNo())
+                ? invoice.getInvoiceNo() : String.valueOf(invoice.getId());
+        String message = "請求書 " + label + " に顧客ポータルから問い合わせが登録されました。"
+                + "請求書一覧で内容を確認してください。";
+        String dedupeKey = "PORTAL_INVOICE_INQUIRY:" + invoice.getId() + ":" + clock.millis();
+        List<Long> organizationIds = invoiceMapper.selectOrganizationIdsByInvoiceId(
+                invoice.getId(), LocalDate.now(clock));
+        if (organizationIds != null && !organizationIds.isEmpty()) {
+            for (Long organizationId : organizationIds) {
+                notifications.publishToOrganization(organizationId, "PORTAL_INVOICE_INQUIRY",
+                        "顧客ポータルの問い合わせ", message,
+                        com.ses.common.constant.NotificationLinks.INVOICE, dedupeKey + "#o" + organizationId);
+            }
+            return;
+        }
+        if (invoice.getCreatedBy() != null) {
+            notifications.publishToUser(invoice.getCreatedBy(), "PORTAL_INVOICE_INQUIRY",
+                    "顧客ポータルの問い合わせ", message,
+                    com.ses.common.constant.NotificationLinks.INVOICE, dedupeKey);
+            return;
+        }
+        for (SysUser user : sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                .in(SysUser::getRole, StatusConstants.ROLE_ADMIN, StatusConstants.ROLE_MANAGER)
+                .eq(SysUser::getTenantId, tenantId())
+                .eq(SysUser::getStatus, 1))) {
+            notifications.publishToUser(user.getId(), "PORTAL_INVOICE_INQUIRY",
+                    "顧客ポータルの問い合わせ", message,
+                    com.ses.common.constant.NotificationLinks.INVOICE, dedupeKey);
+        }
     }
 
     // ===== ヘルパー =====
