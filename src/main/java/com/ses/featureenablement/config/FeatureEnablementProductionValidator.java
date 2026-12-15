@@ -109,15 +109,7 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
             new LegacySettingRule(Set.of(Feature.NF07_RETENTION, Feature.NF07_DSAR), List.of(
                     "PRIVACY_APPROVAL_", "PRIVACY_DSAR_DUE_DAYS", "PRIVACY_DSAR_PACKAGE_MAX_AGE",
                     "PRIVACY_DSAR_IDENTITY_RULE_REF", "privacy.approval.", "privacy.dsar.due-days",
-                    "privacy.dsar.package-max-age", "privacy.dsar.identity-rule-ref")),
-            new LegacySettingRule(Set.of(Feature.NF05_INBOUND), List.of(
-                    "INTEGRATION_HUB_INBOUND_DECISION_ID", "INTEGRATION_HUB_INBOUND_APPROVAL_DIGEST",
-                    "integration.hub.public-api.approval.decision-id",
-                    "integration.hub.public-api.approval.approval-digest")),
-            new LegacySettingRule(Set.of(Feature.NF05_OUTBOUND), List.of(
-                    "INTEGRATION_HUB_OUTBOUND_DECISION_ID", "INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST",
-                    "integration.hub.external-transport.approval.decision-id",
-                    "integration.hub.external-transport.approval.approval-digest")));
+                    "privacy.dsar.package-max-age", "privacy.dsar.identity-rule-ref")));
 
     /** 開閉以外の旧い変数の規則の1行（{@code units} は対応する開放単位の参照情報、正規化した {@code names} のどれかで始まる変数を拒否する）。 */
     record LegacySettingRule(Set<Feature> units, List<String> names) {

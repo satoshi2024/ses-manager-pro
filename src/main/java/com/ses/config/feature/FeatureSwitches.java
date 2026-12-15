@@ -44,7 +44,7 @@ public class FeatureSwitches {
         }
     }
 
-    /** 実行時条件を受け取る（今は、NF05 の起動の時の判定 {@code IntegrationHubBootConditions} だけ）。 */
+    /** 実行時条件を受け取る（今は実装が無い。拡張点として残す）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setRuntimeConditions(List<FeatureRuntimeCondition> runtimeConditions) {
         this.runtimeConditions = runtimeConditions == null ? List.of() : List.copyOf(runtimeConditions);

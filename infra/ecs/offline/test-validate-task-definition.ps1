@@ -582,44 +582,6 @@ try {
   Case 'SMTP_PASSWORD in environment' $Initial 'names that look like secrets must come from the secret store' {
     $td = New-Initial; Set-Env (App $td) 'SMTP_PASSWORD' 'plain-text'; $td }
 
-  # ---- INTEGRATION_HUB_BOUND_TENANT_ID (deploy-runbook 1.0 and SRE-10: the same value from the first start on)
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID given at the first start' $Initial 'PASS' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'default'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID other than OIDC_TENANT_ID (not compared)' $SteadyOn 'PASS' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'tenant-a'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing in the template' @() 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = Read-Template; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing at the first start' $Initial 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing after bootstrap (steady)' $SteadyOn 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID empty at the first start' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ''; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID blank after bootstrap (steady)' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' '  '; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a leading space' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ' default'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a trailing space' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'default '; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a trailing line feed' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' "default`n"; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID of 101 characters' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ('a' * 101); $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID starting with a dot' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' '.default'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID of 100 allowed characters' $Initial 'PASS' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ('A0._:-' + ('z' * 94)); $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID in the environment SPRING_APPLICATION_JSON' $SteadyOn 'SPRING_APPLICATION_JSON sets guarded properties' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"INTEGRATION_HUB_BOUND_TENANT_ID":"tenant-x"}'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID placeholder left' $Initial 'placeholders left: ses-manager environment:INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'TENANT_PLACEHOLDER'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID from the secret store' $SteadyOn 'settings checked by value must be in environment' {
-    $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Add-Secret (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'integration_hub_bound_tenant_id in lower case' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Set-Env (App $td) 'integration_hub_bound_tenant_id' 'default'; $td }
-  Case 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID (canonical name)' $SteadyOn 'the deployment tenant of the external system integration must be given only as INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID' 'tenant-a'; $td }
-
   # ---- accepted MFA claim values OIDC_ACCEPTED_MFA_AMR / OIDC_ACCEPTED_MFA_ACR (both optional; deploy-runbook 1.0)
   Case 'OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR given' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; $app = App $td

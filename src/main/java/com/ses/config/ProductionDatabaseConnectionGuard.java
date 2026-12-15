@@ -21,8 +21,7 @@ import java.util.Properties;
  * 規則は {@link MySqlConnectionRules}。
  *
  * <ul>
- *   <li>時期: context を作る前で、<b>最初に DB へ接続する前</b>（NF05 の起動前の読取り {@code IntegrationHubEnablementBootResolver} は
- *       context の前に接続する）。検査が接続の後では、利用者名と password を検証していない相手へ送り終えている。</li>
+ *   <li>時期: context を作る前で、<b>最初に DB へ接続する前</b>。検査が接続の後では、利用者名と password を検証していない相手へ送り終えている。</li>
  *   <li>対象: {@code spring.datasource.url}・{@code spring.datasource.hikari.jdbc-url}・data-source-properties の {@code url}。
  *       data-source-properties は driver が URL の後に重ねるため、重ねた後の属性で判定する。URL を使わない接続（JNDI・DataSource の class・
  *       Hikari でない pool）と、MySQL の URL に別の driver を使う設定も、判定できないため拒む。</li>

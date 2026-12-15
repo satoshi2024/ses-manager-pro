@@ -72,10 +72,7 @@ class WriterIsolationPolicyTest {
             // 設定の変更（ENT-FE-C1: 管理者1名が画面で変える）
             Map.entry(com.ses.featureenablement.service.FeatureEnablementSettingChangeService.class, List.of("change")),
             Map.entry(com.ses.featureenablement.evaluation.FeatureEnablementEvaluationWriter.class, List.of("markUnverifiable",
-                    "clearUnverifiable", "recordOpenConditionWarning", "recordSubgateChange", "recordMasterClosed")),
-            // FE-D02: NF05 の起動の後の反映（起動の前に読んだ状態と版を lock の後に読み直して比べる writer）
-            Map.entry(com.ses.featureenablement.nf05.IntegrationHubBootDecisionWriter.class, List.of("applyRestart",
-                    "closeAtBoot", "recordReadFailed", "recordBootUnverifiable")));
+                    "clearUnverifiable", "recordOpenConditionWarning", "recordSubgateChange", "recordMasterClosed")));
 
     /** W3-16a後半でfenceへ接続した組織・所属writer（計画 §2.4 E-3 の対象と同じ）。 */
     private static final class OrganizationWriters {

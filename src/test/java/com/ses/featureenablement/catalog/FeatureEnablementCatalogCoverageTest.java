@@ -25,7 +25,7 @@ class FeatureEnablementCatalogCoverageTest {
     void 全てのFeatureに目録の行がありNF08は無い() {
         assertThat(catalog.units()).extracting(UnitDefinition::feature)
                 .containsExactlyInAnyOrder(Feature.values());
-        assertThat(Feature.values()).hasSize(13);
+        assertThat(Feature.values()).hasSize(11);
         assertThat(Arrays.stream(Feature.values()).map(Enum::name)).noneMatch(name -> name.startsWith("NF08"));
         for (UnitDefinition unit : catalog.units()) {
             assertThat(unit.sources()).as("%s は出処を持つ", unit.feature()).isNotEmpty();
@@ -39,9 +39,8 @@ class FeatureEnablementCatalogCoverageTest {
                                     FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE,
                                     FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE)
                             : List.of());
-            // 配備の設定の指紋（開く操作が残し、確認画面に内容を出す）は NF05 だけ
-            assertThat(FeatureEnablementCatalog.hasConfigFingerprint(feature)).as(feature.name())
-                    .isEqualTo(feature == Feature.NF05_INBOUND || feature == Feature.NF05_OUTBOUND);
+            // 配備の設定の指紋を持つ開放単位は無い（Integration Hub の削除で NF05 が無くなった）
+            assertThat(FeatureEnablementCatalog.hasConfigFingerprint(feature)).as(feature.name()).isFalse();
         }
     }
 
@@ -60,7 +59,6 @@ class FeatureEnablementCatalogCoverageTest {
         assertThat(children).containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF02_CUSTOMER_PORTAL,
                 Feature.NF03_CERTIFICATION_PII);
         assertThat(catalog.children(Feature.NF02)).containsExactly(Feature.NF02_CUSTOMER_PORTAL);
-        assertThat(catalog.children(Feature.NF05_INBOUND)).isEmpty();
         assertThat(catalog.children(Feature.NF07_RETENTION)).isEmpty();
     }
 
@@ -77,19 +75,16 @@ class FeatureEnablementCatalogCoverageTest {
                 FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE)));
         assertThat(FeatureEnablementCatalog.isUnverifiableCode(FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE))
                 .isTrue();
-        assertThat(openTransition).containsExactly(
-                Map.entry(Feature.NF05_OUTBOUND, Set.of(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF)));
+        assertThat(openTransition).isEmpty();
     }
 
     @Test
     void 再起動の要否とNF07の印と固有の評価器の要否と副入口() {
-        assertThat(catalog.units().stream().filter(UnitDefinition::restartRequired).map(UnitDefinition::feature))
-                .containsExactlyInAnyOrder(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND);
+        assertThat(catalog.units().stream().filter(UnitDefinition::restartRequired).map(UnitDefinition::feature)).isEmpty();
         assertThat(catalog.units().stream().filter(UnitDefinition::privacyUnit).map(UnitDefinition::feature))
                 .containsExactlyInAnyOrder(Feature.NF07_RETENTION, Feature.NF07_DSAR);
         assertThat(catalog.units().stream().filter(UnitDefinition::specificEvaluatorRequired).map(UnitDefinition::feature))
-                .containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF02, Feature.NF05_INBOUND,
-                        Feature.NF05_OUTBOUND, Feature.NF06, Feature.NF07_RETENTION, Feature.NF07_DSAR);
+                .containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF02, Feature.NF06, Feature.NF07_RETENTION, Feature.NF07_DSAR);
         assertThat(catalog.unit(Feature.NF07_RETENTION).subgates()).extracting(Subgate::code)
                 .containsExactly("HOLD_START", "REL", "REG");
         assertThat(catalog.units().stream().filter(unit -> !unit.subgates().isEmpty()).map(UnitDefinition::feature))

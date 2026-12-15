@@ -457,7 +457,7 @@ class CloudFormationTaskDefinitionTest {
                     assertThat(names).as("%s: %d 番の設定（OIDC の方式だけ）", scenario.file(), number).doesNotContain(name);
                 }
             });
-            assertThat(names).contains("INTEGRATION_HUB_BOUND_TENANT_ID", "TZ", "FILE_SCANNER_HOST", "METRICS_SCRAPER_PASSWORD");
+            assertThat(names).contains("TZ", "FILE_SCANNER_HOST", "METRICS_SCRAPER_PASSWORD");
             assertThat(names).doesNotContain("OIDC_ENABLED", "LOCAL_LOGIN_ENABLED");
             assertThat(names.contains(rows.get(44))).as(scenario.file()).isEqualTo(emergencyOpen);
             assertThat(names.contains(rows.get(45))).as(scenario.file()).isEqualTo(emergencyOpen);

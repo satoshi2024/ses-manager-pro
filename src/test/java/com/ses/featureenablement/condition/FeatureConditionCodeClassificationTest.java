@@ -37,7 +37,7 @@ class FeatureConditionCodeClassificationTest {
     /** 評価できない類であるべき code（既存の検査が照会の失敗を違反 code に変えて返すものを含む。design §4.2）。 */
     private static final List<String> UNVERIFIABLE = List.of(
             FeatureConditionRegistry.CODE_EVALUATOR_MISSING, "evaluator.unverifiable[AnyEvaluator]",
-            "secret.INTEGRATION_HUB_PUBLIC_ID_KEY.unverifiable",
+            "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.unverifiable",
             // 段階 C・D の既存の検査が返す照会の失敗（design §4.2 の例）
             "privacyAdmins.unverifiable", "journal.unreachable", "journal.timeout", "state=STATE_IO_ERROR",
             // FE-A11: NF02 の暦を照会できない（開放の時だけの条件のまま）
@@ -60,7 +60,6 @@ class FeatureConditionCodeClassificationTest {
             // 段階 C・D の既存の違反 code（design §4.2 の例）
             "privacyAdmins.insufficient[current=1;required=2]",
             "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset", "state=MISSING", FeatureEnablementCatalog.CODE_NF02_CALENDAR,
-            FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
             // FE-A11: NF10 の scheduler の状態（警告だけ）
             SchedulingConditionEvaluator.CODE_DISABLED, SchedulingConditionEvaluator.CODE_ENABLED,
             // 段階 B（FE-B01）: NF01 二者確認の証跡種別
@@ -70,10 +69,6 @@ class FeatureConditionCodeClassificationTest {
             "importCenter.admission.complete", "importCenter.admission.sourceCodes.missing",
             "importCenter.admission.sourceCodes.format", "importCenter.admission.sourceCodes.tooMany",
             "importCenter.admission.tenantId.format", "importCenter.rowReferenceKey.available",
-            // NF05 の配備の設定の指紋（ENT-FE-C2）
-            "nf05.inbound.configFingerprint.missing", "nf05.inbound.configFingerprint.mismatch",
-            "nf05.outbound.configFingerprint.missing", "nf05.outbound.configFingerprint.mismatch",
-            "nf05.inbound.boundTenant.format", "nf05.outbound.boundTenant.format",
             "importCenter.rowReferenceKey.notUsable", "importCenter.identityKey.available",
             "importCenter.identityKey.notUsable", "importCenter.permission.adminOnly",
             "importCenter.permission.adminGroup.missing[group=role-admin]",
@@ -82,7 +77,6 @@ class FeatureConditionCodeClassificationTest {
             "importCenter.legalEntity.notSingle",
             // 開く操作・内容の確認だけの条件と、旧い process が判定しない印（ENT-FE-C2b）
             FeatureConditionRegistry.CODE_CONFIGURATION_UNAVAILABLE,
-            com.ses.featureenablement.nf05.IntegrationHubEnablementConditions.CODE_OTHER_OPENING,
             // NF02 顧客ポータルの公開範囲の設定を解釈できるか（ENT-FE-C1）
             PortalVisibleSinceConditionEvaluator.CODE_READABLE, PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE,
             // FE-C05: NF07 の評価器の不成立（成立の code を含む）
@@ -132,6 +126,6 @@ class FeatureConditionCodeClassificationTest {
             }
         });
         assertThat(emitted).containsKeys("master.closed", "parent.NF02.closed", "parent.NF02.open",
-                "secret.INTEGRATION_HUB_PUBLIC_ID_KEY.unverifiable");
+                "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.unverifiable");
     }
 }

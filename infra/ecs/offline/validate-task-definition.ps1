@@ -512,8 +512,6 @@ $legacySwitchKeys = @(
   'FEATURENF03ENABLED', 'APPFEATURESNF03ENABLED',
   'FEATURENF03CERTIFICATIONPIIENABLED', 'APPFEATURESNF03CERTIFICATIONPIIENABLED',
   'FEATURENF04ENABLED', 'APPFEATURESNF04ENABLED',
-  'INTEGRATIONHUBPUBLICAPIENABLED',
-  'INTEGRATIONHUBEXTERNALTRANSPORTENABLED',
   'FEATURENF06ENABLED', 'APPFEATURESNF06ENABLED',
   'PRIVACYRETENTIONENABLED',
   'PRIVACYDSARENABLED',
@@ -523,11 +521,7 @@ $legacySettingPrefixes = @(
   'FEATURENF01DUALCONFIRMATIONPRIVACYSIGNOFFREF', 'APPFEATURESNF01DUALCONFIRMATIONPRIVACYSIGNOFFREF',
   'IMPORTADMISSION', 'APPIMPORTCENTERADMISSION',
   'FEATURENF02CUSTOMERPORTALVISIBLESINCE', 'APPFEATURESNF02CUSTOMERPORTALVISIBLESINCE',
-  'PRIVACYAPPROVAL', 'PRIVACYDSARDUEDAYS', 'PRIVACYDSARPACKAGEMAXAGE', 'PRIVACYDSARIDENTITYRULEREF',
-  'INTEGRATIONHUBINBOUNDDECISIONID', 'INTEGRATIONHUBINBOUNDAPPROVALDIGEST',
-  'INTEGRATIONHUBPUBLICAPIAPPROVALDECISIONID', 'INTEGRATIONHUBPUBLICAPIAPPROVALAPPROVALDIGEST',
-  'INTEGRATIONHUBOUTBOUNDDECISIONID', 'INTEGRATIONHUBOUTBOUNDAPPROVALDIGEST',
-  'INTEGRATIONHUBEXTERNALTRANSPORTAPPROVALDECISIONID', 'INTEGRATIONHUBEXTERNALTRANSPORTAPPROVALAPPROVALDIGEST'
+  'PRIVACYAPPROVAL', 'PRIVACYDSARDUEDAYS', 'PRIVACYDSARPACKAGEMAXAGE', 'PRIVACYDSARIDENTITYRULEREF'
 )
 function Test-LegacyKey([string]$k) {
   ($legacySwitchKeys -contains $k) -or ($k -match '^(FEATURENF[0-9A-Z]*ENABLED|APPFEATURES[0-9A-Z]*ENABLED)$') -or (@($legacySettingPrefixes | Where-Object { $k.StartsWith($_) }).Count -gt 0)
@@ -543,7 +537,7 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'METRICS_SCRAPER_ENABLED', 'METRICS_SCRAPER_USERNAME', 'PRIVACY_TRUST_KMS_ANCHOR_FILE', 'FREEE_ENABLED', 'CLOUDSIGN_ENABLED',
   'LOCAL_LOGIN_ENABLED', 'OIDC_ENABLED', 'BREAK_GLASS_LOGIN_ENABLED', 'OIDC_REQUIRE_MFA_ASSURANCE', 'MFA_ENABLED',
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
-  'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
+  'FEATURE_ENABLEMENT_ALLOWED', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
   'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION', 'LOGIN_MODE', 'EMERGENCY_ACCESS_EXPIRES_AT', 'EMERGENCY_ACCESS_TICKET',
   'AI_PROVIDER', 'AI_API_URL', 'AI_ALLOWED_HOST', 'AI_MODEL')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
@@ -704,7 +698,7 @@ function EnvValues([string]$name) {
 }
 
 # The operational settings that the deployment must give.
-$requiredOperational = @('FILE_SCANNER_HOST','FILE_SCANNER_PORT','METRICS_SCRAPER_ENABLED','METRICS_SCRAPER_USERNAME','METRICS_SCRAPER_PASSWORD','PRIVACY_TRUST_KMS_ANCHOR_FILE','UPLOAD_BASE_PATH','INTEGRATION_HUB_BOUND_TENANT_ID')
+$requiredOperational = @('FILE_SCANNER_HOST','FILE_SCANNER_PORT','METRICS_SCRAPER_ENABLED','METRICS_SCRAPER_USERNAME','METRICS_SCRAPER_PASSWORD','PRIVACY_TRUST_KMS_ANCHOR_FILE','UPLOAD_BASE_PATH')
 $missingOperational = @($requiredOperational | Where-Object { $allNames -notcontains $_ })
 if ($missingOperational.Count -gt 0) { Fail ("operational settings missing: " + ($missingOperational -join ',')) }
 if (-not ((@(EnvValues 'FILE_SCANNER_HOST') | Where-Object { $_ -eq '127.0.0.1' -or $_ -eq 'localhost' }))) { Fail 'FILE_SCANNER_HOST must be the sidecar on the loopback (127.0.0.1)' }
@@ -717,19 +711,6 @@ if ($uploadBase.Count -ne 1 -or $uploadBase[0] -cne '/app/uploads/current') {
   Fail 'UPLOAD_BASE_PATH must be exactly /app/uploads/current (the current symlink under the uploads mount)'
 }
 Ok 'ClamAV sidecar on 127.0.0.1:3310, metrics scraper on, PRIVACY_TRUST_KMS_ANCHOR_FILE present, UPLOAD_BASE_PATH=/app/uploads/current'
-# The deployment tenant of the external system integration: the same value from the first start on. The app starts without
-# it, so only this check finds a missing one. Both modes and phases, exact name, and the raw value (no trimming) must have
-# the form that the app accepts for the tenant: the app does not trim the value for the fingerprint of the closed
-# state and the tenant binding, so a space around it would keep the integration closed. A placeholder is refused with the
-# others in the actual mode, and the value is not compared with OIDC_TENANT_ID. The canonical spelling of the property would
-# win over this one (integration.hub is not among the guarded trees), so it is refused as well.
-$boundTenant = @($c.environment | Where-Object { [string]$_.name -ceq 'INTEGRATION_HUB_BOUND_TENANT_ID' } | ForEach-Object { [string]$_.value })
-if ($boundTenant.Count -ne 1 -or $boundTenant[0] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\z') {
-  Fail 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment with the deployment tenant (1 to 100 characters of A-Z a-z 0-9 . _ : -, starting with a letter or digit, no space around it), the same value at every start'
-}
-$boundTenantOther = @($allNames | Where-Object { (NameKey $_) -eq 'INTEGRATIONHUBTOPOLOGYBOUNDTENANTID' })
-if ($boundTenantOther.Count -gt 0) { Fail ('the deployment tenant of the external system integration must be given only as INTEGRATION_HUB_BOUND_TENANT_ID: ' + ($boundTenantOther -join ',')) }
-Ok 'INTEGRATION_HUB_BOUND_TENANT_ID in environment, in the form of a deployment tenant'
 
 # Values that must not be set: each of these stops the prod start.
 $forbidden = [ordered]@{
@@ -904,7 +885,7 @@ if ($secretNames -contains 'SPRING_APPLICATION_JSON') {
 $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles', 'feature', 'app.features',
   'app.importcenter', 'privacy', 'ai', 'server.forwardheadersstrategy', 'integration.hub', 'cloudsign', 'freee',
   'management', 'spring.config', 'spring.main', 'compliance', 'app.upload', 'app.backupquiesce', 'spring.lifecycle',
-  'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr', 'integrationhubboundtenantid',
+  'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr',
   'persistentsessionenabled', 'mfakeyringv2', 'mfakeyringv3', 'mfacurrentkeyversion', 'loginmode', 'oidcenabled',
   'localloginenabled', 'emergencyaccessexpiresat', 'emergencyaccessticket')
 # The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON:

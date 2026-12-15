@@ -100,7 +100,7 @@ public class PrivacyHoldPathGuard {
     }
 
     /**
-     * tenant を持たない batch 経路（D7・D9）。hold 機構を使った全 tenant の判定を1回だけ取る（未使用の環境では照会1回）。
+     * tenant を持たない batch 経路（以前の D7・D9。Integration Hub の削除で今は使う経路が無い）。hold 機構を使った全 tenant の判定を1回だけ取る（未使用の環境では照会1回）。
      * element の判定は tenant のどれか1つでも ALLOW でなければ止める（行に tenant を持たないため、その kind を全体で止める）。
      */
     public Batch openGlobalBatch(PrivacyHoldPath path) {

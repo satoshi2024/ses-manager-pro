@@ -5,7 +5,6 @@ import com.ses.test.DisableDefaultTenantTestContext;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
 import com.ses.config.OidcSecurityProperties;
-import com.ses.config.integrationhub.ExternalApiPrincipal;
 import com.ses.entity.SysUser;
 import com.ses.mapper.AttendanceScopeMapper;
 import com.ses.service.accounting.AccountingTenantContextHolder;
@@ -143,18 +142,6 @@ class LegalEntityContextServiceTest {
                 () -> service.requireCurrentLegalEntityId(clock.instant(), ZoneId.of("Asia/Tokyo")));
         assertEquals(403, ex.getCode());
         assertEquals("LEGAL_ENTITY_CONTEXT_REQUIRED", ex.getMessage());
-    }
-
-    @Test
-    void ExternalApiPrincipalのtenantは受け入れる() {
-        ExternalApiPrincipal principal = new ExternalApiPrincipal(
-                "client-a", 9L, "tenant-ext", 7L, "{}", 1, "key-1", "STANDARD");
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(principal, null, List.of()));
-        LegalEntityContextService service = new LegalEntityContextService(clock,
-                mock(AttendanceScopeMapper.class), mock(AccountingTimezoneResolver.class), new OidcSecurityProperties());
-
-        assertEquals("tenant-ext", service.requireTenantId());
     }
 
     @Test

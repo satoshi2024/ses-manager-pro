@@ -131,8 +131,6 @@ class FeatureSwitchRouteCoverageTest {
                     "保存期限文書の廃棄候補の抽出は既存の経路で、NF07はhold gateの判定だけに使う（flagで止めると期限超過の保持になる。A1H-2 D3）"),
             Map.entry("com.ses.service.impl.ResumeRetentionCleanupServiceImpl",
                     "取込原本・抽出本文の保持期限の清掃は既存の経路で、NF07はhold gateの判定だけに使う（A1H-2 D4・D5）"),
-            Map.entry("com.ses.service.integrationhub.IntegrationHubRetentionPurgeScheduler",
-                    "integration hubのrecord・nonceのpurgeはNF-05の経路で、NF07はrecordのkindのhold gateの判定だけに使う（A1H-2 D7・D8）"),
             // NF07-A2b: DSAR の開示 package（NF07 自身が作った一時 package）の期限超過・終了 case の削除
             Map.entry("com.ses.privacy.production.dsar.PrivacyExportPackagePurgeScheduler",
                     "DSARの開示packageのpurge_after超過・終了したcaseのpackageの削除は公開可否と無関係に続ける"
@@ -187,11 +185,8 @@ class FeatureSwitchRouteCoverageTest {
         }
 
         assertThat(routes).as("controller入口を1件も検出できない").isNotEmpty();
-        // NF-05 の2件（機能の開放の開放単位。design §3.4）は controller 入口を FeatureSwitchFilter で遮断しない（inbound の 404 は
-        // ExternalApiDisabledFilter）ため、所属の検出の対象から外す
         assertThat(ownedFeatures).as("全NFの入口を検出できること（検出規則の空振り防止）")
-                .containsExactlyInAnyOrderElementsOf(Feature.topLevel().stream()
-                        .filter(feature -> feature != Feature.NF05_INBOUND && feature != Feature.NF05_OUTBOUND).toList());
+                .containsExactlyInAnyOrderElementsOf(Feature.topLevel());
         assertThat(violations)
                 .as("NF配下の入口がFeatureの遮断表に未登録です。Featureへprefixを追加するか、"
                         + "意図的な対象外なら理由付きでUNGATED_ROUTE_PREFIXESへ登録してください: %s", violations)

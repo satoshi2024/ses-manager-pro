@@ -68,10 +68,6 @@ spring:
         - classpath:sql/schema-certification-learning-skill-gap-h2.sql
         # NF-09のactor_type/confirmation_sourceと相互制約はV1およびH2統合schemaで同期する。
         - classpath:sql/schema-asset-account-license-lifecycle-h2.sql
-        - classpath:sql/schema-integration-hub-f1-h2.sql
-        - classpath:sql/schema-integration-hub-f2-h2.sql
-        - classpath:sql/schema-integration-hub-a1-h2.sql
-        - classpath:sql/schema-integration-hub-b2-h2.sql
         - classpath:sql/schema-service-desk-h2.sql
         - classpath:sql/schema-nf02-nf03-tenant-ownership-h2.sql
         - classpath:sql/schema-import-center-f1a-h2.sql
@@ -87,7 +83,6 @@ spring:
         - classpath:sql/schema-privacy-f1-h2.sql
         - classpath:sql/schema-privacy-permission-h2.sql
         # V192: 外部API監査の保存期限（retention_expires_at・UTC化・purge索引）
-        - classpath:sql/schema-integration-hub-external-audit-retention-h2.sql
         # V193: NF-06 取込センター画面のmenuと import.metadata.manage（管理者専用groupの明示許可・他groupのdeny）
         - classpath:sql/schema-import-center-menu-permission-h2.sql
         # V194: NF08 B2c-1 durable claim列・費用ledger 2表・監査の存在照会索引（t_ai_recommendation_run と t_audit_log の作成より後）
@@ -131,30 +126,6 @@ spring:
   # MySQL向けのFlywayマイグレーションは適用しない(二重適用を防止)。
   flyway:
     enabled: false
-
-integration:
-  hub:
-    public-api:
-      enabled: false
-      public-id-key: test-integration-hub-public-id-key-at-least-32-bytes
-      cursor-ttl-seconds: 300
-      retention-purge-batch-size: 100
-      retention-purge-fixed-delay-ms: 60000
-    external-transport:
-      enabled: false
-      batch-size: 32
-      lease-seconds: 60
-      fixed-delay-ms: 1000
-      connect-timeout-ms: 3000
-      read-timeout-ms: 3000
-    provider:
-      mode: MOCK
-      approved-inbound-providers:
-        - provider-a
-        - provider-b2
-    topology:
-      mode: DEDICATED_DATABASE
-      bound-tenant-id: default
 
 organization:
   scope:

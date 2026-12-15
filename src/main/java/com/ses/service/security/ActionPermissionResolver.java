@@ -68,9 +68,6 @@ public final class ActionPermissionResolver {
             // AuthorizationServiceImpl.isAdminOnlyAction の接頭辞で拒否する）。menu の seed と対にする。
             Map.entry("file-quarantine", "file-quarantine"),
             Map.entry("identity-providers", "identity-provider"),
-            // NF-05 B2 inbound DLQ admin API。未登録だと/api/integration-hub/**が
-            // 管理者bypassより前に403になる（CRM-R2-P1-01 / R-NF05 P1-001と同型）。
-            Map.entry("integration-hub", "integration-hub"),
             Map.entry("invoices", "invoice"),
             // attendance-leave-overtime-compliance(S11/T071)。未登録のままだと/api/leaveが
             // 管理者を含む全roleで403になる(CRM-R2-P1-01と同じ罠)。V98の権限seedと対にする。
@@ -289,9 +286,6 @@ public final class ActionPermissionResolver {
         if (matchesPrefix(uri, "/api/batch-operations")) {
             return action("batch-operation", method);
         }
-        if ("POST".equals(method) && uri.matches("/api/integration-hub/inbound-events/[^/]+/replay")) {
-            return "integration.webhook.replay";
-        }
         if (matchesPrefix(uri, "/api/customer-success/health/snapshots")
                 || matchesPrefix(uri, "/api/service-desk/health/snapshots")) {
             return "customer-health.snapshot";
@@ -324,7 +318,6 @@ public final class ActionPermissionResolver {
                 || actionKey.equals("file.upload") || actionKey.equals("file.scan.retry")
                 || actionKey.equals("permission.manage") || actionKey.equals("audit.security.view")
                 || actionKey.equals("mfa.reset") || actionKey.equals("sales-order.edit")
-                || actionKey.equals("integration.webhook.replay")
                 || actionKey.equals("ownership-repair.manage")) {
             return true;
         }
@@ -493,7 +486,6 @@ public final class ActionPermissionResolver {
                 Map.entry("/customer-success", "customer-health"),
                 Map.entry("/certification-learning-skill-gap", "certification-learning-gap"),
                 Map.entry("/accounting", "accounting"),
-                Map.entry("/integration-hub", "integration-hub"),
                 Map.entry("/expenses", "expense-request"),
                 Map.entry("/todo", "task"),
                 Map.entry("/compliance", "compliance"),

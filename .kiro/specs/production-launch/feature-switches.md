@@ -22,8 +22,6 @@
 | `NF03` 資格・学習・スキルギャップ（4.6） | — | 同上 | `app.features.nf03.enabled` / `FEATURE_NF03_ENABLED` | `CLOSED` / `false` / `true` |
 | `NF03_CERTIFICATION_PII` 資格番号（`CERTIFICATION_PII`）の入力（4.6） | `NF03` | 同上（親 `NF03` が開の間だけ実効開） | `app.features.nf03-certification-pii.enabled` / `FEATURE_NF03_CERTIFICATION_PII_ENABLED` | `CLOSED` / `false` / `true` |
 | `NF04` 要員 PWA シェル（Service Worker・manifest。4.4） | — | 同上 | `app.features.nf04.enabled` / `FEATURE_NF04_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF05_INBOUND` 公開 API（read API・inbound webhook。4.10） | — | `/feature-enablement`（**開く変更は次の再起動で反映**、閉じる変更は即時） | `integration.hub.public-api.enabled` / `INTEGRATION_HUB_PUBLIC_API_ENABLED` | `CLOSED` / `false` / `false` |
-| `NF05_OUTBOUND` 外部 webhook 送信（outbound transport。4.10） | — | 同上（**開く変更は次の再起動で反映**、閉じる変更は即時） | `integration.hub.external-transport.enabled` / `INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED` | `CLOSED` / `false` / `false` |
 | `NF06` データ移行・取込センター（apply 系は含まない。4.8） | — | `/feature-enablement`（管理者 1 名で即時開・即時閉） | `app.features.nf06.enabled` / `FEATURE_NF06_ENABLED` | `CLOSED` / `false` / `true` |
 | `NF07_RETENTION` 保持・保全（policy 説明・catalog・hold。副入口 3 件。4.7） | — | 同上（行為者は `privacy-admin` のみ） | `privacy.retention.enabled` / `PRIVACY_RETENTION_ENABLED` | `CLOSED` / `false` / `true` |
 | `NF07_DSAR` 本人請求（DSAR。4.7） | — | 同上（行為者は `privacy-admin` のみ） | `privacy.dsar.enabled` / `PRIVACY_DSAR_ENABLED` | `CLOSED` / `false` / `true` |
@@ -67,8 +65,6 @@
 | `NF03` | `/certification-learning-skill-gap/**`、`/my/certification-learning-skill-gap/**`、`/api/certification-learning-gap/**`、`/api/my/certification-learning-gap/**` | `CertificationExpiryNotificationScheduler#dispatchToday`（日次） | menu `certification-learning-skill-gap`・`myCertificationLearningGap` |
 | `NF03_CERTIFICATION_PII` | **URL は遮断しない**。資格申請・再申請で資格番号が空欄でない要求を `EngineerCertificationServiceImpl` が書込み・lock・暗号化の前に 400（`certification.record.numberEntryDisabled`）で拒否する | なし | 本人画面（`/my/certification-learning-skill-gap`）の申請モーダルの資格番号入力欄、再申請ダイアログの資格番号入力 |
 | `NF04` | `/service-worker.js`、`/manifest.webmanifest` のみ | なし（4.4 参照） | manifest リンク、Service Worker 登録（`common.js` が既存登録と shell cache を解除） |
-| `NF05_INBOUND` | `/external-api/**`（`ExternalApiSecurityConfig` および runtime switch が 404 JSON を返す。監査行は書かない。ただし起動時開→実行中閉の間で backup 静止中の要求だけは 503 `BACKUP_QUIESCED`。LB/WAF でも D-1 で遮断する） | 両方向が起動時から閉なら `IntegrationHubRetentionPurgeScheduler` を生成しない | —（内部管理画面は管理者専用のまま） |
-| `NF05_OUTBOUND` | 外部 HTTP 送信を行わない（内部管理 API は止めない） | outbound dispatch・worker（実行中に閉じた場合は新規 dispatch を止め、処理中は `KILL_SWITCH`、確定閉鎖後の未送信行は DLQ `STARTUP_REVALIDATION_REQUIRED`） | — |
 | `NF06` | `/import-center/**`、`/api/import-center/**`（upload・job 詳細・検証・preview・error export・source/mapping 管理） | なし（`ImportStageReconcileScheduler` は照合台帳回収のため閉でも止めない） | menu `import-center`（管理者のみ） |
 | `NF07_RETENTION` | `/privacy/holds/**`、`/api/privacy/holds/**`、`/api/privacy/policies/**`、`/api/privacy/catalog`（filter と `PrivacyAccessGuard` が 404 にする。開でも `privacy-admin` 権限が要り、副入口 `HOLD_START`・`REL`・`REG` は各副入口の技術の条件が揃うまで閉じる） | なし（破壊的経路 D1〜D10 の hold gate と reconciler は閉でも動き、既存の hold を守る） | menu `privacy-retention` |
 | `NF07_DSAR` | `/privacy/dsar/**`、`/api/privacy/dsar/**`（filter と `PrivacyAccessGuard` が 404） | `PrivacyDsarDeadlineScheduler`（通常の期限通知は止まり、代わりに未完了請求があれば日次で `FeatureEnablementConditionScheduler` の日の始まりの評価が `privacy-admin` へ閉鎖中の注意通知を送る。開示 package の削除 `PrivacyExportPackagePurgeScheduler` は閉でも止めない） | menu `privacy-dsar` |
@@ -303,21 +299,6 @@ SELECT t.id AS template_id, t.template_type, t.version_no, t.valid_from, t.valid
                   AND CAST(tt.evidence_type AS BINARY) = 'DUAL_CONFIRMATION');
 ```
 
-### 4.10 NF-05 公開 API（`NF05_INBOUND`・`NF05_OUTBOUND`）
-
-正本: `ops/security/runbooks/integration-hub-public-api.md`（DG-05 の草案 `.kiro/specs/integration-hub-public-api/dg-05-enablement-decision-draft.md` は当時の記録）。inbound と outbound は独立した最上位の開放単位である。
-
-- **必要な鍵・配備設定と条件**:
-  - 共通の鍵・設定: `INTEGRATION_HUB_PUBLIC_ID_KEY`・`INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION`（と鍵）・`INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER`・初回の起動から一貫した `INTEGRATION_HUB_BOUND_TENANT_ID`・接続の内容（許可する送信元 CIDR・信頼する中継・受信を許す相手・送信先・送る量と間隔等）。outbound はさらに `INTEGRATION_HUB_TRUSTSTORE_PATH`・`INTEGRATION_HUB_TRUSTSTORE_PASSWORD`・`integration.hub.provider.mode=HTTPS`。
-  - **接続の内容の確認と指紋**: 開く操作の確認画面に、接続の内容（秘密でない値。truststore は SHA-256。鍵・password・path は出さない）を項目ごとに出し、「この内容で開く」の印を要する。確かめた内容の指紋（SHA-256 と正規形の版。`IntegrationHubConfigFingerprint`）を開放状態の行（`config_fingerprint`・`config_fingerprint_format`）に残し、内容そのものを履歴 `OPENED_CONFIGURATION` に残す。開いている NF05 の行に指紋が無いことは DB の CHECK（`ck_fe_state_fingerprint`）が拒む。起動の前・起動の境界・定期の評価で今の設定と照合し、違えば自動で閉じる。truststore を読めないだけなら、その起動・その評価の間だけ使えない。
-  - そのほかの自動の条件: credential と暗号鍵の形・一意、専用 DB の構成と `bound-tenant-id`、CIDR の幅・中継・方式・送信先の検査、法人の未解決が無いこと。`NF05_OUTBOUND` を開く時だけ: 送信の停止の記録 `barrier.offRecorded`（`m_system_config` の `v1|OFF|0|<指紋>` と監査 `NF05_OUTBOUND_OFF`）。
-  - **企業が開く前に確かめること**: 接続の内容が相手と取り決めた値であること、LB/WAF の送信元 rule と XFF、負荷、staging の実 network での TLS・XFF・WAF。`NF05_OUTBOUND` は、staging の実際の process で「開く → 全停止の再起動で `OPEN` → もう一度再起動しても `OPEN` で隔離が走らない」を確かめる（自動試験は同じ JVM の中の組立てで、実際の process の再起動の代わりにならない）。静止中の 503・法人の未解決による自動閉鎖を外部の相手へ知らせる（`deploy-runbook.md` §8）。
-- **開は再起動で反映、閉は即時反映**:
-  - 開く操作を実行すると `OPEN_PENDING_RESTART` になり、全停止での次の再起動で Spring context 生成前の JDBC 読取り（`IntegrationHubEnablementBootResolver`）が条件を検査してこの起動の開閉を決め、起動の後の反映（`IntegrationHubBootDecisionRecorder`。port を開く前）が法人未解決を検査して `OPEN` に遷移させる（条件不成立や法人未解決があれば app は止めず `AUTO_CLOSED` にする。`OPEN` を DB に書けなかった時は、その起動は閉じたまま WARN `errorCode=NF05_BOOT_RECORD_FAILED` を出し、定期の評価が `AUTO_CLOSED(NF05_RESTART_NOT_APPLIED)` を書く。開き直しは、開く操作と再起動のやり直し。`deploy-runbook.md` §5.5.1）。
-  - 閉じる操作・自動閉鎖は `IntegrationHubRuntimeSwitch` により再起動なしで即時に効き、確定閉鎖後の未送信 outbound 行は DLQ `STARTUP_REVALIDATION_REQUIRED` へ移る（再開後は bulk replay で再検証して戻せる）。
-- **接続の内容（truststore を含む）を変えるとき（再起動 2 回）**: 対象の方向を画面で閉じ、新しい設定・truststore を入れた task definition で **1 回目の再起動**（NF05 は閉で立ち上がり、新しい値が process に読まれる）→ 確認画面で新しい接続の内容を確かめて開く（`OPEN_PENDING_RESTART`）→ **2 回目の再起動**で `OPEN` にする（`deploy-runbook.md` §5.5.1）。
-- **動いている間に別の内容で開き直された process**: その process は使えないまま（WARN `errorCode=FEATURE_JUDGED_ELSEWHERE`、gauge `integration_hub_outbound_ready` は 0）で、共有の開放状態を変えない。`deploy-runbook.md` §5.5.1。
-
 ## 5. 新しい入口・開放単位を追加するとき
 
 1. 既存の開放単位へ入口を足す場合: `Feature` の該当単位へ画面 prefix・API prefix・静的 path・menu key を追加し、`FeatureSwitchRouteCoverageTest` の対象（`@Scheduled` は `GATED_SCHEDULERS` または理由付き `UNGATED_SCHEDULERS`）を更新する。
@@ -335,7 +316,7 @@ SELECT t.id AS template_id, t.template_type, t.version_no, t.valid_from, t.valid
 | `FeatureSwitchDefaultsTest` | Docker不要 | dev 既定 OFF、property 源での単一機能・親子 ON/OFF と不正真偽値の bind 失敗、test profile の既定、`application-prod.yml` が `source: database` で旧 placeholder を持たず prod で全 13 単位の旧変数が拒否されること |
 | `FeatureEnablementCatalogCoverageTest` | Docker不要 | 全 13 `Feature` の目録登録、鍵・設定・評価器の一貫性 |
 | `FeatureEnablementProductionValidatorTest` / `FeatureEnablementLegacySettingTest` | Docker不要 | prod での総スイッチ（原文の値と、環境変数・process の環境変数・実効値・束縛済みの値の食い違い）・源・運用値上書き・全旧変数と画面の設定へ移したか廃止した値の拒否、Java と `validate-task-definition.ps1` の拒否一覧の完全一致 |
-| `ProductionTaskDefinitionTemplateTest` | Docker不要 | `task-definition.prod.json` と `validate-task-definition.ps1` の契約（`FEATURE_ENABLEMENT_ALLOWED`、`INTEGRATION_HUB_BOUND_TENANT_ID`、旧変数拒否、`privacy-trust` mount 制限） |
+| `ProductionTaskDefinitionTemplateTest` | Docker不要 | `task-definition.prod.json` と `validate-task-definition.ps1` の契約（`FEATURE_ENABLEMENT_ALLOWED`、旧変数拒否、`privacy-trust` mount 制限） |
 | `FeatureEnablementServiceH2Test` / `FeatureEnablementSettingChangeH2Test` / `FeatureEnablementPrivacySettingH2Test` | Docker不要（H2） | 管理者 1 名の開く・閉じる・設定の変更、内容の変化と条件の不成立の 409、手動閉鎖・親閉鎖による子の連動閉鎖、理由・監査・履歴・通知 |
 | `FeatureEnablementEasyUnitsH2Test` / `FeatureEnablementNf02CalendarH2Test` | Docker不要（H2） | 固有の条件の無い単位と NF02 カレンダー条件・日の始まりの評価 |
 | `LifecycleDualConfirmationEnablementConditionsTest` / `ImportCenterEnablementConditionsTest` / `PrivacyProductionConfigurationValidatorTest` / `IntegrationHubEnablementConditionsTest` | Docker不要（H2） | NF01 二者確認・NF06・NF07・NF05 の各評価器と画面の設定の読取り（prod 起動を止めないこと） |

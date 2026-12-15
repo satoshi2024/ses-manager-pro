@@ -80,26 +80,6 @@ class FeatureOpenFingerprintTest {
         assertThat(portalFingerprint(portal(4, 0, VISIBLE_SINCE), detail)).isEqualTo(PORTAL_DIGEST);
     }
 
-    /** ENT-FE-C2: 配備の設定の指紋を持つ開放単位（NF05）だけ、その版と値を指紋に含める（計算できない時は -）。 */
-    @Test
-    void NF05は配備の設定の指紋を含み変われば指紋が変わる() {
-        FeatureEnablementSnapshot empty = FeatureEnablementTestSnapshots.builder(NOW).build();
-        FeatureEvaluation evaluation = evaluation(Feature.NF05_INBOUND,
-                FeatureConditionCheck.satisfied("master.allowed", FeatureConditionCheck.Category.MASTER, null));
-        FeatureConfigFingerprint first = new FeatureConfigFingerprint("nf05-integration-hub-inbound-v2", "a".repeat(64));
-        assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF05_INBOUND, empty, evaluation, first)).isEqualTo(
-                "fe-open-v1\nunit=NF05_INBOUND\nversion=-1\nstate=CLOSED\nconfig=nf05-integration-hub-inbound-v2:"
-                        + "a".repeat(64) + "\ncheck=master.allowed\tSATISFIED\n");
-        assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF05_INBOUND, empty, evaluation, null))
-                .contains("\nconfig=-\n");
-        assertThat(FeatureOpenFingerprint.of(catalog, Feature.NF05_INBOUND, empty, evaluation, first))
-                .isNotEqualTo(FeatureOpenFingerprint.of(catalog, Feature.NF05_INBOUND, empty, evaluation,
-                        new FeatureConfigFingerprint("nf05-integration-hub-inbound-v2", "b".repeat(64))))
-                .isNotEqualTo(FeatureOpenFingerprint.of(catalog, Feature.NF05_INBOUND, empty, evaluation));
-        assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF10, empty, evaluation(Feature.NF10), first))
-                .as("持たない開放単位には入れない").doesNotContain("config=");
-    }
-
     private String portalFingerprint(FeatureEnablementSnapshot snapshot, FeatureEvaluation evaluation) {
         return FeatureOpenFingerprint.of(catalog, Feature.NF02_CUSTOMER_PORTAL, snapshot, evaluation);
     }

@@ -529,8 +529,7 @@ class CloudFormationRestoreRunbookTest {
         // 請求書の取消: 承認を経る・締めた月は作れず取り消せない・外部システムへ event が出る
         assertThat(business).contains("取消は、承認されてから行われます", "月次の締めの画面で締めを解除し（承認が要ります）",
                 "番号を飛ばすためだけに作った請求書の、作成と取消の event も、11 章の 6 で外部システムへ届きます");
-        assertThat(mainSources()).contains("monthlyClosingService.assertOpenForUpdate(month);", "\"closing.reopen\"", "\"generate\", \"changeStatus\"",
-                "\"deletePayment\", \"voidInvoice\"");
+        assertThat(mainSources()).contains("monthlyClosingService.assertOpenForUpdate(month);", "\"closing.reopen\"");
     }
 
     /**
@@ -548,7 +547,7 @@ class CloudFormationRestoreRunbookTest {
         assertThat(sends).contains("| 通知の外への転送（社内の chat。", "| mail（請求書の送付・提案の mail など） | 自動では出ない", "| 定期の管理の報告（使う時） |",
                 "| 外部システムへの送信（使う時） | 11 章の 6 で開き直した後（同じ event の ID のまま送り直す） |", "| freee（使う時） |");
         String sources = mainSources();
-        assertThat(sources).contains("notification.webhook-url", "class IntegrationHubWebhookDeliveryScheduler", "class ManagementReportScheduler",
+        assertThat(sources).contains("notification.webhook-url", "class ManagementReportScheduler",
                 "class AccountingIntegrationWorker");
         // 2 人目の操作者は、2 つ目の送信元から入る
         assertThat(section(text, "## 4.")).contains("`ClientCidr2` にその端末の address（/32）を書く");

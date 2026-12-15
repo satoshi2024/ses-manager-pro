@@ -136,14 +136,14 @@ class DatabaseFeatureEnablementStateSourceTest {
         FeatureEnablementState manuallyClosed = open("NF03");
         manuallyClosed.setState("MANUALLY_CLOSED");
         manuallyClosed.setClosedReason("MANUAL_OTHER");
-        FeatureEnablementState pendingRestart = open("NF05_INBOUND");
+        FeatureEnablementState pendingRestart = open("NF10");
         pendingRestart.setState("OPEN_PENDING_RESTART");
         when(stateMapper.selectByTenant(TENANT)).thenReturn(List.of(manuallyClosed, pendingRestart));
         holder.reload();
         assertThat(source.isOpen(Feature.NF03)).isFalse();
         assertThat(source.closedReasons(Feature.NF03)).containsExactly("state.MANUALLY_CLOSED(MANUAL_OTHER)");
-        assertThat(source.isOpen(Feature.NF05_INBOUND)).isFalse();
-        assertThat(source.closedReasons(Feature.NF05_INBOUND)).containsExactly("state.OPEN_PENDING_RESTART");
+        assertThat(source.isOpen(Feature.NF10)).isFalse();
+        assertThat(source.closedReasons(Feature.NF10)).containsExactly("state.OPEN_PENDING_RESTART");
 
         // 行の無い開放単位は全て CLOSED（FE-E02 で property への fallback は無い）
         assertThat(source.isOpen(Feature.NF01)).isFalse();

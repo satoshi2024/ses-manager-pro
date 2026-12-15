@@ -49,12 +49,7 @@ class BusinessConnectionBypassGuardTest {
             "移行用の image（com.ses.migrator）の接続。app の context の外の別の process（one-off task）で、静止の包みも信号表の応答も"
                     + "使わない。検査と事後の確認は setReadOnly(true) で SELECT・SHOW だけを行う（verify は app の稼働中にも動かせる）。書くのは"
                     + "変更の作業の印（履歴表の TABLE COMMENT）を消す接続だけで、業務の行を書かず、DDL の lock（backup の静止と同じ lock）を"
-                    + "持って行う。変更そのもの（Flyway の接続）は app を全て止め、同じ lock を持って行う",
-            "com.ses.featureenablement.nf05.IntegrationHubEnablementBootResolver:DriverManager.getConnection",
-            "NF05 の起動の前の読取り（feature-enablement-console design §9.1・FE-D02。spec review P3-14 の条件）。"
-                    + "EnvironmentPostProcessor で context の refresh の前（DataSource の bean も静止の包みもまだ無く、静止の"
-                    + "対象の前）に、pool を作らず接続を1本だけ開き、setReadOnly(true) で SELECT だけを行い書かない。接続・socket・"
-                    + "照会の timeout は5秒で、終われば閉じる");
+                    + "持って行う。変更そのもの（Flyway の接続）は app を全て止め、同じ lock を持って行う");
 
     private static final Set<String> DATA_SOURCE_TYPES = Set.of("com/zaxxer/hikari/HikariDataSource",
             "org/springframework/jdbc/datasource/DriverManagerDataSource",

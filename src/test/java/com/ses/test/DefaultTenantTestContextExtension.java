@@ -2,7 +2,6 @@ package com.ses.test;
 
 import com.ses.config.LoginUser;
 import com.ses.config.OidcLoginUser;
-import com.ses.config.integrationhub.ExternalApiPrincipal;
 import com.ses.entity.SysUser;
 import com.ses.portal.PortalLoginUser;
 import com.ses.service.accounting.AccountingTenantContextHolder;
@@ -131,7 +130,6 @@ public class DefaultTenantTestContextExtension
         if (current instanceof AnonymousAuthenticationToken
                 || current.getPrincipal() instanceof LoginUser
                 || current.getPrincipal() instanceof OidcLoginUser
-                || current.getPrincipal() instanceof ExternalApiPrincipal
                 || current.getPrincipal() instanceof PortalLoginUser
                 || current.getAuthorities().stream()
                         .anyMatch(authority -> "ROLE_METRICS_SCRAPER".equals(authority.getAuthority()))) {

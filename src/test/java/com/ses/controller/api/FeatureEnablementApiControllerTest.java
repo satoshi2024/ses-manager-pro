@@ -381,28 +381,6 @@ class FeatureEnablementApiControllerTest {
         }
     }
 
-    /** ENT-FE-C2b（P3-15）: NF05 は、接続の内容を確かめた印（{@code configurationAcknowledged}）が無い・false の要求を 400 にする。 */
-    @Test
-    void NF05を開くAPIは接続の内容を確かめた印が無ければ400で開かない() throws Exception {
-        for (Feature feature : List.of(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND)) {
-            String body = openBody(-1, "0".repeat(64), "試験のため", true);
-            for (String invalid : List.of(body, body.replace("}", ",\"configurationAcknowledged\":false}"),
-                    body.replace("}", ",\"configurationAcknowledged\":null}"))) {
-                mockMvc.perform(post("/api/feature-enablement/units/" + feature.name() + "/open").with(as(admin, "管理者"))
-                                .with(csrf()).contentType(MediaType.APPLICATION_JSON).content(invalid))
-                        .andExpect(status().isBadRequest())
-                        .andExpect(jsonPath("$.message").value("接続の内容を確かめ、「この内容で開く」の印を付けてください"));
-            }
-            // 印があれば次の検査（内容の確認と違う）へ進む
-            mockMvc.perform(post("/api/feature-enablement/units/" + feature.name() + "/open").with(as(admin, "管理者"))
-                            .with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                            .content(body.replace("}", ",\"configurationAcknowledged\":true}")))
-                    .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.data.kind").value("CONTENT_CHANGED"));
-            assertThat(fixture.state(feature)).isEqualTo("CLOSED");
-        }
-    }
-
     private static String openBody(int version, String fingerprint, String reason, boolean acknowledged) {
         return "{\"expectedVersion\":" + version + ",\"operationFingerprint\":\"" + fingerprint + "\",\"reason\":\""
                 + reason + "\",\"acknowledged\":" + acknowledged + "}";

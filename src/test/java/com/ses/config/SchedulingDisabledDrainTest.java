@@ -99,18 +99,6 @@ class SchedulingDisabledDrainTest {
             "@Async用taskExecutor。周期実行は持たない。shutdown時はwaitForTasksToCompleteOnShutdown=true・最大30秒",
             "com.ses.service.ai.impl.CopilotBoundedHttpTransport:CloseableHttpAsyncClient.start",
             "HttpClient5のI/O reactor（@Lazy bean、Copilot送信時に初期化）。周期実行は持たない",
-            "com.ses.service.integrationhub.LoopbackTlsIntegrationHubWebhookTransportCandidate:CloseableHttpAsyncClient.start",
-            "NF05段階A候補のHttpClient5 I/O reactor。package-privateでBean未登録、testからのみ生成する。周期実行は持たず、close()で停止する",
-            "com.ses.service.integrationhub.HttpsIntegrationHubWebhookTransport:CloseableHttpAsyncClient.start",
-            "NF05のHTTPS有効時だけ生成するI/O reactor。周期実行はなくclose()で即時停止する",
-            "com.ses.service.integrationhub.IntegrationHubHttpsEndpointGuard:ThreadPoolExecutor.<init>",
-            "NF05のDNS解決を二thread・待機八件へ制限する。周期実行はなくclose()で中断し最大二秒待つ",
-            "com.ses.service.integrationhub.IntegrationHubHttpsEndpointGuard:Thread.<init>",
-            "DNS専用daemon thread。外部I/Oは要求起点だけで、schedulerの停止と独立にclose()で停止要求する",
-            "com.ses.service.integrationhub.IntegrationHubReplayTlsPreflight:ScheduledThreadPoolExecutor.<init>",
-            "replay総期限timerはadmission四件まで。取消し時に除去しcloseで停止する",
-            "com.ses.service.integrationhub.IntegrationHubReplayTlsPreflight:Thread.<init>",
-            "replay期限を守るdaemon一thread。closeで停止し最大二秒待つ",
             "com.ses.service.skillgap.AiLearningCandidateServiceImpl:CompletableFuture.supplyAsync",
             "request内のAI呼出をcommonPoolでtimeout付き実行する。timeout後もtaskは継続しうるがshutdown待ちは無い",
             "com.ses.privacy.production.retention.trust.KmsPrivacyTrustSource:Thread.<init>",
@@ -156,10 +144,6 @@ class SchedulingDisabledDrainTest {
 
     /** 起動時に一度だけ動くhook（{@code app.scheduling.enabled} の外。各自の条件で起動する）。 */
     private static final Map<String, String> STARTUP_HOOK_INVENTORY = inventory(
-            "com.ses.service.integrationhub.IntegrationHubOutboundStartupBarrier:ApplicationRunner",
-            "起動直後に隔離を一batch進める。例外はNF05内で捕捉しアプリ起動を妨げない",
-            "com.ses.service.integrationhub.IntegrationHubOutboundStartupBarrier:Lifecycle",
-            "web serverより前のphaseでOFF/ONを永続化し高水位を確定する。定期復旧は全体scheduler停止に従う",
             "com.ses.config.ContractDocumentBackfillRunner:ApplicationRunner",
             "app.upload.contract-backfill-enabled（未設定=有効）。契約PDFのmetadataを起動時にbackfillする（DB書込あり）",
             "com.ses.config.ContractDocumentDispatchBackfill:ApplicationRunner",
@@ -225,11 +209,7 @@ class SchedulingDisabledDrainTest {
             // FE-A07: 起動時の評価（SmartLifecycle。web server より前。DB の源の時だけ動く）
             "com.ses.featureenablement.evaluation.FeatureEnablementStartupEvaluator:Lifecycle",
             "起動時に開いている開放単位を評価し、成り立たなければ自動閉鎖を書く（scheduler でなく起動の1回。"
-                    + "閉じる側の書込みだけで、書けなければ memory の書込み待ちで閉じる）",
-            // FE-D02: NF05 の起動の後の反映（SmartLifecycle。起動時の評価より前。DB の源の時だけ書く）
-            "com.ses.featureenablement.nf05.IntegrationHubBootDecisionRecorder:Lifecycle",
-            "起動の前の読取りの結果を開放状態に反映する（scheduler でなく起動の1回。再起動待ちの OPEN への遷移と閉じる側の書込み"
-                    + "だけで、書けなければ memory の書込み待ちで閉じる）");
+                    + "閉じる側の書込みだけで、書けなければ memory の書込み待ちで閉じる）");
 
     /** {@code @Async} method（taskExecutor上で実行。起点はrequestまたはscheduler）。 */
     private static final Map<String, String> ASYNC_INVENTORY = inventory(

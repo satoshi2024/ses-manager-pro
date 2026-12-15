@@ -46,7 +46,6 @@
   - `BREAK_GLASS_USERNAMES` は、bootstrap の初回起動では空にする。runbook §5.5 でちょうど1名（`admin` と別の緊急の口座）にする。
   - ログインの方式（runbook §1.0 の43）: OIDC の方式は `task-definition.prod.json`（`LOGIN_MODE=OIDC`）、LOCAL の方式は `task-definition.prod.local-login.json`（`LOGIN_MODE=LOCAL`。IdP の設定を持たない）を雛形にする。LOCAL の雛形の照合は `-TaskDefinitionPath infra/ecs/task-definition.prod.local-login.json` を付ける。`OIDC_ENABLED`・`LOCAL_LOGIN_ENABLED` は置かない（方式から導く。照合も起動も拒否する）。
   - 配備の設定による緊急の入口（runbook §5.4）: `EMERGENCY_ACCESS_EXPIRES_AT`・`EMERGENCY_ACCESS_TICKET` は既定では置かず、開く時だけ2つをそろえて environment に置く（照合は `-Phase Steady` だけで通す）。
-  - `INTEGRATION_HUB_BOUND_TENANT_ID` は雛形に入っており（値は `default`）、validator が無い・形式の外の値（前後の空白を含む）・secrets への配置・正規名や `SPRING_APPLICATION_JSON` での指定を FAIL にする。値は配備の tenant（単一 tenant では `OIDC_TENANT_ID` と同じ `default`）で、初回の起動から全ての起動で同じ値にする（SRE-10。runbook §1.0「起動は止めないが運用で設定するもの」。将来 `NF05_OUTBOUND` を開く時の OFF の記録の指紋に使う）。`OIDC_TENANT_ID` との一致は照合せず、app 自体は無くても起動する。
   - `OIDC_ACCEPTED_MFA_AMR`・`OIDC_ACCEPTED_MFA_ACR`（IdP が返す `amr`／`acr` の許可値）は任意の設定で、雛形には入れていない。既定（`mfa,otp,fido,fido2`／空）から変える時だけ environment に足す（指定すると既定を置き換える。多要素を意味しない値と、両方を空にすることは、app の起動時検査と validator が拒否する。それ以外の強さは人が確かめる。runbook §1.0 の「IdP が返す多要素の保証の値」）。
   - 雛形は `FREEE_ENABLED=false` で、freee の4項目を載せていない。freee を使うときは `true` にし、4項目（§1.0 の27〜30）を足す。足さないと起動しない。
   - 雛形は `AI_PROVIDER=mock` で、`AI_API_URL`・`AI_ALLOWED_HOST`・`AI_MODEL` は名前だけを空で持つ（§1.0 の46〜48）。OpenAI 互換 provider を使うときは `AI_PROVIDER=openai-compatible` にして3項目を入れ、鍵 `AI_API_KEY` は secret store から足す（environment に置かない。鍵は起動の必須項目ではない）。

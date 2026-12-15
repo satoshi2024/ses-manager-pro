@@ -1,7 +1,6 @@
 package com.ses.featureenablement.service;
 
 import com.ses.config.feature.Feature;
-import com.ses.featureenablement.nf05.IntegrationHubBootDecisionRecorder;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.service.NotificationService;
 import org.junit.jupiter.api.Test;
@@ -36,12 +35,7 @@ class FeatureEnablementNotifierTest {
 
     @Test
     void 自動閉鎖の通知は理由に合う文で条件のcodeではない理由を条件にしない() {
-        assertThat(body("autoClosed", Feature.NF05_OUTBOUND,
-                FeatureEnablementNotifier.reason(IntegrationHubBootDecisionRecorder.RESTART_NOT_APPLIED)))
-                .contains("再起動で反映したことを記録できなかったため").doesNotContain("NF05");
-        assertThat(body("autoClosed", Feature.NF05_OUTBOUND,
-                FeatureEnablementNotifier.reason("nf05.outbound.allowedDestinations.missing"))).contains("（送信先）");
-        assertThat(body("autoClosed", Feature.NF05_OUTBOUND, FeatureEnablementNotifier.reason("CONDITION_UNSATISFIED")))
+        assertThat(body("autoClosed", Feature.NF03, FeatureEnablementNotifier.reason("CONDITION_UNSATISFIED")))
                 .contains("必要な条件が足りなくなったため");
         assertThat(body("autoClosed", Feature.NF03_CERTIFICATION_PII, FeatureEnablementNotifier.reason("PARENT_CLOSED")))
                 .contains("先に開く機能が閉じたため");

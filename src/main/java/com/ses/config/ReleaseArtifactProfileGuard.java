@@ -22,13 +22,13 @@ import java.util.jar.Manifest;
  * （{@code @Profile("prod")}）も動かない。企業が誤って {@code SPRING_PROFILES_ACTIVE=dev} にした時に、そのまま動き出すのを防ぐ。
  * profile が無い（{@code SPRING_PROFILES_DEFAULT} だけを含む）・未知の profile・{@code prod} と他の併用は {@link PasswordEncoderConfig}
  * も止めるが、それは bean を作る時で、その前に DB へ接続し始める（{@code application.yml} の既定は起動時の Flyway が有効。{@code prod} を
- * 含めば NF05 の起動前の読取りも DB を読む）。納品版では DB に触れる前に止める。</p>
+ * ）。納品版では DB に触れる前に止める。</p>
  *
  * <ul>
  *   <li>対象: MANIFEST の main attribute {@value #MARKER} が {@code true} の JAR から起動した時だけ（{@code pom.xml} の profile
  *       {@code release} が付ける）。開発の {@code spring-boot:run}・試験・既定の package には印が無く、何もしない。</li>
  *   <li>時期: context を作る前。有効な profile（{@code SPRING_PROFILES_ACTIVE}・group・include・既定の profile）が確定した後
- *       （{@code ConfigDataEnvironmentPostProcessor} の後）で、DB を読む {@code IntegrationHubEnablementBootResolver} より前。</li>
+ *       （{@code ConfigDataEnvironmentPostProcessor} の後）で、DB を読む処理より前。</li>
  *   <li>MANIFEST を探せない時は拒む（安全側）。{@code prod} だけの起動は、印の有無を調べずに通す。</li>
  * </ul>
  */
@@ -36,7 +36,7 @@ public class ReleaseArtifactProfileGuard implements EnvironmentPostProcessor, Or
 
     /** release の JAR の印（MANIFEST の main attribute）。 */
     public static final String MARKER = "SES-Release-Artifact";
-    /** {@code ConfigDataEnvironmentPostProcessor} の直後（NF05 の起動前の DB の読取りより前）。 */
+    /** {@code ConfigDataEnvironmentPostProcessor} の直後（DB の読取りより前）。 */
     public static final int ORDER = ConfigDataEnvironmentPostProcessor.ORDER + 1;
 
     private static final Set<String> PRODUCTION_ONLY = Set.of(PasswordEncoderConfig.PROFILE_PROD);

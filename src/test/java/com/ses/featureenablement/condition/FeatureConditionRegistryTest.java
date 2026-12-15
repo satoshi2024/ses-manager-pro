@@ -55,28 +55,6 @@ class FeatureConditionRegistryTest {
     }
 
     @Test
-    void 開放の遷移の前提は開く操作と再起動待ちの反映でだけ判定し定期では評価しない() {
-        FeatureConditionRegistry registry = registry(stub(Feature.NF05_OUTBOUND,
-                FeatureConditionCheck.unsatisfied(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
-                        FeatureConditionCheck.Category.AUTO)));
-        FeatureEnablementSnapshot snapshot = FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF05_OUTBOUND).build();
-
-        for (FeatureEvaluationContext.Purpose purpose : List.of(FeatureEvaluationContext.Purpose.OPEN,
-                FeatureEvaluationContext.Purpose.BOOT_PENDING)) {
-            assertThat(registry.evaluate(Feature.NF05_OUTBOUND, context(snapshot, purpose)).checks())
-                    .as(purpose.name()).extracting(FeatureConditionCheck::code)
-                    .contains(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF);
-        }
-        for (FeatureEvaluationContext.Purpose purpose : List.of(FeatureEvaluationContext.Purpose.STARTUP,
-                FeatureEvaluationContext.Purpose.PERIODIC, FeatureEvaluationContext.Purpose.CHANGE,
-                FeatureEvaluationContext.Purpose.DISPLAY)) {
-            FeatureEvaluation evaluation = registry.evaluate(Feature.NF05_OUTBOUND, context(snapshot, purpose));
-            assertThat(evaluation.checks()).as(purpose.name()).extracting(FeatureConditionCheck::code)
-                    .doesNotContain(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF);
-        }
-    }
-
-    @Test
     void 目録が宣言していないscopeは継続の条件に直し評価できない類のcodeはUNVERIFIABLEに直す() {
         FeatureConditionRegistry registry = registry(stub(Feature.NF02,
                 new FeatureConditionCheck("calendar.other", FeatureConditionCheck.Category.AUTO,

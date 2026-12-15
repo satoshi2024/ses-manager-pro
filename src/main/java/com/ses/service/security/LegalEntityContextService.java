@@ -5,7 +5,6 @@ import com.ses.common.util.SecurityUtils;
 import com.ses.config.LoginUser;
 import com.ses.config.OidcLoginUser;
 import com.ses.config.OidcSecurityProperties;
-import com.ses.config.integrationhub.ExternalApiPrincipal;
 import com.ses.mapper.AttendanceScopeMapper;
 import com.ses.portal.PortalLoginUser;
 import com.ses.service.accounting.AccountingTimezoneResolver;
@@ -44,7 +43,7 @@ public class LegalEntityContextService {
 
     /**
      * 現在のsecurity-bound tenantを返す。
-     * 受け入れるprincipalは LoginUser / OidcLoginUser / ExternalApiPrincipal / PortalLoginUser。
+     * 受け入れるprincipalは LoginUser / OidcLoginUser / PortalLoginUser。
      * AccountingTenantContextHolder や default 推測には依存しない。
      */
     public String requireTenantId() {
@@ -55,7 +54,6 @@ public class LegalEntityContextService {
         Object principal = auth.getPrincipal();
         if (!(principal instanceof LoginUser)
                 && !(principal instanceof OidcLoginUser)
-                && !(principal instanceof ExternalApiPrincipal)
                 && !(principal instanceof PortalLoginUser)) {
             throw BusinessException.of(403, "TENANT_CONTEXT_REQUIRED");
         }

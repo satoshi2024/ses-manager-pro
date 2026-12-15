@@ -74,7 +74,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
 
     private boolean isSystemManagedKey(String key) {
         return SYSTEM_MANAGED_KEYS.contains(key)
-                || com.ses.service.integrationhub.IntegrationHubOutboundStartupBarrier.CONFIG_KEY.equals(key)
+                // 削除した Integration Hub の outbound barrier の行（既存の DB に残っていても画面から変えさせない）
+                || "integration.hub.outbound.runtime.v1".equals(key)
                 || key.startsWith(SYSTEM_MANAGED_PREFIX)
                 || key.startsWith(SYSTEM_MANAGED_IGNORE_PREFIX);
     }

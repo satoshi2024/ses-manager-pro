@@ -21,19 +21,3 @@ app:
       # local loginのprincipalはこの値をtenantにする（sys_user.tenant_id は使わない）。空だとlogin後の全画面・APIが
       # 403 TENANT_CONTEXT_REQUIRED（InternalTenantContextFilter）になる。
       tenant-id: ${OIDC_TENANT_ID:default}
-
-integration:
-  hub:
-    public-api:
-      enabled: false
-      public-id-key: ${INTEGRATION_HUB_PUBLIC_ID_KEY:}
-      cursor-ttl-seconds: 300
-    external-transport:
-      enabled: false
-      batch-size: 32
-      lease-seconds: 60
-      fixed-delay-ms: 1000
-      connect-timeout-ms: 3000
-      read-timeout-ms: 3000
-    provider:
-      mode: MOCK

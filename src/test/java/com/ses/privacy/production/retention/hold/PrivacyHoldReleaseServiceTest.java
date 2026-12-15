@@ -111,7 +111,7 @@ class PrivacyHoldReleaseServiceTest {
         PrivacyHoldStartResult subject = startSubject("ENGINEER:7042");
         @SuppressWarnings("unchecked")
         PrivacyHoldPathGuard paths = new PrivacyHoldPathGuard(fixture.gate, fixture.resolver, mock(ObjectProvider.class));
-        assertThat(paths.openGlobalBatch(PrivacyHoldPath.D7).elementVerdict("INTEGRATION_HUB_AUDIT"))
+        assertThat(paths.openGlobalBatch(PrivacyHoldPath.D6).elementVerdict("INTEGRATION_HUB_AUDIT"))
                 .isEqualTo(PrivacyHoldGate.Verdict.HELD);
         assertThat(fixture.gate.evaluate(TENANT).heldSubjects()).containsExactly("ENGINEER:7042");
 
@@ -122,7 +122,7 @@ class PrivacyHoldReleaseServiceTest {
         assertThat(decision.state()).isEqualTo(PrivacyHoldGate.State.VERIFIED);
         assertThat(decision.heldSubjects()).isEmpty();
         assertThat(decision.heldDataElements()).isEmpty();
-        assertThat(paths.openGlobalBatch(PrivacyHoldPath.D7).elementVerdict("INTEGRATION_HUB_AUDIT"))
+        assertThat(paths.openGlobalBatch(PrivacyHoldPath.D6).elementVerdict("INTEGRATION_HUB_AUDIT"))
                 .isEqualTo(PrivacyHoldGate.Verdict.ALLOW);
         assertThat(fixture.state().lastAppliedSeq()).isEqualTo(4);
     }

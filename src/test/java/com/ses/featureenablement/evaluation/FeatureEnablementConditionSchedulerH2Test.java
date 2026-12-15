@@ -310,25 +310,6 @@ class FeatureEnablementConditionSchedulerH2Test {
     }
 
     @Test
-    void 開放の遷移の前提は定期の評価で判定しない() {
-        AtomicReference<FeatureConditionCheck> barrier = new AtomicReference<>(FeatureConditionCheck.unsatisfied(
-                FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF, FeatureConditionCheck.Category.AUTO));
-        FeatureConditionRegistry registry = registry(evaluator(Feature.NF05_OUTBOUND, barrier));
-        FeatureEvaluationContext.Purpose[] purposes = {FeatureEvaluationContext.Purpose.PERIODIC,
-                FeatureEvaluationContext.Purpose.STARTUP, FeatureEvaluationContext.Purpose.CHANGE};
-        for (FeatureEvaluationContext.Purpose purpose : purposes) {
-            FeatureEvaluation result = registry.evaluate(Feature.NF05_OUTBOUND, new FeatureEvaluationContext("default",
-                    LocalDate.of(2026, 11, 23), clock, holder.get(), purpose, Set.of(), false));
-            assertThat(result.checks()).as(purpose.name())
-                    .noneMatch(check -> check.code().equals(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF));
-        }
-        FeatureEvaluation opening = registry.evaluate(Feature.NF05_OUTBOUND, new FeatureEvaluationContext("default",
-                LocalDate.of(2026, 11, 23), clock, holder.get(), FeatureEvaluationContext.Purpose.OPEN, Set.of(),
-                false));
-        assertThat(opening.checks()).anyMatch(check -> check.code().equals(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF));
-    }
-
-    @Test
     void 定期の入口はvoidでSchedulerLockを持ち日の始まりは日本時間のcron() throws Exception {
         java.lang.reflect.Method all = FeatureEnablementConditionScheduler.class.getMethod("evaluateAll");
         java.lang.reflect.Method dayStart = FeatureEnablementConditionScheduler.class.getMethod("evaluateAtBusinessDayStart");

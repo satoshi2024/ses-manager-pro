@@ -25,8 +25,8 @@ const FeatureEnablement = (function () {
     const SUBJECT_TYPES = ['FEATURE', 'SETTING', 'SUBGATE', 'OTHER'];
     /** 開いているのに今は使えない理由のうち、画面に名前を持つもの（それ以外は「その他」）。 */
     const EFFECTIVE_REASONS = ['snapshot.stale', 'master.closed', 'evaluation.unverifiable',
-        'property.disabled', 'source.missing', 'runtime.unverifiable', 'nf05.boot.readFailed', 'nf05.boot.closed',
-        'nf05.boot.unverifiable', 'nf05.boot.safetyNet', 'nf05.boot.superseded', 'nf05.boot.notRestarted', 'overlay', 'state',
+        'property.disabled', 'source.missing', 'runtime.unverifiable',
+        'overlay', 'state',
         'parent', 'other'];
     function t(key) {
         const args = Array.prototype.slice.call(arguments, 1);

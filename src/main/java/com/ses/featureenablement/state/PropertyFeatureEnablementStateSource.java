@@ -9,7 +9,7 @@ import java.util.Optional;
 
 /**
  * property の源（dev・test の既定。design §3.1）。現在の {@code FeatureSwitchProperties.toggle(feature).isEnabled()} と、
- * {@code app.features.nf02-customer-portal.visible-since} を返す（NF05 は {@code integration.hub.*.enabled}）。世代は 0 固定。
+ * {@code app.features.nf02-customer-portal.visible-since} を返す。世代は 0 固定。
  */
 public class PropertyFeatureEnablementStateSource implements FeatureEnablementStateSource {
 

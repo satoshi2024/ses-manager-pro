@@ -46,9 +46,6 @@ class BackupQuiesceRequestClassifierTest {
             "GET,     /api/my/change-requests/3/attachment,      DOWNLOAD,        WRITE",
             "HEAD,    /api/files/abc.pdf,                        READ,            READ",
             // 外部 API（U-6。全 method）
-            "GET,     /external-api/v1/projects,                 EXTERNAL_API,    EXTERNAL",
-            "POST,    /external-api/v1/webhooks/provider-a,      EXTERNAL_API,    EXTERNAL",
-            "GET,     /external-api,                             EXTERNAL_API,    EXTERNAL",
             // 参照
             "GET,     /api/engineers,                            READ,            READ",
             "GET,     /engineer/list,                            READ,            READ",
@@ -95,12 +92,6 @@ class BackupQuiesceRequestClassifierTest {
         assertThat(BackupQuiesceRequestClassifier.classify("POST", "/api/engineers", "/api/engineers", true, true))
                 .isEqualTo(Classification.ERROR_DISPATCH);
         assertThat(Classification.ERROR_DISPATCH.kind()).isEqualTo(Kind.ALWAYS);
-    }
-
-    @Test
-    void 外部APIは生のURIでも照合し表記ゆれで外さない() {
-        assertThat(BackupQuiesceRequestClassifier.classify("GET", "/external%2Dapi/v1/projects",
-                "/external-api/v1/projects", false, false)).isEqualTo(Classification.EXTERNAL_API);
     }
 
     @Test

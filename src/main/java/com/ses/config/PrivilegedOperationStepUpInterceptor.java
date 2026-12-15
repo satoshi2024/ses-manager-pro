@@ -29,7 +29,7 @@ public class PrivilegedOperationStepUpInterceptor implements HandlerInterceptor 
             "/api/security/break-glass/**", "/api/users/**", "/api/permission-groups/**", "/api/role-menus/**",
             "/api/feature-enablement/**", "/api/privacy/**", "/api/security/mfa/*/reset", "/api/profile/password",
             // ENT-AUTH-F1b P3-6: 外部連携の client・認証情報の発行、外部の口座、会計の接続と freee の接続の解除、所有の修理、組織
-            "/api/integration-hub/**", "/api/external-accounts/**", "/api/accounting/connections/**", "/integrations/freee/**",
+            "/api/external-accounts/**", "/api/accounting/connections/**", "/integrations/freee/**",
             "/api/admin/nf02-nf03/ownership-repair/**", "/api/organizations/**");
 
     private static final Set<String> MUTATING_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");

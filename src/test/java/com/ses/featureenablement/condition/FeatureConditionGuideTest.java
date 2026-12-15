@@ -80,7 +80,7 @@ class FeatureConditionGuideTest {
                 Map.entry("importCenter.legalEntity.notSingle", FeatureConditionGuide.LEGAL_ENTITY),
                 Map.entry("legalEntity.unresolved", FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED),
                 Map.entry("LEGAL_ENTITY_UNRESOLVED", FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED),
-                Map.entry(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF, FeatureConditionGuide.EXTERNAL_STOP),
+                Map.entry("barrier.offRecorded", FeatureConditionGuide.EXTERNAL_STOP),
                 Map.entry("barrier.tenantFingerprint.mismatch", FeatureConditionGuide.EXTERNAL_STOP_RECORD),
                 Map.entry("state=STATE_IO_ERROR", FeatureConditionGuide.EXTERNAL_STOP_UNREADABLE),
                 Map.entry("nf05.inbound.allowedClientCidrs.missing", FeatureConditionGuide.EXTERNAL_CLIENTS),
@@ -127,43 +127,6 @@ class FeatureConditionGuideTest {
         assertThat(FeatureConditionGuide.parentOf("parent.UNKNOWN.closed")).isNull();
         assertThat(FeatureConditionGuide.parentOf("master.closed")).isNull();
         assertThat(FeatureConditionGuide.keys()).hasSize(FeatureConditionGuide.values().length);
-    }
-
-    /** NF05 の検査（production の規則と境界の検査）が返す code は、どれも「そのほかの設定」ではない1つの区分を持つ（ENT-FE-C1b）。 */
-    @Test
-    void NF05の検査が返すcodeはどれも固有の区分を持つ() throws IOException {
-        java.util.Set<String> codes = new java.util.TreeSet<>();
-        for (String file : List.of("IntegrationHubProductionEnablementPolicy", "IntegrationHubExternalApiProperties")) {
-            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("Violation\\(\\s*\"(nf05\\.[A-Za-z0-9.]+)\"")
-                    .matcher(Files.readString(Path.of("src/main/java/com/ses/config/integrationhub", file + ".java"),
-                            StandardCharsets.UTF_8));
-            while (matcher.find()) {
-                codes.add(matcher.group(1));
-            }
-        }
-        assertThat(codes).hasSizeGreaterThanOrEqualTo(20);
-        Map<FeatureConditionGuide, java.util.Set<String>> byGuide = new java.util.EnumMap<>(FeatureConditionGuide.class);
-        for (String code : codes) {
-            assertThat(FeatureConditionGuide.of(code)).as(code).isNotIn(FeatureConditionGuide.EXTERNAL_SETTINGS,
-                    FeatureConditionGuide.SECRET_KEY, FeatureConditionGuide.OTHER);
-            byGuide.computeIfAbsent(FeatureConditionGuide.of(code), guide -> new java.util.TreeSet<>()).add(code);
-        }
-        // 1つの文にまとめるのは、直し方が同じもの（inbound と outbound の同じ検査、試験用の方式の2つの検査）だけ（ENT-FE-C2b の P2-2）
-        byGuide.values().removeIf(shared -> shared.size() == 1);
-        assertThat(byGuide).containsExactlyInAnyOrderEntriesOf(Map.of(
-                FeatureConditionGuide.CONFIGURATION_MISSING, java.util.Set.of("nf05.inbound.configFingerprint.missing",
-                        "nf05.outbound.configFingerprint.missing"),
-                FeatureConditionGuide.CONFIGURATION_CHANGED, java.util.Set.of("nf05.inbound.configFingerprint.mismatch",
-                        "nf05.outbound.configFingerprint.mismatch"),
-                FeatureConditionGuide.EXTERNAL_ENVIRONMENT, java.util.Set.of("nf05.inbound.boundTenant.format",
-                        "nf05.outbound.boundTenant.format"),
-                FeatureConditionGuide.EXTERNAL_SEND_MODE_TEST, java.util.Set.of("nf05.providerMode.closedOutbound",
-                        "nf05.providerMode.devOnly")));
-        for (Feature feature : List.of(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND, Feature.NF06, Feature.NF07_RETENTION,
-                Feature.NF07_DSAR)) {
-            FeatureEnablementCatalog.standard().unit(feature).keys().forEach(key -> assertThat(FeatureConditionGuide.of(
-                    "secret." + key.name() + ".missing")).as(key.name()).isNotEqualTo(FeatureConditionGuide.SECRET_KEY));
-        }
     }
 
     /**
@@ -507,9 +470,6 @@ class FeatureConditionGuideTest {
         assertThat(FeatureConditionGuide.closedReasonKey(null)).isNull();
         // 条件の code ではない理由を「次の条件が足りなくなった」にしない（ENT-FE-C1b の P3-9）
         assertThat(FeatureConditionGuide.closedReasonKey("CONDITION_UNSATISFIED")).isEqualTo("CONDITION_UNKNOWN");
-        assertThat(FeatureConditionGuide.closedReasonKey(
-                com.ses.featureenablement.nf05.IntegrationHubBootDecisionRecorder.RESTART_NOT_APPLIED))
-                .isEqualTo("RESTART_NOT_APPLIED");
         assertThat(FeatureConditionGuide.closedReasonKey("state.NONE")).isEqualTo("BOOT_STATE");
         assertThat(FeatureConditionGuide.closedReasonKey("nf05.boot.safetyNet")).isEqualTo("BOOT_SAFETY");
         assertThat(FeatureConditionGuide.closedReasonKey("LEGAL_ENTITY_UNRESOLVED")).isEqualTo("CONDITION");
@@ -552,8 +512,6 @@ class FeatureConditionGuideTest {
             keys.add("featureEnablement.unitImpact." + feature.name());
         }
         // 接続の内容の項目・設定の説明と警告も同じ（ENT-FE-C2。「admission」「approval」も出さない）
-        com.ses.config.integrationhub.IntegrationHubConfigurationItems.keys()
-                .forEach(item -> keys.add("featureEnablement.configItem." + item));
         for (String setting : com.ses.featureenablement.service.FeatureEnablementSettingRules.keys()) {
             keys.add("featureEnablement.settingHelp." + setting);
             keys.add("featureEnablement.settingWiden." + setting);

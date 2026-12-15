@@ -3,7 +3,6 @@ package com.ses.privacy.foundation;
 import com.ses.config.LoginUser;
 import com.ses.config.OidcLoginUser;
 import com.ses.entity.SysUser;
-import com.ses.config.integrationhub.ExternalApiPrincipal;
 import com.ses.mapper.SysUserMapper;
 import com.ses.portal.PortalLoginUser;
 import com.ses.service.security.AuthorizationService;
@@ -215,10 +214,6 @@ class SecurityContextCallerContextProviderTest {
         assertFalse(provider.getCallerContext().isPresent());
 
         setAuthentication(PortalLoginUser.builder().portalUserId(7L).tenantId("tenant-a").build(), authorities());
-        assertFalse(provider.getCallerContext().isPresent());
-
-        setAuthentication(new ExternalApiPrincipal("client-1", 1L, "tenant-a", 42L,
-                "{}", 1, "key-1", "STANDARD"), authorities());
         assertFalse(provider.getCallerContext().isPresent());
 
         when(legalEntityContext.requireCurrentLegalEntityId()).thenReturn(null);

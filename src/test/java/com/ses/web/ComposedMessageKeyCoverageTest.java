@@ -1,7 +1,6 @@
 package com.ses.web;
 
 import com.ses.config.feature.Feature;
-import com.ses.config.integrationhub.IntegrationHubConfigurationItems;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionGuide;
@@ -387,9 +386,11 @@ class ComposedMessageKeyCoverageTest {
                 com.ses.privacy.production.PrivacyProductionConfigurationValidator.INFORMATION_KEYS),
                 "PrivacyProductionConfigurationValidator.INFORMATION_KEYS（open-preview の information の key）。第2引数は fallback では"
                         + "なく文言の {0} の値", "item.args[0]"));
-        // ENT-FE-C2: 接続の内容の項目（NF05）と、変えられる設定ごとの説明・警告
-        registry.put(fe + "configItem.", Entry.domain(IntegrationHubConfigurationItems.keys(),
-                "IntegrationHubConfigurationItems.keys（open-preview の configuration の key）"));
+        // ENT-FE-C2: 変えられる設定ごとの説明・警告
+        // 以前の NF05（削除済み）の開放の履歴（OPENED_CONFIGURATION）を表示するための項目名。新しい行は作られない
+        registry.put(fe + "configItem.", Entry.domain(Set.of("environmentId", "allowedClients", "trustedProxies",
+                "forwardedHeader", "providers", "auditLimit", "sendMode", "destinations", "certificateType",
+                "certificateDigest", "batchSize", "sendInterval"), "以前の NF05 の開放の履歴の configuration の key"));
         for (String prefix : List.of("settingHelp.", "settingWiden.", "settingNarrow.")) {
             registry.put(fe + prefix, Entry.domain(FeatureEnablementSettingRules.keys(),
                     "FeatureEnablementSettingRules.keys（画面で変えられる設定）"));
@@ -460,10 +461,9 @@ class ComposedMessageKeyCoverageTest {
             registry.put("privacy-dsar.js|privacyDsar." + prefix,
                     Entry.fallback("DSARの列挙値のcodeへfallbackする（label() 経由）"));
         }
-        // 機能の開放の画面: effectiveReasonText が連結するのは JS の EFFECTIVE_REASONS だけ（それ以外の理由は other にまとめる）。
-        // IntegrationHubBootConditions の nf05.boot.* は全て EFFECTIVE_REASONS にある（micro review 1ff10083 P3-β）
-        registry.put("feature-enablement.js|featureEnablement.reason.", Entry.domain(featureEnablementReasonCodes(),
-                "feature-enablement.js の EFFECTIVE_REASONS（IntegrationHubBootConditions の nf05.boot.* を含む）"));
+        // 機能の開放の画面: effectiveReasonText が連結するのは JS の EFFECTIVE_REASONS だけ（それ以外の理由は other にまとめる）
+        registry.put("feature-enablement.js|featureEnablement.reason.", Entry.domain(
+                jsArray("feature-enablement.js", "EFFECTIVE_REASONS"), "feature-enablement.js の EFFECTIVE_REASONS"));
         registry.put("feature-enablement.js|featureEnablement.subject.", Entry.domain(
                 jsArray("feature-enablement.js", "SUBJECT_TYPES"),
                 "feature-enablement.js の SUBJECT_TYPES（表に無い種類は OTHER。履歴の subject_type は CHECK を持たない）"));
@@ -897,21 +897,6 @@ class ComposedMessageKeyCoverageTest {
             values.add(matcher.group(1));
         }
         return values;
-    }
-
-    /** 開いているのに使えない理由（{@code effectiveReasonText} が {@code featureEnablement.reason.} に連結する値）。 */
-    private static Set<String> featureEnablementReasonCodes() throws IOException {
-        Set<String> codes = jsArray("feature-enablement.js", "EFFECTIVE_REASONS");
-        String boot = Files.readString(MAIN_JAVA.resolve(
-                "com/ses/featureenablement/nf05/IntegrationHubBootConditions.java"), StandardCharsets.UTF_8);
-        Matcher matcher = Pattern.compile("\"(nf05\\.boot\\.[A-Za-z0-9_.]+)\"").matcher(boot);
-        Set<String> bootCodes = new TreeSet<>();
-        while (matcher.find()) {
-            bootCodes.add(matcher.group(1));
-        }
-        assertThat(bootCodes).as("IntegrationHubBootConditions の nf05.boot.*").isNotEmpty();
-        assertThat(codes).as("nf05.boot.* の理由は画面に名前を持つ").containsAll(bootCodes);
-        return codes;
     }
 
     /** 保全hold画面の前提code（画面は最初の '.' を '_' へ置換して key にする）。 */

@@ -215,7 +215,6 @@
   - 画面の設定へ移したか廃止した値の旧い変数（`LEGACY_SETTING_RULES`。名簿は減らさない）:
     - 画面の設定へ移した値: `FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE`（「設定」の `nf02-customer-portal.visible-since`）、`IMPORT_ADMISSION_*`・`app.import-center.admission.*` のうち取込元の一覧（`nf06.import-admission.source-codes`）、`PRIVACY_DSAR_DUE_DAYS`（`nf07.dsar.due-days`）・`PRIVACY_DSAR_PACKAGE_MAX_AGE`（`nf07.dsar.package-max-age`）・`PRIVACY_DSAR_IDENTITY_RULE_REF`（`nf07.dsar.identity-rule-ref`）。
     - 廃止した値（代わりの入力は無い）: `FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF`、`IMPORT_ADMISSION_*` の残り（決定 ID・tenant・digest）、`PRIVACY_APPROVAL_*`・`privacy.approval.*`（`PRIVACY_APPROVAL_EXPIRY_WARNING_DAYS` を含む）、`INTEGRATION_HUB_INBOUND_DECISION_ID`・`INTEGRATION_HUB_INBOUND_APPROVAL_DIGEST`・`INTEGRATION_HUB_OUTBOUND_DECISION_ID`・`INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST`・`integration.hub.(public-api|external-transport).approval.(decision-id|approval-digest)`（NF05 は、開く時に画面で確かめた接続の内容の指紋を開放状態に残し、配備の設定と照合する）。`/system-config` の `feature-enablement.expiry-warning-days` は、NF02 のカレンダーの期限の接近の警告にだけ使う。
-- NF05 は開く変更が次の再起動で反映し、閉じる変更は即時に反映する（D-2。§5.5.1・`feature-switches.md` §4.10）。法人の未解決（法人が NULL・不一致の業務の行）は起動時と定期評価の NF05 条件として判定し、app 全体の起動は止めずに NF05 を `AUTO_CLOSED(LEGAL_ENTITY_UNRESOLVED)` にする（企業の運用の手順に書く。§8）。確定閉鎖後の未送信配信は DLQ `STARTUP_REVALIDATION_REQUIRED` に移り、再開後に `integration-hub-public-api.md` §13.3 の bulk replay で戻せる。起動時に開で実行中に閉じた公開 API への要求は、backup 静止中は 503 `BACKUP_QUIESCED`、静止外は 404 になる（起動時から閉の要求は静止中も 404）。
 
 | # | 環境変数（property） | 用途 | 形式・条件 | secret | 出処 |
 |---|---|---|---|---|---|
@@ -248,17 +247,12 @@
 **初回起動（bootstrap）の時だけ必須になる配備設定**（機能の開放とは関係しない）:
 - `SECURITY_BOOTSTRAP_EXPIRES_AT`（§4.2。初回起動のみ。§5.5 で外す）。
 
-**画面「機能の開放」で対象機能を開く時だけ必須になる配備設定**（`INTEGRATION_HUB_BOUND_TENANT_ID` を除き、閉のままなら不要。`INTEGRATION_HUB_BOUND_TENANT_ID` は下の「起動は止めないが運用で設定するもの」のとおり初回の起動から設定する。企業の IT が設定する。画面の設定へ移したか廃止した値は配備の設定に置かず、置くと起動しない）:
+**画面「機能の開放」で対象機能を開く時だけ必須になる配備設定**（閉のままなら不要。企業の IT が設定する。画面の設定へ移したか廃止した値は配備の設定に置かず、置くと起動しない）:
 - NF06（`NF06` を開く前に設定）: `IMPORT_ROW_REFERENCE_HMAC_KEY`（secret store から注入）と、取込の識別用の鍵 `IMPORT_IDENTITY_LOOKUP_CURRENT_KEY_VERSION`（×）・`IMPORT_IDENTITY_LOOKUP_KEYS_<VERSION>`（〇）・`IMPORT_IDENTITY_ENCRYPTION_CURRENT_KEY_VERSION`（×）・`IMPORT_IDENTITY_ENCRYPTION_KEYS_<VERSION>`（〇）（鍵は32 byteを `=` 無しのbase64urlで書き、照合用と暗号用は別の値にする。`<VERSION>` は版を大文字化し英数字以外を `_` にしたもの。property 名は `import-center.identity-crypto.lookup-current-key-version` / `lookup.keys.<版>` / `encryption-current-key-version` / `encryption.keys.<版>`。#381）。どちらも `ImportCenterEnablementConditions` が検査し、欠けても起動自体は止めず `NF06` を開けない（開いていれば自動閉鎖する。prod 起動時の log にも不足の固定コードが出る）。識別用の鍵が無いと取込元を登録できない。取り込みを許す元のシステムの名単は画面の設定 `nf06.import-admission.source-codes` に入れる。`feature-switches.md` §4.8）。
 - NF07 保持・保全（`NF07_RETENTION` を開く前に設定）: Journal の接続 `PRIVACY_JOURNAL_DATASOURCE_URL`・`PRIVACY_JOURNAL_DATASOURCE_USERNAME`・`PRIVACY_JOURNAL_DATASOURCE_PASSWORD`（secret store）・`PRIVACY_JOURNAL_JOURNALID`（形式と任意の項目は §3.6）。Journal が使えない（設定の欠落・reader の principal を含む）と `NF07_RETENTION` は開けない・開いていれば自動閉鎖する（起動は止めない。hold の効力確認は reader でも動き、reader で hold の開始・解除を試みると 503 `error.privacy.journalUnavailable` で pending を残さずに終わる）。接続は起動時に要るため、設定の追加は再起動を要する（本人請求の 3 つの値は画面の設定 `nf07.dsar.*` に入れる）。
 - NF07 の副入口 `REL`（hold 解除）・`REG`（policy の登録・有効化）を開ける場合（AWS KMS。NF07-TRUST）: `PRIVACY_TRUST_KMS_ANCHOR_FILE`（trust 文書の file の絶対 path）と `PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE`（5分〜31日）。任意で `PRIVACY_TRUST_KMS_RELOAD_INTERVAL`（既定 `30s`、1秒〜5分）。`PRIVACY_TRUST_KMS_ANCHOR_FILE` を設定すると起動時に検査し、設定・文書の構造的不備があれば ERROR `NF07_TRUST_STRUCTURE_INVALID` を出して副入口 `REL`・`REG` だけを閉じたまま起動する（起動は止めず、`NF07_RETENTION` も閉じない。§4.6）。値は secret ではない（×）が、file は EFS に置いて読取り専用で mount し、書込みは鍵の管理者の手順に限る。
-- NF05（`NF05_INBOUND`・`NF05_OUTBOUND` を開く前に設定）: `INTEGRATION_HUB_PUBLIC_ID_KEY`（〇）、`INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION`（×）と鍵 `INTEGRATION_HUB_CRYPTO_KEYS_<VERSION>`（〇）、`INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER`（〇。32 byte を `=` 無しの base64url で書き、全 version の暗号鍵と復号後の byte 列が異なる値にする。inbound・outbound のどちらを開くにも必須）、許可する送信元 CIDR・送信先の一覧等、および outbound では `INTEGRATION_HUB_TRUSTSTORE_PATH`（×）・`INTEGRATION_HUB_TRUSTSTORE_PASSWORD`（〇）・`integration.hub.provider.mode=HTTPS`。`INTEGRATION_HUB_BOUND_TENANT_ID`（×）は outbound の `NF05_OUTBOUND_OFF` 記録のため、**初回の起動から全ての起動で同じ値**を設定する（開く時だけの設定ではない。値と注意は下の「起動は止めないが運用で設定するもの」、確認の SQL は §1.7 B）。開く操作の確認画面に接続の内容（秘密でない値。truststore は SHA-256）を出し、確かめた内容の指紋を開放状態に残す。以後、配備の設定がその指紋と合わなければ自動で閉じる（後から変える手順は §5.5.1）。
 
 **起動は止めないが運用で設定するもの**:
-- **`INTEGRATION_HUB_BOUND_TENANT_ID`（`integration.hub.topology.bound-tenant-id`。secret ではない。初回の起動から以後の全ての起動で同じ値）**: 値は配備の tenant の識別子で、単一 tenant の配備（SRE-1）では `OIDC_TENANT_ID` と同じ `default` にする。
-  - 使い道: `NF05_OUTBOUND` が閉の起動のたびに、outbound の barrier の行（`m_system_config` の `integration.hub.outbound.runtime.v1` = `v1|OFF|0|<指紋>`。指紋はこの値の SHA-256）を書き、変われば監査 `NF05_OUTBOUND_OFF` を残す。`NF05_OUTBOUND` を開く操作は、この OFF の記録の指紋が現在の値と一致することを条件にする。開いた時に残す接続の内容の指紋（inbound・outbound とも）にもこの値が入る。
-  - **上の 1〜42 の表には無い**（無くても app は起動する）。雛形 `infra/ecs/task-definition.prod.json` に入っており（値は `default`）、`validate-task-definition.ps1` が、無い・形式の外の値（英数字で始まる `A-Z a-z 0-9 . _ : -` の 1〜100 文字で、前後の空白・改行を含まない原文。接続の内容の指紋が受ける形式と同じ）・secrets への配置・正規名（`INTEGRATION_HUB_TOPOLOGY_BOUND_TENANT_ID` 等）での指定・`SPRING_APPLICATION_JSON` での指定（短い名前 `INTEGRATION_HUB_BOUND_TENANT_ID` と `integration.hub` 配下の key）を、両 mode・両 phase で FAIL にする（app は値の前後の空白を除かないため、空白が混じると指紋と合わず NF05 が閉じたままになる）。**`OIDC_TENANT_ID` との一致は照合しない**ため、値が配備の tenant であることは SRE-10 で人が確かめ、§1.7 B の「NF05 outbound の OFF の記録」の SQL で行と指紋を確かめる（**未取得**）。
-  - 設定しなかった・途中で値を変えた場合: 起動は止まらず、OFF の行はその起動の値（未設定なら空文字）の指紋で書かれる。`NF05_OUTBOUND` を開く前に正しい値で 1 回再起動すれば、閉の起動が OFF の行を正しい指紋で書き直すため、その後に開ける（再起動が 1 回増えるだけで、データは失わない）。開いた後に値を変えると指紋が合わず、`NF05_OUTBOUND` は次の起動で閉じる（条件の code `barrier.tenantFingerprint.mismatch`、barrier の WARN `TENANT_STATE_MISMATCH`）。
 - **`TZ=Asia/Tokyo`（必須。§4）**: JVM のタイムゾーンを固定する。
   - 未設定だと JVM は UTC で動く。30分の account lock が約9時間30分続き、監査等の日時も9時間ずれる。
   - image（`Dockerfile`）も `TZ` と `JAVA_TOOL_OPTIONS` の `-Duser.timezone=Asia/Tokyo` を持つ。task definition でも `TZ` を設定する。
@@ -370,7 +364,6 @@ migrator（job専用）とアプリ用を分ける。
     -- 3. 全 task が再起動した後（processlist のアプリaccount の接続が全て再起動後のもの）に古い password を消す
     ALTER USER '<アプリaccount>'@'<host>' DISCARD OLD PASSWORD;
     ```
-  - **NF05 の起動の前の読取り**（機能の開放。feature-enablement-console design §9.1・§9.6。FE-D02）: prod の起動のたびに、Spring の context を作る前（`EnvironmentPostProcessor`）に、同じアプリ account（`DB_USERNAME`・`DB_PASSWORD`。新しい権限・新しい account・新しい secret は要らない）で JDBC の接続を1本だけ開き（pool を作らない。接続・socket・照会の timeout は5秒、read only）、`t_feature_enablement_state`（NF05 の2行。開いた時の接続の内容の指紋を含む）・`m_system_config`（barrier の行）・`t_audit_log`（`reference_type='NF05'` の `NF05_OUTBOUND_OFF` の有無。`idx_auditlog_reference` を使う）・NF05 の保存期間の対象の8表（`t_api_delivery`・`t_api_delivery_replay_audit`・`t_api_nonce_replay`・`t_api_read_snapshot`・`t_inbound_event`・`t_api_idempotency_record`・`t_inbound_event_replay`・`t_external_api_audit`。`LIMIT 1` の有無。review rb-fe-d P3-8・P3-N2）を読んで閉じる。書かない。schema の検査（`ProductionSchemaVersionGuard`）より前に動くため、表・列が無い（artifact と schema が違う）時と接続の失敗は NF05 を閉じたまま起動する（`READ_FAILED`。WARN `errorCode=NF05_BOOT_READ_FAILED`。app はその後 schema の検査で止まる）。上の processlist の確認では、起動の直後にアプリ account の短い接続が1本増える（照会の timeout の時は Connector/J が照会を止めるため別の接続で `KILL QUERY` を送ることがあり、その間は2本になる）。最悪の所要は接続の5秒と照会の全体の期限20秒の約25秒で、ECS の `healthCheck.startPeriod` はこれを含めて余裕を取る。失敗の log は SQLState と vendor の code を出す（review rb-fe-d P3-9）。**DBA と Security の受理: 未取得**（Spring context の前にアプリ DB account で短い読取り接続を開くこと・接続の本数と timeout。§1.7 の DBA-1・Security の確認事項）。
 - **AWS に CloudFormation で置いた配備（`infra/aws/README.md`）には backup の task は無い。DB は RDS の自動 backup（PITR）、file は AWS Backup で取る（保全の記録の DB は RDS の自動 backup と AWS Backup の両方。同 README の 9 章）。** backup tool（`ops/backup`）は自社の server で動かす MySQL 用で、AWS の配備では、下の backup 用の account、§2 の 0（backup の定期起動の停止）、§2 の 5 の初回 backup、§3.4 の backup 用の表単位の GRANT、§4.7 を行わない（RDS の master は backup tool の full の `FLUSH TABLES WITH READ LOCK` と restore の `RESET BINARY LOGS AND GTIDS` を実行できない）。
 - **backup 用の account**（正本は `ops/backup/README.md`「権限分離」の2つの表。権限の一覧はそこから写さず、表のとおりに与える）:
   - **source 側の account**（「source 側の account の権限」）: 対象 DB の `SELECT`・`SHOW VIEW`・`TRIGGER`・`EVENT`、global の `SHOW_ROUTINE`・`RELOAD`・`REPLICATION CLIENT`・`REPLICATION SLAVE`。**`PROCESS` は与えない**（mysqldump に `--no-tablespaces` を付けるため要らない。2026-11-18 利用者決定）。dump role と binlog role の分離は上線後で、現状は1つの account が表の全権限を持つ。
@@ -623,7 +616,6 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
   - prod では全 13 件の開放単位（`NF01`・`NF01_DUAL_CONFIRMATION`・`NF02`・`NF02_CUSTOMER_PORTAL`・`NF03`・`NF03_CERTIFICATION_PII`・`NF04`・`NF05_INBOUND`・`NF05_OUTBOUND`・`NF06`・`NF07_RETENTION`・`NF07_DSAR`・`NF10`）は初期状態 `CLOSED` で配備され、旧い開閉の環境変数や、画面の設定へ移したか廃止した値を task definition に置くと、`FeatureEnablementProductionValidator` と `validate-task-definition.ps1` の両方が拒否する（§1.0「機能の開放」）。
   - したがって **初回配備（go-live。利用者への公開）の必須前提は、下の「A. 初回配備（go-live）の必須前提（基盤・中核機能・常時有効の部分）」だけ**である（1 つでも欠ける間は go-live せず、本番は **NO-GO** のまま。人手の項目は全て**未取得**）。
   - 個別の S-NF 機能は go-live の時点で開いている必要は無く、下の「B. 画面『機能の開放』（`/feature-enablement`）で各機能を開く前の準備」が揃った機能から、管理者1名（NF07 は個人情報の管理者）が画面で 1 件ずつ開く（§5.5.1・`feature-switches.md` §3）。書面の署名・証拠の file の登録・二人目の承認は要らない。NF08 は目録の外で、外部送信は閉じたままである（`AI_EXTERNAL_SEND_ENABLED=true` を置いた prod の起動は、B2c-2 の完了と独立 Review まで拒否し続ける。置かなければ起動する）。
-  - 例外として、`INTEGRATION_HUB_BOUND_TENANT_ID`（`integration.hub.topology.bound-tenant-id`）だけは将来の `NF05_OUTBOUND` 開放の前提（`NF05_OUTBOUND_OFF` の指紋一致）のため、**初回の起動（§4・§4.2）から以後の全ての起動で同じ値を設定し続ける**（機能スイッチではないため `-Phase Initial`・`Steady` とも要る。雛形に入っており、`validate-task-definition.ps1` が無い・形式の外の値・secrets への配置・正規名や `SPRING_APPLICATION_JSON` での指定を FAIL にする。`OIDC_TENANT_ID` との一致は照合せず、app 自体は無くても起動する。値と注意は §1.0「起動は止めないが運用で設定するもの」、確認は SRE-10）。
 - **廃止した一覧（ここに 1 回だけ書く）**: 以前の本節と `feature-switches.md` §4 にあった「S-NF の上線前の署名・受理の一覧（129 項）」と、目録の署名の種別 59 種・署名の組は、**廃止した**（2026-11-29 利用者決定 D-11・D-12）。go-live の前提でも、機能を開く前提でもない。表・画面・API・file の種別・job・文言も撤去した（V211・ENT-FE-C4）。中身のあった項目は、次の 3 つに分けて B に残した。(1) system が自動で検査する技術の条件、(2) 企業が決めて画面に入れる値、(3) 企業が開く前に自分で確かめること（実機・実環境の確認と、規程・周知。system は検査せず、記録の置き場も求めない）。各 spec の履歴・review・決定書の草案に残る種別の名前（`NF0x_…`）と D-01〜D-09・DG-05 の番号は、当時の記録として読む。
 
 #### A. 初回配備（go-live）の必須前提（基盤・中核機能・常時有効の部分）
@@ -635,7 +627,6 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 | # | 前提 | 理由 | 正本 |
 |---|---|---|---|
 | SRE-1 | **単一tenantで配備する**（`OIDC_TENANT_ID=default`、`ACCOUNTING_TENANT_IDS` は1件）。多tenantで公開しない（RR-14） | `/api/users` の一覧・取得・更新・削除がtenant境界を持たず、多tenantでは管理者が他tenantの利用者を操作できる。外部アカウント関連の表・schedulerも単一tenantを前提にする。NF02のSLA営業日カレンダー（`m_work_calendar`）もtenant列を持たず、`ServiceSlaCalculator.findCalendarForScope` の4段目（全社共通）のカレンダーは全tenantで共用される（W3 review P3-N2-4。tenant列の追加はDDLが要るため未対応。多tenant化の前に対応する） | `.kiro/roadmap/2026-11-14-snf-nf01-fine-grained-epoch-plan.md` §9 RR-14 |
-| SRE-2 | **`NF05_INBOUND` を開いて再起動するまで、LB/WAFで `/external-api/**` を遮断する**（D-1） | appの閉時の404に頼らず入口で止める（認証前のrate制限が無く、届けばDB接続・CPUを消費する）。初回配備（go-live）は遮断のまま公開し、後日 `NF05_INBOUND` を画面で開いて再起動し `OPEN` を確かめた後にだけ、取り決めた送信元CIDRだけを通すruleへ置き換える（外すだけにしない） | `ops/security/runbooks/integration-hub-public-api.md` §0 |
 | SRE-3 | `TRUSTED_PROXIES`（`app.security.trusted-proxies`）にALBのsubnet CIDRを設定する | 未設定・空・広すぎる範囲・構文不正では本番は起動しない。公開APIを開ける場合は `integration.hub.security.trusted-proxies` も同じALB経路にそろえる | `forwarded-header-sanitize-notes.md` §3.3 |
 | SRE-4 | LB / reverse proxy の idle timeout を**130秒以上**にする。確認: クラウドの管理画面／CLI で ALB の load balancer 属性 `idle_timeout.timeout_seconds` が130以上。ALB の前に reverse proxy・CDN を置く場合は、その idle timeout も同じく確かめる | 取込センターの検証（最長120秒＋α）等の長い同期要求が60秒等の既定で504で途切れないように初回配備から揃える | `feature-switches.md` §4.8 |
 | SRE-5 | **単一instance、またはsticky session**で運用する。新旧artifactを同時に稼働させない（rolling禁止）。確認: (a) DB: 起動後に `SELECT COUNT(DISTINCT SUBSTRING_INDEX(host, ':', 1)) FROM information_schema.processlist WHERE user = '<アプリaccount>';` が1（接続元の task が1つ。PROCESS を持つ管理用の account で実行する。RDS Proxy 等の中継を挟むと全接続が中継の IP に見えて数えられないため、その場合は (b) だけで確かめる）。(b) クラウドの管理画面／CLI: ECS service の desired count と running count が1、進行中の deployment が1件だけ、deployment configuration の maximum percent が100（新旧の task を重ねない。そのため minimum healthy percent は0になる） | sessionはin-memory（Spring Session無し）で、再起動で全員がlogoutする。NF04（常時有効の保存・復元を含む）、NF06の照合台帳（instance local）、NF08の外部送信（開放後も単一instance運用）、NF10の定期レポートが前提にする | `mobile-pwa-self-service/first-release-user-and-operations-notes.md` §2.1、`feature-switches.md` §4.8、`ai-management-copilot/external-send-approval-gate.md` §6、`scheduler-claim-fence-plan.md` §10、本書 §6 |
@@ -643,7 +634,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 | SRE-7 | **転送ヘッダーの清浄化の公開前の措置**（SRE-3 以外の §3 の項目） | 次の4つ。<br>(1) WAFで `X-Forwarded-Prefix`・`X-Forwarded-Host`・`Forwarded`・`X-Forwarded-Ssl` のどれかを持つrequestを403にする。headerの有無で判定し、COUNTで始めてBLOCKにする（§3.1）。<br>(2) ALB: XFFは `append`、`xff_client_port` は無効、公開Host以外は既定404、ALBだけを許すsecurity group、target groupのhealth checkは `/actuator/health/readiness`（§3.2）。<br>(3) deploy前後の確認0〜5（§3.4）。2（OIDC の `redirect_uri`）は初回は本書 §5.3 の6でまとめて行う。6・7 は staging で人が実測する（**未取得**）。<br>(4) Prometheusのscrape経路（§3.6）: ALB 経由の HTTPS に決定済み（2026-11-18。§1.6 の7）。設定する項目は SRE-9 | `forwarded-header-sanitize-notes.md` §3.1・§3.2・§3.4・§3.6 |
 | SRE-8 | **`LOCK_CONFLICT` の監視とalert**（初回配備から） | `/api/**` の 1213（deadlock）・1205（lock待ちtimeout）は409（PWAの書込みは503）へ変換され、WARN log `errorCode=LOCK_CONFLICT` だけが残る。5xxを数える監視では見えないため、この件数の監視とalertを置く。DBAは `innodb_print_all_deadlocks=ON`（RR-15）。`TransactionSystemException` に包まれた場合は500のまま。<br>**方式は決定済み（2026-11-18。§1.6 の8）**: CloudWatch Logs `/ecs/ses-manager-prod` に filter pattern `"errorCode=LOCK_CONFLICT"`、metric `SES/App` の `LockConflictCount`、alarm（統計 Sum、期間300秒、5以上で1回）、日次集計 `filter @message like /errorCode=LOCK_CONFLICT/ \| stats count(*) by bin(1d)` | `engineer-lifecycle-workflow/runbook.md` §6.6、NF01細粒度epoch計画 §10（SRE）、`GlobalExceptionHandler.handleLockConflict` |
 | SRE-9 | **metricsの取得は scraper 口座で行う**（`METRICS_SCRAPER_*`。§1.0） | `GET /actuator/prometheus` のHTTP Basic chainは scraper 口座だけを認証し、DBの利用者（管理者・`admin`・break-glass名を含む）は正しいパスワードでも照合せずに401で拒否する（ENT-AUTH-A）。ALB 経由の HTTPS で採集端 CIDR だけを通し、scraper 口座で 200・他送信元は 404/403・`admin`/break-glass 名は 401 を確かめる | `SecurityConfig`（`metricsAuthenticationManager`・`BreakGlassBasicRejectingProvider`） |
-| SRE-10 | **§1.0 の1〜26を全て設定する**（secretはsecret storeから）。freeeを使う場合（`FREEE_ENABLED=true`）は27〜30も設定する。あわせて初回の起動から全ての起動で同じ `INTEGRATION_HUB_BOUND_TENANT_ID`（雛形に入っている。単一 tenant では `OIDC_TENANT_ID` と同じ `default`）を設定する（§1.0「起動は止めないが運用で設定するもの」）。実際に使う IdP が多要素の時だけ返す `amr`／`acr` の値を Security と SRE が確かめ、許可値を決める（§1.0 の「IdP が返す多要素の保証の値」。**未取得**） | 1〜26 は1つでも欠けると初回起動が必ず失敗する。`INTEGRATION_HUB_BOUND_TENANT_ID` は欠けても app は起動するが、照合が FAIL にする（無い・形式の外の値・secrets への配置・正規名や `SPRING_APPLICATION_JSON` での指定。§1.0）。`OIDC_TENANT_ID` との一致は照合しないため、値を目で確かめる。登録する task definition を起動の前に `infra/ecs/offline/validate-task-definition.ps1 -Mode Actual` で照合する（§4） | 本書 §1.0、`infra/ecs/task-definition.prod.json` |
+| SRE-10 | **§1.0 の1〜26を全て設定する**（secretはsecret storeから）。freeeを使う場合（`FREEE_ENABLED=true`）は27〜30も設定する。実際に使う IdP が多要素の時だけ返す `amr`／`acr` の値を Security と SRE が確かめ、許可値を決める（§1.0 の「IdP が返す多要素の保証の値」。**未取得**） | 1〜26 は1つでも欠けると初回起動が必ず失敗する。登録する task definition を起動の前に `infra/ecs/offline/validate-task-definition.ps1 -Mode Actual` で照合する（§4） | 本書 §1.0、`infra/ecs/task-definition.prod.json` |
 | SRE-11 | **job実行環境（Maven・JDK・依存の取得経路）を決め、local repositoryを揃える** | 別の機械・別の `.m2` で job を動かすと、片方にだけ無い artifact で job が止まる。推奨は build と同じ機械・同じ `.m2`。要決定（§1.6 の4） | 本書 §1.5・§1.6 の4 |
 | SRE-12 | **CloudWatch Logs（`/ecs/ses-manager-prod`）の log group を task より先に作り（IaC か手順）、保持期間を、PITR で戻り得る binlog の保持期間以上にする**（**未取得**） | task には作らせない（雛形は `awslogs-create-group=false` で、照合が `true` を拒む）。管理 policy `AmazonECSTaskExecutionRolePolicy` は `logs:CreateLogGroup` を含まず、task が作った log group は保持期間が無期限になる。PITR の後は DB の履歴表が復旧点に戻るため、復旧点より後に閉じた開放単位・変えた設定を外部ログの `FEATURE_ENABLEMENT_EVENT` から照合する（review P3-N4） | `ops/backup/runbooks/restore-cutover.md` §4.7、`.kiro/specs/feature-enablement-console/design.md` §13.1 |
 | SRE-13 | **login・lock・第二要素（認証アプリ）の監視とalert** | `GET /actuator/prometheus` の counter `ses.auth.login.failures`（tag `reason`＝`bad_credentials`/`throttled`/`oidc`。local login を許していない利用者への拒否と停止中の拒否は `bad_credentials` に含める（応答と同じく、停止中かどうかを数で区別させない）。`throttled` は、送信元・送信元×口座の上限で照合の前に断ったもの。ENT-AUTH-E）、`ses.auth.locks`（tag `kind`＝`password`/`second_factor`）、`ses.auth.second.factor.failures`（tag `operation`＝`verify`/`enable`/`step_up`）、`ses.auth.recovery.code.used`、`ses.auth.mfa.key.mismatch`（起動の時に、登録した時の鍵で復号できない登録が1件だけの鍵の版があった。起動は止めないが、その1件が緊急の口座なら使えない。1以上なら app log の ERROR を確かめる）を採る（Prometheus の名前は `.` が `_` になり末尾に `_total` が付く。利用者名・ID・送信元は載せない）。alert の目安: `ses.auth.locks` の増加（`second_factor` はパスワードを知る者が確認コードを試している印）、`ses.auth.recovery.code.used` の1件以上（本人へアプリ内の通知も出る。心当たりを本人に確かめる）、`ses.auth.login.failures{reason="bad_credentials"}` と `{reason="oidc"}` の平常の数倍、`{reason="throttled"}` の増加（1つの送信元からの推測か、NAT の内側の多数の誤り。app log の間引いた WARN で種類を確かめる）、`ses.auth.second.factor.failures` の1時間あたり5件以上が続くこと（短い窓で止まらない速さの推測。24時間で20回で止まり、本人と全管理者へ通知が出る）。全ての種類を起動の時に 0 で登録するので、`increase()` は最初の1回から増分を返す（系列が無い時は、アプリが metric を出せていない）。誰の口座かは `t_audit_log`（`LOGIN_FAILURE`・`LOGIN_LOCKED`・`MFA_RECOVERY_CODE_USED`・`MFA_RESET_BY_ADMIN`・`MFA_RECOVERY_CODES_REISSUED`）で辿る。**管理者の人数（ENT-AUTH-F1）**: gauge `ses.auth.administrators`（tag `kind`＝`daily`/`emergency`/`daily_unenrolled`）と `ses.auth.administrators.short`（1 = 不足）。起動時と5分ごとに数え直す。`ses.auth.administrators.short` が1なら warning、`ses.auth.administrators{kind="daily"}` が1未満なら critical（§5.0・§5.6） | `AuthenticationMetrics`、`AuthenticationMetricsTest`、`AdministratorReadinessMonitor` |
@@ -720,7 +711,6 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 | FE-E05 | staging で prod の profile で起動し、画面 `/feature-enablement` で 1 件の機能を開き、閉じ、設定を 1 つ変える | 管理者 1 名（IdP が MFA を保証した OIDC の session。NF07 の確認は個人情報の管理者）が staging で確かめた記録。**行為者の判定の修正（機構の正本は `feature-enablement-console/design.md` §11.2）を含む artifact で行う**（修正の前の artifact では、prod の profile で誰も操作できず、この確認は通らない）。確かめること: (1) 開く前の確認画面に、影響・条件・設定の値が業務の言葉で出て、理由と確認の印が無ければ開けない。(2) 開いた・閉じた・設定を変えた理由が履歴に残り、全ての管理者へ通知が届く。(3) 条件が足りない機能は開けず、足りない条件の案内と「システムの管理担当に伝える番号」が出て、その番号で log の `FEATURE_ENABLEMENT_CONDITION` を引ける。(4) 個人情報の管理者でない管理者は NF07 の機能を開けず、NF07 の設定の値を見られない。staging の DB の開放状態・設定は本番へ引き継がれない（本番では人が改めて開き、入れる）。 | **未取得** | `feature-enablement-console/tasks.md` FE-E05 |
 | FE-E04 | PITR の後の開放状態の扱いの演習（**2026-11-28 利用者決定: go-live の前提**） | DBA・SRE が staging で 1 回復元し、`ops/backup/runbooks/restore-cutover.md` §4.7 の 1〜3 を通した記録: 復元の前に 1 件以上の開放単位を開いておく（FE-E05 と同じ機会でよい）→ 復元の後の最初の起動を `FEATURE_ENABLEMENT_ALLOWED=false` で行う → 開いていた全ての開放単位が `AUTO_CLOSED(MASTER_SWITCH_CLOSED)` になり、NF05 outbound の barrier が OFF になる → `FEATURE_ENABLEMENT_EVENT` の log と照合し、復旧点より後に閉じた機能・変えた設定を洗い出す → DB の上で全て閉じていることを確かめてから `true` に戻し、1 件も自動で開かないことを確かめる → 画面の設定（NF02 の公開範囲・NF06 の名単・NF07 の 3 つの値）が復旧点の値へ戻っていることを確かめて入れ直す → 管理者が 1 件ずつ開き直す。staging の復元に要る範囲の承認の仕組み（HFP-03-PROD-006）と代表 profile（007）をこの演習の前にどこまで揃えるかは、Security・production owner の確認が要る（**未決**。006・007 の本番向けの確定の時期は上の表「初回リリースの後に揃える事項の担当」のまま） | **未取得** | `feature-enablement-console/tasks.md` FE-E04、`restore-cutover.md` §4.7 |
 
-- NF05 の外部 API の静止中の 503（U-6）は、外部の相手への周知の事項として §8 に書く。
 
 **初回配備から有効になる部分について、企業が決めること・確かめること**（画面「機能の開放」では止まらないため、**初回配備（go-live）の前に行う**。全て**未取得**）
 
@@ -742,11 +732,10 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 - **scheduler を有効にしてから開く**: 条件の不成立・評価できない状態の継続による自動閉鎖、自動閉鎖の書込みの再試行、NF02 のカレンダーの期限の接近の通知、本人請求が閉じている間の未完了の請求の通知は、定期の評価（`FeatureEnablementConditionScheduler`）が行い、`APP_SCHEDULING_ENABLED=false` の間は動かない（§4）。最初の機能を開く前に `APP_SCHEDULING_ENABLED=true` の常態にしておく。
 - **自動閉鎖の後は自動では開かない**: 条件の不成立、評価できない状態の継続、親の閉鎖、総スイッチで `AUTO_CLOSED` になった機能は、原因が解消しても自動では開かない。原因を直したうえで、管理者が画面でもう一度開く（理由の一覧は `feature-switches.md` §4.1）。例外は NF07 の副入口 3 件だけである（下の表の副入口の行）。
 
-**対象機能を開く前に整える基盤・DB の準備**（go-live の必須前提ではなく、該当する開放単位を開く前に行う。ただし `INTEGRATION_HUB_BOUND_TENANT_ID` だけは初回の起動から一貫して設定する）
+**対象機能を開く前に整える基盤・DB の準備**（go-live の必須前提ではなく、該当する開放単位を開く前に行う）
 
 | 準備 | 対象の機能 | 行う人 | 何をする | 正本 | 状態 |
 |---|---|---|---|---|---|
-| NF05 outbound の OFF の記録 | `NF05_OUTBOUND` | SRE（確認 SQL は DBA） | 初回の起動から全ての起動に同じ `INTEGRATION_HUB_BOUND_TENANT_ID` を設定し、`NF05_OUTBOUND` を開く前の起動の後に下の SQL で状態の行と監査 `NF05_OUTBOUND_OFF` を確かめる（評価器も `barrier.offRecorded` として自動検査する） | `ops/security/runbooks/integration-hub-public-api.md` §13.1 | **未取得** |
 | NF07 の Journal instance と専用 Flyway job | `NF07_RETENTION` | DBA・SRE | 別 instance に `privacy_journal` を用意し（§3.6）、専用 job を実行して `PRIVACY_JOURNAL_*`（`nf07_journal_appender`。AWS の配備では `ses_journal_appender` だけを使い（`nf07_journal_appender` は作らない）、移行用の image の `journal accounts create --app-user=ses_journal_appender` で作る。`--app-user` が 15-hold-journal の secret の `username` と違えば、何も変えずに終了 code 2。§3.6）を task definition に入れて再起動する（評価器が `journal.*` を自動検査する） | §3.6、§1.0 | **未取得** |
 | NF07 の `privacy-admin` の有効な管理者 2 名以上（OIDC の方式は OIDC 管理者、LOCAL の方式はパスワードを持ち初回の設定を終えた管理者。ENT-AUTH-F1） | `NF07_RETENTION`・`NF07_DSAR` | 企業の責任者（対象者を決める）・管理者（画面で割り当てる）・DBA（SQL で確かめる） | bootstrap 完了後に日常の管理者を `privacy-admin` に割り当て、確認 SQL で 2 名以上を確かめる（評価器が `privacyAdmins.*` を自動検査する） | `feature-switches.md` §4.7.4 | **未取得** |
 | NF07 の trust 文書と KMS 鍵 | 副入口 `REL`・`REG` | 鍵の管理者・Security・SRE | KMS key（`ECC_NIST_EDWARDS25519`）と EFS 上の trust 文書を用意し、`PRIVACY_TRUST_KMS_ANCHOR_FILE`・`PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE` を設定して再起動する。鍵の使える人・退役した鍵の保管・EFS の書込みの経路と権限を決め、staging で実際の KMS の署名の検証、失効の反映の遅れ、EFS に届かない時に閉じるまでの時間を測る | §1.6 の 11、§4.6 | **未取得** |
@@ -756,16 +745,6 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 **NF07 の inventory の構造 coverage は閉じていない（事実。2026-11-28 の実測。扱いの決定は未取得）**: NF07 の data element catalog の値の正本 `privacy-retention-dsar/pii-inventory.md` は、この実測の時点で migration の 291 表のうち 90 表が未登録で、`source-coverage.md` には 101 表の mapping が無い（`tools/privacy-retention-dsar/inventory-coverage.ps1` が `BLOCKED_COVERAGE_INCOMPLETE`。値と表の一覧は `privacy-retention-dsar/coverage-evidence.md` の「2026-11-28 の再実行」）。未登録の表には NF07・NF02・NF03・NF05・NF06 の表が含まれる。system の開放の条件（評価器）はこの inventory を検査しないため、画面の上では不足があっても開ける。**`NF07_RETENTION`・`NF07_DSAR` を開く前に、不足を埋める（`privacy-retention-dsar/tasks.md` の 0.4）か、不足を企業の個人情報の責任者へ示して扱いを決める（未取得）**。
 
 **扱いの案（製品の提供元の提案（2026-11-29）。企業の確認は未取得）**: 製品の提供元が、go-live の後、`NF07_RETENTION`・`NF07_DSAR` を開く前に、90 表の登録と 101 件の mapping を repository の変更として行う（`privacy-retention-dsar/tasks.md` の 0.4）。列と code の照合で事実（どの表のどの列が個人情報か、どの経路で読むか）まで埋め、利用目的・保存期間等の値は空欄のまま企業の個人情報の責任者へ渡し、企業が値を決める。完了の条件は、`tools/privacy-retention-dsar/inventory-coverage.ps1` の構造の不足が 0 になること（policy unknown は除く。未登録の表と mapping の無い表に加え、列・entity・provider の不足と余分な行を含む）。**埋まるまで NF07 の 2 つの機能を開かない**（副入口は `NF07_RETENTION` が開いていることが前提のため、同じく使わない）。go-live の前提にはしない（配備の直後は全ての機能が `CLOSED`）。
-
-`NF05_OUTBOUND` の OFF 記録の確認 SQL（DBA。`NF05_OUTBOUND` を開く前に本番 DB で読むだけ）:
-
-```sql
-SELECT config_value FROM m_system_config WHERE config_key = 'integration.hub.outbound.runtime.v1';
--- 期待: 1行で 'v1|OFF|0|<指紋>'。<指紋> は bound-tenant-id の UTF-8 の SHA-256 の小文字 hex 64桁
-SELECT id, created_at, after_state FROM t_audit_log
- WHERE application_code = 'NF05_OUTBOUND_OFF' ORDER BY id DESC LIMIT 1;
--- 期待: after_state = 'OFF' の行がある
-```
 
 **機能ごとの、system が自動で検査する条件と、企業が開く前に確かめること**（「企業が確かめること」は system が検査しない。結果の記録は企業の手順に従う。どれも**未取得**）
 
@@ -780,8 +759,6 @@ SELECT id, created_at, after_state FROM t_audit_log
 | `NF03` 本体<br>（再起動不要） | 無し（資格番号の暗号鍵 §1.0 の 19・20 は起動時に常時必須） | 業務の責任者が使い始める範囲 | `feature-switches.md` §4.6、`certification-learning-skill-gap/first-release-scope-confirmation.md` |
 | `NF03_CERTIFICATION_PII`<br>（親 `NF03`。再起動不要） | 無し（共通の条件だけ） | 資格番号・証憑の保存年数と破棄の方針（法令・規程。§0・§2.1） | `feature-switches.md` §4.6、`first-release-scope-confirmation.md` |
 | `NF04` PWA shell<br>（再起動不要） | 無し（共通の条件だけ） | 利用者への案内（1章）、単一 instance・sticky session、端末内 30 日保存の扱い、下書きの制限（上の「初回配備から有効になる部分」の表の (3)）、`NF04` を開いた状態（SW・manifest 有効）での真機受入 S-01〜S-15 | `mobile-pwa-self-service/first-release-user-and-operations-notes.md` §4、`real-device-browser-acceptance-template.md`、`feature-switches.md` §4.4 |
-| `NF05_INBOUND`<br>（**開くのは次の再起動**・閉じるのは即時） | 鍵 3 件（`INTEGRATION_HUB_PUBLIC_ID_KEY`・`INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION`・`INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER`）、credential・暗号鍵の形と一意、専用 DB の構成と `bound-tenant-id`、許可する送信元・信頼する中継・受信を許す相手の形と広さ、法人の未解決が無いこと、開いた時の接続の内容の指紋と今の設定が同じこと（開いた後も起動のたび・定期に） | 確認画面の接続の内容が相手と取り決めた値であること。SRE-2 の LB/WAF の送信元 rule と XFF（再起動で `OPEN` を確認した後に切り替える）、負荷の実測、staging の実 network での TLS・XFF・WAF。backup の書込み静止の間の 503 `BACKUP_QUIESCED`・法人の未解決による自動閉鎖を、外部の相手へ前もって知らせる（§8） | `ops/security/runbooks/integration-hub-public-api.md`、`feature-switches.md` §4.10 |
-| `NF05_OUTBOUND`<br>（**開くのは次の再起動**・閉じるのは即時） | 鍵は上の 3 件＋`INTEGRATION_HUB_TRUSTSTORE_PATH`・`INTEGRATION_HUB_TRUSTSTORE_PASSWORD`。送信の方式が HTTPS・送信先の形・truststore を読めること・送る量と間隔の範囲、法人の未解決が無いこと、接続の内容の指紋。開く時だけ: 送信の停止（OFF）の記録がありその指紋が今の `bound-tenant-id` と同じこと（`barrier.offRecorded`） | 確認画面の接続の内容（送信先・truststore の SHA-256 等）が相手と取り決めた値であること。staging の**実際の process** で、開く → 全停止の再起動で `OPEN` → もう一度再起動しても `OPEN` のままで隔離が走らない、を確かめる（自動試験 `IntegrationHubEnablementRestartMySqlTest` は同じ JVM の中の組立てで、実際の process の再起動の代わりにならない）。負荷の実測 | 同上 |
 | `NF06`<br>（再起動不要） | 鍵 `IMPORT_ROW_REFERENCE_HMAC_KEY`（使える形）、取込元の名単（画面の設定。1〜50 件）、`import.metadata.manage` が管理者だけの group にあること、単一法人 | 生の CSV（`IMPORT` 文書）の保持期間と preview のマスクの扱い（法令・規程）、LB idle timeout 130 秒以上・透過再接続の proxy が無い・単一 instance、全 instance が同じアプリ DB user 名で alternating-users の rotation をしないこと（DBA）、staging（実 MySQL）での LB timeout の後の回復と行参照鍵が無い時の 503 の表示 | `feature-switches.md` §4.8、`data-migration-import-center/a1a-ingress-operations.md` §10・§14 |
 | `NF07_RETENTION`<br>（行為者 `privacy-admin`。再起動不要） | 鍵 `PRIVACY_JOURNAL_*` 4 項目、Journal の appender の権限・到達性・適合、`privacy-admin` の有効な OIDC の管理者 2 名以上、group の許可・拒否の形 | 個人情報の管理者を 3 名にする（推奨）。hold と処分の残余（§4.4 の末尾・§4.5）を個人情報の責任者が知ったうえで使う。inventory の構造の不足の扱い（上） | `feature-switches.md` §4.7、`privacy-retention-dsar/production-bridge-phased-plan.md`、§3.6・§4.4 |
 | ├ 副入口 `HOLD_START`（hold の開始） | Journal の appender の権限・到達性、配備の設定 `privacy.hold.allowed-target-types`・`privacy.clock.max-skew` | 保全の対象の種類と時計の許容ずれの値。§4.4 の末尾 (1)〜(9) の残余。**解除（`REL`）の準備（trust 文書）が整うまで、始めた hold は解除できない**。<br>**副入口 3 件（`HOLD_START`・`REL`・`REG`）の回復の規則**: 副入口は開く・閉じる操作の単位ではなく、DB の開放状態を持たない。技術の条件（`HOLD_START` は Journal と上の設定、`REL`・`REG` は trust 文書の鮮度・`ACTIVE` の anchor・verifier）が戻れば、管理者の操作なしに自動で使えるようになる（「自動では開かない」の例外）。trust の構造的な不足は、直した後に再起動が要る（§4.6） | §4.4・§4.5、`feature-switches.md` §4.7.2、`feature-enablement-console/requirements.md` §2 の D-10 |
@@ -1863,7 +1840,7 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
    - markerを書けない場合は起動しない（`[bootstrap] 初回bootstrapの完了markerを記録できないため起動しません`。監査 `BOOTSTRAP_COMPLETION_MARK_FAILED` はbest-effort）。DBAがアプリaccountの `m_system_config` へのINSERT権限とDBの状態を確認してから再起動する。
 5. **完全な検査が通らなかった場合**: markerはまだ書かれていないため、承認ticket無しでbootstrapを再開できる。新しい期限で `SECURITY_BOOTSTRAP_ENABLED=true` にし、**`BREAK_GLASS_USERNAMES` を再び空にして**（bootstrap中に設定したままだと起動しない）再起動し、不足を直して（例: E の§5.4、D1・D2 の作成・link・設定コード）から2へ戻る。
 
-### 5.5.1 画面「機能の開放」（`/feature-enablement`）の運用・NF05 の差替え・障害時の注意（FE-E03）
+### 5.5.1 画面「機能の開放」（`/feature-enablement`）の運用・障害時の注意（FE-E03）
 
 §5.5 の完了後、各 S-NF 機能の開閉は、日常の管理者 1 名（NF07 は `privacy-admin`）が画面 `/feature-enablement` で行う（詳細な手順は `feature-switches.md` §3・§4、開く前の準備は本書 §1.7 の B）。使える session は、OIDC の方式は IdP が MFA を保証した OIDC の session、LOCAL の方式は認証アプリで確かめた local の session（変更の前は15分以内の確認。回復コードで入った session と、回復コードから登録し直して24時間の間は使えない）。break-glass（緊急の入口を含む）・bootstrap の session では使えない（403）。判定の機構（IdP の保証をどこで確かめるか）の正本は `feature-enablement-console/design.md` §11.2 で、本書では繰り返さない。
 
@@ -1873,251 +1850,9 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
 
 - **基本の流れ（管理者 1 名）**: 基盤の準備（§1.0・§1.7 B）と、企業が決めて入れる値（§1.7 B。画面の「設定」）を整える → 画面の「機能」で「開く」を押し、確認画面で影響・条件・設定の値（NF05 は接続の内容、NF07 は今の状態も）を確かめる → 理由（必須。個人名・連絡先を書かない）を書き、確認の印を付けて実行する。確かめた内容（版・設定の値・接続の内容）が実行までに変わっていれば 409 になり、最新の内容を見せ直す。足りない条件があれば開けず、何を・どの画面で・誰が直すかと、システムの管理担当に伝える番号が出る。NF05 以外の 11 件は実行と同時に `OPEN`、閉じる操作は 1 名で即時に `MANUALLY_CLOSED` になる（閉じる理由の区分は必須、自由記述は任意）。
 - **足りない条件を log で追う**: 画面の「システムの管理担当に伝える番号」は要求の番号（応答の header `X-Correlation-ID`）で、app log の `FEATURE_ENABLEMENT_CONDITION … reference=<番号>` に、成り立たない条件の code が 1 行で残る（値・氏名・理由は書かない）。番号が出るのは、条件・状態のために開けなかった時（409）とシステムの失敗（5xx）だけで、入力の誤り（400）と権限の不足（403）には出ない。
-- **NF05（`NF05_INBOUND`・`NF05_OUTBOUND`）を開く手順と、接続の内容を変える手順（再起動 2 回。design §9）**:
-  - 通常は、開く操作（`OPEN_PENDING_RESTART`。画面は「次の再起動で使えるようになります」）の後に全停止で 1 回再起動すると `OPEN` になる（`NF05_INBOUND` は `OPEN` 確認後に LB/WAF の送信元 rule を切り替える）。起動時に `OPEN_PENDING_RESTART → OPEN`（`RESTART_APPLIED`）の DB 書込みが失敗した場合、**その起動では NF05 は閉じたまま**である（自動閉鎖の書込み待ち。WARN `errorCode=NF05_BOOT_RECORD_FAILED … reason=NF05_RESTART_NOT_APPLIED`）。DB が復旧すると定期の評価が `AUTO_CLOSED(NF05_RESTART_NOT_APPLIED)` を書き、outbound は barrier を OFF に書き直す。開くには、画面でもう一度開き（`OPEN_PENDING_RESTART`）、もう一度全停止で再起動する。**閉じたままのため、この起動では LB/WAF の `/external-api/**` の rule を切り替えない**（`OPEN` を画面で確かめてから切り替える）。
-  - **開いた時の接続の内容の指紋**: 開く操作は、確認画面に出した接続の内容（秘密でない値。鍵・password・path は含まない）の指紋（SHA-256 と正規形の版）を開放状態の行に残し、内容そのものを履歴（`OPENED_CONFIGURATION`）に残す。指紋の対象は、inbound: `bound-tenant-id`・送信元 CIDR `allowed-client-cidrs`・`trusted-proxies`・`forwarded-header`・`approved-inbound-providers`・`unauthenticated-audit-max-per-minute`。outbound: `bound-tenant-id`・`provider-mode`・送信先 `allowed-destinations`・`truststore-type`・truststore の byte（`truststore-sha256`）・`batch-size`・`fixed-delay-ms`（正本は `IntegrationHubConfigFingerprint`）。起動の前・定期の評価・起動の境界の 3 か所で、今の設定と照合する。違えば自動で閉じる（`AUTO_CLOSED`、理由 `nf05.<方向>.configFingerprint.mismatch`）。truststore を読めないだけなら閉じず、その起動の間だけ使えない（履歴 `BOOT_UNVERIFIABLE`。次の起動で判定し直す）。
-  - **開いている NF05 で、truststore や上の項目を変えるとき**（確認画面は「今の process が読んでいる設定・truststore」を出すため、**全停止での再起動が 2 回要る**）:
-    1. 変える値を相手と取り決める。
-    2. 画面 `/feature-enablement` で対象の方向を閉じ（inbound なら先に LB/WAF の遮断 D-1 を戻す）、新しい設定・truststore を入れた task definition で **1 回目の再起動**を行う（新しい値が process に読まれ、NF05 は閉で立ち上がる）。
-    3. 画面 `/feature-enablement` で、確認画面の接続の内容が取り決めた値であることを確かめて開く（`OPEN_PENDING_RESTART`）。
-    4. 同じ task definition で **2 回目の再起動**を行い、`OPEN` になったことを確認する（inbound なら LB/WAF の送信元 rule を戻す）。
-  - **閉じずに値だけを変えて再起動した場合**: 起動の前の照合で `AUTO_CLOSED` になり、outbound は barrier を OFF に書き直す。上の 3・4 で開き直す（データは失わないが、未送信の配信は DLQ `STARTUP_REVALIDATION_REQUIRED` に移り、ops runbook §13.3 の bulk replay が要る）。
-  - **動いている間に、別の接続の内容で開き直された process**（全停止をしない運用の誤り）: その process は使えないまま（画面の理由「別の接続の内容で開き直されたため」。WARN `errorCode=FEATURE_JUDGED_ELSEWHERE` を評価のたびに出す。gauge `integration_hub_outbound_ready` は 0）で、共有の開放状態は変えない。全ての process がこの状態なら、一覧は開のまま、どこでも使えず、条件も判定されない。配備の設定が開き直した内容と同じなら再起動で使える。違う設定のまま再起動すると、起動の前の照合で自動で閉じる。
-- **自動閉鎖の DB 書込み待ち（`WARN errorCode=FEATURE_AUTO_CLOSE_PENDING`）の間の注意（design §7.4、review P3-N1）**:
-  - 定期評価が条件不成立を検出したのに DB 障害等で `AUTO_CLOSED` を書けなかった場合、その node はメモリ上の overlay（`overlay.<reason>`）で即時に実効閉にし、`FEATURE_AUTO_CLOSE_PENDING` を出して次周期に書込みを再試行する。
-  - **DB への書込みが失敗している間（同じ開放単位に `FEATURE_AUTO_CLOSED` が出る前）は app を再起動しない**（再起動するとメモリ overlay が失われ、起動時の評価も同じ DB 書込み失敗に当たると一時的に不整合になり得る）。
-  - やむを得ず再起動した場合は、起動直後の log と画面 `/feature-enablement` を確かめ、直前に `FEATURE_AUTO_CLOSE_PENDING` が出ていたのに `AUTO_CLOSED` になっていない開放単位があれば直ちに画面で手動閉鎖する。
-- **DSAR（`NF07_DSAR`）が閉じている間の期限管理**: `NF07_DSAR` を閉じても受付済みの未完了請求の `due_date` は進み続ける。日の始まりの評価が `privacy-admin` へ未完了件数と最短期限日を毎日通知するため、画面で開き直すか手作業で期限を管理する（`APP_SCHEDULING_ENABLED=true` が前提）。
-- **PITR（backup からの復元）の後**: 最初の起動は必ず `FEATURE_ENABLEMENT_ALLOWED=false` で全閉にし、CloudWatch Logs の `FEATURE_ENABLEMENT_EVENT` と照合して、復旧点より後に閉じた機能・変えた設定を洗い出す。**DB の上で全ての開放単位が `OPEN`・`OPEN_PENDING_RESTART` でないことと、WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まっていることを確かめてから** `true` に戻し（確認の SQL と対処は `ops/backup/runbooks/restore-cutover.md` §4.7 の 3。DB に書けていない間に戻すと、DB の値のまま、誰の操作も無しに開く）、画面の設定を今の値に入れ直してから、管理者が 1 件ずつ開き直す（手順の正本は同 §4.7）。
-
-### 5.6 運用上の注意・監査・アラート（Owner/Securityが確認する）
-
-- **緊急の口座 E に指定した管理者はOIDCではログインできなくなる**（OIDCのsessionもincident未束縛のbreak-glass sessionとして失効させる既存仕様）。E はIdP障害・緊急の入口の時のlocal login専用の口座になる。
-- **break-glass incident は起票者1名と、起票者と別の承認者1名で有効になる**（2026-11-29 の決定。日常の管理者は2名のため。`approved_by_2` の列は残すが使わない）。起票・承認・終了は、ユーザー管理画面の「緊急の手続」tab で行う（管理者だけ。一覧は状態・起票者・承認者・理由・期限・許可した操作を出す。`GET /api/security/break-glass/incidents`。ENT-BREAKGLASS-UI）。起票で選べる操作は業務の画面の操作だけで、利用者・権限・個人情報・機能の開放は選べない（緊急の口座でそれらを操作するのは、配備の設定による緊急の入口（§5.4）だけ）。冷却（§5.10）は起票者と承認者の両方を見る。修理権限（NF02・NF03 の所有の修理）も、この承認者を承認者として使う。**旧い規則（承認者2名）の間に作り、承認者1名が承認した `PENDING` の incident は、今は承認できない**（409 `error.breakGlass.distinctApproverRequired`）。期限（最長120分）を待つか、閉じて（`POST /api/security/break-glass/incidents/{id}/close`）起票し直す。新しい本番の DB には無い。
-- **日常の管理者を2名未満にしない**。退職・異動で無効化・削除・role変更する前に、後任を作成して（OIDC は link を承認し、LOCAL は設定コードで設定させて）から行う。初回の完了の後は、1名に減っても起動は続くが、ERROR log・metric・帯・通知が続き、incident を起票・承認できない（起票者と別の承認者が要る）。0名になると次の起動で止まる。復旧は配備の設定による緊急の入口（§5.4）か bootstrap の再開（§5.7）。
-- **管理者の人数の監視（必須。SRE-13）**: metric `ses.auth.administrators{kind=daily}`（日常の管理者）・`{kind=emergency}`（緊急の口座の登録済みの数）・`{kind=daily_unenrolled}`（LOCAL の方式で認証アプリの未登録の日常の管理者）と `ses.auth.administrators.short`（1 = 不足。起動時と5分ごとに数え直す）。`ses.auth.administrators.short = 1` は warning、`daily < 1` は critical のアラートにする。起動時の不足は全ての管理者へ1日1回通知し（SMTP を設定していればメールも）、管理者の画面の上に帯を出す。アプリ内の通知とメールは outbox の job が届けるため、**操作から最大1分ほど遅れて届く**（`t_notification_outbox`。job が止まっていれば届かない）。集計の条件は起動時検査と同じ（OIDC の方式の日常の管理者を DB で数える例）:
-  ```sql
-  -- <tenant> は OIDC_TENANT_ID、<issuer> は OIDC_ISSUER_URI、<bg> は BREAK_GLASS_USERNAMES の1件
-  SELECT COUNT(DISTINCT u.username) AS oidc_daily_admins
-    FROM t_user_external_identity x
-    JOIN sys_user u ON u.id = x.user_id
-    JOIN m_identity_provider p ON p.id = x.provider_id
-   WHERE p.tenant_id = '<tenant>' AND p.issuer_uri = '<issuer>'
-     AND p.enabled = 1 AND p.deleted_flag = 0 AND p.provider_type = 'OIDC'
-     AND x.tenant_id = '<tenant>' AND x.review_status = 'APPROVED' AND x.deleted_flag = 0
-     AND u.deleted_flag = 0 AND u.status = 1 AND u.role = '管理者'
-     AND u.username NOT IN ('<bg>', 'admin');   -- 2以上であること
-  -- LOCAL の方式: パスワードを持ち初回の設定を終えた有効な管理者（緊急の口座と admin を除く。§5.0）
-  SELECT COUNT(*) AS local_daily_admins FROM sys_user u
-   WHERE u.tenant_id = '<tenant>' AND u.role = '管理者' AND u.status = 1 AND u.deleted_flag = 0
-     AND u.password IS NOT NULL AND u.password <> '' AND u.username NOT IN ('<bg>', 'admin')
-     AND EXISTS (SELECT 1 FROM t_user_mfa m WHERE m.tenant_id = u.tenant_id AND m.user_id = u.id AND m.deleted_flag = 0
-                   AND ((m.encrypted_totp_secret IS NOT NULL AND m.enabled_at IS NOT NULL) OR m.enrollment_origin IS NOT NULL));   -- 2以上であること
-  ```
-  - 起動時検査は `sys_user.tenant_id` を見ない（D1 review N-6）ため、上のSQLも見ていない。単一tenant（`OIDC_TENANT_ID=default`、§1.7）の初回本番では差は出ない。
-  - **アプリでの拒否（RB-ADMIN-GUARD。実装済み）**: 本番（`prod` profile。`Environment.acceptsProfiles` で判定し、prod以外では判定しない）では、管理者の人数・状態に関する条件（下の (1)(2) は起動時検査、(3) は起動時検査ではなく NF07 の開放の条件）を**変更の前は満たし、変更の後は満たさなくなる**操作を、APIが実行せずに拒否する（HTTP 400。どの条件か・変更後の人数・必要な人数と、先に後任を作成してlinkを承認する案内を返す。transactionごとrollbackし、何も変わらない）。対象の条件は (1) 日常の管理者2名以上（§5.0 の数え方）、(2) 緊急の口座（ちょうど1件・有効な管理者・認証アプリ登録済み）、(3) `privacy-admin` に所属し日常の管理者として数える有効な管理者2名以上（OIDC は APPROVED の link、LOCAL は §5.0 と同じ初回の設定を終えた人）。判定は `ProductionSecurityConfigurationValidator`・`PrivacyProductionConfigurationValidator` の同じ照会を変更の前後に同じtransactionで呼ぶ（`AdministratorContinuityGuard`。条件の写しを持たない）。起動時検査と同じく、bootstrap中は (1)(2) を、OIDCのtenant・issuerが未設定なら (1) を判定しない。**(3) は `NF07_RETENTION` または `NF07_DSAR` が開いている（`OPEN`）間だけ判定する**（両方とも閉じている間は `privacy-admin` の人数変更を拒否しない。ただし **開放状態の表 `t_feature_enablement_state` を照会できない場合は、安全側として、管理者を含む利用者管理・権限 group 割当の変更を HTTP 409 `error.user.adminContinuity.unverifiable` で拒否する**（WARN `errorCode=PRIVACY_ENABLEMENT_STATE_UNREADABLE`）。`feature-enablement-console` design §14・J-17）。**変更の対象に管理者がいなければ、3 つの条件のどれも判定しない**（3 つとも管理者だけを数えるため。営業から管理者への昇格・利用者の作成も人数を増やすだけなので判定しない）。管理者を含む変更は、NF07 が開いているかに関わらず、判定の前に機能の開放の世代の行（`t_feature_enablement_generation`）を X lock し、commit まで持つ（開く操作と直列になる）。変更の前から満たしていない条件（bootstrapで人数を揃えている途中など）では拒否しない。変更の前・後のどちらかで条件を照会できない場合も、人数を比べられないため拒否する（HTTP 409。`error.user.adminContinuity.unverifiable`。fail-closed）。
-    - 対象の入口: ユーザーの更新（role変更・username変更。`PUT /api/users/{id}`）・有効/無効の切替（`PUT /api/users/{id}/status`）・削除（`DELETE /api/users/{id}`）、権限groupの割当替え（`PUT /api/permission-groups/users/{userId}`。privacy-adminの解除）、要員の削除（`DELETE /api/engineers/{id}`）と退社案件の完了（`POST /api/lifecycle/cases/{id}/complete`）による連携ユーザーの無効化（連携ユーザーが後から管理者へrole変更されていた場合に人数が減る）。ユーザーの作成は人数を減らさないが、同じlockを取る。自分自身の削除・無効化・role変更の拒否（既存）は変わらない。
-    - 並行: ユーザー管理の各操作と権限groupの割当替えは、全tenantの未削除の管理者と対象ユーザーの `sys_user` 行を `(tenant_id, id)` の昇順でX lockしてから数える（READ_COMMITTED。NF01 lock rank 3 の昇順。実際のtransactionが READ_COMMITTED でない呼出しは、lock後の照会が古い値を読み得るため、確認できないとして409で拒否する）。2名の管理者が同時に別々の管理者を無効化しても、後の操作は先の操作のcommitを待ってから数え直すため、両方が通って人数を割ることはない。lockを待つ間に別の操作が管理者を増やして（role変更・作成）commitした場合は、lockしていない管理者が居るため409（`error.common.optimisticLock`）で止める。何も変わらないため、再度実行すればよい。lockはcommitまで保持するため、その間（本番だけ、通常は1回のユーザー管理の処理の間）、ほかの管理者のloginの記録（失敗回数・lockの更新、sessionの登録）、取込の書込み（`ImportMetadataAuthorizationService` が操作者である管理者の行をlockする）、管理者の行を外部キーで参照する書込みは、その行のlockの解放を待つ。要員の削除・退社案件の完了は、NF01のlock計画を変えないため、既にX lockしている連携ユーザーの行だけで数える（ユーザー管理の操作とは連携ユーザーの行で直列化されるが、この2つの経路どうしが同時に別々の管理者を無効化する競合は直列化しない。管理者が要員に連携されているのは誤設定の場合だけ）。
-    - 拒否の監査: `t_audit_log.application_code = 'ADMIN_CONTINUITY_DENIED'`（`method = 'SECURITY'`、`uri` に操作名・対象のid・条件ごとの変更前後の人数と必要な人数）。rollbackの後に独立transactionで書く（best-effort。書けない場合はapp logのWARN `[admin-continuity]` だけが残る）。
-    - 対象外（アプリからは止めない・止められない）: IdP側のaccountの停止、DBの直接変更、`m_permission_group`・`t_permission_group_action` の変更（アプリに書込みの入口が無い）。これらによる減少はアプリが拒否できないため、上の定期集計は続ける。
-    - **break-glass管理者のMFAのresetと再登録はguardの対象外**（`POST /api/security/mfa/{userId}/reset`・`/mfa/setup`）。§5.8の「TOTPの喪失」（recovery codeで検証して `/mfa/setup` で登録し直す）と、「緊急の口座の保持者の交代」の案Aの3（指定から外れた旧 E の解除）が、resetと登録し直しを前提にするため。ただし、guard と別に、緊急の口座の最後の1件の解除は `AdministratorMfaResetService` が拒む（409 `error.mfaReset.lastBreakGlass`。bootstrap の後は緊急の口座がちょうど1件のため、指定の間の E の解除は常に拒まれる。§5.10）。E の登録し直しは、どちらの方式も「緊急の手続」の「緊急のアカウントの登録し直し」（§5.10。設定を終えるまで今のパスワードと認証アプリを残すため、起動条件を割らない）で行う（§5.8 の案Aは、画面の登録し直しが使えない時の最後の手段）。`/mfa/setup` での登録し直しの途中は、6桁コードで確認するまで今の登録が残るため登録済みとして数える（ENT-AUTH-D）。resetの後、本人の再登録が終わるまでに再起動すると、初回の完了の後は起動を続けて不足を知らせ（§5.0。`break-glass usernameはMFA enrollment完了済みでなければなりません`）、完了の前（bootstrap の間）は起動しない。resetから再登録までを同じ作業枠で行う。
-- **機能の開放を管理者1名で行うことの限界と運用規則（`feature-enablement-console` requirements §2 の D-11）**:
-  - 開く・閉じる・設定を変える操作は管理者1名で完結する。侵害された管理者口座は、条件の揃った機能を開ける。緩和は、(1) 操作のたびの全ての管理者への通知・追記専用の履歴・監査、(2) 認証の強さ（OIDC の方式は IdP の MFA の保証、LOCAL の方式は認証アプリで確かめた session と変更の前の15分以内の確認）と、break-glass・bootstrap の session を認めないこと、(3) 条件の自動の検査（技術の前提が無ければ開けない）、(4) 緊急の総スイッチである。
-  - 利用者の作成・role 変更で新たに `管理者` になった時と、無効だった `管理者` を有効に戻した時は、有効な管理者全員へ通知を送る（`SysUserServiceImpl`）。**心当たりの無い通知（機能の開閉・設定の変更・管理者の追加）を受け取った管理者は、直ちに企業の Security へ連絡し、その機能を画面で閉じる（閉じる操作は 1 名で即時）**。この連絡の経路は企業の運用の手順に書く（§8）。
-  - **業務の中の二人の確認は、機能の開閉とは別に残っている**（保全（hold）の解除の発行者と承認者、保存期間の規則の登録者と有効化者、開示する資料の作成者と承認者、NF01 の二者確認の提出者と確認者、文書の廃棄の申請者と承認者）。system が同じ人を拒み、設定でも緩められない。同じ人が 2 つの口座を持つことは system では防げないため、口座の管理で防ぐ。
-- **アラート（必須）**: 監視で `t_audit_log.application_code` の `BOOTSTRAP_LOGIN_SUCCESS` と `BOOTSTRAP_REOPENED`、およびapp logの `[bootstrap]` で始まるWARN/ERRORにアラートを設定する。§5.5の完了後にこれらが出たら、承認済みの再開ticket（§5.7）が無い限りsecurity incidentとして扱う。あわせて `BOOTSTRAP_LOGIN_FAILURE`・`BOOTSTRAP_LOGIN_LOCKED`・`BOOTSTRAP_SESSION_MISMATCH`・`BOOTSTRAP_COMPLETION_MARK_FAILED` もアラートを推奨する。監視queryの例:
-  ```sql
-  SELECT created_at, username, method, uri, application_code FROM t_audit_log
-   WHERE application_code IN ('BOOTSTRAP_LOGIN_SUCCESS', 'BOOTSTRAP_REOPENED') AND created_at >= ?   -- 前回確認時刻
-   ORDER BY created_at;
-  ```
-- **`BOOTSTRAP_REOPENED` とbootstrapのWARN logは再開の「試行」を示す**（D1 review N-4）。必須監査 `BOOTSTRAP_REOPENED` と WARN log（`[bootstrap] 完了済みのbootstrapを承認ticket ... で再開します`・`[bootstrap] 期限付きbootstrap modeが有効です（期限: ...）`）は `ProductionBootstrapMode` の初期化時（bean生成中）に出て、起動時schema guard（全singleton生成後）と `ProductionSecurityConfigurationValidator`（起動完了直前）はその後に動く。このため、ticketが正しくても後続の起動失敗（DBとartifactの不一致によるschema guardの停止、`BREAK_GLASS_USERNAMES` の空にし忘れによる validator の停止など）で、監査とlogだけが残りアプリは起動していないことがある。実際に再開したかは、同じ起動でreadinessがUPになり、起動失敗（`APPLICATION FAILED TO START`、schema guard・validatorの例外）が出ていないことで判断し、WARN logだけでは判断しない。アラートの扱い（承認済みticketが無ければsecurity incident）は変えない。拒否文言が `bootstrap再開の必須監査（BOOTSTRAP_REOPENED）を永続化できないため、bootstrap modeは起動しません` の場合は、真の原因（監査表とartifactのentityの列の不一致など）がcause chainにしか出ないため、先に§3.4の適用結果（`flyway_schema_history` とschema guardのlog）を確認する。
-- **`LOGIN_CREDENTIAL_CHANGED`**（監査。`AUTH`・`/login`・401・失敗）: パスワードの照合は一致したが、sessionを登録する前にそのパスワードが変わっていたため、成立させなかったlogin（応答は `/login?error`、失敗回数には数えない。A2）。古いパスワードを知る者のloginがパスワードの変更と競合した印なので、`admin`・break-glass名で出たらアラートの対象にし、変更した本人のものでなければsecurity incidentとして扱う。その直前に、同じloginの `BOOTSTRAP_LOGIN_SUCCESS` または `BREAK_GLASS_LOGIN_SUCCESS` が残る（sessionの登録より前に書く必須監査のため）。この2つは単独ではsessionの成立を示さない。
-- **永続sessionの失効理由 `LOGIN_ABORTED`**（`t_user_session.revoke_reason`）: loginの完了の途中（登録・失敗回数の消去・印の付与）で例外になり、sessionごと破棄したlogin（応答は500。A3）。app logに原因の例外が残る。DBの切替えや接続の枯渇以外で繰り返すなら調べる。`SECOND_FACTOR_ABORTED` は、第二要素の確認の後の処理（第二要素の前の行の完了・失敗回数の消去）の途中の失敗で破棄したもの（同じ扱い。ENT-AUTH-D）。`SECOND_FACTOR_SUPERSEDED` は、確認の途中で同じブラウザの後のloginに置き換わったもの（後のloginはそのまま続けられる）。`ACTIVATION_COMPLETED`・`SECOND_FACTOR_LIMIT`・`SECOND_FACTOR_EXPIRED` は§5.10。`MFA_REENROLLED`・`MFA_RECOVERY_CODES_REISSUED` は、本人が認証アプリを登録し直した・回復コードを作り直した時に、その他のsessionを失効させたもの（ENT-AUTH-D2）。
-  ```sql
-  SELECT s.revoked_at, s.revoke_reason, u.username FROM t_user_session s JOIN sys_user u ON u.id = s.user_id
-   WHERE s.revoke_reason IN ('LOGIN_ABORTED', 'SECOND_FACTOR_ABORTED') AND s.revoked_at >= ?   -- 前回確認時刻
-   ORDER BY s.revoked_at;
-  ```
-- 監査（`t_audit_log`）に残るbootstrapのapplication code: `BOOTSTRAP_LOGIN_SUCCESS` / `BOOTSTRAP_LOGIN_FAILURE` / `BOOTSTRAP_LOGIN_LOCKED` / `BOOTSTRAP_LOGIN_EXPIRED`（期限切れ後のlogin拒否）/ `BOOTSTRAP_SESSION_EXPIRED`（期限切れsessionの失効）/ `BOOTSTRAP_SESSION_MISMATCH`（別の主体へ引き継がれた印の失効）/ `BOOTSTRAP_SESSION_UNBOUND`（印の無いsessionでの初期管理者の要求の拒否。loginの完了の途中・破棄の途中と並んだ要求）/ `BOOTSTRAP_WRITE_ATTEMPT`・`BOOTSTRAP_WRITE`（bootstrap sessionの書込操作。実行前の必須監査と結果）/ `BOOTSTRAP_READ`（bootstrap sessionの参照）/ `BOOTSTRAP_SCOPE_DENIED`（入口外の要求）/ `BOOTSTRAP_MFA_ENABLED`・`BOOTSTRAP_MFA_VERIFIED` / `IDENTITY_PROVIDER_REGISTERED` / `BOOTSTRAP_COMPLETED`（完了marker）/ `BOOTSTRAP_COMPLETION_MARK_FAILED` / `BOOTSTRAP_REOPENED`（承認ticketでの再開）。起動時の監査（`BOOTSTRAP_COMPLETED` 等）は `method = 'STARTUP'`、`username` はNULLで、`uri` に `app.security.bootstrap;...` として詳細が入る。bootstrap終了後にSecurityが一覧を確認し、§5.0の口座の作成・link・MFA登録以外の操作が無いことを確かめる。
-  ```sql
-  SELECT created_at, username, method, uri, status, application_code FROM t_audit_log
-   WHERE application_code LIKE 'BOOTSTRAP%' OR application_code IN ('IDENTITY_PROVIDER_REGISTERED', 'OIDC_BINDING_APPROVED',
-         'MFA_RECOVERY_CODE_USED', 'MFA_RECOVERY_CODES_REISSUED', 'MFA_STEP_UP_VERIFIED', 'MFA_RESET_BY_ADMIN')
-   ORDER BY created_at;
-  ```
-- 認証アプリ・回復コードの監査のcodeは、bootstrap・緊急の口座・一般の利用者で共通の物がある（`BOOTSTRAP_`・`BREAK_GLASS_` が付かない）。上のSQLで合わせて見る: `MFA_RECOVERY_CODE_USED`（回復コードを使った）・`MFA_RECOVERY_CODES_REISSUED`（回復コードを作り直した。他のsessionは失効する）・`MFA_STEP_UP_VERIFIED`（権限の高い操作の直前に、認証アプリの6桁を確かめ直した。操作そのものの監査は別に残る）・`MFA_RESET_BY_ADMIN`（登録の解除。理由は `after_state`）。bootstrapの間に、作業していないものが有れば§5.8の「侵害の疑い」で調べる。
-- `LOGIN_FIRST_FACTOR`（監査。`AUTH`・`/login`・200）: 第二要素が必須の一般の利用者が、パスワードの照合まで済ませた（loginはまだ成立していない）。第二要素が済むと `LOGIN_SUCCESS` が残る。`LOGIN_FIRST_FACTOR` だけが続く口座は、パスワードを知る者が確認コードで止まっている疑いがある。今は一般の利用者に第二要素を求めていないため出ない（緊急の口座は `BREAK_GLASS_LOGIN_SUCCESS`、bootstrapは `BOOTSTRAP_LOGIN_SUCCESS` が同じ位置に残る）。
-- bootstrap中（再開を含む）のLB/ingressのアクセス元制限は必須（§4.2）。
-
-### 5.7 完了後のbootstrap再開（承認必須）
-
-本番稼働後のbootstrap再開は、**承認不要のbreak-glassに等しい**（`admin` のlocal loginと、管理者の作成・IdPと外部identityの登録の入口が開き、incidentの起票1名＋承認1名を経ずに管理者権限を作れる）。原則として行わず、IdP障害時はbreak-glass incidentか、配備の設定による緊急の入口（§5.4）を使う。どちらも使えない場合（例: 日常の管理者が0名で起動しない、緊急の口座がMFAを失い日常の管理者も入れない）に限り、承認を得て行う。
-
-- コードでの強制: 完了marker（§5.5）が有る状態で `SECURITY_BOOTSTRAP_ENABLED=true` にすると、`SECURITY_BOOTSTRAP_REOPEN_TICKET` が無い限り起動しない（`[bootstrap] 初回bootstrapは完了済みです（completed-at=...）。...`）。ticketが有れば、起動時に必須監査 `BOOTSTRAP_REOPENED`（`uri` に `reopen-ticket=...;expires-at=...;completed-at=...`）を残してから起動し、監査を残せなければ起動しない。
-- ticketの形式: 英字で始まり、英数字と `- _ . : # /` からなる4〜64文字で、数字を1文字以上含む（例 `SEC-1234`、`CHG0012345`）。形式はtypoを防ぐだけで、承認の有無はコードでは確かめられない。承認は次のflowで担保する。
-- **承認flowの例**:
-  1. 作業者が変更ticket（例 `SEC-1234`）を起票する。記載: 理由、作業内容（例: OIDC管理者の補充1名、break-glass管理者BのTOTP再登録）、作業者、作業端末のアクセス元（LBで許可する値）、期限（24時間以内）、終了確認者。
-  2. Owner（業務上の必要性）とSecurity（手順・期限・アクセス元制限）の2名が承認する。起票者は承認者を兼ねない。
-  3. SREがLB/ingressのアクセス元制限を入れ、`BREAK_GLASS_USERNAMES` を**空にし**（設定したままだと起動しない）、`SECURITY_BOOTSTRAP_ENABLED=true`・`SECURITY_BOOTSTRAP_EXPIRES_AT=<24時間以内>`・`SECURITY_BOOTSTRAP_REOPEN_TICKET=SEC-1234` で再起動する。`OIDC_TENANT_ID` は外さない。
-  4. 起動logの `[bootstrap] 完了済みのbootstrapを承認ticket SEC-1234 で再開します（...）` と、監査 `BOOTSTRAP_REOPENED` を確認する。Securityは§5.6のアラートが鳴ったことを確認する（鳴らなければアラートの設定不備として直す）。これらは再開の試行を示すだけなので、readinessがUPになり起動失敗が出ていないことも確かめる（§5.6）。
-  5. ticketの作業内容だけを行う（§5.1〜§5.4の該当手順）。再開では、対象が管理者の操作（管理者の作成・role・権限group・有効化・パスワード・認証アプリの解除・外部 ID の登記）の前に、認証アプリで確かめ直し（15分以内）、理由に ticket の番号を入れる（§5.10。§5.3 の5 の外部 ID の登録・解除では、画面の理由の欄に入れる）。**`admin` が回復コードで入って認証アプリを登録し直した場合**、登録し直しから24時間は確かめ直しが通らない（403 `error.stepUp.restricted`。パスワードと回復コード1つを知る人が管理者を変えられないようにする規則で、再開の作業枠にも効く）。作業を進めるには、(a) OIDC でログインできる管理者が、対象の操作か `admin` の認証アプリの解除（画面の「認証アプリの登録を解除」）を行う、または (b) 操作できる管理者が居なければ、DBA が変更 ticket の下で `admin` の登録を解除の後の状態にし（下の SQL）、`admin` が登録し直す（由来が「管理者の解除の後」になり、制限が付かない）。
-     ```sql
-     UPDATE t_user_mfa m JOIN sys_user u ON u.id = m.user_id
-        SET m.encrypted_totp_secret = NULL, m.secret_key_version = NULL, m.enabled_at = NULL, m.last_used_step = NULL,
-            m.pending_totp_secret = NULL, m.pending_key_version = NULL, m.pending_created_at = NULL,
-            m.enrollment_origin = 'ADMIN_RESET', m.enrollment_origin_at = CURRENT_TIMESTAMP,
-            m.device_generation = m.device_generation + 1
-      WHERE u.username = 'admin' AND m.deleted_flag = 0;
-     UPDATE t_mfa_recovery_code c JOIN sys_user u ON u.id = c.user_id SET c.revoked_at = CURRENT_TIMESTAMP
-      WHERE u.username = 'admin' AND c.used_at IS NULL AND c.revoked_at IS NULL;
-     ```
-  6. §5.5の2と同じく `SECURITY_BOOTSTRAP_*` を全て外し、`BREAK_GLASS_USERNAMES` を戻して再起動する。完了markerは既に有るため上書きされない（`BOOTSTRAP_COMPLETED` は出ない）。
-  7. Securityが§5.6の監査SQLで、期間中の操作がticketの作業内容と一致することを確認してticketを閉じる。
-- ticketを付けたまま再起動するたびに `BOOTSTRAP_REOPENED` が残る。期限が過ぎた場合は、同じticketの承認範囲内で新しい期限を設定して再起動する（範囲を超えるなら新しいticketを起票する）。
-- DB権限を持つ者は完了markerを消してticket無しで再開できる。これはアプリの制御の対象外（DB権限はアプリの制御を迂回できる）ため、DB監査logで `m_system_config` の `security.bootstrap.completed-at` の変更・削除を監視する。
-
-### 5.8 異常時の対応（侵害の疑い・TOTP喪失・lock）
-
-**回復の道（2+1。ENT-AUTH-F1）**:
-
-| 状況 | 使う道 |
-|---|---|
-| 日常の管理者1名が認証アプリを失った（LOCAL） | もう1名の日常の管理者が、その人の認証アプリの登録を解除し（理由と15分以内の確認）、初期設定の設定コードを発行する（§5.10）。本人確認は別の経路で行う |
-| 日常の管理者1名が IdP で入れない（OIDC） | IdP 側で直す。直るまでの SES の管理は、もう1名の日常の管理者が行う |
-| IdP の障害で日常の管理者が入れない（OIDC） | 起票者1名＋承認者1名の incident が作れないため、配備の設定による緊急の入口（§5.4）で E が入る |
-| 日常の管理者全員が入れない（LOCAL。全員の認証アプリの紛失・停止の誤り） | 配備の設定による緊急の入口（§5.4）で E が入り、日常の管理者の認証アプリの解除・設定コードの発行・停止の解除を行う |
-| E の認証アプリの紛失 | どちらの方式も同じ: 日常の管理者1名がユーザー管理画面の「緊急の手続」で「緊急のアカウントの登録し直し」を申請し、別の管理者1名が承認すると、緊急の口座用の設定コード（24時間）が出る。E の保持者が承認の画面に出る URL（`/activate#<コード>`）でパスワードと認証アプリを設定し直す（解除は要らず、起動条件を割らない。§5.10）。OIDC の方式の `/activate` は、この目的のコードだけを受け付ける（利用者の決定 2026-12-08）。E の登録の解除は、最後の1件のため拒まれる（409 `error.mfaReset.lastBreakGlass`）。`BREAK_GLASS_USERNAMES` の付け替えと再起動（下の「緊急の口座の保持者の交代」の案A）は、画面の登録し直しが使えない時の最後の手段にだけ使う。緊急の入口は E が未登録の間は開かない |
-| 緊急の入口も使えない（E も入れない・E が未登録・DB の口座の破損） | 承認を得た bootstrap の再開（§5.7） |
-
-**侵害の疑いの兆候**:
-- §5.1のパスワード変更で「現在のパスワードが正しくありません」（初期パスワードを他者が先に変えた）。
-- 作業者が行っていない `BOOTSTRAP_LOGIN_SUCCESS`・`BOOTSTRAP_LOGIN_FAILURE`、LBのlogに作業端末以外からの到達。
-- 作業していないユーザー作成・`OIDC_BINDING_APPROVED`・`OIDC_BINDING_REVOKED`・`IDENTITY_PROVIDER_REGISTERED`・`BOOTSTRAP_MFA_ENABLED`、または `BOOTSTRAP_SESSION_MISMATCH`。
-
-**侵害の疑いがある時の対応**:
-1. 直ちにアプリを停止する（in-memoryのsessionは全て消える）。LBの遮断は維持する。
-2. `t_audit_log`・LBのlog・app logを保全する。
-3. DBAとSecurityが、general logを無効にした接続で状態を戻す（アプリは停止しているため画面は使えない。`<…>` の id は `SELECT id, username FROM sys_user WHERE username COLLATE utf8mb4_bin IN ('<username>', …)` と `SELECT id, user_id, review_status FROM t_user_external_identity WHERE tenant_id = 'default'` で引く）。
-   ```sql
-   -- admin: 新しい初期パスワードhash（Securityが新たに生成）・初回変更要求・lock解除
-   UPDATE sys_user SET password = '<新しいBCrypt hash>', password_change_required = 1,
-          failed_count = 0, locked_until = NULL WHERE username = 'admin';
-   -- 対象ユーザー（admin等）のTOTP・未使用recovery code・永続sessionの解除（MfaService.resetと同じ内容）
-   UPDATE t_user_mfa SET encrypted_totp_secret = NULL, secret_key_version = NULL, enabled_at = NULL,
-          last_used_step = NULL, pending_totp_secret = NULL, pending_key_version = NULL, pending_created_at = NULL,
-          enrollment_origin = 'ADMIN_RESET', enrollment_origin_at = NOW(), updated_at = CURRENT_TIMESTAMP
-    WHERE tenant_id = 'default' AND user_id = <対象のid> AND deleted_flag = 0;
-   UPDATE t_mfa_recovery_code SET revoked_at = NOW(), updated_at = CURRENT_TIMESTAMP
-    WHERE tenant_id = 'default' AND user_id = <対象のid> AND used_at IS NULL AND revoked_at IS NULL AND deleted_flag = 0;
-   UPDATE t_user_session SET revoked_at = NOW(), revoke_reason = 'BOOTSTRAP_COMPROMISE', updated_at = CURRENT_TIMESTAMP
-    WHERE tenant_id = 'default' AND user_id = <対象のid> AND revoked_at IS NULL AND deleted_flag = 0;
-   -- 想定外のユーザーは無効化し、想定外の外部identity linkは隔離する（OIDC loginはAPPROVED以外を拒否する）
-   UPDATE sys_user SET status = 0 WHERE id IN (<想定外のユーザーのid>);
-   UPDATE t_user_external_identity SET review_status = 'QUARANTINED' WHERE id IN (<想定外のlinkのid>);
-   ```
-4. 原因（初期パスワードの漏洩経路、LB制限の不備等）を調べて直してから、新しい期限で§5.1からやり直す。完了markerが書かれる前なら承認ticketは不要、書かれた後なら§5.7の承認が要る。
-
-**TOTPの喪失**:
-- recovery codeが有る: `/mfa/challenge` の「認証アプリを使えない場合」でrecovery codeを入力して検証し、**15分以内に** `/mfa/setup` で登録し直す（新しいsecretとrecovery codeが発行される）。recovery codeで入ったsessionは、登録し直した後も「回復コードで入った」ままで、回復コードの作り直し・修理権限（break-glass）などの権限の高い操作に使えない。登録し直したら一度logoutし、認証アプリで入り直す（登録し直した時に、他のsessionは全て失効する）。
-  - **回復コードから登録し直した認証アプリは、登録から24時間は、権限の高い操作の確認（step-up・回復コードの作り直し・登録し直し・修理権限）に使えない**（`t_user_mfa.enrollment_origin='RECOVERY_CODE'`。「自分の安全の設定」に期限が出る。ENT-AUTH-D2）。「回復コードで入ったsession」の制限は入り直すと外れるため、この24時間が無いと、パスワードと回復コード1つを知る者が登録し直して入り直すだけで全ての制限を外せる。loginと通常の業務には使える。24時間を待てない時は、別の管理者が登録を解除し、本人が登録し直す（本人確認は別の経路で行う。理由は監査に残る）。自分の登録の解除は、認証アプリで確かめたsessionで、この制限が無い時だけできる。
-- recovery codeも無い（bootstrap中）:
-  - 日常の管理者（D1・D2）が既にloginできる場合: その管理者のsession（bootstrap sessionではない）で、ユーザー管理画面の対象の行の「認証アプリの登録を解除」を押し、起動条件への影響を確かめ、理由を入れて解除する（管理者だけ。理由は監査 `MFA_RESET_BY_ADMIN` に残り、本人と他の管理者全員へアプリ内の通知が出る。対象の全sessionも失効する）。その後、本人が登録し直す（A は bootstrap login から `/mfa/setup` で。OIDC の方式の E は bootstrap の間の OIDC の session から `/mfa/setup` で（§5.4 の1）。LOCAL の方式の D1・D2・E は、解除した管理者が発行する初期設定の設定コードで（§5.10））。
-  - まだadminしか居ない場合: DBAが上の `t_user_mfa`・`t_mfa_recovery_code`・`t_user_session` のSQLでadminの登録を解除し、adminが再loginして `/mfa/setup` で登録し直す。
-- bootstrap終了後に緊急の口座 E が認証アプリと回復コードを両方失った場合:
-  - LOCAL の方式: 解除はしない。日常の管理者1名が、ユーザー管理画面の「緊急の手続」の「緊急のアカウントの登録し直し」で理由と変更 ticket の番号を入れて申請し、別の管理者1名が一覧の「承認する」で承認する（§5.10）。承認の画面に1回だけ出る設定コードを E の保持者へ直接渡し、保持者が `/activate` でパスワードと認証アプリを設定し直して回復コードを保管する。incident は要らない。
-  - OIDC の方式: LOCAL の方式と同じ（利用者の決定 2026-12-08）。`/activate` は OIDC の方式でも開くが、受け付けるのは緊急の口座の登録し直しのコード（`BREAK_GLASS_RESET`）だけで、一般の目的のコード・不明なコードは存在しないコードと同じ 404 と節流で断る（§5.10）。E の「認証アプリの登録を解除」は、緊急の口座の最後の1件のため拒まれる（409 `error.mfaReset.lastBreakGlass`。bootstrap の後は緊急の口座がちょうど1件のため、常に拒まれる）ので、解除は使わない。設定した後の E の login は、今までどおり緊急の入口か有効な incident の間だけ。
-  - 画面の登録し直しが使えない時（申請と承認ができる日常の管理者が2名いない、緊急の口座の行そのものを替える必要がある等）の最後の手段は、下の「緊急の口座の保持者の交代」の案A（後任用の新しい口座を作り、`BREAK_GLASS_USERNAMES` を替えて再起動し、新しい口座が incident で入って `/mfa/setup` で登録する）。
-  - **配備の設定による緊急の入口（§5.4）は、この用途に使えない**（E が未登録の間は開かず、起動しない）。案Aで新しい口座の登録までの間（案Aの2〜4）に再起動しても、初回の完了の後は起動を続けて不足を知らせる（§5.0）。完了の前（bootstrap の間）は起動しないため、§5.7 の再開で登録する。
-- bootstrap終了後に、TOTPを登録済みの緊急の口座でない管理者（OIDC の方式で bootstrap 中に登録した人、または緊急の口座の指定から外れた人）のTOTPをresetする場合: **想定外の登録（§5.4の3で、A と E 以外（LOCAL の方式は A・D1・D2・E 以外）の登録が見つかった等）なら、resetより先に本節の「侵害の疑い」の手順で調べる**。想定どおりの登録なら、次のとおり。OIDC の方式では、本人が自分のresetを実行しても403（`error.mfa.reauthenticationRequired`。自分のresetにはそのsessionでのTOTPの検証済みの印が要る）になり、印を立てる `/mfa/verify` もbreak-glass usernameだけのため403（`error.mfa.notRequired`）で、自分では進めない。**別の管理者が、ユーザー管理画面の「認証アプリの登録を解除」（`POST /api/security/mfa/<対象のsys_user.id>/reset`。理由が必須）を実行する**（対象の全sessionも失効する）。IdPのMFAの保証は、SESのTOTPを持っていることの代わりにはならない。
-
-**adminのlock（5回失敗で30分）**:
-- 30分待つ（JVMのタイムゾーンが固定されていること。§4）。
-- 別の管理者がログインできるなら、利用者管理の画面の「アカウントの安全」で、理由を入れて停止を解除できる（§5.10）。
-- 急ぐ場合、またはタイムゾーンが未固定でlockが延びている場合は、DBAが解除する。
-  ```sql
-  UPDATE sys_user SET failed_count = 0, locked_until = NULL WHERE username = 'admin';
-  ```
-- 繰り返しlockされる場合は、作業端末以外から `/login` に到達している疑いがある。LBのアクセス元制限を確認し、侵害の疑いとして上の対応を検討する。
-
-**緊急の口座の保持者の交代（例: E の保持者の退職）**:
-
-承認済みの変更 ticket の下で行う。**どちらの方式も、下の案B（「緊急の手続」の登録し直しで同じ口座を後任へ引き継ぐ）を使う**（`BREAK_GLASS_USERNAMES` も AWS の parameter も変えず、再起動も要らない。OIDC の方式も同じ。利用者の決定 2026-12-08）。案A（`BREAK_GLASS_USERNAMES` の付け替えと再起動）は、画面の登録し直しが使えない時の最後の手段にだけ使う（企業に渡す手順書には書かない。使う時は製品の提供元が企業の IT と手順を合わせる）。どれも日常の管理者2名と E の1名（2+1）を保ち、口座名は例である。
-
-- **案A（最後の手段。後任用の新しい口座を作り、`BREAK_GLASS_USERNAMES` を替える）**:
-  1. 日常の管理者（D1・D2）の session で、後任の口座（例 `emergency-02`、role `管理者`）を作成する（対象が管理者の操作のため、確認と理由が要る。§5.10）。
-     - LOCAL の方式: 初期設定の設定コードを発行して後任だけに渡し、後任がパスワードと認証アプリを設定して回復コードを保管する（この時点では日常の管理者として数える）。
-     - OIDC の方式: 初期パスワードは Security が生成して後任だけに渡す。外部 ID の link は登録しない（緊急の口座は OIDC では入らない）。
-  2. 企業の IT が `BREAK_GLASS_USERNAMES=emergency-02`（§5.5 の1のとおり DB の表記どおり）に替え、照合してから全停止で再起動する。OIDC の方式では後任がまだ認証アプリを登録していないため、緊急の口座の不足として起動を続け、ERROR log・metric・帯・通知が出る（§5.0。次の 4 で解消する）。
-  3. **再起動の直後に、旧 E（`emergency-01`）を無効化する**（指定から外れた旧 E は普通の管理者になり、LOCAL は日常の管理者として、OIDC は bootstrap の間に承認した link で入れるため）。続けて「認証アプリの登録を解除」で認証アプリと session を解除し、OIDC の方式では旧 E の外部 ID の登録を、ユーザー管理画面の「シングルサインオン」tab の「解除する」で理由を入れて解除する（§5.3 の5。対象が管理者のため直前の確認が要る。DBA の SQL は要らない）（旧 E は緊急の口座の指定の間は無効化できない。§5.6 の拒否）。
-  4. OIDC の方式: 起票者1名＋別の承認者1名の incident（§5.6）を有効にし、後任が login 画面の form で入って `/mfa/setup` で登録し、回復コードを保管し、初期パスワードを本人が変える（§5.9）。incident を閉じる。IdP の障害の無い交代でこの経路を使うのは手続上の例外であり、Owner/Security が事前に認め、incident の理由欄にその旨を記す。
-  5. Security が §5.4 の3 の SQL で、認証アプリの登録者が想定どおり（OIDC は `admin` と後任、LOCAL は `admin`・D1・D2・後任）であることを確かめ、次の起動で緊急の口座の不足が出ないことを確かめる。
-  6. Security が §5.6 の監査の SQL で、期間中の操作が ticket の範囲と一致することを確かめて ticket を閉じる。
-- **案B（同じ口座を後任へ引き継ぐ。どちらの方式も）**: 上の「緊急の口座 E が認証アプリと回復コードを両方失った場合」と同じ経路を使う。
-  1. 日常の管理者1名が「緊急の手続」の「緊急のアカウントの登録し直し」を申請し、別の管理者1名が承認して、出た設定コードを後任だけに渡す（§5.10。解除は要らない）。後任がパスワードと認証アプリを設定し、回復コードを保管する。設定を終えた時に、前の保持者のパスワード・認証アプリ・回復コード・session・覚えた端末は全て使えなくなる。設定を終えるまでは前の保持者の登録が残るため、承認の後は速やかに渡し、使われなかったコードは期限（24時間）で切れる。
-  2. OIDC の方式も 1 と同じ（`/activate` はこの目的のコードだけを受け付ける。§5.10）。E の「認証アプリの登録を解除」は最後の1件のため 409 `error.mfaReset.lastBreakGlass` で拒まれるので、解除は使わない。
-  3. 案Aの5・6と同じく確かめて ticket を閉じる。
-
-### 5.9 break-glass sessionでの初回パスワード変更
-
-break-glass管理者のlocal passwordに初回変更要求（`password_change_required = 1`、またはsessionの変更要求）がある場合だけ、break-glass sessionでも `GET /password/change` と `PUT /api/profile/password`（とその画面の静的資源）をincidentのscope外で使える（D1 review P2-1）。それ以外の要求は従来どおりincidentのscopeで判定し、変更要求が無いsessionではこの2つもscopeで判定する（変更画面はaction keyを持たないため、scopeへ入れても通らない）。MFA認証後の `/` はincidentのscopeに `dashboard.view` が無いと403になるため、その場合は `/password/change` を直接開く。
-
-### 5.10 local の口座の発行・再設定・停止の解除（ENT-AUTH-E）
-
-LOCAL の方式（§1.0 の43）では、全ての利用者を次の「設定コード」で発行・再設定する。OIDC の方式では設定コードで管理する利用者は居ない（利用者管理の画面の「アカウントの安全」は、停止の状態と解除と、緊急の口座の登録し直しのコードの取消しだけが使える）。OIDC の方式でも `/activate` と `/api/auth/activation/**` は開くが、受け付けるのは下の緊急の口座の登録し直しのコード（`BREAK_GLASS_RESET`）だけ（利用者の決定 2026-12-08）。一般の目的のコード（方式を替える前に出した物を含む）・不明なコードは、照会の段で存在しない・終わったコードと同じに扱い、同じ 404 `error.activation.invalid` と同じ節流の数え方で断る（`LocalAccountPolicy#acceptsActivationPurpose`。コードの有無や目的を外から分からないように、利用者の行も読まない。コードの照会は、MFA の鍵の版が複数ある間も、見つかった版で止めずに全ての版を引くため、回数は一定。残る差は、緊急の口座の登録し直しの実在するコードで対象が今は使えない時に利用者の行を読む分だけで、それを見るにはそのコードを持っている必要がある）。一般の利用者を対象にしたコードは、どの目的でも作れない（`error.activation.notLocalUser`・`error.breakGlassReset.notTarget`）。local のログインも緊急の口座のログインも閉じた構成（本番には無い）だけ、入口そのものが 404 `error.notFound` で、DB に何も書かない。§5.1〜§5.9 の `admin`・緊急の口座の手順は変わらない（緊急の口座の登録し直しだけは、下の二人の確認の設定コードを使う）。
-
-- **設定コード**: 管理者が、利用者管理の画面の「アカウントの安全」で発行し、画面に1回だけ出るコード（または `/activate#<コード>` の URL）を、本人へ直接渡す。mail は送らない。初期設定（72時間）・パスワードの再設定（24時間。登録済みなら認証アプリの確認も要る）・認証アプリの再設定（24時間。今のパスワードも要る）の3種。1人の1つの目的に有効なコードは1つで、再発行すると前のコードは使えない。role の変更・無効化・削除で全て取り消される。DB に残るのは HMAC だけ（鍵は MFA の鍵から導出する。新しい設定は無い）で、server・proxy の log にも出ない（URL の fragment は送られない）。認証アプリの登録の解除・設定の完了・停止（要員の削除、退社の完了を含む）でも、残っているコードは全て使えなくなる。画面には、誰の口座かが出る。`/activate` と `/api/auth/activation/**` が 404 `error.notFound` になり DB に何も書かないのは、local のログインも緊急の口座のログインも閉じた構成（本番には無い）だけ（上の段落。OIDC の本番でも入口は開き、緊急の口座の登録し直しのコードだけを受け付ける）。
-- **パスワードと認証アプリの両方を失った利用者**: コードだけで両方を替える道は、初めての設定（認証アプリが未登録）と、下の緊急の口座の登録し直し（二人の確認）だけにある。(1) 管理者が「認証アプリの登録を解除」し（理由が要る）、(2) 初期設定のコードを発行する。本人確認は別の経路で行う。
-- **緊急のアカウントの登録し直し**（ENT-BREAKGLASS-UI。どちらの方式も）: 緊急の口座と `admin` には「アカウントの安全」の設定コードを発行できない（緊急の口座は設定コードで管理しない利用者のため、`error.activation.notLocalUser`。緊急の口座用の目的を汎用の発行で求めると 409 `error.activation.breakGlassRequiresApproval`）。代わりに、ユーザー管理画面の「緊急の手続」の「緊急のアカウントの登録し直し」を使う。(1) 管理者1名が、対象の緊急の口座・理由・変更 ticket の番号を入れて申請する（`POST /api/security/break-glass/account-resets`。`t_break_glass_incident` に `incident_key = 'ACCOUNT_RESET:<id>:…'`・`PENDING`・承認の期限24時間の行を作る。login を許す行ではない（`idp_outage_confirmed = 0`・許可する操作は空）。監査 `BREAK_GLASS_ACCOUNT_RESET_REQUESTED`。この時点では設定コードを出さない）。(2) 起票者と別の管理者1名が一覧の「承認する」で承認する（`POST /api/security/break-glass/account-resets/{id}/approve`。直前の確認が要る。理由は申請の理由を口座の記録に使い、本人と全ての管理者へ通知する）。承認と同じ transaction で、緊急の口座用の設定コード（目的 `BREAK_GLASS_RESET`・24時間）を発行して行を閉じ（監査 `BREAK_GLASS_ACCOUNT_RESET_APPROVED`・`ACCOUNT_ACTIVATION_ISSUED`）、コードは承認の応答にだけ載る。一覧の行は「コード発行済み」になり、コードの期限と今の状態（未使用・使用済み・取消し・新しいコードで置き換え・期限切れ。`t_user_activation` の発行の行を、対象・承認者・承認の時刻の前後2秒で引く。1行に決まらない時・引けない時は状態を出さず「アカウントの安全」で確かめるよう出す。ENT-BREAKGLASS-UI の review P3-3）を出す。(3) 保持者（新しい保持者でもよい）が `/activate` で、パスワードと認証アプリを両方設定し直す（今のパスワードも認証アプリも求めない）。設定を終えた時に、前のパスワード・認証アプリ・回復コード・全ての session・覚えた端末・他の設定コードが全て使えなくなる。**設定を終えるまで今の登録とパスワードは残る**ため、起動条件（緊急の口座の登録1件）は途中で割れず、再起動しても警告は出ない。`BREAK_GLASS_USERNAMES` と AWS の parameter は変えない。規則: 起票者・承認者は有効な管理者で、対象の緊急の口座自身ではない。冷却（下）の間の管理者は起票にも承認にも加われない（承認では起票者も見る）。同じ口座の承認待ちの申請は1つだけ（409 `error.breakGlassReset.pending`）。取り下げは一覧の「取り下げる」（監査 `BREAK_GLASS_ACCOUNT_RESET_CANCELLED`。E の session は切らない）。承認の後と取り下げの後と期限の後は承認できない（409 `error.breakGlassReset.notApprovable`）。OIDC の方式でも同じ画面と同じ流れで受け付ける（利用者の決定 2026-12-08。`LocalAccountPolicy#isBreakGlassResetOpen`）。受け付けないのは、緊急の口座のログインの入口（`BREAK_GLASS_LOGIN_ENABLED`）も local のログインも閉じた構成だけで（本番は起動時検査が入口を必須にするため無い）、その時は 409 `error.breakGlassReset.unavailable`。
-- **停止の解除**: 「アカウントの安全」に、ログインの失敗による停止（5回で30分）と確認コードの停止（5分で5回 → 15分、24時間で20回 → 24時間）の期限が出る。理由を入れて解除する（監査 `ACCOUNT_LOGIN_STOP_RELEASED`、本人へ通知）。自分の停止は解除できない。`admin`・緊急の口座の停止も、別の管理者が解除できる（§5.8 の DBA の SQL は、操作できる管理者が居ない時に使う）。停止はログインだけを止め、ログイン済みの人の権限を変えない。**同じ場所の全員が入れない時**（送信元の合計の停止。社内の NAT の1人が15分に300回誤った時や、端末の cookie を持つ人が居ない初日）は、「アカウントの安全」の「場所ごとの停止を解除」（`POST /api/users/login-sources/release`。確認と理由が要る。監査 `ACCOUNT_LOGIN_SOURCES_RELEASED`）で、全ての送信元の合計の回数と停止を消す（口座ごとの停止は消さない）。
-- **1日の停止と知っている送信元・端末**: 確認コードの24時間の停止は、第二要素まで済ませたログインをした送信元（90日）からの本人には及ばない。パスワードの停止も同じで、さらに、両方の要素を済ませた browser には署名した cookie（`SES_DEVICE`。`/login` だけへ送られる。HttpOnly・Secure・SameSite=Lax・90日。鍵は MFA の鍵から導出し、新しい設定は無い。DB には置かない）を出し、その browser の試行は、同じ送信元（社内の NAT）の合計とは別の枠（15分に10回）で数える。cookie は認証の代わりにならない。同じ名前の cookie が複数あれば10個まで順に確かめる。**失効**: 本人のパスワードの変更・認証アプリの登録し直し・「この端末以外を全てログアウトする」、管理者の解除・停止・パスワードの設定で、その利用者の cookie と知っている送信元は全て効かなくなる。1つの端末のログアウトと回復コードの作り直しでは、cookie だけが全て効かなくなる（`t_user_mfa.device_generation`）。全員の cookie を失効させるには MFA の鍵の版を替え、旧い版の鍵を外す（登録の書き直しが済んでから。§1.0）。緊急の口座と `admin` は、どの送信元でも停止する（cookie は出さない。以前に一般の利用者としてログインした送信元・cookie も、緊急の口座に指定した後は効かない）。
-- **節流**: 送信元×口座（15分に10回）と、login の送信元の合計（15分に300回。設定コードの入口の「存在しないコード」と metrics は30回）を、照合の前に数える。設定コードの入口は、先にコードを照会し、正しいコードは上限に達した送信元でも通す（数えるのは存在しない・終わったコードだけ）。再認証と確認コードは口座の分だけを数え、送信元の合計は見ない（1人が同じ NAT の全員を止められないように）。緊急の口座と `admin` の login も、送信元の合計を見ない。停止が始まると、監査 `LOGIN_THROTTLED`（入力された名前・種類・送信元の hash の先頭。実際に断った最初の1回だけで、上限の回が成功した時と、停止の間の2回目からの拒否は残さない）と app log の WARN（送信元の address）に残る。IPv6 は /64 を1つの送信元とする。値が範囲に無ければ prod は起動しない（送信元×口座 5〜20、送信元 50〜5000、設定コード・metrics 10〜300、窓と停止 60〜3600 秒、知っている送信元 1〜365 日）。応答は誤りと同じ文で、口座の有無では変わらない。値は property `app.security.login-throttle.*` の既定で、環境変数では渡さない（変える時は、`application-prod.yml` の変更として review する）。LB・proxy の `TRUSTED_PROXIES` が誤っていると、全ての要求が proxy の1つの送信元になり、送信元の上限（300）に達すると全員のログインが15分止まる（緩む側ではなく、止まる側に倒れる）。`reason="throttled"` が急に増えたら、まず `TRUSTED_PROXIES` を確かめる。
-- **対象が管理者の操作**: 設定コードの発行・認証アプリの解除・停止の解除・role の付与と変更・権限groupの変更・有効化・（緊急の口座の）パスワードの設定・**外部 ID（OIDC）の登記と解除**は、直前の確認（15分以内の認証アプリ。OIDC は IdP の多要素の保証）と理由を求め、本人と全ての管理者へ通知し、`t_account_security_event` と監査 `ACCOUNT_*`（`ACCOUNT_ACTIVATION_ISSUED`・`ACCOUNT_ACTIVATION_REVOKED`・`ACCOUNT_MFA_RESET`・`ACCOUNT_LOGIN_STOP_RELEASED`・`ACCOUNT_ROLE_CHANGED`・`ACCOUNT_PERMISSION_GROUP_CHANGED`・`ACCOUNT_ENABLED`・`ACCOUNT_PASSWORD_SET`・`ACCOUNT_EXTERNAL_IDENTITY_LINKED`・`ACCOUNT_EXTERNAL_IDENTITY_REVOKED`。method は `SECURITY`）に残す（外部 ID の解除は、対象が管理者でなくても理由を求めて記録する）。本番初回の bootstrap の session（§5.1〜§5.5）は、認証アプリの登録の前の作業があるため確認と理由を求めず、記録に bootstrap の印を付ける。**完了の後の再開（§5.7）は免除しない**: 管理者を対象にする操作の前に認証アプリで確かめ直し、API では `operationReason` に変更 ticket の番号と理由を入れる（外部 ID の登記・解除は、ユーザー管理画面の「シングルサインオン」tab の理由の欄）。理由の無い要求は 400（`data` が `OPERATION_REASON_REQUIRED`）。管理者の口座の変更の通知は、操作と同じ transaction で書く。
-- **冷却**: 資格情報・role・権限group・外部 ID・有効化を別の管理者に変えられた管理者と、発行された設定コードを使った管理者（使った時から）は、24時間は break-glass incident の**起票者にも承認者にもなれない**（403 `error.sensitiveActor.cooling`。起票者・先の承認者・承認する人の誰か1人が冷却の間なら止まる。停止の解除・変化の無い外部 ID の再登記と、本番初回の bootstrap の間の変更は数えない。bootstrap の間に発行した設定コードは、bootstrap が終わった後に使えば数える）。通知で心当たりの無い変更に気付くための時間である。**日常の管理者が2名の間は、1人でも変えた当日は break-glass incident を有効にできない**: 管理者の口座を変える作業は、緊急の口座を使う見込みの無い日に1人ずつ行い、変更の後24時間は次の人を変えない。待てない時は、配備の設定による緊急の入口（§5.4）か、bootstrap の再開（§5.7。承認が要る）を使う。冷却は、保全 hold の解除、保存期間の規則の登録と有効化、DSAR の草案の審査と承認（草案を作った人も見る。F1b）、NF01 の二者確認の提出と確認、文書の廃棄の承認、修理権限にも効く（関わる全員を見る。機能の開放には効かない。ENT-AUTH-F1 裁定9）。**LOCAL で初回の設定をした利用者は 24 時間、二人の確認の操作（上の操作と break-glass incident）ができない**（管理者に限らず、設定コードを使った全ての利用者。設定コードを途中で奪った者が、その口座ですぐに確認に加わるのを止める乗っ取りへの防御として残す）。数えないのは、本番初回の bootstrap の間に発行し、その間に使ったコードだけである。bootstrap の後に設定した利用者は、設定から24時間が過ぎてから二人の確認の操作に加わる。
-- **起動条件を割る認証アプリの解除**: 解除で緊急の口座の登録の数が起動条件（1件）と合わなくなる時は、解除の後に残る件数の再入力と理由を求め、最後の1件は解除しない（409 `error.mfaReset.lastBreakGlass`）。bootstrap の後は緊急の口座がちょうど1件のため、指定の間の E の解除は常に拒まれる。E の認証アプリの紛失と保持者の交代は、どちらの方式も上の登録し直しで行う（§5.8 の案Aは、画面の登録し直しが使えない時の最後の手段）。案Aで新しい口座の登録までの間に再起動すると、初回の完了の後は起動を続けて不足を知らせる（§5.0）。
-- **失効の理由**（`t_user_session.revoke_reason`）: `ACTIVATION_COMPLETED`（設定コードの完了で、本人の全ての session を失効させた）・`SECOND_FACTOR_LIMIT`（第二要素の前のログインが5つを超えたため、古いものを失効させた。パスワードを知る者が繰り返している疑い）・`SECOND_FACTOR_EXPIRED`（期限の10分を過ぎた第二要素の前のログイン）。
-- **MFA の鍵と登録の照合**（起動の時）: `t_user_mfa.secret_key_version` と使っていない回復コードの `hash_key_version` の鍵が設定に無い時と、鍵の値が登録した時と違う時（版ごとに新しい20行まで復号し、1行も復号できない）は、起動を止める（文言に version と直し方が出る。鍵と secret は出ない）。**直し方**: 登録した時の鍵を、同じ version の名前（`v1` は `MFA_ENCRYPTION_KEY`、`v2`・`v3` は `MFA_KEYRING_V2`・`MFA_KEYRING_V3`）に戻す。鍵を失った時（戻せない時）は、DBA が §5.8 の SQL で該当の登録と回復コードを解除する。**緊急の口座の登録も解除される**。日常の管理者は、§5.8 の SQL が登録の由来（`enrollment_origin = 'ADMIN_RESET'`）を残すため数え続け、初回の完了の後は緊急の口座の不足を知らせて起動を続ける（§5.0）。§5.7 の承認を得て bootstrap を再開し（`BREAK_GLASS_USERNAMES` を空にする）、`admin` が登録し直し、LOCAL の方式は D1・D2・E に初期設定の設定コードを発行して設定し直させ、OIDC の方式は E が bootstrap の間の OIDC の session で登録し直してから（§5.4 の1）、完了させて再起動する。照合は有効な利用者の登録だけを見る（無効・削除済みの利用者の登録と、1行しか無い版の破損では止まらない。1行だけの版は、他のどの登録も復号できない時だけ止まる）。**配備の設定を前の版へ戻す時も、新しい版の鍵で登録した人が居れば起動しない**: `MFA_KEYRING_V2`・`V3` は、その版の登録が無くなるまで task definition から外さない（`MFA_CURRENT_KEY_VERSION` だけを戻す）。
-- **復元（PITR）の後**: 復旧点より後に使った・取り消した設定コードと、忘れさせた端末の cookie が復元した DB では有効に戻る。app を公開する前に、全ての設定コードを取り消し、端末の cookie を失効させる（SQL は `ops/backup/runbooks/restore-cutover.md` §4.8）。
-- **旧い形式**: AAD の無い TOTP の暗号文と、鍵の無い回復コードの hash は、本番の既定で読まない（新規の DB には無い）。読む必要がある時だけ `MFA_LEGACY_FORMATS_READABLE=true` を一時的に渡し、全員が確認して書き直されたら外す。
-
-## 6. ロールバック
-
-- **初回導入**: 業務dataが無いため、アプリを停止し、DBAがschemaを削除して空で作り直せば導入前の状態へ戻る。artifactを差し替えて§3から再実行する。
-- **2回目以降のrelease**: Flyway Community版にundoは無い。§2.5のbackup（PITR）からDBを戻し、旧artifactを起動する。
-  - DBを戻さずに旧artifactだけを起動することはできない。DBが旧artifactより新しいと、起動時schema guardが「artifactに無いmigrationが適用済み」として起動を止める（意図した挙動）。
-  - 戻した DB には backup の時点の信号表（RB-QUIESCE）が残り、backup account の表単位の権限は DB の復元では戻らない。扱いと付け直しは `ops/backup/runbooks/restore-cutover.md` §4.6。
-  - **戻した DB の機能の開放の状態と画面の設定も復旧点の時点に戻る**ため、復元後の最初の app の起動は必ず `FEATURE_ENABLEMENT_ALLOWED=false` で全閉にし、CloudWatch Logs の `FEATURE_ENABLEMENT_EVENT` と照合して復旧点より後に閉じた機能・変えた設定を洗い出し、DB の上で全ての開放単位が `OPEN`・`OPEN_PENDING_RESTART` でないことと WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まっていることを確かめてから `true` に戻し、画面の設定を入れ直して、管理者が 1 件ずつ開き直す（`ops/backup/runbooks/restore-cutover.md` §4.7 の 1〜3。DB に書けていない間に戻すと、DB の値のまま、誰の操作も無しに開く）。
-  - 新旧artifactを同時に稼働させない（rolling禁止。`scheduler-claim-fence-plan.md` §10.1）。
-  - uploads（RB-W）: DB を PITR で戻すとき、uploads の pointer をどうするかは次のどちらかで、**未決定**（DBA・SRE の確認項）。(1) DB を戻した plan と同じ checkpoint から `ops/backup/uploads-cutover.sh stage` で版を作り、`ops/backup/runbooks/restore-cutover.md` §4.5.1 の順序で switch する。DB と pointer が一対になる。(2) uploads は戻さず今の版のまま起動する。この場合、戻した DB が参照しない file（戻した点より後に置かれた file）は孤児清掃が safety-hours の後に消し、戻した点より後に app が消した file を戻した DB が参照していれば、その file は無いままになる。決まるまでは、DB を戻す change の中で DBA・SRE がどちらにするかを決めて記録する。
-
-## 7. 参照
-
-- `.kiro/specs/production-launch/feature-switches.md`（機能の開放・機能スイッチ）
-- `.kiro/specs/scheduled-management-reporting/scheduler-claim-fence-plan.md` §10（drain・検出SQL）
-- `ops/backup/runbooks/`（backup・restore）
-- W1-B3 独立review（`FlywayProdFreshInstallMySqlTest` の前版と、本書の前提となった事実確認）
-
-## 8. 企業の運用の手順の素材（企業の手順書に書く事実）
-
-本節は、企業（配備する側）が自分の運用の手順書を書く時の素材である。system の動きの事実だけを書き、値・担当・頻度は企業が決める。system は、企業の手順書があることも、その内容も検査しない。
-
-**機能の開閉と設定**
-
-- 機能の開閉と設定の変更は、管理者 1 名が理由を書いて行い、全ての管理者へ通知される。心当たりの無い通知を受け取った時の連絡先と、閉じる判断をする人を決めておく（§5.6）。
-- 画面の設定（NF02 の公開範囲・NF06 の名単・NF07 の 3 つの値）の値は、app の log に出ない（NF07 は監査にも出ない）。復元の後に入れ直せるよう、変えた値を企業の記録に控えておく（NF07 の値は、個人情報の管理者だけが見られる場所に置く）。
-- 自動で閉じた機能（条件が外れた・評価できない状態が続いた・親を閉じた・総スイッチ）は、直しても自動では開かない。通知を受け取って、原因を直し、開き直す人を決めておく。NF07 の副入口（保全の開始・解除、保存期間の規則の登録）だけは、技術の条件が戻れば自動で使える。
 - 自動閉鎖を DB に書けない間（log の `errorCode=FEATURE_AUTO_CLOSE_PENDING`）に管理者が閉じて開き直すと、次の周期（既定 5 分以内）に古い理由で一度だけ閉じることがある（閉じる側に倒れる）。log が止まってから、もう一度開く。
 - 緊急の総スイッチ（`FEATURE_ENABLEMENT_ALLOWED=false`）は、開いている全ての機能を次の起動で閉じる。戻しても 1 件も自動では開かない。使う判断をする人と、戻す前の確認（§1.0 の 42）を決めておく。
 - backup からの復元の後は、機能の開閉と画面の設定が復旧点の値に戻る。復旧点より後に閉じた機能・変えた設定を log から洗い出し、入れ直す（`ops/backup/runbooks/restore-cutover.md` §4.7）。
-
-**外部システムとの接続（NF05）**
-
-- 開くのは次の再起動、閉じるのは即時。接続の内容（許可する送信元・送信先・証明書の保管庫・送る量と間隔等）を変えると、再起動が 2 回要る（§5.5.1）。値だけを変えて再起動すると自動で閉じる。
-- **版の更新で閉じることがある**: 新しい版で `batch-size` 等の既定の値か、接続の内容の指紋の正規形の版が変わると、更新の後の最初の起動で NF05 は自動で閉じる。更新の後に確認画面の内容を確かめて開き直し、もう一度再起動する。更新の計画に入れておく。
-- **証明書の保管庫（truststore）は固定の file を配る**: file を起動のたびに作る構成（PKCS12 は作るたびに byte 列が変わる）では、送信（outbound）の指紋が毎回変わり、開いたままにできない。
-- **証明書の保管庫を一時的に読めずに起動した場合**: 状態は「使えます」のまま、その起動の間だけ送信が止まる。履歴に `BOOT_UNVERIFIABLE` が残るだけで、**管理者への通知は無い**。次の起動で判定し直す。この起動は送信の停止として記録されるため（共用の barrier の行が OFF になる）、次の起動は隔離を経る。その間に積まれた未送信の配信は DLQ（`STARTUP_REVALIDATION_REQUIRED`）に移り、戻すには ops の手順の bulk replay（`ops/security/runbooks/integration-hub-public-api.md` §13.3）が要る。配備の後に、一覧の表示だけでなく、log の WARN と gauge `integration_hub_outbound_ready` が 1 であることを確かめる。
-- 起動の時に閉じていて、設定も古いままの process は、自分の設定で判定して全体を自動で閉じることがある（閉じる側に倒れる）。全停止の配備（P-3）では起きない。
-- backup の書込み静止の間、公開 API は 503 `BACKUP_QUIESCED` を返す。法人が未解決の業務の行があると NF05 は自動で閉じる（`LEGAL_ENTITY_UNRESOLVED`）。どちらも外部の相手へ前もって知らせる。
 
 **データの一括取込（NF06）**
 

@@ -1,6 +1,5 @@
 package com.ses.config;
 
-import com.ses.featureenablement.nf05.IntegrationHubEnablementBootResolver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -126,9 +125,8 @@ class ReleaseArtifactProfileGuardTest {
     }
 
     @Test
-    void 設定の読込みの後でNF05のDBの読取りより前に動く() {
-        assertThat(guard.getOrder()).isGreaterThan(ConfigDataEnvironmentPostProcessor.ORDER)
-                .isLessThan(IntegrationHubEnablementBootResolver.ORDER);
+    void 設定の読込みの後に動く() {
+        assertThat(guard.getOrder()).isGreaterThan(ConfigDataEnvironmentPostProcessor.ORDER);
     }
 
     /** 実際の起動の順序で止まる（{@code spring.factories} に登録されている）: context を作る前に失敗する。 */

@@ -39,8 +39,6 @@ public final class FeatureEnablementCatalog {
      * 開く操作では評価できない条件として 409）。
      */
     public static final String CODE_NF02_CALENDAR_UNVERIFIABLE = "calendar.companyWide.unverifiable";
-    /** NF05 outbound の barrier の OFF の記録（開放の遷移の前提）。評価器は {@code IntegrationHubEnablementConditions}（FE-D05）。 */
-    public static final String CODE_NF05_BARRIER_OFF = "barrier.offRecorded";
 
     /**
      * 手動の閉鎖の理由の区分（{@code closed_reason} に入る。system の理由（{@code PARENT_CLOSED}・{@code MASTER_SWITCH_CLOSED} 等）と
@@ -104,11 +102,11 @@ public final class FeatureEnablementCatalog {
     }
 
     /**
-     * 配備の設定の指紋を持つ開放単位か（NF05。開く操作が開放状態の行に残し、以後の評価が今の設定と照合する。確認画面に設定の内容を出し、
+     * 配備の設定の指紋を持つ開放単位か（今は無い。旧 NF05。開く操作が開放状態の行に残し、以後の評価が今の設定と照合する。確認画面に設定の内容を出し、
      * 「この内容で開く」の印を要する。ENT-FE-C2）。
      */
     public static boolean hasConfigFingerprint(Feature feature) {
-        return feature == Feature.NF05_INBOUND || feature == Feature.NF05_OUTBOUND;
+        return false;
     }
 
     /** 「評価できない類」の code か（design §4.2）。 */
@@ -155,28 +153,6 @@ public final class FeatureEnablementCatalog {
 
         // NF04（§6.7）。PWA_CONTEXT_SECRET は常時
         b.unit(Feature.NF04, false, false, false, List.of(), List.of("FS 4.4"));
-
-        // NF05 inbound（§6.8）。開くのは次の起動。評価器は IntegrationHubEnablementConditions（FE-D05。評価できない類の code は
-        // state=STATE_IO_ERROR・nf05.outbound.truststore.unverifiable・legalEntity.unverifiable）
-        List<KeyRequirement> nf05Keys = List.of(
-                new KeyRequirement("INTEGRATION_HUB_PUBLIC_ID_KEY", "integration.hub.public-api.public-id-key"),
-                new KeyRequirement("INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION", "integration.hub.crypto.current-key-version"),
-                new KeyRequirement("INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER",
-                        "integration.hub.crypto.credential-hash-pepper"));
-        b.unit(Feature.NF05_INBOUND, true, false, true, nf05Keys,
-                List.of("IntegrationHubProductionEnablementPolicy（credential・inbound・指紋の検査）",
-                        "IntegrationHubExternalApiProperties.validateBoundaries", "RB §1.0 の NF05", "FS 4.10"));
-
-        // NF05 outbound（§6.9）。barrier の OFF の記録は開放の遷移の前提
-        List<KeyRequirement> outboundKeys = new ArrayList<>(nf05Keys);
-        outboundKeys.add(new KeyRequirement("INTEGRATION_HUB_TRUSTSTORE_PATH",
-                "integration.hub.external-transport.truststore-path"));
-        outboundKeys.add(new KeyRequirement("INTEGRATION_HUB_TRUSTSTORE_PASSWORD",
-                "integration.hub.external-transport.truststore-password"));
-        b.unit(Feature.NF05_OUTBOUND, true, false, true, outboundKeys,
-                List.of("IntegrationHubProductionEnablementPolicy（credential・outbound・指紋の検査）",
-                        "IntegrationHubOutboundStartupBarrier", "RB §1.7 B「NF05 outbound の OFF の記録」", "FS 4.10"));
-        b.openTransition(Feature.NF05_OUTBOUND, CODE_NF05_BARRIER_OFF);
 
         // NF06（§6.10）。評価器は ImportCenterEnablementConditions（FE-B02）
         b.unit(Feature.NF06, false, false, true,

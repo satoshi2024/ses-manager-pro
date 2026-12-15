@@ -269,21 +269,6 @@ class AdminGuideTest {
                 .contains("開いた後、受信と同じく 7.1 の 1 と 3 で起動し直します");
     }
 
-    /** 外部への送信の 2 つの時: 開くのは次の起動、閉じるのはすぐ（AWS の手順書と手引きが同じことを言う）。 */
-    @Test
-    void 次の起動で効く機能は閉じるのがすぐだと両方の手順書に書く() throws Exception {
-        List<String> restart = new ArrayList<>();
-        for (UnitDefinition unit : FeatureEnablementCatalog.standard().units()) {
-            if (unit.restartRequired()) {
-                restart.add(unit.feature().name());
-            }
-        }
-        assertThat(restart).as("次の起動で効く機能").containsExactly("NF05_INBOUND", "NF05_OUTBOUND");
-        assertThat(section(Files.readString(GUIDE), "### 6.4 ", "### 6.5 ")).contains("閉じるのは、すぐ効きます");
-        String aws = section(Files.readString(AWS_README), "### 7.6 ", "### 7.7 ");
-        assertThat(aws).contains("開くのは app の次の起動で効き、閉じるのはすぐ効きます").doesNotContain("開く・閉じるは、app の次の起動で効きます");
-    }
-
     /** 4.1 の IdP に登録する値は、OIDC の client の登録（code）と同じ。PKCE（S256）を常に送り、二段階認証の値の既定も同じ。 */
     @Test
     void シングルサインオンの章はIdPに登録する値とPKCEと二段階認証の値をcodeと同じに書く() throws Exception {

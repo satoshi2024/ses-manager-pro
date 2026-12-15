@@ -273,22 +273,6 @@ class ProductionTaskDefinitionTemplateTest {
                 .doesNotContain("keeps them closed after it goes back to true");
     }
 
-    /**
-     * NF05 の配備の tenant（deploy-runbook §1.0「起動は止めないが運用で設定するもの」・SRE-10）: 初回の起動から全ての起動で同じ値を設定する。
-     * 無くても app は起動するため、雛形に置き、照合（ps1）が必須にする。secret ではなく、単一 tenant の配備では {@code OIDC_TENANT_ID} と
-     * 同じ値にする。placeholder の無い値で、{@code integration.hub.topology.bound-tenant-id} に束縛される。
-     */
-    @Test
-    void 雛形はNF05の配備のtenantをenvironmentに持つ() throws IOException {
-        JsonNode app = appContainer();
-
-        assertThat(environment(app, "INTEGRATION_HUB_BOUND_TENANT_ID")).isEqualTo("default")
-                .isEqualTo(environment(app, "OIDC_TENANT_ID"));
-        assertThat(names(app.path("secrets"))).doesNotContain("INTEGRATION_HUB_BOUND_TENANT_ID");
-        assertThat(Files.readString(Path.of("src/main/resources/application.yml"), StandardCharsets.UTF_8))
-                .contains("bound-tenant-id: ${INTEGRATION_HUB_BOUND_TENANT_ID:}");
-    }
-
     /** MFA assurance の許可値は任意の項目（既定で足りる時は置かない）ため、雛形には置かない。secret にも置かない。 */
     @Test
     void 雛形はMFA_assuranceの許可値を持たない() throws IOException {
@@ -356,8 +340,8 @@ class ProductionTaskDefinitionTemplateTest {
                 "entryPoint", "management", "UPLOAD_BASE_PATH", "/app/uploads/current", "BACKUP_QUIESCE_ENABLED",
                 "BACKUP_QUIESCE_DISABLED_TICKET", "BACKUP_QUIESCE_STARTUP_WAIT_MAX", "SHUTDOWN_TIMEOUT", "APPBACKUPQUIESCE",
                 "app.backupquiesce", "FEATURE_ENABLEMENT_ALLOWED", "APPFEATUREENABLEMENT", "FEATUREENABLEMENT",
-                "app.featureenablement", "app.features", "app.importcenter", "INTEGRATION_HUB_BOUND_TENANT_ID",
-                "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID", "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR",
+                "app.featureenablement", "app.features", "app.importcenter",
+                "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR",
                 "PERSISTENT_SESSION_ENABLED", "MFA_CURRENT_KEY_VERSION", "MFA_KEYRING_V2", "MFA_KEYRING_V3", "LOGIN_MODE",
                 "EMERGENCY_ACCESS_EXPIRES_AT", "EMERGENCY_ACCESS_TICKET", "OIDCENABLED", "LOCALLOGINENABLED", "OIDCTENANTID",
                 "AI_PROVIDER", "AI_API_URL", "AI_ALLOWED_HOST", "AI_MODEL")) {
@@ -367,7 +351,7 @@ class ProductionTaskDefinitionTemplateTest {
                 .doesNotContain("feature switches must stay unset for the initial bootstrap start");
         // 多要素を意味しない許可値の一覧は app の起動時検査（ProductionSecurityConfigurationValidator）と揃える
         assertThat(validator).contains("$nonMultiFactorAmr = @('pwd', 'pin', 'kba', 'user', 'rba', 'geo', 'wia')")
-                .contains("$nonMultiFactorAcr = @('0')").contains("'integrationhubboundtenantid'")
+                .contains("$nonMultiFactorAcr = @('0')")
                 .contains("'oidcacceptedmfaamr'").contains("'oidcacceptedmfaacr'");
         // ENT-AUTH-A: 永続 session の無効化の禁止と、MFA の輪番の鍵を secret として扱うこと
         assertThat(validator).contains("'PERSISTENT_SESSION_ENABLED' = 'false'")

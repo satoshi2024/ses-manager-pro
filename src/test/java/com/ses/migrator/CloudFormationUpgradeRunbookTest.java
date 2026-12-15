@@ -512,13 +512,12 @@ class CloudFormationUpgradeRunbookTest {
         try (var reader = Files.newBufferedReader(Path.of("src", "main", "resources", "messages.properties"), StandardCharsets.UTF_8)) {
             messages.load(reader);
         }
-        String inbound = messages.getProperty("featureEnablement.unitName.NF05_INBOUND");
-        String outbound = messages.getProperty("featureEnablement.unitName.NF05_OUTBOUND");
+        String inbound = "外部システムからの参照・受信";
+        String outbound = "外部システムへの送信";
         String stop = section(text(), "## 5.");
         assertThat(stop).contains("「" + inbound + "」を\n   閉じます", "**「" + outbound + "」は閉じません。**");
         String sources = mainSources();
-        assertThat(sources).contains("public int drainUnsentAfterDefinitiveClosure()", "last_error_code='STARTUP_REVALIDATION_REQUIRED'",
-                "class IntegrationHubWebhookDeliveryScheduler", "class ManagementReportScheduler", "class AccountingIntegrationWorker");
+        assertThat(sources).contains("class ManagementReportScheduler", "class AccountingIntegrationWorker");
         String sends = section(text(), "### 14.1");
         assertThat(sends).contains("| 通知の外への転送（社内の chat。", "| mail（請求書の送付・提案の mail など） |", "| 定期の管理の報告（使う時） |",
                 "| " + outbound + "（使う時） |", "| " + inbound + "（使う時） |", "| freee（使う時） |");

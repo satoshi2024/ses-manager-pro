@@ -1736,8 +1736,6 @@ Resources:
               Value: !Ref LoginMode
             - Name: OIDC_TENANT_ID
               Value: !FindInMap [Deployment, Fixed, TenantId]
-            - Name: INTEGRATION_HUB_BOUND_TENANT_ID
-              Value: !FindInMap [Deployment, Fixed, TenantId]
             # ---- login の方式の設定（OIDC の時だけ。LOCAL の時は 1 つも渡さない） ----
             - !If
               - LoginByOidc

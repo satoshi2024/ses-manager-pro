@@ -11,7 +11,7 @@ import java.util.Arrays;
  * 曖昧な表記も受け付けるため使わない。IPv4は10進4組（先頭0なし）、IPv6は {@code ::} 省略とIPv4埋込みを含む表記
  * （zone ID・角括弧・空白なし）だけを受け付ける。IPv4-mapped IPv6（{@code ::ffff:a.b.c.d}）はIPv4として扱う。
  *
- * <p>規則はNF-05の {@code ExternalApiCidrMatcher} と同じ。範囲指定は {@code a.b.c.d/n}・{@code x::/n} のCIDRに加え、
+ * <p>範囲指定は {@code a.b.c.d/n}・{@code x::/n} のCIDRに加え、
  * 単一IP（全長prefixとして扱う）も受け付ける。
  */
 public final class IpCidrMatcher {

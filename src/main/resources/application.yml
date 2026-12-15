@@ -655,59 +655,6 @@ compliance:
       # （正しい名前は deploy-runbook §1.0 の23〜25）。
       #
 
-# ===== NF-05 Integration Hub F1 secret envelope =====
-# deployment secret storeからのみ注入する。未設定時に開発用secretへfallbackしない。
-integration:
-  hub:
-    # NF-05 F2はdefault-off。値を省略せず、起動validatorでfail-closedにする。
-    # inbound（public-api）とoutbound（external-transport）は独立に開放する（Q-12）。
-    # productionでは、画面「機能の開放」で接続の内容を確かめて開いた時の指紋と配備の設定が一致する間だけ開く。
-    public-api:
-      enabled: false
-      # outbound payloadのbindingにも使うため、どちらかの方向を開けるときに必須。
-      public-id-key: ${INTEGRATION_HUB_PUBLIC_ID_KEY:}
-      cursor-ttl-seconds: 300
-      read-snapshot-purge-batch-size: 32
-      read-snapshot-purge-fixed-delay-ms: 60000
-      # retention/nonce purgeは両方向で共用する。
-      retention-purge-batch-size: 100
-      retention-purge-fixed-delay-ms: 60000
-      # inbound webhook処理のlease。outboundのlease-secondsとは独立。
-      inbound-lease-seconds: 60
-      # 有効時に未認証rejectを監査tableへ書く1分あたりの上限（node単位）。超過分はmetricだけに残す。
-      unauthenticated-audit-max-per-minute: 60
-      approval:
-        allowed-client-cidrs: []
-    external-transport:
-      enabled: false
-      batch-size: 32
-      lease-seconds: 60
-      fixed-delay-ms: 1000
-      connect-timeout-ms: 3000
-      read-timeout-ms: 3000
-      dns-timeout-ms: 2000
-      truststore-path: ${INTEGRATION_HUB_TRUSTSTORE_PATH:}
-      truststore-password: ${INTEGRATION_HUB_TRUSTSTORE_PASSWORD:}
-      truststore-type: PKCS12
-      approval:
-        allowed-destinations: []
-    provider:
-      mode: MOCK
-    security:
-      trusted-proxies: []
-      # trusted proxyが送信元を追記するheader。ALB（xff_header_processing.mode=append）はX_FORWARDED_FOR。
-      forwarded-header: X_FORWARDED_FOR
-      allowed-loopback-ports: []
-    topology:
-      mode: DEDICATED_DATABASE
-      bound-tenant-id: ${INTEGRATION_HUB_BOUND_TENANT_ID:}
-    crypto:
-      current-key-version: ${INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION:}
-      keys: {}
-      # credential secretの保存用HMACのpepper（32 byte、=無しのbase64url。暗号鍵と別の値）。N5-P3-2。
-      # 未設定ではcredentialを発行できない（fail closed）。prodのNF05有効時は起動時にも検査する。
-      credential-hash-pepper: ${INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER:}
-
 # ===== NF07 プライバシー（保持・DSAR）。production-bridge-phased-plan.md §5.1 =====
 # 既定OFF。真偽値として解釈できない値（例: ture）は起動失敗になる（app.features.* と同じ扱い）。
 # privacy.retention.enabled は機能スイッチ Feature.NF07_RETENTION の設定値でもある（app.features.* に別名は作らない）。

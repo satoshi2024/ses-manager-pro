@@ -284,8 +284,6 @@ public class SecurityConfig {
                     "/api/system-configs/**",
                     "/audit-log/**",
                     "/api/audit-logs/**",
-                    "/integration-hub/**",
-                    "/api/integration-hub/**",
                     "/api/autocomplete/users",
                     "/api/customer-success/health/snapshots",
                     "/api/customer-success/health/snapshots/**",
