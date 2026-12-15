@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org">
+<html th:lang="${#locale.toLanguageTag()}" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>請求書印刷</title>
+    <title th:text="#{invoice.print.title}">請求書印刷</title>
     <style>
         body { font-family: sans-serif; padding: 20px; }
         .invoice-box { max-width: 800px; margin: auto; padding: 30px; border: 1px solid #eee; box-shadow: 0 0 10px rgba(0, 0, 0, 0.15); font-size: 16px; line-height: 24px; color: #555; }
@@ -24,14 +24,35 @@
 </head>
 <body>
     <div class="no-print text-center" style="margin-bottom: 20px;">
-        <button onclick="window.print()" style="padding: 10px 20px; font-size: 16px;">印刷</button>
-        <a th:href="@{'/api/invoices/' + ${invoiceId} + '/pdf'}" target="_blank" style="padding: 10px 20px; font-size: 16px; display: inline-block; margin-left: 10px; background: #0d6efd; color: #fff; text-decoration: none; border-radius: 4px;">PDFダウンロード</a>
+        <button onclick="window.print()" style="padding: 10px 20px; font-size: 16px;" th:text="#{common.btn.print}">印刷</button>
+        <a th:href="@{'/api/invoices/' + ${invoiceId} + '/pdf'}" target="_blank" style="padding: 10px 20px; font-size: 16px; display: inline-block; margin-left: 10px; background: #0d6efd; color: #fff; text-decoration: none; border-radius: 4px;" th:text="#{invoice.print.pdfDownload}">PDFダウンロード</a>
     </div>
 
     <div class="invoice-box" id="invoiceContent">
         <!-- JSで内容を描画 -->
     </div>
 
+    <!-- 共通レイアウト外の印刷画面のため /js/i18n.js は読まず、使う文言だけ
+         サーバ側でロケール解決して渡す（#669）。日本語の既定値は従来の帳票表記のまま。 -->
+    <script th:inline="javascript">
+        window.INVOICE_PRINT_LOCALE = [[${#locale.toLanguageTag()}]];
+        window.INVOICE_PRINT_MESSAGES = {
+            documentTitle: [[#{invoice.print.documentTitle}]],
+            invoiceNumber: [[#{invoice.table.invoiceNumber}]],
+            issueDate: [[#{invoice.table.issueDate}]],
+            billingMonth: [[#{invoice.table.month}]],
+            dueDate: [[#{invoice.print.dueDate}]],
+            customerLine: [[#{invoice.print.customerLine}]],
+            registrationNumber: [[#{invoice.print.registrationNumber}]],
+            description: [[#{invoice.print.description}]],
+            amount: [[#{invoice.table.amount}]],
+            taxableSubtotal: [[#{invoice.print.taxableSubtotal}]],
+            taxWithRate: [[#{invoice.print.taxWithRate}]],
+            total: [[#{invoice.table.total}]],
+            bankInfo: [[#{invoice.print.bankInfo}]],
+            loadFailed: [[#{invoice.print.loadFailed}]]
+        };
+    </script>
     <script>
         const invoiceId = /*[[${invoiceId}]]*/ [[${invoiceId}]];
         
@@ -43,8 +64,13 @@
                         const data = res.data;
                         renderInvoice(data);
                     } else {
-                        alert(res.message);
+                        document.getElementById('invoiceContent').textContent =
+                            res.message || window.INVOICE_PRINT_MESSAGES.loadFailed;
                     }
+                })
+                .catch(() => {
+                    document.getElementById('invoiceContent').textContent =
+                        window.INVOICE_PRINT_MESSAGES.loadFailed;
                 });
         });
 
@@ -53,15 +79,25 @@
             return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         }
 
+        // {0} だけを持つ印刷文言の差し込み。置換文字列中の $ を解釈させない。
+        function printMessage(template, value) {
+            return String(template).replace('{0}', () => String(value));
+        }
+
         function renderInvoice(data) {
+            const labels = window.INVOICE_PRINT_MESSAGES;
+            const locale = window.INVOICE_PRINT_LOCALE || 'ja';
             const date = new Date();
-            const today = `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+            // 日本語は従来の帳票どおり年月日、その他はロケールの日付表記にする（#669）。
+            const today = locale.startsWith('ja')
+                ? `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+                : new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric' }).format(date);
             const taxPct = data.taxRatePercent || '10';
 
             // 発行者(自社)情報: 登録番号は未設定なら行ごと非表示
             const issuerName = data.companyName || '';
             const regLine = data.companyRegistrationNumber
-                ? `登録番号: ${esc(data.companyRegistrationNumber)}<br>` : '';
+                ? `${esc(labels.registrationNumber)}: ${esc(data.companyRegistrationNumber)}<br>` : '';
             const addrLine = data.companyAddress ? `${esc(data.companyAddress)}<br>` : '';
 
             let itemsHtml = '';
@@ -83,13 +119,13 @@
                             <table>
                                 <tr>
                                     <td class="title">
-                                        <h2>請求書</h2>
+                                        <h2>${esc(labels.documentTitle)}</h2>
                                     </td>
                                     <td class="text-right">
-                                        請求書番号: ${esc(data.invoiceNo)}<br>
-                                        発行日: ${data.issuedDate || today}<br>
-                                        対象月: ${esc(data.billingMonth) || ''}<br>
-                                        ${data.dueDate ? 'お支払期限: ' + esc(data.dueDate) + '<br>' : ''}
+                                        ${esc(labels.invoiceNumber)}: ${esc(data.invoiceNo)}<br>
+                                        ${esc(labels.issueDate)}: ${esc(data.issuedDate || today)}<br>
+                                        ${esc(labels.billingMonth)}: ${esc(data.billingMonth) || ''}<br>
+                                        ${data.dueDate ? esc(labels.dueDate) + ': ' + esc(data.dueDate) + '<br>' : ''}
                                     </td>
                                 </tr>
                             </table>
@@ -100,7 +136,7 @@
                             <table>
                                 <tr>
                                     <td>
-                                        ${data.customer ? esc(data.customer.companyName) : ''} 御中<br>
+                                        ${data.customer ? printMessage(esc(labels.customerLine), esc(data.customer.companyName)) : ''}<br>
                                     </td>
                                     <td class="text-right">
                                         ${esc(issuerName)}<br>
@@ -114,24 +150,24 @@
                 </table>
                 <table>
                     <tr class="heading">
-                        <td>摘要</td>
-                        <td class="text-right">金額</td>
+                        <td>${esc(labels.description)}</td>
+                        <td class="text-right">${esc(labels.amount)}</td>
                     </tr>
                     ${itemsHtml}
                     <tr class="total">
-                        <td class="text-right">${taxPct}%対象 小計:</td>
+                        <td class="text-right">${printMessage(esc(labels.taxableSubtotal), esc(taxPct))}:</td>
                         <td class="text-right">￥${data.subtotal.toLocaleString()}</td>
                     </tr>
                     <tr class="total">
-                        <td class="text-right">消費税(${taxPct}%):</td>
+                        <td class="text-right">${printMessage(esc(labels.taxWithRate), esc(taxPct))}:</td>
                         <td class="text-right">￥${data.tax.toLocaleString()}</td>
                     </tr>
                     <tr class="total">
-                        <td class="text-right">合計:</td>
+                        <td class="text-right">${esc(labels.total)}:</td>
                         <td class="text-right">￥${data.total.toLocaleString()}</td>
                     </tr>
                 </table>
-                ${data.companyBankInfo ? `<div style="margin-top: 40px;"><strong>振込先:</strong><br><span>${esc(data.companyBankInfo).replace(/\n/g, '<br>')}</span></div>` : ''}
+                ${data.companyBankInfo ? `<div style="margin-top: 40px;"><strong>${esc(labels.bankInfo)}:</strong><br><span>${esc(data.companyBankInfo).replace(/\n/g, '<br>')}</span></div>` : ''}
             `;
             document.getElementById('invoiceContent').innerHTML = html;
         }

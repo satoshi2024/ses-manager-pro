@@ -116,7 +116,7 @@
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('asset-management')}">
                     <a th:href="@{/asset/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${#strings.startsWith(currentUri, '/asset') ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-laptop me-2"></i>
-                        <span>資産・アカウント管理</span>
+                        <span th:text="#{menu.asset.management}">資産・アカウント管理</span>
                     </a>
                 </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('certification-learning-skill-gap')}">

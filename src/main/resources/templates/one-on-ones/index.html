@@ -17,7 +17,7 @@
             <form id="searchForm" class="row g-3 align-items-end">
                 <div class="col-md-4">
                     <label for="searchEngineerName" class="form-label text-muted small" th:text="#{oneOnOne.engineerName}">要員名</label>
-                    <input type="text" class="form-control bg-dark border-secondary text-light" id="searchEngineerName" placeholder="要員名で検索...">
+                    <input type="text" class="form-control bg-dark border-secondary text-light" id="searchEngineerName" th:placeholder="#{oneOnOne.searchPlaceholder}" placeholder="要員名で検索...">
                 </div>
                 <div class="col-md-3">
                     <label for="searchStatus" class="form-label text-muted small" th:text="#{oneOnOne.status}">状態</label>

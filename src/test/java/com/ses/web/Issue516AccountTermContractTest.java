@@ -24,7 +24,9 @@ class Issue516AccountTermContractTest {
             "portalAdmin.logs.targetType.BP_BANK_ACCOUNT",
             // #569/#571 で追加した BP 会社画面の振込先口座（銀行口座タブ・口座追加・口座種別/番号/名義の入力エラー）
             "bpCompany.bank.", "bpCompany.btn.addBank", "bpCompany.msg.bankRegistered",
-            "bpCompany.tab.bank", "error.bpCompany.bankAccount.");
+            "bpCompany.tab.bank", "error.bpCompany.bankAccount.",
+            // #667 で追加した承認対象の BP 振込先口座（銀行口座を指す）
+            "approval.targetType.BP_BANK_ACCOUNT");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {

@@ -116,6 +116,54 @@ class NotificationServiceImplTest {
         }
     }
 
+    /** #537/#680: 差戻し等の承認通知も申請種別を表示名で出し、管理レポート通知に内部用語を出さない。 */
+    @Test
+    void 承認の各通知と管理レポート通知は表示名で出る() {
+        org.springframework.context.support.ResourceBundleMessageSource messages =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        messages.setBasename("messages");
+        messages.setDefaultEncoding("UTF-8");
+        messages.setFallbackToSystemLocale(false);
+        messages.setUseCodeAsDefaultMessage(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(notificationService, "messageSource", messages);
+        java.util.Locale previous = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+        try {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+            assertEquals("承認申請 AR-1（経費申請）が差し戻されました（ステップ 1）",
+                    recentMessage("[\"notification.msg.APPROVAL_RETURNED.withType\",\"AR-1\",\"1\",\"expense.request\"]"));
+            assertEquals("承認申請 AR-1（請求書の取消）が承認されました（ステップ 2）",
+                    recentMessage("[\"notification.msg.APPROVAL_APPROVED.withType\",\"AR-1\",\"2\",\"invoice.void\"]"));
+            assertEquals("承認申請 AR-1（月次締めの確定）が却下されました（ステップ 1）",
+                    recentMessage("[\"notification.msg.APPROVAL_REJECTED.withType\",\"AR-1\",\"1\",\"closing.confirm\"]"));
+            assertTrue(recentMessage(
+                    "[\"notification.msg.APPROVAL_CONFLICT.withType\",\"AR-1\",\"1\",\"contract.status\"]")
+                    .contains("契約のステータス変更"));
+            assertTrue(recentMessage(
+                    "[\"notification.msg.APPROVAL_STEP_APPROVED.withType\",\"AR-1\",\"1\",\"leave.request\"]")
+                    .contains("休暇申請"));
+            assertEquals("承認申請 AR-1（見積の提出）のステップ 1がSLA超過しました（期限 2026-12-16T09:00）",
+                    recentMessage("[\"notification.msg.APPROVAL_SLA_ESCALATED.withType\",\"AR-1\",\"1\","
+                            + "\"2026-12-16T09:00\",\"quotation.submit\"]"));
+            // 種別を持たない保存済みの旧通知もそのまま読める
+            assertEquals("承認申請 AR-0 が差し戻されました（step 1）",
+                    recentMessage("[\"notification.msg.APPROVAL_RETURNED\",\"AR-0\",\"1\"]"));
+            // #680: 新しいkey形式も、保存済みの旧文言も、内部用語なしで出る
+            assertEquals("月次管理レポートを確認できます（ダウンロード時に再認証が必要です）。",
+                    recentMessage("[\"notification.msg.MANAGEMENT_REPORT\"]"));
+            assertEquals("月次管理レポートを確認できます（ダウンロード時に再認証が必要です）。",
+                    recentMessage("snapshotを確認できます（ダウンロード時に再認証が必要です）。"));
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+            String english = recentMessage(
+                    "[\"notification.msg.APPROVAL_RETURNED.withType\",\"AR-1\",\"1\",\"expense.request\"]");
+            assertTrue(english.contains("Expense request"), english);
+            assertFalse(english.contains("expense.request"), english);
+            assertFalse(recentMessage("snapshotを確認できます（ダウンロード時に再認証が必要です）。")
+                    .contains("snapshot"));
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(previous);
+        }
+    }
+
     private String recentMessage(String storedMessage) {
         NotificationDto dto = new NotificationDto();
         dto.setId(1L);

@@ -240,6 +240,44 @@ class WorkRecordServiceImplTest {
         assertThat(record.getAccountingDimensionFrozen()).isEqualTo(1);
     }
 
+    @Test
+    void 連携の無い要員の過去月は要員会計履歴の帰属で凍結する() {
+        // #681: 以前はアカウント連携しか見ず、連携の無い要員がNULLで凍結された
+        WorkRecord record = new WorkRecord();
+        record.setId(79L);
+        record.setContractId(90L);
+        record.setWorkMonth(java.time.YearMonth.now().minusMonths(2).toString());
+        record.setStatus("提出済");
+        Contract contract = new Contract();
+        contract.setId(90L);
+        contract.setEngineerId(99L);
+        com.ses.entity.Engineer engineer = new com.ses.entity.Engineer();
+        engineer.setId(99L);
+        engineer.setOrganizationId(2002L); // 現在の所属（過去月へ使わない）
+        com.ses.entity.EngineerAccountingHistory history = new com.ses.entity.EngineerAccountingHistory();
+        history.setEngineerId(99L);
+        history.setOrganizationId(1001L);
+        history.setOrganizationHistoryStatus("KNOWN");
+        history.setCostCenterId(55L);
+
+        ReflectionTestUtils.setField(workRecordService, "engineerMapper", engineerMapper);
+        ReflectionTestUtils.setField(workRecordService, "engineerAccountingHistoryMapper",
+                engineerAccountingHistoryMapper);
+        when(workRecordMapper.selectById(79L)).thenReturn(record);
+        when(workRecordMapper.selectByIdForUpdate(79L)).thenReturn(record);
+        when(contractMapper.selectByIdForUpdate(90L)).thenReturn(contract);
+        when(engineerMapper.selectById(99L)).thenReturn(engineer);
+        when(engineerAccountingHistoryMapper.selectAt(eq(99L), any(LocalDate.class))).thenReturn(history);
+        when(workRecordMapper.update(isNull(), any())).thenReturn(1);
+        when(workRecordMapper.selectEmploymentTypeByContractId(90L)).thenReturn(null);
+
+        workRecordService.approve(79L);
+
+        assertThat(record.getOrganizationId()).isEqualTo(1001L);
+        assertThat(record.getCostCenterId()).isEqualTo(55L);
+        assertThat(record.getAccountingDimensionFrozen()).isEqualTo(1);
+    }
+
     /**
      * 精算計算が正しく行われること
      */

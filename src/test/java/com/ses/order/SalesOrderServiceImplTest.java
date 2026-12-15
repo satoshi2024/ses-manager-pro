@@ -306,6 +306,7 @@ class SalesOrderServiceImplTest {
         quotation.setEngineerId(20L);
         quotation.setProjectId(30L);
         quotation.setUnitPrice(new BigDecimal("600000"));
+        quotation.setStatus("受注"); // #670: 注文生成元は受注済み見積だけ
         when(quotationMapper.selectByIdForUpdate(99L)).thenReturn(quotation);
 
         SalesOrder winner = new SalesOrder();

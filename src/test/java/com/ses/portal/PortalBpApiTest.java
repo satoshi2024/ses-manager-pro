@@ -426,7 +426,7 @@ class PortalBpApiTest extends PortalTestSupport {
 
         // 正常PDF（モック）→ 登録成功・一覧に出る・download可能
         MockMultipartFile pdf = new MockMultipartFile("file", "invoice.pdf",
-                "application/pdf", "%PDF-1.4 test invoice".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                "application/pdf", "%PDF-1.4 test invoice\n%%EOF".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         mockMvc.perform(multipart("/api/portal/bp/payments/" + paymentId + "/submissions")
                         .file(pdf)
                         .cookie(csrf.cookie()).cookie(session)
@@ -436,6 +436,23 @@ class PortalBpApiTest extends PortalTestSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].downloadable").value(true));
+
+        // #692: PDF以外・偽装PDFはサーバーで400拒否（拡張子・Content-Type・実体の組）
+        for (MockMultipartFile bad : java.util.List.of(
+                new MockMultipartFile("file", "test_invalid.txt", "text/plain",
+                        "not a pdf".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                new MockMultipartFile("file", "fake.pdf", "application/pdf",
+                        "not a pdf".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                new MockMultipartFile("file", "invoice.pdf", "text/plain",
+                        "%PDF-1.4 x\n%%EOF".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                new MockMultipartFile("file", "invoice.txt", "application/pdf",
+                        "%PDF-1.4 x\n%%EOF".getBytes(java.nio.charset.StandardCharsets.UTF_8)))) {
+            mockMvc.perform(multipart("/api/portal/bp/payments/" + paymentId + "/submissions")
+                            .file(bad)
+                            .cookie(csrf.cookie()).cookie(session)
+                            .header("X-XSRF-TOKEN-PORTAL", csrf.headerValue()))
+                    .andExpect(status().isBadRequest());
+        }
 
         // 感染ファイル（EICAR）→ scan fail-closedで拒否（R4.4）
         MockMultipartFile eicar = new MockMultipartFile("file", "malware.pdf",

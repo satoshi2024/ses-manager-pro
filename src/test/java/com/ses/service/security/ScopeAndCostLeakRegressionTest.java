@@ -153,9 +153,11 @@ class ScopeAndCostLeakRegressionTest {
         SysUser inScope = new SysUser();
         inScope.setId(1L);
         inScope.setRealName("範囲内営業");
+        inScope.setRole("営業");
         SysUser other = new SysUser();
         other.setId(2L);
         other.setRealName("他部門営業");
+        other.setRole("営業");
         when(sysUserService.list(any(Wrapper.class))).thenReturn(List.of(inScope, other));
         Contract contract = new Contract();
         contract.setId(10L);
@@ -181,6 +183,53 @@ class ScopeAndCostLeakRegressionTest {
         captor.getValue().getTargetSql(); // SQL 生成時にパラメータが詰まる
         assertTrue(captor.getValue().getParamNameValuePairs().containsValue(10L));
         verify(engineerSalesMapper, never()).countActivePrimaryGroupBySalesUser();
+    }
+
+    @Test
+    void 営業成績のscope時は提案した管理者を営業担当者行にしない() {
+        com.ses.service.SysUserService sysUserService = mock(com.ses.service.SysUserService.class);
+        com.ses.mapper.ContractMapper contractMapper = mock(com.ses.mapper.ContractMapper.class);
+        com.ses.mapper.ProposalMapper proposalMapper = mock(com.ses.mapper.ProposalMapper.class);
+        com.ses.mapper.WorkRecordMapper workRecordMapper = mock(com.ses.mapper.WorkRecordMapper.class);
+        com.ses.mapper.EngineerSalesMapper engineerSalesMapper = mock(com.ses.mapper.EngineerSalesMapper.class);
+        com.ses.mapper.SysUserMapper sysUserMapper = mock(com.ses.mapper.SysUserMapper.class);
+        com.ses.service.billing.MonthlyRevenueCalcService revenue =
+                mock(com.ses.service.billing.MonthlyRevenueCalcService.class);
+        com.ses.service.SystemConfigService config = mock(com.ses.service.SystemConfigService.class);
+        var service = new com.ses.service.impl.SalesPerformanceServiceImpl(sysUserService, config,
+                contractMapper, proposalMapper, workRecordMapper, engineerSalesMapper, sysUserMapper, revenue);
+        injectScope(service, scopedManager(Set.of(10L), Set.of(11L), Set.of()));
+
+        SysUser sales = new SysUser();
+        sales.setId(1L);
+        sales.setRealName("範囲内営業");
+        sales.setRole("営業");
+        SysUser admin = new SysUser();
+        admin.setId(2L);
+        admin.setRealName("日常管理者1");
+        admin.setRole("管理者");
+        when(sysUserService.list(any(Wrapper.class))).thenReturn(List.of(sales));
+        Contract contract = new Contract();
+        contract.setId(10L);
+        contract.setSalesUserId(1L);
+        contract.setStatus("稼動中");
+        when(contractMapper.selectListForTenant(any(), eq("default"))).thenReturn(List.of(contract));
+        when(sysUserMapper.selectByIdsIncludingDeleted(any())).thenReturn(List.of(sales, admin));
+        when(engineerSalesMapper.countActivePrimaryGroupBySalesUserScoped(anyList())).thenReturn(List.of());
+        com.ses.entity.Proposal byAdmin = new com.ses.entity.Proposal();
+        byAdmin.setProposedBy(2L);
+        byAdmin.setStatus(com.ses.common.constant.StatusConstants.PROPOSAL_CONTRACTED);
+        when(proposalMapper.selectList(any())).thenReturn(List.of(byAdmin));
+        when(workRecordMapper.selectConfirmedByWorkMonthsAndContractIdsForTenant(any(), any(), any()))
+                .thenReturn(List.of());
+        when(revenue.resolveContractAmountBatch(any(), any(), any())).thenReturn(Map.of());
+        lenient().when(config.getString(any(), any())).thenAnswer(i -> i.getArgument(1));
+        lenient().when(config.getDecimal(any(), any())).thenAnswer(i -> i.getArgument(1));
+
+        var result = service.calculateMonthlyPerformance("2026-12");
+
+        assertEquals(1, result.size(), "管理者アカウントの行を混在させない（#682）");
+        assertEquals(1L, result.get(0).getSalesUserId());
     }
 
     @Test

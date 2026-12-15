@@ -296,4 +296,40 @@ class SalesOrderQuotationContractIntegrationTest {
                 () -> orderService.updateFromRequest(own.getId(), orderRequest(other, null)));
         assertTrue(swap.getMessage().contains("error.order.quotationCustomerMismatch"), swap.getMessage());
     }
+
+    @Test
+    @DisplayName("#670 下書き・提出済・失注・期限切れの見積は注文に紐付けできず、保持中の注文編集は止めない")
+    void unusableQuotationRejected() {
+        for (String status : List.of("下書き", "提出済", "失注")) {
+            Quotation q = newQuotation("F2" + status, new BigDecimal("600000"), null, null);
+            jdbcTemplate.update("UPDATE t_quotation SET status = ? WHERE id = ?", status, q.getId());
+            BusinessException e = assertThrows(BusinessException.class,
+                    () -> orderService.createFromRequest(orderRequest(customerId, q.getId())), status);
+            assertEquals(409, e.getCode());
+            assertTrue(e.getMessage().contains("error.order.quotationNotAccepted"), e.getMessage());
+            assertThrows(BusinessException.class, () -> orderService.createDraftFromQuotation(q.getId()), status);
+        }
+        Quotation expired = newQuotation("F2期限切れ", new BigDecimal("600000"), null, null);
+        jdbcTemplate.update("UPDATE t_quotation SET valid_until = ? WHERE id = ?",
+                LocalDate.now().minusDays(1), expired.getId());
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> orderService.createFromRequest(orderRequest(customerId, expired.getId())));
+        assertTrue(e.getMessage().contains("error.order.quotationExpired"), e.getMessage());
+        // 更新で期限切れ見積へ付け替えることもできない
+        SalesOrder plain = orderService.createFromRequest(orderRequest(customerId, null));
+        assertThrows(BusinessException.class,
+                () -> orderService.updateFromRequest(plain.getId(), orderRequest(customerId, expired.getId())));
+
+        // 有効な受注見積で作った注文は、後から期限が過ぎても見積を変えない編集は通る
+        Quotation ok = newQuotation("F2有効", new BigDecimal("600000"), null, null);
+        jdbcTemplate.update("UPDATE t_quotation SET valid_until = ? WHERE id = ?",
+                LocalDate.now().plusMonths(1), ok.getId());
+        SalesOrder order = orderService.createFromRequest(orderRequest(customerId, ok.getId()));
+        jdbcTemplate.update("UPDATE t_quotation SET valid_until = ? WHERE id = ?",
+                LocalDate.now().minusDays(1), ok.getId());
+        assertEquals(ok.getId(),
+                orderService.updateFromRequest(order.getId(), orderRequest(customerId, null)).getQuotationId());
+        // 冪等な見積→注文draftも既存注文を返す
+        assertEquals(order.getId(), orderService.createDraftFromQuotation(ok.getId()).getId());
+    }
 }

@@ -264,9 +264,10 @@ class DigitalInvoiceApiControllerTest {
                 .andExpect(status().isNotFound());
         mockMvc.perform(get("/api/digital-invoices/" + foreignInvoice.getId() + "/status-history"))
                 .andExpect(status().isNotFound());
+        // #668: 未翻訳キーを直返しせず、BusinessException経由で404＋翻訳済み文言
         mockMvc.perform(post("/api/digital-invoices/" + foreignDigital.getId() + "/cancel").with(csrf()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.message", is("error.invoice.notFound")));
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message", not(containsString("error.invoice"))));
         mockMvc.perform(get("/api/digital-invoices/" + foreignDigital.getId() + "/xml"))
                 .andExpect(status().isNotFound());
 
@@ -291,8 +292,8 @@ class DigitalInvoiceApiControllerTest {
                     .when(deliveryDispatcher).dispatch(anyLong(), anyLong(), anyString());
 
             mockMvc.perform(post("/api/digital-invoices/dispatch/" + inv.getId()).with(csrf()))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.message", is("error.invoice.dispatchFailed")))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.message", not(containsString("error.invoice"))))
                     .andExpect(jsonPath("$.message", not(containsString("secret"))));
 
             for (ch.qos.logback.classic.spi.ILoggingEvent event : appender.list) {
@@ -344,8 +345,8 @@ class DigitalInvoiceApiControllerTest {
             doThrow(new RuntimeException(SECRET)).when(digitalInvoiceService).cancelInvoice(di.getId());
 
             mockMvc.perform(post("/api/digital-invoices/" + di.getId() + "/cancel").with(csrf()))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.message", is("error.invoice.cancelFailed")))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.message", not(containsString("error.invoice"))))
                     .andExpect(jsonPath("$.message", not(containsString("secret"))));
 
             for (ch.qos.logback.classic.spi.ILoggingEvent event : appender.list) {
