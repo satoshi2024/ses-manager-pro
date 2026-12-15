@@ -11,5 +11,7 @@ public record ApprovalResponsibilityView(
         String userName,
         LocalDate validFrom,
         LocalDate validTo,
-        Integer activeFlag) {
+        Integer activeFlag,
+        /** 組織名（#531。組織IDではなく名称で表示する。全社・解決不能はnull）。 */
+        String organizationName) {
 }

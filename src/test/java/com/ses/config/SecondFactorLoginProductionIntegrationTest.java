@@ -1732,7 +1732,7 @@ class SecondFactorLoginProductionIntegrationTest {
         // 関わる人のどちらが冷却の間でも止まる（申請者が冷却の間・承認者が冷却の間）
         sensitiveActorPolicy.requireSettled(userId(BREAK_GLASS));
         assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("設定コードで"));
-        assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("管理者の口座が変更されました"));
+        assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("管理者のアカウントが変更されました"));
         CLOCK.advance(Duration.ofHours(24).plusSeconds(1));
         sensitiveActorPolicy.requireSettled(userId(SALES));
     }
@@ -1807,7 +1807,7 @@ class SecondFactorLoginProductionIntegrationTest {
                         assertThat(event.get("REASON")).isEqualTo("初期の登録");
                         assertThat(String.valueOf(event.get("BOOTSTRAP"))).as("初回の bootstrap は冷却に数えない").isEqualTo("1");
                     });
-            assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("あなたの口座が管理者に変更されました"));
+            assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("あなたのアカウントが管理者に変更されました"));
             // 対照: 管理者でない利用者の登記は、この記録の対象ではない
             assertThat(status(json(post("/api/identity-providers/" + provider + "/external-identities"),
                     "{\"userId\":" + userId(SALES) + ",\"subject\":\"sub-ent-auth-e2-sales\"}"), admin)).isEqualTo(200);
@@ -2367,7 +2367,7 @@ class SecondFactorLoginProductionIntegrationTest {
         doAnswer(call -> BOOTSTRAP_ADMIN.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
                 ? call.callRealMethod() : LOCAL_USER).when(requirementPolicy).requirementFor(any());
         assertThat(page("/user/list", admin)).doesNotContain("id=\"user-password-required\"").contains("id=\"user-password-create-hint\"")
-                .contains("口座の安全");
+                .contains("アカウントの安全");
         assertThat(status(json(post("/api/users"), body), admin)).as("password が無くても作れる").isEqualTo(200);
         reset(requirementPolicy);
 

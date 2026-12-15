@@ -2,12 +2,10 @@ package com.ses.service.impl;
 
 import com.ses.common.exception.BusinessException;
 import com.ses.dto.closing.MonthlyClosingSummaryDto;
-import com.ses.dto.closing.MonthlyClosingWorkRecordDto;
 import com.ses.dto.invoice.InvoiceBalanceDto;
 import com.ses.dto.invoice.UnbilledWorkRecordDto;
 import com.ses.entity.MonthlyClosing;
 import com.ses.entity.SysUser;
-import com.ses.entity.WorkRecord;
 import com.ses.mapper.BpPaymentMapper;
 import com.ses.mapper.InvoiceMapper;
 import com.ses.mapper.MonthlyClosingMapper;
@@ -132,8 +130,8 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
                 .toList());
 
         // (b) 未確定実績
-        dto.setUnconfirmedRecords(workRecordMapper.selectUnconfirmedByWorkMonthForTenant(month, tenantId)
-                .stream().map(this::toPublicWorkRecord).toList());
+        dto.setUnconfirmedRecords(
+                workRecordMapper.selectUnconfirmedDetailByWorkMonthForTenant(month, tenantId));
 
         // (c) 確定済み未請求（全顧客）
         List<UnbilledWorkRecordDto> items = invoiceMapper.selectUnbilledWorkRecordsAll(month, tenantId);
@@ -228,20 +226,6 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
             }
         }
         return dto;
-    }
-
-    /** 未確定勤怠は画面で必要な項目だけを公開し、永続化entityの監査項目を隠す。 */
-    private MonthlyClosingWorkRecordDto toPublicWorkRecord(WorkRecord source) {
-        MonthlyClosingWorkRecordDto target = new MonthlyClosingWorkRecordDto();
-        target.setWorkRecordId(source.getId());
-        target.setContractId(source.getContractId());
-        target.setWorkMonth(source.getWorkMonth());
-        target.setActualHours(source.getActualHours());
-        target.setStatus(source.getStatus());
-        target.setRemarks(source.getRemarks());
-        target.setRejectComment(source.getRejectComment());
-        target.setVersion(source.getVersion());
-        return target;
     }
 
     @Transactional(rollbackFor = Exception.class)

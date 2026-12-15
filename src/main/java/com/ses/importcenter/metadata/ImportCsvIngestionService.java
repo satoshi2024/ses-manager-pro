@@ -88,6 +88,15 @@ public class ImportCsvIngestionService {
         this.totalBudget = Objects.requireNonNull(totalBudget, "totalBudget");
     }
 
+    /**
+     * 法定文書台帳に出す取込CSV原本のタイトル（#533）。台帳の一覧で見分けられるよう取込元を含める。
+     * 取込ジョブはこの時点では未採番のため、ジョブ番号は文書の業務リンク（取込ジョブ #ID）で示す。
+     * raw ingressは元のファイル名を受け取らないため、版のファイル名は固定名のままとする。
+     */
+    static String importSourceTitle(ImportUploadSource source) {
+        return "取込センターCSV原本（" + source.sourceCode() + "）";
+    }
+
     public ImportUploadJobDetail upload(ImportRawUploadHeaders headers, InputStreamSupplier bodySupplier) {
         ImportIngressDeadline deadline = ImportIngressDeadline.start(nanoClock, totalBudget);
         if (headers == null || headers.sourceCode() == null || headers.encoding() == null || bodySupplier == null) {
@@ -145,7 +154,7 @@ public class ImportCsvIngestionService {
 
             DocumentRegisterRequest documentRequest = DocumentRegisterRequest.builder()
                     .tenantId(before.tenantId()).legalEntityId(before.legalEntityId())
-                    .documentType("IMPORT").title("CSV import")
+                    .documentType("IMPORT").title(importSourceTitle(source))
                     .direction("INCOMING").sourceType("RECEIVED")
                     .originalName("upload.csv").contentType("text/csv")
                     .createdBy(before.actorUserId()).build();

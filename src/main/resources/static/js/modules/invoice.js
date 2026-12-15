@@ -49,7 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const billingMonth = document.querySelector('#generateForm [name="billingMonth"]').value;
 
         if (!customerId || !billingMonth) {
-            alert(SES.i18n.t('invoice.alert.inputRequired'));
+            SES.toast.error(SES.i18n.t('invoice.alert.inputRequired'));
             return;
         }
 
@@ -60,11 +60,11 @@ document.addEventListener('DOMContentLoaded', () => {
             body: JSON.stringify({ customerId, billingMonth })
         }).then(res => res.json()).then(data => {
             if (data.code === 200) {
-                alert(SES.i18n.t('invoice.alert.generateSuccess'));
+                SES.toast.success(SES.i18n.t('invoice.alert.generateSuccess'));
                 bootstrap.Modal.getInstance(document.getElementById('generateModal')).hide();
                 loadInvoices();
             } else {
-                alert(data.message || SES.i18n.t('invoice.alert.generateFail'));
+                SES.toast.error(data.message || SES.i18n.t('invoice.alert.generateFail'));
             }
         }).finally(() => { btn.disabled = false; });
     });
@@ -165,8 +165,8 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                     ${dueCell}
                     <td class="text-nowrap">${inv.paidDate || ''}</td>
                     <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1"><a href="/invoice/${inv.id}/print" target="_blank" class="btn btn-sm btn-outline-secondary text-nowrap">${SES.escapeHtml(SES.i18n.t('common.btn.print'))}</a>
-                        ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">請求書送付</button>` : ''}
-                        ${['送付済', '一部入金', '入金済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="viewDigitalInvoiceStatus(${inv.id})">送信状況</button><button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
+                        ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.send', '請求書送付'))}</button>` : ''}
+                        ${['送付済', '一部入金', '入金済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="viewDigitalInvoiceStatus(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.status', '送信状況'))}</button><button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
                         ${overdue && ['送付済', '一部入金'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
                         ${['未送付', '送付済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
                     </div></td>
@@ -203,25 +203,40 @@ function loadInvoices(page = window.invoiceCurrentPage) {
 }
 
 function updateInvoiceStatus(id, status, requireDate = false) {
-    let paidDate = null;
-    if (requireDate) {
-        paidDate = prompt(SES.i18n.t('invoice.prompt.paidDate'), getLocalDateString());
-        if (!paidDate) return;
-    } else {
-        if (!confirm(SES.i18n.t('invoice.confirm.changeStatus', { status: SES.i18n.t('invoice.status.' + status, status) }))) return;
-    }
-
-    fetch(`/api/invoices/${id}/status`, {
-        method: 'PUT',
-        headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
-        body: JSON.stringify({ status, paidDate })
-    }).then(res => res.json()).then(data => {
-        if (data.code === 200) {
-            SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
-            loadInvoices();
-        } else {
-            alert(data.message);
-        }
+    // 標準の prompt / confirm はページ全体を止めるため、画面内の他の確認と同じ SweetAlert2 で尋ねる（#530）
+    const ask = requireDate
+        ? Swal.fire({
+            title: SES.i18n.t('invoice.prompt.paidDate'),
+            input: 'date',
+            inputValue: getLocalDateString(),
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel')
+        })
+        : Swal.fire({
+            title: SES.i18n.t('common.title.confirm'),
+            text: SES.i18n.t('invoice.confirm.changeStatus', { status: SES.i18n.t('invoice.status.' + status, status) }),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel')
+        });
+    ask.then(result => {
+        if (!result.isConfirmed) return;
+        const paidDate = requireDate ? result.value : null;
+        if (requireDate && !paidDate) return;
+        fetch(`/api/invoices/${id}/status`, {
+            method: 'PUT',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+            body: JSON.stringify({ status, paidDate })
+        }).then(res => res.json()).then(data => {
+            if (data.code === 200) {
+                SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
+                loadInvoices();
+            } else {
+                SES.toast.error(data.message);
+            }
+        });
     });
 }
 
@@ -240,18 +255,10 @@ function voidInvoice(id, invoiceNo) {
                 headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header())
             }).then(res => res.json()).then(data => {
                 if (data.code === 200) {
-                    if (window.SES && SES.toast) {
-                        SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
-                    } else {
-                        alert(SES.i18n.t('invoice.toast.voidSuccess'));
-                    }
+                    SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
                     loadInvoices();
                 } else {
-                    if (window.SES && SES.toast) {
-                        SES.toast.error(data.message);
-                    } else {
-                        alert(data.message);
-                    }
+                    SES.toast.error(data.message);
                 }
             });
         }
@@ -355,7 +362,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const bpCompanyIdRaw = form.querySelector('[name="bpCompanyId"]').value;
             const bpCompanyId = bpCompanyIdRaw ? Number(bpCompanyIdRaw) : null;
             if (!bpCompanyId) {
-                alert(SES.i18n.t('error.bpPayment.bpCompanyRequired',
+                SES.toast.error(SES.i18n.t('error.bpPayment.bpCompanyRequired',
                     '支払先はBP会社IDで指定してください（会社名の自由入力は廃止されています）'));
                 return;
             }
@@ -363,13 +370,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const amount = Number(amountRaw);
             if (!amountRaw || !Number.isFinite(amount) || amount <= 0
                     || amount > 999999999999 || !Number.isInteger(amount)) {
-                alert(SES.i18n.t('error.bpPayment.amountInvalid',
+                SES.toast.error(SES.i18n.t('error.bpPayment.amountInvalid',
                     '金額は1円以上999,999,999,999円以下の整数で入力してください'));
                 return;
             }
             const remarks = form.querySelector('[name="remarks"]').value;
             if (remarks.length > 500) {
-                alert(SES.i18n.t('error.bpPayment.remarksTooLong', '備考は500文字以内で入力してください'));
+                SES.toast.error(SES.i18n.t('error.bpPayment.remarksTooLong', '備考は500文字以内で入力してください'));
                 return;
             }
             const data = {
@@ -390,7 +397,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     bootstrap.Modal.getInstance(document.getElementById('bpPaymentLayerModal')).hide();
                     loadBpPayments();
                 } else {
-                    alert(resData.message || 'Error occurred');
+                    SES.toast.error(resData.message || SES.i18n.t('common.msg.saveFail', '保存に失敗しました'));
                 }
             });
         });
@@ -507,7 +514,8 @@ function submitPayment() {
     const paidDate = document.querySelector('#paymentForm [name="paidDate"]').value;
     const remarks = document.querySelector('#paymentForm [name="remarks"]').value;
     if (!amount || amount <= 0 || !paidDate) {
-        alert(SES.i18n.t('invoice.alert.inputRequired', '入力してください'));
+        // 生成モーダル用の「顧客IDと対象月」ではなく、入金の入力項目を示す（#530）
+        SES.toast.error(SES.i18n.t('invoice.payment.inputRequired', '入金額（0より大きい金額）と入金日を入力してください'));
         return;
     }
     if (btnPay) btnPay.disabled = true;
@@ -523,7 +531,7 @@ function submitPayment() {
             loadPayments();
             loadInvoices();
         } else {
-            alert(data.message);
+            SES.toast.error(data.message);
         }
     }).finally(() => { if (btnPay) btnPay.disabled = false; });
 }
@@ -553,7 +561,7 @@ function deletePayment(paymentId) {
                     });
                 }
             } else {
-                alert(data.message);
+                SES.toast.error(data.message);
             }
         });
     });
@@ -718,6 +726,12 @@ function submitReminder() {
     const templateId = document.getElementById('reminderTemplate').value;
     if (!templateId) return;
 
+    // 送信中はボタンを無効化して二重督促を防ぎ、成功・失敗どちらでも finally で戻す。
+    const submitButton = document.getElementById('btnSubmitReminder');
+    if (submitButton && submitButton.disabled) return;
+    if (submitButton) submitButton.disabled = true;
+    const reenableSubmitButton = () => { if (submitButton) submitButton.disabled = false; };
+
     if (isBulkReminder) {
         fetch('/api/invoices/reminders', {
             method: 'POST',
@@ -744,9 +758,9 @@ function submitReminder() {
                 document.getElementById('bulkFailedCount').textContent = counts.failed;
                 new bootstrap.Modal(document.getElementById('bulkReminderResultModal')).show();
             } else {
-                alert(data.message);
+                SES.toast.error(data.message);
             }
-        });
+        }).finally(reenableSubmitButton);
         return;
     }
 
@@ -759,17 +773,15 @@ function submitReminder() {
         if (data.code === 200) {
             bootstrap.Modal.getInstance(document.getElementById('reminderModal')).hide();
             if (data.data && data.data.status === 'FAILED') {
-                if (window.SES && SES.toast) SES.toast.error('メール送信に失敗しました');
-                else alert('メール送信に失敗しました');
+                SES.toast.error(SES.i18n.t('invoice.reminder.sendFailed', 'メール送信に失敗しました'));
             } else {
                 // 送信は非同期のため、成功の応答は送信の受付（QUEUED / DRY_RUN）で送信の完了ではない（RB-POSTLAUNCH E-1）
-                if (window.SES && SES.toast) SES.toast.success(SES.i18n.t('invoice.reminder.sent', '督促メールの送信を受け付けました。送信結果は督促履歴で確認できます'));
-                else alert(SES.i18n.t('invoice.reminder.sent', '督促メールの送信を受け付けました。送信結果は督促履歴で確認できます'));
+                SES.toast.success(SES.i18n.t('invoice.reminder.sent', '督促メールの送信を受け付けました。送信結果は督促履歴で確認できます'));
             }
         } else {
-            alert(data.message);
+            SES.toast.error(data.message);
         }
-    });
+    }).finally(reenableSubmitButton);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -786,7 +798,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btnBulk.addEventListener('click', () => {
             const checkedCbs = document.querySelectorAll('.invoice-select:checked');
             if (checkedCbs.length === 0) {
-                alert(SES.i18n.t('invoice.alert.selectRequired', '請求書を選択してください'));
+                SES.toast.error(SES.i18n.t('invoice.alert.selectRequired', '請求書を選択してください'));
                 return;
             }
             selectedInvoiceIds = Array.from(checkedCbs).map(cb => Number(cb.value));
@@ -876,32 +888,32 @@ function loadGenerateCustomerOptions() {
 function openDigitalInvoiceModal(invoiceId) {
     SES.api.get(`/api/digital-invoices/preview/${encodeURIComponent(invoiceId)}`).then(data => {
         if (data.alreadySent) {
-            Swal.fire({ icon: 'warning', title: '警告', text: data.reason || 'すでに送付済みです。', ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
+            Swal.fire({ icon: 'warning', title: SES.i18n.t('invoice.digital.warning', '警告'), text: data.reason || SES.i18n.t('invoice.digital.alreadySent', 'すでに送付済みです。'), ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
             return;
         }
 
-        let html = `<p>顧客の送付設定: <strong>${SES.escapeHtml(data.deliveryPreference || '-')}</strong></p>`;
+        let html = `<p>${SES.escapeHtml(SES.i18n.t('invoice.digital.deliveryPreference', '顧客の送付設定'))}: <strong>${SES.escapeHtml(data.deliveryPreference || '-')}</strong></p>`;
 
         if (data.deliveryPreference === 'PEPPOL') {
             if (data.peppolStatus === 'VERIFIED') {
-                html += '<p class="text-success"><i class="bi bi-check-circle"></i> Peppol Participant IDは検証済みです。Peppolネットワーク経由でデジタルインボイスを送信します。</p>';
+                html += `<p class="text-success"><i class="bi bi-check-circle"></i> ${SES.escapeHtml(SES.i18n.t('invoice.digital.peppolVerified', 'Peppol Participant IDは検証済みです。Peppolネットワーク経由でデジタルインボイスを送信します。'))}</p>`;
             } else {
-                const reason = data.reasonKey ? SES.i18n.t(data.reasonKey, data.reason) : (data.reason || 'Peppol Participant IDが未検証です。');
+                const reason = data.reasonKey ? SES.i18n.t(data.reasonKey, data.reason) : (data.reason || SES.i18n.t('invoice.digital.peppolUnverified', 'Peppol Participant IDが未検証です。'));
                 html += `<p class="text-danger"><i class="bi bi-x-circle"></i> ${SES.escapeHtml(reason)}</p>`;
             }
         } else if (data.deliveryPreference === 'EMAIL') {
-            html += '<p class="text-info"><i class="bi bi-envelope"></i> メールにPDFを添付して送信します。</p>';
+            html += `<p class="text-info"><i class="bi bi-envelope"></i> ${SES.escapeHtml(SES.i18n.t('invoice.digital.emailPdf', 'メールにPDFを添付して送信します。'))}</p>`;
         } else {
-            html += '<p class="text-warning"><i class="bi bi-file-pdf"></i> 手動で送付済みにマークします。（自動送信は行われません）</p>';
+            html += `<p class="text-warning"><i class="bi bi-file-pdf"></i> ${SES.escapeHtml(SES.i18n.t('invoice.digital.manual', '手動で送付済みにマークします。（自動送信は行われません）'))}</p>`;
         }
 
         Swal.fire({
-            title: '請求書送付',
+            title: SES.i18n.t('invoice.digital.send', '請求書送付'),
             html: html,
             icon: 'info',
             showCancelButton: true,
-            confirmButtonText: '送付する',
-            cancelButtonText: 'キャンセル',
+            confirmButtonText: SES.i18n.t('invoice.digital.sendButton', '送付する'),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
             showConfirmButton: data.canSend,
             ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
         }).then((result) => {
@@ -911,33 +923,33 @@ function openDigitalInvoiceModal(invoiceId) {
         });
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || '請求書送付情報の取得に失敗しました。');
+        SES.toast.error(error.message || SES.i18n.t('invoice.digital.previewFailed', '請求書送付情報の取得に失敗しました。'));
     });
 }
 
 function dispatchDigitalInvoice(invoiceId) {
     SES.api.post(`/api/digital-invoices/dispatch/${encodeURIComponent(invoiceId)}?specVersion=1.1.3`).then(() => {
-        SES.toast.success('請求書の送付処理を開始しました。');
+        SES.toast.success(SES.i18n.t('invoice.digital.dispatchStarted', '請求書の送付処理を開始しました。'));
         return updateInvoiceSentStatus(invoiceId).then(() => loadInvoices());
     }).catch(error => {
         // 送信受付に失敗したら「送付済」へ進めず、理由を画面に出す（#410）
         console.error(error);
-        SES.toast.error(error.message || '請求書の送付処理に失敗しました。');
+        SES.toast.error(error.message || SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。'));
     });
 }
 
 function viewDigitalInvoiceStatus(invoiceId) {
     SES.api.get(`/api/digital-invoices/${encodeURIComponent(invoiceId)}/status-history`).then(data => {
         if (!data.digitalInvoiceId) {
-            Swal.fire({ icon: 'info', title: '送信状況', text: 'デジタルインボイスとしての送信履歴はありません。（PDF/手動等）', ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
+            Swal.fire({ icon: 'info', title: SES.i18n.t('invoice.digital.status', '送信状況'), text: SES.i18n.t('invoice.digital.noHistory', 'デジタルインボイスとしての送信履歴はありません。（PDF/手動等）'), ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
             return;
         }
 
         let html = '<div class="text-start">';
-        html += `<p>現在のステータス: <strong>${SES.escapeHtml(data.status || '-')}</strong></p>`;
+        html += `<p>${SES.escapeHtml(SES.i18n.t('invoice.digital.currentStatus', '現在のステータス'))}: <strong>${SES.escapeHtml(data.status || '-')}</strong></p>`;
 
         if (data.events && data.events.length > 0) {
-            html += '<table class="table table-sm table-theme"><thead><tr><th>日時</th><th>ステータス</th></tr></thead><tbody>';
+            html += `<table class="table table-sm table-theme"><thead><tr><th>${SES.escapeHtml(SES.i18n.t('invoice.digital.eventAt', '日時'))}</th><th>${SES.escapeHtml(SES.i18n.t('invoice.digital.eventStatus', 'ステータス'))}</th></tr></thead><tbody>`;
             data.events.forEach(ev => {
                 html += `<tr><td>${SES.escapeHtml(ev.eventAt || '-')}</td><td>${SES.escapeHtml(ev.eventType || '-')}</td></tr>`;
             });
@@ -946,20 +958,20 @@ function viewDigitalInvoiceStatus(invoiceId) {
 
         const xmlUrl = data.canViewXml ? toSafeInvoiceUrl(data.xmlUrl) : null;
         if (xmlUrl) {
-            html += `<div class="mt-3"><a href="${SES.escapeHtml(xmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info"><i class="bi bi-file-code"></i> XMLデータをダウンロード</a></div>`;
+            html += `<div class="mt-3"><a href="${SES.escapeHtml(xmlUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info"><i class="bi bi-file-code"></i>${SES.escapeHtml(SES.i18n.t('invoice.digital.downloadXml', 'XMLデータをダウンロード'))}</a></div>`;
         }
 
         html += '</div>';
 
         Swal.fire({
-            title: 'デジタルインボイス送信状況',
+            title: SES.i18n.t('invoice.digital.statusTitle', 'デジタルインボイス送信状況'),
             html: html,
             width: 600,
             ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
         });
     }).catch(error => {
         console.error(error);
-        console.error(error.message || '送信状況の取得に失敗しました。');
+        console.error(error.message || SES.i18n.t('invoice.digital.statusFailed', '送信状況の取得に失敗しました。'));
     });
 }
 

@@ -3,6 +3,8 @@ const vm = require('vm');
 const assert = require('assert');
 
 const elements = new Map();
+// 表示言語の辞書（後半で英語bundleを読み込み、?lang=en の表示を確かめる）
+let MESSAGES = {};
 function el(selector) {
   if (!elements.has(selector)) {
     const e = {
@@ -18,7 +20,8 @@ function el(selector) {
       text: function (v) { if (v === undefined) return e.textValue; e.textValue = String(v); return e; },
       prop: function (name, v) { if (name === 'disabled') e.disabled = v; return e; },
       attr: function (name) { return e.attrs[name]; },
-      val: function () { return ''; }
+      valValue: '',
+      val: function (v) { if (v === undefined) return e.valValue; e.valValue = String(v); return e; }
     };
     elements.set(selector, e);
   }
@@ -81,7 +84,9 @@ const sandbox = {
     i18n: {
       t: function (key, ...args) {
         const fallback = String(args[args.length - 1]);
-        return fallback.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
+        const params = Array.isArray(args[0]) ? args[0] : args;
+        const base = Object.prototype.hasOwnProperty.call(MESSAGES, key) ? MESSAGES[key] : fallback;
+        return base.replace(/\{(\d+)\}/g, (_, i) => String(params[Number(i)]));
       }
     },
     csrf: { header: () => ({}) }
@@ -120,5 +125,53 @@ assert(el('#runResult').htmlValue.includes('受信者: ユーザーID 2'), '受�
 assert(el('#runResult').htmlValue.includes('取消'), '取消ボタンが表示されること');
 assert(el('#report-schedule-list').htmlValue.includes('停止'), '停止ボタンが表示されること');
 assert(el('#report-schedule-list').htmlValue.includes('有効化'), '有効化ボタンが表示されること');
+
+// #551: ?lang=en でレポート内容の値の項目名・日時・生成結果に内部キーやISO日時が出ないこと
+MESSAGES = {};
+fs.readFileSync('src/main/resources/messages_en.properties', 'utf8').split(/\r?\n/).forEach(line => {
+  if (!line || line.startsWith('#')) return;
+  const idx = line.indexOf('=');
+  if (idx > 0) MESSAGES[line.slice(0, idx).trim()] = line.slice(idx + 1);
+});
+sandbox.renderReportSections([{
+  sectionKey: 'gross-profit', sectionStatus: 'SUCCEEDED', factType: '実績', confirmation: '速報',
+  dataAsOfAt: '2026-12-14T12:03:15.625013222', freshnessStatus: 'FRESH', snapshotHash: 'abcdef0123456789',
+  valueJson: '{"month":"2026-10","grossProfit":1200,"isActual":true,"monthlyForecasts":[{"yearMonth":"2026-11","benchCount":2}]}'
+}]);
+const sectionHtml = el('#report-section-table').htmlValue;
+for (const raw of ['>month<', '>grossProfit<', '>isActual<', 'yearMonth', 'benchCount', 'T12:03']) {
+  assert(!sectionHtml.includes(raw), 'レポート内容に内部キー・ISO日時が出ないこと: ' + raw + ' / ' + sectionHtml);
+}
+assert(sectionHtml.includes('Gross profit'), '値の項目名が英語で表示されること: ' + sectionHtml);
+// #552: 分類（実績/予測・確定/速報）も表示言語で出す
+assert(sectionHtml.includes('Actual / Preliminary'), '分類が英語で表示されること: ' + sectionHtml);
+assert(!sectionHtml.includes('実績') && !sectionHtml.includes('速報'), '分類に日本語が残らないこと: ' + sectionHtml);
+assert(sectionHtml.includes('2026-12-14 12:03'), 'データ基準日時が読める形で表示されること: ' + sectionHtml);
+
+getResponses['/api/management-reports/schedules'].data[0].nextRunAt = '2027-01-01T09:00:00';
+getResponses['/api/management-reports/schedules'].data[0].lastRunAt = '2026-12-01T09:00:00.123';
+sandbox.loadReportSchedules();
+const scheduleHtml = el('#report-schedule-list').htmlValue;
+assert(scheduleHtml.includes('2027-01-01 09:00') && scheduleHtml.includes('2026-12-01 09:00'),
+  '次回実行・直近の実行が読める形で表示されること: ' + scheduleHtml);
+assert(!scheduleHtml.includes('T09:00'), '定期実行にISO日時が出ないこと: ' + scheduleHtml);
+
+// #551: 生成直後の結果表示に SUCCEEDED・run=・dataAsOf= 等の内部表記やISO日時が出ないこと
+el('#report-version').val('11');
+el('#report-period').val('2026-10');
+$.ajax = function (opts) {
+  if (opts.url.endsWith('/recipient-preview')) {
+    opts.success({ code: 200, data: { previewHash: 'h', recipients: [{ scopeDecision: 'ALLOW' }] } });
+  } else if (opts.url === '/api/management-reports/runs') {
+    opts.success({ code: 200, data: { run: { id: 919036, status: 'SUCCEEDED', periodFrom: '2026-10-01', periodTo: '2026-10-31',
+      cutoffKind: 'GENERATED_AT', timezoneId: 'Asia/Tokyo', dataAsOfAt: '2026-12-14T12:03:15.625013222' }, sections: [] } });
+  }
+};
+sandbox.generateReport({ preventDefault: () => {} });
+const runHtml = el('#runResult').htmlValue;
+for (const raw of ['>SUCCEEDED<', 'run=', 'period=', 'cutoff=', 'timezone=', 'dataAsOf=', 'T12:03']) {
+  assert(!runHtml.includes(raw), '生成結果に内部表記が出ないこと: ' + raw + ' / ' + runHtml);
+}
+assert(runHtml.includes('919036') && runHtml.includes('2026-12-14 12:03'), '生成結果の番号と日時が表示されること: ' + runHtml);
 
 console.log('ok');

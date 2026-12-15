@@ -137,7 +137,9 @@ public class LeadServiceImpl implements LeadService {
     public List<Lead> duplicateCandidates(String companyName, String contactEmail, String contactPhone, Long excludeId) {
         QueryWrapper<Lead> query = new QueryWrapper<>();
         String companyKey = normalizeSearchKey(companyName, true);
-        String emailKey = normalizeSearchKey(contactEmail, false);
+        String emailKey = CrmNormalize.emailKey(contactEmail);
+        // #538 以前に保存されたleadは email キーから記号を除去しているため、旧キーでも拾ってから実アドレスで絞り込む。
+        String legacyEmailKey = normalizeSearchKey(contactEmail, false);
         String phoneKey = normalizeSearchKey(contactPhone, false);
         if (companyKey == null && emailKey == null && phoneKey == null) return List.of();
         query.and(w -> {
@@ -148,7 +150,11 @@ public class LeadServiceImpl implements LeadService {
             }
             if (emailKey != null) {
                 if (hasPrevious) w.or();
-                w.eq("contact_email_normalized", emailKey);
+                if (legacyEmailKey != null && !legacyEmailKey.equals(emailKey)) {
+                    w.in("contact_email_normalized", emailKey, legacyEmailKey);
+                } else {
+                    w.eq("contact_email_normalized", emailKey);
+                }
                 hasPrevious = true;
             }
             if (phoneKey != null) {
@@ -158,7 +164,20 @@ public class LeadServiceImpl implements LeadService {
         });
         if (excludeId != null) query.ne("id", excludeId);
         applyCrmScope(query);
-        return leadMapper.selectList(query.orderByDesc("id").last("LIMIT 20"));
+        if (emailKey == null) {
+            return leadMapper.selectList(query.orderByDesc("id").last("LIMIT 20"));
+        }
+        // 旧キー（記号除去）で拾われた別アドレスの行が LIMIT 20 を先に埋めると、
+        // 実アドレスが一致する真の重複が候補から押し出される。取得上限を広げてから
+        // 実アドレスで絞り込み、最後に 20 件へ切り詰める。
+        List<Lead> candidates = leadMapper.selectList(query.orderByDesc("id").last("LIMIT 100"));
+        // email だけで拾われた候補は、実アドレスを現行規則で比べて別アドレス（記号違い）を除く。
+        return candidates.stream()
+                .filter(lead -> (companyKey != null && companyKey.equals(lead.getCompanyNameNormalized()))
+                        || (phoneKey != null && phoneKey.equals(lead.getContactPhoneNormalized()))
+                        || emailKey.equals(CrmNormalize.emailKey(lead.getContactEmail())))
+                .limit(20)
+                .toList();
     }
 
     private String normalizeSearchKey(String value, boolean company) {
@@ -167,7 +186,7 @@ public class LeadServiceImpl implements LeadService {
 
     private void applySearchKeys(Lead lead) {
         lead.setCompanyNameNormalized(normalizeSearchKey(lead.getCompanyName(), true));
-        lead.setContactEmailNormalized(normalizeSearchKey(lead.getContactEmail(), false));
+        lead.setContactEmailNormalized(CrmNormalize.emailKey(lead.getContactEmail()));
         lead.setContactPhoneNormalized(normalizeSearchKey(lead.getContactPhone(), false));
     }
 

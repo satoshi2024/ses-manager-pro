@@ -1,6 +1,15 @@
 // 月次締めチェックリスト（monthly-closing-checklist / P3）
 let closingSummary = null;
 
+// 実績・検収の状態はDBに日本語値で保存されるため、表示時に既存の表示名キーで翻訳する（#597）。
+// 未知の値はそのまま出し、状態を黙って消さない。
+function workRecordStatusLabel(status) {
+    return status ? SES.i18n.t('workRecord.status.' + status, status) : '';
+}
+function acceptanceStatusLabel(status) {
+    return status ? SES.i18n.t('acceptance.status.' + status, status) : '';
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     // 既定=前月
     const now = new Date();
@@ -94,12 +103,15 @@ function showClosingDetail(key) {
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.action')];
         rows = s.unenteredWork.map(r => [r.contractNo, r.engineerName, r.projectName, `<a href="/work-record?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openWorkRecord'))}</a>`]);
     } else if (key === 'closing.item.unconfirmed') {
-        headers = [h('closing.detail.contractId'), h('closing.detail.status'), h('closing.detail.hours'), h('closing.detail.action')];
-        rows = s.unconfirmedRecords.map(r => [r.contractId, r.status, r.actualHours, `<a href="/work-record?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openWorkRecord'))}</a>`]);
+        headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.status'), h('closing.detail.hours'), h('closing.detail.action')];
+        rows = s.unconfirmedRecords.map(r => [r.contractNo, r.engineerName, r.projectName, workRecordStatusLabel(r.status), r.actualHours, `<a href="/work-record?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openWorkRecord'))}</a>`]);
     } else if (key === 'closing.item.unbilled') {
         headers = [h('closing.detail.customerEngineer'), h('closing.detail.project'), h('closing.detail.amount'), h('closing.detail.action')];
         let html = `<h5>${SES.escapeHtml(SES.i18n.t(key))}</h5>`;
-        s.unbilledConfirmed.forEach(g => {
+        if (!s.unbilledConfirmed || s.unbilledConfirmed.length === 0) {
+            html += `<p class="text-muted">${SES.escapeHtml(h('closing.detail.empty'))}</p>`;
+        }
+        (s.unbilledConfirmed || []).forEach(g => {
             html += `<h6>${SES.escapeHtml(g.customerName)} (${SES.escapeHtml(h('closing.detail.subtotal'))}: ¥${Number(g.subtotal || 0).toLocaleString()})</h6>`;
             html += `<div class="table-responsive"><table class="table table-sm table-bordered"><thead><tr>`;
             headers.forEach(hdr => html += `<th>${SES.escapeHtml(hdr)}</th>`);
@@ -124,7 +136,7 @@ function showClosingDetail(key) {
         rows = s.overdueInvoices.map(r => [r.invoiceNo, r.customerName, '¥' + Number(r.balance || 0).toLocaleString(), r.dueDate, `<a href="/invoice?invoiceId=${encodeURIComponent(r.invoiceId)}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.remind'))}</a>`]);
     } else if (key === 'closing.item.unaccepted') {
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.workMonth'), h('closing.detail.status'), h('closing.detail.action')];
-        rows = (s.unaccepted || []).map(r => [r.contractNo, r.engineerName, r.projectName, r.workMonth, r.status, `<a href="/acceptance?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openAcceptance'))}</a>`]);
+        rows = (s.unaccepted || []).map(r => [r.contractNo, r.engineerName, r.projectName, r.workMonth, acceptanceStatusLabel(r.status), `<a href="/acceptance?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openAcceptance'))}</a>`]);
     } else if (key === 'closing.item.compliance') {
         // 該当リスク列は最終列(操作)より前のため showClosingDetail の共通ループでエスケープされる。
         // 生HTML(<br>等)は差し込まずプレーンテキストで連結する。
@@ -136,6 +148,9 @@ function showClosingDetail(key) {
     let html = `<h5>${SES.escapeHtml(SES.i18n.t(key))}</h5><div class="table-responsive"><table class="table table-sm table-bordered"><thead><tr>`;
     headers.forEach(hdr => html += `<th>${SES.escapeHtml(hdr)}</th>`);
     html += '</tr></thead><tbody>';
+    if (rows.length === 0) {
+        html += `<tr><td colspan="${headers.length}" class="text-center text-muted">${SES.escapeHtml(h('closing.detail.empty'))}</td></tr>`;
+    }
     rows.forEach(r => {
         html += '<tr>';
         for (let i = 0; i < r.length - 1; i++) {
@@ -147,8 +162,17 @@ function showClosingDetail(key) {
     document.getElementById('closingDetail').innerHTML = html;
 }
 
-function confirmClosing() {
+async function confirmClosing() {
     const month = document.getElementById('closingMonth').value;
+    const result = await Swal.fire({
+        title: SES.i18n.t('closing.confirm.title'),
+        text: SES.i18n.t('closing.confirm.text', [month]),
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('closing.btn.confirmRequest'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel')
+    });
+    if (!result.isConfirmed) return;
     const button = document.getElementById('btnConfirmClosing');
     if (button) button.disabled = true;
     fetch('/api/monthly-closing/confirm', {
@@ -159,12 +183,22 @@ function confirmClosing() {
         if (data.code === 200) { SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。')); loadClosing(); }
         else (window.Toast || SES.toast).error(data.message);
     }).catch(e => {
-        console.error(SES.i18n.t('closing.error.network', '通信エラーが発生しました'));
+        console.error(e);
+        (window.Toast || SES.toast).error(SES.i18n.t('closing.error.network', '通信エラーが発生しました'));
     }).finally(() => { if (button) button.disabled = false; });
 }
 
-function reopenClosing() {
+async function reopenClosing() {
     const month = document.getElementById('closingMonth').value;
+    const result = await Swal.fire({
+        title: SES.i18n.t('closing.reopen.title'),
+        text: SES.i18n.t('closing.reopen.text', [month]),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('closing.btn.reopenRequest'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel')
+    });
+    if (!result.isConfirmed) return;
     const button = document.getElementById('btnReopenClosing');
     if (button) button.disabled = true;
     fetch('/api/monthly-closing/reopen', {
@@ -172,7 +206,10 @@ function reopenClosing() {
         headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
         body: JSON.stringify({ month })
     }).then(res => res.json()).then(data => {
-        if (data.code === 200) loadClosing();
+        if (data.code === 200) { SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。')); loadClosing(); }
         else (window.Toast || SES.toast).error(data.message);
+    }).catch(e => {
+        console.error(e);
+        (window.Toast || SES.toast).error(SES.i18n.t('closing.error.network', '通信エラーが発生しました'));
     }).finally(() => { if (button) button.disabled = false; });
 }

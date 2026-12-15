@@ -35,26 +35,26 @@
         <div class="filter-section shadow-sm">
             <form id="filterForm" class="row gx-3 gy-2 align-items-center">
                 <div class="col-sm-3">
-                    <label class="visually-hidden" for="fromMonth">開始月</label>
+                    <label class="visually-hidden" for="fromMonth" th:text="#{availability.calendar.fromMonth}">開始月</label>
                     <input type="month" class="form-control bg-dark text-white border-secondary" id="fromMonth" name="from" required>
                 </div>
                 <div class="col-sm-3">
-                    <label class="visually-hidden" for="toMonth">終了月</label>
+                    <label class="visually-hidden" for="toMonth" th:text="#{availability.calendar.toMonth}">終了月</label>
                     <input type="month" class="form-control bg-dark text-white border-secondary" id="toMonth" name="to" required>
                 </div>
                 <div class="col-sm-2">
                     <select class="form-select bg-dark text-white border-secondary" id="skillId" name="skillId">
-                        <option value="">全てのスキル</option>
+                        <option value="" th:text="#{availability.calendar.allSkills}">全てのスキル</option>
                     </select>
                 </div>
                 <div class="col-sm-2">
                     <select class="form-select bg-dark text-white border-secondary" id="salesUserId" name="salesUserId">
-                        <option value="">全ての営業担当</option>
+                        <option value="" th:text="#{availability.calendar.allSales}">全ての営業担当</option>
                     </select>
                 </div>
                 <div class="col-auto">
-                    <button type="submit" class="btn btn-primary">絞り込み</button>
-                    <button type="button" class="btn btn-secondary ms-2" id="filterEndingSoonBtn">30日以内空き</button>
+                    <button type="submit" class="btn btn-primary" th:text="#{common.filter}">絞り込み</button>
+                    <button type="button" class="btn btn-secondary ms-2" id="filterEndingSoonBtn" th:text="#{availability.calendar.endingSoon}">30日以内空き</button>
                 </div>
             </form>
         </div>

@@ -205,7 +205,8 @@ public class AssetApiController {
 
     private String escapeCsv(String value) {
         if (value == null) return "";
-        return value.replace("\"", "\"\"");
+        // 数式インジェクション対策（先頭空白付きの数式も含む）は共通ユーティリティへ寄せる。
+        return com.ses.common.util.CsvUtils.sanitizeForSpreadsheet(value).replace("\"", "\"\"");
     }
 
     private void assertAccessible(Long assetId) {

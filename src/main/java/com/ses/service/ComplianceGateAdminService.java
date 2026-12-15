@@ -77,6 +77,9 @@ public interface ComplianceGateAdminService {
     /** 自テナントの担当割当一覧（就業場所名・担当者名付き。有効・終了済みの両方）。 */
     List<com.ses.dto.compliance.ComplianceAssignmentDto> listAssignments();
 
+    /** 担当割当・内部承認の就業場所の選択肢（自テナントのみ。名前順。#517）。 */
+    List<com.ses.dto.compliance.ComplianceWorkplaceOptionDto> listWorkplaceOptions();
+
     List<ComplianceMappingReviewRequirementGroup> listRequirementGroups(Long mappingId);
 
     /** mappingにrequirement groupを追加し、policy変更をmapping versionのreview_policy_hashへ反映する。 */
@@ -94,6 +97,9 @@ public interface ComplianceGateAdminService {
                                                                        Long targetEventId);
 
     List<com.ses.entity.ComplianceExternalReviewEvent> listExternalReviews(Long mappingId);
+
+    /** 有効化で選ぶ承認イベント（APPROVE）の選択肢。自tenantに無いmappingは404（#517）。 */
+    List<com.ses.dto.compliance.ComplianceApprovalEventOptionDto> listApprovalEvents(Long mappingId);
 
     /** R23-P1-01 §5: external reviewer subject一覧（person-stable正本・fingerprint masked表現）。 */
     List<com.ses.entity.ComplianceExternalReviewerSubject> listSubjects();

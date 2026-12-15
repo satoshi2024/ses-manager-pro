@@ -31,10 +31,10 @@ public class SysUser extends BaseEntity {
     private String tenantId;
 
     /**
-     * ユーザー名（ログインID）
+     * ユーザー名（ログインID）。検証メッセージはキーにし、汎用文言ではなく項目と条件を示す（#515）
      */
-    @NotBlank(message = "ユーザー名は必須です")
-    @Size(min = 4, max = 50, message = "ユーザー名は4〜50文字で入力してください")
+    @NotBlank(message = "error.user.validation.usernameRequired")
+    @Size(min = 4, max = 50, message = "error.user.validation.usernameLength")
     private String username;
 
     /**
@@ -43,9 +43,10 @@ public class SysUser extends BaseEntity {
     private String password;
 
     /**
-     * 実名（表示名）
+     * 実名（表示名）。sys_user.real_name VARCHAR(50)。超過は500ではなく項目別の入力エラーにする（#514）
      */
     @TableField("real_name")
+    @Size(max = 50, message = "error.user.validation.realNameTooLong")
     private String realName;
 
     /**
@@ -57,6 +58,7 @@ public class SysUser extends BaseEntity {
      * メールアドレス（空欄可。入力時は形式を検証し、項目別メッセージで400にする。#213）
      */
     @Email(message = "error.user.email.invalid")
+    @Size(max = 100, message = "error.user.validation.emailTooLong")
     private String email;
 
     /**

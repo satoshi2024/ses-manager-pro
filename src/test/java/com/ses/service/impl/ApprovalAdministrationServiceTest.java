@@ -55,6 +55,7 @@ class ApprovalAdministrationServiceTest {
     @Autowired ApprovalDelegationTypeMapper delegationTypeMapper;
     @Autowired SysUserMapper userMapper;
     @Autowired PermissionGroupMapper permissionGroupMapper;
+    @Autowired com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
 
     private Long applicantId;
     private Long approver1Id;
@@ -233,6 +234,10 @@ class ApprovalAdministrationServiceTest {
         assertEquals(List.of("contract.activate"), delegationTypeMapper.selectRequestTypes(created.id()));
         assertEquals("長期休暇", created.reason());
         assertEquals(applicantId, created.approvedBy());
+        // #531: 承認者は数値IDではなく氏名で表示する。
+        assertEquals("a2-applicant", created.approvedByName());
+        assertTrue(administrationService.listDelegations().stream()
+                .anyMatch(row -> row.id().equals(created.id()) && "a2-applicant".equals(row.approvedByName())));
 
         administrationService.deleteDelegation(created.id());
         assertTrue(delegationTypeMapper.selectRequestTypes(created.id()).isEmpty());
@@ -288,6 +293,73 @@ class ApprovalAdministrationServiceTest {
         administrationService.deleteResponsibility(created.id());
         assertTrue(administrationService.listResponsibilities(LocalDate.now()).stream()
                 .noneMatch(row -> row.id().equals(created.id())));
+    }
+
+    @Test
+    void 責任者一覧は組織IDではなく組織名を返す() {
+        // #531: 責任者一覧の組織列が組織IDのまま表示されていた。
+        com.ses.entity.OrganizationUnit organization = com.ses.entity.OrganizationUnit.builder()
+                .tenantId(1L).code("QA531-" + System.nanoTime()).name("QA531営業部")
+                .type("部").validFrom(LocalDate.now().minusDays(1)).status("有効").version(0).build();
+        organizationUnitMapper.insert(organization);
+        ApprovalResponsibilityView created = administrationService.createResponsibility(
+                new ApprovalResponsibilitySaveRequest("ORGANIZATION_MANAGER", organization.getId(), approver1Id,
+                        LocalDate.now(), null), applicantId);
+
+        assertEquals("QA531営業部", created.organizationName());
+        assertTrue(administrationService.listResponsibilities(LocalDate.now()).stream()
+                .anyMatch(row -> row.id().equals(created.id()) && "QA531営業部".equals(row.organizationName())));
+        ApprovalResponsibilityView companyWide = administrationService.createResponsibility(
+                new ApprovalResponsibilitySaveRequest("FINANCE_MANAGER", null, approver2Id, LocalDate.now(), null),
+                applicantId);
+        assertNull(companyWide.organizationName());
+    }
+
+    @Test
+    void 数値でないtenantでもtenant_idを持つ組織で責任者とルートを保存でき組織名も出る() {
+        // 組織はtenantに依存しない（V195・計画 §2.6）。m_organization_unit.tenant_id は
+        // nullable BIGINT の将来列で、文字列tenantを数値へ変換して照合してはいけない。
+        // 変換していた頃は "default" 以外の非数値tenantで、tenant_id を持つ組織が
+        // すべて名前なし・保存時404になっていた（PR #614 review）。
+        String tenant = "acme-" + System.nanoTime();
+        AccountingTenantContextHolder.setTenantId(tenant);
+        SysUser tenantUser = SysUser.builder().tenantId(tenant)
+                .username("a2-acme-" + System.nanoTime()).password("x")
+                .realName("非数値tenant管理者").role("管理者").status(1).build();
+        userMapper.insert(tenantUser);
+        com.ses.entity.OrganizationUnit organization = com.ses.entity.OrganizationUnit.builder()
+                .tenantId(999L).code("QA-ACME-" + System.nanoTime()).name("非数値tenant営業部")
+                .type("部").validFrom(LocalDate.now().minusDays(1)).status("有効").version(0).build();
+        organizationUnitMapper.insert(organization);
+
+        ApprovalResponsibilityView created = administrationService.createResponsibility(
+                new ApprovalResponsibilitySaveRequest("ORGANIZATION_MANAGER", organization.getId(),
+                        tenantUser.getId(), LocalDate.now(), null), tenantUser.getId());
+        assertEquals("非数値tenant営業部", created.organizationName());
+        assertTrue(administrationService.listResponsibilities(LocalDate.now()).stream()
+                .anyMatch(row -> row.id().equals(created.id())
+                        && "非数値tenant営業部".equals(row.organizationName())));
+
+        ApprovalRouteView route = administrationService.createRouteVersion(
+                new ApprovalRouteSaveRequest(null, "contract.activate", organization.getId(),
+                        null, null, LocalDate.now(), null,
+                        List.of(new ApprovalRouteStepRequest(1, 1, "USER",
+                                String.valueOf(tenantUser.getId()), null))),
+                tenantUser.getId());
+        assertEquals(organization.getId(), route.organizationId());
+
+        // tenantで絞らなくても、存在しない組織の404はルート・責任者とも残る
+        assertBusinessFailure(() -> administrationService.createRouteVersion(
+                        new ApprovalRouteSaveRequest(null, "contract.activate", 999999999L,
+                                null, null, LocalDate.now(), null,
+                                List.of(new ApprovalRouteStepRequest(1, 1, "USER",
+                                        String.valueOf(tenantUser.getId()), null))),
+                        tenantUser.getId()),
+                404, "error.approval.organizationNotFound");
+        assertBusinessFailure(() -> administrationService.createResponsibility(
+                        new ApprovalResponsibilitySaveRequest("ORGANIZATION_MANAGER", 999999999L,
+                                tenantUser.getId(), LocalDate.now(), null), tenantUser.getId()),
+                404, "error.approval.organizationNotFound");
     }
 
     @Test

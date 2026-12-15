@@ -58,7 +58,7 @@
 
         fetch(`/api/leave/ledger/balance?engineerId=${encodeURIComponent(engineerId)}`).then(read).then(data => {
             if (data.code !== 200) return showError(data.message);
-            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(b.leaveType)}: ${b.mode === 'internal' ? formatBalance(b.balanceMinutes) : t('leave.balanceExternal','外部参照')}</span>`).join('');
+            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(leaveTypeLabel(b.leaveType))}: ${b.mode === 'internal' ? formatBalance(b.balanceMinutes) : t('leave.balanceExternal','外部参照')}</span>`).join('');
             document.getElementById('leaveBalanceResult').innerHTML = rows || '';
             clearError();
         }).catch(err => {
@@ -74,19 +74,48 @@
     function formatBalance(balanceMinutes) {
         const mins = Number(balanceMinutes != null ? balanceMinutes : 0);
         const days = String(Math.round((mins / 480) * 100) / 100);
-        return `${days}${t('common.unit.days', '日')}（${(mins / 60).toFixed(1)}h）`;
+        return t('leave.balance.format', [days, (mins / 60).toFixed(1)], '{0}日（{1}h）');
+    }
+
+    // 英語等の単位（Days / min）は数字との間に空白を入れる（#610。日本語の「日」「分」は詰める）。
+    function formatWithUnit(value, unit) {
+        return /^[A-Za-z]/.test(unit) ? `${value} ${unit}` : `${value}${unit}`;
+    }
+
+    // 休暇種別の内部値（日本語）を表示言語へ変換する。未知の値はそのまま表示する（#610）。
+    function leaveTypeLabel(leaveType) {
+        const keys = {
+            '有給': 'leave.type.paid', '半休': 'leave.type.half', '時間休': 'leave.type.hourly',
+            '代休': 'leave.type.substitute', '欠勤': 'leave.type.absence', '特別休暇': 'leave.type.special'
+        };
+        return leaveType && keys[leaveType] ? t(keys[leaveType], leaveType) : (leaveType || '');
+    }
+
+    // 承認状態の内部コードを表示言語へ変換する。未知の値はそのまま表示する。
+    function approvalStatusLabel(status) {
+        const keys = {
+            requested: 'approval.status.requested', in_review: 'approval.status.inReview',
+            returned: 'approval.status.returned', approved: 'approval.status.approved',
+            rejected: 'approval.status.rejected', withdrawn: 'approval.status.withdrawn',
+            conflict: 'approval.status.conflict'
+        };
+        return status && keys[status] ? t(keys[status], status) : (status || '—');
+
     }
 
     function leaveStatusBadge(status) {
         const map = {
-            '申請中': 'status-info',
-            '承認済': 'status-success',
-            '差戻し': 'status-warning',
-            '取消済': 'status-secondary',
-            '却下': 'status-danger'
+            '申請中': ['status-info', 'leave.status.applied'],
+            '承認済': ['status-success', 'leave.status.approved'],
+            '差戻し': ['status-warning', 'leave.status.returned'],
+            '取消済': ['status-secondary', 'leave.status.cancelled'],
+            '取下げ': ['status-secondary', 'leave.status.withdrawn'],
+            '却下': ['status-danger', 'leave.status.rejected']
         };
-        const cls = map[status] || 'status-secondary';
-        return `<span class="status-badge ${cls} text-nowrap">${esc(status || '-')}</span>`;
+        const entry = map[status];
+        const cls = entry ? entry[0] : 'status-secondary';
+        const label = entry ? t(entry[1], status) : (status || '-');
+        return `<span class="status-badge ${cls} text-nowrap">${esc(label)}</span>`;
     }
 
     function render(rows) {
@@ -97,8 +126,8 @@
         }
         document.getElementById('leaveManagementBody').innerHTML = rows.map(row => {
             const mins = Number(row.requestedMinutes != null ? row.requestedMinutes : 0);
-            const minsText = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${mins.toLocaleString()}分)</span>`;
-            return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(row.leaveType)}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(row.status)}</td><td class="text-nowrap">${esc(row.approvalStatus || '—')}</td></tr>`;
+            const minsText = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${formatWithUnit(mins.toLocaleString(), t('leave.minutesUnit', '分'))})</span>`;
+            return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(leaveTypeLabel(row.leaveType))}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(row.status)}</td><td class="text-nowrap">${esc(approvalStatusLabel(row.approvalStatus))}</td></tr>`;
         }).join('');
     }
 
@@ -113,7 +142,7 @@
             throw new Error(t('leave.error', '休暇の処理に失敗しました'));
         });
     }
-    function t(key, fallback) { return (typeof SES !== 'undefined' && SES.i18n) ? SES.i18n.t(key, fallback) : fallback; }
+    function t(key, ...args) { return (typeof SES !== 'undefined' && SES.i18n) ? SES.i18n.t(key, ...args) : (typeof args[args.length - 1] === 'string' ? args[args.length - 1] : key); }
     function esc(value) { return (typeof SES !== 'undefined' && SES.escapeHtml) ? SES.escapeHtml(String(value ?? '')) : String(value ?? ''); }
     function clearError() { document.getElementById('leaveError').classList.add('d-none'); }
     function showError(error) {

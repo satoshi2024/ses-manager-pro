@@ -95,6 +95,7 @@ public class NotificationServiceImpl implements NotificationService {
                 if (!parts.isEmpty()) {
                     String key = parts.get(0);
                     Object[] args = parts.subList(1, parts.size()).toArray();
+                    localizeCodeArguments(key, args);
                     String translated = messageSource.getMessage(key, args, dto.getMessage(), LocaleContextHolder.getLocale());
                     dto.setMessage(translated);
                 }
@@ -102,6 +103,26 @@ public class NotificationServiceImpl implements NotificationService {
                 // Not JSON or missing key, ignore and leave as is
             }
         }
+    }
+
+    /**
+     * 文言の引数のうち内部コードを渡しているものと、その表示名のkeyの接頭辞（#537）。
+     * 保存済みの通知も表示時に置き換えるため、書込側はコードのまま残し、閲覧者の言語で表示名へ写す。
+     */
+    private static final java.util.Map<String, java.util.Map<Integer, String>> CODE_ARGUMENT_LABEL_PREFIXES =
+            java.util.Map.of("notification.msg.APPROVAL_REQUESTED", java.util.Map.of(1, "approval.requestType."));
+
+    private void localizeCodeArguments(String key, Object[] args) {
+        java.util.Map<Integer, String> prefixes = CODE_ARGUMENT_LABEL_PREFIXES.get(key);
+        if (prefixes == null) {
+            return;
+        }
+        prefixes.forEach((index, prefix) -> {
+            if (index < args.length && args[index] instanceof String code && !code.isBlank()) {
+                // 未定義のコードは設定の確認に必要なため、コードのまま残す。
+                args[index] = messageSource.getMessage(prefix + code, null, code, LocaleContextHolder.getLocale());
+            }
+        });
     }
 
     @Override

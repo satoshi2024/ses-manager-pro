@@ -33,6 +33,8 @@ $(function () {
             const editable = !s || s.editable !== false;
             $('#scenario-save-btn, #scenario-delete-btn').toggleClass('d-none', !editable);
             $('#scenario-name, #scenario-shared').prop('disabled', !editable);
+            // 仮配置の追加・編集・破棄もシナリオ本体と同じくownerのみ（#518）
+            $('#scenario-alloc-add').toggleClass('d-none', !editable);
             $('#scenario-allocations').removeClass('d-none');
             loadScenarioAllocations();
         } else {
@@ -252,6 +254,8 @@ $(function () {
                 if (rows.length === 0) {
                     $tbody.append('<tr><td colspan="5" class="text-muted">' + t('staffing.scenario.allocEmpty', '仮配置はありません') + '</td></tr>');
                 }
+                const current = scenarios.find(function (x) { return x.id === selectedId; });
+                const editable = !current || current.editable !== false;
                 rows.forEach(function (a) {
                     const name = a.positionId
                         ? (a.positionNo || '') + ' ' + (a.roleName || '')
@@ -263,8 +267,10 @@ $(function () {
                         '  <td>' + (a.allocationPercent != null ? a.allocationPercent : '') + '</td>' +
                         '  <td>' + (a.startDate || '—') + ' 〜 ' + (a.endDate || '—') + '</td>' +
                         '  <td class="text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">' +
+                        (editable ? (
                         '    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 saa-edit" data-id="' + a.id + '" data-engineer="' + a.engineerId + '" data-position="' + (a.positionId || '') + '" data-project="' + (a.projectId || '') + '" data-from="' + (a.startDate || '') + '" data-to="' + (a.endDate || '') + '" data-percent="' + (a.allocationPercent != null ? a.allocationPercent : 100) + '" title="' + t('staffing.timeline.edit', '編集') + '" aria-label="' + t('staffing.timeline.edit', '編集') + '"><i class="bi bi-pencil" aria-hidden="true"></i></button>' +
-                        '    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1 saa-delete" data-id="' + a.id + '" title="' + t('staffing.timeline.discard', '削除') + '" aria-label="' + t('staffing.timeline.discard', '削除') + '"><i class="bi bi-trash" aria-hidden="true"></i></button>' +
+                        '    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1 saa-delete" data-id="' + a.id + '" title="' + t('staffing.timeline.discard', '削除') + '" aria-label="' + t('staffing.timeline.discard', '削除') + '"><i class="bi bi-trash" aria-hidden="true"></i></button>'
+                        ) : '') +
                         '  </div></td>' +
                         '</tr>'
                     );

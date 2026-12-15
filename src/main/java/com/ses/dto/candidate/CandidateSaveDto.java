@@ -38,4 +38,62 @@ public class CandidateSaveDto {
 
     /** 更新時の楽観ロック値。新規登録時は不要。 */
     private Integer expectedVersion;
+
+    /** 要求に出現した任意項目名（空にして送った項目を未設定へ戻すため。#513） */
+    @lombok.Getter(lombok.AccessLevel.NONE)
+    @lombok.Setter(lombok.AccessLevel.NONE)
+    @lombok.EqualsAndHashCode.Exclude
+    @lombok.ToString.Exclude
+    private final java.util.Set<String> presentOptionalFields = new java.util.HashSet<>();
+
+    public void setContactEmail(String contactEmail) {
+        this.contactEmail = contactEmail;
+        presentOptionalFields.add("contactEmail");
+    }
+
+    public void setContactPhone(String contactPhone) {
+        this.contactPhone = contactPhone;
+        presentOptionalFields.add("contactPhone");
+    }
+
+    public void setSkillSummary(String skillSummary) {
+        this.skillSummary = skillSummary;
+        presentOptionalFields.add("skillSummary");
+    }
+
+    public void setDesiredRate(BigDecimal desiredRate) {
+        this.desiredRate = desiredRate;
+        presentOptionalFields.add("desiredRate");
+    }
+
+    public void setSource(String source) {
+        this.source = source;
+        presentOptionalFields.add("source");
+    }
+
+    public void setNextActionDate(LocalDate nextActionDate) {
+        this.nextActionDate = nextActionDate;
+        presentOptionalFields.add("nextActionDate");
+    }
+
+    public void setRemarks(String remarks) {
+        this.remarks = remarks;
+        presentOptionalFields.add("remarks");
+    }
+
+    /**
+     * 明示的に null（画面で空欄）として送られた任意項目名。更新ではこれらを NULL で保存する（#513）。
+     * 送られなかった項目は含めないため、部分的な要求で既存値が消えることはない。
+     */
+    public java.util.Set<String> optionalFieldsToClear() {
+        java.util.Set<String> clear = new java.util.HashSet<>();
+        if (presentOptionalFields.contains("contactEmail") && contactEmail == null) clear.add("contactEmail");
+        if (presentOptionalFields.contains("contactPhone") && contactPhone == null) clear.add("contactPhone");
+        if (presentOptionalFields.contains("skillSummary") && skillSummary == null) clear.add("skillSummary");
+        if (presentOptionalFields.contains("desiredRate") && desiredRate == null) clear.add("desiredRate");
+        if (presentOptionalFields.contains("source") && source == null) clear.add("source");
+        if (presentOptionalFields.contains("nextActionDate") && nextActionDate == null) clear.add("nextActionDate");
+        if (presentOptionalFields.contains("remarks") && remarks == null) clear.add("remarks");
+        return clear;
+    }
 }

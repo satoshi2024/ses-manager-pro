@@ -96,7 +96,7 @@ class BreakGlassApiSecurityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetUserId\":1,\"reason\":\"端末の紛失\",\"correlationId\":\"CHG-1\"}"))
                 .andExpect(jsonPath("$.code").value(409))
-                .andExpect(jsonPath("$.message").value("この利用者は、登録し直せる緊急の口座ではありません"));
+                .andExpect(jsonPath("$.message").value("この利用者は、登録し直せる緊急のアカウントではありません"));
         mockMvc.perform(post("/api/security/break-glass/account-resets/999999/approve").with(as("管理者")).with(csrf()))
                 .andExpect(jsonPath("$.code").value(409))
                 .andExpect(jsonPath("$.message").value("この登録し直しの申請は承認できません（取り下げ済み・期限切れ・承認済みなど）"));
@@ -114,7 +114,7 @@ class BreakGlassApiSecurityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"purpose\":\"BREAK_GLASS_RESET\",\"reason\":\"試験\"}"))
                 .andExpect(jsonPath("$.code").value(409))
-                .andExpect(jsonPath("$.message").value("緊急の口座の設定コードは、登録し直しの申請と別の管理者の承認の後にだけ発行します"));
+                .andExpect(jsonPath("$.message").value("緊急のアカウントの設定コードは、登録し直しの申請と別の管理者の承認の後にだけ発行します"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_activation WHERE purpose = 'BREAK_GLASS_RESET'",
                 Integer.class)).isZero();
     }

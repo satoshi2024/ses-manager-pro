@@ -5,6 +5,7 @@ import com.ses.common.exception.BusinessException;
 import com.ses.common.result.ApiResult;
 import com.ses.entity.EngineerCareer;
 import com.ses.service.EngineerCareerService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -34,7 +35,7 @@ public class EngineerCareerApiController {
     }
 
     @PostMapping
-    public ApiResult<Boolean> save(@PathVariable Long engineerId, @RequestBody EngineerCareer career) {
+    public ApiResult<Boolean> save(@PathVariable Long engineerId, @Valid @RequestBody EngineerCareer career) {
         dataScopeService.assertAllowedEngineer(engineerId);
         validatePeriod(career);
         com.ses.common.util.EntityProtectUtil.protectForCreate(career);
@@ -43,7 +44,7 @@ public class EngineerCareerApiController {
     }
 
     @PutMapping("/{id}")
-    public ApiResult<Boolean> update(@PathVariable Long engineerId, @PathVariable Long id, @RequestBody EngineerCareer career) {
+    public ApiResult<Boolean> update(@PathVariable Long engineerId, @PathVariable Long id, @Valid @RequestBody EngineerCareer career) {
         dataScopeService.assertAllowedEngineer(engineerId);
         // 更新対象が本当にこの要員に属する経歴かを確認する（他要員のIDを指定した書き換えを防止）
         findOwnedOrThrow(engineerId, id);

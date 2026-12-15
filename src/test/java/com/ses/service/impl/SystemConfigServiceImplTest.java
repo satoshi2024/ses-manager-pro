@@ -172,7 +172,8 @@ class SystemConfigServiceImplTest {
                 com.ses.common.exception.BusinessException.class,
                 () -> service.put("billing.tax-rate", "10", "消費税率"));
         assertEquals(400, rejected.getCode());
-        assertEquals("error.config.invalidValue", rejected.getMessageKey());
+        assertEquals("error.config.invalidValue.range", rejected.getMessageKey());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new Object[]{"billing.tax-rate", "0", "1"}, rejected.getArgs());
         verify(mapper, never()).insert(any(SystemConfig.class));
 
         service.put("billing.tax-rate", "0.10", "消費税率");
@@ -224,17 +225,37 @@ class SystemConfigServiceImplTest {
     @Test
     void updateAll_コンプライアンスキーの不正値は400で拒否する() {
         seed();
-        for (SystemConfig invalid : List.of(
-                new SystemConfig("compliance.max-tier", "-1", "上限"),
-                new SystemConfig("compliance.max-tier", "abc", "上限"),
-                new SystemConfig("compliance.rule.direct-command.enabled", "yes", "有効化"),
-                new SystemConfig("leave.balance.source", "unknown", "残数の正"))) {
+        // #545: どのキーが不正で何を入力すべきかを項目別のメッセージキーと引数（先頭は設定キー）で返す
+        java.util.Map<SystemConfig, java.util.List<Object>> cases = new java.util.LinkedHashMap<>();
+        cases.put(new SystemConfig("compliance.max-tier", "-1", "上限"),
+                List.of("error.config.invalidValue.min", "compliance.max-tier", "0"));
+        cases.put(new SystemConfig("compliance.max-tier", "abc", "上限"),
+                List.of("error.config.invalidValue.integer", "compliance.max-tier"));
+        cases.put(new SystemConfig("compliance.max-tier", "1.5", "上限"),
+                List.of("error.config.invalidValue.integer", "compliance.max-tier"));
+        cases.put(new SystemConfig("compliance.rule.direct-command.enabled", "yes", "有効化"),
+                List.of("error.config.invalidValue.choice", "compliance.rule.direct-command.enabled", "false / true"));
+        cases.put(new SystemConfig("leave.balance.source", "unknown", "残数の正"),
+                List.of("error.config.invalidValue.choice", "leave.balance.source", "external / internal"));
+        cases.put(new SystemConfig("feature-enablement.expiry-warning-days", "400", "日数"),
+                List.of("error.config.invalidValue.range", "feature-enablement.expiry-warning-days", "1", "366"));
+        cases.put(new SystemConfig("cashflow.opening-balance", "1,000", "期首残高"),
+                List.of("error.config.invalidValue.number", "cashflow.opening-balance"));
+        cases.put(new SystemConfig("renewal.escalation-days", "30:部長", "段階"),
+                List.of("error.config.invalidValue.escalationDays", "renewal.escalation-days"));
+        cases.put(new SystemConfig("accounting.timezone", "Mars/Base", "時刻帯"),
+                List.of("error.config.invalidValue.timezone", "accounting.timezone"));
+        cases.put(new SystemConfig("skillsheet.templates", "{}", "様式"),
+                List.of("error.config.invalidValue.jsonArray", "skillsheet.templates"));
+        cases.forEach((invalid, expected) -> {
             com.ses.common.exception.BusinessException rejected = assertThrows(
                     com.ses.common.exception.BusinessException.class,
                     () -> service.updateAll(List.of(invalid)), invalid.getConfigKey());
             assertEquals(400, rejected.getCode());
-            assertEquals("error.config.invalidValue", rejected.getMessageKey());
-        }
+            assertEquals(expected.get(0), rejected.getMessageKey(), invalid.getConfigValue());
+            assertEquals(expected.subList(1, expected.size()), java.util.Arrays.asList(rejected.getArgs()),
+                    invalid.getConfigValue());
+        });
         verify(mapper, never()).insert(any(SystemConfig.class));
     }
 

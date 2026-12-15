@@ -13,9 +13,16 @@ public interface ExternalMappingService extends IService<ExternalMapping> {
     ExternalMapping getMapping(Long connectionId, String objectType, String internalCode);
 
     /**
-     * マッピングを保存または更新する。
+     * マッピングを保存または更新する（全項目送信として扱う）。
      */
     void saveOrUpdateMapping(ExternalMapping mapping);
+
+    /**
+     * マッピングを保存または更新する（#604）。
+     * presentFields に無い任意項目（externalCode / internalId）は未送信として既存値を保持し、
+     * 出現していて空の場合だけ NULL へクリアする。
+     */
+    void saveOrUpdateMapping(ExternalMapping mapping, java.util.Set<String> presentFields);
 
     /**
      * 外部マスタとの突合スナップショットを保存し、検証済 (verified_at = now) に更新する。

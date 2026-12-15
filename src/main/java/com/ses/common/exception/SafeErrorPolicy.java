@@ -30,6 +30,14 @@ public final class SafeErrorPolicy {
      * これらのkeyに限り、既知の状態語彙（KNOWN_STATUS_VALUES）に一致する文字列引数だけを通す。
      * 一般の文字列引数（氏名・コード・自由入力）は従来どおり「入力値」に置き換える。
      */
+    /**
+     * システム設定の項目別の検証メッセージ（#545）。差し込み値はスキーマ検証を通った設定キーと、
+     * サーバー側の定義から作る許容値・範囲だけなので、識別子として安全な文字だけで構成される文字列に限り通す。
+     */
+    private static final String CONFIG_ARG_MESSAGE_KEY_PREFIX = "error.config.invalidValue.";
+    private static final java.util.regex.Pattern CONFIG_ARG_VALUE =
+            java.util.regex.Pattern.compile("[\\p{L}\\p{N}_.\\-/ ]{1,200}");
+
     private static final Set<String> STATUS_ARG_MESSAGE_KEYS = Set.of(
             "error.invoice.statusTransitionInvalid", "error.proposal.statusTransitionInvalid",
             "error.contract.statusTransitionInvalid", "error.quotation.statusTransitionInvalid",
@@ -65,6 +73,25 @@ public final class SafeErrorPolicy {
             "申請", "日程確定", "実施済", "破棄", "未対応", "対応中", "転換済",
             // サーベイ（英語コード）
             "DRAFT", "ACTIVE", "CLOSED");
+
+    /**
+     * 差し込み値が許可拡張子の一覧であることが文言定義から決まっているkey（#548）。
+     * これらのkeyに限り、サーバが固定で持つ許可拡張子の表示（KNOWN_EXTENSION_LABELS）に一致する文字列引数だけを通す。
+     */
+    private static final Set<String> EXTENSION_ARG_MESSAGE_KEYS = Set.of("error.file.extensionInvalid");
+
+    /** 経費の領収書添付で許可する拡張子の表示（ExpenseRequestServiceImpl が差し込む固定値）。 */
+    public static final String RECEIPT_EXTENSIONS_LABEL = "pdf, png, jpg, jpeg";
+
+    /**
+     * 差し込みを許可する許可拡張子の表示。FileKind の宣言から作る固定値だけで、利用者の入力は含まない
+     * （一致しない文字列は従来どおり「入力値」に置き換わる）。
+     */
+    private static final Set<String> KNOWN_EXTENSION_LABELS = java.util.stream.Stream.concat(
+            java.util.Arrays.stream(com.ses.common.enums.FileKind.values())
+                    .map(com.ses.common.enums.FileKind::allowedExtensionsLabel),
+            java.util.stream.Stream.of(RECEIPT_EXTENSIONS_LABEL))
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private static Set<String> loadAllowedMessageKeys() {
         Set<String> keys = new HashSet<>(Set.of(
@@ -294,12 +321,18 @@ public final class SafeErrorPolicy {
             return null;
         }
         boolean statusArgs = messageKey != null && STATUS_ARG_MESSAGE_KEYS.contains(messageKey);
+        boolean configArgs = messageKey != null && messageKey.startsWith(CONFIG_ARG_MESSAGE_KEY_PREFIX);
+        boolean extensionArgs = messageKey != null && EXTENSION_ARG_MESSAGE_KEYS.contains(messageKey);
         Object[] result = new Object[Math.min(args.length, 8)];
         for (int i = 0; i < result.length; i++) {
             Object arg = args[i];
             if (arg instanceof Number || arg instanceof Boolean || arg instanceof Enum<?>) {
                 result[i] = arg;
             } else if (statusArgs && arg instanceof String value && KNOWN_STATUS_VALUES.contains(value)) {
+                result[i] = value;
+            } else if (configArgs && arg instanceof String value && CONFIG_ARG_VALUE.matcher(value).matches()) {
+                result[i] = value;
+            } else if (extensionArgs && arg instanceof String value && KNOWN_EXTENSION_LABELS.contains(value)) {
                 result[i] = value;
             } else {
                 result[i] = "入力値";

@@ -8,41 +8,41 @@ import lombok.Data;
 
 import java.time.LocalDate;
 
-/** 顧客担当者の登録・更新リクエスト。 */
+/** 顧客担当者の登録・更新リクエスト。項目別の入力エラーは message key で返す（#520）。 */
 @Data
 public class CustomerContactSaveRequest {
-    @NotBlank
-    @Size(max = 100)
+    @NotBlank(message = "error.crm.contact.validation.nameRequired")
+    @Size(max = 100, message = "error.crm.contact.validation.nameTooLong")
     private String name;
 
-    @Size(max = 100)
+    @Size(max = 100, message = "error.crm.contact.validation.nameKanaTooLong")
     private String nameKana;
 
-    @Size(max = 100)
+    @Size(max = 100, message = "error.crm.contact.validation.departmentTooLong")
     private String department;
 
-    @Size(max = 100)
+    @Size(max = 100, message = "error.crm.contact.validation.positionTooLong")
     private String position;
 
-    @Size(max = 1000)
+    @Size(max = 1000, message = "error.crm.contactRolesInvalid")
     private String rolesJson;
 
-    @Email
-    @Size(max = 255)
+    @Email(message = "error.crm.contact.validation.emailInvalid")
+    @Size(max = 255, message = "error.crm.contact.validation.emailTooLong")
     private String email;
 
-    @Size(max = 50)
+    @Size(max = 50, message = "error.crm.contact.validation.phoneTooLong")
     private String phone;
 
     private Integer primaryFlag;
 
-    @NotNull
+    @NotNull(message = "error.crm.contact.validation.validFromRequired")
     private LocalDate validFrom;
 
     private LocalDate validTo;
 
-    @NotBlank
-    @Size(max = 20)
+    @NotBlank(message = "error.crm.contactStatusInvalid")
+    @Size(max = 20, message = "error.crm.contactStatusInvalid")
     private String status;
 
     private Integer version;

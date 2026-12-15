@@ -54,13 +54,13 @@ function renderExpenses(rows) {
         const canViewApproval = row.status === '申請中' && row.approvalRequestId != null;
         const statusText = displayStatus(row);
         tr.innerHTML = `
-            <td class="ps-4">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
-            <td>${SES.escapeHtml(row.engineerName || '-')}</td>
-            <td>${SES.escapeHtml(row.expenseDate || '-')}</td>
-            <td>${SES.escapeHtml(row.category || '-')}</td>
-            <td class="text-break">${SES.escapeHtml(row.description || '-')}</td>
-            <td class="text-end">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
-            <td>${canDownload ? `<a href="#" class="btn btn-sm btn-outline-info" data-document="${SES.escapeHtml(String(row.receiptDocumentId))}" data-version="${SES.escapeHtml(String(row.receiptVersionNo))}"><i class="bi bi-download"></i> ${SES.escapeHtml(SES.i18n.t('expense.receipt.download', 'ダウンロード'))}</a>` : '-'}</td>
+            <td class="ps-4 text-nowrap">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
+            <td class="text-nowrap">${SES.escapeHtml(row.engineerName || '-')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(row.expenseDate || '-')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(expenseCategoryLabel(row.category))}</td>
+            <td class="text-truncate" style="max-width: 320px;" title="${SES.escapeHtml(row.description || '')}">${SES.escapeHtml(row.description || '-')}</td>
+            <td class="text-end text-nowrap">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
+            <td class="text-nowrap">${canDownload ? `<a href="#" class="btn btn-sm btn-outline-info text-nowrap" data-document="${SES.escapeHtml(String(row.receiptDocumentId))}" data-version="${SES.escapeHtml(String(row.receiptVersionNo))}"><i class="bi bi-download"></i> ${SES.escapeHtml(SES.i18n.t('expense.receipt.download', 'ダウンロード'))}</a>` : '-'}</td>
             <td><span class="status-badge ${expenseStatusBadgeClass(row)} text-nowrap">${SES.escapeHtml(statusText)}</span></td>
             <td class="text-end pe-4">
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1"><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-action="detail" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.detail', '詳細'))}</button>${canViewApproval ? `<a class="btn btn-sm btn-outline-primary text-nowrap" href="/approval/requests/${SES.escapeHtml(String(row.approvalRequestId))}">${SES.escapeHtml(SES.i18n.t('approval.detail.title', '承認申請詳細'))}</a>` : ''}${canMarkPaid ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" data-action="mark-paid" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('expense.markPaid', '支払済にする'))}</button>` : ''}</div>
@@ -80,6 +80,17 @@ function renderExpenses(rows) {
                 + '/versions/' + encodeURIComponent(link.dataset.version) + '/download', 'receipt.pdf');
         });
     });
+}
+
+// 科目の内部値（日本語）を表示言語へ変換する。未知の値はそのまま表示する（#606、マイ経費側 #476 と同じキー）。
+function expenseCategoryLabel(category) {
+    const keys = {
+        '交通費': 'my.expense.category.transport',
+        '立替経費': 'my.expense.category.reimbursement',
+        '研修費': 'my.expense.category.training'
+    };
+    if (!category) return '-';
+    return keys[category] ? SES.i18n.t(keys[category], category) : category;
 }
 
 function displayStatus(row) {
@@ -134,7 +145,7 @@ function openExpenseDetail(id) {
             setText('expense-detail-no', row.expenseNo || ('EX-' + row.id));
             setText('expense-detail-engineer', row.engineerName);
             setText('expense-detail-date', row.expenseDate);
-            setText('expense-detail-category', row.category);
+            setText('expense-detail-category', expenseCategoryLabel(row.category));
             setText('expense-detail-amount', SES.util.formatCurrency(row.amount));
             setText('expense-detail-description', row.description);
             setText('expense-detail-customer', row.customerName);

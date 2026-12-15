@@ -72,7 +72,7 @@ class AcceptanceDocumentTest {
 
     private MockMultipartFile pdf() {
         return new MockMultipartFile("file", "acceptance.pdf", "application/pdf",
-                "fake-pdf-content".getBytes(StandardCharsets.UTF_8));
+                "%PDF-1.4\n%%EOF".getBytes(StandardCharsets.UTF_8));
     }
 
     @Test
@@ -96,7 +96,7 @@ class AcceptanceDocumentTest {
         try (InputStream in = acceptanceService.downloadDocument(withDoc.getId())) {
             assertNotNull(in);
             byte[] bytes = in.readAllBytes();
-            assertEquals("fake-pdf-content", new String(bytes, StandardCharsets.UTF_8));
+            assertEquals("%PDF-1.4\n%%EOF", new String(bytes, StandardCharsets.UTF_8));
         }
     }
 

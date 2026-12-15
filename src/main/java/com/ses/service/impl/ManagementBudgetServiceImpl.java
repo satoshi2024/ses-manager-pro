@@ -150,7 +150,8 @@ public class ManagementBudgetServiceImpl extends ServiceImpl<ManagementBudgetMap
                 || budget.getRevenue() == null || budget.getGrossProfit() == null
                 || budget.getUtilizationCount() == null || budget.getHireCount() == null
                 || budget.getRevenue().signum() < 0 || budget.getGrossProfit().signum() < 0
-                || budget.getUtilizationCount() < 0 || budget.getHireCount() < 0) {
+                || budget.getUtilizationCount() < 0 || budget.getHireCount() < 0
+                || exceedsBudgetAmount(budget.getRevenue()) || exceedsBudgetAmount(budget.getGrossProfit())) {
             throw BusinessException.of("error.organization.budget.invalid");
         }
         if (!budget.getBudgetMonth().equals(budget.getBudgetMonth().withDayOfMonth(1))) {
@@ -171,6 +172,12 @@ public class ManagementBudgetServiceImpl extends ServiceImpl<ManagementBudgetMap
                 }
             }
         }
+    }
+
+    /** DECIMAL(15,0) を超える金額はDBエラー(500)にせず入力エラーにする（#602）。 */
+    private static boolean exceedsBudgetAmount(BigDecimal value) {
+        return value.abs().compareTo(new BigDecimal("1000000000000000")) >= 0
+                || value.remainder(BigDecimal.ONE).signum() != 0;
     }
 
     private boolean isActive(OrganizationUnit organization, LocalDate date) {

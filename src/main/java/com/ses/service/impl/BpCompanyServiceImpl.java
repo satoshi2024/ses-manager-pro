@@ -431,8 +431,20 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     @Transactional(rollbackFor = Exception.class)
     public BpBankAccountDto addBankAccount(Long bpCompanyId, String bankName, String branchName, String accountType, String accountNumber, String accountHolder, LocalDate validFrom, LocalDate validTo) {
         assertBpCompanyInSalesDataScope(bpCompanyId);
+        // 画面/API以外の呼び出しでもDB列長超過で500にしない（#569）。項目名入りのkeyで400を返す。
         if (!StringUtils.hasText(accountNumber)) {
-            throw new BusinessException(400, "口座番号は必須です");
+            throw BusinessException.of(400, "error.bpCompany.bankAccount.accountNumberRequired");
+        }
+        requireBankAccountLength(bankName, 100, "error.bpCompany.bankAccount.bankNameTooLong");
+        requireBankAccountLength(branchName, 100, "error.bpCompany.bankAccount.branchNameTooLong");
+        requireBankAccountLength(accountHolder, 100, "error.bpCompany.bankAccount.accountHolderTooLong");
+        requireBankAccountLength(accountNumber, 100, "error.bpCompany.bankAccount.accountNumberTooLong");
+        String normalizedAccountType = StringUtils.hasText(accountType) ? accountType.trim() : "ORDINARY";
+        if (!"ORDINARY".equals(normalizedAccountType) && !"CURRENT".equals(normalizedAccountType)) {
+            throw BusinessException.of(400, "error.bpCompany.bankAccount.accountTypeInvalid");
+        }
+        if (validFrom != null && validTo != null && validFrom.isAfter(validTo)) {
+            throw BusinessException.of(400, "error.bpCompany.bankAccount.validPeriodInvalid");
         }
         String lastFour = accountNumber.length() >= 4 ? accountNumber.substring(accountNumber.length() - 4) : "";
         String masked = "****" + lastFour;
@@ -443,7 +455,7 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 .bpCompanyId(bpCompanyId)
                 .bankName(bankName)
                 .branchName(branchName)
-                .accountType(accountType != null ? accountType : "ORDINARY")
+                .accountType(normalizedAccountType)
                 .encryptedAccountNumber(encrypted)
                 .accountHolder(accountHolder)
                 .maskedLabel(masked)
@@ -454,6 +466,12 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
 
         bankAccountMapper.insert(bankAccount);
         return convertToBankDto(bankAccount);
+    }
+
+    private static void requireBankAccountLength(String value, int max, String messageKey) {
+        if (value != null && value.length() > max) {
+            throw BusinessException.of(400, messageKey);
+        }
     }
 
     @Override

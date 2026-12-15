@@ -45,7 +45,7 @@ class ApprovalUiContractTest {
         String closingPage = read("templates/monthly-closing/list.html");
         assertThat(closing).contains("/api/monthly-closing/confirm", "/api/monthly-closing/reopen",
                 "approval.requestSubmitted");
-        assertThat(closingPage).contains("締めを申請", "再開を申請");
+        assertThat(closingPage).contains("締めを申請", "締め解除を申請");
     }
 
     @Test
@@ -60,6 +60,26 @@ class ApprovalUiContractTest {
         int apiAt = js.indexOf("SES.api.post('/api/approval/requests/'");
         assertThat(confirmAt).isGreaterThanOrEqualTo(0);
         assertThat(apiAt).isGreaterThan(confirmAt);
+    }
+
+    @Test
+    void routeAdministration_confirmsBeforeDeletingResponsibilityAndDelegation() throws Exception {
+        // #532: 責任者・代理設定の削除は対象を示した確認ダイアログで確定したときだけDELETEを送り、成功トーストを出す。
+        String js = read("static/js/modules/approval-routes.js");
+        assertThat(js).contains("function confirmApprovalDelete", "showCancelButton: true",
+                "approval.routes.responsibilityDeleteConfirm", "approval.routes.delegationDeleteConfirm",
+                "approval.routes.responsibilityDeleted", "approval.routes.delegationDeleted");
+        for (String[] pair : new String[][]{
+                {"async function deleteApprovalResponsibility", "SES.api.delete('/api/approval/responsibilities/'"},
+                {"async function deleteApprovalDelegation", "SES.api.delete('/api/approval/delegations/'"}}) {
+            String body = js.substring(js.indexOf(pair[0]));
+            int confirmAt = body.indexOf("if (!(await confirmApprovalDelete(text))) return;");
+            int apiAt = body.indexOf(pair[1]);
+            int toastAt = body.indexOf("SES.toast.success(");
+            assertThat(confirmAt).as(pair[0] + " の確認").isGreaterThanOrEqualTo(0);
+            assertThat(apiAt).as(pair[0] + " は確認の後にDELETEする").isGreaterThan(confirmAt);
+            assertThat(toastAt).as(pair[0] + " は成功トーストを出す").isGreaterThan(apiAt);
+        }
     }
 
     private String read(String path) throws Exception {

@@ -22,8 +22,9 @@ class BpIngestionSourceLabelIssue299Test {
         String js = Files.readString(Paths.get(
                 "src/main/resources/static/js/modules/bp-availability-ingestion.js"));
         assertTrue(js.contains("sourceTypeLabel(job.fileExt)"), "種別ラベル変換を通していない");
-        assertTrue(js.contains("'テキスト貼付'"), "PASTE の表示文言が無い");
-        assertTrue(js.contains("'ファイル'"), "ファイル種別の表示文言が無い");
+        // #560 で表示文言はメッセージキー（4言語）にした。既定文言も残す。
+        assertTrue(js.contains("t('mailIngestion.paste', 'テキスト貼付')"), "PASTE の表示文言が無い");
+        assertTrue(js.contains("'bpAvailabilityIngestion.source.file'"), "ファイル種別の表示文言が無い");
         assertFalse(js.contains("$('#rv-sourceType').text(job.fileExt"),
                 "内部値をそのまま表示している");
 

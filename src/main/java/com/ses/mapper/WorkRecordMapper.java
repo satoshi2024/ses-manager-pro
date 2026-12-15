@@ -891,20 +891,35 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
                                                             @Param("statuses") List<String> statuses,
                                                             @Param("tenantId") String tenantId);
 
-    /** 未確定実績を契約・顧客ownershipで抽出する。 */
+    /** 月次締め明細用: 未確定実績に契約番号・要員名・案件名を付ける（#596）。抽出条件は契約・顧客ownershipで固定する。 */
     @Select("""
-        SELECT w.*
+        SELECT w.id AS workRecordId,
+               w.contract_id AS contractId,
+               c.contract_no AS contractNo,
+               e.full_name AS engineerName,
+               p.project_name AS projectName,
+               w.work_month AS workMonth,
+               w.actual_hours AS actualHours,
+               w.status AS status,
+               w.remarks AS remarks,
+               w.reject_comment AS rejectComment,
+               w.version AS version
         FROM t_work_record w
         INNER JOIN t_contract c ON c.id = w.contract_id
           AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0
         INNER JOIN m_customer mc ON mc.id = c.customer_id AND mc.tenant_id IS NOT NULL
           AND mc.tenant_id = c.tenant_id AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0
+        LEFT JOIN t_engineer e ON e.id = c.engineer_id
+          AND e.tenant_id IS NOT NULL AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
+        LEFT JOIN t_project p ON p.id = c.project_id AND p.customer_id = c.customer_id
+          AND p.deleted_flag = 0
         WHERE w.work_month = #{workMonth} AND w.status <> '確定'
         """ + CONTRACT_OWNERSHIP + """
         ORDER BY w.id ASC
         """)
-    List<WorkRecord> selectUnconfirmedByWorkMonthForTenant(@Param("workMonth") String workMonth,
-                                                            @Param("tenantId") String tenantId);
+    List<com.ses.dto.closing.MonthlyClosingWorkRecordDto> selectUnconfirmedDetailByWorkMonthForTenant(
+            @Param("workMonth") String workMonth,
+            @Param("tenantId") String tenantId);
 
     /** 対象月の全実績を契約・顧客ownershipで抽出する。 */
     @Select("SELECT w.* FROM t_work_record w "

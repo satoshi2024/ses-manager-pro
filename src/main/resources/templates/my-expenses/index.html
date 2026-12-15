@@ -5,6 +5,10 @@
 <head>
     <meta charset="UTF-8">
     <title th:text="#{my.expense.title}">経費申請</title>
+    <style>
+        .my-expenses-table { min-width: 720px; }
+        .my-expenses-table .btn, .my-expenses-table .badge { white-space: nowrap; }
+    </style>
 </head>
 <body>
 <div layout:fragment="content">
@@ -45,7 +49,7 @@
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0 align-middle">
+                <table class="table table-dark table-hover table-striped mb-0 align-middle my-expenses-table">
                     <thead class="table-dark-header border-bottom border-dark">
                         <tr>
                             <th scope="col" class="ps-4" th:text="#{my.expense.no}">経費番号</th>

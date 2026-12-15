@@ -15,5 +15,7 @@ public record ApprovalDelegationView(
         List<String> requestTypes,
         String reason,
         Long approvedBy,
-        Long createdBy) {
+        Long createdBy,
+        /** 代理設定を承認した利用者の氏名（#531。数値IDではなく氏名で表示する）。 */
+        String approvedByName) {
 }

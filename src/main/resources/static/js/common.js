@@ -111,6 +111,15 @@ const SES = {
         delete: async function(url) {
             return this._fetch(url, { method: 'DELETE' });
         },
+
+        /**
+         * バイナリダウンロード。実体は SES.download（共通helper）で、こちらは
+         * SES.api.download(...) と呼ぶ画面（マイ経費・経費管理の領収書等）向けの委譲。
+         * 実体を二重に持たず、エラー通知・ファイル名解決は SES.download に一本化する（#580）。
+         */
+        download: function(url, fallbackName) {
+            return SES.download(url, fallbackName);
+        },
         
         _fetch: async function(url, options) {
             options = options || {};

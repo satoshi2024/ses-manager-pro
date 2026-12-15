@@ -49,6 +49,12 @@ public interface LifecycleTaskService extends IService<LifecycleTask> {
     List<LifecycleEvidenceDocumentDto> listEvidenceDocuments(Long taskId, Long engineerId, SysUser currentUser);
 
     /**
+     * 管理画面（/lifecycle/{id}）のタスク完了で選べる証跡書類の一覧（#562）。候補は案件の要員に紐付いた書類で、
+     * 権限・CLEAN版・文書ACLの判定は {@link #listEvidenceDocuments} と同じ。
+     */
+    List<LifecycleEvidenceDocumentDto> listCaseEvidenceDocuments(Long taskId, SysUser currentUser);
+
+    /**
      * 完了済みタスクの訂正記録。
      * タスク自体のステータスは変更せず、{@code t_lifecycle_event} に
      * {@code TASK_CORRECTION} イベントを追記する（イミュータブル監査台帳への追記のみ）。

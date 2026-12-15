@@ -271,8 +271,12 @@ class ImportCsvIngestionServiceTest {
         assertEquals(CSV_HASH.substring(0, 12), result.sourceHashPrefix());
         assertTrue(checkpointPassedInsideBudget.get());
         ArgumentCaptor<Path> stagedFile = ArgumentCaptor.forClass(Path.class);
-        verify(documents).stageReceivedForImport(any(), stagedFile.capture(), eq((long) CSV.length), eq(CSV_HASH),
-                any());
+        ArgumentCaptor<com.ses.dto.document.DocumentRegisterRequest> registered =
+                ArgumentCaptor.forClass(com.ses.dto.document.DocumentRegisterRequest.class);
+        verify(documents).stageReceivedForImport(registered.capture(), stagedFile.capture(), eq((long) CSV.length),
+                eq(CSV_HASH), any());
+        // #533: 台帳で見分けられるよう、原本のタイトルは日本語で取込元を含める
+        assertEquals("取込センターCSV原本（fixture-a）", registered.getValue().getTitle());
         assertEquals(tempDirectory(), stagedFile.getValue().getParent());
         assertTrue(stagedFile.getValue().getFileName().toString().startsWith(ImportRawTempFileStore.PREFIX));
         assertFalse(Files.exists(stagedFile.getValue()));

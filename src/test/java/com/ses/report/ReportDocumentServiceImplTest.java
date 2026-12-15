@@ -170,7 +170,7 @@ class ReportDocumentServiceImplTest {
         version.setDocumentId(20L);
         version.setVersionNo(1);
         when(documentService.registerGenerated(any(), any())).thenReturn(document);
-        when(documentVersionMapper.findLatestByTenantAndDocumentId("default", 20L)).thenReturn(version);
+        when(documentVersionMapper.findLatestByTenantAndDocumentIdForUpdate("default", 20L)).thenReturn(version);
 
         ReportDocumentArtifact first = service.register(10L, "PDF");
         ReportDocumentArtifact second = service.register(10L, "PDF");
@@ -192,12 +192,14 @@ class ReportDocumentServiceImplTest {
         version.setDocumentId(20L);
         version.setVersionNo(1);
         when(documentService.registerGenerated(any(), any())).thenReturn(document);
-        when(documentVersionMapper.findLatestByTenantAndDocumentId("default", 20L)).thenReturn(version);
+        when(documentVersionMapper.findLatestByTenantAndDocumentIdForUpdate("default", 20L)).thenReturn(version);
 
         ReportDocumentArtifact artifact = service.register(10L, "CSV");
 
         assertThat(artifact.getContentHash()).hasSize(64);
         assertThat(artifact.getVersion().getVersionNo()).isEqualTo(1);
         verify(documentService).confirm(20L);
+        // #550: 別transactionでcommitされた版を外枠のsnapshotで見落とさないよう、current readで読む
+        verify(documentVersionMapper, org.mockito.Mockito.never()).findLatestByTenantAndDocumentId(any(), any());
     }
 }

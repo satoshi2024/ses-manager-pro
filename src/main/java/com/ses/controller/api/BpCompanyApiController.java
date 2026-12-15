@@ -153,7 +153,7 @@ public class BpCompanyApiController {
     @PreAuthorize("hasAnyRole('管理者')")
     public ApiResult<BpBankAccountDto> addBankAccount(
             @PathVariable Long id,
-            @RequestBody BankAccountReq req) {
+            @jakarta.validation.Valid @RequestBody BankAccountReq req) {
         requireAdmin();
         BpBankAccountDto account = bpCompanyService.addBankAccount(
                 id, req.getBankName(), req.getBranchName(), req.getAccountType(),
@@ -251,10 +251,18 @@ public class BpCompanyApiController {
 
     @Data
     public static class BankAccountReq {
+        // DB列長（t_bp_bank_account: bank_name/branch_name/account_holder VARCHAR(100)、
+        // account_type VARCHAR(20)）を超える入力は500ではなく項目別400にする（#569）。
+        @jakarta.validation.constraints.Size(max = 100, message = "error.bpCompany.bankAccount.bankNameTooLong")
         private String bankName;
+        @jakarta.validation.constraints.Size(max = 100, message = "error.bpCompany.bankAccount.branchNameTooLong")
         private String branchName;
+        @jakarta.validation.constraints.Size(max = 20, message = "error.bpCompany.bankAccount.accountTypeTooLong")
         private String accountType;
+        @jakarta.validation.constraints.NotBlank(message = "error.bpCompany.bankAccount.accountNumberRequired")
+        @jakarta.validation.constraints.Size(max = 100, message = "error.bpCompany.bankAccount.accountNumberTooLong")
         private String accountNumber;
+        @jakarta.validation.constraints.Size(max = 100, message = "error.bpCompany.bankAccount.accountHolderTooLong")
         private String accountHolder;
         private LocalDate validFrom;
         private LocalDate validTo;

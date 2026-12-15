@@ -11,10 +11,10 @@
         <h1 class="h3 mb-0 text-light"><i class="bi bi-envelope-open me-2 text-primary"></i><span th:text="#{projectIngestion.title}">案件メール取込</span></h1>
         <div>
             <button class="btn btn-outline-secondary shadow-sm me-2" id="btn-paste">
-                <i class="bi bi-clipboard me-1"></i>テキスト貼付
+                <i class="bi bi-clipboard me-1"></i><span th:text="#{mailIngestion.paste}">テキスト貼付</span>
             </button>
             <button class="btn btn-primary shadow-sm" id="btn-upload">
-                <i class="bi bi-upload me-1"></i>emlアップロード
+                <i class="bi bi-upload me-1"></i><span th:text="#{mailIngestion.uploadEml}">emlアップロード</span>
             </button>
         </div>
     </div>
@@ -27,12 +27,12 @@
                     <label for="filterStatus" class="form-label text-muted small" th:text="#{projectIngestion.status}">ステータス</label>
                     <select id="filterStatus" class="form-select bg-dark border-secondary text-light">
                         <option value="" th:text="#{common.all}"></option>
-                        <option value="取込待ち">取込待ち</option>
-                        <option value="抽出中">抽出中</option>
-                        <option value="要確認">要確認</option>
-                        <option value="確定済">確定済</option>
-                        <option value="却下">却下</option>
-                        <option value="失敗">失敗</option>
+                        <option value="取込待ち" th:text="#{resumeIngestion.status.pending}">取込待ち</option>
+                        <option value="抽出中" th:text="#{resumeIngestion.status.parsing}">抽出中</option>
+                        <option value="要確認" th:text="#{resumeIngestion.status.review}">要確認</option>
+                        <option value="確定済" th:text="#{resumeIngestion.status.done}">確定済</option>
+                        <option value="却下" th:text="#{resumeIngestion.status.rejected}">却下</option>
+                        <option value="失敗" th:text="#{resumeIngestion.status.failed}">失敗</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -51,7 +51,7 @@
                 <table class="table table-dark table-hover table-striped mb-0 align-middle">
                     <thead class="table-dark-header border-bottom border-dark">
                         <tr>
-                            <th scope="col" class="ps-4">種別 / ファイル名</th>
+                            <th scope="col" class="ps-4" th:text="#{mailIngestion.col.sourceOrFile}">種別 / ファイル名</th>
                             <th scope="col" th:text="#{projectIngestion.status}">ステータス</th>
                             <th scope="col" th:text="#{projectIngestion.createdAt}">作成日時</th>
                             <th scope="col" class="text-end pe-4" th:text="#{common.actions}">アクション</th>
@@ -70,19 +70,19 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-card text-white border-dark">
                 <div class="modal-header border-dark">
-                    <h5 class="modal-title">emlアップロード</h5>
+                    <h5 class="modal-title" th:text="#{mailIngestion.uploadEml}">emlアップロード</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
-                        <label for="emlFile" class="form-label text-muted small">ファイル</label>
+                        <label for="emlFile" class="form-label text-muted small" th:text="#{projectIngestion.file}">ファイル</label>
                         <input type="file" id="emlFile" class="form-control bg-dark border-secondary text-light" accept=".eml,.txt">
-                        <div class="form-text text-muted small">EML / TXT 形式</div>
+                        <div class="form-text text-muted small" th:text="#{projectIngestion.fileHint}">EML / TXT 形式</div>
                     </div>
                 </div>
                 <div class="modal-footer border-dark">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}"></button>
-                    <button type="button" class="btn btn-primary" id="btn-do-upload">アップロード</button>
+                    <button type="button" class="btn btn-primary" id="btn-do-upload" th:text="#{projectIngestion.upload}">アップロード</button>
                 </div>
             </div>
         </div>
@@ -93,18 +93,18 @@
         <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content bg-card text-white border-dark">
                 <div class="modal-header border-dark">
-                    <h5 class="modal-title">テキスト貼付</h5>
+                    <h5 class="modal-title" th:text="#{mailIngestion.paste}">テキスト貼付</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
-                        <label for="pasteText" class="form-label text-muted small">メール本文などを貼り付け</label>
+                        <label for="pasteText" class="form-label text-muted small" th:text="#{mailIngestion.pasteLabel}">メール本文などを貼り付け</label>
                         <textarea id="pasteText" class="form-control bg-dark border-secondary text-light" rows="10"></textarea>
                     </div>
                 </div>
                 <div class="modal-footer border-dark">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}"></button>
-                    <button type="button" class="btn btn-primary" id="btn-do-paste">取込開始</button>
+                    <button type="button" class="btn btn-primary" id="btn-do-paste" th:text="#{mailIngestion.startImport}">取込開始</button>
                 </div>
             </div>
         </div>

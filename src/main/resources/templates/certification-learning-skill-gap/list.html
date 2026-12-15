@@ -9,10 +9,15 @@
         .cert-gap-table th, .cert-gap-table td { white-space: nowrap; }
         .cert-gap-summary { min-width: 180px; }
         @media (max-width: 390px) {
-            .cert-gap-actions .btn-label, .cert-gap-table .optional-column { display: none; }
-            .cert-gap-table th, .cert-gap-table td { font-size: .78rem; }
+            /* CSV出力はラベルを消さず、共通CSSのボタン全幅化も打ち消して意味の分かる幅に収める（#572） */
+            .cert-gap-actions .btn { width: auto !important; white-space: nowrap; }
+            .cert-gap-table .optional-column { display: none; }
+            .cert-gap-table th, .cert-gap-table td { font-size: .78rem; white-space: normal; word-break: break-word; }
+            .cert-gap-table .cert-gap-summary { min-width: 0; }
+            .cert-gap-table .ps-4 { padding-left: .5rem !important; }
+            .cert-gap-table .pe-4 { padding-right: .5rem !important; }
             .cert-gap-filter .col-6 { padding-left: .35rem; padding-right: .35rem; }
-            .cert-gap-header { align-items: flex-start !important; gap: .5rem; }
+            .cert-gap-header { align-items: flex-start !important; gap: .5rem; flex-wrap: wrap; }
             .cert-gap-header h2 { font-size: 1.1rem; }
         }
     </style>
@@ -77,8 +82,8 @@
                 <table class="table table-dark table-hover table-striped mb-0 align-middle cert-gap-table">
                     <thead class="table-dark-header border-bottom border-dark">
                     <tr>
-                        <th class="ps-4" th:text="#{certGap.col.engineer}">要員</th><th th:text="#{certGap.col.status}">状態</th><th th:text="#{certGap.filter.lifecycle}">ライフサイクル</th>
-                        <th th:text="#{certGap.col.certifications}">資格</th><th th:text="#{certGap.col.trainings}">学習計画</th><th th:text="#{certGap.col.gap}">ギャップ</th><th class="text-end pe-4" th:text="#{common.actions}">操作</th>
+                        <th class="ps-4" th:text="#{certGap.col.engineer}">要員</th><th th:text="#{certGap.col.status}">状態</th><th class="optional-column" th:text="#{certGap.filter.lifecycle}">ライフサイクル</th>
+                        <th th:text="#{certGap.col.certifications}">資格</th><th class="optional-column" th:text="#{certGap.col.trainings}">学習計画</th><th th:text="#{certGap.col.gap}">ギャップ</th><th class="text-end pe-4" th:text="#{common.actions}">操作</th>
                     </tr>
                     </thead>
                     <tbody id="cert-gap-table-body"><tr><td colspan="7" class="text-center text-muted py-4" th:text="#{common.loading}">読み込み中...</td></tr></tbody>

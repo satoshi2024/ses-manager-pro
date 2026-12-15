@@ -94,6 +94,25 @@ class CsvUtilsTest {
         assertEquals("'-1+cmd", CsvUtils.sanitizeForSpreadsheet("-1+cmd"));
     }
 
+    @Test
+    void sanitizeForSpreadsheet_先頭空白付きの数式も無害化される() {
+        assertEquals("' =SUM(A1:A9)", CsvUtils.sanitizeForSpreadsheet(" =SUM(A1:A9)"));
+        assertEquals("'\t@cmd", CsvUtils.sanitizeForSpreadsheet("\t@cmd"));
+        assertEquals("'  +HYPERLINK(x)", CsvUtils.sanitizeForSpreadsheet("  +HYPERLINK(x)"));
+        assertEquals("' -備考", CsvUtils.sanitizeForSpreadsheet(" -備考"));
+        assertEquals("'\u3000=SUM(A1)", CsvUtils.sanitizeForSpreadsheet("\u3000=SUM(A1)"));
+        // 空白のみ・空白＋通常文字列は変更しない。
+        assertEquals("   ", CsvUtils.sanitizeForSpreadsheet("   "));
+        assertEquals(" 山田", CsvUtils.sanitizeForSpreadsheet(" 山田"));
+    }
+
+    @Test
+    void sanitizeForSpreadsheet_空白付きの負数金額は誤って無害化されない() {
+        assertEquals(" -50000", CsvUtils.sanitizeForSpreadsheet(" -50000"));
+        assertEquals("\t-1234.56", CsvUtils.sanitizeForSpreadsheet("\t-1234.56"));
+        assertEquals(" +1", CsvUtils.sanitizeForSpreadsheet(" +1"));
+    }
+
     private List<List<String>> parse(String content) throws IOException {
         try (InputStream in = new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))) {
             return CsvUtils.parse(in);

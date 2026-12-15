@@ -3,12 +3,12 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>外部要員在庫</title>
+    <title th:text="#{menu.bpAvailability}">外部要員在庫</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1 class="h3 mb-0 text-light"><i class="bi bi-people me-2 text-primary"></i><span>外部要員在庫</span></h1>
+        <h1 class="h3 mb-0 text-light"><i class="bi bi-people me-2 text-primary"></i><span th:text="#{menu.bpAvailability}">外部要員在庫</span></h1>
     </div>
 
     <!-- フィルター -->
@@ -16,14 +16,14 @@
         <div class="card-body">
             <form id="searchForm" class="row g-3 align-items-end" onsubmit="event.preventDefault(); loadList(1);">
                 <div class="col-md-3">
-                    <label for="filterStatus" class="form-label text-muted small">ステータス</label>
+                    <label for="filterStatus" class="form-label text-muted small" th:text="#{bpAvailability.field.status}">ステータス</label>
                     <select id="filterStatus" name="status" class="form-select bg-dark border-secondary text-light">
                         <option value="" th:text="#{common.all}"></option>
-                        <option value="未確認">未確認</option>
-                        <option value="提案可能">提案可能</option>
-                        <option value="失効">失効</option>
-                        <option value="要員化済">要員化済</option>
-                        <option value="却下">却下</option>
+                        <option value="未確認" th:text="#{bpAvailability.status.unconfirmed}">未確認</option>
+                        <option value="提案可能" th:text="#{bpAvailability.status.proposable}">提案可能</option>
+                        <option value="失効" th:text="#{bpAvailability.status.expired}">失効</option>
+                        <option value="要員化済" th:text="#{bpAvailability.status.promoted}">要員化済</option>
+                        <option value="却下" th:text="#{bpAvailability.status.rejected}">却下</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -42,11 +42,11 @@
                 <table class="table table-dark table-hover table-striped mb-0 align-middle">
                     <thead class="table-dark-header border-bottom border-dark">
                         <tr>
-                            <th scope="col" class="ps-4">イニシャル</th>
-                            <th scope="col">所属BP</th>
-                            <th scope="col">単価(円)</th>
-                            <th scope="col">開始可能日</th>
-                            <th scope="col">ステータス</th>
+                            <th scope="col" class="ps-4" th:text="#{bpAvailability.field.initialName}">イニシャル</th>
+                            <th scope="col" th:text="#{bpAvailability.field.bpCompany}">所属BP</th>
+                            <th scope="col" th:text="#{bpAvailability.field.unitPrice}">単価(円)</th>
+                            <th scope="col" th:text="#{bpAvailability.field.availableFrom}">開始可能日</th>
+                            <th scope="col" th:text="#{bpAvailability.field.status}">ステータス</th>
                             <th scope="col" class="text-end pe-4" th:text="#{common.actions}">アクション</th>
                         </tr>
                     </thead>
@@ -63,63 +63,63 @@
         <div class="modal-dialog modal-dialog-centered modal-lg">
             <div class="modal-content bg-card text-white border-dark">
                 <div class="modal-header border-dark">
-                    <h5 class="modal-title">外部要員詳細</h5>
+                    <h5 class="modal-title" th:text="#{bpAvailability.modal.title}">外部要員詳細</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <input type="hidden" id="frm-id">
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">イニシャル <span class="text-danger">*</span></label>
-                            <input type="text" id="frm-initialName" class="form-control bg-dark border-secondary text-light">
+                            <label class="form-label text-muted small" for="frm-initialName"><th:block th:text="#{bpAvailability.field.initialName}">イニシャル</th:block> <span class="text-danger">*</span></label>
+                            <input type="text" id="frm-initialName" class="form-control bg-dark border-secondary text-light" maxlength="50">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small" for="frm-bpCompanyId">所属BP</label>
+                            <label class="form-label text-muted small" for="frm-bpCompanyId" th:text="#{bpAvailability.field.bpCompany}">所属BP</label>
                             <select id="frm-bpCompanyId" class="form-select bg-dark border-secondary text-light">
-                                <option value="">（未設定）</option>
+                                <option value="" th:text="#{bpAvailability.unset}">（未設定）</option>
                             </select>
                         </div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-4">
-                            <label class="form-label text-muted small">単価(円)</label>
-                            <input type="number" id="frm-unitPrice" class="form-control bg-dark border-secondary text-light">
+                            <label class="form-label text-muted small" for="frm-unitPrice" th:text="#{bpAvailability.field.unitPrice}">単価(円)</label>
+                            <input type="number" id="frm-unitPrice" class="form-control bg-dark border-secondary text-light" min="0" step="1">
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label text-muted small">経験年数</label>
-                            <input type="number" id="frm-experienceYears" class="form-control bg-dark border-secondary text-light">
+                            <label class="form-label text-muted small" for="frm-experienceYears" th:text="#{bpAvailability.field.experienceYears}">経験年数</label>
+                            <input type="number" id="frm-experienceYears" class="form-control bg-dark border-secondary text-light" min="0" step="1">
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label text-muted small">開始可能日</label>
+                            <label class="form-label text-muted small" for="frm-availableFrom" th:text="#{bpAvailability.field.availableFrom}">開始可能日</label>
                             <input type="date" id="frm-availableFrom" class="form-control bg-dark border-secondary text-light">
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small">ステータス</label>
+                        <label class="form-label text-muted small" for="frm-status" th:text="#{bpAvailability.field.status}">ステータス</label>
                         <select id="frm-status" class="form-select bg-dark border-secondary text-light">
-                            <option value="未確認">未確認</option>
-                            <option value="提案可能">提案可能</option>
-                            <option value="失効">失効</option>
-                            <option value="要員化済">要員化済</option>
-                            <option value="却下">却下</option>
+                            <option value="未確認" th:text="#{bpAvailability.status.unconfirmed}">未確認</option>
+                            <option value="提案可能" th:text="#{bpAvailability.status.proposable}">提案可能</option>
+                            <option value="失効" th:text="#{bpAvailability.status.expired}">失効</option>
+                            <option value="要員化済" th:text="#{bpAvailability.status.promoted}">要員化済</option>
+                            <option value="却下" th:text="#{bpAvailability.status.rejected}">却下</option>
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small">スキル</label>
-                        <textarea id="frm-skillsJson" class="form-control bg-dark border-secondary text-light" rows="2" placeholder="JSON配列形式 (例: [&quot;Java&quot;,&quot;Spring&quot;])"></textarea>
+                        <label class="form-label text-muted small" for="frm-skillsJson" th:text="#{bpAvailability.field.skills}">スキル</label>
+                        <textarea id="frm-skillsJson" class="form-control bg-dark border-secondary text-light" rows="2" placeholder="JSON配列形式 (例: [&quot;Java&quot;,&quot;Spring&quot;])" th:placeholder="#{bpAvailability.field.skillsPlaceholder}"></textarea>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small">備考</label>
-                        <textarea id="frm-remarks" class="form-control bg-dark border-secondary text-light" rows="3"></textarea>
+                        <label class="form-label text-muted small" for="frm-remarks" th:text="#{bpAvailability.field.remarks}">備考</label>
+                        <textarea id="frm-remarks" class="form-control bg-dark border-secondary text-light" rows="3" maxlength="500"></textarea>
                     </div>
                 </div>
                 <div class="modal-footer border-dark d-flex justify-content-between">
                     <div>
-                        <button type="button" class="btn btn-outline-danger" id="btn-delete">削除</button>
+                        <button type="button" class="btn btn-outline-danger" id="btn-delete" th:text="#{common.delete}">削除</button>
                     </div>
                     <div>
                         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}"></button>
-                        <button type="button" class="btn btn-primary" id="btn-save">保存</button>
+                        <button type="button" class="btn btn-primary" id="btn-save" th:text="#{common.save}">保存</button>
                     </div>
                 </div>
             </div>

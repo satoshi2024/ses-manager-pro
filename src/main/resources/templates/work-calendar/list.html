@@ -46,7 +46,7 @@
                     </div>
                     <div class="col-md-4">
                         <label for="searchKeyword" class="form-label text-muted small" th:text="#{workCalendar.name}">名称</label>
-                        <input id="searchKeyword" type="text" maxlength="200" class="form-control bg-dark border-secondary text-light" placeholder="カレンダー名称で検索...">
+                        <input id="searchKeyword" type="text" maxlength="200" class="form-control bg-dark border-secondary text-light" th:placeholder="#{workCalendar.searchPlaceholder}" placeholder="カレンダー名称で検索...">
                     </div>
                     <div class="col-md-2">
                         <button type="submit" class="btn btn-outline-primary w-100 text-nowrap"><i class="bi bi-search me-1"></i><span th:text="#{common.search}">検索</span></button>
@@ -61,12 +61,12 @@
             <div class="table-responsive">
                 <table class="table table-dark table-hover align-middle mb-0">
                     <thead><tr>
-                        <th class="ps-3" style="min-width: 220px;" th:text="#{workCalendar.name}">名称</th>
+                        <th class="ps-3" style="min-width: 160px;" th:text="#{workCalendar.name}">名称</th>
                         <th class="text-nowrap" th:text="#{workCalendar.scope}">範囲</th>
                         <th class="text-nowrap" th:text="#{workCalendar.period}">有効期間</th>
                         <th class="text-end text-nowrap" th:text="#{workCalendar.days}">日数（うち休日）</th>
                         <th class="text-nowrap" th:text="#{workCalendar.status}">状態</th>
-                        <th class="text-end pe-3 text-nowrap" th:text="#{workCalendar.actions}">操作</th>
+                        <th class="text-end pe-3 text-nowrap" style="min-width: 220px;" th:text="#{workCalendar.actions}">操作</th>
                     </tr></thead>
                     <tbody id="workCalendarTableBody"></tbody>
                 </table>

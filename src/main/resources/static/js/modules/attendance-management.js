@@ -50,7 +50,7 @@
                 if (canClose && row.status === '承認済') actions += action(`/api/work-records/attendance/${id}/close?month=${m}`, 'attendance.close', '締め', 'btn-outline-primary');
                 if (canReopen && row.status === '締め済') actions += action(`/api/work-records/attendance/${id}/reopen?month=${m}`, 'attendance.reopen', '再オープン', 'btn-outline-secondary', true);
                 const mins = Number(row.workedMinutes || 0);
-                const hoursDisplay = `${mins.toLocaleString()}分 <span class="text-muted small">(${(mins / 60).toFixed(1)}h)</span>`;
+                const hoursDisplay = `${mins.toLocaleString()}${esc(SES.i18n.t('attendance.minutesUnit', '分'))} <span class="text-muted small">(${(mins / 60).toFixed(1)}h)</span>`;
                 return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
             }).join('');
             document.querySelectorAll('[data-attendance-action]').forEach(button => button.addEventListener('click', () => run(button)));
@@ -87,7 +87,7 @@
                         + `<td class="text-nowrap">${esc(day.clockOut || '-')}</td>`
                         + `<td class="text-end">${esc(day.breakMinutes ?? 0)}</td>`
                         + `<td class="text-end">${esc(day.workedMinutes ?? 0)}</td>`
-                        + `<td class="text-nowrap">${esc(day.workType || '-')}</td>`
+                        + `<td class="text-nowrap">${esc(workTypeLabel(day.workType))}</td>`
                         + `<td>${esc(day.remarks || '')}</td></tr>`).join('');
             }).catch(error => {
                 if (errorEl) {
@@ -98,29 +98,93 @@
     }
     function statusBadge(status) {
         const map = {
-            '入力中': 'status-primary',
-            '提出済': 'status-info',
-            '承認済': 'status-success',
-            '差戻し': 'status-warning',
-            '締め済': 'status-secondary'
+            '入力中': ['status-primary', 'attendance.status.input'],
+            '提出済': ['status-info', 'attendance.status.submitted'],
+            '承認済': ['status-success', 'attendance.status.approved'],
+            '差戻し': ['status-warning', 'attendance.status.returned'],
+            '締め済': ['status-secondary', 'attendance.status.closed']
         };
-        const cls = map[status] || 'status-secondary';
-        return `<span class="status-badge ${cls} text-nowrap">${esc(status || '-')}</span>`;
+        const entry = map[status];
+        const cls = entry ? entry[0] : 'status-secondary';
+        // 状態の内部値（日本語）を表示言語へ変換する。未知の値はそのまま表示する（#608）。
+        const label = entry ? SES.i18n.t(entry[1], status) : (status || '-');
+        return `<span class="status-badge ${cls} text-nowrap">${esc(label)}</span>`;
+    }
+    function workTypeLabel(workType) {
+        const keys = {
+            '通常': 'attendance.workType.normal',
+            '所定休日': 'attendance.workType.scheduledHoliday',
+            '法定休日': 'attendance.workType.legalHoliday'
+        };
+        return workType && keys[workType] ? SES.i18n.t(keys[workType], workType) : (workType || '-');
     }
     function action(url, key, fallback, btnClass, reopen) {
         const marker = reopen ? ' data-attendance-reopen="true"' : '';
-        return `<button type="button" class="btn btn-sm ${btnClass || 'btn-outline-primary'} text-nowrap" data-attendance-action="${esc(url)}"${marker}>${esc(SES.i18n.t(key, fallback))}</button>`;
+        const name = key.split('.').pop();
+        return `<button type="button" class="btn btn-sm ${btnClass || 'btn-outline-primary'} text-nowrap" data-attendance-action="${esc(url)}" data-attendance-action-name="${esc(name)}"${marker}>${esc(SES.i18n.t(key, fallback))}</button>`;
     }
-    function run(button) {
+    // 理由入力はブラウザ標準の prompt ではなく他画面と統一した SweetAlert2 を使う（#609）。
+    // サーバー側の上限（必須・500文字）に合わせて入力時点で検証する。
+    function promptReason(titleKey, titleFallback, confirmKey, confirmFallback, errorKey, errorFallback) {
+        return Swal.fire({
+            title: SES.i18n.t(titleKey, titleFallback),
+            input: 'textarea',
+            inputAttributes: { maxlength: 500 },
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t(confirmKey, confirmFallback),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+            inputValidator: (value) => {
+                if (!value || !value.trim() || value.trim().length > 500) {
+                    return SES.i18n.t(errorKey, errorFallback);
+                }
+                return undefined;
+            },
+            ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+        });
+    }
+    async function run(button) {
         const url = button.dataset.attendanceAction;
+        const name = button.dataset.attendanceActionName || '';
         const headers = Object.assign({'Content-Type': 'application/json'}, SES.csrf.header());
         const options = { method: 'POST', headers };
         if (button.dataset.attendanceReopen === 'true') {
-            const reason = window.prompt(SES.i18n.t('attendance.reopenReasonPrompt', '再オープン理由を入力してください'));
-            if (!reason || !reason.trim()) return;
-            options.body = JSON.stringify({ month: new URL(url, window.location.origin).searchParams.get('month'), reason: reason.trim() });
+            const result = await promptReason('attendance.reopenReasonPrompt', '再オープン理由を入力してください',
+                'attendance.reopen', '再オープン', 'error.attendance.reopenReasonRequired', '再オープン理由は必須です（500文字以内）');
+            if (!result.isConfirmed || !result.value || !result.value.trim()) return;
+            options.body = JSON.stringify({ month: new URL(url, window.location.origin).searchParams.get('month'), reason: result.value.trim() });
+        } else {
+            // 承認・差戻し・締めは確認ダイアログを挟んでから実行する（#609）
+            const confirmTexts = {
+                approve: ['attendance.confirm.approve', 'この勤怠を承認しますか？', 'attendance.approve', '承認'],
+                reject: ['attendance.confirm.reject', 'この勤怠を差戻ししますか？', 'attendance.reject', '差戻し'],
+                close: ['attendance.confirm.close', 'この勤怠を締めますか？締め後は再オープン申請が必要です。', 'attendance.close', '締め']
+            };
+            const entry = confirmTexts[name];
+            if (entry) {
+                const result = await Swal.fire({
+                    title: SES.i18n.t(entry[2], entry[3]),
+                    text: SES.i18n.t(entry[0], entry[1]),
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: SES.i18n.t(entry[2], entry[3]),
+                    cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
+                    ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+                });
+                if (!result.isConfirmed) return;
+            }
         }
-        fetch(url, options).then(r => r.json()).then(data => { if (data.code !== 200) return showError(data.message); load(); }).catch(showError);
+        fetch(url, options).then(r => r.json()).then(data => {
+            if (data.code !== 200) return showError(data.message);
+            const doneTexts = {
+                approve: ['attendance.done.approve', '勤怠を承認しました'],
+                reject: ['attendance.done.reject', '勤怠を差戻ししました'],
+                close: ['attendance.done.close', '勤怠を締めました'],
+                reopen: ['attendance.done.reopen', '再オープン申請を受け付けました']
+            };
+            const done = doneTexts[name];
+            if (done) SES.toast.success(SES.i18n.t(done[0], done[1]));
+            load();
+        }).catch(showError);
     }
     function esc(value) { return SES.escapeHtml(String(value ?? '')); }
     function showError(error) {
@@ -259,16 +323,18 @@
             }).catch(showDiscrepancyError);
         }
 
-        function confirmDiscrepancy(engineerId) {
-            const reason = window.prompt(SES.i18n.t('attendance.discrepancy.reasonPrompt', '確認理由を入力してください'));
-            if (!reason || !reason.trim()) return;
+        async function confirmDiscrepancy(engineerId) {
+            const result = await promptReason('attendance.discrepancy.reasonPrompt', '確認理由を入力してください',
+                'attendance.discrepancy.confirm', '確認', 'error.attendance.discrepancy.reasonRequired', '確認理由は必須です（500文字以内）');
+            if (!result.isConfirmed || !result.value || !result.value.trim()) return;
             const headers = Object.assign({'Content-Type': 'application/json'}, SES.csrf.header());
             fetch('/api/work-records/attendance/discrepancy/confirm', {
                 method: 'POST',
                 headers,
-                body: JSON.stringify({ engineerId: String(engineerId), month: month.value, reason: reason.trim() })
+                body: JSON.stringify({ engineerId: String(engineerId), month: month.value, reason: result.value.trim() })
             }).then(r => r.json()).then(data => {
                 if (data.code !== 200) return showDiscrepancyError(data.message);
+                SES.toast.success(SES.i18n.t('attendance.discrepancy.done', '工数差異を確認済みにしました'));
                 loadDiscrepancy();
             }).catch(showDiscrepancyError);
         }

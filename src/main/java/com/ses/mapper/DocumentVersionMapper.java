@@ -37,6 +37,15 @@ public interface DocumentVersionMapper extends BaseMapper<DocumentVersion> {
                                                     @Param("documentId") Long documentId);
 
     /**
+     * 最新版を current read（FOR UPDATE）で読む。呼出元の外枠transaction（REPEATABLE READ snapshot）の開始後に
+     * 別transactionでcommitされた版（NOT_SUPPORTED + REQUIRES_NEWで登録した生成文書）も見えるようにする（#550）。
+     */
+    @Select("SELECT * FROM t_document_version WHERE tenant_id = #{tenantId} AND document_id = #{documentId} "
+            + "AND deleted_flag = 0 ORDER BY version_no DESC LIMIT 1 FOR UPDATE")
+    DocumentVersion findLatestByTenantAndDocumentIdForUpdate(@Param("tenantId") String tenantId,
+                                                             @Param("documentId") Long documentId);
+
+    /**
      * 冪等キーで既存版を検索する（tenant_id対応）。
      */
     @Select("""

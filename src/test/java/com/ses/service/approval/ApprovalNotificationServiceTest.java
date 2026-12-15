@@ -56,17 +56,36 @@ class ApprovalNotificationServiceTest {
         assertThat(link.getValue()).isEqualTo("/approval/routes");
     }
 
+    private static final List<String> KNOWN_TYPES = List.of("quotation.submit", "quotation.accept", "quotation.status",
+            "order.cancel", "order.conditionDiff", "contract.activate", "contract.revisePrice",
+            "contract.status", "invoice.send", "invoice.void", "invoice.status",
+            "closing.confirm", "closing.reopen", "acceptance.cancel", "bp_payment.confirm",
+            "bp_bank_account.change", "expense.request", "leave.request", "leave.cancel",
+            "attendance.reopen", "staffing.overallocation", "profile.change", "skill.change",
+            "career.change", "LIFECYCLE_EXCEPTION", "lifecycle.exception", "lifecycle.waive");
+
     @Test
     void 既知の申請種別はすべて表示名に解決される() {
-        for (String type : List.of("quotation.submit", "quotation.accept", "quotation.status",
-                "order.cancel", "order.conditionDiff", "contract.activate", "contract.revisePrice",
-                "contract.status", "invoice.send", "invoice.void", "invoice.status",
-                "closing.confirm", "closing.reopen", "acceptance.cancel", "bp_payment.confirm",
-                "bp_bank_account.change", "expense.request", "leave.request", "leave.cancel",
-                "attendance.reopen", "staffing.overallocation", "profile.change", "skill.change",
-                "career.change", "LIFECYCLE_EXCEPTION", "lifecycle.exception", "lifecycle.waive")) {
+        for (String type : KNOWN_TYPES) {
             assertThat(ApprovalNotificationService.requestTypeLabel(type))
                     .as(type).doesNotContain(type).isNotBlank();
+        }
+        // #531/#537: 画面・通知の表示名key（approval.requestType.*）も全種別が4言語にあり、日本語はこの表示名と一致する
+        for (String bundle : List.of("messages", "messages_en", "messages_zh_CN", "messages_ko")) {
+            java.util.Properties properties = new java.util.Properties();
+            try (var reader = new java.io.InputStreamReader(
+                    getClass().getResourceAsStream("/" + bundle + ".properties"), java.nio.charset.StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            for (String type : KNOWN_TYPES) {
+                String label = properties.getProperty("approval.requestType." + type);
+                assertThat(label).as(bundle + ": " + type).isNotBlank();
+                if ("messages".equals(bundle)) {
+                    assertThat(label).as(type).isEqualTo(ApprovalNotificationService.requestTypeLabel(type));
+                }
+            }
         }
         // 未知種別は設定作業のためコードを落とさない
         assertThat(ApprovalNotificationService.requestTypeLabel("future.type")).contains("future.type");

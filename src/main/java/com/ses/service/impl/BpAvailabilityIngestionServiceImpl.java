@@ -228,10 +228,14 @@ public class BpAvailabilityIngestionServiceImpl
 
     @Override
     public void saveReview(Long id, ReviewedBpAvailabilityDto dto) {
+        BpAvailabilityFieldRules.assertReviewNote(dto == null ? null : dto.getReviewNote());
         BpAvailabilityIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
         if (!STATUS_REVIEW.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
+        }
+        if (dto == null) {
+            throw BusinessException.of("error.bpAvailability.nameRequired");
         }
         try {
             String parsedJson = objectMapper.writeValueAsString(dto);
@@ -260,6 +264,12 @@ public class BpAvailabilityIngestionServiceImpl
         if (dto.getBpCompany() != null && !dto.getBpCompany().isBlank() && dto.getBpCompanyId() == null) {
             throw BusinessException.of(400, "error.bpAvailability.bpCompanyRequired");
         }
+        // 在庫編集と同じ規則で列長を検査する（超過を DB 例外の 500 にしない、#558）。
+        BpAvailabilityFieldRules.assertInitialName(dto.getInitialName());
+        BpAvailabilityFieldRules.assertRemarks(dto.getRemarks());
+        BpAvailabilityFieldRules.assertReviewNote(dto.getReviewNote());
+        BpAvailabilityFieldRules.assertUnitPrice(dto.getUnitPrice());
+        BpAvailabilityFieldRules.assertExperienceYears(dto.getExperienceYears());
 
         BpAvailability availability = new BpAvailability();
         availability.setInitialName(dto.getInitialName());
@@ -278,6 +288,7 @@ public class BpAvailabilityIngestionServiceImpl
         } catch (Exception e) {
             availability.setSkillsJson("[]");
         }
+        BpAvailabilityFieldRules.assertSkills(availability.getSkillsJson());
 
         availability.setUnitPrice(dto.getUnitPrice());
         if (dto.getAvailableFrom() != null && !dto.getAvailableFrom().isBlank()) {

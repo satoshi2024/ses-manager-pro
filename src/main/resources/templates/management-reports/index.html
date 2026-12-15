@@ -7,7 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 <body>
-<div layout:fragment="content" id="managementReportApp" th:attr="data-admin=${currentRoleName == '管理者'}">
+<div layout:fragment="content" id="managementReportApp" th:attr="data-admin=${#authorization.expression('hasRole(''管理者'')')}">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
             <h4 class="text-white fw-bold mb-1"><i class="bi bi-file-earmark-bar-graph me-2 text-accent-blue"></i><span th:text="#{managementReport.title}">定期管理レポート</span></h4>
@@ -127,7 +127,7 @@
         </div>
         <div class="table-responsive">
             <table class="table table-dark table-hover mb-0 align-middle">
-        <thead><tr><th>section</th><th>状態</th><th>分類</th><th>dataAsOf</th><th>freshness</th><th>hash</th><th th:text="#{managementReport.value}">値</th></tr></thead>
+        <thead><tr><th th:text="#{managementReport.section}">項目</th><th th:text="#{managementReport.status}">状態</th><th th:text="#{managementReport.classification}">分類</th><th th:text="#{managementReport.dataAsOf}">データ基準日時</th><th th:text="#{managementReport.freshness}">鮮度</th><th th:text="#{managementReport.hash}">検証コード</th><th th:text="#{managementReport.value}">値</th></tr></thead>
         <tbody id="report-section-table"><tr><td colspan="7" class="text-muted" th:text="#{managementReport.generateToShow}">レポートを生成すると表示します。</td></tr></tbody>
             </table>
         </div>
@@ -138,9 +138,9 @@
             <div class="modal-header border-dark"><h5 class="modal-title text-white" th:text="#{managementReport.createTemplate}">テンプレートを作成</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal" type="button"></button></div>
             <div class="modal-body"><form id="report-template-form">
                 <label class="form-label text-muted small" for="report-template-key" th:text="#{managementReport.templateKey}">テンプレートキー</label>
-                <input class="form-control bg-secondary text-white border-dark mb-3" id="report-template-key" placeholder="monthly-management" required>
+                <input class="form-control bg-secondary text-white border-dark mb-3" id="report-template-key" placeholder="monthly-management" maxlength="100" required>
                 <label class="form-label text-muted small" for="report-template-name" th:text="#{managementReport.name}">名称</label>
-                <input class="form-control bg-secondary text-white border-dark" id="report-template-name" placeholder="月次管理レポート" required>
+                <input class="form-control bg-secondary text-white border-dark" id="report-template-name" placeholder="月次管理レポート" maxlength="200" required>
             </form></div>
             <div class="modal-footer border-dark"><button class="btn btn-primary" type="button" id="save-report-template" th:text="#{managementReport.save}">保存</button></div>
         </div></div>

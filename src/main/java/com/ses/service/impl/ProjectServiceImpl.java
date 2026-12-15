@@ -1,6 +1,7 @@
 package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.common.exception.BusinessException;
 import com.ses.entity.Contract;
@@ -119,10 +120,52 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         org.springframework.beans.BeanUtils.copyProperties(dto, project);
         bindLegalEntity(project, dto.getCustomerId(), old);
         boolean updated = this.updateById(project);
+        if (updated) {
+            clearEmptiedOptionalFields(dto, old);
+        }
         if (dto.getSkills() != null) {
             replaceProjectSkills(dto.getId(), dto.getSkills(), "案件更新");
         }
         return updated;
+    }
+
+    /**
+     * 編集で空にした任意項目（単価下限・上限、募集人数）を NULL に戻す（#524）。
+     * updateById は update-strategy: not_null で null を飛ばすため、明示送信された null だけを
+     * 列指定の UpdateWrapper で書く。FieldStrategy.ALWAYS は疎な更新で他経路の値まで消すため使わない。
+     */
+    private void clearEmptiedOptionalFields(com.ses.dto.project.ProjectSaveDto dto, Project old) {
+        java.util.Set<String> present = dto.getPresentClearableFields();
+        // 本体更新は DTO に version が無く CAS しない既存挙動のまま。NULL クリアだけは
+        // 読取時の法人・version を条件にし、並行更新を上書きしない（0件は409で全体を戻す）。
+        // t_project に tenant 列は無く、tenant 境界は顧客経由のため法人IDで代える。
+        LambdaUpdateWrapper<Project> wrapper = new LambdaUpdateWrapper<Project>()
+                .eq(Project::getId, dto.getId())
+                .eq(Project::getLegalEntityId, old.getLegalEntityId());
+        if (old.getVersion() == null) {
+            wrapper.isNull(Project::getVersion);
+        } else {
+            wrapper.eq(Project::getVersion, old.getVersion());
+        }
+        boolean clear = false;
+        if (present.contains("unitPriceMin") && dto.getUnitPriceMin() == null) {
+            wrapper.set(Project::getUnitPriceMin, null);
+            clear = true;
+        }
+        if (present.contains("unitPriceMax") && dto.getUnitPriceMax() == null) {
+            wrapper.set(Project::getUnitPriceMax, null);
+            clear = true;
+        }
+        if (present.contains("requiredCount") && dto.getRequiredCount() == null) {
+            wrapper.set(Project::getRequiredCount, null);
+            clear = true;
+        }
+        if (clear) {
+            wrapper.setSql("version = COALESCE(version, 0) + 1");
+            if (baseMapper.update(null, wrapper) != 1) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+        }
     }
 
     private void bindLegalEntity(Project project, Long customerId, Project old) {

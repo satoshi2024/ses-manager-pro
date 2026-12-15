@@ -50,10 +50,15 @@ function loadTemplates() {
     });
 }
 
+// 配信開始・締め切りの確認ダイアログで対象キャンペーン名を示すための id → タイトル（#526）
+const surveyCampaignTitles = new Map();
+
 function loadCampaigns() {
     SES.api.get('/api/surveys', { current: 1, size: 100 }).then(d => {
         const body = document.getElementById('campaign-body');
         const rows = d.records || [];
+        surveyCampaignTitles.clear();
+        rows.forEach(c => surveyCampaignTitles.set(Number(c.id), c.title || ''));
         body.innerHTML = rows.length ? rows.map(c => `<tr>
             <td>${SES.escapeHtml(c.title)}</td>
             <td class="text-nowrap">${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</td>
@@ -76,13 +81,25 @@ function loadCampaigns() {
 function loadAggregate(campaignId) {
     SES.api.get('/api/surveys/' + campaignId + '/aggregate').then(a => {
         const el = document.getElementById('aggregate-body');
-        const fmt = q => q.hidden
-            ? `<div class="text-muted">${SES.escapeHtml(SES.i18n.t('survey.hidden','回答数不足のため非表示（最低{n}件）').replace('{n}', a.minAnswers))} : ${SES.escapeHtml(q.text)}</div>`
-            : `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(SES.i18n.t('survey.average','平均'))}: ${q.average != null ? q.average : '—'}（${q.answeredCount}件回答）${q.commentCount > 0 ? '・コメント' + q.commentCount + '件' : ''}</div>`;
+        // 非表示は理由（機密設問 / 回答数不足）を出し分け、コメント形式は平均ではなくコメント件数を表示する（#525）
+        const commentText = q => SES.i18n.t('survey.aggregate.commentCount', 'コメント{n}件').replace('{n}', q.commentCount);
+        const hiddenText = q => q.hiddenReason === 'CONFIDENTIAL'
+            ? SES.i18n.t('survey.aggregate.hiddenConfidential', '機密設問のため非表示（HR・管理者のみ閲覧可）')
+            : SES.i18n.t('survey.hidden', '回答数不足のため非表示（最低{n}件）').replace('{n}', a.minAnswers);
+        const fmt = q => {
+            if (q.hidden) {
+                return `<div class="text-muted">${SES.escapeHtml(hiddenText(q))} : ${SES.escapeHtml(q.text)}</div>`;
+            }
+            if (q.type === 'COMMENT') {
+                return `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(commentText(q))}</div>`;
+            }
+            const answered = SES.i18n.t('survey.aggregate.answeredCount', '{n}件回答').replace('{n}', q.answeredCount);
+            return `<div>${SES.escapeHtml(q.text)} — ${SES.escapeHtml(SES.i18n.t('survey.average','平均'))}: ${q.average != null ? q.average : '—'}（${SES.escapeHtml(answered)}）${q.commentCount > 0 ? '・' + SES.escapeHtml(commentText(q)) : ''}</div>`;
+        };
         let html = `<h6>${SES.escapeHtml(a.title)}</h6>`;
         html += (a.questions || []).map(fmt).join('');
         html += '<hr><div class="text-muted small">' + SES.escapeHtml(SES.i18n.t('survey.segments','組織別（匿名閾値適用）')) + '</div>';
-        html += (a.segments || []).map(s => `<div class="mt-1"><b>${SES.escapeHtml(s.organizationName)}</b>（回答要員${s.answeredEngineers}名）
+        html += (a.segments || []).map(s => `<div class="mt-1"><b>${SES.escapeHtml(s.organizationName)}</b>${s.hidden ? '' : '（回答要員' + s.answeredEngineers + '名）'}
             ${s.hidden ? '<span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('survey.hiddenSegment','非表示')) + '</span>' : (s.questions || []).map(fmt).join('')}</div>`).join('');
         el.innerHTML = html;
         const card = document.getElementById('aggregate-card') || el.closest('.card');
@@ -126,6 +143,7 @@ async function createCampaign() {
             periodTo: document.getElementById('campaign-to').value || null
         });
         loadCampaigns();
+        SES.toast.success(SES.i18n.t('survey.toast.campaignCreated', 'キャンペーンを作成しました'));
         const modal = bootstrap.Modal.getInstance(document.getElementById('campaignModal'));
         if (modal) modal.hide();
     } catch (e) {
@@ -177,13 +195,40 @@ async function createTemplate() {
     }
 }
 
+// 配信開始は全対象要員へ配信され、締め切りは以後回答できなくなる（どちらも取り消せない）ため、
+// 対象キャンペーン名と影響を示して確認してから実行し、成功時にトーストを出す（#526）。
 function runSurveyAction(id, action) {
-    SES.api.post('/api/surveys/' + encodeURIComponent(id) + '/' + action, {})
-        .then(() => loadCampaigns())
-        .catch(error => {
-            console.error(error);
-            console.error(error.message || 'サーベイの状態更新に失敗しました');
-        });
+    const activate = action === 'activate';
+    const name = surveyCampaignTitles.get(Number(id)) || '';
+    Swal.fire({
+        title: activate
+            ? SES.i18n.t('survey.confirm.activate.title', '配信を開始しますか？')
+            : SES.i18n.t('survey.confirm.close.title', '締め切りますか？'),
+        text: activate
+            ? SES.i18n.t('survey.confirm.activate.text', { name: name },
+                '「{name}」を対象の全要員へ配信します。配信後は取り消せません。')
+            : SES.i18n.t('survey.confirm.close.text', { name: name },
+                '「{name}」を締め切ります。以後は回答できなくなり、元に戻せません。'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: activate
+            ? SES.i18n.t('survey.activate', '配信開始')
+            : SES.i18n.t('survey.close', '締め切り'),
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        SES.api.post('/api/surveys/' + encodeURIComponent(id) + '/' + action, {})
+            .then(() => {
+                SES.toast.success(activate
+                    ? SES.i18n.t('survey.toast.activated', '配信を開始しました')
+                    : SES.i18n.t('survey.toast.closed', '締め切りました'));
+                loadCampaigns();
+            })
+            .catch(error => {
+                console.error(error);
+                SES.toast.error(error.message || SES.i18n.t('error.networkError', '通信エラーが発生しました'));
+            });
+    });
 }
 
 document.addEventListener('click', (e) => {

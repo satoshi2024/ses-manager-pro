@@ -149,7 +149,8 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public StaffingScenarioAllocation upsertAllocation(StaffingScenarioAllocation allocation) {
-        StaffingScenario scenario = requireVisibleOf(allocation.getScenarioId());
+        // 仮配置の追加・編集もシナリオ本体と同じくownerのみ（共有先は閲覧のみ。#518）
+        StaffingScenario scenario = requireEditable(allocation.getScenarioId());
         if (allocation.getEngineerId() == null || engineerMapper.selectById(allocation.getEngineerId()) == null) {
             throw BusinessException.of(400, "error.staffing.engineerRequired");
         }
@@ -189,7 +190,8 @@ public class StaffingScenarioServiceImpl implements StaffingScenarioService {
         if (allocation == null) {
             throw BusinessException.of(404, "error.staffing.scenarioAllocationNotFound");
         }
-        requireVisibleOf(allocation.getScenarioId());
+        // 仮配置の破棄もownerのみ（#518）
+        requireEditable(allocation.getScenarioId());
         allocationMapper.deleteById(allocationId);
     }
 

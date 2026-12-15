@@ -13,6 +13,10 @@ public class MonthlyClosingWorkRecordDto {
 
     private Long workRecordId;
     private Long contractId;
+    /** 明細で対象を判別するための表示項目（#596。内部IDだけでは確認できない）。 */
+    private String contractNo;
+    private String engineerName;
+    private String projectName;
     private String workMonth;
     private BigDecimal actualHours;
     private String status;

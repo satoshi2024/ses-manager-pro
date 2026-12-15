@@ -94,8 +94,10 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
             items.add(ReconciliationItemDto.builder()
                     .category("EXTERNAL_FETCH_ERROR")
                     .partnerName("外部サービス")
+                    .partnerNameKey("accounting.reconcile.externalService")
                     .status("AMOUNT_MISMATCH")
                     .discrepancyReason("外部連携接続マスタまたは認証トークンが未設定のため外部照合を実行できませんでした (エラーコード: UNAUTHORIZED)")
+                    .discrepancyReasonKey("accounting.reconcileReason.unauthorized")
                     .build());
         } else {
             try {
@@ -106,21 +108,34 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                 if (fetchResult != null && (fetchResult.isPageCapReached() || fetchResult.isDuplicateDealId()
                         || fetchResult.isDuplicatePaymentId() || fetchResult.isFetchFailed())) {
                     externalFetchFailed = true;
+                    // 表示名キー・引数は差異を作る側で原文と一緒に持つ（日本語文言の一致で後から決めると、
+                    // 文言を変えたときに黙って翻訳されなくなるため。#603）
                     String reason;
+                    String reasonKey;
+                    List<String> reasonArgs = null;
                     if (fetchResult.isPageCapReached()) {
                         reason = "外部取引一覧の取得が50ページ(5,000件)上限に到達しました。絞り込みまたはfreee側の確認が必要です (エラーコード: PAGE_CAP_REACHED)";
+                        reasonKey = "accounting.reconcileReason.pageCap";
                     } else if (fetchResult.isDuplicateDealId()) {
                         reason = "外部取引一覧に重複する取引IDが含まれており、照合を実行できません (エラーコード: DUPLICATE_DEAL_ID)";
+                        reasonKey = "accounting.reconcileReason.duplicateDeal";
                     } else if (fetchResult.isDuplicatePaymentId()) {
                         reason = "外部取引一覧に重複する決済IDが含まれており、照合を実行できません (エラーコード: DUPLICATE_PAYMENT_ID)";
+                        reasonKey = "accounting.reconcileReason.duplicatePayment";
                     } else {
-                        reason = "外部システムからの取引実績取得に失敗しました (エラーコード: " + (fetchResult.getErrorCode() != null ? fetchResult.getErrorCode() : "EXTERNAL_API_ERROR") + ")";
+                        String errorCode = fetchResult.getErrorCode() != null ? fetchResult.getErrorCode() : "EXTERNAL_API_ERROR";
+                        reason = "外部システムからの取引実績取得に失敗しました (エラーコード: " + errorCode + ")";
+                        reasonKey = "accounting.reconcileReason.fetchFailed";
+                        reasonArgs = List.of(errorCode);
                     }
                     items.add(ReconciliationItemDto.builder()
                             .category("EXTERNAL_FETCH_ERROR")
                             .partnerName("外部サービス")
+                            .partnerNameKey("accounting.reconcile.externalService")
                             .status("AMOUNT_MISMATCH")
                             .discrepancyReason(reason)
+                            .discrepancyReasonKey(reasonKey)
+                            .discrepancyReasonArgs(reasonArgs)
                             .build());
                 }
             } catch (Exception e) {
@@ -129,8 +144,11 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                 items.add(ReconciliationItemDto.builder()
                         .category("EXTERNAL_FETCH_ERROR")
                         .partnerName("外部サービス")
+                        .partnerNameKey("accounting.reconcile.externalService")
                         .status("AMOUNT_MISMATCH")
                         .discrepancyReason("外部システムからの取引実績取得に失敗しました (エラーコード: EXTERNAL_API_ERROR)")
+                        .discrepancyReasonKey("accounting.reconcileReason.fetchFailed")
+                        .discrepancyReasonArgs(List.of("EXTERNAL_API_ERROR"))
                         .build());
             }
         }
@@ -166,6 +184,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         for (Invoice inv : invoices) {
             Customer cust = inv.getCustomerId() != null ? customerMapper.selectById(inv.getCustomerId()) : null;
             String partnerName = cust != null ? cust.getCompanyName() : "顧客ID:" + inv.getCustomerId();
+            String partnerNameKey = cust != null ? null : "accounting.reconcile.customerId";
+            List<String> partnerNameArgs = cust != null ? null : List.of(String.valueOf(inv.getCustomerId()));
 
             IntegrationJob latestJob = jobService.getLatestJob("INVOICE", inv.getId(), "SALES_INVOICE_SYNC");
             String itemKey = "SALES:" + inv.getId();
@@ -182,6 +202,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                             .internalId(inv.getId())
                             .internalNo(inv.getInvoiceNo())
                             .partnerName(partnerName)
+                            .partnerNameKey(partnerNameKey)
+                            .partnerNameArgs(partnerNameArgs)
                             .internalAmount(inv.getTotal())
                             .externalDealId(dealId)
                             .externalRefNo(inv.getInvoiceNo())
@@ -191,6 +213,9 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                             .discrepancyReason(sentDeals.lookupFailed(dealId)
                                     ? "freee取引の照会に失敗しました (dealId=" + dealId + ")"
                                     : "freee取引が削除または未存在 (dealId=" + dealId + ")")
+                            .discrepancyReasonKey(sentDeals.lookupFailed(dealId)
+                                    ? "accounting.reconcileReason.lookupFailed" : "accounting.reconcileReason.dealMissing")
+                            .discrepancyReasonArgs(List.of(dealId))
                             .ignoreReason(ignoreReason)
                             .build());
                 } else {
@@ -204,6 +229,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                                 .internalId(inv.getId())
                                 .internalNo(inv.getInvoiceNo())
                                 .partnerName(partnerName)
+                                .partnerNameKey(partnerNameKey)
+                                .partnerNameArgs(partnerNameArgs)
                                 .internalAmount(inv.getTotal())
                                 .externalDealId(dealId)
                                 .externalRefNo(inv.getInvoiceNo())
@@ -217,12 +244,16 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                                 .internalId(inv.getId())
                                 .internalNo(inv.getInvoiceNo())
                                 .partnerName(partnerName)
+                                .partnerNameKey(partnerNameKey)
+                                .partnerNameArgs(partnerNameArgs)
                                 .internalAmount(inv.getTotal())
                                 .externalDealId(dealId)
                                 .externalRefNo(inv.getInvoiceNo())
                                 .externalAmount(extAmount)
                                 .status(ignoreReason != null ? "IGNORED" : "AMOUNT_MISMATCH")
                                 .discrepancyReason("外部取引金額不一致 (内部: " + inv.getTotal() + ", 外部: " + extAmount + ")")
+                                .discrepancyReasonKey("accounting.reconcileReason.amountMismatch")
+                                .discrepancyReasonArgs(List.of(String.valueOf(inv.getTotal()), String.valueOf(extAmount)))
                                 .ignoreReason(ignoreReason)
                                 .build());
                     }
@@ -233,12 +264,15 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .internalId(inv.getId())
                         .internalNo(inv.getInvoiceNo())
                         .partnerName(partnerName)
+                        .partnerNameKey(partnerNameKey)
+                        .partnerNameArgs(partnerNameArgs)
                         .internalAmount(inv.getTotal())
                         .externalDealId(latestJob.getExternalId())
                         .externalRefNo(inv.getInvoiceNo())
                         .externalAmount(BigDecimal.ZERO)
                         .status(ignoreReason != null ? "IGNORED" : "AMOUNT_MISMATCH")
                         .discrepancyReason("外部取引との金額不一致")
+                        .discrepancyReasonKey("accounting.reconcileReason.amountMismatchGeneric")
                         .ignoreReason(ignoreReason)
                         .build());
             } else {
@@ -247,9 +281,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .internalId(inv.getId())
                         .internalNo(inv.getInvoiceNo())
                         .partnerName(partnerName)
+                        .partnerNameKey(partnerNameKey)
+                        .partnerNameArgs(partnerNameArgs)
                         .internalAmount(inv.getTotal())
                         .status(ignoreReason != null ? "IGNORED" : "INTERNAL_ONLY")
                         .discrepancyReason("freee売上未送信または連携未完了")
+                        .discrepancyReasonKey("accounting.reconcileReason.salesNotSent")
                         .ignoreReason(ignoreReason)
                         .build());
             }
@@ -294,6 +331,9 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                             .discrepancyReason(sentDeals.lookupFailed(dealId)
                                     ? "freee取引の照会に失敗しました (dealId=" + dealId + ")"
                                     : "freee仕入取引が削除または未存在 (dealId=" + dealId + ")")
+                            .discrepancyReasonKey(sentDeals.lookupFailed(dealId)
+                                    ? "accounting.reconcileReason.lookupFailed" : "accounting.reconcileReason.purchaseDealMissing")
+                            .discrepancyReasonArgs(List.of(dealId))
                             .ignoreReason(ignoreReason)
                             .build());
                 } else {
@@ -326,6 +366,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                                 .externalAmount(extAmount)
                                 .status(ignoreReason != null ? "IGNORED" : "AMOUNT_MISMATCH")
                                 .discrepancyReason("外部取引金額不一致 (内部: " + bp.getAmount() + ", 外部: " + extAmount + ")")
+                                .discrepancyReasonKey("accounting.reconcileReason.amountMismatch")
+                                .discrepancyReasonArgs(List.of(String.valueOf(bp.getAmount()), String.valueOf(extAmount)))
                                 .ignoreReason(ignoreReason)
                                 .build());
                     }
@@ -339,6 +381,7 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .internalAmount(bp.getAmount())
                         .status(ignoreReason != null ? "IGNORED" : "INTERNAL_ONLY")
                         .discrepancyReason("freee仕入未送信")
+                        .discrepancyReasonKey("accounting.reconcileReason.purchaseNotSent")
                         .ignoreReason(ignoreReason)
                         .build());
             }
@@ -364,6 +407,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
             Engineer eng = exp.getEngineerId() != null
                     ? engineerMapper.selectByIdForTenant(exp.getEngineerId(), tenantId) : null;
             String engineerName = eng != null ? eng.getFullName() : "要員ID:" + exp.getEngineerId();
+            String partnerNameKey = eng != null ? null : "accounting.reconcile.engineerId";
+            List<String> partnerNameArgs = eng != null ? null : List.of(String.valueOf(exp.getEngineerId()));
 
             if (latestJob != null && "SUCCEEDED".equals(latestJob.getStatus()) && latestJob.getExternalId() != null) {
                 String dealId = latestJob.getExternalId();
@@ -376,6 +421,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                             .internalId(exp.getId())
                             .internalNo(exp.getExpenseNo() != null ? exp.getExpenseNo() : "EX-" + exp.getId())
                             .partnerName(engineerName)
+                            .partnerNameKey(partnerNameKey)
+                            .partnerNameArgs(partnerNameArgs)
                             .internalAmount(exp.getAmount())
                             .externalDealId(dealId)
                             .externalRefNo(exp.getExpenseNo())
@@ -385,6 +432,9 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                             .discrepancyReason(sentDeals.lookupFailed(dealId)
                                     ? "freee取引の照会に失敗しました (dealId=" + dealId + ")"
                                     : "freee経費取引が削除または未存在 (dealId=" + dealId + ")")
+                            .discrepancyReasonKey(sentDeals.lookupFailed(dealId)
+                                    ? "accounting.reconcileReason.lookupFailed" : "accounting.reconcileReason.expenseDealMissing")
+                            .discrepancyReasonArgs(List.of(dealId))
                             .ignoreReason(ignoreReason)
                             .build());
                 } else {
@@ -398,6 +448,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                                 .internalId(exp.getId())
                                 .internalNo(exp.getExpenseNo() != null ? exp.getExpenseNo() : "EX-" + exp.getId())
                                 .partnerName(engineerName)
+                                .partnerNameKey(partnerNameKey)
+                                .partnerNameArgs(partnerNameArgs)
                                 .internalAmount(exp.getAmount())
                                 .externalDealId(dealId)
                                 .externalRefNo(exp.getExpenseNo())
@@ -411,12 +463,16 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                                 .internalId(exp.getId())
                                 .internalNo(exp.getExpenseNo() != null ? exp.getExpenseNo() : "EX-" + exp.getId())
                                 .partnerName(engineerName)
+                                .partnerNameKey(partnerNameKey)
+                                .partnerNameArgs(partnerNameArgs)
                                 .internalAmount(exp.getAmount())
                                 .externalDealId(dealId)
                                 .externalRefNo(exp.getExpenseNo())
                                 .externalAmount(extAmount)
                                 .status(ignoreReason != null ? "IGNORED" : "AMOUNT_MISMATCH")
                                 .discrepancyReason("外部経費取引金額不一致 (内部: " + exp.getAmount() + ", 外部: " + extAmount + ")")
+                                .discrepancyReasonKey("accounting.reconcileReason.expenseAmountMismatch")
+                                .discrepancyReasonArgs(List.of(String.valueOf(exp.getAmount()), String.valueOf(extAmount)))
                                 .ignoreReason(ignoreReason)
                                 .build());
                     }
@@ -427,9 +483,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .internalId(exp.getId())
                         .internalNo(exp.getExpenseNo() != null ? exp.getExpenseNo() : "EX-" + exp.getId())
                         .partnerName(engineerName)
+                        .partnerNameKey(partnerNameKey)
+                        .partnerNameArgs(partnerNameArgs)
                         .internalAmount(exp.getAmount())
                         .status(ignoreReason != null ? "IGNORED" : "INTERNAL_ONLY")
                         .discrepancyReason("freee経費取引未送信")
+                        .discrepancyReasonKey("accounting.reconcileReason.expenseNotSent")
                         .ignoreReason(ignoreReason)
                         .build());
             }
@@ -461,6 +520,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
 
             Customer cust = (inv != null && inv.getCustomerId() != null) ? customerMapper.selectById(inv.getCustomerId()) : null;
             String partnerName = cust != null ? cust.getCompanyName() : "請求ID:" + ip.getInvoiceId();
+            String partnerNameKey = cust != null ? null : "accounting.reconcile.invoiceId";
+            List<String> partnerNameArgs = cust != null ? null : List.of(String.valueOf(ip.getInvoiceId()));
 
             BigDecimal internalGross = ip.getAmount() != null ? ip.getAmount() : BigDecimal.ZERO;
             if (ip.getFee() != null) {
@@ -493,6 +554,8 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .internalId(ip.getId())
                         .internalNo("PAY-" + ip.getId())
                         .partnerName(partnerName)
+                        .partnerNameKey(partnerNameKey)
+                        .partnerNameArgs(partnerNameArgs)
                         .internalAmount(internalGross)
                         .externalDealId(extMatch.getDealId())
                         .externalRefNo(extMatch.getReferenceNo() != null ? extMatch.getReferenceNo() : extMatch.getPaymentId())
@@ -507,9 +570,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .internalId(ip.getId())
                         .internalNo("PAY-" + ip.getId())
                         .partnerName(partnerName)
+                        .partnerNameKey(partnerNameKey)
+                        .partnerNameArgs(partnerNameArgs)
                         .internalAmount(internalGross)
                         .status(ignoreReason != null ? "IGNORED" : "AMOUNT_MISMATCH")
                         .discrepancyReason("PAYMENT_AMBIGUOUS: 同額の外部決済レコードが複数件存在し、1:1の特定ができません")
+                        .discrepancyReasonKey("accounting.reconcileReason.paymentAmbiguous")
                         .ignoreReason(ignoreReason)
                         .build());
             } else {
@@ -518,9 +584,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                         .internalId(ip.getId())
                         .internalNo("PAY-" + ip.getId())
                         .partnerName(partnerName)
+                        .partnerNameKey(partnerNameKey)
+                        .partnerNameArgs(partnerNameArgs)
                         .internalAmount(internalGross)
                         .status(ignoreReason != null ? "IGNORED" : "INTERNAL_ONLY")
                         .discrepancyReason("外部決済レコードが見つかりません")
+                        .discrepancyReasonKey("accounting.reconcileReason.paymentNotFound")
                         .ignoreReason(ignoreReason)
                         .build());
             }
@@ -536,11 +605,13 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                 items.add(ReconciliationItemDto.builder()
                         .category("EXTERNAL_DEAL")
                         .partnerName(ext.getPartnerName() != null ? ext.getPartnerName() : "外部取引先")
+                        .partnerNameKey(ext.getPartnerName() != null ? null : "accounting.reconcile.externalPartner")
                         .externalDealId(ext.getDealId())
                         .externalRefNo(ext.getReferenceNo())
                         .externalAmount(ext.getAmount())
                         .status(ignoreReason != null ? "IGNORED" : "EXTERNAL_ONLY")
                         .discrepancyReason("外部システムにのみ存在する取引（自動内部登録は行われません）")
+                        .discrepancyReasonKey("accounting.reconcileReason.externalOnly")
                         .ignoreReason(ignoreReason)
                         .build());
             }
@@ -576,6 +647,7 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                 .items(items)
                 .build();
     }
+
 
     @Override
     @Transactional(rollbackFor = Exception.class)

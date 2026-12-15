@@ -66,7 +66,7 @@
     function formatBalance(balanceMinutes) {
         const mins = Number(balanceMinutes != null ? balanceMinutes : 0);
         const days = String(Math.round((mins / 480) * 100) / 100);
-        return `${days}${t('common.unit.days', '日')}（${(mins / 60).toFixed(1)}h）`;
+        return t('leave.balance.format', [days, (mins / 60).toFixed(1)], '{0}日（{1}h）');
     }
 
     function formatMinutes(minutes) {
@@ -101,17 +101,17 @@
             const status = approvalLabel(row);
             const actions = [];
             if (row.status === '承認済' && row.approvalStatus !== 'rejected' && row.approvalStatus !== 'withdrawn') {
-                actions.push(`<button type="button" class="btn btn-sm btn-outline-danger" data-action="cancel" data-id="${esc(row.id)}">${esc(t('leave.cancel','取消申請'))}</button>`);
+                actions.push(`<button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-action="cancel" data-id="${esc(row.id)}">${esc(t('leave.cancel','取消申請'))}</button>`);
             }
             if ((row.status === '申請中' || row.status === '差戻し')
                     && row.approvalStatus !== 'rejected' && row.approvalStatus !== 'withdrawn'
                     && row.approvalStatus !== 'approved' && row.approvalStatus !== 'conflict') {
-                actions.push(`<button type="button" class="btn btn-sm btn-outline-secondary" data-action="withdraw" data-id="${esc(row.id)}">${esc(t('leave.withdraw','取下げ'))}</button>`);
+                actions.push(`<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" data-action="withdraw" data-id="${esc(row.id)}">${esc(t('leave.withdraw','取下げ'))}</button>`);
             }
             if (row.approvalStatus === 'returned' && row.status !== '承認済' && row.status !== '取消済') {
-                actions.push(`<button type="button" class="btn btn-sm btn-outline-primary" data-action="resubmit" data-id="${esc(row.id)}">${esc(t('leave.resubmit','再提出'))}</button>`);
+                actions.push(`<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-action="resubmit" data-id="${esc(row.id)}">${esc(t('leave.resubmit','再提出'))}</button>`);
             }
-            return `<tr><td>${esc(leaveTypeLabel(row.leaveType))}</td><td>${esc(row.startDate)}</td><td>${esc(row.endDate || '')}</td><td>${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td>${esc(formatMinutes(row.requestedMinutes))}</td><td>${esc(row.reason || '')}</td><td>${esc(status)}</td><td>${actions.join(' ')}</td></tr>`;
+            return `<tr><td>${esc(leaveTypeLabel(row.leaveType))}</td><td>${esc(row.startDate)}</td><td>${esc(row.endDate || '')}</td><td>${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td>${esc(formatMinutes(row.requestedMinutes))}</td><td>${esc(row.reason || '')}</td><td>${esc(status)}</td><td class="text-nowrap">${actions.join(' ')}</td></tr>`;
         }).join('');
     }
 
@@ -141,7 +141,7 @@
     function handle(data) { if (data.code !== 200) return showError(data.message); clearError(); form.reset(); load(); loadBalance(); }
     function read(response) { return response.json(); }
     function value(id) { return document.getElementById(id).value; }
-    function t(key, fallback) { return SES.i18n.t(key, fallback); }
+    function t(key, ...args) { return SES.i18n.t(key, ...args); }
     function esc(value) { return SES.escapeHtml(String(value ?? '')); }
     function clearError() { document.getElementById('leaveError').classList.add('d-none'); }
     function showError(error) {

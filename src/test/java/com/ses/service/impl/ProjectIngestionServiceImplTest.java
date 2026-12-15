@@ -298,4 +298,150 @@ public class ProjectIngestionServiceImplTest {
         assertEquals("error.project.validation.customerRequired", ex.getMessageKey());
         verify(projectService, never()).save(any(com.ses.entity.Project.class));
     }
+
+    private ReviewedProjectDto reviewInReviewState(java.util.function.Consumer<ReviewedProjectDto.ProjectPart> edit) {
+        ProjectIngestion job = new ProjectIngestion();
+        job.setId(1L);
+        job.setLegalEntityId(1L);
+        job.setTenantId("default");
+        job.setStatus("要確認");
+        job.setVersion(0);
+        when(projectIngestionMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(job);
+        ReviewedProjectDto dto = new ReviewedProjectDto();
+        ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
+        projectPart.setName("Test Project");
+        projectPart.setCustomerId(10L);
+        edit.accept(projectPart);
+        dto.setProject(projectPart);
+        return dto;
+    }
+
+    private void assertRejected(ReviewedProjectDto dto, String expectedKey) {
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.confirm(1L, dto));
+        assertEquals(400, ex.getCode());
+        assertEquals(expectedKey, ex.getMessageKey());
+        verify(projectService, never()).save(any(com.ses.entity.Project.class));
+    }
+
+    @Test
+    void confirm_リモート可否の選択肢外は500でなく項目別の400になる() {
+        // #554: t_project.remote_type は ENUM。自由文のまま保存すると DB 例外で500になっていた
+        assertRejected(reviewInReviewState(p -> p.setRemoteAllowed("一部リモート")),
+                "error.projectIngestion.validation.remoteTypeInvalid");
+    }
+
+    @Test
+    void confirm_列長超過は500でなく項目別の400になる() {
+        // #554: project_name VARCHAR(200) / commercial_flow VARCHAR(50) / work_location VARCHAR(200)
+        assertRejected(reviewInReviewState(p -> p.setName("あ".repeat(201))),
+                "error.projectIngestion.validation.nameTooLong");
+    }
+
+    @Test
+    void confirm_商流と勤務地の列長超過も項目別の400になる() {
+        assertRejected(reviewInReviewState(p -> p.setCommercialFlow("x".repeat(51))),
+                "error.projectIngestion.validation.commercialFlowTooLong");
+    }
+
+    @Test
+    void confirm_勤務地の列長超過は項目別の400になる() {
+        assertRejected(reviewInReviewState(p -> p.setLocation("x".repeat(201))),
+                "error.projectIngestion.validation.locationTooLong");
+    }
+
+    @Test
+    void confirm_上限ちょうどと選択肢のリモート可否は保存できる() {
+        ReviewedProjectDto dto = reviewInReviewState(p -> {
+            p.setName("あ".repeat(200));
+            p.setCommercialFlow("x".repeat(50));
+            p.setLocation("x".repeat(200));
+            p.setRemoteAllowed("ハイブリッド");
+        });
+        Customer customer = new Customer();
+        customer.setId(10L);
+        customer.setTenantId("default");
+        when(customerMapper.selectByIdForTenant(10L, "default")).thenReturn(customer);
+        when(projectIngestionMapper.confirmForTenant(eq(1L), eq("default"), eq(100L), any(), eq(0))).thenReturn(1);
+        org.mockito.ArgumentCaptor<com.ses.entity.Project> saved =
+                org.mockito.ArgumentCaptor.forClass(com.ses.entity.Project.class);
+        doAnswer(invocation -> {
+            com.ses.entity.Project p = invocation.getArgument(0);
+            p.setId(100L);
+            return true;
+        }).when(projectService).save(saved.capture());
+
+        assertEquals(100L, service.confirm(1L, dto));
+        assertEquals("ハイブリッド", saved.getValue().getRemoteType());
+    }
+
+    @Test
+    void confirm_負の単価は案件登録と同じキーの400になる() {
+        // #555: 負の単価・募集人数0・期間の逆転がそのまま案件登録されていた
+        assertRejected(reviewInReviewState(p -> p.setMinUnitPrice(new java.math.BigDecimal("-100000"))),
+                "error.project.validation.unitPriceMinNegative");
+    }
+
+    @Test
+    void confirm_負の単価上限は400になる() {
+        assertRejected(reviewInReviewState(p -> p.setMaxUnitPrice(new java.math.BigDecimal("-50000"))),
+                "error.project.validation.unitPriceMaxNegative");
+    }
+
+    @Test
+    void confirm_単価の下限が上限を超えると400になる() {
+        assertRejected(reviewInReviewState(p -> {
+            p.setMinUnitPrice(new java.math.BigDecimal("800000"));
+            p.setMaxUnitPrice(new java.math.BigDecimal("600000"));
+        }), "error.project.validation.unitPriceRange");
+    }
+
+    @Test
+    void confirm_単価の桁あふれは400になる() {
+        assertRejected(reviewInReviewState(p -> p.setMaxUnitPrice(new java.math.BigDecimal("12345678901"))),
+                "error.project.validation.unitPriceMaxDigits");
+    }
+
+    @Test
+    void confirm_募集人数0は400になる() {
+        assertRejected(reviewInReviewState(p -> p.setHeadCount(0)),
+                "error.project.validation.requiredCountPositive");
+    }
+
+    @Test
+    void confirm_開始日より前の終了日は400になる() {
+        assertRejected(reviewInReviewState(p -> {
+            p.setStartDate(java.time.LocalDate.of(2026, 12, 1));
+            p.setEndDate(java.time.LocalDate.of(2026, 1, 1));
+        }), "error.project.validation.dateRange");
+    }
+
+    @Test
+    void confirm_dtoがnullならNPEでなく400になる() {
+        reviewInReviewState(p -> { }); // 要確認ジョブのモックを用意する
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.confirm(1L, null));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.project.nameRequired", ex.getMessageKey());
+        verify(projectService, never()).save(any(com.ses.entity.Project.class));
+    }
+
+    @Test
+    void confirm_スキルのnull要素は読み飛ばして確定できる() {
+        // {"skills":[null]} のような入力で NPE にしない。
+        ReviewedProjectDto dto = reviewInReviewState(p -> { });
+        dto.setSkills(new java.util.ArrayList<>(java.util.Arrays.asList(
+                (ReviewedProjectDto.SkillPart) null)));
+        Customer customer = new Customer();
+        customer.setId(10L);
+        customer.setTenantId("default");
+        when(customerMapper.selectByIdForTenant(10L, "default")).thenReturn(customer);
+        when(projectIngestionMapper.confirmForTenant(eq(1L), eq("default"), eq(100L), any(), eq(0))).thenReturn(1);
+        doAnswer(invocation -> {
+            com.ses.entity.Project project = invocation.getArgument(0);
+            project.setId(100L);
+            return true;
+        }).when(projectService).save(any(com.ses.entity.Project.class));
+
+        assertEquals(100L, service.confirm(1L, dto));
+        verify(projectSkillService, never()).replaceSkills(eq(100L), any(com.ses.dto.skill.SkillReplaceRequest.class));
+    }
 }

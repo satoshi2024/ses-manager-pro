@@ -23,10 +23,10 @@ class BpCompanyLabelUiContractTest {
         // id 重複があると getElementById がフィルタ側を掴み、モーダルの表示切替が効かない
         assertThat(list.split("id=\"formEntityTypeProvisional\"", -1)).hasSize(2);
         // フィルタ側の仮登録option（idなし・表示）は残る
-        assertThat(list).contains("<option value=\"PROVISIONAL\">仮登録 (未移行)</option>");
+        assertThat(list).contains("<option value=\"PROVISIONAL\" th:text=\"#{bpCompany.entityType.PROVISIONAL}\">仮登録 (未移行)</option>");
         // モーダル側は hidden で残る
         assertThat(list).contains(
-                "<option value=\"PROVISIONAL\" id=\"formEntityTypeProvisional\" hidden>仮登録 (未移行)</option>");
+                "<option value=\"PROVISIONAL\" id=\"formEntityTypeProvisional\" hidden th:text=\"#{bpCompany.entityType.PROVISIONAL}\">仮登録 (未移行)</option>");
     }
 
     @Test

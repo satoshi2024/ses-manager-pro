@@ -185,7 +185,7 @@ class ContractServiceImplTest {
         BusinessException exception = assertThrows(BusinessException.class, () -> {
             contractService.saveWithBusinessRules(contract);
         });
-        assertEquals("error.contract.unitPriceInvalid", exception.getMessage());
+        assertEquals("error.contract.settlementRangeInvalid", exception.getMessage());
     }
 
     @Test

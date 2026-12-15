@@ -3,6 +3,10 @@
  */
 SES.myLifecycle = {
     currentCaseId: null,
+    // 証跡書類・版候補の非同期競合対策の連番（select別）。新しい要求やモーダル開き直し
+    // （reset）で進め、古い応答が別のタスク・書類の候補を描かないようにする。
+    evidenceDocumentsRequestSeq: {},
+    evidenceVersionsRequestSeq: {},
 
     init: function() {
         const container = document.querySelector('[data-case-id]');
@@ -185,6 +189,8 @@ SES.myLifecycle = {
     // ==========================================
     /** #502: 数値IDの手入力ではなく、本人の登録済み書類をタイトルで選ばせる。 */
     resetEvidenceDocuments: function(selectId) {
+        this.evidenceDocumentsRequestSeq[selectId] =
+            (this.evidenceDocumentsRequestSeq[selectId] || 0) + 1;
         const select = document.getElementById(selectId);
         if (!select) return;
         select.innerHTML = '<option value="">'
@@ -195,12 +201,17 @@ SES.myLifecycle = {
     loadEvidenceDocuments: async function(taskId, selectId) {
         const select = document.getElementById(selectId);
         if (!select) return;
+        const seq = (this.evidenceDocumentsRequestSeq[selectId] || 0) + 1;
+        this.evidenceDocumentsRequestSeq[selectId] = seq;
+        const isCurrent = () => seq === this.evidenceDocumentsRequestSeq[selectId];
         try {
             const documents = (await SES.api.get(
                 `/api/my/lifecycle/tasks/${encodeURIComponent(taskId)}/evidence-documents`)) || [];
+            if (!isCurrent()) return;
             this.renderEvidenceDocuments(select, documents);
         } catch (e) {
             console.error(e);
+            if (!isCurrent()) return;
             this.renderEvidenceDocuments(select, []);
         }
     },
@@ -224,6 +235,8 @@ SES.myLifecycle = {
     },
 
     resetEvidenceVersions: function(selectId) {
+        this.evidenceVersionsRequestSeq[selectId] =
+            (this.evidenceVersionsRequestSeq[selectId] || 0) + 1;
         const select = document.getElementById(selectId);
         if (!select) return;
         select.innerHTML = '<option value="">' + SES.escapeHtml(SES.i18n.t('lifecycle.my.versionPlaceholder', '書類を選んで版を読み込んでください')) + '</option>';
@@ -238,13 +251,25 @@ SES.myLifecycle = {
             this.resetEvidenceVersions(selectId);
             return;
         }
+        const seq = (this.evidenceVersionsRequestSeq[selectId] || 0) + 1;
+        this.evidenceVersionsRequestSeq[selectId] = seq;
+        const isCurrent = () => {
+            if (seq !== this.evidenceVersionsRequestSeq[selectId]) return false;
+            const taskEl = document.getElementById(taskInputId);
+            const docEl = document.getElementById(docInputId);
+            return !!taskEl && !!docEl
+                && String(taskEl.value) === String(taskId)
+                && String(docEl.value) === String(docId);
+        };
         try {
             const versions = (await SES.api.get(
                 `/api/my/lifecycle/tasks/${encodeURIComponent(taskId)}/evidence-versions`,
                 { documentId: parseInt(docId, 10) })) || [];
+            if (!isCurrent()) return;
             this.renderEvidenceVersions(select, versions);
         } catch (e) {
             console.error(e);
+            if (!isCurrent()) return;
             this.resetEvidenceVersions(selectId);
         }
     },

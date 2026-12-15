@@ -192,11 +192,11 @@
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{contract.sellingPrice}">売上単価 (円)</label>
-                                <input type="number" id="cont-sellingPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{contract.placeholder.sellingPrice}" placeholder="例: 800000" min="0" required>
+                                <input type="number" id="cont-sellingPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{contract.placeholder.sellingPrice}" placeholder="例: 800000" min="0" max="9999999999" step="1" required>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small"><th:block th:text="#{contract.costPrice}">原価 (円)</th:block> <span class="text-danger">*</span></label>
-                                <input type="number" id="cont-costPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{contract.placeholder.costPrice}" placeholder="例: 600000" min="0" required>
+                                <input type="number" id="cont-costPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{contract.placeholder.costPrice}" placeholder="例: 600000" min="0" max="9999999999" step="1" required>
                             </div>
                             <div class="col-12" id="priceRevisionArea" style="display:none">
                                 <button type="button" class="btn btn-sm btn-outline-warning" onclick="openPriceRevisionModal()"
@@ -207,11 +207,11 @@
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{contract.settlementMin}">精算下限(h)</label>
-                                <input type="number" id="cont-settlementHoursMin" class="form-control form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" placeholder="140">
+                                <input type="number" id="cont-settlementHoursMin" class="form-control form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" max="9999.9" placeholder="140">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{contract.settlementMax}">精算上限(h)</label>
-                                <input type="number" id="cont-settlementHoursMax" class="form-control form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" placeholder="180">
+                                <input type="number" id="cont-settlementHoursMax" class="form-control form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" max="9999.9" placeholder="180">
                             </div>
                         </div>
                         <div class="mb-3">

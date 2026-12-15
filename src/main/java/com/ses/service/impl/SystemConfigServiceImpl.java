@@ -279,28 +279,7 @@ public class SystemConfigServiceImpl implements SystemConfigService {
     /** schema検証済みのキーを書く（{@link #put} と、全体epochのfenceを通した {@link #updateAll} の共通部分）。 */
     private void write(String key, String value, String description, ConfigSchema schema) {
         if (value != null && !value.isBlank()) {
-            if (schema.type == ConfigType.BOOLEAN || schema.type == ConfigType.ENUM) {
-                if (schema.allowedValues != null && !schema.allowedValues.contains(value)) {
-                    throw com.ses.common.exception.BusinessException.of(400, "error.config.invalidValue");
-                }
-            } else if (schema.type == ConfigType.INT || schema.type == ConfigType.DECIMAL) {
-                try {
-                    BigDecimal num = new BigDecimal(value.trim());
-                    if (schema.min != null && num.compareTo(schema.min) < 0) {
-                        throw com.ses.common.exception.BusinessException.of(400, "error.config.invalidValue");
-                    }
-                    if (schema.max != null && num.compareTo(schema.max) > 0) {
-                        throw com.ses.common.exception.BusinessException.of(400, "error.config.invalidValue");
-                    }
-                    if (schema.type == ConfigType.INT && num.scale() > 0 && num.stripTrailingZeros().scale() > 0) {
-                        throw com.ses.common.exception.BusinessException.of(400, "error.config.invalidValue");
-                    }
-                } catch (NumberFormatException e) {
-                    throw com.ses.common.exception.BusinessException.of(400, "error.config.invalidValue");
-                }
-            } else {
-                validateStringFormat(key, value);
-            }
+            validateValue(key, value, schema);
         }
 
         SystemConfig existing = systemConfigMapper.selectById(key);
@@ -422,6 +401,48 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         return values;
     }
 
+    /**
+     * 型・範囲の検証。#545: どの設定キーが不正で、何を入力すればよいかを項目別のメッセージで返す
+     * （引数 {0} は設定キー。画面はこれで該当行を強調する）。
+     */
+    private static void validateValue(String key, String value, ConfigSchema schema) {
+        if (schema.type == ConfigType.BOOLEAN || schema.type == ConfigType.ENUM) {
+            if (schema.allowedValues != null && !schema.allowedValues.contains(value)) {
+                throw BusinessException.of(400, "error.config.invalidValue.choice", key,
+                        String.join(" / ", new TreeSet<>(schema.allowedValues)));
+            }
+        } else if (schema.type == ConfigType.INT || schema.type == ConfigType.DECIMAL) {
+            BigDecimal num;
+            try {
+                num = new BigDecimal(value.trim());
+            } catch (NumberFormatException e) {
+                throw invalidNumber(key, schema);
+            }
+            if (schema.type == ConfigType.INT && num.scale() > 0 && num.stripTrailingZeros().scale() > 0) {
+                throw invalidNumber(key, schema);
+            }
+            boolean belowMin = schema.min != null && num.compareTo(schema.min) < 0;
+            boolean aboveMax = schema.max != null && num.compareTo(schema.max) > 0;
+            if (belowMin || aboveMax) {
+                if (schema.min != null && schema.max != null) {
+                    throw BusinessException.of(400, "error.config.invalidValue.range", key,
+                            schema.min.toPlainString(), schema.max.toPlainString());
+                }
+                if (belowMin) {
+                    throw BusinessException.of(400, "error.config.invalidValue.min", key, schema.min.toPlainString());
+                }
+                throw BusinessException.of(400, "error.config.invalidValue.max", key, schema.max.toPlainString());
+            }
+        } else {
+            validateStringFormat(key, value);
+        }
+    }
+
+    private static BusinessException invalidNumber(String key, ConfigSchema schema) {
+        return BusinessException.of(400, schema.type == ConfigType.INT
+                ? "error.config.invalidValue.integer" : "error.config.invalidValue.number", key);
+    }
+
     private static void validateStringFormat(String key, String value) {
         if ("renewal.escalation-days".equals(key)) {
             String[] parts = value.split(",");
@@ -429,42 +450,42 @@ public class SystemConfigServiceImpl implements SystemConfigService {
             for (String part : parts) {
                 String trimmed = part.trim();
                 if (trimmed.isEmpty()) {
-                    throw BusinessException.of(400, "error.config.invalidValue");
+                    throw BusinessException.of(400, "error.config.invalidValue.escalationDays", key);
                 }
                 String[] kv = trimmed.split(":", 2);
                 if (kv.length != 2 || !Set.of("営業", "上長").contains(kv[1].trim())) {
-                    throw BusinessException.of(400, "error.config.invalidValue");
+                    throw BusinessException.of(400, "error.config.invalidValue.escalationDays", key);
                 }
                 try {
                     int days = Integer.parseInt(kv[0].trim());
                     if (days < 0) {
-                        throw BusinessException.of(400, "error.config.invalidValue");
+                        throw BusinessException.of(400, "error.config.invalidValue.escalationDays", key);
                     }
                 } catch (NumberFormatException e) {
-                    throw BusinessException.of(400, "error.config.invalidValue");
+                    throw BusinessException.of(400, "error.config.invalidValue.escalationDays", key);
                 }
                 hasStage = true;
             }
             if (!hasStage) {
-                throw BusinessException.of(400, "error.config.invalidValue");
+                throw BusinessException.of(400, "error.config.invalidValue.escalationDays", key);
             }
         } else if ("accounting.timezone".equals(key) || key.startsWith("accounting.timezone.")) {
             try {
                 java.time.ZoneId.of(value.trim());
             } catch (java.time.DateTimeException e) {
-                throw BusinessException.of(400, "error.config.invalidValue");
+                throw BusinessException.of(400, "error.config.invalidValue.timezone", key);
             }
         } else if ("skillsheet.templates".equals(key)) {
             try {
                 com.fasterxml.jackson.databind.JsonNode node =
                         new com.fasterxml.jackson.databind.ObjectMapper().readTree(value);
                 if (node == null || !node.isArray()) {
-                    throw BusinessException.of(400, "error.config.invalidValue");
+                    throw BusinessException.of(400, "error.config.invalidValue.jsonArray", key);
                 }
             } catch (BusinessException e) {
                 throw e;
             } catch (Exception e) {
-                throw BusinessException.of(400, "error.config.invalidValue");
+                throw BusinessException.of(400, "error.config.invalidValue.jsonArray", key);
             }
         }
     }

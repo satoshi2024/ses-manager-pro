@@ -1532,6 +1532,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     var customer = customerMapper.selectByIdForTenant(targetId, tenantId);
                     return customer == null ? null : customer.getCompanyName();
                 }
+                case "IMPORT_JOB" -> {
+                    // 取込センターCSV原本の紐付け先（#533）。取込センターのジョブ番号と同じIDで示す（遷移先の画面は無い）
+                    return "#" + targetId;
+                }
                 default -> {
                     return null;
                 }

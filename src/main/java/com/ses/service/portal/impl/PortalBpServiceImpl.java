@@ -95,14 +95,34 @@ public class PortalBpServiceImpl implements PortalBpService {
         return result;
     }
 
-    /** 単価・経験年数の負値や単価の小数を、Bean Validationを経ない呼出しでも400で拒否する（#470）。 */
+    /** Bean Validationを経ない呼出しでも、必須・文字数・単価上限を400で拒否する（#470/#590）。 */
     private void validateAvailabilityRequest(PortalBpAvailabilityRequest request) {
+        if (request == null || request.getInitialName() == null || request.getInitialName().isBlank()) {
+            throw BusinessException.of(400, "error.portal.bp.availabilityNameRequired");
+        }
+        if (request.getInitialName().trim().length() > 50) {
+            throw BusinessException.of(400, "error.portal.bp.availabilityNameTooLong");
+        }
+        if (request.getSkillsJson() != null
+                && request.getSkillsJson().length() > com.ses.service.impl.BpAvailabilityFieldRules.SKILLS_MAX_LENGTH) {
+            throw BusinessException.of(400, "error.portal.bp.skillsTooLong");
+        }
+        if (request.getRemarks() != null && request.getRemarks().length() > 500) {
+            throw BusinessException.of(400, "error.portal.bp.remarksTooLong");
+        }
+        if (request.getUnitPrice() == null) {
+            throw BusinessException.of(400, "error.portal.bp.unitPriceRequired");
+        }
         if (request.getUnitPrice() != null) {
             if (request.getUnitPrice().signum() < 0) {
                 throw BusinessException.of(400, "error.portal.bp.unitPriceNegative");
             }
             if (request.getUnitPrice().stripTrailingZeros().scale() > 0) {
                 throw BusinessException.of(400, "error.portal.bp.unitPriceInvalid");
+            }
+            if (request.getUnitPrice().compareTo(java.math.BigDecimal.valueOf(
+                    com.ses.service.impl.BpAvailabilityFieldRules.UNIT_PRICE_MAX)) > 0) {
+                throw BusinessException.of(400, "error.portal.bp.unitPriceTooLarge");
             }
         }
         if (request.getExperienceYears() != null && request.getExperienceYears() < 0) {
@@ -157,6 +177,7 @@ public class PortalBpServiceImpl implements PortalBpService {
         if (!java.util.Set.of(AVAILABILITY_PENDING, AVAILABILITY_REJECTED).contains(existing.getStatus())) {
             throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
         }
+        String previousStatus = existing.getStatus();
         existing.setInitialName(request.getInitialName().trim());
         existing.setSkillsJson(request.getSkillsJson());
         existing.setUnitPrice(request.getUnitPrice() == null ? null : request.getUnitPrice().longValueExact());
@@ -164,10 +185,28 @@ public class PortalBpServiceImpl implements PortalBpService {
         existing.setExperienceYears(request.getExperienceYears());
         existing.setRemarks(request.getRemarks());
         // 却下後の編集は再提出（未確認へ戻す）
-        if (AVAILABILITY_REJECTED.equals(existing.getStatus())) {
+        if (AVAILABILITY_REJECTED.equals(previousStatus)) {
             existing.setStatus(AVAILABILITY_PENDING);
         }
-        availabilityMapper.updateById(existing);
+        // 編集モーダルは全項目を送る全件更新であり、任意項目のnullは明示クリアである。
+        // updateByIdはnot_null戦略でnull列を除外するため、UpdateWrapperで全列を明示的にsetする（#589）。
+        // 条件は取得時と同じid・自社・tenant・statusに固定し、reviewとの競合時は上書きしない。
+        int updated = availabilityMapper.update(null, new UpdateWrapper<BpAvailability>()
+                .eq("id", availabilityId)
+                .eq("bp_company_id", bpCompanyId)
+                .eq("tenant_id", tenantId())
+                .eq("status", previousStatus)
+                .set("initial_name", existing.getInitialName())
+                .set("skills_json", existing.getSkillsJson())
+                .set("unit_price", existing.getUnitPrice())
+                .set("available_from", existing.getAvailableFrom())
+                .set("experience_years", existing.getExperienceYears())
+                .set("remarks", existing.getRemarks())
+                .set("status", existing.getStatus())
+                .set("updated_at", LocalDateTime.now(clock)));
+        if (updated == 0) {
+            throw BusinessException.of(409, "error.portal.bp.availabilityReviewed");
+        }
         return toAvailabilityDto(existing);
     }
 
