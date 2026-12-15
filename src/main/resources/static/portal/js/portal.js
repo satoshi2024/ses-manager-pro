@@ -195,14 +195,20 @@
                 $loginSection.addClass('d-none');
                 $mfaSetupSection.removeClass('d-none');
                 $('#mfaSecretLabel').text('Secret: ' + setup.secret);
-                renderQr(setup.otpauthUri);
+                renderQr(setup.qrSvg);
                 hideError('mfaSetupError');
                 $('#mfaSetupCode').val('').focus();
             }
 
-            function renderQr(otpauthUri) {
-                // QR描画は外部ライブラリへ依存しない（秘密鍵の文字列出力でも登録可能）
-                $('#mfaQr').text(otpauthUri).addClass('portal-qr-text');
+            function renderQr(qrSvg) {
+                // serverが作ったSVG（図形だけ）を文書として解析してから置く（社内mfa.jsと同じ方式。#655）。
+                // otpauthのURI文字列は画面に出さない。QRが読めない場合は秘密鍵で登録できる。
+                const qr = document.getElementById('mfaQr');
+                qr.textContent = '';
+                const parsed = new DOMParser().parseFromString(qrSvg || '', 'image/svg+xml');
+                if (parsed.documentElement && parsed.documentElement.nodeName === 'svg') {
+                    qr.appendChild(document.importNode(parsed.documentElement, true));
+                }
             }
 
             $('#mfaSetupButton').on('click', function () {
@@ -227,10 +233,10 @@
                         }
                         $('#mfaRecoveryCode').text(res.data.recoveryCode);
                         $('#mfaRecovery').removeClass('d-none');
-                        $('#mfaSetupButton').text('設定完了');
-                        setTimeout(function () {
-                            window.location.href = '/portal';
-                        }, 4000);
+                        // 復旧コードは1回しか表示されない。自動遷移せず、控えたことの確認を待つ（#654）
+                        $('#mfaSetupButton, #mfaSetupBack').addClass('d-none');
+                        $('#mfaSetupCode').prop('disabled', true);
+                        $('#mfaRecoverySaved').prop('checked', false).focus();
                     })
                     .fail(function (xhr) {
                         handleApiFailure(xhr, 'mfaSetupError');
@@ -238,6 +244,17 @@
                     .always(function () {
                         $('#mfaSetupButton').prop('disabled', false);
                     });
+            });
+
+            $('#mfaRecoverySaved').on('change', function () {
+                $('#mfaRecoveryContinue').prop('disabled', !$(this).is(':checked'));
+            });
+
+            $('#mfaRecoveryContinue').on('click', function () {
+                if (!$('#mfaRecoverySaved').is(':checked')) {
+                    return;
+                }
+                window.location.href = '/portal';
             });
 
             $('#mfaSetupBack').on('click', function () {

@@ -177,6 +177,54 @@ public class QuotationServiceImplTest {
     }
 
     @Test
+    void changeStatus_expiredQuotationCannotBeSubmittedOrAccepted() {
+        // #634: 期限切れの提出・受注は拒否し、失注と期限当日の提出は許可する。
+        Quotation draft = new Quotation();
+        draft.setId(1L);
+        draft.setStatus("下書き");
+        draft.setValidUntil(LocalDate.of(2020, 1, 1));
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(draft);
+        BusinessException submit = assertThrows(BusinessException.class,
+                () -> quotationService.changeStatus(1L, "提出済"));
+        assertEquals(409, submit.getCode());
+        assertTrue(submit.getMessage().contains("error.quotation.expired"));
+
+        Quotation submitted = new Quotation();
+        submitted.setId(2L);
+        submitted.setStatus("提出済");
+        submitted.setValidUntil(LocalDate.now().minusDays(1));
+        when(quotationMapper.selectByIdForUpdate(2L)).thenReturn(submitted);
+        assertThrows(BusinessException.class, () -> quotationService.changeStatus(2L, "受注"));
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+        quotationService.changeStatus(2L, "失注");
+        assertEquals("失注", submitted.getStatus());
+
+        Quotation today = new Quotation();
+        today.setId(3L);
+        today.setStatus("下書き");
+        today.setValidUntil(LocalDate.now());
+        when(quotationMapper.selectByIdForUpdate(3L)).thenReturn(today);
+        quotationService.changeStatus(3L, "提出済");
+        assertEquals("提出済", today.getStatus());
+    }
+
+    @Test
+    void approvalSnapshot_expiredQuotationRejectedAtRequestTime() {
+        // #634: 承認時に初めて失敗させず、申請（snapshot）の時点で止める。
+        Quotation q = new Quotation();
+        q.setId(4L);
+        q.setStatus("提出済");
+        q.setValidUntil(LocalDate.of(2020, 1, 1));
+        when(quotationMapper.selectByIdForUpdate(4L)).thenReturn(q);
+        QuotationApprovalAdapter adapter = new QuotationApprovalAdapter(quotationMapper, quotationService,
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(com.ses.service.approval.ApprovalOrganizationResolver.class));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> adapter.snapshot(4L, java.util.Map.of("operation", "status", "status", "受注")));
+        assertTrue(ex.getMessage().contains("error.quotation.expired"));
+    }
+
+    @Test
     void appendRemark_locksAndAppends() {
         // R3R-24: 行ロック内で最新値へ追記する。
         Quotation current = new Quotation();

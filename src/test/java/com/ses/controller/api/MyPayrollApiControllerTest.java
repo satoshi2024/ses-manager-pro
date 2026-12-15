@@ -487,6 +487,28 @@ class MyPayrollApiControllerTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    @DisplayName("#649 未確定の給与明細は本人一覧に出ず詳細も404")
+    void 未確定の明細は本人へ出さない() throws Exception {
+        PayrollStatementDto unfixed = statementOf(ENGINEER_ID_A, "給与A", "2026-08-25", "calculated");
+        unfixed.setFixed(false);
+        when(freeeService.statementForEngineer(anyLong(), anyInt(), anyInt(), anyString()))
+                .thenReturn(unfixed);
+
+        mockMvc.perform(get("/api/my/payroll/statements")
+                        .with(engineerUser(USER_ID_A))
+                        .param("year", "2026").param("month", "8").param("type", "salary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.linked").value(true))
+                .andExpect(jsonPath("$.data.statements.length()").value(0));
+
+        mockMvc.perform(get("/api/my/payroll/statement")
+                        .with(engineerUser(USER_ID_A)).session(reauthSession())
+                        .param("year", "2026").param("month", "8").param("type", "salary"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string(not(containsString("300000"))));
+    }
+
     /** 再認証済みsession（10分以内）を作る。 */
     private MockHttpSession reauthSession() {
         MockHttpSession session = new MockHttpSession();

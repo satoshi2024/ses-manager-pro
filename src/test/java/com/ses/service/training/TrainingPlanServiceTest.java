@@ -90,7 +90,7 @@ class TrainingPlanServiceTest {
         LearningPlan result = service.submit(1L, 0, 7L, "社内講座のため無償");
 
         assertEquals(TrainingPlanService.PLAN_APPROVED, result.getStatus());
-        verify(expenseRequestService, never()).createDraft(anyLong(), any());
+        verify(expenseRequestService, never()).createPlannedDraft(anyLong(), any());
         verify(eventMapper).insertEvent(any());
     }
 
@@ -99,9 +99,9 @@ class TrainingPlanServiceTest {
         LearningPlan plan = draft(1L, new BigDecimal("100000"));
         when(planMapper.selectByIdForUpdateWithTenant(1L, "default")).thenReturn(plan);
         when(planMapper.update(any(), any())).thenReturn(1);
-        when(expenseRequestService.createDraft(org.mockito.ArgumentMatchers.eq(20L), any()))
+        when(expenseRequestService.createPlannedDraft(org.mockito.ArgumentMatchers.eq(20L), any()))
                 .thenReturn(expenseDto(50L, null, "下書き", new BigDecimal("100000")));
-        when(expenseRequestService.submit(20L, 50L)).thenReturn(expenseDto(50L, 70L, "申請中", new BigDecimal("100000")));
+        when(expenseRequestService.submitPlanned(20L, 50L)).thenReturn(expenseDto(50L, 70L, "申請中", new BigDecimal("100000")));
 
         LearningPlan result = service.submit(1L, 0, 7L, null);
 
@@ -110,7 +110,7 @@ class TrainingPlanServiceTest {
         assertEquals(70L, result.getApprovalRequestId());
         ArgumentCaptor<ExpenseRequestService.ExpenseDraftCommand> command = ArgumentCaptor.forClass(
                 ExpenseRequestService.ExpenseDraftCommand.class);
-        verify(expenseRequestService).createDraft(org.mockito.ArgumentMatchers.eq(20L), command.capture());
+        verify(expenseRequestService).createPlannedDraft(org.mockito.ArgumentMatchers.eq(20L), command.capture());
         assertEquals(ExpenseRequestService.CATEGORY_TRAINING, command.getValue().category());
         assertEquals(new BigDecimal("100000"), command.getValue().amount());
     }
@@ -416,16 +416,16 @@ class TrainingPlanServiceTest {
             LearningPlan plan = draft(1L, amount);
             when(planMapper.selectByIdForUpdateWithTenant(1L, "default")).thenReturn(plan);
             when(planMapper.update(any(), any())).thenReturn(1);
-            when(expenseRequestService.createDraft(org.mockito.ArgumentMatchers.eq(20L), any()))
+            when(expenseRequestService.createPlannedDraft(org.mockito.ArgumentMatchers.eq(20L), any()))
                     .thenReturn(expenseDto(50L, null, "下書き", amount));
-            when(expenseRequestService.submit(20L, 50L))
+            when(expenseRequestService.submitPlanned(20L, 50L))
                     .thenReturn(expenseDto(50L, 70L, "申請中", amount));
 
             service.submit(1L, 0, 7L, null);
             ArgumentCaptor<ExpenseRequestService.ExpenseDraftCommand> command = ArgumentCaptor.forClass(
                     ExpenseRequestService.ExpenseDraftCommand.class);
             verify(expenseRequestService, org.mockito.Mockito.atLeastOnce())
-                    .createDraft(org.mockito.ArgumentMatchers.eq(20L), command.capture());
+                    .createPlannedDraft(org.mockito.ArgumentMatchers.eq(20L), command.capture());
             assertEquals(amount, command.getValue().amount());
         }
     }

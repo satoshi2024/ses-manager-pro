@@ -205,6 +205,46 @@ class ApprovalTargetAdapterTest {
         assertEquals(captor.getAllValues().get(0).idempotencyKey(), captor.getAllValues().get(1).idempotencyKey());
     }
 
+    @Test
+    void contractAdapterは申請時に解約と単価改定の業務検査へ委譲する() {
+        // #631: validateBeforeRequest が空で、条件を満たさない申請が作られていた。
+        ContractService service = mock(ContractService.class);
+        ContractApprovalAdapter adapter = new ContractApprovalAdapter(mock(ContractMapper.class), service,
+                objectMapper, mock(com.ses.service.approval.ApprovalOrganizationResolver.class));
+
+        java.util.Map<String, Object> cancel = new java.util.LinkedHashMap<>();
+        cancel.put("contractId", 11L);
+        cancel.put("operation", "status");
+        cancel.put("status", "解約");
+        cancel.put("cancelDate", null);
+        adapter.validateBeforeRequest(new ApprovalSnapshot(1L, null, null, cancel, Map.of()));
+        verify(service).validateStatusChange(11L, "解約", null);
+
+        java.util.Map<String, Object> revise = new java.util.LinkedHashMap<>();
+        revise.put("contractId", 12L);
+        revise.put("operation", "revisePrice");
+        revise.put("applyFromMonth", null);
+        revise.put("sellingPrice", -1);
+        revise.put("costPrice", 600000);
+        adapter.validateBeforeRequest(new ApprovalSnapshot(1L, null, null, revise, Map.of()));
+        verify(service).validatePriceRevision(12L, null, new BigDecimal("-1"), new BigDecimal("600000"));
+    }
+
+    @Test
+    void monthlyClosingAdapterは申請時に締めと締め解除の業務検査へ委譲する() {
+        MonthlyClosingService service = mock(MonthlyClosingService.class);
+        MonthlyClosingApprovalAdapter adapter = new MonthlyClosingApprovalAdapter(service, objectMapper,
+                mock(ApprovalActionMapper.class), mock(SysUserMapper.class));
+
+        adapter.validateBeforeRequest(new ApprovalSnapshot(1L, null, null,
+                Map.of("operation", "confirm", "month", "2026-08"), Map.of()));
+        verify(service).validateConfirmClosing("2026-08");
+
+        adapter.validateBeforeRequest(new ApprovalSnapshot(1L, null, null,
+                Map.of("operation", "reopen", "month", "2026-07"), Map.of()));
+        verify(service).validateReopenClosing("2026-07");
+    }
+
     private ApprovalRequest request(Long targetId, Map<String, Object> payload) throws Exception {
         ApprovalRequest request = new ApprovalRequest();
         request.setId(targetId);

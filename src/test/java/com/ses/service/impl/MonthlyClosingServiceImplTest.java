@@ -228,6 +228,45 @@ class MonthlyClosingServiceImplTest {
     }
 
     @Test
+    void validateConfirmClosing_残件のある月を申請時に弾き締め記録を作らない() {
+        // #631: 未確定が残る月でも申請は200で、承認時に初めて400になっていた。
+        stubEmptyAll();
+        WorkRecord wr = new WorkRecord();
+        wr.setBillingAmount(new BigDecimal("100"));
+        lenient().when(workRecordMapper.selectUnconfirmedByWorkMonthForTenant(anyString(), eq("default")))
+                .thenReturn(List.of(wr));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.validateConfirmClosing("2026-06"));
+        assertTrue(ex.getMessage().contains("error.closing.notReady"));
+        verify(monthlyClosingMapper, never()).confirmCas(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void validateConfirmClosing_残件が無ければ通り締め済み月も冪等に通る() {
+        stubEmptyAll();
+        service.validateConfirmClosing("2026-06");
+
+        lenient().when(monthlyClosingMapper.selectByTenantAndMonth(eq("default"), eq("2026-05")))
+                .thenReturn(closedRow("2026-05", 7L));
+        // 締め済み月への confirm は no-op なので、残件の有無を再判定しない。
+        service.validateConfirmClosing("2026-05");
+    }
+
+    @Test
+    void validateReopenClosing_締めていない月を申請時に弾く() {
+        // #631: 締めていない月の解除も申請できてしまっていた。
+        when(monthlyClosingMapper.selectByTenantAndMonth("default", "2026-06")).thenReturn(null);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.validateReopenClosing("2026-06"));
+        assertTrue(ex.getMessage().contains("error.closing.notClosed"));
+
+        when(monthlyClosingMapper.selectByTenantAndMonth("default", "2026-05"))
+                .thenReturn(closedRow("2026-05", 7L));
+        service.validateReopenClosing("2026-05");
+    }
+
+    @Test
     void missingTenant_failClosed() {
         AccountingTenantContextHolder.clear();
         BusinessException ex = assertThrows(BusinessException.class,

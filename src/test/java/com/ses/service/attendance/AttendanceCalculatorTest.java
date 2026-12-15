@@ -342,6 +342,25 @@ class AttendanceCalculatorTest {
         assertEquals(480, result.overtimeMinutes());
     }
 
+    @Test
+    void カレンダー未定義の日は休日と取り違えず未確定で拒否する() {
+        // #639: 定義行が無い日を0分にすると、平日の休暇申請が「休日に当たる期間のみ」になっていた。
+        when(workCalendarDayMapper.selectOne(any())).thenReturn(null);
+        BusinessException missing = assertThrows(BusinessException.class, () ->
+                calculator.scheduledMinutesOrNull(LocalDate.of(2026, 12, 22), 20L, 100L, 10L));
+        assertEquals("error.attendance.calendarDayUnknown", missing.getMessageKey());
+
+        day("不明な区分", 480);
+        assertEquals("error.attendance.calendarDayUnknown", assertThrows(BusinessException.class, () ->
+                calculator.scheduledMinutesOrNull(LocalDate.of(2026, 12, 22), 20L, 100L, 10L)).getMessageKey());
+
+        // 定義済みの休日（所定なし）は従来どおりnull、通常日は所定分。
+        day("所定休日", null);
+        assertEquals(null, calculator.scheduledMinutesOrNull(LocalDate.of(2026, 12, 22), 20L, 100L, 10L));
+        day("通常", 480);
+        assertEquals(480, calculator.scheduledMinutesOrNull(LocalDate.of(2026, 12, 22), 20L, 100L, 10L));
+    }
+
     private void day(String type, Integer scheduledMinutes) {
         when(workCalendarDayMapper.selectOne(any())).thenReturn(WorkCalendarDay.builder()
                 .calendarId(1L).calendarDate(LocalDate.of(2026, 8, 3))

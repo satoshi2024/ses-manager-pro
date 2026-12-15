@@ -99,6 +99,45 @@ class EngineerStatusServiceImplTest {
     }
 
     @Test
+    void releaseIfIdle_解約日が先の解約契約があればBenchにしない() {
+        // #630: 解約日2027-01-31の解約を2026-12-14に承認した時点でBenchになっていた。
+        engineer.setStatus("稼動中");
+        EngineerStatusServiceImpl service = new EngineerStatusServiceImpl(engineerMapper, proposalMapper,
+                contractMapper, java.time.Clock.fixed(
+                        java.time.LocalDate.of(2026, 12, 14).atStartOfDay(java.time.ZoneId.of("Asia/Tokyo")).toInstant(),
+                        java.time.ZoneId.of("Asia/Tokyo")));
+        when(engineerMapper.selectByIdForUpdateForTenant(eq(1L), any())).thenReturn(engineer);
+        when(proposalMapper.selectCount(any())).thenReturn(0L);
+        when(contractMapper.countActiveByEngineerForTenant(eq(1L), any())).thenReturn(0L);
+        when(contractMapper.countCancelledInPeriodByEngineerForTenant(
+                1L, "default", java.time.LocalDate.of(2026, 12, 14))).thenReturn(1L);
+
+        service.releaseIfIdle(1L);
+
+        assertEquals("稼動中", engineer.getStatus());
+        verify(engineerMapper, never()).updateById(any(Engineer.class));
+    }
+
+    @Test
+    void releaseIfIdle_解約日を過ぎればBenchに戻す() {
+        engineer.setStatus("稼動中");
+        EngineerStatusServiceImpl service = new EngineerStatusServiceImpl(engineerMapper, proposalMapper,
+                contractMapper, java.time.Clock.fixed(
+                        java.time.LocalDate.of(2027, 2, 1).atStartOfDay(java.time.ZoneId.of("Asia/Tokyo")).toInstant(),
+                        java.time.ZoneId.of("Asia/Tokyo")));
+        when(engineerMapper.selectByIdForUpdateForTenant(eq(1L), any())).thenReturn(engineer);
+        when(proposalMapper.selectCount(any())).thenReturn(0L);
+        when(contractMapper.countActiveByEngineerForTenant(eq(1L), any())).thenReturn(0L);
+        when(contractMapper.countCancelledInPeriodByEngineerForTenant(
+                1L, "default", java.time.LocalDate.of(2027, 2, 1))).thenReturn(0L);
+
+        service.releaseIfIdle(1L);
+
+        assertEquals("Bench", engineer.getStatus());
+        verify(engineerMapper).updateById(engineer);
+    }
+
+    @Test
     void testReleaseIfIdle_Idle() {
         engineer.setStatus("提案中");
         when(engineerMapper.selectByIdForUpdateForTenant(eq(1L), any())).thenReturn(engineer);

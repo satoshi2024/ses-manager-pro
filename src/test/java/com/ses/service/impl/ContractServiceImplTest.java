@@ -884,6 +884,60 @@ class ContractServiceImplTest {
     }
 
     @Test
+    void changeStatus_解約日より後に確定済みの月があれば解約できない() {
+        // #630: 2027-02・03が確定／請求済みのまま2027-01-31解約が通っていた。
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+        when(workRecordMapper.selectSettledMonthsAfterForTenant(1L, "2027-01", "tenant-a"))
+                .thenReturn(java.util.List.of("2027-02", "2027-03"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.changeStatus(1L, "解約", LocalDate.of(2027, 1, 31)));
+        assertEquals("error.contract.cancelHasSettledMonths", ex.getMessage());
+        assertEquals("2027-02, 2027-03", ex.getArgs()[0]);
+        verify(contractMapper, never()).updateStatusForTenant(anyLong(), any(), any(), any(), any());
+        assertEquals("稼動中", c.getStatus());
+    }
+
+    @Test
+    void validateStatusChange_解約日なしと開始日前と確定済み月を申請時に弾く() {
+        // #631/#630: 承認時ではなく申請受付時に同じ検査で弾く。
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        assertEquals("error.contract.cancelDateRequired", assertThrows(BusinessException.class,
+                () -> contractService.validateStatusChange(1L, "解約", null)).getMessage());
+        assertEquals("error.contract.cancelDateInvalid", assertThrows(BusinessException.class,
+                () -> contractService.validateStatusChange(1L, "解約", LocalDate.of(2026, 3, 31))).getMessage());
+
+        when(workRecordMapper.selectSettledMonthsAfterForTenant(1L, "2027-01", "tenant-a"))
+                .thenReturn(java.util.List.of("2027-02"));
+        assertEquals("error.contract.cancelHasSettledMonths", assertThrows(BusinessException.class,
+                () -> contractService.validateStatusChange(1L, "解約", LocalDate.of(2027, 1, 31))).getMessage());
+    }
+
+    @Test
+    void validatePriceRevision_適用開始月なしと負の単価を申請時に弾く() {
+        // #631: どちらも申請は200で、承認時に初めて400になっていた。
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), null);
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        assertEquals("error.contract.priceRevision.invalidMonth", assertThrows(BusinessException.class,
+                () -> contractService.validatePriceRevision(1L, null,
+                        new BigDecimal("850000"), new BigDecimal("620000"))).getMessage());
+        assertEquals("error.contract.priceRevision.invalidAmount", assertThrows(BusinessException.class,
+                () -> contractService.validatePriceRevision(1L, "2026-08",
+                        new BigDecimal("-1"), new BigDecimal("620000"))).getMessage());
+        assertEquals("error.contract.priceRevision.beforeStart", assertThrows(BusinessException.class,
+                () -> contractService.validatePriceRevision(1L, "2026-03",
+                        new BigDecimal("850000"), new BigDecimal("620000"))).getMessage());
+        // 条件を満たす改定は通る（書き込みはしない）。
+        contractService.validatePriceRevision(1L, "2026-08",
+                new BigDecimal("850000"), new BigDecimal("620000"));
+        verify(priceHistoryMapper, never()).insert(any(com.ses.entity.ContractPriceHistory.class));
+    }
+
+    @Test
     void changeStatus_endDoesNotChangeEndDate() {
         Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
         when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);

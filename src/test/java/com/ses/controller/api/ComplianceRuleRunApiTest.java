@@ -24,7 +24,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @Transactional
-@WithMockUser(roles = "マネージャー")
+// #638: rule実行は閲覧者の組織scope ∩ DataScopeで絞る。配下の契約を持たない
+// mockマネージャーでは対象が0件になるため、全社を見られる管理者で実行する。
+@WithMockUser(roles = "管理者")
 class ComplianceRuleRunApiTest {
 
     @Autowired

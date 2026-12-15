@@ -25,7 +25,7 @@ class ApprovalApiControllerTest {
         ApprovalRequestView view = new ApprovalRequestView(1L, "AR-1", "CONTRACT", "CONTRACT", 2L, 1L,
                 10L, 1L, BigDecimal.TEN, "in_review", 1, null, null, "/contract/list?id=2",
                 List.of(new ApprovalDiffItem("cost", "原価", null, null, true, true)), List.of(),
-                Map.of(), true, true, true, false, false);
+                Map.of(), true, true, true, false, false, "契約の単価改定", "CT-1 / 山田 太郎");
         when(viewService.detail(org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(view);
         ApprovalApiController controller = new ApprovalApiController(mock(ApprovalEngineService.class), viewService);
@@ -43,6 +43,21 @@ class ApprovalApiControllerTest {
         assertThat(csv).contains("\r\n");
         assertThat(csv).doesNotContain("\\r\\n");
         assertThat(csv.chars().filter(ch -> ch == '\n').count()).isGreaterThan(1);
+    }
+
+    @Test
+    void approve_競合で適用されなかった状態をそのまま返す() {
+        // #628: 200でも conflict と分かる応答にし、画面が成功表示にしない。
+        ApprovalEngineService engine = mock(ApprovalEngineService.class);
+        when(engine.approve(org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn("conflict");
+        when(engine.approve(org.mockito.ArgumentMatchers.eq(8L), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn("approved");
+        ApprovalApiController controller = new ApprovalApiController(engine, mock(ApprovalViewService.class));
+
+        assertThat(controller.approve(7L, new com.ses.dto.approval.ApprovalActionRequest("承認"))
+                .getData().status()).isEqualTo("conflict");
+        assertThat(controller.approve(8L, null).getData().status()).isEqualTo("approved");
     }
 
     @Test

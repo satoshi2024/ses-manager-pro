@@ -564,6 +564,9 @@ public class InvoiceServiceImplTest {
         invoice.setCustomerId(1L);
         invoice.setLegalEntityId(1L);
         invoice.setTotal(new BigDecimal("110000"));
+        // 送付済みの請求書（sent_atが正本。未送付なら未送付へ戻る。#622）
+        invoice.setStatus("一部入金");
+        invoice.setSentAt(java.time.LocalDateTime.of(2026, 7, 1, 10, 0));
         when(invoiceMapper.selectOne(any())).thenReturn(invoice);
 
         InvoicePayment existing = new InvoicePayment();

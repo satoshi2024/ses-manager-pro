@@ -58,7 +58,7 @@
 
         fetch(`/api/leave/ledger/balance?engineerId=${encodeURIComponent(engineerId)}`).then(read).then(data => {
             if (data.code !== 200) return showError(data.message);
-            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(b.leaveType)}: ${b.mode === 'internal' ? formatBalance(b.balanceMinutes) : t('leave.balanceExternal','外部参照')}</span>`).join('');
+            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(b.leaveType)}: ${b.mode === 'internal' ? esc(formatBalance(b.balanceMinutes) + pendingText(b)) : t('leave.balanceExternal','外部参照')}</span>`).join('');
             document.getElementById('leaveBalanceResult').innerHTML = rows || '';
             clearError();
         }).catch(err => {
@@ -75,6 +75,22 @@
         const mins = Number(balanceMinutes != null ? balanceMinutes : 0);
         const days = String(Math.round((mins / 480) * 100) / 100);
         return `${days}${t('common.unit.days', '日')}（${(mins / 60).toFixed(1)}h）`;
+    }
+
+    // #644: 申請中の分と、それを引いた利用可能分を残数に併記する。
+    function pendingText(balance) {
+        const pending = Number(balance.pendingMinutes || 0);
+        if (pending <= 0) return '';
+        const available = Number(balance.balanceMinutes || 0) - pending;
+        return ' ' + t('leave.balance.pending', [formatBalance(pending), formatBalance(available)],
+            `申請中${formatBalance(pending)}・利用可能${formatBalance(available)}`);
+    }
+
+    // #646: 生きている取消申請がある承認済は「取消申請中」と出す。
+    function displayStatus(row) {
+        return row.status === '承認済'
+                && ['requested', 'in_review', 'returned', 'conflict'].includes(row.cancelApprovalStatus)
+            ? t('leave.status.cancelRequested', '取消申請中') : row.status;
     }
 
     function leaveStatusBadge(status) {
@@ -98,7 +114,7 @@
         document.getElementById('leaveManagementBody').innerHTML = rows.map(row => {
             const mins = Number(row.requestedMinutes != null ? row.requestedMinutes : 0);
             const minsText = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${mins.toLocaleString()}分)</span>`;
-            return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(row.leaveType)}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(row.status)}</td><td class="text-nowrap">${esc(row.approvalStatus || '—')}</td></tr>`;
+            return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(row.leaveType)}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(displayStatus(row))}</td><td class="text-nowrap">${esc(row.approvalStatus || '—')}</td></tr>`;
         }).join('');
     }
 
@@ -113,7 +129,7 @@
             throw new Error(t('leave.error', '休暇の処理に失敗しました'));
         });
     }
-    function t(key, fallback) { return (typeof SES !== 'undefined' && SES.i18n) ? SES.i18n.t(key, fallback) : fallback; }
+    function t(key, ...args) { return (typeof SES !== 'undefined' && SES.i18n) ? SES.i18n.t(key, ...args) : args[args.length - 1]; }
     function esc(value) { return (typeof SES !== 'undefined' && SES.escapeHtml) ? SES.escapeHtml(String(value ?? '')) : String(value ?? ''); }
     function clearError() { document.getElementById('leaveError').classList.add('d-none'); }
     function showError(error) {

@@ -245,7 +245,7 @@
         const message = $('#statementMessage');
         const container = $('#payrollStatements');
         if (!list || list.length === 0) {
-            message.removeClass('text-danger').addClass('text-muted').text(t('payroll.statement.empty', '該当する明細がありません（計算中または未確定の月は表示されません）'));
+            message.removeClass('text-danger').addClass('text-muted').text(t('payroll.statement.empty', '該当する明細がありません'));
             container.html('');
             return;
         }

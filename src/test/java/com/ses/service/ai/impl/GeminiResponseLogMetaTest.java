@@ -93,7 +93,9 @@ class GeminiResponseLogMetaTest {
                 .satisfies(ex -> {
                     BusinessException be = (BusinessException) ex;
                     assertThat(be.getCode()).isEqualTo(502);
-                    assertThat(be.getMessageKey()).isEqualTo("error.ai.clientError");
+                    // #661 文言は原因で分ける（404=モデル不可 / 401・403=認証）。status自体は502に丸める。
+                    assertThat(be.getMessageKey())
+                            .isEqualTo(GeminiTextServiceImpl.clientErrorMessageKey(providerStatus));
                     // 外部へ返す status も 502 のまま（共有 policy の許可 status）。GlobalExceptionHandler は 500 以上を SYSTEM に分類する。
                     assertThat(com.ses.common.exception.SafeErrorPolicy.safeHttpCode(be.getCode())).isEqualTo(502);
                 });
@@ -112,7 +114,7 @@ class GeminiResponseLogMetaTest {
                 .satisfies(ex -> {
                     BusinessException be = (BusinessException) ex;
                     assertThat(be.getCode()).isEqualTo(429);
-                    assertThat(be.getMessageKey()).isEqualTo("error.ai.clientError");
+                    assertThat(be.getMessageKey()).isEqualTo("error.ai.quota");
                 });
         assertThat(GeminiTextServiceImpl.clientErrorStatus(429)).isEqualTo(429);
         assertThat(GeminiTextServiceImpl.clientErrorStatus(401)).isEqualTo(502);

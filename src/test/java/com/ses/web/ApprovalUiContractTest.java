@@ -62,6 +62,26 @@ class ApprovalUiContractTest {
         assertThat(apiAt).isGreaterThan(confirmAt);
     }
 
+    @Test
+    void 一覧と詳細は申請種別と対象名を出し競合を成功にしない() throws Exception {
+        // #617: 種別は対象種別で代用せず、対象は契約番号・要員名などを優先する。
+        String js = read("static/js/modules/approval.js");
+        assertThat(js).contains("r.requestTypeLabel", "r.targetLabel", "approvalRequestTypeLabel(data)",
+                "approvalTargetDisplay(data)", "approvalUserDisplay(data.applicantId)",
+                "approvalFormatDateTime(data.requestedAt)");
+        assertThat(js).doesNotContain("r.targetType || r.requestType", "data.targetType || data.requestType");
+        for (String page : new String[] {"templates/approval/inbox.html", "templates/approval/requests.html"}) {
+            assertThat(read(page)).contains("approval.create.requestType", "approval.table.type");
+        }
+        // #628: conflict は成功toastではなく、閉じるまで残るダイアログで未適用を伝える。
+        assertThat(js).contains("result.status === 'conflict'", "approval.action.conflict",
+                "承認対象が変更されたため適用されませんでした。申請者に再申請を依頼してください。");
+        int conflictAt = js.indexOf("result.status === 'conflict'");
+        int successAt = js.indexOf("SES.toast.success(SES.i18n.t('approval.action.done'");
+        assertThat(conflictAt).isGreaterThanOrEqualTo(0);
+        assertThat(successAt).isGreaterThan(conflictAt);
+    }
+
     private String read(String path) throws Exception {
         return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
     }

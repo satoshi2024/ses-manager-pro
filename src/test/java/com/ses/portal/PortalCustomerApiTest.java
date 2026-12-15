@@ -253,15 +253,16 @@ class PortalCustomerApiTest extends PortalTestSupport {
                         .header("X-XSRF-TOKEN-PORTAL", csrf.headerValue()))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().is(404));
 
-        // 受領確認・支払予定日・問い合わせの登録
+        // 受領確認・支払予定日・問い合わせの登録（支払予定日は過去日を弾くため相対日付にする。#652）
+        String expectedDate = LocalDate.now().plusMonths(1).toString();
         mockMvc.perform(portalPost("/api/portal/customer/invoices/" + data.invoiceId() + "/register",
                         csrf, session)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"receivedConfirmed\":true,\"paymentExpectedDate\":\"2026-03-15\","
+                        .content("{\"receivedConfirmed\":true,\"paymentExpectedDate\":\"" + expectedDate + "\","
                                 + "\"inquiry\":\"支払日を教えてください\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.receivedConfirmedAt").exists())
-                .andExpect(jsonPath("$.data.paymentExpectedDate").value("2026-03-15"))
+                .andExpect(jsonPath("$.data.paymentExpectedDate").value(expectedDate))
                 .andExpect(jsonPath("$.data.portalInquiry").value("支払日を教えてください"))
                 .andExpect(jsonPath("$.data.status").value("送付済"));
 
@@ -324,5 +325,31 @@ class PortalCustomerApiTest extends PortalTestSupport {
         mockMvc.perform(get("/api/portal/customer/acceptances?status=提出済").cookie(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(2));
+    }
+
+    /** #653: 社内で準備中の下書き契約は一覧・詳細・状態指定のどれでも顧客に出さない。 */
+    @Test
+    void 準備中の契約は顧客ポータルに表示されない() throws Exception {
+        PortalOrganization orgA = createCustomerOrg("draft-" + unique());
+        UserFixture userA = readyUser(orgA, "draft-" + unique() + "@example.com");
+        CustomerData data = seedCustomerData(orgA, "2026-07");
+        long engineerId = insertEngineer();
+        long projectId = insertProject(orgA);
+        jdbcTemplate.update("INSERT INTO t_contract (contract_no, engineer_id, project_id, customer_id, status,"
+                        + " start_date, end_date, selling_price, cost_price, acceptance_required, tenant_id)"
+                        + " VALUES (?, ?, ?, ?, '準備中', '2026-08-01', '2027-07-31', 900000, 600000, 1, 'default')",
+                "PORTAL-DRAFT-" + unique(), engineerId, projectId, orgA.getCustomerId());
+        long draftId = jdbcTemplate.queryForObject("SELECT MAX(id) FROM t_contract", Long.class);
+        MockCookie session = userA.sessionCookie();
+
+        mockMvc.perform(get("/api/portal/customer/contracts").cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].id").value(data.contractId()));
+        mockMvc.perform(get("/api/portal/customer/contracts?status=準備中").cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+        mockMvc.perform(get("/api/portal/customer/contracts/" + draftId).cookie(session))
+                .andExpect(status().isNotFound());
     }
 }

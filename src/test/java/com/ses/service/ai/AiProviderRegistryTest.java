@@ -23,6 +23,10 @@ class AiProviderRegistryTest {
         registry.assertImplementation("mock", new TestProvider("mock"));
         registry.assertImplementation("rule", new TestProvider("rule"));
         registry.assertImplementation("gemini", new TestProvider("gemini"));
+        registry.assertImplementation("openai-compatible", new TestProvider("openai-compatible"));
+        // #657 外部providerは localOnly=false でなければ外部送信統制を素通りする。
+        org.junit.jupiter.api.Assertions.assertFalse(registry.isLocal("openai-compatible"));
+        org.junit.jupiter.api.Assertions.assertFalse(registry.isLocal("gemini"));
     }
 
     private record TestProvider(String providerId) implements AiTextService {

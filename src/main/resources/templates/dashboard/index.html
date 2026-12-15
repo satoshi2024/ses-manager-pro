@@ -112,8 +112,8 @@
             </div>
         </div>
 
-        <!-- 未検収売上 KPI（R4.3） -->
-        <div class="col-12 col-sm-6 col-xl-4">
+        <!-- 未検収売上 KPI（R4.3）。月次検収を開けない利用者には出さない（403の入口と、対象外なのに¥0と読める値を避ける。#637） -->
+        <div class="col-12 col-sm-6 col-xl-4" th:if="${allowedMenus != null and allowedMenus.contains('acceptance')}">
             <div class="card bg-card border-dark shadow-sm h-100 hover-lift transition-base">
                 <div class="card-body p-4 position-relative overflow-hidden">
                     <div class="position-absolute top-0 end-0 p-3 opacity-25 kpi-watermark">
@@ -129,8 +129,8 @@
             </div>
         </div>
 
-        <!-- 検収平均日数 KPI（R4.3） -->
-        <div class="col-12 col-sm-6 col-xl-4">
+        <!-- 検収平均日数 KPI（R4.3）。未検収売上と同じく月次検収の権限で出し分ける（#637） -->
+        <div class="col-12 col-sm-6 col-xl-4" th:if="${allowedMenus != null and allowedMenus.contains('acceptance')}">
             <div class="card bg-card border-dark shadow-sm h-100 hover-lift transition-base">
                 <div class="card-body p-4 position-relative overflow-hidden">
                     <div class="position-absolute top-0 end-0 p-3 opacity-25 kpi-watermark">

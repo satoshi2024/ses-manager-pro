@@ -64,7 +64,9 @@ function renderCards() {
     cards.appendChild(card('closing.item.compliance', s.complianceCount, null, null, 'danger'));
 
     const confirmBtn = document.getElementById('btnConfirmClosing');
-    if (confirmBtn) confirmBtn.disabled = !s.readyToClose || s.closed;
+    if (confirmBtn) confirmBtn.disabled = !s.readyToClose || s.closed || !!s.accountingConnectionMissing;
+    const connectionWarning = document.getElementById('accountingConnectionWarning');
+    if (connectionWarning) connectionWarning.classList.toggle('d-none', !s.accountingConnectionMissing || !!s.closed);
 
     const banner = document.getElementById('closedBanner');
     const reopenBtn = document.getElementById('btnReopenClosing');

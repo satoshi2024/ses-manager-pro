@@ -32,7 +32,7 @@ class LegacyAiEndpointFeatureGateTest {
         config.setExternalSendEnabled(false);
         CopilotFeatureGate gate = new CopilotFeatureGate(config);
 
-        assertDoesNotThrow(gate::assertLegacyEndpointAllowed);
+        assertDoesNotThrow(() -> gate.assertLegacyEndpointAllowed());
     }
 
     @Test
@@ -56,7 +56,7 @@ class LegacyAiEndpointFeatureGateTest {
         config.setExternalSendEnabled(false);
         CopilotFeatureGate gate = new CopilotFeatureGate(config);
 
-        assertDoesNotThrow(gate::assertLegacyEndpointAllowed);
+        assertDoesNotThrow(() -> gate.assertLegacyEndpointAllowed());
         assertThrows(BusinessException.class, gate::assertQueryAllowed);
     }
 }

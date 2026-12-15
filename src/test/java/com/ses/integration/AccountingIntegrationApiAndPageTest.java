@@ -355,6 +355,52 @@ class AccountingIntegrationApiAndPageTest {
     }
 
     @Test
+    @DisplayName("#647 未送付の請求書はマッピングが揃っていてもプレビューで理由付き送信不可")
+    @WithMockUser(username = "admin_user", roles = {"管理者"})
+    void previewUnsentInvoiceIsBlockedWithReason() throws Exception {
+        IntegrationConnection companyWide = connectionService.getOrCreateConnection("default", null, "freee", "accounting");
+        connectionService.saveTokens(companyWide.getId(), IntegrationTokensDto.builder()
+                .accessToken("test-preview-unsent-access").refreshToken("test-preview-unsent-refresh")
+                .tokenType("Bearer").expiresIn(3600L).build(), 10001L, "テスト株式会社", 1L);
+        Customer customer = new Customer();
+        customer.setCompanyName("未送付プレビュー顧客");
+        customerService.save(customer);
+        Invoice invoice = new Invoice();
+        invoice.setInvoiceNo("INV-PREVIEW-UNSENT");
+        invoice.setCustomerId(customer.getId());
+        invoice.setBillingMonth("2026-08");
+        invoice.setIssuedDate(LocalDate.now());
+        invoice.setDueDate(LocalDate.now().plusMonths(1));
+        invoice.setSubtotal(new BigDecimal("100000"));
+        invoice.setTax(new BigDecimal("10000"));
+        invoice.setTotal(new BigDecimal("110000"));
+        invoice.setTaxRate(new BigDecimal("0.100"));
+        invoice.setStatus("未送付");
+        invoiceService.save(invoice);
+        for (String[] mapping : new String[][]{
+                {"CUSTOMER_PARTNER", "CUST-" + customer.getId(), "3001"},
+                {"ACCOUNT_SALES", "SALES_DEFAULT", "4001"},
+                {"TAX_SALES_10", "TAX_10", "129"}}) {
+            ExternalMapping m = new ExternalMapping();
+            m.setConnectionId(companyWide.getId());
+            m.setObjectType(mapping[0]);
+            m.setInternalCode(mapping[1]);
+            m.setExternalId(mapping[2]);
+            mappingService.saveOrUpdateMapping(m);
+            mappingService.verifyMapping(mappingService.getMapping(companyWide.getId(), mapping[0], mapping[1]).getId(), "{}");
+        }
+
+        mockMvc.perform(get("/api/accounting/preview/sales-invoice/" + invoice.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.connectionReady").value(true))
+                .andExpect(jsonPath("$.data.mappingChecks[0].status").value("OK"))
+                .andExpect(jsonPath("$.data.mappingChecks[1].status").value("OK"))
+                .andExpect(jsonPath("$.data.mappingChecks[2].status").value("OK"))
+                .andExpect(jsonPath("$.data.blockerMessageKeys[0]").value("error.accounting.invoiceNotSendable"))
+                .andExpect(jsonPath("$.data.sendable").value(false));
+    }
+
+    @Test
     @DisplayName("freee取引の取消は最新の成功した送信ジョブからだけ受け付ける（取消→再送信後に古い行で新しい取引を消さない）")
     @WithMockUser(username = "admin_user", roles = {"管理者"})
     void cancelDeal_onlyFromLatestSucceededSendJob() throws Exception {

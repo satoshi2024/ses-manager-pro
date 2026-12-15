@@ -130,4 +130,39 @@ class MailServiceImplTest {
                 "山田のご提案".equals(m.getSubject())
                         && m.getText() != null && m.getText().contains("金融PJ")));
     }
+
+    /** #651: 招待tokenは実送信の本文にだけ載せ、配信履歴（insert・送信結果のupdateとも）には平文で残さない。 */
+    @Test
+    void send_招待tokenは配信履歴へ平文で残さず実送信にだけ載せる() {
+        com.ses.mapper.MailDeliveryMapper mapper = mock(com.ses.mapper.MailDeliveryMapper.class);
+        java.util.List<String> storedBodies = new java.util.ArrayList<>();
+        when(mapper.insert(any(com.ses.entity.MailDelivery.class))).thenAnswer(invocation -> {
+            com.ses.entity.MailDelivery delivery = invocation.getArgument(0);
+            delivery.setId(651L);
+            storedBodies.add(delivery.getBody());
+            return 1;
+        });
+        when(mapper.updateById(any(com.ses.entity.MailDelivery.class))).thenAnswer(invocation -> {
+            storedBodies.add(((com.ses.entity.MailDelivery) invocation.getArgument(0)).getBody());
+            return 1;
+        });
+        JavaMailSender sender = mock(JavaMailSender.class);
+        MailServiceImpl service = new MailServiceImpl(mock(EmailTemplateService.class), senderProvider(sender),
+                noNotification(), mapper, "smtp.example.com", "noreply@example.com");
+        String rawToken = "invitation-token-for-test-651";
+
+        service.send("to@example.com", "招待",
+                "下記リンクから受諾してください。\nhttp://localhost:8080/portal/accept-invitation?token=" + rawToken + "\n以上", null);
+
+        // 実送信には受諾できる原文が載る
+        verify(sender).send(argThat((SimpleMailMessage m) ->
+                m.getText() != null && m.getText().contains("?token=" + rawToken)));
+        // insert と送信結果 update のどちらにも生tokenが無い（updateで原文を書き戻さない）
+        org.junit.jupiter.api.Assertions.assertEquals(2, storedBodies.size());
+        for (String stored : storedBodies) {
+            org.junit.jupiter.api.Assertions.assertFalse(stored.contains(rawToken), "配信履歴に生tokenを残さない");
+            org.junit.jupiter.api.Assertions.assertTrue(stored.contains("?token=***"), "伏せた形で履歴は残る");
+            org.junit.jupiter.api.Assertions.assertTrue(stored.contains("下記リンクから受諾してください。"));
+        }
+    }
 }

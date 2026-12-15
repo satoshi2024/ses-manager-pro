@@ -106,6 +106,19 @@ class ApprovalViewServiceImplTest {
     }
 
     @Test
+    void conflictRequest_申請者は再申請できるが取り下げはできない() throws Exception {
+        // #627: エンジンは競合の再申請を受け付けるのに、画面にボタンが出ていなかった。
+        ApprovalRequest request = request("conflict", 10L, "{\"title\":{\"before\":\"A\",\"after\":\"B\"}}");
+        when(requestMapper.selectByIdAndTenant(5L, "default")).thenReturn(request);
+
+        var view = service.detail(5L, 10L, "営業", authentication);
+
+        assertThat(view.canResubmit()).isTrue();
+        assertThat(view.canWithdraw()).isFalse();
+        assertThat(view.canApprove()).isFalse();
+    }
+
+    @Test
     void unrelatedUser_cannotReadRequest() throws Exception {
         when(requestMapper.selectByIdAndTenant(3L, "default"))
                 .thenReturn(request("in_review", 10L, "{}"));

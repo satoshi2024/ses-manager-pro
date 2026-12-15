@@ -572,7 +572,9 @@ class CopilotExternalSendGateAdversarialTest {
     }
 
     @Test
-    void legacyと取込用途は承認設定があっても外部providerへ送信しない() {
+    // #657 通常機能の明示許可（ai.ordinary-external-send）が無ければ、NF08の承認設定が
+    // 完全でもlegacy・取込は送らない。許可ありで通ることは AiOrdinaryExternalSendGateTest が固定する。
+    void legacyと取込用途はNF08承認設定だけでは外部providerへ送信しない() {
         AiConfig config = AiExternalSendApprovalFixtures.approvedConfig(today);
         FakeRemoteAdapter adapter = new FakeRemoteAdapter();
         AiExecutionGatewayImpl gateway = gateway(config, adapter);

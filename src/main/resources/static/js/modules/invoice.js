@@ -113,6 +113,22 @@ async function updateInvoiceSentStatus(invoiceId) {
     if (result.code !== 200) throw new Error(result.message || '請求書ステータスの更新に失敗しました。');
 }
 
+// 顧客ポータルで登録された受領確認・支払予定日・問い合わせを社内でも見えるようにする（#652）。
+// 一覧API（InvoiceListDto は Invoice を継承）は3項目を返しているが、画面に出していなかった。
+function invoicePortalRegistrationCell(inv) {
+    const parts = [];
+    if (inv.receivedConfirmedAt) {
+        parts.push(`<div class="text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.portal.receivedConfirmedAt', '受領確認'))}: ${SES.escapeHtml(String(inv.receivedConfirmedAt).replace('T', ' ').slice(0, 16))}</div>`);
+    }
+    if (inv.paymentExpectedDate) {
+        parts.push(`<div class="text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.portal.paymentExpectedDate', '支払予定日'))}: ${SES.escapeHtml(inv.paymentExpectedDate)}</div>`);
+    }
+    if (inv.portalInquiry) {
+        parts.push(`<div class="text-break" style="white-space: pre-wrap; min-width: 12rem;">${SES.escapeHtml(SES.i18n.t('invoice.portal.inquiry', '問い合わせ'))}: ${SES.escapeHtml(inv.portalInquiry)}</div>`);
+    }
+    return parts.length ? `<td>${parts.join('')}</td>` : '<td class="text-nowrap">-</td>';
+}
+
 function loadInvoices(page = window.invoiceCurrentPage) {
     window.invoiceCurrentPage = page;
     const month = document.getElementById('billingMonth').value;
@@ -164,6 +180,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                     <td class="text-nowrap">${inv.issuedDate || ''}</td>
                     ${dueCell}
                     <td class="text-nowrap">${inv.paidDate || ''}</td>
+                    ${invoicePortalRegistrationCell(inv)}
                     <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1"><a href="/invoice/${inv.id}/print" target="_blank" class="btn btn-sm btn-outline-secondary text-nowrap">${SES.escapeHtml(SES.i18n.t('common.btn.print'))}</a>
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">請求書送付</button>` : ''}
                         ${['送付済', '一部入金', '入金済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="viewDigitalInvoiceStatus(${inv.id})">送信状況</button><button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
@@ -406,6 +423,7 @@ async function updateBpPaymentStatus(id, status) {
             title: SES.i18n.t('invoice.prompt.paymentDate', '支払日を入力してください'),
             input: 'date',
             inputValue: getLocalDateString(),
+            inputAttributes: { max: getLocalDateString() },
             showCancelButton: true,
             confirmButtonText: SES.i18n.t('common.ok', 'OK'),
             cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
@@ -458,7 +476,9 @@ function openPaymentModal(invoiceId, invoiceNo, total) {
     currentPaymentInvoiceId = invoiceId;
     currentPaymentInvoiceTotal = total;
     document.getElementById('paymentInvoiceNo').textContent = invoiceNo;
-    document.querySelector('#paymentForm [name="paidDate"]').value = getLocalDateString();
+    const paidDateInput = document.querySelector('#paymentForm [name="paidDate"]');
+    paidDateInput.max = getLocalDateString();
+    paidDateInput.value = getLocalDateString();
     document.querySelector('#paymentForm [name="amount"]').value = '';
     document.querySelector('#paymentForm [name="fee"]').value = '0';
     document.querySelector('#paymentForm [name="remarks"]').value = '';

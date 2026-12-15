@@ -187,7 +187,7 @@ class EngineerCertificationLifecycleServiceTest {
         }).when(recordMapper).insert(any(EngineerCertification.class));
 
         EngineerCertificationViewDto view = service.submitApplication(20L, 2L,
-                LocalDate.of(2026, 9, 1), null, null, 7L, false);
+                LocalDate.of(2026, 8, 1), null, null, 7L, false);
 
         assertEquals(902L, view.getId());
         org.mockito.ArgumentCaptor<EngineerCertification> record =
@@ -213,10 +213,50 @@ class EngineerCertificationLifecycleServiceTest {
 
         com.ses.common.exception.BusinessException error = org.junit.jupiter.api.Assertions.assertThrows(
                 com.ses.common.exception.BusinessException.class,
-                () -> service.submitApplication(20L, 2L, LocalDate.of(2026, 9, 1), null,
+                () -> service.submitApplication(20L, 2L, LocalDate.of(2026, 8, 1), null,
                         null, 7L, false));
         assertEquals(503, error.getCode());
         verify(recordMapper, never()).insert(any(EngineerCertification.class));
+    }
+
+    @Test
+    void 未来の取得日は申請も訂正も拒否し当日は受け付ける() {
+        // #642: clockは2026-08-28（Asia/Tokyo）。翌日以降の取得日を登録できていた。
+        Certification master = new Certification();
+        master.setId(2L);
+        master.setTenantId("default");
+        master.setActiveFlag(1);
+        master.setRuleVersion(1);
+        master.setDisplayName("資格");
+        when(engineerMapper.selectByIdForTenant(20L, "default")).thenReturn(new com.ses.entity.Engineer());
+        when(certificationMapper.selectByIdForTenant(2L, "default")).thenReturn(master);
+
+        com.ses.common.exception.BusinessException future = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.submitApplication(20L, 2L, LocalDate.of(2026, 8, 29), null, null, 7L, false));
+        assertEquals(400, future.getCode());
+        assertEquals("certification.record.acquiredOnFuture", future.getMessageKey());
+        verify(recordMapper, never()).insert(any(EngineerCertification.class));
+
+        // 訂正で未来日へ直す経路も塞ぐ（行を読む前に拒否する）。
+        assertEquals("certification.record.acquiredOnFuture", assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> service.correct(1L, 0, LocalDate.of(2027, 6, 1), null, 7L, "訂正")).getMessageKey());
+
+        // 当日は受け付ける。
+        when(recordMapper.countNonTerminalAcquisition(eq("default"), eq(20L), eq(2L), any(), eq(null)))
+                .thenReturn(0L);
+        when(continuityGroupMapper.insert(any(com.ses.entity.CertificationContinuityGroup.class))).thenAnswer(invocation -> {
+            com.ses.entity.CertificationContinuityGroup group = invocation.getArgument(0);
+            group.setContinuityGroupId(903L);
+            return 1;
+        });
+        org.mockito.Mockito.doAnswer(invocation -> {
+            ((EngineerCertification) invocation.getArgument(0)).setId(904L);
+            return 1;
+        }).when(recordMapper).insert(any(EngineerCertification.class));
+        assertEquals(904L, service.submitApplication(20L, 2L, LocalDate.of(2026, 8, 28), null,
+                null, 7L, false).getId());
     }
 
     private EngineerCertification activeRecord() {
