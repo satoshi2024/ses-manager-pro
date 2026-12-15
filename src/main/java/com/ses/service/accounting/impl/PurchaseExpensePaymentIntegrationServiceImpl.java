@@ -98,6 +98,19 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
     /** freeeへ送信できる経費ステータス（承認後）。下書き・申請中は送らない。 */
     private static final java.util.Set<String> SENDABLE_EXPENSE_STATUSES = java.util.Set.of("承認済", "会計連携済", "支払済");
 
+    /**
+     * BP支払のステータス適格性（送信ガードとプレビューで同源、#647）。
+     * ステータス未設定（null）の旧行は従来どおり送信を許すため、プレビューでもblockerにしない。
+     */
+    private static boolean isSendableBpStatus(String status) {
+        return status == null || "未払".equals(status) || "承認済".equals(status)
+                || "CONFIRMED".equalsIgnoreCase(status) || "APPROVED".equalsIgnoreCase(status);
+    }
+
+    private static boolean isSendableExpenseStatus(String status) {
+        return status != null && SENDABLE_EXPENSE_STATUSES.contains(status);
+    }
+
     private static String bpCompanyCode(BpPayment bpPayment) {
         return bpPayment.getBpCompanyId() != null ? "BP-" + bpPayment.getBpCompanyId() : "BP-UNKNOWN";
     }
@@ -117,9 +130,7 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
         }
 
         // ステータス適格性チェック
-        if (bpPayment.getStatus() != null &&
-                !"未払".equals(bpPayment.getStatus()) && !"承認済".equals(bpPayment.getStatus()) &&
-                !"CONFIRMED".equalsIgnoreCase(bpPayment.getStatus()) && !"APPROVED".equalsIgnoreCase(bpPayment.getStatus())) {
+        if (!isSendableBpStatus(bpPayment.getStatus())) {
             throw BusinessException.of(400, "error.accounting.bpPaymentNotSendable");
         }
 
@@ -201,9 +212,12 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
         } catch (BusinessException e) {
             issueDate = null; // 対象月未設定は送信時に error.accounting.bpWorkMonthMissing で拒否される
         }
+        // 送信ガードと同じ状態判定をプレビューでも行い、支払済等は理由付きで送信不可にする（#647）。
+        List<String> blockers = isSendableBpStatus(bpPayment.getStatus())
+                ? List.of() : List.of("error.accounting.bpPaymentNotSendable");
         return AccountingSendPreviewDto.of("PURCHASE", buildPurchaseCanonical(bpPayment, connectionId, issueDate),
                 checks, conn != null && "CONNECTED".equals(conn.getStatus()),
-                legalEntityResolver.check(conn, legalEntityResolver.ofBpPayment(bpPayment)));
+                legalEntityResolver.check(conn, legalEntityResolver.ofBpPayment(bpPayment)), blockers);
     }
 
     /** 送信ジョブへ保存する標準DTO。照合済みマッピングの外部ID（取引先・勘定科目・税区分）を反映する。 */
@@ -278,7 +292,7 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
 
         // 承認後であれば送信できる。経費モジュールの会計連携ジョブ（ExpenseAccountingJobScheduler）が先に
         // 会計連携済へ進めることがあり、承認済のみに限るとfreeeへ送れなくなる。
-        if (!SENDABLE_EXPENSE_STATUSES.contains(expense.getStatus())) {
+        if (!isSendableExpenseStatus(expense.getStatus())) {
             throw BusinessException.of(400, "error.accounting.expenseNotSendable");
         }
 
@@ -338,9 +352,12 @@ public class PurchaseExpensePaymentIntegrationServiceImpl implements PurchaseExp
         List<MappingCheck> checks = REQUIRED_EXPENSE_MAPPINGS.stream()
                 .map(required -> mappingService.inspect(connectionId, required[0], required[1]))
                 .toList();
+        // 下書き・申請中は送信ガードが拒否するため、プレビューでも理由付きで送信不可にする（#647）。
+        List<String> blockers = isSendableExpenseStatus(expense.getStatus())
+                ? List.of() : List.of("error.accounting.expenseNotSendable");
         return AccountingSendPreviewDto.of("EXPENSE", buildExpenseCanonical(expense, connectionId), checks,
                 conn != null && "CONNECTED".equals(conn.getStatus()),
-                legalEntityResolver.check(conn, legalEntityResolver.ofExpense(expense)));
+                legalEntityResolver.check(conn, legalEntityResolver.ofExpense(expense)), blockers);
     }
 
     /** 送信ジョブへ保存する標準DTO。照合済みマッピングの外部ID（勘定科目・税区分）を反映する。 */

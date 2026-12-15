@@ -437,6 +437,44 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
         } catch (Exception ex) { throw new IllegalStateException("Copilot identity hash failed"); }
     }
 
+    /**
+     * 通常用途の宛先URLの決定（設定値があれば使用。なければ既定Gemini URL）。
+     * 送信・監査のmodel/host・エラー文言が同じURLから決まるよう、ここを唯一の正本にする（#657）。
+     * {@code ai.api-url} に {@code :generateContent} まで書かれていれば、URL内嵌のmodelが
+     * {@code ai.model} より優先される（従来の送信挙動のまま）。
+     */
+    private String resolvedApiUrl() {
+        String model = aiConfig.getModel();
+        if (aiConfig.getApiUrl() != null && !aiConfig.getApiUrl().isBlank()) {
+            String base = aiConfig.getApiUrl().stripTrailing();
+            return base.contains(":generateContent") ? base
+                    : base + "/" + (model != null && !model.isBlank() ? model : DEFAULT_MODEL) + ":generateContent";
+        }
+        return model != null && !model.isBlank()
+                ? "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+                : DEFAULT_API_URL;
+    }
+
+    @Override
+    public String effectiveModel() {
+        String url = resolvedApiUrl();
+        int suffix = url.indexOf(":generateContent");
+        String before = suffix < 0 ? url : url.substring(0, suffix);
+        int slash = before.lastIndexOf('/');
+        String model = slash < 0 ? "" : before.substring(slash + 1).strip();
+        return model.isBlank() ? DEFAULT_MODEL : model;
+    }
+
+    @Override
+    public String effectiveDestinationHost() {
+        try {
+            String host = java.net.URI.create(resolvedApiUrl()).getHost();
+            return host == null ? null : host.toLowerCase(java.util.Locale.ROOT);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     @Override
     public String generate(String prompt) {
         String apiKey = aiConfig.getApiKey();
@@ -444,19 +482,7 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
             throw BusinessException.of("error.ai.apiKeyNotSet");
         }
 
-        // エンドポイントURLの決定（設定値があれば使用。なければ既定Gemini URL）
-        String model = aiConfig.getModel();
-        String apiUrl;
-        if (aiConfig.getApiUrl() != null && !aiConfig.getApiUrl().isBlank()) {
-            // apiUrlにモデルが含まれていない場合、modelを付加する
-            String base = aiConfig.getApiUrl().stripTrailing();
-            apiUrl = base.contains(":generateContent") ? base
-                    : base + "/" + (model != null && !model.isBlank() ? model : DEFAULT_MODEL) + ":generateContent";
-        } else {
-            apiUrl = model != null && !model.isBlank()
-                    ? "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
-                    : DEFAULT_API_URL;
-        }
+        String apiUrl = resolvedApiUrl();
 
         // SSRF対策: 送信直前に宛先URLをallowlistで検証する（HTTPS/ホスト完全一致/443のみ）。
         // 設定で ai.api-url を差し替えられても、既知ホスト以外へは送信しない（fail-closed）。
@@ -497,7 +523,7 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
             int providerStatus = e.getStatusCode().value();
             // #661 管理者が原因を分かるよう、statusとモデル名（秘密値ではない）だけを残し、
             // 利用者向け文言もモデル不可・認証・上限で分ける。本文・keyは出さない。
-            String effectiveModel = model != null && !model.isBlank() ? model : DEFAULT_MODEL;
+            String effectiveModel = effectiveModel();
             log.error("Gemini API クライアントエラー: status={} category={} model={} responseBytes={}",
                     providerStatus, "CLIENT_ERROR", safeModelId(effectiveModel),
                     responseByteLength(e.getResponseBodyAsString()));

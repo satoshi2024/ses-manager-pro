@@ -66,13 +66,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
             "png", "image/png",
             "jpg", "image/jpeg",
             "jpeg", "image/jpeg");
-    /**
-     * 1件の経費として受け付ける上限（1,000万円、#640）。要員本人の交通費・立替経費と
-     * 学習計画の研修費が対象で、999億円のような桁外れの入力（桁の打ち間違い）を400で返す。
-     * 以前は金額カラム DECIMAL(14,0) の物理上限（#475）しか無く、物理上限以下なら申請できた。
-     * 社内規程で別の上限が決まったらここ（と画面の max・文言）を変える。
-     */
-    private static final BigDecimal MAX_AMOUNT = new BigDecimal("10000000");
+    // 金額上限（1,000万円）と日付・由来の規則は ExpenseRequestRules（承認adapterと共通、#640）。
 
     private final ExpenseRequestMapper expenseRequestMapper;
     private final EngineerMapper engineerMapper;
@@ -93,6 +87,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     /** 締め済み月の経費変更を全write pathで拒否する共通guard。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.MonthlyClosingService monthlyClosingService;
+
+    /** 学習計画費用の由来判定（計画側の expense_request_id 参照、#645）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LearningPlanMapper learningPlanMapper;
 
     // ----------------------------------------------------------------
     // 本人
@@ -150,6 +148,9 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     public ExpenseRequestDto updateDraft(Long engineerId, Long id, ExpenseDraftCommand command) {
         validateDraft(command, false);
         ExpenseRequest expense = requireOwned(engineerId, id);
+        // #645: 学習計画の費用は計画が正本。却下・取下げ後も本人編集で下書きへ戻すと
+        // 計画金額と脱同期し、計画の再提出（新しい計画）と二重に申請できてしまう。
+        assertNotLearningPlanExpense(expense);
         // #645: 却下・取下げは承認の行だけが終端になり経費の行は申請中のままだったため、
         // 直して出し直す経路が無かった。その2状態だけ編集で下書きへ戻す（古い承認申請との
         // 紐付けは切り、再申請で新しい承認申請を作る。冪等キーは終端時に engine が消している）。
@@ -199,6 +200,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteDraft(Long engineerId, Long id) {
         ExpenseRequest expense = requireOwned(engineerId, id);
+        assertNotLearningPlanExpense(expense);
         if (!STATUS_DRAFT.equals(expense.getStatus())) {
             throw BusinessException.of(400, "error.expense.invalidTransition", expense.getStatus(), STATUS_DRAFT);
         }
@@ -221,6 +223,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
 
     private ExpenseRequestDto submit(Long engineerId, Long id, boolean planned) {
         ExpenseRequest expense = requireOwned(engineerId, id);
+        if (!planned) {
+            // 計画費用の通常申請は受けない（提出は学習計画側の submit / 再提出から。#645）。
+            assertNotLearningPlanExpense(expense);
+        }
         if (!STATUS_DRAFT.equals(expense.getStatus())) {
             throw BusinessException.of(400, "error.expense.invalidTransition", expense.getStatus(), STATUS_DRAFT);
         }
@@ -269,6 +275,11 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (!STATUS_APPLIED.equals(expense.getStatus())) {
             throw BusinessException.of(400, "error.expense.invalidTransition", expense.getStatus(), STATUS_APPLIED);
         }
+        // #640: 差戻し・競合からの再申請も申請時と同じ検証を通す（上限・未来日チェック前に
+        // 保存された行が、再申請だけ素通りしていた）。内容は変えられない再申請なので
+        // 計画費用もここでは止めず、予定費用として未来日だけ許す（編集・通常申請は計画側へ誘導）。
+        validateDateAndAmount(expense.getExpenseDate(), expense.getAmount(),
+                isLearningPlanExpense(expense));
         assertOpenForExpenseDate(expense.getExpenseDate());
         if (expense.getApprovalRequestId() == null) {
             throw BusinessException.of(400, "error.expense.notReturned");
@@ -465,22 +476,19 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         }
     }
 
-    /**
-     * 経費日と金額の検証（#640）。発生済みの経費なので未来日は受け付けない（当日まで。
-     * 学習計画の予定費用だけ {@code planned} で未来日を許す）。金額は1円以上・上限以下。
-     */
     private void validateDateAndAmount(LocalDate expenseDate, BigDecimal amount, boolean planned) {
-        if (expenseDate == null) {
-            throw BusinessException.of(400, "error.expense.dateRequired");
-        }
-        if (!planned && expenseDate.isAfter(LocalDate.now(clock))) {
-            throw BusinessException.of(400, "error.expense.futureDate");
-        }
-        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw BusinessException.of(400, "error.expense.invalidAmount");
-        }
-        if (amount.compareTo(MAX_AMOUNT) > 0) {
-            throw BusinessException.of(400, "error.expense.amountTooLarge");
+        com.ses.service.expense.ExpenseRequestRules.validateDateAndAmount(expenseDate, amount, planned, clock);
+    }
+
+    private boolean isLearningPlanExpense(ExpenseRequest expense) {
+        return com.ses.service.expense.ExpenseRequestRules.isLearningPlanExpense(learningPlanMapper,
+                expense.getId(),
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+    }
+
+    private void assertNotLearningPlanExpense(ExpenseRequest expense) {
+        if (isLearningPlanExpense(expense)) {
+            throw BusinessException.of(400, "error.expense.learningPlanManaged");
         }
     }
 

@@ -69,21 +69,94 @@ public class AccountingIntegrationApiController {
     private final com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
     private final com.ses.mapper.InvoiceMapper invoiceMapper;
 
-    /** 明示原価センタ・実績→契約の確認（#638）。テストslice互換のため任意注入。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.mapper.CostCenterMapper costCenterMapper;
-
+    /** 実績→契約・消込済み入金→請求書の確認（#638）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.WorkRecordMapper workRecordMapper;
 
-    /** 許可組織の明示原価センタID。会計側の組織導出で優先される明示指定だけを信頼する。 */
-    private java.util.Set<Long> allowedCostCenterIds(java.util.Set<Long> allowedOrgIds) {
-        if (costCenterMapper == null || allowedOrgIds == null || allowedOrgIds.isEmpty()) {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.BankDepositMapper bankDepositMapper;
+
+    /**
+     * scope中の連携ジョブ境界（#638）。
+     *
+     * <p>{@code IntegrationJob.organizationId} は原価センタ／担当営業の所属から導出した
+     * 会計側の組織で、業務一覧の母集団（要員の所属）と一致しない。これだけで絞ると、
+     * 担当営業が自組織・要員が他組織のジョブが payloadSnapshot 付きで返る。組織条件に加えて
+     * 対象（請求書／BP支払→契約／経費→要員／入金→消込先請求書）が業務母集団に入ることを
+     * 必要条件にし、帰属を証明できない対象種別・対象は scope 中は出さない。
+     */
+    private void applyJobScope(LambdaQueryWrapper<IntegrationJob> query,
+                               java.util.Set<Long> allowedOrgIds) {
+        if (allowedOrgIds == null || allowedOrgIds.isEmpty()) {
+            query.apply("1 = 0"); // 空集合ガード
+            return;
+        }
+        query.in(IntegrationJob::getOrganizationId, allowedOrgIds);
+        java.time.LocalDate asOf = java.time.LocalDate.now();
+        java.util.Set<Long> invoiceIds = organizationScopeService.allowedInvoiceIds(asOf);
+        java.util.Map<String, java.util.Set<Long>> targets = new java.util.LinkedHashMap<>();
+        targets.put("INVOICE", invoiceIds);
+        targets.put("BP_PAYMENT", allowedBpPaymentIds(organizationScopeService.allowedContractIds(asOf)));
+        targets.put("EXPENSE_REQUEST", allowedExpenseIds(organizationScopeService.allowedEngineerIds(asOf)));
+        targets.put("BANK_DEPOSIT", allowedBankDepositIds(invoiceIds));
+        targets.values().removeIf(ids -> ids == null || ids.isEmpty());
+        if (targets.isEmpty()) {
+            query.apply("1 = 0");
+            return;
+        }
+        query.and(scope -> {
+            boolean first = true;
+            for (java.util.Map.Entry<String, java.util.Set<Long>> target : targets.entrySet()) {
+                // or() の後に and(Consumer) を呼ぶと接続子が AND に戻り、種別が複数あると常に0件になる。
+                java.util.function.Consumer<LambdaQueryWrapper<IntegrationJob>> branch =
+                        w -> w.eq(IntegrationJob::getTargetType, target.getKey())
+                                .in(IntegrationJob::getTargetId, target.getValue());
+                if (first) {
+                    scope.and(branch);
+                } else {
+                    scope.or(branch);
+                }
+                first = false;
+            }
+        });
+    }
+
+    private java.util.Set<Long> allowedBpPaymentIds(java.util.Set<Long> contractIds) {
+        if (workRecordMapper == null || contractIds == null || contractIds.isEmpty()) {
             return java.util.Set.of();
         }
-        return costCenterMapper.selectList(new LambdaQueryWrapper<com.ses.entity.CostCenter>()
-                        .in(com.ses.entity.CostCenter::getOrganizationId, allowedOrgIds))
-                .stream().map(com.ses.entity.CostCenter::getId)
+        java.util.List<Long> workRecordIds = workRecordMapper.selectList(
+                        new LambdaQueryWrapper<com.ses.entity.WorkRecord>()
+                                .select(com.ses.entity.WorkRecord::getId)
+                                .in(com.ses.entity.WorkRecord::getContractId, contractIds))
+                .stream().map(com.ses.entity.WorkRecord::getId).toList();
+        if (workRecordIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return bpPaymentMapper.selectList(new LambdaQueryWrapper<BpPayment>()
+                        .select(BpPayment::getId)
+                        .in(BpPayment::getWorkRecordId, workRecordIds))
+                .stream().map(BpPayment::getId).collect(java.util.stream.Collectors.toSet());
+    }
+
+    private java.util.Set<Long> allowedExpenseIds(java.util.Set<Long> engineerIds) {
+        if (engineerIds == null || engineerIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return expenseRequestMapper.selectList(new LambdaQueryWrapper<ExpenseRequest>()
+                        .select(ExpenseRequest::getId)
+                        .in(ExpenseRequest::getEngineerId, engineerIds))
+                .stream().map(ExpenseRequest::getId).collect(java.util.stream.Collectors.toSet());
+    }
+
+    private java.util.Set<Long> allowedBankDepositIds(java.util.Set<Long> invoiceIds) {
+        if (bankDepositMapper == null || invoiceIds == null || invoiceIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return bankDepositMapper.selectList(new LambdaQueryWrapper<com.ses.entity.BankDeposit>()
+                        .select(com.ses.entity.BankDeposit::getId)
+                        .in(com.ses.entity.BankDeposit::getMatchedInvoiceId, invoiceIds))
+                .stream().map(com.ses.entity.BankDeposit::getId)
                 .collect(java.util.stream.Collectors.toSet());
     }
 
@@ -298,14 +371,9 @@ public class AccountingIntegrationApiController {
             wrapper.eq(IntegrationJob::getTargetType, targetType);
         }
 
-        // マネージャーの組織スコープ境界適用 (design §5.2, R1-P1-06)
+        // マネージャーの組織スコープ境界適用 (design §5.2, R1-P1-06)。組織だけでなく対象も業務母集団で確かめる（#638）。
         if (organizationScopeService != null && !organizationScopeService.hasFullAccess()) {
-            java.util.Set<Long> allowedOrgIds = organizationScopeService.allowedOrganizationIds(java.time.LocalDate.now());
-            if (allowedOrgIds.isEmpty()) {
-                wrapper.apply("1 = 0"); // 空集合ガード
-            } else {
-                wrapper.in(IntegrationJob::getOrganizationId, allowedOrgIds);
-            }
+            applyJobScope(wrapper, organizationScopeService.allowedOrganizationIds(java.time.LocalDate.now()));
         }
 
         return ApiResult.success(jobService.page(page, wrapper));
@@ -322,12 +390,7 @@ public class AccountingIntegrationApiController {
         }
 
         if (organizationScopeService != null && !organizationScopeService.hasFullAccess()) {
-            java.util.Set<Long> allowedOrgIds = organizationScopeService.allowedOrganizationIds(java.time.LocalDate.now());
-            if (allowedOrgIds.isEmpty()) {
-                query.apply("1 = 0");
-            } else {
-                query.in(IntegrationJob::getOrganizationId, allowedOrgIds);
-            }
+            applyJobScope(query, organizationScopeService.allowedOrganizationIds(java.time.LocalDate.now()));
         }
         IntegrationJob job = jobService.getOne(query);
         if (job == null) {
@@ -404,10 +467,9 @@ public class AccountingIntegrationApiController {
         if (invoice == null) {
             return ApiResult.error(404, "請求書が見つかりません");
         }
-        // 担当営業の所属へのフォールバックだけで入った請求書は業務母集団で判定する（#638）。
+        // 原価センタ／担当営業の所属で入った請求書も、他の一覧と同じ業務母集団を必要条件にする（#638）。
         if (allowedOrgIds != null
-                && !organizationScopeService.allowedInvoiceIds(java.time.LocalDate.now()).contains(invoice.getId())
-                && !allowedCostCenterIds(allowedOrgIds).contains(invoice.getCostCenterId())) {
+                && !organizationScopeService.allowedInvoiceIds(java.time.LocalDate.now()).contains(invoice.getId())) {
             return ApiResult.error(404, "請求書が見つかりません");
         }
         return ApiResult.success(salesIntegrationService.previewSalesSync(invoice.getId()));
@@ -423,7 +485,7 @@ public class AccountingIntegrationApiController {
         if (bp == null) {
             return ApiResult.error(404, "BP支払レコードが見つかりません");
         }
-        if (allowedOrgIds != null && !allowedCostCenterIds(allowedOrgIds).contains(bp.getCostCenterId())) {
+        if (allowedOrgIds != null) {
             com.ses.entity.WorkRecord workRecord = workRecordMapper == null || bp.getWorkRecordId() == null
                     ? null : workRecordMapper.selectById(bp.getWorkRecordId());
             if (workRecord == null || !organizationScopeService

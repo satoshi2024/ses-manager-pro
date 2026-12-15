@@ -345,7 +345,7 @@ public class LeaveServiceImpl implements LeaveService {
             dto.setLeaveType(type);
             if ("internal".equals(mode)) {
                 dto.setMode("internal");
-                dto.setBalanceMinutes(balanceMinutes(engineerId, type));
+                dto.setBalanceMinutes(balanceMinutes(engineerId, type, false));
                 dto.setPendingMinutes(pendingMinutes(engineerId, type, false));
             } else {
                 dto.setMode("external");
@@ -508,7 +508,13 @@ public class LeaveServiceImpl implements LeaveService {
         // #644: 台帳の残数だけでは申請中の分が二重に使え、承認の時点で初めて失敗していた。
         // 申請の時点で申請中・差戻しの分を差し引いた利用可能分で判定する
         // （呼び出し元の assertNoOverlap が要員行を FOR UPDATE 済みのため、並行申請でも直列化される）。
-        int available = balanceMinutes(engineerId, leaveType) - pendingMinutes(engineerId, leaveType, true);
+        // 台帳も申請中分と同じく FOR UPDATE の current read にする。MySQL REPEATABLE READ の
+        // 非ロック SELECT は transaction 開始時の snapshot のままで、要員行ロックの待ちの間に
+        // 確定した他 transaction の CONSUME（承認）を見落として残数を多めに判定し得るため
+        // （LeaveApprovalAdapter.lockAndBalanceMinutes と同じ理由。#644）。
+        // ロック順は申請行 → 台帳行（取消承認の 申請行CAS → 台帳削除 と同順にし、循環させない）。
+        int pending = pendingMinutes(engineerId, leaveType, true);
+        int available = balanceMinutes(engineerId, leaveType, true) - pending;
         if (requestedMinutes > available) {
             throw BusinessException.of(400, "error.leave.balanceInsufficient", available, requestedMinutes);
         }
@@ -593,10 +599,21 @@ public class LeaveServiceImpl implements LeaveService {
                 .collect(Collectors.toMap(ApprovalRequest::getId, a -> a));
     }
 
-    private int balanceMinutes(Long engineerId, String leaveType) {
-        return leaveLedgerMapper.selectList(new LambdaQueryWrapper<LeaveLedger>()
-                        .eq(LeaveLedger::getEngineerId, engineerId)
-                        .eq(LeaveLedger::getLeaveType, leaveType))
+    /**
+     * 台帳の残数。申請判定（{@code lock}）は要員行ロック保持中の FOR UPDATE current read とし、
+     * snapshot の古い残高で超額申請を受けない（#644）。照会は readOnly のためロックしない。
+     * ロック順は要員行 → 申請行 → 台帳行。承認側とは要員行を先頭に共有し、
+     * 要員行を取らない取消承認（申請行 → 台帳行）とも同順のため循環しない。
+     */
+    private int balanceMinutes(Long engineerId, String leaveType, boolean lock) {
+        LambdaQueryWrapper<LeaveLedger> query = new LambdaQueryWrapper<LeaveLedger>()
+                .eq(LeaveLedger::getEngineerId, engineerId)
+                .eq(LeaveLedger::getLeaveType, leaveType)
+                .orderByAsc(LeaveLedger::getId);
+        if (lock) {
+            query.last("FOR UPDATE");
+        }
+        return leaveLedgerMapper.selectList(query)
                 .stream()
                 .mapToInt(row -> "GRANT".equals(row.getLedgerType())
                         ? value(row.getAmountMinutes()) : -value(row.getAmountMinutes()))
