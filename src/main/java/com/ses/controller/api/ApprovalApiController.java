@@ -1,5 +1,6 @@
 package com.ses.controller.api;
 
+import com.ses.common.exception.BusinessException;
 import com.ses.common.result.ApiResult;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.approval.ApprovalActionRequest;
@@ -11,9 +12,10 @@ import com.ses.dto.approval.ApprovalResubmitRequest;
 import com.ses.entity.ApprovalRequest;
 import com.ses.service.approval.ApprovalEngineService;
 import com.ses.service.approval.ApprovalRequestCommand;
+import com.ses.service.approval.ApprovalTargetAdapter;
 import com.ses.service.approval.ApprovalViewService;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -21,23 +23,48 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 承認engine core向けの汎用API（F1）。対象種別ごとの専用endpoint（見積送信ボタン等）は
- * F2の各対象adapterが自身のcontrollerから{@link ApprovalEngineService}を呼ぶ形で追加する。
- * 本controllerはengineの直接テスト・Demo・route resolution確認用の最小限の入口。
+ * 承認engine core向けの汎用API（F1）。対象業務の申請は専用endpoint（見積送信ボタン等）が
+ * 権限・組織scopeを検証し、adapterのsnapshot／業務検査を通して作成する。
+ * 本controllerの作成入口はadapterを持たない汎用種別だけを受け付ける。
  */
 @RestController
 @RequestMapping("/api/approval/requests")
-@RequiredArgsConstructor
 public class ApprovalApiController {
 
     private final ApprovalEngineService approvalEngineService;
     private final ApprovalViewService approvalViewService;
+    private final List<ApprovalTargetAdapter> adapters;
+
+    @Autowired
+    public ApprovalApiController(ApprovalEngineService approvalEngineService,
+                                 ApprovalViewService approvalViewService,
+                                 List<ApprovalTargetAdapter> adapters) {
+        this.approvalEngineService = approvalEngineService;
+        this.approvalViewService = approvalViewService;
+        this.adapters = adapters == null ? List.of() : adapters;
+    }
+
+    /** 既存の直接テストconstructorを維持する（adapter未配線slice）。 */
+    public ApprovalApiController(ApprovalEngineService approvalEngineService,
+                                 ApprovalViewService approvalViewService) {
+        this(approvalEngineService, approvalViewService, List.of());
+    }
 
     @PostMapping
     public ApiResult<ApprovalRequest> create(@Valid @RequestBody ApprovalRequestCreateRequest body) {
+        // adapterを持つ業務種別をここで受けると、クライアント指定のpayload／diff／金額／
+        // 対象version／組織をそのまま保存し、専用endpointの権限・組織scope（原価閲覧権限等）と
+        // adapterのsnapshot再生成・業務検査（未来のBP支払日、無効な解約等）を迂回できる。
+        // registryへ流しても専用endpoint側の権限・scope検査は再現できないため、業務種別は
+        // 専用画面からの申請だけに限る。adapterの無い汎用種別は従来どおり受け付ける。
+        String requestType = body.requestType() == null ? "" : body.requestType().trim();
+        if (adapters.stream().anyMatch(a -> a.supportedRequestTypes().contains(requestType))) {
+            throw BusinessException.of(403, "error.approval.dedicatedEndpointRequired");
+        }
         ApprovalRequestCommand command = new ApprovalRequestCommand(
                 body.requestType(), body.targetType(), body.targetId(), body.targetVersion(),
                 SecurityUtils.currentUserId(), body.organizationId(), body.amountSnapshot(),

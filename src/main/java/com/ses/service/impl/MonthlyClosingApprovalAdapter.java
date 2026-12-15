@@ -60,7 +60,7 @@ public class MonthlyClosingApprovalAdapter implements ApprovalTargetAdapter {
     @Override
     public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         String month = ApprovalPayloads.text(command, "month");
-        if (month == null || month.isBlank()) throw BusinessException.of(400, "error.validation.required");
+        if (month == null || month.isBlank()) throw BusinessException.of(400, "error.closing.invalidMonth");
         com.ses.dto.closing.MonthlyClosingSummaryDto summary = service.summary(month);
         // freee有効で会計接続が無い締めは申請の時点で理由付きで止める
         // （承認時に初めて失敗して審査中が残らないように / #650）。reopenは照合を要しない。
@@ -97,7 +97,7 @@ public class MonthlyClosingApprovalAdapter implements ApprovalTargetAdapter {
         Map<String, Object> p = snapshot == null || snapshot.payload() == null ? Map.of() : snapshot.payload();
         String month = ApprovalPayloads.text(p, "month");
         if (month == null || month.isBlank()) {
-            throw BusinessException.of(400, "error.validation.required");
+            throw BusinessException.of(400, "error.closing.invalidMonth");
         }
         if ("reopen".equals(ApprovalPayloads.text(p, "operation"))) {
             service.validateReopenClosing(month);

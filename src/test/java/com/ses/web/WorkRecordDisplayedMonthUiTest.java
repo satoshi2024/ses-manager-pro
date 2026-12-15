@@ -27,8 +27,13 @@ class WorkRecordDisplayedMonthUiTest {
         assertThat(js).contains("data-work-month=")
                 .contains("workRecordDisplayedMonth = month;")
                 .contains("const month = $(element).attr('data-work-month') || workRecordDisplayedMonth;");
-        // 月次確定も対象月欄の現在値ではなく表示中の月
-        assertThat(js).contains("const month = workRecordDisplayedMonth || $('#workMonth').val();");
+        // 月次確定も対象月欄の現在値ではなく表示中の月。取得中・取得失敗で
+        // 表示中の月が無い時は対象月欄へ落とさず、見えていない月を確定させない。
+        assertThat(js).contains("const month = workRecordDisplayedMonth;")
+                .contains("workRecordDisplayedMonth = null;");
+        String confirm = js.substring(js.indexOf("function confirmMonth"),
+                js.indexOf("const dailyCache"));
+        assertThat(confirm).doesNotContain("workRecordDisplayedMonth || $('#workMonth').val()");
         // 保存経路が対象月欄を直接読む旧実装に戻っていない
         String saveHours = js.substring(js.indexOf("function saveHours"), js.indexOf("function confirmMonth"));
         assertThat(saveHours).doesNotContain("$('#workMonth').val()");

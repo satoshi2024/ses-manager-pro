@@ -124,8 +124,9 @@ public class AiRestController {
         if (text == null) {
             return null;
         }
-        return text.replaceAll("[（(]\\s*(?:ALLOWLIST_CONTEXT|UNTRUSTED_DATA)\\s*[）)]", "")
+        return text.replaceAll("[（(]\\s*(?:ALLOWLIST_CONTEXT|UNTRUSTED_DATA|USER_QUESTION)\\s*[）)]", "")
                 .replace("ALLOWLIST_CONTEXT", "提示された情報")
-                .replace("UNTRUSTED_DATA", "入力内容");
+                .replace("UNTRUSTED_DATA", "入力内容")
+                .replace("USER_QUESTION", "入力内容");
     }
 }

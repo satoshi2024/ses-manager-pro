@@ -21,7 +21,7 @@ import java.util.Set;
  */
 public final class AiOrdinaryExternalSendPolicy {
 
-    /** PIIマスキング（allow-list＋連絡先の伏せ字）を通して送る通常用途。 */
+    /** 構造化fieldのallow-list＋自由文の連絡先の伏せ字を通して送る通常用途。自由文中の氏名・会社名までは除去できない（{@code AiPiiMasker#maskContacts}）。 */
     public static final Set<String> MASKED_USE_CASES = Set.of(
             AiGatewayRequest.USE_CHAT,
             AiGatewayRequest.USE_MATCHING,

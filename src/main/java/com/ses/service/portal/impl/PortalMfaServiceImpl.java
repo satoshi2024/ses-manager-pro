@@ -164,7 +164,7 @@ public class PortalMfaServiceImpl implements PortalMfaService {
         return code == null ? null : code.trim().replace(" ", "").toUpperCase(java.util.Locale.ROOT);
     }
 
-    private String otpauthUri(String email, String secret) {
+    String otpauthUri(String email, String secret) {
         String issuer = properties.getIssuer();
         return "otpauth://totp/" + encode(issuer + ":" + email)
                 + "?secret=" + secret + "&issuer=" + encode(issuer)
@@ -172,8 +172,9 @@ public class PortalMfaServiceImpl implements PortalMfaService {
                 + "&period=" + properties.getPeriodSeconds();
     }
 
-    private String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    /** URI の百分率の表記（空白は {@code %20}。form の {@code +} は認証アプリがそのまま表示する。社内MFAと同じ。#655）。 */
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private String encrypt(String secret) {

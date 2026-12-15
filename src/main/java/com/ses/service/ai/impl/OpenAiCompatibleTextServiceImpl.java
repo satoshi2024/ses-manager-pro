@@ -63,6 +63,23 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService {
     }
 
     @Override
+    public String effectiveModel() {
+        String model = aiConfig.getModel();
+        return model == null || model.isBlank() ? null : model.strip();
+    }
+
+    @Override
+    public String effectiveDestinationHost() {
+        try {
+            String url = aiConfig.getApiUrl();
+            String host = url == null || url.isBlank() ? null : java.net.URI.create(url.strip()).getHost();
+            return host == null ? null : host.toLowerCase(java.util.Locale.ROOT);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    @Override
     public String generate(String prompt) {
         String apiKey = aiConfig.getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
@@ -95,9 +112,17 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService {
         headers.setBearerAuth(apiKey);
 
         try {
-            String json = aiRestTemplate.postForObject(apiUrl.strip(),
-                    new HttpEntity<>(requestBody, headers), String.class);
-            return parseResponse(json);
+            // postForObjectは3xx（リダイレクト非追跡）を例外にせず本文だけ返すため、
+            // statusを見て2xx以外を成功にしない（#657）。
+            org.springframework.http.ResponseEntity<String> response = aiRestTemplate.postForEntity(
+                    apiUrl.strip(), new HttpEntity<>(requestBody, headers), String.class);
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                log.error("OpenAI互換AI 想定外のstatus: status={} category=UNEXPECTED_STATUS model={} responseBytes={}",
+                        response.getStatusCode().value(), GeminiTextServiceImpl.safeModelId(model),
+                        GeminiTextServiceImpl.responseByteLength(response.getBody()));
+                throw BusinessException.of(502, "error.ai.unexpected");
+            }
+            return parseResponse(response.getBody());
         } catch (HttpClientErrorException e) {
             int status = e.getStatusCode().value();
             log.error("OpenAI互換AI クライアントエラー: status={} category=CLIENT_ERROR model={} responseBytes={}",
@@ -124,20 +149,27 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService {
         }
     }
 
+    /**
+     * 本文が取れない応答（非JSON・choices空・contentが文字列でない・空文字）は
+     * 空文字の「成功」にしない（#657。呼出側が空の提案文・解析結果として進んでしまう）。
+     */
     private String parseResponse(String json) {
+        JsonNode root;
         try {
-            JsonNode choices = objectMapper.readTree(json).path("choices");
-            if (choices.isArray() && !choices.isEmpty()) {
-                JsonNode content = choices.get(0).path("message").path("content");
-                if (content.isTextual()) {
-                    return content.asText();
-                }
-            }
-            log.warn("OpenAI互換AIから有効な応答テキストを取得できませんでした");
-            return "";
+            root = json == null || json.isBlank() ? null : objectMapper.readTree(json);
         } catch (Exception e) {
             log.error("OpenAI互換AIレスポンスのパースに失敗しました: category=PARSE_ERROR");
             throw BusinessException.of(500, "error.ai.parseError");
         }
+        JsonNode choices = root == null ? null : root.path("choices");
+        if (choices != null && choices.isArray() && !choices.isEmpty()) {
+            JsonNode content = choices.get(0).path("message").path("content");
+            if (content.isTextual() && !content.asText().isBlank()) {
+                return content.asText();
+            }
+        }
+        log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR responseBytes={}",
+                GeminiTextServiceImpl.responseByteLength(json));
+        throw BusinessException.of(500, "error.ai.parseError");
     }
 }

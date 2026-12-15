@@ -65,6 +65,28 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
     // engine の insert 直前再検証（見積行ロック＋存在・version確認）を有効にする（#325 review）。
     @Override public boolean revalidateVersionOnRequest() { return true; }
 
+    /**
+     * 申請後に有効期限を過ぎた見積（#634）。versionは進まないため競合検知に
+     * 掛からず、そのまま適用すると409で審査中のまま残る。適用前に conflict として
+     * 終端させ、申請者が期限を直して再申請できるようにする。失注は期限切れでも適用する。
+     */
+    @Override
+    public boolean conflictBeforeApply(ApprovalRequest request) {
+        Quotation q = request == null || request.getTargetId() == null ? null
+                : mapper.selectByIdForUpdate(request.getTargetId());
+        if (q == null) {
+            return false; // 存在確認は currentVersion 側で404にしている。
+        }
+        String status = ApprovalPayloads.text(
+                ApprovalPayloads.read(objectMapper, request.getPayloadJson()), "status");
+        try {
+            QuotationService.assertNotExpired(q, status);
+            return false;
+        } catch (BusinessException e) {
+            return true;
+        }
+    }
+
     @Override
     public void applyApproved(ApprovalRequest request) {
         Map<String, Object> p = ApprovalPayloads.read(objectMapper, request.getPayloadJson());

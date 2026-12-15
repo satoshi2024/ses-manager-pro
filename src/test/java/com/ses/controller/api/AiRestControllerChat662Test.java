@@ -22,5 +22,7 @@ class AiRestControllerChat662Test {
                 .isEqualTo("提示された情報がありません");
         assertThat(AiRestController.stripInternalTerms("ALLOWLIST_CONTEXTに基づき"))
                 .doesNotContain("ALLOWLIST_CONTEXT");
+        assertThat(AiRestController.stripInternalTerms("USER_QUESTION（USER_QUESTION）に答えます"))
+                .doesNotContain("USER_QUESTION");
     }
 }

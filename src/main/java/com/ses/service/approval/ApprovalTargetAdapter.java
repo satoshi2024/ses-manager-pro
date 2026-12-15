@@ -38,6 +38,16 @@ public interface ApprovalTargetAdapter {
     void validateBeforeRequest(ApprovalSnapshot snapshot);
 
     /**
+     * 対象versionは合っていても、時間の経過等で申請内容をもう適用できないか
+     * （有効期限切れの見積など）。最終承認の適用前に呼ばれ、trueならversion競合と
+     * 同じ conflict として終端させる。読取り専用とし、ここでは何も書かないこと
+     * （適用途中の例外を捕まえて終端させると部分更新がcommitされ得るため）。
+     */
+    default boolean conflictBeforeApply(ApprovalRequest request) {
+        return false;
+    }
+
+    /**
      * 最終承認transaction内で1回だけ呼ばれる。既存service単件methodへ委譲し、
      * 状態機械/金額検証/監査を再実装しない（design §3/§6.4、R2.2）。
      * 外部API/メール送信はここで行わず、outboxへ積んでcommit後に実行する（R2.3）。

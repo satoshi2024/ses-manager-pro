@@ -45,7 +45,9 @@ class ApprovalUiContractTest {
         String closingPage = read("templates/monthly-closing/list.html");
         assertThat(closing).contains("/api/monthly-closing/confirm", "/api/monthly-closing/reopen",
                 "approval.requestSubmitted");
-        assertThat(closingPage).contains("締めを申請", "再開を申請");
+        // 基線既存の陳腐化（PR #663 本次起因ではない）: 32cdc91c0 で「再開を申請」から改名された
+        // 現行文言（messages.properties の closing.btn.reopenRequest とテンプレート）に合わせる。
+        assertThat(closingPage).contains("締めを申請", "締め解除を申請");
     }
 
     @Test
@@ -80,6 +82,15 @@ class ApprovalUiContractTest {
         int successAt = js.indexOf("SES.toast.success(SES.i18n.t('approval.action.done'");
         assertThat(conflictAt).isGreaterThanOrEqualTo(0);
         assertThat(successAt).isGreaterThan(conflictAt);
+    }
+
+    @Test
+    void 受信箱に汎用JSONでの申請作成入口を出さない() throws Exception {
+        // self review（高）: 種別・差分JSONを自由入力する作成モーダルが、専用画面の
+        // 権限・業務検査を迂回する汎用APIへの入口になっていた。申請は対象業務の画面から。
+        assertThat(read("templates/approval/inbox.html")).doesNotContain("approvalCreateModal");
+        assertThat(read("static/js/modules/approval.js"))
+                .doesNotContain("createApprovalRequest", "approvalCreateForm");
     }
 
     private String read(String path) throws Exception {

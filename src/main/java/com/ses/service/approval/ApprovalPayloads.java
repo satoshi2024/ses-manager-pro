@@ -10,6 +10,13 @@ import java.util.Map;
 
 /** 対象adapterが共有するpayload読み書き。業務ルールは各既存serviceへ委譲する。 */
 public final class ApprovalPayloads {
+
+    /**
+     * 日付未指定で承認日が入る差分値の保存用マーカー（i18nキーそのもの）。
+     * 申請時の言語で固定せず、表示側が閲覧者の言語で解決する。
+     */
+    public static final String UNSPECIFIED_APPROVAL_DATE = "approval.diff.unspecifiedApprovalDate";
+
     private ApprovalPayloads() {
     }
 

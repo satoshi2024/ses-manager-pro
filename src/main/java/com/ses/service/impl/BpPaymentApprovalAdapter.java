@@ -49,7 +49,7 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
         String beforePaidDate = p.getPaidDate() == null ? "" : p.getPaidDate().toString();
         if ("支払済".equals(nextStatus)) {
             diff.put("paidDate", ApprovalPayloads.diff("支払日", beforePaidDate,
-                    paidDate.isEmpty() ? "未指定（承認日）" : paidDate));
+                    paidDate.isEmpty() ? ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE : paidDate));
         } else if (!beforePaidDate.isEmpty()) {
             diff.put("paidDate", ApprovalPayloads.diff("支払日", beforePaidDate, ""));
         }

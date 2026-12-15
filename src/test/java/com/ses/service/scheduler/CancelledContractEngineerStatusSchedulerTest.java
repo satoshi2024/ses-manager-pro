@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -62,5 +63,27 @@ class CancelledContractEngineerStatusSchedulerTest {
         assertEquals(0, scheduler.releaseForTenant("default"));
 
         verifyNoInteractions(engineerStatusService);
+    }
+
+    @Test
+    void 一件の失敗で後続の要員を止めない() {
+        // #630: 例外で全体を止めると、壊れた1件の後ろの要員が毎日 Bench へ戻らない。
+        AccountingTenantContextHolder.setTenantId("default");
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        EngineerStatusService engineerStatusService = mock(EngineerStatusService.class);
+        LocalDate today = LocalDate.of(2027, 2, 1);
+        when(contractMapper.selectEngineerIdsWithExpiredCancelledContractForTenant("default", today))
+                .thenReturn(List.of(11L, 12L, 13L));
+        doThrow(new IllegalStateException("壊れた要員データ"))
+                .when(engineerStatusService).releaseIfIdle(11L);
+        CancelledContractEngineerStatusScheduler scheduler = new CancelledContractEngineerStatusScheduler(
+                contractMapper, engineerStatusService,
+                Clock.fixed(today.atStartOfDay(TOKYO).toInstant(), TOKYO),
+                mock(TenantAwareBatchRunner.class));
+
+        assertEquals(2, scheduler.releaseForTenant("default"), "成功した件数だけを返すこと");
+
+        verify(engineerStatusService).releaseIfIdle(12L);
+        verify(engineerStatusService).releaseIfIdle(13L);
     }
 }

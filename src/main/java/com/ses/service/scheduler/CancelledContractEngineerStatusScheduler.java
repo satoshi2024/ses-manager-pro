@@ -4,6 +4,7 @@ import com.ses.mapper.ContractMapper;
 import com.ses.service.EngineerStatusService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -20,9 +21,11 @@ import java.util.List;
  * その代わり、解約日の翌日以降にこのバッチが同じ判定を再実行する。候補は
  * 「解約日を過ぎた解約契約を持ち、まだ稼動中の要員」だけで、進行中の提案や
  * 他の稼動中・解約期間内の契約がある要員は releaseIfIdle が Bench にしない。
- * 要員ごとに releaseIfIdle の transaction で処理するため、1件の失敗で
- * 他の要員の更新まで巻き戻さない（例外自体は握り潰さずバッチを失敗させる）。
+ * 要員ごとに releaseIfIdle の transaction で処理し、1件の失敗は記録して次へ進む。
+ * 例外でバッチ全体を止めると、壊れた1件の後ろの要員が毎日 Bench へ戻らない（#630）。
+ * 失敗した要員は候補条件を満たしたままなので、翌日のバッチで再試行される。
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class CancelledContractEngineerStatusScheduler {
@@ -49,7 +52,16 @@ public class CancelledContractEngineerStatusScheduler {
         if (engineerIds == null) {
             return 0;
         }
-        engineerIds.forEach(engineerStatusService::releaseIfIdle);
-        return engineerIds.size();
+        int released = 0;
+        for (Long engineerId : engineerIds) {
+            try {
+                engineerStatusService.releaseIfIdle(engineerId);
+                released++;
+            } catch (RuntimeException e) {
+                log.error("解約済み要員のBench判定に失敗しました（次の要員へ進みます）: tenantId={} engineerId={}",
+                        tenantId, engineerId, e);
+            }
+        }
+        return released;
     }
 }

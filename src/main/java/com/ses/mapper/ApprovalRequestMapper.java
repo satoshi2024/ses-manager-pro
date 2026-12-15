@@ -50,6 +50,38 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
     ApprovalRequest selectByIdAndTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
 
     /**
+     * 同じ業務操作（種別・対象）で審査中（requested/in_review）の申請（#627）。
+     * 対象行を持たない月次締めは target_id が NULL の行同士を返し、対象月の
+     * 区別は呼出元がpayloadで行う。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM t_approval_request
+            WHERE tenant_id = #{tenantId} AND request_type = #{requestType}
+              AND target_type = #{targetType}
+              <choose>
+                <when test="targetId == null">AND target_id IS NULL</when>
+                <otherwise>AND target_id = #{targetId}</otherwise>
+              </choose>
+              AND status IN ('requested', 'in_review') AND deleted_flag = 0
+            </script>
+            """)
+    List<ApprovalRequest> selectActiveByOperation(@Param("tenantId") String tenantId,
+                                                  @Param("requestType") String requestType,
+                                                  @Param("targetType") String targetType,
+                                                  @Param("targetId") Long targetId);
+
+    /**
+     * 冪等キーの一意制約に当たった後の再読取り。FOR UPDATEの現在読取りにし、
+     * REPEATABLE READのsnapshotで並行transactionがcommitした行を見逃さない。
+     */
+    @Select("SELECT * FROM t_approval_request WHERE idempotency_key = #{idempotencyKey}"
+            + " AND tenant_id = #{tenantId} AND deleted_flag = 0"
+            + " AND status NOT IN ('approved','rejected','withdrawn','conflict') FOR UPDATE")
+    ApprovalRequest selectByIdempotencyKeyForUpdate(@Param("idempotencyKey") String idempotencyKey,
+                                                    @Param("tenantId") String tenantId);
+
+    /**
      * 対象に承認待ち（requested/in_review）の申請があるか（#325）。
      * 承認待ち中に対象を編集すると承認者が見る申請時snapshotと対象の現在値が食い違うため、
      * 対象側の更新経路がこの判定で編集を拒否する。差戻し（returned）・競合（conflict）は

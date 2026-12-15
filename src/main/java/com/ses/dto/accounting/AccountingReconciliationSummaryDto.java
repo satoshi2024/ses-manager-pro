@@ -28,6 +28,8 @@ public class AccountingReconciliationSummaryDto {
     private boolean externalConnectionMissing;
     /** freee無効構成のため外部照合そのものが対象外（#650。締めを妨げない）。 */
     private boolean reconciliationSkipped;
+    /** 閲覧者の組織scopeで母集団を絞った照合か（#638。trueのとき readyForClosing は常にfalse）。 */
+    private boolean scopeLimited;
     private List<ReconciliationItemDto> items;
 
     @Data

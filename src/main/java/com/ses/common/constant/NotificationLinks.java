@@ -105,6 +105,19 @@ public final class NotificationLinks {
         return "/customer/" + customerId;
     }
 
+    /**
+     * 請求書一覧の対象月への遷移リンク（/invoice?month={billingMonth}）。
+     * invoice.js は {@code month} を請求月の絞り込みにだけ使う。{@code invoiceId} は
+     * 督促モーダルを開くため、督促でない通知には付けない（#652）。
+     * 月の形式（YYYY-MM）でなければ絞り込みなしの一覧にする。
+     */
+    public static String invoiceMonth(String billingMonth) {
+        if (billingMonth == null || !billingMonth.matches("\\d{4}-(0[1-9]|1[0-2])")) {
+            return INVOICE;
+        }
+        return INVOICE + "?month=" + billingMonth;
+    }
+
     /** 月次検収への遷移リンク（/acceptance?workMonth={workMonth}） */
     public static String acceptance(String workMonth) {
         if (workMonth == null || workMonth.isBlank()) {

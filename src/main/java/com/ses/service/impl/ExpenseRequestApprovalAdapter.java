@@ -34,6 +34,13 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
     private final ExpenseRequestMapper expenseRequestMapper;
     private final EngineerMapper engineerMapper;
 
+    /** 学習計画費用の由来判定（#645）。既存の手動構築テスト互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LearningPlanMapper learningPlanMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private java.time.Clock clock = java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo"));
+
     @Override
     public String requestType() {
         return REQUEST_TYPE;
@@ -47,6 +54,9 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
             throw BusinessException.of(400, "error.expense.invalidTransition",
                     expense.getStatus(), APPLIED);
         }
+        // #640: 汎用承認画面からの申請・再申請も本人画面と同じ上限・未来日検証を通す
+        // （学習計画の予定費用だけ未来日を許す）。
+        validateDateAndAmount(expense);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("expenseNo", expense.getExpenseNo());
         payload.put("category", expense.getCategory());
@@ -81,11 +91,30 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         return version(require(targetId));
     }
 
+    /**
+     * 差戻しでも現在値からsnapshotを再生成させる（#640）。これが無いと、対象versionが
+     * 進んでいない汎用承認の再申請は保存済みsnapshotをそのまま使い、上限・未来日の
+     * 検証を一度も通らなかった。申請insert直前のversion再検証も兼ねる。
+     */
+    @Override
+    public boolean revalidateVersionOnRequest() {
+        return true;
+    }
+
     @Override
     public void validateBeforeRequest(ApprovalSnapshot snapshot) {
         if (snapshot == null || snapshot.targetVersion() == null) {
             throw BusinessException.of(409, "error.attendance.concurrent");
         }
+        com.ses.service.expense.ExpenseRequestRules.validateAmount(snapshot.amountSnapshot());
+    }
+
+    private void validateDateAndAmount(ExpenseRequest expense) {
+        com.ses.service.expense.ExpenseRequestRules.validateDateAndAmount(
+                expense.getExpenseDate(), expense.getAmount(),
+                com.ses.service.expense.ExpenseRequestRules.isLearningPlanExpense(learningPlanMapper,
+                        expense.getId(), AccountingTenantContextHolder.requireTenantContext()),
+                clock);
     }
 
     @Override
@@ -95,6 +124,8 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         }
         ExpenseRequest expense = require(request.getTargetId());
         requireVersion(request, expense);
+        // #640: 最終承認でも再検証する（検証導入前に申請された上限超過・未来日の行を承認で通さない）。
+        validateDateAndAmount(expense);
         if (!APPLIED.equals(expense.getStatus())) {
             // 既に会計連携済・支払済の経費への適用はno-opでなくエラー（二重連携のfail-closed）。
             throw BusinessException.of(400, "error.expense.invalidTransition",
