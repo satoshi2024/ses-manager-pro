@@ -167,6 +167,39 @@ class AttendanceWorkflowServiceTest {
         assertEquals("締め済", month().getStatus());
     }
 
+    @Test
+    void 未来日の実績は保存できず既にある未来日を含む月は提出できない() {
+        // #643: 当日に先の日の出退勤を保存して月の途中で提出でき、未来日の分が実働に含まれていた。
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"));
+        AttendanceDayRequest future = new AttendanceDayRequest();
+        future.setWorkDate(today.plusDays(1));
+        future.setClockIn(LocalTime.of(9, 0));
+        future.setClockOut(LocalTime.of(18, 0));
+        future.setWorkType("通常");
+        BusinessException saved = assertThrows(BusinessException.class,
+                () -> attendanceService.saveMyDay(future));
+        assertEquals(400, saved.getCode());
+        assertEquals("error.attendance.futureDate", saved.getMessageKey());
+
+        // チェック前・取込で入った未来日の行がある月は提出で拒否する。
+        LocalDate futureDate = today.plusDays(1);
+        jdbcTemplate.update("INSERT INTO t_attendance_month (engineer_id, legal_entity_id, organization_id, "
+                        + "work_month, status, version) VALUES (?, 1, ?, ?, '入力中', 0)",
+                engineerId, organizationId, futureDate.withDayOfMonth(1));
+        jdbcTemplate.update("INSERT INTO t_employee_attendance (engineer_id, legal_entity_id, organization_id, "
+                        + "work_date, clock_in, clock_out, regular_minutes, work_type, source, status, version) "
+                        + "VALUES (?, 1, ?, ?, '09:00', '18:00', 480, '通常', 'manual', '入力中', 0)",
+                engineerId, organizationId, futureDate);
+        String month = java.time.YearMonth.from(futureDate).toString();
+        assertEquals("error.attendance.futureDate", assertThrows(BusinessException.class,
+                () -> attendanceService.submitMyMonth(month)).getMessageKey());
+
+        // 未来日の行を消せば、当日までの分として提出できる（月の途中の提出自体は止めない）。
+        jdbcTemplate.update("DELETE FROM t_employee_attendance WHERE engineer_id = ? AND work_date = ?",
+                engineerId, futureDate);
+        attendanceService.submitMyMonth(month);
+    }
+
     private AttendanceMonth month() {
         return attendanceMonthMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<AttendanceMonth>()
                 .eq(AttendanceMonth::getEngineerId, engineerId)

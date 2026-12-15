@@ -420,6 +420,7 @@ CREATE TABLE t_invoice (
   issued_date   DATE,
   paid_date     DATE,
   due_date      DATE,
+  sent_at       DATETIME,
   received_confirmed_at DATETIME,
   payment_expected_date DATE,
   portal_inquiry VARCHAR(1000),

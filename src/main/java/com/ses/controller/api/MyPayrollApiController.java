@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
  *   <li>全GETはCache-Control: no-store（FreeePayrollApiControllerと同様）</li>
  *   <li>freee従業員linkが無い要員は「未連携」として返す。0円と表示しない（design §6.1）</li>
  *   <li>金額GET（/statement）はHFP-01 R09どおり固定URIで監査する（成否1 row、金額・氏名・IDを載せない）</li>
+ *   <li>freeeで未確定（fixedがtrueでない）の明細は本人へ出さない（一覧・詳細とも / #649）</li>
  * </ul>
  */
 @Slf4j
@@ -87,7 +88,7 @@ public class MyPayrollApiController {
             resp.put("statements", List.of());
             return noStore(ApiResult.success(resp));
         }
-        PayrollStatementDto mine = fetchStatement(engineerId, year, month, type);
+        PayrollStatementDto mine = fixedOnly(fetchStatement(engineerId, year, month, type));
         resp.put("linked", true);
         if (mine != null) {
             resp.put("statements", List.of(toSummary(mine)));
@@ -115,7 +116,7 @@ public class MyPayrollApiController {
             if (!hasFreeeLink(engineerId)) {
                 throw BusinessException.of(404, "error.my.payroll.notFound");
             }
-            PayrollStatementDto mine = fetchStatement(engineerId, year, month, type);
+            PayrollStatementDto mine = fixedOnly(fetchStatement(engineerId, year, month, type));
             if (mine == null) {
                 throw BusinessException.of(404, "error.my.payroll.notFound");
             }
@@ -156,6 +157,14 @@ public class MyPayrollApiController {
         }
     }
 
+    /**
+     * 未確定の給与・賞与は金額が変わり得るため本人へ出さない（#649）。fixed不明（null）も未確定として扱う。
+     * 管理者の「給与情報」は別APIで、未確定であることを示して表示する。
+     */
+    private PayrollStatementDto fixedOnly(PayrollStatementDto statement) {
+        return statement != null && Boolean.TRUE.equals(statement.getFixed()) ? statement : null;
+    }
+
     private boolean hasFreeeLink(Long engineerId) {
         return freeeEmployeeLinkMapper.selectCount(new LambdaQueryWrapper<FreeeEmployeeLink>()
                 .eq(FreeeEmployeeLink::getEngineerId, engineerId)) > 0;
@@ -190,6 +199,7 @@ public class MyPayrollApiController {
         m.put("month", s.getMonth());
         m.put("payDate", s.getPayDate());
         m.put("calculationStatus", s.getCalculationStatus());
+        m.put("fixed", s.getFixed());
         return m;
     }
 

@@ -15,6 +15,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.test.context.TestSecurityContextHolder;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -67,8 +70,9 @@ class AssetApiRoleScopeIntegrationTest extends BaseIntegrationTest {
             sysUserMapper.insert(engineerUser);
         }
         TenantTestSecurity.ensureLegalEntity(jdbcTemplate, 1L, engineerUser.getId());
-        // 所有法人100は実在する法人として用意する（資産登録の所有法人検証）。
-        TenantTestSecurity.ensureLegalEntity(jdbcTemplate, 100L);
+        // 所有法人100は実在する法人として用意する（資産登録の所有法人検証）。組織行だけで足り、
+        // ユーザー1の主所属にすると先行テストの commit 済み主所属と一意制約で衝突する（基線既存の順序依存）。
+        TenantTestSecurity.ensureLegalEntityOrganization(jdbcTemplate, 100L);
         Engineer engineer = engineerMapper.selectById(28801L);
         if (engineer == null) {
             engineer = Engineer.builder()
@@ -101,7 +105,17 @@ class AssetApiRoleScopeIntegrationTest extends BaseIntegrationTest {
                 .ownerCompanyId(100L)
                 .status("IN_STOCK")
                 .build();
-        assetService.createAsset(asset, 1L);
+        // fixture の登録は管理者で行い、試験対象の認証へ戻す。管理者/HR以外は所有法人が現在法人と
+        // 一致しなければならないため、試験対象のロールで登録すると、ユーザー1の主所属が法人100の
+        // ときだけ通る順序依存になる（単独では ensureLegalEntity(100L) が主所属を作って偶然通っていた）。
+        Authentication tested = SecurityContextHolder.getContext().getAuthentication();
+        try {
+            TenantTestSecurity.bindAs("default", "管理者");
+            assetService.createAsset(asset, 1L);
+        } finally {
+            SecurityContextHolder.getContext().setAuthentication(tested);
+            TestSecurityContextHolder.setAuthentication(tested);
+        }
         this.assetId = asset.getId();
     }
 

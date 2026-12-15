@@ -57,6 +57,13 @@
             <strong th:text="#{portal.mfa.recoveryTitle}">復旧コード（1回限り）</strong>
             <div id="mfaRecoveryCode" class="portal-recovery"></div>
             <div th:text="#{portal.mfa.recoveryNote}">このコードは一度しか使えません。安全な場所に保管してください。</div>
+            <div class="form-check mt-3">
+                <input type="checkbox" class="form-check-input" id="mfaRecoverySaved">
+                <label class="form-check-label" for="mfaRecoverySaved"
+                       th:text="#{portal.mfa.recoverySaved}">復旧コードを控えました</label>
+            </div>
+            <button type="button" class="btn btn-primary w-100 mt-2" id="mfaRecoveryContinue" disabled
+                    th:text="#{portal.mfa.continueButton}">ポータルへ進む</button>
         </div>
         <button type="button" class="btn btn-primary w-100" id="mfaSetupButton"
                 th:text="#{portal.mfa.enableButton}">有効化</button>

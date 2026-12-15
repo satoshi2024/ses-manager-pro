@@ -44,6 +44,13 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
     private final MessageSource messageSource;
     private final ComplianceFindingMapper complianceFindingMapper;
 
+    /** 組織scope ∩ DataScope（#638）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
     @Override
     public List<ComplianceFinding> check(Contract contract) {
         if (contract == null || contract.getId() == null) {
@@ -56,8 +63,21 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
     @Override
     public List<ContractComplianceDto> findCurrentRisks() {
         // 現在の「リスク一覧」はdesign §2のとおり、常時実行で算出する表示用のため、契約や勤怠の業務状態は変更しない。
-        List<Contract> contracts = contractMapper.selectListForTenant(new LambdaQueryWrapper<Contract>()
-                .in(Contract::getStatus, ACTIVE_CONTRACT_STATUSES),
+        // 契約一覧と同じ実効母集団で絞る（#638）。絞らないと他部門の要員名・案件名・指摘が返る。
+        java.util.Set<Long> allowedContractIds =
+                com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService)
+                        ? com.ses.service.security.EffectiveScopeIds.contractIds(
+                                dataScopeService, organizationScopeService, java.time.LocalDate.now())
+                        : null;
+        if (allowedContractIds != null && allowedContractIds.isEmpty()) {
+            return List.of();
+        }
+        LambdaQueryWrapper<Contract> contractQuery = new LambdaQueryWrapper<Contract>()
+                .in(Contract::getStatus, ACTIVE_CONTRACT_STATUSES);
+        if (allowedContractIds != null) {
+            contractQuery.in(Contract::getId, allowedContractIds);
+        }
+        List<Contract> contracts = contractMapper.selectListForTenant(contractQuery,
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
         if (contracts.isEmpty()) {
             return List.of();

@@ -89,11 +89,23 @@ public final class TenantTestSecurity {
 
     /** 指定ユーザーが一意の法人を解決できる最小組織fixtureを用意する。 */
     public static void ensureLegalEntity(JdbcTemplate jdbcTemplate, Long legalEntityId, Long userId) {
+        ensureLegalEntityOrganization(jdbcTemplate, legalEntityId);
+        ensureUserOrganization(jdbcTemplate, legalEntityId, userId);
+    }
+
+    /**
+     * 法人の組織行だけを用意する（誰の所属にもしない）。
+     *
+     * <p>所有法人の実在検証のように「その法人が在る」ことだけが要る fixture はこちらを使う。
+     * {@link #ensureLegalEntity(JdbcTemplate, Long)} は既定でユーザー1の主所属まで作るため、
+     * 先行テストがユーザー1の主所属を commit していると、主所属の一意制約
+     * （{@code uk_user_org_active_primary}）で順序依存に失敗していた（基線既存。PR #663 本次起因ではない）。</p>
+     */
+    public static void ensureLegalEntityOrganization(JdbcTemplate jdbcTemplate, Long legalEntityId) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM m_organization_unit WHERE legal_entity_id = ? AND deleted_flag = 0",
                 Integer.class, legalEntityId);
         if (count != null && count > 0) {
-            ensureUserOrganization(jdbcTemplate, legalEntityId, userId);
             return;
         }
         jdbcTemplate.update("""
@@ -103,7 +115,6 @@ public final class TenantTestSecurity {
                 """,
                 1L, legalEntityId, "NF09-LEGAL-" + legalEntityId,
                 "NF09テスト法人", "法人", LocalDate.of(2020, 1, 1), "有効");
-        ensureUserOrganization(jdbcTemplate, legalEntityId, userId);
     }
 
     private static void ensureUserOrganization(JdbcTemplate jdbcTemplate, Long legalEntityId, Long userId) {
@@ -115,6 +126,16 @@ public final class TenantTestSecurity {
                         + "AND deleted_flag = 0 AND valid_to IS NULL",
                 Integer.class, userId, organizationId);
         if (count != null && count > 0) {
+            return;
+        }
+        // 主所属はユーザーごとに1件だけ（uk_user_org_active_primary: primary_flag=1・valid_to IS NULL・
+        // deleted_flag=0）。先行テストが commit した主所属が在れば、それがそのユーザーの法人であり、
+        // 2件目を入れて一意制約で落とすことも、既存の主所属を奪うこともしない（基線既存の順序依存）。
+        Integer primary = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_user_organization WHERE user_id = ? AND primary_flag = 1 "
+                        + "AND deleted_flag = 0 AND valid_to IS NULL",
+                Integer.class, userId);
+        if (primary != null && primary > 0) {
             return;
         }
         jdbcTemplate.update("""

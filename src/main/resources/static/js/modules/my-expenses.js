@@ -12,6 +12,12 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('receipt-progress').classList.add('d-none');
         document.getElementById('receipt-upload-btn').disabled = false;
     });
+    // #640: 経費日は当日まで（サーバーでも同じ検証を行う）。サーバーの今日は Asia/Tokyo
+    // 基準のため、ブラウザの現地日付ではなく Asia/Tokyo の今日で max を決める。
+    const tokyo = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date()).map(part => [part.type, part.value]));
+    document.getElementById('expense-date').max = `${tokyo.year}-${tokyo.month}-${tokyo.day}`;
     loadExpenses(1);
 });
 
@@ -60,7 +66,7 @@ function renderExpenses(rows) {
             <td>${SES.escapeHtml(categoryLabel(row.category))}</td>
             <td class="text-end">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
             <td>${receiptCell}</td>
-            <td><span class="badge ${STATUS_BADGE[row.status] || 'bg-secondary'}">${SES.escapeHtml(statusText)}</span></td>
+            <td><span class="badge ${expenseStatusBadgeClass(row)}">${SES.escapeHtml(statusText)}</span></td>
             <td class="text-end pe-4">${actionCellHtml(row)}</td>`;
         body.appendChild(tr);
     });
@@ -86,16 +92,33 @@ function categoryLabel(category) {
     return keys[category] ? SES.i18n.t(keys[category], category) : category;
 }
 
-// 差戻し・競合はapproval engineのstatusを導出して表示する（leaveと同じ扱い）。
+// 差戻し・競合・却下・取下げはapproval engineのstatusを導出して表示する（leaveと同じ扱い。#645）。
+// 却下・取下げも経費の行は申請中のままなので、見ないと「申請中」のままに見えた。
 function displayStatus(row) {
-    if (row.approvalStatus === 'returned') return SES.i18n.t('my.expense.status.returned', '差戻し');
-    if (row.approvalStatus === 'conflict') return SES.i18n.t('my.expense.status.conflict', '競合');
+    if (row.status === '申請中') {
+        if (row.approvalStatus === 'returned') return SES.i18n.t('my.expense.status.returned', '差戻し');
+        if (row.approvalStatus === 'conflict') return SES.i18n.t('my.expense.status.conflict', '競合');
+        if (row.approvalStatus === 'rejected') return SES.i18n.t('my.expense.status.rejected', '却下');
+        if (row.approvalStatus === 'withdrawn') return SES.i18n.t('my.expense.status.withdrawn', '取下げ');
+    }
     return SES.i18n.t('my.expense.status.' + row.status, row.status);
+}
+
+function expenseStatusBadgeClass(row) {
+    if (row.status === '申請中' && (row.approvalStatus === 'rejected' || row.approvalStatus === 'conflict')) return 'bg-danger';
+    if (row.status === '申請中' && row.approvalStatus === 'returned') return 'bg-warning text-dark';
+    if (row.status === '申請中' && row.approvalStatus === 'withdrawn') return 'bg-secondary';
+    return STATUS_BADGE[row.status] || 'bg-secondary';
+}
+
+// #645: 却下・取下げは編集して下書きへ戻し、出し直せる。
+function isTerminalApproval(row) {
+    return row.status === '申請中' && (row.approvalStatus === 'rejected' || row.approvalStatus === 'withdrawn');
 }
 
 function receiptCellHtml(row) {
     const canAttach = ['下書き', '申請中'].includes(row.status)
-        && row.approvalStatus !== 'returned' && row.approvalStatus !== 'conflict';
+        && !['returned', 'conflict', 'rejected', 'withdrawn'].includes(row.approvalStatus);
     const attachBtn = canAttach
         ? `<button type="button" class="btn btn-sm btn-outline-primary me-1" data-action="receipt" data-id="${SES.escapeHtml(String(row.id))}"><i class="bi bi-paperclip"></i> ${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach', '添付'))}</button>` : '';
     const downloadLink = row.receiptDocumentId
@@ -109,6 +132,8 @@ function actionCellHtml(row) {
         buttons.push(`<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-action="edit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>`);
         buttons.push(`<button type="button" class="btn btn-sm btn-primary me-1" data-action="submit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.submit', '申請'))}</button>`);
         buttons.push(`<button type="button" class="btn btn-sm btn-outline-danger me-1" data-action="delete" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.delete', '削除'))}</button>`);
+    } else if (isTerminalApproval(row)) {
+        buttons.push(`<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-action="edit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>`);
     } else if (row.approvalStatus === 'returned' || row.approvalStatus === 'conflict') {
         buttons.push(`<button type="button" class="btn btn-sm btn-primary" data-action="resubmit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.resubmit', '再申請'))}</button>`);
     }

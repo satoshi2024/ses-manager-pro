@@ -27,7 +27,7 @@ import java.util.Optional;
  */
 @Slf4j
 @Service
-@ConditionalOnExpression("!'gemini'.equalsIgnoreCase('${ai.provider:mock}')")
+@ConditionalOnExpression("!'gemini'.equalsIgnoreCase('${ai.provider:mock}') && !'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}')")
 public class RuleBasedResumeParseServiceImpl implements ResumeParseService {
 
     /** ai_provider に記録する値 */

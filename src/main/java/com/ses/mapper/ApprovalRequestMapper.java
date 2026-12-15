@@ -6,6 +6,7 @@ import com.ses.entity.ApprovalRequest;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDate;
 import java.util.Collection;
@@ -31,9 +32,78 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
     ApprovalRequest selectByIdempotencyKey(@Param("idempotencyKey") String idempotencyKey,
                                            @Param("tenantId") String tenantId);
 
+    /**
+     * 終了状態（承認・却下・取下げ・競合）または論理削除済みの行に残った冪等キーを外す（#627）。
+     * {@link #selectByIdempotencyKey} はそれらを返さないため、キーが残っていると同内容の
+     * 新規申請が {@code uk_approval_request_tenant_idempotency} に当たって 500 になる。
+     * 競合への遷移時にキーを外す前の既存行も、新規申請の時点でここで救済する。
+     * 進行中（requested/in_review/returned）の行のキーには触らない。
+     */
+    @Update("UPDATE t_approval_request SET idempotency_key = NULL"
+            + " WHERE idempotency_key = #{idempotencyKey} AND tenant_id = #{tenantId}"
+            + " AND (status IN ('approved','rejected','withdrawn','conflict') OR deleted_flag <> 0)")
+    int clearTerminalIdempotencyKey(@Param("idempotencyKey") String idempotencyKey,
+                                    @Param("tenantId") String tenantId);
+
     @Select("SELECT * FROM t_approval_request WHERE id = #{id} AND tenant_id = #{tenantId} "
             + "AND deleted_flag = 0")
     ApprovalRequest selectByIdAndTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
+
+    /**
+     * 同じ業務操作（種別・対象）で審査中（requested/in_review）の申請（#627）。
+     * 対象行を持たない月次締めは target_id が NULL の行同士を返し、対象月の
+     * 区別は呼出元がpayloadで行う。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM t_approval_request
+            WHERE tenant_id = #{tenantId} AND request_type = #{requestType}
+              AND target_type = #{targetType}
+              <choose>
+                <when test="targetId == null">AND target_id IS NULL</when>
+                <otherwise>AND target_id = #{targetId}</otherwise>
+              </choose>
+              AND status IN ('requested', 'in_review') AND deleted_flag = 0
+            </script>
+            """)
+    List<ApprovalRequest> selectActiveByOperation(@Param("tenantId") String tenantId,
+                                                  @Param("requestType") String requestType,
+                                                  @Param("targetType") String targetType,
+                                                  @Param("targetId") Long targetId);
+
+    /**
+     * {@link #selectActiveByOperation} の行ロック版。新versionの申請が旧versionの
+     * 審査中申請をconflictへ寄せる前に、現在読取りで状態・versionを確定させ、
+     * 並行する承認・取下げと直列化する（REPEATABLE READのsnapshotで並行transactionが
+     * commitした申請を見逃さない）。ロック順を固定するためid順に取る。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM t_approval_request
+            WHERE tenant_id = #{tenantId} AND request_type = #{requestType}
+              AND target_type = #{targetType}
+              <choose>
+                <when test="targetId == null">AND target_id IS NULL</when>
+                <otherwise>AND target_id = #{targetId}</otherwise>
+              </choose>
+              AND status IN ('requested', 'in_review') AND deleted_flag = 0
+            ORDER BY id FOR UPDATE
+            </script>
+            """)
+    List<ApprovalRequest> selectActiveByOperationForUpdate(@Param("tenantId") String tenantId,
+                                                           @Param("requestType") String requestType,
+                                                           @Param("targetType") String targetType,
+                                                           @Param("targetId") Long targetId);
+
+    /**
+     * 冪等キーの一意制約に当たった後の再読取り。FOR UPDATEの現在読取りにし、
+     * REPEATABLE READのsnapshotで並行transactionがcommitした行を見逃さない。
+     */
+    @Select("SELECT * FROM t_approval_request WHERE idempotency_key = #{idempotencyKey}"
+            + " AND tenant_id = #{tenantId} AND deleted_flag = 0"
+            + " AND status NOT IN ('approved','rejected','withdrawn','conflict') FOR UPDATE")
+    ApprovalRequest selectByIdempotencyKeyForUpdate(@Param("idempotencyKey") String idempotencyKey,
+                                                    @Param("tenantId") String tenantId);
 
     /**
      * 対象に承認待ち（requested/in_review）の申請があるか（#325）。

@@ -428,4 +428,31 @@ class ExportApiControllerTest {
                                 && result.getResponse().getContentType().startsWith(XLSX_MEDIA_TYPE)))
                 .andExpect(header().exists("Content-Disposition"));
     }
+
+    @Test
+    @WithMockUser(roles = "HR")
+    void exportMonthlyRevenue_原価を見られない利用者の粗利は空欄() throws Exception {
+        // #626: 売上と粗利がそろえば原価が復元できるため、契約出力と同じ認可で伏せる。
+        when(authorizationService.isAllowed(any(),
+                org.mockito.ArgumentMatchers.eq("contract.cost.view"))).thenReturn(false);
+        when(monthlyRevenueCalcService.calc(any(), any(), any()))
+                .thenReturn(new com.ses.service.billing.MonthlyRevenueCalcService.MonthlyAmount(
+                        1000000L, 400000L, true));
+        when(excelExportService.exportMonthlyRevenue(any(Integer.class), any())).thenReturn(new byte[]{1, 2, 3});
+
+        mockMvc.perform(get("/api/dashboard/revenue-export").param("fiscalYear", "2026"))
+                .andExpect(status().isOk());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<com.ses.dto.export.MonthlyRevenueDto>> rows =
+                ArgumentCaptor.forClass(List.class);
+        verify(excelExportService).exportMonthlyRevenue(any(Integer.class), rows.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(12, rows.getValue().size());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                rows.getValue().stream().allMatch(row -> row.getProfit() == null),
+                "粗利は全月 null（Excelでは空欄）であること");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                rows.getValue().stream().allMatch(row -> row.getSales() == 1000000L),
+                "売上は従来どおり出力されること");
+    }
 }

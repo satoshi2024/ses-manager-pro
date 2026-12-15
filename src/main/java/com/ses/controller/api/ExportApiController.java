@@ -380,6 +380,9 @@ public class ExportApiController {
     private List<MonthlyRevenueDto> buildMonthlyRevenueRows(int fiscalYear) {
         List<YearMonth> targetMonths = buildFiscalYearMonths(fiscalYear);
         List<MonthlyRevenueDto> rows = new ArrayList<>();
+        // 粗利は売上と合わせると原価が復元できるため、契約出力と同じ認可で伏せる（#626）。
+        boolean canViewCost = com.ses.service.security.ContractCostVisibility
+                .canViewCurrent(authorizationService);
         // 管理者の全社経路は従来どおり一括取得し、組織scope経路だけ月初asOfごとにSQLを発行する。
         if (organizationScopeService.hasFullAccess() && !dataScopeService.isScoped()) {
             String tenantId = AccountingTenantContextHolder.requireTenantContext();
@@ -392,7 +395,8 @@ public class ExportApiController {
                             Collectors.toMap(WorkRecord::getContractId, w -> w, (w1, w2) -> w1)));
             for (YearMonth ym : targetMonths) {
                 rows.add(toMonthlyRevenueRow(ym, allContracts,
-                        confirmedByMonth.getOrDefault(ym.toString(), java.util.Collections.emptyMap())));
+                        confirmedByMonth.getOrDefault(ym.toString(), java.util.Collections.emptyMap()),
+                        canViewCost));
             }
             return rows;
         }
@@ -400,7 +404,7 @@ public class ExportApiController {
         for (YearMonth ym : targetMonths) {
             java.util.Set<Long> allowedContractIds = effectiveContractIds(ym.atDay(1));
             if (allowedContractIds != null && allowedContractIds.isEmpty()) {
-                rows.add(toMonthlyRevenueRow(ym, List.of(), java.util.Collections.emptyMap()));
+                rows.add(toMonthlyRevenueRow(ym, List.of(), java.util.Collections.emptyMap(), canViewCost));
                 continue;
             }
             QueryWrapper<Contract> contractQuery = new QueryWrapper<>();
@@ -415,18 +419,18 @@ public class ExportApiController {
                             AccountingTenantContextHolder.requireTenantContext());
             Map<Long, WorkRecord> confirmed = confirmedRecords.stream()
                     .collect(Collectors.toMap(WorkRecord::getContractId, w -> w, (w1, w2) -> w1));
-            rows.add(toMonthlyRevenueRow(ym, monthContracts, confirmed));
+            rows.add(toMonthlyRevenueRow(ym, monthContracts, confirmed, canViewCost));
         }
         return rows;
     }
 
     private MonthlyRevenueDto toMonthlyRevenueRow(YearMonth ym, List<Contract> contracts,
-                                                   Map<Long, WorkRecord> confirmed) {
+                                                   Map<Long, WorkRecord> confirmed, boolean canViewCost) {
         MonthlyRevenueCalcService.MonthlyAmount amount = monthlyRevenueCalcService.calc(ym, contracts, confirmed);
         return MonthlyRevenueDto.builder()
                 .label(ym.getYear() + "年" + ym.getMonthValue() + "月")
                 .sales(amount.getSales())
-                .profit(amount.getProfit())
+                .profit(canViewCost ? amount.getProfit() : null)
                 .isActual(amount.isHasActual())
                 .build();
     }

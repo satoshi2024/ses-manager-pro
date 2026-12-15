@@ -100,6 +100,15 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.billing.ContractPriceResolver priceResolver;
 
+    /** 共通Clock Bean（Asia/Tokyo）。未来月判定をJVMのタイムゾーンや実時刻の直読みに依存させない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private java.time.Clock clock;
+
+    private void assertMonthNotFuture(String workMonth) {
+        com.ses.common.util.DateUtils.assertMonthNotFuture(workMonth,
+                com.ses.common.util.DateUtils.currentDate(clock), "error.workRecord.futureMonth");
+    }
+
     @jakarta.annotation.PostConstruct
     void warnIfResolverMissing() {
         if (priceResolver == null) {
@@ -119,19 +128,41 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         return com.ses.common.util.DateUtils.parseYearMonth(workMonth).atEndOfMonth().toString();
     }
 
+    /**
+     * 勤怠一覧のscope条件。組織scopeが無くても営業DataScopeが発動していれば scoped SQL へ回す。
+     * 組織の full access だけで全件SQLを選ぶと、担当範囲を限定された営業に全社の勤怠が返る。
+     */
+    private record GridScope(boolean organizationFullAccess, List<Long> organizationIds,
+                             List<Long> directUserIds, List<Long> dataScopeContractIds) {
+        boolean unrestricted() {
+            return organizationFullAccess && dataScopeContractIds == null;
+        }
+    }
+
+    private GridScope gridScope(String workMonth) {
+        LocalDate asOf = com.ses.common.util.DateUtils.parseYearMonth(workMonth).atDay(1);
+        boolean organizationFullAccess =
+                organizationScopeService == null || organizationScopeService.hasFullAccess();
+        return new GridScope(organizationFullAccess,
+                organizationFullAccess ? List.of()
+                        : new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf)),
+                organizationFullAccess ? List.of()
+                        : new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf)),
+                isSalesDataScoped()
+                        ? new java.util.ArrayList<>(dataScopeService.allowedContractIds()) : null);
+    }
+
     @Override
     public List<WorkRecordGridDto> monthlyGrid(String workMonth) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+        GridScope scope = gridScope(workMonth);
+        if (scope.unrestricted()) {
             return baseMapper.selectMonthlyGrid(workMonth, monthEndOf(workMonth), tenantId);
         }
         LocalDate asOf = com.ses.common.util.DateUtils.parseYearMonth(workMonth).atDay(1);
-        List<Long> dataScopeIds = isSalesDataScoped()
-                ? new java.util.ArrayList<>(dataScopeService.allowedContractIds()) : null;
-        return baseMapper.selectMonthlyGridScoped(workMonth, monthEndOf(workMonth), asOf, false,
-                new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf)),
-                new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf)), dataScopeIds,
-                tenantId);
+        return baseMapper.selectMonthlyGridScoped(workMonth, monthEndOf(workMonth), asOf,
+                scope.organizationFullAccess(), scope.organizationIds(), scope.directUserIds(),
+                scope.dataScopeContractIds(), tenantId);
     }
 
     @Override
@@ -143,16 +174,14 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         String statusFilter = (status == null || status.isBlank()) ? null : status.trim();
         String monthEnd = monthEndOf(workMonth);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+        GridScope scope = gridScope(workMonth);
+        if (scope.unrestricted()) {
             return baseMapper.selectMonthlyGridPage(page, workMonth, monthEnd, keywordFilter, statusFilter, tenantId);
         }
         LocalDate asOf = com.ses.common.util.DateUtils.parseYearMonth(workMonth).atDay(1);
-        List<Long> dataScopeIds = isSalesDataScoped()
-                ? new java.util.ArrayList<>(dataScopeService.allowedContractIds()) : null;
-        return baseMapper.selectMonthlyGridScopedPage(page, workMonth, monthEnd, asOf, false,
-                new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf)),
-                new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf)),
-                dataScopeIds, keywordFilter, statusFilter, tenantId);
+        return baseMapper.selectMonthlyGridScopedPage(page, workMonth, monthEnd, asOf,
+                scope.organizationFullAccess(), scope.organizationIds(), scope.directUserIds(),
+                scope.dataScopeContractIds(), keywordFilter, statusFilter, tenantId);
     }
 
     @Override
@@ -166,21 +195,21 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<PendingApprovalItemDto> result;
         LocalDateTime oldestUpdatedAt;
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+        GridScope scope = gridScope(workMonth);
+        if (scope.unrestricted()) {
             result = baseMapper.selectPendingApprovalPage(page, workMonth, monthEnd, tenantId);
             oldestUpdatedAt = result.getTotal() == 0 ? null
                     : baseMapper.selectOldestPendingUpdatedAt(workMonth, monthEnd, tenantId);
         } else {
             LocalDate asOf = com.ses.common.util.DateUtils.parseYearMonth(workMonth).atDay(1);
-            List<Long> dataScopeIds = isSalesDataScoped()
-                    ? new java.util.ArrayList<>(dataScopeService.allowedContractIds()) : null;
-            List<Long> orgIds = new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf));
-            List<Long> directUserIds = new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf));
             result = baseMapper.selectPendingApprovalScopedPage(
-                    page, workMonth, monthEnd, asOf, false, orgIds, directUserIds, dataScopeIds, tenantId);
+                    page, workMonth, monthEnd, asOf, scope.organizationFullAccess(),
+                    scope.organizationIds(), scope.directUserIds(), scope.dataScopeContractIds(), tenantId);
             oldestUpdatedAt = result.getTotal() == 0 ? null
                     : baseMapper.selectOldestPendingUpdatedAtScoped(
-                            workMonth, monthEnd, asOf, false, orgIds, directUserIds, dataScopeIds, tenantId);
+                            workMonth, monthEnd, asOf, scope.organizationFullAccess(),
+                            scope.organizationIds(), scope.directUserIds(),
+                            scope.dataScopeContractIds(), tenantId);
         }
 
         LocalDate today = LocalDate.now();
@@ -390,8 +419,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         LocalDate monthEnd = ym.atEndOfMonth();
         boolean inPeriod = contract.getStartDate() != null && !contract.getStartDate().isAfter(monthEnd)
                 && (contract.getEndDate() == null || !contract.getEndDate().isBefore(monthStart));
+        // 解約済みも解約日（書き換え済み end_date）までの月は実績を入力できる（#629）。
+        // 期間外は inPeriod が弾くため、状態だけで解約を除かない。
         boolean statusOk = StatusConstants.CONTRACT_ACTIVE.equals(contract.getStatus())
-                || StatusConstants.CONTRACT_ENDED.equals(contract.getStatus());
+                || StatusConstants.CONTRACT_ENDED.equals(contract.getStatus())
+                || StatusConstants.CONTRACT_CANCELLED.equals(contract.getStatus());
         // ガードは「新規に」期間外・非稼動の実績を作らせないための縦深防御。既存レコードの更新は
         // 免除する（解約で end_date が短縮された契約の既存実績が編集不可・自動再確定の三すくみに
         // なるのを防ぐ。review-fixes G2）。
@@ -431,6 +463,9 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             record.setContractId(contractId);
             record.setWorkMonth(workMonth);
             record.setStatus("入力中");
+            // DB既定値0に任せるとINSERT後のentityはversion=nullのままで、画面が次の保存に
+            // 版を送れず必ず楽観ロック競合になる（#620）。明示して応答にも載せる。
+            record.setVersion(0);
         } else {
             // 既存行: API はクライアント版必須。日次再集計は FOR UPDATE 済みの現行版を使う。
             Integer versionToUse = fromDaily ? record.getVersion() : expectedVersion;
@@ -453,6 +488,10 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 this.save(record);
             } else if (baseMapper.updateByIdForTenant(record, record.getVersion(), tenantId) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
+            } else {
+                // SQL側で version = version + 1 済み。entityにも反映しないと、画面が古い版を
+                // 保持して次の編集が必ず競合する（#620）。
+                record.setVersion(record.getVersion() + 1);
             }
         } catch (DuplicateKeyException e) {
             throw BusinessException.of("error.workRecord.userNotFound2");
@@ -472,6 +511,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @Transactional(rollbackFor = Exception.class)
     public void confirmMonth(String workMonth) {
         com.ses.common.util.DateUtils.parseYearMonth(workMonth);
+        // まだ来ていない月の実績は確定できない。当月は可（#621）。入力自体は止めない。
+        assertMonthNotFuture(workMonth);
         checkClosing(workMonth);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         // 入力中・提出済 を一括確定対象とする。差戻し（＝数値誤りの明示フラグ）は黙って確定させない。
@@ -981,6 +1022,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             throw BusinessException.of("error.workRecord.notFound2");
         }
         checkClosing(record.getWorkMonth());
+        // 単件承認（＝確定）も月次確定と同じく未来月を拒否する（#621）。
+        assertMonthNotFuture(record.getWorkMonth());
 
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         Contract contract = contractMapper.selectByIdForUpdateForTenant(record.getContractId(), tenantId);

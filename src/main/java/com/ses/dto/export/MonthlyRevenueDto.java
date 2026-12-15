@@ -20,8 +20,8 @@ public class MonthlyRevenueDto {
     /** 売上 */
     private long sales;
 
-    /** 粗利 */
-    private long profit;
+    /** 粗利。原価を見られない利用者の出力では null（空欄。#626）。 */
+    private Long profit;
 
     /** 実績確定済みか(true: 実績, false: 見込み) */
     private boolean isActual;

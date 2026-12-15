@@ -544,7 +544,8 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'LOCAL_LOGIN_ENABLED', 'OIDC_ENABLED', 'BREAK_GLASS_LOGIN_ENABLED', 'OIDC_REQUIRE_MFA_ASSURANCE', 'MFA_ENABLED',
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
   'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
-  'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION', 'LOGIN_MODE', 'EMERGENCY_ACCESS_EXPIRES_AT', 'EMERGENCY_ACCESS_TICKET')
+  'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION', 'LOGIN_MODE', 'EMERGENCY_ACCESS_EXPIRES_AT', 'EMERGENCY_ACCESS_TICKET',
+  'AI_PROVIDER', 'AI_API_URL', 'AI_ALLOWED_HOST', 'AI_MODEL')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
 # BACKUP_QUIESCE_* are all judged by value.
 $hidden = @($secretNames | Where-Object { $k = NameKey $_; $visibleKeys -contains $k -or $k.StartsWith('BACKUPQUIESCE') })
@@ -741,6 +742,15 @@ foreach ($name in $forbidden.Keys) {
 }
 if (((EnvValues 'CLOUDSIGN_ENABLED') | ForEach-Object { $_.ToLowerInvariant() }) -contains 'true' -and $allNames -notcontains 'CLOUDSIGN_CLIENT_ID') {
   Fail 'CLOUDSIGN_ENABLED=true without CLOUDSIGN_CLIENT_ID stops the prod start'
+}
+# An OpenAI-compatible AI provider has no default destination: the app refuses to start in prod unless the
+# full Chat Completions URL, the host it must match exactly and the model are all given (deploy-runbook
+# section 1.0 rows 46-48). Only the presence of a value is checked here; the app checks the URL and the host.
+# The default provider is mock and the three names stay empty then. The provider key AI_API_KEY is not a
+# start setting and belongs in the secret store (the secret-like name check above keeps it out of environment).
+if ((@(EnvValues 'AI_PROVIDER' | ForEach-Object { $_.ToLowerInvariant() })) -contains 'openai-compatible') {
+  $aiMissing = @(@('AI_API_URL', 'AI_ALLOWED_HOST', 'AI_MODEL') | Where-Object { @(EnvValues $_ | Where-Object { $_ -ne '' }).Count -eq 0 })
+  if ($aiMissing.Count -gt 0) { Fail ('AI_PROVIDER=openai-compatible needs AI_API_URL, AI_ALLOWED_HOST and AI_MODEL in environment, none of them empty: missing ' + ($aiMissing -join ',')) }
 }
 # Spring also binds no, off and 0 as false, so the only value accepted for the persistent sessions is true (any case, no space).
 $persistentSession = @($c.environment | Where-Object { (NameKey ([string]$_.name)) -eq 'PERSISTENTSESSIONENABLED' } | ForEach-Object { [string]$_.value })

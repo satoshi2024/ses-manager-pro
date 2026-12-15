@@ -397,6 +397,80 @@ class LeaveServiceTest {
         }
     }
 
+    @Test
+    void カレンダー未定義の日は休日扱いにせず未確定で拒否する() {
+        // #639: 2026-08-06は定義行が無い。以前は0分になり「休日に当たる期間のみ」と出ていた。
+        BusinessException unknown = assertThrows(BusinessException.class,
+                () -> leaveService.apply(request("有給", LocalDate.of(2026, 8, 6), LocalDate.of(2026, 8, 6), null, null)));
+        assertEquals("error.attendance.calendarDayUnknown", unknown.getMessageKey());
+
+        // 定義済みの休日だけの申請は従来どおり0分で拒否する。
+        jdbcTemplate.update("INSERT INTO m_work_calendar_day (calendar_id, calendar_date, day_type, scheduled_minutes) "
+                + "VALUES (?, '2026-08-07', '所定休日', NULL)", calendarId);
+        assertEquals("error.leave.zeroMinutes", assertThrows(BusinessException.class,
+                () -> leaveService.apply(request("有給", LocalDate.of(2026, 8, 7), LocalDate.of(2026, 8, 7), null, null)))
+                .getMessageKey());
+    }
+
+    @Test
+    void 申請中の分を引いて残数を判定し却下された分は引かない() {
+        // #644: 残数960分に480分申請中の状態で、さらに960分は申請できない。
+        when(systemConfigService.getString(eq("leave.balance.source"), any())).thenReturn("internal");
+        stubApproval(987654301L);
+        authenticate(92023L, "HR");
+        grant(960);
+        authenticate(USER_ID, "要員");
+        leaveService.apply(request("有給", LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 3), null, null));
+        LeaveRequest first = singleRow();
+
+        LeaveBalanceDto balance = leaveService.myBalance().get(0);
+        assertEquals(960, balance.getBalanceMinutes());
+        assertEquals(480, balance.getPendingMinutes());
+
+        assertEquals("error.leave.balanceInsufficient", assertThrows(BusinessException.class,
+                () -> leaveService.apply(request("有給", LocalDate.of(2026, 8, 10), LocalDate.of(2026, 8, 11), null, null)))
+                .getMessageKey());
+
+        // 却下（承認の行だけ終端）になった分は申請中に数えず、同じ960分が申請できる。
+        long approvalId = insertApproval("leave.request", first.getId(), "rejected");
+        leaveRequestMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LeaveRequest>()
+                .set(LeaveRequest::getApprovalRequestId, approvalId)
+                .eq(LeaveRequest::getId, first.getId()));
+        assertEquals(0, leaveService.myBalance().get(0).getPendingMinutes());
+        leaveService.apply(request("有給", LocalDate.of(2026, 8, 10), LocalDate.of(2026, 8, 11), null, null));
+    }
+
+    @Test
+    void 取消申請中は一覧に出て二重の取消申請を拒否する() {
+        // #646: 取消申請を出しても一覧が承認済のままで、何度でも「成功」になっていた。
+        leaveService.apply(request("有給", LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 3), null, null));
+        LeaveRequest approved = singleRow();
+        approved.setStatus("承認済");
+        leaveRequestMapper.updateById(approved);
+        long cancelId = insertApproval("leave.cancel", approved.getId(), "in_review");
+
+        assertEquals("in_review", leaveService.mine().get(0).getCancelApprovalStatus());
+        BusinessException again = assertThrows(BusinessException.class,
+                () -> leaveService.cancel(approved.getId(), "もう一度"));
+        assertEquals(409, again.getCode());
+        assertEquals("error.leave.cancelAlreadyRequested", again.getMessageKey());
+
+        // 取消が却下されたら出し直せる（申請1回＋取消1回だけengineへ行く）。
+        jdbcTemplate.update("UPDATE t_approval_request SET status = 'rejected' WHERE id = ?", cancelId);
+        leaveService.cancel(approved.getId(), "出し直し");
+        verify(approvalEngineService, org.mockito.Mockito.times(2)).request(any());
+    }
+
+    private long insertApproval(String requestType, long targetId, String status) {
+        jdbcTemplate.update("INSERT INTO t_approval_request (tenant_id, request_type, target_type, target_id, "
+                        + "target_version, applicant_id, payload_json, route_snapshot_json, status) "
+                        + "VALUES ('default', ?, 'LEAVE_REQUEST', ?, 0, ?, '{}', '{}', ?)",
+                requestType, targetId, USER_ID, status);
+        return jdbcTemplate.queryForObject(
+                "SELECT MAX(id) FROM t_approval_request WHERE request_type = ? AND target_id = ?",
+                Long.class, requestType, targetId);
+    }
+
     private long engineerInOtherLegalEntity() {
         String orgCode = "T071orgB-" + System.nanoTime();
         jdbcTemplate.update("INSERT INTO m_organization_unit (tenant_id, legal_entity_id, code, name, type, valid_from, status) "

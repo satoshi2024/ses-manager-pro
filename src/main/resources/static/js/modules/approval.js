@@ -11,7 +11,11 @@ const APPROVAL_TARGET_LABELS = {
     BP_PAYMENT: 'BP支払',
     ENGINEER_CHANGE_REQUEST: '要員変更申請',
     PURCHASE_ORDER: '発注書',
-    SALES_ORDER: '受注'
+    SALES_ORDER: '受注',
+    ACCEPTANCE: '検収',
+    ATTENDANCE_MONTH: '勤怠',
+    ALLOCATION_PLAN: '配置計画',
+    CHANGE_REQUEST: '要員変更申請'
 };
 
 const APPROVAL_DIFF_VALUE_LABELS = {
@@ -71,6 +75,22 @@ function approvalTargetLabel(targetType) {
     return APPROVAL_TARGET_LABELS[targetType] || targetType;
 }
 
+/**
+ * 申請種別の表示名（#617）。サーバーが requestType と申請内容から解決する
+ * （締め／締め解除、稼動開始／解約／単価改定、送付／取消を区別する）。
+ * 対象種別で代用すると同じ対象への違う申請が区別できないため、無い時だけコードを出す。
+ */
+function approvalRequestTypeLabel(r) {
+    return (r && (r.requestTypeLabel || r.requestType)) || '-';
+}
+
+/** 対象の表示（#617）。契約番号・要員名などを優先し、解決できない時だけ内部IDを出す。 */
+function approvalTargetDisplay(r) {
+    const kind = approvalTargetLabel(r && r.targetType);
+    if (r && r.targetLabel) return kind + ' ' + r.targetLabel;
+    return kind + ' #' + ((r && r.targetId) || '-');
+}
+
 function approvalFormatDateTime(val) {
     if (SES.util && typeof SES.util.formatDateTime === 'function') {
         return SES.util.formatDateTime(val);
@@ -84,7 +104,6 @@ $(function () {
             loadApprovalList(1);
         });
         $('#approvalSearchForm').on('submit', function (e) { e.preventDefault(); loadApprovalList(1); });
-        loadApprovalCreateOptions();
     }
     if ($('#approvalDetailPage').length) {
         ensureApprovalUserMap().always(function () {
@@ -96,28 +115,6 @@ $(function () {
 function showApprovalApiError(error, fallback) {
     console.error(error);
     console.error(error && error.message ? error.message : fallback);
-}
-
-function loadApprovalCreateOptions() {
-    const targetSel = $('#approvalCreateForm [name=targetId]');
-    const orgSel = $('#approvalCreateForm [name=organizationId]');
-    if (!targetSel.length && !orgSel.length) return;
-    $.get('/api/contracts/options', function (res) {
-        if (res.code !== 200 || !targetSel.length) return;
-        const placeholder = targetSel.find('option[value=""]').first().prop('outerHTML')
-            || '<option value="">' + SES.escapeHtml(SES.i18n.t('approval.create.selectTarget', '対象を選択...')) + '</option>';
-        targetSel.html(placeholder + (res.data || []).map(function (c) {
-            return '<option value="' + c.id + '">' + SES.escapeHtml(c.name || '') + '</option>';
-        }).join(''));
-    });
-    $.get('/api/autocomplete/organizations', function (res) {
-        if (res.code !== 200 || !orgSel.length) return;
-        const placeholder = orgSel.find('option[value=""]').first().prop('outerHTML')
-            || '<option value="">' + SES.escapeHtml(SES.i18n.t('approval.create.selectOrganization', '組織を選択...')) + '</option>';
-        orgSel.html(placeholder + (res.data || []).map(function (o) {
-            return '<option value="' + o.id + '">' + SES.escapeHtml((o.code ? o.code + ' ' : '') + (o.name || '')) + '</option>';
-        }).join(''));
-    });
 }
 
 function approvalView() {
@@ -137,7 +134,7 @@ async function loadApprovalList(page) {
 function renderApprovalList(data) {
     const body = $('#approvalTableBody').empty();
     const footer = $('#approvalPaginationInfo').closest('.card-footer');
-    const colCount = approvalView() === 'mine' ? 6 : 7;
+    const colCount = approvalView() === 'mine' ? 7 : 8;
     if (!data || !data.records || data.records.length === 0) {
         body.append('<tr><td colspan="' + colCount + '" class="text-center py-4 text-muted">' + SES.escapeHtml(SES.i18n.t('approval.empty', '該当する申請はありません')) + '</td></tr>');
         $('#approvalPaginationInfo').text(''); $('#approvalPagination').empty(); footer.addClass('d-none'); return;
@@ -145,11 +142,12 @@ function renderApprovalList(data) {
     footer.removeClass('d-none');
     data.records.forEach(function (r) {
         const amount = r.amountSnapshot == null ? '-' : SES.util.formatCurrency(r.amountSnapshot);
-        const typeLabel = approvalTargetLabel(r.targetType || r.requestType);
-        const rawType = r.targetType || r.requestType || '';
+        const typeLabel = approvalRequestTypeLabel(r);
+        const rawType = r.requestType || '';
         const applicantDisplay = approvalUserDisplay(r.applicantId);
         body.append('<tr><td class="text-nowrap"><a href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(r.requestNo || ('#' + r.id)) + '</a></td>'
-            + '<td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal text-nowrap" title="' + SES.escapeHtml(rawType) + '">' + SES.escapeHtml(typeLabel) + '</span><span class="small text-muted ms-2">#' + SES.escapeHtml(r.targetId || '-') + '</span></td>'
+            + '<td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal text-nowrap" title="' + SES.escapeHtml(rawType) + '">' + SES.escapeHtml(typeLabel) + '</span></td>'
+            + '<td>' + SES.escapeHtml(approvalTargetDisplay(r)) + '</td>'
             + (approvalView() === 'mine' ? '' : '<td class="text-nowrap">' + SES.escapeHtml(applicantDisplay) + '</td>')
             + '<td class="text-end text-nowrap">' + SES.escapeHtml(amount) + '</td><td class="text-nowrap">' + approvalStatusBadge(r.status) + '</td>'
             + '<td class="text-nowrap">' + SES.escapeHtml(approvalFormatDateTime(r.requestedAt)) + '</td><td class="text-end text-nowrap"><a class="btn btn-outline-primary btn-sm text-nowrap" href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(SES.i18n.t('common.detail', '詳細')) + '</a></td></tr>');
@@ -178,12 +176,23 @@ async function loadApprovalDetail(id) {
 
 function renderApprovalDetail(data) {
     $('#approvalDetailLoading').addClass('d-none'); $('#approvalDetail').removeClass('d-none');
-    const typeLabel = approvalTargetLabel(data.targetType || data.requestType);
-    $('#approvalSummary').html('<div class="col-6 col-lg-3"><div class="small text-muted">申請番号</div><div class="fw-bold">' + SES.escapeHtml(data.requestNo || '-') + '</div></div><div class="col-6 col-lg-3"><div class="small text-muted">対象</div><div>' + SES.escapeHtml(typeLabel) + ' <span class="text-muted">#' + SES.escapeHtml(data.targetId || '-') + '</span></div></div><div class="col-6 col-lg-3"><div class="small text-muted">状態</div><div>' + approvalStatusBadge(data.status) + '</div></div><div class="col-6 col-lg-3"><div class="small text-muted">金額</div><div>' + SES.escapeHtml(data.amountSnapshot == null ? '-' : SES.util.formatCurrency(data.amountSnapshot)) + '</div></div>');
+    // 申請種別・対象名・申請者・申請日時まで出さないと、何の申請か分からないまま承認することになる（#617）。
+    const summaryItem = function (label, value, bold) {
+        return '<div class="col-6 col-lg-3"><div class="small text-muted">' + SES.escapeHtml(label) + '</div><div'
+            + (bold ? ' class="fw-bold"' : '') + '>' + value + '</div></div>';
+    };
+    $('#approvalSummary').html(
+        summaryItem(SES.i18n.t('approval.table.requestNo', '申請番号'), SES.escapeHtml(data.requestNo || '-'), true)
+        + summaryItem(SES.i18n.t('approval.create.requestType', '申請種別'), SES.escapeHtml(approvalRequestTypeLabel(data)), true)
+        + summaryItem(SES.i18n.t('approval.table.type', '対象'), SES.escapeHtml(approvalTargetDisplay(data)))
+        + summaryItem(SES.i18n.t('approval.table.status', '状態'), approvalStatusBadge(data.status))
+        + summaryItem(SES.i18n.t('approval.table.amount', '金額'), SES.escapeHtml(data.amountSnapshot == null ? '-' : SES.util.formatCurrency(data.amountSnapshot)))
+        + summaryItem(SES.i18n.t('approval.table.applicant', '申請者'), SES.escapeHtml(approvalUserDisplay(data.applicantId)))
+        + summaryItem(SES.i18n.t('approval.table.requestedAt', '申請日時'), SES.escapeHtml(approvalFormatDateTime(data.requestedAt))));
     if (data.targetUrl) $('#approvalTargetLink').attr('href', data.targetUrl).removeClass('d-none'); else $('#approvalTargetLink').addClass('d-none');
     $('#approvalExportLink').attr('href', '/api/approval/requests/' + encodeURIComponent(data.id) + '/export');
     const diff = $('#approvalDiffBody').empty();
-    (data.diff || []).forEach(function (d) { diff.append('<tr><td>' + SES.escapeHtml(d.label || d.field) + '</td><td>' + approvalValue(d.before, d.masked) + '</td><td>' + approvalValue(d.after, d.masked) + '</td><td>' + (d.masked ? '<span class="status-badge status-secondary text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.masked', '変更あり（値非表示）')) + '</span>' : d.changed ? '<span class="status-badge status-warning text-nowrap">変更</span>' : '-') + '</td></tr>'); });
+    (data.diff || []).forEach(function (d) { diff.append('<tr><td>' + SES.escapeHtml(d.label || d.field) + '</td><td>' + approvalValue(d.before, d.masked, d.field) + '</td><td>' + approvalValue(d.after, d.masked, d.field) + '</td><td>' + (d.masked ? '<span class="status-badge status-secondary text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.masked', '変更あり（値非表示）')) + '</span>' : d.changed ? '<span class="status-badge status-warning text-nowrap">変更</span>' : '-') + '</td></tr>'); });
     if (!data.diff || data.diff.length === 0) diff.append('<tr><td colspan="4" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.diff.empty', '差分はありません')) + '</td></tr>');
     const history = $('#approvalHistory').empty();
     (data.actions || []).forEach(function (a) {
@@ -196,9 +205,13 @@ function renderApprovalDetail(data) {
     renderApprovalActions(data);
 }
 
-function approvalValue(value, masked) {
+function approvalValue(value, masked, field) {
     if (masked) return '<span class="text-muted">—</span>';
-    if (value == null) return '-';
+    if (value == null || value === '') return '-';
+    // 単価・金額は桁区切りで出す（750000 のままでは桁を読み違える）。IDや月数は対象外。
+    if (typeof value === 'number' && /price|amount|cost/i.test(field || '')) {
+        return SES.escapeHtml(value.toLocaleString('ja-JP'));
+    }
     if (typeof value === 'string') {
         const mapped = APPROVAL_DIFF_VALUE_LABELS[value] || value;
         return SES.escapeHtml(mapped);
@@ -242,13 +255,21 @@ async function submitApprovalAction(action, data) {
     const body = { comment: comment };
     // 再申請のpayload/金額はサーバーが対象の現在値から再生成する。表示用（mask済み）の
     // 旧snapshotを回送すると古い金額でrouteが解決されるため、ここでは送らない。
-    try { await SES.api.post('/api/approval/requests/' + encodeURIComponent(data.id) + '/' + action, body); SES.toast.success(SES.i18n.t('approval.action.done', '処理しました')); window.location.reload(); } catch (e) { showApprovalApiError(e, SES.i18n.t('approval.action.failed', '申請処理に失敗しました')); }
-}
-
-async function createApprovalRequest() {
-    const form = $('#approvalCreateForm'); let body = {};
-    form.serializeArray().forEach(function (item) { if (item.name === 'payload' || item.name === 'diff') { try { body[item.name] = item.value ? JSON.parse(item.value) : {}; } catch (e) { SES.toast.error(SES.i18n.t('approval.create.invalidJson', 'JSON形式を確認してください')); body = null; } } else if (item.value !== '') body[item.name] = item.value; });
-    if (!body) return;
-    ['targetId', 'targetVersion', 'organizationId'].forEach(function (k) { if (body[k]) body[k] = Number(body[k]); }); if (body.amountSnapshot) body.amountSnapshot = Number(body.amountSnapshot);
-    try { const result = await SES.api.post('/api/approval/requests', body); bootstrap.Modal.getInstance(document.getElementById('approvalCreateModal')).hide(); window.location.href = '/approval/requests/' + result.id; } catch (e) { showApprovalApiError(e, SES.i18n.t('approval.create.failed', '申請の作成に失敗しました')); }
+    try {
+        const result = await SES.api.post('/api/approval/requests/' + encodeURIComponent(data.id) + '/' + action, body);
+        // 対象が変更されていて適用されなかった承認（conflict）を成功として出さない（#628）。
+        // 承認者が取消や締めが実行されたと思わないよう、閉じるまで残るダイアログで伝える。
+        if (result && result.status === 'conflict') {
+            await Swal.fire({
+                title: SES.i18n.t('approval.action.conflictTitle', '適用されませんでした'),
+                text: SES.i18n.t('approval.action.conflict', '承認対象が変更されたため適用されませんでした。申請者に再申請を依頼してください。'),
+                icon: 'warning',
+                confirmButtonText: SES.i18n.t('common.close', '閉じる')
+            });
+            window.location.reload();
+            return;
+        }
+        SES.toast.success(SES.i18n.t('approval.action.done', '処理しました'));
+        window.location.reload();
+    } catch (e) { showApprovalApiError(e, SES.i18n.t('approval.action.failed', '申請処理に失敗しました')); }
 }

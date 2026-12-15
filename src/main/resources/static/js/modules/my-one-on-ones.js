@@ -102,7 +102,7 @@ function render(rows) {
 }
 
 function resetCandidateDates() {
-    [1, 2, 3].forEach(n => { document.getElementById('candidate-' + n).value = ''; });
+    [1, 2, 3, 4, 5].forEach(n => { document.getElementById('candidate-' + n).value = ''; });
 }
 
 async function cancel(id) {
@@ -125,7 +125,7 @@ async function cancel(id) {
 
 async function create() {
     const counterpartUserId = document.getElementById('oneonone-counterpart').value;
-    const dates = [1, 2, 3].map(n => document.getElementById('candidate-' + n).value).filter(v => v);
+    const dates = [1, 2, 3, 4, 5].map(n => document.getElementById('candidate-' + n).value).filter(v => v);
     if (!counterpartUserId || !dates.length) {
         Toast.error(SES.i18n.t('my.oneOnOne.required', '相手と候補日を指定してください'));
         return;

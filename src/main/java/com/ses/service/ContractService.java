@@ -55,6 +55,15 @@ public interface ContractService extends IService<Contract> {
     void changeStatus(Long contractId, String newStatus, LocalDate cancelDate);
 
     /**
+     * 状態変更が現在の契約に対して成立するかだけを検査する（遷移可否・解約日の必須と
+     * 契約期間内・解約日より後に確定／検収／請求済みの月が無いこと）。
+     * 承認申請の受付時に同じ検査をして、条件を満たさない申請を作らないため（#631）。
+     * 承認時の {@link #changeStatus} も同じ検査を再実行する。契約行ロックを取るため、
+     * 呼出側の transaction 内で使うこと。
+     */
+    void validateStatusChange(Long contractId, String newStatus, LocalDate cancelDate);
+
+    /**
      * 稼動中の契約があるか確認
      * @param engineerId エンジニアID
      * @return 稼働中の契約があればtrue
@@ -94,6 +103,15 @@ public interface ContractService extends IService<Contract> {
      */
     boolean revisePrice(Long contractId, String applyFromMonth, java.math.BigDecimal selling,
                         java.math.BigDecimal cost, String reason);
+
+    /**
+     * 単価改定の入力が現在の契約に対して成立するかだけを検査する（単価・原価が0以上、
+     * 適用開始月の形式、契約開始月以降）。承認申請の受付時に同じ検査をして、
+     * 条件を満たさない申請を作らないため（#631）。承認時の {@link #revisePrice} も
+     * 同じ検査を再実行する。契約行ロックを取るため、呼出側の transaction 内で使うこと。
+     */
+    void validatePriceRevision(Long contractId, String applyFromMonth, java.math.BigDecimal selling,
+                               java.math.BigDecimal cost);
 
     /** 契約の単価改定履歴を適用開始月昇順で返す。 */
     java.util.List<com.ses.entity.ContractPriceHistory> priceHistory(Long contractId);

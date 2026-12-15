@@ -34,6 +34,10 @@ public class CacheConfig {
     /** 将来稼働率・Bench予測。 */
     public static final String CACHE_UTILIZATION_FORECAST = "utilizationForecast";
 
+    /** 原価閲覧の可否をキーへ入れるため（#626）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.AuthorizationService authorizationService;
+
     @Bean
     public CacheManager cacheManager(
             @Value("${app.cache.dashboard-ttl-seconds:60}") long ttlSeconds,
@@ -97,6 +101,10 @@ public class CacheConfig {
             }
             // 同一ユーザーでも所属・組織階層・DataScope・担当が変わればキーを変える。
             // これが無いと権限縮小後もTTLが切れるまで旧scopeの集計が返る。
+            String role = SecurityUtils.currentRole();
+            scopeKey += ":ROLE-" + (role == null || role.isBlank() ? "-" : role)
+                    + ":C" + (com.ses.service.security.ContractCostVisibility
+                            .canViewCurrentAggregate(authorizationService) ? "1" : "0");
             com.ses.service.security.ScopeVersionRegistry scopeVersion = scopeVersionProvider.getIfAvailable();
             long generation = scopeVersion == null ? 0L : scopeVersion.current();
             return method.getName() + ":" + scopeKey + ":v" + generation + ":" + Arrays.deepToString(params);

@@ -24,6 +24,7 @@ import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.approval.ApprovalNotificationService;
 import com.ses.service.approval.ApprovalNotificationKeys;
 import com.ses.service.approval.ApprovalEngineService;
+import com.ses.service.approval.ApprovalPayloads;
 import com.ses.service.approval.ApprovalRequestCommand;
 import com.ses.service.approval.ApprovalTargetAdapter;
 import com.ses.service.approval.ResolvedRoute;
@@ -114,6 +115,19 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
             if (existing != null) {
                 return existing;
             }
+            // 終了状態（競合を含む）の旧行にキーが残っていると insert が一意制約に当たって
+            // 500 になり、同じ操作を二度と申請できない（#627）。進行中行が無いことを
+            // 確認したうえで、終了状態・削除済み行のキーだけを外してから新規申請を作る。
+            approvalRequestMapper.clearTerminalIdempotencyKey(command.idempotencyKey(), tenantId);
+        }
+        ApprovalTargetAdapter adapter = adaptersByType.get(command.requestType());
+        if (adapter != null && adapter.supersedesActiveRequestOnNewVersion(command.requestType())) {
+            // 編集のたびに新versionが自動申請される種別（過配賦下書き）は、旧versionの
+            // 審査中を理由に編集自体を409にしない。旧申請は新規申請の前にconflictへ寄せる。
+            conflictSupersededActiveRequests(tenantId, command);
+        } else if (adapter != null) {
+            assertNoActiveOperation(tenantId, command.requestType(), command.targetType(),
+                    command.targetId(), command.payload(), null);
         }
 
         ResolvedRoute route;
@@ -140,7 +154,6 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         // 対象の存在・version を再検証する。snapshot 後に削除・編集された対象へ
         // pending 申請が残る競合を防ぐ（#325 review）。lock順は 対象行 → approval_request
         // insert で、削除側の 対象行 → 承認待ち確認と同順（既存lock順序を崩さない）。
-        ApprovalTargetAdapter adapter = adaptersByType.get(command.requestType());
         if (adapter != null && adapter.revalidateVersionOnRequest()
                 && !Objects.equals(command.targetVersion(), adapter.currentVersion(command.targetId()))) {
             throw BusinessException.of(409, "error.common.optimisticLock");
@@ -166,7 +179,20 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 .idempotencyKey(command.idempotencyKey())
                 .version(1)
                 .build();
-        approvalRequestMapper.insert(entity);
+        try {
+            approvalRequestMapper.insert(entity);
+        } catch (DuplicateKeyException e) {
+            // 同じ冪等キーの並行申請が先にcommitした。500にせず、その申請を返す
+            // （逐次retryで既存申請を返す冪等性の並行版）。読めなければ409で止める。
+            if (command.idempotencyKey() != null) {
+                ApprovalRequest existing = approvalRequestMapper.selectByIdempotencyKeyForUpdate(
+                        command.idempotencyKey(), tenantId);
+                if (existing != null) {
+                    return existing;
+                }
+            }
+            throw BusinessException.of(409, "error.approval.alreadyRequested");
+        }
         entity.setRequestNo("AR-" + entity.getId());
         approvalRequestMapper.update(null, new UpdateWrapper<ApprovalRequest>()
                 .eq("id", entity.getId())
@@ -179,7 +205,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void approve(Long requestId, Long actingUserId, String comment) {
+    public String approve(Long requestId, Long actingUserId, String comment) {
         ApprovalRequest request = lockRequest(requestId);
         requireStatus(request, STATUS_IN_REVIEW);
 
@@ -192,14 +218,13 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
         boolean inserted = insertActionIdempotent(request, currentStep.stepNo(), actingUserId, resolution, "APPROVE", comment);
         if (!inserted) {
-            return; // 同一slotへの二重click/retry。既に記録済みのため何もしない（冪等）。
+            return request.getStatus(); // 同一slotへの二重click/retry。既に記録済みのため何もしない（冪等）。
         }
-        notifyApplicant(request, "APPROVAL_APPROVED", "承認申請が承認されました",
-                ApprovalNotificationKeys.approved(requestId, roundNo(request), currentStep.stepNo(),
-                        resolution.slotOwnerId()));
+        // 「承認されました」はここでは出さない（#628）。最終stepで対象が変わっていれば
+        // conflictで適用されず、申請者へ成功と未適用の両方が届いてしまう。
 
         if (!allSlotsSatisfied(request, currentStep)) {
-            return; // 各slotはany-of、stepは全slotが揃うまで進めない
+            return STATUS_IN_REVIEW; // 各slotはany-of、stepは全slotが揃うまで進めない
         }
 
         RouteStepGroup nextStep = findNextStep(snapshot, currentStep.stepNo());
@@ -212,22 +237,36 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 throw BusinessException.of("error.common.optimisticLock");
             }
             notifyApprovers(request, nextStep);
-            return;
+            // 中間stepは最終承認と文言を分け、申請者が完了と取り違えないようにする。
+            notifyApplicant(request, "APPROVAL_STEP_APPROVED", "承認ステップが進みました",
+                    ApprovalNotificationKeys.approved(requestId, roundNo(request), currentStep.stepNo(),
+                            resolution.slotOwnerId()));
+            return STATUS_IN_REVIEW;
         }
 
         // 最終step完了。request lock後に対象versionを再検証し、古いsnapshotを適用しない。
         ApprovalTargetAdapter adapter = adaptersByType.get(request.getRequestType());
         if (adapter != null) {
             long currentVersion = adapter.currentVersion(request.getTargetId());
-            if (!Objects.equals(request.getTargetVersion(), currentVersion)) {
-                boolean conflicted = casUpdate(request, w -> w.set("status", STATUS_CONFLICT));
+            // versionが合っていても時間経過で適用できない申請（期限切れ見積等）は
+            // 同じ conflict で終端させる。適用中の409で審査中に残さない（#634）。
+            if (!Objects.equals(request.getTargetVersion(), currentVersion)
+                    || adapter.conflictBeforeApply(request)) {
+                // 承認・却下・取下げと同じく冪等キーを外す。残すと selectByIdempotencyKey は
+                // 競合行を返さないのに insert だけが一意制約に当たり、同内容の再申請が
+                // 500 になる（#627）。競合行自体は resubmit で現在値から再申請できる。
+                boolean conflicted = casUpdate(request, w -> w
+                        .set("status", STATUS_CONFLICT)
+                        .set("idempotency_key", null));
                 if (!conflicted) {
                     throw BusinessException.of("error.common.optimisticLock");
                 }
                 request.setStatus(STATUS_CONFLICT);
+                request.setIdempotencyKey(null);
                 notifyApplicant(request, "APPROVAL_CONFLICT", "承認対象が変更されたため再申請が必要です",
                         ApprovalNotificationKeys.conflict(requestId, roundNo(request), currentStep.stepNo()));
-                return;
+                // 適用されなかったことを承認者へ返し、画面が成功表示にしないようにする（#628）。
+                return STATUS_CONFLICT;
             }
         }
         boolean finalized = casUpdate(request, w -> w
@@ -244,6 +283,11 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         if (adapter != null) {
             adapter.applyApproved(request);
         }
+        // 成功通知は適用まで終わってから（#628）。
+        notifyApplicant(request, "APPROVAL_APPROVED", "承認申請が承認されました",
+                ApprovalNotificationKeys.approved(requestId, roundNo(request), currentStep.stepNo(),
+                        resolution.slotOwnerId()));
+        return STATUS_APPROVED;
     }
 
     @Override
@@ -359,6 +403,13 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                         : readJson(request.getDiffJson(), new TypeReference<Map<String, Object>>() {});
                 amount = request.getAmountSnapshot();
             }
+        }
+
+        if (adapter != null) {
+            // 競合・差戻しの後に同じ操作の新規申請が審査中なら、旧申請の再申請で
+            // 審査中を2件にしない（#627）。新規申請側と同じ検査を共有する。
+            assertNoActiveOperation(request.getTenantId(), request.getRequestType(),
+                    request.getTargetType(), request.getTargetId(), payload, request.getId());
         }
 
         // 金額変更で帯を跨いだ場合に旧routeの承認者で高額を承認させない。
@@ -672,11 +723,117 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
             case "APPROVAL_RETURNED" -> "notification.msg.APPROVAL_RETURNED";
             case "APPROVAL_REJECTED" -> "notification.msg.APPROVAL_REJECTED";
             case "APPROVAL_CONFLICT" -> "notification.msg.APPROVAL_CONFLICT";
+            case "APPROVAL_STEP_APPROVED" -> "notification.msg.APPROVAL_STEP_APPROVED";
             default -> "notification.msg.APPROVAL_APPROVED";
         };
         String message = writeJson(List.of(messageKey, request.getRequestNo(), request.getCurrentStep()));
         notificationService.publishToUser(request.getApplicantId(), type, title, message,
                 NotificationLinks.APPROVAL_INBOX, dedupeKey, "approval");
+    }
+
+    /**
+     * 同じ業務操作の審査中申請が既にあれば409で拒否する（#627）。新規申請と
+     * 競合・差戻しからの再申請の両方で呼び、どちらを先にしても審査中が2件に
+     * ならないようにする。操作の単位は種別・対象で、単価改定の適用開始月と
+     * 対象行の無い月次締めの対象月だけは別の操作として区別する。
+     *
+     * <p>操作単位の行ロックは無いため、異なる冪等キーの真の並行申請までは
+     * 直列化できない（対象行ロックを取るadapterでは申請作成同士は直列化される）。
+     * 同じ冪等キーの並行申請は一意制約と再読取りで1件に寄せる。</p>
+     */
+    private void assertNoActiveOperation(String tenantId, String requestType, String targetType,
+                                         Long targetId, Map<String, Object> payload, Long excludeId) {
+        List<ApprovalRequest> active = approvalRequestMapper.selectActiveByOperation(
+                tenantId, requestType, targetType, targetId);
+        if (!sameOperation(active, targetId, payload, excludeId).isEmpty()) {
+            throw BusinessException.of(409, "error.approval.alreadyRequested");
+        }
+    }
+
+    /**
+     * 新versionの申請が旧versionの審査中申請を置き換える種別
+     * （{@link ApprovalTargetAdapter#supersedesActiveRequestOnNewVersion(String)}）で、
+     * 新規申請の前に同じ操作の審査中をconflictへ寄せる。旧snapshotは最終承認でも
+     * version不一致でconflictになるため、その終端を前倒しするだけで、申請者本人の
+     * 操作である取下げ（WITHDRAW履歴）には偽らない。冪等キーも最終承認時のconflictと
+     * 同じく外す。
+     *
+     * <p>寄せるのはtarget versionが厳密に古い行だけ。同version（冪等キーの違う二重申請）・
+     * より新しいversion（古いsnapshotからの申請）・version不明の審査中が1件でもあれば、
+     * 何も書かずに従来どおり409で止める。行はFOR UPDATEの現在読取りでid順にロックし、
+     * 並行する承認・取下げと直列化する。route解決やinsertが後段で失敗すれば同じ
+     * transactionごとrollbackされ、旧申請だけが終端した状態にはならない。再申請
+     * （resubmit）はこの経路を通らず、審査中があれば409のままなので、conflict化した
+     * 旧申請を新しい審査中と並べて復活させることはできない。</p>
+     */
+    private void conflictSupersededActiveRequests(String tenantId, ApprovalRequestCommand command) {
+        List<ApprovalRequest> active = approvalRequestMapper.selectActiveByOperationForUpdate(
+                tenantId, command.requestType(), command.targetType(), command.targetId());
+        List<ApprovalRequest> superseded = sameOperation(active, command.targetId(), command.payload(), null);
+        if (superseded.isEmpty()) {
+            return;
+        }
+        if (command.targetVersion() == null || superseded.stream().anyMatch(other ->
+                other.getTargetVersion() == null || other.getTargetVersion() >= command.targetVersion())) {
+            throw BusinessException.of(409, "error.approval.alreadyRequested");
+        }
+        for (ApprovalRequest other : superseded) {
+            boolean conflicted = casUpdate(other, w -> w
+                    .set("status", STATUS_CONFLICT)
+                    .set("idempotency_key", null));
+            if (!conflicted) {
+                throw BusinessException.of("error.common.optimisticLock");
+            }
+            other.setStatus(STATUS_CONFLICT);
+            other.setIdempotencyKey(null);
+            // 編集者本人には新しい申請が自動で作られるため通知しない。旧申請者が別人なら、
+            // 最終承認時のconflictと同じ通知で対象が変わったことを知らせる。
+            if (!Objects.equals(other.getApplicantId(), command.applicantId())) {
+                notifyApplicant(other, "APPROVAL_CONFLICT", "承認対象が変更されたため再申請が必要です",
+                        ApprovalNotificationKeys.conflict(other.getId(), roundNo(other),
+                                other.getCurrentStep()));
+            }
+        }
+    }
+
+    /** 審査中行のうち、区別子まで含めて同じ業務操作に当たるもの。区別子が読めない行は同じ操作として安全側に倒す。 */
+    private List<ApprovalRequest> sameOperation(List<ApprovalRequest> active, Long targetId,
+                                                Map<String, Object> payload, Long excludeId) {
+        if (active == null || active.isEmpty()) {
+            return List.of();
+        }
+        String discriminator = operationDiscriminator(targetId, payload);
+        return active.stream()
+                .filter(other -> !Objects.equals(other.getId(), excludeId))
+                .filter(other -> {
+                    String otherDiscriminator = operationDiscriminator(targetId, readPayloadOrNull(other));
+                    return discriminator == null || otherDiscriminator == null
+                            || discriminator.equals(otherDiscriminator);
+                })
+                .toList();
+    }
+
+    private String operationDiscriminator(Long targetId, Map<String, Object> payload) {
+        String applyFromMonth = ApprovalPayloads.displayText(payload, "applyFromMonth");
+        if (!applyFromMonth.isEmpty()) {
+            return "applyFromMonth:" + applyFromMonth;
+        }
+        if (targetId == null) {
+            String month = ApprovalPayloads.displayText(payload, "month");
+            if (!month.isEmpty()) {
+                return "month:" + month;
+            }
+        }
+        return null;
+    }
+
+    private Map<String, Object> readPayloadOrNull(ApprovalRequest request) {
+        try {
+            return request.getPayloadJson() == null ? null
+                    : readJson(request.getPayloadJson(), new TypeReference<Map<String, Object>>() {});
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private String requireTenant() {

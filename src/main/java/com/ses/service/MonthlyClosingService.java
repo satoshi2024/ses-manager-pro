@@ -16,6 +16,22 @@ public interface MonthlyClosingService {
     /** 締めを解除する。管理者/マネージャーのみ許可。 */
     void reopenClosing(String month, Long userId, String role);
 
+    /**
+     * 締めが現在の状態で成立するかだけを検査する（未入力・未確定・未請求・未払BPが
+     * 残っていないこと、会計照合に未解消差異が無いこと。締め済み月は
+     * {@link #confirmClosing} と同じく冪等に通す）。承認申請の受付時に同じ検査を
+     * して、条件を満たさない申請を作らないため（#631）。承認時の
+     * {@link #confirmClosing} もロック取得後に同じ検査を再実行する。
+     * 実行者ロールは承認時にしか分からないためここでは見ない。
+     */
+    void validateConfirmClosing(String month);
+
+    /**
+     * 締め解除が現在の状態で成立するかだけを検査する（対象月が締め済みであること）。
+     * 承認申請の受付時用（#631）。承認時の {@link #reopenClosing} も再検査する。
+     */
+    void validateReopenClosing(String month);
+
     /** 対象月が締め済みか。 */
     boolean isClosed(String month);
 

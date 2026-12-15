@@ -69,6 +69,66 @@ public class AccountingIntegrationApiController {
     private final com.ses.mapper.EngineerMapper engineerMapper;
     private final com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
     private final com.ses.mapper.InvoiceMapper invoiceMapper;
+    private final com.ses.mapper.IntegrationJobMapper integrationJobMapper;
+
+    /** 実績→契約の確認（#638）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.WorkRecordMapper workRecordMapper;
+
+    /**
+     * scope中の連携ジョブ境界へ渡す条件（#638）。
+     *
+     * <p>{@code IntegrationJob.organizationId} は原価センタ／担当営業の所属から導出した
+     * 会計側の組織で、業務一覧の母集団（要員の所属）と一致しない。これだけで絞ると、
+     * 担当営業が自組織・要員が他組織のジョブが payloadSnapshot 付きで返る。組織条件に加えて
+     * 対象（請求書／BP支払→契約／経費→要員／入金→消込先請求書）が業務母集団に入ることを
+     * 必要条件にし、帰属を証明できない対象種別・対象は scope 中は出さない。
+     *
+     * <p>帰属判定そのものは {@code IntegrationJobMapper} の相関EXISTSが行う。許可範囲の
+     * 全請求書・全期間の実績→BP支払・全経費・全入金のIDを読み込んで {@code target_id IN (...)} へ
+     * 展開すると、業務データが溜まるほど一覧・詳細を開くたびのINリストとメモリが伸び続けるため。
+     * ここで渡すのは許可組織と直属ユーザーだけ（組織階層と配下の人数で有界）。
+     * 本画面は管理者・マネージャー専用で、マネージャーの DataScope は組織scopeそのもの
+     * （{@code DataScopeServiceImpl} が組織scopeへ委譲する）なので、積集合はこの条件と一致する。
+     */
+    private record JobScope(java.util.List<Long> organizationIds,
+                            java.util.List<Long> directUserIds, java.time.LocalDate asOf) {
+    }
+
+    /** 組織scopeを受けるときだけ条件を返し、フルアクセスでは null。基準日は1回だけ決める。 */
+    private JobScope jobScopeOrNull() {
+        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+            return null;
+        }
+        java.time.LocalDate asOf = java.time.LocalDate.now();
+        return new JobScope(
+                new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf)),
+                new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf)),
+                asOf);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /**
+     * scope中のマッピング表示可否（#638）。顧客マッピングは業務母集団の顧客だけ、
+     * 勘定科目・税区分のような会社共通の設定は残し、BP会社・部門・原価センタなど
+     * 業務母集団へ帰属させられない種別は出さない。
+     */
+    private boolean mappingVisibleInScope(ExternalMapping mapping, java.util.Set<Long> allowedCustomerIds) {
+        String type = mapping.getObjectType();
+        if ("CUSTOMER_PARTNER".equals(type)) {
+            Long customerId = mapping.getInternalId();
+            if (customerId == null && mapping.getInternalCode() != null) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("^CUST-(\\d+)$")
+                        .matcher(mapping.getInternalCode().trim());
+                customerId = m.matches() ? Long.valueOf(m.group(1)) : null;
+            }
+            return customerId != null && allowedCustomerIds.contains(customerId);
+        }
+        return type != null && (type.startsWith("ACCOUNT_") || type.startsWith("TAX_"));
+    }
 
     /** SecurityContext からユーザーIDを取得する (fail-closed)。 */
     private Long resolveActorId() {
@@ -185,6 +245,13 @@ public class AccountingIntegrationApiController {
             }
         }
         List<ExternalMapping> list = mappingService.listByConnectionsScoped(connectionId, objectType, allowedConnectionIds);
+        if (allowedOrgIds != null) {
+            // 接続（法人）で絞るだけでは全顧客のコードと会社名が返る（#638）。
+            java.util.Set<Long> allowedCustomerIds =
+                    organizationScopeService.allowedCustomerIds(java.time.LocalDate.now());
+            list = list.stream()
+                    .filter(m -> mappingVisibleInScope(m, allowedCustomerIds)).toList();
+        }
         return ApiResult.success(list);
     }
 
@@ -239,14 +306,22 @@ public class AccountingIntegrationApiController {
             @RequestParam(value = "targetType", required = false) String targetType) {
 
         Page<IntegrationJob> page = PageUtils.safePage(current, size);
+        String currentTenantId = AccountingTenantContextHolder.requireTenantContext();
+
+        // マネージャーの組織スコープ境界適用 (design §5.2, R1-P1-06)。組織だけでなく対象も
+        // 業務母集団で確かめる（#638）。帰属判定はSQLのEXISTSで、件数も同じ条件で数える。
+        JobScope scope = jobScopeOrNull();
+        if (scope != null) {
+            return ApiResult.success(integrationJobMapper.selectScopedPage(page, currentTenantId,
+                    blankToNull(status), blankToNull(jobType), blankToNull(targetType),
+                    scope.organizationIds(), scope.directUserIds(), scope.asOf()));
+        }
+
         LambdaQueryWrapper<IntegrationJob> wrapper = new LambdaQueryWrapper<IntegrationJob>()
                 .orderByDesc(IntegrationJob::getId);
-
-        String currentTenantId = AccountingTenantContextHolder.requireTenantContext();
         if (currentTenantId != null && !currentTenantId.isBlank()) {
             wrapper.eq(IntegrationJob::getTenantId, currentTenantId);
         }
-
         if (status != null && !status.isBlank()) {
             wrapper.eq(IntegrationJob::getStatus, status);
         }
@@ -256,39 +331,26 @@ public class AccountingIntegrationApiController {
         if (targetType != null && !targetType.isBlank()) {
             wrapper.eq(IntegrationJob::getTargetType, targetType);
         }
-
-        // マネージャーの組織スコープ境界適用 (design §5.2, R1-P1-06)
-        if (organizationScopeService != null && !organizationScopeService.hasFullAccess()) {
-            java.util.Set<Long> allowedOrgIds = organizationScopeService.allowedOrganizationIds(java.time.LocalDate.now());
-            if (allowedOrgIds.isEmpty()) {
-                wrapper.apply("1 = 0"); // 空集合ガード
-            } else {
-                wrapper.in(IntegrationJob::getOrganizationId, allowedOrgIds);
-            }
-        }
-
         return ApiResult.success(jobService.page(page, wrapper));
     }
 
     @GetMapping("/jobs/{id}")
     public ApiResult<IntegrationJobDetailDto> getJobDetail(@PathVariable("id") Long jobId) {
-        LambdaQueryWrapper<IntegrationJob> query = new LambdaQueryWrapper<IntegrationJob>()
-                .eq(IntegrationJob::getId, jobId);
-
         String currentTenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (currentTenantId != null && !currentTenantId.isBlank()) {
-            query.eq(IntegrationJob::getTenantId, currentTenantId);
-        }
-
-        if (organizationScopeService != null && !organizationScopeService.hasFullAccess()) {
-            java.util.Set<Long> allowedOrgIds = organizationScopeService.allowedOrganizationIds(java.time.LocalDate.now());
-            if (allowedOrgIds.isEmpty()) {
-                query.apply("1 = 0");
-            } else {
-                query.in(IntegrationJob::getOrganizationId, allowedOrgIds);
+        JobScope scope = jobScopeOrNull();
+        IntegrationJob job;
+        if (scope != null) {
+            // 一覧とまったく同じ境界条件。範囲外・帰属不明は存在しない扱いにする。
+            job = integrationJobMapper.selectScopedById(jobId, currentTenantId,
+                    scope.organizationIds(), scope.directUserIds(), scope.asOf());
+        } else {
+            LambdaQueryWrapper<IntegrationJob> query = new LambdaQueryWrapper<IntegrationJob>()
+                    .eq(IntegrationJob::getId, jobId);
+            if (currentTenantId != null && !currentTenantId.isBlank()) {
+                query.eq(IntegrationJob::getTenantId, currentTenantId);
             }
+            job = jobService.getOne(query);
         }
-        IntegrationJob job = jobService.getOne(query);
         if (job == null) {
             return ApiResult.error(404, "ジョブが見つかりません");
         }
@@ -363,6 +425,11 @@ public class AccountingIntegrationApiController {
         if (invoice == null) {
             return ApiResult.error(404, "請求書が見つかりません");
         }
+        // 原価センタ／担当営業の所属で入った請求書も、他の一覧と同じ業務母集団を必要条件にする（#638）。
+        if (allowedOrgIds != null
+                && !organizationScopeService.allowedInvoiceIds(java.time.LocalDate.now()).contains(invoice.getId())) {
+            return ApiResult.error(404, "請求書が見つかりません");
+        }
         return ApiResult.success(salesIntegrationService.previewSalesSync(invoice.getId()));
     }
 
@@ -375,6 +442,14 @@ public class AccountingIntegrationApiController {
                 : bpPaymentMapper.selectByIdForTenant(bpPaymentId, AccountingTenantContextHolder.requireTenantContext());
         if (bp == null) {
             return ApiResult.error(404, "BP支払レコードが見つかりません");
+        }
+        if (allowedOrgIds != null) {
+            com.ses.entity.WorkRecord workRecord = workRecordMapper == null || bp.getWorkRecordId() == null
+                    ? null : workRecordMapper.selectById(bp.getWorkRecordId());
+            if (workRecord == null || !organizationScopeService
+                    .allowedContractIds(java.time.LocalDate.now()).contains(workRecord.getContractId())) {
+                return ApiResult.error(404, "BP支払レコードが見つかりません");
+            }
         }
         return ApiResult.success(purchaseIntegrationService.previewBpPurchaseSync(bp.getId()));
     }

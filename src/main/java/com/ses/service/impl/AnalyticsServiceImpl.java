@@ -165,8 +165,18 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     public List<BenchEngineerDto> benchList() {
-        List<Engineer> benchEngineers = engineerMapper.selectList(
-                new LambdaQueryWrapper<Engineer>().eq(Engineer::getStatus, "Bench"));
+        // 稼働率推移・ダッシュボードと同じ実効母集団（組織scope ∩ DataScope）で絞る（#625）。
+        // 絞らないと、範囲が限定されるマネージャーに全社のBench要員の氏名・希望単価が返る。
+        java.util.Set<Long> allowedEngineerIds = effectiveEngineerIds(LocalDate.now());
+        if (allowedEngineerIds != null && allowedEngineerIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        LambdaQueryWrapper<Engineer> benchQuery =
+                new LambdaQueryWrapper<Engineer>().eq(Engineer::getStatus, "Bench");
+        if (allowedEngineerIds != null) {
+            benchQuery.in(Engineer::getId, allowedEngineerIds);
+        }
+        List<Engineer> benchEngineers = engineerMapper.selectList(benchQuery);
 
         if (benchEngineers.isEmpty()) {
             return Collections.emptyList();
@@ -267,6 +277,15 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
         LambdaQueryWrapper<Engineer> eqw = new LambdaQueryWrapper<>();
         eqw.eq(Engineer::getDeletedFlag, 0);
+        // Bench一覧と同じ実効母集団（#625）。空集合はSQL側で0件にする。
+        java.util.Set<Long> allowedEngineerIds = effectiveEngineerIds(LocalDate.now());
+        if (allowedEngineerIds != null) {
+            if (allowedEngineerIds.isEmpty()) {
+                eqw.eq(Engineer::getId, -1L);
+            } else {
+                eqw.in(Engineer::getId, allowedEngineerIds);
+            }
+        }
 
         List<Engineer> allEngineers = engineerMapper.selectList(eqw);
 

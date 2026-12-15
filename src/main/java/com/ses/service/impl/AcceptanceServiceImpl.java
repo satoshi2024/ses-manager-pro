@@ -49,6 +49,15 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
             portalNotificationServiceProvider;
 
+    /** 共通Clock Bean（Asia/Tokyo）。未来月判定用（#621）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private java.time.Clock clock;
+
+    private void assertMonthNotFuture(String workMonth) {
+        com.ses.common.util.DateUtils.assertMonthNotFuture(workMonth,
+                com.ses.common.util.DateUtils.currentDate(clock), "error.acceptance.futureMonth");
+    }
+
     @Override
     public Page<AcceptanceGridDto> pageGrid(long current, long size, String workMonth,
                                             String status, Long customerId, Long engineerId, Long acceptanceId) {
@@ -64,6 +73,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Acceptance submit(Long contractId, String workMonth) {
+        // 未来月の実績は検収へ進めない（確定側のガードをすり抜けた既存データへの縦深防御。#621）。
+        assertMonthNotFuture(workMonth);
         // ロック順: Contract -> WorkRecord -> Acceptance （reopenMonthと完全同一順序でデッドロックとTOCTOUを防ぐ）
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         Contract contract = contractId == null ? null : contractMapper.selectByIdForUpdateForTenant(contractId, tenantId);
@@ -112,6 +123,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
     public Acceptance accept(Long acceptanceId, Long customerContactId) {
         Acceptance acceptance = requireForUpdate(acceptanceId);
         assertAllowedAcceptance(acceptanceId);
+        assertMonthNotFuture(acceptance.getWorkMonth());
         if (!StatusConstants.ACCEPTANCE_SUBMITTED.equals(acceptance.getStatus())) {
             throw BusinessException.of(409, "error.acceptance.statusTransitionInvalid",
                     acceptance.getStatus(), StatusConstants.ACCEPTANCE_ACCEPTED);
@@ -154,6 +166,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
     public Acceptance resubmit(Long acceptanceId) {
         Acceptance acceptance = requireForUpdate(acceptanceId);
         assertAllowedAcceptance(acceptanceId);
+        assertMonthNotFuture(acceptance.getWorkMonth());
         if (!StatusConstants.ACCEPTANCE_REJECTED.equals(acceptance.getStatus())) {
             throw BusinessException.of(409, "error.acceptance.statusTransitionInvalid",
                     acceptance.getStatus(), StatusConstants.ACCEPTANCE_SUBMITTED);
@@ -369,6 +382,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         if (acceptance == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+        assertMonthNotFuture(acceptance.getWorkMonth());
         if (!StatusConstants.ACCEPTANCE_SUBMITTED.equals(acceptance.getStatus())) {
             throw BusinessException.of(409, "error.acceptance.statusTransitionInvalid",
                     acceptance.getStatus(), StatusConstants.ACCEPTANCE_ACCEPTED);

@@ -557,10 +557,31 @@ ai:
     min-segment-count: 5
     max-regression-pp: 5
     max-latency-p95-multiplier: 2.0
-  # 以下は将来のAPI接続時に有効化
+  # provider は mock / rule / gemini / openai-compatible（#657）。
+  # openai-compatible は既定宛先を持たない: api-url（Chat Completionsの完全なURL）・
+  # allowed-host（URLのホストと完全一致）・model・api-key が全て揃わなければ送信しない。
+  # 具体的なURL・モデル名は利用するproviderの公式ドキュメントで確認して設定すること（ここに実keyを置かない）。
+  # #657 通常のAI機能（チャット・マッチング・提案文・取込解析）の外部送信許可。
+  # NF08 経営Copilotの external-send-enabled（上記。prodはtrue自体を起動拒否する）とは別の設定で、
+  # どちらか一方を有効にしても他方は開かない。経営Copilotと学習候補はこの設定の対象外。
+  # 既定は全てfalse。enabled と用途ごとの許可がそろった場合だけ外部providerへ送信し、
+  # 設定が欠ければ1件も送らない。送信は監査（t_audit_log）に残り、prompt・応答・keyはlogに出さない。
+  # chat / matching / proposal-draft は構造化fieldのallow-listと自由文の連絡先（mail・電話・郵便番号。全角含む）の伏せ字を通す。
+  # ただし自由文に書かれた氏名・会社名は確実には除去できない。利用者へ自由文に氏名・会社名を書かないよう周知すること。
+  # ingest-* は原文に個人情報を含むため用途ごとに分けてある（chat等の許可では開かない）。
+  # 有効化の前に、送信先providerの所在国・個人情報の国外提供・顧客契約上の制限を法務側で確認すること。
+  ordinary-external-send:
+    enabled: ${AI_ORDINARY_EXTERNAL_SEND_ENABLED:false}
+    chat: ${AI_ORDINARY_EXTERNAL_SEND_CHAT:false}
+    matching: ${AI_ORDINARY_EXTERNAL_SEND_MATCHING:false}
+    proposal-draft: ${AI_ORDINARY_EXTERNAL_SEND_PROPOSAL_DRAFT:false}
+    ingest-resume: ${AI_ORDINARY_EXTERNAL_SEND_INGEST_RESUME:false}
+    ingest-project: ${AI_ORDINARY_EXTERNAL_SEND_INGEST_PROJECT:false}
+    ingest-bp-availability: ${AI_ORDINARY_EXTERNAL_SEND_INGEST_BP_AVAILABILITY:false}
   # api-key: ${AI_API_KEY:}
-  # api-url: https://your-resource.openai.azure.com/
-  # model: gpt-4o
+  # api-url: ${AI_API_URL:}
+  # allowed-host: ${AI_ALLOWED_HOST:}
+  # model: ${AI_MODEL:}
   # max-tokens: 4096
 
 # ===== CloudSign（電子署名。本番enableはHFP-02総合gate PASS後） =====

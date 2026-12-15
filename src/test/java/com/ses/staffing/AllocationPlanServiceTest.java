@@ -486,6 +486,49 @@ class AllocationPlanServiceTest {
     }
 
     @Test
+    void 承認待ちの過配賦下書きを編集すると旧申請はconflictになり新申請の承認で確定できる() {
+        AllocationPlan a = save(percent(60), SEPT, SEP30);
+        allocationService.confirm(a.getId());
+        AllocationPlan draft = plan(percent(50), SEPT, SEP30);
+        draft.setExceptionReason("特例: 承認待ち編集検証");
+        AllocationPlan saved = allocationService.saveDraft(draft);
+        Long oldApprovalId = saved.getApprovalRequestId();
+        assertNotNull(oldApprovalId);
+
+        // 承認待ちのまま配賦率を変える。重複申請ガードで編集自体を409にせず、
+        // 旧versionの申請をconflictへ寄せて新versionの申請だけを審査中に残す。
+        AllocationPlan edit = allocationMapper.selectById(saved.getId());
+        edit.setAllocationPercent(new BigDecimal("55"));
+        AllocationPlan updated = allocationService.saveDraft(edit);
+        assertEquals(0, new BigDecimal("55").compareTo(updated.getAllocationPercent()));
+        org.junit.jupiter.api.Assertions.assertNotEquals(oldApprovalId, updated.getApprovalRequestId());
+
+        ApprovalRequest oldApproval = approvalRequestMapper.selectById(oldApprovalId);
+        assertEquals("conflict", oldApproval.getStatus());
+        assertNull(oldApproval.getIdempotencyKey());
+        ApprovalRequest newApproval = approvalRequestMapper.selectById(updated.getApprovalRequestId());
+        assertEquals("in_review", newApproval.getStatus());
+        assertEquals(updated.getVersion().longValue(), newApproval.getTargetVersion());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_approval_request WHERE target_type = 'ALLOCATION_PLAN' "
+                        + "AND target_id = ? AND status IN ('requested', 'in_review') AND deleted_flag = 0",
+                Integer.class, saved.getId()));
+
+        // conflict化した旧申請を、新しい審査中と並べて再申請で復活させることはできない。
+        BusinessException resubmit = assertThrows(BusinessException.class,
+                () -> approvalEngineService.resubmit(oldApprovalId, applicantUserId, null, null, null));
+        assertEquals(409, resubmit.getCode());
+        assertEquals("error.approval.alreadyRequested", resubmit.getMessageKey());
+        assertEquals("conflict", approvalRequestMapper.selectById(oldApprovalId).getStatus());
+
+        // 確定は下書きが現在指す新申請の承認で通る。
+        authenticate(approverUserId, "管理者");
+        approvalEngineService.approve(newApproval.getId(), approverUserId, "例外承認");
+        authenticate(applicantUserId, "管理者");
+        assertEquals(STATUS_CONFIRMED, allocationService.confirm(saved.getId()).getStatus());
+    }
+
+    @Test
     void 過配賦かつ例外理由が空の部分更新は拒否される() {
         AllocationPlan a = save(percent(60), SEPT, SEP30);
         allocationService.confirm(a.getId());

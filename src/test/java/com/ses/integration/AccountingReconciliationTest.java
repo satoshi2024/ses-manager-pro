@@ -275,7 +275,7 @@ public class AccountingReconciliationTest {
 
         assertThatThrownBy(() -> reconciliationService.assertReconciledForClosing(testMonth))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("会計・支払照合に未解決の差異があるか");
+                .hasMessageContaining("error.accounting.reconciliationNotReadyForClosing");
     }
 
     @Test
@@ -762,6 +762,35 @@ public class AccountingReconciliationTest {
 
         assertThat(summary.getMatchedCount()).isEqualTo(1); // 1件のみ消費
         assertThat(summary.getInternalOnlyCount()).isEqualTo(1); // 2件目は照合不能 (二重消費なし)
+    }
+
+    @Test
+    @DisplayName("#648 前月分の請求書のfreee取引は当月の照合で外部のみにならない")
+    void previousMonthInvoiceDealIsNotExternalOnly() {
+        // 請求月2026-11・freee発生日2026-12-09。2026-12の内部母集団には入らないが、
+        // 成功した送信ジョブがある取引はSESの記録であり「外部のみ」ではない。
+        Invoice invoice = createInvoice("2026-11", "INV-RECON-PREV", new BigDecimal("1100000"));
+        IntegrationJob job = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE",
+                invoice.getId(), "SALES:PREV:1", "hashPrev");
+        jobService.claimJob(job.getId());
+        jobService.markSucceeded(job.getId(), "65001", "req-prev", "同期成功");
+
+        String deals = "{\"deals\": ["
+                + "{\"id\": 65001, \"issue_date\": \"2026-12-09\", \"amount\": 1100000, \"status\": \"settled\", \"payments\": [{\"id\": 7501, \"date\": \"2026-12-09\", \"amount\": 1100000}]},"
+                + "{\"id\": 65002, \"issue_date\": \"2026-12-10\", \"amount\": 220000, \"status\": \"settled\", \"payments\": [{\"id\": 7502, \"date\": \"2026-12-10\", \"amount\": 220000}]}"
+                + "]}";
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals?company_id=99001&status=settled&limit=100&offset=0"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(deals, MediaType.APPLICATION_JSON));
+
+        AccountingReconciliationSummaryDto summary = reconciliationService.reconcileMonth("2026-12");
+        mockServer.verify();
+
+        assertThat(summary.getItems()).noneMatch(i -> "65001".equals(i.getExternalDealId())
+                && "EXTERNAL_ONLY".equals(i.getStatus()));
+        // SESが送っていない取引は従来どおり外部のみとして残る
+        assertThat(summary.getItems()).anyMatch(i -> "65002".equals(i.getExternalDealId())
+                && "EXTERNAL_ONLY".equals(i.getStatus()));
     }
 
     private Invoice createInvoice(String billingMonth, String invoiceNo, BigDecimal total) {

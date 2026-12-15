@@ -71,6 +71,7 @@ public class AttendanceServiceImpl implements AttendanceService {
     private final ApprovalEngineService approvalEngineService;
     private final WorkCalendarDayMapper workCalendarDayMapper;
     private final OvertimeComplianceService overtimeComplianceService;
+    private final java.time.Clock clock;
 
     @Override
     @Transactional(readOnly = true)
@@ -143,6 +144,10 @@ public class AttendanceServiceImpl implements AttendanceService {
         if (request.getRemarks() != null && request.getRemarks().length() > 500) {
             throw BusinessException.of(400, "error.attendance.remarksTooLong");
         }
+        // #643: 実績なので未来日の出退勤は保存できない（当日まで）。
+        if (request.getWorkDate().isAfter(LocalDate.now(clock))) {
+            throw BusinessException.of(400, "error.attendance.futureDate");
+        }
         Long engineerId = currentEngineerId();
         YearMonth target = YearMonth.from(request.getWorkDate());
         Long userId = SecurityUtils.currentUserId();
@@ -213,6 +218,17 @@ public class AttendanceServiceImpl implements AttendanceService {
         if (!INPUT.equals(current.getStatus()) && !RETURNED.equals(current.getStatus())) {
             throw BusinessException.of(400, "error.attendance.invalidTransition", current.getStatus(), SUBMITTED);
         }
+        // #643: 未来日チェック前に保存された実績や取込分も、提出で実働に含めない。
+        // 月の途中で当日までの分を提出すること自体は止めない。
+        LocalDate today = LocalDate.now(clock);
+        boolean hasFutureDay = employeeAttendanceMapper.selectCount(new LambdaQueryWrapper<EmployeeAttendance>()
+                .eq(EmployeeAttendance::getEngineerId, engineerId)
+                .ge(EmployeeAttendance::getWorkDate, target.atDay(1))
+                .le(EmployeeAttendance::getWorkDate, target.atEndOfMonth())
+                .gt(EmployeeAttendance::getWorkDate, today)) > 0;
+        if (hasFutureDay) {
+            throw BusinessException.of(400, "error.attendance.futureDate");
+        }
         casUpdate(current, SUBMITTED, update -> update
                 .set(AttendanceMonth::getSubmittedAt, LocalDateTime.now())
                 .set(AttendanceMonth::getSubmittedBy, SecurityUtils.currentUserId()));
@@ -275,7 +291,7 @@ public class AttendanceServiceImpl implements AttendanceService {
                 SecurityUtils.currentUserId(), current.getOrganizationId(), null,
                 Map.of("reason", reason.trim(), "engineerId", current.getEngineerId(),
                         "workMonth", current.getWorkMonth().toString()),
-                Map.of("beforeStatus", CLOSED, "afterStatus", APPROVED, "reason", reason.trim()),
+                com.ses.service.attendance.AttendanceReopenApprovalAdapter.diff(current, reason.trim()),
                 "attendance-reopen:" + current.getId() + ":" + value(current.getVersion())));
     }
 

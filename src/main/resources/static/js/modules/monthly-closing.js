@@ -73,7 +73,9 @@ function renderCards() {
     cards.appendChild(card('closing.item.compliance', s.complianceCount, null, null, 'danger'));
 
     const confirmBtn = document.getElementById('btnConfirmClosing');
-    if (confirmBtn) confirmBtn.disabled = !s.readyToClose || s.closed;
+    if (confirmBtn) confirmBtn.disabled = !s.readyToClose || s.closed || !!s.accountingConnectionMissing;
+    const connectionWarning = document.getElementById('accountingConnectionWarning');
+    if (connectionWarning) connectionWarning.classList.toggle('d-none', !s.accountingConnectionMissing || !!s.closed);
 
     const banner = document.getElementById('closedBanner');
     const reopenBtn = document.getElementById('btnReopenClosing');
@@ -130,7 +132,7 @@ function showClosingDetail(key) {
         return;
     } else if (key === 'closing.item.unpaidBp') {
         headers = [h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.amount'), h('closing.detail.action')];
-        rows = s.unpaidBp.map(r => [r.engineerName, r.projectName, '¥' + Number(r.amount || 0).toLocaleString(), `<a href="/invoice?tab=bp-payment&month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openPayment'))}</a>`]);
+        rows = s.unpaidBp.map(r => [r.engineerName, r.projectName, r.amount == null ? '-' : '¥' + Number(r.amount).toLocaleString(), `<a href="/invoice?tab=bp-payment&month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openPayment'))}</a>`]);
     } else if (key === 'closing.item.overdue') {
         headers = [h('closing.detail.invoiceNo'), h('closing.detail.customer'), h('closing.detail.balance'), h('closing.detail.dueDate'), h('closing.detail.action')];
         rows = s.overdueInvoices.map(r => [r.invoiceNo, r.customerName, '¥' + Number(r.balance || 0).toLocaleString(), r.dueDate, `<a href="/invoice?invoiceId=${encodeURIComponent(r.invoiceId)}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.remind'))}</a>`]);

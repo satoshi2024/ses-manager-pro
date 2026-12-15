@@ -34,6 +34,13 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
     private final ExpenseRequestMapper expenseRequestMapper;
     private final EngineerMapper engineerMapper;
 
+    /** 学習計画費用の由来判定（#645）。既存の手動構築テスト互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.LearningPlanMapper learningPlanMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private java.time.Clock clock = java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo"));
+
     @Override
     public String requestType() {
         return REQUEST_TYPE;
@@ -47,6 +54,9 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
             throw BusinessException.of(400, "error.expense.invalidTransition",
                     expense.getStatus(), APPLIED);
         }
+        // #640: 汎用承認画面からの申請・再申請も本人画面と同じ上限・未来日検証を通す
+        // （学習計画の予定費用だけ未来日を許す）。
+        validateDateAndAmount(expense);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("expenseNo", expense.getExpenseNo());
         payload.put("category", expense.getCategory());
@@ -56,9 +66,22 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         payload.put("projectId", expense.getProjectId());
         payload.put("description", expense.getDescription());
         payload.put("receiptDocumentId", expense.getReceiptDocumentId());
-        Map<String, Object> diff = Map.of(
-                "beforeStatus", expense.getStatus(),
-                "afterStatus", ExpenseRequestService.STATUS_APPROVED);
+        // 平らな beforeStatus/afterStatus は内部キーのまま2行に出る（#618）。
+        // 他adapterと同じ {項目: {label, before, after}} 形にし、承認の判断に要る
+        // 金額・科目・内容も載せる（承認で変わらない項目は変更前後とも同じ値）。
+        Map<String, Object> diff = new LinkedHashMap<>();
+        diff.put("status", com.ses.service.approval.ApprovalPayloads.diff("経費申請の状態",
+                expense.getStatus(), ExpenseRequestService.STATUS_APPROVED));
+        diff.put("expenseDate", com.ses.service.approval.ApprovalPayloads.diff("発生日",
+                payload.get("expenseDate"), payload.get("expenseDate")));
+        diff.put("category", com.ses.service.approval.ApprovalPayloads.diff("科目",
+                expense.getCategory(), expense.getCategory()));
+        diff.put("amount", com.ses.service.approval.ApprovalPayloads.diff("金額",
+                expense.getAmount(), expense.getAmount()));
+        diff.put("description", com.ses.service.approval.ApprovalPayloads.diff("内容",
+                expense.getDescription(), expense.getDescription()));
+        String receipt = expense.getReceiptDocumentId() == null ? "なし" : "あり";
+        diff.put("receipt", com.ses.service.approval.ApprovalPayloads.diff("領収書", receipt, receipt));
         return new ApprovalSnapshot(version(expense), expense.getAmount(), organizationId(expense),
                 payload, diff);
     }
@@ -68,11 +91,30 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         return version(require(targetId));
     }
 
+    /**
+     * 差戻しでも現在値からsnapshotを再生成させる（#640）。これが無いと、対象versionが
+     * 進んでいない汎用承認の再申請は保存済みsnapshotをそのまま使い、上限・未来日の
+     * 検証を一度も通らなかった。申請insert直前のversion再検証も兼ねる。
+     */
+    @Override
+    public boolean revalidateVersionOnRequest() {
+        return true;
+    }
+
     @Override
     public void validateBeforeRequest(ApprovalSnapshot snapshot) {
         if (snapshot == null || snapshot.targetVersion() == null) {
             throw BusinessException.of(409, "error.attendance.concurrent");
         }
+        com.ses.service.expense.ExpenseRequestRules.validateAmount(snapshot.amountSnapshot());
+    }
+
+    private void validateDateAndAmount(ExpenseRequest expense) {
+        com.ses.service.expense.ExpenseRequestRules.validateDateAndAmount(
+                expense.getExpenseDate(), expense.getAmount(),
+                com.ses.service.expense.ExpenseRequestRules.isLearningPlanExpense(learningPlanMapper,
+                        expense.getId(), AccountingTenantContextHolder.requireTenantContext()),
+                clock);
     }
 
     @Override
@@ -82,6 +124,8 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         }
         ExpenseRequest expense = require(request.getTargetId());
         requireVersion(request, expense);
+        // #640: 最終承認でも再検証する（検証導入前に申請された上限超過・未来日の行を承認で通さない）。
+        validateForFinalApproval(expense);
         if (!APPLIED.equals(expense.getStatus())) {
             // 既に会計連携済・支払済の経費への適用はno-opでなくエラー（二重連携のfail-closed）。
             throw BusinessException.of(400, "error.expense.invalidTransition",
@@ -97,6 +141,27 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
                 .set("updated_at", java.time.LocalDateTime.now()));
         if (updated != 1) {
             throw BusinessException.of(409, "error.attendance.concurrent");
+        }
+    }
+
+    /**
+     * 最終承認の再検証（#640）。判定は申請時と同じで緩めないが、文言だけ承認者向けにする:
+     * 検証導入前に申請された上限超過・未来日の経費はここで400になり、承認の transaction ごと
+     * rollback されて審査中のまま残るため、承認者ができるのは差戻し（修正の依頼）か却下だけである。
+     * 申請者向けの「入力してください」のままだと、承認者が次に何をすればよいか分からない。
+     */
+    private void validateForFinalApproval(ExpenseRequest expense) {
+        try {
+            validateDateAndAmount(expense);
+        } catch (BusinessException e) {
+            String key = e.getMessageKey();
+            if ("error.expense.amountTooLarge".equals(key)) {
+                throw BusinessException.of(400, "error.expense.approvalAmountTooLarge");
+            }
+            if ("error.expense.futureDate".equals(key)) {
+                throw BusinessException.of(400, "error.expense.approvalFutureDate");
+            }
+            throw e;
         }
     }
 

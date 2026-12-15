@@ -54,7 +54,7 @@ public class ApprovalNotificationService {
             Map.entry("quotation.status", "見積のステータス変更"),
             Map.entry("order.cancel", "注文の取消"),
             Map.entry("order.conditionDiff", "注文の条件差異"),
-            Map.entry("contract.activate", "契約の有効化"),
+            Map.entry("contract.activate", "契約の稼動開始"),
             Map.entry("contract.revisePrice", "契約の単価改定"),
             Map.entry("contract.status", "契約のステータス変更"),
             Map.entry("invoice.send", "請求書の送付"),
@@ -77,7 +77,7 @@ public class ApprovalNotificationService {
             Map.entry("lifecycle.exception", "ライフサイクル例外"),
             Map.entry("lifecycle.waive", "ライフサイクル要件の免除"));
 
-    static String requestTypeLabel(String requestType) {
+    public static String requestTypeLabel(String requestType) {
         if (requestType == null || requestType.isBlank()) {
             return "申請種別不明";
         }

@@ -64,6 +64,9 @@ public class LeaveServiceImpl implements LeaveService {
     static final String CLOSED = "締め済";
     static final Set<String> LEAVE_TYPES = Set.of("有給", "半休", "時間休", "代休", "欠勤", "特別休暇");
     private static final Set<String> TERMINAL_APPROVAL = Set.of("rejected", "withdrawn");
+    /** 取消申請がまだ生きている承認status（#646。二重の取消申請とボタン再表示を防ぐ）。 */
+    private static final Set<String> ACTIVE_CANCEL_APPROVAL =
+            Set.of("requested", "in_review", "returned", "conflict");
 
     private final LeaveRequestMapper leaveRequestMapper;
     private final LeaveLedgerMapper leaveLedgerMapper;
@@ -194,6 +197,12 @@ public class LeaveServiceImpl implements LeaveService {
         }
         if (reason == null || reason.isBlank() || reason.trim().length() > 500) {
             throw BusinessException.of(400, "error.leave.reasonRequired");
+        }
+        // #646: 取消申請中にもう一度押すと、冪等キーで既存申請が返り「成功」に見えていた。
+        // 生きている取消申請があれば明示的に拒否する（却下・取下げ済みなら出し直せる）。
+        String cancelStatus = latestCancelApprovalStatuses(List.of(leave.getId())).get(leave.getId());
+        if (cancelStatus != null && ACTIVE_CANCEL_APPROVAL.contains(cancelStatus)) {
+            throw BusinessException.of(409, "error.leave.cancelAlreadyRequested");
         }
         approvalEngineService.request(new ApprovalRequestCommand(
                 LeaveApprovalAdapter.CANCEL_REQUEST_TYPE,
@@ -336,7 +345,8 @@ public class LeaveServiceImpl implements LeaveService {
             dto.setLeaveType(type);
             if ("internal".equals(mode)) {
                 dto.setMode("internal");
-                dto.setBalanceMinutes(balanceMinutes(engineerId, type));
+                dto.setBalanceMinutes(balanceMinutes(engineerId, type, false));
+                dto.setPendingMinutes(pendingMinutes(engineerId, type, false));
             } else {
                 dto.setMode("external");
                 dto.setBalanceMinutes(null);
@@ -496,16 +506,115 @@ public class LeaveServiceImpl implements LeaveService {
         if (types == null || !Arrays.asList(types.split(",")).contains(leaveType)) {
             return;
         }
-        int balance = balanceMinutes(engineerId, leaveType);
-        if (requestedMinutes > balance) {
-            throw BusinessException.of(400, "error.leave.balanceInsufficient", balance, requestedMinutes);
+        // #644: 台帳の残数だけでは申請中の分が二重に使え、承認の時点で初めて失敗していた。
+        // 申請の時点で申請中・差戻しの分を差し引いた利用可能分で判定する
+        // （呼び出し元の assertNoOverlap が要員行を FOR UPDATE 済みのため、並行申請でも直列化される）。
+        // 台帳も申請中分と同じく FOR UPDATE の current read にする。MySQL REPEATABLE READ の
+        // 非ロック SELECT は transaction 開始時の snapshot のままで、要員行ロックの待ちの間に
+        // 確定した他 transaction の CONSUME（承認）を見落として残数を多めに判定し得るため
+        // （LeaveApprovalAdapter.lockAndBalanceMinutes と同じ理由。#644）。
+        // ロック順は申請行 → 台帳行（取消承認の 申請行CAS → 台帳削除 と同順にし、循環させない）。
+        int pending = pendingMinutes(engineerId, leaveType, true);
+        int available = balanceMinutes(engineerId, leaveType, true) - pending;
+        if (requestedMinutes > available) {
+            throw BusinessException.of(400, "error.leave.balanceInsufficient", available, requestedMinutes);
         }
     }
 
-    private int balanceMinutes(Long engineerId, String leaveType) {
-        return leaveLedgerMapper.selectList(new LambdaQueryWrapper<LeaveLedger>()
-                        .eq(LeaveLedger::getEngineerId, engineerId)
-                        .eq(LeaveLedger::getLeaveType, leaveType))
+    /**
+     * 申請中・差戻しの合計分（#644）。却下・取下げは承認の行だけが終端になり休暇の行は
+     * 申請中のままのため、承認statusで除く。承認済みは台帳の消化に含まれるので二重に引かない。
+     * 承認行が引けない申請は、残数を多めに見せないよう申請中として数える。
+     * 申請時の判定（{@code lock}）は FOR UPDATE の current read にする — MySQL REPEATABLE READ の
+     * 非ロック SELECT は transaction 開始時の snapshot のままで、要員行ロックの待ちの間に確定した
+     * 並行申請を見落とすため。照会は readOnly transaction なのでロックしない。
+     */
+    private int pendingMinutes(Long engineerId, String leaveType, boolean lock) {
+        LambdaQueryWrapper<LeaveRequest> query = new LambdaQueryWrapper<LeaveRequest>()
+                .eq(LeaveRequest::getEngineerId, engineerId)
+                .eq(LeaveRequest::getLeaveType, leaveType)
+                .in(LeaveRequest::getStatus, List.of(APPLIED, RETURNED));
+        if (lock) {
+            query.last("FOR UPDATE");
+        }
+        List<LeaveRequest> pending = leaveRequestMapper.selectList(query);
+        if (pending.isEmpty()) {
+            return 0;
+        }
+        Map<Long, ApprovalRequest> approvals = loadApprovalsIfTenantKnown(pending.stream()
+                .map(LeaveRequest::getApprovalRequestId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet()));
+        return pending.stream()
+                .filter(leave -> {
+                    ApprovalRequest approval = leave.getApprovalRequestId() == null
+                            ? null : approvals.get(leave.getApprovalRequestId());
+                    return approval == null || (!TERMINAL_APPROVAL.contains(approval.getStatus())
+                            && !"approved".equals(approval.getStatus()));
+                })
+                .mapToInt(leave -> value(leave.getRequestedMinutes()))
+                .sum();
+    }
+
+    /** 休暇ごとの最新の取消申請（leave.cancel）の承認status（#646）。 */
+    private Map<Long, String> latestCancelApprovalStatuses(List<Long> leaveIds) {
+        if (leaveIds == null || leaveIds.isEmpty()) {
+            return Map.of();
+        }
+        LambdaQueryWrapper<ApprovalRequest> query = new LambdaQueryWrapper<ApprovalRequest>()
+                .eq(ApprovalRequest::getRequestType, LeaveApprovalAdapter.CANCEL_REQUEST_TYPE)
+                .eq(ApprovalRequest::getTargetType, "LEAVE_REQUEST")
+                .in(ApprovalRequest::getTargetId, leaveIds)
+                .orderByAsc(ApprovalRequest::getId);
+        String tenantId = tenantIdOrNull();
+        if (tenantId != null) {
+            query.eq(ApprovalRequest::getTenantId, tenantId);
+        }
+        Map<Long, String> latest = new java.util.HashMap<>();
+        for (ApprovalRequest approval : approvalRequestMapper.selectList(query)) {
+            latest.put(approval.getTargetId(), approval.getStatus());
+        }
+        return latest;
+    }
+
+    /**
+     * 明示tenantまたは認証tenant。どちらも無い呼び出し（tenant文脈を持たない単体・統合test等）では
+     * nullを返し、対象IDで既に絞られた照会だけを許す。本番の画面・APIでは常にどちらかが入る。
+     */
+    private String tenantIdOrNull() {
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId();
+        return tenantId != null ? tenantId : SecurityUtils.currentTenantId();
+    }
+
+    private Map<Long, ApprovalRequest> loadApprovalsIfTenantKnown(Set<Long> approvalIds) {
+        if (approvalIds == null || approvalIds.isEmpty()) {
+            return Map.of();
+        }
+        LambdaQueryWrapper<ApprovalRequest> query = new LambdaQueryWrapper<ApprovalRequest>()
+                .in(ApprovalRequest::getId, approvalIds);
+        String tenantId = tenantIdOrNull();
+        if (tenantId != null) {
+            query.eq(ApprovalRequest::getTenantId, tenantId);
+        }
+        return approvalRequestMapper.selectList(query).stream()
+                .collect(Collectors.toMap(ApprovalRequest::getId, a -> a));
+    }
+
+    /**
+     * 台帳の残数。申請判定（{@code lock}）は要員行ロック保持中の FOR UPDATE current read とし、
+     * snapshot の古い残高で超額申請を受けない（#644）。照会は readOnly のためロックしない。
+     * ロック順は要員行 → 申請行 → 台帳行。承認側とは要員行を先頭に共有し、
+     * 要員行を取らない取消承認（申請行 → 台帳行）とも同順のため循環しない。
+     */
+    private int balanceMinutes(Long engineerId, String leaveType, boolean lock) {
+        LambdaQueryWrapper<LeaveLedger> query = new LambdaQueryWrapper<LeaveLedger>()
+                .eq(LeaveLedger::getEngineerId, engineerId)
+                .eq(LeaveLedger::getLeaveType, leaveType)
+                .orderByAsc(LeaveLedger::getId);
+        if (lock) {
+            query.last("FOR UPDATE");
+        }
+        return leaveLedgerMapper.selectList(query)
                 .stream()
                 .mapToInt(row -> "GRANT".equals(row.getLedgerType())
                         ? value(row.getAmountMinutes()) : -value(row.getAmountMinutes()))
@@ -528,6 +637,8 @@ public class LeaveServiceImpl implements LeaveService {
                 .map(LeaveRequest::getApprovalRequestId)
                 .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toSet()));
+        Map<Long, String> cancelStatuses = latestCancelApprovalStatuses(leaves.stream()
+                .map(LeaveRequest::getId).filter(java.util.Objects::nonNull).toList());
         return leaves.stream().sorted(Comparator.comparing(LeaveRequest::getStartDate).reversed())
                 .map(leave -> {
                     LeaveDto dto = new LeaveDto();
@@ -547,6 +658,7 @@ public class LeaveServiceImpl implements LeaveService {
                     ApprovalRequest approval = leave.getApprovalRequestId() == null
                             ? null : approvals.get(leave.getApprovalRequestId());
                     dto.setApprovalStatus(approval == null ? null : approval.getStatus());
+                    dto.setCancelApprovalStatus(cancelStatuses.get(leave.getId()));
                     return dto;
                 }).toList();
     }

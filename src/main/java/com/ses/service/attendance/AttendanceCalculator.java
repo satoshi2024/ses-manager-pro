@@ -145,8 +145,11 @@ public class AttendanceCalculator {
     }
 
     /**
-     * 勤務日の所定分を返す。カレンダー版は解決するが当日の定義行が無い場合は
-     * null（所定なし=休日相当）を返す。カレンダー自体が未解決の場合はfail-closedで拒否する。
+     * 勤務日の所定分を返す。定義済みの休日（所定なし）はnullを返す。
+     * 当日の定義行が無い・区分が不正な場合は、休日と取り違えず勤怠入力と同じ
+     * 「カレンダー定義が未確定」でfail-closedに拒否する（#639。未定義を0分にすると
+     * 平日の休暇申請が「休日に当たる期間のみ」になり、原因も対処も分からなかった）。
+     * カレンダー自体が未解決の場合もfail-closedで拒否する。
      */
     public Integer scheduledMinutesOrNull(LocalDate workDate, Long engineerId, Long legalEntityId,
                                           Long organizationId) {
@@ -155,8 +158,9 @@ public class AttendanceCalculator {
                 .eq(WorkCalendarDay::getCalendarId, calendar.getId())
                 .eq(WorkCalendarDay::getCalendarDate, workDate)
                 .last("LIMIT 1"));
-        if (day == null || day.getDayType() == null || day.getDayType().isBlank()) {
-            return null;
+        if (day == null || day.getDayType() == null || day.getDayType().isBlank()
+                || !List.of("通常", "所定日", "所定休日", "法定休日").contains(day.getDayType())) {
+            throw BusinessException.of(400, "error.attendance.calendarDayUnknown");
         }
         return day.getScheduledMinutes();
     }

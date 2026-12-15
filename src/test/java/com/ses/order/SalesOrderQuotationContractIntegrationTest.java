@@ -232,4 +232,68 @@ class SalesOrderQuotationContractIntegrationTest {
         orderService.applyCancellation(order.getId());
         assertEquals("取消", orderService.getById(order.getId()).getStatus());
     }
+
+    private SalesOrderSaveRequest orderRequest(long customer, Long quotationId) {
+        SalesOrderSaveRequest req = new SalesOrderSaveRequest();
+        req.setLegalEntityId(legalEntityId);
+        req.setCustomerId(customer);
+        req.setQuotationId(quotationId);
+        req.setOrderDate(LocalDate.now());
+        SalesOrderSaveRequest.Line line = new SalesOrderSaveRequest.Line();
+        line.setEngineerId(engineerId);
+        line.setProjectId(projectId);
+        line.setUnitPrice(new BigDecimal("600000"));
+        req.setLines(List.of(line));
+        return req;
+    }
+
+    private long anotherCustomer() {
+        String name = "F2別顧客-" + System.nanoTime();
+        jdbcTemplate.update("INSERT INTO m_customer (tenant_id, legal_entity_id, company_name, trust_level, deleted_flag) VALUES ('default', ?, ?, 'B', 0)", legalEntityId, name);
+        return jdbcTemplate.queryForObject("SELECT id FROM m_customer WHERE company_name = ?", Long.class, name);
+    }
+
+    @Test
+    @DisplayName("#632 使用中の見積は409、注文を削除した見積は作り直せる")
+    void deletedOrderQuotationCanBeReused() {
+        Quotation q = newQuotation("F2作り直し", new BigDecimal("600000"), null, null);
+        SalesOrder first = orderService.createFromRequest(orderRequest(customerId, q.getId()));
+
+        BusinessException duplicate = assertThrows(BusinessException.class,
+                () -> orderService.createFromRequest(orderRequest(customerId, q.getId())));
+        assertEquals(409, duplicate.getCode());
+        assertTrue(duplicate.getMessage().contains("error.order.quotationAlreadyUsed"), duplicate.getMessage());
+
+        orderService.deleteOrder(first.getId());
+        SalesOrder recreated = orderService.createFromRequest(orderRequest(customerId, q.getId()));
+        assertNotEquals(first.getId(), recreated.getId());
+        assertEquals(q.getId(), recreated.getQuotationId());
+
+        // 見積→注文draft経路でも、削除後は同じ見積から作り直せる
+        orderService.deleteOrder(recreated.getId());
+        assertEquals(q.getId(), orderService.createDraftFromQuotation(q.getId()).getQuotationId());
+    }
+
+    @Test
+    @DisplayName("#633 別の顧客の見積を指定した注文の作成・更新を拒否する")
+    void quotationOfAnotherCustomerRejected() {
+        Quotation q = newQuotation("F2別顧客見積", new BigDecimal("600000"), null, null);
+        long other = anotherCustomer();
+
+        BusinessException create = assertThrows(BusinessException.class,
+                () -> orderService.createFromRequest(orderRequest(other, q.getId())));
+        assertTrue(create.getMessage().contains("error.order.quotationCustomerMismatch"), create.getMessage());
+
+        // 見積なしで作った別顧客の注文へ、更新で付け替えることもできない
+        SalesOrder order = orderService.createFromRequest(orderRequest(other, null));
+        BusinessException update = assertThrows(BusinessException.class,
+                () -> orderService.updateFromRequest(order.getId(), orderRequest(other, q.getId())));
+        assertTrue(update.getMessage().contains("error.order.quotationCustomerMismatch"), update.getMessage());
+
+        // 見積紐付けを保持したまま顧客だけ差し替える更新も拒否する（quotationId未送信）
+        SalesOrder own = orderService.createFromRequest(orderRequest(customerId, q.getId()));
+        BusinessException swap = assertThrows(BusinessException.class,
+                () -> orderService.updateFromRequest(own.getId(), orderRequest(other, null)));
+        assertTrue(swap.getMessage().contains("error.order.quotationCustomerMismatch"), swap.getMessage());
+    }
 }

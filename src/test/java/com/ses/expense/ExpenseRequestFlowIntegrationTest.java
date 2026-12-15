@@ -150,14 +150,30 @@ class ExpenseRequestFlowIntegrationTest {
                 cmd(LocalDate.of(2026, 8, 10), "交通費", BigDecimal.ZERO)));
         assertThrows(BusinessException.class, () -> expenseRequestService.createDraft(engineerId,
                 cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("-100"))));
-        // DECIMAL(14,0)上限超過（15桁）は500でなく400の入力エラーにする（#475）
+        // 桁外れの金額は500でなく400の入力エラーにする（#475の物理上限に加え、#640で1件1,000万円まで）
         BusinessException tooLarge = assertThrows(BusinessException.class, () ->
                 expenseRequestService.createDraft(engineerId,
-                        cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("100000000000000"))));
+                        cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("99999999999"))));
         assertEquals(400, tooLarge.getCode());
+        assertEquals("error.expense.amountTooLarge", tooLarge.getMessageKey());
+        assertThrows(BusinessException.class, () -> expenseRequestService.createDraft(engineerId,
+                cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("10000001"))));
         // 上限ちょうどは受け付ける
         assertNotNull(expenseRequestService.createDraft(engineerId,
-                cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("99999999999999"))).id());
+                cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("10000000"))).id());
+        // #640: 未来の経費日は下書きでも拒否し、当日は受け付ける。学習計画の予定費用だけ未来日を許し、
+        // その下書きを本人の申請経路から出すことはできない。
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"));
+        BusinessException future = assertThrows(BusinessException.class, () ->
+                expenseRequestService.createDraft(engineerId,
+                        cmd(today.plusDays(1), "交通費", new BigDecimal("1000"))));
+        assertEquals("error.expense.futureDate", future.getMessageKey());
+        assertNotNull(expenseRequestService.createDraft(engineerId,
+                cmd(today, "交通費", new BigDecimal("1000"))).id());
+        ExpenseRequestService.ExpenseRequestDto planned = expenseRequestService.createPlannedDraft(engineerId,
+                cmd(today.plusMonths(1), "研修費", new BigDecimal("100000")));
+        assertEquals("error.expense.futureDate", assertThrows(BusinessException.class,
+                () -> expenseRequestService.submit(engineerId, planned.id())).getMessageKey());
         // 理由1001文字も400
         BusinessException longReason = assertThrows(BusinessException.class, () ->
                 expenseRequestService.createDraft(engineerId, new ExpenseRequestService.ExpenseDraftCommand(
@@ -330,6 +346,48 @@ class ExpenseRequestFlowIntegrationTest {
         approvalEngineService.approve(applied.approvalRequestId(), approver, "再承認");
         assertEquals("承認済", expenseRequestMapper.selectById(draft.id()).getStatus());
         assertEquals("approved", approvalRequestMapper.selectById(applied.approvalRequestId()).getStatus());
+    }
+
+    @Test
+    void 却下された経費は却下で絞り込め直して再申請できる() {
+        // #645: 却下後も経費の行は申請中のため、一覧が「申請中」のままで編集も再申請もできなかった。
+        long applicant = insertUser("管理者");
+        long approver = insertUser("管理者");
+        long engineerId = createEngineer(null);
+        link(engineerId, applicant);
+        insertRoute(List.of(List.of(approver)));
+        authenticate(applicant, "要員");
+        ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
+                cmd(LocalDate.of(2026, 8, 12), "交通費", new BigDecimal("5400")));
+        ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, draft.id());
+
+        authenticate(approver, "管理者");
+        approvalEngineService.reject(applied.approvalRequestId(), approver, "領収書が不足しています");
+
+        authenticate(applicant, "要員");
+        ExpenseRequestService.ExpenseRequestDto row = expenseRequestService
+                .pageForEngineer(engineerId, "rejected", 1, 100).getRecords().stream()
+                .filter(d -> d.id().equals(draft.id())).findFirst().orElseThrow();
+        assertEquals("rejected", row.approvalStatus());
+        assertFalse(expenseRequestService.pageForEngineer(engineerId, "申請中", 1, 100)
+                .getRecords().stream().anyMatch(d -> d.id().equals(draft.id())));
+        authenticate(applicant, "管理者");
+        assertTrue(expenseRequestService.pageManagement(null, "rejected", 1, 100).getRecords().stream()
+                .anyMatch(d -> d.id().equals(draft.id())));
+        assertFalse(expenseRequestService.pageManagement(null, "申請中", 1, 100).getRecords().stream()
+                .anyMatch(d -> d.id().equals(draft.id())));
+
+        // 編集で下書きへ戻り、古い承認申請との紐付けが切れて新しい承認申請で出し直せる。
+        authenticate(applicant, "要員");
+        ExpenseRequestService.ExpenseRequestDto edited = expenseRequestService.updateDraft(engineerId, draft.id(),
+                cmd(LocalDate.of(2026, 8, 12), "交通費", new BigDecimal("4400")));
+        assertEquals("下書き", edited.status());
+        assertNull(edited.approvalRequestId());
+        ExpenseRequestService.ExpenseRequestDto reapplied = expenseRequestService.submit(engineerId, draft.id());
+        assertEquals("申請中", reapplied.status());
+        assertNotNull(reapplied.approvalRequestId());
+        assertFalse(reapplied.approvalRequestId().equals(applied.approvalRequestId()));
+        assertEquals("in_review", approvalRequestMapper.selectById(reapplied.approvalRequestId()).getStatus());
     }
 
     @Test

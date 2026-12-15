@@ -131,7 +131,11 @@ function renderKPIs(kpi) {
     $('#kpi-revenue').text('¥' + kpi.revenue.toLocaleString());
     updateTrendBadge($('#kpi-revenue-trend'), kpi.revenueTrend);
     
-    $('#kpi-profit-margin').text(kpi.profitMargin + '%');
+    // 原価を見られない利用者には粗利率が null で返る。0%と読める表示にせずカードごと隠す（#626）
+    $('#kpi-profit-margin-card').toggleClass('d-none', kpi.profitMargin == null);
+    if (kpi.profitMargin != null) {
+        $('#kpi-profit-margin').text(kpi.profitMargin + '%');
+    }
     updateTrendBadge($('#kpi-profit-trend'), kpi.profitTrend);
     $('#kpi-unaccepted-sales').text('¥' + (kpi.unacceptedSales || 0).toLocaleString());
     $('#kpi-avg-acceptance-days').text(kpi.avgAcceptanceDays != null ? kpi.avgAcceptanceDays + '日' : '--');
@@ -186,16 +190,15 @@ function renderCharts(chartsData) {
                     borderColor: '#3b82f6',
                     borderWidth: 1,
                     borderRadius: 4
-                },
-                {
+                }
+            ].concat(chartsData.revenue.profit ? [{
                     label: SES.i18n.t('dashboard.chart.profit_label'),
                     data: chartsData.revenue.profit,
                     backgroundColor: 'rgba(32, 201, 151, 0.7)',
                     borderColor: '#20c997',
                     borderWidth: 1,
                     borderRadius: 4
-                }
-            ].concat(chartsData.revenue.forecast ? [{
+                }] : []).concat(chartsData.revenue.forecast ? [{
                     // 売上着地予測（パイプライン加重）: 確定ベースに提案パイプラインを重ねた参考系列
                     type: 'line',
                     label: SES.i18n.t('dashboard.chart.forecast_label', '着地予測'),

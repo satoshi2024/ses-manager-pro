@@ -274,6 +274,8 @@ class ComposedMessageKeyCoverageTest {
                 jsConstants("privacy-holds.js", "CHOICE_ADD", "CHOICE_ACCEPT"), "privacy-holds.js の CHOICE_ADD / CHOICE_ACCEPT"));
         // #385: データの種類の表示名（catalog の全件は PrivacyDataElementLabelTest が4言語で固定する。
         // 未知の種類は「名称未登録」へfallbackし、内部コードは小さく併記する）
+        // 値そのものではなく「名称未登録」の文言へ倒すため、その式を台帳に書く（基線既存: fallback 扱いのままで、
+        // 台帳の件数が合った途端に値以外の fallback として落ちていた）。
         registry.put("privacy-holds.js|privacyDataElement.", Entry.fallbackTo(
                 "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#385）",
                 "t('privacyDataElement.unknown')"));
@@ -303,18 +305,38 @@ class ComposedMessageKeyCoverageTest {
         registry.put("lifecycle.js|lifecycle.evidenceType.", Entry.domain(lifecycleEvidenceTypes(),
                 "LifecycleTemplateServiceImpl.EVIDENCE_TYPES（テンプレートの保存で許す証跡種別。タスクはテンプレートから写す。"
                         + "RB-POSTLAUNCH B-1）"));
-        // #531: 承認ルート画面の申請種別の表示名。種別はadapterの登録で増えるため、未定義の種別はコードそのものへfallbackする
-        // （全種別のkeyが4言語にあることは ApprovalNotificationServiceTest で固定する）
-        // #569/#571: BP会社の区分・状態・法適用・口座種別・承認状態の表示名（未知の値は各関数のmap外として別文言へ倒す）
+        registry.put("user-security.js|user.security.purposeName.", Entry.domain(
+                enumNames(com.ses.service.security.UserActivationPurpose.values()), "UserActivationPurpose（state.activations）"));
+        // 基線既存の台帳漏れ（PR #663 本次起因ではない）: 上の purposeName は画面側の改名に台帳が追随しておらず、
+        // 次の6箇所は台帳へ未登録だった。値域はいずれも正本から読む（文言は4言語とも既に揃っていた）。
+        registry.put("accounting-integration.js|accounting.jobStatus.", Entry.domainWith(
+                jsObjectKeys("accounting-integration.js", "", "JOB_STATUS_LABELS"),
+                "accounting-integration.js の JOB_STATUS_LABELS（連携ジョブの状態とイベントの INIT。表に無い状態は"
+                        + "第2引数で状態コードそのものへfallbackする）",
+                "JOB_STATUS_LABELS[code] || code"));
+        registry.put("accounting-integration.js|accounting.reconcileCategory.", Entry.domain(
+                javaCallArguments("com/ses/service/accounting/impl/AccountingReconciliationServiceImpl.java", "category"),
+                "AccountingReconciliationServiceImpl が照合結果へ書く category（未知の種別はコードそのものへfallbackする）"));
+        registry.put("attendance-management.js|attendance.sync.provider.", Entry.domainWith(
+                configEnumValues("attendance.sync.provider"),
+                "SystemConfigServiceImpl の attendance.sync.provider の許可値（AttendanceProvider の source。"
+                        + "未設定時は空文字へfallbackする）",
+                "status.provider || ''"));
+        // BP会社の3箇所は画面の表にある値だけを連結する（表に無い値は連結せず値そのもの・未確認を出す）ため、表自体が値域の正本。
         registry.put("bp-company.js|bpCompany.compliance.", Entry.domainWith(
-                Set.of("FREELANCE_ACT", "SUBCOMMITTEE_ACT", "EXEMPT"),
-                "bpComplianceLabel の known（#313）", "entry[1]"));
+                jsObjectKeys("bp-company.js", "function bpComplianceLabel", "known"),
+                "bp-company.js の bpComplianceLabel の known（法適用判定。第2引数は表の日本語名）", "entry[1]"));
         registry.put("bp-company.js|bpCompany.entityType.", Entry.domainWith(
-                Set.of("CORPORATE", "INDIVIDUAL", "FREELANCE", "PROVISIONAL"),
-                "bpEntityTypeLabel の map", "map[type]"));
+                jsObjectKeys("bp-company.js", "function bpEntityTypeLabel", "map"),
+                "bp-company.js の bpEntityTypeLabel の map（BpCompanySaveDto の entityType の許可値。第2引数は表の日本語名）",
+                "map[type]"));
         registry.put("bp-company.js|bpCompany.status.", Entry.domainWith(
-                Set.of("ACTIVE", "INACTIVE", "SUSPENDED", "DRAFT", "CLOSED"),
-                "bpStatusLabel の map", "map[status]"));
+                jsObjectKeys("bp-company.js", "function bpStatusLabel", "map"),
+                "bp-company.js の bpStatusLabel の map（表に無い状態は連結せず状態コードを出す。第2引数は表の日本語名）",
+                "map[status]"));
+        // #569: BP会社の口座種別・承認状態、#531: 承認ルートの申請種別（未定義はコードへfallback、
+        // 全種別のkeyは ApprovalNotificationServiceTest が4言語で固定）、#536: ポータル管理のアクセスログ。
+        // BP会社の区分・状態・法適用、勤怠同期provider、purposeName は上の正本読みの登録と重なるため1件に寄せた。
         registry.put("bp-company.js|bpCompany.bankAccount.type.", Entry.domainWith(
                 Set.of("ORDINARY", "CURRENT"),
                 "bpBankAccountTypeLabel の map（#569）", "map[accountType]"));
@@ -334,11 +356,6 @@ class ComposedMessageKeyCoverageTest {
                 "portal APIのaudit対象種別（#536）"));
         registry.put("portal-admin.js|portalAdmin.logs.orgType.", Entry.domain(Set.of("CUSTOMER", "BP"),
                 "PortalAdminServiceImpl.ORG_TYPES（#536）"));
-        registry.put("user-security.js|user.security.purposeName.", Entry.domain(
-                enumNames(com.ses.service.security.UserActivationPurpose.values()), "UserActivationPurpose（state.activations）"));
-        // 勤怠同期の連携先の表示名。値は同期statusのprovider（mock／freee）で、未知の値は値そのものへfallbackする
-        registry.put("attendance-management.js|attendance.sync.provider.", Entry.domainWith(
-                Set.of("mock", "freee"), "勤怠同期statusのprovider（mock／freee）", "status.provider || ''"));
         // 機能の開放の画面（feature-enablement-console FE-A10。段階 A〜D の整合で台帳に足した）
         String fe = "feature-enablement.js|featureEnablement.";
         registry.put(fe + "closeWarning.", Entry.domainWith(
@@ -404,12 +421,7 @@ class ComposedMessageKeyCoverageTest {
                 "INVOICE", "BP_PAYMENT", "EXPENSE", "EXPENSE_REQUEST", "DEPOSIT", "BANK_DEPOSIT"),
                 "accounting-integration.js の TARGET_TYPE_LABELS",
                 "TARGET_TYPE_LABELS[targetType] || targetType"));
-        registry.put("accounting-integration.js|accounting.jobStatus.", Entry.domainWith(Set.of(
-                "PENDING", "RUNNING", "RETRYABLE", "SUCCEEDED", "FAILED", "CANCELLED", "INIT"),
-                "連携ジョブ状態", "JOB_STATUS_LABELS[code] || code"));
-        registry.put("accounting-integration.js|accounting.reconcileCategory.", Entry.domain(Set.of(
-                "SALES", "PURCHASE", "EXPENSE", "PAYMENT", "EXTERNAL_DEAL", "EXTERNAL_FETCH_ERROR"),
-                "月次照合の種別"));
+        // ジョブ状態と照合種別は上の正本読み（JOB_STATUS_LABELS／照合サービスの category）の登録が正本。
 
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";
@@ -829,6 +841,50 @@ class ComposedMessageKeyCoverageTest {
         Matcher matcher = Pattern.compile("(?:const|let|var)\\s+" + name + "\\s*=\\s*\\[([^\\]]*)\\]").matcher(code);
         assertThat(matcher.find()).as(file + " の " + name).isTrue();
         return quoted(matcher.group(1), '\'');
+    }
+
+    /** Java source の {@code .method("VALUE")} の値。 */
+    private static Set<String> javaCallArguments(String source, String method) throws IOException {
+        String code = Files.readString(MAIN_JAVA.resolve(source), StandardCharsets.UTF_8);
+        Set<String> values = new TreeSet<>();
+        Matcher matcher = Pattern.compile("\\." + method + "\\(\"([^\"]+)\"\\)").matcher(code);
+        while (matcher.find()) {
+            values.add(matcher.group(1));
+        }
+        assertThat(values).as(source + " の " + method + " の値").isNotEmpty();
+        return values;
+    }
+
+    /** {@code SystemConfigServiceImpl} の SCHEMAS でキーに許す列挙値。 */
+    private static Set<String> configEnumValues(String key) throws IOException {
+        String code = Files.readString(MAIN_JAVA.resolve("com/ses/service/impl/SystemConfigServiceImpl.java"),
+                StandardCharsets.UTF_8);
+        Matcher matcher = Pattern.compile("SCHEMAS\\.put\\(\"" + Pattern.quote(key)
+                + "\", ConfigSchema\\.enumOf\\(([^)]*)\\)\\)").matcher(code);
+        assertThat(matcher.find()).as("SCHEMAS の " + key).isTrue();
+        return quoted(matcher.group(1), '"');
+    }
+
+    /**
+     * JS の {@code const NAME = { KEY: ..., ... };} のキー。同じ名前の表が複数ある file では
+     * {@code marker}（関数宣言など）より後ろの最初の表を読む。
+     */
+    private static Set<String> jsObjectKeys(String file, String marker, String name) throws IOException {
+        String code = Files.readString(MODULES.resolve(file), StandardCharsets.UTF_8);
+        int from = marker.isEmpty() ? 0 : code.indexOf(marker);
+        assertThat(from).as(file + " の " + marker).isGreaterThanOrEqualTo(0);
+        Matcher matcher = Pattern.compile("(?:const|let|var)\\s+" + name + "\\s*=\\s*\\{")
+                .matcher(code.substring(from));
+        assertThat(matcher.find()).as(file + " の " + name).isTrue();
+        int open = from + matcher.end() - 1;
+        String body = code.substring(open + 1, matchingParen(code, open));
+        Set<String> keys = new TreeSet<>();
+        Matcher key = Pattern.compile("(?m)^\\s*([A-Za-z_$][\\w$]*)\\s*:").matcher(body);
+        while (key.find()) {
+            keys.add(key.group(1));
+        }
+        assertThat(keys).as(file + " の " + name + " のキー").isNotEmpty();
+        return keys;
     }
 
     /** JS の {@code var NAME = 'VALUE';} の値。 */

@@ -29,6 +29,11 @@ public class ContractDetailDto {
     private String acceptanceExemptionReason;
     private BigDecimal sellingPrice;
     private BigDecimal costPrice;
+    // 原価閲覧権限（contract.cost.view）の有無。編集画面は原価欄の表示をこれで決める:
+    // 原価の有無で決めると、権限があっても原価が未登録（null）の契約で欄が隠れ、
+    // サーバが必須として400を返すのに入力できない（PR #663 review）。原価そのものは
+    // 権限が無ければ null のままなので、この項目で金額は漏れない。
+    private boolean canViewCost;
     // #283: 編集モーダルが再表示・再送信する項目。欠けると空欄表示→次保存で
     // fractionRule が明示 null 送信され消える（ALWAYS 列）。quotationId は見積リンク用。
     private Long costCenterId;

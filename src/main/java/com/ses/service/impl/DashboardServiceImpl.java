@@ -72,6 +72,9 @@ public class DashboardServiceImpl implements DashboardService {
     /** 未検収KPI（R4.3）。テストスライス互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.AcceptanceMapper acceptanceMapper;
+    /** 原価閲覧（#626）。テストスライス互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.AuthorizationService authorizationService;
     /** 当月稼働率は将来稼働率予測(FR-07)と同一の共通集計基準サービスで算出する(Requirement 1.3)。 */
     private final UtilizationCalcService utilizationCalcService;
     private final Clock clock;
@@ -101,6 +104,12 @@ public class DashboardServiceImpl implements DashboardService {
     private DashboardSummaryDto getSummaryAt(Integer year, LocalDate asOf, Long legalEntityId,
                                               EffectiveScopeSnapshot scopeSnapshot) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        // 粗利は売上と合わせると原価が復元できる。契約一覧で原価を伏せる利用者へは
+        // 集計の粗利・粗利率・粗利前月比も返さない（#626）。明示scopeの呼出（scopeSnapshot）は
+        // 呼出側が権限を判定する経路のため、閲覧者の認可では伏せない。
+        boolean costVisible = scopeSnapshot != null
+                || com.ses.service.security.ContractCostVisibility
+                        .canViewCurrentAggregate(authorizationService);
         // 1. Calculate Charts (Dynamic) and prepare for KPIs
         List<YearMonth> targetMonths = (year != null)
                 ? buildFiscalYearMonths(year)
@@ -165,7 +174,7 @@ public class DashboardServiceImpl implements DashboardService {
         DashboardSummaryDto.RevenueChartDto revenueChart = DashboardSummaryDto.RevenueChartDto.builder()
                 .labels(monthLabels)
                 .sales(salesData)
-                .profit(profitData)
+                .profit(costVisible ? profitData : null)
                 .isActual(isActualData)
                 .build();
 
@@ -382,13 +391,13 @@ public class DashboardServiceImpl implements DashboardService {
                 .benchCount((int) benchCount)
                 .revenue(totalRevenue)
                 .revenueTrend(revenueTrend)
-                .profitMargin(Math.round(profitMargin * 10.0) / 10.0)
-                .profitTrend(profitTrend)
+                .profitTrend(costVisible ? profitTrend : null)
                 .scopeType(scopeType)
                 .scopeDisplayName(scopeDisplayName)
                 .unacceptedSales(unacceptedSales)
                 .avgAcceptanceDays(Math.round(avgAcceptanceDays * 10.0) / 10.0)
                 .build();
+        kpi.setProfitMargin(costVisible ? Math.round(profitMargin * 10.0) / 10.0 : null);
 
         DashboardSummaryDto.StatusChartDto statusChart = DashboardSummaryDto.StatusChartDto.builder()
                 .labels(Arrays.asList("稼動中", "Bench", "退場予定", "提案中"))

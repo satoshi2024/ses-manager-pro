@@ -60,6 +60,12 @@ public class AiConfig {
     private String apiUrl;
 
     /**
+     * OpenAI互換providerの許可ホスト（{@code ai.allowed-host}、完全一致）。
+     * {@code ai.api-url} から導出しない: URLと独立に明示され、一致しない場合は送信しない（fail-closed、#657）。
+     */
+    private String allowedHost;
+
+    /**
      * 使用するAIモデル名
      */
     private String model;
@@ -75,6 +81,15 @@ public class AiConfig {
      */
     private boolean externalSendEnabled = false;
 
+    /**
+     * 通常のAI機能（チャット・マッチング・提案文・取込解析）の外部送信許可
+     * （{@code ai.ordinary-external-send.*}、#657）。NF08 経営Copilotの
+     * {@link #externalSendEnabled}（{@code ai.external-send-enabled}）とは別の設定であり、
+     * どちらか一方を有効にしても他方は開かない。既定は全て無効で、
+     * {@code enabled} と用途ごとの許可がそろった場合だけ外部providerへ送信する。
+     */
+    private OrdinaryExternalSend ordinaryExternalSend = new OrdinaryExternalSend();
+
     /** {@link #externalSendCostLedger} の値: DBの永続費用ledger（本番で唯一許可する方式）。 */
     public static final String COST_LEDGER_PERSISTENT = "persistent";
     /** {@link #externalSendCostLedger} の値: プロセス内の計数（test/local専用。再起動で0に戻る）。 */
@@ -86,6 +101,29 @@ public class AiConfig {
      * 起動を拒否する（B2c-2でgatewayを永続ledgerへ接続した後も {@code memory} は拒否のまま）。
      */
     private String externalSendCostLedger = COST_LEDGER_PERSISTENT;
+
+    /**
+     * 通常機能の外部送信許可（#657）。用途ごとに分けるのは、取込解析は原文に個人情報を
+     * 含むためである。チャット等の許可で取込解析は開かず、逆も同じ。
+     * 学習候補（LEARNING_CANDIDATE）と経営Copilotはこの設定の対象外（許可項目を持たない）。
+     */
+    @Data
+    public static class OrdinaryExternalSend {
+        /** 通常機能の外部送信そのものの明示有効化。用途許可だけでは送信しない。 */
+        private boolean enabled = false;
+        /** チャット（CHAT）。構造化fieldのallow-listと自由文の連絡先の伏せ字を通す。自由文中の氏名・会社名は確実には除去できない。 */
+        private boolean chat = false;
+        /** マッチング（MATCHING）。同上。 */
+        private boolean matching = false;
+        /** 提案文（PROPOSAL_DRAFT）。同上。 */
+        private boolean proposalDraft = false;
+        /** スキルシート取込解析（INGEST_RESUME）。原文に個人情報を含む。 */
+        private boolean ingestResume = false;
+        /** 案件メール取込解析（INGEST_PROJECT）。原文に個人情報を含み得る。 */
+        private boolean ingestProject = false;
+        /** 要員空き取込解析（INGEST_BP_AVAILABILITY）。原文に個人情報を含み得る。 */
+        private boolean ingestBpAvailability = false;
+    }
 
     /** skill learning candidateのprovider timeout。gapのrule計算を待たせない。 */
     private long learningCandidateTimeoutMs = 2000;

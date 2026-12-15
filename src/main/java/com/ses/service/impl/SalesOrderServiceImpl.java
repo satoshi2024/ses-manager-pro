@@ -179,6 +179,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         }
         dataScopeService.assertAllowedCustomer(request.getCustomerId());
         validateRequest(request);
+        assertQuotationUsable(request.getCustomerId(), request.getQuotationId(), null);
         SalesOrder order = new SalesOrder();
         order.setCustomerId(request.getCustomerId());
         order.setContactId(request.getContactId());
@@ -191,7 +192,15 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         order.setStatus(StatusConstants.ORDER_DRAFT);
         // 下書きの間は支払条件snapshotに編集値を保持（受領確認で固定）。未入力はNULL=未確定。
         order.setPaymentTermsSnapshot(trimToNull(request.getPaymentTerms()));
-        insertWithNoRetry(order);
+        try {
+            insertWithNoRetry(order);
+        } catch (DuplicateKeyException e) {
+            // 事前確認とINSERTの間に同じ見積の注文が入った場合も500にせず409で返す（#632）。
+            if (order.getQuotationId() != null && findByQuotationId(order.getQuotationId()) != null) {
+                throw BusinessException.of(409, "error.order.quotationAlreadyUsed");
+            }
+            throw e;
+        }
         insertLines(order.getId(), request.getLines());
         return order;
     }
@@ -208,18 +217,31 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             dataScopeService.assertAllowedCustomer(request.getCustomerId());
         }
         validateRequest(request);
-        order.setCustomerId(request.getCustomerId() != null ? request.getCustomerId() : order.getCustomerId());
+        // quotationId 未送信（null）は既存の見積紐付けを保持する（updateById の not_null 戦略でも消えない）。
+        // 保持する場合も、顧客だけ差し替えて別顧客の見積が残らないよう実効値の組み合わせで検証する（#633）。
+        Long effectiveCustomerId = request.getCustomerId() != null ? request.getCustomerId() : order.getCustomerId();
+        Long effectiveQuotationId = request.getQuotationId() != null ? request.getQuotationId() : order.getQuotationId();
+        assertQuotationUsable(effectiveCustomerId, effectiveQuotationId, order.getId());
+        order.setCustomerId(effectiveCustomerId);
         // 任意項目は明示送信された場合だけ上書きする（未送信の部分更新で黙って消さない。明示 null は NULL 保存）。
         java.util.Set<String> present = request.getPresentAlwaysFields();
         if (present.contains("contactId")) order.setContactId(request.getContactId());
-        order.setQuotationId(request.getQuotationId());
+        order.setQuotationId(effectiveQuotationId);
         order.setLegalEntityId(request.getLegalEntityId());
         if (present.contains("customerPoNo")) order.setCustomerPoNo(normalizePo(request.getCustomerPoNo()));
         order.setOrderDate(request.getOrderDate());
         if (present.contains("startDate")) order.setStartDate(request.getStartDate());
         if (present.contains("endDate")) order.setEndDate(request.getEndDate());
         if (present.contains("paymentTerms")) order.setPaymentTermsSnapshot(trimToNull(request.getPaymentTerms()));
-        this.baseMapper.updateById(order);
+        try {
+            this.baseMapper.updateById(order);
+        } catch (DuplicateKeyException e) {
+            SalesOrder other = order.getQuotationId() == null ? null : findByQuotationId(order.getQuotationId());
+            if (other != null && !Objects.equals(other.getId(), order.getId())) {
+                throw BusinessException.of(409, "error.order.quotationAlreadyUsed");
+            }
+            throw e;
+        }
         // 下書き差替は物理削除→再作成（論理削除だと (order_id, line_no) UNIQUEと衝突する）
         lineMapper.deletePhysicalByOrderId(order.getId());
         insertLines(order.getId(), request.getLines());
@@ -357,6 +379,8 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         if (quotation.getEngineerId() == null) {
             throw BusinessException.of(400, "error.order.quotationEngineerRequired");
         }
+        // 削除済み注文が uk_sales_order_quotation を塞いでいれば空ける（#632。見積行ロック内）。
+        this.baseMapper.clearQuotationIdOfDeletedOrders(quotationId);
         SalesOrder order = new SalesOrder();
         order.setCustomerId(quotation.getCustomerId());
         order.setQuotationId(quotation.getId());
@@ -496,6 +520,33 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             }
         }
         throw BusinessException.of("error.order.numberGenerateFailed");
+    }
+
+    /**
+     * 注文へ紐付ける見積の検証（#632 / #633）。見積行をロックして作成・更新を直列化し、
+     * 見積の顧客と注文の顧客が一致すること、有効な別の注文が同じ見積を使っていないことを確かめる。
+     * 論理削除済み注文だけが見積を保持している場合は、その紐付けを外して使い直せるようにする。
+     */
+    private void assertQuotationUsable(Long customerId, Long quotationId, Long excludeOrderId) {
+        if (quotationId == null) {
+            return;
+        }
+        Quotation quotation = quotationMapper.selectByIdForUpdate(quotationId);
+        if (quotation == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        // scope外顧客の見積の存在・顧客を漏らさない。
+        dataScopeService.assertAllowedCustomer(quotation.getCustomerId());
+        if (!Objects.equals(customerId, quotation.getCustomerId())) {
+            throw BusinessException.of(400, "error.order.quotationCustomerMismatch");
+        }
+        SalesOrder existing = findByQuotationId(quotationId);
+        if (existing != null && !Objects.equals(existing.getId(), excludeOrderId)) {
+            throw BusinessException.of(409, "error.order.quotationAlreadyUsed");
+        }
+        if (existing == null) {
+            this.baseMapper.clearQuotationIdOfDeletedOrders(quotationId);
+        }
     }
 
     private SalesOrder findByQuotationId(Long quotationId) {

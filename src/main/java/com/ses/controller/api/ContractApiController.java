@@ -140,6 +140,7 @@ public class ContractApiController {
     private ContractDetailDto toDetailDto(Contract c, boolean canViewCost) {
         ContractDetailDto dto = new ContractDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(c, dto);
+        dto.setCanViewCost(canViewCost);
         if (!canViewCost) dto.setCostPrice(null);
         return dto;
     }
@@ -159,12 +160,18 @@ public class ContractApiController {
     }
 
     @PostMapping
-    public ApiResult<com.ses.dto.contract.ContractSaveResultDto> create(@Valid @RequestBody com.ses.dto.contract.ContractSaveDto dto) {
+    public ApiResult<com.ses.dto.contract.ContractSaveResultDto> create(@Valid @RequestBody com.ses.dto.contract.ContractSaveDto dto,
+            org.springframework.security.core.Authentication authentication) {
+        // 新規登録には保つべき旧値が無いため、権限によらず原価を必須にする（#636）。
+        if (dto.getCostPrice() == null) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.contract.costPriceRequired");
+        }
         assertReferencedAllowed(dto);
         Contract contract = new Contract();
         org.springframework.beans.BeanUtils.copyProperties(dto, contract);
         java.util.List<com.ses.dto.compliance.ComplianceFinding> findings = contractService.saveWithBusinessRules(contract);
-        return buildSaveResult(contract, findings);
+        return buildSaveResult(contract, findings,
+                authorizationService.isAllowed(authentication, "contract.cost.view"));
     }
 
     /**
@@ -178,19 +185,29 @@ public class ContractApiController {
     public ApiResult<com.ses.dto.contract.ContractSaveResultDto> update(
             @PathVariable Long id,
             @Validated(com.ses.dto.contract.ContractSaveDto.Update.class)
-            @RequestBody com.ses.dto.contract.ContractSaveDto dto) {
+            @RequestBody com.ses.dto.contract.ContractSaveDto dto,
+            org.springframework.security.core.Authentication authentication) {
         assertContractVisible(id);
         assertReferencedAllowed(dto);
+        boolean canViewCost = authorizationService.isAllowed(authentication, "contract.cost.view");
+        if (canViewCost && dto.getCostPrice() == null) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.contract.costPriceRequired");
+        }
         Contract contract = new Contract();
         org.springframework.beans.BeanUtils.copyProperties(dto, contract);
         contract.setId(id);
+        if (!canViewCost) {
+            // 原価を見られない利用者が送った値は無視する（#636）。nullにすると
+            // サービスが行ロック後の旧値で補完するため、期間や担当だけの編集で原価が壊れない。
+            contract.setCostPrice(null);
+        }
         // 状態は専用 API の状態機械を経由させる。通常更新 payload に含まれていても無視し、
         // 準備中→稼動中などの遷移検証を迂回できないようにする。
         contract.setStatus(null);
         // CON-01: JSON 未出現の ALWAYS 列は old から補完。明示 null のみクリア可。
         java.util.List<com.ses.dto.compliance.ComplianceFinding> findings =
                 contractService.updateWithBusinessRules(contract, dto.getPresentAlwaysFields());
-        return buildSaveResult(contract, findings);
+        return buildSaveResult(contract, findings, canViewCost);
     }
 
     /**
@@ -198,8 +215,10 @@ public class ContractApiController {
      * 警告はどちらもブロックせず、message に結合したうえで data にも構造化して返す（画面の警告バナー用）。
      */
     private ApiResult<com.ses.dto.contract.ContractSaveResultDto> buildSaveResult(
-            Contract contract, java.util.List<com.ses.dto.compliance.ComplianceFinding> findings) {
-        boolean negativeProfit = contract.getSellingPrice() != null && contract.getCostPrice() != null
+            Contract contract, java.util.List<com.ses.dto.compliance.ComplianceFinding> findings,
+            boolean canViewCost) {
+        // 粗利逆転の有無も原価の情報のため、閲覧権限が無ければ出さない（#626・#636）。
+        boolean negativeProfit = canViewCost && contract.getSellingPrice() != null && contract.getCostPrice() != null
                 && contract.getSellingPrice().compareTo(contract.getCostPrice()) < 0;
 
         com.ses.dto.contract.ContractSaveResultDto result = new com.ses.dto.contract.ContractSaveResultDto();
@@ -282,14 +301,28 @@ public class ContractApiController {
     // ===== 単価改定履歴（contract-price-history / P6） =====
 
     @GetMapping("/{id}/price-revisions")
-    public ApiResult<?> priceRevisions(@PathVariable Long id) {
+    public ApiResult<?> priceRevisions(@PathVariable Long id,
+            org.springframework.security.core.Authentication authentication) {
         assertContractVisible(id);
-        return ApiResult.success(contractService.priceHistory(id));
+        var history = contractService.priceHistory(id);
+        if (!authorizationService.isAllowed(authentication, "contract.cost.view")) {
+            history.forEach(row -> row.setCostPrice(null));
+        }
+        return ApiResult.success(history);
+    }
+
+    /** 単価改定は原価そのものを書き換えるため、原価を見られない利用者には実行させない（#636）。 */
+    private void assertCanRevisePrice(org.springframework.security.core.Authentication authentication) {
+        if (!authorizationService.isAllowed(authentication, "contract.cost.view")) {
+            throw com.ses.common.exception.BusinessException.of(403, "error.contract.costViewDenied");
+        }
     }
 
     @PostMapping("/{id}/price-revisions")
-    public ApiResult<?> revisePrice(@PathVariable Long id, @RequestBody PriceRevisionRequest req) {
+    public ApiResult<?> revisePrice(@PathVariable Long id, @RequestBody PriceRevisionRequest req,
+            org.springframework.security.core.Authentication authentication) {
         assertContractVisible(id);
+        assertCanRevisePrice(authentication);
         java.util.Map<String, Object> command = new java.util.LinkedHashMap<>();
         command.put("operation", "revisePrice"); command.put("applyFromMonth", req.getApplyFromMonth());
         command.put("sellingPrice", req.getSellingPrice()); command.put("costPrice", req.getCostPrice()); command.put("reason", req.getReason());
@@ -297,8 +330,10 @@ public class ContractApiController {
     }
 
     @DeleteMapping("/{id}/price-revisions/{month}")
-    public ApiResult<?> deletePriceRevision(@PathVariable Long id, @PathVariable String month) {
+    public ApiResult<?> deletePriceRevision(@PathVariable Long id, @PathVariable String month,
+            org.springframework.security.core.Authentication authentication) {
         assertContractVisible(id);
+        assertCanRevisePrice(authentication);
         contractService.deleteFuturePriceRevision(id, month);
         return ApiResult.success(null);
     }

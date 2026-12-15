@@ -456,10 +456,27 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
      * 本番起動時にallowlist（HTTPS/ホスト完全一致/443）へ適合するか検証する（送信時と同一規則でfail-closed）。
      */
     private void validateAiApiUrl(List<String> errors) {
-        if (aiConfig == null || !"gemini".equalsIgnoreCase(aiConfig.getProvider())) {
+        if (aiConfig == null) {
             return;
         }
         String apiUrl = aiConfig.getApiUrl();
+        if ("openai-compatible".equalsIgnoreCase(aiConfig.getProvider())) {
+            // #657 既定宛先を持たない。URL・許可ホスト・モデルが揃い、完全一致する場合だけ起動する。
+            if (!StringUtils.hasText(apiUrl) || !StringUtils.hasText(aiConfig.getAllowedHost())
+                    || !StringUtils.hasText(aiConfig.getModel())) {
+                errors.add("ai.provider=openai-compatible では ai.api-url / ai.allowed-host / ai.model が必要です");
+                return;
+            }
+            try {
+                outboundUrlGuard.validateExactHostHttpsUrl(apiUrl.strip(), Set.of(aiConfig.getAllowedHost().strip()));
+            } catch (OutboundUrlException e) {
+                errors.add("ai.api-urlは ai.allowed-host と完全一致するHTTPSエンドポイントでなければなりません: " + e.getMessage());
+            }
+            return;
+        }
+        if (!"gemini".equalsIgnoreCase(aiConfig.getProvider())) {
+            return;
+        }
         if (!StringUtils.hasText(apiUrl)) {
             // 未指定なら既定のGeminiエンドポイントを使うため検証不要。
             return;

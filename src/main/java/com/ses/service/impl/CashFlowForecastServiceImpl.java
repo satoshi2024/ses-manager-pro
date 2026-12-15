@@ -48,6 +48,13 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
     private final MonthlyRevenueCalcService monthlyRevenueCalcService;
     private final Clock clock;
 
+    /** 組織scope ∩ DataScope（#625）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
     @Override
     public CashFlowForecastDto forecast(YearMonth from, int months, BigDecimal openingBalance) {
         return forecast(from == null ? serverMonth() : from, months, openingBalance, null);
@@ -74,6 +81,11 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
     private CashFlowForecastDto forecastInternal(YearMonth from, int months, BigDecimal openingBalance,
                                                   com.ses.service.billing.CashFlowForecastScope scope,
                                                   com.ses.service.ai.copilot.CopilotExecutionContext context) {
+        // 明示scope（report・Copilot）が無い画面経路は、現在の閲覧者のscopeをここで解決する（#625）。
+        // 認証の無いバッチ（資金ショート警告）はscopeが効かず従来どおり全社で計算する。
+        if (scope == null && context == null) {
+            scope = resolveCurrentUserScope();
+        }
         boolean scoped = scope != null && !scope.companyWide();
         if (scoped) {
             // manager向けreportへ全社の期首残高・固定費・閾値を混ぜない。
@@ -354,6 +366,42 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
             return BigDecimal.ZERO;
         }
         return gross.multiply(rate).divide(BigDecimal.valueOf(100), 0, RoundingMode.DOWN);
+    }
+
+    /**
+     * 現在の閲覧者の実効母集団を、report経路と同じ {@link com.ses.service.billing.CashFlowForecastScope} へ写す。
+     * scopeが効いていなければ {@code null}（全社）。請求書は組織scopeでは組織導出ID、
+     * 営業DataScopeだけの場合は担当顧客の請求書（一覧と同じ顧客条件）を使う。
+     */
+    private com.ses.service.billing.CashFlowForecastScope resolveCurrentUserScope() {
+        if (!com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService)) {
+            return null;
+        }
+        java.time.LocalDate asOf = java.time.LocalDate.ofInstant(
+                (clock == null ? Clock.system(ZoneId.of("Asia/Tokyo")) : clock).instant(),
+                ZoneId.of("Asia/Tokyo"));
+        java.util.Set<Long> contractIds = com.ses.service.security.EffectiveScopeIds.contractIds(
+                dataScopeService, organizationScopeService, asOf);
+        java.util.Set<Long> engineerIds = com.ses.service.security.EffectiveScopeIds.engineerIds(
+                dataScopeService, organizationScopeService, asOf);
+        List<Long> invoiceIds;
+        List<Long> organizationIds = List.of();
+        List<Long> directUserIds = List.of();
+        if (com.ses.service.security.EffectiveScopeIds.isOrganizationScoped(organizationScopeService)) {
+            invoiceIds = new ArrayList<>(organizationScopeService.allowedInvoiceIds(asOf));
+            organizationIds = new ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf));
+            directUserIds = new ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf));
+        } else {
+            java.util.Set<Long> customerIds = dataScopeService.allowedCustomerIds(asOf);
+            invoiceIds = customerIds == null || customerIds.isEmpty() ? List.of()
+                    : invoiceMapper.selectList(new LambdaQueryWrapper<Invoice>()
+                            .select(Invoice::getId).in(Invoice::getCustomerId, customerIds))
+                            .stream().map(Invoice::getId).toList();
+        }
+        return new com.ses.service.billing.CashFlowForecastScope(false, invoiceIds,
+                contractIds == null ? List.of() : new ArrayList<>(contractIds),
+                engineerIds == null ? List.of() : new ArrayList<>(engineerIds),
+                organizationIds, directUserIds, asOf);
     }
 
     private List<Long> nullIfEmpty(List<Long> values) {

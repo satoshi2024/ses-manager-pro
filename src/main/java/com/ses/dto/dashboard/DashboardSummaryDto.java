@@ -32,7 +32,8 @@ public class DashboardSummaryDto {
         private int benchCount;
         private long revenue;
         private String revenueTrend;
-        private double profitMargin;
+        /** 粗利率。原価を見られない利用者には null（#626。0だと「粗利が無い」と読める）。 */
+        private Double profitMargin;
         private String profitTrend;
         private String scopeType;
         private String scopeDisplayName;
@@ -40,6 +41,14 @@ public class DashboardSummaryDto {
         private long unacceptedSales;
         /** 検収平均日数（提出→検収、日単位。R4.3）。 */
         private double avgAcceptanceDays;
+
+        public static class KpiDtoBuilder {
+            /** 既存の数値リテラル呼出（int等）互換。nullは setter で入れる。 */
+            public KpiDtoBuilder profitMargin(double profitMargin) {
+                this.profitMargin = profitMargin;
+                return this;
+            }
+        }
     }
 
     @Data
@@ -58,6 +67,7 @@ public class DashboardSummaryDto {
     public static class RevenueChartDto {
         private List<String> labels;
         private List<Long> sales;
+        /** 月別粗利。原価を見られない利用者には null（#626）。 */
         private List<Long> profit;
         private List<Boolean> isActual;
         /** 売上着地予測（無効時 null、有効時は labels と同じ長さ）。 */

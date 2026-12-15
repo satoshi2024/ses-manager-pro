@@ -115,11 +115,19 @@ class ApprovalEngineConflictTest {
     void targetVersion競合ではapplyせず現在値から再申請し金額nullもDB更新対象にする() {
         ApprovalRequest request = service.request(new ApprovalRequestCommand(
                 "quotation.submit", "QUOTATION", 42L, 1L, 10L, null,
-                BigDecimal.valueOf(100), Map.of("old", "snapshot"), Map.of("old", true), null));
+                BigDecimal.valueOf(100), Map.of("old", "snapshot"), Map.of("old", true),
+                "approval-key-627"));
 
-        service.approve(request.getId(), 20L, "承認");
+        // #627: 終了状態の旧行に残った冪等キーを外してから新規申請を作る
+        // （残っていると insert が一意制約に当たって500になる）。
+        verify(requestMapper).clearTerminalIdempotencyKey("approval-key-627", "default");
+
+        // #628: 適用しなかったことを戻り値でも伝え、呼出元が成功として扱わない。
+        assertEquals("conflict", service.approve(request.getId(), 20L, "承認"));
 
         assertEquals("conflict", request.getStatus());
+        // #627: 競合への遷移でも冪等キーを外し、同じ操作の新規申請を塞がない。
+        assertNull(request.getIdempotencyKey());
         verify(adapter, never()).applyApproved(any());
 
         ApprovalRequest resubmitted = service.resubmit(request.getId(), 10L, null, null, null);
@@ -135,6 +143,11 @@ class ApprovalEngineConflictTest {
         verify(requestMapper, org.mockito.Mockito.atLeast(3)).update(isNull(), captor.capture());
         UpdateWrapper<ApprovalRequest> resubmitUpdate = captor.getAllValues().get(captor.getAllValues().size() - 1);
         assertTrue(resubmitUpdate.getSqlSet().contains("amount_snapshot"));
+        // #627: 競合への遷移（request_no更新の次）も idempotency_key を null で更新する。
+        UpdateWrapper<ApprovalRequest> conflictUpdate = captor.getAllValues().get(1);
+        assertTrue(conflictUpdate.getSqlSet().contains("idempotency_key"),
+                "競合遷移で冪等キーを外すこと: " + conflictUpdate.getSqlSet());
+        assertTrue(conflictUpdate.getParamNameValuePairs().values().stream().anyMatch(value -> value == null));
         assertTrue(resubmitUpdate.getParamNameValuePairs().values().stream().anyMatch(value -> value == null));
     }
 

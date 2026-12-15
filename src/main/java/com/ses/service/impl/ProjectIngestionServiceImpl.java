@@ -78,6 +78,7 @@ public class ProjectIngestionServiceImpl
     private final ObjectProvider<ProjectIngestionService> selfProvider;
     private final CustomerMapper customerMapper;
     private final com.ses.service.security.DataScopeService dataScopeService;
+    private final org.springframework.context.MessageSource messageSource;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -220,7 +221,9 @@ public class ProjectIngestionServiceImpl
                 log.warn("案件メール解析結果の保存が競合しました: id={}, tenantId={}", id, tenantId);
             }
         } catch (BusinessException e) {
-            updateFailed(id, tenantId, parsingVersion, e.getMessage());
+            // keyのまま保存しない（#661。モデル不可はmodel名入りの文言になる）。
+            updateFailed(id, tenantId, parsingVersion,
+                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessage(e, messageSource));
         } catch (Exception e) {
             log.error("案件メール解析失敗（予期しないエラー）: jobId={}", id, e);
             updateFailed(id, tenantId, parsingVersion, "内部エラーが発生しました。");

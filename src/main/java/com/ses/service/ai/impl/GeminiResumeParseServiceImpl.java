@@ -8,12 +8,12 @@ import com.ses.service.ai.AiGatewayRequest;
 import com.ses.service.ai.ResumeParseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Slf4j
 @Service
-@ConditionalOnProperty(name = "ai.provider", havingValue = "gemini")
+// #657 AiExecutionGateway経由でprovider非依存。外部provider（gemini / openai-compatible）で共用する。
+@org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("'gemini'.equalsIgnoreCase('${ai.provider:mock}') || 'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}')")
 @RequiredArgsConstructor
 public class GeminiResumeParseServiceImpl implements ResumeParseService {
 
@@ -27,8 +27,17 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
             不明な値は null、値を捏造しないでください。
             和暦/西暦の期間は YYYY-MM-DD 形式に変換してください。
             スキル名は正式名（例: React, AWS, Java）で列挙してください。
+            経歴（careers）は経歴表の1行を1件とし、全ての行を出してください。各件に次を入れてください:
+            periodFrom / periodTo（期間。YYYY-MM-DD。年月のみの場合は、開始 periodFrom はその月の1日、
+            終了 periodTo はその月の末日とする。例: 2026/11終了は2026-11-30、2024/02終了は2024-02-29
+            （うるう年）、2025/02終了は2025-02-28。終了を1日にすると稼働月数が1か月短くなる。
+            「現在」「至現在」等で終了が無ければ periodTo は null）、projectName（案件名）、
+            clientIndustry（業界）、role（役割）、
+            techStack（使用技術・環境の列の内容をカンマ区切りで）、description（業務内容）、
+            teamSize（チーム人数。整数）。原本にある期間・技術・内容を空にしないでください。
+            原本に無い項目だけ null にしてください。
             希望単価は必ず円単位の整数で入力してください（70万円=700000）。
-            {"engineer":{"fullName":"氏名","fullNameKana":"フリガナ","gender":"男性 or 女性 or null","birthDate":"YYYY-MM-DD or null","nationality":"国籍 or null","nearestStation":"最寄り駅 or null","prefecture":"都道府県 or null","railwayCompany":"鉄道会社 or null","experienceYears":0,"japaneseLevel":null,"expectedUnitPrice":null,"resumeSummary":null},"skills":[{"name":"Java","proficiency":"上級","experienceYears":5}],"careers":[],"warnings":[]}
+            {"engineer":{"fullName":"氏名","fullNameKana":"フリガナ","gender":"男性 or 女性 or null","birthDate":"YYYY-MM-DD or null","nationality":"国籍 or null","nearestStation":"最寄り駅 or null","prefecture":"都道府県 or null","railwayCompany":"鉄道会社 or null","experienceYears":0,"japaneseLevel":null,"expectedUnitPrice":null,"resumeSummary":null},"skills":[{"name":"Java","proficiency":"上級","experienceYears":5}],"careers":[{"periodFrom":"2023-04-01","periodTo":"2026-11-30","projectName":"案件名","clientIndustry":null,"role":"役割","techStack":"Java, Spring Boot, AWS","description":"業務内容","teamSize":null}],"warnings":[]}
             """;
 
     @Override

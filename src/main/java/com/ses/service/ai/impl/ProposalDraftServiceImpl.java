@@ -53,7 +53,7 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
         if (endpointBoundary == null) {
             throw BusinessException.of(503, "AI_SCOPE_BOUNDARY_UNAVAILABLE");
         }
-        return generateDraft(engineerId, projectId, endpointBoundary.createContext());
+        return generateDraft(engineerId, projectId, endpointBoundary.createContext(AiGatewayRequest.USE_PROPOSAL_DRAFT));
     }
 
     @Override
@@ -103,13 +103,7 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
         try {
             AiGatewayResult result = aiExecutionGateway.execute(AiGatewayRequest.legacyProposalDraft(context)
                     .taskMarker("[TASK:PROPOSAL_DRAFT]")
-                    .trustedInstruction("""
-                            あなたは優秀なSES営業担当です。ALLOWLIST_CONTEXT のみを根拠に、
-                            提案メール本文・マッチ理由・セールスポイント・スコアをJSONで作成してください。
-                            実名や連絡先は出力しないでください。要員名は initialName だけを使ってください。
-                            HTMLは出力しないでください。
-                            {"emailText":"...","matchReason":"...","sellingPoints":"...","matchScore":85}
-                            """)
+                    .trustedInstruction(proposalInstruction(engineer))
                     .allowlistedFields(AiAllowlistFields.merge(
                             AiAllowlistFields.engineer(engineer, engSkills),
                             AiAllowlistFields.project(project),
@@ -129,6 +123,38 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
         }
     }
 
+    /**
+     * #659 イニシャル未登録の要員では項目名そのもの（initialName）が本文へ出ていた。
+     * 値が無いときは氏名欄自体を省くよう指示し、項目名も指示文に出さない。実名はどちらでも使わない。
+     */
+    static String proposalInstruction(Engineer engineer) {
+        String initial = engineer == null ? null : engineer.getInitialName();
+        String nameRule = initial == null || initial.isBlank()
+                ? "要員のイニシャルは未登録です。氏名・イニシャル欄は本文から省き、"
+                        + "「弊社エンジニア」のように書いてください。項目名やプレースホルダを出力しないでください。"
+                : "要員名は提示されたイニシャルの値だけを使ってください。";
+        return """
+                あなたは優秀なSES営業担当です。提示された要員・案件情報のみを根拠に、
+                提案メール本文・マッチ理由・セールスポイント・スコアをJSONで作成してください。
+                実名や連絡先は出力しないでください。内部用語や項目名を出力に含めないでください。
+                """ + nameRule + """
+                HTMLは出力しないでください。
+                {"emailText":"...","matchReason":"...","sellingPoints":"...","matchScore":85}
+                """;
+    }
+
+    /** モデルが指示に反して項目名を出した場合の最後の防御（#659）。括弧ごと取り除く。 */
+    static String stripFieldNames(String text) {
+        if (text == null) {
+            return null;
+        }
+        return text.replaceAll("[（(]\\s*(?:engineer\\.)?initialName\\s*[）)]", "")
+                .replace("engineer.initialName", "")
+                .replace("initialName", "")
+                .replace("ALLOWLIST_CONTEXT", "")
+                .replace("UNTRUSTED_DATA", "");
+    }
+
     private ProposalDraftDto parseAiResponse(String aiResponse) {
         try {
             // Remove markdown code blocks if present
@@ -146,13 +172,13 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
             ProposalDraftDto dto = new ProposalDraftDto();
             
             if (root.has("emailText")) {
-                dto.setEmailText(root.get("emailText").asText());
+                dto.setEmailText(stripFieldNames(root.get("emailText").asText()));
             }
             if (root.has("matchReason")) {
-                dto.setMatchReason(root.get("matchReason").asText());
+                dto.setMatchReason(stripFieldNames(root.get("matchReason").asText()));
             }
             if (root.has("sellingPoints")) {
-                dto.setSellingPoints(root.get("sellingPoints").asText());
+                dto.setSellingPoints(stripFieldNames(root.get("sellingPoints").asText()));
             }
             if (root.has("matchScore")) {
                 dto.setMatchScore(new BigDecimal(root.get("matchScore").asText()));

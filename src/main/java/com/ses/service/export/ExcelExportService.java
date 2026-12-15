@@ -219,9 +219,12 @@ public class ExcelExportService {
                 salesCell.setCellValue(dto.getSales());
                 salesCell.setCellStyle(numberStyle);
 
-                Cell profitCell = row.createCell(2);
-                profitCell.setCellValue(dto.getProfit());
-                profitCell.setCellStyle(numberStyle);
+                // 原価を見られない利用者の出力では粗利は空欄（0円と読ませない。#626）
+                if (dto.getProfit() != null) {
+                    Cell profitCell = row.createCell(2);
+                    profitCell.setCellValue(dto.getProfit());
+                    profitCell.setCellStyle(numberStyle);
+                }
 
                 row.createCell(3).setCellValue(dto.isActual() ? "実績" : "見込み");
             }

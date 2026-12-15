@@ -27,7 +27,6 @@ import com.ses.service.ai.MatchScoreCalculator;
 import com.ses.service.ai.copilot.CopilotExecutionContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -36,9 +35,17 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@ConditionalOnProperty(name = "ai.provider", havingValue = "gemini")
+// #657 AiExecutionGateway経由でprovider非依存。外部provider（gemini / openai-compatible）で共用する。
+@org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("'gemini'.equalsIgnoreCase('${ai.provider:mock}') || 'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}')")
 @RequiredArgsConstructor
 public class GeminiMatchingServiceImpl implements AiMatchingService {
+
+    /** #658 AI説明を付ける上位件数の上限。候補全件へAIを呼ばないための呼び出し回数上限でもある。 */
+    static final int MAX_AI_EXPLANATIONS = 10;
+
+    /** ルール採点済み候補。AI呼び出しは上位へ絞った後でのみ行う。 */
+    private record ScoredCandidate(MatchResultDto dto, Map<String, Object> fields, int ruleScore) {
+    }
 
     private final EngineerMapper engineerMapper;
     private final ProjectMapper projectMapper;
@@ -92,7 +99,7 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
         Map<Long, String> tagNameMap = tags.stream()
                 .collect(Collectors.toMap(SkillTag::getId, SkillTag::getSkillName));
 
-        List<MatchResultDto> results = new ArrayList<>();
+        List<ScoredCandidate> candidates = new ArrayList<>();
         for (Project p : activeProjects) {
             List<ProjectSkill> skills = psMap.getOrDefault(p.getId(), Collections.emptyList());
             Set<Long> mustIds = skills.stream().filter(s -> Integer.valueOf(1).equals(s.getIsMust())).map(ProjectSkill::getSkillId).collect(Collectors.toSet());
@@ -114,22 +121,18 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
             dto.setProjectName(p.getProjectName());
             dto.setProposedPrice(engineer.getExpectedUnitPrice() != null ? engineer.getExpectedUnitPrice().intValue() : null);
             dto.setScore(score.getTotalScore());
-            fillMatchExplanation(dto, AiAllowlistFields.merge(
+            candidates.add(new ScoredCandidate(dto, AiAllowlistFields.merge(
                     AiAllowlistFields.engineer(engineer, null),
                     AiAllowlistFields.project(p),
                     Map.of("engineerSkill.skillName", engSkills.stream()
                             .map(EngineerSkillDetailDto::getSkillName)
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore(), context);
-            results.add(dto);
+                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
         }
 
-        results.sort((a, b) -> Integer.compare(b.getScore(), a.getScore()));
-        if (results.size() > 10) results = results.subList(0, 10);
-
         // S17-P2-04: t_ai_log.request_params へのエンティティID書き込みを停止
-        return results;
+        return explainTopCandidates(candidates, context);
     }
 
     @Override
@@ -175,8 +178,8 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
         Map<Long, String> tagNameMap = tags.stream()
                 .collect(Collectors.toMap(SkillTag::getId, SkillTag::getSkillName));
 
-        List<MatchResultDto> results = new ArrayList<>();
-        
+        List<ScoredCandidate> scored = new ArrayList<>();
+
         // 内部要員
         for (Engineer e : candidates) {
             Set<Long> eSkills = esMap.getOrDefault(e.getId(), Collections.emptySet());
@@ -196,15 +199,14 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
             dto.setEngineerName(e.getFullName());
             dto.setProposedPrice(e.getExpectedUnitPrice() != null ? e.getExpectedUnitPrice().intValue() : null);
             dto.setScore(score.getTotalScore());
-            fillMatchExplanation(dto, AiAllowlistFields.merge(
+            scored.add(new ScoredCandidate(dto, AiAllowlistFields.merge(
                     AiAllowlistFields.engineer(e, null),
                     AiAllowlistFields.project(project),
                     Map.of("engineerSkill.skillName", eSkills.stream()
                             .map(id -> tagNameMap.getOrDefault(id, ""))
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore(), context);
-            results.add(dto);
+                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
         }
 
         // BpAvailability (BP要員)
@@ -249,20 +251,39 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
             dto.setEngineerName("[BP] " + (bp.getInitialName() != null ? bp.getInitialName() : "不明"));
             dto.setProposedPrice(bp.getUnitPrice() != null ? bp.getUnitPrice().intValue() : null);
             dto.setScore(score.getTotalScore());
-            fillMatchExplanation(dto, AiAllowlistFields.merge(
+            scored.add(new ScoredCandidate(dto, AiAllowlistFields.merge(
                     AiAllowlistFields.bp(bp, bpSkills.stream()
                             .map(id -> tagNameMap.getOrDefault(id, ""))
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
                     AiAllowlistFields.project(project),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore(), context);
-            results.add(dto);
+                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
         }
 
-        results.sort((a, b) -> Integer.compare(b.getScore(), a.getScore()));
-        if (results.size() > 10) results = results.subList(0, 10);
-
         // S17-P2-04: t_ai_log.request_params へのエンティティID書き込みを停止
+        return explainTopCandidates(scored, context);
+    }
+
+    /**
+     * #658 ルールスコア上位 {@link #MAX_AI_EXPLANATIONS} 件へ絞ってからAI説明を付ける。
+     * 候補全件（案件132件・要員308人）への逐次呼び出しが120秒で504になり、画面が諦めた後も
+     * 課金が続いたため、呼び出し回数をここで有界にする。並行化はしない: tenant/scope contextは
+     * thread束縛であり、別threadへ移すと認可境界を壊す。1件の失敗は fillMatchExplanation 内で
+     * その候補だけの失敗表示に閉じ、他の候補を落とさない。
+     */
+    private List<MatchResultDto> explainTopCandidates(List<ScoredCandidate> scored,
+                                                        CopilotExecutionContext context) {
+        List<ScoredCandidate> top = scored.stream()
+                .sorted((a, b) -> Integer.compare(b.ruleScore(), a.ruleScore()))
+                .limit(MAX_AI_EXPLANATIONS)
+                .toList();
+        List<MatchResultDto> results = new ArrayList<>();
+        for (ScoredCandidate candidate : top) {
+            MatchResultDto dto = candidate.dto();
+            fillMatchExplanation(dto, candidate.fields(), candidate.ruleScore(), context);
+            results.add(dto);
+        }
+        results.sort((a, b) -> Integer.compare(b.getScore(), a.getScore()));
         return results;
     }
 
@@ -271,7 +292,8 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
         try {
             AiGatewayResult result = aiExecutionGateway.execute(AiGatewayRequest.legacyMatching(context)
                     .trustedInstruction("""
-                            あなたはSES営業アシスタントです。ALLOWLIST_CONTEXT のみを根拠に
+                            あなたはSES営業アシスタントです。提示された要員・案件情報のみを根拠に
+                            （内部用語や項目名を出力に含めないでください）
                             マッチ理由とアピールポイントをJSONで返してください。HTMLは禁止です。
                             {"reason":"...","sellingPoints":"...","score":0}
                             """)

@@ -4,8 +4,14 @@
     const form = document.getElementById('attendanceDayForm');
     if (!month || !form) return;
     let currentRow = null;
-    const now = new Date();
-    month.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    // サーバーの今日は Asia/Tokyo 基準。ブラウザの現地日付で当月・max を決めると
+    // 時差のある環境で当日の実績が選べない／未来日が選べてしまう（#643）。
+    const tokyo = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date()).map(part => [part.type, part.value]));
+    month.value = `${tokyo.year}-${tokyo.month}`;
+    // #643: 実績の日付は当日まで（サーバーでも同じ検証を行う）。
+    document.getElementById('attendanceDate').max = `${tokyo.year}-${tokyo.month}-${tokyo.day}`;
     month.addEventListener('change', load);
     document.getElementById('attendanceSubmit').addEventListener('click', submit);
     form.addEventListener('submit', save);

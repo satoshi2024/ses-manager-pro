@@ -28,7 +28,7 @@ class AiProviderBeanUniquenessTest {
     private static final Set<Class<?>> CONTRACTS = discoverContracts();
 
     @ParameterizedTest
-    @ValueSource(strings = {"gemini", "GEMINI", "Gemini", "rule", "RULE", "mock", "MOCK",
+    @ValueSource(strings = {"gemini", "GEMINI", "Gemini", "openai-compatible", "OPENAI-COMPATIBLE", "rule", "RULE", "mock", "MOCK",
             " gemini", "gemini ", " GEMINI ", " mock ", "", "unknown"})
     void providerごとに全AI契約を一意に解決する(String provider) {
         verifyUnique(provider);
@@ -69,21 +69,29 @@ class AiProviderBeanUniquenessTest {
         runner.run(context -> {
             assertThat(context).hasNotFailed();
             for (Class<?> contract : CONTRACTS) {
-                assertThat(context.getBeansOfType(contract)).as(contract.getSimpleName()).hasSize(1);
+                // #657 OpenAI互換はCopilot bounded送信を持たない。Copilot契約だけ0件（安全に無効）で、
+                // 通常のAI契約はすべて一意に解決しなければならない。
+                int expected = "openai-compatible".equalsIgnoreCase(provider)
+                        && contract == com.ses.service.ai.CopilotBoundedAiTextService.class ? 0 : 1;
+                assertThat(context.getBeansOfType(contract)).as(contract.getSimpleName()).hasSize(expected);
             }
             Class<?> textType = "gemini".equalsIgnoreCase(provider) ? GeminiTextServiceImpl.class
+                    : "openai-compatible".equalsIgnoreCase(provider) ? OpenAiCompatibleTextServiceImpl.class
                     : "rule".equalsIgnoreCase(provider) ? RuleAiTextServiceImpl.class : MockAiTextServiceImpl.class;
             assertThat(context.getBean(AiTextService.class)).isInstanceOf(textType);
             if (provider != null) {
                 assertThat(CopilotConfigSnapshot.capture(config, context.getBean(AiTextService.class)).configuredProvider())
                         .isEqualTo(provider.trim().toLowerCase(java.util.Locale.ROOT));
             }
+            // #657 OpenAI互換はCopilot bounded送信を持たない（Copilotは安全に無効のまま）ため対象外。
             if (provider != null && !provider.isBlank() && !"unknown".equals(provider)
+                    && !"openai-compatible".equalsIgnoreCase(provider)
                     && provider.equals(provider.trim())) {
                 assertThat(CopilotConfigSnapshot.capture(config, context.getBean(AiTextService.class))
                         .hasBoundedIdentity()).isTrue();
             }
             Class<?> projectType = "gemini".equalsIgnoreCase(provider)
+                    || "openai-compatible".equalsIgnoreCase(provider)
                     ? GeminiProjectParseServiceImpl.class : MockProjectParseServiceImpl.class;
             assertThat(context.getBean(ProjectParseService.class)).isInstanceOf(projectType);
         });

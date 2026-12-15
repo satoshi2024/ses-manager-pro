@@ -34,6 +34,8 @@
                         <option value="支払済" th:text="#{my.expense.status.paid}">支払済</option>
                         <option value="returned" th:text="#{my.expense.status.returned}">差戻し</option>
                         <option value="conflict" th:text="#{my.expense.status.conflict}">競合</option>
+                        <option value="rejected" th:text="#{my.expense.status.rejected}">却下</option>
+                        <option value="withdrawn" th:text="#{my.expense.status.withdrawn}">取下げ</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -125,7 +127,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{my.expense.amount}">金額（円）</label> <span class="text-danger">*</span>
-                            <input type="number" id="expense-amount" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" required>
+                            <input type="number" id="expense-amount" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="10000000" required>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{my.expense.description}">理由</label>

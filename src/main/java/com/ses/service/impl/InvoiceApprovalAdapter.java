@@ -34,16 +34,18 @@ public class InvoiceApprovalAdapter implements ApprovalTargetAdapter {
     @Override public Set<String> supportedRequestTypes() { return Set.of("invoice.send", "invoice.void", "invoice.status"); }
     @Override public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         Invoice i = require(targetId); String op = String.valueOf(command.getOrDefault("operation", "send"));
+        // 取消（void）は論理削除で、変更後の状態を持たない。statusの既定値「送付済」を
+        // そのまま差分へ出すと送付の申請に見えるため、操作で切り替える（#616）。
+        boolean voiding = "void".equals(op);
+        String requested = ApprovalPayloads.displayText(command, "status");
+        String nextStatus = voiding ? "無効（取消）" : requested.isEmpty() ? "送付済" : requested;
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
-        payload.put("operation", op); payload.put("status", command.getOrDefault("status", "送付済")); payload.put("paidDate", command.getOrDefault("paidDate", ""));
-        Object nextStatus = command.get("status");
-        if (nextStatus == null) nextStatus = "送付済";
+        payload.put("operation", op); payload.put("status", voiding ? "" : nextStatus); payload.put("paidDate", command.getOrDefault("paidDate", ""));
+        // 取消承認後は請求書が論理削除され引けないため、申請時の請求番号・対象月を残す（#617）。
+        payload.put("invoiceNo", i.getInvoiceNo() == null ? "" : i.getInvoiceNo());
+        payload.put("billingMonth", i.getBillingMonth() == null ? "" : i.getBillingMonth());
         Map<String, Object> diff = new java.util.LinkedHashMap<>();
-        Map<String, Object> statusDiff = new java.util.LinkedHashMap<>();
-        statusDiff.put("label", "請求ステータス");
-        statusDiff.put("before", i.getStatus() == null ? "" : i.getStatus());
-        statusDiff.put("after", nextStatus);
-        diff.put("status", statusDiff);
+        diff.put("status", ApprovalPayloads.diff("請求ステータス", i.getStatus(), nextStatus));
         return new ApprovalSnapshot(version(i.getVersion()), i.getTotal(), organizationResolver.forInvoice(i), payload, diff);
     }
     @Override

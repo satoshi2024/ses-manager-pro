@@ -175,6 +175,57 @@ class DashboardScopeKeyGeneratorTest {
         assertThat(after.toString()).contains("ALL");
     }
 
+    /**
+     * #637・#626: 管理者とHRは母集団が同じ（両scope非適用）でも見せてよい値が違う
+     * （未検収金額はHRだけ0、粗利は原価閲覧の有無で伏せる）。どちらが先に開いても、
+     * 相手のキャッシュが配られないこと。
+     */
+    @Test
+    void adminAndHr_neverShareDashboardKeyInEitherOrder() throws Exception {
+        DataScopeService dataScope = mock(DataScopeService.class);
+        when(dataScope.isScoped()).thenReturn(false);
+        OrganizationScopeService orgScope = mock(OrganizationScopeService.class);
+        when(orgScope.hasFullAccess()).thenReturn(true);
+        com.ses.service.security.AuthorizationService authorization =
+                mock(com.ses.service.security.AuthorizationService.class);
+        // 管理者は原価閲覧可、HRは不可
+        when(authorization.isAllowed(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq("contract.cost.view")))
+                .thenAnswer(invocation -> {
+                    org.springframework.security.core.Authentication auth = invocation.getArgument(0);
+                    return auth.getAuthorities().stream()
+                            .anyMatch(a -> "ROLE_管理者".equals(a.getAuthority()));
+                });
+        KeyGenerator keyGen = buildKeyGenerator(dataScope, orgScope,
+                new com.ses.service.security.ScopeVersionRegistry(), authorization);
+        Method method = DashboardScopeKeyGeneratorTest.class.getDeclaredMethod("dummyMethod");
+
+        // 管理者が先: 管理者の未検収金額・粗利がHRへ配られない
+        java.util.Map<Object, String> cache = new java.util.HashMap<>();
+        setAuth(1L, "管理者");
+        Object adminKey = keyGen.generate(this, method, new Object[]{2026});
+        cache.put(adminKey, "管理者の集計");
+        setAuth(2L, "HR");
+        Object hrKey = keyGen.generate(this, method, new Object[]{2026});
+        assertThat(hrKey).isNotEqualTo(adminKey);
+        assertThat(cache).doesNotContainKey(hrKey);
+        cache.put(hrKey, "HRの集計");
+        assertThat(cache).hasSize(2);
+
+        // HRが先でも同じ（HRの0が管理者へ配られない）
+        java.util.Map<Object, String> reverse = new java.util.HashMap<>();
+        reverse.put(keyGen.generate(this, method, new Object[]{2026}), "HRの集計");
+        setAuth(1L, "管理者");
+        assertThat(reverse).doesNotContainKey(keyGen.generate(this, method, new Object[]{2026}));
+
+        // 同じロールでも原価閲覧の可否が違えば分ける（権限groupで分かれ得る）
+        setAuth(2L, "HR");
+        Object hrWithoutCost = keyGen.generate(this, method, new Object[]{2026});
+        when(authorization.isAllowed(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq("contract.cost.view"))).thenReturn(true);
+        assertThat(keyGen.generate(this, method, new Object[]{2026})).isNotEqualTo(hrWithoutCost);
+    }
+
     private void setAuth(Long userId, String role) {
         // SecurityUtils.currentUserId() は principal が String の場合 parseLong する
         var auth = new UsernamePasswordAuthenticationToken(
@@ -193,6 +244,14 @@ class DashboardScopeKeyGeneratorTest {
     private KeyGenerator buildKeyGenerator(DataScopeService dataScope,
                                             OrganizationScopeService orgScope,
                                             com.ses.service.security.ScopeVersionRegistry scopeVersion) {
+        return buildKeyGenerator(dataScope, orgScope, scopeVersion, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private KeyGenerator buildKeyGenerator(DataScopeService dataScope,
+                                            OrganizationScopeService orgScope,
+                                            com.ses.service.security.ScopeVersionRegistry scopeVersion,
+                                            com.ses.service.security.AuthorizationService authorization) {
         ObjectProvider<DataScopeService> dsProvider = mock(ObjectProvider.class);
         when(dsProvider.getIfAvailable()).thenReturn(dataScope);
         ObjectProvider<OrganizationScopeService> orgProvider = mock(ObjectProvider.class);
@@ -201,6 +260,7 @@ class DashboardScopeKeyGeneratorTest {
         when(versionProvider.getIfAvailable()).thenReturn(scopeVersion);
 
         CacheConfig config = new CacheConfig();
+        org.springframework.test.util.ReflectionTestUtils.setField(config, "authorizationService", authorization);
         return config.dashboardScopeKeyGenerator(dsProvider, orgProvider, versionProvider);
     }
 }

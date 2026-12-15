@@ -107,6 +107,12 @@
     text-align: center;
 }
 
+.portal-qr svg {
+    width: 200px;
+    height: 200px;
+    max-width: 100%;
+}
+
 .portal-qr-text {
     font-family: ui-monospace, monospace;
     font-size: 0.75rem;

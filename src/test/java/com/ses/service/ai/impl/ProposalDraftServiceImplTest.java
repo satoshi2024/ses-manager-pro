@@ -102,7 +102,7 @@ class ProposalDraftServiceImplTest {
         context.bind("legacy.ai", CopilotQueryParameters.ofQuery("legacy.ai"),
                 new CopilotScopeContext("COMPANY_WIDE", "nf08-legacy-scope-1", "legacy-hash",
                         false, "tenant-e1", 77L, "ALL"));
-        when(endpointBoundary.createContext()).thenReturn(context);
+        when(endpointBoundary.createContext(com.ses.service.ai.AiGatewayRequest.USE_PROPOSAL_DRAFT)).thenReturn(context);
 
         com.ses.dto.engineer.EngineerSkillDetailDto skill = new com.ses.dto.engineer.EngineerSkillDetailDto();
         skill.setSkillName("Java");

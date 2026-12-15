@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-/** NF08: legacy use caseはproduction approvalが揃っていてもreal providerへ昇格しない。 */
+/** NF08/#657: legacy use caseはNF08のproduction approvalだけではreal providerへ昇格しない（通常機能の明示許可が別に要る）。 */
 @ExtendWith(MockitoExtension.class)
 class AiExecutionGatewayLegacyBoundaryTest {
     @Mock AiTextService aiTextService;

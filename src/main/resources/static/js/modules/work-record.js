@@ -1,6 +1,9 @@
 let workRecordCurrentPage = 1;
 let workRecordPageSize = 50;
 let workRecordLastPage = 1;
+// 表に表示中の対象月。対象月欄だけ変えて検索していない状態で、表示中の行を別の月へ
+// 保存・確定しないための正本（#619）。
+let workRecordDisplayedMonth = null;
 
 $(document).ready(function() {
     const now = new Date();
@@ -29,6 +32,9 @@ function loadWorkRecords(requestedPage) {
     const keyword = $('#workRecordKeyword').val() || '';
     const status = $('#workRecordStatus').val() || '';
 
+    // 表を入れ替える時点で表示中の月は無くなる。取得失敗後も前の月が残ると、
+    // 見えていない月を月次確定できてしまうため、成功するまで確定先を持たない。
+    workRecordDisplayedMonth = null;
     $('#work-record-table-body').html('<tr><td colspan="9" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('common.msg.loading') + '</td></tr>');
 
     $.ajax({
@@ -54,7 +60,8 @@ function loadWorkRecords(requestedPage) {
                     return;
                 }
 
-                renderWorkRecords(records);
+                workRecordDisplayedMonth = month;
+                renderWorkRecords(records, month);
                 renderWorkRecordPagination(pageData);
             } else {
                 Toast.error(res.message || SES.i18n.t('common.msg.fetchFail'));
@@ -179,7 +186,7 @@ function renderWorkRecordActions(item) {
     return html;
 }
 
-function renderWorkRecords(list) {
+function renderWorkRecords(list, month) {
     const tbody = $('#work-record-table-body');
     tbody.empty();
     
@@ -194,6 +201,7 @@ function renderWorkRecords(list) {
         const readonly = editable ? '' : 'readonly';
         const hoursInput = `<input type="number" step="0.01" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark actual-hours-input"
                                 data-contract-id="${item.contractId}"
+                                data-work-month="${SES.escapeHtml(month || '')}"
                                 data-version="${item.version != null ? item.version : ''}"
                                 data-original-value="${item.actualHours != null ? item.actualHours : ''}"
                                 value="${item.actualHours != null ? item.actualHours : ''}"
@@ -203,6 +211,7 @@ function renderWorkRecords(list) {
         const remarksInput = `<input type="text" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark remarks-input"
                                 style="min-width: 140px;"
                                 data-contract-id="${item.contractId}"
+                                data-work-month="${SES.escapeHtml(month || '')}"
                                 data-version="${item.version != null ? item.version : ''}"
                                 data-original-value="${SES.escapeHtml(item.remarks || '')}"
                                 value="${SES.escapeHtml(item.remarks || '')}"
@@ -281,7 +290,10 @@ function saveHours(element) {
     const contractId = $(element).data('contract-id');
     const actualHoursStr = row.find('.actual-hours-input').val();
     const remarks = row.find('.remarks-input').val();
-    const month = $('#workMonth').val();
+    // 保存先は対象月欄の現在値ではなく、この行を描画した月（#619）。
+    // 欄を離れる時の保存が、変えただけの新しい月へ実績を作らないようにする。
+    const month = $(element).attr('data-work-month') || workRecordDisplayedMonth;
+    if (!month) return;
 
     if (!actualHoursStr || !actualHoursStr.trim()) {
         // 実績時間はサーバー側で必須のため、空のままでは備考だけの保存もできない。
@@ -301,7 +313,8 @@ function saveHours(element) {
         actualHours: parseFloat(actualHoursStr),
         remarks: remarks
     };
-    const versionAttr = $(element).data('version');
+    // jQueryの.data()は初回値をキャッシュするため、保存成功後に更新した属性を読めるようattrで取る（#620）。
+    const versionAttr = $(element).attr('data-version');
     if (versionAttr !== undefined && versionAttr !== null && versionAttr !== '') {
         data.version = parseInt(versionAttr, 10);
     }
@@ -344,7 +357,9 @@ function saveHours(element) {
 }
 
 function confirmMonth() {
-    const month = $('#workMonth').val();
+    // 月次確定も表示中の月に対して行う（対象月欄だけ変えた状態で別の月を確定しない。#619）。
+    // 取得中・取得失敗で表示中の月が無い時は、対象月欄へ落とさず確定させない。
+    const month = workRecordDisplayedMonth;
     if (!month) return;
 
     Swal.fire({
@@ -364,6 +379,7 @@ function confirmMonth() {
                 success: function(res) {
                     if (res.code === 200) {
                         Toast.success(SES.i18n.t('workRecord.msg.confirmSuccess'));
+                        $('#workMonth').val(month);
                         loadWorkRecords(); // reload to reflect readonly state
                     } else {
                         Toast.error(res.message || SES.i18n.t('workRecord.msg.confirmFail'));
@@ -371,7 +387,7 @@ function confirmMonth() {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(SES.i18n.t('workRecord.msg.confirmFail'));
+                    Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('workRecord.msg.confirmFail'));
                 }
             });
         }

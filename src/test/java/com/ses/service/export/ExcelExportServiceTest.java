@@ -222,4 +222,19 @@ class ExcelExportServiceTest {
             assertEquals(123000d, sheet.getRow(1).getCell(1).getNumericCellValue(), 0.001);
         }
     }
+
+    @Test
+    void exportMonthlyRevenue_粗利nullは0円ではなく空欄() throws IOException {
+        // #626: 原価を見られない利用者の出力
+        byte[] bytes = service.exportMonthlyRevenue(2026, List.of(MonthlyRevenueDto.builder()
+                .label("2026年4月").sales(1000000L).profit(null).isActual(true).build()));
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            Row row = workbook.getSheetAt(0).getRow(1);
+            assertEquals(1000000.0, row.getCell(1).getNumericCellValue());
+            Cell profit = row.getCell(2);
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    profit == null || profit.getCellType() == org.apache.poi.ss.usermodel.CellType.BLANK);
+        }
+    }
 }

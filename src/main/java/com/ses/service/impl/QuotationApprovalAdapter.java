@@ -39,6 +39,8 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
     public ApprovalSnapshot snapshot(Long targetId, Map<String, Object> command) {
         Quotation q = require(targetId);
         String status = ApprovalPayloads.text(command, "status");
+        // 期限切れは申請の時点で止める（承認時に初めて失敗して審査中が残らないように / #634）。
+        QuotationService.assertNotExpired(q, status);
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("operation", command.getOrDefault("operation", "status"));
         payload.put("status", status == null ? "" : status);
@@ -62,6 +64,28 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
     // 申請作成と見積削除の競合で削除済み見積に pending 申請が残らないよう、
     // engine の insert 直前再検証（見積行ロック＋存在・version確認）を有効にする（#325 review）。
     @Override public boolean revalidateVersionOnRequest() { return true; }
+
+    /**
+     * 申請後に有効期限を過ぎた見積（#634）。versionは進まないため競合検知に
+     * 掛からず、そのまま適用すると409で審査中のまま残る。適用前に conflict として
+     * 終端させ、申請者が期限を直して再申請できるようにする。失注は期限切れでも適用する。
+     */
+    @Override
+    public boolean conflictBeforeApply(ApprovalRequest request) {
+        Quotation q = request == null || request.getTargetId() == null ? null
+                : mapper.selectByIdForUpdate(request.getTargetId());
+        if (q == null) {
+            return false; // 存在確認は currentVersion 側で404にしている。
+        }
+        String status = ApprovalPayloads.text(
+                ApprovalPayloads.read(objectMapper, request.getPayloadJson()), "status");
+        try {
+            QuotationService.assertNotExpired(q, status);
+            return false;
+        } catch (BusinessException e) {
+            return true;
+        }
+    }
 
     @Override
     public void applyApproved(ApprovalRequest request) {

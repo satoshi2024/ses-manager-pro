@@ -42,7 +42,7 @@ class AiRestControllerContextPropagationTest {
         engineer.setId(1L);
         engineer.setLegalEntityId(77L);
         CopilotExecutionContext context = context();
-        when(boundary.createContext()).thenReturn(context);
+        when(boundary.createContext(AiGatewayRequest.USE_CHAT)).thenReturn(context);
         when(boundary.assertEngineer(1L, context)).thenReturn(engineer);
         when(gateway.execute(any())).thenReturn(new AiGatewayResult("ok", "trace", null, "prompt"));
 
@@ -74,11 +74,11 @@ class AiRestControllerContextPropagationTest {
 
         controller.chat(request);
 
-        verify(boundary).assertEndpointAllowed();
+        verify(boundary).assertEndpointAllowed(AiGatewayRequest.USE_CHAT);
         ArgumentCaptor<AiGatewayRequest> captor = ArgumentCaptor.forClass(AiGatewayRequest.class);
         verify(gateway).execute(captor.capture());
         assertNull(captor.getValue().getExecutionContext());
-        org.mockito.Mockito.verify(boundary, org.mockito.Mockito.never()).createContext();
+        org.mockito.Mockito.verify(boundary, org.mockito.Mockito.never()).createContext(any());
     }
 
     private static CopilotExecutionContext context() {

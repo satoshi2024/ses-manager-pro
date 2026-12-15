@@ -28,16 +28,27 @@ class EnterpriseAdminScreensJsTest {
     @Test
     void 組織と原価部門の更新は元の状態を送る() throws Exception {
         run("organization.js", """
-                respond(find('GET', '/api/organizations'), [
+                // 基線既存の陳腐化（PR #663 本次起因ではない）: editOrganization は基準日の一覧の値で現在状態を
+                // 巻き戻さないよう、現在値（GET /api/organizations/{id}）と現在の一覧を取り直してから開く。
+                // 一覧（基準日）では有効でも現在は無効な組織で、現在値の状態・版を送ることを確かめる。
+                const current = [
                     {id: 1, code: 'A', name: 'A', type: '部', status: '無効', legalEntityId: 1, validFrom: '2026-01-01', version: 3},
-                    {id: 2, code: 'B', name: 'B', type: '部', status: '有効', legalEntityId: 1, validFrom: '2026-01-01', version: 0}]);
+                    {id: 2, code: 'B', name: 'B', type: '部', status: '有効', legalEntityId: 1, validFrom: '2026-01-01', version: 0}];
+                respond(find('GET', '/api/organizations'),
+                    current.map(item => Object.assign({}, item, {status: '有効'})));
                 respond(find('GET', '/api/organizations/cost-centers'), [
                     {id: 9, code: 'C', name: 'C', organizationId: 2, status: '無効', legalEntityId: 1, validFrom: '2026-01-01',
                      validTo: '2026-12-31', version: 1}]);
                 window.editOrganization(1);
+                respond(find('GET', '/api/organizations/1'), current[0]);
+                respond(find('GET', '/api/organizations'), current);
                 window.saveOrganization();
-                assert.strictEqual(payload(find('PUT', '/api/organizations/1')).status, '無効', 'organization status');
+                const updated = payload(find('PUT', '/api/organizations/1'));
+                assert.strictEqual(updated.status, '無効', 'organization status');
+                assert.strictEqual(updated.version, 3, 'current version');
                 window.editOrganization(2);
+                respond(find('GET', '/api/organizations/2'), current[1]);
+                respond(find('GET', '/api/organizations'), current);
                 window.saveOrganization();
                 assert.strictEqual(payload(find('PUT', '/api/organizations/2')).status, '有効');
                 window.editCostCenter(9);
@@ -484,6 +495,7 @@ class EnterpriseAdminScreensJsTest {
                     map: fn => ({get: () => items.map((item, index) => fn.call(item, index, item)).filter(v => v != null)}),
                     each: fn => { items.forEach((item, index) => fn.call(item, index, item)); return api; },
                     prop: (key, value) => { items.forEach(item => { item.props[key] = value; }); return api; },
+                    filter: fn => list(items.filter((item, index) => fn.call(item, index, item))),
                     find: () => list([])
                 };
                 return api;
@@ -505,6 +517,7 @@ class EnterpriseAdminScreensJsTest {
                     closest: () => api,
                     empty: () => { n.html = ''; n.text = ''; return api; },
                     toggleClass: () => api, addClass: () => api, removeClass: () => api, css: () => api,
+                    append: () => api,
                     map: fn => list([n]).map(fn),
                     each: fn => { fn.call(n, 0, n); return api; }
                 };
@@ -579,7 +592,14 @@ class EnterpriseAdminScreensJsTest {
             global.Toast = {};
             ['success', 'error', 'warning', 'info'].forEach(kind => {
                 global.Toast[kind] = text => {
-                    if (kind === 'error') { global.Toast._lastErrorAt = Date.now(); }
+                    // 実物の common.js の SES.toast._show は時刻と文言の両方を記録し、ajaxSetup の complete は
+                    // 「直前に画面側が出した文言と一致する」ときだけ重ねない（#177・#247）。文言を記録しない替身では
+                    // 実UIでは1つの通常409の toast が2つに見えた（基線既存の harness 差。製品側は抑止済み）。
+                    // 同一文言の再表示抑止そのものは替身に入れない（complete 側の抑止が壊れても隠れないように）。
+                    if (kind === 'error') {
+                        global.Toast._lastErrorAt = Date.now();
+                        global.Toast._lastErrorMessage = text;
+                    }
                     toasts.push(kind + ':' + text);
                 };
             });

@@ -45,6 +45,13 @@ public class SalesPerformanceServiceImpl implements SalesPerformanceService {
     private final SysUserMapper sysUserMapper;
     private final MonthlyRevenueCalcService monthlyRevenueCalcService;
 
+    /** 組織scope ∩ DataScope（#625）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
     @Override
     public List<SalesPerformanceDto> calculateMonthlyPerformance(String yearMonth) {
         YearMonth targetMonth;
@@ -63,12 +70,32 @@ public class SalesPerformanceServiceImpl implements SalesPerformanceService {
 
         List<SysUser> salesUsers = sysUserService.list(new QueryWrapper<SysUser>().eq("role", StatusConstants.ROLE_SALES).eq("status", 1));
 
-        List<Contract> allContracts = contractMapper.selectListForTenant(new QueryWrapper<Contract>()
+        // 対象月末時点の実効母集団（組織scope ∩ DataScope）。絞らないと範囲が限定される
+        // マネージャーに全営業の売上・粗利・インセンティブが返る（#625）。
+        boolean scoped = com.ses.service.security.EffectiveScopeIds.isScoped(dataScopeService, organizationScopeService);
+        Set<Long> allowedContractIds = scoped ? com.ses.service.security.EffectiveScopeIds.contractIds(
+                dataScopeService, organizationScopeService, endOfMonthDate) : null;
+        Set<Long> allowedEngineerIds = scoped ? com.ses.service.security.EffectiveScopeIds.engineerIds(
+                dataScopeService, organizationScopeService, endOfMonthDate) : null;
+        Set<Long> allowedProposalIds = scoped ? com.ses.service.security.EffectiveScopeIds.proposalIds(
+                dataScopeService, organizationScopeService, endOfMonthDate) : null;
+
+        QueryWrapper<Contract> contractQuery = new QueryWrapper<Contract>()
                 .in("status", Arrays.asList("稼動中", "終了", "解約"))
-                .and(w -> w.le("start_date", endOfMonthDate).or().between("created_at", startOfMonthTime, endOfMonthTime))
+                .and(w -> w.le("start_date", endOfMonthDate).or().between("created_at", startOfMonthTime, endOfMonthTime));
+        if (allowedContractIds != null) {
+            if (allowedContractIds.isEmpty()) {
+                contractQuery.apply("1 = 0");
+            } else {
+                contractQuery.in("id", allowedContractIds);
+            }
+        }
+        List<Contract> allContracts = contractMapper.selectListForTenant(contractQuery
                 , com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
 
-        Set<Long> userIds = salesUsers.stream().map(SysUser::getId).collect(Collectors.toSet());
+        // scope中は全営業の行（氏名）も出さず、scope内の契約・提案・担当に現れる営業だけを並べる。
+        Set<Long> userIds = scoped ? new HashSet<>()
+                : salesUsers.stream().map(SysUser::getId).collect(Collectors.toSet());
         for (Contract c : allContracts) {
             if (c.getSalesUserId() != null) {
                 userIds.add(c.getSalesUserId());
@@ -83,15 +110,40 @@ public class SalesPerformanceServiceImpl implements SalesPerformanceService {
             }
         }
 
-        List<SalesUserAssignCountDto> assignCounts = engineerSalesMapper.countActivePrimaryGroupBySalesUser();
+        List<SalesUserAssignCountDto> assignCounts = allowedEngineerIds == null
+                ? engineerSalesMapper.countActivePrimaryGroupBySalesUser()
+                : engineerSalesMapper.countActivePrimaryGroupBySalesUserScoped(
+                        new ArrayList<>(allowedEngineerIds));
         Map<Long, Integer> activePrimaryMap = new HashMap<>();
         for (SalesUserAssignCountDto dto : assignCounts) {
             activePrimaryMap.put(dto.getSalesUserId(), dto.getEngineerCount().intValue());
         }
 
-        List<Proposal> targetProposals = proposalMapper.selectList(new QueryWrapper<Proposal>()
+        QueryWrapper<Proposal> proposalQuery = new QueryWrapper<Proposal>()
                 .ge("closed_at", startOfMonthTime)
-                .le("closed_at", endOfMonthTime));
+                .le("closed_at", endOfMonthTime);
+        if (allowedProposalIds != null) {
+            if (allowedProposalIds.isEmpty()) {
+                proposalQuery.apply("1 = 0");
+            } else {
+                proposalQuery.in("id", allowedProposalIds);
+            }
+        }
+        List<Proposal> targetProposals = proposalMapper.selectList(proposalQuery);
+        if (scoped) {
+            assignCounts.forEach(dto -> {
+                if (dto.getSalesUserId() != null) userIds.add(dto.getSalesUserId());
+            });
+            targetProposals.forEach(proposal -> {
+                if (proposal.getProposedBy() != null) userIds.add(proposal.getProposedBy());
+            });
+            Set<Long> missingNameIds = userIds.stream()
+                    .filter(id -> !userNameMap.containsKey(id)).collect(Collectors.toSet());
+            if (!missingNameIds.isEmpty()) {
+                sysUserMapper.selectByIdsIncludingDeleted(missingNameIds)
+                        .forEach(u -> userNameMap.put(u.getId(), u.getRealName()));
+            }
+        }
         Map<Long, Integer> proposalWon = new HashMap<>();
         Map<Long, Integer> proposalTotal = new HashMap<>();
         for (Proposal p : targetProposals) {

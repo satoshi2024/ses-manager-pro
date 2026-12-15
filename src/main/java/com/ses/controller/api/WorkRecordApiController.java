@@ -27,9 +27,22 @@ public class WorkRecordApiController {
 
     private final WorkRecordService workRecordService;
     private final TimesheetPdfService timesheetPdfService;
+
+    /** 原価閲覧（#626）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.AuthorizationService authorizationService;
+
+    private boolean canViewCost(org.springframework.security.core.Authentication authentication) {
+        return com.ses.service.security.ContractCostVisibility.canView(authorizationService, authentication);
+    }
     @GetMapping("/grid")
-    public ApiResult<List<WorkRecordGridDto>> getGrid(@RequestParam String month) {
-        return ApiResult.success(workRecordService.monthlyGrid(month));
+    public ApiResult<List<WorkRecordGridDto>> getGrid(@RequestParam String month,
+            org.springframework.security.core.Authentication authentication) {
+        List<WorkRecordGridDto> rows = workRecordService.monthlyGrid(month);
+        if (!canViewCost(authentication)) {
+            com.ses.service.security.ContractCostVisibility.maskWorkRecordGrid(rows);
+        }
+        return ApiResult.success(rows);
     }
 
     @GetMapping("/grid/page")
@@ -38,8 +51,13 @@ public class WorkRecordApiController {
             @RequestParam(required = false) Long current,
             @RequestParam(required = false) Long size,
             @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String status) {
-        return ApiResult.success(workRecordService.monthlyGridPage(month, current, size, keyword, status));
+            @RequestParam(required = false) String status,
+            org.springframework.security.core.Authentication authentication) {
+        Page<WorkRecordGridDto> page = workRecordService.monthlyGridPage(month, current, size, keyword, status);
+        if (!canViewCost(authentication)) {
+            com.ses.service.security.ContractCostVisibility.maskWorkRecordGrid(page.getRecords());
+        }
+        return ApiResult.success(page);
     }
 
     /**
@@ -59,14 +77,20 @@ public class WorkRecordApiController {
     }
 
     @PutMapping
-    public ApiResult<WorkRecord> saveHours(@Valid @RequestBody com.ses.dto.workrecord.WorkRecordSaveRequest request) {
-        return ApiResult.success(workRecordService.saveHours(
+    public ApiResult<WorkRecord> saveHours(@Valid @RequestBody com.ses.dto.workrecord.WorkRecordSaveRequest request,
+            org.springframework.security.core.Authentication authentication) {
+        WorkRecord saved = workRecordService.saveHours(
                 request.getContractId(),
                 request.getWorkMonth(),
                 request.getActualHours(),
                 request.getRemarks(),
                 request.getVersion()
-        ));
+        );
+        // 保存応答の支払額も原価から計算されるため、閲覧権限が無ければ伏せる（#626）。
+        if (saved != null && !canViewCost(authentication)) {
+            saved.setPaymentAmount(null);
+        }
+        return ApiResult.success(saved);
     }
 
     @PostMapping("/confirm")

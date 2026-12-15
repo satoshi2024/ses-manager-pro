@@ -148,12 +148,23 @@ public class TrainingPlanServiceImpl implements TrainingPlanService {
             return plan;
         }
 
-        ExpenseRequestService.ExpenseRequestDto expense = expenseRequestService.createDraft(plan.getEngineerId(),
+        ExpenseRequestService.ExpenseRequestDto expense = expenseRequestService.createPlannedDraft(plan.getEngineerId(),
                 new ExpenseRequestService.ExpenseDraftCommand(
                         plan.getPlannedStartOn() == null ? LocalDate.now(clock) : plan.getPlannedStartOn(),
                         ExpenseRequestService.CATEGORY_TRAINING, amount, null, null,
                         "学習計画費用 planId=" + plan.getId()));
-        ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(plan.getEngineerId(), expense.id());
+        // 申請前に計画→経費の参照を同じtransactionで書く（#645）。経費の由来はこの参照だけで
+        // 判定するため、後から書くと申請中の承認snapshotが予定費用と分からず未来日で拒否する。
+        // 計画行はロック済みで、versionは直後の casPlan で1回だけ進める。
+        int linked = planMapper.update(null, new UpdateWrapper<LearningPlan>()
+                .eq("id", plan.getId()).eq("tenant_id", tenantContext(plan.getTenantId()))
+                .eq("version", value(plan.getVersion()))
+                .set("expense_request_id", expense.id()));
+        if (linked != 1) {
+            throw BusinessException.of(409, "training.plan.optimisticLock");
+        }
+        plan.setExpenseRequestId(expense.id());
+        ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submitPlanned(plan.getEngineerId(), expense.id());
         casPlan(plan, PLAN_SUBMITTED, expense.id(), applied.approvalRequestId(), actorUserId);
         appendEvent(plan, "PLAN_SUBMITTED", actorUserId, null, amount);
         return plan;

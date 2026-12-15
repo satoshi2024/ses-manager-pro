@@ -665,4 +665,47 @@ class DashboardServiceImplTest {
         // 一方グラフは対象年度の値のまま（過去年度には当月の契約売上は入らない）
         assertTrue(pastYear.getCharts().getRevenue().getSales().stream().allMatch(s -> s == 0L));
     }
+
+    @Test
+    void testGetSummary_原価を見られない利用者へ集計粗利を返さない() {
+        // #626: 契約ごとの原価を伏せても、月別粗利・粗利率・粗利前月比が残れば原価が復元できる。
+        Contract ongoing = createContract(1L, "C001", 1000000, 600000,
+                java.time.YearMonth.now().minusMonths(2).atDay(1));
+        ongoing.setStatus("稼動中");
+        ongoing.setEndDate(null);
+        Contract startedThisMonth = createContract(2L, "C002", 500000, 300000,
+                java.time.YearMonth.now().atDay(1));
+        startedThisMonth.setStatus("稼動中");
+        startedThisMonth.setEndDate(null);
+        org.mockito.Mockito.lenient().when(engineerMapper.selectList(any()))
+                .thenReturn(Collections.emptyList());
+        org.mockito.Mockito.lenient().when(contractMapper.selectListForTenant(any(), any()))
+                .thenReturn(List.of(ongoing, startedThisMonth));
+        org.mockito.Mockito.lenient()
+                .when(workRecordMapper.selectConfirmedByWorkMonthsAndContractIdsForTenant(any(), any(), any()))
+                .thenReturn(Collections.emptyList());
+
+        com.ses.service.security.AuthorizationService authorizationService =
+                org.mockito.Mockito.mock(com.ses.service.security.AuthorizationService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                dashboardService, "authorizationService", authorizationService);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "hr", "x", List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_HR"))));
+        when(authorizationService.isAllowed(any(), eq("contract.cost.view"))).thenReturn(false);
+
+        var hidden = dashboardService.getSummary(null);
+
+        assertEquals(1500000L, hidden.getKpi().getRevenue(), "売上は従来どおり見えること");
+        assertNull(hidden.getKpi().getProfitMargin());
+        assertNull(hidden.getKpi().getProfitTrend());
+        assertNull(hidden.getCharts().getRevenue().getProfit());
+
+        when(authorizationService.isAllowed(any(), eq("contract.cost.view"))).thenReturn(true);
+        var visible = dashboardService.getSummary(null);
+
+        assertEquals(Double.valueOf(40.0), visible.getKpi().getProfitMargin());
+        assertNotNull(visible.getKpi().getProfitTrend());
+        assertTrue(visible.getCharts().getRevenue().getProfit().contains(600000L));
+    }
 }

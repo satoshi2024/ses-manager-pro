@@ -23,6 +23,8 @@ public class LeaveDto {
     private String reason;
     private String status;
     private String approvalStatus;
+    /** 最新の取消申請（leave.cancel）の承認status。取消申請が無ければnull（#646）。 */
+    private String cancelApprovalStatus;
     private Long approvalRequestId;
     private Integer version;
 }

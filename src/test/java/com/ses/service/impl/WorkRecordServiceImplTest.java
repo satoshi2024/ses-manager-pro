@@ -1022,13 +1022,29 @@ class WorkRecordServiceImplTest {
     }
 
     @Test
-    void testSaveHours_解約済み契約への新規作成は拒否() {
+    void testSaveHours_解約済み契約でも解約日までの月は新規作成できる() {
+        // #629: 解約日（書き換え済み end_date）までの稼動は入力・確定・請求できなければ
+        // ならない。状態だけで弾くと解約日より前の月の実績が作れなくなる。
+        Long contractId = 1L;
+        when(workRecordMapper.selectByContractIdAndMonthForUpdate(any(), anyString())).thenReturn(null); // 新規
+        when(contractMapper.selectByIdForUpdate(contractId))
+                .thenReturn(billableContract(contractId, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), "解約"));
+        when(workRecordMapper.insert(any(WorkRecord.class))).thenReturn(1);
+
+        WorkRecord record = workRecordService.saveHours(contractId, "2026-07", new BigDecimal("150"), "x");
+
+        assertThat(record).isNotNull();
+        assertThat(record.getStatus()).isEqualTo("入力中");
+    }
+
+    @Test
+    void testSaveHours_解約済み契約の解約日より後の月は拒否() {
         Long contractId = 1L;
         when(workRecordMapper.selectByContractIdAndMonthForUpdate(any(), anyString())).thenReturn(null); // 新規
         when(contractMapper.selectByIdForUpdate(contractId))
                 .thenReturn(billableContract(contractId, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), "解約"));
 
-        assertThatThrownBy(() -> workRecordService.saveHours(contractId, "2026-07", new BigDecimal("150"), "x"))
+        assertThatThrownBy(() -> workRecordService.saveHours(contractId, "2027-01", new BigDecimal("150"), "x"))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.contractNotBillable");
     }
@@ -1173,6 +1189,7 @@ class WorkRecordServiceImplTest {
         r.setId(5L);
         r.setStatus("入力中");
         r.setContractId(1L);
+        r.setWorkMonth("2026-01"); // 実データは常に対象月を持つ（#621の未来月検査が解析する）
         when(workRecordMapper.selectById(5L)).thenReturn(r);
         when(workRecordMapper.selectByIdForUpdate(5L)).thenReturn(r);
         Contract contract = new Contract(); contract.setId(1L);

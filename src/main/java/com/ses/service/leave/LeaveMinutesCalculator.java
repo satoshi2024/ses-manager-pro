@@ -44,6 +44,11 @@ public final class LeaveMinutesCalculator {
                     || !leave.getEndTime().isAfter(leave.getStartTime())) {
                 throw BusinessException.of(400, "error.leave.invalidTime");
             }
+            // #639: 時間休もカレンダーを通す。当日の定義行が無い・区分不正・カレンダー未解決は
+            // 全日・半休と同じく fail-closed で拒否する（未定義日だけ時間休が素通りしていた）。
+            // 定義済みの休日（所定なし=null）は従来どおり時刻差で受け付ける口径を変えない。
+            calculator.scheduledMinutesOrNull(leave.getStartDate(), leave.getEngineerId(),
+                    leave.getLegalEntityId(), leave.getOrganizationId());
             int minutes = (int) ChronoUnit.MINUTES.between(leave.getStartTime(), leave.getEndTime());
             result.put(leave.getStartDate(), minutes);
             return result;

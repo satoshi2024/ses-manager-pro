@@ -88,6 +88,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     private final ObjectProvider<ResumeIngestionService> selfProvider;
     private final ObjectProvider<DocumentService> documentServiceProvider;
     private final CandidateOwnershipResolver candidateOwnershipResolver;
+    private final org.springframework.context.MessageSource messageSource;
 
     @Override
     public com.baomidou.mybatisplus.extension.plugins.pagination.Page<ResumeIngestion> pageForCurrentTenant(
@@ -276,7 +277,10 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             log.info("スキルシート解析完了: jobId={}", id);
         } catch (BusinessException e) {
             log.error("スキルシート解析失敗: jobId={}, msg={}", id, e.getMessage());
-            updateFailed(id, tenantId, e.getMessage(), parsingVersion);
+            // keyのまま保存しない（#661。モデル不可はmodel名入りの文言になる）。
+            updateFailed(id, tenantId,
+                    com.ses.common.exception.SafeErrorPolicy.persistedBusinessMessage(e, messageSource),
+                    parsingVersion);
         } catch (OutOfMemoryError e) {
             // 巨大・細工されたファイルでメモリを使い切っても「抽出中」のまま残さない（失敗の記録自体も失敗しうるので最善努力）
             log.error("スキルシート解析でメモリ不足になりました: jobId={}", id, e);

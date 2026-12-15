@@ -353,6 +353,36 @@ class ContractApiControllerTest {
                 .andExpect(jsonPath("$.data.quotationId").value(55));
     }
 
+    // PR #663 review: 編集画面は原価欄の表示を原価の有無ではなく権限で決める。
+    // 権限があっても原価が未登録の契約では costPrice が返らないため、canViewCost が要る
+    // （無いと欄が隠れたまま更新が error.contract.costPriceRequired の400になる）。
+    @Test
+    void getById_原価が未登録でも閲覧権限を返す() throws Exception {
+        Contract c = new Contract();
+        c.setId(10L);
+        c.setCostPrice(null);
+        when(contractMapper.selectByIdForTenant(10L, "tenant-a")).thenReturn(c);
+
+        mockMvc.perform(get("/api/contracts/10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.canViewCost").value(true))
+                .andExpect(jsonPath("$.data.costPrice").doesNotExist());
+    }
+
+    @Test
+    void getById_原価閲覧権限が無ければ権限も原価も返さない() throws Exception {
+        Contract c = new Contract();
+        c.setId(10L);
+        c.setCostPrice(new BigDecimal("600000"));
+        when(contractMapper.selectByIdForTenant(10L, "tenant-a")).thenReturn(c);
+        when(authorizationService.isAllowed(any(), eq("contract.cost.view"))).thenReturn(false);
+
+        mockMvc.perform(get("/api/contracts/10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.canViewCost").value(false))
+                .andExpect(jsonPath("$.data.costPrice").doesNotExist());
+    }
+
     @Test
     void changeStatus_解約日を渡すとサービスへ引き継がれる() throws Exception {
         Map<String, Object> body = Map.of("status", "解約", "cancelDate", "2026-07-15");
