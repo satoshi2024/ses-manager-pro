@@ -298,6 +298,44 @@ class ProductionTaskDefinitionTemplateTest {
         assertThat(names(app.path("secrets"))).doesNotContain("OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR");
     }
 
+    /**
+     * OpenAI 互換 provider の起動時必須項目（#657、deploy-runbook §1.0 の46〜48）: 雛形は既定の
+     * {@code mock} のまま3項目の名前だけを environment に空で持ち（空でも mock の起動は止まらない）、
+     * 起動の必須項目でない鍵 {@code AI_API_KEY} は environment にも secrets にも置かない。
+     * {@code application.yml} の3項目は comment のため、環境変数名が実際に {@code AiConfig} へ
+     * 束縛されることもここで確かめる（名前を推測で文書へ書かない）。
+     */
+    @Test
+    void 雛形はOpenAI互換providerの必須項目を空で持ち鍵を持たない() throws IOException {
+        for (JsonNode app : List.of(appContainer(), container(LOCAL_TEMPLATE, "ses-manager"))) {
+            assertThat(environment(app, "AI_PROVIDER")).isEqualTo("mock");
+            for (String name : List.of("AI_API_URL", "AI_ALLOWED_HOST", "AI_MODEL")) {
+                assertThat(environment(app, name)).as("%s は mock の間は空", name).isEmpty();
+                assertThat(names(app.path("secrets"))).doesNotContain(name);
+            }
+            assertThat(names(app.path("environment"))).doesNotContain("AI_API_KEY");
+            assertThat(names(app.path("secrets"))).doesNotContain("AI_API_KEY");
+        }
+        assertThat(Files.readString(Path.of(".kiro/specs/production-launch/deploy-runbook.md"), StandardCharsets.UTF_8))
+                .contains("| 46 | `AI_API_URL`", "| 47 | `AI_ALLOWED_HOST`", "| 48 | `AI_MODEL`");
+
+        SystemEnvironmentPropertySource env = new SystemEnvironmentPropertySource("systemEnvironment", Map.of(
+                "AI_PROVIDER", "openai-compatible",
+                "AI_API_URL", "https://ai.example.invalid/v1/chat/completions",
+                "AI_ALLOWED_HOST", "ai.example.invalid",
+                "AI_MODEL", "model-1",
+                "AI_API_KEY", "x"));
+        com.ses.config.AiConfig ai = new org.springframework.boot.context.properties.bind.Binder(
+                org.springframework.boot.context.properties.source.ConfigurationPropertySources.from(env))
+                .bind("ai", org.springframework.boot.context.properties.bind.Bindable.of(com.ses.config.AiConfig.class))
+                .orElseThrow(() -> new AssertionError("ai が束縛されない"));
+        assertThat(ai.getProvider()).isEqualTo("openai-compatible");
+        assertThat(ai.getApiUrl()).isEqualTo("https://ai.example.invalid/v1/chat/completions");
+        assertThat(ai.getAllowedHost()).isEqualTo("ai.example.invalid");
+        assertThat(ai.getModel()).isEqualTo("model-1");
+        assertThat(ai.getApiKey()).isEqualTo("x");
+    }
+
     @Test
     void APP_SCHEDULING_ENABLEDはschedulerの条件propertyへ束縛される() {
         SystemEnvironmentPropertySource env = new SystemEnvironmentPropertySource("env",
@@ -321,7 +359,8 @@ class ProductionTaskDefinitionTemplateTest {
                 "app.featureenablement", "app.features", "app.importcenter", "INTEGRATION_HUB_BOUND_TENANT_ID",
                 "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID", "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR",
                 "PERSISTENT_SESSION_ENABLED", "MFA_CURRENT_KEY_VERSION", "MFA_KEYRING_V2", "MFA_KEYRING_V3", "LOGIN_MODE",
-                "EMERGENCY_ACCESS_EXPIRES_AT", "EMERGENCY_ACCESS_TICKET", "OIDCENABLED", "LOCALLOGINENABLED", "OIDCTENANTID")) {
+                "EMERGENCY_ACCESS_EXPIRES_AT", "EMERGENCY_ACCESS_TICKET", "OIDCENABLED", "LOCALLOGINENABLED", "OIDCTENANTID",
+                "AI_PROVIDER", "AI_API_URL", "AI_ALLOWED_HOST", "AI_MODEL")) {
             assertThat(validator).as("validate-task-definition.ps1 が %s を検査する", name).contains("'" + name + "'");
         }
         assertThat(validator).contains("$legacySwitchKeys").contains("$legacySettingPrefixes")

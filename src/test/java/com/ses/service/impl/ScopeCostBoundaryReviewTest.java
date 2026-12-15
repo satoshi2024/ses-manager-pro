@@ -55,7 +55,7 @@ class ScopeCostBoundaryReviewTest {
         WorkRecordMapper workRecordMapper = mock(WorkRecordMapper.class);
         InvoiceMapper invoiceMapper = mock(InvoiceMapper.class);
         lenient().when(workRecordMapper.selectMonthlyGrid(any(), any(), any())).thenReturn(List.of());
-        lenient().when(workRecordMapper.selectUnconfirmedByWorkMonthForTenant(any(), any()))
+        lenient().when(workRecordMapper.selectUnconfirmedDetailByWorkMonthForTenant(any(), any()))
                 .thenReturn(List.of());
         lenient().when(invoiceMapper.selectUnbilledWorkRecordsAll(any(), any())).thenReturn(List.of());
         lenient().when(invoiceMapper.selectOutstandingBalancesForTenant(any())).thenReturn(List.of());

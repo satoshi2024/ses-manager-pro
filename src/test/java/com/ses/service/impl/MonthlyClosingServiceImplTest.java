@@ -236,9 +236,9 @@ class MonthlyClosingServiceImplTest {
     void validateConfirmClosing_残件のある月を申請時に弾き締め記録を作らない() {
         // #631: 未確定が残る月でも申請は200で、承認時に初めて400になっていた。
         stubEmptyAll();
-        WorkRecord wr = new WorkRecord();
-        wr.setBillingAmount(new BigDecimal("100"));
-        lenient().when(workRecordMapper.selectUnconfirmedByWorkMonthForTenant(anyString(), eq("default")))
+        com.ses.dto.closing.MonthlyClosingWorkRecordDto wr =
+                new com.ses.dto.closing.MonthlyClosingWorkRecordDto();
+        lenient().when(workRecordMapper.selectUnconfirmedDetailByWorkMonthForTenant(anyString(), eq("default")))
                 .thenReturn(List.of(wr));
 
         BusinessException ex = assertThrows(BusinessException.class,

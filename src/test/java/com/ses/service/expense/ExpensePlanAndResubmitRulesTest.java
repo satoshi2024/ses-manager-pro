@@ -187,7 +187,7 @@ class ExpensePlanAndResubmitRulesTest {
     }
 
     @Test
-    void 最終承認でも上限超過を通さない() {
+    void 最終承認でも上限超過を通さず承認者へ差戻しを案内する() {
         planExpense(false);
         when(expenseMapper.selectByIdForTenant(50L, "default"))
                 .thenReturn(expense("申請中", PAST, "10000001"));
@@ -195,10 +195,33 @@ class ExpensePlanAndResubmitRulesTest {
         request.setTargetId(50L);
         request.setTargetVersion(1L);
 
+        // 判定は申請時と同じで400のまま。文言だけ承認者向け（差戻して修正を依頼する）にする。
         assertThatThrownBy(() -> adapter.applyApproved(request))
                 .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getMessageKey())
-                .isEqualTo("error.expense.amountTooLarge");
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(400);
+                    assertThat(((BusinessException) e).getMessageKey())
+                            .isEqualTo("error.expense.approvalAmountTooLarge");
+                });
+        verify(expenseMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void 最終承認でも未来日を通さず承認者へ差戻しを案内する() {
+        planExpense(false);
+        when(expenseMapper.selectByIdForTenant(50L, "default"))
+                .thenReturn(expense("申請中", FUTURE, "100000"));
+        ApprovalRequest request = new ApprovalRequest();
+        request.setTargetId(50L);
+        request.setTargetVersion(1L);
+
+        assertThatThrownBy(() -> adapter.applyApproved(request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(400);
+                    assertThat(((BusinessException) e).getMessageKey())
+                            .isEqualTo("error.expense.approvalFutureDate");
+                });
         verify(expenseMapper, never()).update(any(), any());
     }
 

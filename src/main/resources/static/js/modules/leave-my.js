@@ -58,7 +58,7 @@
             const el = document.getElementById('leaveBalance');
             if (!el) return;
             if (data.code !== 200) { el.textContent = ''; return; }
-            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(leaveTypeLabel(b.leaveType))}: ${b.mode === 'internal' ? esc(formatBalance(b.balanceMinutes)) : esc(t('leave.balanceExternal', '外部参照'))}</span>`).join('');
+            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(leaveTypeLabel(b.leaveType))}: ${b.mode === 'internal' ? esc(formatBalance(b.balanceMinutes) + pendingText(b)) : esc(t('leave.balanceExternal', '外部参照'))}</span>`).join('');
             el.innerHTML = `<span class="text-muted small me-2">${esc(t('leave.balance', '残数照会'))}</span>` + rows;
         }).catch(() => { /* 残数が取れなくても申請一覧は表示する */ });
     }
@@ -67,6 +67,15 @@
         const mins = Number(balanceMinutes != null ? balanceMinutes : 0);
         const days = String(Math.round((mins / 480) * 100) / 100);
         return t('leave.balance.format', [days, (mins / 60).toFixed(1)], '{0}日（{1}h）');
+    }
+
+    // #644: 申請中の分と、それを引いた利用可能分を残数に併記する。
+    function pendingText(balance) {
+        const pending = Number(balance.pendingMinutes || 0);
+        if (pending <= 0) return '';
+        return ' ' + t('leave.balance.pending',
+            [formatBalance(pending), formatBalance(Number(balance.balanceMinutes || 0) - pending)],
+            `申請中${formatBalance(pending)}・利用可能${formatBalance(Number(balance.balanceMinutes || 0) - pending)}`);
     }
 
     function formatMinutes(minutes) {
@@ -100,7 +109,8 @@
         document.getElementById('leaveBody').innerHTML = rows.map(row => {
             const status = approvalLabel(row);
             const actions = [];
-            if (row.status === '承認済' && row.approvalStatus !== 'rejected' && row.approvalStatus !== 'withdrawn') {
+            if (row.status === '承認済' && row.approvalStatus !== 'rejected' && row.approvalStatus !== 'withdrawn'
+                    && !cancelRequested(row)) {
                 actions.push(`<button type="button" class="btn btn-sm btn-outline-danger text-nowrap" data-action="cancel" data-id="${esc(row.id)}">${esc(t('leave.cancel','取消申請'))}</button>`);
             }
             if ((row.status === '申請中' || row.status === '差戻し')
@@ -115,7 +125,13 @@
         }).join('');
     }
 
+    // #646: 生きている取消申請がある間は「取消申請中」と出し、取消申請ボタンを出さない。
+    function cancelRequested(row) {
+        return ['requested', 'in_review', 'returned', 'conflict'].includes(row.cancelApprovalStatus);
+    }
+
     function approvalLabel(row) {
+        if (row.status === '承認済' && cancelRequested(row)) return t('leave.status.cancelRequested', '取消申請中');
         if (row.status === '承認済') return t('leave.status.approved', '承認済');
         if (row.status === '取消済') return t('leave.status.cancelled', '取消済');
         if (row.approvalStatus === 'rejected') return t('leave.status.rejected', '却下');

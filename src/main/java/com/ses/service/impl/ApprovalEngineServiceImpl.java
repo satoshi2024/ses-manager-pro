@@ -121,7 +121,11 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
             approvalRequestMapper.clearTerminalIdempotencyKey(command.idempotencyKey(), tenantId);
         }
         ApprovalTargetAdapter adapter = adaptersByType.get(command.requestType());
-        if (adapter != null) {
+        if (adapter != null && adapter.supersedesActiveRequestOnNewVersion(command.requestType())) {
+            // 編集のたびに新versionが自動申請される種別（過配賦下書き）は、旧versionの
+            // 審査中を理由に編集自体を409にしない。旧申請は新規申請の前にconflictへ寄せる。
+            conflictSupersededActiveRequests(tenantId, command);
+        } else if (adapter != null) {
             assertNoActiveOperation(tenantId, command.requestType(), command.targetType(),
                     command.targetId(), command.payload(), null);
         }
@@ -741,21 +745,72 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                                          Long targetId, Map<String, Object> payload, Long excludeId) {
         List<ApprovalRequest> active = approvalRequestMapper.selectActiveByOperation(
                 tenantId, requestType, targetType, targetId);
-        if (active == null || active.isEmpty()) {
+        if (!sameOperation(active, targetId, payload, excludeId).isEmpty()) {
+            throw BusinessException.of(409, "error.approval.alreadyRequested");
+        }
+    }
+
+    /**
+     * 新versionの申請が旧versionの審査中申請を置き換える種別
+     * （{@link ApprovalTargetAdapter#supersedesActiveRequestOnNewVersion(String)}）で、
+     * 新規申請の前に同じ操作の審査中をconflictへ寄せる。旧snapshotは最終承認でも
+     * version不一致でconflictになるため、その終端を前倒しするだけで、申請者本人の
+     * 操作である取下げ（WITHDRAW履歴）には偽らない。冪等キーも最終承認時のconflictと
+     * 同じく外す。
+     *
+     * <p>寄せるのはtarget versionが厳密に古い行だけ。同version（冪等キーの違う二重申請）・
+     * より新しいversion（古いsnapshotからの申請）・version不明の審査中が1件でもあれば、
+     * 何も書かずに従来どおり409で止める。行はFOR UPDATEの現在読取りでid順にロックし、
+     * 並行する承認・取下げと直列化する。route解決やinsertが後段で失敗すれば同じ
+     * transactionごとrollbackされ、旧申請だけが終端した状態にはならない。再申請
+     * （resubmit）はこの経路を通らず、審査中があれば409のままなので、conflict化した
+     * 旧申請を新しい審査中と並べて復活させることはできない。</p>
+     */
+    private void conflictSupersededActiveRequests(String tenantId, ApprovalRequestCommand command) {
+        List<ApprovalRequest> active = approvalRequestMapper.selectActiveByOperationForUpdate(
+                tenantId, command.requestType(), command.targetType(), command.targetId());
+        List<ApprovalRequest> superseded = sameOperation(active, command.targetId(), command.payload(), null);
+        if (superseded.isEmpty()) {
             return;
         }
-        String discriminator = operationDiscriminator(targetId, payload);
-        for (ApprovalRequest other : active) {
-            if (Objects.equals(other.getId(), excludeId)) {
-                continue;
+        if (command.targetVersion() == null || superseded.stream().anyMatch(other ->
+                other.getTargetVersion() == null || other.getTargetVersion() >= command.targetVersion())) {
+            throw BusinessException.of(409, "error.approval.alreadyRequested");
+        }
+        for (ApprovalRequest other : superseded) {
+            boolean conflicted = casUpdate(other, w -> w
+                    .set("status", STATUS_CONFLICT)
+                    .set("idempotency_key", null));
+            if (!conflicted) {
+                throw BusinessException.of("error.common.optimisticLock");
             }
-            String otherDiscriminator = operationDiscriminator(targetId, readPayloadOrNull(other));
-            // 区別子が読めない行は同じ操作として扱い、安全側に倒す。
-            if (discriminator == null || otherDiscriminator == null
-                    || discriminator.equals(otherDiscriminator)) {
-                throw BusinessException.of(409, "error.approval.alreadyRequested");
+            other.setStatus(STATUS_CONFLICT);
+            other.setIdempotencyKey(null);
+            // 編集者本人には新しい申請が自動で作られるため通知しない。旧申請者が別人なら、
+            // 最終承認時のconflictと同じ通知で対象が変わったことを知らせる。
+            if (!Objects.equals(other.getApplicantId(), command.applicantId())) {
+                notifyApplicant(other, "APPROVAL_CONFLICT", "承認対象が変更されたため再申請が必要です",
+                        ApprovalNotificationKeys.conflict(other.getId(), roundNo(other),
+                                other.getCurrentStep()));
             }
         }
+    }
+
+    /** 審査中行のうち、区別子まで含めて同じ業務操作に当たるもの。区別子が読めない行は同じ操作として安全側に倒す。 */
+    private List<ApprovalRequest> sameOperation(List<ApprovalRequest> active, Long targetId,
+                                                Map<String, Object> payload, Long excludeId) {
+        if (active == null || active.isEmpty()) {
+            return List.of();
+        }
+        String discriminator = operationDiscriminator(targetId, payload);
+        return active.stream()
+                .filter(other -> !Objects.equals(other.getId(), excludeId))
+                .filter(other -> {
+                    String otherDiscriminator = operationDiscriminator(targetId, readPayloadOrNull(other));
+                    return discriminator == null || otherDiscriminator == null
+                            || discriminator.equals(otherDiscriminator);
+                })
+                .toList();
     }
 
     private String operationDiscriminator(Long targetId, Map<String, Object> payload) {

@@ -99,6 +99,15 @@ class AccountingIntegrationApiAndPageTest {
     @Autowired
     private com.ses.mapper.ExpenseRequestMapper expenseRequestMapper;
 
+    @Autowired
+    private com.ses.mapper.BankDepositMapper bankDepositMapper;
+
+    @Autowired
+    private com.ses.mapper.EngineerAccountLinkMapper engineerAccountLinkMapper;
+
+    @Autowired
+    private org.apache.ibatis.session.SqlSessionFactory sqlSessionFactory;
+
     private IntegrationConnection connection;
 
     @BeforeEach
@@ -793,6 +802,243 @@ class AccountingIntegrationApiAndPageTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records[?(@.id == " + jobLeak.getId() + ")]").exists());
         SecurityContextHolder.clearContext();
+    }
+
+    /**
+     * ジョブscopeの帰属判定はSQLのEXISTSで行い、全期間の業務IDをINへ展開しない。
+     * 隠れるジョブを可視ジョブより後に作るので、取得後の絞り込みでは1ページ目が空になり、
+     * 件数・並び・ページ境界がSQL側で決まっていることも同時に分かる。
+     */
+    @Test
+    @DisplayName("マネージャージョブscope: EXISTS帰属判定で入金・直属・混在明細・帰属不明を分け、件数とページが一致する (#638)")
+    void managerScope_jobsExists_depositDirectMixedAndPaging() throws Exception {
+        Long orgXId = insertOrg("EXISTS-ORG-X", "EXISTS組織X", 1L);
+        Long orgYId = insertOrg("EXISTS-ORG-Y", "EXISTS組織Y", 2L);
+        Long managerUserId = insertManagerUser(orgXId);
+        Long ccXId = insertCostCenter("EXISTS-CC-X", "EXISTSCCX", orgXId);
+        SecurityContextHolder.getContext().setAuthentication(loginAuthentication(managerUserId, "マネージャー"));
+        Customer cust = new Customer();
+        cust.setCompanyName("EXISTS顧客");
+        cust.setTenantId("default");
+        cust.setLegalEntityId(1L);
+        customerService.save(cust);
+        Long salesUserId = insertSalesUser(orgXId);
+        // 原価センタ・担当営業は全て自組織X。要員の所属だけが X / Y / 直属(Y) で違う。
+        ScopeBusiness businessX = insertScopeBusiness(cust, orgXId, ccXId, salesUserId, "EX", "100000");
+        ScopeBusiness businessY = insertScopeBusiness(cust, orgYId, ccXId, salesUserId, "EY", "200000");
+        ScopeBusiness businessD = insertScopeBusiness(cust, orgYId, ccXId, salesUserId, "ED", "300000");
+
+        // Dの要員だけマネージャーの直属（組織全体へは広げない）。直属が居る状態で
+        // アカウント連携の無いYが NULL 判定で母集団へ入らないこともここで見る。
+        com.ses.entity.SysUser directUser = new com.ses.entity.SysUser();
+        directUser.setUsername("exists-direct-" + System.nanoTime());
+        directUser.setPassword("pass");
+        directUser.setRealName("直属要員");
+        directUser.setRole("要員");
+        directUser.setStatus(1);
+        directUser.setTenantId("default");
+        sysUserMapper.insert(directUser);
+        userOrganizationMapper.insert(com.ses.entity.UserOrganization.builder()
+                .tenantId("default")
+                .userId(directUser.getId()).organizationId(orgYId).primaryFlag(1)
+                .managerUserId(managerUserId)
+                .validFrom(java.time.LocalDate.of(2026, 1, 1)).build());
+        com.ses.entity.EngineerAccountLink link = new com.ses.entity.EngineerAccountLink();
+        link.setTenantId("default");
+        link.setEngineerId(businessD.expense().getEngineerId());
+        link.setSysUserId(directUser.getId());
+        link.setLinkedBy(managerUserId);
+        link.setLinkedAt(java.time.LocalDateTime.now());
+        engineerAccountLinkMapper.insert(link);
+
+        java.util.function.Function<Long, BankDeposit> deposit = matchedInvoiceId -> {
+            BankDeposit d = new BankDeposit();
+            d.setFreeeDepositId("exists-" + System.nanoTime());
+            d.setDepositDate(java.time.LocalDate.of(2026, 9, 30));
+            d.setAmount(new BigDecimal("110000"));
+            d.setPayerName("EXISTS顧客");
+            d.setStatus(matchedInvoiceId == null ? "未消込" : "消込済");
+            d.setMatchedInvoiceId(matchedInvoiceId);
+            bankDepositMapper.insert(d);
+            return d;
+        };
+        String key = "EXISTS-JOB-" + System.nanoTime() + "-";
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        // (jobType, targetType, targetId, tenant, organizationId)
+        record JobSpec(String jobType, String targetType, Long targetId, String tenantId, Long organizationId) {
+        }
+        java.util.function.Function<JobSpec, IntegrationJob> createJob = spec -> jobService.createJob(
+                connection.getId(), spec.jobType(), spec.targetType(), spec.targetId(),
+                key + seq.incrementAndGet(), "hash-" + seq.get(), "{\"seq\":" + seq.get() + "}",
+                spec.tenantId(), null, spec.organizationId());
+
+        // --- 可視（先に作る）: 自組織の請求書・BP支払・経費・消込済み入金と、直属要員の3種 ---
+        java.util.List<IntegrationJob> visible = new java.util.ArrayList<>(java.util.List.of(
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", businessX.invoice().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("BP_PURCHASE_SYNC", "BP_PAYMENT", businessX.bpPayment().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("EXPENSE_DEAL_SYNC", "EXPENSE_REQUEST", businessX.expense().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("DEPOSIT_RECONCILE_SYNC", "BANK_DEPOSIT",
+                        deposit.apply(businessX.invoice().getId()).getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", businessD.invoice().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("BP_PURCHASE_SYNC", "BP_PAYMENT", businessD.bpPayment().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("EXPENSE_DEAL_SYNC", "EXPENSE_REQUEST", businessD.expense().getId(), "default", orgXId))));
+        IntegrationJob failed = jobService.getById(visible.get(1).getId());
+        failed.setStatus("FAILED");
+        jobService.updateById(failed);
+
+        // --- 隠れる（後に作る）---
+        // 自組織と他部門の明細が混ざった請求書、明細の無い請求書
+        java.util.function.Function<String, Invoice> bareInvoice = suffix -> {
+            Invoice invoice = new Invoice();
+            invoice.setLegalEntityId(1L);
+            invoice.setInvoiceNo("INV-EXISTS-" + suffix);
+            invoice.setCustomerId(cust.getId());
+            invoice.setBillingMonth("2026-09");
+            invoice.setIssuedDate(java.time.LocalDate.of(2026, 9, 15));
+            invoice.setDueDate(java.time.LocalDate.of(2026, 10, 15));
+            invoice.setSubtotal(new BigDecimal("100000"));
+            invoice.setTax(new BigDecimal("10000"));
+            invoice.setTotal(new BigDecimal("110000"));
+            invoice.setTaxRate(new BigDecimal("0.100"));
+            invoice.setCostCenterId(ccXId);
+            invoiceService.save(invoice);
+            return invoice;
+        };
+        Invoice mixed = bareInvoice.apply("MIXED");
+        for (ScopeBusiness business : java.util.List.of(businessX, businessY)) {
+            WorkRecord source = workRecordMapper.selectById(business.bpPayment().getWorkRecordId());
+            WorkRecord record = new WorkRecord();
+            record.setContractId(source.getContractId());
+            record.setWorkMonth("2026-09");
+            record.setActualHours(new BigDecimal("160.00"));
+            record.setStatus("確定");
+            workRecordMapper.insert(record);
+            InvoiceItem item = new InvoiceItem();
+            item.setInvoiceId(mixed.getId());
+            item.setWorkRecordId(record.getId());
+            item.setAmount(new BigDecimal("100000"));
+            invoiceItemMapper.insert(item);
+        }
+        ExpenseRequest deletedExpense = new ExpenseRequest();
+        deletedExpense.setEngineerId(businessX.expense().getEngineerId());
+        deletedExpense.setExpenseNo("EX-EXISTS-DELETED");
+        deletedExpense.setCategory("交通費");
+        deletedExpense.setExpenseDate(java.time.LocalDate.of(2026, 7, 10));
+        deletedExpense.setAmount(new BigDecimal("15000"));
+        deletedExpense.setStatus("承認済");
+        expenseRequestMapper.insert(deletedExpense);
+        expenseRequestMapper.deleteById(deletedExpense.getId());
+
+        java.util.List<IntegrationJob> hidden = new java.util.ArrayList<>(java.util.List.of(
+                // 担当営業・原価センタ・ジョブ組織は自組織でも、要員が他部門なら出さない
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", businessY.invoice().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("BP_PURCHASE_SYNC", "BP_PAYMENT", businessY.bpPayment().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("EXPENSE_DEAL_SYNC", "EXPENSE_REQUEST", businessY.expense().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("DEPOSIT_RECONCILE_SYNC", "BANK_DEPOSIT",
+                        deposit.apply(businessY.invoice().getId()).getId(), "default", orgXId)),
+                // 帰属不明: 未消込入金・混在明細・明細なし・存在しない対象・未知の対象種別・削除済み対象
+                createJob.apply(new JobSpec("DEPOSIT_RECONCILE_SYNC", "BANK_DEPOSIT",
+                        deposit.apply(null).getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", mixed.getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", bareInvoice.apply("EMPTY").getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", 999999L, "default", orgXId)),
+                createJob.apply(new JobSpec("PAYMENT_SYNC", "PAYMENT", businessX.invoice().getId(), "default", orgXId)),
+                createJob.apply(new JobSpec("EXPENSE_DEAL_SYNC", "EXPENSE_REQUEST", deletedExpense.getId(), "default", orgXId)),
+                // 対象は範囲内でもジョブの組織・tenantが違えば出さない
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", businessX.invoice().getId(), "default", orgYId)),
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", businessX.invoice().getId(), "default", null)),
+                createJob.apply(new JobSpec("SALES_INVOICE_SYNC", "INVOICE", businessX.invoice().getId(), "other-tenant", orgXId))));
+        IntegrationJob deletedJob = createJob.apply(
+                new JobSpec("SALES_INVOICE_SYNC", "INVOICE", businessX.invoice().getId(), "default", orgXId));
+        jobService.removeById(deletedJob.getId());
+        hidden.add(deletedJob);
+
+        SecurityContextHolder.getContext().setAuthentication(loginAuthentication(managerUserId, "マネージャー"));
+
+        // --- 件数・並び（id降順）・ページ境界 ---
+        java.util.List<Long> expected = visible.stream().map(IntegrationJob::getId)
+                .sorted(java.util.Comparator.reverseOrder()).toList();
+        assertThat(jobIds(get("/api/accounting/jobs").param("size", "100"), expected.size()))
+                .containsExactlyElementsOf(expected);
+        assertThat(jobIds(get("/api/accounting/jobs").param("size", "3").param("current", "1"), expected.size()))
+                .containsExactlyElementsOf(expected.subList(0, 3));
+        assertThat(jobIds(get("/api/accounting/jobs").param("size", "3").param("current", "2"), expected.size()))
+                .containsExactlyElementsOf(expected.subList(3, 6));
+        assertThat(jobIds(get("/api/accounting/jobs").param("size", "3").param("current", "3"), expected.size()))
+                .containsExactlyElementsOf(expected.subList(6, 7));
+
+        // --- 絞り込みも同じ境界の中で効く ---
+        assertThat(jobIds(get("/api/accounting/jobs").param("targetType", "BANK_DEPOSIT"), 1))
+                .containsExactly(visible.get(3).getId());
+        assertThat(jobIds(get("/api/accounting/jobs").param("jobType", "EXPENSE_DEAL_SYNC"), 2))
+                .containsExactly(visible.get(6).getId(), visible.get(2).getId());
+        assertThat(jobIds(get("/api/accounting/jobs").param("status", "FAILED"), 1))
+                .containsExactly(visible.get(1).getId());
+        assertThat(jobIds(get("/api/accounting/jobs").param("status", "  "), expected.size()))
+                .containsExactlyElementsOf(expected);
+
+        // --- 詳細: 一覧とまったく同じ境界 ---
+        for (IntegrationJob job : visible) {
+            mockMvc.perform(get("/api/accounting/jobs/" + job.getId()))
+                    .andExpect(jsonPath("$.code").value(200))
+                    .andExpect(jsonPath("$.data.job.id").value(job.getId()));
+        }
+        for (IntegrationJob job : hidden) {
+            mockMvc.perform(get("/api/accounting/jobs/" + job.getId()))
+                    .andExpect(jsonPath("$.code").value(404));
+        }
+        // 直属が居ても他部門の請求書プレビュー（ID集合版の正本）も開かない
+        mockMvc.perform(get("/api/accounting/preview/sales-invoice/" + businessY.invoice().getId()))
+                .andExpect(jsonPath("$.code").value(404));
+        SecurityContextHolder.clearContext();
+    }
+
+    /** ジョブ一覧の total を確かめて、描画順のジョブIDを返す。 */
+    private java.util.List<Long> jobIds(
+            org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,
+            int expectedTotal) throws Exception {
+        String body = mockMvc.perform(request)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.total").value(expectedTotal))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        java.util.List<Long> ids = new java.util.ArrayList<>();
+        objectMapper.readTree(body).get("data").get("records")
+                .forEach(record -> ids.add(record.get("id").asLong()));
+        return ids;
+    }
+
+    @Test
+    @DisplayName("ジョブscopeのSQLはEXISTSで、パラメータは許可組織・直属だけで業務ID集合を持たない")
+    void managerScope_jobsSql_hasNoBusinessIdLists() {
+        for (String statement : java.util.List.of("selectScopedPage", "selectScopedById")) {
+            java.util.Map<String, Object> params = new java.util.HashMap<>();
+            params.put("id", 1L);
+            params.put("tenantId", "default");
+            params.put("status", null);
+            params.put("jobType", null);
+            params.put("targetType", null);
+            params.put("organizationIds", java.util.List.of(11L, 12L));
+            params.put("directUserIds", java.util.List.of(13L));
+            params.put("asOf", java.time.LocalDate.of(2026, 12, 15));
+            org.apache.ibatis.mapping.BoundSql boundSql = sqlSessionFactory.getConfiguration()
+                    .getMappedStatement(com.ses.mapper.IntegrationJobMapper.class.getName() + "." + statement)
+                    .getBoundSql(params);
+            String sql = boundSql.getSql().replaceAll("\\s+", " ");
+            assertThat(sql).as(statement).contains("EXISTS")
+                    .doesNotContain("target_id IN")
+                    .doesNotContain("target_id in");
+            // 業務の全期間件数で伸びる入力が無いこと。foreachで展開されるのは組織と直属だけ。
+            assertThat(boundSql.getParameterMappings().stream()
+                    .map(org.apache.ibatis.mapping.ParameterMapping::getProperty).toList())
+                    .as(statement)
+                    .noneMatch(property -> property.contains("invoiceIds") || property.contains("contractIds")
+                            || property.contains("engineerIds") || property.contains("workRecordIds")
+                            || property.contains("targetIds") || property.contains("bpPaymentIds")
+                            || property.contains("expenseIds") || property.contains("depositIds"));
+            // 組織2件・直属1件で固定の規模に収まる（業務データの件数には依存しない）
+            assertThat(boundSql.getParameterMappings()).as(statement + ": " + sql).hasSizeLessThan(80);
+        }
     }
 
     @Test

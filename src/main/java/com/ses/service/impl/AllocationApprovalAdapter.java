@@ -48,6 +48,18 @@ public class AllocationApprovalAdapter implements ApprovalTargetAdapter {
         return version(require(targetId));
     }
 
+    /**
+     * 過配賦下書きは承認待ちのまま編集・カンバン移動でき、保存のたびに新versionの
+     * 例外承認が自動で申請され、確定は下書きが現在指す承認だけを見る。旧versionの
+     * 審査中申請は最終承認でもconflictになるだけなので、新規申請の時点でconflictへ
+     * 寄せて審査中を1件に保つ。{@link #currentVersion(Long)} は通常読取りで対象行
+     * ロックを取らないため、保存側（配置行→申請行）と承認側でロック順は循環しない。
+     */
+    @Override
+    public boolean supersedesActiveRequestOnNewVersion(String requestType) {
+        return REQUEST_TYPE.equals(requestType);
+    }
+
     @Override
     public void validateBeforeRequest(ApprovalSnapshot snapshot) {
         if (snapshot == null || snapshot.targetVersion() == null) {

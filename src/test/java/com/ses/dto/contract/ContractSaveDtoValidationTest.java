@@ -121,7 +121,16 @@ class ContractSaveDtoValidationTest {
         assertThat(messages(missing)).containsExactlyInAnyOrder("error.contract.validation.engineerRequired",
                 "error.contract.validation.projectRequired", "error.contract.validation.customerRequired",
                 "error.contract.validation.startDateRequired", "error.contract.validation.sellingPriceRequired",
-                "error.contract.validation.costPriceRequired", "error.contract.validation.versionRequired");
+                "error.contract.validation.versionRequired");
+        // 原価だけはDTOでは必須にしない（#636: 必須かどうかは原価閲覧権限で変わり、
+        // 閲覧できない利用者の更新では送られずサーバが旧値を保つ。必須検査はコントローラ）。
+        // 送られた原価の負数・桁は従来どおり項目別keyで弾く。
+        ContractSaveDto noCost = valid();
+        noCost.setCostPrice(null);
+        assertThat(messages(noCost)).isEmpty();
+        ContractSaveDto negativeCost = valid();
+        negativeCost.setCostPrice(new BigDecimal("-1"));
+        assertThat(messages(negativeCost)).containsExactly("error.contract.validation.costPriceNegative");
     }
 
     @Test

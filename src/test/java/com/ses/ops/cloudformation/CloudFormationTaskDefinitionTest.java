@@ -432,11 +432,12 @@ class CloudFormationTaskDefinitionTest {
     /**
      * runbook §1.0 の必須の設定（1〜26 と 43。freee を使う時は 30 まで。31 と 42 は明示する）が、どの段階でも task definition に現れる。
      * 6〜12（IdP の 5 項目と client）は OIDC の方式だけで、LOCAL の方式には現れない。44・45（緊急の入口）は、開く組の時だけ置く（ENT-AUTH-F1）。
+     * 46〜48（OpenAI 互換 AI provider）は、CloudFormation が {@code AI_PROVIDER=mock} 固定のため名前だけを空で持つ。
      */
     @Test
     void runbookの必須の設定は全てtask_definitionに現れる() throws IOException {
         Map<Integer, String> rows = requiredSettings();
-        assertThat(rows).hasSize(45);
+        assertThat(rows).hasSize(48);
         for (Scenario scenario : scenarios()) {
             if (!scenario.kind().equals("app")) {
                 continue;
@@ -460,6 +461,13 @@ class CloudFormationTaskDefinitionTest {
             assertThat(names).doesNotContain("OIDC_ENABLED", "LOCAL_LOGIN_ENABLED");
             assertThat(names.contains(rows.get(44))).as(scenario.file()).isEqualTo(emergencyOpen);
             assertThat(names.contains(rows.get(45))).as(scenario.file()).isEqualTo(emergencyOpen);
+            assertThat(environment(rendered, "AI_PROVIDER")).as(scenario.file()).isEqualTo("mock");
+            for (int number = 46; number <= 48; number++) {
+                assertThat(environment(rendered, rows.get(number)))
+                        .as("%s: %d 番の設定は mock の間は空", scenario.file(), number).isEmpty();
+                assertThat(secrets(rendered)).as(scenario.file()).doesNotContainKey(rows.get(number));
+            }
+            assertThat(names).as(scenario.file()).doesNotContain("AI_API_KEY");
             assertThat(environment(rendered, "LOGIN_MODE")).isEqualTo(localLogin ? "LOCAL" : "OIDC");
             assertThat(environment(rendered, "SECURITY_BOOTSTRAP_ENABLED")).isEqualTo(scenario.phase().equals("Initial") ? "true" : null);
         }

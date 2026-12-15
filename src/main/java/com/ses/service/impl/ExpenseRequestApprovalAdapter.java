@@ -125,7 +125,7 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         ExpenseRequest expense = require(request.getTargetId());
         requireVersion(request, expense);
         // #640: 最終承認でも再検証する（検証導入前に申請された上限超過・未来日の行を承認で通さない）。
-        validateDateAndAmount(expense);
+        validateForFinalApproval(expense);
         if (!APPLIED.equals(expense.getStatus())) {
             // 既に会計連携済・支払済の経費への適用はno-opでなくエラー（二重連携のfail-closed）。
             throw BusinessException.of(400, "error.expense.invalidTransition",
@@ -141,6 +141,27 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
                 .set("updated_at", java.time.LocalDateTime.now()));
         if (updated != 1) {
             throw BusinessException.of(409, "error.attendance.concurrent");
+        }
+    }
+
+    /**
+     * 最終承認の再検証（#640）。判定は申請時と同じで緩めないが、文言だけ承認者向けにする:
+     * 検証導入前に申請された上限超過・未来日の経費はここで400になり、承認の transaction ごと
+     * rollback されて審査中のまま残るため、承認者ができるのは差戻し（修正の依頼）か却下だけである。
+     * 申請者向けの「入力してください」のままだと、承認者が次に何をすればよいか分からない。
+     */
+    private void validateForFinalApproval(ExpenseRequest expense) {
+        try {
+            validateDateAndAmount(expense);
+        } catch (BusinessException e) {
+            String key = e.getMessageKey();
+            if ("error.expense.amountTooLarge".equals(key)) {
+                throw BusinessException.of(400, "error.expense.approvalAmountTooLarge");
+            }
+            if ("error.expense.futureDate".equals(key)) {
+                throw BusinessException.of(400, "error.expense.approvalFutureDate");
+            }
+            throw e;
         }
     }
 

@@ -34,6 +34,25 @@ public interface ApprovalTargetAdapter {
         return false;
     }
 
+    /**
+     * 対象の編集のたびに新versionの申請が自動で作られ、旧versionの審査中申請は
+     * 最終承認でもversion不一致でconflictになるだけの種別か（過配賦下書き等）。
+     * trueの種別では、engineが新規申請の前に、同じ操作でtarget versionが厳密に
+     * 古い審査中申請だけをconflictへ寄せる（最終承認まで待たせない前倒しで、
+     * 終端状態は従来と同じ）。同version・より新しいversion・version不明の審査中が
+     * あれば従来どおり409で止め、競合・差戻しからの再申請（resubmit）も対象外で
+     * 審査中があれば409のままにする。
+     *
+     * <p>宣言できるのは、専用endpointが対象の編集権限を検査済みで、その編集自体が
+     * 旧snapshotを無効化する種別だけ（旧申請者が別人でも、取下げではなく
+     * version不一致のconflictとして終端する）。呼出元が対象行ロックを保持したまま
+     * 申請行をロックし得るため、承認側が申請行ロックの後に対象行ロックを取る
+     * adapter（{@link #currentVersion(Long)} 等がFOR UPDATEのもの）は宣言しないこと。</p>
+     */
+    default boolean supersedesActiveRequestOnNewVersion(String requestType) {
+        return false;
+    }
+
     /** 申請受付前の対象固有バリデーション（既存serviceの入力検証を再利用し、再実装しない）。 */
     void validateBeforeRequest(ApprovalSnapshot snapshot);
 

@@ -17,6 +17,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,6 +44,16 @@ class EngineerCertificationServiceTest {
 
     @Autowired
     private CertificationContinuityGroupMapper continuityGroupMapper;
+    @Autowired
+    private Clock clock;
+
+    /**
+     * 取得日は今日以前だけを受け付ける（#642）ため、固定日付は実行日次第で未来日にも
+     * 期限切れにもなる。サービスと同じClockの今日から相対に作り、時間経過で壊さない。
+     */
+    private LocalDate today() {
+        return LocalDate.now(clock);
+    }
 
     @BeforeEach
     void bindDefaultTenant() {
@@ -79,9 +90,10 @@ class EngineerCertificationServiceTest {
         Engineer engineer = createEngineer("テスト太郎");
         Certification master = createMaster("基本情報技術者", "FE");
 
+        LocalDate acquiredOn = today().minusMonths(6);
         EngineerCertificationViewDto view = engineerCertificationService.submitApplication(
-                engineer.getId(), master.getId(), LocalDate.of(2026, 1, 1),
-                LocalDate.of(2029, 1, 1), "CERT-9999", 1L, false);
+                engineer.getId(), master.getId(), acquiredOn,
+                acquiredOn.plusYears(3), "CERT-9999", 1L, false);
 
         assertEquals("DRAFT", view.getRecordState());
         assertNotNull(view.getCertificateNumberMasked());
@@ -108,13 +120,13 @@ class EngineerCertificationServiceTest {
         Certification masterB = createMaster("情報セキュリティスペシャリスト", "SC");
 
         EngineerCertificationViewDto view1 = engineerCertificationService.submitApplication(
-                engineer1.getId(), masterA.getId(), LocalDate.of(2026, 1, 1),
+                engineer1.getId(), masterA.getId(), today().minusMonths(6),
                 null, null, 1L, false);
         EngineerCertificationViewDto view2 = engineerCertificationService.submitApplication(
-                engineer2.getId(), masterB.getId(), LocalDate.of(2026, 1, 1),
+                engineer2.getId(), masterB.getId(), today().minusMonths(6),
                 null, null, 1L, false);
         EngineerCertificationViewDto view3 = engineerCertificationService.submitApplication(
-                engineer1.getId(), masterB.getId(), LocalDate.of(2026, 2, 1),
+                engineer1.getId(), masterB.getId(), today().minusMonths(5),
                 null, null, 1L, false);
 
         EngineerCertification rec1 = engineerCertificationMapper.selectById(view1.getId());
@@ -143,9 +155,12 @@ class EngineerCertificationServiceTest {
         Engineer engineer = createEngineer("更新三郎");
         Certification master = createMaster("ネットワークスペシャリスト", "NW");
 
+        // 更新後の取得日（昨日）の前日に旧資格が満了している形を、実行日によらず作る。
+        LocalDate renewedAcquiredOn = today().minusDays(1);
+        LocalDate initialExpiresOn = renewedAcquiredOn.minusDays(1);
         EngineerCertificationViewDto view = engineerCertificationService.submitApplication(
-                engineer.getId(), master.getId(), LocalDate.of(2025, 1, 1),
-                LocalDate.of(2027, 1, 1), "NW-1111", 1L, false);
+                engineer.getId(), master.getId(), initialExpiresOn.minusYears(2),
+                initialExpiresOn, "NW-1111", 1L, false);
         EngineerCertification initial = engineerCertificationMapper.selectById(view.getId());
 
         // INITIAL を ACTIVE, currentFlag=1, currentHolderKey=continuityGroupId に設定
@@ -156,8 +171,8 @@ class EngineerCertificationServiceTest {
 
         // renew実行
         EngineerCertification renewed = engineerCertificationService.renew(
-                initial.getId(), initial.getVersion(), LocalDate.of(2027, 1, 2),
-                LocalDate.of(2029, 1, 1), 1L, "資格更新申請");
+                initial.getId(), initial.getVersion(), renewedAcquiredOn,
+                renewedAcquiredOn.plusYears(2), 1L, "資格更新申請");
 
         assertNotNull(renewed);
         assertEquals(initial.getContinuityGroupId(), renewed.getContinuityGroupId(), "renew後は元のcontinuityGroupIdを継承すること");
@@ -188,7 +203,7 @@ class EngineerCertificationServiceTest {
         invalid.setEngineerId(engineer.getId());
         invalid.setCertificationId(master.getId());
         invalid.setContinuityGroupId(group.getContinuityGroupId());
-        invalid.setAcquiredOn(LocalDate.of(2026, 1, 1));
+        invalid.setAcquiredOn(today().minusMonths(6));
         invalid.setRecordState(CertificationRecordStates.ACTIVE);
         invalid.setCurrentFlag(1);
         invalid.setCurrentHolderKey(null); // VIOLATION: current_flag=1 but current_holder_key is null
@@ -212,7 +227,7 @@ class EngineerCertificationServiceTest {
         invalid.setEngineerId(engineer.getId());
         invalid.setCertificationId(master.getId());
         invalid.setContinuityGroupId(group.getContinuityGroupId());
-        invalid.setAcquiredOn(LocalDate.of(2026, 1, 1));
+        invalid.setAcquiredOn(today().minusMonths(6));
         invalid.setRecordState(CertificationRecordStates.DRAFT);
         invalid.setCurrentFlag(0);
         invalid.setCurrentHolderKey(group.getContinuityGroupId()); // VIOLATION: current_flag=0 but current_holder_key is not null

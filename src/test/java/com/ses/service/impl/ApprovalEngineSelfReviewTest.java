@@ -63,6 +63,7 @@ class ApprovalEngineSelfReviewTest {
     private final Map<Long, ApprovalRequest> stored = new LinkedHashMap<>();
     private final List<ApprovalAction> actions = new ArrayList<>();
     private final List<String> notifications = new ArrayList<>();
+    private final List<String> notificationTargets = new ArrayList<>();
     private final AtomicLong ids = new AtomicLong();
     private List<RouteStepGroup> steps = List.of(new RouteStepGroup(1, null, List.of(20L)));
     private ApprovalEngineServiceImpl service;
@@ -76,8 +77,15 @@ class ApprovalEngineSelfReviewTest {
         applicant.setStatus(1);
         SysUserMapper userMapper = mock(SysUserMapper.class);
         when(userMapper.selectByIdAndTenant(10L, "default")).thenReturn(applicant);
+        SysUser otherApplicant = new SysUser();
+        otherApplicant.setId(11L);
+        otherApplicant.setTenantId("default");
+        otherApplicant.setStatus(1);
+        when(userMapper.selectByIdAndTenant(11L, "default")).thenReturn(otherApplicant);
         when(adapter.supportedRequestTypes()).thenReturn(Set.of("quotation.submit", "contract.revisePrice",
-                "closing.confirm"));
+                "closing.confirm", "staffing.overallocation"));
+        // 過配賦下書きだけが新versionで旧審査中を置き換える（他種別はmock既定のfalse）。
+        when(adapter.supersedesActiveRequestOnNewVersion("staffing.overallocation")).thenReturn(true);
         when(adapter.currentVersion(any())).thenReturn(1L);
         when(adapter.snapshot(any(), anyMap())).thenAnswer(inv -> new ApprovalSnapshot(
                 1L, null, null, new LinkedHashMap<>(inv.getArgument(1)), Map.of()));
@@ -87,6 +95,13 @@ class ApprovalEngineSelfReviewTest {
                 .thenAnswer(inv -> stored.get(inv.getArgument(0)));
         // 審査中の行は保存済み行の状態から引く（mapperのSQL条件の写し）。
         when(requestMapper.selectActiveByOperation(any(), any(), any(), any())).thenAnswer(inv -> stored.values()
+                .stream()
+                .filter(r -> inv.getArgument(1).equals(r.getRequestType())
+                        && inv.getArgument(2).equals(r.getTargetType())
+                        && java.util.Objects.equals(inv.getArgument(3), r.getTargetId())
+                        && List.of("requested", "in_review").contains(r.getStatus()))
+                .toList());
+        when(requestMapper.selectActiveByOperationForUpdate(any(), any(), any(), any())).thenAnswer(inv -> stored.values()
                 .stream()
                 .filter(r -> inv.getArgument(1).equals(r.getRequestType())
                         && inv.getArgument(2).equals(r.getTargetType())
@@ -109,6 +124,7 @@ class ApprovalEngineSelfReviewTest {
         }).when(actionMapper).insert(any(ApprovalAction.class));
         doAnswer(inv -> {
             notifications.add(inv.getArgument(1));
+            notificationTargets.add(inv.getArgument(0) + ":" + inv.getArgument(1));
             return null;
         }).when(notificationService).publishToUser(any(), any(), any(), any(), any(), any(), any());
 
@@ -125,8 +141,13 @@ class ApprovalEngineSelfReviewTest {
 
     private ApprovalRequest request(String type, String targetType, Long targetId,
                                     Map<String, Object> payload, String key) {
-        return service.request(new ApprovalRequestCommand(type, targetType, targetId, 1L, 10L, null,
-                null, payload, Map.of(), key));
+        return request(type, targetType, targetId, 1L, 10L, payload, key);
+    }
+
+    private ApprovalRequest request(String type, String targetType, Long targetId, Long targetVersion,
+                                    Long applicantId, Map<String, Object> payload, String key) {
+        return service.request(new ApprovalRequestCommand(type, targetType, targetId, targetVersion,
+                applicantId, null, null, payload, Map.of(), key));
     }
 
     @Test
@@ -166,6 +187,59 @@ class ApprovalEngineSelfReviewTest {
         assertThatThrownBy(() -> request("closing.confirm", "MONTHLY_CLOSING", null,
                 Map.of("month", "2026-11"), "close-3"))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void 過配賦の新version申請は旧審査中をconflictへ寄せ同版と古い版は409のまま() {
+        ApprovalRequest first = request("staffing.overallocation", "ALLOCATION_PLAN", 5L, 1L, 10L,
+                Map.of("allocationPercent", "50"), "alloc-1");
+        notificationTargets.clear();
+
+        // 承認待ちのまま別人が下書きを編集した新version。編集を409にせず、旧申請は
+        // 最終承認時のversion不一致と同じconflict（冪等キーなし）へ前倒しで寄せ、
+        // 旧申請者へだけ競合を通知して、承認者へは新しい申請を通知する。
+        ApprovalRequest second = request("staffing.overallocation", "ALLOCATION_PLAN", 5L, 2L, 11L,
+                Map.of("allocationPercent", "55"), "alloc-2");
+        assertThat(second.getStatus()).isEqualTo("in_review");
+        assertThat(first.getStatus()).isEqualTo("conflict");
+        assertThat(first.getIdempotencyKey()).isNull();
+        assertThat(notificationTargets).containsExactly("10:APPROVAL_CONFLICT", "20:APPROVAL_REQUESTED");
+        assertThat(actions).isEmpty(); // 申請者本人の取下げ（WITHDRAW）には偽らない
+
+        // 本人がさらに編集した場合は、新しい申請が自動で作られる本人へ競合通知を出さない。
+        notificationTargets.clear();
+        ApprovalRequest third = request("staffing.overallocation", "ALLOCATION_PLAN", 5L, 3L, 11L,
+                Map.of("allocationPercent", "60"), "alloc-3");
+        assertThat(second.getStatus()).isEqualTo("conflict");
+        assertThat(notificationTargets).containsExactly("20:APPROVAL_REQUESTED");
+
+        // 同versionの二重申請と、古いsnapshotからの申請は、審査中を書き換えずに409。
+        assertThatThrownBy(() -> request("staffing.overallocation", "ALLOCATION_PLAN", 5L, 3L, 10L,
+                Map.of("allocationPercent", "60"), "alloc-3-duplicate"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.approval.alreadyRequested");
+                });
+        assertThatThrownBy(() -> request("staffing.overallocation", "ALLOCATION_PLAN", 5L, 2L, 10L,
+                Map.of("allocationPercent", "55"), "alloc-stale"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(409));
+        assertThat(third.getStatus()).isEqualTo("in_review");
+        assertThat(third.getIdempotencyKey()).isEqualTo("alloc-3");
+    }
+
+    @Test
+    void 置き換えを宣言しない種別は新versionでも審査中があれば409のまま() {
+        ApprovalRequest first = request("quotation.submit", "QUOTATION", 42L, 1L, 10L,
+                Map.of("status", "提出済"), "quote-1");
+        assertThatThrownBy(() -> request("quotation.submit", "QUOTATION", 42L, 2L, 11L,
+                Map.of("status", "提出済"), "quote-2"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.approval.alreadyRequested");
+                });
+        assertThat(first.getStatus()).isEqualTo("in_review");
+        assertThat(first.getIdempotencyKey()).isEqualTo("quote-1");
     }
 
     @Test

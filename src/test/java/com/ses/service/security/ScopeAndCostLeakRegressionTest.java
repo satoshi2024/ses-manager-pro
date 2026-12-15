@@ -227,7 +227,7 @@ class ScopeAndCostLeakRegressionTest {
         injectScope(service, scopedManager(Set.of(10L), Set.of(11L), Set.of(20L)));
         when(workRecordMapper.selectMonthlyGridScoped(any(), any(), any(), eq(true), any(), any(), any(), any()))
                 .thenReturn(List.of());
-        when(workRecordMapper.selectUnconfirmedByWorkMonthScoped(any(), any(), any())).thenReturn(List.of());
+        when(workRecordMapper.selectUnconfirmedDetailByWorkMonthScoped(any(), any(), any())).thenReturn(List.of());
         when(invoiceMapper.selectUnbilledWorkRecordsAllScoped(any(), any(), any())).thenReturn(List.of());
         when(bpPaymentMapper.selectListWithDetailsScoped(any(), any(), any(), isNull(), isNull(), any()))
                 .thenReturn(List.of());
@@ -238,6 +238,7 @@ class ScopeAndCostLeakRegressionTest {
         assertEquals(0, summary.getUnpaidBpCount());
         assertEquals(0, summary.getOverdueCount());
         verify(workRecordMapper, never()).selectMonthlyGrid(any(), any(), any());
+        verify(workRecordMapper, never()).selectUnconfirmedDetailByWorkMonthForTenant(any(), any());
         verify(invoiceMapper, never()).selectUnbilledWorkRecordsAll(any(), any());
         verify(bpPaymentMapper, never()).selectListWithDetailsForTenant(any(), any(), any());
         verify(invoiceMapper, never()).selectOutstandingBalancesForTenant(any());

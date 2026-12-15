@@ -382,11 +382,13 @@ function openEditContract(id) {
         $('#cont-endDate').val(c.endDate || '');
         $('#cont-sellingPrice').val(c.sellingPrice != null ? c.sellingPrice : '');
         $('#cont-costPrice').val(c.costPrice != null ? c.costPrice : '');
-        // 原価が返らない利用者（contract.cost.view なし）には欄を出さない（#636）。
+        // 原価を見られない利用者（contract.cost.view なし）には欄を出さない（#636）。
         // 空欄の必須項目にすると、何か入れるしかなく元の原価を上書きしてしまう。
         // 送らなければサーバが旧値を保つ（送っても無視される）。
-        $('#cont-costPrice-wrap').toggle(c.costPrice != null);
-        $('#cont-costPrice').prop('required', c.costPrice != null);
+        // 判定は応答の権限（canViewCost）で行う。原価の有無で決めると、権限があっても
+        // 原価が未登録の契約で欄が隠れ、サーバの必須（400）に応えられない。
+        $('#cont-costPrice-wrap').toggle(c.canViewCost === true);
+        $('#cont-costPrice').prop('required', c.canViewCost === true);
         $('#cont-settlementHoursMin').val(c.settlementHoursMin != null ? c.settlementHoursMin : '');
         $('#cont-settlementHoursMax').val(c.settlementHoursMax != null ? c.settlementHoursMax : '');
         $('#cont-fractionRule').val(c.fractionRule || '');

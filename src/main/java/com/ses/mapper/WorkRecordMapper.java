@@ -66,6 +66,26 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
                                              @Param("workMonth") String workMonth,
                                              @Param("tenantId") String tenantId);
 
+    /**
+     * 指定月より後に確定・検収・請求済みの実績がある月（#630）。
+     * 解約日を含む月は解約日までの稼動があり得るため含めず、解約月の翌月以降だけを返す。
+     * 請求済みは有効な（論理削除されていない）請求書の明細があることで判定する。
+     */
+    @Select("SELECT DISTINCT w.work_month FROM t_work_record w JOIN t_contract c ON c.id = w.contract_id "
+            + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 "
+            + "JOIN m_customer mc ON mc.id = c.customer_id AND mc.tenant_id IS NOT NULL "
+            + "AND mc.tenant_id = c.tenant_id AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 "
+            + "WHERE w.contract_id = #{contractId} AND w.work_month > #{workMonth} "
+            + "AND (w.status = '確定' "
+            + "OR EXISTS (SELECT 1 FROM t_acceptance a WHERE a.contract_id = c.id "
+            + "AND a.work_month = w.work_month AND a.status = '検収済' AND a.deleted_flag = 0) "
+            + "OR EXISTS (SELECT 1 FROM t_invoice_item it JOIN t_invoice i ON it.invoice_id = i.id "
+            + "AND i.deleted_flag = 0 WHERE it.work_record_id = w.id))"
+            + CONTRACT_OWNERSHIP + " ORDER BY w.work_month")
+    List<String> selectSettledMonthsAfterForTenant(@Param("contractId") Long contractId,
+                                                   @Param("workMonth") String workMonth,
+                                                   @Param("tenantId") String tenantId);
+
     /** 承認の組織解決対象も契約・顧客ownershipでtenantを固定する。 */
     @Select("SELECT w.* FROM t_work_record w "
             + "JOIN t_contract c ON c.id = w.contract_id AND c.tenant_id IS NOT NULL "
@@ -153,6 +173,12 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
                 AccountingTenantContextHolder.requireTenantContext());
     }
 
+    /**
+     * 月次勤怠グリッド。解約済み契約も含める（#629）: 解約は end_date を解約日に
+     * 書き換えるため、開始日〜end_date の期間条件だけで対象月を絞れる。状態で除くと
+     * 解約日より前の月まで行が消え、入力済み実績の確定・請求ができなくなる。
+     * ページング・scope・要員ポータル・承認滞留の各クエリも同じ条件に揃えること。
+     */
     @Select("""
         SELECT
             c.id AS contractId,
@@ -185,7 +211,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         LEFT JOIN t_work_record w ON c.id = w.contract_id AND w.work_month = #{workMonth}
         WHERE c.start_date <= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date >= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
            AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
            AND c.deleted_flag = 0
            AND (c.sales_user_id IS NULL OR EXISTS (SELECT 1 FROM sys_user su WHERE su.id = c.sales_user_id
@@ -238,7 +264,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         LEFT JOIN t_work_record w ON c.id = w.contract_id AND w.work_month = #{workMonth}
         WHERE c.start_date &lt;= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date &gt;= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
            AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
            AND c.deleted_flag = 0
            AND (c.sales_user_id IS NULL OR EXISTS (SELECT 1 FROM sys_user su WHERE su.id = c.sales_user_id
@@ -296,7 +322,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         LEFT JOIN t_work_record w ON c.id = w.contract_id AND w.work_month = #{workMonth}
         WHERE c.start_date &lt;= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date &gt;= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
            AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
            AND c.deleted_flag = 0
            AND (c.sales_user_id IS NULL OR EXISTS (SELECT 1 FROM sys_user su WHERE su.id = c.sales_user_id
@@ -383,7 +409,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         LEFT JOIN t_work_record w ON c.id = w.contract_id AND w.work_month = #{workMonth}
         WHERE c.start_date &lt;= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date &gt;= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
            AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
            AND c.deleted_flag = 0
            AND (c.sales_user_id IS NULL OR EXISTS (SELECT 1 FROM sys_user su WHERE su.id = c.sales_user_id
@@ -572,7 +598,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         WHERE c.engineer_id = #{engineerId}
           AND c.start_date <= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date >= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
           AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
           AND c.deleted_flag = 0
           AND (c.sales_user_id IS NULL OR EXISTS (SELECT 1 FROM sys_user su WHERE su.id = c.sales_user_id
@@ -638,7 +664,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             AND pu.tenant_id IS NOT NULL AND pu.tenant_id = #{tenantId} AND pu.deleted_flag = 0))
         WHERE c.start_date <= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date >= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
           AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
           AND c.deleted_flag = 0
           AND w.status = '提出済'
@@ -684,7 +710,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             AND pu.tenant_id IS NOT NULL AND pu.tenant_id = #{tenantId} AND pu.deleted_flag = 0))
         WHERE c.start_date &lt;= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date &gt;= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
           AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
           AND c.deleted_flag = 0
           AND w.status = '提出済'
@@ -763,7 +789,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         INNER JOIN t_work_record w ON c.id = w.contract_id AND w.work_month = #{workMonth}
         WHERE c.start_date <= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date >= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
           AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
           AND c.deleted_flag = 0
           AND w.status = '提出済'
@@ -798,7 +824,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         INNER JOIN t_work_record w ON c.id = w.contract_id AND w.work_month = #{workMonth}
         WHERE c.start_date &lt;= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date &gt;= CONCAT(#{workMonth}, '-01'))
-          AND c.status IN ('稼動中', '終了')
+          AND c.status IN ('稼動中', '終了', '解約')
           AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
           AND c.deleted_flag = 0
           AND w.status = '提出済'
@@ -891,8 +917,12 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
                                                             @Param("statuses") List<String> statuses,
                                                             @Param("tenantId") String tenantId);
 
-    /** 月次締め明細用: 未確定実績に契約番号・要員名・案件名を付ける（#596）。抽出条件は契約・顧客ownershipで固定する。 */
-    @Select("""
+    /**
+     * 月次締め明細用: 未確定実績に契約番号・要員名・案件名を付ける（#596）。
+     * 抽出条件は契約・顧客ownershipで固定し、contractIds非null時はその母集団だけ
+     * （閲覧者の組織scope ∩ DataScope。#625。空は該当なし）。
+     */
+    @Select("<script>" + """
         SELECT w.id AS workRecordId,
                w.contract_id AS contractId,
                c.contract_no AS contractNo,
@@ -913,13 +943,26 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
           AND e.tenant_id IS NOT NULL AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
         LEFT JOIN t_project p ON p.id = c.project_id AND p.customer_id = c.customer_id
           AND p.deleted_flag = 0
-        WHERE w.work_month = #{workMonth} AND w.status <> '確定'
+        WHERE w.work_month = #{workMonth} AND w.status &lt;&gt; '確定'
         """ + CONTRACT_OWNERSHIP + """
+          <if test="contractIds != null">
+            <choose>
+              <when test="contractIds.size() > 0">AND c.id IN <foreach collection="contractIds" item="id" open="(" separator="," close=")">#{id}</foreach></when>
+              <otherwise>AND 1 = 0</otherwise>
+            </choose>
+          </if>
         ORDER BY w.id ASC
-        """)
-    List<com.ses.dto.closing.MonthlyClosingWorkRecordDto> selectUnconfirmedDetailByWorkMonthForTenant(
+        """ + "</script>")
+    List<com.ses.dto.closing.MonthlyClosingWorkRecordDto> selectUnconfirmedDetailByWorkMonthScoped(
             @Param("workMonth") String workMonth,
-            @Param("tenantId") String tenantId);
+            @Param("tenantId") String tenantId,
+            @Param("contractIds") List<Long> contractIds);
+
+    /** scope条件なし（全社母集団）。締め可否の判定など、閲覧者scopeで狭めてはならない経路用。 */
+    default List<com.ses.dto.closing.MonthlyClosingWorkRecordDto> selectUnconfirmedDetailByWorkMonthForTenant(
+            String workMonth, String tenantId) {
+        return selectUnconfirmedDetailByWorkMonthScoped(workMonth, tenantId, null);
+    }
 
     /** 対象月の全実績を契約・顧客ownershipで抽出する。 */
     @Select("SELECT w.* FROM t_work_record w "
