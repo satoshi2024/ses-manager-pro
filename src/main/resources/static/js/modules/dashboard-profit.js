@@ -36,9 +36,10 @@ function renderProfitTable(data) {
         html += '<td class="py-3">' + escapeHtml(item.engineerName) + '</td>';
         html += '<td class="py-3">' + escapeHtml(item.projectName) + '</td>';
         html += '<td class="py-3 text-end">¥' + item.sellingPrice.toLocaleString() + '</td>';
-        html += '<td class="py-3 text-end">¥' + item.costPrice.toLocaleString() + '</td>';
-        html += '<td class="py-3 text-end">¥' + item.grossProfitAmount.toLocaleString() + '</td>';
-        html += '<td class="px-4 py-3 text-end">' + escapeHtml(item.grossProfitRate) + '</td>';
+        // 原価を見られない利用者には原価・粗利が返らない（#626）。¥0ではなく伏せ字で出す。
+        html += '<td class="py-3 text-end">' + (item.costPrice != null ? '¥' + item.costPrice.toLocaleString() : '---') + '</td>';
+        html += '<td class="py-3 text-end">' + (item.grossProfitAmount != null ? '¥' + item.grossProfitAmount.toLocaleString() : '---') + '</td>';
+        html += '<td class="px-4 py-3 text-end">' + (item.grossProfitRate != null ? escapeHtml(item.grossProfitRate) : '---') + '</td>';
         html += '</tr>';
     });
 

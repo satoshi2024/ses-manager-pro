@@ -16,8 +16,9 @@ const STATUS_BADGE = {
 };
 
 function expenseStatusBadgeClass(row) {
-    if (row.approvalStatus === 'returned') return 'status-warning';
-    if (row.approvalStatus === 'conflict') return 'status-danger';
+    if (row.status === '申請中' && row.approvalStatus === 'returned') return 'status-warning';
+    if (row.status === '申請中' && (row.approvalStatus === 'conflict' || row.approvalStatus === 'rejected')) return 'status-danger';
+    if (row.status === '申請中' && row.approvalStatus === 'withdrawn') return 'status-secondary';
     return STATUS_BADGE[row.status] || 'status-secondary';
 }
 
@@ -82,9 +83,14 @@ function renderExpenses(rows) {
     });
 }
 
+// #645: 却下・取下げも経費の行は申請中のままなので、承認statusから導出する（本人画面と同じ）。
 function displayStatus(row) {
-    if (row.approvalStatus === 'returned') return SES.i18n.t('expense.status.returned', '差戻し');
-    if (row.approvalStatus === 'conflict') return SES.i18n.t('expense.status.conflict', '競合');
+    if (row.status === '申請中') {
+        if (row.approvalStatus === 'returned') return SES.i18n.t('expense.status.returned', '差戻し');
+        if (row.approvalStatus === 'conflict') return SES.i18n.t('expense.status.conflict', '競合');
+        if (row.approvalStatus === 'rejected') return SES.i18n.t('expense.status.rejected', '却下');
+        if (row.approvalStatus === 'withdrawn') return SES.i18n.t('expense.status.withdrawn', '取下げ');
+    }
     return SES.i18n.t('expense.status.' + row.status, row.status);
 }
 

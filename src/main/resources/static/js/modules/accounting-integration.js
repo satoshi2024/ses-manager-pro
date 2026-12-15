@@ -661,6 +661,8 @@ window.AccountingIntegration = (function () {
         if (dto.legalEntityStatus === 'MISSING') blockers.push(t('legalEntityMissing'));
         if (dto.legalEntityStatus === 'MISMATCH') blockers.push(t('legalEntityMismatch'));
         if ((dto.mappingChecks || []).some(function (c) { return c.status !== 'OK'; })) blockers.push(t('previewBlocked'));
+        // レコード状態による送信不可（未送付の請求書等）。サーバーの送信ガードと同じ理由をプレビューで示す（#647）
+        (dto.blockerMessageKeys || []).forEach(function (key) { blockers.push(localizeJobMessage(key)); });
         let alertHtml = blockers.map(function (msg) {
             return `<div class="alert alert-warning small py-2 mb-2">${escapeHtml(msg)}</div>`;
         }).join('');

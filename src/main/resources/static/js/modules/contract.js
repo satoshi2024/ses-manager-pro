@@ -337,6 +337,9 @@ function getStatusBadge(status) {
 // 新規登録モーダルを開く(フォームをリセットし hidden id をクリア)
 function openNewContract() {
     $('#contract-form')[0].reset();
+    // 新規登録には保つべき旧値が無いため原価欄を出す（編集で隠した状態を持ち越さない。#636）。
+    $('#cont-costPrice-wrap').show();
+    $('#cont-costPrice').prop('required', true);
     $('#cont-id').val('');
     $('#cont-version').val('');
     $('#complianceWarning').addClass('d-none').text('');
@@ -379,6 +382,11 @@ function openEditContract(id) {
         $('#cont-endDate').val(c.endDate || '');
         $('#cont-sellingPrice').val(c.sellingPrice != null ? c.sellingPrice : '');
         $('#cont-costPrice').val(c.costPrice != null ? c.costPrice : '');
+        // 原価が返らない利用者（contract.cost.view なし）には欄を出さない（#636）。
+        // 空欄の必須項目にすると、何か入れるしかなく元の原価を上書きしてしまう。
+        // 送らなければサーバが旧値を保つ（送っても無視される）。
+        $('#cont-costPrice-wrap').toggle(c.costPrice != null);
+        $('#cont-costPrice').prop('required', c.costPrice != null);
         $('#cont-settlementHoursMin').val(c.settlementHoursMin != null ? c.settlementHoursMin : '');
         $('#cont-settlementHoursMax').val(c.settlementHoursMax != null ? c.settlementHoursMax : '');
         $('#cont-fractionRule').val(c.fractionRule || '');

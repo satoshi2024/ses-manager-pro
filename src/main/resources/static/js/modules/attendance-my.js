@@ -6,6 +6,9 @@
     let currentRow = null;
     const now = new Date();
     month.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    // #643: 実績の日付は当日まで（サーバーでも同じ検証を行う）。
+    document.getElementById('attendanceDate').max =
+        `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     month.addEventListener('change', load);
     document.getElementById('attendanceSubmit').addEventListener('click', submit);
     form.addEventListener('submit', save);
