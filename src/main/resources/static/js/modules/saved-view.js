@@ -40,23 +40,23 @@
             let html = `
                 <div class="dropdown me-2 d-inline-block">
                     <button class="btn btn-outline-secondary dropdown-toggle text-light border-dark" type="button" id="savedViewDropdownBtn" data-bs-toggle="dropdown" aria-expanded="false">
-                        <i class="bi bi-bookmark-star me-1 text-warning"></i>保存ビュー
+                        <i class="bi bi-bookmark-star me-1 text-warning"></i>${SES.escapeHtml(SES.i18n.t('productivity.savedview.title', '保存ビュー'))}
                     </button>
                     <ul class="dropdown-menu dropdown-menu-dark shadow border-dark" aria-labelledby="savedViewDropdownBtn">
-                        <li><h6 class="dropdown-header">表示ビューの選択</h6></li>
+                        <li><h6 class="dropdown-header">${SES.escapeHtml(SES.i18n.t('productivity.savedview.select', '表示ビューの選択'))}</h6></li>
             `;
 
             if (this.currentViews.length === 0) {
-                html += `<li><span class="dropdown-item text-muted disabled">保存されたビューはありません</span></li>`;
+                html += `<li><span class="dropdown-item text-muted disabled">${SES.escapeHtml(SES.i18n.t('productivity.savedview.empty', '保存されたビューはありません'))}</span></li>`;
             } else {
                 this.currentViews.forEach(v => {
-                    const badge = v.ownerUserId === null ? '<span class="badge bg-info text-dark ms-1">共有</span>' : '<span class="badge bg-secondary ms-1">個人</span>';
+                    const badge = v.ownerUserId === null ? '<span class="badge bg-info text-dark ms-1">' + SES.escapeHtml(SES.i18n.t('productivity.savedview.shared', '共有')) + '</span>' : '<span class="badge bg-secondary ms-1">' + SES.escapeHtml(SES.i18n.t('productivity.savedview.personal', '個人')) + '</span>';
                     html += `
                         <li class="d-flex justify-content-between align-items-center px-2">
                             <a class="dropdown-item py-1 rounded" href="#" onclick="event.preventDefault(); SES.savedView.selectView(${v.id});">
                                 ${SES.escapeHtml(v.name)} ${badge}
                             </a>
-                            <button class="btn btn-sm btn-link text-danger p-0 px-1 text-decoration-none ms-1" onclick="event.stopPropagation(); SES.savedView.deleteView(${v.id});" title="削除">
+                            <button class="btn btn-sm btn-link text-danger p-0 px-1 text-decoration-none ms-1" onclick="event.stopPropagation(); SES.savedView.deleteView(${v.id});" title="${SES.escapeHtml(SES.i18n.t('common.delete', '削除'))}">
                                 <i class="bi bi-x"></i>
                             </button>
                         </li>
@@ -66,7 +66,7 @@
 
             html += `
                         <li><hr class="dropdown-divider border-secondary"></li>
-                        <li><a class="dropdown-item text-primary" href="#" onclick="event.preventDefault(); SES.savedView.openSaveModal();"><i class="bi bi-plus-circle me-1"></i>現在の検索条件を保存...</a></li>
+                        <li><a class="dropdown-item text-primary" href="#" onclick="event.preventDefault(); SES.savedView.openSaveModal();"><i class="bi bi-plus-circle me-1"></i>${SES.escapeHtml(SES.i18n.t('productivity.savedview.saveCurrent', '現在の検索条件を保存...'))}</a></li>
                     </ul>
                 </div>
             `;
@@ -83,9 +83,9 @@
                     let columns = view.columnsJson ? JSON.parse(view.columnsJson) : null;
                     let pageSize = view.pageSize || 20;
                     this.applyCallback({ filter: filter, sort: sort, columns: columns, pageSize: pageSize, view: view });
-                    SES.toast.success(`ビュー「${view.name}」を適用しました`);
+                    SES.toast.success(SES.i18n.t('productivity.savedview.applied', [view.name]));
                 } catch (e) {
-                    SES.toast.error('ビューデータの適用に失敗しました');
+                    SES.toast.error(SES.i18n.t('productivity.savedview.applyFailed', 'ビューデータの適用に失敗しました'));
                 }
             }
         },
@@ -98,22 +98,22 @@
                         <div class="modal-dialog">
                             <div class="modal-content bg-secondary text-white border-dark">
                                 <div class="modal-header border-dark">
-                                    <h5 class="modal-title">検索ビューの保存</h5>
+                                    <h5 class="modal-title">${SES.escapeHtml(SES.i18n.t('productivity.savedview.saveTitle', '検索ビューの保存'))}</h5>
                                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
                                 <div class="modal-body">
                                     <div class="mb-3">
-                                        <label for="saved-view-name" class="form-label">ビュー名 <span class="text-danger">*</span></label>
-                                        <input type="text" class="form-control bg-dark text-white border-secondary" id="saved-view-name" placeholder="例: 東京勤務・稼働中一覧" required>
+                                        <label for="saved-view-name" class="form-label">${SES.escapeHtml(SES.i18n.t('productivity.savedview.name', 'ビュー名'))} <span class="text-danger">*</span></label>
+                                        <input type="text" class="form-control bg-dark text-white border-secondary" id="saved-view-name" placeholder="${SES.escapeHtml(SES.i18n.t('productivity.savedview.namePlaceholder', '例: 東京勤務・稼働中一覧'))}" required>
                                     </div>
                                     <div class="mb-3 form-check">
                                         <input type="checkbox" class="form-check-input" id="saved-view-shared">
-                                        <label class="form-check-label text-light" for="saved-view-shared">全ユーザーへ共有ビューとして公開（管理者限定）</label>
+                                        <label class="form-check-label text-light" for="saved-view-shared">${SES.escapeHtml(SES.i18n.t('productivity.savedview.shareLabel', '全ユーザーへ共有ビューとして公開（管理者限定）'))}</label>
                                     </div>
                                 </div>
                                 <div class="modal-footer border-dark">
-                                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">キャンセル</button>
-                                    <button type="button" class="btn btn-primary" onclick="SES.savedView.submitSave()">保存</button>
+                                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">${SES.escapeHtml(SES.i18n.t('common.btn.cancel', 'キャンセル'))}</button>
+                                    <button type="button" class="btn btn-primary" onclick="SES.savedView.submitSave()">${SES.escapeHtml(SES.i18n.t('common.btn.save', '保存'))}</button>
                                 </div>
                             </div>
                         </div>
@@ -131,7 +131,7 @@
         submitSave: function() {
             const name = $('#saved-view-name').val().trim();
             if (!name) {
-                SES.toast.error('ビュー名を入力してください');
+                SES.toast.error(SES.i18n.t('productivity.savedview.nameRequired', 'ビュー名を入力してください'));
                 return;
             }
             const isShared = $('#saved-view-shared').is(':checked');
@@ -161,16 +161,16 @@
                 data: JSON.stringify(payload),
                 success: function(res) {
                     if (res && res.code === 200) {
-                        SES.toast.success('保存ビューを登録しました');
+                        SES.toast.success(SES.i18n.t('productivity.savedview.saved', '保存ビューを登録しました'));
                         const modalEl = document.getElementById('saveViewModal');
                         if (modalEl) bootstrap.Modal.getInstance(modalEl).hide();
                         self.loadViews();
                     } else {
-                        SES.toast.error(res.message || '登録に失敗しました');
+                        SES.toast.error(res.message || SES.i18n.t('productivity.savedview.saveFailed', '登録に失敗しました'));
                     }
                 },
                 error: function(xhr) {
-                    let msg = '登録に失敗しました';
+                    let msg = SES.i18n.t('productivity.savedview.saveFailed', '登録に失敗しました');
                     try {
                         const json = JSON.parse(xhr.responseText);
                         if (json.message) msg = json.message;
@@ -183,14 +183,14 @@
         deleteView: function(viewId) {
             const self = this;
             Swal.fire({
-                title: '保存ビュー削除の確認',
-                text: 'この保存ビューを削除してもよろしいですか？',
+                title: SES.i18n.t('productivity.savedview.deleteTitle', '保存ビュー削除の確認'),
+                text: SES.i18n.t('productivity.savedview.deleteText', 'この保存ビューを削除してもよろしいですか？'),
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonColor: '#d33',
                 cancelButtonColor: '#6c757d',
-                confirmButtonText: '削除',
-                cancelButtonText: 'キャンセル'
+                confirmButtonText: SES.i18n.t('common.delete', '削除'),
+                cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
             }).then((result) => {
                 if (result.isConfirmed) {
                     $.ajax({
@@ -198,14 +198,14 @@
                         type: 'DELETE',
                         success: function(res) {
                             if (res && res.code === 200) {
-                                SES.toast.success('保存ビューを削除しました');
+                                SES.toast.success(SES.i18n.t('productivity.savedview.deleted', '保存ビューを削除しました'));
                                 self.loadViews();
                             } else {
-                                SES.toast.error(res.message || '削除に失敗しました');
+                                SES.toast.error(res.message || SES.i18n.t('productivity.savedview.deleteFailed', '削除に失敗しました'));
                             }
                         },
                         error: function(xhr) {
-                            let msg = '削除に失敗しました';
+                            let msg = SES.i18n.t('productivity.savedview.deleteFailed', '削除に失敗しました');
                             try {
                                 const json = JSON.parse(xhr.responseText);
                                 if (json.message) msg = json.message;

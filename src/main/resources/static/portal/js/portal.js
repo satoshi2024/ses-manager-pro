@@ -839,6 +839,8 @@
                     $('#submissionModalError').text(portalT('portal.bp.submission.selectFile')).removeClass('d-none');
                     return;
                 }
+                // 前回のエラー（未選択等）を送信開始時に消す（#691。顧客側 #584 と同じ扱い）
+                $('#submissionModalError').addClass('d-none').text('');
                 const formData = new FormData();
                 formData.append('file', fileInput.files[0]);
                 const csrf = readCookie('XSRF-TOKEN-PORTAL');
@@ -854,6 +856,7 @@
                         $('#submissionModalError').text(res.message).removeClass('d-none');
                         return;
                     }
+                    $('#submissionModalError').addClass('d-none').text('');
                     loadSubmissions(id);
                     loadPayments();
                 }).fail(function (xhr) {

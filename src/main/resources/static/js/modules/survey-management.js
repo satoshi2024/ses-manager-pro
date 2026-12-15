@@ -99,7 +99,7 @@ function loadAggregate(campaignId) {
         let html = `<h6>${SES.escapeHtml(a.title)}</h6>`;
         html += (a.questions || []).map(fmt).join('');
         html += '<hr><div class="text-muted small">' + SES.escapeHtml(SES.i18n.t('survey.segments','組織別（匿名閾値適用）')) + '</div>';
-        html += (a.segments || []).map(s => `<div class="mt-1"><b>${SES.escapeHtml(s.organizationName)}</b>${s.hidden ? '' : '（回答要員' + s.answeredEngineers + '名）'}
+        html += (a.segments || []).map(s => `<div class="mt-1"><b>${SES.escapeHtml(s.organizationName)}</b>${s.hidden ? '' : SES.escapeHtml(SES.i18n.t('survey.aggregate.respondents', '（回答要員{n}名）').replace('{n}', s.answeredEngineers))}
             ${s.hidden ? '<span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('survey.hiddenSegment','非表示')) + '</span>' : (s.questions || []).map(fmt).join('')}</div>`).join('');
         el.innerHTML = html;
         const card = document.getElementById('aggregate-card') || el.closest('.card');
@@ -125,11 +125,11 @@ function questionRow(q) {
     return `<div class="question-row border-bottom py-2">
         <div class="d-flex gap-2 mb-1">
             <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-key" value="${SES.escapeHtml(q.key || '')}" placeholder="key">
-            <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-text" value="${SES.escapeHtml(q.text || '')}" placeholder="質問文">
+            <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-text" value="${SES.escapeHtml(q.text || '')}" placeholder="${SES.escapeHtml(SES.i18n.t('survey.questionText', '質問文'))}">
             <select class="form-select form-select-sm bg-dark border-secondary text-light q-type" style="width:180px">
                 ${['SCALE1_5','COMMENT','SCALE1_5_COMMENT'].map(t => `<option value="${t}" ${q.type === t ? 'selected' : ''}>${SES.escapeHtml(surveyQuestionTypeLabel(t))}</option>`).join('')}
             </select>
-            <label class="form-check-label ms-2"><input type="checkbox" class="form-check-input q-conf" ${q.confidential ? 'checked' : ''}> HR限定</label>
+            <label class="form-check-label ms-2"><input type="checkbox" class="form-check-input q-conf" ${q.confidential ? 'checked' : ''}> ${SES.escapeHtml(SES.i18n.t('survey.hrOnly', 'HR限定'))}</label>
             <button type="button" class="btn btn-sm btn-outline-danger q-remove">-</button>
         </div></div>`;
 }

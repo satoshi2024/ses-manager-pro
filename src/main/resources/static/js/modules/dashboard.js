@@ -309,7 +309,7 @@ function renderCashflowReconcileNote(rec) {
         return;
     }
     const diff = Number(rec.difference);
-    el.textContent = SES.i18n.t('dashboard.cashflow.reconcile', [
+    el.textContent = SES.i18n.t(rec.scoped ? 'dashboard.cashflow.reconcileScoped' : 'dashboard.cashflow.reconcile', [
         rec.month,
         Number(rec.kpiSales).toLocaleString(),
         Number(rec.invoicedSubtotal).toLocaleString(),

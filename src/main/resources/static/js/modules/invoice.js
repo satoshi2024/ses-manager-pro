@@ -129,6 +129,16 @@ function invoicePortalRegistrationCell(inv) {
     return parts.length ? `<td>${parts.join('')}</td>` : '<td class="text-nowrap">-</td>';
 }
 
+// 件数表示は共通のページング文言を使う（日本語を直書きすると英語表示でも残る。#669）。
+function invoicePaginationInfo(pageData) {
+    const total = Number(pageData.total) || 0;
+    const current = Number(pageData.current) || 1;
+    const size = Number(pageData.size) || (pageData.records || []).length || 1;
+    const start = total === 0 ? 0 : (current - 1) * size + 1;
+    const end = total === 0 ? 0 : Math.min((current - 1) * size + (pageData.records || []).length, total);
+    return SES.i18n.t('common.page.info', [total, start, end]);
+}
+
 function loadInvoices(page = window.invoiceCurrentPage) {
     window.invoiceCurrentPage = page;
     const month = document.getElementById('billingMonth').value;
@@ -157,7 +167,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                     (p) => loadInvoices(p)
                 );
                 const info = document.getElementById('pagination-info');
-                if (info) info.textContent = `全 ${data.data.total} 件中 ${data.data.records.length} 件を表示`;
+                if (info) info.textContent = invoicePaginationInfo(data.data);
             }
             
             const todayStr = getLocalDateString();

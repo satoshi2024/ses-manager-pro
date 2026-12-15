@@ -16,9 +16,14 @@
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    // 種別・状態は内部コードから表示名へ変換する（#679）
+    function portalTypeLabel(type) {
+        return type === 'BP' ? t('portalAdmin.orgs.typeBp') : t('portalAdmin.orgs.typeCustomer');
+    }
+
     function portalStatusBadge(status) {
-        if (status === 'ACTIVE') return '<span class="status-badge status-success text-nowrap">有効</span>';
-        if (status === 'SUSPENDED') return '<span class="status-badge status-danger text-nowrap">停止中</span>';
+        if (status === 'ACTIVE') return '<span class="status-badge status-success text-nowrap">' + esc(t('portalAdmin.status.active')) + '</span>';
+        if (status === 'SUSPENDED') return '<span class="status-badge status-danger text-nowrap">' + esc(t('portalAdmin.status.suspended')) + '</span>';
         return '<span class="status-badge status-secondary text-nowrap">' + esc(status || '-') + '</span>';
     }
 
@@ -37,11 +42,11 @@
     // ===== 組織 =====
     function renderOrgTable(orgs) {
         const rows = orgs.map(function (org) {
-            const typeLabel = org.type === 'BP' ? 'BP' : '顧客';
+            const typeLabel = portalTypeLabel(org.type);
             const actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
-                + '<button type="button" class="btn btn-sm btn-outline-info" data-org-id="' + org.id + '" title="ユーザー一覧を表示" aria-label="ユーザー一覧を表示">'
+                + '<button type="button" class="btn btn-sm btn-outline-info" data-org-id="' + org.id + '" title="' + esc(t('portalAdmin.orgs.showUsers')) + '" aria-label="' + esc(t('portalAdmin.orgs.showUsers')) + '">'
                 + t('portalAdmin.orgs.users') + '</button>'
-                + '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="組織の状態を変更" aria-label="組織の状態を変更">'
+                + '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="' + esc(t('portalAdmin.orgs.changeStatus')) + '" aria-label="' + esc(t('portalAdmin.orgs.changeStatus')) + '">'
                 + (org.status === 'ACTIVE' ? t('portalAdmin.orgs.suspend') : t('portalAdmin.orgs.resume')) + '</button></div>';
             return '<tr><td>' + org.id + '</td><td>' + esc(org.organizationName || '—')
                 + '</td><td class="text-nowrap">' + typeLabel + '</td><td class="text-nowrap">' + portalStatusBadge(org.status)
@@ -81,9 +86,9 @@
 
     function renderOrgOptions(orgs) {
         const options = orgs.map(function (org) {
-            const typeLabel = org.type === 'BP' ? 'BP' : '顧客';
+            const typeLabel = portalTypeLabel(org.type);
             return '<option value="' + org.id + '">' + esc(org.organizationName || ('#' + org.id))
-                + '（' + typeLabel + '）</option>';
+                + esc(SES.i18n.t('portalAdmin.orgs.typeSuffix', [typeLabel])) + '</option>';
         }).join('');
         $('#invitationOrgId').html('<option value="">' + t('portalAdmin.invitations.org') + '</option>' + options);
     }
@@ -109,16 +114,16 @@
     function loadUsers(orgId) {
         SES.api.get('/api/portal-admin/orgs/' + orgId + '/users?current=1&size=100').then(function (data) {
             const rows = (data.records || []).map(function (user) {
-                const mfa = user.mfaEnabledAt ? '有効' : '未設定';
+                const mfa = user.mfaEnabledAt ? t('portalAdmin.users.mfaEnabled') : t('portalAdmin.users.mfaNotConfigured');
                 const actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
-                    + '<button type="button" class="btn btn-sm btn-outline-warning" data-user-status="' + user.id + '" title="ユーザーの状態を変更" aria-label="ユーザーの状態を変更">'
+                    + '<button type="button" class="btn btn-sm btn-outline-warning" data-user-status="' + user.id + '" title="' + esc(t('portalAdmin.users.changeStatus')) + '" aria-label="' + esc(t('portalAdmin.users.changeStatus')) + '">'
                     + (user.status === 'ACTIVE' ? t('portalAdmin.users.suspend') : t('portalAdmin.users.resume'))
                     + '</button>'
-                    + '<button type="button" class="btn btn-sm btn-outline-danger" data-user-mfa="' + user.id + '" title="MFAをリセット" aria-label="MFAをリセット">'
+                    + '<button type="button" class="btn btn-sm btn-outline-danger" data-user-mfa="' + user.id + '" title="' + esc(t('portalAdmin.users.mfaResetTitle')) + '" aria-label="' + esc(t('portalAdmin.users.mfaResetTitle')) + '">'
                     + t('portalAdmin.users.mfaReset') + '</button>'
                     + (canLinkEngineer()
                         ? '<button type="button" class="btn btn-sm btn-outline-info" data-user-engineer-link="' + user.id
-                            + '" data-user-email="' + esc(user.email) + '" title="要員との紐付けを管理" aria-label="要員との紐付けを管理">'
+                            + '" data-user-email="' + esc(user.email) + '" title="' + esc(t('portalAdmin.engineerLink.manage')) + '" aria-label="' + esc(t('portalAdmin.engineerLink.manage')) + '">'
                             + t('portalAdmin.engineerLink.open') + '</button>'
                         : '')
                     + '</div>';
@@ -187,7 +192,7 @@
                 const state = link.active ? t('portalAdmin.engineerLink.active') : t('portalAdmin.engineerLink.released');
                 const action = link.active
                     ? '<button type="button" class="btn btn-sm btn-outline-warning" data-engineer-link-release="' + link.id
-                        + '" title="紐付けを解除" aria-label="紐付けを解除">' + t('portalAdmin.engineerLink.release') + '</button>'
+                        + '" title="' + esc(t('portalAdmin.engineerLink.releaseTitle')) + '" aria-label="' + esc(t('portalAdmin.engineerLink.releaseTitle')) + '">' + t('portalAdmin.engineerLink.release') + '</button>'
                     : '';
                 return '<tr><td>' + engineer + '</td><td>' + state + '</td><td>' + esc(portalDateTime(link.linkedAt))
                     + '</td><td class="text-end">' + action + '</td></tr>';
@@ -295,7 +300,7 @@
                 return '<tr><td>' + s.id + '</td><td>' + esc(portalDateTime(s.issuedAt)) + '</td><td>' + esc(portalDateTime(s.lastSeenAt))
                     + '</td><td>' + esc(portalDateTime(s.expiresAt)) + '</td><td>' + esc(s.userAgent || '') + '</td>'
                     + '<td><button type="button" class="btn btn-sm btn-outline-danger" data-session-revoke="' + s.id
-                    + '" title="セッションを失効" aria-label="セッションを失効">'
+                    + '" title="' + esc(t('portalAdmin.sessions.revokeTitle')) + '" aria-label="' + esc(t('portalAdmin.sessions.revokeTitle')) + '">'
                     + t('portalAdmin.sessions.revoke') + '</button></td></tr>';
             }).join('');
             $('#sessionTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">'
@@ -357,7 +362,7 @@
     }
 
     $(function () {
-        $('#userTableBody').html('<tr><td colspan="6" class="text-center text-muted py-4">上の組織一覧で「ユーザー」ボタンを押すと所属ユーザーが表示されます。</td></tr>');
+        $('#userTableBody').html('<tr><td colspan="6" class="text-center text-muted py-4">' + esc(t('portalAdmin.users.hint')) + '</td></tr>');
         loadOrgs({ syncOptions: true, syncSessionUsers: true });
         loadInvitations();
         loadLogs();
@@ -366,9 +371,9 @@
         $('#orgCreateButton').on('click', function () {
             Swal.fire({
                 title: t('portalAdmin.orgs.create'),
-                html: '<select id="swal-org-type" class="swal2-select"><option value="CUSTOMER">顧客</option>'
-                    + '<option value="BP">BP</option></select>'
-                    + '<input id="swal-org-target" class="swal2-input" placeholder="顧客ID / BP会社ID">',
+                html: '<select id="swal-org-type" class="swal2-select"><option value="CUSTOMER">' + esc(t('portalAdmin.orgs.typeCustomer')) + '</option>'
+                    + '<option value="BP">' + esc(t('portalAdmin.orgs.typeBp')) + '</option></select>'
+                    + '<input id="swal-org-target" class="swal2-input" placeholder="' + esc(t('portalAdmin.orgs.targetPlaceholder')) + '">',
                 showCancelButton: true,
                 confirmButtonText: t('common.btn.confirm')
             }).then(function (result) {

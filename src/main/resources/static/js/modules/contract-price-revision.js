@@ -1,10 +1,12 @@
 // 契約単価改定履歴（contract-price-history / P6）
 $(function () {
-    // 編集モーダル表示時: 既存契約なら改定エリアを表示し、履歴があれば単価欄を読み取り専用にする。
+    // 編集モーダル表示時: 改定エリアは既存契約かつ原価閲覧権限（canViewCost）のある
+    // 利用者だけに出す（#684。原価入力が必須の改定を権限なしに見せると403になる）。
+    // 履歴の有無による単価欄の読み取り専用化は、権限によらず既存契約で確認する。
     $('#contractModal').on('shown.bs.modal', function () {
         const id = $('#cont-id').val();
         if (id) {
-            $('#priceRevisionArea').show();
+            $('#priceRevisionArea').toggle(window.contractCanViewCost === true);
             refreshPriceRevisionState(id);
         } else {
             $('#priceRevisionArea').hide();
@@ -36,7 +38,8 @@ function hidePriceRevWarning() {
 
 function openPriceRevisionModal() {
     const id = $('#cont-id').val();
-    if (!id) return;
+    // ボタンを隠すだけに頼らず、権限なしでは原価入力モーダルも開かない（#684）。
+    if (!id || window.contractCanViewCost !== true) return;
     // modal open時に必ず警告を初期化する。
     hidePriceRevWarning();
     loadPriceRevisions(id);
@@ -77,25 +80,31 @@ function submitPriceRevision() {
         reason: form.reason.value || null
     };
     if (!body.applyFromMonth) return;
-    fetch(`/api/contracts/${contractId}/price-revisions`, {
+    return fetch(`/api/contracts/${contractId}/price-revisions`, {
         method: 'POST',
         headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
         body: JSON.stringify(body)
     }).then(res => res.json()).then(data => {
-        if (data.code !== 200) { alert(data.message); return; }
+        if (data.code !== 200) { Toast.error(data.message || SES.i18n.t('common.msg.saveFail')); return; }
         const warning = false;
         SES.toast.success(SES.i18n.t('approval.requestSubmitted', '申請を受け付けました。承認完了後に反映されます。'));
         form.reset();
         loadPriceRevisions(contractId);
         refreshPriceRevisionState(contractId);
+    }).catch(error => {
+        console.error(error);
+        Toast.error(SES.i18n.t('common.msg.networkError'));
     });
 }
 
 function deletePriceRevision(contractId, month) {
-    fetch(`/api/contracts/${contractId}/price-revisions/${month}`, {
+    return fetch(`/api/contracts/${contractId}/price-revisions/${month}`, {
         method: 'DELETE', headers: SES.csrf.header()
     }).then(res => res.json()).then(data => {
         if (data.code === 200) { loadPriceRevisions(contractId); refreshPriceRevisionState(contractId); }
-        else alert(data.message);
+        else Toast.error(data.message || SES.i18n.t('common.msg.saveFail'));
+    }).catch(error => {
+        console.error(error);
+        Toast.error(SES.i18n.t('common.msg.networkError'));
     });
 }

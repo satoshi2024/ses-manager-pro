@@ -483,7 +483,7 @@ function renderEngineers(records) {
                     </div>
                 </td>
                 <td>${statusBadge}</td>
-                <td>${SES.escapeHtml(eng.employmentType || '-')}</td>
+                <td>${SES.escapeHtml(eng.employmentType ? SES.i18n.e('employmentType', eng.employmentType) : '-')}</td>
                 <td>${expStr}</td>
                 <td>${priceStr}</td>
                 <td class="text-light">${SES.escapeHtml(eng.primarySalesUserName || '-')}</td>

@@ -66,6 +66,20 @@ const STATUS_TRANSITIONS = {
     '稼動中': ['終了', '解約']
 };
 
+const CONTRACT_TYPE_KEYS = {
+    '準委任': 'contract.contractType.quasiMandate',
+    '請負': 'contract.contractType.contract',
+    '派遣': 'contract.contractType.dispatch'
+};
+
+// DBの日本語種別は値として保ち、表示だけモーダル・詳細と同じ文言キーへ変換する（#671）。
+// 未設定は従来どおり準委任、未知の値は隠さずそのまま出す。
+function contractTypeLabel(contractType) {
+    if (!contractType) return SES.i18n.t('js.contract.type.quasi');
+    const key = CONTRACT_TYPE_KEYS[contractType];
+    return key ? SES.i18n.t(key, contractType) : contractType;
+}
+
 function statusLabel(status) {
     switch (status) {
         case '準備中': return SES.i18n.t('contract.status.preparing');
@@ -293,7 +307,7 @@ function renderContracts(list) {
                 <td class="px-4 py-3"><span class="font-monospace text-muted">${SES.escapeHtml(contractNo)}</span></td>
                 <td class="py-3">
                     <div class="fw-bold text-white">${SES.escapeHtml(engineerName)}</div>
-                    <div class="small text-muted">${SES.escapeHtml(c.contractType || SES.i18n.t('js.contract.type.quasi'))}</div>
+                    <div class="small text-muted">${SES.escapeHtml(contractTypeLabel(c.contractType))}</div>
                 </td>
                 <td class="py-3">
                     <div class="text-white">${SES.escapeHtml(customerName)}</div>
@@ -337,6 +351,8 @@ function getStatusBadge(status) {
 // 新規登録モーダルを開く(フォームをリセットし hidden id をクリア)
 function openNewContract() {
     $('#contract-form')[0].reset();
+    // 単価改定は既存契約かつ原価閲覧権限のある編集時だけ。前の契約の権限を持ち越さない（#684）。
+    window.contractCanViewCost = false;
     // 新規登録には保つべき旧値が無いため原価欄を出す（編集で隠した状態を持ち越さない。#636）。
     $('#cont-costPrice-wrap').show();
     $('#cont-costPrice').prop('required', true);
@@ -389,6 +405,9 @@ function openEditContract(id) {
         // 原価が未登録の契約で欄が隠れ、サーバの必須（400）に応えられない。
         $('#cont-costPrice-wrap').toggle(c.canViewCost === true);
         $('#cont-costPrice').prop('required', c.canViewCost === true);
+        // contract-price-revision.js の shown.bs.modal が読む。モーダル表示前に
+        // この応答の権限を固定し、権限なしでは単価改定自体を出さない（#684）。
+        window.contractCanViewCost = c.canViewCost === true;
         $('#cont-settlementHoursMin').val(c.settlementHoursMin != null ? c.settlementHoursMin : '');
         $('#cont-settlementHoursMax').val(c.settlementHoursMax != null ? c.settlementHoursMax : '');
         $('#cont-fractionRule').val(c.fractionRule || '');

@@ -48,22 +48,26 @@ function applyCapabilities() {
 }
 
 function capabilityLabel() {
-    const labelMap = {
-        canManageMapping: 'マッピング管理',
-        canManageReviewerType: 'レビュー種別管理',
-        canManagePolicy: 'ポリシー管理',
-        canManageAssignment: '割当て管理',
-        canApprove: '内部承認',
-        canManageExternalReview: '外部レビュー管理',
-        canVerify: '本人・資格確認',
-        canManageActive: '有効化管理',
-        canViewEventHistory: 'イベント履歴閲覧'
+    // 権限名は内部キーから表示名へ変換する（#674）。未知の権限はキーをそのまま出す。
+    const labelKeys = {
+        canManageMapping: 'compliance.gate.capability.canManageMapping',
+        canManageReviewerType: 'compliance.gate.capability.canManageReviewerType',
+        canManagePolicy: 'compliance.gate.capability.canManagePolicy',
+        canManageAssignment: 'compliance.gate.capability.canManageAssignment',
+        canApprove: 'compliance.gate.capability.canApprove',
+        canManageExternalReview: 'compliance.gate.capability.canManageExternalReview',
+        canVerify: 'compliance.gate.capability.canVerify',
+        canManageActive: 'compliance.gate.capability.canManageActive',
+        canViewEventHistory: 'compliance.gate.capability.canViewEventHistory'
     };
     const active = Object.entries(gateCapabilities).filter(function (e) { return e[1]; });
-    const names = active.map(function (e) { return labelMap[e[0]] || e[0]; });
-    const summaryText = names.length > 0 ? ('付与権限: ' + names.length + '件') : '付与権限: なし';
+    const names = active.map(function (e) { return labelKeys[e[0]] ? SES.i18n.t(labelKeys[e[0]]) : e[0]; });
+    const summaryText = names.length > 0
+        ? SES.i18n.t('compliance.gate.capability.summary', [names.length])
+        : SES.i18n.t('compliance.gate.capability.summaryNone', '付与権限: なし');
     const popoverHtml = names.length > 0
-        ? '<div class="gate-capability-popover"><div class="small fw-bold mb-2">付与権限（' + names.length + '件）</div>'
+        ? '<div class="gate-capability-popover"><div class="small fw-bold mb-2">'
+            + SES.escapeHtml(SES.i18n.t('compliance.gate.capability.popoverTitle', [names.length])) + '</div>'
             + '<div class="d-flex flex-wrap gap-1">'
             + names.map(function (n) { return '<span class="badge bg-info">' + SES.escapeHtml(n) + '</span>'; }).join('')
             + '</div></div>'
@@ -75,33 +79,44 @@ function capabilityLabel() {
         + '</summary>' + popoverHtml + '</details>';
 }
 
+// 内部コードから表示名への変換（#674）。未知のコードはそのまま出す。
+function gateCodeLabel(keys, code) {
+    return keys[code] ? SES.i18n.t(keys[code]) : (code || '-');
+}
+
 function gateStatusLabel(status) {
-    const map = {
-        DRAFT: '下書き',
-        PROVISIONAL_REVIEWED: '仮レビュー済',
-        ACTIVE: '有効',
-        ARCHIVED: 'アーカイブ済'
-    };
-    return map[status] || status || '-';
+    return gateCodeLabel({
+        DRAFT: 'compliance.gate.status.draft',
+        PROVISIONAL_REVIEWED: 'compliance.gate.status.provisionalReviewed',
+        ACTIVE: 'compliance.gate.status.active',
+        ARCHIVED: 'compliance.gate.status.archived'
+    }, status);
+}
+
+function gateReviewActionLabel(action) {
+    return gateCodeLabel({
+        SUBMITTED: 'compliance.gate.history.actionSubmitted',
+        APPROVED: 'compliance.gate.history.actionApproved',
+        REJECTED: 'compliance.gate.history.actionRejected',
+        REVOKED: 'compliance.gate.history.actionRevoked'
+    }, action);
 }
 
 function gateVerificationKindLabel(kind) {
-    const map = {
-        IDENTITY: '本人性',
-        QUALIFICATION: '資格有効性',
-        ACTIVE_STATUS: '業務状態',
-        REVIEW_AUTHORSHIP: '作成者確認'
-    };
-    return map[kind] || kind || '-';
+    return gateCodeLabel({
+        IDENTITY: 'compliance.gate.verificationKind.identity',
+        QUALIFICATION: 'compliance.gate.verificationKind.qualification',
+        ACTIVE_STATUS: 'compliance.gate.verificationKind.activeStatus',
+        REVIEW_AUTHORSHIP: 'compliance.gate.verificationKind.reviewAuthorship'
+    }, kind);
 }
 
 function gateVerificationResultLabel(result) {
-    const map = {
-        VERIFIED: '確認済',
-        FAILED: '不合格',
-        INCONCLUSIVE: '判定保留'
-    };
-    return map[result] || result || '-';
+    return gateCodeLabel({
+        VERIFIED: 'compliance.gate.verificationResult.verified',
+        FAILED: 'compliance.gate.verificationResult.failed',
+        INCONCLUSIVE: 'compliance.gate.verificationResult.inconclusive'
+    }, result);
 }
 
 function initGate() {
@@ -150,8 +165,8 @@ function renderMappings(rows) {
             <td>${SES.escapeHtml(effective)}</td>
             <td><code class="small">${SES.escapeHtml((r.mappingHash || '').slice(0, 12))}…</code></td>
             <td class="text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                <button class="btn btn-sm btn-outline-warning" onclick="transitionMapping(${r.id}, 'PROVISIONAL_REVIEWED')">凍結</button>
-                <button class="btn btn-sm btn-outline-success" onclick="promoteMapping(${r.id})">昇格</button>
+                <button class="btn btn-sm btn-outline-warning" onclick="transitionMapping(${r.id}, 'PROVISIONAL_REVIEWED')">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.freeze', '凍結'))}</button>
+                <button class="btn btn-sm btn-outline-success" onclick="promoteMapping(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.promote', '昇格'))}</button>
                 <button class="btn btn-sm btn-outline-info" onclick="openMappingHistory(${r.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.history.open', '履歴'))}</button>
             </div></td>
         </tr>`;
@@ -263,10 +278,10 @@ function renderReviewerTypes(rows) {
             <td><code>${SES.escapeHtml(t.typeCode || '')}</code></td>
             <td>${SES.escapeHtml(t.displayName || '')}</td>
             <td>${SES.escapeHtml(t.credentialLabel || '')}</td>
-            <td>${t.credentialRequired ? '<span class="badge bg-danger">必須</span>' : '<span class="badge bg-secondary">任意</span>'}</td>
-            <td>${t.enabled ? '<span class="badge bg-success">有効</span>' : '<span class="badge bg-secondary">無効</span>'}</td>
+            <td>${t.credentialRequired ? '<span class="badge bg-danger">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.required', '必須')) + '</span>' : '<span class="badge bg-secondary">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.optional', '任意')) + '</span>'}</td>
+            <td>${t.enabled ? '<span class="badge bg-success">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.enabled', '有効')) + '</span>' : '<span class="badge bg-secondary">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.disabled', '無効')) + '</span>'}</td>
             <td class="text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                <button class="btn btn-sm btn-outline-secondary" onclick="toggleReviewerType(${t.id}, ${!t.enabled})">${t.enabled ? '無効化' : '有効化'}</button>
+                <button class="btn btn-sm btn-outline-secondary" onclick="toggleReviewerType(${t.id}, ${!t.enabled})">${t.enabled ? SES.escapeHtml(SES.i18n.t('compliance.gate.common.disable', '無効化')) : SES.escapeHtml(SES.i18n.t('compliance.gate.common.enable', '有効化'))}</button>
             </div></td>
         </tr>`;
     });
@@ -341,18 +356,18 @@ function renderPolicy(mappingId, m) {
     const canManage = !!gateCapabilities.canManagePolicy;
     const isDraft = m.status === 'DRAFT';
     let html = `<div class="small text-light">
-        <p><strong>審査ポリシーハッシュ:</strong> <code>${SES.escapeHtml((m.reviewPolicyHash || '').slice(0, 16))}…</code></p>
-        <p><strong>ステータス:</strong> <span class="badge ${statusBadge(m.status)}">${SES.escapeHtml(gateStatusLabel(m.status))}</span></p>
+        <p><strong>${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.hash', '審査ポリシーハッシュ'))}: </strong> <code>${SES.escapeHtml((m.reviewPolicyHash || '').slice(0, 16))}…</code></p>
+        <p><strong>${SES.escapeHtml(SES.i18n.t('compliance.gate.mapping.status', 'ステータス'))}: </strong> <span class="badge ${statusBadge(m.status)}">${SES.escapeHtml(gateStatusLabel(m.status))}</span></p>
         <div id="policyGroups" class="mt-2"></div>`;
     if (canManage && isDraft) {
         html += `<div class="mt-3 d-flex gap-2 flex-wrap">
-            <input id="newGroupCode" class="form-control form-control-sm bg-dark text-light" placeholder="グループコード" style="max-width:180px">
-            <input id="newGroupName" class="form-control form-control-sm bg-dark text-light" placeholder="表示名" style="max-width:180px">
-            <button class="btn btn-sm btn-outline-primary" onclick="createPolicyGroup(${mappingId})">グループ追加</button>
-            <button class="btn btn-sm btn-outline-warning" onclick="freezeMapping(${mappingId})">仮レビューへ凍結</button>
+            <input id="newGroupCode" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.groupCode', 'グループコード'))}" style="max-width:180px">
+            <input id="newGroupName" class="form-control form-control-sm bg-dark text-light" placeholder="${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.displayName', '表示名'))}" style="max-width:180px">
+            <button class="btn btn-sm btn-outline-primary" onclick="createPolicyGroup(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.addGroup', 'グループ追加'))}</button>
+            <button class="btn btn-sm btn-outline-warning" onclick="freezeMapping(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.freezeProvisional', '仮レビューへ凍結'))}</button>
         </div>`;
     } else if (m.status === 'PROVISIONAL_REVIEWED' || m.status === 'ACTIVE') {
-        html += `<button class="btn btn-sm btn-outline-success mt-2" onclick="promoteMapping(${mappingId})">有効版へ昇格</button>`;
+        html += `<button class="btn btn-sm btn-outline-success mt-2" onclick="promoteMapping(${mappingId})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.promoteActive', '有効版へ昇格'))}</button>`;
     }
     html += `</div>`;
     $('#policyContent').html(html);
@@ -406,16 +421,16 @@ function renderPolicyGroups(mappingId, groups) {
         $box.html('<p class="text-muted small">' + SES.i18n.t('compliance.gate.noData') + '</p>');
         return;
     }
-    let html = '<h6 class="text-info mt-2">審査要件グループ</h6>';
+    let html = '<h6 class="text-info mt-2">' + SES.escapeHtml(SES.i18n.t('compliance.gate.policy.requirementGroups', '審査要件グループ')) + '</h6>';
     groups.forEach(function (g) {
         html += `<div class="border rounded p-2 mb-2 bg-dark">
             <strong>${SES.escapeHtml(g.requirementGroupCode)}</strong> - ${SES.escapeHtml(g.displayName)}
-            <span class="badge bg-secondary ms-2">最小人数=${g.minimumDistinctReviewers}</span>
-            <div class="mt-1" id="groupTypes-${g.id}"><span class="text-muted">種別を読み込み中...</span></div>
+            <span class="badge bg-secondary ms-2">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.minimumReviewers', [g.minimumDistinctReviewers]))}</span>
+            <div class="mt-1" id="groupTypes-${g.id}"><span class="text-muted">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.loadingTypes', '種別を読み込み中...'))}</span></div>
             ${gateCapabilities.canManagePolicy ? `
             <div class="mt-1 d-flex gap-2">
                 <select id="typeSelect-${g.id}" class="form-select form-select-sm bg-dark text-light" style="max-width:220px"></select>
-                <button class="btn btn-sm btn-outline-primary" onclick="addPolicyType(${mappingId}, ${g.id})">種別追加</button>
+                <button class="btn btn-sm btn-outline-primary" onclick="addPolicyType(${mappingId}, ${g.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.policy.addType', '種別追加'))}</button>
             </div>` : ''}
         </div>`;
     });
@@ -453,10 +468,10 @@ function loadGroupTypes(groupId, group) {
             const types = g.requirementTypes || [];
             const $box = $(`#groupTypes-${groupId}`);
             if (!types.length) {
-                $box.html('<span class="text-muted">種別未設定（最低1種別が必要です）</span>');
+                $box.html('<span class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.policy.noTypes', '種別未設定（最低1種別が必要です）')) + '</span>');
             } else {
                 $box.html(types.map(t =>
-                    `<span class="badge bg-secondary me-1">${SES.escapeHtml(t.reviewerTypeCodeSnapshot)}${t.credentialRequiredSnapshot === 1 ? '・必須' : ''}</span>`
+                    `<span class="badge bg-secondary me-1">${SES.escapeHtml(t.reviewerTypeCodeSnapshot)}${t.credentialRequiredSnapshot === 1 ? SES.escapeHtml(SES.i18n.t('compliance.gate.policy.requiredSuffix', '・必須')) : ''}</span>`
                 ).join(''));
             }
         },
@@ -744,7 +759,7 @@ function createAssignment() {
 function loadApprovalTab() {
     const canApprove = !!gateCapabilities.canApprove;
     let html = `<div class="small text-light">
-        <h6 class="text-info">内部承認（仮レビュー済マッピング・担当者本人のみ承認可）</h6>`;
+        <h6 class="text-info">${SES.escapeHtml(SES.i18n.t('compliance.gate.approval.heading', '内部承認（仮レビュー済マッピング・担当者本人のみ承認可）'))}</h6>`;
     if (canApprove) {
         html += `<div class="d-flex gap-2 mb-3 flex-wrap">
             ${gateSelectHtml('apprMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 300)}
@@ -803,7 +818,7 @@ function submitApproval() {
 
 function loadExternalReviewTab() {
     let html = `<div class="small text-light">
-        <h6 class="text-info">外部レビュー（提出登録・有資格者本人の審査結果）</h6>
+        <h6 class="text-info">${SES.escapeHtml(SES.i18n.t('compliance.gate.external.heading', '外部レビュー（提出登録・有資格者本人の審査結果）'))}</h6>
         <div class="d-flex gap-2 mb-3 flex-wrap">
             ${gateSelectHtml('extMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 280)}
             ${gateSelectHtml('extGroupId', 'compliance.gate.select.group', '審査要件グループを選択', 240)}
@@ -855,7 +870,7 @@ function submitExternalReview() {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('js.common.saveSuccess'));
                 const r = res.data;
-                $('#extReviewList').html(`<p class="text-muted">審査系統ID: <code>${SES.escapeHtml(r.reviewChainId || '')}</code> / イベントID: <code>${r.id}</code>（確認は「本人・資格・作成者確認」タブで実施してください）</p>`);
+                $('#extReviewList').html(`<p class="text-muted">${SES.escapeHtml(SES.i18n.t('compliance.gate.external.submittedNote', [r.reviewChainId || '', r.id]))}</p>`);
             } else {
                 Toast.error(res.message || SES.i18n.t('js.common.error_save'));
             }
@@ -871,7 +886,7 @@ function submitExternalReview() {
 function loadVerificationTab() {
     const canVerify = !!gateCapabilities.canVerify;
     let html = `<div class="small text-light">
-        <h6 class="text-info">本人性・資格有効性・レビュー作成者確認（本人性・作成者確認は必須）</h6>`;
+        <h6 class="text-info">${SES.escapeHtml(SES.i18n.t('compliance.gate.verification.heading', '本人性・資格有効性・レビュー作成者確認（本人性・作成者確認は必須）'))}</h6>`;
     if (canVerify) {
         html += `<div class="d-flex gap-2 mb-3 flex-wrap">
             ${gateSelectHtml('verMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 280)}
@@ -879,15 +894,15 @@ function loadVerificationTab() {
             ${gateSelectHtml('verSubjectId', 'compliance.gate.select.subject', '確認対象者を選択', 260)}
             ${gateSelectHtml('verTypeId', 'compliance.gate.select.reviewerType', '確認者種別を選択', 240)}
             <select id="verKind" class="form-select form-select-sm bg-dark text-light" style="max-width:200px">
-                <option value="IDENTITY">本人性確認</option>
-                <option value="QUALIFICATION">資格有効性確認</option>
-                <option value="ACTIVE_STATUS">業務状態確認</option>
-                <option value="REVIEW_AUTHORSHIP">作成者確認</option>
+                <option value="IDENTITY">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationKindOption.identity', '本人性確認'))}</option>
+                <option value="QUALIFICATION">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationKindOption.qualification', '資格有効性確認'))}</option>
+                <option value="ACTIVE_STATUS">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationKindOption.activeStatus', '業務状態確認'))}</option>
+                <option value="REVIEW_AUTHORSHIP">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationKindOption.reviewAuthorship', '作成者確認'))}</option>
             </select>
             <select id="verResult" class="form-select form-select-sm bg-dark text-light" style="max-width:150px">
-                <option value="VERIFIED">確認済</option>
-                <option value="FAILED">不合格</option>
-                <option value="INCONCLUSIVE">判定保留</option>
+                <option value="VERIFIED">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationResult.verified', '確認済'))}</option>
+                <option value="FAILED">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationResult.failed', '不合格'))}</option>
+                <option value="INCONCLUSIVE">${SES.escapeHtml(SES.i18n.t('compliance.gate.verificationResult.inconclusive', '判定保留'))}</option>
             </select>
             ${gateInputHtml('verMethod', 'compliance.gate.verification.method', '確認手法コード（候補から選択可）', 200)}
             ${gateInputHtml('verSource', 'compliance.gate.verification.source', '照会元コード（候補から選択可）', 200)}
@@ -1048,7 +1063,7 @@ function gateLoadApprovalEventOptions(mappingId, remembered) {
 function loadActiveTab() {
     const canManage = !!gateCapabilities.canManageActive;
     let html = `<div class="small text-light">
-        <h6 class="text-info">有効化（承認・本人確認の全条件成立後・承認ID必須）</h6>`;
+        <h6 class="text-info">${SES.escapeHtml(SES.i18n.t('compliance.gate.active.heading', '有効化（承認・本人確認の全条件成立後・承認ID必須）'))}</h6>`;
     if (canManage) {
         html += `<div class="d-flex gap-2 mb-1 flex-wrap">
             ${gateSelectHtml('activeMappingId', 'compliance.gate.select.mapping', 'マッピングを選択', 300)}
@@ -1057,7 +1072,7 @@ function loadActiveTab() {
         </div>
         <p class="text-muted small mb-3">${SES.escapeHtml(SES.i18n.t('compliance.gate.active.approvalIdHint', '内部承認タブで承認した場合は、そのマッピングの承認イベントIDが自動で入ります。'))}</p>`;
     }
-    html += `<p class="text-muted">有効化条件: 承認済の採用記録があり、未取消かつ審査ポリシー内の検証項目がすべて確認済で根拠文書が一致していること。</p></div>`;
+    html += `<p class="text-muted">${SES.escapeHtml(SES.i18n.t('compliance.gate.active.condition', '有効化条件: 承認済の採用記録があり、未取消かつ審査ポリシー内の検証項目がすべて確認済で根拠文書が一致していること。'))}</p></div>`;
     $('#activeContent').html(html);
     if (canManage) {
         $('#activeMappingId').on('change', function () {
@@ -1144,12 +1159,12 @@ function loadHistory() {
         success: function (res) {
             if (res.code === 200) {
                 const rows = res.data || [];
-                html += '<h6 class="text-info mt-2">外部レビュー履歴</h6>';
+                html += '<h6 class="text-info mt-2">' + SES.escapeHtml(SES.i18n.t('compliance.gate.history.externalReviews', '外部レビュー履歴')) + '</h6>';
                 if (!rows.length) {
-                    html += '<p class="text-muted">なし</p>';
+                    html += '<p class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.none', 'なし')) + '</p>';
                 } else {
-                    html += `<table class="table table-dark table-sm"><thead><tr><th>ID</th><th>審査系統</th><th>種別</th><th>氏名</th><th>操作</th><th>審査日時</th></tr></thead><tbody>` +
-                        rows.map(r => `<tr><td>${r.id}</td><td><code>${SES.escapeHtml((r.reviewChainId || '').slice(0, 8))}…</code></td><td>${SES.escapeHtml(r.reviewerTypeCodeSnapshot || '')}</td><td>${SES.escapeHtml(r.reviewerNameSnapshot || '')}</td><td>${SES.escapeHtml(r.action || '')}</td><td>${SES.escapeHtml(r.reviewedAt || '')}</td></tr>`).join('') +
+                    html += `<table class="table table-dark table-sm"><thead><tr><th>ID</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.chain', '審査系統'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.type', '種別'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.name', '氏名'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.action', '操作'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.reviewedAt', '審査日時'))}</th></tr></thead><tbody>` +
+                        rows.map(r => `<tr><td>${r.id}</td><td><code>${SES.escapeHtml((r.reviewChainId || '').slice(0, 8))}…</code></td><td>${SES.escapeHtml(r.reviewerTypeCodeSnapshot || '')}</td><td>${SES.escapeHtml(r.reviewerNameSnapshot || '')}</td><td>${SES.escapeHtml(gateReviewActionLabel(r.action))}</td><td>${SES.escapeHtml(r.reviewedAt || '')}</td></tr>`).join('') +
                         '</tbody></table>';
                 }
                 $box.html(html);
@@ -1165,11 +1180,11 @@ function loadHistory() {
         success: function (res) {
             if (res.code === 200) {
                 const rows = res.data || [];
-                html += '<h6 class="text-info mt-2">確認イベント履歴</h6>';
+                html += '<h6 class="text-info mt-2">' + SES.escapeHtml(SES.i18n.t('compliance.gate.history.verifications', '確認イベント履歴')) + '</h6>';
                 if (!rows.length) {
-                    html += '<p class="text-muted">なし</p>';
+                    html += '<p class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.none', 'なし')) + '</p>';
                 } else {
-                    html += `<table class="table table-dark table-sm"><thead><tr><th>ID</th><th>確認種別</th><th>結果</th><th>対象者ID</th><th>確認者</th></tr></thead><tbody>` +
+                    html += `<table class="table table-dark table-sm"><thead><tr><th>ID</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.verificationKind', '確認種別'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.result', '結果'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.subjectId', '対象者ID'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.checkedBy', '確認者'))}</th></tr></thead><tbody>` +
                         rows.map(r => `<tr><td>${r.id}</td><td>${SES.escapeHtml(gateVerificationKindLabel(r.verificationKind))}</td><td>${SES.escapeHtml(gateVerificationResultLabel(r.result))}</td><td>${r.reviewerSubjectId || ''}</td><td>${r.checkedBy || ''}</td></tr>`).join('') +
                         '</tbody></table>';
                 }

@@ -20,6 +20,13 @@ function load(p) {
     });
 }
 
+const ONE_ON_ONE_STATUS_KEYS = {
+    '申請': 'oneOnOne.status.requested',
+    '日程確定': 'oneOnOne.status.scheduled',
+    '実施済': 'oneOnOne.status.done',
+    '取消': 'oneOnOne.status.cancelled'
+};
+
 function oneOnOneStatusBadge(status) {
     const map = {
         '申請': 'status-info',
@@ -28,7 +35,10 @@ function oneOnOneStatusBadge(status) {
         '取消': 'status-secondary'
     };
     const cls = map[status] || 'status-secondary';
-    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(status || '-')}</span>`;
+    // DBの日本語状態は遷移判定だけに使い、表示はロケールへ変換する（#675）。
+    const key = ONE_ON_ONE_STATUS_KEYS[status];
+    const label = key ? SES.i18n.t(key, status) : (status || '-');
+    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(label)}</span>`;
 }
 
 function render(rows) {
@@ -42,7 +52,7 @@ function render(rows) {
         <td>${SES.escapeHtml((r.candidateDates || []).join(', '))}</td>
         <td class="text-nowrap">${SES.escapeHtml(r.scheduledAt ? String(r.scheduledAt).replace('T', ' ').substring(0, 16) : '—')}</td>
         <td class="text-nowrap">${oneOnOneStatusBadge(r.status)}</td>
-        <td class="text-nowrap">${r.privateNoteRef ? '<span class="status-badge status-danger">HR限定</span>' : '—'}</td>
+        <td class="text-nowrap">${r.privateNoteRef ? `<span class="status-badge status-danger">${SES.escapeHtml(SES.i18n.t('oneOnOne.hrOnly', 'HR限定'))}</span>` : '—'}</td>
         <td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-id="${r.id}">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button></td>
     </tr>`).join('');
     body.querySelectorAll('button[data-id]').forEach(b => b.addEventListener('click', () => openDetail(Number(b.dataset.id))));
@@ -63,11 +73,12 @@ function openDetail(id) {
         // 取消は申請・日程確定のみ（取消済・実施済には出さない。#519）
         const canCancel = r.status === '申請' || r.status === '日程確定';
         let html = `<dl class="row mb-2">
-            <dt class="col-3">要員</dt><dd class="col-9">${SES.escapeHtml(r.engineerName || '')}</dd>
-            <dt class="col-3">相手</dt><dd class="col-9">${SES.escapeHtml(r.counterpartName || '')}</dd>
-            <dt class="col-3">候補日</dt><dd class="col-9">${SES.escapeHtml((r.candidateDates || []).join(', '))}</dd>
-            <dt class="col-3">状態</dt><dd class="col-9">${oneOnOneStatusBadge(r.status)}</dd>
-            <dt class="col-3">実施記録</dt><dd class="col-9">${SES.escapeHtml(r.employeeVisibleNote || '—')}</dd>
+            <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.engineerName', '要員名'))}</dt><dd class="col-9">${SES.escapeHtml(r.engineerName || '')}</dd>
+            <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.counterpart', '相手'))}</dt><dd class="col-9">${SES.escapeHtml(r.counterpartName || '')}</dd>
+            <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.dates', '候補日'))}</dt><dd class="col-9">${SES.escapeHtml((r.candidateDates || []).join(', '))}</dd>
+            <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.status', '状態'))}</dt><dd class="col-9">${oneOnOneStatusBadge(r.status)}</dd>
+            <dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.record', '実施記録'))}</dt><dd class="col-9">${SES.escapeHtml(r.employeeVisibleNote || '—')}</dd>
+            ${r.cancellationReason ? `<dt class="col-3">${SES.escapeHtml(SES.i18n.t('oneOnOne.cancelReason', '取消理由'))}</dt><dd class="col-9">${SES.escapeHtml(r.cancellationReason)}</dd>` : ''}
         </dl>`;
         if (canSchedule) {
             html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.scheduleDate','確定日程'))}</label>
@@ -117,24 +128,32 @@ function openDetail(id) {
     });
 }
 
-// 取消は元に戻せず要員本人にも伝わるため、確認してから実行する（#519）
+// 取消は元に戻せず要員本人にも伝わるため、理由を必須入力させて確認してから実行する（#519）。
+// 理由はサーバでも空・長さを検証し、管理側の詳細に残す。
 function confirmCancelOneOnOne(id) {
-    Swal.fire({
+    return Swal.fire({
         title: SES.i18n.t('oneOnOne.cancelConfirm.title', 'この1on1を取消しますか？'),
         text: SES.i18n.t('oneOnOne.cancelConfirm.text', '取消すと元に戻せません。要員本人の1on1一覧にも取消として表示されます。'),
         icon: 'warning',
+        input: 'textarea',
+        inputLabel: SES.i18n.t('oneOnOne.cancelReason', '取消理由'),
+        inputAttributes: { maxlength: 2000 },
+        inputValidator: value => value && value.trim()
+            ? undefined
+            : SES.i18n.t('error.oneOnOne.cancelReasonRequired', '取消理由を入力してください'),
         showCancelButton: true,
         confirmButtonColor: '#dc3545',
         confirmButtonText: SES.i18n.t('oneOnOne.cancel', '取消'),
         cancelButtonText: SES.i18n.t('common.back', '戻る')
     }).then(result => {
         if (!result.isConfirmed) return;
-        runOneOnOneAction(id, 'cancel', {}, 'oneOnOne.toast.cancelled', '1on1を取消しました');
+        return runOneOnOneAction(id, 'cancel', { reason: String(result.value || '').trim() },
+            'oneOnOne.toast.cancelled', '1on1を取消しました');
     });
 }
 
 function runOneOnOneAction(id, action, payload, successKey, successFallback) {
-    SES.api.post('/api/one-on-ones/' + encodeURIComponent(id) + '/' + action, payload)
+    return SES.api.post('/api/one-on-ones/' + encodeURIComponent(id) + '/' + action, payload)
         .then(() => {
             if (successKey) SES.toast.success(SES.i18n.t(successKey, successFallback));
             load(page.current);
