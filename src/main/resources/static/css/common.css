@@ -1264,9 +1264,16 @@ textarea.form-control::placeholder {
     color: var(--text-muted);
 }
 
-/* Date Input normalization for Chrome/Safari/Edge to prevent different font sizes/weights for year vs month/day */
-input[type="date"] {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif !important;
+/*
+ * 日付・日時入力（Chrome/Edge/Safari）の年・月・日の表示幅・サイズを統一する。
+ * Blink の日本語/中国語ロケールでは未入力時の年フィールドに前後の半角空白（" 年 "）が入り、
+ * UA スタイル（white-space-collapse: preserve）により「年」だけ選択枠が広く見える。
+ * fields-wrapper を inline-flex にし year-field へ white-space: nowrap を指定することで、
+ * 4桁入力時（例: 2026）の自動拡張と datetime-local の日時区切り空白を保ったまま前後の余分な空白だけを畳む。
+ */
+input[type="date"],
+input[type="datetime-local"] {
+    font-family: var(--ses-font-sans) !important;
 }
 
 input[type="date"]::-webkit-datetime-edit,
@@ -1274,9 +1281,32 @@ input[type="date"]::-webkit-datetime-edit-fields-wrapper,
 input[type="date"]::-webkit-datetime-edit-year-field,
 input[type="date"]::-webkit-datetime-edit-month-field,
 input[type="date"]::-webkit-datetime-edit-day-field,
-input[type="date"]::-webkit-datetime-edit-text {
+input[type="date"]::-webkit-datetime-edit-text,
+input[type="datetime-local"]::-webkit-datetime-edit,
+input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper,
+input[type="datetime-local"]::-webkit-datetime-edit-year-field,
+input[type="datetime-local"]::-webkit-datetime-edit-month-field,
+input[type="datetime-local"]::-webkit-datetime-edit-day-field,
+input[type="datetime-local"]::-webkit-datetime-edit-hour-field,
+input[type="datetime-local"]::-webkit-datetime-edit-minute-field,
+input[type="datetime-local"]::-webkit-datetime-edit-second-field,
+input[type="datetime-local"]::-webkit-datetime-edit-millisecond-field,
+input[type="datetime-local"]::-webkit-datetime-edit-ampm-field,
+input[type="datetime-local"]::-webkit-datetime-edit-text {
     font-family: inherit !important;
     font-size: inherit !important;
+}
+
+input[type="date"]::-webkit-datetime-edit-fields-wrapper,
+input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper {
+    display: inline-flex;
+    align-items: center;
+    line-height: normal;
+}
+
+input[type="date"]::-webkit-datetime-edit-year-field,
+input[type="datetime-local"]::-webkit-datetime-edit-year-field {
+    white-space: nowrap;
 }
 
 
