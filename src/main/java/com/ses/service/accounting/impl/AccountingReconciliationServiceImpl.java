@@ -64,10 +64,6 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
     private final SystemConfigMapper systemConfigMapper;
     private final ObjectMapper objectMapper;
 
-    /** 明示された原価センタの組織確認（#638）。テストslice互換のため任意注入。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.mapper.CostCenterMapper costCenterMapper;
-
     private static final String IGNORE_CONFIG_PREFIX = "accounting.reconciliation.ignore.";
 
     /**
@@ -99,10 +95,14 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
             // freeeを使わない構成では外部照合の母集団自体が無い。未送信・未接続を差異として数えると
             // 一度も締められないため、照合対象外として返す（#650）。freee有効時の未接続は従来どおりfail-closed。
             YearMonth.parse(month);
+            // scope限定の閲覧は全社の締め可否を断言できない。照合対象外でも「締可」とは表示しない（#638）。
+            boolean scopeLimited = applyViewerScope
+                    && organizationScopeService != null && !organizationScopeService.hasFullAccess();
             return AccountingReconciliationSummaryDto.builder()
                     .month(month)
-                    .readyForClosing(true)
+                    .readyForClosing(!scopeLimited)
                     .reconciliationSkipped(true)
+                    .scopeLimited(scopeLimited)
                     .items(List.of())
                     .build();
         }
@@ -122,14 +122,20 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         List<CanonicalPaymentSync> extPayments = new ArrayList<>(); // payment単位 (入金 1:1 消込)
 
         // 外部 API からのデータ取得 (P1-09: トークンなし、未接続、API 障害、50ページ上限、重複ID時は fail-closed)
-        if (conn == null || conn.getEncryptedTokens() == null || conn.getEncryptedTokens().isBlank()) {
+        // #650: 再認証が必要な接続（REAUTH_REQUIRED）はトークンが残っていても取得できない。
+        // 汎用の外部取得失敗に混ぜず、接続不足として独立した理由で返す（締め時の案内も接続必須になる）。
+        boolean reauthRequired = conn != null && "REAUTH_REQUIRED".equals(conn.getStatus());
+        if (conn == null || reauthRequired
+                || conn.getEncryptedTokens() == null || conn.getEncryptedTokens().isBlank()) {
             externalFetchFailed = true;
             externalConnectionMissing = true;
             items.add(ReconciliationItemDto.builder()
                     .category("EXTERNAL_FETCH_ERROR")
                     .partnerName("外部サービス")
                     .status("AMOUNT_MISMATCH")
-                    .discrepancyReason("外部連携接続マスタまたは認証トークンが未設定のため外部照合を実行できませんでした (エラーコード: UNAUTHORIZED)")
+                    .discrepancyReason(reauthRequired
+                            ? "外部連携の再認証が必要なため外部照合を実行できませんでした (エラーコード: REAUTH_REQUIRED)"
+                            : "外部連携接続マスタまたは認証トークンが未設定のため外部照合を実行できませんでした (エラーコード: UNAUTHORIZED)")
                     .build());
         } else {
             try {
@@ -177,13 +183,12 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         // 会計側の組織導出（原価センタ／担当営業の所属）は業務一覧の母集団（要員の所属）と一致しない。
         // 営業部所属のマネージャーに、契約一覧では0件の全社BP支払が見えていた（#638）ため、
         // scoped SQLの結果を業務母集団との積集合へさらに絞る（広げる方向には使わない）。
-        // 明示された原価センタが許可組織のものは会計上の組織として従来どおり残し、
-        // 担当営業の所属へのフォールバックだけで入った行を業務母集団で判定する。
+        // 明示された原価センタが許可組織のものでも例外にしない。原価センタは他部門の要員の
+        // 請求・BP支払へ付けられ得るため、他の一覧と同じ業務母集団を必要条件にする（#638）。
         Set<Long> allowedInvoiceIds = isManager
                 ? organizationScopeService.allowedInvoiceIds(scopeAsOf) : null;
         Set<Long> allowedContractIds = isManager
                 ? organizationScopeService.allowedContractIds(scopeAsOf) : null;
-        Set<Long> allowedCostCenterIds = isManager ? allowedCostCenterIds(allowedOrgIds) : Set.of();
 
         // 外部取引 (deal単位) のマッピング用インデックス (dealId -> CanonicalPaymentSync)
         Map<String, CanonicalPaymentSync> extDealMap = new HashMap<>();
@@ -204,8 +209,7 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         List<Invoice> invoices;
         if (isManager) {
             invoices = invoiceMapper.selectForReconciliationScoped(month, new java.util.ArrayList<>(allowedOrgIds))
-                    .stream().filter(inv -> allowedInvoiceIds.contains(inv.getId())
-                            || allowedCostCenterIds.contains(inv.getCostCenterId())).toList();
+                    .stream().filter(inv -> allowedInvoiceIds.contains(inv.getId())).toList();
         } else {
             invoices = invoiceMapper.selectList(new LambdaQueryWrapper<Invoice>()
                     .eq(Invoice::getBillingMonth, month));
@@ -311,7 +315,7 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         if (isManager) {
             bpPayments = onlyAllowedContracts(
                     bpPaymentMapper.selectForReconciliationScoped(month, new java.util.ArrayList<>(allowedOrgIds)),
-                    allowedContractIds, allowedCostCenterIds);
+                    allowedContractIds);
         } else {
             List<WorkRecord> workRecords = workRecordMapper.selectByWorkMonthForTenant(month, tenantId);
             List<Long> wrIds = workRecords.stream().map(WorkRecord::getId).toList();
@@ -620,7 +624,11 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         if (sentDeals.anyLookupFailed()) {
             externalFetchFailed = true; // 個別照会の失敗も外部取得失敗として締めを止める
         }
-        boolean readyForClosing = !externalFetchFailed && (mismatch == 0 && internalOnly == 0 && externalOnly == 0);
+        // scope限定の照合は範囲外の内部差異も EXTERNAL_ONLY（全面抑止）も見ていないため、
+        // 見える範囲が全件一致でも全社の締め可否は断言できない（#638）。締め可否は
+        // applyViewerScope=false の全社母集団（assertReconciledForClosing）だけが決める。
+        boolean readyForClosing = !isManager && !externalFetchFailed
+                && (mismatch == 0 && internalOnly == 0 && externalOnly == 0);
 
         return AccountingReconciliationSummaryDto.builder()
                 .month(month)
@@ -632,6 +640,7 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                 .readyForClosing(readyForClosing)
                 .externalFetchFailed(externalFetchFailed)
                 .externalConnectionMissing(externalConnectionMissing)
+                .scopeLimited(isManager)
                 .items(items)
                 .build();
     }
@@ -651,24 +660,11 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         log.info("Recorded reconciliation ignore: month={}, key={}, reason={}, userId={}", month, itemKey, reason, userId);
     }
 
-    /** BP支払を実績→契約で業務母集団へ絞る。実績を引けない行は範囲外として落とす。 */
-    private Set<Long> allowedCostCenterIds(Set<Long> allowedOrgIds) {
-        if (costCenterMapper == null || allowedOrgIds == null || allowedOrgIds.isEmpty()) {
-            return Set.of();
-        }
-        return costCenterMapper.selectList(new LambdaQueryWrapper<CostCenter>()
-                        .in(CostCenter::getOrganizationId, allowedOrgIds))
-                .stream().map(CostCenter::getId).collect(java.util.stream.Collectors.toSet());
-    }
-
-    private List<BpPayment> onlyAllowedContracts(List<BpPayment> payments, Set<Long> allowedContractIds,
-                                                 Set<Long> allowedCostCenterIds) {
-        if (payments == null || payments.isEmpty()) {
+    /** BP支払を実績→契約で業務母集団へ絞る。実績を引けない行・空scopeは範囲外として落とす（#638）。 */
+    private List<BpPayment> onlyAllowedContracts(List<BpPayment> payments, Set<Long> allowedContractIds) {
+        if (payments == null || payments.isEmpty()
+                || allowedContractIds == null || allowedContractIds.isEmpty()) {
             return List.of();
-        }
-        if (allowedContractIds == null || allowedContractIds.isEmpty()) {
-            return payments.stream()
-                    .filter(bp -> allowedCostCenterIds.contains(bp.getCostCenterId())).toList();
         }
         List<Long> workRecordIds = payments.stream().map(BpPayment::getWorkRecordId)
                 .filter(Objects::nonNull).distinct().toList();
@@ -679,14 +675,17 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
         workRecordMapper.selectBatchIds(workRecordIds)
                 .forEach(w -> contractByWorkRecord.put(w.getId(), w.getContractId()));
         return payments.stream()
-                .filter(bp -> allowedContractIds.contains(contractByWorkRecord.get(bp.getWorkRecordId()))
-                        || allowedCostCenterIds.contains(bp.getCostCenterId()))
+                .filter(bp -> allowedContractIds.contains(contractByWorkRecord.get(bp.getWorkRecordId())))
                 .toList();
     }
 
     /**
      * 外部取引のうち、成功したSES送信ジョブ（売上・BP仕入・経費）が作った取引ID（#648）。
      * tenantと接続で絞り、取消ジョブが成功した取引は除く（取消後もfreeeに残っていれば差異として出す）。
+     * 送信後に対象レコードが無効化（論理削除）・削除された取引も除く — 成功ジョブだけで無条件に
+     * 抑制すると、どの対象月の母集団にも入らない孤児のfreee取引が不可視のまま月を締められてしまう。
+     * 抑制してよいのは、対象が現存し、自分の対象月（請求月・稼働月・経費日）の母集団に入って
+     * そちらの照合で突合される取引だけである。
      */
     private Set<String> sesSentDealIds(String tenantId, IntegrationConnection conn,
                                        List<CanonicalPaymentSync> extDeals, Set<String> matchedDealIds) {
@@ -703,20 +702,57 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                 .eq(IntegrationJob::getTenantId, tenantId)
                 .eq(conn != null, IntegrationJob::getConnectionId, conn == null ? null : conn.getId())
                 .eq(IntegrationJob::getStatus, "SUCCEEDED")
+                // PURCHASE_DEAL_SYNC は Worker が BP仕入として処理する旧種別名。送信ジョブの
+                // 一覧から漏らすと、その取引だけが毎月「外部のみ」になる（#648）。
                 .in(IntegrationJob::getJobType, List.of("SALES_INVOICE_SYNC", "BP_PURCHASE_SYNC",
-                        "EXPENSE_DEAL_SYNC", "SALES_INVOICE_CANCEL"))
+                        "PURCHASE_DEAL_SYNC", "EXPENSE_DEAL_SYNC", "SALES_INVOICE_CANCEL"))
                 .in(IntegrationJob::getExternalId, unmatched));
         Set<String> sent = new HashSet<>();
         Set<String> cancelled = new HashSet<>();
+        Map<String, Boolean> targetAlive = new HashMap<>();
         for (IntegrationJob job : jobs == null ? List.<IntegrationJob>of() : jobs) {
             if ("SALES_INVOICE_CANCEL".equals(job.getJobType())) {
                 cancelled.add(job.getExternalId());
-            } else {
+            } else if (targetAlive.computeIfAbsent(job.getJobType() + ":" + job.getTargetId(),
+                    key -> sentTargetStillReconciled(tenantId, job))) {
                 sent.add(job.getExternalId());
             }
         }
         sent.removeAll(cancelled);
         return sent;
+    }
+
+    /**
+     * 送信ジョブの対象が現存し、自分の対象月の照合母集団に入るか（#648）。
+     * 論理削除済みは各mapperの通常取得で引けない。母集団の条件は照合本体と同じ所有権クエリと
+     * 対象月キー（請求月・稼働月・経費日）の有無で判定し、対象月が定まらない行は抑制しない。
+     */
+    private boolean sentTargetStillReconciled(String tenantId, IntegrationJob job) {
+        Long targetId = job.getTargetId();
+        if (targetId == null) {
+            return false;
+        }
+        return switch (job.getJobType() == null ? "" : job.getJobType()) {
+            case "SALES_INVOICE_SYNC" -> {
+                Invoice invoice = invoiceMapper.selectById(targetId);
+                yield invoice != null && invoice.getBillingMonth() != null
+                        && !invoice.getBillingMonth().isBlank();
+            }
+            case "BP_PURCHASE_SYNC", "PURCHASE_DEAL_SYNC" -> {
+                // 実績→契約→顧客の所有権込みで引く（実績や契約が消えたBP支払は母集団に入らない）。
+                BpPayment bp = bpPaymentMapper.selectByIdForTenant(targetId, tenantId);
+                WorkRecord workRecord = bp == null || bp.getWorkRecordId() == null ? null
+                        : workRecordMapper.selectByIdForTenant(bp.getWorkRecordId(), tenantId);
+                yield workRecord != null && workRecord.getWorkMonth() != null
+                        && !workRecord.getWorkMonth().isBlank();
+            }
+            case "EXPENSE_DEAL_SYNC" -> {
+                // 要員・account link・利用者の所有権込み（経費母集団と同じ条件）。
+                ExpenseRequest expense = expenseRequestMapper.selectByIdForTenant(targetId, tenantId);
+                yield expense != null && expense.getExpenseDate() != null;
+            }
+            default -> false;
+        };
     }
 
     @Override
@@ -728,6 +764,10 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
             throw BusinessException.of(400, "error.accounting.connectionRequiredForClosing");
         }
         if (!summary.isReadyForClosing()) {
+            // 判定は全社母集団だが、scope限定の利用者へ全社の照合件数を返さない（#625）。
+            if (organizationScopeService != null && !organizationScopeService.hasFullAccess()) {
+                throw BusinessException.of(400, "error.accounting.reconciliationNotReadyForClosingScoped");
+            }
             throw BusinessException.of(400, "error.accounting.reconciliationNotReadyForClosing",
                     summary.getMatchedCount(), summary.getInternalOnlyCount(),
                     summary.getExternalOnlyCount(), summary.getAmountMismatchCount(),

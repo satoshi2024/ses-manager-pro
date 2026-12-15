@@ -775,7 +775,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                     .eq("id", id)
                     .eq("status", oldStatus)
                     .set("status", status)
-                    .set("paid_date", paidDate != null ? paidDate : LocalDate.now())
+                    .set("paid_date", paidDate != null ? paidDate : today())
                     .setSql("version = version + 1"));
             if (updated == 0) {
                 throw BusinessException.of("error.common.optimisticLock");

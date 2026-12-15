@@ -128,19 +128,41 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         return com.ses.common.util.DateUtils.parseYearMonth(workMonth).atEndOfMonth().toString();
     }
 
+    /**
+     * 勤怠一覧のscope条件。組織scopeが無くても営業DataScopeが発動していれば scoped SQL へ回す。
+     * 組織の full access だけで全件SQLを選ぶと、担当範囲を限定された営業に全社の勤怠が返る。
+     */
+    private record GridScope(boolean organizationFullAccess, List<Long> organizationIds,
+                             List<Long> directUserIds, List<Long> dataScopeContractIds) {
+        boolean unrestricted() {
+            return organizationFullAccess && dataScopeContractIds == null;
+        }
+    }
+
+    private GridScope gridScope(String workMonth) {
+        LocalDate asOf = com.ses.common.util.DateUtils.parseYearMonth(workMonth).atDay(1);
+        boolean organizationFullAccess =
+                organizationScopeService == null || organizationScopeService.hasFullAccess();
+        return new GridScope(organizationFullAccess,
+                organizationFullAccess ? List.of()
+                        : new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf)),
+                organizationFullAccess ? List.of()
+                        : new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf)),
+                isSalesDataScoped()
+                        ? new java.util.ArrayList<>(dataScopeService.allowedContractIds()) : null);
+    }
+
     @Override
     public List<WorkRecordGridDto> monthlyGrid(String workMonth) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+        GridScope scope = gridScope(workMonth);
+        if (scope.unrestricted()) {
             return baseMapper.selectMonthlyGrid(workMonth, monthEndOf(workMonth), tenantId);
         }
         LocalDate asOf = com.ses.common.util.DateUtils.parseYearMonth(workMonth).atDay(1);
-        List<Long> dataScopeIds = isSalesDataScoped()
-                ? new java.util.ArrayList<>(dataScopeService.allowedContractIds()) : null;
-        return baseMapper.selectMonthlyGridScoped(workMonth, monthEndOf(workMonth), asOf, false,
-                new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf)),
-                new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf)), dataScopeIds,
-                tenantId);
+        return baseMapper.selectMonthlyGridScoped(workMonth, monthEndOf(workMonth), asOf,
+                scope.organizationFullAccess(), scope.organizationIds(), scope.directUserIds(),
+                scope.dataScopeContractIds(), tenantId);
     }
 
     @Override
@@ -152,16 +174,14 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         String statusFilter = (status == null || status.isBlank()) ? null : status.trim();
         String monthEnd = monthEndOf(workMonth);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+        GridScope scope = gridScope(workMonth);
+        if (scope.unrestricted()) {
             return baseMapper.selectMonthlyGridPage(page, workMonth, monthEnd, keywordFilter, statusFilter, tenantId);
         }
         LocalDate asOf = com.ses.common.util.DateUtils.parseYearMonth(workMonth).atDay(1);
-        List<Long> dataScopeIds = isSalesDataScoped()
-                ? new java.util.ArrayList<>(dataScopeService.allowedContractIds()) : null;
-        return baseMapper.selectMonthlyGridScopedPage(page, workMonth, monthEnd, asOf, false,
-                new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf)),
-                new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf)),
-                dataScopeIds, keywordFilter, statusFilter, tenantId);
+        return baseMapper.selectMonthlyGridScopedPage(page, workMonth, monthEnd, asOf,
+                scope.organizationFullAccess(), scope.organizationIds(), scope.directUserIds(),
+                scope.dataScopeContractIds(), keywordFilter, statusFilter, tenantId);
     }
 
     @Override
@@ -175,21 +195,21 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<PendingApprovalItemDto> result;
         LocalDateTime oldestUpdatedAt;
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+        GridScope scope = gridScope(workMonth);
+        if (scope.unrestricted()) {
             result = baseMapper.selectPendingApprovalPage(page, workMonth, monthEnd, tenantId);
             oldestUpdatedAt = result.getTotal() == 0 ? null
                     : baseMapper.selectOldestPendingUpdatedAt(workMonth, monthEnd, tenantId);
         } else {
             LocalDate asOf = com.ses.common.util.DateUtils.parseYearMonth(workMonth).atDay(1);
-            List<Long> dataScopeIds = isSalesDataScoped()
-                    ? new java.util.ArrayList<>(dataScopeService.allowedContractIds()) : null;
-            List<Long> orgIds = new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf));
-            List<Long> directUserIds = new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf));
             result = baseMapper.selectPendingApprovalScopedPage(
-                    page, workMonth, monthEnd, asOf, false, orgIds, directUserIds, dataScopeIds, tenantId);
+                    page, workMonth, monthEnd, asOf, scope.organizationFullAccess(),
+                    scope.organizationIds(), scope.directUserIds(), scope.dataScopeContractIds(), tenantId);
             oldestUpdatedAt = result.getTotal() == 0 ? null
                     : baseMapper.selectOldestPendingUpdatedAtScoped(
-                            workMonth, monthEnd, asOf, false, orgIds, directUserIds, dataScopeIds, tenantId);
+                            workMonth, monthEnd, asOf, scope.organizationFullAccess(),
+                            scope.organizationIds(), scope.directUserIds(),
+                            scope.dataScopeContractIds(), tenantId);
         }
 
         LocalDate today = LocalDate.now();

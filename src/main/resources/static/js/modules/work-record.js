@@ -32,6 +32,9 @@ function loadWorkRecords(requestedPage) {
     const keyword = $('#workRecordKeyword').val() || '';
     const status = $('#workRecordStatus').val() || '';
 
+    // 表を入れ替える時点で表示中の月は無くなる。取得失敗後も前の月が残ると、
+    // 見えていない月を月次確定できてしまうため、成功するまで確定先を持たない。
+    workRecordDisplayedMonth = null;
     $('#work-record-table-body').html('<tr><td colspan="9" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('common.msg.loading') + '</td></tr>');
 
     $.ajax({
@@ -355,7 +358,8 @@ function saveHours(element) {
 
 function confirmMonth() {
     // 月次確定も表示中の月に対して行う（対象月欄だけ変えた状態で別の月を確定しない。#619）。
-    const month = workRecordDisplayedMonth || $('#workMonth').val();
+    // 取得中・取得失敗で表示中の月が無い時は、対象月欄へ落とさず確定させない。
+    const month = workRecordDisplayedMonth;
     if (!month) return;
 
     Swal.fire({

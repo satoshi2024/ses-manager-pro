@@ -832,7 +832,14 @@ window.AccountingIntegration = (function () {
             $('#summaryMismatchCount').text(data.amountMismatchCount);
             $('#summaryIgnoredCount').text(data.ignoredCount);
 
-            if (data.readyForClosing) {
+            if (data.reconciliationSkipped) {
+                // #650: freeeを使わない構成。差異0件・締可と誤読させず「対象外」と出す。
+                $('#summaryClosingBadge').html(`<span class="badge bg-secondary fs-6">${escapeHtml(t('reconcileSkipped'))}</span>`);
+                $('#reconcileTbody').html(`<tr><td colspan="8" class="text-center text-muted py-4">${escapeHtml(t('reconcileSkippedMsg'))}</td></tr>`);
+                return;
+            }
+            // scope限定の照合は全社の締め可否を断言できないため、締可は出さない（#638）
+            if (data.readyForClosing && !data.scopeLimited) {
                 $('#summaryClosingBadge').html(`<span class="badge bg-success fs-6">${escapeHtml(t('ready'))}</span>`);
             } else {
                 $('#summaryClosingBadge').html(`<span class="badge bg-danger fs-6">${escapeHtml(t('notReady'))}</span>`);

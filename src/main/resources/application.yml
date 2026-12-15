@@ -566,7 +566,8 @@ ai:
   # どちらか一方を有効にしても他方は開かない。経営Copilotと学習候補はこの設定の対象外。
   # 既定は全てfalse。enabled と用途ごとの許可がそろった場合だけ外部providerへ送信し、
   # 設定が欠ければ1件も送らない。送信は監査（t_audit_log）に残り、prompt・応答・keyはlogに出さない。
-  # chat / matching / proposal-draft はallow-listのPIIマスキングと連絡先の伏せ字を通す。
+  # chat / matching / proposal-draft は構造化fieldのallow-listと自由文の連絡先（mail・電話・郵便番号。全角含む）の伏せ字を通す。
+  # ただし自由文に書かれた氏名・会社名は確実には除去できない。利用者へ自由文に氏名・会社名を書かないよう周知すること。
   # ingest-* は原文に個人情報を含むため用途ごとに分けてある（chat等の許可では開かない）。
   # 有効化の前に、送信先providerの所在国・個人情報の国外提供・顧客契約上の制限を法務側で確認すること。
   ordinary-external-send:

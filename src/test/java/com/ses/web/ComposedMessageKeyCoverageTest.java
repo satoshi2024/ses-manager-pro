@@ -274,10 +274,14 @@ class ComposedMessageKeyCoverageTest {
                 jsConstants("privacy-holds.js", "CHOICE_ADD", "CHOICE_ACCEPT"), "privacy-holds.js の CHOICE_ADD / CHOICE_ACCEPT"));
         // #385: データの種類の表示名（catalog の全件は PrivacyDataElementLabelTest が4言語で固定する。
         // 未知の種類は「名称未登録」へfallbackし、内部コードは小さく併記する）
-        registry.put("privacy-holds.js|privacyDataElement.", Entry.fallback(
-                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#385）"));
-        registry.put("privacy-holds.js|privacyHold.gateReason.", Entry.fallback(
-                "判定できない理由の表示名。未知の理由は privacyHold.gateReason.unknown へfallbackする（#385）"));
+        // 値そのものではなく「名称未登録」の文言へ倒すため、その式を台帳に書く（基線既存: fallback 扱いのままで、
+        // 台帳の件数が合った途端に値以外の fallback として落ちていた）。
+        registry.put("privacy-holds.js|privacyDataElement.", Entry.fallbackTo(
+                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#385）",
+                "t('privacyDataElement.unknown')"));
+        registry.put("privacy-holds.js|privacyHold.gateReason.", Entry.fallbackTo(
+                "判定できない理由の表示名。未知の理由は privacyHold.gateReason.unknown へfallbackする（#385）",
+                "t('privacyHold.gateReason.unknown')"));
         registry.put("privacy-holds.js|privacyHold.subjectType.", Entry.fallback(
                 "本人の種別の表示名。未知の種別は種別コードへfallbackする（#385）"));
         registry.put("lifecycle.js|lifecycle.event.type.", Entry.domain(Set.of(
@@ -301,8 +305,35 @@ class ComposedMessageKeyCoverageTest {
         registry.put("lifecycle.js|lifecycle.evidenceType.", Entry.domain(lifecycleEvidenceTypes(),
                 "LifecycleTemplateServiceImpl.EVIDENCE_TYPES（テンプレートの保存で許す証跡種別。タスクはテンプレートから写す。"
                         + "RB-POSTLAUNCH B-1）"));
-        registry.put("user-security.js|user.security.purpose.", Entry.domain(
+        registry.put("user-security.js|user.security.purposeName.", Entry.domain(
                 enumNames(com.ses.service.security.UserActivationPurpose.values()), "UserActivationPurpose（state.activations）"));
+        // 基線既存の台帳漏れ（PR #663 本次起因ではない）: 上の purposeName は画面側の改名に台帳が追随しておらず、
+        // 次の6箇所は台帳へ未登録だった。値域はいずれも正本から読む（文言は4言語とも既に揃っていた）。
+        registry.put("accounting-integration.js|accounting.jobStatus.", Entry.domainWith(
+                jsObjectKeys("accounting-integration.js", "", "JOB_STATUS_LABELS"),
+                "accounting-integration.js の JOB_STATUS_LABELS（連携ジョブの状態とイベントの INIT。表に無い状態は"
+                        + "第2引数で状態コードそのものへfallbackする）",
+                "JOB_STATUS_LABELS[code] || code"));
+        registry.put("accounting-integration.js|accounting.reconcileCategory.", Entry.domain(
+                javaCallArguments("com/ses/service/accounting/impl/AccountingReconciliationServiceImpl.java", "category"),
+                "AccountingReconciliationServiceImpl が照合結果へ書く category（未知の種別はコードそのものへfallbackする）"));
+        registry.put("attendance-management.js|attendance.sync.provider.", Entry.domainWith(
+                configEnumValues("attendance.sync.provider"),
+                "SystemConfigServiceImpl の attendance.sync.provider の許可値（AttendanceProvider の source。"
+                        + "未設定時は空文字へfallbackする）",
+                "status.provider || ''"));
+        // BP会社の3箇所は画面の表にある値だけを連結する（表に無い値は連結せず値そのもの・未確認を出す）ため、表自体が値域の正本。
+        registry.put("bp-company.js|bpCompany.compliance.", Entry.domainWith(
+                jsObjectKeys("bp-company.js", "function bpComplianceLabel", "known"),
+                "bp-company.js の bpComplianceLabel の known（法適用判定。第2引数は表の日本語名）", "entry[1]"));
+        registry.put("bp-company.js|bpCompany.entityType.", Entry.domainWith(
+                jsObjectKeys("bp-company.js", "function bpEntityTypeLabel", "map"),
+                "bp-company.js の bpEntityTypeLabel の map（BpCompanySaveDto の entityType の許可値。第2引数は表の日本語名）",
+                "map[type]"));
+        registry.put("bp-company.js|bpCompany.status.", Entry.domainWith(
+                jsObjectKeys("bp-company.js", "function bpStatusLabel", "map"),
+                "bp-company.js の bpStatusLabel の map（表に無い状態は連結せず状態コードを出す。第2引数は表の日本語名）",
+                "map[status]"));
         // 機能の開放の画面（feature-enablement-console FE-A10。段階 A〜D の整合で台帳に足した）
         String fe = "feature-enablement.js|featureEnablement.";
         registry.put(fe + "closeWarning.", Entry.domainWith(
@@ -372,10 +403,12 @@ class ComposedMessageKeyCoverageTest {
         registry.put("my-timesheet.js|workRecord.status.", Entry.fallback(statusFallback));
         registry.put("privacy-dsar.js|privacyDsar.readiness.", Entry.fallback("readiness のcodeへfallbackする"));
         // #386: データの種類・記録の保管元の表示名（未知のものは「未登録」へfallbackし、内部コードは小さく併記する）
-        registry.put("privacy-dsar.js|privacyDataElement.", Entry.fallback(
-                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#386）"));
-        registry.put("privacy-dsar.js|privacyProvider.", Entry.fallback(
-                "記録の保管元の表示名。未知の保管元は privacyDsar.provider.unknown へfallbackする（#386）"));
+        registry.put("privacy-dsar.js|privacyDataElement.", Entry.fallbackTo(
+                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#386）",
+                "t('privacyDataElement.unknown')"));
+        registry.put("privacy-dsar.js|privacyProvider.", Entry.fallbackTo(
+                "記録の保管元の表示名。未知の保管元は privacyDsar.provider.unknown へfallbackする（#386）",
+                "t('privacyDsar.provider.unknown')"));
         registry.put("quotation.js|quotation.status.", Entry.fallback(statusFallback));
         registry.put("work-record.js|workRecord.status.", Entry.fallback(statusFallback));
         // privacy-dsar.js の label(prefix, value) は t(prefix + value, String(value)) で値そのものへfallbackする
@@ -767,6 +800,50 @@ class ComposedMessageKeyCoverageTest {
         Matcher matcher = Pattern.compile("(?:const|let|var)\\s+" + name + "\\s*=\\s*\\[([^\\]]*)\\]").matcher(code);
         assertThat(matcher.find()).as(file + " の " + name).isTrue();
         return quoted(matcher.group(1), '\'');
+    }
+
+    /** Java source の {@code .method("VALUE")} の値。 */
+    private static Set<String> javaCallArguments(String source, String method) throws IOException {
+        String code = Files.readString(MAIN_JAVA.resolve(source), StandardCharsets.UTF_8);
+        Set<String> values = new TreeSet<>();
+        Matcher matcher = Pattern.compile("\\." + method + "\\(\"([^\"]+)\"\\)").matcher(code);
+        while (matcher.find()) {
+            values.add(matcher.group(1));
+        }
+        assertThat(values).as(source + " の " + method + " の値").isNotEmpty();
+        return values;
+    }
+
+    /** {@code SystemConfigServiceImpl} の SCHEMAS でキーに許す列挙値。 */
+    private static Set<String> configEnumValues(String key) throws IOException {
+        String code = Files.readString(MAIN_JAVA.resolve("com/ses/service/impl/SystemConfigServiceImpl.java"),
+                StandardCharsets.UTF_8);
+        Matcher matcher = Pattern.compile("SCHEMAS\\.put\\(\"" + Pattern.quote(key)
+                + "\", ConfigSchema\\.enumOf\\(([^)]*)\\)\\)").matcher(code);
+        assertThat(matcher.find()).as("SCHEMAS の " + key).isTrue();
+        return quoted(matcher.group(1), '"');
+    }
+
+    /**
+     * JS の {@code const NAME = { KEY: ..., ... };} のキー。同じ名前の表が複数ある file では
+     * {@code marker}（関数宣言など）より後ろの最初の表を読む。
+     */
+    private static Set<String> jsObjectKeys(String file, String marker, String name) throws IOException {
+        String code = Files.readString(MODULES.resolve(file), StandardCharsets.UTF_8);
+        int from = marker.isEmpty() ? 0 : code.indexOf(marker);
+        assertThat(from).as(file + " の " + marker).isGreaterThanOrEqualTo(0);
+        Matcher matcher = Pattern.compile("(?:const|let|var)\\s+" + name + "\\s*=\\s*\\{")
+                .matcher(code.substring(from));
+        assertThat(matcher.find()).as(file + " の " + name).isTrue();
+        int open = from + matcher.end() - 1;
+        String body = code.substring(open + 1, matchingParen(code, open));
+        Set<String> keys = new TreeSet<>();
+        Matcher key = Pattern.compile("(?m)^\\s*([A-Za-z_$][\\w$]*)\\s*:").matcher(body);
+        while (key.find()) {
+            keys.add(key.group(1));
+        }
+        assertThat(keys).as(file + " の " + name + " のキー").isNotEmpty();
+        return keys;
     }
 
     /** JS の {@code var NAME = 'VALUE';} の値。 */

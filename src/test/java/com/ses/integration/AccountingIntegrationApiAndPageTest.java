@@ -78,6 +78,27 @@ class AccountingIntegrationApiAndPageTest {
     @Autowired
     private com.ses.mapper.UserOrganizationMapper userOrganizationMapper;
 
+    @Autowired
+    private com.ses.mapper.EngineerMapper engineerMapper;
+
+    @Autowired
+    private com.ses.mapper.ProjectMapper projectMapper;
+
+    @Autowired
+    private com.ses.mapper.ContractMapper contractMapper;
+
+    @Autowired
+    private com.ses.mapper.WorkRecordMapper workRecordMapper;
+
+    @Autowired
+    private com.ses.mapper.InvoiceItemMapper invoiceItemMapper;
+
+    @Autowired
+    private com.ses.mapper.BpPaymentMapper bpPaymentMapper;
+
+    @Autowired
+    private com.ses.mapper.ExpenseRequestMapper expenseRequestMapper;
+
     private IntegrationConnection connection;
 
     @BeforeEach
@@ -580,31 +601,65 @@ class AccountingIntegrationApiAndPageTest {
         Long orgYId = insertOrg("SCOPE-ORG-Y", "スコープ組織Y", 2L);
         Long managerUserId = insertManagerUser(orgXId);
 
-        // --- ジョブ seeding (自組織 / 他組織 / 他テナント) ---
-        IntegrationJob jobA = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE", 3101L,
-                "SCOPE-JOB-A", "hash-a", "{\"a\":1}", "default", null, orgXId);
-        IntegrationJob jobB = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE", 3102L,
-                "SCOPE-JOB-B", "hash-b", "{\"b\":1}", "default", null, orgYId);
-        IntegrationJob jobC = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE", 3103L,
-                "SCOPE-JOB-C", "hash-c", "{\"c\":1}", "other-tenant", null, orgXId);
+        // --- 業務母集団 seeding（#638）---
+        // 会計側の組織（原価センタ・担当営業の所属・ジョブのorganization_id）はどちらも組織Xにし、
+        // 要員の所属だけを X / Y で分ける。原価センタや担当営業で例外を作ると Y が見えてしまう。
+        Long ccXId = insertCostCenter("SCOPE-CC-X", "スコープCCX", orgXId);
+        // 組織Y（法人2）を作った後の管理者は法人が一意に定まらず顧客作成が fail-closed になるため、
+        // 元のテストと同じく法人1に一意に束縛されたマネージャーとして業務データを seeding する。
+        SecurityContextHolder.getContext().setAuthentication(loginAuthentication(managerUserId, "マネージャー"));
+        Customer cust = new Customer();
+        cust.setCompanyName("スコープ顧客");
+        cust.setTenantId("default");
+        cust.setLegalEntityId(1L);
+        customerService.save(cust);
+        Long salesUserId = insertSalesUser(orgXId);
+        ScopeBusiness businessX = insertScopeBusiness(cust, orgXId, ccXId, salesUserId, "X", "100000");
+        ScopeBusiness businessY = insertScopeBusiness(cust, orgYId, ccXId, salesUserId, "Y", "200000");
+        Invoice invoiceX = businessX.invoice();
+        Invoice invoiceY = businessY.invoice();
+
+        // --- ジョブ seeding (業務母集団の内 / 外 / 他組織 / 他テナント / 帰属不明) ---
+        IntegrationJob jobA = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE",
+                invoiceX.getId(), "SCOPE-JOB-A", "hash-a", "{\"a\":1}", "default", null, orgXId);
+        IntegrationJob jobBpX = jobService.createJob(connection.getId(), "BP_PURCHASE_SYNC", "BP_PAYMENT",
+                businessX.bpPayment().getId(), "SCOPE-JOB-BP-X", "hash-bp-x", "{\"bp\":1}", "default", null, orgXId);
+        IntegrationJob jobExpenseX = jobService.createJob(connection.getId(), "EXPENSE_DEAL_SYNC", "EXPENSE_REQUEST",
+                businessX.expense().getId(), "SCOPE-JOB-EX-X", "hash-ex-x", "{\"ex\":1}", "default", null, orgXId);
+        // 担当営業が自組織のため organization_id は組織Xだが、要員は他部門（payloadSnapshot の漏れ）
+        IntegrationJob jobLeak = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE",
+                invoiceY.getId(), "SCOPE-JOB-LEAK", "hash-leak", "{\"secret\":1}", "default", null, orgXId);
+        IntegrationJob jobBpY = jobService.createJob(connection.getId(), "BP_PURCHASE_SYNC", "BP_PAYMENT",
+                businessY.bpPayment().getId(), "SCOPE-JOB-BP-Y", "hash-bp-y", "{\"bp\":2}", "default", null, orgXId);
+        IntegrationJob jobExpenseY = jobService.createJob(connection.getId(), "EXPENSE_DEAL_SYNC", "EXPENSE_REQUEST",
+                businessY.expense().getId(), "SCOPE-JOB-EX-Y", "hash-ex-y", "{\"ex\":2}", "default", null, orgXId);
+        IntegrationJob jobUnknown = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE",
+                999999L, "SCOPE-JOB-UNKNOWN", "hash-unknown", "{\"u\":1}", "default", null, orgXId);
+        IntegrationJob jobB = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE",
+                invoiceY.getId(), "SCOPE-JOB-B", "hash-b", "{\"b\":1}", "default", null, orgYId);
+        IntegrationJob jobC = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE",
+                invoiceX.getId(), "SCOPE-JOB-C", "hash-c", "{\"c\":1}", "other-tenant", null, orgXId);
 
         // マネージャー (username = ローカルID) として認証
         SecurityContextHolder.getContext().setAuthentication(loginAuthentication(managerUserId, "マネージャー"));
 
-        // --- ジョブ一覧: 自組織 (orgX, tenant=default) のみ ---
+        // --- ジョブ一覧: 業務母集団の対象だけ（組織IDだけでは Y・帰属不明が残る） ---
         mockMvc.perform(get("/api/accounting/jobs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.total").value(1))
-                .andExpect(jsonPath("$.data.records[0].id").value(jobA.getId().intValue()));
+                .andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.records[?(@.id == " + jobA.getId() + ")]").exists())
+                .andExpect(jsonPath("$.data.records[?(@.id == " + jobBpX.getId() + ")]").exists())
+                .andExpect(jsonPath("$.data.records[?(@.id == " + jobExpenseX.getId() + ")]").exists())
+                .andExpect(jsonPath("$.data.records[?(@.id == " + jobLeak.getId() + ")]").doesNotExist());
 
-        // --- ジョブ詳細: 自組織OK / 他組織404 / 他テナント404 ---
+        // --- ジョブ詳細: 範囲内OK / 範囲外・帰属不明・他組織・他テナント404 ---
         mockMvc.perform(get("/api/accounting/jobs/" + jobA.getId()))
                 .andExpect(jsonPath("$.code").value(200));
-        mockMvc.perform(get("/api/accounting/jobs/" + jobB.getId()))
-                .andExpect(jsonPath("$.code").value(404));
-        mockMvc.perform(get("/api/accounting/jobs/" + jobC.getId()))
-                .andExpect(jsonPath("$.code").value(404));
+        for (IntegrationJob hidden : java.util.List.of(jobLeak, jobBpY, jobExpenseY, jobUnknown, jobB, jobC)) {
+            mockMvc.perform(get("/api/accounting/jobs/" + hidden.getId()))
+                    .andExpect(jsonPath("$.code").value(404));
+        }
 
         // --- 接続一覧: 許可法人 (1L) と NULL のみ可視、法人2L は不可視 ---
         IntegrationConnection otherLegalConn = connectionService.getOrCreateConnection("default", 2L, "freee", "accounting");
@@ -629,37 +684,16 @@ class AccountingIntegrationApiAndPageTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
-        // --- プレビュー: 組織Xの請求書は200 / 組織Yは404 (SQL境界) ---
-        Long ccXId = insertCostCenter("SCOPE-CC-X", "スコープCCX", orgXId);
-        Long ccYId = insertCostCenter("SCOPE-CC-Y", "スコープCCY", orgYId);
-
+        // --- プレビュー: 業務母集団の内は200 / 原価センタが自組織でも外は404（#638） ---
         SecurityContextHolder.getContext().setAuthentication(loginAuthentication(managerUserId, "マネージャー"));
-        Customer cust = new Customer();
-        cust.setCompanyName("スコープ顧客");
-        customerService.save(cust);
-
-        Invoice invoiceX = new Invoice();
-        invoiceX.setInvoiceNo("INV-SCOPE-X"); invoiceX.setCustomerId(cust.getId());
-        invoiceX.setBillingMonth("2026-08"); invoiceX.setIssuedDate(java.time.LocalDate.of(2026, 8, 15));
-        invoiceX.setDueDate(java.time.LocalDate.of(2026, 9, 15));
-        invoiceX.setSubtotal(new BigDecimal("100000")); invoiceX.setTax(new BigDecimal("10000"));
-        invoiceX.setTotal(new BigDecimal("110000")); invoiceX.setTaxRate(new BigDecimal("0.100"));
-        invoiceX.setCostCenterId(ccXId);
-        invoiceService.save(invoiceX);
-
-        Invoice invoiceY = new Invoice();
-        invoiceY.setInvoiceNo("INV-SCOPE-Y"); invoiceY.setCustomerId(cust.getId());
-        invoiceY.setBillingMonth("2026-08"); invoiceY.setIssuedDate(java.time.LocalDate.of(2026, 8, 15));
-        invoiceY.setDueDate(java.time.LocalDate.of(2026, 9, 15));
-        invoiceY.setSubtotal(new BigDecimal("200000")); invoiceY.setTax(new BigDecimal("20000"));
-        invoiceY.setTotal(new BigDecimal("220000")); invoiceY.setTaxRate(new BigDecimal("0.100"));
-        invoiceY.setCostCenterId(ccYId);
-        invoiceService.save(invoiceY);
-
         mockMvc.perform(get("/api/accounting/preview/sales-invoice/" + invoiceX.getId()))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.payload.invoiceNo").value("INV-SCOPE-X"));
         mockMvc.perform(get("/api/accounting/preview/sales-invoice/" + invoiceY.getId()))
+                .andExpect(jsonPath("$.code").value(404));
+        mockMvc.perform(get("/api/accounting/preview/bp-purchase/" + businessX.bpPayment().getId()))
+                .andExpect(jsonPath("$.code").value(200));
+        mockMvc.perform(get("/api/accounting/preview/bp-purchase/" + businessY.bpPayment().getId()))
                 .andExpect(jsonPath("$.code").value(404));
 
         // --- 照合: 組織Xの請求のみ内部母集団へ含まれ、組織Yは除外される ---
@@ -685,11 +719,21 @@ class AccountingIntegrationApiAndPageTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.items[?(@.category == 'SALES' && @.internalId == " + invoiceX.getId() + ")]").exists())
-                .andExpect(jsonPath("$.data.items[?(@.category == 'SALES' && @.internalId == " + invoiceY.getId() + ")]").doesNotExist());
+                .andExpect(jsonPath("$.data.items[?(@.category == 'SALES' && @.internalId == " + invoiceY.getId() + ")]").doesNotExist())
+                .andExpect(jsonPath("$.data.items[?(@.category == 'PURCHASE' && @.internalId == " + businessX.bpPayment().getId() + ")]").exists())
+                .andExpect(jsonPath("$.data.items[?(@.category == 'PURCHASE' && @.internalId == " + businessY.bpPayment().getId() + ")]").doesNotExist())
+                // scope限定の照合は全社の締め可否を断言しない（#638）
+                .andExpect(jsonPath("$.data.scopeLimited").value(true))
+                .andExpect(jsonPath("$.data.readyForClosing").value(false));
         reconMock.verify();
 
-        // --- 管理者の retry/cancel: 他テナントジョブは SQL 境界で 404 ---
-        SecurityContextHolder.getContext().setAuthentication(loginAuthentication("admin_user", "管理者"));
+        // --- 管理者は業務母集団の外のジョブも従来どおり見る ---
+        // MockMvc は先行リクエストの認証を保持するため、管理者認証はリクエストへ明示する。
+        mockMvc.perform(get("/api/accounting/jobs").param("size", "100")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .authentication(loginAuthentication("admin_user", "管理者"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[?(@.id == " + jobLeak.getId() + ")]").exists());
         SecurityContextHolder.clearContext();
     }
 
@@ -764,6 +808,104 @@ class AccountingIntegrationApiAndPageTest {
         mockMvc.perform(post("/api/accounting/mappings/" + otherMapping.getId() + "/verify").with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(404));
+    }
+
+    /** 組織scope検証用の業務データ一式（要員→契約→実績→請求明細／BP支払／経費）。 */
+    private record ScopeBusiness(Invoice invoice, BpPayment bpPayment, ExpenseRequest expense) {
+    }
+
+    private ScopeBusiness insertScopeBusiness(Customer cust, Long engineerOrgId, Long costCenterId,
+                                              Long salesUserId, String suffix, String subtotal) {
+        Engineer engineer = new Engineer();
+        engineer.setTenantId("default");
+        engineer.setLegalEntityId(1L);
+        engineer.setFullName("スコープ要員" + suffix);
+        engineer.setEmploymentType("正社員");
+        engineer.setStatus("稼動中");
+        engineer.setOrganizationId(engineerOrgId);
+        engineerMapper.insert(engineer);
+
+        Project project = new Project();
+        project.setLegalEntityId(1L);
+        project.setProjectName("スコープ案件" + suffix);
+        project.setCustomerId(cust.getId());
+        project.setStatus("募集中");
+        projectMapper.insert(project);
+
+        Contract contract = new Contract();
+        contract.setTenantId("default");
+        contract.setLegalEntityId(1L);
+        contract.setContractNo("CON-SCOPE-" + suffix + "-" + System.nanoTime());
+        contract.setEngineerId(engineer.getId());
+        contract.setProjectId(project.getId());
+        contract.setCustomerId(cust.getId());
+        contract.setSalesUserId(salesUserId);
+        contract.setStartDate(java.time.LocalDate.of(2026, 4, 1));
+        contract.setSellingPrice(new BigDecimal(subtotal));
+        contract.setCostPrice(new BigDecimal("80000"));
+        contract.setStatus("稼動中");
+        contractMapper.insert(contract);
+
+        WorkRecord workRecord = new WorkRecord();
+        workRecord.setContractId(contract.getId());
+        workRecord.setWorkMonth("2026-08");
+        workRecord.setActualHours(new BigDecimal("160.00"));
+        workRecord.setStatus("確定");
+        workRecordMapper.insert(workRecord);
+
+        Invoice invoice = new Invoice();
+        invoice.setLegalEntityId(1L);
+        invoice.setInvoiceNo("INV-SCOPE-" + suffix);
+        invoice.setCustomerId(cust.getId());
+        invoice.setBillingMonth("2026-08");
+        invoice.setIssuedDate(java.time.LocalDate.of(2026, 8, 15));
+        invoice.setDueDate(java.time.LocalDate.of(2026, 9, 15));
+        invoice.setSubtotal(new BigDecimal(subtotal));
+        invoice.setTax(new BigDecimal(subtotal).multiply(new BigDecimal("0.100")));
+        invoice.setTotal(invoice.getSubtotal().add(invoice.getTax()));
+        invoice.setTaxRate(new BigDecimal("0.100"));
+        invoice.setCostCenterId(costCenterId);
+        invoiceService.save(invoice);
+
+        InvoiceItem item = new InvoiceItem();
+        item.setInvoiceId(invoice.getId());
+        item.setWorkRecordId(workRecord.getId());
+        item.setAmount(new BigDecimal(subtotal));
+        invoiceItemMapper.insert(item);
+
+        BpPayment bpPayment = new BpPayment();
+        bpPayment.setWorkRecordId(workRecord.getId());
+        bpPayment.setAmount(new BigDecimal("80000"));
+        bpPayment.setStatus("承認済");
+        bpPayment.setPayeeCompanyName("スコープBP" + suffix);
+        bpPayment.setCostCenterId(costCenterId);
+        bpPaymentMapper.insert(bpPayment);
+
+        ExpenseRequest expense = new ExpenseRequest();
+        expense.setEngineerId(engineer.getId());
+        expense.setExpenseNo("EX-SCOPE-" + suffix);
+        expense.setCategory("交通費");
+        expense.setExpenseDate(java.time.LocalDate.of(2026, 7, 10));
+        expense.setAmount(new BigDecimal("15000"));
+        expense.setStatus("承認済");
+        expenseRequestMapper.insert(expense);
+        return new ScopeBusiness(invoice, bpPayment, expense);
+    }
+
+    private Long insertSalesUser(Long orgId) {
+        com.ses.entity.SysUser user = new com.ses.entity.SysUser();
+        user.setUsername("scope-sales-" + System.nanoTime());
+        user.setPassword("pass");
+        user.setRealName("スコープ営業");
+        user.setRole("営業");
+        user.setStatus(1);
+        user.setTenantId("default");
+        sysUserMapper.insert(user);
+        userOrganizationMapper.insert(com.ses.entity.UserOrganization.builder()
+                .tenantId("default")
+                .userId(user.getId()).organizationId(orgId).primaryFlag(1)
+                .validFrom(java.time.LocalDate.of(2026, 1, 1)).build());
+        return user.getId();
     }
 
     private Long insertOrg(String code, String name, Long legalEntityId) {
