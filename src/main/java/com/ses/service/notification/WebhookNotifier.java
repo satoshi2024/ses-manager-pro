@@ -47,16 +47,22 @@ public class WebhookNotifier {
     private static final Set<String> TITLE_ONLY_TYPES = Set.of(FeatureEnablementNotifier.NOTIFICATION_TYPE);
     private static final String TITLE_ONLY_TEXT = "内容は、システムの通知と「機能の開放」の画面で確かめてください。";
 
+    /** key形式の文言が無い時に外部へ送る案内（生JSONと引数を出さない）。 */
+    private static final String UNKNOWN_MESSAGE_TEXT = "内容は、システムの通知で確かめてください。";
+
     private final SystemConfigService systemConfigService;
     private final RestTemplate restTemplate;
     private final OutboundUrlGuard outboundUrlGuard;
+    private final org.springframework.context.MessageSource messageSource;
 
     public WebhookNotifier(SystemConfigService systemConfigService,
                            @Qualifier("webhookRestTemplate") RestTemplate restTemplate,
-                           OutboundUrlGuard outboundUrlGuard) {
+                           OutboundUrlGuard outboundUrlGuard,
+                           org.springframework.context.MessageSource messageSource) {
         this.systemConfigService = systemConfigService;
         this.restTemplate = restTemplate;
         this.outboundUrlGuard = outboundUrlGuard;
+        this.messageSource = messageSource;
     }
 
     /**
@@ -142,7 +148,10 @@ public class WebhookNotifier {
         if (TITLE_ONLY_TYPES.contains(notification.getType())) {
             sb.append("\n").append(TITLE_ONLY_TEXT);
         } else if (StringUtils.hasText(notification.getMessage())) {
-            sb.append("\n").append(notification.getMessage());
+            // key形式は画面と同じ規則で既定言語（日本語。tenant既定言語の仕組みは無い）へ解決する。
+            // 通常の文章はそのまま、文言の無いkey形式は生JSONを送らず案内だけにする。
+            sb.append("\n").append(NotificationMessageText.resolve(notification.getMessage(),
+                    messageSource, java.util.Locale.JAPANESE, UNKNOWN_MESSAGE_TEXT));
         }
         if (StringUtils.hasText(notification.getLinkUrl())) {
             sb.append("\n").append(notification.getLinkUrl());

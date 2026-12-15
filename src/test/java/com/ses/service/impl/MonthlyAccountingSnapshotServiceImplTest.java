@@ -235,6 +235,73 @@ class MonthlyAccountingSnapshotServiceImplTest {
     }
 
     @Test
+    void 凍結済み組織NULL行の履歴は対象要員をまとめて1回で引き先頭の版を使う() {
+        com.ses.mapper.EngineerAccountingHistoryMapper historyMapper =
+                org.mockito.Mockito.mock(com.ses.mapper.EngineerAccountingHistoryMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,
+                "engineerAccountingHistoryMapper", historyMapper);
+        java.util.function.BiFunction<Long, Long, WorkRecord> frozenNull = (id, contractId) -> {
+            WorkRecord record = new WorkRecord();
+            record.setId(id);
+            record.setContractId(contractId);
+            record.setWorkMonth("2026-06");
+            record.setStatus("確定");
+            record.setAccountingDimensionFrozen(1);
+            record.setBillingAmount(new BigDecimal("100000"));
+            record.setPaymentAmount(new BigDecimal("70000"));
+            return record;
+        };
+        java.util.function.BiFunction<Long, Long, Contract> contractOf = (id, engineerId) -> {
+            Contract contract = new Contract();
+            contract.setId(id);
+            contract.setEngineerId(engineerId);
+            return contract;
+        };
+        // 3件目はsnapshot済みなので履歴の対象要員にも入れない
+        when(workRecordMapper.selectConfirmedByWorkMonthForTenant(any(), any())).thenReturn(List.of(
+                frozenNull.apply(511L, 611L), frozenNull.apply(512L, 612L), frozenNull.apply(513L, 613L)));
+        when(dimensionMapper.selectList(any())).thenReturn(List.of(MonthlyAccountingDimension.builder()
+                .workMonth(LocalDate.of(2026, 6, 1)).sourceType("work-record").sourceId(513L).build()));
+        when(contractMapper.selectByIdsForTenant(anyList(), any())).thenReturn(List.of(
+                contractOf.apply(611L, 711L), contractOf.apply(612L, 712L), contractOf.apply(613L, 713L)));
+        when(engineerMapper.selectByIdsForTenant(anyList(), any())).thenReturn(List.of());
+        when(engineerAccountLinkMapper.selectByEngineerIdsAndTenant(anyList(), any())).thenReturn(List.of());
+        com.ses.entity.EngineerAccountingHistory latest = new com.ses.entity.EngineerAccountingHistory();
+        latest.setEngineerId(711L);
+        latest.setOrganizationId(1001L);
+        latest.setOrganizationHistoryStatus("KNOWN");
+        latest.setCostCenterId(55L);
+        com.ses.entity.EngineerAccountingHistory older = new com.ses.entity.EngineerAccountingHistory();
+        older.setEngineerId(711L);
+        older.setOrganizationId(999L);
+        older.setOrganizationHistoryStatus("KNOWN");
+        older.setCostCenterId(44L);
+        com.ses.entity.EngineerAccountingHistory unknown = new com.ses.entity.EngineerAccountingHistory();
+        unknown.setEngineerId(712L);
+        unknown.setOrganizationId(2002L);
+        unknown.setOrganizationHistoryStatus("UNKNOWN");
+        unknown.setCostCenterId(66L);
+        // mapperは要員ごとに valid_from DESC, id DESC で返す（selectAtの1件が先頭）
+        when(historyMapper.selectAtByEngineerIds(anyList(), any())).thenReturn(List.of(latest, older, unknown));
+        when(dimensionMapper.insert(any(MonthlyAccountingDimension.class))).thenReturn(1);
+
+        assertEquals(2, service.snapshotMonth("2026-06"));
+
+        org.mockito.ArgumentCaptor<List<Long>> ids = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(historyMapper, times(1)).selectAtByEngineerIds(ids.capture(),
+                org.mockito.ArgumentMatchers.eq(LocalDate.of(2026, 6, 1)));
+        assertEquals(List.of(711L, 712L), ids.getValue());
+        verify(historyMapper, never()).selectAt(any(), any());
+        org.mockito.ArgumentCaptor<MonthlyAccountingDimension> inserted =
+                org.mockito.ArgumentCaptor.forClass(MonthlyAccountingDimension.class);
+        verify(dimensionMapper, times(2)).insert(inserted.capture());
+        assertEquals(1001L, inserted.getAllValues().get(0).getOrganizationId());
+        assertEquals(55L, inserted.getAllValues().get(0).getCostCenterId());
+        assertEquals(null, inserted.getAllValues().get(1).getOrganizationId());
+        assertEquals(null, inserted.getAllValues().get(1).getCostCenterId());
+    }
+
+    @Test
     void invalidMonth_isRejectedBeforeReadingRecords() {
         org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
                 () -> service.snapshotMonth("2026/06"));

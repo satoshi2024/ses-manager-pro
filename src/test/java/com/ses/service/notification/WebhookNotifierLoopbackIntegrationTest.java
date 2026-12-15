@@ -59,7 +59,8 @@ class WebhookNotifierLoopbackIntegrationTest {
             notification.setTitle("loopback webhook");
             notification.setMessage("到達してはならない");
 
-            WebhookNotifier notifier = new WebhookNotifier(config, new RestTemplate(), new OutboundUrlGuard());
+            WebhookNotifier notifier = new WebhookNotifier(config, new RestTemplate(), new OutboundUrlGuard(),
+                    new org.springframework.context.support.StaticMessageSource());
             boolean delivered = notifier.notifyNow(notification);
 
             assertFalse(delivered, "loopback宛先は配信失敗(false)になること");

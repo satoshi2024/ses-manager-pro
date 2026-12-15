@@ -257,4 +257,30 @@ class ReportDocumentServiceImplTest {
                 "Sales: 125,806,267", "Succeeded", "Verification code");
         assertThat(english).doesNotContain("grossProfit", "GENERATED_AT", "valueJson");
     }
+
+    @Test
+    void 共有される登録文書は非日本語の文脈でも日本語で直接出力だけ閲覧者言語に従う() throws Exception {
+        Document document = new Document();
+        document.setId(20L);
+        document.setTenantId("default");
+        document.setStatus("CONFIRMED");
+        DocumentVersion version = new DocumentVersion();
+        version.setDocumentId(20L);
+        version.setVersionNo(1);
+        java.util.concurrent.atomic.AtomicReference<byte[]> registered =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        when(documentService.registerGenerated(any(), any())).thenAnswer(invocation -> {
+            registered.set(((java.io.InputStream) invocation.getArgument(1)).readAllBytes());
+            return document;
+        });
+        when(documentVersionMapper.findLatestByTenantAndDocumentIdForUpdate("default", 20L)).thenReturn(version);
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.KOREAN);
+
+        service.register(10L, "CSV");
+
+        String shared = new String(registered.get(), StandardCharsets.UTF_8);
+        assertThat(shared).contains("項目", "売上").doesNotContain("항목", "매출");
+        assertThat(new String(service.render(10L, "CSV"), StandardCharsets.UTF_8))
+                .contains("항목", "매출");
+    }
 }

@@ -51,6 +51,11 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
 
     @Override
     public byte[] render(Long runId, String format) {
+        // 直接ダウンロードだけ閲覧者の表示言語に合わせる（PR #693 review）。
+        return render(runId, format, exportLocale());
+    }
+
+    private byte[] render(Long runId, String format, java.util.Locale locale) {
         ReportRun run = snapshotService.findRun(runId);
         if (!"SUCCEEDED".equals(run.getStatus())) {
             throw BusinessException.of(400, "error.managementReport.documentRunNotReady");
@@ -59,7 +64,6 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
         if (sections.stream().anyMatch(section -> !"SUCCEEDED".equals(section.getSectionStatus()))) {
             throw BusinessException.of(400, "error.managementReport.documentSectionFailed");
         }
-        java.util.Locale locale = exportLocale();
         byte[] bytes = switch (normalizeFormat(format)) {
             case "PDF" -> renderPdf(run, sections, locale);
             case "XLSX" -> renderXlsx(run, sections, locale);
@@ -76,7 +80,10 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
     public ReportDocumentArtifact register(Long runId, String format) {
         String normalized = normalizeFormat(format);
         ReportRun run = snapshotService.findRun(runId);
-        byte[] bytes = render(runId, normalized);
+        // businessKeyで冪等な共有文書なので、最初に登録した人（配布する管理者や
+        // 最初の受信者）の表示言語で全員分を固定しない。tenant既定言語の仕組みは
+        // 無く、WebConfigの既定も日本語のため、登録文書は常に日本語にする。
+        byte[] bytes = render(runId, normalized, java.util.Locale.JAPANESE);
         String hash = sha256(bytes);
         String extension = normalized.toLowerCase(java.util.Locale.ROOT);
         String contentType = switch (normalized) {
@@ -116,9 +123,9 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
     }
 
     /**
-     * 出力の言語（#673）。画面からのダウンロードは表示言語（cookieが
-     * {@code LocaleContextHolder} へ入る）に合わせ、配布ジョブなど要求の文脈が無い経路は
-     * 従来どおり日本語にする（サーバーOSのロケールで配布文書の言語を変えない）。
+     * 直接ダウンロードの言語（#673）。表示言語（cookieが {@code LocaleContextHolder} へ入る）に
+     * 合わせ、要求の文脈が無ければ日本語にする（サーバーOSのロケールで変えない）。
+     * 共有される登録文書（{@link #register}）には使わない。
      */
     private java.util.Locale exportLocale() {
         org.springframework.context.i18n.LocaleContext context =

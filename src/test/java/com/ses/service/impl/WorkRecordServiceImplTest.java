@@ -278,6 +278,59 @@ class WorkRecordServiceImplTest {
         assertThat(record.getAccountingDimensionFrozen()).isEqualTo(1);
     }
 
+    @Test
+    void 当月の原価部門は履歴があっても契約を優先し無ければ要員履歴の順で補う() {
+        // PR #693 review: 履歴行があるだけで契約単位の原価部門を要員の原価部門やNULLへ
+        // 置き換えない。組織は#681どおり対象月の履歴を正とし、現在の所属へ広げない。
+        WorkRecord contractWins = approveCurrentMonth(80L, 91L, 100L, 77L, 66L, 55L);
+        assertThat(contractWins.getOrganizationId()).isEqualTo(1001L);
+        assertThat(contractWins.getCostCenterId()).isEqualTo(77L);
+
+        WorkRecord engineerNext = approveCurrentMonth(81L, 92L, 101L, null, 66L, 55L);
+        assertThat(engineerNext.getOrganizationId()).isEqualTo(1001L);
+        assertThat(engineerNext.getCostCenterId()).isEqualTo(66L);
+
+        WorkRecord historyFills = approveCurrentMonth(82L, 93L, 102L, null, null, 55L);
+        assertThat(historyFills.getOrganizationId()).isEqualTo(1001L);
+        assertThat(historyFills.getCostCenterId()).isEqualTo(55L);
+    }
+
+    private WorkRecord approveCurrentMonth(Long recordId, Long contractId, Long engineerId,
+                                           Long contractCost, Long engineerCost, Long historyCost) {
+        WorkRecord record = new WorkRecord();
+        record.setId(recordId);
+        record.setContractId(contractId);
+        record.setWorkMonth(java.time.YearMonth.now().toString());
+        record.setStatus("提出済");
+        Contract contract = new Contract();
+        contract.setId(contractId);
+        contract.setEngineerId(engineerId);
+        contract.setCostCenterId(contractCost);
+        com.ses.entity.Engineer engineer = new com.ses.entity.Engineer();
+        engineer.setId(engineerId);
+        engineer.setOrganizationId(2002L);
+        engineer.setCostCenterId(engineerCost);
+        com.ses.entity.EngineerAccountingHistory history = new com.ses.entity.EngineerAccountingHistory();
+        history.setEngineerId(engineerId);
+        history.setOrganizationId(1001L);
+        history.setOrganizationHistoryStatus("KNOWN");
+        history.setCostCenterId(historyCost);
+
+        ReflectionTestUtils.setField(workRecordService, "engineerMapper", engineerMapper);
+        ReflectionTestUtils.setField(workRecordService, "engineerAccountingHistoryMapper",
+                engineerAccountingHistoryMapper);
+        when(workRecordMapper.selectById(recordId)).thenReturn(record);
+        when(workRecordMapper.selectByIdForUpdate(recordId)).thenReturn(record);
+        when(contractMapper.selectByIdForUpdate(contractId)).thenReturn(contract);
+        when(engineerMapper.selectById(engineerId)).thenReturn(engineer);
+        when(engineerAccountingHistoryMapper.selectAt(eq(engineerId), any(LocalDate.class))).thenReturn(history);
+        when(workRecordMapper.update(isNull(), any())).thenReturn(1);
+        when(workRecordMapper.selectEmploymentTypeByContractId(contractId)).thenReturn(null);
+
+        workRecordService.approve(recordId);
+        return record;
+    }
+
     /**
      * 精算計算が正しく行われること
      */

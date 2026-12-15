@@ -617,11 +617,17 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 && !YearMonth.from(asOf).isBefore(YearMonth.now())) {
             organizationId = engineer.getOrganizationId();
         }
-        Long costCenterId = history != null ? history.getCostCenterId()
-                : !YearMonth.from(asOf).isBefore(YearMonth.now()) ? contract.getCostCenterId() : null;
-        if (history == null && costCenterId == null && engineer != null
-                && !YearMonth.from(asOf).isBefore(YearMonth.now())) {
+        // 原価部門は組織と違い契約単位の指定が正（PR #693 review）。#681 は組織の回復が目的で、
+        // 履歴行があるだけで契約の原価部門を要員の原価部門（やNULL）へ置き換えない。
+        // 当月以降は従来どおり契約→要員（凍結しない snapshot 経路と同じ順）で、どちらにも
+        // 無い時だけ対象月の履歴で補う。過去月は現在の契約・要員マスタを使わず履歴だけを見る。
+        boolean currentOrLater = !YearMonth.from(asOf).isBefore(YearMonth.now());
+        Long costCenterId = currentOrLater ? contract.getCostCenterId() : null;
+        if (costCenterId == null && currentOrLater && engineer != null) {
             costCenterId = engineer.getCostCenterId();
+        }
+        if (costCenterId == null && history != null) {
+            costCenterId = history.getCostCenterId();
         }
         record.setOrganizationId(organizationId);
         record.setCostCenterId(costCenterId);

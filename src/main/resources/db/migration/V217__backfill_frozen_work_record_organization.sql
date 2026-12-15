@@ -32,7 +32,8 @@ SET w.organization_id = (
          LIMIT 1))
 WHERE w.accounting_dimension_frozen = 1
   AND w.organization_id IS NULL
-  AND w.work_month REGEXP '^[0-9]{4}-[0-9]{2}$'
+  -- 00・13以降を通さない（strict modeでは不正な日付変換でmigration全体が失敗しうる）
+  AND w.work_month REGEXP '^[0-9]{4}-(0[1-9]|1[0-2])$'
   AND EXISTS (
         SELECT 1
           FROM t_engineer_accounting_history eh

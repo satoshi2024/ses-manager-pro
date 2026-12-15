@@ -42,7 +42,54 @@ class WebhookNotifierTest {
     private OutboundUrlGuard outboundUrlGuard;
 
     private WebhookNotifier webhookNotifier() {
-        return new WebhookNotifier(systemConfigService, restTemplate, outboundUrlGuard);
+        org.springframework.context.support.ResourceBundleMessageSource messages =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        messages.setBasename("messages");
+        messages.setDefaultEncoding("UTF-8");
+        messages.setFallbackToSystemLocale(false);
+        // 本番と同じく欠落keyではkey名が返る設定で確かめる
+        messages.setUseCodeAsDefaultMessage(true);
+        return new WebhookNotifier(systemConfigService, restTemplate, outboundUrlGuard, messages);
+    }
+
+    private String sentText(String type, String message) {
+        when(systemConfigService.getString("notification.webhook-url", null)).thenReturn("https://hooks.example.com/webhook");
+        when(systemConfigService.getString("notification.webhook-types", "")).thenReturn(type);
+        when(restTemplate.exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.ok("ok"));
+        Notification notification = notification(type);
+        notification.setMessage(message);
+        assertTrue(webhookNotifier().notifyNow(notification));
+        ArgumentCaptor<HttpEntity<java.util.Map<String, String>>> sent = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).exchange(anyString(), eq(HttpMethod.POST), sent.capture(), eq(String.class));
+        return sent.getValue().getBody().get("text");
+    }
+
+    @Test
+    void notifyNow_key形式の本文は既定言語の文言と引数で送る() {
+        String text = sentText("MANAGEMENT_REPORT", "[\"notification.msg.MANAGEMENT_REPORT\"]");
+        assertTrue(text.contains("月次管理レポートを確認できます（ダウンロード時に再認証が必要です）。"), text);
+        assertFalse(text.contains("notification.msg"), text);
+    }
+
+    @Test
+    void notifyNow_引数と内部コードの表示名も解決する() {
+        String text = sentText("APPROVAL_REQUESTED",
+                "[\"notification.msg.APPROVAL_REQUESTED\",\"AR-1\",\"expense.request\"]");
+        assertTrue(text.contains("承認申請 AR-1（経費申請）が届きました"), text);
+    }
+
+    @Test
+    void notifyNow_通常の文章はそのまま送る() {
+        assertTrue(sentText("CONTRACT_END", "[重要] 契約の終了が近づいています")
+                .contains("[重要] 契約の終了が近づいています"));
+    }
+
+    @Test
+    void notifyNow_文言の無いkey形式は生JSONと引数を送らない() {
+        String text = sentText("CONTRACT_END", "[\"notification.msg.NO_SUCH_KEY\",\"秘密の引数\"]");
+        assertTrue(text.contains("内容は、システムの通知で確かめてください。"), text);
+        assertFalse(text.contains("NO_SUCH_KEY") || text.contains("秘密の引数"), text);
     }
 
     @Test
