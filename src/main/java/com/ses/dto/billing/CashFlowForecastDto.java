@@ -30,6 +30,8 @@ public class CashFlowForecastDto {
         private BigDecimal invoicedSubtotal;
         /** invoicedSubtotal − kpiSales。0 なら集計基準の一致。 */
         private BigDecimal difference;
+        /** 組織/DataScopeで絞った母集団か。trueのとき画面・CSVは「全社KPI」と表記しない（#681）。 */
+        private boolean scoped;
     }
 
     @Data

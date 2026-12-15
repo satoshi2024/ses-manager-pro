@@ -67,7 +67,8 @@ public class CashFlowApiController {
         CashFlowForecastDto.ReconciliationDto rec = result.getReconciliation();
         if (rec != null) {
             writer.println();
-            writer.println("集計基準突合(起点月),全社KPI売上(税抜),当月請求(税抜),差分");
+            writer.println(rec.isScoped() ? "集計基準突合(起点月),閲覧範囲KPI売上(税抜),当月請求(税抜),差分"
+                    : "集計基準突合(起点月),全社KPI売上(税抜),当月請求(税抜),差分");
             writer.printf("%s,%s,%s,%s%n",
                     rec.getMonth(),
                     rec.getKpiSales().toPlainString(),

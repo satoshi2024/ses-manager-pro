@@ -41,6 +41,9 @@ public class OneOnOneRequest extends BaseEntity {
     /** 要員本人に公開する実施記録 */
     private String employeeVisibleNote;
 
+    /** 管理側取消の理由（管理画面だけに表示し、要員本人のDTOには出さない。#519） */
+    private String cancellationReason;
+
     /** confidential相談の参照（HR/管理者のみ可視） */
     private String privateNoteRef;
 }

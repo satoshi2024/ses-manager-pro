@@ -48,12 +48,12 @@ public class DigitalInvoiceApiController {
             digitalInvoiceService.assertInvoiceAccessAllowed(invoiceId, null);
             Invoice invoice = invoiceService.getById(invoiceId);
             if (invoice == null) {
-                return ApiResult.error("error.invoice.notFound");
+                throw BusinessException.of(404, "error.invoice.notFound");
             }
             dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
             Customer customer = customerService.getById(invoice.getCustomerId());
             if (customer == null) {
-                return ApiResult.error("error.invoice.customerNotFound");
+                throw BusinessException.of(404, "error.invoice.customerNotFound");
             }
 
             Map<String, Object> result = new HashMap<>();
@@ -98,7 +98,7 @@ public class DigitalInvoiceApiController {
             CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "SYSTEM");
             log.warn("電子請求書プレビューに失敗: invoiceId={} errorCode={} exceptionClass={} detail={}",
                     invoiceId, "PREVIEW_FAILED", LogRedaction.exceptionType(e), LogRedaction.safeThrowableSummary(e));
-            return ApiResult.error("error.invoice.previewFailed");
+            throw BusinessException.of(500, "error.invoice.previewFailed");
         }
     }
 
@@ -109,7 +109,7 @@ public class DigitalInvoiceApiController {
             digitalInvoiceService.assertInvoiceAccessAllowed(invoiceId, null);
             Invoice invoice = invoiceService.getById(invoiceId);
             if (invoice == null) {
-                return ApiResult.error("error.invoice.notFound");
+                throw BusinessException.of(404, "error.invoice.notFound");
             }
             dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
             Customer customer = customerService.getById(invoice.getCustomerId());
@@ -126,7 +126,7 @@ public class DigitalInvoiceApiController {
             CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "SYSTEM");
             log.warn("電子請求書の送信ディスパッチに失敗: invoiceId={} errorCode={} exceptionClass={} detail={}",
                     invoiceId, "DISPATCH_FAILED", LogRedaction.exceptionType(e), LogRedaction.safeThrowableSummary(e));
-            return ApiResult.error("error.invoice.dispatchFailed");
+            throw BusinessException.of(500, "error.invoice.dispatchFailed");
         }
     }
 
@@ -137,7 +137,7 @@ public class DigitalInvoiceApiController {
             digitalInvoiceService.assertInvoiceAccessAllowed(invoiceId, null);
             Invoice invoice = invoiceService.getById(invoiceId);
             if (invoice == null) {
-                return ApiResult.error("error.invoice.notFound");
+                throw BusinessException.of(404, "error.invoice.notFound");
             }
             dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
 
@@ -170,7 +170,7 @@ public class DigitalInvoiceApiController {
             CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "SYSTEM");
             log.warn("電子請求書ステータス履歴取得に失敗: invoiceId={} errorCode={} exceptionClass={} detail={}",
                     invoiceId, "STATUS_HISTORY_FAILED", LogRedaction.exceptionType(e), LogRedaction.safeThrowableSummary(e));
-            return ApiResult.error("error.invoice.statusHistoryFailed");
+            throw BusinessException.of(500, "error.invoice.statusHistoryFailed");
         }
     }
 
@@ -180,11 +180,11 @@ public class DigitalInvoiceApiController {
         try {
             DigitalInvoice di = digitalInvoiceService.getScopedById(id);
             if (di == null || !"SEND".equals(di.getDirection())) {
-                return ApiResult.error("error.invoice.notFound");
+                throw BusinessException.of(404, "error.invoice.notFound");
             }
             CorrelationContext.put(CorrelationContext.INVOICE_ID, di.getInvoiceId());
             Invoice invoice = invoiceService.getById(di.getInvoiceId());
-            if (invoice == null) return ApiResult.error("error.invoice.notFound");
+            if (invoice == null) throw BusinessException.of(404, "error.invoice.notFound");
             digitalInvoiceService.assertInvoiceAccessAllowed(di.getInvoiceId(), invoice.getCustomerId());
             dataScopeService.assertAllowedCustomer(invoice.getCustomerId());
             digitalInvoiceService.cancelInvoice(id);
@@ -197,7 +197,7 @@ public class DigitalInvoiceApiController {
             log.warn("電子請求書の取消に失敗: digitalInvoiceId={} invoiceId={} errorCode={} exceptionClass={} detail={}",
                     id, CorrelationContext.get(CorrelationContext.INVOICE_ID), "CANCEL_FAILED",
                     LogRedaction.exceptionType(e), LogRedaction.safeThrowableSummary(e));
-            return ApiResult.error("error.invoice.cancelFailed");
+            throw BusinessException.of(500, "error.invoice.cancelFailed");
         }
     }
 
@@ -242,7 +242,7 @@ public class DigitalInvoiceApiController {
             log.error("電子請求書XMLのダウンロードに失敗: digitalInvoiceId={} invoiceId={} errorCode={} exceptionClass={} detail={}",
                     id, CorrelationContext.get(CorrelationContext.INVOICE_ID), "DOWNLOAD_FAILED",
                     LogRedaction.exceptionType(e), LogRedaction.safeThrowableSummary(e));
-            throw new BusinessException(500, "error.invoice.downloadFailed");
+            throw BusinessException.of(500, "error.invoice.downloadFailed");
         }
     }
 }

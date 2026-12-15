@@ -142,7 +142,7 @@ public class PortalBpApiController {
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename*=UTF-8''" + URLEncoder.encode("提出物_" + documentId + ".pdf",
+                        "attachment; filename*=UTF-8''" + URLEncoder.encode(bpService.downloadSubmissionFileName(documentId, paymentId, bpCompanyId()),
                                 StandardCharsets.UTF_8).replace("+", "%20"))
                 .body(new InputStreamResource(stream));
     }
