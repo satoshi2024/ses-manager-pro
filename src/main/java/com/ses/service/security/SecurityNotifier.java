@@ -40,7 +40,8 @@ import java.util.function.Supplier;
  *       設定の tenant の文脈で書く（{@code FeatureEnablementNotifier} と同じ規則）。</li>
  *   <li>通知の失敗は操作の結果を変えない（log だけ）。操作の記録は別に必須監査が残る。</li>
  *   <li>本人宛で、menu に結ばない（通知の一覧は、この種類の本人宛を menu の有無に依らず出す。{@code NotificationMapper}）。</li>
- *   <li>文言に secret・code・利用者名を入れない。</li>
+ *   <li>文言に secret・code を入れない。管理者宛で対象を確かめる必要がある通知だけ、画面に出ない内部の
+ *       利用者IDではなくログインIDと氏名を出す（#537。対象を確認できない時はIDも出さず監査へ案内する）。</li>
  *   <li>SMTP を設定した構成では、同じ宛先へ同じ文言のメールも送る（{@link SecurityMailNotifier}。commit の後・別の thread。ENT-AUTH-F1
  *       裁定10）。</li>
  * </ul>
@@ -107,8 +108,9 @@ public class SecurityNotifier {
     public void secondFactorStopped(Long userId, LocalDateTime until) {
         send(() -> List.of(userId), "securityNotice.secondFactorStopped.title", "securityNotice.secondFactorStopped.message",
                 new Object[0], "SECOND_FACTOR_STOPPED:" + until);
+        UserMessage stopped = userMessage("securityNotice.secondFactorStoppedAdmin.message", userId);
         send(() -> administratorsExcept(userId), "securityNotice.secondFactorStoppedAdmin.title",
-                "securityNotice.secondFactorStoppedAdmin.message", new Object[]{String.valueOf(userId)},
+                stopped.key(), stopped.args(),
                 "SECOND_FACTOR_STOPPED_ADMIN:" + userId + ":" + until);
     }
 
@@ -116,8 +118,9 @@ public class SecurityNotifier {
     public void authenticatorResetByAdministrator(Long targetUserId, LocalDateTime at) {
         send(() -> List.of(targetUserId), "securityNotice.authenticatorReset.title", "securityNotice.authenticatorReset.message",
                 new Object[0], "AUTHENTICATOR_RESET:" + at);
+        UserMessage reset = userMessage("securityNotice.authenticatorResetAdmin.message", targetUserId);
         send(() -> administratorsExcept(targetUserId), "securityNotice.authenticatorResetAdmin.title",
-                "securityNotice.authenticatorResetAdmin.message", new Object[]{String.valueOf(targetUserId)},
+                reset.key(), reset.args(),
                 "AUTHENTICATOR_RESET_ADMIN:" + targetUserId + ":" + at);
     }
 
@@ -126,8 +129,9 @@ public class SecurityNotifier {
         sendNow(() -> List.of(targetUserId), "securityNotice.accountChanged.title", event.isCooling()
                         ? "securityNotice.accountChanged.message" : "securityNotice.accountChanged.messageWithoutCooling",
                 new Object[0], "ACCOUNT_" + event.name() + ":" + at);
+        UserMessage changed = userMessage("securityNotice.accountChangedAdmin.message", targetUserId);
         sendNow(() -> administratorsExcept(targetUserId), "securityNotice.accountChangedAdmin.title",
-                "securityNotice.accountChangedAdmin.message", new Object[]{String.valueOf(targetUserId)},
+                changed.key(), changed.args(),
                 "ACCOUNT_ADMIN_" + event.name() + ":" + targetUserId + ":" + at);
     }
 
@@ -160,6 +164,38 @@ public class SecurityNotifier {
     public void loginStopReleased(Long userId, LocalDateTime at) {
         send(() -> List.of(userId), "securityNotice.loginStopReleased.title", "securityNotice.loginStopReleased.message",
                 new Object[0], "LOGIN_STOP_RELEASED:" + at);
+    }
+
+    /** 対象利用者を示す文言と引数。対象を確認できない時は内部IDを出さない別文言にする。 */
+    private record UserMessage(String key, Object[] args) {
+    }
+
+    /**
+     * 管理者宛の対象表示（#537）。内部の利用者IDは利用者管理の画面にも出ず誰か確かめられないため、
+     * ログインIDと氏名で出す。対象が居ない・照会できない時は、IDで補わず監査の記録へ案内する文言
+     * （{@code messageKey + "UnknownUser"}）にし、通知の失敗で操作の結果も変えない。
+     * 行の競合と transaction の例外だけは {@link #sendNow} と同じく握らない。
+     */
+    private UserMessage userMessage(String messageKey, Long userId) {
+        String display = null;
+        try {
+            SysUser user = userId == null ? null : sysUserMapper.selectByIdAndTenant(userId, tenantId());
+            if (user != null) {
+                String loginId = StringUtils.hasText(user.getUsername()) ? user.getUsername().trim() : null;
+                String realName = StringUtils.hasText(user.getRealName()) ? user.getRealName().trim() : null;
+                display = loginId == null ? realName
+                        : realName == null || realName.equals(loginId) ? loginId
+                        : loginId + "（" + realName + "）";
+            }
+        } catch (PessimisticLockingFailureException | TransactionException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("[口座の安全] 通知の対象を照会できません: event={} exceptionClass={}",
+                    messageKey, e.getClass().getSimpleName());
+        }
+        return display == null
+                ? new UserMessage(messageKey + "UnknownUser", new Object[0])
+                : new UserMessage(messageKey, new Object[]{display});
     }
 
     private List<Long> administratorsExcept(Long userId) {

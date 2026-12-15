@@ -80,14 +80,14 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
             query.eq(OneOnOneRequest::getStatus, status);
         }
         Page<OneOnOneRequest> page = oneOnOneMapper.selectPage(PageUtils.safePage(current, size), query);
-        return toDtoPage(page, false);
+        return toDtoPage(page, false, false);
     }
 
     @Override
     @Transactional(readOnly = true)
     public OneOnOneDto detailOwn(Long engineerId, Long id) {
         OneOnOneRequest request = requireOwned(engineerId, id);
-        return toDto(request, false);
+        return toDto(request, false, false);
     }
 
     @Override
@@ -124,7 +124,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
                 .status(STATUS_REQUESTED)
                 .build();
         oneOnOneMapper.insert(request);
-        return toDto(request, false);
+        return toDto(request, false, false);
     }
 
     @Override
@@ -225,7 +225,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
                     request.getStatus(), STATUS_CANCELLED);
         }
         casStatus(request, STATUS_CANCELLED);
-        return toDto(requireOwned(engineerId, id), false);
+        return toDto(requireOwned(engineerId, id), false, false);
     }
 
     // ----------------------------------------------------------------
@@ -263,7 +263,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
             query.in(OneOnOneRequest::getEngineerId, nameIds);
         }
         Page<OneOnOneRequest> page = oneOnOneMapper.selectPage(PageUtils.safePage(current, size), query);
-        return toDtoPage(page, scope.withPrivateNote());
+        return toDtoPage(page, scope.withPrivateNote(), true);
     }
 
     @Override
@@ -272,7 +272,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         OneOnOneRequest request = require(id);
         Scope scope = managementScope();
         assertScope(request, scope);
-        return toDto(request, scope.withPrivateNote());
+        return toDto(request, scope.withPrivateNote(), true);
     }
 
     @Override
@@ -291,7 +291,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        return toDto(require(id), managementScope().withPrivateNote());
+        return toDto(require(id), managementScope().withPrivateNote(), true);
     }
 
     @Override
@@ -314,7 +314,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
-        return toDto(require(id), managementScope().withPrivateNote());
+        return toDto(require(id), managementScope().withPrivateNote(), true);
     }
 
     @Override
@@ -322,13 +322,29 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
     public OneOnOneDto cancel(Long id, String reason) {
         OneOnOneRequest request = require(id);
         assertManagementAction(request);
+        // 取消は元に戻せないため、理由なしでは実行しない。画面の必須入力だけに頼らず
+        // サーバでも検証し、状態遷移と同じ条件付きUPDATEで理由を残す（#519）。
+        String trimmedReason = reason == null ? "" : reason.trim();
+        if (trimmedReason.isEmpty()) {
+            throw BusinessException.of(400, "error.oneOnOne.cancelReasonRequired");
+        }
+        if (trimmedReason.length() > MAX_NOTE_LENGTH) {
+            throw BusinessException.of(400, "error.oneOnOne.cancelReasonTooLong");
+        }
         // 取消できるのは申請・日程確定のみ。実施済・取消済からの取消は不正な遷移として拒否する（#519）
         if (!STATUS_REQUESTED.equals(request.getStatus()) && !STATUS_SCHEDULED.equals(request.getStatus())) {
             throw BusinessException.of(400, "error.oneOnOne.invalidTransition",
                     request.getStatus(), STATUS_CANCELLED);
         }
-        casStatus(request, STATUS_CANCELLED);
-        return toDto(require(id), managementScope().withPrivateNote());
+        int updated = oneOnOneMapper.update(null, new UpdateWrapper<OneOnOneRequest>()
+                .eq("id", id).eq("status", request.getStatus())
+                .set("status", STATUS_CANCELLED)
+                .set("cancellation_reason", trimmedReason)
+                .set("updated_at", LocalDateTime.now(clock)));
+        if (updated != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        return toDto(require(id), managementScope().withPrivateNote(), true);
     }
 
     @Override
@@ -385,7 +401,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
                 .eq("id", id)
                 .set("private_note_ref", String.valueOf(documentId))
                 .set("updated_at", LocalDateTime.now(clock)));
-        return toDto(require(id), true);
+        return toDto(require(id), true, true);
     }
 
     // ----------------------------------------------------------------
@@ -484,7 +500,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         return request;
     }
 
-    private Page<OneOnOneDto> toDtoPage(Page<OneOnOneRequest> page, boolean withPrivateNote) {
+    private Page<OneOnOneDto> toDtoPage(Page<OneOnOneRequest> page, boolean withPrivateNote, boolean management) {
         Set<Long> engineerIds = page.getRecords().stream().map(OneOnOneRequest::getEngineerId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         Set<Long> userIds = page.getRecords().stream().map(OneOnOneRequest::getCounterpartUserId)
@@ -498,7 +514,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
                 .collect(Collectors.toMap(SysUser::getId,
                         u -> u.getRealName() == null ? "" : u.getRealName()));
         List<OneOnOneDto> dtos = page.getRecords().stream()
-                .map(r -> toDto(r, withPrivateNote, engineerNames.get(r.getEngineerId()),
+                .map(r -> toDto(r, withPrivateNote, management, engineerNames.get(r.getEngineerId()),
                         userNames.get(r.getCounterpartUserId())))
                 .toList();
         Page<OneOnOneDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
@@ -506,16 +522,19 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         return result;
     }
 
-    private OneOnOneDto toDto(OneOnOneRequest request, boolean withPrivateNote) {
-        return toDto(request, withPrivateNote,
+    private OneOnOneDto toDto(OneOnOneRequest request, boolean withPrivateNote, boolean management) {
+        return toDto(request, withPrivateNote, management,
                 engineerNameOf(request.getEngineerId()), userNameOf(request.getCounterpartUserId()));
     }
 
-    private OneOnOneDto toDto(OneOnOneRequest request, boolean withPrivateNote, String engineerName, String counterpartName) {
+    private OneOnOneDto toDto(OneOnOneRequest request, boolean withPrivateNote, boolean management,
+                              String engineerName, String counterpartName) {
         List<LocalDate> dates = readDates(request.getCandidateDatesJson());
         return new OneOnOneDto(request.getId(), request.getEngineerId(), engineerName,
                 request.getCounterpartUserId(), counterpartName, dates, request.getScheduledAt(),
                 request.getStatus(), request.getEmployeeVisibleNote(),
+                // 取消理由は管理側の判断記録であり、要員本人のAPI応答には含めない（#519）。
+                management ? request.getCancellationReason() : null,
                 withPrivateNote ? request.getPrivateNoteRef() : null, request.getCreatedAt());
     }
 

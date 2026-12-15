@@ -143,6 +143,15 @@ public class SalesPerformanceServiceImpl implements SalesPerformanceService {
                 sysUserMapper.selectByIdsIncludingDeleted(missingNameIds)
                         .forEach(u -> userNameMap.put(u.getId(), u.getRealName()));
             }
+            // #682: scope内の契約・提案・担当に現れたというだけで営業担当者行にしない。
+            // 管理者閲覧時（role='営業'）と同じく営業ロールだけを残す。論理削除・無効の
+            // 営業は過去月の実績があるため残し、ロールだけで判定する。
+            if (!userIds.isEmpty()) {
+                Set<Long> salesRoleIds = sysUserMapper.selectByIdsIncludingDeleted(userIds).stream()
+                        .filter(u -> StatusConstants.ROLE_SALES.equals(u.getRole()))
+                        .map(SysUser::getId).collect(Collectors.toSet());
+                userIds.retainAll(salesRoleIds);
+            }
         }
         Map<Long, Integer> proposalWon = new HashMap<>();
         Map<Long, Integer> proposalTotal = new HashMap<>();
@@ -175,7 +184,10 @@ public class SalesPerformanceServiceImpl implements SalesPerformanceService {
         Map<Long, MonthlyRevenueCalcService.ContractAmount> amountBatchMap = monthlyRevenueCalcService.resolveContractAmountBatch(allContracts, workRecordMap, targetMonth);
 
         for (Contract c : allContracts) {
-            boolean unattributed = (c.getSalesUserId() == null);
+            // scope時に営業ロールでない担当者（管理者等）の契約は行を消して売上を失わせず、
+            // 未帰属行へ合算する（#682）。
+            boolean unattributed = c.getSalesUserId() == null
+                    || (scoped && !userIds.contains(c.getSalesUserId()));
             // 未帰属(担当営業なし)契約は稼動額・粗利・稼動契約数のみ UNATTRIBUTED_ID キーで集計する。
             // 成約数・成約率・担当要員数・インセンティブは対象外(担当が存在しないため)。
             Long uid = unattributed ? UNATTRIBUTED_ID : c.getSalesUserId();

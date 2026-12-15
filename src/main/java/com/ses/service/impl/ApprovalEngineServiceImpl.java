@@ -720,13 +720,16 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
     private void notifyApplicant(ApprovalRequest request, String type, String title, String dedupeKey) {
         String messageKey = switch (type) {
-            case "APPROVAL_RETURNED" -> "notification.msg.APPROVAL_RETURNED";
-            case "APPROVAL_REJECTED" -> "notification.msg.APPROVAL_REJECTED";
-            case "APPROVAL_CONFLICT" -> "notification.msg.APPROVAL_CONFLICT";
-            case "APPROVAL_STEP_APPROVED" -> "notification.msg.APPROVAL_STEP_APPROVED";
-            default -> "notification.msg.APPROVAL_APPROVED";
+            case "APPROVAL_RETURNED" -> "notification.msg.APPROVAL_RETURNED.withType";
+            case "APPROVAL_REJECTED" -> "notification.msg.APPROVAL_REJECTED.withType";
+            case "APPROVAL_CONFLICT" -> "notification.msg.APPROVAL_CONFLICT.withType";
+            case "APPROVAL_STEP_APPROVED" -> "notification.msg.APPROVAL_STEP_APPROVED.withType";
+            default -> "notification.msg.APPROVAL_APPROVED.withType";
         };
-        String message = writeJson(List.of(messageKey, request.getRequestNo(), request.getCurrentStep()));
+        // #537: 申請番号だけでは何の通知か分からない。申請種別コードを付け、表示時に
+        // 閲覧者の言語の表示名へ写す（NotificationServiceImpl。保存時はコードのまま）。
+        String message = writeJson(List.of(messageKey, request.getRequestNo(), request.getCurrentStep(),
+                request.getRequestType() == null ? "" : request.getRequestType()));
         notificationService.publishToUser(request.getApplicantId(), type, title, message,
                 NotificationLinks.APPROVAL_INBOX, dedupeKey, "approval");
     }

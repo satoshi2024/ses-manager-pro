@@ -103,7 +103,9 @@ public class ReportDeliveryIssueServiceImpl implements ReportDeliveryIssueServic
             String link = "/api/management-reports/deliveries/" + delivery.getId() + "/download";
             Long outboxId = notificationBridge.publish(
                     recipient.getRecipientUserId(), "MANAGEMENT_REPORT",
-                    "月次管理レポート", "snapshotを確認できます（ダウンロード時に再認証が必要です）。",
+                    // #680: 内部用語（snapshot）を出さない。本文は他の通知と同じkey形式で保存し、
+                    // 表示時に閲覧者の言語で出す（題名は他の通知と同じく日本語固定）。
+                    "月次管理レポート", "[\"notification.msg.MANAGEMENT_REPORT\"]",
                     link, delivery.getNotificationDedupeKey(), "management-report");
             if (outboxId == null && notificationOutboxMapper != null) {
                 NotificationOutbox existingOutbox =

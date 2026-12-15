@@ -56,6 +56,8 @@ public class MonthlyAccountingSnapshotServiceImpl implements MonthlyAccountingSn
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private BpPaymentMapper bpPaymentMapper;
     private final MonthlyAccountingDimensionMapper dimensionMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerAccountingHistoryMapper engineerAccountingHistoryMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -165,6 +167,19 @@ public class MonthlyAccountingSnapshotServiceImpl implements MonthlyAccountingSn
             // 対象月所属を優先し、過去月に履歴が無い現在マスタは推測に使わない。
             Engineer engineer = contract == null ? null : engineerById.get(contract.getEngineerId());
             boolean frozen = Integer.valueOf(1).equals(record.getAccountingDimensionFrozen());
+            if (frozen && organizationId == null && engineerAccountingHistoryMapper != null
+                    && contract != null && contract.getEngineerId() != null) {
+                // #681: 履歴を見ずにNULLで凍結された既存行は対象月の要員会計履歴だけで補う
+                // （V217回填前の行・履歴なし/UNKNOWNは未配賦のまま。現在の所属は推測に使わない）。
+                com.ses.entity.EngineerAccountingHistory history =
+                        engineerAccountingHistoryMapper.selectAt(contract.getEngineerId(), asOf);
+                if (history != null && !"UNKNOWN".equals(history.getOrganizationHistoryStatus())) {
+                    organizationId = history.getOrganizationId();
+                    if (costCenterId == null) {
+                        costCenterId = history.getCostCenterId();
+                    }
+                }
+            }
             if (!frozen && organizationId == null) {
                 if (contract != null && contract.getEngineerId() != null) {
                     EngineerAccountLink link = linkByEngineer.get(contract.getEngineerId());

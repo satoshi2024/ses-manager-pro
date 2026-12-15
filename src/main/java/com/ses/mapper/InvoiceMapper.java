@@ -123,6 +123,9 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
      * 直属の分岐に {@code IS NOT NULL} が要るのは、アカウント連携の無い明細では
      * {@code NOT (false OR NULL)} が NULL になり、直属ユーザーが居るだけで範囲外・帰属不明の明細が
      * 「悪い明細」に数えられなくなるため。
+     * 凍結済みでも organization_id が NULL の行（#681。履歴を見ずに凍結された既存行）は、
+     * 対象月時点で有効な要員会計履歴という証明できる帰属だけで補う。履歴なし・UNKNOWN・NULLは
+     * 未配賦のままで、現在の所属へは広げない（BP支払・勤怠・会計ジョブの同条件も同じ規則）。
      */
     @Select("""
         <script>
@@ -145,11 +148,11 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               AND NOT (
                 <if test="organizationIds != null and organizationIds.size() > 0">
                   CASE WHEN w.accounting_dimension_frozen = 1
-                       THEN w.organization_id
+                       THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1))
                        ELSE COALESCE(e.organization_id, uo.organization_id)
                   END IS NOT NULL
                   AND CASE WHEN w.accounting_dimension_frozen = 1
-                           THEN w.organization_id
+                           THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1))
                            ELSE COALESCE(e.organization_id, uo.organization_id)
                       END IN <foreach collection="organizationIds" item="id" open="(" separator="," close=")">#{id}</foreach>
                 </if>
@@ -297,7 +300,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
               CASE WHEN w.accounting_dimension_frozen = 1
-                   THEN w.organization_id
+                   THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1))
                    ELSE COALESCE(e.organization_id, uo.organization_id)
               END IN <foreach collection="organizationIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>
@@ -364,7 +367,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
               CASE WHEN w.accounting_dimension_frozen = 1
-                   THEN w.organization_id
+                   THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1))
                    ELSE COALESCE(e.organization_id, uo.organization_id)
               END IN <foreach collection="organizationIds" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>
@@ -386,7 +389,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
     /** 請求書内の明細組織。組織通知の宛先解決に使用する。 */
     @Select("""
         SELECT DISTINCT CASE WHEN w.accounting_dimension_frozen = 1
-                             THEN w.organization_id
+                             THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) <> '' AND eh.valid_from <= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to >= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1))
                              ELSE COALESCE(e.organization_id, uo.organization_id)
                         END
         FROM t_invoice_item ii
@@ -400,7 +403,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
              AND (uo.valid_to IS NULL OR uo.valid_to >= #{asOf})
         WHERE ii.invoice_id = #{invoiceId}
           AND CASE WHEN w.accounting_dimension_frozen = 1
-                   THEN w.organization_id
+                   THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) <> '' AND eh.valid_from <= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to >= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1))
                    ELSE COALESCE(e.organization_id, uo.organization_id)
               END IS NOT NULL
         """)

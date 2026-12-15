@@ -267,6 +267,7 @@ public class PortalBpServiceImpl implements PortalBpService {
         if (content.length > 10L * 1024 * 1024) {
             throw BusinessException.of(400, "error.portal.bp.documentTooLarge");
         }
+        validateSubmissionPdf(originalName, contentType, content);
         // SQL境界（id AND bp_company_id）で対象行を解決（他BPのIDは404秘匿。R4.3）
         PortalBpPaymentDto scope = paymentMapper.selectPortalDetailById(paymentId, bpCompanyId);
         if (scope == null) {
@@ -334,6 +335,46 @@ public class PortalBpServiceImpl implements PortalBpService {
             throw BusinessException.of(404, "error.scope.notFound");
         }
         return documentService.download(documentId, null);
+    }
+
+    /**
+     * BP提出物は画面案内どおりPDFのみ（#692）。拡張子・Content-Type・実体の組で検証し、
+     * 実体は証憑専用の {@code FileKind.isEvidenceContentAllowed}（%PDF- 先頭＋%%EOF有無）を
+     * 再利用する。末尾一致まで求める厳しい基線は、末尾に余分なバイトがある正当なPDFまで
+     * 拒否するため借りない（検収書 #595 と同じ判断）。
+     */
+    private void validateSubmissionPdf(String originalName, String contentType, byte[] content) {
+        String name = originalName == null ? "" : originalName.trim();
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        if (!"pdf".equals(extension)
+                || !com.ses.common.enums.FileKind.CONTRACT_PDF.isContentTypeAllowed("pdf", contentType)
+                || !com.ses.common.enums.FileKind.isEvidenceContentAllowed("pdf", content)) {
+            throw BusinessException.of(400, "error.portal.bp.documentPdfRequired");
+        }
+    }
+
+    @Override
+    public String downloadSubmissionFileName(Long documentId, Long paymentId, Long bpCompanyId) {
+        requirePayment(paymentId, bpCompanyId);
+        if (!documentLinkMapper.findDocumentIdsByTargetForTenant(
+                tenantId(), LINK_TARGET_BP_PAYMENT, paymentId).contains(documentId)) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        // #692以前に登録された非PDFを.pdfと偽らない。元の拡張子が安全な形のときだけ使い、
+        // それ以外は拡張子なしにする（Content-Typeは常にoctet-streamのattachment）。
+        String base = "提出物_" + documentId;
+        String original = documentService.getLatestOriginalName(documentId);
+        if (original != null) {
+            int dot = original.lastIndexOf('.');
+            if (dot >= 0 && dot < original.length() - 1) {
+                String ext = original.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+                if (ext.matches("[a-z0-9]{1,10}")) {
+                    return base + "." + ext;
+                }
+            }
+        }
+        return base;
     }
 
     // ===== 支払状況 =====

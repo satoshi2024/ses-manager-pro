@@ -376,6 +376,9 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         if (existing != null) {
             return existing;
         }
+        // #670: 見積→注文draft経路でも下書き・期限切れ等から新規生成しない
+        // （生成済み注文がある場合は上の冪等返却が先に効く）。
+        assertQuotationOrderable(quotation);
         if (quotation.getEngineerId() == null) {
             throw BusinessException.of(400, "error.order.quotationEngineerRequired");
         }
@@ -544,8 +547,28 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         if (existing != null && !Objects.equals(existing.getId(), excludeOrderId)) {
             throw BusinessException.of(409, "error.order.quotationAlreadyUsed");
         }
+        // #670: 新しく紐付ける見積は受注済み・有効期限内だけ。既に同じ見積を保持する
+        // 注文の更新（見積を差し替えない編集）は、後から期限が過ぎても誤って止めない。
+        if (existing == null || !Objects.equals(existing.getId(), excludeOrderId)) {
+            assertQuotationOrderable(quotation);
+        }
         if (existing == null) {
             this.baseMapper.clearQuotationIdOfDeletedOrders(quotationId);
+        }
+    }
+
+    /**
+     * 注文へ新しく紐付けられる見積か（#670）。見積の状態は下書き・提出済・受注・失注の
+     * 4つで、注文の生成元になれるのは受注だけ（契約ドラフト生成の規則と揃える）。
+     * 有効期限切れは #634（提出・受注の拒否）と同じく validUntil が今日より前で判定し、
+     * 期限未設定（NULL）は期限なしとして通す。
+     */
+    private void assertQuotationOrderable(Quotation quotation) {
+        if (!"受注".equals(quotation.getStatus())) {
+            throw BusinessException.of(409, "error.order.quotationNotAccepted");
+        }
+        if (quotation.getValidUntil() != null && quotation.getValidUntil().isBefore(LocalDate.now())) {
+            throw BusinessException.of(409, "error.order.quotationExpired");
         }
     }
 

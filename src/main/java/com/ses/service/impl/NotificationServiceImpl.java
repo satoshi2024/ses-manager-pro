@@ -89,6 +89,13 @@ public class NotificationServiceImpl implements NotificationService {
         if (dto.getDate() == null && dto.getCreatedAt() != null) {
             dto.setDate(dto.getCreatedAt().format(NOTIFICATION_DATE_FORMAT));
         }
+        // #680: 旧い配布通知に残る内部用語（snapshot）は、保存済みの行も表示時に業務の言葉へ読み替える。
+        if ("snapshotを確認できます（ダウンロード時に再認証が必要です）。".equals(dto.getMessage())) {
+            dto.setMessage(messageSource.getMessage("notification.msg.MANAGEMENT_REPORT", null,
+                    "月次管理レポートを確認できます（ダウンロード時に再認証が必要です）。",
+                    LocaleContextHolder.getLocale()));
+            return;
+        }
         if (dto.getMessage() != null && dto.getMessage().startsWith("[")) {
             try {
                 List<String> parts = objectMapper.readValue(dto.getMessage(), new TypeReference<List<String>>(){});
@@ -110,7 +117,16 @@ public class NotificationServiceImpl implements NotificationService {
      * 保存済みの通知も表示時に置き換えるため、書込側はコードのまま残し、閲覧者の言語で表示名へ写す。
      */
     private static final java.util.Map<String, java.util.Map<Integer, String>> CODE_ARGUMENT_LABEL_PREFIXES =
-            java.util.Map.of("notification.msg.APPROVAL_REQUESTED", java.util.Map.of(1, "approval.requestType."));
+            java.util.Map.of(
+                    "notification.msg.APPROVAL_REQUESTED", java.util.Map.of(1, "approval.requestType."),
+                    // #537: 差戻し・承認・却下・競合・ステップ承認も申請種別を付け、表示時に閲覧者の言語の表示名へ写す。
+                    // 種別を持たない保存済みの旧通知は旧keyのまま読めるよう、新key（.withType）にだけ対応表を持つ。
+                    "notification.msg.APPROVAL_RETURNED.withType", java.util.Map.of(2, "approval.requestType."),
+                    "notification.msg.APPROVAL_APPROVED.withType", java.util.Map.of(2, "approval.requestType."),
+                    "notification.msg.APPROVAL_REJECTED.withType", java.util.Map.of(2, "approval.requestType."),
+                    "notification.msg.APPROVAL_CONFLICT.withType", java.util.Map.of(2, "approval.requestType."),
+                    "notification.msg.APPROVAL_STEP_APPROVED.withType", java.util.Map.of(2, "approval.requestType."),
+                    "notification.msg.APPROVAL_SLA_ESCALATED.withType", java.util.Map.of(3, "approval.requestType."));
 
     private void localizeCodeArguments(String key, Object[] args) {
         java.util.Map<Integer, String> prefixes = CODE_ARGUMENT_LABEL_PREFIXES.get(key);
