@@ -22,7 +22,6 @@
         { "name": "AI_PROVIDER", "value": "mock" },
         { "name": "AI_EXTERNAL_SEND_ENABLED", "value": "false" },
         { "name": "CLOUDSIGN_ENABLED", "value": "false" },
-        { "name": "DIGITAL_INVOICE_PROVIDER", "value": "none" },
         { "name": "SERVER_TOMCAT_THREADS_MAX", "value": "100" },
         { "name": "DB_POOL_SIZE", "value": "10" },
         { "name": "TRUSTED_PROXIES", "value": "ALB_SUBNET_CIDRS_PLACEHOLDER" }

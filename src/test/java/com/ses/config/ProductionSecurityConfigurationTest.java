@@ -45,7 +45,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     ,"app.security.oidc.user-info-uri=https://idp.invalid/userinfo"
     ,"app.security.oidc.client-id=test-client"
     ,"app.security.oidc.client-secret=test-secret"
-    ,"app.digital-invoice.provider=none"
     ,"app.batch.token-secret=test-batch-token-hmac-secret"
     // prod 単独起動時は compliance gate と certification crypto の fail-fast を満たすテスト鍵が必要
     ,"compliance.gate.credential-crypto.current-key-version=v1"

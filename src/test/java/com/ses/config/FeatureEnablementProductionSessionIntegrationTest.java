@@ -112,7 +112,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.security.mfa.encryption-key=test-production-mfa-encryption-key-0001",
         "app.security.session.hash-key=test-production-session-hash-key-0001",
         "app.security.trusted-proxies=10.0.0.0/24",
-        "app.digital-invoice.provider=none",
         "app.batch.token-secret=test-batch-token-hmac-secret",
         "compliance.gate.credential-crypto.current-key-version=v1",
         "compliance.gate.credential-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",

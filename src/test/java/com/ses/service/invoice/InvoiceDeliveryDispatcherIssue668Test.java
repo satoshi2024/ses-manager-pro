@@ -5,8 +5,9 @@ import com.ses.entity.Customer;
 import com.ses.entity.CustomerContact;
 import com.ses.mapper.CustomerContactMapper;
 import com.ses.service.CustomerService;
-import com.ses.service.DigitalInvoiceService;
+import com.ses.service.InvoiceService;
 import com.ses.service.MailService;
+import com.ses.service.security.LegalEntityContextService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,8 +35,8 @@ class InvoiceDeliveryDispatcherIssue668Test {
     @BeforeEach
     void setUp() {
         com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
-        dispatcher = new InvoiceDeliveryDispatcher(customerService,
-                mock(DigitalInvoiceService.class), mailService);
+        dispatcher = new InvoiceDeliveryDispatcher(customerService, mock(InvoiceService.class),
+                mock(LegalEntityContextService.class), mailService);
         ReflectionTestUtils.setField(dispatcher, "customerContactMapper", contactMapper);
         Customer customer = new Customer();
         customer.setId(29L);
@@ -60,7 +61,7 @@ class InvoiceDeliveryDispatcherIssue668Test {
         when(contactMapper.selectActiveForCustomersForTenant(any(), eq("default"), any()))
                 .thenReturn(List.of(primary, other));
 
-        dispatcher.dispatch(480L, 29L, "1.1.3");
+        dispatcher.dispatch(480L, 29L);
 
         verify(mailService).send(eq("primary@example.co.jp"), any(), any(), eq(480L));
     }
@@ -71,7 +72,7 @@ class InvoiceDeliveryDispatcherIssue668Test {
                 .thenReturn(List.of());
 
         BusinessException e = assertThrows(BusinessException.class,
-                () -> dispatcher.dispatch(480L, 29L, "1.1.3"));
+                () -> dispatcher.dispatch(480L, 29L));
         assertEquals(400, e.getCode());
         assertEquals("error.invoice.recipientEmailRequired", e.getMessageKey());
         verify(mailService, never()).send(any(), any(), any(), any());

@@ -32,7 +32,6 @@
         { "name": "AI_MODEL", "value": "" },
         { "name": "AI_EXTERNAL_SEND_ENABLED", "value": "false" },
         { "name": "CLOUDSIGN_ENABLED", "value": "false" },
-        { "name": "DIGITAL_INVOICE_PROVIDER", "value": "none" },
         { "name": "SERVER_TOMCAT_THREADS_MAX", "value": "100" },
         { "name": "DB_POOL_SIZE", "value": "10" },
         { "name": "SHUTDOWN_TIMEOUT", "value": "30s" },

@@ -86,7 +86,6 @@ $ssmPairs = [ordered]@{
   '/ses/staging/app/ai.provider' = 'mock'
   '/ses/staging/app/ai.external-send-enabled' = 'false'
   '/ses/staging/app/cloudsign.enabled' = 'false'
-  '/ses/staging/app/digital-invoice.provider' = 'none'
 }
 foreach ($name in $ssmPairs.Keys) {
   Invoke-AwsJson ssm put-parameter --name $name --type String --value $ssmPairs[$name] --overwrite | Out-Null
@@ -193,7 +192,7 @@ if ($cb) {
   Add-R 'deployment_circuit_breaker=REQUESTED (moto may omit field; contract documents enable+rollback)'
 }
 Add-R 'assign_public_ip=DISABLED'
-Add-R 'fail_closed_env=ai=mock cloudsign=false digital-invoice=none PRESENT in task def'
+Add-R 'fail_closed_env=ai=mock cloudsign=false PRESENT in task def'
 Add-R 'image_digest=ABSENT (placeholder image only; real ECR digest still required for ECS-ACTUAL)'
 Add-R 'db_tls_jdbc=ABSENT (still P2 for real deploy)'
 Add-R ''

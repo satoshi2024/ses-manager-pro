@@ -41,7 +41,6 @@ public final class ActionPermissionResolver {
             // が管理者を含む全roleで403になる。CRM-R2-P1-01と同じ罠）。管理者専用で、非管理者のgroupへ feature-enablement.* を seed
             // しない（role-admin の '*' で通る）。group の無い利用者は AuthorizationServiceImpl.isAdminOnlyAction の接頭辞で拒否する。
             Map.entry("feature-enablement", "feature-enablement"),
-            Map.entry("inbound-invoices", "inbound-invoice"),
             Map.entry("contracts", "contract"),
             Map.entry("copilot", "copilot"),
             Map.entry("certification-learning-gap", "certification-learning-gap"),

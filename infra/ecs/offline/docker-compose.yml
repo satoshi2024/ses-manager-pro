@@ -69,7 +69,6 @@ services:
       AI_PROVIDER: mock
       AI_EXTERNAL_SEND_ENABLED: "false"
       CLOUDSIGN_ENABLED: "false"
-      DIGITAL_INVOICE_PROVIDER: none
       FREEE_CLIENT_ID: sim-offline-not-a-real-freee-client
       FREEE_CLIENT_SECRET: sim-offline-not-a-real-freee-secret
       FREEE_REDIRECT_URI: https://app.sim.invalid/api/integrations/freee/callback

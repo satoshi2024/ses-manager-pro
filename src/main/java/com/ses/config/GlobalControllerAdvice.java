@@ -54,7 +54,6 @@ public class GlobalControllerAdvice {
             new NavRoute("/ai/matching", "/ai/matching"),
             new NavRoute("/copilot", "/copilot"),
             new NavRoute("/feature-enablement", "/feature-enablement"),
-            new NavRoute("/inbound-invoice", "/invoice"),
             new NavRoute("/security", "/security"),
             new NavRoute("/engineer", "/engineer"),
             new NavRoute("/lifecycle", "/lifecycle"),

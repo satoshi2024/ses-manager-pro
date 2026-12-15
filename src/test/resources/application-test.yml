@@ -58,6 +58,7 @@ spring:
         - classpath:sql/schema-portal-h2.sql
         - classpath:sql/schema-engineer-selfservice-h2.sql
         - classpath:sql/schema-accounting-integration-h2.sql
+        # 電子インボイスの送受信は撤去したが、表と既存の行は残す（文書の閲覧範囲・法人の利用状況の SQL が参照する）
         - classpath:sql/schema-jp-pint-h2.sql
         - classpath:sql/schema-ai-feedback-h2.sql
         - classpath:sql/schema-optimistic-lock-core-h2.sql
@@ -164,9 +165,6 @@ app:
       use-db-time: false
   upload:
     base-path: ./target/test-uploads
-  digital-invoice:
-    provider: mock
-    webhook-hmac-secret: test-digital-invoice-hmac-secret
   batch:
     token-secret: test-batch-token-hmac-secret
   pwa:

@@ -56,7 +56,7 @@ class ImportValidationServiceTest {
         assertTrue(blank.accepted(), blank.findings().toString());
 
         var international = validator.validate(CanonicalRowFactory.create(ImportEntity.CUSTOMER,
-                parse(ImportEntity.CUSTOMER, header + "C-4,会社,+81-90-1234-5678,それ以降,C,PEPPOL\n").get(0)),
+                parse(ImportEntity.CUSTOMER, header + "C-4,会社,+81-90-1234-5678,それ以降,C,EMAIL\n").get(0)),
                 context(null), new ImportValidationSession());
         assertTrue(international.accepted(), international.findings().toString());
     }

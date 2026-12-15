@@ -326,7 +326,6 @@ class QaFixesUiContractTest {
         assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/copilot/chat"))).isEqualTo("/copilot");
         assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/feature-enablement")))
                 .isEqualTo("/feature-enablement");
-        assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/inbound-invoice"))).isEqualTo("/invoice");
         assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/security/settings"))).isEqualTo("/security");
     }
 

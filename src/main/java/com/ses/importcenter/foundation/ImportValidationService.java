@@ -17,7 +17,7 @@ public final class ImportValidationService {
     /** 顧客画面の選択肢（templates/customer/list.html）と同じ集合（#392）。空欄は任意項目として受理する。 */
     private static final Set<String> COMMERCIAL_FLOW = Set.of("エンド直", "元請け", "二次請け", "それ以降");
     private static final Set<String> TRUST_LEVEL = Set.of("S", "A", "B", "C");
-    private static final Set<String> DELIVERY_PREFERENCE = Set.of("PDF", "EMAIL", "PEPPOL");
+    private static final Set<String> DELIVERY_PREFERENCE = Set.of("PDF", "EMAIL");
 
     public ValidatedRow validate(CanonicalImportRow row, ValidationContext context, ImportValidationSession session) {
         List<ImportFinding> findings = new ArrayList<>();

@@ -283,12 +283,6 @@
                         <span th:text="#{menu.invoice}">請求・支払</span>
                     </a>
                 </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('inbound-invoice')}">
-                    <a th:href="@{/inbound-invoice}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/inbound-invoice' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-inbox me-2"></i>
-                        <span th:text="#{menu.inboundInvoice}">受信インボイス</span>
-                    </a>
-                </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('reconciliation')}">
                     <a th:href="@{/reconciliation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/reconciliation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-cash-coin me-2"></i>

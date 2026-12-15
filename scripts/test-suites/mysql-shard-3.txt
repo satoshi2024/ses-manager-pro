@@ -1,6 +1,4 @@
 AcceptanceIdMySqlIntegrationTest
-DigitalInvoiceEnqueueConcurrentTest
-DigitalInvoiceInboundMySqlConcurrencyTest
 DocumentHashClaimTest
 FlywayAttendanceSchemaSmokeTest
 FlywayCertificationF11SchemaSmokeTest

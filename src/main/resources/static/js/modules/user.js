@@ -429,7 +429,7 @@ const ROLE_MENU_LABEL_KEYS = {
     'engineer': 'menu.engineer', 'engineerChangeRequests': 'menu.engineerChangeRequests',
     'expenseManagement': 'menu.expenseManagement', 'feature-enablement': 'menu.featureEnablement',
     'file-quarantine': 'menu.fileQuarantine', 'import-center': 'menu.importCenter',
-    'inbound-invoice': 'menu.inboundInvoice', 'invoice': 'menu.invoice',
+    'invoice': 'menu.invoice',
     'leaveManagement': 'menu.leaveManagement', 'lifecycle': 'menu.lifecycle',
     'management-accounting': 'menu.management.accounting', 'management-copilot': 'menu.management.copilot',
     'management-report': 'menu.managementReport', 'monthly-closing': 'menu.monthlyClosing',

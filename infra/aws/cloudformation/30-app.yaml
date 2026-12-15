@@ -1721,8 +1721,6 @@ Resources:
               Value: 'false'
             - Name: CLOUDSIGN_ENABLED
               Value: 'false'
-            - Name: DIGITAL_INVOICE_PROVIDER
-              Value: none
             - Name: SERVER_TOMCAT_THREADS_MAX
               Value: '100'
             - Name: DB_POOL_SIZE

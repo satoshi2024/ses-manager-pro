@@ -88,7 +88,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "app.metrics.scraper.enabled=true",
         "app.metrics.scraper.username=" + ProductionLocalLoginHardeningIntegrationTest.SCRAPER,
         "app.metrics.scraper.password=" + ProductionLocalLoginHardeningIntegrationTest.SCRAPER_PASSWORD,
-        "app.digital-invoice.provider=none",
         "app.batch.token-secret=test-batch-token-hmac-secret",
         "compliance.gate.credential-crypto.current-key-version=v1",
         "compliance.gate.credential-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",

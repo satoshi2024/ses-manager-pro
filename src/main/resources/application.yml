@@ -401,10 +401,6 @@ app:
     context-secret: ${PWA_CONTEXT_SECRET:dev-only-change-this-pwa-context-secret}
     queue-retention-days: ${PWA_QUEUE_RETENTION_DAYS:30}
     cleanup-cron: ${PWA_QUEUE_CLEANUP_CRON:0 20 3 * * *}
-  # ===== デジタルインボイス（JP PINT。dev/test 既定は mock。prod は application-prod.yml） =====
-  digital-invoice:
-    provider: ${DIGITAL_INVOICE_PROVIDER:mock}
-    webhook-hmac-secret: ${DIGITAL_INVOICE_WEBHOOK_HMAC_SECRET:dev-only-change-this-digital-invoice-hmac}
   # ===== 外部顧客/BPポータル（S13。内部管理画面と分離したchain/session/rate limit: G3） =====
   portal:
     # portal session cookie名（内部JSESSIONIDと分離）
