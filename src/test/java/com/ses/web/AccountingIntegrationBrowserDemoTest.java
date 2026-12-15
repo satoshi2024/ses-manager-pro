@@ -503,9 +503,11 @@ class AccountingIntegrationBrowserDemoTest {
                             "document.querySelectorAll('#jobsTbody tr').length > 0 && document.querySelector('#jobsTbody td') !== null && document.querySelector('#jobsTbody td').getAttribute('colspan') === null",
                             java.time.Duration.ofSeconds(20)),
                     "[manager-" + viewport + "] Jobs テーブルに実ジョブ行が描画されるまで待機できること");
-            String jobText = browser.evaluate("document.querySelector('#jobsTbody').textContent").asText("");
-            assertTrue(jobText.contains("#" + managerJobId), "[manager-" + viewport + "] 自組織ジョブが可視であること");
-            assertTrue(!jobText.contains("#" + adminJobId), "[manager-" + viewport + "] 全社共通 (organization_id NULL) ジョブが不可視であること (認可境界)");
+            java.util.List<Long> visibleJobIds = visibleJobIds(browser);
+            assertTrue(visibleJobIds.contains(managerJobId),
+                    "[manager-" + viewport + "] 自組織ジョブが可視であること (visible=" + visibleJobIds + ")");
+            assertTrue(!visibleJobIds.contains(adminJobId),
+                    "[manager-" + viewport + "] 全社共通 (organization_id NULL) ジョブが不可視であること (認可境界, visible=" + visibleJobIds + ")");
 
             // 照合: scope限定の照合は範囲外の差異も外部のみ取引も見ていないため、
             // 見える範囲が一致していても「要確認 (締不可)」で、締可とは断言しない（#638）
@@ -528,6 +530,28 @@ class AccountingIntegrationBrowserDemoTest {
             mgrNode.put("boundaryScreenshot", boundaryPng.getFileName().toString());
             summary.set("managerBoundary-" + viewport, mgrNode);
         }
+    }
+
+    /**
+     * ジョブ一覧に描画されたジョブIDを、各行の1列目（{@code #<ジョブID>}）の完全一致で集める。
+     *
+     * <p>表全体の文字列へ {@code "#1"} のような部分一致を掛けてはならない。対象列も
+     * 「BP支払 #&lt;対象ID&gt;」と描画されるため、空のDBで対象IDとジョブIDが同じ番号になると
+     * 不可視のはずのジョブが対象列に当たって偽陽性になる（{@code #1} が {@code #12} に当たる形も同じ）。
+     */
+    private java.util.List<Long> visibleJobIds(CdpBrowser browser) throws Exception {
+        com.fasterxml.jackson.databind.JsonNode cells = browser.evaluate(
+                "Array.from(document.querySelectorAll('#jobsTbody tr'))"
+                        + ".map(tr => tr.cells.length ? tr.cells[0].textContent.trim() : '')");
+        java.util.List<Long> ids = new java.util.ArrayList<>();
+        java.util.regex.Pattern jobIdCell = java.util.regex.Pattern.compile("^#(\\d+)$");
+        cells.forEach(cell -> {
+            java.util.regex.Matcher m = jobIdCell.matcher(cell.asText(""));
+            if (m.matches()) {
+                ids.add(Long.valueOf(m.group(1)));
+            }
+        });
+        return ids;
     }
 
     private void login(CdpBrowser browser, String baseUrl, String username, String password, String label) throws Exception {
