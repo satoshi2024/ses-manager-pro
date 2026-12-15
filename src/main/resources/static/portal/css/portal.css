@@ -234,9 +234,11 @@
     margin-bottom: 0.25rem;
 }
 
-/* 日付・日時入力（Chrome/Edge/Safari）で未入力時の「 年 」前後空白を畳み、年・月・日の表示幅を揃える */
+/* 日付・日時・月入力（Chrome/Edge/Safari）で未入力時の「 年 」前後空白を畳み、年・月・日の表示幅を揃える。
+ * css/common.css の同名規則の複製（ポータルは common.css を読まない）なので、変更時は両方を同期すること。 */
 input[type="date"],
-input[type="datetime-local"] {
+input[type="datetime-local"],
+input[type="month"] {
     font-family: inherit !important;
 }
 
@@ -256,20 +258,26 @@ input[type="datetime-local"]::-webkit-datetime-edit-minute-field,
 input[type="datetime-local"]::-webkit-datetime-edit-second-field,
 input[type="datetime-local"]::-webkit-datetime-edit-millisecond-field,
 input[type="datetime-local"]::-webkit-datetime-edit-ampm-field,
-input[type="datetime-local"]::-webkit-datetime-edit-text {
+input[type="datetime-local"]::-webkit-datetime-edit-text,
+input[type="month"]::-webkit-datetime-edit,
+input[type="month"]::-webkit-datetime-edit-fields-wrapper,
+input[type="month"]::-webkit-datetime-edit-year-field,
+input[type="month"]::-webkit-datetime-edit-month-field,
+input[type="month"]::-webkit-datetime-edit-text {
     font-family: inherit !important;
     font-size: inherit !important;
 }
 
 input[type="date"]::-webkit-datetime-edit-fields-wrapper,
-input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper {
+input[type="datetime-local"]::-webkit-datetime-edit-fields-wrapper,
+input[type="month"]::-webkit-datetime-edit-fields-wrapper {
     display: inline-flex;
     align-items: center;
-    line-height: normal;
 }
 
 input[type="date"]::-webkit-datetime-edit-year-field,
-input[type="datetime-local"]::-webkit-datetime-edit-year-field {
+input[type="datetime-local"]::-webkit-datetime-edit-year-field,
+input[type="month"]::-webkit-datetime-edit-year-field {
     white-space: nowrap;
 }
 
