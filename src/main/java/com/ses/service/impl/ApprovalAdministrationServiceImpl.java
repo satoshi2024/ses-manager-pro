@@ -339,9 +339,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
             throw BusinessException.of(400, "error.approval.requestTypeInvalid");
         }
         normalizeOptional(request.applicantRoleCondition());
-        if (request.organizationId() != null && organizationNames(List.of(request.organizationId())).isEmpty()) {
-            throw BusinessException.of(404, "error.approval.organizationNotFound");
-        }
+        assertOrganizationExists(request.organizationId());
         if (request.validTo() != null && request.validFrom().isAfter(request.validTo())) {
             throw BusinessException.of(400, "error.approval.routePeriod");
         }
@@ -393,9 +391,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         if ("ORGANIZATION_MANAGER".equals(type) && request.organizationId() == null) {
             throw BusinessException.of(400, "error.approval.organizationRequired");
         }
-        if (request.organizationId() != null && organizationNames(List.of(request.organizationId())).isEmpty()) {
-            throw BusinessException.of(404, "error.approval.organizationNotFound");
-        }
+        assertOrganizationExists(request.organizationId());
         assertActiveUser(request.userId());
     }
 
@@ -446,36 +442,36 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
     }
 
     /**
-     * 組織名を一括解決する（#531・N+1回避）。他tenantの組織は存在しないものとして除く。
-     * m_organization_unit.tenant_id は数値の旧列で NULL（移行組織等）はtenant共通として許す。
-     * 文字列tenant "default" は数値 1 に対応する（routeTenantValues と同じ対応）。
+     * 保存時の組織の存在確認。組織はtenantに依存しない（V195・計画 §2.6）ため、
+     * {@code m_organization_unit.tenant_id}（nullable BIGINT の将来列）で絞らない。
+     * 文字列tenantを数値へ変換して照合すると、数値でないtenantでは tenant_id を持つ
+     * 組織がすべて存在しない扱いになってしまう。tenantとの結び付きは所属
+     * （{@code t_user_organization.tenant_id}）の解決時点で行う設計であり、
+     * 組織自体のtenant分離が必要なら設計変更と移行を伴わせること。
+     */
+    private void assertOrganizationExists(Long organizationId) {
+        if (organizationId != null && organizationUnitMapper.selectById(organizationId) == null) {
+            throw BusinessException.of(404, "error.approval.organizationNotFound");
+        }
+    }
+
+    /**
+     * 組織名を一括解決する（#531・N+1回避）。存在確認と同じく組織はtenantに依存しない
+     * （V195・計画 §2.6）ため tenant_id では絞らない。解決対象は自tenantの責任者行が
+     * 指す組織IDだけで、本APIは管理者限定（組織scopeでも管理者は全組織可視）なので、
+     * ここで新たに見える組織は増えない。
      */
     private Map<Long, String> organizationNames(List<Long> organizationIds) {
         List<Long> ids = organizationIds.stream().filter(Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) {
             return Map.of();
         }
-        Long numericTenant = numericTenantId();
         Map<Long, String> names = new LinkedHashMap<>();
         for (OrganizationUnit unit : organizationUnitMapper.selectList(new LambdaQueryWrapper<OrganizationUnit>()
                 .in(OrganizationUnit::getId, ids))) {
-            if (unit.getTenantId() == null || unit.getTenantId().equals(numericTenant)) {
-                names.put(unit.getId(), unit.getName());
-            }
+            names.put(unit.getId(), unit.getName());
         }
         return names;
-    }
-
-    private Long numericTenantId() {
-        String tenant = tenant();
-        if ("default".equals(tenant)) {
-            return 1L;
-        }
-        try {
-            return Long.parseLong(tenant);
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     /** 利用者の表示名（#531）。氏名が無ければログインIDで補う。 */

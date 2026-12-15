@@ -6,6 +6,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -44,5 +48,33 @@ class AccountingI18nIssue603Test {
         assertThat(read("messages_en.properties")).contains(
                 "accounting.objectType.CUSTOMER=Customer partner",
                 "accounting.targetType.INVOICE=Invoice");
+    }
+
+    @Test
+    void 照合差異の表示名キーは差異を作る側が全件設定し4言語bundleにある() throws Exception {
+        String source = Files.readString(Path.of(
+                "src/main/java/com/ses/service/accounting/impl/AccountingReconciliationServiceImpl.java"),
+                StandardCharsets.UTF_8);
+        // 日本語の理由文言・取引先名の一致で後からキーを決めると、文言変更で黙って翻訳されなくなる
+        assertThat(source).doesNotContain("annotateDisplayKeys");
+        long reasons = source.lines().filter(line -> line.contains(".discrepancyReason(")).count();
+        long reasonKeys = source.lines().filter(line -> line.contains(".discrepancyReasonKey(")).count();
+        assertThat(reasons).isPositive();
+        assertThat(reasonKeys).as("差異理由を作る箇所はすべて表示名キーも設定すること").isEqualTo(reasons);
+
+        Set<String> keys = new TreeSet<>();
+        Matcher matcher = Pattern.compile("\"(accounting\\.(?:reconcile|reconcileReason)\\.[A-Za-z0-9]+)\"")
+                .matcher(source);
+        while (matcher.find()) {
+            keys.add(matcher.group(1));
+        }
+        assertThat(keys).isNotEmpty();
+        for (String bundle : List.of("messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties")) {
+            String text = read(bundle);
+            for (String key : keys) {
+                assertThat(text).as("%s に %s があること", bundle, key).contains("\n" + key + "=");
+            }
+        }
     }
 }

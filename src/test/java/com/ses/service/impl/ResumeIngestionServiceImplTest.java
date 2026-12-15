@@ -823,6 +823,43 @@ public class ResumeIngestionServiceImplTest {
     }
 
     @Test
+    void confirm_経歴の人数0は400で止め未入力と1人はそのまま保存する() {
+        // 経歴APIは @Min(1)（#511）、変更申請も teamSize < 1 を拒否する。
+        // 取込確定経由だけ0人の経歴が保存できないよう揃える（PR #614 review）。
+        com.ses.dto.resume.ReviewedResumeDto zeroDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart zero = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        zero.setTeamSize(0);
+        zeroDto.setCareers(java.util.List.of(zero));
+        BusinessException zeroEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, zeroDto));
+        assertEquals(400, zeroEx.getCode());
+        assertEquals("error.resume.validation.careerTeamSizeNegative", zeroEx.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+
+        // 未入力（null）は任意項目のまま、1人は下限として通る
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart unset = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        unset.setProjectName("人数未入力の案件");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart solo = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        solo.setProjectName("1人の案件");
+        solo.setTeamSize(1);
+        dto.setCareers(java.util.List.of(unset, solo));
+        doAnswer(invocation -> {
+            Engineer e = invocation.getArgument(0);
+            e.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+        when(baseMapper.confirmForTenant(1L, "default", 99L, null, 0)).thenReturn(1);
+
+        assertEquals(99L, resumeIngestionService.confirm(1L, dto));
+        org.mockito.ArgumentCaptor<com.ses.entity.EngineerCareer> careers =
+                org.mockito.ArgumentCaptor.forClass(com.ses.entity.EngineerCareer.class);
+        verify(engineerCareerService, times(2)).save(careers.capture());
+        assertNull(careers.getAllValues().get(0).getTeamSize());
+        assertEquals(1, careers.getAllValues().get(1).getTeamSize());
+    }
+
+    @Test
     void confirm_ENUM選択肢外の性別や雇用形態や習熟度は項目別の400で止め登録しない() {
         // t_engineer.gender / employment_type、t_engineer_skill.proficiency は ENUM（V1）。
         // 自由文のまま INSERT すると MySQL の ENUM 例外で 500 になる。

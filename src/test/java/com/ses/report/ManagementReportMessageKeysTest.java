@@ -19,7 +19,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** #363: error.managementReport.* が未登録だと汎用文言に化けるため、全keyの4言語登録を固定する。 */
 class ManagementReportMessageKeysTest {
 
-    private static final Pattern KEY_PATTERN = Pattern.compile("error\\.managementReport\\.[A-Za-z0-9]+");
+    // 4段以上のキー（error.managementReport.validation.*）も途中で切らずに拾う。
+    // 段ごとに英数字を要求するので、文末や連結式の末尾の「.」はキーに含まれない。
+    private static final Pattern KEY_PATTERN = Pattern.compile(
+            "error\\.managementReport\\.[A-Za-z0-9]+(?:\\.[A-Za-z0-9]+)*");
 
     @Test
     void コードが投げる全errorKeyが4言語bundleに登録されている() throws IOException {

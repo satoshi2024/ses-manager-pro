@@ -21,7 +21,10 @@ class Issue516AccountTermContractTest {
             "portal.bp.", "error.portal.bp.", "portalAdmin.logs.guide", "error.accounting.bpBankAccountPending",
             // #531/#536 で追加した BP 振込先口座の表示名（銀行口座を指す）
             "approval.requestType.bp_bank_account.", "portalAdmin.logs.action.BANK_REQUEST",
-            "portalAdmin.logs.targetType.BP_BANK_ACCOUNT");
+            "portalAdmin.logs.targetType.BP_BANK_ACCOUNT",
+            // #569/#571 で追加した BP 会社画面の振込先口座（銀行口座タブ・口座追加・口座種別/番号/名義の入力エラー）
+            "bpCompany.bank.", "bpCompany.btn.addBank", "bpCompany.msg.bankRegistered",
+            "bpCompany.tab.bank", "error.bpCompany.bankAccount.");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {

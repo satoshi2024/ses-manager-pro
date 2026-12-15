@@ -514,9 +514,18 @@ class EngineerSelfServiceBrowserMTest {
         assertFalse(expenseList.contains(B_PII_NAME) || expenseList.contains(B_PII_PHONE), "経費一覧に本人BのPIIが現れない");
         assertions.add("desktop: expense作成・一覧反映・B PIIなし");
 
-        // 領収書アップロード（FormData。scan=CLEANで登録される）
+        // 領収書アップロード（FormData。scan=CLEANで登録される）。
+        // 実体検証（先頭シグネチャ＋%%EOF）があるため、headerだけの偽PDFではなく、xrefのoffsetまで
+        // 正しい最小の1ページPDFを送る（\\n はJS文字列側の改行）。
+        String receiptPdf = "%PDF-1.4\\n"
+                + "1 0 obj\\n<< /Type /Catalog /Pages 2 0 R >>\\nendobj\\n"
+                + "2 0 obj\\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\\nendobj\\n"
+                + "3 0 obj\\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\\nendobj\\n"
+                + "xref\\n0 4\\n0000000000 65535 f \\n0000000009 00000 n \\n"
+                + "0000000058 00000 n \\n0000000115 00000 n \\n"
+                + "trailer\\n<< /Size 4 /Root 1 0 R >>\\nstartxref\\n186\\n%%EOF\\n";
         JsonNode receipt = browser.evaluate("(async function(){const t='" + csrf + "';" +
-                "const fd=new FormData();fd.append('file',new Blob(['%PDF-1.4 browser demo receipt'],{type:'application/pdf'}),'receipt.pdf');" +
+                "const fd=new FormData();fd.append('file',new Blob(['" + receiptPdf + "'],{type:'application/pdf'}),'receipt.pdf');" +
                 "const r=await fetch('/api/my/expenses/" + expenseId + "/receipt',{method:'POST',headers:{'X-XSRF-TOKEN':t},body:fd});" +
                 "return await r.text();})()");
         assertTrue(receipt.asText("").contains("\"code\":200"),

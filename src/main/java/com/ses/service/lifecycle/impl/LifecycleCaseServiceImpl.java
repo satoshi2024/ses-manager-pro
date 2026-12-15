@@ -52,9 +52,10 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     /** 同一要員の未終結退社案件をtenant内で1件に限定する一意index（V187）。 */
     static final String ACTIVE_RESIGNATION_UNIQUE_KEY = "uk_lifecycle_case_active_resignation";
 
-    /** 終結した案件の状態。これ以外（DRAFT・ACTIVE・ON_HOLD・想定外の値）は未終結として扱う。 */
     /** t_lifecycle_case.title の列長（V109: VARCHAR(150)） */
     private static final int CASE_TITLE_MAX_LENGTH = 150;
+
+    /** 終結した案件の状態。これ以外（DRAFT・ACTIVE・ON_HOLD・想定外の値）は未終結として扱う。 */
     private static final List<String> TERMINAL_CASE_STATUSES = List.of("COMPLETED", "CANCELLED");
 
     /** 終端のタスク状態。保留でタスク世代を進めない（提出の対象にならない）状態。 */

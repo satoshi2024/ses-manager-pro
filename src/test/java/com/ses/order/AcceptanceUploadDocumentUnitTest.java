@@ -233,6 +233,29 @@ class AcceptanceUploadDocumentUnitTest {
         assertThat(service.uploadDocument(8L, file)).isSameAs(locked);
     }
 
+    @Test
+    @DisplayName("末尾に付加データがあるスマホのJPEGは登録できる（#595。完全デコード＋末尾一致は課さない）")
+    void uploadAcceptsJpegWithTrailingData() throws Exception {
+        Acceptance locked = accepted(9L);
+        when(acceptanceMapper.selectByIdForUpdate(9L)).thenReturn(locked);
+        when(acceptanceMapper.selectById(9L)).thenReturn(locked);
+        when(contractMapper.selectById(10L)).thenReturn(contract(10L));
+        Document doc = new Document();
+        doc.setId(60L);
+        doc.setStatus("CONFIRMED");
+        when(documentService.registerReceived(any(), any())).thenReturn(doc);
+        when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(
+                new java.awt.image.BufferedImage(4, 3, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                "jpeg", out);
+        // Motion Photo 等のように JPEG の終端（FFD9）の後ろへ別データが続く形。
+        out.write("....ftypmp42-motion-photo-trailer".getBytes(StandardCharsets.US_ASCII));
+        MockMultipartFile file = new MockMultipartFile("file", "photo.jpg", "image/jpeg", out.toByteArray());
+        assertThat(service.uploadDocument(9L, file)).isSameAs(locked);
+    }
+
     private static Acceptance accepted(Long id) {
         Acceptance a = new Acceptance();
         a.setId(id);

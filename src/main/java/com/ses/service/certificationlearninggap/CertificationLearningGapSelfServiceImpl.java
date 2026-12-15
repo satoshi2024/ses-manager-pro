@@ -201,10 +201,12 @@ public class CertificationLearningGapSelfServiceImpl implements CertificationLea
     }
 
     /**
-     * 拡張子・Content-Type・実体（magic/構造）の組を検証する（#586）。
+     * 拡張子・Content-Type・実体の組を検証する（#586）。
      * 拡張子とMIMEだけではHTML等を .pdf に改名して宣言MIMEを偽る偽装を通してしまうため、
-     * 検収書（#595）と同じく FileKind の実体検証まで行う。pdfはCONTRACT_PDF、画像はPHOTOの
-     * 規則を借りる（汎用upload経路を広げないため新しいFileKindは増やさない）。
+     * 領収書（#474）・検収書（#595）と同じく証憑専用の {@code FileKind.isEvidenceContentAllowed}
+     * （先頭シグネチャ＋PDFの%%EOF有無＋画像headerの寸法）まで行う。PHOTO等の完全デコード＋
+     * 末尾一致は、末尾に付加データを持つスマホ撮影の証憑まで拒否するため借りない
+     * （汎用upload経路を広げないため新しいFileKindも増やさない）。
      */
     private void validateEvidenceFileType(String originalName, String contentType, byte[] content) {
         String name = originalName.trim();
@@ -213,10 +215,8 @@ public class CertificationLearningGapSelfServiceImpl implements CertificationLea
         String expected = EVIDENCE_CONTENT_TYPES.get(extension);
         String actual = contentType == null ? ""
                 : contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
-        com.ses.common.enums.FileKind kind = "pdf".equals(extension)
-                ? com.ses.common.enums.FileKind.CONTRACT_PDF
-                : com.ses.common.enums.FileKind.PHOTO;
-        if (expected == null || !expected.equals(actual) || !kind.isMagicBytesAllowed(extension, content)) {
+        if (expected == null || !expected.equals(actual)
+                || !com.ses.common.enums.FileKind.isEvidenceContentAllowed(extension, content)) {
             throw BusinessException.of(400, "error.file.extensionInvalid",
                     com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
         }

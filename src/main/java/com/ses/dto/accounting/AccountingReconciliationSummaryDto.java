@@ -41,10 +41,13 @@ public class AccountingReconciliationSummaryDto {
         private BigDecimal externalAmount;
         private String status; // MATCHED / INTERNAL_ONLY / EXTERNAL_ONLY / AMOUNT_MISMATCH / IGNORED
         private String discrepancyReason;
-        /** discrepancyReason の表示名キー（#603）。画面はこれで翻訳し、原文は互換のため残す。 */
+        /**
+         * discrepancyReason の表示名キー（#603）。画面はこれで翻訳し、原文は互換のため残す。
+         * 差異を作る側が原文と一緒に設定する（日本語文言の一致で後から決めない）。
+         */
         private String discrepancyReasonKey;
         private java.util.List<String> discrepancyReasonArgs;
-        /** partnerName が固定文言（外部サービス等）の場合の表示名キー。実名の場合は null。 */
+        /** partnerName が固定文言（外部サービス等）の場合の表示名キー。差異を作る側が設定し、実名の場合は null。 */
         private String partnerNameKey;
         private java.util.List<String> partnerNameArgs;
         private String ignoreReason;

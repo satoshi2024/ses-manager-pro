@@ -271,8 +271,11 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
 
     /**
      * 検収書の形式をサーバ側で検証する（#595）。画面のacceptだけに頼らず、
-     * 拡張子・Content-Type・実体（magic/構造）の組が pdf/png/jpg/jpeg のいずれかと一致するものだけを通す。
+     * 拡張子・Content-Type・実体の組が pdf/png/jpg/jpeg のいずれかと一致するものだけを通す。
      * 一度登録すると差し替えできないため、非対応形式を登録確定させないことが重要である。
+     * 実体は領収書（#474）・資格証憑（#586）と同じ証憑専用の {@code FileKind.isEvidenceContentAllowed}
+     * （先頭シグネチャ＋PDFの%%EOF有無＋画像headerの寸法）で見る。PHOTO等の完全デコード＋末尾一致は、
+     * 末尾に付加データを持つスマホ撮影や末尾に余分なバイトがあるPDFまで拒否するため借りない。
      */
     private void validateDocumentFileType(String originalName, String contentType, byte[] bytes) {
         String name = originalName == null ? "" : originalName.trim();
@@ -282,13 +285,13 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
             throw BusinessException.of(400, "error.file.extensionInvalid",
                     com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
         }
-        // FileKindの検証は拡張子ごとに組・実体を見る。pdfはCONTRACT_PDF、画像はPHOTOの規則を借りる
-        // （汎用upload経路を広げないため新しいFileKindは増やさない）。
+        // Content-Typeの組はFileKindの拡張子ごとの規則で見る（pdfはCONTRACT_PDF、画像はPHOTO。
+        // 汎用upload経路を広げないため新しいFileKindは増やさない）。実体だけ証憑専用の検証を使う。
         com.ses.common.enums.FileKind kind = "pdf".equals(extension)
                 ? com.ses.common.enums.FileKind.CONTRACT_PDF
                 : com.ses.common.enums.FileKind.PHOTO;
         if (!kind.isContentTypeAllowed(extension, contentType)
-                || !kind.isMagicBytesAllowed(extension, bytes)) {
+                || !com.ses.common.enums.FileKind.isEvidenceContentAllowed(extension, bytes)) {
             throw BusinessException.of(400, "error.file.extensionInvalid",
                     com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
         }

@@ -577,7 +577,7 @@
                     <div class="row g-2 mb-2">
                         <div class="col-5"><label class="small text-muted">${SES.escapeHtml(fieldLabel('clientIndustry'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry" maxlength="100" value="${SES.escapeHtml(career.clientIndustry || '')}"></div>
                         <div class="col-4"><label class="small text-muted">${SES.escapeHtml(fieldLabel('role'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" maxlength="100" value="${SES.escapeHtml(career.role || '')}"></div>
-                        <div class="col-3"><label class="small text-muted">${SES.escapeHtml(fieldLabel('teamSize'))}</label><input type="number" min="0" class="form-control form-control-sm bg-dark border-secondary text-light career-team" value="${career.teamSize || ''}"></div>
+                        <div class="col-3"><label class="small text-muted">${SES.escapeHtml(fieldLabel('teamSize'))}</label><input type="number" min="1" class="form-control form-control-sm bg-dark border-secondary text-light career-team" value="${career.teamSize || ''}"></div>
                     </div>
                     <div class="mb-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('techStack'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" maxlength="500" value="${SES.escapeHtml(career.techStack || '')}"></div>
                     <div class="mb-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('description'))}</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(career.description || '')}</textarea></div>
@@ -778,13 +778,13 @@
                     firstInvalid.trigger('focus');
                     return;
                 }
-                // 経験年数・希望単価・人数の min="0" 等を確定前に確かめる（負の値のまま登録しない。#547）
+                // 経験年数・希望単価の min="0" と人数の min="1" 等を確定前に確かめる（#547・#511）
                 const $badNumber = $('#rv-experienceYears, #rv-expectedUnitPrice, .skill-years, .career-team').filter(function () {
                     return this.validity && !this.validity.valid;
                 });
                 if ($badNumber.length > 0) {
                     $badNumber.addClass('border-danger').one('input', function () { $(this).removeClass('border-danger'); });
-                    Toast.error(t('resumeIngestion.js.numberInvalid', '経験年数・希望単価・人数は0以上の整数で入力してください。'));
+                    Toast.error(t('resumeIngestion.js.numberInvalid', '経験年数・希望単価は0以上、人数は1以上の整数で入力してください。'));
                     $badNumber.first()[0].reportValidity();
                     return;
                 }

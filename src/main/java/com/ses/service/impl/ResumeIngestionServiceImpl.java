@@ -931,7 +931,9 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     }
 
     /**
-     * 経験年数・希望単価・スキルの経験年数・経歴の人数は 0 以上だけを受け付ける（#547）。
+     * 経験年数・希望単価・スキルの経験年数は 0 以上だけを受け付ける（#547）。
+     * 経歴の人数は経歴APIの {@code @Min(1)}（#511）・変更申請と揃えて 1 以上とし、
+     * 未入力（null）は従来どおりそのまま保存する。
      * 希望単価は t_engineer.expected_unit_price（DECIMAL(10,0)）に収まる整数であることも確かめる。
      */
     private static void assertReviewedNumbers(ReviewedResumeDto dto) {
@@ -958,7 +960,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         }
         if (dto.getCareers() != null) {
             for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
-                if (cp != null && cp.getTeamSize() != null && cp.getTeamSize() < 0) {
+                if (cp != null && cp.getTeamSize() != null && cp.getTeamSize() < 1) {
                     throw BusinessException.of("error.resume.validation.careerTeamSizeNegative");
                 }
             }

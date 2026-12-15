@@ -301,9 +301,11 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     }
 
     /**
-     * 拡張子・Content-Type・実体（magic/構造）の組を検証する（#474）。
+     * 拡張子・Content-Type・実体の組を検証する（#474）。
      * 資格証憑（#586）・検収書（#595）と同型のため、改名＋宣言MIME偽装も実体検証で400で拒否する。
-     * pdfはCONTRACT_PDF、画像はPHOTOの規則を借りる。
+     * 実体は証憑専用の {@code FileKind.isEvidenceContentAllowed}（先頭シグネチャ＋PDFの%%EOF有無＋
+     * 画像headerの寸法）で見る。PHOTO等の完全デコード＋末尾一致を課すと、末尾に付加データを持つ
+     * スマホの領収書写真や末尾に余分なバイトがあるPDFまで拒否してしまうため、そちらは借りない。
      */
     private void validateReceiptFileType(String originalName, String contentType, byte[] bytes) {
         String name = originalName.trim();
@@ -311,10 +313,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
         String expected = RECEIPT_CONTENT_TYPES.get(extension);
         String actual = contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
-        com.ses.common.enums.FileKind kind = "pdf".equals(extension)
-                ? com.ses.common.enums.FileKind.CONTRACT_PDF
-                : com.ses.common.enums.FileKind.PHOTO;
-        if (expected == null || !expected.equals(actual) || !kind.isMagicBytesAllowed(extension, bytes)) {
+        if (expected == null || !expected.equals(actual)
+                || !com.ses.common.enums.FileKind.isEvidenceContentAllowed(extension, bytes)) {
             throw BusinessException.of(400, "error.file.extensionInvalid",
                     com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
         }

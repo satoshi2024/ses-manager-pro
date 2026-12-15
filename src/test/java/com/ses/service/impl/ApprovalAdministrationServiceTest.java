@@ -56,7 +56,6 @@ class ApprovalAdministrationServiceTest {
     @Autowired SysUserMapper userMapper;
     @Autowired PermissionGroupMapper permissionGroupMapper;
     @Autowired com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
-    @Autowired com.ses.mapper.ApprovalResponsibilityMapper responsibilityMapper;
 
     private Long applicantId;
     private Long approver1Id;
@@ -317,23 +316,50 @@ class ApprovalAdministrationServiceTest {
     }
 
     @Test
-    void 他tenantの組織は責任者登録で404になり一覧でも組織名を出さない() {
-        com.ses.entity.OrganizationUnit other = com.ses.entity.OrganizationUnit.builder()
-                .tenantId(999L).code("QA-OTHER-" + System.nanoTime()).name("他tenant営業部")
+    void 数値でないtenantでもtenant_idを持つ組織で責任者とルートを保存でき組織名も出る() {
+        // 組織はtenantに依存しない（V195・計画 §2.6）。m_organization_unit.tenant_id は
+        // nullable BIGINT の将来列で、文字列tenantを数値へ変換して照合してはいけない。
+        // 変換していた頃は "default" 以外の非数値tenantで、tenant_id を持つ組織が
+        // すべて名前なし・保存時404になっていた（PR #614 review）。
+        String tenant = "acme-" + System.nanoTime();
+        AccountingTenantContextHolder.setTenantId(tenant);
+        SysUser tenantUser = SysUser.builder().tenantId(tenant)
+                .username("a2-acme-" + System.nanoTime()).password("x")
+                .realName("非数値tenant管理者").role("管理者").status(1).build();
+        userMapper.insert(tenantUser);
+        com.ses.entity.OrganizationUnit organization = com.ses.entity.OrganizationUnit.builder()
+                .tenantId(999L).code("QA-ACME-" + System.nanoTime()).name("非数値tenant営業部")
                 .type("部").validFrom(LocalDate.now().minusDays(1)).status("有効").version(0).build();
-        organizationUnitMapper.insert(other);
-        assertBusinessFailure(() -> administrationService.createResponsibility(
-                        new ApprovalResponsibilitySaveRequest("ORGANIZATION_MANAGER", other.getId(), approver1Id,
-                                LocalDate.now(), null), applicantId),
-                404, "error.approval.organizationNotFound");
-        // 既存行が他tenant組織を指していても名称は解決しない
-        com.ses.entity.ApprovalResponsibility row = com.ses.entity.ApprovalResponsibility.builder()
-                .tenantId("default").responsibilityType("ORGANIZATION_MANAGER").organizationId(other.getId())
-                .userId(approver1Id).validFrom(LocalDate.now()).activeFlag(1).createdBy(applicantId).build();
-        responsibilityMapper.insert(row);
+        organizationUnitMapper.insert(organization);
+
+        ApprovalResponsibilityView created = administrationService.createResponsibility(
+                new ApprovalResponsibilitySaveRequest("ORGANIZATION_MANAGER", organization.getId(),
+                        tenantUser.getId(), LocalDate.now(), null), tenantUser.getId());
+        assertEquals("非数値tenant営業部", created.organizationName());
         assertTrue(administrationService.listResponsibilities(LocalDate.now()).stream()
-                .filter(r -> r.id().equals(row.getId()))
-                .allMatch(r -> r.organizationName() == null));
+                .anyMatch(row -> row.id().equals(created.id())
+                        && "非数値tenant営業部".equals(row.organizationName())));
+
+        ApprovalRouteView route = administrationService.createRouteVersion(
+                new ApprovalRouteSaveRequest(null, "contract.activate", organization.getId(),
+                        null, null, LocalDate.now(), null,
+                        List.of(new ApprovalRouteStepRequest(1, 1, "USER",
+                                String.valueOf(tenantUser.getId()), null))),
+                tenantUser.getId());
+        assertEquals(organization.getId(), route.organizationId());
+
+        // tenantで絞らなくても、存在しない組織の404はルート・責任者とも残る
+        assertBusinessFailure(() -> administrationService.createRouteVersion(
+                        new ApprovalRouteSaveRequest(null, "contract.activate", 999999999L,
+                                null, null, LocalDate.now(), null,
+                                List.of(new ApprovalRouteStepRequest(1, 1, "USER",
+                                        String.valueOf(tenantUser.getId()), null))),
+                        tenantUser.getId()),
+                404, "error.approval.organizationNotFound");
+        assertBusinessFailure(() -> administrationService.createResponsibility(
+                        new ApprovalResponsibilitySaveRequest("ORGANIZATION_MANAGER", 999999999L,
+                                tenantUser.getId(), LocalDate.now(), null), tenantUser.getId()),
+                404, "error.approval.organizationNotFound");
     }
 
     @Test
