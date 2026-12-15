@@ -24,6 +24,10 @@ public class AccountingReconciliationSummaryDto {
     private int ignoredCount;
     private boolean readyForClosing;
     private boolean externalFetchFailed;
+    /** freee有効だが会計接続（認証トークン）が無い（#650。締め不可の理由を接続不足として示す）。 */
+    private boolean externalConnectionMissing;
+    /** freee無効構成のため外部照合そのものが対象外（#650。締めを妨げない）。 */
+    private boolean reconciliationSkipped;
     private List<ReconciliationItemDto> items;
 
     @Data

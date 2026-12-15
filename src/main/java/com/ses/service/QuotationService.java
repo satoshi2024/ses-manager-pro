@@ -1,6 +1,7 @@
 package com.ses.service;
 
 import com.baomidou.mybatisplus.spring.service.IService;
+import com.ses.common.exception.BusinessException;
 import com.ses.entity.Contract;
 import com.ses.entity.Quotation;
 
@@ -25,6 +26,18 @@ public interface QuotationService extends IService<Quotation> {
 
     /** 備考追記（行ロック内で最新値へ追加。終端状態でも許可）。 */
     void appendRemark(Long id, String additional);
+
+    /**
+     * 有効期限切れの見積の提出・受注を拒否する（#634）。失注は期限切れでも許可する。
+     * 状態遷移の実体（changeStatus）と承認申請の入口（adapter snapshot）の両方で同じ判定を使う。
+     */
+    static void assertNotExpired(Quotation quotation, String newStatus) {
+        if (quotation != null && ("提出済".equals(newStatus) || "受注".equals(newStatus))
+                && quotation.getValidUntil() != null
+                && quotation.getValidUntil().isBefore(LocalDate.now())) {
+            throw BusinessException.of(409, "error.quotation.expired");
+        }
+    }
 
     /** 受注した見積から契約ドラフトを生成する（冪等・要員必須）。 */
     Contract createDraftFromQuotation(Long quotationId);

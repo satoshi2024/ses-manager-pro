@@ -70,4 +70,23 @@ public interface EngineerSalesMapper extends BaseMapper<EngineerSales> {
         GROUP BY es.sales_user_id
         """)
     List<SalesUserAssignCountDto> countActivePrimaryGroupBySalesUser();
+
+    /** 営業ユーザー別の現任主担当要員数（scope内の要員だけ。#625）。空集合は0件。 */
+    @Select("""
+        <script>
+        SELECT es.sales_user_id AS salesUserId, COUNT(*) AS engineerCount
+        FROM t_engineer_sales es
+        JOIN t_engineer e ON es.engineer_id = e.id AND e.deleted_flag = 0
+        WHERE es.deleted_flag = 0 AND es.released_at IS NULL AND es.primary_flag = 1
+          <choose>
+            <when test="engineerIds != null and engineerIds.size() > 0">
+              AND es.engineer_id IN <foreach collection="engineerIds" item="eid" open="(" separator="," close=")">#{eid}</foreach>
+            </when>
+            <otherwise>AND 1 = 0</otherwise>
+          </choose>
+        GROUP BY es.sales_user_id
+        </script>
+        """)
+    List<SalesUserAssignCountDto> countActivePrimaryGroupBySalesUserScoped(
+            @Param("engineerIds") List<Long> engineerIds);
 }

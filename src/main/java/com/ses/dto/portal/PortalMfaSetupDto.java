@@ -12,5 +12,6 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class PortalMfaSetupDto {
     private String secret;
-    private String otpauthUri;
+    /** otpauth URIをserverで描いたQRのSVG（#655。URI文字列そのものは返さず、社内MFAと揃える） */
+    private String qrSvg;
 }

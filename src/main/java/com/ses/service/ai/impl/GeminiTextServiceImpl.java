@@ -50,8 +50,15 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
         return "gemini";
     }
 
+    /**
+     * {@code ai.model} 未指定時の既定モデル（#661）。gemini-1.5-flash は提供終了で使えず、
+     * gemini-2.5-flash も新規利用者には404だったため、実keyで利用確認できたモデルにする。
+     * モデルの提供状況は変わるため、運用では {@code ai.model} の明示を推奨する。
+     */
+    static final String DEFAULT_MODEL = "gemini-3.5-flash";
+
     private static final String DEFAULT_API_URL =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent";
+            "https://generativelanguage.googleapis.com/v1beta/models/" + DEFAULT_MODEL + ":generateContent";
 
     /**
      * Gemini APIの許可ホスト（完全一致allowlist）。
@@ -345,7 +352,7 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
 
     private CopilotConfigSnapshot captureCopilotConfig(AiConfig config, boolean testFixture) {
         String model = config == null || config.getModel() == null || config.getModel().isBlank()
-                ? "gemini-1.5-flash" : config.getModel();
+                ? DEFAULT_MODEL : config.getModel();
         String endpoint = config == null ? "" : config.getApiUrl();
         int tokens = config == null ? 0 : Math.max(0, config.getMaxTokens());
         String promptVersion = CopilotSummaryPromptTemplate.VERSION + "-gemini-json-v1";
@@ -444,7 +451,7 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
             // apiUrlにモデルが含まれていない場合、modelを付加する
             String base = aiConfig.getApiUrl().stripTrailing();
             apiUrl = base.contains(":generateContent") ? base
-                    : base + "/" + (model != null && !model.isBlank() ? model : "gemini-1.5-flash") + ":generateContent";
+                    : base + "/" + (model != null && !model.isBlank() ? model : DEFAULT_MODEL) + ":generateContent";
         } else {
             apiUrl = model != null && !model.isBlank()
                     ? "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
@@ -488,10 +495,14 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
             // provider 応答本文・例外メッセージは一切出さない（REV-B2.2-P2-002）。
             // responseSha256 は機微応答の安定指紋になるため記録しない。
             int providerStatus = e.getStatusCode().value();
-            log.error("Gemini API クライアントエラー: status={} category={} responseBytes={}",
-                    providerStatus, "CLIENT_ERROR",
+            // #661 管理者が原因を分かるよう、statusとモデル名（秘密値ではない）だけを残し、
+            // 利用者向け文言もモデル不可・認証・上限で分ける。本文・keyは出さない。
+            String effectiveModel = model != null && !model.isBlank() ? model : DEFAULT_MODEL;
+            log.error("Gemini API クライアントエラー: status={} category={} model={} responseBytes={}",
+                    providerStatus, "CLIENT_ERROR", safeModelId(effectiveModel),
                     responseByteLength(e.getResponseBodyAsString()));
-            throw BusinessException.of(clientErrorStatus(providerStatus), "error.ai.clientError");
+            throw BusinessException.of(clientErrorStatus(providerStatus),
+                    clientErrorMessageKey(providerStatus), safeModelId(effectiveModel));
         } catch (HttpServerErrorException e) {
             log.error("Gemini API サーバーエラー: status={} category={} responseBytes={}",
                     e.getStatusCode().value(), "SERVER_ERROR",
@@ -537,6 +548,25 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
      */
     static int clientErrorStatus(int providerStatus) {
         return providerStatus == 429 ? 429 : 502;
+    }
+
+    /**
+     * provider 4xx の利用者向け文言キー（#661）。404はモデル名の誤り・提供終了が典型で、
+     * 「クライアントエラー」だけでは管理者が直す場所（{@code ai.model}）が分からない。
+     * 応答本文は使わないため、分類はstatusだけに依る。
+     */
+    static String clientErrorMessageKey(int providerStatus) {
+        return switch (providerStatus) {
+            case 404 -> "error.ai.modelUnavailable";
+            case 401, 403 -> "error.ai.authError";
+            case 429 -> "error.ai.quota";
+            default -> "error.ai.clientError";
+        };
+    }
+
+    /** ログ・文言へ出してよいモデル名。想定外の文字を含む設定値は出さない。 */
+    static String safeModelId(String model) {
+        return model != null && model.strip().matches("[A-Za-z0-9._:/-]{1,128}") ? model.strip() : "-";
     }
 
     /** 応答本文はログに出さず、長さのみ返す。 */

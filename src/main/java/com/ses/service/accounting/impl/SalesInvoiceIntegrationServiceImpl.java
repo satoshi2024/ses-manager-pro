@@ -248,9 +248,12 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
         List<MappingCheck> checks = requiredMappings(invoice).stream()
                 .map(required -> mappingService.inspect(connectionId, required[0], required[1]))
                 .toList();
+        // 送信ガードと同じ状態判定をプレビューでも行い、未送付等は理由付きで送信不可にする（#647）。
+        List<String> blockers = invoice.getStatus() != null && SENDABLE_STATUSES.contains(invoice.getStatus())
+                ? List.of() : List.of("error.accounting.invoiceNotSendable");
         return AccountingSendPreviewDto.of("SALES", buildSyncCanonical(invoice, connectionId), checks,
                 conn != null && "CONNECTED".equals(conn.getStatus()),
-                legalEntityResolver.check(conn, legalEntityResolver.ofInvoice(invoice)));
+                legalEntityResolver.check(conn, legalEntityResolver.ofInvoice(invoice)), blockers);
     }
 
     /** 送信ジョブへ保存する標準DTO。照合済みマッピングの外部ID（取引先・勘定科目・税区分）を反映する。 */

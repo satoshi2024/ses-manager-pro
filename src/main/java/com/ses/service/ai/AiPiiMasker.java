@@ -150,6 +150,21 @@ public final class AiPiiMasker {
         return text.replaceAll("\\[TASK:[^\\]]*]", "[TASK:REDACTED]");
     }
 
+    /**
+     * 自由文中の連絡先（mail・電話・〒付き郵便番号）を伏せ字にする（#657）。
+     * 検出は最終gateと同じpatternを使い、誤検出は伏せる側に倒す。
+     * 氏名・会社名はallow-list（{@link #mask}）で落とすのが正本であり、ここでは扱わない。
+     * 原文の解析が目的の取込用途には適用しない（用途ごとの明示許可で分ける）。
+     */
+    public static String maskContacts(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return raw;
+        }
+        String text = EMAIL.matcher(raw).replaceAll("[MASKED]");
+        text = POSTAL_CODE.matcher(text).replaceAll("[MASKED]");
+        return PHONE.matcher(text).replaceAll("[MASKED]");
+    }
+
     public static String stripHtml(String raw) {
         if (raw == null) {
             return "";

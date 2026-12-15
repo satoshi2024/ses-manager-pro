@@ -7,6 +7,7 @@ import com.ses.entity.SalesOrder;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -20,6 +21,14 @@ public interface SalesOrderMapper extends BaseMapper<SalesOrder> {
 
     @Select("SELECT MAX(order_no) FROM t_sales_order WHERE order_no LIKE CONCAT(#{prefix}, '%')")
     String selectMaxOrderNo(@Param("prefix") String prefix);
+
+    /**
+     * 論理削除済み注文の見積紐付けを外す（#632）。uk_sales_order_quotation は削除済み行も数えるため、
+     * 同じ見積で注文を作り直す直前に、削除済み行だけ quotation_id を NULL 化して UNIQUE を空ける。
+     * 有効な注文（deleted_flag = 0）には触れない。呼出元は見積行ロック内で呼ぶこと。
+     */
+    @Update("UPDATE t_sales_order SET quotation_id = NULL WHERE quotation_id = #{quotationId} AND deleted_flag <> 0")
+    int clearQuotationIdOfDeletedOrders(@Param("quotationId") Long quotationId);
 
     /** 承認最終適用・状態遷移の対象行をロックして取得する。 */
     @Select("SELECT * FROM t_sales_order WHERE id = #{id} AND deleted_flag = 0 FOR UPDATE")

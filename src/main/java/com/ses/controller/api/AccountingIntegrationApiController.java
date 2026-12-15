@@ -69,6 +69,43 @@ public class AccountingIntegrationApiController {
     private final com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
     private final com.ses.mapper.InvoiceMapper invoiceMapper;
 
+    /** 明示原価センタ・実績→契約の確認（#638）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CostCenterMapper costCenterMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.WorkRecordMapper workRecordMapper;
+
+    /** 許可組織の明示原価センタID。会計側の組織導出で優先される明示指定だけを信頼する。 */
+    private java.util.Set<Long> allowedCostCenterIds(java.util.Set<Long> allowedOrgIds) {
+        if (costCenterMapper == null || allowedOrgIds == null || allowedOrgIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return costCenterMapper.selectList(new LambdaQueryWrapper<com.ses.entity.CostCenter>()
+                        .in(com.ses.entity.CostCenter::getOrganizationId, allowedOrgIds))
+                .stream().map(com.ses.entity.CostCenter::getId)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    /**
+     * scope中のマッピング表示可否（#638）。顧客マッピングは業務母集団の顧客だけ、
+     * 勘定科目・税区分のような会社共通の設定は残し、BP会社・部門・原価センタなど
+     * 業務母集団へ帰属させられない種別は出さない。
+     */
+    private boolean mappingVisibleInScope(ExternalMapping mapping, java.util.Set<Long> allowedCustomerIds) {
+        String type = mapping.getObjectType();
+        if ("CUSTOMER_PARTNER".equals(type)) {
+            Long customerId = mapping.getInternalId();
+            if (customerId == null && mapping.getInternalCode() != null) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("^CUST-(\\d+)$")
+                        .matcher(mapping.getInternalCode().trim());
+                customerId = m.matches() ? Long.valueOf(m.group(1)) : null;
+            }
+            return customerId != null && allowedCustomerIds.contains(customerId);
+        }
+        return type != null && (type.startsWith("ACCOUNT_") || type.startsWith("TAX_"));
+    }
+
     /** SecurityContext からユーザーIDを取得する (fail-closed)。 */
     private Long resolveActorId() {
         Long userId = SecurityUtils.currentUserId();
@@ -184,6 +221,13 @@ public class AccountingIntegrationApiController {
             }
         }
         List<ExternalMapping> list = mappingService.listByConnectionsScoped(connectionId, objectType, allowedConnectionIds);
+        if (allowedOrgIds != null) {
+            // 接続（法人）で絞るだけでは全顧客のコードと会社名が返る（#638）。
+            java.util.Set<Long> allowedCustomerIds =
+                    organizationScopeService.allowedCustomerIds(java.time.LocalDate.now());
+            list = list.stream()
+                    .filter(m -> mappingVisibleInScope(m, allowedCustomerIds)).toList();
+        }
         return ApiResult.success(list);
     }
 
@@ -360,6 +404,12 @@ public class AccountingIntegrationApiController {
         if (invoice == null) {
             return ApiResult.error(404, "請求書が見つかりません");
         }
+        // 担当営業の所属へのフォールバックだけで入った請求書は業務母集団で判定する（#638）。
+        if (allowedOrgIds != null
+                && !organizationScopeService.allowedInvoiceIds(java.time.LocalDate.now()).contains(invoice.getId())
+                && !allowedCostCenterIds(allowedOrgIds).contains(invoice.getCostCenterId())) {
+            return ApiResult.error(404, "請求書が見つかりません");
+        }
         return ApiResult.success(salesIntegrationService.previewSalesSync(invoice.getId()));
     }
 
@@ -372,6 +422,14 @@ public class AccountingIntegrationApiController {
                 : bpPaymentMapper.selectByIdForTenant(bpPaymentId, AccountingTenantContextHolder.requireTenantContext());
         if (bp == null) {
             return ApiResult.error(404, "BP支払レコードが見つかりません");
+        }
+        if (allowedOrgIds != null && !allowedCostCenterIds(allowedOrgIds).contains(bp.getCostCenterId())) {
+            com.ses.entity.WorkRecord workRecord = workRecordMapper == null || bp.getWorkRecordId() == null
+                    ? null : workRecordMapper.selectById(bp.getWorkRecordId());
+            if (workRecord == null || !organizationScopeService
+                    .allowedContractIds(java.time.LocalDate.now()).contains(workRecord.getContractId())) {
+                return ApiResult.error(404, "BP支払レコードが見つかりません");
+            }
         }
         return ApiResult.success(purchaseIntegrationService.previewBpPurchaseSync(bp.getId()));
     }

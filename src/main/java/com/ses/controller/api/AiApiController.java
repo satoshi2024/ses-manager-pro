@@ -30,7 +30,7 @@ public class AiApiController {
     @PostMapping("/match/engineer-to-projects")
     public ApiResult<List<MatchResultDto>> matchEngineerToProjects(@RequestBody java.util.Map<String, Long> payload) {
         Long engineerId = payload.get("engineerId");
-        CopilotExecutionContext context = endpointBoundary.createContext();
+        CopilotExecutionContext context = endpointBoundary.createContext(com.ses.service.ai.AiGatewayRequest.USE_MATCHING);
         endpointBoundary.assertEngineer(engineerId, context);
         List<MatchResultDto> results = aiMatchingService.findMatchingProjects(engineerId, context);
         record(results, engineerId, null, context);
@@ -39,7 +39,7 @@ public class AiApiController {
 
     @GetMapping("/matching/project/{projectId}")
     public ApiResult<List<MatchResultDto>> findMatchingEngineers(@PathVariable Long projectId) {
-        CopilotExecutionContext context = endpointBoundary.createContext();
+        CopilotExecutionContext context = endpointBoundary.createContext(com.ses.service.ai.AiGatewayRequest.USE_MATCHING);
         endpointBoundary.assertProject(projectId, context);
         List<MatchResultDto> results = aiMatchingService.findMatchingEngineers(projectId, context);
         record(results, null, projectId, context);

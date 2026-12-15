@@ -36,10 +36,24 @@ public class CopilotFeatureGate {
      * management-copilot専用flagは要求せず、ai.enabledとproduction provider境界だけを見る。
      */
     public void assertLegacyEndpointAllowed() {
+        assertLegacyEndpointAllowed(null);
+    }
+
+    /**
+     * 用途を特定したlegacy入口gate（#657）。最終gate（AiExecutionGatewayImpl）と同じ
+     * {@link com.ses.service.ai.AiOrdinaryExternalSendPolicy} で判定し、通常機能の明示許可が
+     * そろった用途だけ非local providerを通す。用途不明（null）・取込用途・許可不足は従来どおり
+     * NF08のproduction境界で拒否する（NF08の承認設定でlegacyは開かない）。
+     */
+    public void assertLegacyEndpointAllowed(String useCase) {
         if (!aiConfig.isEnabled()) {
             throw new BusinessException(503, "AI機能は現在無効化されています。");
         }
-        // legacy用途は外部送信の承認用途に含められないため、非local providerはここで拒否される。
+        if (useCase != null
+                && com.ses.service.ai.AiOrdinaryExternalSendPolicy.MASKED_USE_CASES.contains(useCase)
+                && com.ses.service.ai.AiOrdinaryExternalSendPolicy.permits(aiConfig, useCase)) {
+            return;
+        }
         productionApprovalGate.assertProviderAllowed(aiConfig.getProvider(),
                 AiProductionApprovalGate.PURPOSE_LEGACY_ENDPOINT);
     }

@@ -3,6 +3,7 @@ package com.ses.controller.api;
 import com.ses.common.result.ApiResult;
 import com.ses.common.util.SecurityUtils;
 import com.ses.dto.approval.ApprovalActionRequest;
+import com.ses.dto.approval.ApprovalActionResult;
 import com.ses.dto.approval.ApprovalRequestCreateRequest;
 import com.ses.dto.approval.ApprovalRequestListResponse;
 import com.ses.dto.approval.ApprovalRequestView;
@@ -92,9 +93,11 @@ public class ApprovalApiController {
     }
 
     @PostMapping("/{id}/approve")
-    public ApiResult<Void> approve(@PathVariable Long id, @RequestBody(required = false) ApprovalActionRequest body) {
-        approvalEngineService.approve(id, SecurityUtils.currentUserId(), comment(body));
-        return ApiResult.success(null);
+    public ApiResult<ApprovalActionResult> approve(@PathVariable Long id, @RequestBody(required = false) ApprovalActionRequest body) {
+        // 競合で適用されなかった承認も処理自体は完了するが、成功と区別できるよう
+        // 操作後の状態を返す（#628）。画面は conflict で未適用を明示する。
+        return ApiResult.success(new ApprovalActionResult(
+                approvalEngineService.approve(id, SecurityUtils.currentUserId(), comment(body))));
     }
 
     @PostMapping("/{id}/reject")

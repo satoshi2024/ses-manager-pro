@@ -39,7 +39,7 @@ public class AiProposalController {
         if (request.getEngineerId() == null || request.getProjectId() == null) {
             return ApiResult.error(400, "要員IDと案件IDは必須です");
         }
-        CopilotExecutionContext context = endpointBoundary.createContext();
+        CopilotExecutionContext context = endpointBoundary.createContext(com.ses.service.ai.AiGatewayRequest.USE_PROPOSAL_DRAFT);
         endpointBoundary.assertSameLegalEntity(request.getEngineerId(), request.getProjectId(), context);
         ProposalDraftDto draft = proposalDraftService.generateDraft(
                 request.getEngineerId(), request.getProjectId(), context);

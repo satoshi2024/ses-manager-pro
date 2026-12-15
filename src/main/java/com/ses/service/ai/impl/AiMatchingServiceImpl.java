@@ -15,7 +15,7 @@ import java.util.List;
  * 503で「利用不可」を明示する（#443）。固定IDを返さないfail-closed方針は維持する。
  */
 @Service
-@ConditionalOnExpression("!'gemini'.equalsIgnoreCase('${ai.provider:mock}') && !'rule'.equalsIgnoreCase('${ai.provider:mock}')")
+@ConditionalOnExpression("!'gemini'.equalsIgnoreCase('${ai.provider:mock}') && !'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}') && !'rule'.equalsIgnoreCase('${ai.provider:mock}')")
 public class AiMatchingServiceImpl implements AiMatchingService {
 
     @Override

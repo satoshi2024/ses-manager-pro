@@ -297,11 +297,16 @@ public class GlobalControllerAdvice {
             if ("管理者".equals(role)) {
                 return filterProfileExcludedMenus(menuCacheService.getAllMenuKeys());
             }
+            // コンプライアンスゲートの画面は SecurityConfig で管理者のみに閉じている。
+            // 承認API（HR・マネージャー可）のためにメニュー付与自体は残すが、
+            // 開くと必ず403になるサイドバーの入口は出さない（#637）。
+            java.util.function.Predicate<String> visibleToNonAdmin =
+                    key -> !"compliance-gate".equals(key);
             List<String> roleMenuKeys = menuCacheService.getMenuKeysByRole(role);
             com.ses.service.security.AuthorizationService authorizationService =
                     authorizationServiceProvider.getIfAvailable();
             if (authorizationService == null) {
-                return filterProfileExcludedMenus(roleMenuKeys);
+                return filterProfileExcludedMenus(roleMenuKeys.stream().filter(visibleToNonAdmin).toList());
             }
             return filterProfileExcludedMenus(menuCacheService.getAllMenus().stream()
                     .filter(menu -> roleMenuKeys.contains(menu.getMenuKey()))
@@ -314,6 +319,7 @@ public class GlobalControllerAdvice {
                         return action != null && authorizationService.isAllowed(authentication, action);
                     })
                     .map(com.ses.entity.Menu::getMenuKey)
+                    .filter(visibleToNonAdmin)
                     .toList());
         } catch (Exception e) {
             log.warn("メニュー権限の取得に失敗しました（role={}）", role, e);

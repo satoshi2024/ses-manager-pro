@@ -31,6 +31,11 @@ public class Invoice {
     private Long costCenterId;
     private String status;
     private LocalDate issuedDate;
+    /** 送付済へ遷移した日時。入金でstatusが一部入金/入金済へ変わっても送付の事実を失わないため
+     *  statusと別に保持する（入金削除で未送付/送付済のどちらへ戻すかの正本。#622）。
+     *  未送付へ戻すときNULL化できるようALWAYS。 */
+    @TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private LocalDateTime sentAt;
     private LocalDate paidDate;
     private LocalDate dueDate;
     /** 受領確認日時（顧客portalが一度だけ設定。R2.3） */

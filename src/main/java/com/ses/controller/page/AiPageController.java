@@ -21,9 +21,11 @@ public class AiPageController {
     @GetMapping("/matching")
     public String matching(Model model) {
         model.addAttribute("currentUri", "/ai/matching");
-        // mock/rule、または外部送信無効時はモック応答である旨を画面に明示する（#442）
-        String provider = aiConfig.getProvider() == null ? "mock" : aiConfig.getProvider();
-        boolean mockMode = !"gemini".equalsIgnoreCase(provider) || !aiConfig.isExternalSendEnabled();
+        // #442/#657 実際の動きに合わせる: マッチングが通常機能の外部送信許可
+        // （ai.ordinary-external-send）で外部providerへ送れる場合だけモック表示を消す。
+        // mock/rule・未登録値・許可不足（NF08のexternal-sendだけ有効な場合を含む）は表示を残す。
+        boolean mockMode = !com.ses.service.ai.AiOrdinaryExternalSendPolicy.permits(
+                aiConfig, com.ses.service.ai.AiGatewayRequest.USE_MATCHING);
         model.addAttribute("aiMockMode", mockMode);
         return "ai/matching";
     }

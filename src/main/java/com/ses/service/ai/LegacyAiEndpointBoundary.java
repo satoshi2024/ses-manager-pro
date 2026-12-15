@@ -125,15 +125,25 @@ public class LegacyAiEndpointBoundary {
 
     /** resource無しchat等でもmatch/proposalと同じai.enabled・provider境界を通す。 */
     public void assertEndpointAllowed() {
+        assertEndpointAllowed(null);
+    }
+
+    /** 用途を特定した入口gate（#657）。用途不明の呼出しは外部providerを通さない。 */
+    public void assertEndpointAllowed(String useCase) {
         if (featureGate == null) {
             throw new BusinessException(503, "AI機能は現在無効化されています。");
         }
-        featureGate.assertLegacyEndpointAllowed();
+        featureGate.assertLegacyEndpointAllowed(useCase);
     }
 
     public CopilotExecutionContext createContext() {
+        return createContext(null);
+    }
+
+    /** 用途を特定して入口gateを通し、ExecutionContextを作る（#657）。 */
+    public CopilotExecutionContext createContext(String useCase) {
         // feature gate → tenant/legal entity/scope の順。controllerへgate複製を置かない。
-        assertEndpointAllowed();
+        assertEndpointAllowed(useCase);
         if (contextBinder == null || contextFactory == null) throw denied();
         try {
             return contextBinder.bind(contextFactory.create());

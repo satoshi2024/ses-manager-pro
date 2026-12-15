@@ -49,7 +49,7 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                  WHERE ar2.id = er.approval_request_id
                    AND ar2.tenant_id = #{tenantId}
                    AND ar2.deleted_flag = 0
-                   AND ar2.status IN ('returned', 'conflict')
+                   AND ar2.status IN ('returned', 'conflict', 'rejected', 'withdrawn')
               )
             </if>
           </if>
@@ -96,7 +96,7 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
             AND LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', LOWER(#{engineerName}), '%')
           </if>
           <choose>
-            <when test="status == 'returned' or status == 'conflict'">
+            <when test="status == 'returned' or status == 'conflict' or status == 'rejected' or status == 'withdrawn'">
               AND EXISTS (
                 SELECT 1 FROM t_approval_request ar
                  WHERE ar.id = er.approval_request_id
@@ -112,7 +112,7 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                  WHERE ar.id = er.approval_request_id
                    AND ar.tenant_id = #{tenantId}
                    AND ar.deleted_flag = 0
-                   AND ar.status IN ('returned', 'conflict')
+                   AND ar.status IN ('returned', 'conflict', 'rejected', 'withdrawn')
               )
             </when>
             <when test="status != null and status != ''">

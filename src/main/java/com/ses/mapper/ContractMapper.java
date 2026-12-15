@@ -270,6 +270,39 @@ public interface ContractMapper extends BaseMapper<Contract> {
     long countActiveByEngineerForTenant(@org.apache.ibatis.annotations.Param("engineerId") Long engineerId,
                                         @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
+    /**
+     * 解約済みでも解約日（end_date）がまだ来ていない契約の件数（#630）。
+     * 解約日までの稼動が残るため、要員を Bench へ戻す判定では稼動中と同様に数える。
+     * 開始日前の契約はまだ稼動していないので含めない。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.engineer_id = #{engineerId} "
+            + "AND c.status = '解約' AND c.start_date IS NOT NULL AND c.start_date <= #{today} "
+            + "AND c.end_date IS NOT NULL AND c.end_date >= #{today} "
+            + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} "
+            + "AND c.deleted_flag = 0" + CONTRACT_REFERENCE_OWNERSHIP_C)
+    long countCancelledInPeriodByEngineerForTenant(
+            @org.apache.ibatis.annotations.Param("engineerId") Long engineerId,
+            @org.apache.ibatis.annotations.Param("tenantId") String tenantId,
+            @org.apache.ibatis.annotations.Param("today") LocalDate today);
+
+    /**
+     * 解約日を過ぎた解約契約を持ち、まだ稼動中のままの要員（#630）。
+     * 日次バッチが Bench へ戻す候補を挙げるだけで、提案中・他の稼動契約の有無は
+     * EngineerStatusService.releaseIfIdle が要員ごとに再判定する。
+     */
+    @Select("SELECT DISTINCT c.engineer_id FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 "
+            + "JOIN t_engineer eng ON eng.id = c.engineer_id AND eng.tenant_id IS NOT NULL "
+            + "AND eng.tenant_id = #{tenantId} AND eng.deleted_flag = 0 AND eng.status = '稼動中' "
+            + "WHERE c.status = '解約' AND c.engineer_id IS NOT NULL "
+            + "AND c.end_date IS NOT NULL AND c.end_date < #{today} "
+            + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} "
+            + "AND c.deleted_flag = 0" + CONTRACT_REFERENCE_OWNERSHIP_C + " ORDER BY c.engineer_id")
+    List<Long> selectEngineerIdsWithExpiredCancelledContractForTenant(
+            @org.apache.ibatis.annotations.Param("tenantId") String tenantId,
+            @org.apache.ibatis.annotations.Param("today") LocalDate today);
+
     /** 自動更新候補を契約・顧客ownershipで限定する。 */
     @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
             + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.tenant_id IS NOT NULL "
@@ -798,6 +831,8 @@ public interface ContractMapper extends BaseMapper<Contract> {
           AND (c.sales_user_id IS NULL OR EXISTS (SELECT 1 FROM sys_user su WHERE su.id = c.sales_user_id
                       AND su.tenant_id IS NOT NULL AND su.tenant_id = #{tenantId} AND su.deleted_flag = 0))
           AND c.customer_id = #{customerId}
+          <!-- 社内で確定する前の「準備中」は公開しない（#653。見積・請求・注文請の公開状態限定と揃える） -->
+          AND c.status IN ('稼動中', '終了', '解約')
           <if test="status != null and status != ''">AND c.status = #{status}</if>
         ORDER BY c.id DESC
         </script>
@@ -845,6 +880,7 @@ public interface ContractMapper extends BaseMapper<Contract> {
             AND (p.created_by IS NULL OR EXISTS (SELECT 1 FROM sys_user pu WHERE pu.id = p.created_by
                 AND pu.tenant_id IS NOT NULL AND pu.tenant_id = #{tenantId} AND pu.deleted_flag = 0))
         WHERE c.id = #{id} AND c.deleted_flag = 0 AND c.customer_id = #{customerId}
+          AND c.status IN ('稼動中', '終了', '解約')
           AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
           AND EXISTS (SELECT 1 FROM m_customer mc WHERE mc.id = c.customer_id
                       AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0)

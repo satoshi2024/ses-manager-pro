@@ -5,7 +5,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
-/** 承認申請の画面/export向け公開DTO。生のpayload/diff JSONを返さない。 */
+/**
+ * 承認申請の画面/export向け公開DTO。生のpayload/diff JSONを返さない。
+ * {@code requestTypeLabel}／{@code targetLabel} は一覧と同じ申請種別・対象の表示名（#617）。
+ */
 public record ApprovalRequestView(Long id, String requestNo, String requestType, String targetType,
                                   Long targetId, Long targetVersion, Long applicantId,
                                   Long organizationId, BigDecimal amountSnapshot, String status,
@@ -14,5 +17,5 @@ public record ApprovalRequestView(Long id, String requestNo, String requestType,
                                   List<ApprovalDiffItem> diff, List<ApprovalActionView> actions,
                                   Map<String, Object> payload, boolean canApprove,
                                   boolean canReject, boolean canReturn, boolean canWithdraw,
-                                  boolean canResubmit) {
+                                  boolean canResubmit, String requestTypeLabel, String targetLabel) {
 }

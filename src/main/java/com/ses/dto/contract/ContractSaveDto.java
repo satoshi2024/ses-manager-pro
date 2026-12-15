@@ -80,7 +80,12 @@ public class ContractSaveDto {
     @PositiveOrZero(message = "売上単価は0以上で入力してください")
     private BigDecimal sellingPrice;
 
-    @NotNull(message = "原価は必須です")
+    /**
+     * 原価。必須かどうかは原価閲覧権限（{@code contract.cost.view}）で変わるため、
+     * ここでは必須にしない（#636）。閲覧できない利用者の更新では送られず、
+     * サーバが行ロック後の旧値を保つ。新規登録と閲覧できる利用者の更新では
+     * コントローラが必須を検査する。
+     */
     @PositiveOrZero(message = "原価は0以上で入力してください")
     private BigDecimal costPrice;
     /** 明示指定時のみ。NULLは要員既定原価部門へフォールバックする。 */

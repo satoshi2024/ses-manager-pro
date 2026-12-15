@@ -22,6 +22,10 @@ public class DashboardApiController {
     private final DashboardService dashboardService;
     private final UtilizationForecastService utilizationForecastService;
 
+    /** 原価閲覧（#626）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.AuthorizationService authorizationService;
+
     @GetMapping("/summary")
     public ApiResult<DashboardSummaryDto> getSummary(
             @RequestParam(required = false) Integer year) {
@@ -29,8 +33,14 @@ public class DashboardApiController {
     }
 
     @GetMapping("/profit-analysis")
-    public ApiResult<List<ContractProfitDto>> getProfitAnalysis() {
-        return ApiResult.success(dashboardService.getProfitAnalysis());
+    public ApiResult<List<ContractProfitDto>> getProfitAnalysis(
+            org.springframework.security.core.Authentication authentication) {
+        List<ContractProfitDto> rows = dashboardService.getProfitAnalysis();
+        // 契約一覧で伏せている原価を、利益分析から契約ごとに返さない（粗利も一緒に伏せる。#626）。
+        if (!com.ses.service.security.ContractCostVisibility.canView(authorizationService, authentication)) {
+            com.ses.service.security.ContractCostVisibility.maskProfitAnalysis(rows);
+        }
+        return ApiResult.success(rows);
     }
 
     @GetMapping("/utilization-forecast")

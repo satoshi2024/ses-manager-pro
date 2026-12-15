@@ -172,6 +172,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             i.invoice_no    AS invoiceNo,
             i.customer_id   AS customerId,
             c.company_name  AS customerName,
+            c.company_name_kana AS customerNameKana,
             i.billing_month AS billingMonth,
             i.status        AS status,
             i.total         AS total,
@@ -308,6 +309,73 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             @Param("organizationIds") List<Long> organizationIds,
             @Param("directUserIds") List<Long> directUserIds);
 
+    /**
+     * 検収条件を除いた確定済み未請求実績の件数（#624）。請求対象0件の理由が「確定実績が無い」のか
+     * 「検収（または検収不要の理由）が足りない」のかを分けるためだけに使う。
+     * WHEREは {@link #selectUnbilledWorkRecords} から検収条件を除いたものと同期させること。
+     */
+    @Select("""
+        SELECT COUNT(*)
+        FROM t_work_record w
+        INNER JOIN t_contract c ON w.contract_id = c.id
+        INNER JOIN t_engineer e ON c.engineer_id = e.id
+        INNER JOIN t_project p ON c.project_id = p.id
+        WHERE c.customer_id = #{customerId}
+          AND c.deleted_flag = 0
+          AND w.work_month = #{billingMonth}
+          AND w.status = '確定'
+          AND w.id NOT IN (
+              SELECT it.work_record_id FROM t_invoice_item it
+              JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+          )
+    """)
+    long countConfirmedUnbilledWorkRecords(@Param("customerId") Long customerId,
+                                           @Param("billingMonth") String billingMonth);
+
+    /** {@link #countConfirmedUnbilledWorkRecords} の組織scope版。scope条件は
+     *  {@link #selectUnbilledWorkRecordsScoped} と同一で、範囲外の実績の有無を漏らさない（#624）。 */
+    @Select("""
+        <script>
+        SELECT COUNT(*)
+        FROM t_work_record w
+        INNER JOIN t_contract c ON w.contract_id = c.id
+        INNER JOIN t_engineer e ON c.engineer_id = e.id
+        INNER JOIN t_project p ON c.project_id = p.id
+        LEFT JOIN t_engineer_account_link l ON l.engineer_id = e.id
+        LEFT JOIN t_user_organization uo ON uo.user_id = l.sys_user_id
+             AND uo.primary_flag = 1 AND uo.deleted_flag = 0
+             AND uo.valid_from &lt;= #{asOf}
+             AND (uo.valid_to IS NULL OR uo.valid_to &gt;= #{asOf})
+        WHERE c.customer_id = #{customerId}
+          AND c.deleted_flag = 0
+          AND w.work_month = #{billingMonth}
+          AND w.status = '確定'
+          AND w.id NOT IN (
+              SELECT it.work_record_id FROM t_invoice_item it
+              JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+          )
+          AND (
+            <if test="organizationIds != null and organizationIds.size() > 0">
+              CASE WHEN w.accounting_dimension_frozen = 1
+                   THEN w.organization_id
+                   ELSE COALESCE(e.organization_id, uo.organization_id)
+              END IN <foreach collection="organizationIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </if>
+            <if test="directUserIds != null and directUserIds.size() > 0">
+              <if test="organizationIds != null and organizationIds.size() > 0">OR</if>
+              l.sys_user_id IN <foreach collection="directUserIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </if>
+            <if test="(organizationIds == null or organizationIds.size() == 0) and (directUserIds == null or directUserIds.size() == 0)">1 = 0</if>
+          )
+        </script>
+    """)
+    long countConfirmedUnbilledWorkRecordsScoped(
+            @Param("customerId") Long customerId,
+            @Param("billingMonth") String billingMonth,
+            @Param("asOf") java.time.LocalDate asOf,
+            @Param("organizationIds") List<Long> organizationIds,
+            @Param("directUserIds") List<Long> directUserIds);
+
     /** 請求書内の明細組織。組織通知の宛先解決に使用する。 */
     @Select("""
         SELECT DISTINCT CASE WHEN w.accounting_dimension_frozen = 1
@@ -339,6 +407,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
      * （残高・未請求定義の二重定義を防ぐため。片方を変えたら必ず両方直す）。
      */
     @Select("""
+        <script>
         SELECT
             w.id AS workRecordId,
             w.billing_amount AS billingAmount,
@@ -369,9 +438,22 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
           )
+          <if test="contractIds != null">
+            <choose>
+              <when test="contractIds.size() > 0">AND c.id IN <foreach collection="contractIds" item="id" open="(" separator="," close=")">#{id}</foreach></when>
+              <otherwise>AND 1 = 0</otherwise>
+            </choose>
+          </if>
+        </script>
     """)
-    List<UnbilledWorkRecordDto> selectUnbilledWorkRecordsAll(@Param("billingMonth") String billingMonth,
-                                                             @Param("tenantId") String tenantId);
+    List<UnbilledWorkRecordDto> selectUnbilledWorkRecordsAllScoped(@Param("billingMonth") String billingMonth,
+                                                             @Param("tenantId") String tenantId,
+                                                             @Param("contractIds") List<Long> contractIds);
+
+    /** scope条件なし（全社母集団）。締め可否の判定など、閲覧者scopeで狭めてはならない経路用。 */
+    default List<UnbilledWorkRecordDto> selectUnbilledWorkRecordsAll(String billingMonth, String tenantId) {
+        return selectUnbilledWorkRecordsAllScoped(billingMonth, tenantId, null);
+    }
 
     default List<UnbilledWorkRecordDto> selectUnbilledWorkRecordsAll(String billingMonth) {
         return selectUnbilledWorkRecordsAll(billingMonth,

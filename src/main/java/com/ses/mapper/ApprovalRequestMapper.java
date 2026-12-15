@@ -6,6 +6,7 @@ import com.ses.entity.ApprovalRequest;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDate;
 import java.util.Collection;
@@ -30,6 +31,19 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
             + " AND status NOT IN ('approved','rejected','withdrawn','conflict')")
     ApprovalRequest selectByIdempotencyKey(@Param("idempotencyKey") String idempotencyKey,
                                            @Param("tenantId") String tenantId);
+
+    /**
+     * 終了状態（承認・却下・取下げ・競合）または論理削除済みの行に残った冪等キーを外す（#627）。
+     * {@link #selectByIdempotencyKey} はそれらを返さないため、キーが残っていると同内容の
+     * 新規申請が {@code uk_approval_request_tenant_idempotency} に当たって 500 になる。
+     * 競合への遷移時にキーを外す前の既存行も、新規申請の時点でここで救済する。
+     * 進行中（requested/in_review/returned）の行のキーには触らない。
+     */
+    @Update("UPDATE t_approval_request SET idempotency_key = NULL"
+            + " WHERE idempotency_key = #{idempotencyKey} AND tenant_id = #{tenantId}"
+            + " AND (status IN ('approved','rejected','withdrawn','conflict') OR deleted_flag <> 0)")
+    int clearTerminalIdempotencyKey(@Param("idempotencyKey") String idempotencyKey,
+                                    @Param("tenantId") String tenantId);
 
     @Select("SELECT * FROM t_approval_request WHERE id = #{id} AND tenant_id = #{tenantId} "
             + "AND deleted_flag = 0")

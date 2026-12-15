@@ -59,6 +59,9 @@ public class MonthlyClosingSummaryDto {
     /** (h) 会計連携の未解消差異件数（R3.3/B3）。 */
     private int accountingDiscrepancyCount;
 
+    /** freee有効だが会計接続が無く締められないか（#650。freee無効構成ではfalse）。 */
+    private boolean accountingConnectionMissing;
+
     private int unenteredCount;
     private int unconfirmedCount;
     private int unbilledCount;

@@ -12,7 +12,9 @@ public final class AiProviderRegistry {
     private static final Map<String, ProviderDescriptor> PROVIDERS = Map.of(
             "mock", new ProviderDescriptor("mock", true),
             "rule", new ProviderDescriptor("rule", true),
-            "gemini", new ProviderDescriptor("gemini", false));
+            "gemini", new ProviderDescriptor("gemini", false),
+            // #657 OpenAI互換Chat Completions。localOnly=false必須（外部送信統制を素通りさせない）。
+            "openai-compatible", new ProviderDescriptor("openai-compatible", false));
 
     public ProviderDescriptor requireRegistered(String provider) {
         String normalized = normalize(provider);
