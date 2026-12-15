@@ -55,7 +55,7 @@
 
 ### 1.0 prod 必須設定（無い・形式が違うとアプリが起動しない。一覧の正本）
 
-`SPRING_PROFILES_ACTIVE=prod` で起動するとき、次の1〜26の26項目と43（ログインの方式）のどれかが無い・形式が違うと、アプリは起動を中止する（ログインの方式 LOCAL では、IdP の6〜12は**置かない**。置くと起動しない。表の「方式」の列）。緊急の入口の44・45は既定では置かず、置く時は2つをそろえる（§5.4）。機能の開放（開放単位の開閉）には関係しない。freee連携を使う場合（`FREEE_ENABLED=true`）は、さらに27〜30の4項目が要る。backup の書込み静止の31〜41の11項目は既定値を持つため無くても起動するが、値・組合せ・範囲が違うと起動しない（雛形は31を `true` で明示する）。機能の開放の緊急の総スイッチ42も既定値を持つが、値が `true`・`false` 以外なら起動しない（雛形は `true` で明示する）。
+`SPRING_PROFILES_ACTIVE=prod` で起動するとき、次の1〜26の26項目と43（ログインの方式）のどれかが無い・形式が違うと、アプリは起動を中止する（ログインの方式 LOCAL では、IdP の6〜12は**置かない**。置くと起動しない。表の「方式」の列）。緊急の入口の44・45は既定では置かず、置く時は2つをそろえる（§5.4）。機能の開放（開放単位の開閉）には関係しない。freee連携を使う場合（`FREEE_ENABLED=true`）は、さらに27〜30の4項目が要る。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `mock`）は、さらに46〜48の3項目が要る。backup の書込み静止の31〜41の11項目は既定値を持つため無くても起動するが、値・組合せ・範囲が違うと起動しない（雛形は31を `true` で明示する）。機能の開放の緊急の総スイッチ42も既定値を持つが、値が `true`・`false` 以外なら起動しない（雛形は `true` で明示する）。
 
 - 一覧はコードを走査して作った（FINAL-FIX、2026-11-17）。走査した出処は3つ: prod profile の validator の必須項目、`@Value` のうち既定値が空・開発用で prod では拒否されるもの、`application-prod.yml` の `${...}` のうち既定値が空で prod では拒否されるもの。
 - 既定値を全く持たない `@Value` と、既定値の無い `application-prod.yml` の `${...}` は、どちらも0件だった。どの項目も空か開発用の既定値を持つため、Spring の解決では止まらない。止めるのは validator である。
@@ -163,6 +163,20 @@
 | 28 | `FREEE_CLIENT_SECRET`（`freee.client-secret`） | 同上 | 空でなく `dummy-client-secret` でない | 〇 | `application.yml`、同上 |
 | 29 | `FREEE_REDIRECT_URI`（`freee.redirect-uri`） | OAuthのredirect URI | HTTPS | × | `application-prod.yml`、`FreeeIntegrationServiceImpl.java:199-221` |
 | 30 | `FREEE_TOKEN_ENCRYPTION_KEY`（`freee.token-encryption-key`） | freee tokenの暗号鍵。会計接続も、専用鍵 `freee.token.encryption-key` を設定しなければ同じ鍵を使う | `change-me` で始まらない十分な長さの乱数 | 〇 | `application.yml`、`FreeeIntegrationServiceImpl.java:199-221`、`IntegrationConnectionServiceImpl.java:46` |
+
+**OpenAI 互換の AI provider を使う場合だけ必須**（`AI_PROVIDER=openai-compatible`。#657。既定は `mock` で、その間は3項目とも空のままで起動する）
+
+- `AI_PROVIDER`（`ai.provider`）は雛形が `mock` で明示する（`application.yml` の既定も `mock`）。`openai-compatible` は既定の宛先を持たないため、prod の起動時検査（`ProductionSecurityConfigurationValidator.validateAiApiUrl`）は、次の3項目のどれかが空のときと、46 の URL が47 の host と合わないときに起動を中止する。送信の直前にも同じ検査を行う（`OpenAiCompatibleTextServiceImpl`）。
+- 3項目とも secret ではない（×）ので environment に置く。雛形（OIDC・LOCAL の両方）と `infra/aws/cloudformation/30-app.yaml` は名前だけを空で持つ。CloudFormation は `AI_PROVIDER=mock` 固定で parameter を持たないため、外部 provider を使う配備は parameter 化を別に行う。
+- provider の鍵 `AI_API_KEY`（`ai.api-key`）は起動の必須項目ではない（無くても起動し、送信の時に拒否する）ため、表にも雛形にも置かない。外部 provider を使う時だけ secret store（secrets）から注入する。environment に置くと照合（`validate-task-definition.ps1` の secret らしい名前の検査）が FAIL にする。
+- 3項目と鍵をそろえても、それだけでは外部へ送らない。通常の AI 機能の外部送信は `AI_ORDINARY_EXTERNAL_SEND_ENABLED` と用途ごとの許可（`AI_ORDINARY_EXTERNAL_SEND_CHAT` 等。`application.yml` の `ai.ordinary-external-send`。既定は全て `false`）が別に要る。NF08 経営Copilot の `AI_EXTERNAL_SEND_ENABLED=true` は従来どおり起動を拒否する（下の「設定してはいけない値」）。有効化の前に、送信先 provider の所在国・個人情報の国外提供・顧客契約上の制限を法務側で確認する（`application.yml` の同じ注意）。
+- 照合（`validate-task-definition.ps1`）は、`AI_PROVIDER`・46〜48を secrets に置くことと、`AI_PROVIDER=openai-compatible` なのに46〜48のどれかが無い・空であることを FAIL にする。URL の形式と host の一致は見ない（app の起動時検査が見る）。
+
+| # | 環境変数（property） | 用途 | 形式・条件 | secret | 出処 |
+|---|---|---|---|---|---|
+| 46 | `AI_API_URL`（`ai.api-url`） | OpenAI 互換 Chat Completions の完全な URL（既定の宛先は無い） | HTTPS で、userinfo（`user:pass@`）を含まず、host が IP アドレスの直接指定でなく、port が未指定か 443 で、host が47と完全一致する（大文字小文字と末尾の `.` は問わない）。具体的な URL は利用する provider の公式ドキュメントで確認する。`AI_PROVIDER=gemini` で置く場合は Gemini の公式 host でなければ起動しない（空なら既定のエンドポイント） | × | `AiConfig`（`ai` の `@ConfigurationProperties`。`application.yml` の comment にも名前がある）、`ProductionSecurityConfigurationValidator.validateAiApiUrl`、`OutboundUrlGuard.validateExactHostHttpsUrl` |
+| 47 | `AI_ALLOWED_HOST`（`ai.allowed-host`） | 許可する宛先 host。46 から導出せず、独立に明示する | 46 の host そのもの（scheme・port・path を含めない）。一致しないと起動しない | × | 同上 |
+| 48 | `AI_MODEL`（`ai.model`） | 使用するモデル名 | 空でない（provider の公式ドキュメントのモデル ID。既定のモデルは無い） | × | 同上 |
 
 **backup の書込み静止**（RB-QUIESCE。設計は `.kiro/specs/backup-write-quiesce/design.md` §12。31〜41 は既定値を持ち、無くても起動する）
 
@@ -839,6 +853,69 @@ NF01細粒度epoch計画 §9 の残留リスクのうち、配備runbookに規�
   3. 対象は画面 `/feature-enablement` で `NF01_DUAL_CONFIRMATION` を一度でも開いた後の配備である（未開放・初回の配備では表が空のため一覧は 0 件）。
   - この運用は企業の運用の手順に入れる（§8。RR-2）。起動時に property の指紋を比べて global epoch を進める改修は、同 §9 RR-2 の別の検討事項のまま。
 
+### 1.9 経費の最終承認の再検証（#640）を初めて含む配備の確認
+
+#640 以後は、経費を申請・再申請する時だけでなく最終承認の時にも、1件1,000万円の上限と未来日の禁止を再検証する（`ExpenseRequestRules`・`ExpenseRequestApprovalAdapter.applyApproved`。学習計画の予定費用だけ未来日を許し、上限は学習計画にも適用する）。検証の導入前に申請された上限超過・未来日の経費は、最終承認で400になり、承認の transaction ごと rollback されて審査中のまま残る。承認画面には承認者向けに「差し戻して申請者に修正を依頼してください」と出るが、配備の時点で件数を把握し、承認者が最終承認を試すまで気付かない状態にしない。判定は緩めず、DBも手で変えない（RR-10）。
+
+- 対象は、#640 の最終承認の再検証を初めて含む release を既存データのあるDBへ配備する時と、その確認の記録が無いDBへ同等以後の release を初めて配備する時である。初回の空DBでは §3 の後に実行しても0件である。
+- §3 の migration と §3.4 の確認が終わった後、§4 で app を起動する前に、app を止めたまま次の SELECT を1回実行する。停止前では停止までの申請が漏れ、migration 前では古い schema で実行できないことがある。未来日は app の時計と同じ日本時間の当日で判定する。`in_review` で対象 version が一致する申請だけを数える（version が違う申請は最終承認の再検証へ進まず conflict になる）。経費の状態では絞らない（再検証は状態の検査より前にあるため。通常は「申請中」で、それ以外が出たら件数に含めたまま Owner と DBA へ上げる）。adapter は `request_type` で選ばれるため、`target_type` でも絞らない。
+- 結果の `affected_count`・`amount_too_large_count`・`future_date_count`・`both_count` と実行日時を配備記録に残す。理由別の件数は、両方に当たる申請をそれぞれに数えるため、合計が `affected_count` を超えることがある。0件でも件数の行は1行返る（ID等は NULL）。1件以上なら、返った tenant・承認申請と経費のID／番号・経費の状態・理由の印だけを配備記録に残す。氏名・金額・発生日・内容は出さない。
+
+```sql
+WITH candidates AS (
+  SELECT ar.tenant_id,
+         ar.id AS approval_request_id,
+         ar.request_no,
+         er.id AS expense_request_id,
+         er.expense_no,
+         er.status AS expense_status,
+         (er.amount > 10000000) AS amount_too_large,
+         (er.expense_date > DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+09:00'))
+          AND NOT EXISTS (
+            SELECT 1 FROM t_learning_plan lp
+             WHERE lp.tenant_id = ar.tenant_id
+               AND lp.expense_request_id = er.id
+               AND lp.deleted_flag = 0
+          )) AS future_date
+    FROM t_approval_request ar
+    JOIN t_expense_request er
+      ON er.id = ar.target_id
+     AND er.deleted_flag = 0
+     AND er.version = ar.target_version
+   WHERE ar.request_type = 'expense.request'
+     AND ar.status = 'in_review'
+     AND ar.deleted_flag = 0
+     AND EXISTS (
+           SELECT 1
+             FROM t_engineer e
+             JOIN t_engineer_account_link l
+               ON l.engineer_id = e.id
+              AND l.tenant_id = ar.tenant_id
+             JOIN sys_user u
+               ON u.id = l.sys_user_id
+              AND u.tenant_id = ar.tenant_id
+              AND u.deleted_flag = 0
+            WHERE e.id = er.engineer_id
+              AND e.tenant_id = ar.tenant_id
+              AND e.deleted_flag = 0
+         )
+), affected AS (
+  SELECT * FROM candidates WHERE amount_too_large = 1 OR future_date = 1
+)
+SELECT (SELECT COUNT(*) FROM affected) AS affected_count,
+       COALESCE((SELECT SUM(amount_too_large) FROM affected), 0) AS amount_too_large_count,
+       COALESCE((SELECT SUM(future_date) FROM affected), 0) AS future_date_count,
+       COALESCE((SELECT SUM(amount_too_large = 1 AND future_date = 1) FROM affected), 0) AS both_count,
+       a.tenant_id, a.approval_request_id, a.request_no,
+       a.expense_request_id, a.expense_no, a.expense_status,
+       a.amount_too_large, a.future_date
+  FROM (SELECT 1 AS one_row) s
+  LEFT JOIN affected a ON TRUE
+ ORDER BY a.tenant_id, a.approval_request_id;
+```
+
+- 1件以上あっても配備は止めない。配備の後、一覧の承認申請の現在の承認者へ、最終承認はできないため差し戻して申請者に金額・発生日の修正を依頼するか、業務上不要なら却下するよう連絡する。学習計画の予定費用が上限を超える場合も同じで、申請者が学習計画側の経路で直す。未来日は当日になれば判定が変わり得るため、連絡の時点でまだ未来日か画面で確かめる。承認者・申請者への連絡と、各申請が差戻し・却下・修正後の再申請のどれになったかを配備記録へ追記する。
+
 ## 2. 全停止とdrain（SRE）
 
 初回導入では稼働中のinstanceは無い。§2.1〜§2.3は2回目以降のreleaseの手順で、初回は「アプリinstanceが1台も起動していないこと」の確認だけを行う。
@@ -1112,7 +1189,8 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
 
 ## 4. アプリ起動（SRE）
 
-- 環境変数: `SPRING_PROFILES_ACTIVE=prod`（prod単独）、`DB_URL` / `DB_USERNAME` / `DB_PASSWORD`（アプリaccount）、その他prodの必須設定（一覧は §1.0。常に必須の26項目と、freeeを使う場合の4項目。security設定の注意は §4.1）。
+- 環境変数: `SPRING_PROFILES_ACTIVE=prod`（prod単独）、`DB_URL` / `DB_USERNAME` / `DB_PASSWORD`（アプリaccount）、その他prodの必須設定（一覧は §1.0。常に必須の26項目と、freeeを使う場合の4項目、OpenAI 互換の AI provider を使う場合の3項目。security設定の注意は §4.1）。
+- #640 の経費の最終承認の再検証を初めて含む配備（確認の記録が無いDBへの同等以後の release の初回配備を含む）では、起動の前に §1.9 の件数確認を行い、結果を配備記録に残す。1件以上あっても配備は止めず、配備の後に承認者へ連絡する。
 - **`SPRING_FLYWAY_ENABLED` は設定しない**。`true` にしても `ProductionSchemaGuardConfiguration` がSpring BootのFlyway初期化でmigrateを拒否し、1件も適用せずに起動を止める。
 - **JVMのタイムゾーンを `Asia/Tokyo` に固定する（必須）**。
   - FINAL-FIX から image（`Dockerfile`）は `TZ=Asia/Tokyo` と `JAVA_TOOL_OPTIONS` の `-Duser.timezone=Asia/Tokyo` を持ち、task definition の雛形も `TZ=Asia/Tokyo` を設定する（§1.0）。
@@ -1134,7 +1212,7 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
   powershell -NoProfile -ExecutionPolicy Bypass -File infra/ecs/offline/validate-task-definition.ps1 -Mode Actual -Phase Initial -TaskDefinitionPath <登録するJSON> -EvidenceRoot <repository外のdirectory>
   # 雛形（repository の infra/ecs/task-definition.prod.json）だけを検査する場合は引数なし（-Mode Template）
   ```
-  - 実値の mode が見るもの: §1.0 の1〜26（freee を使うなら27〜30）と運用設定の名前、設定の名前が英数字と `_`・`.`・`-` だけであること（`app.features[nf01].enabled` 等は FAIL）、同じ設定を2回（environment と secrets の両方、別の綴りを含む）書いていないこと、secret を environment に置いていないこと（property の正規名の綴り（`SPRING_DATASOURCE_PASSWORD` 等）と、secret らしい名前（`*_SECRET`・`*_PASSWORD`・`*_KEY`・`*_KEYS_*`・`*_PEPPER`・`MFA_KEYRING_*`。key version の `*_CURRENT_KEY_VERSION` を除く）を含む）、§1.0 で禁止した値が無いこと、値で判定する設定（scheduler・bootstrap・`FEATURE_ENABLEMENT_ALLOWED`・禁止値の対象等）を secrets に置いていないこと、`SPRING_PROFILES_ACTIVE` が大文字小文字まで `prod` で `SPRING_PROFILES_INCLUDE`・`SPRING_CONFIG_*` が無いこと、`environmentFiles`・`volumesFrom` が無く app の container が image の `command`・`entryPoint` を上書きしないこと、**全 13 開放単位の旧い開閉変数（`$legacySwitchKeys`）と画面の設定へ移したか廃止した値（`$legacySettingPrefixes`）が `Initial`・`Steady` のどちらの phase でも `environment`・`secrets`・`SPRING_APPLICATION_JSON` に 1 つも無いこと（FE-E01）**、`INTEGRATION_HUB_BOUND_TENANT_ID` が environment に、形式（英数字で始まる `A-Z a-z 0-9 . _ : -` の 1〜100 文字、前後の空白なしの原文）に合う値で 1 つあり、正規名や `SPRING_APPLICATION_JSON` で指定していないこと（雛形の mode でも見る。`OIDC_TENANT_ID` との一致は見ない）、`OIDC_ACCEPTED_MFA_AMR`・`OIDC_ACCEPTED_MFA_ACR` を置くなら綴りのとおり environment に置き、両方を空にせず、多要素を意味しない値（§1.0）を入れないこと、`FEATURE_ENABLEMENT_ALLOWED` が environment に 1 つだけ原文 `true`/`false` であり他の `FEATURE_ENABLEMENT_*`・`APP_FEATURE_ENABLEMENT_*` が無いこと、security・scheduler・upload・management・`spring.main`・転送ヘッダーの設定を `application.yml` に宣言された短い名前以外（`APP_SECURITY_BOOTSTRAP_ENABLED`・`APP_UPLOAD_BASE_PATH`・`MANAGEMENT_*` 等の正規名）で渡さず、`spring.flyway.*` を設定していないこと、`JAVA_TOOL_OPTIONS` 等に `-Duser.timezone` 以外の `-D`（引用符付きを含む）・`@argfile`・`-XX:VMOptionsFile`・`-XX:Flags` が無いこと、`SPRING_APPLICATION_JSON` を secret store からも別の綴り（`spring_application_json` 等）でも渡さず、environment の `SPRING_APPLICATION_JSON` が検査対象の設定（`management`・`compliance`・`app.upload`・`app.feature-enablement`・`app.features`・`app.import-center` 等を含む）を上書きしないこと、placeholder が残っていないこと、2つの image が registry digest で固定されていること、task の形（app と ClamAV の sidecar だけ、task と container の大きさ、sidecar は essential でなく、root filesystem が読取り専用で、自分の bind volume だけを mount し、secret・app の設定・port を持たない）、`FILE_SCANNER_HOST=127.0.0.1`・`FILE_SCANNER_PORT=3310`、`UPLOAD_BASE_PATH=/app/uploads/current`（雛形の mode でも見る。§1.6 の11 (f)）、`METRICS_SCRAPER_ENABLED=true`、EFS の ID と2つの volume（uploads は読書き、`privacy-trust` は読取り専用で別の access point かつ `containerPath` が `/`・`/app`・`/app/config*`・`/app/uploads*` でないこと。どちらも IAM 認可 `iam=ENABLED`）、`TZ`、scraper 口座が `admin`・break-glass 名でないこと。
+  - 実値の mode が見るもの: §1.0 の1〜26（freee を使うなら27〜30。`AI_PROVIDER=openai-compatible` なら46〜48が environment に空でなくあること。URL の形式と host の一致は app の起動時検査）と運用設定の名前、設定の名前が英数字と `_`・`.`・`-` だけであること（`app.features[nf01].enabled` 等は FAIL）、同じ設定を2回（environment と secrets の両方、別の綴りを含む）書いていないこと、secret を environment に置いていないこと（property の正規名の綴り（`SPRING_DATASOURCE_PASSWORD` 等）と、secret らしい名前（`*_SECRET`・`*_PASSWORD`・`*_KEY`・`*_KEYS_*`・`*_PEPPER`・`MFA_KEYRING_*`。key version の `*_CURRENT_KEY_VERSION` を除く）を含む）、§1.0 で禁止した値が無いこと、値で判定する設定（scheduler・bootstrap・`FEATURE_ENABLEMENT_ALLOWED`・禁止値の対象等）を secrets に置いていないこと、`SPRING_PROFILES_ACTIVE` が大文字小文字まで `prod` で `SPRING_PROFILES_INCLUDE`・`SPRING_CONFIG_*` が無いこと、`environmentFiles`・`volumesFrom` が無く app の container が image の `command`・`entryPoint` を上書きしないこと、**全 13 開放単位の旧い開閉変数（`$legacySwitchKeys`）と画面の設定へ移したか廃止した値（`$legacySettingPrefixes`）が `Initial`・`Steady` のどちらの phase でも `environment`・`secrets`・`SPRING_APPLICATION_JSON` に 1 つも無いこと（FE-E01）**、`INTEGRATION_HUB_BOUND_TENANT_ID` が environment に、形式（英数字で始まる `A-Z a-z 0-9 . _ : -` の 1〜100 文字、前後の空白なしの原文）に合う値で 1 つあり、正規名や `SPRING_APPLICATION_JSON` で指定していないこと（雛形の mode でも見る。`OIDC_TENANT_ID` との一致は見ない）、`OIDC_ACCEPTED_MFA_AMR`・`OIDC_ACCEPTED_MFA_ACR` を置くなら綴りのとおり environment に置き、両方を空にせず、多要素を意味しない値（§1.0）を入れないこと、`FEATURE_ENABLEMENT_ALLOWED` が environment に 1 つだけ原文 `true`/`false` であり他の `FEATURE_ENABLEMENT_*`・`APP_FEATURE_ENABLEMENT_*` が無いこと、security・scheduler・upload・management・`spring.main`・転送ヘッダーの設定を `application.yml` に宣言された短い名前以外（`APP_SECURITY_BOOTSTRAP_ENABLED`・`APP_UPLOAD_BASE_PATH`・`MANAGEMENT_*` 等の正規名）で渡さず、`spring.flyway.*` を設定していないこと、`JAVA_TOOL_OPTIONS` 等に `-Duser.timezone` 以外の `-D`（引用符付きを含む）・`@argfile`・`-XX:VMOptionsFile`・`-XX:Flags` が無いこと、`SPRING_APPLICATION_JSON` を secret store からも別の綴り（`spring_application_json` 等）でも渡さず、environment の `SPRING_APPLICATION_JSON` が検査対象の設定（`management`・`compliance`・`app.upload`・`app.feature-enablement`・`app.features`・`app.import-center` 等を含む）を上書きしないこと、placeholder が残っていないこと、2つの image が registry digest で固定されていること、task の形（app と ClamAV の sidecar だけ、task と container の大きさ、sidecar は essential でなく、root filesystem が読取り専用で、自分の bind volume だけを mount し、secret・app の設定・port を持たない）、`FILE_SCANNER_HOST=127.0.0.1`・`FILE_SCANNER_PORT=3310`、`UPLOAD_BASE_PATH=/app/uploads/current`（雛形の mode でも見る。§1.6 の11 (f)）、`METRICS_SCRAPER_ENABLED=true`、EFS の ID と2つの volume（uploads は読書き、`privacy-trust` は読取り専用で別の access point かつ `containerPath` が `/`・`/app`・`/app/config*`・`/app/uploads*` でないこと。どちらも IAM 認可 `iam=ENABLED`）、`TZ`、scraper 口座が `admin`・break-glass 名でないこと。
     - `-Phase Initial` は加えて `APP_SCHEDULING_ENABLED=false`・`SECURITY_BOOTSTRAP_ENABLED=true`・期限（offset 付き ISO-8601 で、現在から24時間以内の未来）・空の `BREAK_GLASS_USERNAMES`・空の `PRIVACY_TRUST_KMS_ANCHOR_FILE` であること。
     - `-Phase Steady` は bootstrap の設定が外れ、`BREAK_GLASS_USERNAMES` がちょうど1名（初期管理者 `admin` と別の緊急の口座。§1.0 の 15）、`APP_SCHEDULING_ENABLED` が `-Scheduler` の期待どおり（Disabled は `false` だけ、Enabled は `true` か未設定）、`PRIVACY_TRUST_KMS_ANCHOR_FILE` が空か読取り専用の mount の下の file であること。
   - 見ないもの: secret の値（起動時の validator が見る）、ALB・security group、EFS の file system policy と task role の権限（§1.6 の11）、service の desired count と deployment の設定（SRE-5）。§5.7 の bootstrap 再開は対象外。
