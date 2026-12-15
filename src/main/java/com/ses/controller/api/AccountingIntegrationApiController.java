@@ -69,96 +69,46 @@ public class AccountingIntegrationApiController {
     private final com.ses.mapper.EngineerMapper engineerMapper;
     private final com.ses.mapper.OrganizationUnitMapper organizationUnitMapper;
     private final com.ses.mapper.InvoiceMapper invoiceMapper;
+    private final com.ses.mapper.IntegrationJobMapper integrationJobMapper;
 
-    /** 実績→契約・消込済み入金→請求書の確認（#638）。テストslice互換のため任意注入。 */
+    /** 実績→契約の確認（#638）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.WorkRecordMapper workRecordMapper;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.mapper.BankDepositMapper bankDepositMapper;
-
     /**
-     * scope中の連携ジョブ境界（#638）。
+     * scope中の連携ジョブ境界へ渡す条件（#638）。
      *
      * <p>{@code IntegrationJob.organizationId} は原価センタ／担当営業の所属から導出した
      * 会計側の組織で、業務一覧の母集団（要員の所属）と一致しない。これだけで絞ると、
      * 担当営業が自組織・要員が他組織のジョブが payloadSnapshot 付きで返る。組織条件に加えて
      * 対象（請求書／BP支払→契約／経費→要員／入金→消込先請求書）が業務母集団に入ることを
      * 必要条件にし、帰属を証明できない対象種別・対象は scope 中は出さない。
+     *
+     * <p>帰属判定そのものは {@code IntegrationJobMapper} の相関EXISTSが行う。許可範囲の
+     * 全請求書・全期間の実績→BP支払・全経費・全入金のIDを読み込んで {@code target_id IN (...)} へ
+     * 展開すると、業務データが溜まるほど一覧・詳細を開くたびのINリストとメモリが伸び続けるため。
+     * ここで渡すのは許可組織と直属ユーザーだけ（組織階層と配下の人数で有界）。
+     * 本画面は管理者・マネージャー専用で、マネージャーの DataScope は組織scopeそのもの
+     * （{@code DataScopeServiceImpl} が組織scopeへ委譲する）なので、積集合はこの条件と一致する。
      */
-    private void applyJobScope(LambdaQueryWrapper<IntegrationJob> query,
-                               java.util.Set<Long> allowedOrgIds) {
-        if (allowedOrgIds == null || allowedOrgIds.isEmpty()) {
-            query.apply("1 = 0"); // 空集合ガード
-            return;
+    private record JobScope(java.util.List<Long> organizationIds,
+                            java.util.List<Long> directUserIds, java.time.LocalDate asOf) {
+    }
+
+    /** 組織scopeを受けるときだけ条件を返し、フルアクセスでは null。基準日は1回だけ決める。 */
+    private JobScope jobScopeOrNull() {
+        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+            return null;
         }
-        query.in(IntegrationJob::getOrganizationId, allowedOrgIds);
         java.time.LocalDate asOf = java.time.LocalDate.now();
-        java.util.Set<Long> invoiceIds = organizationScopeService.allowedInvoiceIds(asOf);
-        java.util.Map<String, java.util.Set<Long>> targets = new java.util.LinkedHashMap<>();
-        targets.put("INVOICE", invoiceIds);
-        targets.put("BP_PAYMENT", allowedBpPaymentIds(organizationScopeService.allowedContractIds(asOf)));
-        targets.put("EXPENSE_REQUEST", allowedExpenseIds(organizationScopeService.allowedEngineerIds(asOf)));
-        targets.put("BANK_DEPOSIT", allowedBankDepositIds(invoiceIds));
-        targets.values().removeIf(ids -> ids == null || ids.isEmpty());
-        if (targets.isEmpty()) {
-            query.apply("1 = 0");
-            return;
-        }
-        query.and(scope -> {
-            boolean first = true;
-            for (java.util.Map.Entry<String, java.util.Set<Long>> target : targets.entrySet()) {
-                // or() の後に and(Consumer) を呼ぶと接続子が AND に戻り、種別が複数あると常に0件になる。
-                java.util.function.Consumer<LambdaQueryWrapper<IntegrationJob>> branch =
-                        w -> w.eq(IntegrationJob::getTargetType, target.getKey())
-                                .in(IntegrationJob::getTargetId, target.getValue());
-                if (first) {
-                    scope.and(branch);
-                } else {
-                    scope.or(branch);
-                }
-                first = false;
-            }
-        });
+        return new JobScope(
+                new java.util.ArrayList<>(organizationScopeService.allowedOrganizationIds(asOf)),
+                new java.util.ArrayList<>(organizationScopeService.allowedDirectUserIds(asOf)),
+                asOf);
     }
 
-    private java.util.Set<Long> allowedBpPaymentIds(java.util.Set<Long> contractIds) {
-        if (workRecordMapper == null || contractIds == null || contractIds.isEmpty()) {
-            return java.util.Set.of();
-        }
-        java.util.List<Long> workRecordIds = workRecordMapper.selectList(
-                        new LambdaQueryWrapper<com.ses.entity.WorkRecord>()
-                                .select(com.ses.entity.WorkRecord::getId)
-                                .in(com.ses.entity.WorkRecord::getContractId, contractIds))
-                .stream().map(com.ses.entity.WorkRecord::getId).toList();
-        if (workRecordIds.isEmpty()) {
-            return java.util.Set.of();
-        }
-        return bpPaymentMapper.selectList(new LambdaQueryWrapper<BpPayment>()
-                        .select(BpPayment::getId)
-                        .in(BpPayment::getWorkRecordId, workRecordIds))
-                .stream().map(BpPayment::getId).collect(java.util.stream.Collectors.toSet());
-    }
-
-    private java.util.Set<Long> allowedExpenseIds(java.util.Set<Long> engineerIds) {
-        if (engineerIds == null || engineerIds.isEmpty()) {
-            return java.util.Set.of();
-        }
-        return expenseRequestMapper.selectList(new LambdaQueryWrapper<ExpenseRequest>()
-                        .select(ExpenseRequest::getId)
-                        .in(ExpenseRequest::getEngineerId, engineerIds))
-                .stream().map(ExpenseRequest::getId).collect(java.util.stream.Collectors.toSet());
-    }
-
-    private java.util.Set<Long> allowedBankDepositIds(java.util.Set<Long> invoiceIds) {
-        if (bankDepositMapper == null || invoiceIds == null || invoiceIds.isEmpty()) {
-            return java.util.Set.of();
-        }
-        return bankDepositMapper.selectList(new LambdaQueryWrapper<com.ses.entity.BankDeposit>()
-                        .select(com.ses.entity.BankDeposit::getId)
-                        .in(com.ses.entity.BankDeposit::getMatchedInvoiceId, invoiceIds))
-                .stream().map(com.ses.entity.BankDeposit::getId)
-                .collect(java.util.stream.Collectors.toSet());
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     /**
@@ -356,14 +306,22 @@ public class AccountingIntegrationApiController {
             @RequestParam(value = "targetType", required = false) String targetType) {
 
         Page<IntegrationJob> page = PageUtils.safePage(current, size);
+        String currentTenantId = AccountingTenantContextHolder.requireTenantContext();
+
+        // マネージャーの組織スコープ境界適用 (design §5.2, R1-P1-06)。組織だけでなく対象も
+        // 業務母集団で確かめる（#638）。帰属判定はSQLのEXISTSで、件数も同じ条件で数える。
+        JobScope scope = jobScopeOrNull();
+        if (scope != null) {
+            return ApiResult.success(integrationJobMapper.selectScopedPage(page, currentTenantId,
+                    blankToNull(status), blankToNull(jobType), blankToNull(targetType),
+                    scope.organizationIds(), scope.directUserIds(), scope.asOf()));
+        }
+
         LambdaQueryWrapper<IntegrationJob> wrapper = new LambdaQueryWrapper<IntegrationJob>()
                 .orderByDesc(IntegrationJob::getId);
-
-        String currentTenantId = AccountingTenantContextHolder.requireTenantContext();
         if (currentTenantId != null && !currentTenantId.isBlank()) {
             wrapper.eq(IntegrationJob::getTenantId, currentTenantId);
         }
-
         if (status != null && !status.isBlank()) {
             wrapper.eq(IntegrationJob::getStatus, status);
         }
@@ -373,29 +331,26 @@ public class AccountingIntegrationApiController {
         if (targetType != null && !targetType.isBlank()) {
             wrapper.eq(IntegrationJob::getTargetType, targetType);
         }
-
-        // マネージャーの組織スコープ境界適用 (design §5.2, R1-P1-06)。組織だけでなく対象も業務母集団で確かめる（#638）。
-        if (organizationScopeService != null && !organizationScopeService.hasFullAccess()) {
-            applyJobScope(wrapper, organizationScopeService.allowedOrganizationIds(java.time.LocalDate.now()));
-        }
-
         return ApiResult.success(jobService.page(page, wrapper));
     }
 
     @GetMapping("/jobs/{id}")
     public ApiResult<IntegrationJobDetailDto> getJobDetail(@PathVariable("id") Long jobId) {
-        LambdaQueryWrapper<IntegrationJob> query = new LambdaQueryWrapper<IntegrationJob>()
-                .eq(IntegrationJob::getId, jobId);
-
         String currentTenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (currentTenantId != null && !currentTenantId.isBlank()) {
-            query.eq(IntegrationJob::getTenantId, currentTenantId);
+        JobScope scope = jobScopeOrNull();
+        IntegrationJob job;
+        if (scope != null) {
+            // 一覧とまったく同じ境界条件。範囲外・帰属不明は存在しない扱いにする。
+            job = integrationJobMapper.selectScopedById(jobId, currentTenantId,
+                    scope.organizationIds(), scope.directUserIds(), scope.asOf());
+        } else {
+            LambdaQueryWrapper<IntegrationJob> query = new LambdaQueryWrapper<IntegrationJob>()
+                    .eq(IntegrationJob::getId, jobId);
+            if (currentTenantId != null && !currentTenantId.isBlank()) {
+                query.eq(IntegrationJob::getTenantId, currentTenantId);
+            }
+            job = jobService.getOne(query);
         }
-
-        if (organizationScopeService != null && !organizationScopeService.hasFullAccess()) {
-            applyJobScope(query, organizationScopeService.allowedOrganizationIds(java.time.LocalDate.now()));
-        }
-        IntegrationJob job = jobService.getOne(query);
         if (job == null) {
             return ApiResult.error(404, "ジョブが見つかりません");
         }

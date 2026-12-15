@@ -23,6 +23,16 @@ public final class SafeErrorPolicy {
     private static final Pattern MESSAGE_KEY = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,127}");
     private static final Pattern ERROR_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
 
+    /**
+     * AIモデル不可（#661）の差し込み値だけに許可するmodel ID。管理者が直す場所
+     * （{@code ai.model}）が分かるようmodel名自体は出すが、空白・制御文字・記号を含む
+     * 設定値や長すぎる値は通さない（provider側の {@code safeModelId} と同じ文字集合。
+     * {@code "-"} はproviderが想定外の値を伏せたときの表示）。
+     */
+    public static final String AI_MODEL_UNAVAILABLE_KEY = "error.ai.modelUnavailable";
+    private static final Pattern AI_MODEL_ID =
+            Pattern.compile("-|[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}");
+
     private static final Set<String> ALLOWED_MESSAGE_KEYS = loadAllowedMessageKeys();
 
     /**
@@ -284,6 +294,18 @@ public final class SafeErrorPolicy {
         return statusMessage(code, source, locale);
     }
 
+    /**
+     * 非同期ジョブの {@code error_message} へ保存する文言（#661）。例外の
+     * {@code getMessage()} はmessage keyそのもの（例: {@code error.ai.modelUnavailable}）であり、
+     * そのまま保存すると画面にkeyが出て原因もmodel名も分からない。同梱カタログのkeyだけを
+     * 安全な差し込み値で解決し、解決できないものはstatus別の固定文言にする。
+     * 要求のlocaleを持たない非同期処理のため、他の固定の失敗文言と同じ日本語で保存する。
+     */
+    public static String persistedBusinessMessage(BusinessException exception,
+                                                  org.springframework.context.MessageSource source) {
+        return resolveBusinessMessage(exception, source, java.util.Locale.JAPANESE);
+    }
+
     /** メッセージ本文を直接許可せず、設定済みリソースのキーだけを応答へ使う。 */
     private static boolean isConfiguredMessageKey(String key,
                                                    org.springframework.context.MessageSource source,
@@ -329,6 +351,9 @@ public final class SafeErrorPolicy {
             if (arg instanceof Number || arg instanceof Boolean || arg instanceof Enum<?>) {
                 result[i] = arg;
             } else if (statusArgs && arg instanceof String value && KNOWN_STATUS_VALUES.contains(value)) {
+                result[i] = value;
+            } else if (i == 0 && AI_MODEL_UNAVAILABLE_KEY.equals(messageKey)
+                    && arg instanceof String value && AI_MODEL_ID.matcher(value).matches()) {
                 result[i] = value;
             } else if (configArgs && arg instanceof String value && CONFIG_ARG_VALUE.matcher(value).matches()) {
                 result[i] = value;

@@ -72,6 +72,30 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
                                                   @Param("targetId") Long targetId);
 
     /**
+     * {@link #selectActiveByOperation} の行ロック版。新versionの申請が旧versionの
+     * 審査中申請をconflictへ寄せる前に、現在読取りで状態・versionを確定させ、
+     * 並行する承認・取下げと直列化する（REPEATABLE READのsnapshotで並行transactionが
+     * commitした申請を見逃さない）。ロック順を固定するためid順に取る。
+     */
+    @Select("""
+            <script>
+            SELECT * FROM t_approval_request
+            WHERE tenant_id = #{tenantId} AND request_type = #{requestType}
+              AND target_type = #{targetType}
+              <choose>
+                <when test="targetId == null">AND target_id IS NULL</when>
+                <otherwise>AND target_id = #{targetId}</otherwise>
+              </choose>
+              AND status IN ('requested', 'in_review') AND deleted_flag = 0
+            ORDER BY id FOR UPDATE
+            </script>
+            """)
+    List<ApprovalRequest> selectActiveByOperationForUpdate(@Param("tenantId") String tenantId,
+                                                           @Param("requestType") String requestType,
+                                                           @Param("targetType") String targetType,
+                                                           @Param("targetId") Long targetId);
+
+    /**
      * 冪等キーの一意制約に当たった後の再読取り。FOR UPDATEの現在読取りにし、
      * REPEATABLE READのsnapshotで並行transactionがcommitした行を見逃さない。
      */

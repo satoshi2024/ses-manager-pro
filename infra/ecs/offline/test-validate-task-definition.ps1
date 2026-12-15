@@ -944,6 +944,23 @@ try {
     Set-Env (App $td) 'SECURITY_BOOTSTRAP_EXPIRES_AT' ([DateTimeOffset]::Now.AddHours(30).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)); $td }
   Case 'same setting in environment and secrets (other spelling)' $Initial 'settings given more than once' {
     $td = New-Initial; Add-Secret (App $td) 'trusted_proxies'; $td }
+  Case 'openai-compatible AI provider with the three settings empty' $Initial 'AI_PROVIDER=openai-compatible needs AI_API_URL, AI_ALLOWED_HOST and AI_MODEL' {
+    $td = New-Initial; Set-Env (App $td) 'AI_PROVIDER' 'openai-compatible'; $td }
+  Case 'openai-compatible AI provider with the model missing' $Initial 'AI_PROVIDER=openai-compatible needs .* missing AI_MODEL' {
+    $td = New-Initial; $app = App $td
+    Set-Env $app 'AI_PROVIDER' 'openai-compatible'
+    Set-Env $app 'AI_API_URL' 'https://ai.example.invalid/v1/chat/completions'
+    Set-Env $app 'AI_ALLOWED_HOST' 'ai.example.invalid'; Remove-Env $app 'AI_MODEL'; $td }
+  Case 'openai-compatible AI provider with all three settings and the key in secrets' $Initial 'PASS' {
+    $td = New-Initial; $app = App $td
+    Set-Env $app 'AI_PROVIDER' 'openai-compatible'
+    Set-Env $app 'AI_API_URL' 'https://ai.example.invalid/v1/chat/completions'
+    Set-Env $app 'AI_ALLOWED_HOST' 'ai.example.invalid'; Set-Env $app 'AI_MODEL' 'model-1'
+    Add-Secret $app 'AI_API_KEY'; $td }
+  Case 'AI_API_KEY in environment' $Initial 'names that look like secrets must come from the secret store' {
+    $td = New-Initial; Set-Env (App $td) 'AI_API_KEY' 'x'; $td }
+  Case 'AI_ALLOWED_HOST from the secret store' $Initial 'settings checked by value must be in environment' {
+    $td = New-Initial; Remove-Env (App $td) 'AI_ALLOWED_HOST'; Add-Secret (App $td) 'AI_ALLOWED_HOST'; $td }
   Case 'placeholder left' $Initial 'placeholders left' {
     $td = New-Initial; Set-Env (App $td) 'OIDC_ISSUER_URI' 'OIDC_ISSUER_URI_PLACEHOLDER'; $td }
   Case 'image by tag' $Initial 'must be pinned by a registry digest' {

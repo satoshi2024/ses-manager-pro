@@ -118,6 +118,12 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         """)
     List<Invoice> selectForReconciliationScoped(@Param("month") String month, @Param("orgIds") java.util.List<Long> orgIds);
 
+    /**
+     * 組織scopeの請求書ID。会計ジョブの相関形（{@code IntegrationJobMapper}）と同じ条件を保つこと。
+     * 直属の分岐に {@code IS NOT NULL} が要るのは、アカウント連携の無い明細では
+     * {@code NOT (false OR NULL)} が NULL になり、直属ユーザーが居るだけで範囲外・帰属不明の明細が
+     * 「悪い明細」に数えられなくなるため。
+     */
     @Select("""
         <script>
         SELECT i.id
@@ -149,7 +155,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
                 </if>
                 <if test="directUserIds != null and directUserIds.size() > 0">
                   <if test="organizationIds != null and organizationIds.size() > 0">OR</if>
-                  l.sys_user_id IN <foreach collection="directUserIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                  (l.sys_user_id IS NOT NULL
+                   AND l.sys_user_id IN <foreach collection="directUserIds" item="id" open="(" separator="," close=")">#{id}</foreach>)
                 </if>
                 <if test="(organizationIds == null or organizationIds.size() == 0) and (directUserIds == null or directUserIds.size() == 0)">1 = 0</if>
               )

@@ -140,6 +140,7 @@ public class ContractApiController {
     private ContractDetailDto toDetailDto(Contract c, boolean canViewCost) {
         ContractDetailDto dto = new ContractDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(c, dto);
+        dto.setCanViewCost(canViewCost);
         if (!canViewCost) dto.setCostPrice(null);
         return dto;
     }
