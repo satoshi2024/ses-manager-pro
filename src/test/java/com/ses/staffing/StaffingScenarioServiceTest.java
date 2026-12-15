@@ -268,6 +268,28 @@ class StaffingScenarioServiceTest {
         assertEquals(Boolean.FALSE, scenarioService.get(s.getId()).getEditable());
     }
 
+    @Test
+    void 共有シナリオの仮配置の追加と破棄はownerのみで他ユーザーは403になる() {
+        StaffingScenario s = scenarioService.create(scenario("S1"));
+        s.setSharedFlag(1);
+        scenarioService.update(s);
+        StaffingScenarioAllocation own = scenarioService.upsertAllocation(alloc(s.getId(), 50, "[\"2026-09-01\"]"));
+
+        authenticate(otherUserId, "管理者");
+        assertEquals(1, scenarioService.listAllocations(s.getId()).size(), "共有先は仮配置を閲覧できる");
+        BusinessException add = assertThrows(BusinessException.class,
+                () -> scenarioService.upsertAllocation(alloc(s.getId(), 10, "[\"2026-09-02\"]")));
+        assertEquals(403, add.getCode());
+        assertEquals("error.staffing.scenarioForbidden", add.getMessageKey());
+        BusinessException del = assertThrows(BusinessException.class,
+                () -> scenarioService.deleteAllocation(own.getId()));
+        assertEquals(403, del.getCode());
+
+        authenticate(ownerUserId, "管理者");
+        assertEquals(1, scenarioService.listAllocations(s.getId()).size(),
+                "他ユーザーの操作で仮配置が増減しない（#518）");
+    }
+
     private StaffingScenario scenario(String name) {
         StaffingScenario s = new StaffingScenario();
         s.setName(name);

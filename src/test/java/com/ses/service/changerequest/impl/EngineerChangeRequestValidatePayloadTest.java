@@ -42,6 +42,8 @@ class EngineerChangeRequestValidatePayloadTest {
                 "projectName", "案件", "periodFrom", "2026-12-01", "periodTo", "2025-01-01", "teamSize", 5))));
         assertBad("career.change", Map.of("careers", List.of(Map.of(
                 "projectName", "案件", "teamSize", -5))));
+        assertBad("career.change", Map.of("careers", List.of(Map.of(
+                "projectName", "案件", "teamSize", 0))));
         assertDoesNotThrow(() -> service.validatePayload("career.change", Map.of("careers",
                 List.of(Map.of("projectName", "案件", "periodFrom", "2025-01-01",
                         "periodTo", "2026-12-01", "teamSize", 5)))));

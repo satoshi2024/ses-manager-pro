@@ -414,7 +414,12 @@ public class ExcelExportService {
         if (value == null) {
             return "";
         }
-        if (!value.isEmpty() && "=+-@\t".indexOf(value.charAt(0)) >= 0) {
+        // CsvUtils.sanitizeForSpreadsheet と同じく先頭空白を読み飛ばした文字で判定する。
+        int start = 0;
+        while (start < value.length() && " \t\r\n\u3000".indexOf(value.charAt(start)) >= 0) {
+            start++;
+        }
+        if (start < value.length() && "=+-@".indexOf(value.charAt(start)) >= 0) {
             return "'" + value;
         }
         return value;

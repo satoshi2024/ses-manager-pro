@@ -64,6 +64,17 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
      */
     static final java.time.Duration STALE_PARSING_AFTER = java.time.Duration.ofMinutes(10);
 
+    /** 確定先の ENUM 値（V1: t_engineer.gender / employment_type、t_engineer_skill.proficiency）。 */
+    static final Set<String> GENDERS = Set.of("男性", "女性");
+    static final Set<String> EMPLOYMENT_TYPES = Set.of("正社員", "契約社員", "BP");
+    static final Set<String> PROFICIENCIES = Set.of("初級", "中級", "上級");
+    /**
+     * 経歴要約（t_engineer.resume_summary）と経歴の業務内容（t_engineer_career.description）は
+     * どちらも TEXT（65,535バイト）。案件取込の業務内容と同じく、4バイト文字だけでも
+     * 収まる 10,000 文字を上限とする。
+     */
+    static final int TEXT_MAX_LENGTH = 10000;
+
     private final FileStorageService fileStorageService;
     private final DocumentTextExtractor documentTextExtractor;
     private final ResumeParseService resumeParseService;
@@ -322,6 +333,9 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         if (!STATUS_REVIEW.equals(job.getStatus())) {
             throw BusinessException.of("error.resume.invalidStatus");
         }
+        if (dto == null) {
+            throw BusinessException.of("error.engineer.nameRequired");
+        }
         try {
             mergeStoredNotesAndWarnings(job, dto);
             String parsedJson = objectMapper.writeValueAsString(dto);
@@ -354,7 +368,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             throw BusinessException.of(404, "error.candidate.notFound");
         }
 
-        ReviewedResumeDto.EngineerPart ep = dto.getEngineer();
+        ReviewedResumeDto.EngineerPart ep = dto == null ? null : dto.getEngineer();
         if (ep == null || ep.getFullName() == null || ep.getFullName().isBlank()) {
             throw BusinessException.of("error.engineer.nameRequired");
         }
@@ -362,9 +376,15 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             // 雇用形態はスキルシートに書かれないことが多い。既定値で入れず、確認者に選んでもらう
             throw BusinessException.of("error.resume.employmentTypeRequired");
         }
+        assertReviewedLengths(dto);
+        assertReviewedNumbers(dto);
+        assertReviewedEnumValues(dto);
         assertNotesConfirmed(job, dto);
         if (dto.getCareers() != null) {
             for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
+                if (cp == null) {
+                    continue;
+                }
                 if (cp.getPeriodTo() != null && cp.getPeriodFrom() != null
                         && cp.getPeriodTo().isBefore(cp.getPeriodFrom())) {
                     // 黙って捨てると経歴が消えるため、直してもらう
@@ -378,7 +398,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         engineer.setFullName(ep.getFullName());
         engineer.setFullNameKana(ep.getFullNameKana());
         engineer.setInitialName(ep.getInitialName());
-        engineer.setGender(ep.getGender());
+        engineer.setGender(blankToNull(ep.getGender()));
         engineer.setBirthDate(ep.getBirthDate());
         engineer.setNationality(ep.getNationality());
         engineer.setNearestStation(ep.getNearestStation());
@@ -400,7 +420,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         if (dto.getSkills() != null && !dto.getSkills().isEmpty()) {
             List<SkillReplaceRequest.SkillItem> items = new ArrayList<>();
             for (ReviewedResumeDto.SkillPart sp : dto.getSkills()) {
-                if (sp.getName() == null || sp.getName().isBlank()) {
+                if (sp == null || sp.getName() == null || sp.getName().isBlank()) {
                     continue;
                 }
                 com.ses.service.SkillTagResolver.ResolvedSkill resolved =
@@ -408,7 +428,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                 resolvedSkills.add(resolved);
                 SkillReplaceRequest.SkillItem item = new SkillReplaceRequest.SkillItem();
                 item.setSkillId(resolved.skillId());
-                item.setProficiency(sp.getProficiency());
+                item.setProficiency(blankToNull(sp.getProficiency()));
                 item.setExperienceYears(sp.getExperienceYears());
                 items.add(item);
             }
@@ -423,6 +443,9 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
         if (dto.getCareers() != null) {
             for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
+                if (cp == null) {
+                    continue;
+                }
                 EngineerCareer career = new EngineerCareer();
                 career.setEngineerId(engineerId);
                 career.setPeriodFrom(cp.getPeriodFrom());
@@ -502,10 +525,10 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             all.add(dto.getEngineer().getNotes());
         }
         if (dto.getSkills() != null) {
-            dto.getSkills().forEach(s -> all.add(s.getNotes()));
+            dto.getSkills().forEach(s -> all.add(s == null ? null : s.getNotes()));
         }
         if (dto.getCareers() != null) {
-            dto.getCareers().forEach(c -> all.add(c.getNotes()));
+            dto.getCareers().forEach(c -> all.add(c == null ? null : c.getNotes()));
         }
         for (List<ParsedResumeDto.FieldNote> notes : all) {
             if (notes == null) {
@@ -839,6 +862,120 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             return a.decimalValue().compareTo(b.decimalValue()) == 0;
         }
         return a.equals(b);
+    }
+
+    /**
+     * 確定で登録する要員・スキル・経歴の文字数を、t_engineer / m_skill / t_engineer_career の列長に合わせて検査する。
+     * 列長を超えたまま INSERT すると MySQL の桁あふれで 500 になるため、項目が分かる 400 で止める（#546）。
+     */
+    private static void assertReviewedLengths(ReviewedResumeDto dto) {
+        ReviewedResumeDto.EngineerPart ep = dto.getEngineer();
+        assertMaxLength(ep.getFullName(), 100, "error.engineer.validation.nameTooLong");
+        assertMaxLength(ep.getFullNameKana(), 100, "error.engineer.validation.nameKanaTooLong");
+        assertMaxLength(ep.getInitialName(), 10, "error.engineer.validation.initialNameTooLong");
+        assertMaxLength(ep.getNationality(), 50, "error.resume.validation.nationalityTooLong");
+        assertMaxLength(ep.getNearestStation(), 100, "error.engineer.validation.nearestStationTooLong");
+        assertMaxLength(ep.getPrefecture(), 50, "error.engineer.validation.prefectureTooLong");
+        assertMaxLength(ep.getRailwayCompany(), 150, "error.engineer.validation.railwayCompanyTooLong");
+        assertMaxLength(ep.getJapaneseLevel(), 20, "error.resume.validation.japaneseLevelTooLong");
+        assertMaxLength(ep.getResumeSummary(), TEXT_MAX_LENGTH,
+                "error.resume.validation.resumeSummaryTooLong");
+        if (dto.getSkills() != null) {
+            for (ReviewedResumeDto.SkillPart sp : dto.getSkills()) {
+                if (sp != null) {
+                    assertMaxLength(sp.getName(), 100, "error.resume.validation.skillNameTooLong");
+                }
+            }
+        }
+        if (dto.getCareers() != null) {
+            for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
+                if (cp == null) {
+                    continue;
+                }
+                assertMaxLength(cp.getProjectName(), 200, "error.resume.validation.careerProjectNameTooLong");
+                assertMaxLength(cp.getClientIndustry(), 100, "error.resume.validation.careerIndustryTooLong");
+                assertMaxLength(cp.getRole(), 100, "error.resume.validation.careerRoleTooLong");
+                assertMaxLength(cp.getTechStack(), 500, "error.resume.validation.careerTechStackTooLong");
+                assertMaxLength(cp.getDescription(), TEXT_MAX_LENGTH,
+                        "error.resume.validation.careerDescriptionTooLong");
+            }
+        }
+    }
+
+    /**
+     * 性別・雇用形態・習熟度を確定先の ENUM（V1）に照らして検査する。
+     * 選択肢外の自由文をそのまま保存すると MySQL の ENUM 例外で 500 になるため、
+     * 項目別の入力エラー（400）にする。空欄は未設定として扱う（性別・習熟度は
+     * NULL 保存、雇用形態は必須検査で別途止める）。スキルは名前が空で保存対象に
+     * ならない行を検査しない（後段の保存条件と揃える）。
+     */
+    private static void assertReviewedEnumValues(ReviewedResumeDto dto) {
+        ReviewedResumeDto.EngineerPart ep = dto.getEngineer();
+        assertEnumValue(ep.getGender(), GENDERS, "error.resume.validation.genderInvalid");
+        assertEnumValue(ep.getEmploymentType(), EMPLOYMENT_TYPES,
+                "error.resume.validation.employmentTypeInvalid");
+        if (dto.getSkills() != null) {
+            for (ReviewedResumeDto.SkillPart sp : dto.getSkills()) {
+                if (sp != null && sp.getName() != null && !sp.getName().isBlank()) {
+                    assertEnumValue(sp.getProficiency(), PROFICIENCIES,
+                            "error.resume.validation.proficiencyInvalid");
+                }
+            }
+        }
+    }
+
+    private static void assertEnumValue(String value, Set<String> allowed, String messageKey) {
+        if (value != null && !value.isBlank() && !allowed.contains(value)) {
+            throw BusinessException.of(400, messageKey);
+        }
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /**
+     * 経験年数・希望単価・スキルの経験年数は 0 以上だけを受け付ける（#547）。
+     * 経歴の人数は経歴APIの {@code @Min(1)}（#511）・変更申請と揃えて 1 以上とし、
+     * 未入力（null）は従来どおりそのまま保存する。
+     * 希望単価は t_engineer.expected_unit_price（DECIMAL(10,0)）に収まる整数であることも確かめる。
+     */
+    private static void assertReviewedNumbers(ReviewedResumeDto dto) {
+        ReviewedResumeDto.EngineerPart ep = dto.getEngineer();
+        if (ep.getExperienceYears() != null && ep.getExperienceYears() < 0) {
+            throw BusinessException.of("error.resume.validation.experienceYearsNegative");
+        }
+        java.math.BigDecimal price = ep.getExpectedUnitPrice();
+        if (price != null) {
+            if (price.signum() < 0) {
+                throw BusinessException.of("error.engineer.validation.expectedUnitPriceNegative");
+            }
+            java.math.BigDecimal integral = price.stripTrailingZeros();
+            if (integral.scale() > 0 || integral.precision() - integral.scale() > 10) {
+                throw BusinessException.of("error.engineer.validation.expectedUnitPriceDigits");
+            }
+        }
+        if (dto.getSkills() != null) {
+            for (ReviewedResumeDto.SkillPart sp : dto.getSkills()) {
+                if (sp != null && sp.getExperienceYears() != null && sp.getExperienceYears() < 0) {
+                    throw BusinessException.of("error.resume.validation.skillExperienceYearsNegative");
+                }
+            }
+        }
+        if (dto.getCareers() != null) {
+            for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
+                if (cp != null && cp.getTeamSize() != null && cp.getTeamSize() < 1) {
+                    throw BusinessException.of("error.resume.validation.careerTeamSizeNegative");
+                }
+            }
+        }
+    }
+
+    private static void assertMaxLength(String value, int max, String messageKey) {
+        // 列長（VARCHAR(n)）は文字数で数えるため、サロゲートペアも1文字として数える
+        if (value != null && value.codePointCount(0, value.length()) > max) {
+            throw BusinessException.of(messageKey);
+        }
     }
 
     /** レビューメモは確定時に技能名の寄せを追記する分を空けるため、入力時点で上限を明示して止める。 */

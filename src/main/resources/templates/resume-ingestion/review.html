@@ -28,11 +28,11 @@
                 <div class="card-body">
                     <div class="mb-3">
                         <label class="form-label text-muted small"><span th:text="#{engineer.name}"></span> <span class="text-danger">*</span></label>
-                        <input type="text" id="rv-fullName" class="form-control bg-dark border-secondary text-light" required>
+                        <input type="text" id="rv-fullName" class="form-control bg-dark border-secondary text-light" maxlength="100" required>
                     </div>
                     <div class="mb-3">
                         <label class="form-label text-muted small" th:text="#{engineer.nameKana}"></label>
-                        <input type="text" id="rv-fullNameKana" class="form-control bg-dark border-secondary text-light">
+                        <input type="text" id="rv-fullNameKana" class="form-control bg-dark border-secondary text-light" maxlength="100">
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
@@ -73,7 +73,7 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label text-muted small" th:text="#{engineer.expectedPrice}"></label>
-                        <input type="number" id="rv-expectedUnitPrice" class="form-control bg-dark border-secondary text-light" min="0">
+                        <input type="number" id="rv-expectedUnitPrice" class="form-control bg-dark border-secondary text-light" min="0" max="9999999999" step="1">
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
@@ -120,7 +120,7 @@
                         <i class="bi bi-stars me-2"></i><span th:text="#{resumeIngestion.skills}"></span>
                         <span id="rv-skills-count" class="badge bg-secondary ms-2">0</span>
                     </div>
-                    <button type="button" class="btn btn-sm btn-outline-warning d-none" id="btn-filter-skills-check">要確認のみ</button>
+                    <button type="button" class="btn btn-sm btn-outline-warning d-none" id="btn-filter-skills-check" th:text="#{resumeIngestion.js.filter.onlyCheck}">要確認のみ</button>
                 </div>
                 <div class="card-body">
                     <div id="rv-skills-container"></div>
@@ -136,7 +136,7 @@
                         <i class="bi bi-journal-text me-2"></i><span th:text="#{resumeIngestion.careers}"></span>
                         <span id="rv-careers-count" class="badge bg-secondary ms-2">0</span>
                     </div>
-                    <button type="button" class="btn btn-sm btn-outline-warning d-none" id="btn-filter-careers-check">要確認のみ</button>
+                    <button type="button" class="btn btn-sm btn-outline-warning d-none" id="btn-filter-careers-check" th:text="#{resumeIngestion.js.filter.onlyCheck}">要確認のみ</button>
                 </div>
                 <div class="card-body">
                     <div id="rv-careers-container"></div>

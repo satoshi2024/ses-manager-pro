@@ -197,7 +197,7 @@ class ExpenseRequestFlowIntegrationTest {
                 cmd(LocalDate.of(2026, 8, 10), "交通費", new BigDecimal("1200")));
         ExpenseRequestService.ExpenseRequestDto withReceipt = expenseRequestService.attachReceipt(
                 engineerId, draft.id(), "receipt.pdf", "application/pdf",
-                new java.io.ByteArrayInputStream("%PDF-1.4 test receipt".getBytes(StandardCharsets.UTF_8)));
+                new java.io.ByteArrayInputStream("%PDF-1.4 test receipt\n%%EOF".getBytes(StandardCharsets.UTF_8)));
         assertNotNull(withReceipt.receiptDocumentId());
 
         ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, draft.id());
@@ -268,7 +268,7 @@ class ExpenseRequestFlowIntegrationTest {
             ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
                     cmd(LocalDate.of(2026, 8, 15), "交通費", new BigDecimal("1100")));
             expenseRequestService.attachReceipt(engineerId, draft.id(), "receipt.pdf", "application/pdf",
-                    new java.io.ByteArrayInputStream("%PDF-1.4 ok".getBytes(StandardCharsets.UTF_8)));
+                    new java.io.ByteArrayInputStream("%PDF-1.4 ok\n%%EOF".getBytes(StandardCharsets.UTF_8)));
             ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, draft.id());
             authenticate(approver, "管理者");
             approvalEngineService.approve(applied.approvalRequestId(), approver, "承認します");
@@ -455,7 +455,7 @@ class ExpenseRequestFlowIntegrationTest {
         ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
                 cmd(LocalDate.of(2026, 8, 12), "交通費", new BigDecimal("800")));
 
-        // EICAR（感染相当）は文書台帳のscan fail-closedで登録拒否される
+        // EICAR（感染相当）は実体検証（PDFでない）で登録拒否される。scan fail-closedは文書台帳側でも担保される
         BusinessException scan = assertThrows(BusinessException.class, () ->
                 expenseRequestService.attachReceipt(engineerId, draft.id(), "eicar.pdf", "application/pdf",
                         new java.io.ByteArrayInputStream(EICAR.getBytes(StandardCharsets.US_ASCII))));
@@ -469,7 +469,7 @@ class ExpenseRequestFlowIntegrationTest {
         authenticate(applicant, "要員");
         BusinessException locked = assertThrows(BusinessException.class, () ->
                 expenseRequestService.attachReceipt(engineerId, draft.id(), "r2.pdf", "application/pdf",
-                        new java.io.ByteArrayInputStream("%PDF-1.4 ok".getBytes(StandardCharsets.UTF_8))));
+                        new java.io.ByteArrayInputStream("%PDF-1.4 ok\n%%EOF".getBytes(StandardCharsets.UTF_8))));
         assertEquals(400, locked.getCode());
     }
 
@@ -494,14 +494,20 @@ class ExpenseRequestFlowIntegrationTest {
                 expenseRequestService.attachReceipt(engineerId, draft.id(), "receipt.pdf", "text/plain",
                         new java.io.ByteArrayInputStream("bad".getBytes(StandardCharsets.UTF_8))));
         assertEquals(400, spoofed.getCode());
+        // HTMLを.pdfへ改名し宣言MIMEもpdfに偽った実体偽装もmagic検証で400（#474横掃）。
+        BusinessException htmlSpoofed = assertThrows(BusinessException.class, () ->
+                expenseRequestService.attachReceipt(engineerId, draft.id(), "receipt.pdf", "application/pdf",
+                        new java.io.ByteArrayInputStream(
+                                "<html><script>alert(1)</script></html>".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(400, htmlSpoofed.getCode());
         assertNull(expenseRequestMapper.selectById(draft.id()).getReceiptDocumentId());
 
         ExpenseRequestService.ExpenseRequestDto first = expenseRequestService.attachReceipt(
                 engineerId, draft.id(), "first.pdf", "application/pdf",
-                new java.io.ByteArrayInputStream("%PDF-1.4 first".getBytes(StandardCharsets.UTF_8)));
+                new java.io.ByteArrayInputStream("%PDF-1.4 first\n%%EOF".getBytes(StandardCharsets.UTF_8)));
         ExpenseRequestService.ExpenseRequestDto replaced = expenseRequestService.attachReceipt(
                 engineerId, draft.id(), "second.pdf", "application/pdf",
-                new java.io.ByteArrayInputStream("%PDF-1.4 second".getBytes(StandardCharsets.UTF_8)));
+                new java.io.ByteArrayInputStream("%PDF-1.4 second\n%%EOF".getBytes(StandardCharsets.UTF_8)));
         assertNotNull(first.receiptDocumentId());
         assertNotNull(replaced.receiptDocumentId());
         assertFalse(first.receiptDocumentId().equals(replaced.receiptDocumentId()),
@@ -513,7 +519,7 @@ class ExpenseRequestFlowIntegrationTest {
         authenticate(other, "要員");
         BusinessException denied = assertThrows(BusinessException.class, () ->
                 expenseRequestService.attachReceipt(otherEngineerId, draft.id(), "evil.pdf", "application/pdf",
-                        new java.io.ByteArrayInputStream("%PDF-1.4 evil".getBytes(StandardCharsets.UTF_8))));
+                        new java.io.ByteArrayInputStream("%PDF-1.4 evil\n%%EOF".getBytes(StandardCharsets.UTF_8))));
         assertEquals(404, denied.getCode());
     }
 
@@ -530,7 +536,7 @@ class ExpenseRequestFlowIntegrationTest {
         ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerA,
                 cmd(LocalDate.of(2026, 8, 20), "立替経費", new BigDecimal("3200")));
         expenseRequestService.attachReceipt(engineerA, draft.id(), "receipt.pdf", "application/pdf",
-                new java.io.ByteArrayInputStream("%PDF-1.4 a".getBytes(StandardCharsets.UTF_8)));
+                new java.io.ByteArrayInputStream("%PDF-1.4 a\n%%EOF".getBytes(StandardCharsets.UTF_8)));
 
         authenticate(userB, "要員");
         BusinessException denied = assertThrows(BusinessException.class, () ->
@@ -551,13 +557,13 @@ class ExpenseRequestFlowIntegrationTest {
                 cmd(LocalDate.of(2026, 8, 21), "交通費", new BigDecimal("1500")));
         ExpenseRequestService.ExpenseRequestDto withReceipt = expenseRequestService.attachReceipt(
                 engineerId, draft.id(), "receipt-473.pdf", "application/pdf",
-                new java.io.ByteArrayInputStream("%PDF-1.4 receipt-473".getBytes(StandardCharsets.UTF_8)));
+                new java.io.ByteArrayInputStream("%PDF-1.4 receipt-473\n%%EOF".getBytes(StandardCharsets.UTF_8)));
 
         ExpenseRequestService.ReceiptDownload download = expenseRequestService.downloadReceipt(engineerId, draft.id());
         assertEquals("application/pdf", download.contentType());
         assertEquals("receipt-473.pdf", download.originalName());
         try (java.io.InputStream stream = download.stream()) {
-            assertEquals("%PDF-1.4 receipt-473", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+            assertEquals("%PDF-1.4 receipt-473\n%%EOF", new String(stream.readAllBytes(), StandardCharsets.UTF_8));
         }
         Integer logs = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_document_access_log WHERE document_id = ? AND action = 'DOWNLOAD'",
@@ -777,7 +783,7 @@ class ExpenseRequestFlowIntegrationTest {
         ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
                 cmd(date, "交通費", new BigDecimal(amount)));
         expenseRequestService.attachReceipt(engineerId, draft.id(), "receipt.pdf", "application/pdf",
-                new java.io.ByteArrayInputStream("%PDF-1.4 ok".getBytes(StandardCharsets.UTF_8)));
+                new java.io.ByteArrayInputStream("%PDF-1.4 ok\n%%EOF".getBytes(StandardCharsets.UTF_8)));
         ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, draft.id());
         authenticate(approver, "管理者");
         approvalEngineService.approve(applied.approvalRequestId(), approver, "承認します");

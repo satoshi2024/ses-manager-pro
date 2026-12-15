@@ -13,15 +13,15 @@ public class SalesActivityCreateRequest {
     private Long opportunityId;
     private Long assigneeUserId;
 
-    @NotBlank(message = "活動種別は必須です")
-    @Size(max = 20, message = "活動種別は20文字以内で入力してください")
+    @NotBlank(message = "error.salesActivity.validation.activityTypeRequired")
+    @Size(max = 20, message = "error.salesActivity.validation.activityTypeTooLong")
     private String activityType;
 
-    @NotNull(message = "活動日は必須です")
+    @NotNull(message = "error.salesActivity.validation.activityDateRequired")
     private LocalDate activityDate;
 
-    @NotBlank(message = "タイトルは必須です")
-    @Size(max = 200, message = "タイトルは200文字以内で入力してください")
+    @NotBlank(message = "error.salesActivity.validation.titleRequired")
+    @Size(max = 200, message = "error.salesActivity.validation.titleTooLong")
     private String title;
 
     private String content;

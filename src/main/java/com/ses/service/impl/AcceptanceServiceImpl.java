@@ -235,6 +235,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         } catch (java.io.IOException e) {
             throw BusinessException.of(400, "error.acceptance.documentReadFailed");
         }
+        validateDocumentFileType(file.getOriginalFilename(), file.getContentType(), bytes);
         Contract contract = contractMapper.selectByIdForTenant(acceptance.getContractId(),
                 AccountingTenantContextHolder.requireTenantContext());
         com.ses.dto.document.DocumentRegisterRequest req =
@@ -279,6 +280,34 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
             throw BusinessException.of(409, "error.acceptance.documentAlreadyRegistered");
         }
         return require(acceptanceId);
+    }
+
+    /**
+     * 検収書の形式をサーバ側で検証する（#595）。画面のacceptだけに頼らず、
+     * 拡張子・Content-Type・実体の組が pdf/png/jpg/jpeg のいずれかと一致するものだけを通す。
+     * 一度登録すると差し替えできないため、非対応形式を登録確定させないことが重要である。
+     * 実体は領収書（#474）・資格証憑（#586）と同じ証憑専用の {@code FileKind.isEvidenceContentAllowed}
+     * （先頭シグネチャ＋PDFの%%EOF有無＋画像headerの寸法）で見る。PHOTO等の完全デコード＋末尾一致は、
+     * 末尾に付加データを持つスマホ撮影や末尾に余分なバイトがあるPDFまで拒否するため借りない。
+     */
+    private void validateDocumentFileType(String originalName, String contentType, byte[] bytes) {
+        String name = originalName == null ? "" : originalName.trim();
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        if (!java.util.Set.of("pdf", "png", "jpg", "jpeg").contains(extension)) {
+            throw BusinessException.of(400, "error.file.extensionInvalid",
+                    com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
+        }
+        // Content-Typeの組はFileKindの拡張子ごとの規則で見る（pdfはCONTRACT_PDF、画像はPHOTO。
+        // 汎用upload経路を広げないため新しいFileKindは増やさない）。実体だけ証憑専用の検証を使う。
+        com.ses.common.enums.FileKind kind = "pdf".equals(extension)
+                ? com.ses.common.enums.FileKind.CONTRACT_PDF
+                : com.ses.common.enums.FileKind.PHOTO;
+        if (!kind.isContentTypeAllowed(extension, contentType)
+                || !com.ses.common.enums.FileKind.isEvidenceContentAllowed(extension, bytes)) {
+            throw BusinessException.of(400, "error.file.extensionInvalid",
+                    com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
+        }
     }
 
     @Override

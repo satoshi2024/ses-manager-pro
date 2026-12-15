@@ -118,7 +118,7 @@
                         <input type="hidden" id="cust-version">
                         <div class="mb-3">
                             <label class="form-label text-muted small"><th:block th:text="#{customer.companyName}">会社名</th:block> <span class="text-danger">*</span></label>
-                            <input type="text" id="cust-companyName" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{customer.placeholder.companyName}" required>
+                            <input type="text" id="cust-companyName" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{customer.placeholder.companyName}" required maxlength="100">
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">

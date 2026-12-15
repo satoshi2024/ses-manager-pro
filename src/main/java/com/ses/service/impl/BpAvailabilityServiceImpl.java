@@ -118,9 +118,17 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
                 throw BusinessException.of(409, "error.bpAvailability.statusTransitionInvalid");
             }
         }
-        if (availability.getInitialName() != null) existing.setInitialName(availability.getInitialName());
         // 空にできる項目は「明示的に送られた場合だけ」反映する（未送信の部分更新で消さない）。
         java.util.Set<String> present = availability.getPresentAlwaysFields();
+        // 列長超過は DB 例外（500）にせず、項目別の入力エラーにする（#558）。
+        BpAvailabilityFieldRules.assertInitialName(availability.getInitialName());
+        if (present.contains("skillsJson")) BpAvailabilityFieldRules.assertSkills(availability.getSkillsJson());
+        if (present.contains("remarks")) BpAvailabilityFieldRules.assertRemarks(availability.getRemarks());
+        if (present.contains("unitPrice")) BpAvailabilityFieldRules.assertUnitPrice(availability.getUnitPrice());
+        if (present.contains("experienceYears")) {
+            BpAvailabilityFieldRules.assertExperienceYears(availability.getExperienceYears());
+        }
+        if (availability.getInitialName() != null) existing.setInitialName(availability.getInitialName());
         if (present.contains("skillsJson")) existing.setSkillsJson(availability.getSkillsJson());
         if (present.contains("unitPrice")) existing.setUnitPrice(availability.getUnitPrice());
         if (present.contains("availableFrom")) existing.setAvailableFrom(availability.getAvailableFrom());

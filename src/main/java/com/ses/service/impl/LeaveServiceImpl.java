@@ -417,7 +417,8 @@ public class LeaveServiceImpl implements LeaveService {
             throw BusinessException.of(400, "error.leave.invalidTime");
         }
         if (request.getReason() != null && request.getReason().trim().length() > 500) {
-            throw BusinessException.of(400, "error.leave.reasonRequired");
+            // 新規申請の理由超過に取消申請用の文言を使わない（#591）。
+            throw BusinessException.of(400, "error.leave.reasonTooLong");
         }
     }
 

@@ -252,6 +252,64 @@ class AccountingIntegrationApiAndPageTest {
     }
 
     @Test
+    @DisplayName("マッピング保存: externalCode/internalId の未送信は保持し、明示空だけクリアする (#604)")
+    @WithMockUser(username = "admin_user", roles = {"管理者"})
+    void mappingSave_partialUpdateKeepsOmittedOptionalFields() throws Exception {
+        ExternalMapping mapping = new ExternalMapping();
+        mapping.setConnectionId(connection.getId());
+        mapping.setObjectType("ACCOUNT_SALES");
+        mapping.setInternalCode("SALES_PARTIAL_604");
+        mapping.setInternalId(4242L);
+        mapping.setExternalId("1001");
+        mapping.setExternalCode("売上高");
+        mappingService.saveOrUpdateMapping(mapping);
+
+        // 未送信: externalCode / internalId を含めない部分更新では既存値を保持する
+        java.util.Map<String, Object> omitted = new java.util.HashMap<>();
+        omitted.put("connectionId", connection.getId());
+        omitted.put("objectType", "ACCOUNT_SALES");
+        omitted.put("internalCode", "SALES_PARTIAL_604");
+        omitted.put("externalId", "1002");
+        mockMvc.perform(post("/api/accounting/mappings")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(omitted)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        ExternalMapping kept = mappingService.getMapping(connection.getId(), "ACCOUNT_SALES", "SALES_PARTIAL_604");
+        assertThat(kept.getExternalId()).isEqualTo("1002");
+        assertThat(kept.getExternalCode()).isEqualTo("売上高");
+        assertThat(kept.getInternalId()).isEqualTo(4242L);
+
+        // 明示クリア: externalCode を空文字で送ると NULL になり、未送信の internalId は保持される
+        java.util.Map<String, Object> cleared = new java.util.HashMap<>(omitted);
+        cleared.put("externalCode", "");
+        mockMvc.perform(post("/api/accounting/mappings")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(cleared)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        ExternalMapping afterClear = mappingService.getMapping(connection.getId(), "ACCOUNT_SALES", "SALES_PARTIAL_604");
+        assertThat(afterClear.getExternalCode()).isNull();
+        assertThat(afterClear.getInternalId()).isEqualTo(4242L);
+
+        // 値更新: 送った値で上書きされる（画面は常に externalCode を送る）
+        java.util.Map<String, Object> updated = new java.util.HashMap<>(omitted);
+        updated.put("externalCode", "売上高（改）");
+        updated.put("internalId", 7777L);
+        mockMvc.perform(post("/api/accounting/mappings")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(updated)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+        ExternalMapping afterUpdate = mappingService.getMapping(connection.getId(), "ACCOUNT_SALES", "SALES_PARTIAL_604");
+        assertThat(afterUpdate.getExternalCode()).isEqualTo("売上高（改）");
+        assertThat(afterUpdate.getInternalId()).isEqualTo(7777L);
+    }
+
+    @Test
     @DisplayName("照合失敗: 以前の検証済みを未検証へ戻し、種別入りの理由を400で返す")
     @WithMockUser(username = "admin_user", roles = {"管理者"})
     void mappingVerifyFailure_clearsVerifiedAndExplainsReason() throws Exception {

@@ -414,7 +414,8 @@ public class SurveyServiceImpl implements SurveyService {
                 .map(e -> {
                     long answeredEngineers = e.getValue().stream().map(SurveyResponse::getEngineerId).distinct().count();
                     boolean hidden = answeredEngineers < minAnswers;
-                    return new OrganizationSegment(e.getKey(), organizationName(e.getKey()), hidden, answeredEngineers,
+                    return new OrganizationSegment(e.getKey(), organizationName(e.getKey()), hidden,
+                            hidden ? 0 : answeredEngineers,
                             hidden ? List.of() : aggregateQuestions(questions, e.getValue(), confidentialVisible, minAnswers));
                 })
                 .sorted(Comparator.comparing(OrganizationSegment::organizationId))
@@ -430,7 +431,7 @@ public class SurveyServiceImpl implements SurveyService {
                                                       int minAnswers, boolean confidentialVisible) {
         long answeredEngineers = responses.stream().map(SurveyResponse::getEngineerId).distinct().count();
         if (answeredEngineers < minAnswers) {
-            return new RetentionRiskSummary(answeredEngineers, 0, null, List.of(), true);
+            return new RetentionRiskSummary(0, 0, null, List.of(), true);
         }
         List<RiskFactor> riskFactors = new ArrayList<>();
         List<Integer> allScores = new ArrayList<>();
@@ -473,7 +474,8 @@ public class SurveyServiceImpl implements SurveyService {
         for (QuestionDef def : questions) {
             boolean confidential = def.confidential();
             if (confidential && !confidentialVisible) {
-                result.add(new QuestionAggregate(def.key(), def.text(), true, true, 0, null, 0));
+                result.add(new QuestionAggregate(def.key(), def.text(), true, true, 0, null, 0,
+                        def.type(), HIDDEN_CONFIDENTIAL));
                 continue;
             }
             List<SurveyResponse> answered = responses.stream()
@@ -484,14 +486,19 @@ public class SurveyServiceImpl implements SurveyService {
                             && r.getComment() != null && !r.getComment().isBlank()
                             && (confidentialVisible || !"CONFIDENTIAL".equals(r.getCommentVisibility())))
                     .count();
-            boolean hidden = answered.size() < minAnswers;
+            // コメント形式は点数を持たないため、点数回答ではなくコメント件数で匿名閾値を判定する（#525）。
+            boolean hidden = "COMMENT".equals(def.type())
+                    ? commentCount < minAnswers
+                    : answered.size() < minAnswers;
             BigDecimal average = null;
             if (!hidden && !answered.isEmpty()) {
                 average = BigDecimal.valueOf(answered.stream().mapToInt(SurveyResponse::getAnswerValue).sum())
                         .divide(BigDecimal.valueOf(answered.size()), 2, RoundingMode.HALF_UP);
             }
+            // 匿名閾値未満では実件数も伏せる（機密分岐と同様。画面は hidden 時に件数を表示しない）。
             result.add(new QuestionAggregate(def.key(), def.text(), confidential, hidden,
-                    answered.size(), average, commentCount));
+                    hidden ? 0 : answered.size(), average, hidden ? 0 : commentCount, def.type(),
+                    hidden ? HIDDEN_INSUFFICIENT_ANSWERS : null));
         }
         return result;
     }

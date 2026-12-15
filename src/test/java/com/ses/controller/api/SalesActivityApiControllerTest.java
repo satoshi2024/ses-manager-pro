@@ -85,6 +85,68 @@ public class SalesActivityApiControllerTest {
 
     @Test
     @WithMockUser(username = "test", roles = {"営業"})
+    void タイトル超過は項目別の文言で400になる() throws Exception {
+        // #520: 汎用の「入力内容に誤りがあります。」ではなく、誤りの項目が分かる文言を返す
+        java.util.Map<String, Object> body = java.util.Map.of(
+                "activityType", "商談",
+                "activityDate", LocalDate.now().toString(),
+                "title", "あ".repeat(201));
+        mockMvc.perform(post("/api/customers/" + testCustomer.getId() + "/activities")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", is("タイトルは200文字以内で入力してください")));
+    }
+
+    @Test
+    @WithMockUser(username = "test", roles = {"営業"})
+    void 次回アクション日が活動日より前なら登録も更新も400になる() throws Exception {
+        // #522: 活動日より前の次回アクション日を保存すると即座に要フォロー扱いになっていた
+        java.util.Map<String, Object> body = java.util.Map.of(
+                "activityType", "商談",
+                "activityDate", "2026-12-14",
+                "title", "逆転",
+                "nextActionDate", "2026-01-01");
+        mockMvc.perform(post("/api/customers/" + testCustomer.getId() + "/activities")
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", is("次回アクション日は活動日以降の日付を指定してください")));
+        assertEquals(0, salesActivityService.count(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SalesActivity>()
+                .eq(SalesActivity::getCustomerId, testCustomer.getId())));
+
+        SalesActivity activity = new SalesActivity();
+        activity.setCustomerId(testCustomer.getId());
+        activity.setActivityType("電話");
+        activity.setActivityDate(LocalDate.of(2026, 12, 14));
+        activity.setTitle("Initial");
+        salesActivityService.save(activity);
+        SalesActivityUpdateRequest request = new SalesActivityUpdateRequest();
+        request.setVersion(activity.getVersion());
+        request.setActivityType("電話");
+        request.setActivityDate(LocalDate.of(2026, 12, 14));
+        request.setTitle("Initial");
+        request.setNextActionDate(LocalDate.of(2026, 12, 13));
+        mockMvc.perform(put("/api/customers/" + testCustomer.getId() + "/activities/" + activity.getId())
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest());
+        assertNull(salesActivityService.getById(activity.getId()).getNextActionDate());
+
+        // 同日は許可する
+        request.setNextActionDate(LocalDate.of(2026, 12, 14));
+        mockMvc.perform(put("/api/customers/" + testCustomer.getId() + "/activities/" + activity.getId())
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(username = "test", roles = {"営業"})
     void testGetActivities() throws Exception {
         SalesActivity activity = new SalesActivity();
         activity.setCustomerId(testCustomer.getId());

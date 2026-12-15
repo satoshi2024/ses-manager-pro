@@ -55,6 +55,18 @@ public class ProjectIngestionServiceImpl
     private static final String STATUS_REJECTED = "却下";
     private static final String STATUS_FAILED = "失敗";
 
+    /** 確定先 t_project / m_skill_tag の列長（V1）。画面の maxlength と揃える（#554）。 */
+    static final int PROJECT_NAME_MAX_LENGTH = 200;
+    static final int WORK_LOCATION_MAX_LENGTH = 200;
+    static final int COMMERCIAL_FLOW_MAX_LENGTH = 50;
+    static final int SKILL_NAME_MAX_LENGTH = 100;
+    /** エンド顧客名は備考（TEXT）へ「エンド顧客名: 」付きで残すため、画面で扱える長さに抑える。 */
+    static final int END_CLIENT_NAME_MAX_LENGTH = 200;
+    /** 業務内容は TEXT（65,535バイト）。4バイト文字だけでも収まる文字数に抑える。 */
+    static final int DESCRIPTION_MAX_LENGTH = 10000;
+    /** t_project.remote_type の ENUM 値（V1）。 */
+    static final java.util.Set<String> REMOTE_TYPES = java.util.Set.of("フル出社", "フルリモート", "ハイブリッド");
+
     private final FileStorageService fileStorageService;
     private final DocumentTextExtractor documentTextExtractor;
     private final ProjectParseService projectParseService;
@@ -239,6 +251,9 @@ public class ProjectIngestionServiceImpl
         if (!STATUS_REVIEW.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
+        if (dto == null) {
+            throw BusinessException.of("error.project.nameRequired");
+        }
         try {
             String parsedJson = objectMapper.writeValueAsString(dto);
             if (baseMapper.saveReviewForTenant(id, tenantId, parsedJson, dto.getReviewNote(),
@@ -266,13 +281,14 @@ public class ProjectIngestionServiceImpl
         if (!STATUS_REVIEW.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
-        ReviewedProjectDto.ProjectPart pp = dto.getProject();
+        ReviewedProjectDto.ProjectPart pp = dto == null ? null : dto.getProject();
         if (pp == null || pp.getName() == null || pp.getName().isBlank()) {
             throw BusinessException.of("error.project.nameRequired");
         }
         if (pp.getCustomerId() == null) {
             throw BusinessException.of(400, "error.project.validation.customerRequired");
         }
+        validateReviewedProject(dto);
         Customer customer = customerMapper.selectByIdForTenant(pp.getCustomerId(), tenantId);
         if (customer == null) throw BusinessException.of(404, "error.scope.notFound");
         // 案件登録（ProjectApiController）と同じく、担当外顧客での確定を防ぐ。
@@ -284,7 +300,7 @@ public class ProjectIngestionServiceImpl
         project.setUnitPriceMin(pp.getMinUnitPrice());
         project.setUnitPriceMax(pp.getMaxUnitPrice());
         project.setWorkLocation(pp.getLocation());
-        project.setRemoteType(pp.getRemoteAllowed());
+        project.setRemoteType(blankToNull(pp.getRemoteAllowed()));
         project.setStartDate(pp.getStartDate());
         project.setEndDate(pp.getEndDate());
         project.setCommercialFlow(pp.getCommercialFlow());
@@ -303,7 +319,7 @@ public class ProjectIngestionServiceImpl
         if (dto.getSkills() != null && !dto.getSkills().isEmpty()) {
             List<ProjectSkill> skillEntities = new ArrayList<>();
             for (ReviewedProjectDto.SkillPart sp : dto.getSkills()) {
-                if (sp.getName() == null || sp.getName().isBlank()) continue;
+                if (sp == null || sp.getName() == null || sp.getName().isBlank()) continue;
                 try {
                     com.ses.service.SkillTagResolver.ResolvedSkill resolved =
                             skillTagResolver.resolveOrCreateDetailed(sp.getName());
@@ -349,6 +365,72 @@ public class ProjectIngestionServiceImpl
         if (baseMapper.rejectForTenant(id, tenantId, reason, versionOf(job)) != 1) {
             throw BusinessException.of(409, "error.projectIngestion.invalidStatus");
         }
+    }
+
+    /**
+     * 確定内容を t_project（V1）の列長・ENUM に照らして検査する。
+     * 超過・選択肢外の値をそのまま保存すると DB 例外で 500 になるため、項目別の入力エラー（400）にする（#554）。
+     */
+    static void validateReviewedProject(ReviewedProjectDto dto) {
+        ReviewedProjectDto.ProjectPart pp = dto.getProject();
+        assertMaxLength(pp.getName(), PROJECT_NAME_MAX_LENGTH, "error.projectIngestion.validation.nameTooLong");
+        assertMaxLength(pp.getLocation(), WORK_LOCATION_MAX_LENGTH, "error.projectIngestion.validation.locationTooLong");
+        assertMaxLength(pp.getCommercialFlow(), COMMERCIAL_FLOW_MAX_LENGTH,
+                "error.projectIngestion.validation.commercialFlowTooLong");
+        assertMaxLength(pp.getEndClientName(), END_CLIENT_NAME_MAX_LENGTH,
+                "error.projectIngestion.validation.endClientNameTooLong");
+        assertMaxLength(pp.getDescription(), DESCRIPTION_MAX_LENGTH,
+                "error.projectIngestion.validation.descriptionTooLong");
+        String remoteType = blankToNull(pp.getRemoteAllowed());
+        if (remoteType != null && !REMOTE_TYPES.contains(remoteType)) {
+            throw BusinessException.of(400, "error.projectIngestion.validation.remoteTypeInvalid");
+        }
+        // 単価・募集人数・期間は案件登録（ProjectSaveDto）と同じ規則・同じメッセージで止める（#555）。
+        assertUnitPrice(pp.getMinUnitPrice(), "error.project.validation.unitPriceMinNegative",
+                "error.project.validation.unitPriceMinDigits");
+        assertUnitPrice(pp.getMaxUnitPrice(), "error.project.validation.unitPriceMaxNegative",
+                "error.project.validation.unitPriceMaxDigits");
+        if (pp.getMinUnitPrice() != null && pp.getMaxUnitPrice() != null
+                && pp.getMinUnitPrice().compareTo(pp.getMaxUnitPrice()) > 0) {
+            throw BusinessException.of(400, "error.project.validation.unitPriceRange");
+        }
+        if (pp.getHeadCount() != null && pp.getHeadCount() <= 0) {
+            throw BusinessException.of(400, "error.project.validation.requiredCountPositive");
+        }
+        if (pp.getStartDate() != null && pp.getEndDate() != null && pp.getEndDate().isBefore(pp.getStartDate())) {
+            throw BusinessException.of(400, "error.project.validation.dateRange");
+        }
+        if (dto.getSkills() != null) {
+            for (ReviewedProjectDto.SkillPart sp : dto.getSkills()) {
+                if (sp != null && sp.getName() != null && sp.getName().trim().length() > SKILL_NAME_MAX_LENGTH) {
+                    throw BusinessException.of(400, "error.projectIngestion.validation.skillNameTooLong");
+                }
+            }
+        }
+    }
+
+    /** 単価は 0 以上かつ DECIMAL(10,0)（t_project.unit_price_min/max）に収まる整数だけを受け付ける。 */
+    private static void assertUnitPrice(java.math.BigDecimal value, String negativeKey, String digitsKey) {
+        if (value == null) {
+            return;
+        }
+        if (value.signum() < 0) {
+            throw BusinessException.of(400, negativeKey);
+        }
+        java.math.BigDecimal normalized = value.stripTrailingZeros();
+        if (normalized.scale() > 0 || normalized.precision() - normalized.scale() > 10) {
+            throw BusinessException.of(400, digitsKey);
+        }
+    }
+
+    private static void assertMaxLength(String value, int max, String messageKey) {
+        if (value != null && value.length() > max) {
+            throw BusinessException.of(400, messageKey);
+        }
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     /** レビューメモは確定時に技能名の寄せを追記する分を空けるため、入力時点で上限を明示して止める。 */

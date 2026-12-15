@@ -7,9 +7,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import com.ses.entity.ProjectSkill;
 
 /**
@@ -20,7 +24,9 @@ import com.ses.entity.ProjectSkill;
 public class ProjectSaveDto {
     private Long id;
     
+    /** t_project.project_name は VARCHAR(200)。超過を500にせず400で返す（#523）。 */
     @NotBlank(message = "error.project.nameRequired")
+    @Size(max = 200, message = "error.project.validation.projectNameTooLong")
     private String projectName;
 
     @NotNull(message = "error.project.validation.customerRequired")
@@ -50,6 +56,33 @@ public class ProjectSaveDto {
     private String remarks;
     
     private List<ProjectSkill> skills;
+
+    /**
+     * JSON に出現した「空にできる任意項目」名（#524）。未出現は既存値保持、明示 null は NULL 保存。
+     * 更新は not_null 戦略で null を飛ばすため、サービスがこの集合を見て列指定で NULL を書く。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private final Set<String> presentClearableFields = new HashSet<>();
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public Set<String> getPresentClearableFields() {
+        return Collections.unmodifiableSet(presentClearableFields);
+    }
+
+    public void setRequiredCount(Integer requiredCount) {
+        this.requiredCount = requiredCount;
+        presentClearableFields.add("requiredCount");
+    }
+
+    public void setUnitPriceMin(BigDecimal unitPriceMin) {
+        this.unitPriceMin = unitPriceMin;
+        presentClearableFields.add("unitPriceMin");
+    }
+
+    public void setUnitPriceMax(BigDecimal unitPriceMax) {
+        this.unitPriceMax = unitPriceMax;
+        presentClearableFields.add("unitPriceMax");
+    }
 
     @AssertTrue(message = "error.project.validation.unitPriceRange")
     public boolean isUnitPriceRangeValid() {

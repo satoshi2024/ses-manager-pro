@@ -285,12 +285,26 @@ function editActivity(id) {
     }
 }
 
+// 次回アクション日の選択範囲を活動日以降に合わせる（#522）
+function syncActivityNextDateMin() {
+    $('#act-next-date').attr('min', $('#act-date').val() || null);
+}
+$(document).on('change input', '#act-date', syncActivityNextDateMin);
+$(document).on('show.bs.modal', '#activityModal', syncActivityNextDateMin);
+
 function saveActivity() {
     if (!$('#act-date').val() || !$('#act-type').val() || !$('#act-title').val()) {
         Toast.error(SES.i18n.t('error.requiredFields'));
         return;
     }
     
+    // 次回アクション日は活動日以降（#522。サーバーでも検査する）
+    const nextDate = $('#act-next-date').val();
+    if (nextDate && nextDate < $('#act-date').val()) {
+        Toast.error(SES.i18n.t('error.salesActivity.validation.nextActionBeforeActivity', '次回アクション日は活動日以降の日付を指定してください'));
+        return;
+    }
+
     const id = $('#act-id').val();
     const data = {
         activityDate: $('#act-date').val(),
@@ -327,7 +341,8 @@ function saveActivity() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            // 入力エラー（400）は項目別文言をそのまま出し、通信エラーと誤表示しない（#520）
+            Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
         }
     });
 }

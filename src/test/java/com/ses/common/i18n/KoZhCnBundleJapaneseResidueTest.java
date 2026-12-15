@@ -33,8 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *       （「操作」「保存」等）値の一致では判定できない。簡体字には現れない字形（「請」「経」「対」「円」等）だけを禁じる。</li>
  * </ul>
  *
- * <p>例外として許す key は {@link #ALLOWED} に理由付きで置く（現時点では無い）。ブランド名・人名など、
- * 日本語の表記のまま出すことが正しい値に限る。
+ * <p>例外として許す key は {@link #ALLOWED} に理由付きで置く。ブランド名・人名や、利用者がそのまま
+ * 入力する設定値リテラルなど、日本語の表記のまま出すことが正しい値に限る。
  */
 class KoZhCnBundleJapaneseResidueTest {
 
@@ -58,8 +58,28 @@ class KoZhCnBundleJapaneseResidueTest {
 
     /** lang → (key → 日本語の表記を許す理由)。 */
     private static final Map<String, Map<String, String>> ALLOWED = Map.of(
-            "ko", Map.of(),
-            "zh_CN", Map.of());
+            "ko", Map.of(
+                    "systemConfig.desc.commission.base-type",
+                    "設定値リテラル（粗利／売上）を利用者がそのまま入力するため原文表記が必要",
+                    "systemConfig.desc.renewal.escalation-days",
+                    "設定値リテラル（営業／上長）を利用者がそのまま入力するため原文表記が必要",
+                    "error.config.invalidValue.escalationDays",
+                    "設定値リテラル（営業／上長）を利用者がそのまま入力するため原文表記が必要",
+                    "error.resume.validation.genderInvalid",
+                    "DB ENUM値リテラル（男性／女性）をそのまま示すため原文表記が必要",
+                    "error.resume.validation.employmentTypeInvalid",
+                    "DB ENUM値リテラル（正社員／契約社員／BP）をそのまま示すため原文表記が必要",
+                    "error.resume.validation.proficiencyInvalid",
+                    "DB ENUM値リテラル（初級／中級／上級）をそのまま示すため原文表記が必要"),
+            "zh_CN", Map.of(
+                    "systemConfig.desc.commission.base-type",
+                    "設定値リテラル（粗利／売上）を利用者がそのまま入力するため原文表記が必要",
+                    "systemConfig.desc.renewal.escalation-days",
+                    "設定値リテラル（営業／上長）を利用者がそのまま入力するため原文表記が必要",
+                    "error.config.invalidValue.escalationDays",
+                    "設定値リテラル（営業／上長）を利用者がそのまま入力するため原文表記が必要",
+                    "error.resume.validation.employmentTypeInvalid",
+                    "DB ENUM値リテラル（正社員／契約社員／BP）をそのまま示すため原文表記が必要"));
 
     @Test
     void koとzhCNの値は仮名を含まない() throws IOException {

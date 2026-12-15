@@ -46,7 +46,7 @@ class AttendanceUiContractTest {
         // #208: 英語・開発用語を業務向け表示にし、実働は見出し（分）に合わせて分を主表示にする
         assertFalse(js.contains("重複skip"));
         assertTrue(js.contains("attendance.sync.provider."));
-        assertTrue(js.contains("mins.toLocaleString()}分"));
+        assertTrue(js.contains("attendance.minutesUnit")); // #608: 分単位も表示言語で出す
         assertFalse(html.contains(">read-only<"));
         // #209: 勤怠0件の月に空表示メッセージを出す
         assertTrue(js.contains("attendance.empty"));

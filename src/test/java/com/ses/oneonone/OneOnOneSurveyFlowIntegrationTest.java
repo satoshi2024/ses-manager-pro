@@ -141,6 +141,50 @@ class OneOnOneSurveyFlowIntegrationTest {
     }
 
     @Test
+    void 取消済と実施済の1on1は管理側から再度取消できない() {
+        long engineerUser = insertUser("管理者");
+        long salesUser = insertUser("営業");
+        long orgId = createOrg();
+        long engineerId = createEngineer(orgId);
+        link(engineerId, engineerUser);
+        assignSales(engineerId, salesUser);
+
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto created = oneOnOneService.create(engineerId, salesUser,
+                List.of(LocalDate.now().plusDays(3)));
+
+        authenticate(salesUser, "営業");
+        assertEquals("取消", oneOnOneService.cancel(created.id(), null).status());
+        BusinessException again = assertThrows(BusinessException.class,
+                () -> oneOnOneService.cancel(created.id(), null));
+        assertEquals(400, again.getCode());
+        assertEquals("error.oneOnOne.invalidTransition", again.getMessageKey(),
+                "取消済からの取消は不正な遷移として拒否する（#519）");
+
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto second = oneOnOneService.create(engineerId, salesUser,
+                List.of(LocalDate.now().plusDays(3)));
+        authenticate(salesUser, "営業");
+        oneOnOneService.schedule(second.id(), LocalDate.now().plusDays(4));
+        assertEquals("取消", oneOnOneService.cancel(second.id(), null).status(), "日程確定は取消できる");
+
+        // 実施済は取消できない（実施記録を取消で消さない）
+        authenticate(engineerUser, "要員");
+        OneOnOneRequestService.OneOnOneDto third = oneOnOneService.create(engineerId, salesUser,
+                List.of(LocalDate.now().plusDays(3)));
+        authenticate(salesUser, "営業");
+        oneOnOneService.schedule(third.id(), LocalDate.now().plusDays(4));
+        assertEquals("実施済", oneOnOneService.complete(third.id(), "面談実施。").status());
+        BusinessException completed = assertThrows(BusinessException.class,
+                () -> oneOnOneService.cancel(third.id(), null));
+        assertEquals(400, completed.getCode());
+        assertEquals("error.oneOnOne.invalidTransition", completed.getMessageKey(),
+                "実施済からの取消は不正な遷移として拒否する");
+        assertEquals("実施済", oneOnOneService.detailManagement(third.id()).status(),
+                "拒否後も実施済のままである");
+    }
+
+    @Test
     void surveyは未回答を母数に含めず匿名閾値未満を非表示にする() {
         long engineerUserA = insertUser("管理者");
         long engineerUserB = insertUser("管理者");
@@ -206,6 +250,11 @@ class OneOnOneSurveyFlowIntegrationTest {
         systemConfigService.put("survey.min-answers", "3", "テスト用閾値");
         SurveyService.AggregateResult thresholdAgg = surveyService.aggregate(campaign.id());
         assertTrue(thresholdAgg.questions().get(0).hidden(), "最低回答数未満の質問は非表示（design §5）");
+        assertEquals(0, thresholdAgg.questions().get(0).answeredCount(), "非表示時は実回答数も伏せる");
+        assertEquals(0, thresholdAgg.questions().get(0).commentCount(), "非表示時は実コメント数も伏せる");
+        assertTrue(thresholdAgg.segments().stream().filter(seg -> seg.hidden())
+                .allMatch(seg -> seg.answeredEngineers() == 0), "非表示segmentは回答要員数も伏せる");
+        assertEquals(0, thresholdAgg.retentionRisk().totalEvaluatedEngineers(), "非表示時は評価対象数も伏せる");
 
         // 個別回答はHR/管理者のみ。マネージャーは403
         authenticate(managerUser, "マネージャー");
@@ -386,6 +435,53 @@ class OneOnOneSurveyFlowIntegrationTest {
         assertTrue(agg.retentionRisk().hidden(), "回答数がminAnswers未満のためリスクサマリーはhidden");
         assertTrue(agg.retentionRisk().topRiskFactors().isEmpty(), "回答数がminAnswers未満のためリスクファクターは非表示");
         assertTrue(agg.questions().get(0).hidden(), "質問別集計も非表示");
+    }
+
+    @Test
+    void コメント形式の設問はコメント件数で匿名閾値を判定し非表示の理由を返す() {
+        long hrUser = insertUser("HR");
+        long orgId = createOrg();
+        long[] engineers = new long[3];
+        long[] users = new long[3];
+        for (int i = 0; i < 3; i++) {
+            users[i] = insertUser("要員");
+            engineers[i] = createEngineer(orgId);
+            link(engineers[i], users[i]);
+        }
+
+        authenticate(hrUser, "HR");
+        SurveyService.TemplateDto t = surveyService.createTemplate("KEY-COMMENT-" + System.nanoTime(), "コメント集計", null,
+                List.of(new SurveyService.QuestionDef("q1", "現場での困りごとはありますか", "COMMENT", false),
+                        new SurveyService.QuestionDef("q2", "人事への相談", "COMMENT", true)));
+        SurveyService.CampaignDto c = surveyService.createCampaign(t.id(), "コメント集計キャンペーン", null, null);
+        surveyService.activateCampaign(c.id());
+
+        for (int i = 0; i < 3; i++) {
+            authenticate(users[i], "要員");
+            surveyService.submitAnswers(engineers[i], c.id(), true, List.of(
+                    new SurveyService.AnswerInput("q1", null, "困りごと" + i, "PUBLIC"),
+                    new SurveyService.AnswerInput("q2", null, i < 2 ? "相談" + i : null, "CONFIDENTIAL")));
+        }
+
+        systemConfigService.put("survey.min-answers", "3", "テスト用閾値3");
+        authenticate(hrUser, "HR");
+        SurveyService.AggregateResult agg = surveyService.aggregate(c.id());
+        SurveyService.QuestionAggregate q1 = agg.questions().get(0);
+        assertEquals("COMMENT", q1.type());
+        assertEquals(3, q1.commentCount());
+        assertTrue(!q1.hidden(), "コメント3件は閾値3以上なので表示する（点数回答0件でも非表示にしない）");
+        assertNull(q1.hiddenReason());
+        SurveyService.QuestionAggregate q2 = agg.questions().get(1);
+        assertTrue(q2.hidden(), "コメント2件は閾値3未満なので非表示");
+        assertEquals(SurveyService.HIDDEN_INSUFFICIENT_ANSWERS, q2.hiddenReason());
+
+        long managerUser = insertUser("マネージャー");
+        assignManager(managerUser, orgId);
+        authenticate(managerUser, "マネージャー");
+        SurveyService.AggregateResult managerAgg = surveyService.aggregate(c.id());
+        assertTrue(managerAgg.questions().get(1).hidden());
+        assertEquals(SurveyService.HIDDEN_CONFIDENTIAL, managerAgg.questions().get(1).hiddenReason(),
+                "機密設問は回答数不足ではなく機密である理由で非表示にする");
     }
 
     // ----------------------------------------------------------------

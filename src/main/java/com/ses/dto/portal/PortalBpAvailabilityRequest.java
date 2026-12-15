@@ -1,5 +1,6 @@
 package com.ses.dto.portal;
 
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -22,11 +23,13 @@ public class PortalBpAvailabilityRequest {
     @Size(max = 50, message = "error.portal.bp.availabilityNameTooLong")
     private String initialName;
 
+    @Size(max = 2000, message = "error.portal.bp.skillsTooLong")
     private String skillsJson;
 
     @NotNull(message = "error.portal.bp.unitPriceRequired")
     @PositiveOrZero(message = "error.portal.bp.unitPriceNegative")
     @Digits(integer = 18, fraction = 0, message = "error.portal.bp.unitPriceInvalid")
+    @DecimalMax(value = "9999999999", message = "error.portal.bp.unitPriceTooLarge")
     private BigDecimal unitPrice;
 
     private LocalDate availableFrom;

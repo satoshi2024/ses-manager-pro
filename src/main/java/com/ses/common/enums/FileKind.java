@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -25,22 +26,22 @@ public enum FileKind {
 
     /** スキルシート: pdf / xlsx / xls / docx、最大10MB（xls はマクロ・埋め込みオブジェクト・暗号化の無いものだけ） */
     SKILL_SHEET(
-            Set.of("pdf", "xlsx", "xls", "docx"),
+            List.of("pdf", "xlsx", "xls", "docx"),
             10L * 1024 * 1024),
 
     /** 顔写真: png / jpg / jpeg、最大2MB */
     PHOTO(
-            Set.of("png", "jpg", "jpeg"),
+            List.of("png", "jpg", "jpeg"),
             2L * 1024 * 1024),
 
     /** 案件メール: eml / txt、最大10MB */
     PROJECT_EMAIL(
-            Set.of("eml", "txt"),
+            List.of("eml", "txt"),
             10L * 1024 * 1024),
 
     /** 外部要員メール: eml / txt、最大10MB */
     BP_EMAIL(
-            Set.of("eml", "txt"),
+            List.of("eml", "txt"),
             10L * 1024 * 1024),
 
     /**
@@ -48,12 +49,12 @@ public enum FileKind {
      * 公式body上限50MBを自システム上限とする。SKILL_SHEETを代用しない。
      */
     CONTRACT_PDF(
-            Set.of("pdf"),
+            List.of("pdf"),
             50L * 1024 * 1024),
 
     /** import center用raw CSV。内容の上限はsource body 64MiB。 */
     IMPORT(
-            Set.of("csv"),
+            List.of("csv"),
             64L * 1024 * 1024),
 
     /**
@@ -61,7 +62,7 @@ public enum FileKind {
      * （{@link #isServerGeneratedOnly()}。{@code FileApiController} が拒否する）。
      */
     PRIVACY_EXPORT(
-            Set.of("json"),
+            List.of("json"),
             32L * 1024 * 1024);
 
     /**
@@ -71,16 +72,29 @@ public enum FileKind {
      */
     public static final Set<String> RETIRED_DEDICATED_KINDS = Set.of("FEATURE_SIGN_OFF");
 
+    /**
+     * 証憑画像（{@link #isEvidenceContentAllowed}）の寸法上限。スマホの高画素撮影（約5000万画素、
+     * 8160×6120 程度）や A3 の 600dpi scan（7016×9920、約7000万画素）は通し、それを超える宣言寸法
+     * （小さい file に巨大な寸法を書く decompression bomb の類）だけを弾く値。検証自体は header しか
+     * 読まないため server の memory は寸法に比例しないが、開く側の viewer を守るために上限を置く。
+     * プロジェクトに既存の画像寸法の上限が無いため、ここで初めて定める。
+     */
+    private static final int EVIDENCE_IMAGE_MAX_SIDE = 16_384;
+    private static final long EVIDENCE_IMAGE_MAX_PIXELS = 100_000_000L;
+
     /** {@link #genericPathRefusedNames()} の値。 */
     private static final Set<String> GENERIC_PATH_REFUSED = Stream.concat(
             Arrays.stream(values()).filter(FileKind::isServerGeneratedOnly).map(Enum::name),
             RETIRED_DEDICATED_KINDS.stream()).collect(Collectors.toUnmodifiableSet());
 
     private final Set<String> allowedExtensions;
+    /** 表示用の許可拡張子（宣言順。Set.of の反復順は実行ごとに変わるため、案内文言の並びを固定する。#548） */
+    private final List<String> allowedExtensionsInOrder;
     private final long maxBytes;
 
-    FileKind(Set<String> allowedExtensions, long maxBytes) {
-        this.allowedExtensions = allowedExtensions;
+    FileKind(List<String> allowedExtensions, long maxBytes) {
+        this.allowedExtensions = Set.copyOf(allowedExtensions);
+        this.allowedExtensionsInOrder = List.copyOf(allowedExtensions);
         this.maxBytes = maxBytes;
     }
 
@@ -147,6 +161,91 @@ public enum FileKind {
             case "json" -> isText(data) && data[0] == '{';
             default -> false;
         };
+    }
+
+    /**
+     * 領収書・資格証憑・検収書など、文書台帳へ登録する証憑（pdf / png / jpg / jpeg）の実体検証。
+     *
+     * <p>{@link #isMagicBytesAllowed}（PHOTO の顔写真・SKILL_SHEET・CONTRACT_PDF 等、汎用の file 保存の
+     * 基線）は画像の完全デコードと末尾一致（JPEG は FFD9、PNG は IEND、PDF は末尾の {@code %%EOF}）まで
+     * 求めるが、証憑にそのまま課すと正当な file を拒否する。スマホの JPEG は末尾に付加データを持つことが
+     * 多く（Samsung のトレーラ、Pixel の Motion Photo の動画等）、末尾に余分なバイトがある PDF も普通に
+     * 開ける。加えて最大 10MB の画像を寸法上限なしで全デコードすると memory 負荷が大きい。そこで証憑は
+     * 次の範囲に留める（#474・#586・#595 の「拡張子・MIME の偽装をサーバーで拒否する」が目的で、完全な
+     * 構造検証までは issue の範囲外）。
+     *
+     * <ul>
+     *   <li>拡張子と先頭シグネチャが一致すること。PDF は {@code %PDF-}、PNG は 8 バイトのシグネチャ、
+     *       JPEG は {@code FFD8FF} を file の先頭に求めるため、実行 file（MZ・ELF）や script
+     *       （{@code #!}）・HTML を改名したもの、PNG を {@code .jpg} にしたような形式違いはここで落ちる。</li>
+     *   <li>PDF は {@code %%EOF} が file 内のどこかにあること。末尾 1024 バイト内や末尾一致までは求めない
+     *       （末尾の余分なバイトを許す）代わり、header だけの切り捨て・偽 PDF は拒否する。</li>
+     *   <li>画像は {@link ImageReader} で header の寸法だけを読み（画素はデコードしない）、形式が拡張子と
+     *       一致し、寸法が {@link #EVIDENCE_IMAGE_MAX_SIDE}・{@link #EVIDENCE_IMAGE_MAX_PIXELS} 以内である
+     *       こと。header が壊れていて寸法を読めないものは拒否する。末尾の付加データは見ない。</li>
+     * </ul>
+     *
+     * <p>末尾データを許す分、画像の後ろに別データが付いた polyglot は通り得るが、証憑は登録時に文書台帳の
+     * virus scan（CLEAN 以外は fail-closed で拒否）を通り、取得時の Content-Type は検証済みの
+     * pdf / png / jpeg の組に限られる（検収書・資格証憑は attachment）ため、HTML や script として
+     * 解釈される経路は無い。顔写真など汎用の保存は従来どおり {@link #isMagicBytesAllowed} の厳しい
+     * 基線のまま変えない。
+     */
+    public static boolean isEvidenceContentAllowed(String extension, byte[] data) {
+        if (extension == null || data == null || data.length == 0) {
+            return false;
+        }
+        return switch (extension.toLowerCase(Locale.ROOT)) {
+            case "pdf" -> startsWith(data, new byte[]{0x25, 0x50, 0x44, 0x46, 0x2D})
+                    && indexOf(data, new byte[]{0x25, 0x25, 0x45, 0x4F, 0x46}) >= 5;
+            case "png" -> startsWith(data, new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+                    && isEvidenceImageHeader("png", data);
+            case "jpg", "jpeg" -> startsWith(data, new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF})
+                    && isEvidenceImageHeader("jpeg", data);
+            default -> false;
+        };
+    }
+
+    /** 画像の header だけから形式と寸法を確かめる。画素はデコードしないため、寸法が大きくても memory を使わない。 */
+    private static boolean isEvidenceImageHeader(String expectedFormat, byte[] data) {
+        try (ImageInputStream stream = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
+            if (stream == null) {
+                return false;
+            }
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) {
+                return false;
+            }
+            ImageReader reader = readers.next();
+            try {
+                if (!reader.getFormatName().equalsIgnoreCase(expectedFormat)) {
+                    return false;
+                }
+                reader.setInput(stream, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                return width > 0 && height > 0
+                        && width <= EVIDENCE_IMAGE_MAX_SIDE && height <= EVIDENCE_IMAGE_MAX_SIDE
+                        && (long) width * height <= EVIDENCE_IMAGE_MAX_PIXELS;
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static int indexOf(byte[] data, byte[] needle) {
+        outer:
+        for (int i = 0; i + needle.length <= data.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (data[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return i;
+        }
+        return -1;
     }
 
     private static boolean isPdf(byte[] data) {
@@ -452,6 +551,6 @@ public enum FileKind {
     }
 
     public String allowedExtensionsLabel() {
-        return String.join(" / ", allowedExtensions);
+        return String.join(", ", allowedExtensionsInOrder);
     }
 }

@@ -207,6 +207,23 @@ public class AccountingReconciliationTest {
         assertThat(summary.getAmountMismatchCount()).isGreaterThanOrEqualTo(1);
         assertThat(summary.getExternalOnlyCount()).isGreaterThanOrEqualTo(1);
         assertThat(summary.isReadyForClosing()).isFalse(); // 未解消差異があるため締め不可
+
+        // 表示名キーは差異を作る側が設定する（#603。日本語文言の一致では決めない）
+        ReconciliationItemDto notSent = summary.getItems().stream()
+                .filter(i -> "SALES".equals(i.getCategory()) && internalOnlyInv.getId().equals(i.getInternalId()))
+                .findFirst().orElseThrow();
+        assertThat(notSent.getDiscrepancyReasonKey()).isEqualTo("accounting.reconcileReason.salesNotSent");
+        assertThat(notSent.getPartnerNameKey()).as("実名の取引先は翻訳しない").isNull();
+        ReconciliationItemDto genericMismatch = summary.getItems().stream()
+                .filter(i -> "SALES".equals(i.getCategory()) && mismatchInv.getId().equals(i.getInternalId()))
+                .findFirst().orElseThrow();
+        assertThat(genericMismatch.getDiscrepancyReasonKey())
+                .isEqualTo("accounting.reconcileReason.amountMismatchGeneric");
+        ReconciliationItemDto externalOnly = summary.getItems().stream()
+                .filter(i -> "99901".equals(i.getExternalDealId()))
+                .findFirst().orElseThrow();
+        assertThat(externalOnly.getDiscrepancyReasonKey()).isEqualTo("accounting.reconcileReason.externalOnly");
+        assertThat(externalOnly.getPartnerNameKey()).isEqualTo("accounting.reconcile.externalPartner");
     }
 
     @Test
@@ -465,7 +482,9 @@ public class AccountingReconciliationTest {
         assertThat(summary.isExternalFetchFailed()).isTrue();
         assertThat(summary.isReadyForClosing()).isFalse();
         assertThat(summary.getItems()).anyMatch(i -> "EXTERNAL_FETCH_ERROR".equals(i.getCategory())
-                && i.getDiscrepancyReason().contains("DUPLICATE_DEAL_ID"));
+                && i.getDiscrepancyReason().contains("DUPLICATE_DEAL_ID")
+                && "accounting.reconcileReason.duplicateDeal".equals(i.getDiscrepancyReasonKey())
+                && "accounting.reconcile.externalService".equals(i.getPartnerNameKey()));
     }
 
     @Test
@@ -551,6 +570,8 @@ public class AccountingReconciliationTest {
         ReconciliationItemDto item = salesItem(summary, inv);
         assertThat(item.getStatus()).isEqualTo("INTERNAL_ONLY");
         assertThat(item.getDiscrepancyReason()).contains("削除または未存在");
+        assertThat(item.getDiscrepancyReasonKey()).isEqualTo("accounting.reconcileReason.dealMissing");
+        assertThat(item.getDiscrepancyReasonArgs()).containsExactly("88002");
         assertThat(summary.isExternalFetchFailed()).isFalse();
     }
 
@@ -572,8 +593,34 @@ public class AccountingReconciliationTest {
         ReconciliationItemDto item = salesItem(summary, inv);
         assertThat(item.getStatus()).isEqualTo("AMOUNT_MISMATCH");
         assertThat(item.getDiscrepancyReason()).contains("照会に失敗");
+        assertThat(item.getDiscrepancyReasonKey()).isEqualTo("accounting.reconcileReason.lookupFailed");
+        assertThat(item.getDiscrepancyReasonArgs()).containsExactly("88003");
         assertThat(summary.isExternalFetchFailed()).isTrue();
         assertThat(summary.isReadyForClosing()).isFalse();
+    }
+
+    @Test
+    @DisplayName("金額不一致の表示名キーと引数: 内部・外部金額を差異を作る側が引数として持たせる (#603)")
+    void reconciliation_amountMismatch_carriesReasonKeyAndAmounts() {
+        String testMonth = "2031-04";
+        Invoice inv = createInvoice(testMonth, "INV-MISMATCH-KEY", new BigDecimal("770000"));
+        IntegrationJob job = jobService.createJob(connection.getId(), "SALES_INVOICE_SYNC", "INVOICE", inv.getId(), "SALES:MISMATCH:KEY", "hashMK");
+        jobService.claimJob(job.getId());
+        jobService.markSucceeded(job.getId(), "88004", "req-mk", "同期成功");
+
+        mockServer.expect(requestTo("https://api.freee.co.jp/api/1/deals/88004?company_id=99001"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"deal\": {\"id\": 88004, \"amount\": 760000, \"status\": \"unsettled\"}}", MediaType.APPLICATION_JSON));
+
+        AccountingReconciliationSummaryDto summary = reconcileWithEmptySettledList(testMonth);
+        mockServer.verify();
+
+        ReconciliationItemDto item = salesItem(summary, inv);
+        assertThat(item.getStatus()).isEqualTo("AMOUNT_MISMATCH");
+        assertThat(item.getDiscrepancyReasonKey()).isEqualTo("accounting.reconcileReason.amountMismatch");
+        assertThat(item.getDiscrepancyReasonArgs()).hasSize(2);
+        assertThat(new BigDecimal(item.getDiscrepancyReasonArgs().get(0))).isEqualByComparingTo("770000");
+        assertThat(new BigDecimal(item.getDiscrepancyReasonArgs().get(1))).isEqualByComparingTo("760000");
     }
 
     @Test

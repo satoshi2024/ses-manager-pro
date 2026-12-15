@@ -63,7 +63,7 @@ function renderTemplates(list) {
 function showTemplateModal() {
     $('#template-form')[0].reset();
     $('#template-id').val('');
-    $('#modal-title').text('新規テンプレート作成');
+    $('#modal-title').text(SES.i18n.t('emailTemplate.modal.title.new', '新規テンプレート作成'));
     templateModal.show();
 }
 
@@ -77,7 +77,7 @@ function editTemplate(id) {
     $('#template-type').val(data.templateType);
     $('#subject-template').val(data.subjectTemplate);
     $('#body-template').val(data.bodyTemplate);
-    $('#modal-title').text('テンプレート編集');
+    $('#modal-title').text(SES.i18n.t('emailTemplate.modal.title.edit', 'テンプレート編集'));
     templateModal.show();
 }
 

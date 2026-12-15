@@ -140,6 +140,50 @@ class EngineerFollowupServiceTest extends BaseIntegrationTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    @WithMockUser(username = "admin", roles = "管理者")
+    void トピックが200文字を超えると項目別の入力エラーになり保存されない() throws Exception {
+        Map<String, Object> body = followupPayload("2026-08-01");
+        body.put("topic", "あ".repeat(201));
+        mockMvc.perform(post("/api/engineers/" + engineer1Id + "/followups")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("トピックは200文字以内で入力してください"));
+
+        mockMvc.perform(get("/api/engineers/" + engineer1Id + "/followups"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "管理者")
+    void 次回予定日が実施日より前だと入力エラーになり同日なら保存できる() throws Exception {
+        Map<String, Object> reversed = followupPayload("2026-01-01");
+        reversed.put("followupDate", "2026-12-10");
+        mockMvc.perform(post("/api/engineers/" + engineer1Id + "/followups")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reversed)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("次回フォロー予定日は実施日以降の日付を指定してください"));
+
+        mockMvc.perform(get("/api/engineers/" + engineer1Id + "/followups"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        Map<String, Object> sameDay = followupPayload("2026-07-01");
+        mockMvc.perform(post("/api/engineers/" + engineer1Id + "/followups")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(sameDay)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
+
     private Long fetchFirstFollowupId(Long engineerId) throws Exception {
         String listRes = mockMvc.perform(get("/api/engineers/" + engineerId + "/followups"))
                 .andExpect(status().isOk())

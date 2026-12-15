@@ -395,6 +395,52 @@ class ContractComplianceProfileApiTest {
                 .andExpect(jsonPath("$.code").value(400));
     }
 
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 文字列上限超過と14桁派遣料金のPUTは500ではなく項目別400でrejectされる_575() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+
+        Map<String, Object> tooLong = fullPayload();
+        tooLong.put("version", 0);
+        tooLong.put("contractTypeDetail", "あ".repeat(250));
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(tooLong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("契約形態詳細は50文字以内")));
+
+        Map<String, Object> fee = fullPayload();
+        fee.put("version", 0);
+        fee.put("dispatchFeeAmount", new java.math.BigDecimal("99999999999999"));
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(fee)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("派遣料金は整数部12桁")));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 詳細は担当者と36協定の選択肢を氏名と有効期間で返す_576() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        Long customerId = jdbcTemplate.queryForObject(
+                "SELECT customer_id FROM t_contract WHERE id=?", Long.class, contractId);
+        jdbcTemplate.update("INSERT INTO t_customer_contact (customer_id, name, department, valid_from) "
+                + "VALUES (?, '顧客担当者A', '開発部', '2026-01-01')", customerId);
+        jdbcTemplate.update("INSERT INTO m_overtime_agreement (legal_entity_id, valid_from, valid_to) "
+                + "VALUES (1, '2026-04-01', '2027-03-31')");
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.customerContacts[?(@.name == '顧客担当者A（開発部）')]").exists())
+                .andExpect(jsonPath("$.data.dispatchResponsibleUsers").isArray())
+                .andExpect(jsonPath("$.data.overtimeAgreements[?(@.name == '2026-04-01 – 2027-03-31')]").exists());
+    }
+
     // ===== データ準備 =====
 
     private long insertDispatchContract() {

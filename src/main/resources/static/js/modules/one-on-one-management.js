@@ -60,7 +60,8 @@ function openDetail(id) {
         const isScheduled = r.status === '日程確定';
         const canSchedule = r.status === '申請';
         const canComplete = isScheduled;
-        const canCancel = r.status !== '実施済';
+        // 取消は申請・日程確定のみ（取消済・実施済には出さない。#519）
+        const canCancel = r.status === '申請' || r.status === '日程確定';
         let html = `<dl class="row mb-2">
             <dt class="col-3">要員</dt><dd class="col-9">${SES.escapeHtml(r.engineerName || '')}</dd>
             <dt class="col-3">相手</dt><dd class="col-9">${SES.escapeHtml(r.counterpartName || '')}</dd>
@@ -95,22 +96,20 @@ function openDetail(id) {
         const btn = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
         btn('btn-schedule', () => {
             const date = document.getElementById('schedule-date').value;
-            runOneOnOneAction(r.id, 'schedule', { scheduledAt: date });
+            runOneOnOneAction(r.id, 'schedule', { scheduledAt: date }, 'oneOnOne.toast.scheduled', '日程を確定しました');
         });
         btn('btn-complete', () => {
             const note = document.getElementById('done-note').value;
-            runOneOnOneAction(r.id, 'complete', { employeeVisibleNote: note });
+            runOneOnOneAction(r.id, 'complete', { employeeVisibleNote: note }, 'oneOnOne.toast.completed', '実施済にしました');
         });
-        btn('btn-cancel', () => {
-            runOneOnOneAction(r.id, 'cancel', { reason: '管理側取消' });
-        });
+        btn('btn-cancel', () => confirmCancelOneOnOne(r.id));
         btn('btn-private', () => {
             const note = document.getElementById('private-note').value;
             if (!note.trim()) {
                 SES.toast.error(SES.i18n.t('oneOnOne.privateNoteEmpty', '機密メモを入力してください'));
                 return;
             }
-            runOneOnOneAction(r.id, 'private-note', { note });
+            runOneOnOneAction(r.id, 'private-note', { note }, 'oneOnOne.toast.privateSaved', '機密メモを保存しました');
         });
     }).catch(error => {
         console.error(error);
@@ -118,9 +117,26 @@ function openDetail(id) {
     });
 }
 
-function runOneOnOneAction(id, action, payload) {
+// 取消は元に戻せず要員本人にも伝わるため、確認してから実行する（#519）
+function confirmCancelOneOnOne(id) {
+    Swal.fire({
+        title: SES.i18n.t('oneOnOne.cancelConfirm.title', 'この1on1を取消しますか？'),
+        text: SES.i18n.t('oneOnOne.cancelConfirm.text', '取消すと元に戻せません。要員本人の1on1一覧にも取消として表示されます。'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        confirmButtonText: SES.i18n.t('oneOnOne.cancel', '取消'),
+        cancelButtonText: SES.i18n.t('common.back', '戻る')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        runOneOnOneAction(id, 'cancel', {}, 'oneOnOne.toast.cancelled', '1on1を取消しました');
+    });
+}
+
+function runOneOnOneAction(id, action, payload, successKey, successFallback) {
     SES.api.post('/api/one-on-ones/' + encodeURIComponent(id) + '/' + action, payload)
         .then(() => {
+            if (successKey) SES.toast.success(SES.i18n.t(successKey, successFallback));
             load(page.current);
             openDetail(id);
         })

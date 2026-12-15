@@ -85,6 +85,35 @@ class BpCompanyApiControllerTest {
 
     @Test
     @WithMockUser(roles = "管理者")
+    @DisplayName("口座登録で金融機関名が上限超過・口座番号未入力なら500ではなく項目別400（#569）")
+    void bankAccountApiRejectsTooLongAndMissingWithFieldMessages() throws Exception {
+        BpCompany company = BpCompany.builder()
+                .legalName("口座検証テストBP")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        mockMvc.perform(post("/api/bp-companies/{id}/bank-accounts", company.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"bankName\":\"" + "あ".repeat(150) + "\",\"branchName\":\"本店\","
+                                + "\"accountType\":\"ORDINARY\",\"accountNumber\":\"1234567\","
+                                + "\"accountHolder\":\"テストタロウ\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("金融機関名は100文字以内")));
+
+        mockMvc.perform(post("/api/bp-companies/{id}/bank-accounts", company.getId())
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"bankName\":\"銀行\",\"branchName\":\"本店\",\"accountHolder\":\"テストタロウ\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("口座番号は必須です")));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
     @DisplayName("口座承認APIはPENDINGからの状態CAS遷移で承認できる")
     void bankAccountApprovalApi() throws Exception {
         BpCompany company = BpCompany.builder()

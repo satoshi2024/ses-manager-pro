@@ -170,11 +170,40 @@ function initOpportunityDragDrop() {
 }
 
 function changeOpportunityStage(card, from, to) {
+    if (to === '失注') {
+        // 失注理由はブラウザ標準のpromptではなく画面内モーダルで必須入力させる（#543）。キャンセル時は元の列へ戻す。
+        promptOpportunityLostReason().then(reason => {
+            if (reason == null) { rollbackOpportunityCard(card, from, to); return; }
+            submitOpportunityStageChange(card, from, to, reason);
+        });
+        return;
+    }
+    submitOpportunityStageChange(card, from, to, null);
+}
+
+function promptOpportunityLostReason() {
+    return Swal.fire({
+        title: SES.i18n.t('crm.opportunity.lostReasonPrompt'),
+        input: 'textarea',
+        inputAttributes: { maxlength: 500 },
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('crm.opportunity.lostReasonConfirm'),
+        cancelButtonText: SES.i18n.t('common.cancel'),
+        inputValidator: (value) => {
+            if (!value || !value.trim()) return SES.i18n.t('error.opportunity.lostReasonRequired');
+            if (value.trim().length > 500) return SES.i18n.t('error.opportunity.lostReasonTooLong');
+            return undefined;
+        },
+        ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})
+    }).then(result => (result.isConfirmed ? result.value.trim() : null));
+}
+
+function submitOpportunityStageChange(card, from, to, lostReason) {
     const oldVersion = Number(card.dataset.version || 1);
     // 移動成功後は2列とも表示済み件数がずれるが、「もっと見る」は表示済み件数を
     // offset代わりに先頭から再取得する方式（loadMoreOpportunities）なので、
     // ここで2列を再取得しなくても次の追加取得で重複・欠落しない。
-    $.ajax({ url: `/api/crm/opportunities/${card.dataset.id}/stage`, method: 'PUT', contentType: 'application/json', data: JSON.stringify({ stage: to, version: oldVersion, lostReason: to === '失注' ? window.prompt(SES.i18n.t('crm.opportunity.lostReasonPrompt')) : null }) }).done(res => { if (res.code === 200) { card.dataset.stage = to; card.dataset.version = res.data.version; if (opportunityStageTotals[from] != null) opportunityStageTotals[from] = Math.max(0, opportunityStageTotals[from] - 1); if (opportunityStageTotals[to] != null) opportunityStageTotals[to] += 1; const item = (window.crmOpportunities || []).find(x => String(x.id) === String(card.dataset.id)); if (item) item.stage = to; updateOpportunityCounts(); renderOpportunityLoadMore(from); renderOpportunityLoadMore(to); } else { rollbackOpportunityCard(card, from, to); Toast.error(res.message); } }).fail(xhr => { rollbackOpportunityCard(card, from, to); Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('crm.opportunity.stageChangeFailed')); });
+    $.ajax({ url: `/api/crm/opportunities/${card.dataset.id}/stage`, method: 'PUT', contentType: 'application/json', data: JSON.stringify({ stage: to, version: oldVersion, lostReason: lostReason }) }).done(res => { if (res.code === 200) { card.dataset.stage = to; card.dataset.version = res.data.version; if (opportunityStageTotals[from] != null) opportunityStageTotals[from] = Math.max(0, opportunityStageTotals[from] - 1); if (opportunityStageTotals[to] != null) opportunityStageTotals[to] += 1; const item = (window.crmOpportunities || []).find(x => String(x.id) === String(card.dataset.id)); if (item) item.stage = to; updateOpportunityCounts(); renderOpportunityLoadMore(from); renderOpportunityLoadMore(to); } else { rollbackOpportunityCard(card, from, to); Toast.error(res.message); } }).fail(xhr => { rollbackOpportunityCard(card, from, to); Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('crm.opportunity.stageChangeFailed')); });
 }
 
 function rollbackOpportunityCard(card, from, to) { $(`#opportunity-board .crm-kanban-list[data-stage="${CSS.escape(from)}"]`).append(card); card.dataset.stage = from; updateOpportunityCounts(); renderOpportunityLoadMore(from); if (to) renderOpportunityLoadMore(to); }
@@ -182,4 +211,4 @@ function updateOpportunityCounts() { $('#opportunity-board .crm-kanban-column').
 function openOpportunityModal(item) { window._editingOpportunityId = item ? item.id : null; $('#opportunity-form')[0].reset(); $('#opportunity-id').val(item ? item.id : ''); $('#opportunity-version').val(item ? item.version : ''); $('#opportunity-count').val(item && item.requiredCount || 1); $('#opportunity-probability').val(item && item.probability != null ? item.probability : 20); $('#opportunity-owner').val(item && item.ownerUserId || ''); $('#opportunity-create-proposal').toggleClass('d-none', !item); if (item) { $('#opportunity-customer').val(item.customerId); $('#opportunity-title').val(item.title); $('#opportunity-month').val(item.expectedStartMonth || ''); $('#opportunity-duration').val(item.durationMonths || ''); $('#opportunity-price').val(item.unitPrice || ''); $('#opportunity-amount').val(item.expectedAmount || ''); $('#opportunity-next-action').val(item.nextActionDate || ''); $('#opportunity-competitor').val(item.competitor || ''); $('#opportunity-override-reason').val(item.probabilityOverrideReason || ''); } bootstrap.Modal.getOrCreateInstance(document.getElementById('opportunityModal')).show(); }
 function editOpportunity(id) { const item = (window.crmOpportunities || []).find(x => x.id === id); if (item) openOpportunityModal(item); }
 function openOpportunityProposal() { if (window._editingOpportunityId) window.location.href = `/proposal/kanban?sourceOpportunityId=${window._editingOpportunityId}`; }
-function saveOpportunity() { const id = $('#opportunity-id').val(); const data = { customerId: Number($('#opportunity-customer').val()), title: $('#opportunity-title').val(), expectedStartMonth: $('#opportunity-month').val() || null, durationMonths: $('#opportunity-duration').val() ? Number($('#opportunity-duration').val()) : null, requiredCount: Number($('#opportunity-count').val() || 1), unitPrice: $('#opportunity-price').val() ? Number($('#opportunity-price').val()) : null, expectedAmount: $('#opportunity-amount').val() ? Number($('#opportunity-amount').val()) : null, probability: $('#opportunity-probability').val() ? Number($('#opportunity-probability').val()) : null, ownerUserId: $('#opportunity-owner').val() ? Number($('#opportunity-owner').val()) : null, nextActionDate: $('#opportunity-next-action').val() || null, competitor: $('#opportunity-competitor').val() || null, probabilityOverrideReason: $('#opportunity-override-reason').val() || null, version: id ? Number($('#opportunity-version').val()) : null }; $.ajax({ url: id ? `/api/crm/opportunities/${id}` : '/api/crm/opportunities', method: id ? 'PUT' : 'POST', contentType: 'application/json', data: JSON.stringify(data) }).done(res => { if (res.code === 200) { Toast.success(SES.i18n.t('success.save')); bootstrap.Modal.getInstance(document.getElementById('opportunityModal')).hide(); loadOpportunities(); } else Toast.error(res.message); }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed'))); }
+function saveOpportunity() { const form = document.getElementById('opportunity-form'); if (form && !form.reportValidity()) return; const id = $('#opportunity-id').val(); const data = { customerId: Number($('#opportunity-customer').val()), title: $('#opportunity-title').val(), expectedStartMonth: $('#opportunity-month').val() || null, durationMonths: $('#opportunity-duration').val() ? Number($('#opportunity-duration').val()) : null, requiredCount: Number($('#opportunity-count').val() || 1), unitPrice: $('#opportunity-price').val() ? Number($('#opportunity-price').val()) : null, expectedAmount: $('#opportunity-amount').val() ? Number($('#opportunity-amount').val()) : null, probability: $('#opportunity-probability').val() ? Number($('#opportunity-probability').val()) : null, ownerUserId: $('#opportunity-owner').val() ? Number($('#opportunity-owner').val()) : null, nextActionDate: $('#opportunity-next-action').val() || null, competitor: $('#opportunity-competitor').val() || null, probabilityOverrideReason: $('#opportunity-override-reason').val() || null, version: id ? Number($('#opportunity-version').val()) : null }; $.ajax({ url: id ? `/api/crm/opportunities/${id}` : '/api/crm/opportunities', method: id ? 'PUT' : 'POST', contentType: 'application/json', data: JSON.stringify(data) }).done(res => { if (res.code === 200) { Toast.success(SES.i18n.t('success.save')); bootstrap.Modal.getInstance(document.getElementById('opportunityModal')).hide(); loadOpportunities(); } else Toast.error(res.message); }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed'))); }

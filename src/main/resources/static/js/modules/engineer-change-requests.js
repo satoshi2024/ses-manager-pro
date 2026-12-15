@@ -31,16 +31,19 @@ function changeRequestTypeLabel(rawType) {
 
 function changeRequestStatusBadge(status) {
     const map = {
-        '下書き': 'status-secondary',
-        '申請中': 'status-info',
-        '承認済': 'status-success',
-        '反映済': 'status-primary',
-        '差戻し': 'status-warning',
-        '取下げ': 'status-secondary',
-        '却下': 'status-danger'
+        '下書き': ['status-secondary', 'changeRequest.status.draft'],
+        '申請中': ['status-info', 'changeRequest.status.applied'],
+        '承認済': ['status-success', 'changeRequest.status.approved'],
+        '反映済': ['status-primary', 'changeRequest.status.reflected'],
+        '差戻し': ['status-warning', 'changeRequest.status.returned'],
+        '取下げ': ['status-secondary', 'changeRequest.status.withdrawn'],
+        '却下': ['status-danger', 'changeRequest.status.rejected']
     };
-    const cls = map[status] || 'status-secondary';
-    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(status || '-')}</span>`;
+    const entry = map[status];
+    const cls = entry ? entry[0] : 'status-secondary';
+    // 状態の内部値（日本語）を表示言語へ変換する。未知の値はそのまま表示する（#611）。
+    const label = entry ? SES.i18n.t(entry[1], status) : (status || '-');
+    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(label)}</span>`;
 }
 
 function formatChangeRequestDateTime(val) {
@@ -90,9 +93,9 @@ function loadDetail(id) {
                 ${r.reason ? `<dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.reason','申請理由'))}</dt><dd class="col-9">${SES.escapeHtml(r.reason)}</dd>` : ''}
                 ${r.attachmentDocumentId ? `<dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.attachment','添付書類'))}</dt><dd class="col-9"><a href="/api/engineer-change-requests/${r.id}/attachment" class="btn btn-sm btn-outline-info" target="_blank"><i class="bi bi-paperclip"></i> ${SES.escapeHtml(SES.i18n.t('changeRequest.downloadAttachment','添付ダウンロード'))} (#${r.attachmentDocumentId})</a></dd>` : ''}
             </dl>`;
-            html += `<hr><h6>${SES.escapeHtml(SES.i18n.t('changeRequest.payload','申請内容'))}</h6>` + renderPayloadTable(payload);
+            html += `<hr><h6>${SES.escapeHtml(SES.i18n.t('changeRequest.payload','申請内容'))}</h6>` + renderPayloadTable(payload, r.skillNames);
             if (Object.keys(diff).length) {
-                html += `<h6>${SES.escapeHtml(SES.i18n.t('changeRequest.diff','変更差分'))}</h6>` + renderDiffTable(diff);
+                html += `<h6>${SES.escapeHtml(SES.i18n.t('changeRequest.diff','変更差分'))}</h6>` + renderDiffTable(diff, r.skillNames);
             }
             document.getElementById('detail-body').innerHTML = html;
         })
@@ -108,7 +111,7 @@ function parseJson(s) {
 }
 
 function changeRequestFieldLabel(key) {
-    const labels = { before: 'changeRequest.field.before', after: 'changeRequest.field.after', fullName: 'changeRequest.field.fullName', fullNameKana: 'changeRequest.field.fullNameKana', initialName: 'changeRequest.field.initialName', gender: 'changeRequest.field.gender', birthDate: 'changeRequest.field.birthDate', nationality: 'changeRequest.field.nationality', nearestStation: 'changeRequest.field.nearestStation', prefecture: 'changeRequest.field.prefecture', railwayCompany: 'changeRequest.field.railwayCompany', expectedUnitPrice: 'changeRequest.field.expectedUnitPrice', availableDate: 'changeRequest.field.availableDate', experienceYears: 'changeRequest.field.experienceYears', japaneseLevel: 'changeRequest.field.japaneseLevel', resumeSummary: 'changeRequest.field.resumeSummary', email: 'changeRequest.field.email', phone: 'changeRequest.field.phone', skills: 'changeRequest.field.skills', careers: 'changeRequest.field.careers', skillId: 'changeRequest.field.skillId', proficiency: 'changeRequest.field.proficiency', periodFrom: 'changeRequest.field.periodFrom', periodTo: 'changeRequest.field.periodTo', projectName: 'changeRequest.field.projectName', clientIndustry: 'changeRequest.field.clientIndustry', role: 'changeRequest.field.role', description: 'changeRequest.field.description', techStack: 'changeRequest.field.techStack', teamSize: 'changeRequest.field.teamSize' };
+    const labels = { before: 'changeRequest.field.before', after: 'changeRequest.field.after', fullName: 'changeRequest.field.fullName', fullNameKana: 'changeRequest.field.fullNameKana', initialName: 'changeRequest.field.initialName', gender: 'changeRequest.field.gender', birthDate: 'changeRequest.field.birthDate', nationality: 'changeRequest.field.nationality', nearestStation: 'changeRequest.field.nearestStation', prefecture: 'changeRequest.field.prefecture', railwayCompany: 'changeRequest.field.railwayCompany', expectedUnitPrice: 'changeRequest.field.expectedUnitPrice', availableDate: 'changeRequest.field.availableDate', experienceYears: 'changeRequest.field.experienceYears', japaneseLevel: 'changeRequest.field.japaneseLevel', resumeSummary: 'changeRequest.field.resumeSummary', email: 'changeRequest.field.email', phone: 'changeRequest.field.phone', skills: 'changeRequest.field.skills', careers: 'changeRequest.field.careers', skillId: 'changeRequest.field.skillId', skill: 'changeRequest.field.skill', proficiency: 'changeRequest.field.proficiency', periodFrom: 'changeRequest.field.periodFrom', periodTo: 'changeRequest.field.periodTo', projectName: 'changeRequest.field.projectName', clientIndustry: 'changeRequest.field.clientIndustry', role: 'changeRequest.field.role', description: 'changeRequest.field.description', techStack: 'changeRequest.field.techStack', teamSize: 'changeRequest.field.teamSize' };
     return labels[key] ? SES.i18n.t(labels[key], key) : key;
 }
 
@@ -128,30 +131,35 @@ function formatChangeRequestValue(val) {
 
 // 配列（skills/careers）は項目ごとの一覧、オブジェクトは「項目名: 値」の行として整形する。
 // JSON生表示にしない。値・項目名とも必ず escape してから HTML に埋め込む（#330）。
-function formatChangeRequestValueHtml(val) {
+function formatChangeRequestValueHtml(val, skillNames) {
     if (val === null || val === undefined || val === '') return '—';
     if (Array.isArray(val)) {
         if (!val.length) return '—';
         return '<ul class="mb-0 ps-3">' + val.map(item =>
-            `<li>${formatChangeRequestValueHtml(item)}</li>`).join('') + '</ul>';
+            `<li>${formatChangeRequestValueHtml(item, skillNames)}</li>`).join('') + '</ul>';
     }
     if (typeof val === 'object') {
         const entries = Object.keys(val).filter(k => val[k] !== null && val[k] !== undefined && val[k] !== '');
         if (!entries.length) return '—';
-        return entries.map(k =>
-            `${SES.escapeHtml(changeRequestFieldLabel(k))}: ${formatChangeRequestValueHtml(val[k])}`).join('<br>');
+        return entries.map(k => {
+            // skillId はサーバーが解決したスキル名で表示する（#612）。解決できないIDは従来どおりIDを出す。
+            if (k === 'skillId' && skillNames && skillNames[val[k]]) {
+                return `${SES.escapeHtml(changeRequestFieldLabel('skill'))}: ${SES.escapeHtml(String(skillNames[val[k]]))}`;
+            }
+            return `${SES.escapeHtml(changeRequestFieldLabel(k))}: ${formatChangeRequestValueHtml(val[k], skillNames)}`;
+        }).join('<br>');
     }
     return SES.escapeHtml(String(val));
 }
 
-function renderPayloadTable(payload) {
+function renderPayloadTable(payload, skillNames) {
     const keys = Object.keys(payload || {});
     if (!keys.length) return '<p class="text-muted small mb-0">—</p>';
-    const rows = keys.map(k => `<tr><th class="text-nowrap" style="width:35%">${SES.escapeHtml(changeRequestFieldLabel(k))}</th><td>${formatChangeRequestValueHtml(payload[k])}</td></tr>`).join('');
+    const rows = keys.map(k => `<tr><th class="text-nowrap" style="width:35%">${SES.escapeHtml(changeRequestFieldLabel(k))}</th><td>${formatChangeRequestValueHtml(payload[k], skillNames)}</td></tr>`).join('');
     return `<table class="table table-sm table-bordered align-middle"><tbody>${rows}</tbody></table>`;
 }
 
-function renderDiffTable(diff) {
+function renderDiffTable(diff, skillNames) {
     const rows = Object.keys(diff || {}).map(k => {
         const entry = diff[k];
         // skill/career の diff は {skills:[...]} / {careers:[...]} 形式で before/after を持たない。
@@ -161,7 +169,7 @@ function renderDiffTable(diff) {
         const label = (hasBeforeAfter && entry.label) || changeRequestFieldLabel(k);
         const before = hasBeforeAfter ? entry.before : undefined;
         const after = hasBeforeAfter ? entry.after : entry;
-        return `<tr><th class="text-nowrap" style="width:25%">${SES.escapeHtml(label)}</th><td>${formatChangeRequestValueHtml(before)}</td><td class="text-center" style="width:2rem">→</td><td>${formatChangeRequestValueHtml(after)}</td></tr>`;
+        return `<tr><th class="text-nowrap" style="width:25%">${SES.escapeHtml(label)}</th><td>${formatChangeRequestValueHtml(before, skillNames)}</td><td class="text-center" style="width:2rem">→</td><td>${formatChangeRequestValueHtml(after, skillNames)}</td></tr>`;
     }).join('');
     const head = `<thead><tr><th></th><th>${SES.escapeHtml(changeRequestFieldLabel('before'))}</th><th></th><th>${SES.escapeHtml(changeRequestFieldLabel('after'))}</th></tr></thead>`;
     return `<table class="table table-sm table-bordered align-middle">${head}<tbody>${rows}</tbody></table>`;

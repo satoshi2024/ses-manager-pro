@@ -100,6 +100,7 @@ class CertificationLearningGapSelfServiceImplTest {
         record.setId(11L);
         record.setEngineerId(42L);
         record.setTenantId("default");
+        record.setRecordState("DRAFT");
         when(certificationMapper.selectOne(any())).thenReturn(record);
         Document document = new Document();
         document.setId(77L);
@@ -123,7 +124,8 @@ class CertificationLearningGapSelfServiceImplTest {
         when(documentLinkMapper.selectOne(any())).thenReturn(typedLink);
 
         var result = service.uploadEvidence(100L, 11L,
-                new MockMultipartFile("file", "evidence.pdf", "application/pdf", "pdf".getBytes()));
+                new MockMultipartFile("file", "evidence.pdf", "application/pdf",
+                        "%PDF-1.4\n%%EOF".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
         assertEquals(77L, result.documentId());
         assertEquals("CLEAN", result.scanStatus());
@@ -133,6 +135,56 @@ class CertificationLearningGapSelfServiceImplTest {
         assertEquals("CERTIFICATION_EVIDENCE", captor.getValue().getDocumentType());
         assertEquals("CERTIFICATION_RECORD", captor.getValue().getTargetType());
         assertEquals(11L, captor.getValue().getTargetId());
+    }
+
+    @Test
+    void 証憑は許可外拡張子とMIME不一致を400で拒否する() {
+        // #586: accept属性だけでは .txt が登録できてしまっていた。
+        EngineerCertification record = new EngineerCertification();
+        record.setId(11L);
+        record.setEngineerId(42L);
+        record.setTenantId("default");
+        record.setRecordState("DRAFT");
+        when(certificationMapper.selectOne(any())).thenReturn(record);
+
+        var txt = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.uploadEvidence(100L, 11L,
+                        new MockMultipartFile("file", "invalid_receipt.txt", "text/plain", "x".getBytes())));
+        assertEquals(400, txt.getCode());
+        assertEquals("error.file.extensionInvalid", txt.getMessageKey());
+
+        var spoofed = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.uploadEvidence(100L, 11L,
+                        new MockMultipartFile("file", "evidence.pdf", "text/plain", "x".getBytes())));
+        assertEquals(400, spoofed.getCode());
+
+        // #586: HTMLを.pdfへ改名し宣言MIMEもpdfに偽った実体偽装はmagic検証で400。
+        var htmlSpoofed = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.uploadEvidence(100L, 11L,
+                        new MockMultipartFile("file", "evidence.pdf", "application/pdf",
+                                "<html><script>alert(1)</script></html>"
+                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        assertEquals(400, htmlSpoofed.getCode());
+        assertEquals("error.file.extensionInvalid", htmlSpoofed.getMessageKey());
+        verify(documentService, org.mockito.Mockito.never()).registerReceived(any(), any());
+    }
+
+    @Test
+    void 有効済み資格への証憑追加は409で拒否する() {
+        // #586: ACTIVEへ追加してもVERIFY済み証憑しか表示されず、成功扱いのまま見えなかった。
+        EngineerCertification record = new EngineerCertification();
+        record.setId(11L);
+        record.setEngineerId(42L);
+        record.setTenantId("default");
+        record.setRecordState("ACTIVE");
+        when(certificationMapper.selectOne(any())).thenReturn(record);
+
+        var ex = assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.uploadEvidence(100L, 11L,
+                        new MockMultipartFile("file", "evidence.png", "image/png", "x".getBytes())));
+        assertEquals(409, ex.getCode());
+        assertEquals("certification.evidence.uploadNotAllowed", ex.getMessageKey());
+        verify(documentService, org.mockito.Mockito.never()).registerReceived(any(), any());
     }
 
     @Test

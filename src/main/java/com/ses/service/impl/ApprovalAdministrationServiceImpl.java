@@ -195,7 +195,9 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         }
         Map<Long, SysUser> users = new LinkedHashMap<>();
         rows.forEach(row -> users.putIfAbsent(row.getUserId(), userMapper.selectByIdAndTenant(row.getUserId(), tenant())));
-        return rows.stream().map(row -> toResponsibilityView(row, users)).toList();
+        Map<Long, String> organizationNames = organizationNames(
+                rows.stream().map(ApprovalResponsibility::getOrganizationId).toList());
+        return rows.stream().map(row -> toResponsibilityView(row, users, organizationNames)).toList();
     }
 
     @Override
@@ -216,7 +218,8 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
             throw BusinessException.of("error.approval.responsibilitySaveFailed");
         }
         SysUser user = userMapper.selectByIdAndTenant(row.getUserId(), tenant());
-        return toResponsibilityView(row, Map.of(row.getUserId(), user));
+        return toResponsibilityView(row, Map.of(row.getUserId(), user),
+                organizationNames(java.util.Collections.singletonList(row.getOrganizationId())));
     }
 
     @Override
@@ -239,7 +242,10 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
                 .eq(ApprovalDelegation::getTenantId, tenant())
                 .orderByDesc(ApprovalDelegation::getValidFrom).orderByDesc(ApprovalDelegation::getId));
         rows.forEach(d -> { users.putIfAbsent(d.getFromUserId(), userMapper.selectByIdAndTenant(d.getFromUserId(), tenant()));
-            users.putIfAbsent(d.getToUserId(), userMapper.selectByIdAndTenant(d.getToUserId(), tenant())); });
+            users.putIfAbsent(d.getToUserId(), userMapper.selectByIdAndTenant(d.getToUserId(), tenant()));
+            if (d.getApprovedBy() != null && !users.containsKey(d.getApprovedBy())) {
+                users.put(d.getApprovedBy(), userMapper.selectByIdAndTenant(d.getApprovedBy(), tenant()));
+            } });
         return rows.stream().map(d -> toDelegationView(d, users)).toList();
     }
 
@@ -333,6 +339,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
             throw BusinessException.of(400, "error.approval.requestTypeInvalid");
         }
         normalizeOptional(request.applicantRoleCondition());
+        assertOrganizationExists(request.organizationId());
         if (request.validTo() != null && request.validFrom().isAfter(request.validTo())) {
             throw BusinessException.of(400, "error.approval.routePeriod");
         }
@@ -384,9 +391,7 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         if ("ORGANIZATION_MANAGER".equals(type) && request.organizationId() == null) {
             throw BusinessException.of(400, "error.approval.organizationRequired");
         }
-        if (request.organizationId() != null && organizationUnitMapper.selectById(request.organizationId()) == null) {
-            throw BusinessException.of(404, "error.approval.organizationNotFound");
-        }
+        assertOrganizationExists(request.organizationId());
         assertActiveUser(request.userId());
     }
 
@@ -412,11 +417,13 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
                 route.getValidFrom(), route.getValidTo(), route.getActiveFlag(), steps);
     }
 
-    private ApprovalResponsibilityView toResponsibilityView(ApprovalResponsibility row, Map<Long, SysUser> users) {
+    private ApprovalResponsibilityView toResponsibilityView(ApprovalResponsibility row, Map<Long, SysUser> users,
+                                                            Map<Long, String> organizationNames) {
         SysUser user = users.get(row.getUserId());
         return new ApprovalResponsibilityView(row.getId(), row.getResponsibilityType(), row.getOrganizationId(),
                 row.getUserId(), user == null ? null : user.getRealName(), row.getValidFrom(), row.getValidTo(),
-                row.getActiveFlag());
+                row.getActiveFlag(),
+                row.getOrganizationId() == null ? null : organizationNames.get(row.getOrganizationId()));
     }
 
     private ApprovalDelegationView toDelegationView(ApprovalDelegation row, Map<Long, SysUser> users) {
@@ -426,9 +433,53 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         }
         SysUser from = users.get(row.getFromUserId());
         SysUser to = users.get(row.getToUserId());
+        SysUser approver = row.getApprovedBy() == null ? null
+                : users.containsKey(row.getApprovedBy()) ? users.get(row.getApprovedBy())
+                : userMapper.selectByIdAndTenant(row.getApprovedBy(), tenant());
         return new ApprovalDelegationView(row.getId(), row.getFromUserId(), from == null ? null : from.getRealName(),
                 row.getToUserId(), to == null ? null : to.getRealName(), row.getValidFrom(), row.getValidTo(), types,
-                row.getReason(), row.getApprovedBy(), row.getCreatedBy());
+                row.getReason(), row.getApprovedBy(), row.getCreatedBy(), displayName(approver));
+    }
+
+    /**
+     * 保存時の組織の存在確認。組織はtenantに依存しない（V195・計画 §2.6）ため、
+     * {@code m_organization_unit.tenant_id}（nullable BIGINT の将来列）で絞らない。
+     * 文字列tenantを数値へ変換して照合すると、数値でないtenantでは tenant_id を持つ
+     * 組織がすべて存在しない扱いになってしまう。tenantとの結び付きは所属
+     * （{@code t_user_organization.tenant_id}）の解決時点で行う設計であり、
+     * 組織自体のtenant分離が必要なら設計変更と移行を伴わせること。
+     */
+    private void assertOrganizationExists(Long organizationId) {
+        if (organizationId != null && organizationUnitMapper.selectById(organizationId) == null) {
+            throw BusinessException.of(404, "error.approval.organizationNotFound");
+        }
+    }
+
+    /**
+     * 組織名を一括解決する（#531・N+1回避）。存在確認と同じく組織はtenantに依存しない
+     * （V195・計画 §2.6）ため tenant_id では絞らない。解決対象は自tenantの責任者行が
+     * 指す組織IDだけで、本APIは管理者限定（組織scopeでも管理者は全組織可視）なので、
+     * ここで新たに見える組織は増えない。
+     */
+    private Map<Long, String> organizationNames(List<Long> organizationIds) {
+        List<Long> ids = organizationIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (OrganizationUnit unit : organizationUnitMapper.selectList(new LambdaQueryWrapper<OrganizationUnit>()
+                .in(OrganizationUnit::getId, ids))) {
+            names.put(unit.getId(), unit.getName());
+        }
+        return names;
+    }
+
+    /** 利用者の表示名（#531）。氏名が無ければログインIDで補う。 */
+    private static String displayName(SysUser user) {
+        if (user == null) {
+            return null;
+        }
+        return user.getRealName() != null && !user.getRealName().isBlank() ? user.getRealName() : user.getUsername();
     }
 
     private List<String> readTypes(String json) {

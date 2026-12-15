@@ -198,9 +198,11 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         }
         if (c.getSettlementHoursMax() != null && c.getSettlementHoursMin() != null
                 && c.getSettlementHoursMax().compareTo(c.getSettlementHoursMin()) < 0) {
-            throw BusinessException.of(400, "error.contract.unitPriceInvalid");
+            // #535: 精算幅の逆転は単価の文言ではなく精算幅の文言で返す
+            throw BusinessException.of(400, "error.contract.settlementRangeInvalid");
         }
-        if (c.getSettlementHoursMin() != null && c.getSettlementHoursMin().compareTo(BigDecimal.ZERO) < 0) {
+        if ((c.getSettlementHoursMin() != null && c.getSettlementHoursMin().compareTo(BigDecimal.ZERO) < 0)
+                || (c.getSettlementHoursMax() != null && c.getSettlementHoursMax().compareTo(BigDecimal.ZERO) < 0)) {
             throw BusinessException.of(400, "error.contract.settlementHoursInvalid");
         }
         if (c.getCommissionRate() != null && (c.getCommissionRate().compareTo(BigDecimal.ZERO) < 0 || c.getCommissionRate().compareTo(new BigDecimal("100")) > 0)) {

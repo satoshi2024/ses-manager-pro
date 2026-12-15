@@ -137,7 +137,14 @@
     }
 
     function exportManagementAccounting() {
-        window.location.href = '/api/management-accounting/export?' + $.param(params());
+        var month = $('#accountingMonth').val();
+        if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+            showError(t('managementAccounting.monthRequired', '対象月を入力してください'));
+            return;
+        }
+        // 画面遷移するとエラー時に生JSONが表示されるため、共通ダウンロード経路でトースト通知する（#600）
+        SES.api.download('/api/management-accounting/export?' + $.param(params()),
+            'management-accounting-' + month + '.csv');
     }
 
     function escapeHtml(value) { return $('<div>').text(value == null ? '' : value).html(); }

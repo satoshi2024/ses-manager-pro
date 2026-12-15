@@ -292,4 +292,45 @@ public class BpAvailabilityIngestionServiceImplTest {
         assertEquals(404, ex.getCode());
         verify(bpAvailabilityService, never()).save(any());
     }
+
+    private BusinessException confirmRejected(java.util.function.Consumer<ReviewedBpAvailabilityDto> edit) {
+        BpAvailabilityIngestion job = new BpAvailabilityIngestion();
+        job.setId(100L);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        when(ingestionMapper.selectByIdForTenant(100L, "default")).thenReturn(job);
+        ReviewedBpAvailabilityDto dto = new ReviewedBpAvailabilityDto();
+        dto.setInitialName("M.M");
+        edit.accept(dto);
+        BusinessException ex = assertThrows(BusinessException.class, () -> ingestionService.confirm(100L, dto));
+        assertEquals(400, ex.getCode());
+        verify(bpAvailabilityService, never()).save(any());
+        return ex;
+    }
+
+    @Test
+    void confirm_イニシャルの列長超過は500でなく項目別の400になる() {
+        // #558: initial_name VARCHAR(50) を超えると DB 例外で500になっていた
+        assertEquals("error.bpAvailability.validation.initialNameTooLong",
+                confirmRejected(dto -> dto.setInitialName("A".repeat(100))).getMessageKey());
+    }
+
+    @Test
+    void confirm_備考の列長超過は項目別の400になる() {
+        assertEquals("error.bpAvailability.validation.remarksTooLong",
+                confirmRejected(dto -> dto.setRemarks("あ".repeat(501))).getMessageKey());
+    }
+
+    @Test
+    void confirm_負の単価は400になる() {
+        // #559: 負の単価・経験年数のまま確定され在庫一覧に「-50,000」と表示されていた
+        assertEquals("error.bpAvailability.validation.unitPriceNegative",
+                confirmRejected(dto -> dto.setUnitPrice(-50000L)).getMessageKey());
+    }
+
+    @Test
+    void confirm_負の経験年数は400になる() {
+        assertEquals("error.bpAvailability.validation.experienceYearsNegative",
+                confirmRejected(dto -> dto.setExperienceYears(-3)).getMessageKey());
+    }
 }

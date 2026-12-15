@@ -198,6 +198,7 @@ function linkTypeLabel(targetType) {
         case 'ASSET_ASSIGNMENT': return SES.i18n.t('document.linkType.assetAssignment', '資産貸与');
         case 'ASSET_LOST_INCIDENT': return SES.i18n.t('document.linkType.assetLostIncident', '資産紛失');
         case 'EXPENSE_REQUEST': return SES.i18n.t('document.linkType.expenseRequest', '経費申請');
+        case 'IMPORT_JOB': return SES.i18n.t('document.linkType.importJob', '取込ジョブ');
         default: return targetType || '-';
     }
 }

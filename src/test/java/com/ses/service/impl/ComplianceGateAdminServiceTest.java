@@ -133,6 +133,24 @@ class ComplianceGateAdminServiceTest {
     }
 
     @Test
+    void 就業場所の選択肢は自テナントだけを顧客名付きで返す() {
+        // #517: 担当割当・内部承認で拠点IDの手入力をやめ、名前から選ぶための一覧
+        Long workplaceId = insertWorkplace();
+        Long customerId = jdbcTemplate.queryForObject(
+                "SELECT customer_id FROM m_workplace WHERE id=?", Long.class, workplaceId);
+        jdbcTemplate.update("INSERT INTO m_workplace (tenant_id, customer_id, name, organization_unit) "
+                + "VALUES ('other-tenant', ?, 'other workplace', '営業部')", customerId);
+
+        var options = complianceGateAdminService.listWorkplaceOptions();
+        var mine = options.stream().filter(o -> o.getId().equals(workplaceId)).findFirst().orElseThrow();
+        assertEquals("gate workplace", mine.getName());
+        assertEquals("開発部", mine.getOrganizationUnit());
+        assertEquals("gate customer", mine.getCustomerName());
+        assertTrue(options.stream().noneMatch(o -> "other workplace".equals(o.getName())),
+                "他テナントの就業場所は選択肢に出さない");
+    }
+
+    @Test
     void approvalは指名者本人だけがcanonicalHash付きで記録できる() {
         Long workplaceId = insertWorkplace();
         // 指名者=現在のactor（@WithMockUser username=1 → currentUserId=1）

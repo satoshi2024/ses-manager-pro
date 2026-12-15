@@ -748,4 +748,188 @@ public class ResumeIngestionServiceImplTest {
 
         assertTrue(saved.getValue().contains("\"requiresConfirmation\":true"));
     }
+
+    @Test
+    void confirm_氏名や経歴の項目が列長を超えたら項目別の400で止め登録しない() {
+        // #546: 桁あふれのまま INSERT して 500 にしない
+        com.ses.dto.resume.ReviewedResumeDto nameDto = reviewedWith("正社員");
+        nameDto.getEngineer().setFullName("あ".repeat(101));
+        BusinessException nameEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, nameDto));
+        assertEquals(400, nameEx.getCode());
+        assertEquals("error.engineer.validation.nameTooLong", nameEx.getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto careerDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart cp = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        cp.setProjectName("あ".repeat(201));
+        careerDto.setCareers(java.util.List.of(cp));
+        BusinessException careerEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, careerDto));
+        assertEquals("error.resume.validation.careerProjectNameTooLong", careerEx.getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto techDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart tech = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        tech.setTechStack("a".repeat(501));
+        techDto.setCareers(java.util.List.of(tech));
+        assertEquals("error.resume.validation.careerTechStackTooLong", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, techDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto skillDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart sp = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        sp.setName("J".repeat(101));
+        skillDto.setSkills(java.util.List.of(sp));
+        assertEquals("error.resume.validation.skillNameTooLong", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, skillDto)).getMessage());
+
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    @Test
+    void confirm_経験年数や希望単価や人数が負なら400で止め登録しない() {
+        // #547: 負の値のまま要員を登録しない
+        com.ses.dto.resume.ReviewedResumeDto yearsDto = reviewedWith("正社員");
+        yearsDto.getEngineer().setExperienceYears(-5);
+        assertEquals("error.resume.validation.experienceYearsNegative", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, yearsDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto priceDto = reviewedWith("正社員");
+        priceDto.getEngineer().setExpectedUnitPrice(new java.math.BigDecimal("-100000"));
+        BusinessException priceEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, priceDto));
+        assertEquals(400, priceEx.getCode());
+        assertEquals("error.engineer.validation.expectedUnitPriceNegative", priceEx.getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto digitsDto = reviewedWith("正社員");
+        digitsDto.getEngineer().setExpectedUnitPrice(new java.math.BigDecimal("12345678901"));
+        assertEquals("error.engineer.validation.expectedUnitPriceDigits", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, digitsDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto skillDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart sp = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        sp.setName("Java");
+        sp.setExperienceYears(-1);
+        skillDto.setSkills(java.util.List.of(sp));
+        assertEquals("error.resume.validation.skillExperienceYearsNegative", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, skillDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto teamDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart cp = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        cp.setTeamSize(-3);
+        teamDto.setCareers(java.util.List.of(cp));
+        assertEquals("error.resume.validation.careerTeamSizeNegative", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, teamDto)).getMessage());
+
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    @Test
+    void confirm_経歴の人数0は400で止め未入力と1人はそのまま保存する() {
+        // 経歴APIは @Min(1)（#511）、変更申請も teamSize < 1 を拒否する。
+        // 取込確定経由だけ0人の経歴が保存できないよう揃える（PR #614 review）。
+        com.ses.dto.resume.ReviewedResumeDto zeroDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart zero = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        zero.setTeamSize(0);
+        zeroDto.setCareers(java.util.List.of(zero));
+        BusinessException zeroEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, zeroDto));
+        assertEquals(400, zeroEx.getCode());
+        assertEquals("error.resume.validation.careerTeamSizeNegative", zeroEx.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+
+        // 未入力（null）は任意項目のまま、1人は下限として通る
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart unset = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        unset.setProjectName("人数未入力の案件");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart solo = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        solo.setProjectName("1人の案件");
+        solo.setTeamSize(1);
+        dto.setCareers(java.util.List.of(unset, solo));
+        doAnswer(invocation -> {
+            Engineer e = invocation.getArgument(0);
+            e.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+        when(baseMapper.confirmForTenant(1L, "default", 99L, null, 0)).thenReturn(1);
+
+        assertEquals(99L, resumeIngestionService.confirm(1L, dto));
+        org.mockito.ArgumentCaptor<com.ses.entity.EngineerCareer> careers =
+                org.mockito.ArgumentCaptor.forClass(com.ses.entity.EngineerCareer.class);
+        verify(engineerCareerService, times(2)).save(careers.capture());
+        assertNull(careers.getAllValues().get(0).getTeamSize());
+        assertEquals(1, careers.getAllValues().get(1).getTeamSize());
+    }
+
+    @Test
+    void confirm_ENUM選択肢外の性別や雇用形態や習熟度は項目別の400で止め登録しない() {
+        // t_engineer.gender / employment_type、t_engineer_skill.proficiency は ENUM（V1）。
+        // 自由文のまま INSERT すると MySQL の ENUM 例外で 500 になる。
+        com.ses.dto.resume.ReviewedResumeDto genderDto = reviewedWith("正社員");
+        genderDto.getEngineer().setGender("その他");
+        BusinessException genderEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, genderDto));
+        assertEquals(400, genderEx.getCode());
+        assertEquals("error.resume.validation.genderInvalid", genderEx.getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto employmentDto = reviewedWith("派遣社員");
+        assertEquals("error.resume.validation.employmentTypeInvalid", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, employmentDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto proficiencyDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart sp = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        sp.setName("Java");
+        sp.setProficiency("熟練");
+        proficiencyDto.setSkills(java.util.List.of(sp));
+        assertEquals("error.resume.validation.proficiencyInvalid", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, proficiencyDto)).getMessage());
+
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    @Test
+    void confirm_経歴要約や業務内容がTEXT上限を超えたら項目別の400で止める() {
+        // resume_summary / description は TEXT。案件取込の業務内容と同じ 10000 文字上限。
+        com.ses.dto.resume.ReviewedResumeDto summaryDto = reviewedWith("正社員");
+        summaryDto.getEngineer().setResumeSummary("あ".repeat(10001));
+        assertEquals("error.resume.validation.resumeSummaryTooLong", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, summaryDto)).getMessage());
+
+        com.ses.dto.resume.ReviewedResumeDto careerDto = reviewedWith("正社員");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart cp = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        cp.setDescription("あ".repeat(10001));
+        careerDto.setCareers(java.util.List.of(cp));
+        assertEquals("error.resume.validation.careerDescriptionTooLong", assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, careerDto)).getMessage());
+
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    @Test
+    void confirm_dtoがnullならNPEでなく400になる() {
+        reviewedWith("正社員"); // 要確認ジョブのモックを用意する
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, null));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.engineer.nameRequired", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    @Test
+    void confirm_スキルや経歴のnull要素は読み飛ばして確定できる() {
+        // {"skills":[null],"careers":[null]} のような入力で NPE にしない。
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWith("正社員");
+        dto.setSkills(new java.util.ArrayList<>(java.util.Arrays.asList(
+                (com.ses.dto.resume.ReviewedResumeDto.SkillPart) null)));
+        dto.setCareers(new java.util.ArrayList<>(java.util.Arrays.asList(
+                (com.ses.dto.resume.ReviewedResumeDto.CareerPart) null)));
+        doAnswer(invocation -> {
+            Engineer e = invocation.getArgument(0);
+            e.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+        when(baseMapper.confirmForTenant(1L, "default", 99L, null, 0)).thenReturn(1);
+
+        assertEquals(99L, resumeIngestionService.confirm(1L, dto));
+        verify(engineerSkillService, never()).replaceSkills(eq(99L), any(com.ses.dto.skill.SkillReplaceRequest.class));
+        verify(engineerCareerService, never()).save(any(com.ses.entity.EngineerCareer.class));
+    }
 }

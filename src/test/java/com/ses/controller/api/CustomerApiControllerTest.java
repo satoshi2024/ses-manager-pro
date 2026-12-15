@@ -116,6 +116,18 @@ class CustomerApiControllerTest {
     }
 
     @Test
+    void save_会社名超過は項目別の文言で400になる() throws Exception {
+        // #520: 汎用の「入力内容に誤りがあります。」ではなく、誤りの項目が分かる文言を返す
+        Map<String, Object> body = Map.of("companyName", "あ".repeat(101));
+        mockMvc.perform(post("/api/customers").with(tenantAuthentication()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("会社名は100文字以内で入力してください"));
+    }
+
+    @Test
     void update_旧clientが送付方法を省略しても既存値を保持する() throws Exception {
         Customer existing = new Customer();
         existing.setId(10L);

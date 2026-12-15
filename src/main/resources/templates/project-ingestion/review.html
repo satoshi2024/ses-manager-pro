@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>案件メール レビュー</title>
+    <title th:text="#{projectIngestion.reviewTitle}">案件メール レビュー</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
@@ -11,7 +11,7 @@
         <a href="/project-ingestion" class="btn btn-outline-secondary btn-sm me-3">
             <i class="bi bi-arrow-left me-1"></i><th:block th:text="#{common.back}"></th:block>
         </a>
-        <h1 class="h3 mb-0 text-light"><i class="bi bi-envelope-check me-2 text-primary"></i>レビュー</h1>
+        <h1 class="h3 mb-0 text-light"><i class="bi bi-envelope-check me-2 text-primary"></i><span th:text="#{projectIngestion.review}">レビュー</span></h1>
     </div>
 
     <!-- アラート -->
@@ -22,74 +22,81 @@
         <div class="col-lg-6">
             <div class="card bg-card border-dark shadow-sm mb-4">
                 <div class="card-header border-dark text-light fw-bold">
-                    <i class="bi bi-briefcase me-2"></i>案件情報
+                    <i class="bi bi-briefcase me-2"></i><span th:text="#{projectIngestion.section.project}">案件情報</span>
                 </div>
                 <div class="card-body">
                     <div class="mb-3">
-                        <label class="form-label text-muted small">案件名 <span class="text-danger">*</span></label>
-                        <input type="text" id="rv-name" class="form-control bg-dark border-secondary text-light">
+                        <label class="form-label text-muted small" for="rv-name"><th:block th:text="#{projectIngestion.field.name}">案件名</th:block> <span class="text-danger">*</span></label>
+                        <input type="text" id="rv-name" class="form-control bg-dark border-secondary text-light" maxlength="200">
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" for="rv-customerId">顧客 <span class="text-danger">*</span></label>
+                        <label class="form-label text-muted small" for="rv-customerId"><th:block th:text="#{projectIngestion.field.customer}">顧客</th:block> <span class="text-danger">*</span></label>
                         <select id="rv-customerId" class="form-select bg-dark border-secondary text-light">
-                            <option value="">顧客を選択してください</option>
+                            <option value="" th:text="#{projectIngestion.field.selectCustomer}">顧客を選択してください</option>
                         </select>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">単価下限(円)</label>
+                            <label class="form-label text-muted small" for="rv-minUnitPrice" th:text="#{projectIngestion.field.minUnitPrice}">単価下限(円)</label>
                             <input type="number" id="rv-minUnitPrice" class="form-control bg-dark border-secondary text-light" min="0">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">単価上限(円)</label>
+                            <label class="form-label text-muted small" for="rv-maxUnitPrice" th:text="#{projectIngestion.field.maxUnitPrice}">単価上限(円)</label>
                             <input type="number" id="rv-maxUnitPrice" class="form-control bg-dark border-secondary text-light" min="0">
                         </div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">勤務地</label>
-                            <input type="text" id="rv-location" class="form-control bg-dark border-secondary text-light">
+                            <label class="form-label text-muted small" for="rv-location" th:text="#{projectIngestion.field.location}">勤務地</label>
+                            <input type="text" id="rv-location" class="form-control bg-dark border-secondary text-light" maxlength="200">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">リモート可否</label>
-                            <input type="text" id="rv-remoteAllowed" class="form-control bg-dark border-secondary text-light">
+                            <label class="form-label text-muted small" for="rv-remoteAllowed" th:text="#{projectIngestion.field.remoteType}">リモート可否</label>
+                            <!-- t_project.remote_type の ENUM から選ぶ（自由入力は確定時に500になっていた #554） -->
+                            <select id="rv-remoteAllowed" class="form-select bg-dark border-secondary text-light">
+                                <option value="" th:text="#{projectIngestion.remoteType.unset}">（未設定）</option>
+                                <option value="フル出社" th:text="#{project.remoteType.onsite}">フル出社</option>
+                                <option value="フルリモート" th:text="#{project.remoteType.remote}">フルリモート</option>
+                                <option value="ハイブリッド" th:text="#{project.remoteType.hybrid}">ハイブリッド</option>
+                            </select>
+                            <div id="rv-remoteHint" class="form-text text-warning d-none"></div>
                         </div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">開始日</label>
+                            <label class="form-label text-muted small" for="rv-startDate" th:text="#{projectIngestion.field.startDate}">開始日</label>
                             <input type="date" id="rv-startDate" class="form-control bg-dark border-secondary text-light">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">終了日</label>
+                            <label class="form-label text-muted small" for="rv-endDate" th:text="#{projectIngestion.field.endDate}">終了日</label>
                             <input type="date" id="rv-endDate" class="form-control bg-dark border-secondary text-light">
                         </div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">商流</label>
-                            <input type="text" id="rv-commercialFlow" class="form-control bg-dark border-secondary text-light">
+                            <label class="form-label text-muted small" for="rv-commercialFlow" th:text="#{projectIngestion.field.commercialFlow}">商流</label>
+                            <input type="text" id="rv-commercialFlow" class="form-control bg-dark border-secondary text-light" maxlength="50">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-muted small">募集人数</label>
+                            <label class="form-label text-muted small" for="rv-headCount" th:text="#{projectIngestion.field.headCount}">募集人数</label>
                             <input type="number" id="rv-headCount" class="form-control bg-dark border-secondary text-light" min="1">
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small">エンド顧客名</label>
-                        <input type="text" id="rv-endClientName" class="form-control bg-dark border-secondary text-light">
+                        <label class="form-label text-muted small" for="rv-endClientName" th:text="#{projectIngestion.field.endClientName}">エンド顧客名</label>
+                        <input type="text" id="rv-endClientName" class="form-control bg-dark border-secondary text-light" maxlength="200">
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small">備考・業務内容</label>
-                        <textarea id="rv-description" class="form-control bg-dark border-secondary text-light" rows="4"></textarea>
+                        <label class="form-label text-muted small" for="rv-description" th:text="#{projectIngestion.field.description}">備考・業務内容</label>
+                        <textarea id="rv-description" class="form-control bg-dark border-secondary text-light" rows="4" maxlength="10000"></textarea>
                     </div>
 
                     <!-- スキル -->
                     <hr class="border-secondary">
-                    <h6 class="text-light mb-3">必須スキル</h6>
+                    <h6 class="text-light mb-3" th:text="#{projectIngestion.field.requiredSkills}">必須スキル</h6>
                     <div id="rv-skills-container"></div>
                     <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="btn-add-skill">
-                        <i class="bi bi-plus-lg me-1"></i>スキル追加
+                        <i class="bi bi-plus-lg me-1"></i><span th:text="#{mailIngestion.addSkill}">スキル追加</span>
                     </button>
                 </div>
             </div>
@@ -99,8 +106,8 @@
         <div class="col-lg-6">
             <div class="card bg-card border-dark shadow-sm mb-4 h-100">
                 <div class="card-header border-dark text-light fw-bold d-flex justify-content-between align-items-center">
-                    <div><i class="bi bi-file-text me-2"></i>原本テキスト</div>
-                    <span class="badge bg-secondary" id="rv-sourceType">PASTE</span>
+                    <div><i class="bi bi-file-text me-2"></i><span th:text="#{mailIngestion.rawText}">原本テキスト</span></div>
+                    <span class="badge bg-secondary" id="rv-sourceType"></span>
                 </div>
                 <div class="card-body p-0">
                     <textarea id="rv-rawText" class="form-control bg-dark border-0 text-light h-100 rounded-0 p-3" readonly style="font-family: monospace; resize: none; min-height: 600px;"></textarea>
@@ -113,21 +120,21 @@
     <div class="card bg-card border-dark shadow-sm mb-4">
         <div class="card-body d-flex flex-wrap gap-3 align-items-end">
             <div class="flex-grow-1">
-                <label class="form-label text-muted small">レビューメモ</label>
+                <label class="form-label text-muted small" for="rv-reviewNote" th:text="#{mailIngestion.reviewNote}">レビューメモ</label>
                 <input type="text" id="rv-reviewNote" class="form-control bg-dark border-secondary text-light" maxlength="400">
             </div>
             <div class="d-flex gap-2">
                 <button type="button" class="btn btn-outline-secondary" id="btn-save-review">
-                    <i class="bi bi-save me-1"></i>一時保存
+                    <i class="bi bi-save me-1"></i><span th:text="#{projectIngestion.saveReview}">一時保存</span>
                 </button>
                 <button type="button" class="btn btn-outline-warning" id="btn-reparse">
-                    <i class="bi bi-arrow-repeat me-1"></i>再解析
+                    <i class="bi bi-arrow-repeat me-1"></i><span th:text="#{projectIngestion.reparse}">再解析</span>
                 </button>
                 <button type="button" class="btn btn-danger" id="btn-reject">
-                    <i class="bi bi-x-circle me-1"></i>却下
+                    <i class="bi bi-x-circle me-1"></i><span th:text="#{projectIngestion.reject}">却下</span>
                 </button>
                 <button type="button" class="btn btn-success" id="btn-confirm">
-                    <i class="bi bi-check-circle me-1"></i>確定
+                    <i class="bi bi-check-circle me-1"></i><span th:text="#{projectIngestion.confirm}">確定</span>
                 </button>
             </div>
         </div>

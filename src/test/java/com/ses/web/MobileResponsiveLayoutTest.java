@@ -97,6 +97,13 @@ class MobileResponsiveLayoutTest {
                 .contains("cancelDelivery").contains("/api/management-reports/runs");
     }
 
+    @Test
+    void 定期管理レポート画面は英語表示でも管理者を管理者と判定する() throws Exception {
+        // #552: 表示言語で翻訳されたロール名との比較で data-admin=false にならない
+        assertThat(render("/management-reports?lang=en")).contains("data-admin=\"true\"");
+        assertThat(render("/management-reports")).contains("data-admin=\"true\"");
+    }
+
     private String readCss(String path) throws IOException {
         return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8).replace("\r\n", "\n");
     }

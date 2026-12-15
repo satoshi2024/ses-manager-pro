@@ -24,6 +24,13 @@ public interface CandidateService extends IService<Candidate> {
 
     boolean updateForCurrentTenant(Long candidateId, Candidate candidate, Integer expectedVersion);
 
+    /**
+     * 編集画面からの更新。{@code clearFields} に挙げた任意項目は null でも保存し、未設定へ戻す（#513）。
+     * 送られなかった項目は従来どおり既存値を保つ。
+     */
+    boolean updateForCurrentTenant(Long candidateId, Candidate candidate, Integer expectedVersion,
+                                   java.util.Set<String> clearFields);
+
     boolean deleteForCurrentTenant(Long candidateId, Integer expectedVersion);
 
     List<CandidateActivity> getActivitiesForCurrentTenant(Long candidateId);

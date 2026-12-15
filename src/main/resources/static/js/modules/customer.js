@@ -211,7 +211,7 @@ function editCustomer(id) {
 function saveCustomer() {
     const companyName = $('#cust-companyName').val();
     if (!companyName) {
-        Swal.fire({ icon: 'error', title: 'エラー', text: '会社名は必須です。', ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
+        Swal.fire({ icon: 'error', title: SES.i18n.t('common.error', 'エラー'), text: SES.i18n.t('error.customer.validation.companyNameRequired', '会社名は必須です'), ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
         return;
     }
     
@@ -248,7 +248,8 @@ function saveCustomer() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            // 入力エラー（400）は項目別文言をそのまま出し、通信エラーと誤表示しない（#520）
+            Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
         }
     });
 }

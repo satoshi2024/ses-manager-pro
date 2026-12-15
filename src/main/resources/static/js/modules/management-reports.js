@@ -35,6 +35,86 @@ const REPORT_SECTION_KEYS = {
     'bp-payment-plan': 'managementReport.section.bp-payment-plan',
     'contract-renewal-outlook': 'managementReport.section.contract-renewal-outlook'
 };
+// 生成結果の値（JSON）の項目名。英語のキー名をそのまま出さない（#551）。未知の項目名はそのまま表示する。
+const REPORT_VALUE_KEYS = {
+    month: 'managementReport.valueKey.month',
+    sales: 'managementReport.valueKey.sales',
+    grossProfit: 'managementReport.valueKey.grossProfit',
+    isActual: 'managementReport.valueKey.isActual',
+    forecast: 'managementReport.valueKey.forecast',
+    forecastPipelineCount: 'managementReport.valueKey.forecastPipelineCount',
+    forecastPipelineAmount: 'managementReport.valueKey.forecastPipelineAmount',
+    utilizationRate: 'managementReport.valueKey.utilizationRate',
+    workingCount: 'managementReport.valueKey.workingCount',
+    benchCount: 'managementReport.valueKey.benchCount',
+    totalCount: 'managementReport.valueKey.totalCount',
+    yearMonth: 'managementReport.valueKey.yearMonth',
+    engineerId: 'managementReport.valueKey.engineerId',
+    engineerName: 'managementReport.valueKey.engineerName',
+    initialName: 'managementReport.valueKey.initialName',
+    contractId: 'managementReport.valueKey.contractId',
+    contractNo: 'managementReport.valueKey.contractNo',
+    projectId: 'managementReport.valueKey.projectId',
+    projectName: 'managementReport.valueKey.projectName',
+    customerId: 'managementReport.valueKey.customerId',
+    customerName: 'managementReport.valueKey.customerName',
+    salesUserId: 'managementReport.valueKey.salesUserId',
+    salesUserName: 'managementReport.valueKey.salesUserName',
+    endDate: 'managementReport.valueKey.endDate',
+    targetMonth: 'managementReport.valueKey.targetMonth',
+    autoRenew: 'managementReport.valueKey.autoRenew',
+    renewalDecision: 'managementReport.valueKey.renewalDecision',
+    totalRevenue: 'managementReport.valueKey.totalRevenue',
+    totalCost: 'managementReport.valueKey.totalCost',
+    totalGrossProfit: 'managementReport.valueKey.totalGrossProfit',
+    totalBudgetRevenue: 'managementReport.valueKey.totalBudgetRevenue',
+    totalBudgetGrossProfit: 'managementReport.valueKey.totalBudgetGrossProfit',
+    revenueVariance: 'managementReport.valueKey.revenueVariance',
+    grossProfitVariance: 'managementReport.valueKey.grossProfitVariance',
+    rows: 'managementReport.valueKey.rows',
+    details: 'managementReport.valueKey.details',
+    organizationId: 'managementReport.valueKey.organizationId',
+    organizationName: 'managementReport.valueKey.organizationName',
+    costCenterId: 'managementReport.valueKey.costCenterId',
+    costCenterName: 'managementReport.valueKey.costCenterName',
+    revenue: 'managementReport.valueKey.revenue',
+    cost: 'managementReport.valueKey.cost',
+    budgetRevenue: 'managementReport.valueKey.budgetRevenue',
+    budgetGrossProfit: 'managementReport.valueKey.budgetGrossProfit',
+    utilizationCount: 'managementReport.valueKey.utilizationCount',
+    hireCount: 'managementReport.valueKey.hireCount',
+    waitCost: 'managementReport.valueKey.waitCost',
+    months: 'managementReport.valueKey.months',
+    alertThreshold: 'managementReport.valueKey.alertThreshold',
+    reconciliation: 'managementReport.valueKey.reconciliation',
+    kpiSales: 'managementReport.valueKey.kpiSales',
+    invoicedSubtotal: 'managementReport.valueKey.invoicedSubtotal',
+    difference: 'managementReport.valueKey.difference',
+    inflow: 'managementReport.valueKey.inflow',
+    outflow: 'managementReport.valueKey.outflow',
+    net: 'managementReport.valueKey.net',
+    balance: 'managementReport.valueKey.balance',
+    unpaidInvoiceTotal: 'managementReport.valueKey.unpaidInvoiceTotal',
+    bpPaymentTotal: 'managementReport.valueKey.bpPaymentTotal',
+    payrollTotal: 'managementReport.valueKey.payrollTotal',
+    fixedCost: 'managementReport.valueKey.fixedCost',
+    asOf: 'managementReport.valueKey.asOf',
+    total: 'managementReport.valueKey.total',
+    notDue: 'managementReport.valueKey.notDue',
+    d1to30: 'managementReport.valueKey.d1to30',
+    d31to60: 'managementReport.valueKey.d31to60',
+    d61to90: 'managementReport.valueKey.d61to90',
+    d91plus: 'managementReport.valueKey.d91plus',
+    noDueDate: 'managementReport.valueKey.noDueDate',
+    unsent: 'managementReport.valueKey.unsent'
+};
+// 分類（実績/予測・確定/速報）はDB値が日本語のため、表示言語に合わせて表示名へ変換する（#552）。
+const REPORT_FACT_TYPE_KEYS = {
+    '実績': 'managementReport.factType.ACTUAL', '予測': 'managementReport.factType.FORECAST'
+};
+const REPORT_CONFIRMATION_KEYS = {
+    '確定': 'managementReport.confirmation.CONFIRMED', '速報': 'managementReport.confirmation.PRELIMINARY'
+};
 function reportCodeLabel(keys, code) {
     if (!code) return '';
     const key = keys[code];
@@ -44,6 +124,18 @@ function reportStatusLabel(code) { return reportCodeLabel(REPORT_STATUS_KEYS, co
 function reportCutoffLabel(code) { return reportCodeLabel(REPORT_CUTOFF_KEYS, code); }
 function reportFreshnessLabel(code) { return reportCodeLabel(REPORT_FRESHNESS_KEYS, code || 'UNKNOWN'); }
 function reportSectionLabel(code) { return reportCodeLabel(REPORT_SECTION_KEYS, code); }
+function reportFactTypeLabel(code) { return reportCodeLabel(REPORT_FACT_TYPE_KEYS, code); }
+function reportConfirmationLabel(code) { return reportCodeLabel(REPORT_CONFIRMATION_KEYS, code); }
+function reportValueKeyLabel(code) {
+    return Object.prototype.hasOwnProperty.call(REPORT_VALUE_KEYS, code) ? reportCodeLabel(REPORT_VALUE_KEYS, code) : code;
+}
+// ISO形式の日時（2026-12-14T12:03:15.625013222）を「2026-12-14 12:03」で表示する（#551）。日時でない値はそのまま。
+function reportDateTimeLabel(value) {
+    if (value === null || value === undefined) return '';
+    const text = String(value);
+    const matched = text.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+    return matched ? `${matched[1]} ${matched[2]}` : text;
+}
 
 $(function () {
     reportTemplateModal = new bootstrap.Modal(document.getElementById('report-template-modal'));
@@ -211,7 +303,9 @@ function createReportTemplate() {
             $('#report-template-form')[0].reset();
             Toast.success(SES.i18n.t('managementReport.templateCreated', 'テンプレートを作成しました。版を作成して公開してください。'));
             loadReportTemplates();
-        }
+        },
+        // 入力エラー（400）は項目が分かるサーバの文言を表示する（#553）
+        error: function (xhr) { Toast.error(reportFailureMessage(xhr, SES.i18n.t('managementReport.templateCreateFailed', 'テンプレートの作成に失敗しました。'))); }
     });
 }
 
@@ -237,7 +331,12 @@ function generateReport(event) {
             lastGeneratedRunId = run.id;
             $('#reportDeliverBtn').prop('disabled', run.status !== 'SUCCEEDED');
             $('.report-export-button').prop('disabled', run.status !== 'SUCCEEDED');
-            $('#runResult').html(`<span class="badge ${run.status === 'SUCCEEDED' ? 'bg-success' : 'bg-warning text-dark'}">${SES.escapeHtml(run.status)}</span> run=${run.id} / period=${SES.escapeHtml(run.periodFrom || '')}～${SES.escapeHtml(run.periodTo || '')} / cutoff=${SES.escapeHtml(reportCutoffLabel(run.cutoffKind))} / timezone=${SES.escapeHtml(run.timezoneId)} / dataAsOf=${SES.escapeHtml(run.dataAsOfAt || '')}`);
+            // 状態は表示名、日時は読める形で出し、run=・dataAsOf= 等の内部ラベルは出さない（#551）
+            const summary = SES.i18n.t('managementReport.resultSummary',
+                [run.periodFrom || '', run.periodTo || '', reportCutoffLabel(run.cutoffKind), run.timezoneId || '',
+                    reportDateTimeLabel(run.dataAsOfAt)],
+                '対象期間: {0}～{1} ／ 集計基準: {2} ／ タイムゾーン: {3} ／ データ基準日時: {4}');
+            $('#runResult').html(`<span class="badge ${run.status === 'SUCCEEDED' ? 'bg-success' : 'bg-warning text-dark'}">${SES.escapeHtml(reportStatusLabel(run.status))}</span> ${SES.escapeHtml(SES.i18n.t('managementReport.runLabel', run.id, '生成結果 {0}'))}<div class="small text-muted mt-1">${SES.escapeHtml(summary)}</div>`);
             renderReportSections(res.data.sections || []);
             loadRunHistory();
         },
@@ -318,11 +417,14 @@ function reportSectionValueHtml(valueJson) {
         if (value !== null && typeof value === 'object') {
             const entries = Array.isArray(value) ? value.map((v, i) => [String(i + 1), v]) : Object.entries(value);
             if (entries.length === 0) { rows.push([prefix, '']); return; }
-            entries.forEach(([key, child]) => walk(child, prefix ? `${prefix} / ${key}` : key));
+            entries.forEach(([key, child]) => {
+                const label = Array.isArray(value) ? key : reportValueKeyLabel(key);
+                walk(child, prefix ? `${prefix} / ${label}` : label);
+            });
             return;
         }
         const display = typeof value === 'number' ? value.toLocaleString('ja-JP')
-            : typeof value === 'boolean' ? (value ? SES.i18n.t('managementReport.yes', 'はい') : SES.i18n.t('managementReport.no', 'いいえ')) : String(value ?? '');
+            : typeof value === 'boolean' ? (value ? SES.i18n.t('managementReport.yes', 'はい') : SES.i18n.t('managementReport.no', 'いいえ')) : reportDateTimeLabel(value);
         rows.push([prefix, display]);
     };
     walk(parsed, '');
@@ -351,7 +453,7 @@ function exportReportDocument(format) {
 }
 
 function renderReportSections(sections) {
-    $('#report-section-table').html(sections.map(s => `<tr><td>${SES.escapeHtml(reportSectionLabel(s.sectionKey))}</td><td>${SES.escapeHtml(reportStatusLabel(s.sectionStatus))}</td><td>${SES.escapeHtml(s.factType)} / ${SES.escapeHtml(s.confirmation)}</td><td>${SES.escapeHtml(s.dataAsOfAt || '')}</td><td>${SES.escapeHtml(reportFreshnessLabel(s.freshnessStatus))}</td><td class="font-monospace small" title="${SES.escapeHtml(s.snapshotHash || '')}">${SES.escapeHtml((s.snapshotHash || '').slice(0, 12))}…</td><td class="small">${reportSectionValueHtml(s.valueJson)}</td></tr>`).join('') || '<tr><td colspan="7" class="text-muted">' + SES.i18n.t('managementReport.noSections', '項目なし') + '</td></tr>');
+    $('#report-section-table').html(sections.map(s => `<tr><td>${SES.escapeHtml(reportSectionLabel(s.sectionKey))}</td><td>${SES.escapeHtml(reportStatusLabel(s.sectionStatus))}</td><td>${SES.escapeHtml(reportFactTypeLabel(s.factType))} / ${SES.escapeHtml(reportConfirmationLabel(s.confirmation))}</td><td>${SES.escapeHtml(reportDateTimeLabel(s.dataAsOfAt))}</td><td>${SES.escapeHtml(reportFreshnessLabel(s.freshnessStatus))}</td><td class="font-monospace small" title="${SES.escapeHtml(s.snapshotHash || '')}">${SES.escapeHtml((s.snapshotHash || '').slice(0, 12))}…</td><td class="small">${reportSectionValueHtml(s.valueJson)}</td></tr>`).join('') || '<tr><td colspan="7" class="text-muted">' + SES.i18n.t('managementReport.noSections', '項目なし') + '</td></tr>');
 }
 
 function scheduleCronLabel(cron) {
@@ -383,8 +485,8 @@ function loadReportSchedules() {
                     <td>${SES.escapeHtml(SES.i18n.t('managementReport.scheduleVersionId', schedule.templateVersionId, '版ID {0}'))}</td>
                     <td>${SES.escapeHtml(scheduleCronLabel(schedule.cronExpression))}</td>
                     <td><span class="badge ${enabled ? 'bg-success' : 'bg-secondary'}">${enabled ? SES.i18n.t('managementReport.scheduleEnabled', '有効') : SES.i18n.t('managementReport.scheduleDisabled', '停止中')}</span></td>
-                    <td>${SES.escapeHtml(schedule.nextRunAt || '')}</td>
-                    <td>${SES.escapeHtml(schedule.lastRunAt || SES.i18n.t('managementReport.scheduleNotRun', '未実行'))}</td>
+                    <td>${SES.escapeHtml(reportDateTimeLabel(schedule.nextRunAt))}</td>
+                    <td>${SES.escapeHtml(schedule.lastRunAt ? reportDateTimeLabel(schedule.lastRunAt) : SES.i18n.t('managementReport.scheduleNotRun', '未実行'))}</td>
                     <td class="small">${failure}</td>
                     <td>${admin
                         ? (enabled

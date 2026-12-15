@@ -56,7 +56,7 @@
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{cpp.contractTypeDetail}">契約形態詳細</label>
-                                <input type="text" id="cpp-contractTypeDetail" data-key="contractTypeDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
+                                <input type="text" id="cpp-contractTypeDetail" data-key="contractTypeDetail" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{cpp.workplace}">就業事業所</label>
@@ -76,11 +76,11 @@
                             </div>
                             <div class="col-md-8">
                                 <label class="form-label text-muted small" th:text="#{cpp.statutoryJobReference}">政令業務根拠</label>
-                                <input type="text" id="cpp-statutoryJobReference" data-key="statutoryJobReference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
+                                <input type="text" id="cpp-statutoryJobReference" data-key="statutoryJobReference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{cpp.responsibilityLevel}">責任分界</label>
-                                <input type="text" id="cpp-responsibilityLevel" data-key="responsibilityLevel" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
+                                <input type="text" id="cpp-responsibilityLevel" data-key="responsibilityLevel" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{cpp.responsibilityDetail}">責任分界詳細</label>
@@ -119,11 +119,11 @@
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label text-muted small" th:text="#{cpp.workDayCode}">就業曜日</label>
-                                <input type="text" id="cpp-workDayCode" data-key="workDayCode" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
+                                <input type="text" id="cpp-workDayCode" data-key="workDayCode" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="30">
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label text-muted small" th:text="#{cpp.holidayCalendarCode}">休日カレンダー</label>
-                                <input type="text" id="cpp-holidayCalendarCode" data-key="holidayCalendarCode" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
+                                <input type="text" id="cpp-holidayCalendarCode" data-key="holidayCalendarCode" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="30">
                             </div>
                         </div>
 
@@ -131,8 +131,8 @@
                         <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-hourglass-split me-1"></i><th:block th:text="#{cpp.section.overtime}">時間外・36協定</th:block></h6>
                         <div class="row g-3 mb-3">
                             <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{cpp.agreementReferenceId}">36協定ID</label>
-                                <input type="number" id="cpp-agreementReferenceId" data-key="agreementReferenceId" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
+                                <label class="form-label text-muted small" th:text="#{cpp.agreementReferenceId}">36協定</label>
+                                <select id="cpp-agreementReferenceId" data-key="agreementReferenceId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
                             <div class="col-md-2">
                                 <label class="form-label text-muted small" th:text="#{cpp.overtimeDailyLimit}">日限度(h)</label>
@@ -176,12 +176,12 @@
                                 <input type="text" id="cpp-commandPersonPhone" data-key="commandPersonPhone" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonContactId}">担当者ID（顧客担当者）</label>
-                                <input type="number" id="cpp-commandPersonContactId" data-key="commandPersonContactId" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
+                                <label class="form-label text-muted small" th:text="#{cpp.commandPersonContactId}">顧客担当者</label>
+                                <select id="cpp-commandPersonContactId" data-key="commandPersonContactId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleUserId}">派遣元責任者（社内ユーザーID）</label>
-                                <input type="number" id="cpp-dispatchResponsibleUserId" data-key="dispatchResponsibleUserId" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
+                                <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleUserId}">派遣元責任者（社内ユーザー）</label>
+                                <select id="cpp-dispatchResponsibleUserId" data-key="dispatchResponsibleUserId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label text-muted small" th:text="#{cpp.dispatchResponsibleName}">派遣元責任者氏名</label>
@@ -216,8 +216,8 @@
                                 <input type="text" id="cpp-clientResponsiblePhone" data-key="clientResponsiblePhone" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
                             </div>
                             <div class="col-md-6">
-                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleContactId}">担当者ID（顧客担当者）</label>
-                                <input type="number" id="cpp-clientResponsibleContactId" data-key="clientResponsibleContactId" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0">
+                                <label class="form-label text-muted small" th:text="#{cpp.clientResponsibleContactId}">顧客担当者</label>
+                                <select id="cpp-clientResponsibleContactId" data-key="clientResponsibleContactId" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark"><option value="">—</option></select>
                             </div>
                         </div>
 
@@ -251,7 +251,7 @@
                                 </div>
                                 <div class="col-12 cpp-sensitive">
                                     <label class="form-label text-muted small" th:text="#{cpp.limitationExemptionBasis}">例外根拠</label>
-                                    <input type="text" id="cpp-limitationExemptionBasis" data-key="limitationExemptionBasis" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
+                                    <input type="text" id="cpp-limitationExemptionBasis" data-key="limitationExemptionBasis" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
                                 </div>
                             </div>
 
@@ -263,7 +263,7 @@
                                 </div>
                                 <div class="col-12">
                                     <label class="form-label text-muted small" th:text="#{cpp.safetyRuleReference}">適用規程</label>
-                                    <input type="text" id="cpp-safetyRuleReference" data-key="safetyRuleReference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
+                                    <input type="text" id="cpp-safetyRuleReference" data-key="safetyRuleReference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
                                 </div>
                             </div>
 
@@ -271,7 +271,7 @@
                             <div class="row g-3 mb-3 cpp-sensitive">
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceStatus}">健康保険状態</label>
-                                    <input type="text" id="cpp-healthInsuranceStatus" data-key="healthInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
+                                    <input type="text" id="cpp-healthInsuranceStatus" data-key="healthInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="20">
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceMissingReason}">未加入理由</label>
@@ -283,7 +283,7 @@
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceStatus}">厚生年金状態</label>
-                                    <input type="text" id="cpp-pensionInsuranceStatus" data-key="pensionInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
+                                    <input type="text" id="cpp-pensionInsuranceStatus" data-key="pensionInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="20">
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceMissingReason}">未加入理由</label>
@@ -295,7 +295,7 @@
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceStatus}">雇用保険状態</label>
-                                    <input type="text" id="cpp-employmentInsuranceStatus" data-key="employmentInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="50">
+                                    <input type="text" id="cpp-employmentInsuranceStatus" data-key="employmentInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="20">
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceMissingReason}">未加入理由</label>
@@ -315,15 +315,15 @@
                             <div class="row g-3 mb-3 cpp-sensitive">
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeAmount}">派遣料金（円）</label>
-                                    <input type="number" id="cpp-dispatchFeeAmount" data-key="dispatchFeeAmount" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0" step="0.01">
+                                    <input type="number" id="cpp-dispatchFeeAmount" data-key="dispatchFeeAmount" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0" max="999999999999.99" step="0.01">
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeBasis}">料金基準</label>
-                                    <input type="text" id="cpp-dispatchFeeBasis" data-key="dispatchFeeBasis" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
+                                    <input type="text" id="cpp-dispatchFeeBasis" data-key="dispatchFeeBasis" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="20">
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label text-muted small" th:text="#{cpp.dispatchFeeCurrency}">通貨</label>
-                                    <input type="text" id="cpp-dispatchFeeCurrency" data-key="dispatchFeeCurrency" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="10">
+                                    <input type="text" id="cpp-dispatchFeeCurrency" data-key="dispatchFeeCurrency" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="3">
                                 </div>
                                 <div class="col-12">
                                     <label class="form-label text-muted small" th:text="#{cpp.benefitsDetail}">福利厚生</label>
@@ -420,7 +420,7 @@
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label text-muted small" th:text="#{cpp.acceptanceMethod}">検収方法</label>
-                                    <input type="text" id="cpp-acceptanceMethod" data-key="acceptanceMethod" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="200">
+                                    <input type="text" id="cpp-acceptanceMethod" data-key="acceptanceMethod" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="255">
                                 </div>
                             </div>
                         </div>
@@ -481,10 +481,10 @@
                             <div class="col-5">
                                 <label class="form-label text-muted small" for="cd-doc-method" th:text="#{cpp.document.method}">交付方法</label>
                                 <select id="cd-doc-method" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
-                                    <option value="EMAIL">メール送付</option>
-                                    <option value="PORTAL">ポータル交付</option>
-                                    <option value="PAPER">書面交付</option>
-                                    <option value="OTHER">その他</option>
+                                    <option value="EMAIL" th:text="#{cpp.document.method.EMAIL}">メール送付</option>
+                                    <option value="PORTAL" th:text="#{cpp.document.method.PORTAL}">ポータル交付</option>
+                                    <option value="PAPER" th:text="#{cpp.document.method.PAPER}">書面交付</option>
+                                    <option value="OTHER" th:text="#{cpp.document.method.OTHER}">その他</option>
                                 </select>
                             </div>
                         </form>

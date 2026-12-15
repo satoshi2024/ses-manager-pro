@@ -44,7 +44,11 @@ window.AccountingIntegration = (function () {
         TAX_SALES_8: '売上税区分 (8%)',
         TAX_SALES_0: '売上税区分 (0%)',
         TAX_PURCHASE_10: '仕入税区分 (10%)',
-        SECTION: '部門'
+        SECTION: '部門',
+        CUSTOMER: '顧客取引先',
+        ACCOUNT_OUTSOURCING: '外注費勘定科目',
+        TAX_EXPENSE_10: '経費税区分 (10%)',
+        COST_CENTER: '原価部門'
     };
 
     const JOB_STATUS_LABELS = {
@@ -78,11 +82,17 @@ window.AccountingIntegration = (function () {
     };
 
     function objectTypeLabel(code) {
-        return OBJECT_TYPE_LABELS[code] || code || '-';
+        if (!code) return '-';
+        return (window.SES && SES.i18n)
+            ? SES.i18n.t('accounting.objectType.' + code, OBJECT_TYPE_LABELS[code] || code)
+            : (OBJECT_TYPE_LABELS[code] || code);
     }
 
     function jobTypeLabel(code) {
-        return JOB_TYPE_LABELS[code] || code || '-';
+        if (!code) return '-';
+        return (window.SES && SES.i18n)
+            ? SES.i18n.t('accounting.jobType.' + code, JOB_TYPE_LABELS[code] || code)
+            : (JOB_TYPE_LABELS[code] || code);
     }
 
     function jobStatusLabel(code) {
@@ -115,7 +125,10 @@ window.AccountingIntegration = (function () {
     }
 
     function targetLabel(targetType, targetId) {
-        let label = TARGET_TYPE_LABELS[targetType] || targetType || '-';
+        let label = !targetType ? '-'
+            : (window.SES && SES.i18n)
+                ? SES.i18n.t('accounting.targetType.' + targetType, TARGET_TYPE_LABELS[targetType] || targetType)
+                : (TARGET_TYPE_LABELS[targetType] || targetType);
         return targetId != null && targetId !== '' ? (label + ' #' + String(targetId)) : label;
     }
 
@@ -413,27 +426,27 @@ window.AccountingIntegration = (function () {
             }
 
             list.forEach(function (j) {
-                let statusBadge = j.status === 'SUCCEEDED' ? `<span class="badge bg-success">${escapeHtml(JOB_STATUS_LABELS.SUCCEEDED)}</span>` :
-                    j.status === 'RUNNING' ? `<span class="badge bg-info text-dark">${escapeHtml(JOB_STATUS_LABELS.RUNNING)}</span>` :
-                        j.status === 'RETRYABLE' ? `<span class="badge bg-warning text-dark">${escapeHtml(JOB_STATUS_LABELS.RETRYABLE)}</span>` :
-                            j.status === 'FAILED' ? `<span class="badge bg-danger">${escapeHtml(JOB_STATUS_LABELS.FAILED)}</span>` :
-                                j.status === 'CANCELLED' ? `<span class="badge bg-secondary">${escapeHtml(JOB_STATUS_LABELS.CANCELLED)}</span>` :
-                                    `<span class="badge bg-primary">${escapeHtml(JOB_STATUS_LABELS[j.status] || JOB_STATUS_LABELS.PENDING)}</span>`;
+                let statusBadge = j.status === 'SUCCEEDED' ? `<span class="badge bg-success">${escapeHtml(jobStatusLabel(j.status))}</span>` :
+                    j.status === 'RUNNING' ? `<span class="badge bg-info text-dark">${escapeHtml(jobStatusLabel(j.status))}</span>` :
+                        j.status === 'RETRYABLE' ? `<span class="badge bg-warning text-dark">${escapeHtml(jobStatusLabel(j.status))}</span>` :
+                            j.status === 'FAILED' ? `<span class="badge bg-danger">${escapeHtml(jobStatusLabel(j.status))}</span>` :
+                                j.status === 'CANCELLED' ? `<span class="badge bg-secondary">${escapeHtml(jobStatusLabel(j.status))}</span>` :
+                                    `<span class="badge bg-primary">${escapeHtml(jobStatusLabel(j.status || 'PENDING'))}</span>`;
                 // SESで入金消込を取り消したが、freeeに消込が残っている（可能性がある）反映ジョブ。freeeで手動の取消が必要
                 if (j.errorCode === 'DEPOSIT_RECONCILE_ACTION_REQUIRED') {
                     statusBadge += ` <span class="badge bg-warning text-dark">${escapeHtml(t('actionRequired'))}</span>`;
                 }
 
-                let actionBtns = `<button class="btn btn-sm btn-outline-secondary text-nowrap btn-job-detail" data-id="${j.id}" title="${escapeHtml(t('btnDetail'))}" aria-label="${escapeHtml(t('btnDetail'))}"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>詳細</button>`;
+                let actionBtns = `<button class="btn btn-sm btn-outline-secondary text-nowrap btn-job-detail" data-id="${j.id}" title="${escapeHtml(t('btnDetail'))}" aria-label="${escapeHtml(t('btnDetail'))}"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>${escapeHtml(t('btnDetail'))}</button>`;
                 if (j.status === 'RETRYABLE' || j.status === 'FAILED') {
-                    actionBtns += `<button class="btn btn-sm btn-outline-warning text-nowrap btn-job-retry" data-id="${j.id}" title="${escapeHtml(t('btnRetry'))}" aria-label="${escapeHtml(t('btnRetry'))}"><i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>再試行</button>`;
+                    actionBtns += `<button class="btn btn-sm btn-outline-warning text-nowrap btn-job-retry" data-id="${j.id}" title="${escapeHtml(t('btnRetry'))}" aria-label="${escapeHtml(t('btnRetry'))}"><i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>${escapeHtml(t('btnRetry'))}</button>`;
                 }
                 // 送信済みfreee取引への操作（管理者のみ）。取消対象の妥当性（最新の送信か）はサーバーで確認する
                 if (canManage() && j.status === 'SUCCEEDED' && j.externalId) {
                     if (j.jobType === 'SALES_INVOICE_SYNC') {
-                        actionBtns += `<button class="btn btn-sm btn-outline-danger text-nowrap btn-cancel-deal" data-id="${j.id}" data-deal-id="${escapeHtml(j.externalId)}" title="${escapeHtml(t('btnCancelDeal'))}" aria-label="${escapeHtml(t('btnCancelDeal'))}"><i class="bi bi-trash3 me-1" aria-hidden="true"></i>取引取消</button>`;
+                        actionBtns += `<button class="btn btn-sm btn-outline-danger text-nowrap btn-cancel-deal" data-id="${j.id}" data-deal-id="${escapeHtml(j.externalId)}" title="${escapeHtml(t('btnCancelDeal'))}" aria-label="${escapeHtml(t('btnCancelDeal'))}"><i class="bi bi-trash3 me-1" aria-hidden="true"></i>${escapeHtml(t('btnCancelDealShort'))}</button>`;
                     } else if (j.jobType === 'BP_PURCHASE_SYNC' || j.jobType === 'PURCHASE_DEAL_SYNC') {
-                        actionBtns += `<button class="btn btn-sm btn-outline-success text-nowrap btn-payment-sync" data-target-id="${j.targetId}" title="${escapeHtml(t('btnPaymentSync'))}" aria-label="${escapeHtml(t('btnPaymentSync'))}"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>支払同期</button>`;
+                        actionBtns += `<button class="btn btn-sm btn-outline-success text-nowrap btn-payment-sync" data-target-id="${j.targetId}" title="${escapeHtml(t('btnPaymentSync'))}" aria-label="${escapeHtml(t('btnPaymentSync'))}"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>${escapeHtml(t('btnPaymentSyncShort'))}</button>`;
                     }
                 }
                 // FAILEDの送信ジョブ（取引作成系）も取消せる。取消すと内容を直して再送信できる（再送信時にfreeeの既存取引を確認する）。
@@ -442,7 +455,7 @@ window.AccountingIntegration = (function () {
                     && (j.jobType === 'SALES_INVOICE_SYNC' || j.jobType === 'BP_PURCHASE_SYNC' || j.jobType === 'EXPENSE_DEAL_SYNC'
                         || j.jobType === 'DEPOSIT_RECONCILE_SYNC');
                 if (j.status === 'PENDING' || j.status === 'RETRYABLE' || j.status === 'RUNNING' || cancellableFailed) {
-                    actionBtns += `<button class="btn btn-sm btn-outline-danger text-nowrap btn-job-cancel" data-id="${j.id}" title="${escapeHtml(t('btnCancel'))}" aria-label="${escapeHtml(t('btnCancel'))}"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>取消</button>`;
+                    actionBtns += `<button class="btn btn-sm btn-outline-danger text-nowrap btn-job-cancel" data-id="${j.id}" title="${escapeHtml(t('btnCancel'))}" aria-label="${escapeHtml(t('btnCancel'))}"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>${escapeHtml(t('btnCancel'))}</button>`;
                 }
 
                 let tr = `
@@ -487,12 +500,23 @@ window.AccountingIntegration = (function () {
 
             $('.btn-job-cancel').on('click', function () {
                 let id = $(this).data('id');
-                $.ajax({
-                    url: '/api/accounting/jobs/' + id + '/cancel?reason=REASON_CLIENT_CANCEL',
-                    type: 'POST'
-                }).done(function () {
-                    SES.toast.success(t('cancelRequested'));
-                    loadJobs(page);
+                // 誤操作で連携ジョブを取り消さないよう確認してから実行する（#605）
+                Swal.fire({
+                    title: t('cancelJobConfirmTitle'),
+                    text: t('cancelJobConfirmText'),
+                    icon: 'warning',
+                    showCancelButton: true,
+                    confirmButtonText: t('btnCancel'),
+                    cancelButtonText: t('btnCancelLabel')
+                }).then(function (result) {
+                    if (!result.isConfirmed) return;
+                    $.ajax({
+                        url: '/api/accounting/jobs/' + id + '/cancel?reason=REASON_CLIENT_CANCEL',
+                        type: 'POST'
+                    }).done(function () {
+                        SES.toast.success(t('cancelRequested'));
+                        loadJobs(page);
+                    });
                 });
             });
         });
@@ -811,6 +835,21 @@ window.AccountingIntegration = (function () {
         });
     }
 
+    /** 照合差異理由はサーバーが返す表示名キーで翻訳する。キーが無い旧応答は原文を出す。 */
+    function reconcileReasonLabel(item) {
+        if (item.discrepancyReasonKey && window.SES && SES.i18n) {
+            return SES.i18n.t(item.discrepancyReasonKey, item.discrepancyReasonArgs || [],
+                item.discrepancyReason || '-');
+        }
+        return item.discrepancyReason || item.ignoreReason || '-';
+    }
+    function reconcilePartnerLabel(item) {
+        if (item.partnerNameKey && window.SES && SES.i18n) {
+            return SES.i18n.t(item.partnerNameKey, item.partnerNameArgs || [], item.partnerName || '-');
+        }
+        return item.partnerName || '-';
+    }
+
     // === 月次照合 ===
     function loadReconciliation() {
         let month = $('#reconciliationMonth').val();
@@ -874,12 +913,12 @@ window.AccountingIntegration = (function () {
                 let tr = `
                 <tr>
                     <td><span class="badge bg-light text-dark border">${escapeHtml(reconcileCategoryLabel(it.category))}</span></td>
-                    <td><strong>${escapeHtml(it.internalNo || '-')}</strong><br><span class="small text-muted">${escapeHtml(it.partnerName || '-')}</span></td>
+                    <td><strong>${escapeHtml(it.internalNo || '-')}</strong><br><span class="small text-muted">${escapeHtml(reconcilePartnerLabel(it))}</span></td>
                     <td class="text-end">${it.internalAmount != null ? '&yen;' + escapeHtml(Number(it.internalAmount).toLocaleString()) : '-'}</td>
                     <td><code>${escapeHtml(it.externalDealId || '-')}</code><br><span class="small text-muted">${escapeHtml(it.externalRefNo || '-')}</span></td>
                     <td class="text-end">${it.externalAmount != null ? '&yen;' + escapeHtml(Number(it.externalAmount).toLocaleString()) : '-'}</td>
                     <td>${statusBadge}</td>
-                    <td class="small text-danger">${escapeHtml(it.discrepancyReason || it.ignoreReason || '-')}</td>
+                    <td class="small text-danger">${escapeHtml(reconcileReasonLabel(it))}</td>
                     <td>${actionBtn}</td>
                 </tr>`;
                 tbody.append(tr);
@@ -991,6 +1030,10 @@ window.AccountingIntegration = (function () {
                 externalId: $('#modalExternalId').val().trim(),
                 externalCode: $('#modalExternalCode').val().trim()
             };
+            if (!payload.objectType) {
+                SES.toast.warning(t('objectTypeRequired'));
+                return;
+            }
             if (!payload.internalCode || !payload.externalId) {
                 SES.toast.warning(t('keyAndIdRequired'));
                 return;
@@ -1010,6 +1053,9 @@ window.AccountingIntegration = (function () {
                 let modal = getMapModal();
                 if (modal) modal.hide();
                 loadMappings(currentConnId);
+            }).fail(function (xhr) {
+                // 通信失敗等で共通ハンドラが文言を出せない場合も、保存失敗を黙らせない。
+                SES.toast.error((xhr.responseJSON && xhr.responseJSON.message) || t('loadError'));
             });
         });
 

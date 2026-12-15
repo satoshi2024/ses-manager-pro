@@ -315,13 +315,30 @@
     }
 
     // ===== アクセスログ =====
+    /** 対象の表示（種別の表示名＋業務番号。番号が無ければ種別名だけにし、末尾に区切りを残さない）。 */
+    function portalLogTarget(log) {
+        if (!log.targetType) {
+            return '—';
+        }
+        const typeLabel = SES.i18n.t('portalAdmin.logs.targetType.' + log.targetType, log.targetType);
+        if (log.targetNumber) {
+            return typeLabel + ' ' + log.targetNumber;
+        }
+        return log.targetId != null ? typeLabel + ' #' + log.targetId : typeLabel;
+    }
+
     function loadLogs() {
         SES.api.get('/api/portal-admin/access-logs?current=1&size=100').then(function (data) {
             const rows = (data.records || []).map(function (log) {
-                const orgTypeLabel = log.orgType === 'BP' ? 'BP' : (log.orgType === 'CUSTOMER' ? '顧客' : log.orgType);
+                // #536: 組織は会社名と種別、操作・対象は表示名と業務番号で出す（内部コード・内部IDをそのまま出さない）
+                const orgTypeLabel = log.orgType ? SES.i18n.t('portalAdmin.logs.orgType.' + log.orgType, log.orgType) : '';
+                const orgCell = log.organizationName
+                    ? esc(log.organizationName) + (orgTypeLabel ? ' <span class="text-muted small">' + esc(orgTypeLabel) + '</span>' : '')
+                    : esc(orgTypeLabel || '—');
+                const actionLabel = log.action ? SES.i18n.t('portalAdmin.logs.action.' + log.action, log.action) : '—';
                 return '<tr><td>' + esc(portalDateTime(log.createdAt)) + '</td><td>' + esc(log.email)
-                    + '</td><td>' + esc(orgTypeLabel) + '</td><td>' + esc(log.action)
-                    + '</td><td>' + esc((log.targetType || '') + ':' + (log.targetId || '')) + '</td></tr>';
+                    + '</td><td>' + orgCell + '</td><td>' + esc(actionLabel)
+                    + '</td><td>' + esc(portalLogTarget(log)) + '</td></tr>';
             }).join('');
             $('#logTableBody').html(rows || '<tr><td colspan="5" class="text-center text-muted">'
                 + t('portalAdmin.empty') + '</td></tr>');

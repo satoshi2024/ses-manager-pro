@@ -308,7 +308,6 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (content == null) {
             throw BusinessException.of(400, "error.file.empty");
         }
-        validateReceiptFileType(originalName, contentType);
         byte[] bytes;
         try {
             bytes = content.readAllBytes();
@@ -318,6 +317,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         if (bytes.length == 0) {
             throw BusinessException.of(400, "error.file.empty");
         }
+        validateReceiptFileType(originalName, contentType, bytes);
         // 文書台帳へ登録（scan fail-closed: CLEAN以外はregisterReceivedが拒否）。
         // 内容のSHA-256をversionDiscriminatorに含めることで、楽観ロック409や二重送信による
         // 同一ファイル再送を冪等に収束させ、孤児文書の増殖を防ぐ（#411と同様）。
@@ -360,15 +360,23 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         return toDto(requireOwned(engineerId, id), null);
     }
 
-    /** 拡張子とContent-Typeの組を検証する（.txt等の許可外形式・偽装MIMEを400で拒否。#474）。 */
-    private void validateReceiptFileType(String originalName, String contentType) {
+    /**
+     * 拡張子・Content-Type・実体の組を検証する（#474）。
+     * 資格証憑（#586）・検収書（#595）と同型のため、改名＋宣言MIME偽装も実体検証で400で拒否する。
+     * 実体は証憑専用の {@code FileKind.isEvidenceContentAllowed}（先頭シグネチャ＋PDFの%%EOF有無＋
+     * 画像headerの寸法）で見る。PHOTO等の完全デコード＋末尾一致を課すと、末尾に付加データを持つ
+     * スマホの領収書写真や末尾に余分なバイトがあるPDFまで拒否してしまうため、そちらは借りない。
+     */
+    private void validateReceiptFileType(String originalName, String contentType, byte[] bytes) {
         String name = originalName.trim();
         int dot = name.lastIndexOf('.');
         String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
         String expected = RECEIPT_CONTENT_TYPES.get(extension);
         String actual = contentType.split(";", 2)[0].trim().toLowerCase(java.util.Locale.ROOT);
-        if (expected == null || !expected.equals(actual)) {
-            throw BusinessException.of(400, "error.file.extensionInvalid", "pdf, png, jpg, jpeg");
+        if (expected == null || !expected.equals(actual)
+                || !com.ses.common.enums.FileKind.isEvidenceContentAllowed(extension, bytes)) {
+            throw BusinessException.of(400, "error.file.extensionInvalid",
+                    com.ses.common.exception.SafeErrorPolicy.RECEIPT_EXTENSIONS_LABEL);
         }
     }
 

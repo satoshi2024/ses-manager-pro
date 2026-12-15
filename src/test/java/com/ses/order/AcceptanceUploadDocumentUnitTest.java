@@ -76,7 +76,7 @@ class AcceptanceUploadDocumentUnitTest {
         when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
 
         MockMultipartFile file = new MockMultipartFile("file", "a.pdf", "application/pdf",
-                "pdf".getBytes(StandardCharsets.UTF_8));
+                "%PDF-1.4\n%%EOF".getBytes(StandardCharsets.UTF_8));
         Acceptance result = service.uploadDocument(1L, file);
 
         verify(acceptanceMapper).selectByIdForUpdate(1L);
@@ -102,7 +102,7 @@ class AcceptanceUploadDocumentUnitTest {
         when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(0);
 
         MockMultipartFile file = new MockMultipartFile("file", "a.pdf", "application/pdf",
-                "pdf".getBytes(StandardCharsets.UTF_8));
+                "%PDF-1.4\n%%EOF".getBytes(StandardCharsets.UTF_8));
         assertThatThrownBy(() -> service.uploadDocument(2L, file))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.acceptance.documentAlreadyRegistered");
@@ -117,7 +117,7 @@ class AcceptanceUploadDocumentUnitTest {
         when(acceptanceMapper.selectById(3L)).thenReturn(locked);
 
         MockMultipartFile file = new MockMultipartFile("file", "a.pdf", "application/pdf",
-                "pdf".getBytes(StandardCharsets.UTF_8));
+                "%PDF-1.4\n%%EOF".getBytes(StandardCharsets.UTF_8));
         assertThatThrownBy(() -> service.uploadDocument(3L, file))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.acceptance.documentAlreadyRegistered");
@@ -138,9 +138,9 @@ class AcceptanceUploadDocumentUnitTest {
         when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
 
         service.uploadDocument(4L, new MockMultipartFile("file", "a.pdf", "application/pdf",
-                "first".getBytes(StandardCharsets.UTF_8)));
+                "%PDF-1.4\n%first\n%%EOF".getBytes(StandardCharsets.UTF_8)));
         service.uploadDocument(4L, new MockMultipartFile("file", "b.pdf", "application/pdf",
-                "second".getBytes(StandardCharsets.UTF_8)));
+                "%PDF-1.4\n%second\n%%EOF".getBytes(StandardCharsets.UTF_8)));
 
         ArgumentCaptor<com.ses.dto.document.DocumentRegisterRequest> captor =
                 ArgumentCaptor.forClass(com.ses.dto.document.DocumentRegisterRequest.class);
@@ -166,7 +166,7 @@ class AcceptanceUploadDocumentUnitTest {
         when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
 
         service.uploadDocument(5L, new MockMultipartFile("file", "a.pdf", "application/pdf",
-                "pdf".getBytes(StandardCharsets.UTF_8)));
+                "%PDF-1.4\n%%EOF".getBytes(StandardCharsets.UTF_8)));
         verify(documentService, never()).confirm(any());
     }
 
@@ -180,6 +180,80 @@ class AcceptanceUploadDocumentUnitTest {
         assertThat(tx).isNotNull();
         assertThat(tx.propagation())
                 .isEqualTo(org.springframework.transaction.annotation.Propagation.REQUIRED);
+    }
+
+    @Test
+    @DisplayName(".txt等の非対応拡張子は400で拒否し文書登録しない（#595）")
+    void uploadRejectsUnsupportedExtension() {
+        Acceptance locked = accepted(6L);
+        when(acceptanceMapper.selectByIdForUpdate(6L)).thenReturn(locked);
+        when(acceptanceMapper.selectById(6L)).thenReturn(locked);
+
+        MockMultipartFile file = new MockMultipartFile("file", "evil.txt", "text/plain",
+                "hello".getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> service.uploadDocument(6L, file))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.file.extensionInvalid");
+        verify(documentService, never()).registerReceived(any(), any());
+    }
+
+    @Test
+    @DisplayName("拡張子・MIMEを偽装した実体は400で拒否する（#595）")
+    void uploadRejectsSpoofedContent() {
+        Acceptance locked = accepted(7L);
+        when(acceptanceMapper.selectByIdForUpdate(7L)).thenReturn(locked);
+        when(acceptanceMapper.selectById(7L)).thenReturn(locked);
+
+        MockMultipartFile file = new MockMultipartFile("file", "evil.pdf", "application/pdf",
+                "not a pdf".getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> service.uploadDocument(7L, file))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.file.extensionInvalid");
+        verify(documentService, never()).registerReceived(any(), any());
+    }
+
+    @Test
+    @DisplayName("実体のあるPNGは登録できる（#595）")
+    void uploadAcceptsRealPng() throws Exception {
+        Acceptance locked = accepted(8L);
+        when(acceptanceMapper.selectByIdForUpdate(8L)).thenReturn(locked);
+        when(acceptanceMapper.selectById(8L)).thenReturn(locked);
+        when(contractMapper.selectById(10L)).thenReturn(contract(10L));
+        Document doc = new Document();
+        doc.setId(59L);
+        doc.setStatus("CONFIRMED");
+        when(documentService.registerReceived(any(), any())).thenReturn(doc);
+        when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(
+                new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                "png", out);
+        MockMultipartFile file = new MockMultipartFile("file", "scan.png", "image/png", out.toByteArray());
+        assertThat(service.uploadDocument(8L, file)).isSameAs(locked);
+    }
+
+    @Test
+    @DisplayName("末尾に付加データがあるスマホのJPEGは登録できる（#595。完全デコード＋末尾一致は課さない）")
+    void uploadAcceptsJpegWithTrailingData() throws Exception {
+        Acceptance locked = accepted(9L);
+        when(acceptanceMapper.selectByIdForUpdate(9L)).thenReturn(locked);
+        when(acceptanceMapper.selectById(9L)).thenReturn(locked);
+        when(contractMapper.selectById(10L)).thenReturn(contract(10L));
+        Document doc = new Document();
+        doc.setId(60L);
+        doc.setStatus("CONFIRMED");
+        when(documentService.registerReceived(any(), any())).thenReturn(doc);
+        when(acceptanceMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(
+                new java.awt.image.BufferedImage(4, 3, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                "jpeg", out);
+        // Motion Photo 等のように JPEG の終端（FFD9）の後ろへ別データが続く形。
+        out.write("....ftypmp42-motion-photo-trailer".getBytes(StandardCharsets.US_ASCII));
+        MockMultipartFile file = new MockMultipartFile("file", "photo.jpg", "image/jpeg", out.toByteArray());
+        assertThat(service.uploadDocument(9L, file)).isSameAs(locked);
     }
 
     private static Acceptance accepted(Long id) {

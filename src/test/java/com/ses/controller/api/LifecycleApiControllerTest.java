@@ -3,6 +3,7 @@ package com.ses.controller.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.dto.lifecycle.CompleteLifecycleTaskCommand;
@@ -189,6 +190,47 @@ class LifecycleApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(view().name("lifecycle/detail"))
                 .andExpect(model().attribute("caseId", caseDto.getId()));
+    }
+
+    @Test
+    @DisplayName("#561: 案件タイトルが150文字を超えると500ではなく項目別の400を返し、150文字ちょうどは起票できる")
+    @WithMockUser(username = "admin_api_test", roles = {"管理者"})
+    void createCase_タイトル長超過は400() throws Exception {
+        CreateLifecycleCaseCommand tooLong = CreateLifecycleCaseCommand.builder()
+                .engineerId(engineer.getId())
+                .lifecycleType("JOIN")
+                .templateId(template.getId())
+                .anchorDate(LocalDate.now())
+                .title("あ".repeat(151))
+                .build();
+        mockMvc.perform(post("/api/lifecycle/cases")
+                        .with(csrf())
+                        .locale(java.util.Locale.JAPANESE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(tooLong)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message", containsString("案件タイトルは150文字以内")));
+
+        // API を経由しない呼び出しでも DB の列長超過（500）にしない
+        com.ses.common.exception.BusinessException ex = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> caseService.createCase(adminUser.getId(), tooLong));
+        assertEquals(400, ex.getCode());
+
+        CreateLifecycleCaseCommand boundary = CreateLifecycleCaseCommand.builder()
+                .engineerId(engineer.getId())
+                .lifecycleType("JOIN")
+                .templateId(template.getId())
+                .anchorDate(LocalDate.now())
+                .title("あ".repeat(150))
+                .build();
+        mockMvc.perform(post("/api/lifecycle/cases")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(boundary)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
     }
 
     @Test

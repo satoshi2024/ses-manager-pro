@@ -100,6 +100,36 @@ function loadModule(file, sandbox) {
     vm.runInContext(code, sandbox);
 }
 
+/**
+ * common.js の SES.i18n.t(key, ...args) と同じ呼出し形式を受けるスタブ。
+ * SES_MESSAGES が無い前提では common.js と同じく末尾の文字列を fallback として取り、
+ * 配列引数（[args]）・オブジェクト引数・位置引数のプレースホルダーを置換する。
+ * t(key, fallback) だけを想定すると t(key, [args], fallback) で配列が返ってしまう。
+ */
+function i18nT(key, ...args) {
+    let fallback = null;
+    if (args.length >= 1 && typeof args[args.length - 1] === 'string') {
+        fallback = args.pop();
+    }
+    let msg = fallback || key;
+    if (args.length === 0) return msg;
+    if (args.length === 1 && args[0] !== null && typeof args[0] === 'object' && !Array.isArray(args[0])) {
+        Object.keys(args[0]).forEach(function (k) {
+            const value = String(args[0][k]);
+            msg = msg.replace(new RegExp('\\{' + k + '\\}', 'g'), function () { return value; });
+        });
+        return msg;
+    }
+    if (Array.isArray(args[0])) {
+        args = args[0];
+    }
+    args.forEach(function (arg, i) {
+        const value = String(arg);
+        msg = msg.replace(new RegExp('\\{' + i + '\\}', 'g'), function () { return value; });
+    });
+    return msg;
+}
+
 function baseSandbox(dom, ajax) {
     dom.$.ajax = ajax;
     return {
@@ -121,7 +151,7 @@ function baseSandbox(dom, ajax) {
         SES: {
             escapeHtml: (s) => String(s == null ? '' : s),
             csrf: { header: () => ({}) },
-            i18n: { t: (key, fallback) => fallback },
+            i18n: { t: i18nT },
             toast: { success() {}, error() {} },
             util: { getLocalDateString: () => '2026-12-13' }
         },

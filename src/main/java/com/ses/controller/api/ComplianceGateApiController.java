@@ -163,6 +163,12 @@ public class ComplianceGateApiController {
         return ApiResult.success(complianceGateAdminService.listAssignments());
     }
 
+    /** 担当割当・内部承認の就業場所を名前から選ぶための選択肢（#517）。 */
+    @GetMapping("/workplaces")
+    public ApiResult<List<com.ses.dto.compliance.ComplianceWorkplaceOptionDto>> workplaceOptions() {
+        return ApiResult.success(complianceGateAdminService.listWorkplaceOptions());
+    }
+
     @PostMapping("/assignments")
     public ApiResult<ComplianceAssignmentDto> createAssignment(
             @RequestBody ComplianceAssignmentRequest request) {
@@ -205,6 +211,13 @@ public class ComplianceGateApiController {
                 request.getReason(),
                 request.getTargetEventId());
         return ApiResult.success(com.ses.dto.compliance.ComplianceExternalReviewEventDto.fromEntity(event));
+    }
+
+    /** 有効化時に承認イベントをID手入力ではなく一覧から選ぶための選択肢（#517）。管理者限定は既存の /api/compliance-gate/** 規則による。 */
+    @GetMapping("/mappings/{id}/approval-events")
+    public ApiResult<List<com.ses.dto.compliance.ComplianceApprovalEventOptionDto>> listApprovalEvents(
+            @PathVariable Long id) {
+        return ApiResult.success(complianceGateAdminService.listApprovalEvents(id));
     }
 
     @GetMapping("/mappings/{id}/external-reviews")

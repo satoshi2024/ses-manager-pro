@@ -321,14 +321,14 @@ class EngineerSelfServicePortalMRegressionTest {
                 new ExpenseRequestService.ExpenseDraftCommand(LocalDate.of(2026, 8, 1), "交通費",
                         new BigDecimal("1500"), null, null, "Aの電車代"));
         expenseRequestService.attachReceipt(engineerIdA, expenseA.id(), "receiptA.pdf", "application/pdf",
-                new ByteArrayInputStream("%PDF-1.4 receipt A".getBytes(StandardCharsets.UTF_8)));
+                new ByteArrayInputStream("%PDF-1.4 receipt A\n%%EOF".getBytes(StandardCharsets.UTF_8)));
 
         authenticateAs(userIdB, "要員");
         ExpenseRequestService.ExpenseRequestDto expenseB = expenseRequestService.createDraft(engineerIdB,
                 new ExpenseRequestService.ExpenseDraftCommand(LocalDate.of(2026, 8, 2), "立替経費",
                         new BigDecimal("4200"), null, null, "Bの書籍代"));
         expenseRequestService.attachReceipt(engineerIdB, expenseB.id(), "receiptB.pdf", "application/pdf",
-                new ByteArrayInputStream("%PDF-1.4 receipt B".getBytes(StandardCharsets.UTF_8)));
+                new ByteArrayInputStream("%PDF-1.4 receipt B\n%%EOF".getBytes(StandardCharsets.UTF_8)));
 
         // Aの一覧にはAの経費のみ
         mockMvc.perform(get("/api/my/expenses")
@@ -619,7 +619,7 @@ class EngineerSelfServicePortalMRegressionTest {
                 new ExpenseRequestService.ExpenseDraftCommand(LocalDate.of(2026, 8, 10), "交通費",
                         new BigDecimal("2300"), null, null, "客先訪問"));
         expenseRequestService.attachReceipt(engineerIdA, expense.id(), "receipt.pdf", "application/pdf",
-                new ByteArrayInputStream("%PDF-1.4 test".getBytes(StandardCharsets.UTF_8)));
+                new ByteArrayInputStream("%PDF-1.4 test\n%%EOF".getBytes(StandardCharsets.UTF_8)));
         ExpenseRequestService.ExpenseRequestDto expenseSubmitted = expenseRequestService.submit(engineerIdA, expense.id());
 
         // 管理者承認

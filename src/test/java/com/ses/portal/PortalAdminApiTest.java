@@ -644,4 +644,54 @@ class PortalAdminApiTest extends PortalTestSupport {
                 "ntf-engineer-" + unique());
         return jdbcTemplate.queryForObject("SELECT MAX(id) FROM t_engineer", Long.class);
     }
+    /** #536: access logは組織名と対象の業務番号を返し、他顧客の文書IDへの記録では番号を出さない。 */
+    @Test
+    void accessLogは組織名と自組織の対象の業務番号を返す() throws Exception {
+        long orgA = insertCustomerOrg();
+        long orgOther = insertCustomerOrg();
+        long bpOrg = insertBpOrg();
+        PortalOrganization orgAEntity = organizationMapper.selectById(orgA);
+        PortalOrganization otherEntity = organizationMapper.selectById(orgOther);
+        String customerAName = jdbcTemplate.queryForObject(
+                "SELECT company_name FROM m_customer WHERE id = ?", String.class, orgAEntity.getCustomerId());
+        String bpName = jdbcTemplate.queryForObject("SELECT legal_name FROM m_bp_company WHERE id = ?", String.class,
+                organizationMapper.selectById(bpOrg).getBpCompanyId());
+        String ownNo = "LOG-C-" + unique();
+        long ownContract = insertLogContract(ownNo, orgAEntity.getCustomerId());
+        long otherContract = insertLogContract("LOG-X-" + unique(), otherEntity.getCustomerId());
+        jdbcTemplate.update("INSERT INTO t_portal_access_log (portal_user_id, portal_org_id, email, org_type, action, target_type, target_id) "
+                + "VALUES (1, ?, 'a@example.com', 'CUSTOMER', 'DOWNLOAD_CONTRACT', 'CONTRACT', ?)", orgA, ownContract);
+        jdbcTemplate.update("INSERT INTO t_portal_access_log (portal_user_id, portal_org_id, email, org_type, action, target_type, target_id) "
+                + "VALUES (1, ?, 'a@example.com', 'CUSTOMER', 'DOWNLOAD_CONTRACT', 'CONTRACT', ?)", orgA, otherContract);
+        jdbcTemplate.update("INSERT INTO t_portal_access_log (portal_user_id, portal_org_id, email, org_type, action, target_type, target_id) "
+                + "VALUES (2, ?, 'bp@example.com', 'BP', 'BANK_REQUEST', 'BP_BANK_ACCOUNT', NULL)", bpOrg);
+
+        // 新しい順: 他顧客の契約ID（番号を出さない）→自組織の契約（番号を出す）
+        mockMvc.perform(get("/api/portal-admin/access-logs").param("orgId", String.valueOf(orgA)).with(adminUser()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(2))
+                .andExpect(jsonPath("$.data.records[0].organizationName").value(customerAName))
+                .andExpect(jsonPath("$.data.records[0].targetNumber").doesNotExist())
+                .andExpect(jsonPath("$.data.records[1].organizationName").value(customerAName))
+                .andExpect(jsonPath("$.data.records[1].targetNumber").value(ownNo));
+        mockMvc.perform(get("/api/portal-admin/access-logs").param("orgId", String.valueOf(bpOrg)).with(adminUser()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].organizationName").value(bpName))
+                .andExpect(jsonPath("$.data.records[0].action").value("BANK_REQUEST"))
+                .andExpect(jsonPath("$.data.records[0].targetNumber").doesNotExist());
+    }
+
+    private long insertLogContract(String contractNo, Long customerId) {
+        jdbcTemplate.update("INSERT INTO t_engineer (full_name, employment_type, status, tenant_id) VALUES (?, '正社員', 'Bench', 'default')",
+                "log-e-" + unique());
+        long engineerId = jdbcTemplate.queryForObject("SELECT MAX(id) FROM t_engineer", Long.class);
+        jdbcTemplate.update("INSERT INTO t_project (project_name, customer_id, status) VALUES (?, ?, '募集中')",
+                "log-p-" + unique(), customerId);
+        long projectId = jdbcTemplate.queryForObject("SELECT MAX(id) FROM t_project", Long.class);
+        jdbcTemplate.update("INSERT INTO t_contract (contract_no, engineer_id, project_id, customer_id, status,"
+                        + " start_date, end_date, selling_price, cost_price, acceptance_required, tenant_id)"
+                        + " VALUES (?, ?, ?, ?, '稼動中', '2026-01-01', '2026-12-31', 900000, 600000, 1, 'default')",
+                contractNo, engineerId, projectId, customerId);
+        return jdbcTemplate.queryForObject("SELECT MAX(id) FROM t_contract", Long.class);
+    }
 }

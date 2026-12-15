@@ -775,6 +775,13 @@ public class LifecycleTaskServiceImpl extends ServiceImpl<LifecycleTaskMapper, L
     }
 
     @Override
+    public List<LifecycleEvidenceDocumentDto> listCaseEvidenceDocuments(Long taskId, SysUser currentUser) {
+        // 認可（tenant・閲覧scope・担当者）は完了操作と同じ。候補は案件の要員に紐付いた書類だけ。
+        EvidenceTaskContext ctx = requireEvidenceTask(taskId, currentUser);
+        return listEvidenceDocuments(taskId, ctx.lcCase().getEngineerId(), currentUser);
+    }
+
+    @Override
     public List<LifecycleEvidenceDocumentDto> listEvidenceDocuments(Long taskId, Long engineerId, SysUser currentUser) {
         EvidenceTaskContext ctx = requireEvidenceTask(taskId, currentUser);
         // 候補は案件本人の書類だけ。他要員のIDを渡されても存在しないタスクと同じ404にする。

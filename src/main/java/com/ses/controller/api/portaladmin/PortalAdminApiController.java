@@ -6,7 +6,6 @@ import com.ses.dto.portal.PortalInvitationAdminDto;
 import com.ses.dto.portal.PortalSessionAdminDto;
 import com.ses.dto.portal.PortalUserAdminDto;
 import com.ses.dto.portal.PortalUserEngineerLinkDto;
-import com.ses.entity.PortalAccessLog;
 import com.ses.entity.PortalInvitation;
 import com.ses.entity.PortalOrganization;
 import com.ses.entity.PortalUser;
@@ -201,7 +200,7 @@ public class PortalAdminApiController {
     // ===== access log =====
 
     @GetMapping("/access-logs")
-    public ApiResult<com.baomidou.mybatisplus.extension.plugins.pagination.Page<PortalAccessLog>> accessLogs(
+    public ApiResult<com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.portal.PortalAccessLogAdminDto>> accessLogs(
             @RequestParam(defaultValue = "1") long current,
             @RequestParam(defaultValue = "20") long size,
             @RequestParam(required = false) Long orgId,

@@ -624,9 +624,11 @@ function doSaveProposal(url, method, data) {
                 Toast.error(res.message || SES.i18n.t(method === 'PUT' ? 'js.kanban.error.update' : 'js.kanban.error.register'));
             }
         },
-        error: function(err) {
-            console.error(err);
-            Toast.error(SES.i18n.t('js.common.error_network'));
+        error: function(xhr) {
+            console.error(xhr);
+            // 入力エラー(400)・重複(409)などはサーバーの項目別メッセージを出し、通信断のときだけ通信エラーにする（#528）
+            const serverMessage = xhr && xhr.responseJSON && xhr.responseJSON.message;
+            Toast.error(serverMessage || SES.i18n.t('js.common.error_network'));
         },
         complete: function() {
             $btn.prop('disabled', false);

@@ -164,7 +164,9 @@ function loadQuotations(page = 1) {
                 const approvalPending = !!q.approvalPending;
                 const pendingBadge = approvalPending ? `<span class="status-badge status-warning text-nowrap ms-1">${SES.escapeHtml(SES.i18n.t('quotation.badge.approvalPending', '承認待ち'))}</span>` : '';
                 const transitions = approvalPending ? [] : (QUOTATION_TRANSITIONS[q.status] || []);
-                let actions = `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openQuotationModalById(${q.id})">${SES.escapeHtml(approvalPending ? SES.i18n.t('common.detail', '詳細') : SES.i18n.t('common.btn.edit', '編集'))}</button>`;
+                // 受注・失注・承認待ちは閲覧専用の「見積詳細」が開くため、ボタン名も「詳細」にする（#529）
+                const readOnlyRow = approvalPending || q.status === '受注' || q.status === '失注';
+                let actions = `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openQuotationModalById(${q.id})">${SES.escapeHtml(readOnlyRow ? SES.i18n.t('common.detail', '詳細') : SES.i18n.t('common.btn.edit', '編集'))}</button>`;
                 actions += `<a href="/api/quotations/${q.id}/pdf" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('quotation.btn.pdf', 'PDF'))}</a>`;
                 transitions.forEach(t => {
                     const label = t === '提出済' ? SES.i18n.t('quotation.btn.submit', '提出を申請')

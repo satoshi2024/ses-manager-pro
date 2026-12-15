@@ -54,6 +54,36 @@ class CrmUiRegressionTest {
                         key + "=" + messages.getProperty(key)));
     }
 
+    // #543: 失注理由はwindow.promptではなくSwalの必須入力で受け取り、キャンセル時はカードを戻す。
+    @Test
+    void lostReasonUsesInPageModalInsteadOfWindowPrompt() throws Exception {
+        String js = read("static/js/modules/crm-opportunities.js");
+        assertFalse(js.contains("window.prompt"), "ブラウザ標準のpromptを使わない");
+        assertTrue(js.contains("function promptOpportunityLostReason") && js.contains("input: 'textarea'")
+                && js.contains("error.opportunity.lostReasonRequired"));
+        assertTrue(js.contains("if (reason == null) { rollbackOpportunityCard(card, from, to); return; }"));
+    }
+
+    // #573: 英語表示でもステージ名・未割当・不明を日本語のまま出さない。
+    @Test
+    void crmKpiSystemLabelsAreLocalized() throws Exception {
+        String kpiJs = read("static/js/modules/crm-kpi.js");
+        assertTrue(kpiJs.contains("SES.i18n.e('opportunityStage', s.stage)"));
+        assertTrue(kpiJs.contains("crm.opportunity.unassigned"));
+        assertTrue(kpiJs.contains("crm.kpi.unknown"));
+        assertTrue(kpiJs.contains("crm.kpi.notEntered"));
+        assertFalse(kpiJs.contains("SES.escapeHtml(s.stage)"));
+        assertFalse(kpiJs.contains("SES.escapeHtml(o.ownerName"));
+        for (String bundle : java.util.List.of("messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties")) {
+            String messages = read(bundle);
+            assertTrue(messages.contains("crm.kpi.unknown="), bundle);
+            assertTrue(messages.contains("crm.kpi.notEntered="), bundle);
+            assertTrue(messages.contains("enum.opportunityStage.prospect="), bundle);
+        }
+        assertTrue(read("messages_en.properties").contains("crm.kpi.unknown=Unknown"));
+    }
+
     private String read(String path) throws Exception {
         return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
     }

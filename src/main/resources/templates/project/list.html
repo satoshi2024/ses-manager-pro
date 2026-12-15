@@ -110,7 +110,7 @@
                         <input type="hidden" id="proj-id">
                         <div class="mb-3">
                             <label class="form-label text-muted small"><th:block th:text="#{project.modal.name}">案件名</th:block> <span class="text-danger">*</span></label>
-                            <input type="text" id="proj-projectName" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{project.modal.name.placeholder}" placeholder="例: 〇〇システム開発" required>
+                            <input type="text" id="proj-projectName" maxlength="200" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{project.modal.name.placeholder}" placeholder="例: 〇〇システム開発" required>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{project.modal.customer}">顧客</label>

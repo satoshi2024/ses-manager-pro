@@ -305,19 +305,27 @@ async function downloadArtifact(id, kind) {
     }
 }
 
+function resetCreateTemplateForm() {
+    $('#newTplName').val('');
+    $('#newTplType').val('');
+    $('#newTplHtml').val('');
+    $('#createTemplateFormArea').hide();
+}
+
 function openTemplateModal() {
+    // ×・背景・Escで閉じた場合も未保存入力を残さない（#599）
+    resetCreateTemplateForm();
     new bootstrap.Modal(document.getElementById('templatesModal')).show();
 }
 
 function showCreateTemplateForm() {
     // 前回の入力を残さない（#418）
-    $('#newTplName').val('');
-    $('#newTplType').val('');
-    $('#newTplHtml').val('');
+    resetCreateTemplateForm();
     $('#createTemplateFormArea').show();
 }
 function hideCreateTemplateForm() {
-    $('#createTemplateFormArea').hide();
+    // キャンセル・登録成功時も入力値を残さない
+    resetCreateTemplateForm();
 }
 
 function createTemplate() {
