@@ -2,8 +2,7 @@
 -- （ProductionSecurityConfigurationTest）で、NF01 本体・NF01 二者確認・NF06 が DB で開いていて（起動の時点の実効値は開）、
 -- 固有の条件を満たさない状態から起動する。
 --   - NF01 二者確認: 証跡種別が許可値の外の行（小文字の dual_confirmation）がテンプレートにある。
---   - NF06: 取り込みを許す元のシステムの名単（設定）が無い。行参照の鍵は test 用の鍵で prod では使えない。以前は
---     ImportAdmissionStartupValidator・ImportRowReferenceKeyStartupValidator が起動を止めた。
+--   - NF06: 取込センターは撤去した。既存の DB に残る開いた行があっても、起動と開放状態の読込みを妨げない。
 -- 値は全て合成。class 専用の H2 へ context の初期化で1回だけ投入する（冪等）。ID は NF07 の seed（980101）と
 -- 同じ範囲に置く。
 INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, opened_by, opened_at, updated_at)

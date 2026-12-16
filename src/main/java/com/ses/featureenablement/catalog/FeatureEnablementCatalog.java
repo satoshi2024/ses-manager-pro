@@ -24,8 +24,6 @@ public final class FeatureEnablementCatalog {
 
     /** NF02 の公開範囲の設定の key（{@code t_feature_enablement_setting.setting_key}）。 */
     public static final String SETTING_NF02_VISIBLE_SINCE = "nf02-customer-portal.visible-since";
-    /** NF06 の取り込みを許す元のシステムの名単の設定の key（カンマ区切りの source code）。 */
-    public static final String SETTING_NF06_SOURCE_CODES = "nf06.import-admission.source-codes";
     /** 本人請求への回答の日数の設定の key（受付日からの暦日数）。 */
     public static final String SETTING_NF07_DUE_DAYS = "nf07.dsar.due-days";
     /** 本人に開示する資料を保存する期間の設定の key。 */
@@ -95,7 +93,6 @@ public final class FeatureEnablementCatalog {
     public static List<String> settingsOf(Feature feature) {
         return switch (feature) {
             case NF02_CUSTOMER_PORTAL -> List.of(SETTING_NF02_VISIBLE_SINCE);
-            case NF06 -> List.of(SETTING_NF06_SOURCE_CODES);
             case NF07_DSAR -> List.of(SETTING_NF07_DUE_DAYS, SETTING_NF07_PACKAGE_MAX_AGE, SETTING_NF07_IDENTITY_RULE);
             default -> List.of();
         };
@@ -153,11 +150,6 @@ public final class FeatureEnablementCatalog {
 
         // NF04（§6.7）。PWA_CONTEXT_SECRET は常時
         b.unit(Feature.NF04, false, false, false, List.of(), List.of("FS 4.4"));
-
-        // NF06（§6.10）。評価器は ImportCenterEnablementConditions（FE-B02）
-        b.unit(Feature.NF06, false, false, true,
-                List.of(new KeyRequirement("IMPORT_ROW_REFERENCE_HMAC_KEY", "app.import-center.row-reference.hmac-key")),
-                List.of("ImportAdmissionPolicy.evaluate・ImportSourceRowReference.state", "FS 4.8"));
 
         // NF07 保持・保全（§6.11）。評価器は PrivacyProductionConfigurationValidator（prod だけ。FE-C05）。副入口（hold の開始・解除、保存
         // 期間の規則の登録と有効化）は、それぞれの入口の技術の条件だけで要求ごとに開閉する（ENT-FE-C3）

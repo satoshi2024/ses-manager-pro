@@ -88,8 +88,6 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
      * placeholder のうち規則に当たるものが移した値だけであることを {@code FeatureEnablementProductionValidatorTest} が確かめる）。
      * <ul>
      *   <li>FE-B01: NF01 二者確認の Privacy 署名の参照（2026-11-29 の D-12 で署名ごと廃止した）。</li>
-     *   <li>FE-B02: NF06 の取込元の許可（{@code IMPORT_ADMISSION_*} の6項目。名単は画面の設定へ移し、他は無くした）。行参照の鍵
-     *       {@code IMPORT_ROW_REFERENCE_HMAC_KEY} は鍵として配備の設定に残る。</li>
      *   <li>FE-B03: NF02 顧客ポータルの公開範囲（画面で変える設定 {@code nf02-customer-portal.visible-since} へ移した。空の値も拒否する）。</li>
      *   <li>FE-C05・ENT-FE-C3: NF07 の {@code PRIVACY_APPROVAL_*}（決定 ID の束縛。署名ごと廃止した。失効の警告の日数は system 設定
      *       {@code feature-enablement.expiry-warning-days}）と、本人請求の {@code PRIVACY_DSAR_DUE_DAYS}・
@@ -103,7 +101,6 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
             new LegacySettingRule(Set.of(Feature.NF01_DUAL_CONFIRMATION), List.of(
                     "FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF",
                     "app.features.nf01-dual-confirmation.privacy-sign-off-ref")),
-            new LegacySettingRule(Set.of(Feature.NF06), List.of("IMPORT_ADMISSION_", "app.import-center.admission.")),
             new LegacySettingRule(Set.of(Feature.NF02_CUSTOMER_PORTAL), List.of(
                     "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", "app.features.nf02-customer-portal.visible-since")),
             new LegacySettingRule(Set.of(Feature.NF07_RETENTION, Feature.NF07_DSAR), List.of(

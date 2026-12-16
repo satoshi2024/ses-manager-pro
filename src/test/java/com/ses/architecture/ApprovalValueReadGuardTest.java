@@ -37,11 +37,8 @@ class ApprovalValueReadGuardTest {
     private static final Path MAIN = Paths.get("src/main/java");
 
     /** 守る型（単純名）と、getter を呼んでよい file（src/main/java からの相対の path）。 */
-    private static final List<GuardedType> GUARDED = List.of(
-            // NF06 の取込元の許可の名単（配備の設定の値は dev・test の property の源だけ。ENT-FE-C2）
-            new GuardedType("ImportAdmissionProperties", "get\\w+",
-                    Set.of("com/ses/importcenter/metadata/ImportAdmissionProperties.java",
-                            "com/ses/importcenter/metadata/ImportAdmissionSettingSource.java")));
+    // NF06 の取込元の名単（ImportAdmissionProperties）は、取込センターとともに撤去した
+    private static final List<GuardedType> GUARDED = List.of();
 
     /** 本人請求の設定の getter（property の源だけが読む。method 参照も）。 */
     private static final Pattern DSAR_VALUE_GETTER = Pattern.compile(
@@ -127,9 +124,6 @@ class ApprovalValueReadGuardTest {
         Map<String, Set<String>> rules = new LinkedHashMap<>();
         String catalog = "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java";
         String settingRules = "com/ses/featureenablement/service/FeatureEnablementSettingRules.java";
-        rules.put("SETTING_NF06_SOURCE_CODES", Set.of(catalog, settingRules,
-                "com/ses/importcenter/metadata/ImportAdmissionSettingSource.java"));
-        rules.put("\"nf06\\.import-admission\\.source-codes\"", Set.of(catalog));
         rules.put("SETTING_NF02_VISIBLE_SINCE", Set.of(catalog, settingRules,
                 "com/ses/featureenablement/condition/PortalVisibleSinceConditionEvaluator.java",
                 // 開放状態の源（DB の源は snapshot の値、property の源は配備の設定の値を返す）
@@ -142,13 +136,10 @@ class ApprovalValueReadGuardTest {
         }
         rules.put("\"nf07\\.dsar\\.[a-z-]+\"", Set.of(catalog));
         // 源の実装の型（interface だけを受け取る）と、nested type の import（名前を1つずつでも wildcard でも）
-        rules.put("ImportAdmissionSettingSource\\s*\\.\\s*(?:Property|Database)", Set.of(
-                "com/ses/importcenter/metadata/ImportAdmissionSettingSourceConfiguration.java"));
         rules.put("PrivacyDsarSettingSource\\s*\\.\\s*(?:Property|Database)", Set.of(
                 "com/ses/privacy/production/dsar/PrivacyDsarSettingSourceConfiguration.java",
                 // property の源で包む試験用の生成
                 "com/ses/privacy/production/PrivacyProductionConfigurationValidator.java"));
-        rules.put("import(?: static)? com\\.ses\\.importcenter\\.metadata\\.ImportAdmissionSettingSource\\.", Set.of());
         rules.put("import(?: static)? com\\.ses\\.privacy\\.production\\.dsar\\.PrivacyDsarSettingSource\\.", Set.of());
         // 設定の key の一覧を経る読取り（確認画面・詳細・操作の指紋・目録・設定の画面だけ）
         rules.put("settingsOf", Set.of(catalog, settingRules,
@@ -194,26 +185,19 @@ class ApprovalValueReadGuardTest {
     @Test
     void 走査は公開の定数とkeyの文字列と源の実装の型の注入を検出する() {
         for (String source : List.of(
-                "snapshot.setting(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES)",
-                "import static com.ses.featureenablement.catalog.FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES;",
-                "source.setting(\"nf06.import-admission.source-codes\")",
                 "stateSource.setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE)",
-                "class A { A(ImportAdmissionSettingSource.Property property) { } }",
-                "@Autowired ImportAdmissionSettingSource.Database source;",
-                "import com.ses.importcenter.metadata.ImportAdmissionSettingSource.Property;",
-                "FeatureEnablementCatalog.settingsOf(Feature.NF06).get(0)",
+                "FeatureEnablementCatalog.settingsOf(Feature.NF07_DSAR).get(0)",
                 // ENT-FE-C3: NF07 の設定・nested type の wildcard・設定の一覧・文字列の中の // の後ろ
                 "snapshot.setting(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE)",
                 "source.setting(\"nf07.dsar.due-days\")",
                 "import static com.ses.featureenablement.catalog.FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE;",
                 "class A { A(PrivacyDsarSettingSource.Property property) { } }",
-                "import com.ses.importcenter.metadata.ImportAdmissionSettingSource.*;",
                 "import com.ses.privacy.production.dsar.PrivacyDsarSettingSource.*;",
                 "import static com.ses.privacy.production.dsar.PrivacyDsarSettingSource.Database;",
                 "FeatureEnablementSettingRules.keys().forEach(key -> read(key))",
                 "Stream.of(1).flatMap(FeatureEnablementSettingRules::keys)",
                 "snapshot.settings().get(key)", "map(FeatureEnablementSnapshot::settings)",
-                "String url = \"https://example.invalid\"; x = snapshot.setting(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES);")) {
+                "String url = \"https://example.invalid\"; x = snapshot.setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE);")) {
             assertThat(settingAccess("com/ses/other/Reader.java", source)).as(source).isNotEmpty();
         }
         for (String source : List.of(

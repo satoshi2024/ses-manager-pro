@@ -25,16 +25,15 @@ class FeatureEnablementCatalogCoverageTest {
     void 全てのFeatureに目録の行がありNF08は無い() {
         assertThat(catalog.units()).extracting(UnitDefinition::feature)
                 .containsExactlyInAnyOrder(Feature.values());
-        assertThat(Feature.values()).hasSize(11);
+        assertThat(Feature.values()).hasSize(10);
         assertThat(Arrays.stream(Feature.values()).map(Enum::name)).noneMatch(name -> name.startsWith("NF08"));
         for (UnitDefinition unit : catalog.units()) {
             assertThat(unit.sources()).as("%s は出処を持つ", unit.feature()).isNotEmpty();
         }
-        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF02 の公開範囲・NF06 の名単・NF07 の本人請求の3件だけ
+        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF02 の公開範囲・NF07 の本人請求の2件だけ
         for (Feature feature : Feature.values()) {
             assertThat(FeatureEnablementCatalog.settingsOf(feature)).as(feature.name()).isEqualTo(
                     feature == Feature.NF02_CUSTOMER_PORTAL ? List.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE)
-                            : feature == Feature.NF06 ? List.of(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES)
                             : feature == Feature.NF07_DSAR ? List.of(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
                                     FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE,
                                     FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE)
@@ -84,7 +83,7 @@ class FeatureEnablementCatalogCoverageTest {
         assertThat(catalog.units().stream().filter(UnitDefinition::privacyUnit).map(UnitDefinition::feature))
                 .containsExactlyInAnyOrder(Feature.NF07_RETENTION, Feature.NF07_DSAR);
         assertThat(catalog.units().stream().filter(UnitDefinition::specificEvaluatorRequired).map(UnitDefinition::feature))
-                .containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF02, Feature.NF06, Feature.NF07_RETENTION, Feature.NF07_DSAR);
+                .containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF02, Feature.NF07_RETENTION, Feature.NF07_DSAR);
         assertThat(catalog.unit(Feature.NF07_RETENTION).subgates()).extracting(Subgate::code)
                 .containsExactly("HOLD_START", "REL", "REG");
         assertThat(catalog.units().stream().filter(unit -> !unit.subgates().isEmpty()).map(UnitDefinition::feature))

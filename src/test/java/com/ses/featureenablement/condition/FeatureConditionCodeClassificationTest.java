@@ -126,6 +126,6 @@ class FeatureConditionCodeClassificationTest {
             }
         });
         assertThat(emitted).containsKeys("master.closed", "parent.NF02.closed", "parent.NF02.open",
-                "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.unverifiable");
+                "secret.PRIVACY_JOURNAL_DATASOURCE_URL.unverifiable");
     }
 }

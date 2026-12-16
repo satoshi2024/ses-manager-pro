@@ -37,10 +37,10 @@ class FeatureSwitchDefaultsTest {
             assertThat(switches.isEnabled(feature)).as(feature.name()).isFalse();
         }
         assertThat(switches.disabledKeys()).containsExactly("nf01", "nf01-dual-confirmation", "nf02",
-                "nf02-customer-portal", "nf03", "nf03-certification-pii", "nf04", "nf06",
+                "nf02-customer-portal", "nf03", "nf03-certification-pii", "nf04",
                 "nf07-retention", "nf07-dsar", "nf10");
         assertThat(switches.describe()).isEqualTo("NF01=OFF, NF01_DUAL_CONFIRMATION=OFF, NF02=OFF, "
-                + "NF02_CUSTOMER_PORTAL=OFF, NF03=OFF, NF03_CERTIFICATION_PII=OFF, NF04=OFF, NF06=OFF, "
+                + "NF02_CUSTOMER_PORTAL=OFF, NF03=OFF, NF03_CERTIFICATION_PII=OFF, NF04=OFF, "
                 + "NF07_RETENTION=OFF, NF07_DSAR=OFF, NF10=OFF");
     }
 
@@ -101,7 +101,7 @@ class FeatureSwitchDefaultsTest {
         assertThat(Feature.NF02.parent()).isEmpty();
         assertThat(Feature.NF02.root()).isEqualTo(Feature.NF02);
         assertThat(Feature.topLevel()).containsExactly(Feature.NF01, Feature.NF02, Feature.NF03, Feature.NF04,
-                Feature.NF06, Feature.NF07_RETENTION, Feature.NF07_DSAR, Feature.NF10);
+                Feature.NF07_RETENTION, Feature.NF07_DSAR, Feature.NF10);
         // NF-07 の2機能は親子にしない（片方だけを公開できる。C-1）
         assertThat(Feature.NF07_DSAR.parent()).isEmpty();
         assertThat(Feature.NF07_DSAR.root()).isEqualTo(Feature.NF07_DSAR);
@@ -230,8 +230,6 @@ class FeatureSwitchDefaultsTest {
                 .isEqualTo("app.features.nf01-dual-confirmation.enabled");
         assertThat(Feature.NF01_DUAL_CONFIRMATION.environmentVariable())
                 .isEqualTo("FEATURE_NF01_DUAL_CONFIRMATION_ENABLED");
-        assertThat(Feature.NF06.propertyName()).isEqualTo("app.features.nf06.enabled");
-        assertThat(Feature.NF06.environmentVariable()).isEqualTo("FEATURE_NF06_ENABLED");
         // NF-07 は privacy.* の設定キー・環境変数を使い、app.features.* には別名を作らない（§3.1.2）。
         assertThat(Feature.NF07_RETENTION.key()).isEqualTo("nf07-retention");
         assertThat(Feature.NF07_RETENTION.propertyName()).isEqualTo("privacy.retention.enabled");
@@ -239,7 +237,7 @@ class FeatureSwitchDefaultsTest {
         assertThat(Feature.NF07_DSAR.key()).isEqualTo("nf07-dsar");
         assertThat(Feature.NF07_DSAR.propertyName()).isEqualTo("privacy.dsar.enabled");
         assertThat(Feature.NF07_DSAR.environmentVariable()).isEqualTo("PRIVACY_DSAR_ENABLED");
-        assertThat(Set.of(Feature.values())).hasSize(11);
+        assertThat(Set.of(Feature.values())).hasSize(10);
     }
 
     /**

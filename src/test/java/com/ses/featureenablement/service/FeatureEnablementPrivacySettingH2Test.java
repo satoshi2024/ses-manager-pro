@@ -131,7 +131,7 @@ class FeatureEnablementPrivacySettingH2Test {
         assertThat(hidden.version()).isZero();
         assertThat(setting(DUE, admin).set()).isFalse();
         assertThat(setting(DUE, admin).restricted()).isTrue();
-        assertThat(setting(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES, admin).restricted())
+        assertThat(setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE, admin).restricted())
                 .as("個人情報の機能でない設定は従来どおり").isFalse();
         assertThat(setting(RULE, privacyAdmin).value()).isEqualTo(PROCEDURE);
         assertThat(setting(RULE, privacyAdmin).restricted()).isFalse();

@@ -53,7 +53,6 @@ import static org.mockito.Mockito.doThrow;
 class FeatureEnablementSettingChangeH2Test {
 
     private static final String KEY = FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE;
-    private static final String CODES = FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES;
     private static final String V1 = "2027-04-01T00:00:00+09:00";
     private static final String REASON = "顧客への案内に合わせるため";
     private static final String V2 = "2027-05-01T00:00:00+09:00";
@@ -122,7 +121,7 @@ class FeatureEnablementSettingChangeH2Test {
         holder.reload();
         assertThat(policy.visibleSince()).as("変える前は未設定（portal 起票だけ）").isEmpty();
         assertThat(settingChanges.settings(admin)).extracting(FeatureEnablementSettingChangeService.SettingView::key)
-                .containsExactly(KEY, CODES, FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
+                .containsExactly(KEY, FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
                         FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE,
                         FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE);
         assertThat(settingChanges.settings(admin).get(0)).satisfies(view -> {
@@ -244,62 +243,9 @@ class FeatureEnablementSettingChangeH2Test {
         assertRejected(() -> settingChanges.change(KEY, V2, -1, REASON, true, other), 409, "error.featureEnablement.contentChanged");
     }
 
-    /** ENT-FE-C2: NF06 の取り込みを許す元のシステムの名単（追加・削除・正規化・空・51件・不正な code）。 */
+    /** 公開範囲は、開いている間も未設定へ戻せる（最も狭い範囲）。 */
     @Test
-    void 取込元の名単を追加し減らし正規化し不正な値と51件を拒む() {
-        FeatureEnablementSettingChangeService.ChangePreview first = settingChanges.preview(CODES, "SFA_2\n crm-legacy ,\n", admin);
-        assertThat(first.after()).as("小文字にそろえ重複と空を除いて昇順").isEqualTo("crm-legacy,sfa_2");
-        assertThat(first.direction()).isEqualTo("WIDEN");
-        assertThat(first.unitKey()).isEqualTo("NF06");
-        settingChanges.change(CODES, "SFA_2,crm-legacy,CRM-legacy", -1, REASON, true, admin);
-        assertThat(settingChanges.settings(admin).get(1)).satisfies(view -> {
-            assertThat(view.kind()).isEqualTo("CODE_LIST");
-            assertThat(view.value()).isEqualTo("crm-legacy,sfa_2");
-            assertThat(view.version()).isZero();
-        });
-        holder.reload();
-        assertThat(holder.get().setting(CODES)).contains("crm-legacy,sfa_2");
-
-        // 追加は広げる変更、削除は狭める変更、入替えは広げる変更、順序と大小だけの違いは同じ値
-        assertThat(settingChanges.preview(CODES, "crm-legacy,sfa_2,new", admin).direction()).isEqualTo("WIDEN");
-        assertThat(settingChanges.preview(CODES, "crm-legacy", admin).direction()).isEqualTo("NARROW");
-        assertThat(settingChanges.preview(CODES, "other", admin).direction()).isEqualTo("WIDEN");
-        assertRejected(() -> settingChanges.change(CODES, "sfa_2,CRM-LEGACY", 0, REASON, true, admin), 409,
-                "error.featureEnablement.settingUnchanged");
-        settingChanges.change(CODES, "crm-legacy", 0, REASON, true, other);
-        assertThat(jdbc.queryForObject("SELECT condition_summary FROM t_feature_enablement_event WHERE subject_key = ? "
-                + "ORDER BY id DESC LIMIT 1", String.class, CODES)).isEqualTo("{\"before\":\"crm-legacy,sfa_2\",\"after\":"
-                + "\"crm-legacy\"}");
-        assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("settingChanged"))
-                .last().satisfies(notice -> {
-                    assertThat(notice.args()[1]).isEqualTo("crm-legacy, sfa_2 (2)");
-                    assertThat(notice.args()[2]).isEqualTo("crm-legacy (1)");
-                });
-
-        for (String invalid : List.of("9crm", "crm legacy", "crm;sfa", "取引", "a" + "b".repeat(64))) {
-            assertRejected(() -> settingChanges.change(CODES, "crm-legacy," + invalid, 1, REASON, true, admin), 400,
-                    "error.featureEnablement.settingCodeInvalid");
-        }
-        String fifty = String.join(",", java.util.stream.IntStream.rangeClosed(1, 50).mapToObj(i -> "src-" + i).toList());
-        assertRejected(() -> settingChanges.change(CODES, fifty + ",src-51", 1, REASON, true, admin), 400,
-                "error.featureEnablement.settingTooManyCodes");
-        assertThat(settingChanges.change(CODES, fifty, 1, REASON, true, admin).version()).isEqualTo(2);
-        // NF06 が閉じている間は空（未設定）に戻せる
-        assertThat(settingChanges.preview(CODES, "", admin).direction()).isEqualTo("NARROW");
-        assertThat(settingChanges.change(CODES, "", 2, REASON, true, admin).value()).isNull();
-    }
-
-    /** 開いている間に名単を空にする変更は、確認でも実行でも拒む（減らす・増やすのはできる）。 */
-    @Test
-    void 開いている間は取込元の名単を空にできない() {
-        settingChanges.change(CODES, "crm-legacy,sfa_2", -1, REASON, true, admin);
-        fixture.openDirectly(Feature.NF06, admin);
-        assertRejected(() -> settingChanges.preview(CODES, "", admin), 409,
-                "error.featureEnablement.settingRequiredWhileOpen");
-        assertRejected(() -> settingChanges.change(CODES, " , ", 0, REASON, true, admin), 409,
-                "error.featureEnablement.settingRequiredWhileOpen");
-        assertThat(settingChanges.change(CODES, "crm-legacy", 0, REASON, true, admin).value()).isEqualTo("crm-legacy");
-        // 公開範囲は、開いている間も未設定へ戻せる（最も狭い範囲）
+    void 開いている間も公開範囲は未設定へ戻せる() {
         fixture.openDirectly(Feature.NF02, admin);
         fixture.openDirectly(Feature.NF02_CUSTOMER_PORTAL, admin);
         settingChanges.change(KEY, V1, -1, REASON, true, admin);
@@ -344,22 +290,6 @@ class FeatureEnablementSettingChangeH2Test {
             assertThat(codes).as("変更前の名単と増減から変更後を復元できる")
                     .isEqualTo(FeatureEnablementSettingRules.codes(change[1]));
         }
-        // 最初の登録（50件）は CHANGED と、その続きの CHANGED_DETAIL の行になり、理由は最初の行だけが持つ
-        settingChanges.change(CODES, longCodes, -1, "名単の登録のため", true, admin);
-        List<Map<String, Object>> events = jdbc.queryForList("SELECT event_type, reason, condition_summary, correlation_id FROM "
-                + "t_feature_enablement_event WHERE subject_key = ? ORDER BY id", CODES);
-        assertThat(events).hasSizeGreaterThan(1);
-        assertThat(events).extracting(event -> event.get("EVENT_TYPE")).startsWith("CHANGED", "CHANGED_DETAIL")
-                .containsOnlyOnce("CHANGED");
-        assertThat(events).extracting(event -> event.get("REASON")).startsWith("名単の登録のため", null)
-                .containsOnlyOnce("名単の登録のため");
-        assertThat(events).extracting(event -> event.get("CORRELATION_ID")).containsOnly(events.get(0).get("CORRELATION_ID"));
-        java.util.Set<String> restored = new java.util.TreeSet<>();
-        for (Map<String, Object> event : events) {
-            new com.fasterxml.jackson.databind.ObjectMapper().readTree(String.valueOf(event.get("CONDITION_SUMMARY")))
-                    .path("items").path("added").forEach(code -> restored.add(code.asText()));
-        }
-        assertThat(restored).isEqualTo(FeatureEnablementSettingRules.codes(longCodes));
     }
 
     /** ENT-FE-C1b（P3-4）: property の源では、変える前の確認も変更も 409（書いても動きが変わらない）。 */

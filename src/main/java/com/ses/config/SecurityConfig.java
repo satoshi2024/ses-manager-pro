@@ -82,7 +82,6 @@ public class SecurityConfig {
     private final PersistentSessionFilter persistentSessionFilter;
     private final LoginThrottleFilter loginThrottleFilter;
     private final InternalTenantContextFilter internalTenantContextFilter;
-    private final ImportRawBodyTransportGuardFilter importRawBodyTransportGuardFilter;
     private final com.ses.service.AuditLogService auditLogService;
     private final com.ses.service.security.PersistentSessionService persistentSessionService;
     private final ObjectProvider<org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient<
@@ -114,15 +113,6 @@ public class SecurityConfig {
         FilterRegistrationBean<ApiAuditFilter> registrationBean = new FilterRegistrationBean<>(filter);
         registrationBean.setEnabled(false);
         return registrationBean;
-    }
-
-    /** raw CSV guardはCSRFより前に一度だけ動かし、Servlet containerへの二重登録を防ぐ。 */
-    @Bean
-    public FilterRegistrationBean<ImportRawBodyTransportGuardFilter> disableImportRawBodyGuardAutoRegistration(
-            ImportRawBodyTransportGuardFilter filter) {
-        FilterRegistrationBean<ImportRawBodyTransportGuardFilter> registration = new FilterRegistrationBean<>(filter);
-        registration.setEnabled(false);
-        return registration;
     }
 
     /**
@@ -208,7 +198,6 @@ public class SecurityConfig {
         // 業務APIへ到達する。Basicは metricsSecurityFilterChain（Prometheus scrape専用）だけで受け付ける。
         // HttpBasicChainBoundaryTest がこの不変条件を固定する。
         http
-            .addFilterBefore(importRawBodyTransportGuardFilter, CsrfFilter.class)
             // パスワードの照合の前の節流（POST /login だけ。CSRF の検査の後）
             .addFilterBefore(loginThrottleFilter, UsernamePasswordAuthenticationFilter.class)
             // 認証済みLoginUserのtenantを以降の内部Security/業務チェーン全体へ固定する
@@ -293,10 +282,6 @@ public class SecurityConfig {
                     // portal-admin menuは営業にも付与されるため、紐付けの参照・登録・解除だけを管理者へ静的に限定する。
                     "/api/portal-admin/users/*/engineer-links",
                     "/api/portal-admin/engineer-links/**",
-                    // NF-06取込センター（upload・検証・preview・error export・source/mapping管理）は管理者のみ。
-                    // serviceも管理者role＋明示action（import.metadata.manage）を毎回再確認する。画面（/import-center）はW3-12。
-                    "/import-center/**",
-                    "/api/import-center/**",
                     // 機能の開放（feature-enablement-console FE-RQ-012）は画面・API とも管理者だけ。行為者の細かな規則
                     // （OIDC＋IdP の MFA の保証・break-glass・bootstrap の session の拒否）は service 層の FeatureEnablementActorPolicy が判定する。
                     "/feature-enablement",

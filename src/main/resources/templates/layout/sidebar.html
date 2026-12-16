@@ -444,12 +444,6 @@
                         <span th:text="#{menu.featureEnablement}">機能の開放</span>
                     </a>
                 </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('import-center')}">
-                    <a th:href="@{/import-center}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/import-center' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-cloud-upload me-2"></i>
-                        <span th:text="#{menu.importCenter}">取込センター</span>
-                    </a>
-                </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('file-quarantine')}">
                     <a th:href="@{/file-quarantine}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/file-quarantine' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-file-earmark-lock me-2"></i>

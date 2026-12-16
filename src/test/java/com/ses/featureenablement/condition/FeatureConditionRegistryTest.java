@@ -94,12 +94,6 @@ class FeatureConditionRegistryTest {
         assertThat(failed.closingUnverifiable()).extracting(FeatureConditionCheck::code)
                 .containsExactly("evaluator.unverifiable[FailingEvaluator]");
 
-        FeatureEvaluation missing = registry().evaluate(Feature.NF06,
-                context(FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF06).build(),
-                        FeatureEvaluationContext.Purpose.OPEN));
-        assertThat(missing.openingAllowed()).isFalse();
-        assertThat(missing.blocking()).extracting(FeatureConditionCheck::code).contains(FeatureConditionRegistry.CODE_EVALUATOR_MISSING);
-
         // 固有の評価器を要しない開放単位は共通の評価器だけで判定する
         FeatureEvaluation nf03 = registry().evaluate(Feature.NF03, context(FeatureEnablementTestSnapshots.builder(NOW)
                 .build(), FeatureEvaluationContext.Purpose.OPEN));
@@ -108,7 +102,7 @@ class FeatureConditionRegistryTest {
 
     @Test
     void 共通の評価器は総スイッチと親と鍵を並べる() {
-        MockEnvironment environment = new MockEnvironment().withProperty("app.import-center.row-reference.hmac-key", "k");
+        MockEnvironment environment = new MockEnvironment();
         FeatureConditionRegistry registry = new FeatureConditionRegistry(catalog, commonEvaluators(catalog, environment));
         FeatureEnablementSnapshot closedMaster = FeatureEnablementTestSnapshots.builder(NOW).master(false).build();
 
@@ -121,17 +115,6 @@ class FeatureConditionRegistryTest {
                 "default", TODAY, CLOCK, FeatureEnablementTestSnapshots.builder(NOW).build(),
                 FeatureEvaluationContext.Purpose.OPEN, Set.of(Feature.NF03), false));
         assertThat(parentInChange.checks()).extracting(FeatureConditionCheck::code).contains("parent.NF03.open");
-
-        FeatureEvaluation nf06 = registry.evaluate(Feature.NF06,
-                context(FeatureEnablementTestSnapshots.builder(NOW).build(), FeatureEvaluationContext.Purpose.OPEN));
-        assertThat(nf06.checks()).extracting(FeatureConditionCheck::code).contains("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.present");
-        FeatureEvaluation nf06Missing = new FeatureConditionRegistry(catalog, commonEvaluators(catalog, new MockEnvironment()))
-                .evaluate(Feature.NF06, context(FeatureEnablementTestSnapshots.builder(NOW).build(),
-                        FeatureEvaluationContext.Purpose.OPEN));
-        assertThat(nf06Missing.blocking()).extracting(FeatureConditionCheck::code)
-                .contains("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing");
-        // 鍵の値を code・要約に出さない
-        assertThat(nf06.summary()).doesNotContain("=k;").doesNotContain("=k");
     }
 
     // ---------------------------------------------------------------- helper

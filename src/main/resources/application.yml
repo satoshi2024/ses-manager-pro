@@ -378,17 +378,6 @@ app:
     scanner-read-timeout-ms: ${FILE_SCANNER_READ_TIMEOUT_MS:10000}
     legacy-migration-enabled: ${LEGACY_MIGRATION_ENABLED:true}
     contract-backfill-enabled: ${CONTRACT_BACKFILL_ENABLED:true}
-  # ===== NF-06 取込センターの取込元の許可（Q-5） =====
-  # dev・test の property の源の値。既定は未設定＝全sourceの取込を拒否する。prod は画面「機能の開放」の設定「取り込みを許す元のシステム」
-  # から読み（IMPORT_ADMISSION_* を設定すると prod は起動しない）、名単が無ければ NF-06 を閉じる（起動は止めない）。
-  import-center:
-    admission:
-      # 取り込みを許すsource code（カンマ区切り。比較は小文字）
-      source-codes: ${IMPORT_ADMISSION_SOURCE_CODES:}
-    # preview・error exportへ返す行参照の鍵付きHMAC（W3-12）。Base64で復号後32 byte以上。
-    # 既定値は開発用（prodでは使えない）。本番は IMPORT_ROW_REFERENCE_HMAC_KEY を secret store から注入する。
-    row-reference:
-      hmac-key: ${IMPORT_ROW_REFERENCE_HMAC_KEY:ZGV2LW9ubHktbmYwNi1yb3ctcmVmZXJlbmNlLWtleS1ub3QtZm9yLXByb2Q=}
   # メール差出人
   mail:
     from: ${MAIL_FROM:noreply@example.com}
@@ -491,10 +480,6 @@ app:
     # NF-04 要員PWAシェル（Service Worker・manifest）。日次入力queue・offline下書き復元は対象外（常時有効）
     nf04:
       enabled: ${FEATURE_NF04_ENABLED:false}
-    # NF-06 データ移行・取込センター（画面・API。apply系は含まない）。開くには取り込みを許す元のシステムの名単（prod は画面の設定）と
-    # 使える行参照鍵（import-center.row-reference.hmac-key）が要る（不備は NF-06 を閉じる。起動は止めない。FE-B02）
-    nf06:
-      enabled: ${FEATURE_NF06_ENABLED:false}
     # NF-10 定期管理レポート
     nf10:
       enabled: ${FEATURE_NF10_ENABLED:false}

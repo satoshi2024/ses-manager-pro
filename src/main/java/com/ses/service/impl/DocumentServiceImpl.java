@@ -92,7 +92,6 @@ public class DocumentServiceImpl implements DocumentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ProjectMapper projectMapper;
 
-
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
     private final DocumentLinkMapper documentLinkMapper;
@@ -592,97 +591,6 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         Document doc = getDocumentOrThrow(documentId);
         // 文書行のX lock → link挿入 → 証跡利用可否epochの増分（NF01 F3）。tenantは文書行の値を使う。
         documentLinkCommandService.link(doc.getTenantId(), doc.getId(), targetType, targetId);
-    }
-
-    @Override
-    public DocumentVersion authorizeImportSourceRegistration(Long documentId, Long documentVersionId,
-                                                              Integer versionNo, String expectedSha256,
-                                                              Long expectedLegalEntityId) {
-        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
-        Document document = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
-                .eq(Document::getTenantId, tenantId)
-                .eq(Document::getId, documentId)
-                .eq(Document::getDeletedFlag, 0)
-                .last("FOR UPDATE"));
-        if (document == null || documentId == null || documentVersionId == null || versionNo == null
-                || expectedLegalEntityId == null
-                || !String.valueOf(expectedLegalEntityId).equals(document.getLegalEntityId())) {
-            throw BusinessException.of(404, "error.document.notFound");
-        }
-        DocumentVersion version = documentVersionMapper.selectOne(new LambdaQueryWrapper<DocumentVersion>()
-                .eq(DocumentVersion::getTenantId, tenantId)
-                .eq(DocumentVersion::getDocumentId, documentId)
-                .eq(DocumentVersion::getId, documentVersionId)
-                .eq(DocumentVersion::getVersionNo, versionNo)
-                .eq(DocumentVersion::getDeletedFlag, 0)
-                .last("FOR UPDATE"));
-        if (version == null || !"CLEAN".equals(version.getScanStatus())
-                || expectedSha256 == null || !expectedSha256.equalsIgnoreCase(version.getSha256())
-                || Integer.valueOf(1).equals(document.getLegalHoldFlag())
-                || (document.getRetentionUntil() != null && document.getRetentionUntil().isBefore(LocalDate.now()))) {
-            throw BusinessException.of(403, "error.file.scanNotReady");
-        }
-        assertDocumentAccessAllowed(document);
-        com.ses.service.security.impl.FileScopeValidationService fileScope =
-                fileScopeValidationServiceProvider.getIfAvailable();
-        if (fileScope == null) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-        fileScope.assertDownloadAllowed(version.getStorageKey(), version.getId(), version.getSha256());
-        return version;
-    }
-
-    @Override
-    public DocumentVersion authorizeImportJobDownload(Long jobId, Long documentId, Long documentVersionId,
-                                                       Integer versionNo, String expectedSha256) {
-        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
-        Document document = documentMapper.selectOne(new LambdaQueryWrapper<Document>()
-                .eq(Document::getTenantId, tenantId).eq(Document::getId, documentId)
-                .eq(Document::getDeletedFlag, 0));
-        DocumentVersion version = documentVersionMapper.selectOne(new LambdaQueryWrapper<DocumentVersion>()
-                .eq(DocumentVersion::getTenantId, tenantId).eq(DocumentVersion::getDocumentId, documentId)
-                .eq(DocumentVersion::getId, documentVersionId).eq(DocumentVersion::getVersionNo, versionNo)
-                .eq(DocumentVersion::getDeletedFlag, 0));
-        if (document == null || version == null || !"CLEAN".equals(version.getScanStatus())
-                || expectedSha256 == null || !expectedSha256.equalsIgnoreCase(version.getSha256())
-                || Integer.valueOf(1).equals(document.getLegalHoldFlag())
-                || (document.getRetentionUntil() != null && document.getRetentionUntil().isBefore(LocalDate.now()))) {
-            throw BusinessException.of(403, "error.file.scanNotReady");
-        }
-        assertDocumentAccessAllowed(document);
-        com.ses.service.security.impl.FileScopeValidationService fileScope =
-                fileScopeValidationServiceProvider.getIfAvailable();
-        if (fileScope == null) throw BusinessException.of(403, "error.forbidden");
-        fileScope.assertImportJobDownloadAllowed(jobId, documentId, documentVersionId, versionNo,
-                version.getStorageKey(), version.getSha256());
-        return version;
-    }
-
-    @Override
-    public void verifyImportJobStoredBytes(Long jobId, Long documentId, Long documentVersionId,
-                                           Integer versionNo, String expectedSha256) {
-        DocumentVersion version = authorizeImportJobDownload(jobId, documentId, documentVersionId,
-                versionNo, expectedSha256);
-        try (InputStream input = documentStorage.open(version.getStorageKey())) {
-            if (input == null) throw new java.io.IOException("storageがstreamを返しませんでした");
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] buffer = new byte[8192];
-            long count = 0;
-            for (int read; (read = input.read(buffer)) != -1;) {
-                count += read;
-                if (count > 64L * 1024 * 1024) throw new java.io.IOException("保存済みimport objectが上限を超えています");
-                digest.update(buffer, 0, read);
-            }
-            if (version.getSizeBytes() == null || count != version.getSizeBytes()
-                    || !expectedSha256.equals(HexFormat.of().formatHex(digest.digest()))) {
-                throw BusinessException.of(409, "error.import.storedBytesMismatch");
-            }
-            authorizeImportJobDownload(jobId, documentId, documentVersionId, versionNo, expectedSha256);
-        } catch (BusinessException failure) {
-            throw failure;
-        } catch (Exception failure) {
-            throw BusinessException.of(500, "error.import.storageVerificationFailed");
-        }
     }
 
     @Override

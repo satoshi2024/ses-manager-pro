@@ -248,16 +248,6 @@ class ComposedMessageKeyCoverageTest {
         emptyReasons.add(jsStringDefault("engineer-account-link.js", "emptyReason"));
         registry.put("engineer-account-link.js|engineer.accountLink.empty.", Entry.domain(emptyReasons,
                 "EngineerAccountLinkApiController の emptyReason の代入値と画面の既定値"));
-        registry.put("import-center.js|importCenter.source.status.", Entry.domain(
-                checkValues("chk_import_source_status"), "t_import_source_system.status の CHECK（V184）"));
-        registry.put("import-center.js|importCenter.field.", Entry.domain(jsArray("import-center.js", "CUSTOMER_FIELDS"),
-                "import-center.js の CUSTOMER_FIELDS（SesImportV1Schema と同順）"));
-        registry.put("import-center.js|importCenter.finding.", Entry.domain(
-                com.ses.importcenter.foundation.ImportValidationCodebook.findingCodes(),
-                "ImportValidationCodebook の finding code 全集合（#391）"));
-        registry.put("import-center.js|importCenter.entity.", Entry.domain(
-                enumNames(com.ses.importcenter.foundation.ImportEntity.values()),
-                "ImportEntity（ジョブの対象。#391）"));
         registry.put("privacy-holds.js|privacyHold.gate.", Entry.domain(enumNames(PrivacyHoldGate.State.values()),
                 "PrivacyHoldGate.State（overview.gateState）"));
         registry.put("privacy-holds.js|privacyHold.journal.", Entry.domain(

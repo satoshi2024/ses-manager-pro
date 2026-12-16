@@ -107,26 +107,6 @@ SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g ON g.id
 -- @expect privacy-dsar | 261
 SELECT menu_key, sort_order FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar') ORDER BY sort_order;
 
--- @title 取込センターの menu は管理者だけに見える
--- @scope fresh
--- @expect import-center | 262 | 管理者
-SELECT m.menu_key, m.sort_order, r.role FROM m_menu m JOIN t_role_menu r ON r.menu_id = m.id
- WHERE m.menu_key = 'import-center';
-
--- @title 取込の記録の管理の許可は管理用の group だけにある
--- @scope fresh
--- @expect privacy-admin
--- @expect role-admin
-SELECT g.group_key FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
- WHERE a.action_key = 'import.metadata.manage' AND a.deny_flag = 0 ORDER BY g.group_key;
-
--- @title 取込の記録の管理は、その外の group では拒否されている
--- @scope fresh
--- @expect 4
-SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
- WHERE a.action_key = 'import.metadata.manage' AND a.deny_flag = 1
-   AND g.group_key NOT IN ('role-admin', 'privacy-admin');
-
 -- @title 個人情報の保持と開示の表がある
 -- @scope always
 -- @expect 8

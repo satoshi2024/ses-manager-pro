@@ -66,7 +66,11 @@ public class FeatureEnablementSnapshotLoader {
 
         Map<Feature, FeatureEnablementSnapshot.UnitView> units = new EnumMap<>(Feature.class);
         for (FeatureEnablementState row : stateMapper.selectByTenant(tenantId)) {
-            Feature feature = Feature.valueOf(row.getFeatureKey());
+            Feature feature = featureOrNull(row.getFeatureKey());
+            if (feature == null) {
+                // 撤去した機能（NF05・NF06）の行は表に残すが、snapshot には載せない（読めない行で全体を閉じない）
+                continue;
+            }
             units.put(feature, new FeatureEnablementSnapshot.UnitView(EnablementState.of(row.getState()),
                     row.getVersion() == null ? 0 : row.getVersion(),
                     toInstant(row.getUnverifiableSince()), row.getClosedReason(), row.getConfigFingerprintFormat(),
@@ -74,6 +78,14 @@ public class FeatureEnablementSnapshotLoader {
         }
         return new FeatureEnablementSnapshot(generation, now, now, properties == null || properties.isAllowed(), units,
                 settings);
+    }
+
+    private static Feature featureOrNull(String key) {
+        try {
+            return key == null ? null : Feature.valueOf(key.trim());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private static Instant toInstant(LocalDateTime value) {

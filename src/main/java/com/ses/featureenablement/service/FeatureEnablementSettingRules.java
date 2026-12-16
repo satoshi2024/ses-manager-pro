@@ -3,7 +3,6 @@ package com.ses.featureenablement.service;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
-import com.ses.importcenter.metadata.ImportAdmissionPolicy;
 import com.ses.privacy.production.dsar.PrivacyDsarRules;
 
 import java.time.Duration;
@@ -20,9 +19,6 @@ import java.util.TreeSet;
  *   <li>NF02 の公開範囲（{@value FeatureEnablementCatalog#SETTING_NF02_VISIBLE_SINCE}）: offset 付き ISO-8601
  *       （{@code PortalServiceRequestVisibilityPolicy} の解釈と同じ）か未設定（{@code null}。portal 起票の問い合わせだけを見せる、最も狭い
  *       範囲）。年は {@value #YEAR_MIN}〜{@value #YEAR_MAX}（DB が扱えない年を portal の照会へ渡さない）。</li>
- *   <li>NF06 の取り込みを許す元のシステム（{@value FeatureEnablementCatalog#SETTING_NF06_SOURCE_CODES}）: source code の名単
- *       （1〜50件。カンマか改行で区切る。小文字にそろえ、重複を除いて昇順のカンマ区切りで持つ）か未設定。NF06 が開いている間は空に
- *       できない（{@link #requiredWhileOpen}）。</li>
  *   <li>NF07 の本人請求（{@value FeatureEnablementCatalog#SETTING_NF07_DUE_DAYS}・
  *       {@value FeatureEnablementCatalog#SETTING_NF07_PACKAGE_MAX_AGE}・
  *       {@value FeatureEnablementCatalog#SETTING_NF07_IDENTITY_RULE}）: 値の規則は業務と同じ {@link PrivacyDsarRules}。既定の値は無く、
@@ -35,8 +31,11 @@ public final class FeatureEnablementSettingRules {
 
     /** 画面で変えられる設定。 */
     public static final Set<String> CHANGEABLE_KEYS = Set.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE,
-            FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES, FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
+            FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
             FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE);
+    /** code の名単の件数の上限（旧 NF06 の取込元の名単の規則。今は名単の設定が無い）。 */
+    static final int MAX_CODES = 50;
+    private static final java.util.regex.Pattern CODE = java.util.regex.Pattern.compile("[A-Za-z][A-Za-z0-9_-]{0,63}");
     /** 公開範囲の値の長さの上限。 */
     static final int VISIBLE_SINCE_MAX = 100;
     /** 公開範囲の値の年の範囲（offset を含む値の年）。 */
@@ -89,7 +88,6 @@ public final class FeatureEnablementSettingRules {
     /** 値の種類。 */
     public static Kind kind(String key) {
         return switch (key) {
-            case FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES -> Kind.CODE_LIST;
             case FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS -> Kind.DAYS;
             case FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE -> Kind.DURATION;
             case FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE -> Kind.TEXT;
@@ -97,7 +95,7 @@ public final class FeatureEnablementSettingRules {
         };
     }
 
-    /** 開いている間は未設定にできない設定か（空にすると条件が外れて機能が閉じる。NF06 の名単と NF07 の本人請求の設定）。 */
+    /** 開いている間は未設定にできない設定か（空にすると条件が外れて機能が閉じる。NF07 の本人請求の設定）。 */
     static boolean requiredWhileOpen(String key) {
         return !FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE.equals(key);
     }
@@ -216,15 +214,15 @@ public final class FeatureEnablementSettingRules {
             if (raw.isBlank()) {
                 continue;
             }
-            String code = ImportAdmissionPolicy.normalizeSourceCode(raw);
+            String code = normalizeSourceCode(raw);
             if (code == null) {
                 throw BusinessException.of(400, "error.featureEnablement.settingCodeInvalid");
             }
             codes.add(code);
         }
-        if (codes.size() > ImportAdmissionPolicy.MAX_SOURCE_CODES) {
+        if (codes.size() > MAX_CODES) {
             throw BusinessException.of(400, "error.featureEnablement.settingTooManyCodes",
-                    ImportAdmissionPolicy.MAX_SOURCE_CODES);
+                    MAX_CODES);
         }
         return codes.isEmpty() ? null : String.join(",", codes);
     }
@@ -232,10 +230,25 @@ public final class FeatureEnablementSettingRules {
     /** 名単の要素（正規化できない要素は、DB を直接変えた値としてそのまま残す）。 */
     static Set<String> codes(String value) {
         Set<String> codes = new TreeSet<>();
-        for (String raw : ImportAdmissionPolicy.split(value)) {
+        for (String raw : splitCodes(value)) {
             if (!raw.isBlank()) {
-                String code = ImportAdmissionPolicy.normalizeSourceCode(raw);
+                String code = normalizeSourceCode(raw);
                 codes.add(code == null ? raw : code);
+            }
+        }
+        return codes;
+    }
+
+    private static String normalizeSourceCode(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        return CODE.matcher(value).matches() ? value.toLowerCase(java.util.Locale.ROOT) : null;
+    }
+
+    private static java.util.List<String> splitCodes(String value) {
+        java.util.List<String> codes = new java.util.ArrayList<>();
+        if (value != null) {
+            for (String code : value.split(",", -1)) {
+                codes.add(code.trim());
             }
         }
         return codes;

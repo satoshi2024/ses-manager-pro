@@ -248,7 +248,6 @@
 - `SECURITY_BOOTSTRAP_EXPIRES_AT`（§4.2。初回起動のみ。§5.5 で外す）。
 
 **画面「機能の開放」で対象機能を開く時だけ必須になる配備設定**（閉のままなら不要。企業の IT が設定する。画面の設定へ移したか廃止した値は配備の設定に置かず、置くと起動しない）:
-- NF06（`NF06` を開く前に設定）: `IMPORT_ROW_REFERENCE_HMAC_KEY`（secret store から注入）と、取込の識別用の鍵 `IMPORT_IDENTITY_LOOKUP_CURRENT_KEY_VERSION`（×）・`IMPORT_IDENTITY_LOOKUP_KEYS_<VERSION>`（〇）・`IMPORT_IDENTITY_ENCRYPTION_CURRENT_KEY_VERSION`（×）・`IMPORT_IDENTITY_ENCRYPTION_KEYS_<VERSION>`（〇）（鍵は32 byteを `=` 無しのbase64urlで書き、照合用と暗号用は別の値にする。`<VERSION>` は版を大文字化し英数字以外を `_` にしたもの。property 名は `import-center.identity-crypto.lookup-current-key-version` / `lookup.keys.<版>` / `encryption-current-key-version` / `encryption.keys.<版>`。#381）。どちらも `ImportCenterEnablementConditions` が検査し、欠けても起動自体は止めず `NF06` を開けない（開いていれば自動閉鎖する。prod 起動時の log にも不足の固定コードが出る）。識別用の鍵が無いと取込元を登録できない。取り込みを許す元のシステムの名単は画面の設定 `nf06.import-admission.source-codes` に入れる。`feature-switches.md` §4.8）。
 - NF07 保持・保全（`NF07_RETENTION` を開く前に設定）: Journal の接続 `PRIVACY_JOURNAL_DATASOURCE_URL`・`PRIVACY_JOURNAL_DATASOURCE_USERNAME`・`PRIVACY_JOURNAL_DATASOURCE_PASSWORD`（secret store）・`PRIVACY_JOURNAL_JOURNALID`（形式と任意の項目は §3.6）。Journal が使えない（設定の欠落・reader の principal を含む）と `NF07_RETENTION` は開けない・開いていれば自動閉鎖する（起動は止めない。hold の効力確認は reader でも動き、reader で hold の開始・解除を試みると 503 `error.privacy.journalUnavailable` で pending を残さずに終わる）。接続は起動時に要るため、設定の追加は再起動を要する（本人請求の 3 つの値は画面の設定 `nf07.dsar.*` に入れる）。
 - NF07 の副入口 `REL`（hold 解除）・`REG`（policy の登録・有効化）を開ける場合（AWS KMS。NF07-TRUST）: `PRIVACY_TRUST_KMS_ANCHOR_FILE`（trust 文書の file の絶対 path）と `PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE`（5分〜31日）。任意で `PRIVACY_TRUST_KMS_RELOAD_INTERVAL`（既定 `30s`、1秒〜5分）。`PRIVACY_TRUST_KMS_ANCHOR_FILE` を設定すると起動時に検査し、設定・文書の構造的不備があれば ERROR `NF07_TRUST_STRUCTURE_INVALID` を出して副入口 `REL`・`REG` だけを閉じたまま起動する（起動は止めず、`NF07_RETENTION` も閉じない。§4.6）。値は secret ではない（×）が、file は EFS に置いて読取り専用で mount し、書込みは鍵の管理者の手順に限る。
 
@@ -662,7 +661,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固有値（HFP-03-PROD-001〜008。`.kiro/specs/database-backup-recovery/baseline.md` §4）が未確定の間、production への接続・復元を BLOCKED としている。各値は baseline §4 の owner が確定して証跡を出し、DBA がまとめて配備記録に残す（SRE・DBA を兼ねる場合も、006・008 は Security・運用組織の事項である）。
 - `.env.backup`（形式は `ops/backup/README.md` の「前提」「設定」）:
   - `CONTENT_HASH_TABLES`（DBA-6）。
-  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `219`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
+  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `220`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
   - `BACKUP_REPOSITORY`・`MYSQL_HOST`・`MYSQL_PORT`・`MYSQL_DATABASE`・`MYSQL_USER`。password は `secrets/` の 0600 の file（MySQL と restic）、CA は hashed CA の directory（`secrets/mysql-capath/`）。
   - **通信の検証（必須）**: `MYSQL_TLS_MODE=VERIFY_IDENTITY`。復元・復元の検証・切替え（`restore.sh`・`validate-restore.sh`・`restore-drill.sh`・`cutover.sh`・書込みの再開）では `TARGET_TLS_MODE=VERIFY_IDENTITY` も。script の既定（`VERIFY_CA`）のままにしない: RDS の認証局は AWS の全ての利用者で共通なので、認証局の検証だけでは、別の RDS instance への取違え・なりすましを見つけられない。`MYSQL_HOST`・`TARGET_HOST` は RDS の endpoint の名前で書く（IP では名前の検証に失敗する）。hashed CA の directory には `infra/rds-ca/global-bundle.pem` の証明書を1枚ずつ入れて `openssl rehash` する。
   - uploads: `UPLOADS_ROOT=/app/uploads`・`UPLOADS_POINTER=current`・`UPLOADS_STAGING_PARENT=/var/lib/ses-uploads-staging`（§1.6 の11 (d)。compose の bind 先と同じ値）。`UPLOADS_DIR` は書かない（廃止した。残っていると full・checkpoint・preflight が失敗する）。
@@ -739,7 +738,6 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 | NF07 の Journal instance と専用 Flyway job | `NF07_RETENTION` | DBA・SRE | 別 instance に `privacy_journal` を用意し（§3.6）、専用 job を実行して `PRIVACY_JOURNAL_*`（`nf07_journal_appender`。AWS の配備では `ses_journal_appender` だけを使い（`nf07_journal_appender` は作らない）、移行用の image の `journal accounts create --app-user=ses_journal_appender` で作る。`--app-user` が 15-hold-journal の secret の `username` と違えば、何も変えずに終了 code 2。§3.6）を task definition に入れて再起動する（評価器が `journal.*` を自動検査する） | §3.6、§1.0 | **未取得** |
 | NF07 の `privacy-admin` の有効な管理者 2 名以上（OIDC の方式は OIDC 管理者、LOCAL の方式はパスワードを持ち初回の設定を終えた管理者。ENT-AUTH-F1） | `NF07_RETENTION`・`NF07_DSAR` | 企業の責任者（対象者を決める）・管理者（画面で割り当てる）・DBA（SQL で確かめる） | bootstrap 完了後に日常の管理者を `privacy-admin` に割り当て、確認 SQL で 2 名以上を確かめる（評価器が `privacyAdmins.*` を自動検査する） | `feature-switches.md` §4.7.4 | **未取得** |
 | NF07 の trust 文書と KMS 鍵 | 副入口 `REL`・`REG` | 鍵の管理者・Security・SRE | KMS key（`ECC_NIST_EDWARDS25519`）と EFS 上の trust 文書を用意し、`PRIVACY_TRUST_KMS_ANCHOR_FILE`・`PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE` を設定して再起動する。鍵の使える人・退役した鍵の保管・EFS の書込みの経路と権限を決め、staging で実際の KMS の署名の検証、失効の反映の遅れ、EFS に届かない時に閉じるまでの時間を測る | §1.6 の 11、§4.6 | **未取得** |
-| NF06 の法人を持つ組織（単一法人）と行参照鍵 | `NF06` | DBA・SRE・管理者 | `IMPORT_ROW_REFERENCE_HMAC_KEY` を設定し、法人 ID を持つ組織を登録して `COUNT(DISTINCT legal_entity_id) = 1` を確かめる（評価器が自動検査する） | `feature-switches.md` §4.8 | **未取得** |
 | NF02 の全社共通カレンダー | `NF02` | DBA・SRE・管理者 | 開く日を有効期間に含む全社共通カレンダーを登録し、法人既定と祝日・会社休日を確かめる（評価器が開放時に `calendar.companyWide` を自動検査する） | `feature-switches.md` §4.3 | **未取得** |
 
 **NF07 の inventory の構造 coverage は閉じていない（事実。2026-11-28 の実測。扱いの決定は未取得）**: NF07 の data element catalog の値の正本 `privacy-retention-dsar/pii-inventory.md` は、この実測の時点で migration の 291 表のうち 90 表が未登録で、`source-coverage.md` には 101 表の mapping が無い（`tools/privacy-retention-dsar/inventory-coverage.ps1` が `BLOCKED_COVERAGE_INCOMPLETE`。値と表の一覧は `privacy-retention-dsar/coverage-evidence.md` の「2026-11-28 の再実行」）。未登録の表には NF07・NF02・NF03・NF05・NF06 の表が含まれる。system の開放の条件（評価器）はこの inventory を検査しないため、画面の上では不足があっても開ける。**`NF07_RETENTION`・`NF07_DSAR` を開く前に、不足を埋める（`privacy-retention-dsar/tasks.md` の 0.4）か、不足を企業の個人情報の責任者へ示して扱いを決める（未取得）**。
@@ -759,7 +757,6 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 | `NF03` 本体<br>（再起動不要） | 無し（資格番号の暗号鍵 §1.0 の 19・20 は起動時に常時必須） | 業務の責任者が使い始める範囲 | `feature-switches.md` §4.6、`certification-learning-skill-gap/first-release-scope-confirmation.md` |
 | `NF03_CERTIFICATION_PII`<br>（親 `NF03`。再起動不要） | 無し（共通の条件だけ） | 資格番号・証憑の保存年数と破棄の方針（法令・規程。§0・§2.1） | `feature-switches.md` §4.6、`first-release-scope-confirmation.md` |
 | `NF04` PWA shell<br>（再起動不要） | 無し（共通の条件だけ） | 利用者への案内（1章）、単一 instance・sticky session、端末内 30 日保存の扱い、下書きの制限（上の「初回配備から有効になる部分」の表の (3)）、`NF04` を開いた状態（SW・manifest 有効）での真機受入 S-01〜S-15 | `mobile-pwa-self-service/first-release-user-and-operations-notes.md` §4、`real-device-browser-acceptance-template.md`、`feature-switches.md` §4.4 |
-| `NF06`<br>（再起動不要） | 鍵 `IMPORT_ROW_REFERENCE_HMAC_KEY`（使える形）、取込元の名単（画面の設定。1〜50 件）、`import.metadata.manage` が管理者だけの group にあること、単一法人 | 生の CSV（`IMPORT` 文書）の保持期間と preview のマスクの扱い（法令・規程）、LB idle timeout 130 秒以上・透過再接続の proxy が無い・単一 instance、全 instance が同じアプリ DB user 名で alternating-users の rotation をしないこと（DBA）、staging（実 MySQL）での LB timeout の後の回復と行参照鍵が無い時の 503 の表示 | `feature-switches.md` §4.8、`data-migration-import-center/a1a-ingress-operations.md` §10・§14 |
 | `NF07_RETENTION`<br>（行為者 `privacy-admin`。再起動不要） | 鍵 `PRIVACY_JOURNAL_*` 4 項目、Journal の appender の権限・到達性・適合、`privacy-admin` の有効な OIDC の管理者 2 名以上、group の許可・拒否の形 | 個人情報の管理者を 3 名にする（推奨）。hold と処分の残余（§4.4 の末尾・§4.5）を個人情報の責任者が知ったうえで使う。inventory の構造の不足の扱い（上） | `feature-switches.md` §4.7、`privacy-retention-dsar/production-bridge-phased-plan.md`、§3.6・§4.4 |
 | ├ 副入口 `HOLD_START`（hold の開始） | Journal の appender の権限・到達性、配備の設定 `privacy.hold.allowed-target-types`・`privacy.clock.max-skew` | 保全の対象の種類と時計の許容ずれの値。§4.4 の末尾 (1)〜(9) の残余。**解除（`REL`）の準備（trust 文書）が整うまで、始めた hold は解除できない**。<br>**副入口 3 件（`HOLD_START`・`REL`・`REG`）の回復の規則**: 副入口は開く・閉じる操作の単位ではなく、DB の開放状態を持たない。技術の条件（`HOLD_START` は Journal と上の設定、`REL`・`REG` は trust 文書の鮮度・`ACTIVE` の anchor・verifier）が戻れば、管理者の操作なしに自動で使えるようになる（「自動では開かない」の例外）。trust の構造的な不足は、直した後に再起動が要る（§4.6） | §4.4・§4.5、`feature-switches.md` §4.7.2、`feature-enablement-console/requirements.md` §2 の D-10 |
 | ├ 副入口 `REL`（hold の解除） | EFS 上の有効な trust 文書（発行者と承認者の anchor が異なる authority・主体・鍵で `ACTIVE`）、prod の verifier | 解除の発行者・承認者（KMS の鍵を持つ 2 名。要求者・開始者とは別の人）を決める | §4.5・§4.6、`feature-switches.md` §4.7.5 |
@@ -773,7 +770,6 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 | 値 | 入れる場所 | 形・範囲 | 決める前に | 変えた時に起きること |
 |---|---|---|---|---|
 | 顧客に見せるお問い合わせの範囲（`nf02-customer-portal.visible-since`） | 画面「機能の開放」の「設定」（管理者） | 日時（2000〜2100 年）。**未設定でよい**（未設定なら、顧客がポータルから起票した問い合わせだけが見える） | 入れる日時より後に社内で登録した問い合わせを棚卸しする | 日時を前にするほど広がる。どの変更も、確認の印と理由が要る。次の判定から効く |
-| 取り込みを許す元のシステムの名単（`nf06.import-admission.source-codes`） | 同上 | code 1〜50 件（英字で始まる小文字の英数字と `_`・`-`、64 文字まで）。`NF06` を開く時に 1 件以上要る | 元のシステムごとの取込の同意・目的 | 受付の途中の取り込みは拒否され、取り込み直す。開いている間は空にできない |
 | 本人からの請求への回答の日数（`nf07.dsar.due-days`） | 同上（個人情報の管理者だけ。値と理由も本人たちだけに見える） | 1〜366 日 | 法令の期限、社内の手順の所要 | 新しく受け付ける請求から効く。期限日が決まった請求の期限日は変わらない |
 | 開示する資料を保存する期間（`nf07.dsar.package-max-age`） | 同上 | 1 時間〜366 日（日数か時間数） | 交付に要る日数、要らなくなった資料を持ち続けないこと | 新しく作る資料から効く |
 | 本人確認の手順書の名称と版（`nf07.dsar.identity-rule-ref`） | 同上 | 4〜64 文字の 1 行。仮の名前（未定・TBD 等）・見えない文字・異体字の選択は使えない。個人名を書かない | 手順書そのものを作り、版を付ける | 本人確認を済ませて終わっていない請求は、確かめた時と同じ名称と版の間だけ進められる。変えると終了の記録と受付け直しが要る（未設定に戻して入れ直しても同じ） |
@@ -964,7 +960,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V219（versioned 214件。SQL 213件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V220（versioned 215件。SQL 214件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -983,9 +979,9 @@ SELECT COUNT(*) FROM flyway_schema_history WHERE type = 'BASELINE';             
 SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;                     -- '1'
 -- 最新version（本releaseのLATEST）
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
- ORDER BY installed_rank DESC LIMIT 1;                                                         -- '219'
+ ORDER BY installed_rank DESC LIMIT 1;                                                         -- '220'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 214
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 215
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
@@ -1019,14 +1015,6 @@ SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g ON g.id
  WHERE g.group_key = 'privacy-admin';                                                        -- 0（割当は監査・通知付きの画面操作だけで行う）
 SELECT menu_key, sort_order FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar') ORDER BY sort_order;
 -- privacy-retention 260 / privacy-dsar 261
--- NF-06（V193）: menu 1件（管理者だけ）、import.metadata.manage の明示許可は管理者専用group 2件、拒否は他の全group（新規導入では4件）
-SELECT m.menu_key, m.sort_order, r.role FROM m_menu m JOIN t_role_menu r ON r.menu_id = m.id
- WHERE m.menu_key = 'import-center';                                                         -- import-center 262 管理者 の1行
-SELECT g.group_key FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
- WHERE a.action_key = 'import.metadata.manage' AND a.deny_flag = 0 ORDER BY g.group_key;    -- privacy-admin / role-admin
-SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
- WHERE a.action_key = 'import.metadata.manage' AND a.deny_flag = 1
-   AND g.group_key NOT IN ('role-admin', 'privacy-admin');                                   -- 4
 -- NF07 F1（V190）: 表は8件作られ、catalog（m_pii_data_element、V196 の seed）以外に行は1件も無い（法的な値はseedしない）
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN
  ('m_pii_data_element', 'm_retention_policy', 't_legal_hold', 't_privacy_projection_state', 't_privacy_request',
@@ -1196,7 +1184,7 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
   - `-D` は `-Duser.timezone` 以外を全て FAIL にする（設定は環境変数で渡す）。`-Dfile.encoding` 等の正当な JVM の設定が必要になったら、validator の許可を変える（変更は復審を経る）。
   - validator を変えたときは、`infra/ecs/offline/test-validate-task-definition.ps1` で規則ごとの正例・負例を pwsh と Windows PowerShell 5.1 の両方で流し、`0 mismatched` を確かめる（AWS・Docker 不要。CI では動かない）。
 - 起動時schema guard: DBの `flyway_schema_history` とartifactのmigrationを照合し、一致しなければTomcatのport・schedulerを開始する前に起動を中止する。移行用の image の変更が途中で終わった印（履歴表の comment の `SES_MIGRATOR|…|APPLYING|…`）がある時も、行が一致していても起動を中止する（最初の migration の途中の強制終了では行が変わらないため。全て適用済みの印 `APPLIED` では止めない。印の読取りの失敗では今までどおり行だけで決める）。専用の Flyway job（Maven）も、同じ印があれば始めない（業務の DB は DDL 凍結の callback、Journal は `UnfinishedDatabaseChangeFlywayCallback`。`migrate` と `repair` の両方。印を読めない時も始めない）。対処は `ops/migrator/README.md` の 6 章（まず `verify`）。
-  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V219 と一致しています`
+  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V220 と一致しています`
   - 失敗: ERROR log `[schema guard] DBのschemaがartifactと一致しないため起動を中止します。...`（未適用・失敗行・artifactに無いmigration・最新versionの不一致・一度も適用されていないRepeatableを列挙する）。jobの結果（§3.4）とartifactのSHA（§1.4）を確認する。
   - guardはplaceholderを置換しないため、アプリへ初期管理者hashを渡す必要は無い。placeholderを含むRepeatable（初期管理者）は「同じscriptの成功適用が履歴にある」ことだけを確認する。jobが `db/migration-prod` を落として実行された（`-Dflyway.locations` 等の上書き）場合は、prodのRepeatableが一度も適用されていないとして起動を止める。
 - `/actuator/health/readiness` がUPであることを確認する。UPであれば §1.0 の18 の鍵検査も通っている（検査に失敗した起動はUPにならずに停止する）。
@@ -1853,12 +1841,6 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
 - 自動閉鎖を DB に書けない間（log の `errorCode=FEATURE_AUTO_CLOSE_PENDING`）に管理者が閉じて開き直すと、次の周期（既定 5 分以内）に古い理由で一度だけ閉じることがある（閉じる側に倒れる）。log が止まってから、もう一度開く。
 - 緊急の総スイッチ（`FEATURE_ENABLEMENT_ALLOWED=false`）は、開いている全ての機能を次の起動で閉じる。戻しても 1 件も自動では開かない。使う判断をする人と、戻す前の確認（§1.0 の 42）を決めておく。
 - backup からの復元の後は、機能の開閉と画面の設定が復旧点の値に戻る。復旧点より後に閉じた機能・変えた設定を log から洗い出し、入れ直す（`ops/backup/runbooks/restore-cutover.md` §4.7）。
-
-**データの一括取込（NF06）**
-
-- 取り込みを許す元のシステムの名単は、変えてもすぐに全ての process へ効くわけではない（別の process は最大 5 秒後。確定の処理に入った取込は最後まで進み、登録済みの job の検証・preview は名単を見ない）。名単から外す時は、その元のシステムの取込が終わってから変える。
-- 名単を変えられるのは管理者で、取込の操作の権限（`import.metadata.manage`）は要らない。
-- アプリの DB user 名を変える rotation（alternating-users）をしない（§1.2）。
 
 **個人情報（NF07）**
 

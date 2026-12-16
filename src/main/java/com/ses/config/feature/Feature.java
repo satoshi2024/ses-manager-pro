@@ -111,19 +111,6 @@ public enum Feature {
             List.of()),
 
     /**
-     * NF-06 データ移行・取込センター（初回はupload・検証・preview・error export・source/mapping管理だけ）。
-     *
-     * <p>入口は取込センター画面 {@code /import-center}（W3-12）とAPI {@code /api/import-center}、menu key は
-     * {@code import-center}（V193）。apply系はこのスイッチではなく、route不在・{@code ActionPermissionResolver} の
-     * null解決・admission portで閉じる（B-NF06-3）。
-     */
-    NF06("データ移行・取込センター",
-            List.of("/import-center"),
-            List.of("/api/import-center"),
-            List.of(),
-            List.of("import-center")),
-
-    /**
      * NF-07 保持・保全（policy説明・catalog・hold）。production-bridge-phased-plan.md §3.1.2。
      *
      * <p>設定キーは {@code app.features.*} ではなく {@code privacy.retention.enabled}（環境変数

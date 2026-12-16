@@ -264,17 +264,6 @@ class FeatureConditionGuideTest {
                         .startsWith("システムの管理担当に、接続の設定の「").contains("」").endsWith("依頼してください。");
             }
         }
-        String help = ja.getProperty("featureEnablement.settingHelp." + FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES);
-        assertThat(help).contains("先にここで決めて登録").contains("この機能を開いた後に、取込センターで、同じコードで")
-                .doesNotContain("登録した時に決めた値");
-        assertThat(help.indexOf("先にここで")).isLessThan(help.indexOf("開いた後に"));
-        for (Map.Entry<String, List<String>> wrong : Map.of("messages_en.properties", List.of("value set when"),
-                "messages_ko.properties", List.of("등록할 때 정한 값"), "messages_zh_CN.properties",
-                List.of("登记来源系统时设定的值")).entrySet()) {
-            String text = load(wrong.getKey()).getProperty("featureEnablement.settingHelp."
-                    + FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES);
-            assertThat(text).as(wrong.getKey()).doesNotContain(wrong.getValue().get(0));
-        }
     }
 
     /**

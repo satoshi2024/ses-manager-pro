@@ -64,7 +64,6 @@ class FeatureSwitchRouteCoverageTest {
             Map.entry("com.ses.service.training", Feature.NF03),
             Map.entry("com.ses.service.skillgap", Feature.NF03),
             Map.entry("com.ses.service.pwa", Feature.NF04),
-            Map.entry("com.ses.importcenter", Feature.NF06),
             Map.entry("com.ses.privacy.production.retention", Feature.NF07_RETENTION),
             Map.entry("com.ses.privacy.production.dsar", Feature.NF07_DSAR),
             Map.entry("com.ses.service.report", Feature.NF10));
@@ -76,8 +75,6 @@ class FeatureSwitchRouteCoverageTest {
             "customer-health", Feature.NF02,
             "customer-qbr", Feature.NF02,
             "certification-learning-gap", Feature.NF03,
-            // NF-06取込センター画面（/import-center → import.metadata.manage）。APIはcom.ses.importcenterへの依存で判定する
-            "import", Feature.NF06,
             "management-report", Feature.NF10);
 
     /** NF配下だが意図的に機能スイッチの対象外とする入口（パス区切り前方一致）と理由。 */
@@ -120,8 +117,6 @@ class FeatureSwitchRouteCoverageTest {
     private static final Map<String, String> UNGATED_SCHEDULERS = Map.ofEntries(
             Map.entry("com.ses.service.pwa.PwaClientMutationCleanupScheduler",
                     "常時有効な保存経路が書くidempotency ledgerの保持期限を守るため、NF-04 OFF中も削除を続ける"),
-            Map.entry("com.ses.importcenter.metadata.ImportStageReconcileScheduler",
-                    "照合台帳に残った取込stage objectの回収は公開可否と無関係に続ける（NF-06 OFFへ切り替えた後も原本objectを残さない）"),
             Map.entry("com.ses.privacy.production.retention.hold.PrivacyHoldProjectionReconciler",
                     "掛けたholdはflagをOFFに戻しても守るため、gateと同じくprojectionの追い付きとpendingの解消は公開可否と無関係に続ける"
                             + "（NF07-A1H §3.4.4。Journalが使えなければ何もしない）"),
@@ -191,27 +186,6 @@ class FeatureSwitchRouteCoverageTest {
                 .as("NF配下の入口がFeatureの遮断表に未登録です。Featureへprefixを追加するか、"
                         + "意図的な対象外なら理由付きでUNGATED_ROUTE_PREFIXESへ登録してください: %s", violations)
                 .isEmpty();
-    }
-
-    /** W3-12: 取込センターの画面・API・menu keyはNF06に属し、apply系のpathを含む全ての {@code /api/import-center} 配下を遮断する。 */
-    @Test
-    void NF06の画面とAPIとmenuKeyは取込センターの機能に属する() throws Exception {
-        List<Route> importRoutes = controllerRoutes().stream()
-                .filter(route -> Feature.matchesSegmentPrefix(route.normalized(), "/import-center")
-                        || Feature.matchesSegmentPrefix(route.normalized(), "/api/import-center"))
-                .toList();
-
-        assertThat(importRoutes).as("取込センターのcontroller入口").isNotEmpty();
-        assertThat(importRoutes).anyMatch(route -> route.normalized().equals("/import-center"));
-        for (Route route : importRoutes) {
-            assertThat(owners(route)).as(route.path()).containsExactly(Feature.NF06);
-            assertThat(Feature.forPath(route.normalized())).as(route.path()).contains(Feature.NF06);
-        }
-        assertThat(Feature.NF06.pagePrefixes()).containsExactly("/import-center");
-        assertThat(Feature.NF06.apiPrefixes()).containsExactly("/api/import-center");
-        assertThat(Feature.NF06.menuKeys()).containsExactly("import-center");
-        assertThat(Feature.forPath("/api/import-center/jobs/1/apply")).contains(Feature.NF06);
-        assertThat(Feature.forPath("/import-center-like")).isEmpty();
     }
 
     /**
@@ -482,7 +456,7 @@ class FeatureSwitchRouteCoverageTest {
             }
         }
 
-        assertThat(linkedFeatures).containsExactlyInAnyOrder(Feature.NF01, Feature.NF02, Feature.NF03, Feature.NF06,
+        assertThat(linkedFeatures).containsExactlyInAnyOrder(Feature.NF01, Feature.NF02, Feature.NF03,
                 Feature.NF07_RETENTION, Feature.NF07_DSAR, Feature.NF10);
         assertThat(violations).as("NF導線がFeature.menuKeys以外の条件で表示されている: %s", violations).isEmpty();
     }

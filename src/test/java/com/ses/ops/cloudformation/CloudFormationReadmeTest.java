@@ -471,7 +471,8 @@ class CloudFormationReadmeTest {
         try (var reader = Files.newBufferedReader(Path.of("src", "main", "resources", "messages.properties"), StandardCharsets.UTF_8)) {
             messages.load(reader);
         }
-        assertThat(rows.keySet()).containsExactly(messages.getProperty("featureEnablement.unitName.NF06"),
+        // データの一括取込（NF06）の画面は撤去したが、CloudFormation の行参照の鍵の行は残す
+        assertThat(rows.keySet()).containsExactly("データの一括取込",
                 "外部システムからの参照・受信", "外部システムへの送信",
                 messages.getProperty("featureEnablement.unitName.NF07_RETENTION"));
         Set<String> parameters = new TreeSet<>();

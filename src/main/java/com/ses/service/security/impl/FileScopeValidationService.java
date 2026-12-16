@@ -81,50 +81,12 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy portalServiceRequestVisibilityPolicy;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private org.springframework.jdbc.core.JdbcTemplate importMetadataJdbc;
-
     /**
      * NF07 DSAR の開示 package の保存名の照合用（NF07-A2b）。汎用 file 経路の遮断に使い、無ければ全て拒否する（fail-closed）。
      * 全体の context では常に登録される MyBatis mapper。直接生成する単体テストは明示的に与える。
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.privacy.PrivacyExportPackageMapper privacyExportPackageMapper;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private org.springframework.beans.factory.ObjectProvider<com.ses.importcenter.metadata.ImportMetadataAuthorizationService>
-            importAuthorizationProvider;
-
-    /** 登録済みsourceの専用reader境界。認可・source snapshot確認より先にstorageを開かない。 */
-    public void assertImportJobDownloadAllowed(Long jobId, Long documentId, Long documentVersionId,
-                                               Integer versionNo, String storageKey, String expectedSha256) {
-        String tenantId = currentTenant();
-        var authorization = importAuthorizationProvider == null ? null : importAuthorizationProvider.getIfAvailable();
-        var context = authorization == null ? null : authorization.requireCurrentAuthorization();
-        if (context == null || !tenantId.equals(context.tenantId()) || importMetadataJdbc == null
-                || jobId == null || documentId == null || documentVersionId == null || versionNo == null
-                || storageKey == null || expectedSha256 == null) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-        Integer matches = importMetadataJdbc.queryForObject("""
-                SELECT COUNT(*)
-                FROM t_import_job j
-                JOIN t_import_source_system s ON s.tenant_id=j.tenant_id AND s.id=j.source_system_id
-                JOIN t_document_link l ON l.tenant_id=j.tenant_id AND l.document_id=j.document_id
-                    AND l.target_type='IMPORT_JOB' AND l.target_id=j.id AND l.deleted_flag=0
-                JOIN t_document d ON d.tenant_id=j.tenant_id AND d.id=j.document_id AND d.deleted_flag=0
-                JOIN t_document_version v ON v.tenant_id=j.tenant_id AND v.document_id=j.document_id
-                    AND v.id=j.document_version_id AND v.deleted_flag=0
-                WHERE j.tenant_id=? AND j.id=? AND j.document_id=? AND j.document_version_id=?
-                  AND j.document_version_no=? AND j.document_sha256=UNHEX(?)
-                  AND s.status='ACTIVE' AND s.version_no=j.source_version
-                  AND d.legal_entity_id=? AND d.legal_hold_flag=0
-                  AND (d.retention_until IS NULL OR d.retention_until>=CURRENT_DATE())
-                  AND v.scan_status='CLEAN' AND v.storage_key=? AND LOWER(v.sha256)=LOWER(?)
-                """, Integer.class, tenantId, jobId, documentId, documentVersionId, versionNo,
-                expectedSha256, Long.toString(context.legalEntityId()), storageKey, expectedSha256);
-        if (matches == null || matches != 1) throw BusinessException.of(403, "error.forbidden");
-    }
 
     public void assertDownloadAllowed(String storedName) {
         assertDownloadAllowed(storedName, null, null);

@@ -105,7 +105,6 @@ class OrganizationLegalEntityServiceH2Test {
         }
         assertThat(legalEntityOf("m_cost_center", costCenter.getId())).isEqualTo(1L);
         assertThat(epoch(root.getId())).isEqualTo(epochBefore);
-        assertThat(legalEntityContextService.administratorLegalEntityCount()).as("取込の開放の条件").isEqualTo(1);
         Map<String, Object> audit = jdbc.queryForMap("SELECT username, method, before_state, after_state, human_user_id "
                 + "FROM t_audit_log WHERE application_code = 'ORGANIZATION_LEGAL_ENTITY_ASSIGNED'");
         assertThat(audit.get("username")).isEqualTo("admin");

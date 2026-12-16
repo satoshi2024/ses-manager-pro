@@ -60,6 +60,8 @@ spring:
         - classpath:sql/schema-accounting-integration-h2.sql
         # 電子インボイスの送受信は撤去したが、表と既存の行は残す（文書の閲覧範囲・法人の利用状況の SQL が参照する）
         - classpath:sql/schema-jp-pint-h2.sql
+        # 公開 API（NF-05）は撤去したが、m_api_client の表は残す（法人の利用状況の SQL が参照する）
+        - classpath:sql/schema-integration-hub-api-client-h2.sql
         - classpath:sql/schema-ai-feedback-h2.sql
         - classpath:sql/schema-optimistic-lock-core-h2.sql
         - classpath:sql/schema-pwa-selfservice-h2.sql
@@ -71,6 +73,7 @@ spring:
         - classpath:sql/schema-asset-account-license-lifecycle-h2.sql
         - classpath:sql/schema-service-desk-h2.sql
         - classpath:sql/schema-nf02-nf03-tenant-ownership-h2.sql
+        # 取込センターは撤去したが、取込の表と既存の行は残す（MySQL の表と揃える）
         - classpath:sql/schema-import-center-f1a-h2.sql
         # V186: 初回ログイン時のパスワード変更要求（sys_user.password_change_required）
         - classpath:sql/schema-sys-user-password-change-h2.sql
@@ -84,8 +87,6 @@ spring:
         - classpath:sql/schema-privacy-f1-h2.sql
         - classpath:sql/schema-privacy-permission-h2.sql
         # V192: 外部API監査の保存期限（retention_expires_at・UTC化・purge索引）
-        # V193: NF-06 取込センター画面のmenuと import.metadata.manage（管理者専用groupの明示許可・他groupのdeny）
-        - classpath:sql/schema-import-center-menu-permission-h2.sql
         # V194: NF08 B2c-1 durable claim列・費用ledger 2表・監査の存在照会索引（t_ai_recommendation_run と t_audit_log の作成より後）
         - classpath:sql/schema-nf08-dispatch-claim-h2.sql
         # V195: NF01 B0 二者確認coordinatorの7表（triggerは置かず、不変6表の更新・削除はmapperで拒否する。V189相当の一意keyより後）
@@ -169,10 +170,6 @@ app:
     token-secret: test-batch-token-hmac-secret
   pwa:
     context-secret: test-pwa-context-hmac-secret
-  # NF-06 preview・error exportの行参照（鍵付きHMAC）。test専用の値（Base64で42 byte）
-  import-center:
-    row-reference:
-      hmac-key: dGVzdC1vbmx5LW5mMDYtcm93LXJlZmVyZW5jZS1obWFjLWtleS0wMDAx
   security:
     webhook:
       allow-loopback: true
@@ -210,8 +207,6 @@ app:
     nf03-certification-pii:
       enabled: true
     nf04:
-      enabled: true
-    nf06:
       enabled: true
     nf10:
       enabled: true
