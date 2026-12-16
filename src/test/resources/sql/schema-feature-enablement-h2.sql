@@ -1,7 +1,7 @@
 -- 機能の開放の4表（V203・V204・V211 を重ねた結果。FE-A01・ENT-FE-C1・ENT-FE-C4）の H2 変種。
 -- 各 migration は ENGINE・COMMENT・trigger・旧い表の DROP・RENAME と値の移行を含むため H2 では流さず、同じ表・列・型・NULL 可否・主キー・
--- 一意 key・索引・CHECK と、menu の seed を置く（trigger は作らない。追記専用の履歴の更新・削除は AppendOnlyMapper だけが拒否する）。
--- 共有H2（DB_CLOSE_DELAY=-1）は context ごとに schema-locations を再実行するため、表・索引・seed とも IF NOT EXISTS・NOT EXISTS で
+-- 一意 key・索引・CHECK を置く（trigger は作らない）。V223 で画面「機能の開放」を撤去した後も表は残すため、表の定義は残す。
+-- 共有H2（DB_CLOSE_DELAY=-1）は context ごとに schema-locations を再実行するため、表・索引とも IF NOT EXISTS で
 -- 冪等にする。engineer-schema-h2.sql も同じ定義を持つ。重ねた結果との一致は FeatureEnablementSchemaContractTest が固定する。
 CREATE TABLE IF NOT EXISTS t_feature_enablement_generation (
     tenant_id   VARCHAR(100) NOT NULL,
@@ -85,12 +85,4 @@ CREATE TABLE IF NOT EXISTS t_feature_enablement_event (
 CREATE INDEX IF NOT EXISTS idx_fe_event_subject ON t_feature_enablement_event (tenant_id, subject_type, subject_key, id);
 CREATE INDEX IF NOT EXISTS idx_fe_event_time ON t_feature_enablement_event (tenant_id, occurred_at);
 
-INSERT INTO m_menu (menu_key, menu_name, path_prefix, api_prefix, sort_order)
-SELECT 'feature-enablement', '機能の開放', '/feature-enablement', '/api/feature-enablement', 263
-WHERE NOT EXISTS (SELECT 1 FROM m_menu WHERE menu_key = 'feature-enablement');
-
-INSERT INTO t_role_menu (role, menu_id)
-SELECT '管理者', m.id
-FROM m_menu m
-WHERE m.menu_key = 'feature-enablement'
-  AND NOT EXISTS (SELECT 1 FROM t_role_menu r WHERE r.role = '管理者' AND r.menu_id = m.id);
+-- V203 の menu `feature-enablement` の seed は置かない（V223 で画面「機能の開放」を撤去し、menu と付与の行を消す）。

@@ -1,17 +1,14 @@
 package com.ses.config.feature;
 
 import lombok.Data;
-import lombok.EqualsAndHashCode;
-import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
  * 段階公開する機能の機能スイッチ（app.features.*）。
  *
- * <p>既定は全てOFF。この値が開閉に効くのは property の源（dev・test。{@code app.feature-enablement.source=properties}）
- * だけで、{@code FEATURE_NF01_ENABLED} 等の環境変数で1機能ずつONにする。本番（DB の源）は画面「機能の開放」で開閉し、
- * これらの環境変数が配備の設定にあると起動を中止する（{@code FeatureEnablementProductionValidator}）。
+ * <p>既定は全てON（2026-12-15 の利用者決定。画面「機能の開放」を撤去した時に、それまで画面で開閉していた機能を全て開いた）。
+ * 全ての profile（prod を含む）でこの値が開閉の正本で、{@code FEATURE_NF01_ENABLED=false} 等の環境変数で1機能ずつOFFにする。
  * 値は起動時に一度だけ読み込むため、切替にはアプリの再起動が必要である。
  * 真偽値として解釈できない値（例: {@code ture}）はbind時に失敗し、アプリは起動しない（OFFへは倒さない）。
  * 子スイッチ（{@code nf03-certification-pii} 等）は設定値であり、実効値は親との論理積で
@@ -26,11 +23,8 @@ public class FeatureSwitchProperties {
     /** NF-01 ライフサイクル管理・退社ゲート。 */
     private Toggle nf01 = new Toggle();
 
-    /**
-     * NF-01の子: 二者確認の提出・確認（{@code app.features.nf01-dual-confirmation.enabled}）。
-     * 旧い Privacy 署名の記録 {@code app.features.nf01-dual-confirmation.privacy-sign-off-ref} も持つ（今は使わない）。
-     */
-    private DualConfirmationToggle nf01DualConfirmation = new DualConfirmationToggle();
+    /** NF-01の子: 二者確認の提出・確認（{@code app.features.nf01-dual-confirmation.enabled}）。 */
+    private Toggle nf01DualConfirmation = new Toggle();
 
     /** NF-03 資格・学習・スキルギャップ。 */
     private Toggle nf03 = new Toggle();
@@ -48,14 +42,14 @@ public class FeatureSwitchProperties {
      * NF-07 の設定値（{@code privacy.*}。保持・保全は {@code privacy.retention}）。
      * {@code app.features.*} としてはbindしない（getter/setterを持たせず、
      * 別名を作らない）。Spring contextでは同じ {@link com.ses.privacy.production.PrivacyFeatureProperties} beanを
-     * {@link #usePrivacyFeatureProperties} で受け取る。Spring管理外で {@code new} した場合は既定OFFの値を持つ。
+     * {@link #usePrivacyFeatureProperties} で受け取る。Spring管理外で {@code new} した場合は既定ONの値を持つ。
      */
     @lombok.Getter(lombok.AccessLevel.NONE)
     @lombok.Setter(lombok.AccessLevel.NONE)
     private com.ses.privacy.production.PrivacyFeatureProperties privacy =
             new com.ses.privacy.production.PrivacyFeatureProperties();
 
-    /** NF-07 の設定値の正本（{@code privacy.*} のbind結果）を受け取る。null は既定OFFとして扱う。 */
+    /** NF-07 の設定値の正本（{@code privacy.*} のbind結果）を受け取る。null は既定の値（ON）として扱う。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void usePrivacyFeatureProperties(com.ses.privacy.production.PrivacyFeatureProperties privacyProperties) {
         this.privacy = privacyProperties == null
@@ -80,19 +74,7 @@ public class FeatureSwitchProperties {
 
     @Data
     public static class Toggle {
-        /** 既定OFF。明示的にtrueを設定した機能だけを公開する。 */
-        private boolean enabled = false;
-    }
-
-    /**
-     * 二者確認の子スイッチ。{@code privacySignOffRef} は旧い Privacy 署名の参照で、条件に使わない（2026-11-29 の D-12）。prod で設定すると
-     * 起動しない規則（{@code FeatureEnablementProductionValidator}。FE-B01）を保つために key だけを残す。
-     */
-    @Data
-    @EqualsAndHashCode(callSuper = true)
-    @ToString(callSuper = true)
-    public static class DualConfirmationToggle extends Toggle {
-        /** 旧い Privacy 署名の参照（使わない）。 */
-        private String privacySignOffRef;
+        /** 既定ON。明示的にfalseを設定した機能だけを閉じる。 */
+        private boolean enabled = true;
     }
 }

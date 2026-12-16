@@ -39,8 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 class SchedulerLockProxyInvocationTest {
 
     private static final String[] LOCK_NAMES = {
-            "certificationExpiryNotificationDaily",
-            "featureEnablementEvaluation", "featureEnablementDayStart"};
+            "certificationExpiryNotificationDaily"};
 
     @Autowired
     private ApplicationContext context;
@@ -49,12 +48,7 @@ class SchedulerLockProxyInvocationTest {
 
     static Stream<Arguments> schedulers() {
         return Stream.of(
-                Arguments.of(CertificationExpiryNotificationScheduler.class, "dispatchToday", LOCK_NAMES[0]),
-                // FE-A06・A07: 機能の開放の定期の評価・日の始まり（test profile の源は properties のため何も書かない）
-                Arguments.of(com.ses.featureenablement.evaluation.FeatureEnablementConditionScheduler.class, "evaluateAll",
-                        LOCK_NAMES[1]),
-                Arguments.of(com.ses.featureenablement.evaluation.FeatureEnablementConditionScheduler.class,
-                        "evaluateAtBusinessDayStart", LOCK_NAMES[2]));
+                Arguments.of(CertificationExpiryNotificationScheduler.class, "dispatchToday", LOCK_NAMES[0]));
     }
 
     @ParameterizedTest

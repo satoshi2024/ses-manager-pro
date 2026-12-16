@@ -318,8 +318,6 @@ class QaFixesUiContractTest {
 
         // 新規ルートもサイドバーでアクティブ化されること
         assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/copilot/chat"))).isEqualTo("/copilot");
-        assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/feature-enablement")))
-                .isEqualTo("/feature-enablement");
         assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/security/settings"))).isEqualTo("/security");
     }
 

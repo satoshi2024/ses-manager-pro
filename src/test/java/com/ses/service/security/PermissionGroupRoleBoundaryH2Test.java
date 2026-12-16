@@ -79,7 +79,7 @@ class PermissionGroupRoleBoundaryH2Test {
                 "identity-provider.*", "identity-provider.view", "system-config.*", "system-config.update",
                 "file-quarantine.*", "file-quarantine.view", "organization.legal-entity.*",
                 "organization.legal-entity.assign", "import.metadata.manage", "import.*", "privacy.*", "privacy.dsar.view",
-                "USER.*", "feature-enablement.*", "work-calendar.create", "audit.security.view", "file.scan.retry", "mfa.reset")) {
+                "USER.*", "work-calendar.create", "audit.security.view", "file.scan.retry", "mfa.reset")) {
             action(custom, action, 0);
             refused(() -> service.replaceAssignments(target, Set.of(3L, custom), authentication));
             refused(() -> service.replaceAssignments(target, Set.of(3L, custom), Set.of(3L), authentication));

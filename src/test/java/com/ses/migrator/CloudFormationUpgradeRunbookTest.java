@@ -15,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -359,10 +358,10 @@ class CloudFormationUpgradeRunbookTest {
                 "\"command\":[\"uploads\",\"verify\"",
                 "`DesiredCount` だけを `1` にして更新します",
                 "### 11.12 利用者を入れる");
-        // 止める時は、定期の処理を止め、利用者を入れない。開いている機能は閉じない（閉じると開き直しが要る）
+        // 止める時は、定期の処理を止め、利用者を入れない。外部システムとの連携の parameter は変えない
         String stop = section(text, "## 5.");
-        assertThat(stop).contains("`ClientCidr` を作業する端末の address（/32）", "`ClientCidr2`・`ClientCidr3` を空", "`FeatureEnablementAllowed` と",
-                "は変えない", "`EnableDatabaseAdminTask` が `false`");
+        assertThat(stop).contains("`ClientCidr` を作業する端末の address（/32）", "`ClientCidr2`・`ClientCidr3` を空",
+                "外部システムとの連携の parameter は変えない", "`EnableDatabaseAdminTask` が `false`");
         // 記録を終えるまで更新しない（file の backup は job を始めれば足り、終わるのは 8 章の前）。DB の更新と file の backup が済むまで app を
         // 起動しない。2 つの決まりが食い違わない
         String record = flat(section(text, "## 6."));
@@ -400,7 +399,7 @@ class CloudFormationUpgradeRunbookTest {
         // 6 章で取りやめた時（app を止めた後・stack と DB を変える前）の行き先
         String decide = section(text, "### 11.1");
         assertThat(decide).containsSubsequence("| 4 章で、", "| 6 章で取りやめた（5 章で app を止めた後。6.2 の `verify` が直せない、snapshot か file の backup を取れない） | 30-app も DB も変わっていない。DB は戻さない。",
-                "それ以外は 11.11・11.12 を行う（5 章の 2 で閉じた機能も、11.12 の 2 で開き直す） |", "| 7.1・7.2 の更新を中止した");
+                "それ以外は 11.11・11.12 を行う |", "| 7.1・7.2 の更新を中止した");
         for (String abort : List.of("## 6.", "### 6.2", "### 6.3")) {
             assertThat(section(text, abort)).as(abort).contains("11.1 の表の「6 章で取りやめた」の行に従います");
         }
@@ -417,15 +416,15 @@ class CloudFormationUpgradeRunbookTest {
         assertThat(section(text, "### 11.4")).contains("aws cloudformation describe-change-set --stack-name <30-app の名前> --change-set-name <変更セットの名前> --query Parameters",
                 "<30-app の名前>.parameters.json", "B54", "`CannotPullContainerError`");
         // 利用者を入れた後に戻す時（14.3）は、戻す手順書の 4 章の 3 で変えた値を、11.4 で 6.1 の値に戻さない
-        List<String> restoreStop = List.of("`SchedulerEnabled`", "`FeatureEnablementAllowed`", "`ClientCidr`", "`ClientCidr2`", "`ClientCidr3`");
+        List<String> restoreStop = List.of("`SchedulerEnabled`", "`ClientCidr`", "`ClientCidr2`", "`ClientCidr3`");
         assertThat(flat(section(text, "### 14.3"))).contains("11.4 の 2・3 の「6.1 で保存した値」は、次のとおりに読み替えます。" + String.join("・", restoreStop)
                         + " は、戻す手順書の 4 章の 3 で変えた今の値のままにします",
                 "11.4 の 3 の `diff` には、これらの行だけが出ます", "旧い template に無い parameter（新しい版で増えた物）は、30-app に無いので戻しません");
         String restoreStopSection = section(Files.readString(RESTORE, StandardCharsets.UTF_8), "## 4.");
-        assertThat(restoreStopSection).contains("`SchedulerEnabled` を `false`", "`FeatureEnablementAllowed` を `false`", "`ClientCidr` を作業する端末の address（/32）",
+        assertThat(restoreStopSection).contains("`SchedulerEnabled` を `false`", "`ClientCidr` を作業する端末の address（/32）",
                 "`ClientCidr2`・`ClientCidr3` を空");
-        assertThat(section(Files.readString(RESTORE, StandardCharsets.UTF_8), "### 3.2")).contains("30-app の " + String.join("・", restoreStop.subList(2, 5)) + "・"
-                + String.join("・", restoreStop.subList(0, 2)) + " の今の値");
+        assertThat(section(Files.readString(RESTORE, StandardCharsets.UTF_8), "### 3.2")).contains("30-app の " + String.join("・", restoreStop.subList(1, 4)) + "・"
+                + restoreStop.get(0) + " の今の値");
         assertThat(section(text, "### 6.1")).contains("get-stack-policy --stack-name \"$s\"", "describe-stacks --stack-name \"$s\" --query 'Stacks[0].Parameters'",
                 "endswith(\"ImageDigest\")");
     }
@@ -503,26 +502,22 @@ class CloudFormationUpgradeRunbookTest {
     }
 
     /**
-     * 版上げの間は、外へ出る物を作らない。定期の処理を止め、外部システムからの受信は閉じる。外部システムへの送信は閉じない（閉じると、送る前の
-     * event が、開き直した後の特別な送り直しを待つ物に移される）。
+     * 版上げの間は、外へ出る物を作らない。定期の処理を止め、外部システムの担当者には止める間を知らせる。外部システムへの送信は、定期の処理を
+     * 止めている間は送られない。
      */
     @Test
-    void 版上げの間は定期の処理を止め外部システムへの送信は閉じない() throws IOException {
-        Properties messages = new Properties();
-        try (var reader = Files.newBufferedReader(Path.of("src", "main", "resources", "messages.properties"), StandardCharsets.UTF_8)) {
-            messages.load(reader);
-        }
+    void 版上げの間は定期の処理を止め外部システムに止める間を知らせる() throws IOException {
         String inbound = "外部システムからの参照・受信";
         String outbound = "外部システムへの送信";
         String stop = section(text(), "## 5.");
-        assertThat(stop).contains("「" + inbound + "」を\n   閉じます", "**「" + outbound + "」は閉じません。**");
+        assertThat(stop).contains("外部システムの担当者に、止める間を知らせます", "外部システムへの送信は、定期の処理を止めている間は送られません");
         String sources = mainSources();
         assertThat(sources).contains("class ManagementReportScheduler", "class AccountingIntegrationWorker");
         String sends = section(text(), "### 14.1");
         assertThat(sends).contains("| 通知の外への転送（社内の chat。", "| mail（請求書の送付・提案の mail など） |", "| 定期の管理の報告（使う時） |",
                 "| " + outbound + "（使う時） |", "| " + inbound + "（使う時） |", "| freee（使う時） |");
-        assertThat(section(text(), "### 11.12")).contains("「" + inbound + "」を閉じた時は", "README の 7.6 の");
-        assertThat(section(text(), "## 10.")).contains("「" + inbound + "」を閉じた時は", "README の 7.6 の");
+        assertThat(section(text(), "### 11.12")).contains("外部システムの担当者に知らせてから、README の 7.6 の");
+        assertThat(section(text(), "## 10.")).contains("外部システムの担当者に知らせてから、README の 7.6 の");
         // 画面の操作で作られた通知は、定期の処理を待たずに、その操作の直後に送られる（9 章で書き込みの操作をした時だけ関係する）
         assertThat(sources).contains("Runnable dispatch = () -> notificationOutboxService.dispatchOne(dispatchOutboxId);", "public void afterCommit() {");
         assertThat(sends).contains("ただし、画面の操作で作られた通知は、その操作の直後に送られる（9 章で登録などの操作をした時だけ）",
@@ -534,15 +529,14 @@ class CloudFormationUpgradeRunbookTest {
     void 確かめるlogの語はappが実際に出す物() throws IOException {
         String sources = mainSources();
         String text = text();
-        for (String marker : List.of("API操作監査", "FEATURE_ENABLEMENT_EVENT", "errorCode=FEATURE_AUTO_CLOSE_PENDING", "[schema guard]",
+        for (String marker : List.of("API操作監査", "[schema guard]",
                 "[privacy-journal] Journal の起動時検査に適合しました（hold の効力・開放の条件とも）", "[privacy-hold] 判断を保留します（gateはUNAVAILABLEのまま）")) {
             assertThat(text).as(marker).contains(marker);
             assertThat(sources.contains(marker.replaceFirst("^errorCode=", ""))).as(marker).isTrue();
         }
         assertThat(sources.contains("API操作監査: user={} method={} uri={} status={} ")).isTrue();
-        assertThat(sources.contains("FEATURE_ENABLEMENT_EVENT tenant={} subjectType={} subjectKey={} subjectId={} eventType={} from={} to={} ")).isTrue();
-        assertThat(sources.contains("\"AUTO_CLOSED\"")).isTrue();
-        assertThat(text).contains("`eventType=AUTO_CLOSED`", "`subjectKey=`", "@message like /status=2\\d\\d /",
+        assertThat(text).doesNotContain("FEATURE_ENABLEMENT_EVENT", "FEATURE_AUTO_CLOSE_PENDING", "FeatureEnablementAllowed", "画面「機能の開放」");
+        assertThat(text).contains("@message like /status=2\\d\\d /",
                 "@message like /uri=\\/api\\/privacy\\/\\S+ status=2\\d\\d /");
     }
 

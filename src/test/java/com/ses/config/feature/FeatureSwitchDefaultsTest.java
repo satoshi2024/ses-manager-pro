@@ -30,18 +30,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FeatureSwitchDefaultsTest {
 
     @Test
-    void 新規インスタンスは全機能OFFでありOFF一覧に全機能が並ぶ() {
+    void 新規インスタンスは全機能ONでありOFF一覧は空である() {
         FeatureSwitches switches = new FeatureSwitches(new FeatureSwitchProperties());
 
         for (Feature feature : Feature.values()) {
-            assertThat(switches.isEnabled(feature)).as(feature.name()).isFalse();
+            assertThat(switches.isEnabled(feature)).as(feature.name()).isTrue();
         }
-        assertThat(switches.disabledKeys()).containsExactly("nf01", "nf01-dual-confirmation",
-                "nf03", "nf03-certification-pii", "nf04",
-                "nf07-retention", "nf10");
-        assertThat(switches.describe()).isEqualTo("NF01=OFF, NF01_DUAL_CONFIRMATION=OFF, "
-                + "NF03=OFF, NF03_CERTIFICATION_PII=OFF, NF04=OFF, "
-                + "NF07_RETENTION=OFF, NF10=OFF");
+        assertThat(switches.disabledKeys()).isEmpty();
+        assertThat(switches.describe()).isEqualTo("NF01=ON, NF01_DUAL_CONFIRMATION=ON, "
+                + "NF03=ON, NF03_CERTIFICATION_PII=ON, NF04=ON, "
+                + "NF07_RETENTION=ON, NF10=ON");
     }
 
     @Test
@@ -61,6 +59,8 @@ class FeatureSwitchDefaultsTest {
     @Test
     void 子スイッチの実効値は親との論理積で親がOFFなら子の設定値に関係なくOFF() {
         FeatureSwitchProperties properties = new FeatureSwitchProperties();
+        properties.getNf03().setEnabled(false);
+        properties.getNf01().setEnabled(false);
         properties.getNf03CertificationPii().setEnabled(true);
         properties.getNf01DualConfirmation().setEnabled(true);
         FeatureSwitches childOnly = new FeatureSwitches(properties);
@@ -106,23 +106,24 @@ class FeatureSwitchDefaultsTest {
     }
 
     @Test
-    void applicationYmlの既定値は全機能OFF() throws IOException {
+    void applicationYmlの既定値は全機能ON() throws IOException {
         FeatureSwitches switches = bind(Map.of(), "application.yml");
 
         for (Feature feature : Feature.values()) {
-            assertThat(switches.isEnabled(feature)).as(feature.propertyName()).isFalse();
+            assertThat(switches.isEnabled(feature)).as(feature.propertyName()).isTrue();
         }
     }
 
     @Test
-    void prodプロファイルの設定はDBの源で機能スイッチと承認値のplaceholderを持たない() throws IOException {
+    void prodプロファイルの設定は機能スイッチを上書きせずapplication_ymlの既定の全てONを使う() throws IOException {
         FeatureSwitches switches = bind(Map.of(), "application.yml", "application-prod.yml");
         for (Feature feature : Feature.values()) {
-            assertThat(switches.isEnabled(feature)).as(feature.propertyName()).isFalse();
+            assertThat(switches.isEnabled(feature)).as(feature.propertyName()).isTrue();
         }
         String prodYml = new ClassPathResource("application-prod.yml").getContentAsString(
                 java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(prodYml).contains("source: database").contains("allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}");
+        // 画面「機能の開放」（DB の源）は撤去した。prod も application.yml の設定の値だけで開閉する
+        assertThat(prodYml).doesNotContain("feature-enablement:", "source: database", "FEATURE_ENABLEMENT_ALLOWED");
         assertThat(prodYml).doesNotContain("${FEATURE_NF", "${PRIVACY_RETENTION_ENABLED", "${PRIVACY_DSAR_ENABLED",
                 "${PRIVACY_APPROVAL_", "${PRIVACY_DSAR_DUE_DAYS", "${PRIVACY_DSAR_PACKAGE_MAX_AGE", "${PRIVACY_DSAR_IDENTITY_RULE_REF",
                 "${IMPORT_ADMISSION_", "${INTEGRATION_HUB_PUBLIC_API_ENABLED",
@@ -131,44 +132,41 @@ class FeatureSwitchDefaultsTest {
                 "${INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST");
     }
 
-    // FE-E02（design §10・FE-RQ-006・016）: prod では全 13 件の開放単位を画面「機能の開放」で開閉し、旧い機能スイッチの環境変数・
-    // 設定キーは値に依らず起動時に拒否する。その検査は FeatureEnablementLegacySettingTest（全 13 件の環境変数と設定キー）と
-    // FeatureEnablementProductionValidatorTest が確かめる。以下の case は dev・test の property の源（application.yml）の挙動で、
-    // prod の挙動ではない（prod はこれらの変数で起動を中止する）。
+    // 全ての profile（prod を含む）で application.yml の設定の値が開閉の正本である。既定は全て ON で、
+    // 環境変数を false にした機能（と、その子）だけが閉じる。
 
     @ParameterizedTest
     @EnumSource(Feature.class)
-    void propertyの源では環境変数を指定した機能だけがONになる(Feature target) throws IOException {
-        // dev 等の property の源（application.yml）では、子スイッチは親の環境変数も必要（親子の論理積）。
-        Set<Feature> lineage = FeatureSwitchTestSupport.lineage(target);
+    void 環境変数をfalseにした機能とその子だけがOFFになる(Feature target) throws IOException {
+        // 親を閉じると、子の設定値に関係なく子も閉じる（親子の論理積）。
         Map<String, Object> environment = new HashMap<>();
-        for (Feature feature : lineage) {
-            environment.put(feature.environmentVariable(), "true");
-        }
+        environment.put(target.environmentVariable(), "false");
         FeatureSwitches switches = bind(environment, "application.yml");
 
         for (Feature feature : Feature.values()) {
             assertThat(switches.isEnabled(feature))
                     .as("%s のとき %s", environment.keySet(), feature.name())
-                    .isEqualTo(lineage.contains(feature));
+                    .isEqualTo(!FeatureSwitchTestSupport.lineage(feature).contains(target));
         }
     }
 
     @ParameterizedTest
     @EnumSource(value = Feature.class, names = {"NF01_DUAL_CONFIRMATION", "NF03_CERTIFICATION_PII"})
-    void propertyの源で子スイッチの環境変数だけを指定しても親がOFFなら何もONにならない(Feature child) throws IOException {
-        FeatureSwitches switches = bind(Map.of(child.environmentVariable(), "true"), "application.yml");
-
-        for (Feature feature : Feature.values()) {
-            assertThat(switches.isEnabled(feature)).as(feature.name()).isFalse();
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = Feature.class, names = {"NF01_DUAL_CONFIRMATION", "NF03_CERTIFICATION_PII"})
-    void propertyの源で親だけONにしても子スイッチは既定OFFのまま(Feature child) throws IOException {
+    void 親の環境変数をfalseにすると子の環境変数がtrueでも子はOFFになる(Feature child) throws IOException {
         Feature parent = child.parent().orElseThrow();
-        FeatureSwitches switches = bind(Map.of(parent.environmentVariable(), "true"), "application.yml");
+        FeatureSwitches switches = bind(Map.of(parent.environmentVariable(), "false",
+                child.environmentVariable(), "true"), "application.yml");
+
+        assertThat(switches.isEnabled(parent)).isFalse();
+        assertThat(switches.isEnabled(child)).isFalse();
+        assertThat(switches.disabledKeys()).contains(parent.key(), child.key());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Feature.class, names = {"NF01_DUAL_CONFIRMATION", "NF03_CERTIFICATION_PII"})
+    void 子の環境変数だけをfalseにすると親はONのまま子だけOFFになる(Feature child) throws IOException {
+        Feature parent = child.parent().orElseThrow();
+        FeatureSwitches switches = bind(Map.of(child.environmentVariable(), "false"), "application.yml");
 
         assertThat(switches.isEnabled(parent)).isTrue();
         assertThat(switches.isEnabled(child)).isFalse();
@@ -224,46 +222,47 @@ class FeatureSwitchDefaultsTest {
     }
 
     /**
-     * 以下の4件は property の源（dev・test。{@code application.yml} だけ）の bind の挙動を確かめる。prod の設定
-     * （{@code application-prod.yml}）は重ねない: prod は DB の源で property の開閉の値を読まず、ここで使う旧い変数
-     * （{@code PRIVACY_RETENTION_ENABLED}・{@code app.features.*} 等）が配備の設定に有れば起動を中止する
-     * （{@code FeatureEnablementLegacySettingTest}。以前は prod の設定を重ねて「効く」ことを確かめており、prod に無い挙動を固定していた。
-     * 独立再確認 fe-e-code P3-4）。
+     * NF07 は {@code privacy.retention.enabled}（{@code PRIVACY_RETENTION_ENABLED}）だけで開閉し、{@code app.features.*} の別名は効かない。
      */
     @Test
-    void propertyの源ではNF07はprivacy設定の値をそのまま使いapp_featuresの別名ではONにならない() throws IOException {
-        FeatureSwitches alias = bind(Map.of("app.features.nf07-retention.enabled", "true",
-                        "FEATURE_NF07_RETENTION_ENABLED", "true"),
+    void NF07はprivacy設定の値をそのまま使いapp_featuresの別名では閉じない() throws IOException {
+        FeatureSwitches alias = bind(Map.of("app.features.nf07-retention.enabled", "false",
+                        "FEATURE_NF07_RETENTION_ENABLED", "false"),
                 "application.yml");
-        assertThat(alias.isEnabled(Feature.NF07_RETENTION)).isFalse();
+        assertThat(alias.isEnabled(Feature.NF07_RETENTION)).isTrue();
 
-        FeatureSwitches byProperty = bind(Map.of(Feature.NF07_RETENTION.propertyName(), "true"),
+        FeatureSwitches byProperty = bind(Map.of(Feature.NF07_RETENTION.propertyName(), "false"),
                 "application.yml");
-        assertThat(byProperty.isEnabled(Feature.NF07_RETENTION)).isTrue();
+        assertThat(byProperty.isEnabled(Feature.NF07_RETENTION)).isFalse();
 
-        // 本人請求（DSAR）は撤去した。旧い privacy.dsar.enabled を与えても、どの機能もONにならない。
-        FeatureSwitches dsarOnly = bind(Map.of("PRIVACY_DSAR_ENABLED", "true"),
+        FeatureSwitches byEnvironment = bind(Map.of(Feature.NF07_RETENTION.environmentVariable(), "false"),
+                "application.yml");
+        assertThat(byEnvironment.isEnabled(Feature.NF07_RETENTION)).isFalse();
+
+        // 本人請求（DSAR）は撤去した。旧い privacy.dsar.enabled を与えても、どの機能も閉じない。
+        FeatureSwitches dsarOnly = bind(Map.of("PRIVACY_DSAR_ENABLED", "false"),
                 "application.yml");
         for (Feature feature : Feature.values()) {
-            assertThat(dsarOnly.isEnabled(feature)).as(feature.name()).isFalse();
+            assertThat(dsarOnly.isEnabled(feature)).as(feature.name()).isTrue();
         }
     }
 
     @Test
-    void propertyの源では真偽値として解釈できないprivacyの環境変数もbind失敗で起動を止める() {
+    void 真偽値として解釈できないprivacyの環境変数もbind失敗で起動を止める() {
         assertThatThrownBy(() -> bind(Map.of(Feature.NF07_RETENTION.environmentVariable(), "ture"),
                 "application.yml"))
                 .isInstanceOf(BindException.class);
     }
 
     @Test
-    void propertyの源では設定キーでbindした子スイッチの値は環境変数を使わない形式でも反映される() throws IOException {
+    void 設定キーでbindした子スイッチの値は環境変数を使わない形式でも反映される() throws IOException {
         FeatureSwitches switches = bind(Map.of(
                         Feature.NF03.propertyName(), "true",
-                        Feature.NF03_CERTIFICATION_PII.propertyName(), "true"),
+                        Feature.NF03_CERTIFICATION_PII.propertyName(), "false"),
                 "application.yml");
 
-        assertThat(switches.isEnabled(Feature.NF03_CERTIFICATION_PII)).isTrue();
+        assertThat(switches.isEnabled(Feature.NF03)).isTrue();
+        assertThat(switches.isEnabled(Feature.NF03_CERTIFICATION_PII)).isFalse();
     }
 
     /**

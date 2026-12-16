@@ -278,12 +278,6 @@ public class SecurityConfig {
                     // portal-admin menuは営業にも付与されるため、紐付けの参照・登録・解除だけを管理者へ静的に限定する。
                     "/api/portal-admin/users/*/engineer-links",
                     "/api/portal-admin/engineer-links/**",
-                    // 機能の開放（feature-enablement-console FE-RQ-012）は画面・API とも管理者だけ。行為者の細かな規則
-                    // （OIDC＋IdP の MFA の保証・break-glass・bootstrap の session の拒否）は service 層の FeatureEnablementActorPolicy が判定する。
-                    "/feature-enablement",
-                    "/feature-enablement/**",
-                    "/api/feature-enablement",
-                    "/api/feature-enablement/**",
                     // 隔離中のファイルの一覧と再検査は管理者だけ（共通の /api/files とは root を分ける）。
                     "/file-quarantine",
                     "/file-quarantine/**",

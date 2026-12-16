@@ -262,7 +262,7 @@ SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE
    AND table_name = 'sys_backup_quiesce_request' AND index_name = 'uk_bq_request_active'
    AND column_name = 'active_slot' AND non_unique = 0;
 
--- @title 機能の開放の表がある
+-- @title 撤去した機能の開放の表が残っている（DROP しない）
 -- @scope always
 -- @expect 4
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 't\_feature\_%';
@@ -290,10 +290,10 @@ SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schem
 -- @expect 0
 SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id LIKE 'FEATURE\_SIGN\_OFF%';
 
--- @title 機能の開放の menu は管理者だけに見える
+-- @title 撤去した機能の開放の menu が無い
 -- @scope fresh
--- @expect 1
-SELECT COUNT(*) FROM m_menu m JOIN t_role_menu r ON r.menu_id = m.id WHERE m.menu_key = 'feature-enablement';
+-- @expect 0
+SELECT COUNT(*) FROM m_menu WHERE menu_key = 'feature-enablement';
 
 -- @title 作業用の procedure が残っていない
 -- @scope always

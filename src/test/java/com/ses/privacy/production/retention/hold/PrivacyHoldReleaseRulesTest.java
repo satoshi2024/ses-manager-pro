@@ -6,9 +6,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.feature.Feature;
-import com.ses.featureenablement.FeatureEnablementTestSnapshots;
-import com.ses.featureenablement.condition.FeatureEvaluationContext;
-import com.ses.featureenablement.condition.FeatureOpeningInformation;
 import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
@@ -73,23 +70,6 @@ class PrivacyHoldReleaseRulesTest {
         assertThat(warnings).extracting(ILoggingEvent::getFormattedMessage).singleElement().satisfies(message -> assertThat(
                 message).contains("errorCode=PRIVACY_HOLD_UNKNOWN_STARTER_ACCEPTED").doesNotContain("ACCEPT ")
                 .doesNotContain("=ACCEPT"));
-    }
-
-    @Test
-    void 保存期間を開く確認画面は開始者が不明の解除を認める設定を出し既定なら出さない() {
-        assertThat(information(Feature.NF07_RETENTION, "ACCEPT")).contains("unknownStarterAccepted");
-        assertThat(information(Feature.NF07_RETENTION, "REJECT")).doesNotContain("unknownStarterAccepted");
-    }
-
-    private static List<String> information(Feature feature, String unknownStarter) {
-        PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
-                new PrivacyFeatureProperties(), new OidcSecurityProperties(), mock(PermissionGroupMapper.class),
-                mock(UserPermissionGroupMapper.class), mock(IdentityProviderMapper.class));
-        validator.setHoldDecisions(decisions("prod", "REQUIRED", unknownStarter));
-        return validator.openingInformation(feature, new FeatureEvaluationContext("default", LocalDate.of(2026, 11, 28),
-                        Clock.fixed(NOW, ZoneOffset.UTC), FeatureEnablementTestSnapshots.builder(NOW).build(),
-                        FeatureEvaluationContext.Purpose.OPEN, EnumSet.of(feature), false))
-                .stream().map(FeatureOpeningInformation::key).toList();
     }
 
     private static PrivacyHoldDecisions decisions(String profile, String starterSeparation, String unknownStarter) {

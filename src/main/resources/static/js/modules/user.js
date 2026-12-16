@@ -427,7 +427,7 @@ const ROLE_MENU_LABEL_KEYS = {
     'dashboard': 'menu.dashboard', 'digital-invoice': 'menu.digitalInvoice',
     'document-archive': 'menu.documentArchive', 'email': 'menu.email.template',
     'engineer': 'menu.engineer', 'engineerChangeRequests': 'menu.engineerChangeRequests',
-    'expenseManagement': 'menu.expenseManagement', 'feature-enablement': 'menu.featureEnablement',
+    'expenseManagement': 'menu.expenseManagement',
     'file-quarantine': 'menu.fileQuarantine',
     'invoice': 'menu.invoice',
     'leaveManagement': 'menu.leaveManagement', 'lifecycle': 'menu.lifecycle',

@@ -13,13 +13,13 @@ public interface LifecycleTemplateTaskMapper extends BaseMapper<LifecycleTemplat
 
     /**
      * 証跡種別が許可値一覧（{@code LifecycleTemplateServiceImpl.EVIDENCE_TYPES}）の外にある行の条件（別名 {@code tt}。FS 4.9.5 の
-     * (1)(2)、feature-enablement-console design §8.2。FE-B01）。
+     * (1)(2)。NF01 二者確認の公開前の手動確認に使う）。
      *
      * <p>照合順序（{@code utf8mb4_unicode_ci}）は大文字小文字・全角英字・一部の空白を同一視するため、MySQL の
      * {@code CAST(... AS BINARY)} と同じくバイト列で比べる。{@code BINARY(128)}（{@code VARCHAR(30)} の utf8mb4 は最大 120 byte）は
      * 短い値を 0x00 で埋めるため、末尾に区切りの {@code '|'} を付けてから比べる（末尾の NUL を見落とさない）。同じ SQL が H2 でも
      * 動く（{@code HEX} は H2 に無い）。許可値を変える時は {@code EVIDENCE_TYPES} とここを同じ change で直す
-     * （{@code LifecycleDualConfirmationEnablementConditionsTest} が全ての許可値で0件になることを確かめる）。</p>
+     * （{@code LifecycleDualConfirmationEvidenceTypeMySqlTest} が実 MySQL で確かめる）。</p>
      */
     String EVIDENCE_TYPE_OUTSIDE_ALLOWED = "(tt.evidence_type IS NULL OR CAST(CONCAT(tt.evidence_type, '|') AS BINARY(128)) "
             + "NOT IN (CAST('NONE|' AS BINARY(128)), CAST('COMMENT|' AS BINARY(128)), "

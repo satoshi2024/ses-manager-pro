@@ -17,21 +17,21 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * NF07 の flag（{@code privacy.retention.enabled}・{@code privacy.dsar.enabled}）を直接読むのは開放状態の property の源だけ
- * （feature-enablement-console design §8.5 の 2。FE-AC-009-03。FE-C02）。
+ * NF07 の flag（{@code privacy.retention.enabled}・{@code privacy.dsar.enabled}）を直接読むのは決めた file だけ
+ * （FE-AC-009-03。FE-C02）。
  *
- * <p>prod の開閉は DB の開放状態で決まる。validator・monitor・trust・Journal・policy source が生の flag を読むと、画面で開閉しても
- * それらだけが property の値で動く（以前の5箇所）。開閉は {@code FeatureSwitches}（実効値）か {@code FeatureEnablementStateSource}
- * （開放状態の源。monitor のように {@code FeatureSwitches} の実行時条件そのものは源を直接読む）から読む。</p>
+ * <p>開閉は全ての profile で設定の値（{@code FeatureSwitchProperties}）が決め、他は {@code FeatureSwitches}（実効値）から読む。
+ * 画面「機能の開放」の撤去後、生の flag を読むのは起動時の確認（{@code PrivacyProductionConfigurationValidator}）だけである。
+ * 起動時の確認は設定の値をそのまま見る。</p>
  */
 class PrivacyFeatureFlagReadGuardTest {
 
     private static final Path MAIN = Paths.get("src/main/java");
     /** {@code getRetention().isEnabled()}・{@code getDsar().isEnabled()}（間に空白・改行があってもよい）。 */
     static final Pattern FLAG_READ = Pattern.compile("get(Retention|Dsar)\\(\\)\\s*\\.\\s*isEnabled\\(\\)");
-    /** 読んでよい file（property の源。{@code FeatureSwitchProperties#toggle} の Toggle を読む）。 */
+    /** 読んでよい file（起動時の確認。設定の値をそのまま読む）。 */
     private static final Set<String> ALLOWED = Set.of(
-            "com/ses/featureenablement/state/PropertyFeatureEnablementStateSource.java");
+            "com/ses/privacy/production/PrivacyProductionConfigurationValidator.java");
     /**
      * {@code PrivacyFeatureProperties.Retention}・{@code Dsar} の型で宣言した名前（{@code Retention r = props.getRetention();}）と、
      * {@code var} で {@code getRetention()}・{@code getDsar()} を受けた名前（review rb-fe-c P3-5）。型の単純名は他の class

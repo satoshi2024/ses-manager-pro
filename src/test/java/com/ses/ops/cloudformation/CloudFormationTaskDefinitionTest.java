@@ -85,7 +85,7 @@ class CloudFormationTaskDefinitionTest {
         String[] optional = {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "SmtpPort", "465", "MailFrom", "ses@example.com",
                 "FreeeEnabled", "true", "FreeeClientId", "client-1", "FreeeRedirectUri", "https://ses.example.com/freee/callback",
                 "PrivacyTrustAnchorFile", "/app/privacy-trust/trust.json", "PrivacyTrustMaxDocumentAge", "7d", "QuiesceDisabledTicket", "CHG-1234",
-                "FeatureEnablementAllowed", "false", "ResumeLedgerCopyAlignmentEnabled", "true"};
+                "ResumeLedgerCopyAlignmentEnabled", "true"};
         // IdP の二段階認証の値は OIDC の時だけ書ける
         String[] mfa = {"OidcAcceptedMfaAmr", "mfa,hwk", "OidcAcceptedMfaAcr", "urn:example:acr:2"};
         return List.of(
@@ -340,7 +340,7 @@ class CloudFormationTaskDefinitionTest {
                 expected.putAll(Map.of("SMTP_HOST", "smtp.example.com", "SMTP_PORT", "465", "MAIL_FROM", "ses@example.com", "FREEE_ENABLED", "true",
                         "FREEE_CLIENT_ID", "client-1", "FREEE_REDIRECT_URI", "https://ses.example.com/freee/callback"));
                 expected.putAll(Map.of("PRIVACY_TRUST_KMS_ANCHOR_FILE", "/app/privacy-trust/trust.json", "PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE", "7d",
-                        "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234", "FEATURE_ENABLEMENT_ALLOWED", "false",
+                        "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234",
                         "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "true"));
                 expectedSecrets.addAll(List.of("SMTP_USERNAME", "SMTP_PASSWORD", "FREEE_CLIENT_SECRET", "FREEE_TOKEN_ENCRYPTION_KEY"));
             }
@@ -437,7 +437,8 @@ class CloudFormationTaskDefinitionTest {
     @Test
     void runbookの必須の設定は全てtask_definitionに現れる() throws IOException {
         Map<Integer, String> rows = requiredSettings();
-        assertThat(rows).hasSize(48);
+        // 42（緊急の総スイッチ FEATURE_ENABLEMENT_ALLOWED）は画面「機能の開放」と共に撤去した欠番
+        assertThat(rows).hasSize(47).doesNotContainKey(42);
         for (Scenario scenario : scenarios()) {
             if (!scenario.kind().equals("app")) {
                 continue;
@@ -450,7 +451,7 @@ class CloudFormationTaskDefinitionTest {
             boolean emergencyOpen = !scenario.parameters().getOrDefault("EmergencyAccessTicket", "").isEmpty();
             rows.forEach((number, name) -> {
                 boolean oidcOnly = number >= 6 && number <= 12;
-                if ((number <= 26 || number <= 30 && freee || number == 31 || number == 42 || number == 43) && !(oidcOnly && localLogin)) {
+                if ((number <= 26 || number <= 30 && freee || number == 31 || number == 43) && !(oidcOnly && localLogin)) {
                     assertThat(names).as("%s: %d 番の設定", scenario.file(), number).contains(name.replace("<VERSION>", "V1"));
                 }
                 if (oidcOnly && localLogin) {

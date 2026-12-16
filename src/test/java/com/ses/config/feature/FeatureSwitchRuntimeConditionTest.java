@@ -90,6 +90,10 @@ class FeatureSwitchRuntimeConditionTest {
     private static FeatureSwitches switches(boolean retention, AtomicBoolean satisfied) {
         FeatureSwitchProperties properties = new FeatureSwitchProperties();
         properties.usePrivacyFeatureProperties(privacy(retention));
+        // 既定は ON。条件の無い機能が条件の影響を受けないことを見るため、NF01 は設定で OFF にする
+        // （子の二者確認も OFF にする。親だけ OFF だと、親が OFF のための WARN が別に出る）
+        properties.getNf01().setEnabled(false);
+        properties.getNf01DualConfirmation().setEnabled(false);
         FeatureSwitches switches = new FeatureSwitches(properties);
         switches.setRuntimeConditions(List.of(new FeatureRuntimeCondition() {
             @Override

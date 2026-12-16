@@ -1,16 +1,10 @@
 package com.ses.web;
 
-import com.ses.config.feature.Feature;
-import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
-import com.ses.featureenablement.condition.FeatureConditionCheck;
-import com.ses.featureenablement.condition.FeatureConditionGuide;
-import com.ses.featureenablement.service.FeatureEnablementSettingRules;
 import com.ses.privacy.production.retention.hold.PrivacyHoldDecisions;
 import com.ses.privacy.production.retention.hold.PrivacyHoldGate;
 import com.ses.privacy.production.retention.hold.PrivacyHoldJournal;
 import com.ses.privacy.production.retention.hold.PrivacyHoldTargetType;
 import com.ses.service.lifecycle.LifecycleType;
-import com.ses.service.lifecycle.dual.LifecycleDualConfirmationEnablementConditions;
 import com.ses.service.lifecycle.impl.LifecycleTemplateServiceImpl;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
@@ -67,10 +61,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code SES.i18n.e}（{@code 'enum.' + group + '.' + code}）は {@code EnumMessageTranslationTest} の範囲。</p>
  */
 class ComposedMessageKeyCoverageTest {
-
-    /** 値域が空でよい連結の接頭辞（画面で変える設定の説明・警告。今は変えられる設定が無い）。 */
-    private static final Set<String> EMPTY_SETTING_DOMAINS = Set.of("featureEnablement.settingHelp.",
-            "featureEnablement.settingWiden.", "featureEnablement.settingNarrow.");
 
     private static final Path RESOURCES = Path.of("src/main/resources");
     private static final Path MODULES = RESOURCES.resolve("static/js/modules");
@@ -156,7 +146,7 @@ class ComposedMessageKeyCoverageTest {
         sites.forEach(site -> scanned.add(site.key()));
         assertThat(sites).as("連結箇所を読めていること").hasSizeGreaterThanOrEqualTo(50);
         assertThat(sites.stream().filter(site -> site.via() != null).count())
-                .as("別名関数を経由した連結を読めていること").isGreaterThanOrEqualTo(15);
+                .as("別名関数を経由した連結を読めていること").isGreaterThanOrEqualTo(10);
         assertThat(new TreeSet<>(registry.keySet()))
                 .as("連結箇所の台帳（新しい連結は値域かfallbackの理由を付けて台帳へ足す。消した連結は台帳から外す）")
                 .isEqualTo(scanned);
@@ -181,10 +171,6 @@ class ComposedMessageKeyCoverageTest {
                     problems.add(site.where() + " " + site.prefix()
                             + " は値域が無いのに第2引数のfallbackも無い（keyが欠けるとkey名が画面に出る）");
                 }
-                continue;
-            }
-            if (entry.values().isEmpty() && EMPTY_SETTING_DOMAINS.contains(site.prefix())) {
-                // 画面で変える設定は、本人請求（DSAR）の撤去（V222）で1つも無くなった。設定の画面の部品は呼ばれない
                 continue;
             }
             assertThat(entry.values()).as(site.key() + " の値域").isNotEmpty();
@@ -353,59 +339,6 @@ class ComposedMessageKeyCoverageTest {
                 "portal APIのaudit対象種別（#536）"));
         registry.put("portal-admin.js|portalAdmin.logs.orgType.", Entry.domain(Set.of("CUSTOMER", "BP"),
                 "PortalAdminServiceImpl.ORG_TYPES（#536）"));
-        // 機能の開放の画面（feature-enablement-console FE-A10。段階 A〜D の整合で台帳に足した）
-        String fe = "feature-enablement.js|featureEnablement.";
-        registry.put(fe + "closeWarning.", Entry.domainWith(
-                Set.of(LifecycleDualConfirmationEnablementConditions.WARNING_ACTIVE_DUAL_TEMPLATES),
-                "FeatureEnablementCloseWarningSource の実装が返す code（今は NF01 二者確認の有効な template の件数だけ）。"
-                        + "第2引数は fallback ではなく文言の {0} の件数（数値のため SES.i18n.t は fallback にしない）",
-                "warning.count"));
-        // ENT-FE-C1: 画面は内部の key・code を出さないので、値そのものへの fallback を持たない（値域の key が全て要る）
-        for (String prefix : List.of("unitName.", "unitAbout.", "unitImpact.")) {
-            registry.put(fe + prefix, Entry.domain(enumNames(Feature.values()), "Feature（開放単位の key）"));
-        }
-        Set<String> subgates = new TreeSet<>();
-        FeatureEnablementCatalog.standard().units().forEach(unit -> unit.subgates().forEach(
-                subgate -> subgates.add(subgate.code())));
-        registry.put(fe + "subgateName.", Entry.domain(subgates, "本番の目録の副入口"));
-        registry.put(fe + "conditionLabel.", Entry.domain(FeatureConditionGuide.keys(), "FeatureConditionGuide"));
-        for (String prefix : List.of("conditionMissing.", "conditionAction.")) {
-            registry.put(fe + prefix, Entry.domainWith(FeatureConditionGuide.keys(),
-                    "FeatureConditionGuide。第2引数は fallback ではなく文言の {0}（親の機能の名前）", "name"));
-        }
-        // ENT-FE-C1b: 案内の文の {1} に入る画面の名前（実在する画面だけ。FeatureConditionGuideTest）
-        Set<String> screens = new TreeSet<>();
-        for (com.ses.featureenablement.condition.FeatureConditionScreen screen
-                : com.ses.featureenablement.condition.FeatureConditionScreen.values()) {
-            screens.add(screen.key());
-        }
-        registry.put(fe + "screen.", Entry.domain(screens, "FeatureConditionScreen"));
-        registry.put(fe + "information.", Entry.domainWith(new TreeSet<>(
-                com.ses.privacy.production.PrivacyProductionConfigurationValidator.INFORMATION_KEYS),
-                "PrivacyProductionConfigurationValidator.INFORMATION_KEYS（open-preview の information の key）。第2引数は fallback では"
-                        + "なく文言の {0} の値", "item.args[0]"));
-        // ENT-FE-C2: 変えられる設定ごとの説明・警告
-        // 以前の NF05（削除済み）の開放の履歴（OPENED_CONFIGURATION）を表示するための項目名。新しい行は作られない
-        registry.put(fe + "configItem.", Entry.domain(Set.of("environmentId", "allowedClients", "trustedProxies",
-                "forwardedHeader", "providers", "auditLimit", "sendMode", "destinations", "certificateType",
-                "certificateDigest", "batchSize", "sendInterval"), "以前の NF05 の開放の履歴の configuration の key"));
-        for (String prefix : List.of("settingHelp.", "settingWiden.", "settingNarrow.")) {
-            registry.put(fe + prefix, Entry.domain(FeatureEnablementSettingRules.keys(),
-                    "FeatureEnablementSettingRules.keys（画面で変えられる設定）"));
-        }
-        registry.put(fe + "closedReason.", Entry.domain(FeatureConditionGuide.closedReasonKeys(),
-                "FeatureConditionGuide.closedReasonKeys（状態と履歴の理由の区分）"));
-        registry.put(fe + "eventType.", Entry.domain(jsArray("feature-enablement.js", "EVENT_TYPES"),
-                "feature-enablement.js の EVENT_TYPES（表に無い事象は OTHER）"));
-        registry.put(fe + "setting.label.", Entry.domain(checkValues("ck_fe_setting_key"),
-                "t_feature_enablement_setting.setting_key の CHECK（V204）"));
-        registry.put(fe + "state.", Entry.domain(checkValues("ck_fe_state_value"),
-                "t_feature_enablement_state.state の CHECK（V204）"));
-        registry.put(fe + "checkStatus.", Entry.domain(enumNames(FeatureConditionCheck.Status.values()),
-                "FeatureConditionCheck.Status"));
-        registry.put(fe + "closeReason.", Entry.domain(new TreeSet<>(FeatureEnablementCatalog.MANUAL_CLOSE_REASONS),
-                "FeatureEnablementCatalog.MANUAL_CLOSE_REASONS（catalog の manualCloseReasons）"));
-
         // #603: 会計連携の種別・状態・対象は表示名キーで翻訳する（CUSTOMER等の旧種別含む）
         registry.put("accounting-integration.js|accounting.objectType.", Entry.domainWith(Set.of(
                 "CUSTOMER_PARTNER", "CUSTOMER", "BP_PARTNER", "ACCOUNT_SALES", "ACCOUNT_PURCHASE",
@@ -443,12 +376,6 @@ class ComposedMessageKeyCoverageTest {
         // #597: 月次締め明細の実績・検収状態も同じ表示名キーで翻訳する
         registry.put("monthly-closing.js|workRecord.status.", Entry.fallback(statusFallback));
         registry.put("monthly-closing.js|acceptance.status.", Entry.fallback(statusFallback));
-        // 機能の開放の画面: effectiveReasonText が連結するのは JS の EFFECTIVE_REASONS だけ（それ以外の理由は other にまとめる）
-        registry.put("feature-enablement.js|featureEnablement.reason.", Entry.domain(
-                jsArray("feature-enablement.js", "EFFECTIVE_REASONS"), "feature-enablement.js の EFFECTIVE_REASONS"));
-        registry.put("feature-enablement.js|featureEnablement.subject.", Entry.domain(
-                jsArray("feature-enablement.js", "SUBJECT_TYPES"),
-                "feature-enablement.js の SUBJECT_TYPES（表に無い種類は OTHER。履歴の subject_type は CHECK を持たない）"));
         return registry;
     }
 

@@ -118,24 +118,18 @@ class ApprovalValueReadGuardTest {
 
     private static Map<String, Set<String>> settingAccessRules() {
         Map<String, Set<String>> rules = new LinkedHashMap<>();
-        String catalog = "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java";
-        String settingRules = "com/ses/featureenablement/service/FeatureEnablementSettingRules.java";
+        // 本人請求（DSAR）の撤去で定数は無くなり、画面「機能の開放」の撤去で目録と設定の規則も無くなった。戻らないよう、どこでも許さない
         for (String nf07 : List.of("SETTING_NF07_DUE_DAYS", "SETTING_NF07_PACKAGE_MAX_AGE", "SETTING_NF07_IDENTITY_RULE")) {
-            // 本人請求（DSAR）の撤去で定数は無くなった。戻らないよう、目録と設定の規則のほかでは許さない
-            rules.put(nf07, Set.of(catalog, settingRules));
+            rules.put(nf07, Set.of());
         }
-        rules.put("\"nf07\\.dsar\\.[a-z-]+\"", Set.of(catalog));
+        rules.put("\"nf07\\.dsar\\.[a-z-]+\"", Set.of());
         // 源の実装の型（interface だけを受け取る）と、nested type の import（名前を1つずつでも wildcard でも）
         // 本人請求（DSAR）の撤去で源の実装も無くなった（許す場所は無い）
         rules.put("PrivacyDsarSettingSource\\s*\\.\\s*(?:Property|Database)", Set.of());
         rules.put("import(?: static)? com\\.ses\\.privacy\\.production\\.dsar\\.PrivacyDsarSettingSource\\.", Set.of());
-        // 設定の key の一覧を経る読取り（確認画面・詳細・操作の指紋・目録・設定の画面だけ）
-        rules.put("settingsOf", Set.of(catalog, settingRules,
-                "com/ses/featureenablement/condition/FeatureOpenFingerprint.java",
-                "com/ses/featureenablement/service/FeatureEnablementOpenPreviewService.java",
-                "com/ses/featureenablement/service/FeatureEnablementQueryService.java"));
-        rules.put("FeatureEnablementSettingRules\\s*(?:\\.|::)\\s*(?:keys|CHANGEABLE_KEYS)", Set.of(
-                "com/ses/featureenablement/service/FeatureEnablementSettingChangeService.java"));
+        // 設定の key の一覧を経る読取り（画面「機能の開放」の撤去で許す場所は無い）
+        rules.put("settingsOf", Set.of());
+        rules.put("FeatureEnablementSettingRules\\s*(?:\\.|::)\\s*(?:keys|CHANGEABLE_KEYS)", Set.of());
         // snapshot の設定の全件（値を1件ずつ読むのは源だけ。許す場所は無い）
         rules.put("(?:(?<=\\.)settings\\s*\\(\\s*\\)|(?<=::)settings(?!\\w))", Set.of());
         return rules;

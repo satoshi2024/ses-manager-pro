@@ -15,14 +15,15 @@ import static org.mockito.Mockito.when;
 
 /**
  * W3-14b・FE-C02: prod の policy source を読む条件（{@link PrivacyProductionConfiguration#retentionSourceEnabled}）は NF07 保持・保全の
- * 実効値（{@link FeatureSwitches#isEnabled}）で決まり、生の flag を自前で読まない（feature-enablement-console design §8.5 の 2）。判定部品が
+ * 実効値（{@link FeatureSwitches#isEnabled}）で決まり、生の flag を自前で読まない。判定部品が
  * 無い・例外なら読まない（review P3-9）。条件は照会のたびに評価する。
  */
 class PrivacyProductionConfigurationTest {
 
     @Test
-    void 開放状態が閉ならsourceを読まず開けば読む() {
+    void NF07がOFFならsourceを読まずONなら読む() {
         PrivacyFeatureProperties flags = new PrivacyFeatureProperties();
+        flags.getRetention().setEnabled(false);
         BooleanSupplier enabled = PrivacyProductionConfiguration.retentionSourceEnabled(provider(switches(flags)));
 
         assertFalse(enabled.getAsBoolean());

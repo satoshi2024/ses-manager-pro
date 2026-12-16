@@ -81,7 +81,8 @@ class CloudFormationReadmeTest {
         while (number.find()) {
             expected.add(number.group(1));
         }
-        assertThat(documented).containsExactlyElementsOf(expected).hasSize(32);
+        // 撤去した画面「機能の開放」の警報 A05〜A07・A29・A30 は番号ごと無くした（使い直さない）
+        assertThat(documented).containsExactlyElementsOf(expected).hasSize(27);
         assertThat(text()).contains("CloudWatch の警報（" + CfnTemplate.load("30-app").ofType("AWS::CloudWatch::Alarm").size() + " 個。うち 1 個は保全の記録の DB を使う時だけ）");
         // 止めている間に鳴らさない警報の範囲
         CfnStack stopped = CfnFixtures.app(CfnFixtures.steady());
@@ -138,17 +139,11 @@ class CloudFormationReadmeTest {
         assertThat(rule.get(1)).contains("`DesiredCount` が `0` のまま");
         assertThat(rule.get(2)).contains("`DesiredCount` だけを `1`");
         assertThat(chapter("### 3.8", "### 3.9")).contains("7.1 の 3 段");
-        // 緊急の閉鎖は、止める → 設定を変える → 起動する の順
-        int start = update.indexOf("**追加の機能を緊急に閉じる**");
-        String emergency = update.substring(start, update.indexOf("### 7.4", start));
-        List<String> steps = numbered(emergency);
-        assertThat(steps).hasSize(3);
-        assertThat(steps.subList(1, 3)).allMatch(text -> text.contains("失敗しても、戻る先は"));
-        assertThat(steps.get(0)).contains("`DesiredCount` だけを `0`").doesNotContain("`FeatureEnablementAllowed`");
-        // 最初の段だけは、失敗すると旧い設定で動く。そのことと、もう一度止めることを書く（約束できない事を約束しない）
-        assertThat(emergency).contains("旧い設定のまま\n   動き続けます").contains("もう一度「緊急に止める」").contains("この 1 が済んだ後は、どこで\n   失敗しても旧い設定の app は起動しません");
-        assertThat(steps.get(1)).contains("`DesiredCount` が `0` のまま").contains("`FeatureEnablementAllowed` を `false`");
-        assertThat(steps.get(2)).contains("`DesiredCount` だけを `1`").doesNotContain("`FeatureEnablementAllowed`");
+        // 画面「機能の開放」と緊急の総スイッチは撤去した。機能は app の設定の値で開閉し、template に閉じる parameter は無い
+        int start = update.indexOf("**追加の機能を閉じる**");
+        String closing = update.substring(start, update.indexOf("### 7.4", start));
+        assertThat(closing).contains("既定は全て ON", "この template には、機能を 1 つずつ閉じる parameter はありません", "「緊急に止める」");
+        assertThat(text()).doesNotContain("FeatureEnablementAllowed", "画面「機能の開放」で");
     }
 
     /** 変更セットの見方: 依存で出るだけの行で止まらず、本当に app が変わる行を見逃さない。 */
@@ -210,7 +205,7 @@ class CloudFormationReadmeTest {
                 .doesNotContain("single sign-on");
         // 付録A: LOCAL の方式の作成、緊急の入口の開け閉め、保全の記録の DB の app 用の利用者と開放の条件
         assertThat(chapter("### A.3", "## 13.")).contains("`LoginMode` を `LOCAL`", "3.7・3.8 を通し", "開ける 3 段と閉じる 3 段を 1 回ずつ",
-                "`[緊急の入口] 緊急の口座を期限 ... まで開きました`", "画面「機能の開放」で、保全の記録の DB の条件が\n    合格する", "終了 code 2",
+                "`[緊急の入口] 緊急の口座を期限 ... まで開きました`", "app の log で、保全の記録の DB の起動時検査が\n    合格する", "終了 code 2",
                 // 緊急の口座は、入口を開けていない間は方式に依らず login できない（LocalPasswordLoginPolicy）。予行で誤りと取らせない
                 "緊急の口座は、緊急の入口を開けていない間は login できない（拒まれる）")
                 .doesNotContain("日常の管理者 2 名と\n    緊急の口座が、パスワードと認証アプリで login できる");
@@ -466,15 +461,9 @@ class CloudFormationReadmeTest {
                 rows.put(row.group(1).trim(), row.group(2) + " / " + row.group(3));
             }
         }
-        // 機能の名前は、画面「機能の開放」の名前と同じ
-        java.util.Properties messages = new java.util.Properties();
-        try (var reader = Files.newBufferedReader(Path.of("src", "main", "resources", "messages.properties"), StandardCharsets.UTF_8)) {
-            messages.load(reader);
-        }
         // データの一括取込（NF06）の画面は撤去したが、CloudFormation の行参照の鍵の行は残す
         assertThat(rows.keySet()).containsExactly("データの一括取込",
-                "外部システムからの参照・受信", "外部システムへの送信",
-                messages.getProperty("featureEnablement.unitName.NF07_RETENTION"));
+                "外部システムからの参照・受信", "外部システムへの送信", "個人情報の保存期間と保全");
         Set<String> parameters = new TreeSet<>();
         for (String stack : List.of("10-data", "30-app")) {
             parameters.addAll(CfnTemplate.load(stack).section("Parameters").keySet());
@@ -486,8 +475,8 @@ class CloudFormationReadmeTest {
             }
             assertThat(cells).as(feature).contains("増える");
         });
-        assertThat(rows.get(messages.getProperty("featureEnablement.unitName.NF07_RETENTION"))).contains("15-hold-journal").contains("**大きく増える**");
-        assertThat(section).contains("他の 9 つ").contains(messages.getProperty("featureEnablement.unitName.NF03"));
+        assertThat(rows.get("個人情報の保存期間と保全")).contains("15-hold-journal").contains("**大きく増える**");
+        assertThat(section).contains("他の機能（「資格・学習・不足スキルの管理」など）");
         // 受信だけでも 10-data は送信と共用の 4 個を作る。受信なら ALB の subnet は /24〜/27。password を替える権限。stack の名前の決まり
         assertThat(rows.get("外部システムからの参照・受信")).contains("秘密の値 4 個");
         assertThat(chapter("## 2.", "## 3.")).contains("**/24〜/27**", "`secretsmanager:GetRandomPassword`", "`secretsmanager:PutSecretValue`");

@@ -218,14 +218,14 @@ class FeatureEnablementSchemaContractTest {
     }
 
     @Test
-    void V203はmenuを管理者だけに付け権限groupのactionを足さずH2はdata_elementを入れない() throws Exception {
+    void V203はmenuを管理者だけに付け権限groupのactionを足さずH2はmenuとdata_elementを入れない() throws Exception {
         String sql = withoutComments(read(V203));
         String h2 = withoutComments(read(H2_VARIANT));
-        for (String script : List.of(sql, h2)) {
-            assertThat(script).contains("SELECT 'feature-enablement', '機能の開放', '/feature-enablement', "
-                    + "'/api/feature-enablement', 263");
-            assertThat(script).contains("SELECT '管理者', m.id").doesNotContain("t_permission_group_action");
-        }
+        assertThat(sql).contains("SELECT 'feature-enablement', '機能の開放', '/feature-enablement', "
+                + "'/api/feature-enablement', 263");
+        assertThat(sql).contains("SELECT '管理者', m.id").doesNotContain("t_permission_group_action");
+        // V223 で画面「機能の開放」を撤去し menu と付与の行を消すため、H2 の変種は menu の seed を置かない（表だけ）
+        assertThat(h2).doesNotContain("m_menu").doesNotContain("t_role_menu").doesNotContain("t_permission_group_action");
         assertThat(sql).contains("'FEATURE_SIGN_OFF_SIGNER_NAME'").contains("'FEATURE_SIGN_OFF_DOCUMENT'");
         assertThat(h2).as("V211 が catalog の2行を消した後の形").doesNotContain("m_pii_data_element")
                 .doesNotContain("FEATURE_SIGN_OFF");
@@ -368,8 +368,7 @@ class FeatureEnablementSchemaContractTest {
         Connection connection = DriverManager.getConnection("jdbc:h2:mem:fe_contract_"
                 + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL", "sa", "");
         String script = read(H2_VARIANT);
-        String tables = script.substring(0, script.indexOf("INSERT INTO m_menu"));
-        ScriptUtils.executeSqlScript(connection, new ByteArrayResource(tables.getBytes(StandardCharsets.UTF_8)));
+        ScriptUtils.executeSqlScript(connection, new ByteArrayResource(script.getBytes(StandardCharsets.UTF_8)));
         return connection;
     }
 

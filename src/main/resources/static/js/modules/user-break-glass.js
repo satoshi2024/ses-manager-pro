@@ -6,7 +6,7 @@
 
     const PAGE_SIZE = 10;
     const MAX_ACTIONS = 20;
-    // 起票で選べる画面（緊急の口座に使わせる業務の画面）。利用者・権限・個人情報・機能の開放は server が拒むため出さない
+    // 起票で選べる画面（緊急の口座に使わせる業務の画面）。利用者・権限・個人情報は server が拒むため出さない
     const RESOURCES = [
         { key: 'dashboard', label: 'menu.dashboard', verbs: ['view'] },
         { key: 'engineer', label: 'menu.engineer', verbs: ['view', 'create', 'update', 'delete'] },

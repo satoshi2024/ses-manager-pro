@@ -1,43 +1,35 @@
-# 機能の開放・機能スイッチ運用手順（全13開放単位: NF-01 / NF-02 / NF-03 / NF-04 / NF-05 / NF-06 / NF-07 / NF-10、子スイッチ3件を含む）
+# 機能スイッチ運用手順（7 単位: NF-01 / NF-03 / NF-04 / NF-07 保持・保全 / NF-10、子スイッチ 2 件を含む）
 
-- 状態: 本書は手順と条件の説明で、完了の記録ではない。**本書に出る基盤の準備・実機と staging の確認・企業が決める値は全て未取得で、本番は NO-GO のまま**（一覧と状態の正本は `deploy-runbook.md` §1.7 の A・B）。
-- 対象: S-NF 機能として公開可否を制御する全 13 件の開放単位（`NF01`・`NF01_DUAL_CONFIRMATION`・`NF02`・`NF02_CUSTOMER_PORTAL`・`NF03`・`NF03_CERTIFICATION_PII`・`NF04`・`NF05_INBOUND`・`NF05_OUTBOUND`・`NF06`・`NF07_RETENTION`・`NF07_DSAR`・`NF10`）。
-- 位置づけ: **権限ではなく公開可否のゲート**。閉（OFF）の機能は管理者を含む全ロール・未認証利用者から 404 で遮断される。
-- 実装: `com.ses.featureenablement`（`FeatureEnablementCatalog`・`DatabaseFeatureEnablementStateSource`・`FeatureEnablementService`・`FeatureEnablementSettingChangeService`・V203／V204／V211 の 4 表（世代・開放状態・設定・履歴）・画面 `/feature-enablement`・API `/api/feature-enablement/**`）および `com.ses.config.feature`（`Feature`・`FeatureSwitchProperties`・`FeatureSwitches`・`FeatureSwitchFilter`）。設計の正本は `.kiro/specs/feature-enablement-console/design.md`。
-- **環境の源（`app.feature-enablement.source`）による違い**:
-  - **prod（`source: database` 固定。他の値では起動しない）**: 全 13 件の開放単位は DB の開放状態（初期は行なし＝`CLOSED`）で出荷し、**管理者 1 名が画面「機能の開放」（`/feature-enablement`）で条件・設定の値・影響を確かめ、理由を書いて**機能ごとに開く（閉じる操作も 1 名で即時。署名の登録と二人目の承認は 2026-11-29 の利用者決定 D-11・D-12 で廃止した）。旧い開閉の環境変数（`FEATURE_NF01_ENABLED`・`PRIVACY_RETENTION_ENABLED`・`INTEGRATION_HUB_PUBLIC_API_ENABLED` 等）や、画面の設定へ移したか廃止した値（`FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF`・`FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE`・`IMPORT_ADMISSION_*`・`PRIVACY_APPROVAL_*`・`PRIVACY_DSAR_DUE_DAYS`・`PRIVACY_DSAR_PACKAGE_MAX_AGE`・`PRIVACY_DSAR_IDENTITY_RULE_REF`・`INTEGRATION_HUB_*_DECISION_ID`・`*_APPROVAL_DIGEST`）を配備の設定（`environment`・`secrets`・`SPRING_APPLICATION_JSON`・system property）に置くと、値に依らず `FeatureEnablementProductionValidator` が起動を中止し、task definition 照合 `validate-task-definition.ps1` も両 phase で FAIL にする（FE-E01・FE-E02）。配備の環境変数に残るスイッチは緊急の総スイッチ `FEATURE_ENABLEMENT_ALLOWED`（既定 `true`）だけである。
-  - **dev・test（既定 `source: properties`）**: 開発と単体・統合試験のため、従来どおり `application.yml`（全て `false`）・`application-test.yml`（NF-05 を除き `true`）の property / 環境変数から読む。ローカルや試験で画面 `/feature-enablement` の DB 管理を動かす場合は `app.feature-enablement.source=database`（`APP_FEATURE_ENABLEMENT_SOURCE=database`。prod では設定禁止）を指定する。
-- 対象外: **NF-08**（目録に含めない。外部送信は code の定数と prod の起動時検査で閉じたままで、`AI_EXTERNAL_SEND_ENABLED=true` を置いた prod の起動は B2c-2 の完了と独立 Review まで `AiProductionApprovalGate` が拒否し続ける。置かなければ app は起動し、外部送信だけが閉じている）、**NF-09**（常時有効）。
-- **NF-07** は保持・保全（`NF07_RETENTION`。副入口 `HOLD_START`・`REL`・`REG` を持つ）と本人請求（`NF07_DSAR`）を親子にしない 2 つの最上位の開放単位として扱う。副入口 3 件は開放単位と違い、技術の条件が戻れば自動で使えるようになる（利用者が確認した例外。4.7.2）。
-- **NF-06** は開放単位の公開可否に加えて、取込元の名単（画面の設定）を要求のたびに確かめる本番 admission port（Q-5、`.kiro/specs/data-migration-import-center/a1a-ingress-operations.md` §10）でも制御する。apply 系は開閉と無関係に閉じている（同 §1）。
+- 改訂（2026-12-16）: 画面「機能の開放」（`/feature-enablement`、`com.ses.featureenablement`）と緊急の総スイッチ `FEATURE_ENABLEMENT_ALLOWED` を
+  撤去した。追加の機能は **全ての profile で設定ファイルの機能スイッチだけ** で開閉し、`application.yml` の既定は **全て ON**。V223 が menu と
+  権限の行を消し、`t_feature_enablement_*` の表は残す（過去の記録。app は読み書きしない）。NF-02・NF-05・NF-06・NF-07 本人請求（DSAR）の
+  機能は先に撤去済みで、本書の 2 章・4 章に残るそれらの記述と、画面での開閉・設定の記述は過去の記録として読む（現在の正本は本 1 章・3 章）。
+- 状態: 本書は手順と条件の説明で、完了の記録ではない。本番の前提と各機能の準備の一覧は `deploy-runbook.md` §1.7。
+- 位置づけ: **権限ではなく公開可否のゲート**。OFF の機能は管理者を含む全ロール・未認証利用者から 404 で遮断される（2 章）。
+- 実装: `com.ses.config.feature`（`Feature`・`FeatureSwitchProperties`・`FeatureSwitches`・`FeatureSwitchFilter`）。NF-07 の保持・保全は
+  `privacy.retention.enabled`（`PrivacyFeatureProperties`）をそのまま読む。
+- 対象外: **NF-08**（外部送信は code の定数と prod の起動時検査で閉じたまま）、**NF-09**（常時有効）。
 
-## 1. 開放単位・スイッチ一覧
+## 1. 機能スイッチ一覧
 
-| 開放単位（`Feature`） | 親 | prod の開閉と再起動（`source=database`） | dev・test の設定キー / 環境変数（`source=properties`。**prod では設定禁止**） | 既定値（prod / dev / test） |
-|---|---|---|---|---|
-| `NF01` ライフサイクル管理・退社ゲート | — | `/feature-enablement`（管理者 1 名で即時開・即時閉） | `app.features.nf01.enabled` / `FEATURE_NF01_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF01_DUAL_CONFIRMATION` 二者確認の提出・確認・差戻し（4.9） | `NF01` | 同上（親 `NF01` が開の間だけ実効開） | `app.features.nf01-dual-confirmation.enabled` / `FEATURE_NF01_DUAL_CONFIRMATION_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF02` カスタマーサクセス・サービスデスク（内部画面。4.3） | — | 同上 | `app.features.nf02.enabled` / `FEATURE_NF02_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF02_CUSTOMER_PORTAL` 顧客ポータルの問い合わせ（4.3.1） | `NF02` | 同上（親 `NF02` が開の間だけ実効開。公開範囲は「設定」タブ） | `app.features.nf02-customer-portal.enabled` / `FEATURE_NF02_CUSTOMER_PORTAL_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF03` 資格・学習・スキルギャップ（4.6） | — | 同上 | `app.features.nf03.enabled` / `FEATURE_NF03_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF03_CERTIFICATION_PII` 資格番号（`CERTIFICATION_PII`）の入力（4.6） | `NF03` | 同上（親 `NF03` が開の間だけ実効開） | `app.features.nf03-certification-pii.enabled` / `FEATURE_NF03_CERTIFICATION_PII_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF04` 要員 PWA シェル（Service Worker・manifest。4.4） | — | 同上 | `app.features.nf04.enabled` / `FEATURE_NF04_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF06` データ移行・取込センター（apply 系は含まない。4.8） | — | `/feature-enablement`（管理者 1 名で即時開・即時閉） | `app.features.nf06.enabled` / `FEATURE_NF06_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF07_RETENTION` 保持・保全（policy 説明・catalog・hold。副入口 3 件。4.7） | — | 同上（行為者は `privacy-admin` のみ） | `privacy.retention.enabled` / `PRIVACY_RETENTION_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF07_DSAR` 本人請求（DSAR。4.7） | — | 同上（行為者は `privacy-admin` のみ） | `privacy.dsar.enabled` / `PRIVACY_DSAR_ENABLED` | `CLOSED` / `false` / `true` |
-| `NF10` 定期管理レポート（4.5） | — | 同上 | `app.features.nf10.enabled` / `FEATURE_NF10_ENABLED` | `CLOSED` / `false` / `true` |
+| 単位（`Feature`） | 親 | 設定キー / 環境変数 | 既定値（全 profile） |
+|---|---|---|---|
+| `NF01` ライフサイクル管理・退社ゲート | — | `app.features.nf01.enabled` / `FEATURE_NF01_ENABLED` | `true` |
+| `NF01_DUAL_CONFIRMATION` 二者確認の提出・確認・差戻し（4.9） | `NF01` | `app.features.nf01-dual-confirmation.enabled` / `FEATURE_NF01_DUAL_CONFIRMATION_ENABLED` | `true` |
+| `NF03` 資格・学習・スキルギャップ（4.6） | — | `app.features.nf03.enabled` / `FEATURE_NF03_ENABLED` | `true` |
+| `NF03_CERTIFICATION_PII` 資格番号（`CERTIFICATION_PII`）の入力（4.6） | `NF03` | `app.features.nf03-certification-pii.enabled` / `FEATURE_NF03_CERTIFICATION_PII_ENABLED` | `true` |
+| `NF04` 要員 PWA シェル（Service Worker・manifest。4.4） | — | `app.features.nf04.enabled` / `FEATURE_NF04_ENABLED` | `true` |
+| `NF07_RETENTION` 保持・保全（policy 説明・catalog・hold。4.7） | — | `privacy.retention.enabled` / `PRIVACY_RETENTION_ENABLED` | `true` |
+| `NF10` 定期管理レポート（4.5） | — | `app.features.nf10.enabled` / `FEATURE_NF10_ENABLED` | `true` |
 
-- **子単位（子スイッチ）**: 親機能の一部だけを後から公開するための開放単位。**実効値は「親が開 かつ 子が開」**で、親が閉なら子の状態に関係なく閉になる。DB の源では親が閉鎖（手動閉鎖・自動閉鎖）すると、開いていた子も同じ transaction で `AUTO_CLOSED(PARENT_CLOSED)` になる（親を開き直しても子は自動では開かず、改めて画面で開く）。テンプレートで使う識別子は従来どおり kebab-case（`disabledFeatures.contains('nf02-customer-portal')` 等）。
-- **顧客ポータルの問い合わせの公開範囲（`nf02-customer-portal.visible-since`）**:
-  - **prod（`source=database`）**: 管理者 1 名が画面 `/feature-enablement` の「設定」で、変更前・変更後の値と広がる・狭まるの警告を確かめ、理由と確認の印を付けて変える。再起動なしで次の判定から効く（未設定＝portal 起票のみ）。環境変数 `FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE` は置くと起動しない。
-  - 同じ「設定」で変える値はほかに、NF-06 の取込元の名単（4.8）と NF-07 の本人請求の 3 つの値（4.7）がある。
-  - **dev・test（`source=properties`）**: `app.features.nf02-customer-portal.visible-since`（環境変数 `FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE`、offset 付き ISO-8601。test profile は既存テストのため `2000-01-01T00:00:00+09:00`）。不正な値（offset 無し等）は起動失敗になる。詳細は 4.3.1。
-- **DB 状態の反映と鮮度（`source=database`）**:
-  - 変更を行った node は transaction commit の直後（`afterCommit`）に snapshot を読み直すため、同じ node では開いた・閉じた・設定を変えた直後の要求から新しい状態になる。他 node（単一 instance 運用では予備）は世代（`t_feature_enablement_generation`）を `app.feature-enablement.refresh-interval`（既定 `5s`）ごとに確認して読み直す。
-  - DB 障害等で最後の成功読取りから `app.feature-enablement.max-staleness`（既定 `60s`）を超えると、全 13 件の開放単位が **fail-closed**（理由 `snapshot.stale`）で実効閉になる。これは DB の開放状態（`OPEN`）を変えない一時の閉鎖で、DB が復旧して読み直せれば、開き直さずに元の実効値へ戻る（条件の不成立による自動閉鎖 `AUTO_CLOSED` とは別。自動閉鎖の後は 4.1 のとおり自動では開かない）。NF-05 も同じ間は実効閉（`IntegrationHubRuntimeSwitch` の一時の閉鎖。producer は outbox への書込みを続け、worker は claim を止める）で、復旧すれば同じ process の中で再開する。
-- **dev・test（`source=properties`）の注意**:
-  - ローカル起動（`mvn spring-boot:run`）で特定の NF 画面を簡単に試す場合は、対象の `FEATURE_NF0x_ENABLED=true` 等を設定して起動する（値を `ture` 等の解釈できない文字列にすると bind 失敗で起動しない）。
-  - test profile（`src/test/resources/application-test.yml`）は既存テストの意味を保つため NF-05 以外を全て `true` にしており、OFF 時の遮断や DB 源の挙動は `com.ses.config.feature`・`com.ses.featureenablement` 配下のテストで検証する。
+- **子スイッチ**: 実効値は「親が ON かつ 子が ON」。親を OFF にすると子の値に関係なく子も OFF になる。
+- **値**: `true` か `false`。Spring が真偽値と解釈できない値（`ture` 等）は bind に失敗し、起動しない。ECS の task definition では
+  `validate-task-definition.ps1` が、7 つの名前の `environment` だけを、原文の `true`・`false` だけで受け付ける（secrets・他の綴り・
+  `SPRING_APPLICATION_JSON` は拒否）。
+- **反映**: 起動時に読む。変えた値は app の起動し直しで効く。
+- **CloudFormation**: 30-app の template には個別のスイッチの parameter が無い（全て既定の ON で動く）。止める必要がある時の手順は
+  `infra/aws/README.md` の 7.3。
+- **test profile**（`src/test/resources/application-test.yml`）も全て `true`。OFF の遮断は `com.ses.config.feature` の試験が個別に確かめる。
 
 ## 2. 閉（OFF）時に止めるもの（適用範囲）
 
@@ -72,44 +64,15 @@
 
 手動実行・テスト用の service メソッド（`processSlaCheck`、`monitorSlaClocks`、`processDailySnapshot`、`dispatch(asOf)` 等）はスイッチの対象外（本番画面・API の入口は上表の filter で止まる）。
 
-## 3. 画面「機能の開放」（`/feature-enablement`）による開閉手順（prod 正本）
+## 3. 開閉の手順
 
-### 3.1 操作できる主体と初回配備（go-live）の位置づけ
+1. 止める機能（と、その子）の環境変数を `false` にした task definition の revision を作る（`validate-task-definition.ps1` で確かめる）。
+2. app を起動し直す。止めた機能のメニュー・画面・API・定期の処理は 404 または停止になる。登録した data は消えない。
+3. 戻す時は、その環境変数を消す（既定の `true` に戻る）か `true` にして、起動し直す。
 
-- **操作できる主体（`FeatureEnablementActorPolicy`）**:
-  - prod では、ログインの方式（`LOGIN_MODE`。`deploy-runbook.md` §1.0 の43）が `OIDC` なら **IdP が MFA を保証した OIDC の session でログインした有効な `管理者`**、`LOCAL` なら **認証アプリ（TOTP）で確かめた local の session でログインした有効な `管理者`**（回復コードで入った session と、回復コードから登録し直して24時間の間は不可。変更の前は15分以内の確認（step-up）が要る。ENT-AUTH-F1）に限る。break-glass の口座・break-glass incident（配備の設定による緊急の入口を含む）の session・初回 bootstrap（再開を含む）の session では使えない（403）。判定は `PrivilegedSessionPolicy`（認証の強さの唯一の判定 `AuthenticationAssuranceResolver`）。MFA の根拠は IdP の保証（login の時に、ID token と UserInfo を合わせた claim（同じ名前は ID token の値が優先）の `amr`／`acr` を設定の許可値と照合した結果。`amr` と `acr` は別々に判定し、読めない claim だけを無いものとして扱う。どちらも成り立たなければ「保証なし」。`OidcLoginUser.isMfaAssured`。許可値は `deploy-runbook.md` §1.0）で、SES の local の TOTP の登録・検証は要らない（local の TOTP を登録するのは break-glass の口座だけである）。判定の機構の正本は `feature-enablement-console/design.md` §11.2。
-  - **`NF07_RETENTION`・`NF07_DSAR` を開く・閉じる操作と、NF07 の設定（`nf07.dsar.*`）を変える操作・値と理由の閲覧**は、上記に加えて有効な **`privacy-admin` group の所属者**に限る（開く条件として 2 名以上。日常の管理者 2 名）。個人情報の管理者でない管理者には、NF07 の設定は「設定済み／未設定」だけを見せ、履歴の値と理由も見せない。
-  - **二人目の承認は無い**（要件 §2 の D-11）。代わりに、全ての操作が履歴（`t_feature_enablement_event`。追記専用）・必須監査・全ての管理者への通知に残り、条件を system が自動で検査する。**業務の中の二人の確認（hold の解除、保存期間の規則、開示、NF01 の二者確認、文書の廃棄）は変わらない**。
-- **初回配備（go-live）との関係（`deploy-runbook.md` §1.7）**:
-  - 初回配備と初回 bootstrap（同 §3〜§5）は全 13 件の開放単位が `CLOSED` のまま完了し、**go-live（利用者への公開）の必須前提は「基盤・中核機能・常時有効の部分」だけ**である。
-  - 各 S-NF 機能は go-live の時点で開いている必要は無く、それぞれの基盤の準備と企業の確認（`deploy-runbook.md` §1.7 B）が揃った機能から、以下の手順で 1 機能ずつ system の中で開く（ただし `INTEGRATION_HUB_BOUND_TENANT_ID` は将来の `NF05_OUTBOUND` 開放に備え、初回の起動から全ての起動で同じ値を設定し続ける）。
-
-### 3.2 1つの機能を開く手順（管理者 1 名）
-
-1. **基盤・配備設定の準備（必要な機能のみ）**:
-   - 常時必須の鍵（`PWA_CONTEXT_SECRET`・`CERTIFICATION_NUMBER_CRYPTO_*` 等）は初回配備から入っている。
-   - 機能固有の配備設定・DB 状態が要る機能（NF-02 の全社共通カレンダー、NF-05 の鍵・pepper・truststore・許可一覧と outbound の `NF05_OUTBOUND_OFF` 記録、NF-06 の `IMPORT_ROW_REFERENCE_HMAC_KEY` と法人を持つ組織 1 件、NF-07 の `privacy-admin` 2 名以上・Journal 接続 `PRIVACY_JOURNAL_*`、副入口 REL/REG を使うなら `PRIVACY_TRUST_KMS_*`）を先に整える。task definition を変えた場合は全停止で再起動しておく。
-2. **企業が決めた値を入れる（必要な機能のみ）**: 画面の「設定」で、NF-06 の取込元の名単、NF-07 の本人請求の 3 つの値、（入れるなら）NF-02 顧客ポータルの公開範囲を入れる。理由（必須）と確認の印が要り、変更前・変更後・行為者・理由が履歴に残る。
-3. **開く**: 「機能」の一覧で対象の行の「開く」を押す。確認画面に、機能の説明と影響、条件の検査の結果（足りないものは、何を・どの画面で・誰が直すか）、関係する設定の値、NF-05 は接続の内容（「この内容で開く」の印が要る）、NF-07 は今の状態（個人情報の管理者の人数・有効な保存期間の規則の件数・副入口の状態）が出る。理由（必須。500 文字以内。個人名・連絡先を書かない）と確認の印を付けて実行する。
-   - 確認画面を出してから実行までに、条件・設定の値・接続の内容・状態が変わっていれば 409 になり、最新の内容を見せ直す。足りない条件があれば開けない。
-   - 足りない条件がある時・開けなかった時は「システムの管理担当に伝える番号」が出る。管理担当は、その番号で log の `FEATURE_ENABLEMENT_CONDITION` を引き、条件の code を知る。
-4. **反映と確認**:
-   - **NF-05 以外の 11 件**: 実行と同時に `OPEN`（実効値「開」）になり、再起動なしで画面・API・メニューが開き、scheduler も次回実行から動く。全ての管理者へ通知する。
-   - **`NF05_INBOUND`・`NF05_OUTBOUND`**: 実行すると `OPEN_PENDING_RESTART`（実効値はまだ「閉（この起動では閉）」）になる。全停止で再起動すると、起動前の読取り（`IntegrationHubEnablementBootResolver`）がこの起動の開閉を決め、起動の後の反映（`IntegrationHubBootDecisionRecorder`。port を開く前）が `OPEN` を書く（outbound は `QUARANTINING` → 旧行 0 件で `ON`）。この `OPEN` を DB に書けなかった起動は閉じたままで、`AUTO_CLOSED(NF05_RESTART_NOT_APPLIED)` になるため、開く操作と再起動をやり直す（`deploy-runbook.md` §5.5.1）。`NF05_INBOUND` を開いた起動を確認した後、LB/WAF の `/external-api/**` 遮断（SRE-2）を、取り決めた送信元 CIDR だけを通す rule に切り替える。
-
-### 3.3 問題発生時に 1 つの開放単位だけ閉じる手順（管理者 1 名・即時）
-
-1. 管理者 1 名（NF-07 は `privacy-admin` 1 名）が `/feature-enablement` の「機能」の一覧で対象行の「閉じる」を押し、理由の区分（`MANUAL_SECURITY_INCIDENT`・`MANUAL_OWNER_DECISION`・`MANUAL_CONDITION_DOUBT`・`MANUAL_OPERATION_ERROR`・`MANUAL_VERIFICATION`・`MANUAL_OTHER`）を選び、必要なら自由記述の理由を書いて確定する（NF-01 二者確認で有効な DUAL テンプレートが残っている場合は確認ダイアログに件数の警告が出る。一覧に見せた状態と DB の状態が違えば、読み直してからやり直す）。
-2. **再起動なしで即時に** `MANUALLY_CLOSED`（実効値「閉」）になり、対象 URL が 404 に戻る（親を閉じると開いていた子も同時に `AUTO_CLOSED(PARENT_CLOSED)` になる。`NF05_INBOUND` を閉じた場合はあわせて LB/WAF の `/external-api/**` 遮断を戻す）。
-3. 閉の間も止まらないもの（2 章の表の「止める scheduler・worker」欄の但し書きと、4 章の各節の「閉でも止めない」の記述）を確認し、必要なら追加の運用対処を行う。再び開くときは原因を解消した後に 3.2 の手順で行う。
-
-### 3.4 緊急の総スイッチ（`FEATURE_ENABLEMENT_ALLOWED=false`）と誤設定の代償
-
-- 画面 `/feature-enablement` や DB の書込み経路自体に問題があって画面から閉じられない緊急時、および **PITR（backup からの復元）の後の最初の起動**（`ops/backup/runbooks/restore-cutover.md` §4.7）にだけ、task definition の `FEATURE_ENABLEMENT_ALLOWED=false`（`deploy-runbook.md` §1.0 の 42）で全停止・再起動する。
-- 起動時に**開いていた（`OPEN` / `OPEN_PENDING_RESTART`）全ての開放単位が一括で `AUTO_CLOSED(MASTER_SWITCH_CLOSED)`** になり（元から閉じていた単位は閉のまま）、NF-05 outbound の barrier も `OFF` に書き直される。`false` の間は、開く操作と設定の変更が全て 409 で拒否される（閲覧と閉じる操作は可能）。
-- **総スイッチを与える場所は環境変数だけ**: prod は、起動の時に環境変数 `FEATURE_ENABLEMENT_ALLOWED`（Environment の環境変数の源の値）、process の環境変数の同じ変数、`app.feature-enablement.allowed` の実効値（Spring が全ての出処の優先順位で解決した値）、束縛済みの値（app が実際に使う値）の 4 つ（どれも無ければ `true`）が 1 つでも食い違うと、方向・出処（system property・command line・追加の設定 file 等）を問わず起動しない。`SPRING_APPLICATION_JSON` の同名の key は値を見ずに拒否する。そのため、環境変数に書いた `false` が他の出処の値で黙って開に変わることは無い（文言は `deploy-runbook.md` §1.0 の「42 の実効値の検査」）。
-- **`true` に戻す前の確認（省かない）**: DB の上で全ての開放単位が `OPEN`・`OPEN_PENDING_RESTART` でないことと、WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まっていることを確かめる（確認の SQL と、残っていた時の対処は `ops/backup/runbooks/restore-cutover.md` §4.7 の 3）。総スイッチの閉鎖を DB に書けなかった開放単位は、その instance の memory の上でだけ閉じ、DB の行は `OPEN`・`OPEN_PENDING_RESTART` のまま残る。**DB に書けていない間に `true` へ戻すと、DB の値のまま、誰の操作も無しに開く**。DB の書込み経路の問題で総スイッチを使った時は、書けていないことがあるため、特に確かめる。
-- **誤って `false` にして起動したときの代償**: 閉鎖が DB に書かれていれば、`FEATURE_ENABLEMENT_ALLOWED=true` に戻して再起動しても、**閉じた開放単位は 1 件も自動では開かない**。開いていた全ての機能を画面で 1 件ずつ開き直す必要があり、NF-05 は開いた後にもう 1 回の再起動と outbound の隔離の確認も要る。平時の task definition 更新では `FEATURE_ENABLEMENT_ALLOWED=true` を変えないこと。
+- NF-07 の保持・保全を ON のまま本番で使う前に、Journal の datasource と `privacy-admin` 2 名以上を用意する（4.7）。用意が無い間も起動は
+  止めない（`PrivacyProductionConfigurationValidator` は WARN を出すだけ）が、保全の操作の一部は拒否される。
+- DB の復元（PITR）では開閉は変わらない（開閉を DB に持たないため）。
 
 ## 4. 注意事項と機能ごとの条件
 
@@ -299,28 +262,22 @@ SELECT t.id AS template_id, t.template_type, t.version_no, t.valid_from, t.valid
                   AND CAST(tt.evidence_type AS BINARY) = 'DUAL_CONFIRMATION');
 ```
 
-## 5. 新しい入口・開放単位を追加するとき
+## 5. 新しい入口・単位を追加するとき
 
-1. 既存の開放単位へ入口を足す場合: `Feature` の該当単位へ画面 prefix・API prefix・静的 path・menu key を追加し、`FeatureSwitchRouteCoverageTest` の対象（`@Scheduled` は `GATED_SCHEDULERS` または理由付き `UNGATED_SCHEDULERS`）を更新する。
-2. 新しい開放単位を足す場合:
-   - `Feature`・`FeatureSwitchProperties`・`application.yml`・`application-test.yml` に定義を足す（`application-prod.yml` にはスイッチの placeholder を足さない）。
-   - `FeatureEnablementCatalog.standard()` に開放単位・`KeyRequirement`・固有評価器の要否を登録する。足りない条件の案内（`FeatureConditionGuide`）と 4 言語の文を足す。
-   - 配備の設定を画面の設定へ移す場合は、`FeatureEnablementCatalog.settingsOf`・`FeatureEnablementSettingRules` に足し、旧い名前を `FeatureEnablementProductionValidator.LEGACY_SETTING_RULES` と `infra/ecs/offline/validate-task-definition.ps1` の `$legacySwitchKeys` / `$legacySettingPrefixes` の両方を更新する（`FeatureEnablementLegacySettingTest` が両方の一致を検査する）。
-   - 本書と `deploy-runbook.md` §1.7 B の表を更新する。
-3. 検出の限界: NF service package を経由せず mapper・entity だけに依存する入口、`@EventListener`・`HttpSessionListener`・outbox の type 別処理、既存画面の JS から新たに NF API を呼ぶ導線は `FeatureSwitchRouteCoverageTest` が自動検出しないため、レビューで確認する。
+1. 既存の単位へ入口を足す場合: `Feature` の該当単位へ画面 prefix・API prefix・静的 path・menu key を追加し、`FeatureSwitchRouteCoverageTest` の
+   対象（`@Scheduled` は `GATED_SCHEDULERS` 等）を更新する。
+2. 新しい単位を足す場合: `Feature`・`FeatureSwitchProperties`・`application.yml`・`application-test.yml` に定義を足し、
+   `validate-task-definition.ps1` の `$featureSwitchNames`、本書の 1 章、`docs/delivery/admin-guide.md` の 6.1 の表を更新する。
+3. 検出の限界: NF service package を経由せず mapper・entity だけに依存する入口、`@EventListener`・`HttpSessionListener`・outbox の type 別処理、
+   既存画面の JS から新たに NF API を呼ぶ箇所は自動検出できないため、レビューで確かめる。
 
 ## 6. 検証テスト
 
 | テスト | 実行環境 | 内容 |
 |---|---|---|
-| `FeatureSwitchDefaultsTest` | Docker不要 | dev 既定 OFF、property 源での単一機能・親子 ON/OFF と不正真偽値の bind 失敗、test profile の既定、`application-prod.yml` が `source: database` で旧 placeholder を持たず prod で全 13 単位の旧変数が拒否されること |
-| `FeatureEnablementCatalogCoverageTest` | Docker不要 | 全 13 `Feature` の目録登録、鍵・設定・評価器の一貫性 |
-| `FeatureEnablementProductionValidatorTest` / `FeatureEnablementLegacySettingTest` | Docker不要 | prod での総スイッチ（原文の値と、環境変数・process の環境変数・実効値・束縛済みの値の食い違い）・源・運用値上書き・全旧変数と画面の設定へ移したか廃止した値の拒否、Java と `validate-task-definition.ps1` の拒否一覧の完全一致 |
-| `ProductionTaskDefinitionTemplateTest` | Docker不要 | `task-definition.prod.json` と `validate-task-definition.ps1` の契約（`FEATURE_ENABLEMENT_ALLOWED`、旧変数拒否、`privacy-trust` mount 制限） |
-| `FeatureEnablementServiceH2Test` / `FeatureEnablementSettingChangeH2Test` / `FeatureEnablementPrivacySettingH2Test` | Docker不要（H2） | 管理者 1 名の開く・閉じる・設定の変更、内容の変化と条件の不成立の 409、手動閉鎖・親閉鎖による子の連動閉鎖、理由・監査・履歴・通知 |
-| `FeatureEnablementEasyUnitsH2Test` / `FeatureEnablementNf02CalendarH2Test` | Docker不要（H2） | 固有の条件の無い単位と NF02 カレンダー条件・日の始まりの評価 |
-| `LifecycleDualConfirmationEnablementConditionsTest` / `ImportCenterEnablementConditionsTest` / `PrivacyProductionConfigurationValidatorTest` / `IntegrationHubEnablementConditionsTest` | Docker不要（H2） | NF01 二者確認・NF06・NF07・NF05 の各評価器と画面の設定の読取り（prod 起動を止めないこと） |
-| `FeatureSwitchFilterTest` / `FeatureSwitchMenuAndViewTest` / `FeatureSwitchSchedulerGateTest` / `FeatureSwitchRouteCoverageTest` / `FeatureSwitchChildTemplateRenderingTest` | Docker不要 | 404 遮断・メニュー非表示・scheduler no-op・登録漏れ/誤遮断の検出・子単位 OFF 時のテンプレート描画 |
+| `FeatureSwitchDefaultsTest` | Docker不要 | 既定の全て ON、環境変数・設定キーでの OFF、親子の AND、不正な真偽値の bind 失敗、`application-prod.yml` が上書きしないこと |
+| `FeatureSwitchFilterTest` / `FeatureSwitchMenuAndViewTest` / `FeatureSwitchSchedulerGateTest` / `FeatureSwitchRouteCoverageTest` / `FeatureSwitchChildTemplateRenderingTest` / `FeatureSwitchRuntimeConditionTest` | Docker不要 | 404 遮断・メニュー非表示・定期の処理の停止・入口の網羅・子単位の描画 |
 | `FeatureSwitchServletContainerIntegrationTest` | Docker不要・実Tomcat | 実 Servlet container 上での未認証/管理者 404 同一性・header・filter 順 |
-| `FeatureEnablementSchemaMySqlTest` / `IntegrationHubEnablementRestartMySqlTest` / `FlywayNf06ImportCenterMenuMigrationTest` | Docker必須（`-Pmysql-tests`） | V203→V204→V211 の移行・指紋の CHECK・履歴の追記専用 trigger、NF05 の再起動開放・即時閉鎖・未送信行隔離、V193 の権限 seed |
-| `FeatureEnablementScreenBrowserTest` | 実Chrome（`-Pbrowser-tests`） | `/feature-enablement` の一覧・確認画面（条件・設定・NF05 の接続の内容・NF07 の今の状態）・開く・閉じる・設定の変更・履歴・375px・console error 0 件 |
+| `ProductionTaskDefinitionTemplateTest` | Docker不要 | task definition の雛形がスイッチを置かないこと、validator が 7 つの名前と退役した名前を扱うこと |
+| `AdminGuideTest` | Docker不要 | 管理者の手順書の 6.1 の表が `Feature` と環境変数に一致すること |
+| `FeatureEnablementSchemaContractTest` | Docker不要 | 残した `t_feature_enablement_*` の表の H2 schema と V203 の契約 |

@@ -429,48 +429,31 @@ app:
     # 真偽値として解釈できない値は起動失敗になる。手順: .kiro/specs/production-launch/deploy-runbook.md §4.3
     ledger-copy-alignment:
       enabled: ${RESUME_LEDGER_COPY_ALIGNMENT_ENABLED:true}
-  # 機能の開放（feature-enablement-console design §3・§10）。開閉の源・反映の間隔・古さの上限・評価の間隔。
-  # source は dev・test の既定 properties（app.features.* 等を源にする）、prod は database（application-prod.yml）。
-  # allowed は緊急の総スイッチ FEATURE_ENABLEMENT_ALLOWED（true/false だけ。閉なら全ての開放単位を閉じる）。
-  # 運用値（refresh-interval 等）は範囲を bind の時に検査する（FeatureEnablementProperties）。prod の配備の設定では上書きしない（D-5）。
-  feature-enablement:
-    source: properties
-    allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}
-    refresh-interval: PT5S
-    max-staleness: PT60S
-    evaluation-interval: PT5M
-    journal-reverify-interval: PT10M
-    refresh-thread-enabled: true
-  # ===== 機能スイッチ（段階公開。既定は全てOFF） =====
+  # ===== 機能スイッチ（段階公開。既定は全てON） =====
   # OFFの機能は画面・API・schedulerの入口を止め、サイドバーからも隠す（管理者も迂回不可。応答は404）。
-  # ここの値と環境変数（FEATURE_NF01_ENABLED 等）が効くのは property の源（dev・test。app.feature-enablement.source=properties）
-  # だけ。property の源では1機能ずつ環境変数でONにし、切替はアプリ再起動で反映する。真偽値として解釈できない値（例: ture）は
-  # 起動失敗になる。
-  # prod は DB の源で、全ての機能を画面「機能の開放」（/feature-enablement。管理者 1 名）で開閉する。prod の配備の設定に
-  # これらの環境変数・設定キーがあると、値に依らず起動を中止する（FeatureEnablementProductionValidator。deploy-runbook §1.0）。
+  # 全ての profile（prod を含む）でここの値が開閉の正本で、環境変数（FEATURE_NF01_ENABLED=false 等）で1機能ずつOFFにする。
+  # 切替はアプリ再起動で反映する。真偽値として解釈できない値（例: ture）は起動失敗になる。
+  # 既定ONは 2026-12-15 の利用者決定（画面「機能の開放」を撤去した時に、それまで画面で開閉していた機能を全て開いた）。
   # 運用手順: .kiro/specs/production-launch/feature-switches.md
   features:
     # NF-01 ライフサイクル管理・退社ゲート
     nf01:
-      enabled: ${FEATURE_NF01_ENABLED:false}
+      enabled: ${FEATURE_NF01_ENABLED:true}
     # NF-01の子: 二者確認（DUAL_CONFIRMATION）の提出・確認・差戻し。NF-01がOFFなら本値に関係なくOFF。
-    # privacy-sign-off-ref はどこでも使わない（旧い参照の名前を覚えておくため。prod は従来どおり設定すると起動しない）
     nf01-dual-confirmation:
-      enabled: ${FEATURE_NF01_DUAL_CONFIRMATION_ENABLED:false}
-      privacy-sign-off-ref: ${FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF:}
+      enabled: ${FEATURE_NF01_DUAL_CONFIRMATION_ENABLED:true}
     # NF-03 資格・学習・スキルギャップ
     nf03:
-      enabled: ${FEATURE_NF03_ENABLED:false}
-    # NF-03の子: 資格番号（CERTIFICATION_PII）の入力。NF-03がOFFなら本値に関係なくOFF。DG-07承認までOFF（B-NF03-1。
-    # prod は画面「機能の開放」で、DG-07 の署名の確認の後に開く）
+      enabled: ${FEATURE_NF03_ENABLED:true}
+    # NF-03の子: 資格番号（CERTIFICATION_PII）の入力。NF-03がOFFなら本値に関係なくOFF。
     nf03-certification-pii:
-      enabled: ${FEATURE_NF03_CERTIFICATION_PII_ENABLED:false}
+      enabled: ${FEATURE_NF03_CERTIFICATION_PII_ENABLED:true}
     # NF-04 要員PWAシェル（Service Worker・manifest）。日次入力queue・offline下書き復元は対象外（常時有効）
     nf04:
-      enabled: ${FEATURE_NF04_ENABLED:false}
+      enabled: ${FEATURE_NF04_ENABLED:true}
     # NF-10 定期管理レポート
     nf10:
-      enabled: ${FEATURE_NF10_ENABLED:false}
+      enabled: ${FEATURE_NF10_ENABLED:true}
 
 # ===== AI設定（将来のAPI接続用） =====
 ai:
@@ -625,21 +608,19 @@ compliance:
       #
 
 # ===== NF07 プライバシー（保持・保全）。production-bridge-phased-plan.md §5.1 =====
-# 既定OFF。真偽値として解釈できない値（例: ture）は起動失敗になる（app.features.* と同じ扱い）。
+# 既定ON（app.features.* と同じ）。真偽値として解釈できない値（例: ture）は起動失敗になる（app.features.* と同じ扱い）。
 # privacy.retention.enabled は機能スイッチ Feature.NF07_RETENTION の設定値でもある（app.features.* に別名は作らない）。
+# 全ての profile（prod を含む）でこの値が開閉の正本で、PRIVACY_RETENTION_ENABLED=false で閉じる。
 # OFFの間は登録済みの /api/privacy/policies が404になり（FeatureSwitchFilter と PrivacyAccessGuard）、policy source は
 # 読まずに POLICY_UNKNOWN を返す。登録していない /api/privacy/<x> には handler が無く guard も通らないため、
 # privacy-admin 以外の管理者は403（MenuPermissionFilter）、privacy-admin は Spring の404になる。
 # 本人請求（DSAR）の画面と流れは撤去した。撤去の前に作られた開示 package は期限の後に削除する scheduler だけが残る。
-# 法的な値（保持期間等）はここへ書かない。ここの enabled が効くのは property の源（dev・test）だけ。prod は DB の源で、
-# 保持・保全の開放単位を画面「機能の開放」で開閉する。prod の配備の設定に PRIVACY_RETENTION_ENABLED・PRIVACY_APPROVAL_*（廃止）・
-# PRIVACY_DSAR_DUE_DAYS・PRIVACY_DSAR_PACKAGE_MAX_AGE・PRIVACY_DSAR_IDENTITY_RULE_REF（撤去）があると起動を中止する
-# （FeatureEnablementProductionValidator）。開放の条件（privacy-admin の有効な管理者2名以上、privacy-admin 以外のgroupに
-# privacy.* 系の許可行が無いこと、Journal の appender）は PrivacyProductionConfigurationValidator が評価する。prod では満たさなくても
-# 起動は止めず、その開放単位だけを閉じる（手順: .kiro/specs/production-launch/feature-switches.md 4.7）。
+# 法的な値（保持期間等）はここへ書かない。ONでも、hold の開始は Journal の接続（PRIVACY_JOURNAL_*）と appender の権限が揃うまで
+# 409・503 で断り、hold の解除と policy の登録・有効化は trust 文書が揃うまで404になる（起動は止めない）。prod の起動時には
+# PrivacyProductionConfigurationValidator が privacy-admin の有効な管理者2名以上等の条件を検査し、満たさなければ WARN を出す。
 privacy:
   retention:
-    enabled: ${PRIVACY_RETENTION_ENABLED:false}
+    enabled: ${PRIVACY_RETENTION_ENABLED:true}
   # NF07 の trust（AWS KMS 非対称署名・鍵 version 単位の失効。deploy-runbook §4.6）。anchor-file が空（既定）なら
   # trust は第1期と同じ（anchor 0件・失効状態 UNKNOWN。policy の登録・有効化と hold 解除の入口は404）。値は署名鍵の責任者が設定する。
   trust:

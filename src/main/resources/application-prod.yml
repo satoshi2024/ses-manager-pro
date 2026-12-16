@@ -113,18 +113,8 @@ app:
     token-secret: ${BATCH_TOKEN_SECRET:}
   pwa:
     context-secret: ${PWA_CONTEXT_SECRET:}
-  # 機能の開放（feature-enablement-console design §3.1・FE-E02）。prod の開閉の源は DB（全 13 件の開放単位を、管理者 1 名が画面
-  # 「機能の開放」で開閉する）。prod では database 以外を起動時に拒否する（FE-A08）。総スイッチ FEATURE_ENABLEMENT_ALLOWED は緊急の閉鎖と
-  # PITR の後の最初の起動だけに使う（原文の true/false。既定 true）。
-  feature-enablement:
-    source: database
-    allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}
-  # 旧い機能スイッチと、画面の設定へ移したか廃止した値の拒否（FE-E01・FE-E02）。prod では全ての開放単位のスイッチ（FEATURE_NF*_ENABLED・
-  # PRIVACY_RETENTION_ENABLED）と、
-  # 画面の設定へ移したか廃止した値（FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF・
-  # PRIVACY_APPROVAL_*・撤去した DSAR の PRIVACY_DSAR_DUE_DAYS・PRIVACY_DSAR_PACKAGE_MAX_AGE・
-  # PRIVACY_DSAR_IDENTITY_RULE_REF）の placeholder を置かず、それらの旧い変数を設定すると値に依らず
-  # 起動しない（FeatureEnablementProductionValidator）。手順: .kiro/specs/production-launch/feature-switches.md
+  # 機能スイッチ（app.features.*・privacy.retention.enabled）は application.yml の既定（全てON）を使い、FEATURE_NF*_ENABLED=false・
+  # PRIVACY_RETENTION_ENABLED=false で1機能ずつ閉じる。手順: .kiro/specs/production-launch/feature-switches.md
 
 # ===== freee連携（HFP-01） =====
 # prodの既定はOFF（FREEE_ENABLED=false）。OFFの間は認可の開始・code交換を行わず、client設定が無くても起動する。

@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 /**
  * NF07 の公開スイッチ（{@code privacy.*}）。production-bridge-phased-plan.md §5.1。
  *
- * <p>既定は全てOFF。真偽値として解釈できない値（例: {@code ture}）はbind時に失敗し、アプリは起動しない
+ * <p>既定はON（{@link FeatureSwitchProperties.Toggle} と同じ）。真偽値として解釈できない値（例: {@code ture}）はbind時に失敗し、アプリは起動しない
  * （{@link FeatureSwitchProperties} と同じ扱い）。{@code privacy.retention.enabled} は機能スイッチ
  * {@code Feature.NF07_RETENTION} の設定値でもあり、
  * {@link FeatureSwitchProperties#toggle} は本classの {@link #getRetention()} をそのまま返す

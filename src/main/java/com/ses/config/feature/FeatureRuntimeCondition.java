@@ -16,7 +16,7 @@ public interface FeatureRuntimeCondition {
     boolean satisfied();
 
     /**
-     * 条件を満たさない理由の code（画面と log の理由。feature-enablement-console design §3.5）。満たしていれば空。既定は固定の
+     * 条件を満たさない理由の code（log の理由）。満たしていれば空。既定は固定の
      * {@code runtime.unsatisfied}（既存の実装はそのまま動く）。値・例外の本文を含めない。
      */
     default java.util.Optional<String> unsatisfiedReason() {

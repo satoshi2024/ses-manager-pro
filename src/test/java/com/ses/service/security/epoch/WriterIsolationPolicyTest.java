@@ -65,14 +65,7 @@ class WriterIsolationPolicyTest {
             Map.entry(OrganizationServiceImpl.class, OrganizationWriters.ALL),
             // ENT-UI-A: 全ての組織への法人の割当て（組織のlockの後に件数・別の番号の記録を数え直す）
             Map.entry(com.ses.service.impl.OrganizationLegalEntityServiceImpl.class, List.of("assign")),
-            Map.entry(LifecycleCaseServiceImpl.class, List.of("completeCase")),
-            // 機能の開放（feature-enablement-console design §5.1）: 条件の評価で他の表の最新の commit を読む writer
-            Map.entry(com.ses.featureenablement.service.FeatureEnablementServiceImpl.class, List.of("open", "close",
-                    "autoClose")),
-            // 設定の変更（ENT-FE-C1: 管理者1名が画面で変える）
-            Map.entry(com.ses.featureenablement.service.FeatureEnablementSettingChangeService.class, List.of("change")),
-            Map.entry(com.ses.featureenablement.evaluation.FeatureEnablementEvaluationWriter.class, List.of("markUnverifiable",
-                    "clearUnverifiable", "recordOpenConditionWarning", "recordSubgateChange", "recordMasterClosed")));
+            Map.entry(LifecycleCaseServiceImpl.class, List.of("completeCase")));
 
     /** W3-16a後半でfenceへ接続した組織・所属writer（計画 §2.4 E-3 の対象と同じ）。 */
     private static final class OrganizationWriters {

@@ -131,14 +131,16 @@ class PrivacyAccessGuardTest {
         properties.usePrivacyFeatureProperties(privacy);
         FeatureSwitches switches = new FeatureSwitches(properties);
 
-        assertFalse(switches.isEnabled(Feature.NF07_RETENTION), "既定はOFF");
+        assertTrue(switches.isEnabled(Feature.NF07_RETENTION), "既定はON（画面「機能の開放」を撤去した時に全て開いた）");
+        privacy.getRetention().setEnabled(false);
+        assertFalse(switches.isEnabled(Feature.NF07_RETENTION));
         privacy.getRetention().setEnabled(true);
         assertTrue(switches.isEnabled(Feature.NF07_RETENTION));
         assertTrue(properties.toggle(Feature.NF07_RETENTION) == privacy.getRetention(), "別名を作らず同じ値を返す");
         privacy.setRetention(null);
         assertFalse(switches.isEnabled(Feature.NF07_RETENTION), "欠落はOFF");
         properties.usePrivacyFeatureProperties(null);
-        assertFalse(switches.isEnabled(Feature.NF07_RETENTION), "注入が無ければ既定OFF");
+        assertTrue(switches.isEnabled(Feature.NF07_RETENTION), "注入が無ければ既定（ON）");
     }
 
     /**

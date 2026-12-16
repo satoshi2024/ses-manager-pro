@@ -497,33 +497,49 @@ $duplicates = @($byKey.Values | Where-Object { $_.Count -gt 1 } | ForEach-Object
 if ($duplicates.Count -gt 0) { Fail ('settings given more than once: ' + ($duplicates -join ', ')) }
 Ok 'each setting given once'
 
-# Legacy feature switches and retired settings (the values moved to the settings of the feature enablement screen
-# /feature-enablement, and the former sign-off and decision values that no longer exist). Every additional feature is
-# opened by one administrator inside /feature-enablement, so these names are refused in both phases, whether in
-# environment, secrets or SPRING_APPLICATION_JSON, in any spelling. The two arrays match the check that the app runs at
-# start (the product's tests compare them). The wildcard in Test-LegacyKey (FEATURENF*ENABLED, APPFEATURES*ENABLED)
-# exists only on this side: it also refuses switch names the app does not bind to anything (FEATURE_NF08_ENABLED,
-# FEATURE_NF07_RETENTION_ENABLED, ...), which is stricter than the app.
-$legacySwitchKeys = @(
-  'FEATURENF01ENABLED', 'APPFEATURESNF01ENABLED',
-  'FEATURENF01DUALCONFIRMATIONENABLED', 'APPFEATURESNF01DUALCONFIRMATIONENABLED',
-  'FEATURENF03ENABLED', 'APPFEATURESNF03ENABLED',
-  'FEATURENF03CERTIFICATIONPIIENABLED', 'APPFEATURESNF03CERTIFICATIONPIIENABLED',
-  'FEATURENF04ENABLED', 'APPFEATURESNF04ENABLED',
-  'PRIVACYRETENTIONENABLED',
-  'FEATURENF10ENABLED', 'APPFEATURESNF10ENABLED'
-)
+# Feature switches: the additional features are switched by these settings alone (application.yml defaults every one to
+# true). An entry here may only turn a feature off, so it must be in environment, under exactly this name, with exactly
+# true or false (Spring also binds yes, on, 1 and upper case; refuse them so the value reads the same to everyone).
+# Any other switch-like name (FEATURE_NF02_ENABLED, APP_FEATURES_NF01_ENABLED, ...) and the retired settings are refused
+# in both phases, whether in environment, secrets or SPRING_APPLICATION_JSON, in any spelling.
+$featureSwitchNames = @('FEATURE_NF01_ENABLED', 'FEATURE_NF01_DUAL_CONFIRMATION_ENABLED', 'FEATURE_NF03_ENABLED',
+  'FEATURE_NF03_CERTIFICATION_PII_ENABLED', 'FEATURE_NF04_ENABLED', 'FEATURE_NF10_ENABLED', 'PRIVACY_RETENTION_ENABLED')
+# Retired settings: the former sign-off and decision values, the switches of the removed features (the public API and
+# external transport of the integration hub, the import center, the DSAR screen) and the settings of the removed
+# feature enablement screen (FEATURE_ENABLEMENT_*, app.feature-enablement.*). They bind to nothing now; refusing them
+# keeps a stale task definition from looking as if it still switched something.
 $legacySettingPrefixes = @(
   'FEATURENF01DUALCONFIRMATIONPRIVACYSIGNOFFREF', 'APPFEATURESNF01DUALCONFIRMATIONPRIVACYSIGNOFFREF',
-  'PRIVACYAPPROVAL', 'PRIVACYDSARENABLED', 'PRIVACYDSARDUEDAYS', 'PRIVACYDSARPACKAGEMAXAGE', 'PRIVACYDSARIDENTITYRULEREF'
+  'IMPORTADMISSION', 'APPIMPORTCENTERADMISSION',
+  'FEATURENF02CUSTOMERPORTALVISIBLESINCE', 'APPFEATURESNF02CUSTOMERPORTALVISIBLESINCE',
+  'PRIVACYAPPROVAL', 'PRIVACYDSARENABLED', 'PRIVACYDSARDUEDAYS', 'PRIVACYDSARPACKAGEMAXAGE', 'PRIVACYDSARIDENTITYRULEREF',
+  'INTEGRATIONHUBPUBLICAPIENABLED', 'INTEGRATIONHUBEXTERNALTRANSPORTENABLED',
+  'INTEGRATIONHUBINBOUNDDECISIONID', 'INTEGRATIONHUBINBOUNDAPPROVALDIGEST',
+  'INTEGRATIONHUBPUBLICAPIAPPROVALDECISIONID', 'INTEGRATIONHUBPUBLICAPIAPPROVALAPPROVALDIGEST',
+  'INTEGRATIONHUBOUTBOUNDDECISIONID', 'INTEGRATIONHUBOUTBOUNDAPPROVALDIGEST',
+  'INTEGRATIONHUBEXTERNALTRANSPORTAPPROVALDECISIONID', 'INTEGRATIONHUBEXTERNALTRANSPORTAPPROVALAPPROVALDIGEST',
+  'FEATUREENABLEMENT', 'APPFEATUREENABLEMENT'
 )
 function Test-LegacyKey([string]$k) {
-  ($legacySwitchKeys -contains $k) -or ($k -match '^(FEATURENF[0-9A-Z]*ENABLED|APPFEATURES[0-9A-Z]*ENABLED)$') -or (@($legacySettingPrefixes | Where-Object { $k.StartsWith($_) }).Count -gt 0)
+  ($k -match '^(FEATURENF[0-9A-Z]*ENABLED|APPFEATURES[0-9A-Z]*ENABLED)$') -or (@($legacySettingPrefixes | Where-Object { $k.StartsWith($_) }).Count -gt 0)
 }
-$legacyFound = @($allNames | Where-Object { Test-LegacyKey (NameKey $_) })
-if ($legacyFound.Count -gt 0) {
-  Fail ('legacy feature switches and retired settings must not be set in any phase; open features inside the system (/feature-enablement): ' + ($legacyFound -join ','))
+$switchKeys = @($featureSwitchNames | ForEach-Object { NameKey $_ })
+$misnamedSwitches = @($allNames | Where-Object {
+    $k = NameKey $_
+    (($switchKeys -contains $k) -and (($featureSwitchNames -cnotcontains $_) -or ($secretNames -contains $_))) -or
+    (-not ($switchKeys -contains $k) -and (Test-LegacyKey $k))
+  })
+if ($misnamedSwitches.Count -gt 0) {
+  Fail ('legacy feature switches and retired settings must not be set in any phase; only ' + ($featureSwitchNames -join ',') + ' may be set, in environment and spelt exactly so: ' + ($misnamedSwitches -join ','))
 }
+$switchValues = @{}
+foreach ($e in @($c.environment | Where-Object { $featureSwitchNames -ccontains [string]$_.name })) {
+  $value = [string]$e.value
+  if ($value -cne 'true' -and $value -cne 'false') { Fail "$($e.name) must be exactly true or false: yes, on, 1, upper case and spaces are refused" }
+  $switchValues[[string]$e.name] = $value
+}
+$switchedOff = @($featureSwitchNames | Where-Object { $switchValues[$_] -ceq 'false' })
+Ok ('feature switches: ' + $(if ($switchedOff.Count -gt 0) { 'off ' + ($switchedOff -join ',') } else { 'all on (application.yml default)' }))
 
 # Settings judged by their value must be visible, so they belong in environment, not in the secret store.
 $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY_BOOTSTRAP_ENABLED', 'SECURITY_BOOTSTRAP_EXPIRES_AT',
@@ -531,27 +547,15 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'METRICS_SCRAPER_ENABLED', 'METRICS_SCRAPER_USERNAME', 'PRIVACY_TRUST_KMS_ANCHOR_FILE', 'FREEE_ENABLED', 'CLOUDSIGN_ENABLED',
   'LOCAL_LOGIN_ENABLED', 'OIDC_ENABLED', 'BREAK_GLASS_LOGIN_ENABLED', 'OIDC_REQUIRE_MFA_ASSURANCE', 'MFA_ENABLED',
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
-  'FEATURE_ENABLEMENT_ALLOWED', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
+  'FEATURE_NF01_ENABLED', 'FEATURE_NF01_DUAL_CONFIRMATION_ENABLED', 'FEATURE_NF03_ENABLED',
+  'FEATURE_NF03_CERTIFICATION_PII_ENABLED', 'FEATURE_NF04_ENABLED', 'FEATURE_NF10_ENABLED', 'PRIVACY_RETENTION_ENABLED',
+  'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
   'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION', 'LOGIN_MODE', 'EMERGENCY_ACCESS_EXPIRES_AT', 'EMERGENCY_ACCESS_TICKET',
   'AI_PROVIDER', 'AI_API_URL', 'AI_ALLOWED_HOST', 'AI_MODEL')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
 # BACKUP_QUIESCE_* are all judged by value.
 $hidden = @($secretNames | Where-Object { $k = NameKey $_; $visibleKeys -contains $k -or $k.StartsWith('BACKUPQUIESCE') })
 if ($hidden.Count -gt 0) { Fail ('settings checked by value must be in environment, not secrets: ' + ($hidden -join ',')) }
-
-# Feature enablement: features are opened inside
-# the system, and the deployment carries only the emergency master switch. The app reads its raw text and refuses
-# anything but true or false (yes, on, 1 and upper case bind as booleans in Spring, so they are refused here too); the
-# operational values (APP_FEATURE_ENABLEMENT_*, FEATURE_ENABLEMENT_* other than the switch) must not be overridden.
-$enablementAllowed = @($c.environment | Where-Object { $_.name -ceq 'FEATURE_ENABLEMENT_ALLOWED' } | ForEach-Object { [string]$_.value })
-if ($enablementAllowed.Count -ne 1) { Fail 'FEATURE_ENABLEMENT_ALLOWED missing: set true (false only for the emergency stop and the first start after a restore)' }
-if ($enablementAllowed[0] -cne 'true' -and $enablementAllowed[0] -cne 'false') { Fail 'FEATURE_ENABLEMENT_ALLOWED must be exactly true or false: the app refuses yes, on, 1, upper case and spaces' }
-$enablementOverrides = @($allNames | Where-Object {
-    $k = NameKey $_
-    $k.StartsWith('APPFEATUREENABLEMENT') -or ($k.StartsWith('FEATUREENABLEMENT') -and $_ -cne 'FEATURE_ENABLEMENT_ALLOWED')
-  })
-if ($enablementOverrides.Count -gt 0) { Fail ('feature-enablement operational settings must not be set; only FEATURE_ENABLEMENT_ALLOWED: ' + ($enablementOverrides -join ',')) }
-Ok "FEATURE_ENABLEMENT_ALLOWED=$($enablementAllowed[0]) in environment; no feature-enablement operational override"
 
 # SPRING_PROFILES_ACTIVE: prod alone, and no other profile or configuration source the validator cannot read.
 $profiles = @($c.environment | Where-Object { $_.name -eq 'SPRING_PROFILES_ACTIVE' } | ForEach-Object { ([string]$_.value).Trim() })
@@ -882,12 +886,6 @@ $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles
   'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr',
   'persistentsessionenabled', 'mfakeyringv2', 'mfakeyringv3', 'mfacurrentkeyversion', 'loginmode', 'oidcenabled',
   'localloginenabled', 'emergencyaccessexpiresat', 'emergencyaccessticket')
-# The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON:
-# app.feature-enablement.* and the FEATURE_ENABLEMENT_ALLOWED placeholder name in any spelling.
-function Test-EnablementJsonKey([string]$k) {
-  $flat = $k -replace '\.', ''
-  $flat.StartsWith('featureenablement') -or $flat.StartsWith('appfeatureenablement')
-}
 function Get-JsonKeys([object]$node, [string]$prefix) {
   if ($node -is [System.Management.Automation.PSCustomObject]) {
     foreach ($p in $node.PSObject.Properties) {
@@ -903,10 +901,10 @@ foreach ($json in @(EnvValues 'SPRING_APPLICATION_JSON')) {
   $rawKeys = @(Get-JsonKeys $parsed '')
   $legacyJson = @($rawKeys | Where-Object { Test-LegacyKey ($_.ToUpperInvariant() -replace '[^A-Z0-9]', '') })
   if ($legacyJson.Count -gt 0) {
-    Fail ('legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON; open features inside the system (/feature-enablement): ' + ($legacyJson -join ','))
+    Fail ('legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON; use the environment variables: ' + ($legacyJson -join ','))
   }
   $keys = @($rawKeys | ForEach-Object { ($_.ToLowerInvariant() -replace '[_-]', '') })
-  $hit = @($keys | Where-Object { $k = $_; (Test-EnablementJsonKey $k) -or @($guarded | Where-Object { $k -eq $_ -or $k.StartsWith("$_.") }).Count -gt 0 })
+  $hit = @($keys | Where-Object { $k = $_; @($guarded | Where-Object { $k -eq $_ -or $k.StartsWith("$_.") }).Count -gt 0 })
   if ($hit.Count -gt 0) { Fail ('SPRING_APPLICATION_JSON sets guarded properties: ' + ($hit -join ',') + ' (use environment variables)') }
 }
 Ok 'no system property or SPRING_APPLICATION_JSON override of the checked settings'
@@ -926,8 +924,7 @@ if ($ExpectedScheduler -eq 'Disabled') {
 Ok "scheduler as expected ($ExpectedScheduler)"
 
 if ($Phase -eq 'Initial') {
-  # The first start: one task in bootstrap mode, the privacy trust file empty. Features are opened inside
-  # /feature-enablement after bootstrap ends (legacy switch variables are refused in both phases above).
+  # The first start: one task in bootstrap mode, the privacy trust file empty.
   if (-not ((EnvValues 'SECURITY_BOOTSTRAP_ENABLED') -contains 'true')) { Fail 'SECURITY_BOOTSTRAP_ENABLED=true missing for the first start' }
   $expires = @(EnvValues 'SECURITY_BOOTSTRAP_EXPIRES_AT')
   if ($expires.Count -ne 1 -or -not $expires[0]) { Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT missing for the first start' }

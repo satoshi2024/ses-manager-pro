@@ -1,7 +1,8 @@
 package com.ses.service.security;
 
 /**
- * 管理者を含む変更（役割・状態・削除・権限グループの割当て）が commit された時の通知先（ENT-UI-D。機能の開放の条件の即時の評価）。
+ * 管理者を含む変更（役割・状態・削除・権限グループの割当て）が commit された時の通知先（ENT-UI-D）。画面「機能の開放」の撤去により
+ * 現在の実装は無い（拡張点として残す）。
  * {@link AdministratorContinuityGuard} が、変更を拒否しなかった transaction の commit の後に1回呼ぶ。
  */
 public interface AdministratorChangeListener {

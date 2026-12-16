@@ -133,7 +133,7 @@ class PrivilegedSessionPolicyTest {
             doThrow(new StepUpRequiredException()).when(stepUp).requireRecentTotp(admin, write);
             assertThatThrownBy(() -> interceptor.preHandle(write, new MockHttpServletResponse(), handler))
                     .isInstanceOf(StepUpRequiredException.class);
-            assertThat(PrivilegedOperationStepUpInterceptor.PATHS).contains("/api/users/**", "/api/feature-enablement/**",
+            assertThat(PrivilegedOperationStepUpInterceptor.PATHS).contains("/api/users/**",
                     "/api/privacy/**", "/api/system-configs/**", "/api/identity-providers/**",
                     "/api/security/break-glass/**", "/api/permission-groups/**", "/api/role-menus/**",
                     "/api/security/mfa/*/reset", "/api/profile/password", "/api/external-accounts/**",

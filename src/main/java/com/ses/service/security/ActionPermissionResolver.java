@@ -37,10 +37,6 @@ public final class ActionPermissionResolver {
             Map.entry("compliance-gate", "compliance-gate"),
             Map.entry("contract-documents", "contract-document"),
             Map.entry("digital-invoices", "digital-invoice"),
-            // 機能の開放（feature-enablement-console FE-RQ-012）。V203 の m_menu seed と対にする（未登録だと /api/feature-enablement/**
-            // が管理者を含む全roleで403になる。CRM-R2-P1-01と同じ罠）。管理者専用で、非管理者のgroupへ feature-enablement.* を seed
-            // しない（role-admin の '*' で通る）。group の無い利用者は AuthorizationServiceImpl.isAdminOnlyAction の接頭辞で拒否する。
-            Map.entry("feature-enablement", "feature-enablement"),
             Map.entry("contracts", "contract"),
             Map.entry("copilot", "copilot"),
             Map.entry("certification-learning-gap", "certification-learning-gap"),
@@ -430,8 +426,6 @@ public final class ActionPermissionResolver {
                 Map.entry("/analytics", "analytics"),
                 Map.entry("/ai", "ai"),
                 Map.entry("/lifecycle", "lifecycle"),
-                // 機能の開放（FE-RQ-012。V203 の m_menu feature-enablement と対）
-                Map.entry("/feature-enablement", "feature-enablement"),
                 // 休日の設定（V210 の m_menu work-calendar と対）
                 Map.entry("/work-calendar", "work-calendar"),
                 // 隔離中のファイル（V210 の m_menu file-quarantine と対）

@@ -1,6 +1,5 @@
 package com.ses.privacy.production.retention.hold;
 
-import com.ses.featureenablement.config.FeatureEnablementProperties;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -9,7 +8,6 @@ import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.util.Arrays;
 
 /**
@@ -31,20 +29,17 @@ public class PrivacyJournalConfiguration {
     }
 
     /**
-     * 起動時検査（機能の開閉を読まない。起動を止めない。feature-enablement-console design §8.5 の 3）。再検査の間隔の下限は
-     * {@code app.feature-enablement.journal-reverify-interval}（既定10分）。
+     * 起動時検査（機能の開閉を読まない。起動を止めない。feature-enablement-console design §8.5 の 3）。定期の再検査をしていた画面
+     * 「機能の開放」の評価は撤去したため、Journal の接続や権限を直した後は再起動で検査し直す。
      */
     @Bean
     public PrivacyJournalStartupVerifier privacyJournalStartupVerifier(
             PrivacyJournalConnections privacyJournalConnections,
             ObjectProvider<JdbcTemplate> applicationJdbcTemplate,
-            ObjectProvider<FeatureEnablementProperties> featureEnablementProperties,
             ObjectProvider<Clock> clock,
             Environment environment) {
         boolean productionProfile = Arrays.asList(environment.getActiveProfiles()).contains("prod");
-        FeatureEnablementProperties properties = featureEnablementProperties.getIfAvailable();
-        Duration interval = properties == null ? null : properties.getJournalReverifyInterval();
         return new PrivacyJournalStartupVerifier(privacyJournalConnections, applicationJdbcTemplate::getIfUnique,
-                productionProfile, interval, clock.getIfAvailable(Clock::systemUTC));
+                productionProfile, null, clock.getIfAvailable(Clock::systemUTC));
     }
 }

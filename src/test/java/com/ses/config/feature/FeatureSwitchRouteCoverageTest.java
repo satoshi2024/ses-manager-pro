@@ -115,22 +115,18 @@ class FeatureSwitchRouteCoverageTest {
                     "取込原本・抽出本文の保持期限の清掃は既存の経路で、NF07はhold gateの判定だけに使う（A1H-2 D4・D5）"));
 
     /**
-     * NF の service に依存しないため上の検出に掛からないが、機能のスイッチで止めない scheduler（理由必須。FE-A07。
-     * feature-enablement-console design §7.2 の「UNGATED_SCHEDULERS に理由つきで登録する」をこの表で満たす）。
+     * NF の service に依存しないため上の検出に掛からないが、機能のスイッチで止めない scheduler（理由必須。FE-A07）。
      */
     private static final Map<String, String> NON_NF_UNGATED_SCHEDULERS = Map.ofEntries(
             Map.entry("com.ses.service.security.LoginProtectionCleanupScheduler",
                     "ログインの節流の古い行（鍵付きの hash と回数だけ）の掃除で、どの機能のスイッチにも属さない"),
-            Map.entry("com.ses.featureenablement.evaluation.FeatureEnablementConditionScheduler",
-                    "開いている開放単位を条件の不成立・失効・評価できない状態で閉じる側の処理で、スイッチで止めると条件が外れても"
-                            + "開いたままになる（design §7.2）"),
             // 本人請求（DSAR）の撤去（V222）の前に作られた開示 package の期限超過・終了 case の削除
             Map.entry("com.ses.privacy.production.exportpackage.PrivacyExportPackagePurgeScheduler",
                     "撤去の前に作られた開示packageのpurge_after超過・終了したcaseのpackageの削除は、どの機能のスイッチにも属さず続ける"
                             + "（期限を超えて個人データの写しを残さない。packageが無ければ照会1回で終わる）"));
 
     @Test
-    void 機能の開放の定期の評価はスイッチで止めず理由つきで登録されている() throws Exception {
+    void 機能に属さない定期の処理はスイッチで止めず理由つきで登録されている() throws Exception {
         Set<String> scheduled = new TreeSet<>();
         for (Class<?> type : scheduledClasses()) {
             scheduled.add(type.getName());

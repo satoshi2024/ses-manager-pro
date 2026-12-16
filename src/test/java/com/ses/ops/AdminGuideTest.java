@@ -4,8 +4,6 @@ import com.ses.config.OidcClientRegistrationConfiguration;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.ProductionSecurityConfigurationValidator;
 import com.ses.config.feature.Feature;
-import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
-import com.ses.featureenablement.catalog.UnitDefinition;
 import com.ses.privacy.production.PrivacyProductionConfigurationValidator;
 import com.ses.service.security.AccountLockService;
 import com.ses.service.security.MfaService;
@@ -67,26 +65,24 @@ class AdminGuideTest {
     private static final List<String> ROLES = List.of("管理者", "営業", "HR", "マネージャー", "要員");
 
     @Test
-    void 機能の表は開放単位の目録と画面の名前と同じである() throws Exception {
+    void 機能の表は機能スイッチの一覧と環境変数と同じである() throws Exception {
         String guide = Files.readString(GUIDE);
-        Map<String, String> messages = messageValues();
-        FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
 
-        assertThat(guide).contains("### 6.1 " + catalog.units().size() + " の機能");
-        Matcher rows = Pattern.compile("(?m)^\\| 「([^「」|]+)」 \\| [^|]+ \\| ([^|]+) \\| ([^|]+) \\| ([^|]+) \\|$")
+        assertThat(guide).contains("### 6.1 " + Feature.values().length + " の機能");
+        Matcher rows = Pattern.compile("(?m)^\\| ([^|]+) \\| [^|]+ \\| ([^|]+) \\| `([A-Z0-9_]+)` \\|$")
                 .matcher(section(guide, "### 6.1 ", "### 6.2 "));
         Map<String, String> documented = new LinkedHashMap<>();
+        Map<String, String> names = new LinkedHashMap<>();
         while (rows.find()) {
-            documented.put(rows.group(1), rows.group(2).strip() + " / " + rows.group(3).strip() + " / " + rows.group(4).strip());
+            documented.put(rows.group(3), rows.group(2).strip());
+            names.put(rows.group(3), rows.group(1).strip());
         }
         Map<String, String> expected = new LinkedHashMap<>();
-        for (UnitDefinition unit : catalog.units()) {
-            Feature feature = unit.feature();
-            String parent = feature.parent().map(p -> "「" + unitName(messages, p) + "」").orElse("—");
-            expected.put(unitName(messages, feature), parent + " / " + (unit.privacyUnit() ? "個人情報の管理者" : "管理者")
-                    + " / " + (unit.restartRequired() ? "次の再起動" : "すぐ"));
+        for (Feature feature : Feature.values()) {
+            expected.put(feature.environmentVariable(), feature.parent()
+                    .map(parent -> names.getOrDefault(parent.environmentVariable(), parent.name())).orElse("—"));
         }
-        assertThat(documented).as("名前・先に開く機能・開く人・効く時").containsExactlyEntriesOf(expected);
+        assertThat(documented).as("環境変数・先に ON にする機能").containsExactlyEntriesOf(expected);
     }
 
     @Test
@@ -264,9 +260,9 @@ class AdminGuideTest {
         assertThat(section78).contains("製品の手順書の 5.4 の「" + tab + "」").contains("盾の印が出て、削除のごみ箱の印は出ません")
                 .contains("「" + reset + "」").contains("`OIDC` でも `LOCAL` でも").doesNotContain("提供元")
                 .contains("`OIDC` なら 2.5 の 4、`LOCAL` なら 2.6 の 5").contains("「緊急の口座の準備（準備の期間の後）」");
-        // 7.6: 外部システムとの 2 つの機能は、開いた後に起動し直す（版上げの手順書が「README の 7.6 のとおり起動し直します」と指す）
-        assertThat(section(aws, "### 7.6 ", "### 7.7 ")).contains("開いた後、7.1 の 1 と 3 で起動し直します")
-                .contains("開いた後、受信と同じく 7.1 の 1 と 3 で起動し直します");
+        // 7.6: 外部システムとの 2 つの機能は、parameter を変えた後に起動し直す（版上げの手順書が「README の 7.6 のとおり起動し直します」と指す）
+        assertThat(section(aws, "### 7.6 ", "### 7.7 ")).contains("7.1 の 1 と 3 で起動し直します")
+                .contains("受信と同じく 7.1 の 1 と 3 で起動し直します").doesNotContain("画面「機能の開放」");
     }
 
     /** 4.1 の IdP に登録する値は、OIDC の client の登録（code）と同じ。PKCE（S256）を常に送り、二段階認証の値の既定も同じ。 */
@@ -323,12 +319,6 @@ class AdminGuideTest {
         Field field = ProductionSecurityConfigurationValidator.class.getDeclaredField(name);
         field.setAccessible(true);
         return field.getInt(null);
-    }
-
-    private static String unitName(Map<String, String> messages, Feature feature) {
-        String name = messages.get("featureEnablement.unitName." + feature.name());
-        assertThat(name).as("開放単位の画面の名前 " + feature.name()).isNotBlank();
-        return name;
     }
 
     private static String section(String text, String start, String end) {

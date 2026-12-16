@@ -449,23 +449,38 @@ try {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }
   Case 'profile Prod (mixed case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'Prod'; $td }
-  Case 'FEATURE_NF01_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED=true at the first start' $Initial 'PASS' {
     $td = New-Initial; Set-Env (App $td) 'FEATURE_NF01_ENABLED' 'true'; $td }
-  Case 'FEATURE_NF01_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED=false after bootstrap (steady)' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF01_ENABLED' 'false'; $td }
-  Case 'PRIVACY_RETENTION_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'true'; $td }
+  Case 'PRIVACY_RETENTION_ENABLED=false after bootstrap (steady)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'false'; $td }
+  Case 'all seven feature switches false' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'
+    foreach ($n in @('FEATURE_NF01_ENABLED', 'FEATURE_NF01_DUAL_CONFIRMATION_ENABLED', 'FEATURE_NF03_ENABLED',
+        'FEATURE_NF03_CERTIFICATION_PII_ENABLED', 'FEATURE_NF04_ENABLED', 'FEATURE_NF10_ENABLED', 'PRIVACY_RETENTION_ENABLED')) {
+      Set-Env (App $td) $n 'false'
+    }
+    $td }
+  Case 'FEATURE_NF04_ENABLED=yes' $Initial 'FEATURE_NF04_ENABLED must be exactly true or false' {
+    $td = New-Initial; Set-Env (App $td) 'FEATURE_NF04_ENABLED' 'yes'; $td }
+  Case 'FEATURE_NF10_ENABLED=FALSE (upper case)' $SteadyOn 'FEATURE_NF10_ENABLED must be exactly true or false' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF10_ENABLED' 'FALSE'; $td }
+  Case 'PRIVACY_RETENTION_ENABLED with a trailing space' $Initial 'PRIVACY_RETENTION_ENABLED must be exactly true or false' {
+    $td = New-Initial; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'false '; $td }
+  Case 'FEATURE_NF02_ENABLED (removed feature)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF02_ENABLED' 'true'; $td }
   Case 'INTEGRATION_HUB_PUBLIC_API_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_PUBLIC_API_ENABLED' 'true'; $td }
   Case 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED' 'false'; $td }
-  Case 'APP_FEATURES_NF01_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
+  Case 'APP_FEATURES_NF01_ENABLED (other spelling) at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'APP_FEATURES_NF01_ENABLED' 'true'; $td }
-  Case 'APP_FEATURES_NF01_ENABLED after bootstrap' $SteadyOn 'legacy feature switches and retired settings must not be set' {
+  Case 'APP_FEATURES_NF01_ENABLED (other spelling) after bootstrap' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF01_ENABLED' 'true'; $td }
   Case 'app.features.nf02-customer-portal.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'app.features.nf02-customer-portal.enabled' 'true'; $td }
-  Case 'privacy.retention.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
+  Case 'privacy.retention.enabled (other spelling) at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'privacy.retention.enabled' 'true'; $td }
   Case 'integration.hub.public-api.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'integration.hub.public-api.enabled' 'true'; $td }
@@ -745,29 +760,15 @@ try {
   Case 'SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE replaces SHUTDOWN_TIMEOUT' $Initial 'guarded property trees must use the short names' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE' '100s'; $td }
 
-  # ---- feature enablement (FE-A08, feature-enablement-console design section 10, deploy-runbook 1.0 row 42)
-  Case 'feature enablement master switch false (emergency stop, first start after a restore)' $SteadyOn 'PASS' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED' 'false'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED from the secret store' $Initial 'settings checked by value must be in environment' {
-    $td = New-Initial; Remove-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED'; Add-Secret (App $td) 'FEATURE_ENABLEMENT_ALLOWED'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED missing' $Initial 'FEATURE_ENABLEMENT_ALLOWED missing' {
-    $td = New-Initial; Remove-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED=yes' $Initial 'FEATURE_ENABLEMENT_ALLOWED must be exactly true or false' {
-    $td = New-Initial; Set-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED' 'yes'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED=TRUE (upper case)' $SteadyOn 'FEATURE_ENABLEMENT_ALLOWED must be exactly true or false' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED' 'TRUE'; $td }
-  Case 'APP_FEATURE_ENABLEMENT_MAX_STALENESS override' $SteadyOn 'feature-enablement operational settings must not be set' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURE_ENABLEMENT_MAX_STALENESS' 'PT300S'; $td }
-  Case 'app.feature-enablement.source override' $Initial 'feature-enablement operational settings must not be set' {
-    $td = New-Initial; Set-Env (App $td) 'app.feature-enablement.source' 'properties'; $td }
-  Case 'FEATURE_ENABLEMENT_EVALUATION_INTERVAL override' $SteadyOn 'feature-enablement operational settings must not be set' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_ENABLEMENT_EVALUATION_INTERVAL' 'PT60M'; $td }
-  Case 'APP_FEATURE_ENABLEMENT_ALLOWED (canonical name of the switch)' $Initial 'feature-enablement operational settings must not be set' {
-    $td = New-Initial; Set-Env (App $td) 'APP_FEATURE_ENABLEMENT_ALLOWED' 'true'; $td }
-  Case 'app.feature-enablement in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
-    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"feature-enablement":{"max-staleness":"PT300S"}}}'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
-    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"FEATURE_ENABLEMENT_ALLOWED":"true"}'; $td }
+  # ---- the removed feature enablement screen: its master switch and settings are refused like other retired settings
+  Case 'FEATURE_ENABLEMENT_ALLOWED (removed master switch)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED' 'true'; $td }
+  Case 'APP_FEATURE_ENABLEMENT_MAX_STALENESS (removed setting)' $Initial 'legacy feature switches and retired settings must not be set' {
+    $td = New-Initial; Set-Env (App $td) 'APP_FEATURE_ENABLEMENT_MAX_STALENESS' 'PT300S'; $td }
+  Case 'app.feature-enablement in the environment SPRING_APPLICATION_JSON' $Initial 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
+    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"feature-enablement":{"allowed":"true"}}}'; $td }
+  Case 'FEATURE_NF01_ENABLED in the environment SPRING_APPLICATION_JSON' $SteadyOn 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"FEATURE_NF01_ENABLED":"false"}'; $td }
   Case 'app.features legacy switch in SPRING_APPLICATION_JSON (A2 N2)' $SteadyOn 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
     $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"features":{"nf01-dual-confirmation":{"enabled":true}}}}'; $td }
   Case 'app.features non-legacy key in SPRING_APPLICATION_JSON (A2 N2)' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {

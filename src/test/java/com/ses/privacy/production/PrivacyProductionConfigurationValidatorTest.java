@@ -6,10 +6,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.entity.IdentityProvider;
-import com.ses.featureenablement.FeatureEnablementTestSnapshots;
-import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
-import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
-import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
@@ -383,24 +379,26 @@ class PrivacyProductionConfigurationValidatorTest {
     // ---------------------------------------------------------------- 管理者の継続性guard（RB-ADMIN-GUARD）
 
     @Test
-    void 継続性guard向けの判定はflagがOFFでも起動時と同じ照会でprivacy_adminを数える() {
+    void 継続性guard向けの判定はflagがOFFなら判定せずONなら起動時と同じ照会でprivacy_adminを数える() {
         long first = admin("nf07b-ops-d");
         member(first, privacyAdminGroupId);
         member(admin("nf07b-ops-e"), privacyAdminGroupId);
+        com.ses.config.AdministratorConditionCheck.Condition condition =
+                com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
         PrivacyProductionConfigurationValidator flagsOff = new PrivacyProductionConfigurationValidator(
                 flags(false), oidc(Set.of("admin", "bg-second")), permissionGroupMapper,
                 userPermissionGroupMapper, identityProviderMapper);
-
-        org.junit.jupiter.api.Assertions.assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(
-                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2, 2, true)),
+        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.notEvaluated(condition, 2)),
                 flagsOff.checkAdministratorConditions());
+
+        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true)),
+                validator().checkAdministratorConditions());
         assertDoesNotThrow(validator()::validate);
 
         jdbcTemplate.update("UPDATE t_user_permission_group SET deleted_flag = 1 WHERE user_id = ? AND group_id = ?",
                 first, privacyAdminGroupId);
-        org.junit.jupiter.api.Assertions.assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(
-                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 1, 2, false)),
-                flagsOff.checkAdministratorConditions());
+        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 2, false)),
+                validator().checkAdministratorConditions());
         assertInsufficient(1);
     }
 
@@ -429,90 +427,20 @@ class PrivacyProductionConfigurationValidatorTest {
         OidcSecurityProperties issuerUnset = oidc(Set.of());
         issuerUnset.setIssuerUri(" ");
         PrivacyProductionConfigurationValidator withoutIssuer = new PrivacyProductionConfigurationValidator(
-                flags(false), issuerUnset, permissionGroupMapper, userPermissionGroupMapper,
+                flags(true), issuerUnset, permissionGroupMapper, userPermissionGroupMapper,
                 identityProviderMapper);
         org.junit.jupiter.api.Assertions.assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(
                         com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 0, 2, false)),
                 withoutIssuer.checkAdministratorConditions());
     }
 
-    // ---------------------------------------------------------------- 評価器（FE-C05）
-
-    /** 評価器は validate と同じ method を呼び、同じ違反 code を返す。照会の失敗は評価できない類（registry が直す）。 */
+    /** ENT-UI-A 3: 割当の画面向けの人数は、NF07 の設定スイッチが OFF で継続性 guard が判定しない間も、起動時検査と同じ照会で数える。 */
     @Test
-    void 評価器の違反codeは起動時検査と同じで照会の失敗は評価できない類になる() {
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
-        PrivacyProductionConfigurationValidator validator = validator();
-        List<String> startup = validator.report().violations();
-
-        List<com.ses.featureenablement.condition.FeatureConditionCheck> checks =
-                validator.evaluate(com.ses.config.feature.Feature.NF07_RETENTION, context());
-
-        assertTrue(checks.stream().map(com.ses.featureenablement.condition.FeatureConditionCheck::code).toList()
-                .containsAll(startup), () -> "起動時検査の code: " + startup);
-        assertTrue(checks.stream().anyMatch(check -> check.code().equals("journal.verifier.unverifiable")),
-                "Journal の起動時検査が無ければ評価できない");
-        assertEquals(java.util.Set.of(com.ses.config.feature.Feature.NF07_RETENTION), validator.features());
-
-        UserPermissionGroupMapper broken = mock(UserPermissionGroupMapper.class);
-        when(broken.selectEffectivePrivacyAdminUsernames(any(), any(), any(), any()))
-                .thenThrow(new IllegalStateException("secret-sql-7"));
-        PrivacyProductionConfigurationValidator unverifiable = new PrivacyProductionConfigurationValidator(
-                flags(true), oidc(Set.of()), permissionGroupMapper, broken, identityProviderMapper);
-        com.ses.featureenablement.condition.FeatureEvaluation evaluation =
-                new com.ses.featureenablement.condition.FeatureConditionRegistry(
-                        com.ses.featureenablement.catalog.FeatureEnablementCatalog.standard(), List.of(unverifiable))
-                        .evaluate(com.ses.config.feature.Feature.NF07_RETENTION, context());
-        assertTrue(evaluation.checks().stream().anyMatch(check -> check.code().equals("privacyAdmins.unverifiable")
-                        && check.status() == com.ses.featureenablement.condition.FeatureConditionCheck.Status.UNVERIFIABLE),
-                "privacyAdmins.unverifiable は評価できない類");
-    }
-
-    /** 署名（決定の束縛）の条件を1つも出さない（登録が無くても足りないとは言わない。ENT-FE-C3）。 */
-    @Test
-    void 評価器は署名の条件を1つも出さない() {
-        twoPrivacyAdmins();
-        for (com.ses.config.feature.Feature feature : List.of(com.ses.config.feature.Feature.NF07_RETENTION)) {
-            List<com.ses.featureenablement.condition.FeatureConditionCheck> checks = validator().evaluate(feature, context());
-            assertTrue(checks.stream().noneMatch(check -> check.code().startsWith("decisionBinding.")
-                    || check.code().startsWith("signoff.")), feature.name());
-            assertTrue(checks.stream().anyMatch(check -> check.code().equals("privacyAdmins.valid")), feature.name());
-        }
-    }
-
-    /** J-17（design §14）: NF07 を DB で管理する間、閉じていて未決の申請も無ければ privacy-admin の人数を判定しない。 */
-    @Test
-    void 継続性guard向けの判定はNF07が閉じていれば判定せず開いていれば判定し読めなければ確認できない() {
-        twoPrivacyAdmins();
-        PrivacyProductionConfigurationValidator validator = validator();
-        PrivacyEnablementStateReader reader = mock(PrivacyEnablementStateReader.class);
-        validator.setEnablementStateReader(reader);
-        com.ses.config.AdministratorConditionCheck.Condition condition =
-                com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
-
-        when(reader.read()).thenReturn(PrivacyEnablementStateReader.Result.INACTIVE);
-        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.notEvaluated(condition, 2)),
-                validator.checkAdministratorConditions());
-        when(reader.read()).thenReturn(PrivacyEnablementStateReader.Result.ACTIVE);
-        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true)),
-                validator.checkAdministratorConditions());
-        when(reader.read()).thenReturn(PrivacyEnablementStateReader.Result.UNREADABLE);
-        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2)),
-                validator.checkAdministratorConditions());
-        when(reader.read()).thenReturn(PrivacyEnablementStateReader.Result.NOT_DATABASE_MANAGED);
-        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true)),
-                validator.checkAdministratorConditions());
-    }
-
-    /** ENT-UI-A 3: 割当の画面向けの人数は、NF07 が閉じていて継続性 guard が判定しない間も、開放の条件と同じ照会で数える。 */
-    @Test
-    void 割当の画面向けの人数はNF07の開閉に関わらず開放の条件と同じ照会で数える() {
+    void 割当の画面向けの人数はNF07の開閉に関わらず起動時検査と同じ照会で数える() {
         long first = admin("nf07b-ops-d");
         member(first, privacyAdminGroupId);
         member(admin("nf07b-ops-e"), privacyAdminGroupId);
         PrivacyProductionConfigurationValidator validator = validator();
-        PrivacyEnablementStateReader reader = mock(PrivacyEnablementStateReader.class);
-        validator.setEnablementStateReader(reader);
         com.ses.config.AdministratorConditionCheck.Condition condition =
                 com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
 
@@ -530,8 +458,6 @@ class PrivacyProductionConfigurationValidatorTest {
         assertEquals(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2),
                 new PrivacyProductionConfigurationValidator(flags(false), oidc(Set.of()),
                         permissionGroupMapper, broken, identityProviderMapper).currentPrivacyAdministrators());
-        // 参照の画面から呼ぶため、開放状態（世代の行を lock する）を読まない
-        verifyNoInteractions(reader);
     }
 
     /** ENT-UI-B P3-1: シングルサインオンの接続が未登録なら、0 名ではなく「数えられない」にする（画面が理由を出す）。 */
@@ -546,16 +472,6 @@ class PrivacyProductionConfigurationValidatorTest {
                         permissionGroupMapper, userPermissionGroupMapper, unregistered).currentPrivacyAdministrators());
     }
 
-    private static com.ses.featureenablement.condition.FeatureEvaluationContext context() {
-        return context(FeatureEnablementTestSnapshots.builder(CLOCK.instant()).build());
-    }
-
-    private static com.ses.featureenablement.condition.FeatureEvaluationContext context(
-            com.ses.featureenablement.state.FeatureEnablementSnapshot snapshot) {
-        return new com.ses.featureenablement.condition.FeatureEvaluationContext("default",
-                java.time.LocalDate.now(CLOCK.withZone(java.time.ZoneId.of("Asia/Tokyo"))), CLOCK, snapshot,
-                com.ses.featureenablement.condition.FeatureEvaluationContext.Purpose.PERIODIC, Set.of(), false);
-    }
     private void twoPrivacyAdmins() {
         member(admin("nf07b-ops-d"), privacyAdminGroupId);
         member(admin("nf07b-ops-e"), privacyAdminGroupId);

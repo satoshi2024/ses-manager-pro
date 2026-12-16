@@ -45,49 +45,6 @@ final class FeatureSwitchTestSupport {
         return new FeatureSwitches(properties);
     }
 
-    /**
-     * DB の源（feature-enablement-console design §3.1。本番の目録。全ての開放単位を DB の開放状態で開閉する）で、指定した機能の開放状態だけを
-     * 閉じ、それ以外は開いた FeatureSwitches。閉じた機能の応答が property の源と同じになることを
-     * 確かめる変種に使う（FE-A04）。
-     */
-    static FeatureSwitches databaseDisabledOnly(Feature... disabled) {
-        Set<Feature> off = disabled.length == 0 ? EnumSet.noneOf(Feature.class) : EnumSet.of(disabled[0], disabled);
-        return databaseSwitches(EnumSet.complementOf(EnumSet.copyOf(off.isEmpty() ? EnumSet.noneOf(Feature.class) : off)));
-    }
-
-    /** DB の源で、指定した機能の開放状態だけを開いた FeatureSwitches（子を指定しても親は自動では開かない）。 */
-    static FeatureSwitches databaseEnabledOnly(Feature... enabled) {
-        Set<Feature> on = enabled.length == 0 ? EnumSet.noneOf(Feature.class) : EnumSet.of(enabled[0], enabled);
-        return databaseSwitches(on);
-    }
-
-    /**
-     * 本番の目録（FE-E02 で全 13 件が DB の源）で、指定した開放単位だけを閉じ、残りは開いた snapshot にした FeatureSwitches。
-     * {@link #disabledOnly} と同じ応答になる。
-     */
-    static FeatureSwitches standardDatabaseDisabledOnly(Feature... disabled) {
-        return databaseDisabledOnly(disabled);
-    }
-
-    private static FeatureSwitches databaseSwitches(Set<Feature> open) {
-        java.time.Instant now = java.time.Instant.parse("2026-11-23T01:00:00Z");
-        java.time.Clock clock = java.time.Clock.fixed(now, java.time.ZoneOffset.UTC);
-        com.ses.featureenablement.config.FeatureEnablementProperties properties =
-                new com.ses.featureenablement.config.FeatureEnablementProperties();
-        properties.setSource(com.ses.featureenablement.config.FeatureEnablementProperties.Source.DATABASE);
-        com.ses.featureenablement.state.FeatureEnablementOverlay overlay =
-                new com.ses.featureenablement.state.FeatureEnablementOverlay();
-        com.ses.featureenablement.state.FeatureEnablementSnapshotHolder holder =
-                new com.ses.featureenablement.state.FeatureEnablementSnapshotHolder(null,
-                        com.ses.featureenablement.state.FeatureEnablementTenant.fixed("default"), properties, overlay, clock);
-        com.ses.featureenablement.FeatureEnablementTestSnapshots.Builder builder =
-                com.ses.featureenablement.FeatureEnablementTestSnapshots.builder(now);
-        open.forEach(builder::open);
-        holder.replace(builder.build());
-        return new FeatureSwitches(new com.ses.featureenablement.state.DatabaseFeatureEnablementStateSource(holder, overlay,
-                properties, clock));
-    }
-
     /** 機能自身とその祖先（実効値をONにするのに必要な設定値の集合）。 */
     static Set<Feature> lineage(Feature feature) {
         Set<Feature> lineage = EnumSet.of(feature);

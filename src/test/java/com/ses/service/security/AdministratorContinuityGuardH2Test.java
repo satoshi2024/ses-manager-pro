@@ -95,18 +95,13 @@ class AdministratorContinuityGuardH2Test {
     private long providerId;
     private SysUser operator;
 
-    /** guard 経由の起動時検査が読む NF07 の開放状態の部品（J-17。試験ごとに戻す）。 */
-    private static final java.util.concurrent.atomic.AtomicReference<com.ses.privacy.production.PrivacyEnablementStateReader>
-            STATE_READER = new java.util.concurrent.atomic.AtomicReference<>();
+    /** guard 経由の起動時検査が読む NF07 保持・保全の設定スイッチ（試験ごとに ON へ戻す）。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean RETENTION =
+            new java.util.concurrent.atomic.AtomicBoolean(true);
 
     /** 起動時検査が読むログインの方式（ENT-AUTH-F1 裁定8。既定は無し = OIDC の数え方。試験ごとに戻す）。 */
     private static final java.util.concurrent.atomic.AtomicReference<com.ses.config.LoginModePolicy> LOGIN_MODE =
             new java.util.concurrent.atomic.AtomicReference<>();
-
-    @Autowired
-    private com.ses.mapper.FeatureEnablementStateMapper featureStateMapper;
-    @Autowired
-    private com.ses.mapper.FeatureEnablementGenerationMapper featureGenerationMapper;
 
     @TestConfiguration
     static class StartupConditionsConfiguration {
@@ -131,11 +126,12 @@ class AdministratorContinuityGuardH2Test {
         AdministratorStartupConditions privacyStartupConditions(PermissionGroupMapper permissionGroupMapper,
                                                                 UserPermissionGroupMapper userPermissionGroupMapper,
                                                                 IdentityProviderMapper identityProviderMapper) {
-            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator((com.ses.featureenablement.state.FeatureEnablementStateSource) null,
+            com.ses.privacy.production.PrivacyFeatureProperties flags = new com.ses.privacy.production.PrivacyFeatureProperties();
+            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(flags,
                     conditionProperties(), permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper);
-            // J-17 の試験が NF07 の開放状態を読む部品を差し替える（既定は無し = NF07 を DB で管理しない従来の判定）
+            // NF07 の設定スイッチの試験が OFF に切り替える（既定は ON）
             return () -> {
-                validator.setEnablementStateReader(STATE_READER.get());
+                flags.getRetention().setEnabled(RETENTION.get());
                 validator.setLoginModePolicy(LOGIN_MODE.get());
                 return validator.checkAdministratorConditions();
             };
@@ -164,7 +160,7 @@ class AdministratorContinuityGuardH2Test {
 
     @AfterEach
     void tearDown() {
-        STATE_READER.set(null);
+        RETENTION.set(true);
         LOGIN_MODE.set(null);
         SecurityContextHolder.clearContext();
         AccountingTenantContextHolder.clear();
@@ -275,70 +271,22 @@ class AdministratorContinuityGuardH2Test {
         assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 1, 2);
     }
 
-    /**
-     * J-17（design §14。review rb-fe-c P2-4）: NF07 を DB の開放状態で管理する間、保持・保全と DSAR が閉じていれば、
-     * privacy-admin を2名未満にする解除を拒否しない。開いている時は拒否し、開放状態を読めなければ確認できない
-     * として拒否する（実際の guard の READ_COMMITTED の transaction と実 SQL で確かめる）。
-     */
+    /** NF07 保持・保全の設定スイッチが OFF の間は privacy-admin を2名未満にする解除を拒否せず、ON なら拒否する。 */
     @Test
-    void 本番でNF07が閉じていればprivacy_adminの解除を拒否せず開いていれば拒否する() {
-        STATE_READER.set(databaseReader(featureStateMapper));
+    void 本番でNF07がOFFならprivacy_adminの解除を拒否せずONなら拒否する() {
+        RETENTION.set(false);
         long first = linkedAdmin("privacy-c", PRIVACY_ADMIN_GROUP);
         long second = linkedAdmin("privacy-d", PRIVACY_ADMIN_GROUP);
 
         assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
-                authentication()), "NF07 が閉じていれば判定しない");
+                authentication()), "NF07 が OFF なら判定しない");
 
         linkedAdmin("privacy-e", PRIVACY_ADMIN_GROUP);
-        openNf07("NF07_RETENTION");
+        RETENTION.set(true);
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
                         authentication()));
         assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 1, 2);
-    }
-
-    /**
-     * ENT-FE-C1: guard は開いているか（{@code openLike}）だけを見る。閉じている間は解除を拒まず、開いた後（NF07 の保持・保全）は拒む。
-     * 閉じれば再び拒まない。
-     */
-    @Test
-    void 本番でNF07が閉じていれば解除でき開いた後は拒否し閉じれば解除できる() {
-        STATE_READER.set(databaseReader(featureStateMapper));
-        long first = linkedAdmin("privacy-f", PRIVACY_ADMIN_GROUP);
-        long second = linkedAdmin("privacy-g", PRIVACY_ADMIN_GROUP);
-        linkedAdmin("privacy-h", PRIVACY_ADMIN_GROUP);
-        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
-                authentication()), "閉じている間は判定しない");
-
-        openNf07("NF07_RETENTION");
-        BusinessException rejected = assertThrows(BusinessException.class,
-                () -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
-                        authentication()));
-        assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 1, 2);
-
-        jdbc.update("UPDATE t_feature_enablement_state SET state = 'MANUALLY_CLOSED', closed_reason = 'MANUAL_OTHER', "
-                + "closed_by = ?, closed_at = TIMESTAMP '2026-11-23 10:00:00' WHERE tenant_id = ? AND feature_key = "
-                + "'NF07_RETENTION'", operator.getId(), TENANT);
-        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
-                authentication()), "閉じた後は判定しない");
-    }
-
-    @Test
-    void 本番でNF07の開放状態を読めなければ利用者の管理の変更を確認できないとして拒否する() {
-        com.ses.mapper.FeatureEnablementStateMapper broken = org.mockito.Mockito.mock(
-                com.ses.mapper.FeatureEnablementStateMapper.class);
-        org.mockito.Mockito.when(broken.selectByTenant(org.mockito.ArgumentMatchers.any()))
-                .thenThrow(new IllegalStateException("io"));
-        STATE_READER.set(databaseReader(broken));
-        long first = linkedAdmin("ops-u");
-        linkedAdmin("ops-v");
-        linkedAdmin("ops-w");
-        linkedAdmin("ops-x");
-
-        BusinessException rejected = assertThrows(BusinessException.class,
-                () -> sysUserService.updateUserStatus(first, 0, authentication()));
-        assertEquals(409, rejected.getCode());
-        assertEquals(AdministratorContinuityGuard.UNVERIFIABLE_MESSAGE_KEY, rejected.getMessageKey());
     }
 
     /**
@@ -441,62 +389,30 @@ class AdministratorContinuityGuardH2Test {
                 LocalDateTime.of(2026, 11, 10, 9, 0));
     }
 
-    /** 管理者でない利用者の停止・権限 group の置換は、NF07 の世代の行を lock しない（行も作らない）。管理者の変更は lock する。 */
-    @Test
-    void 世代の行をlockするのは対象に管理者がいる時だけ() {
-        STATE_READER.set(databaseReader(featureStateMapper));
-        jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", TENANT);
-        long member = user("rb-guard-h2-sales", "営業");
-        member(member, 2L);
-        assertDoesNotThrow(() -> sysUserService.updateUserStatus(member, 0, authentication()));
-        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(member, Set.of(), authentication()));
-        SysUser created = new SysUser();
-        created.setUsername("rb-guard-h2-created2");
-        created.setPassword("Passw0rd123");
-        created.setRealName("作成");
-        created.setRole("営業");
-        assertDoesNotThrow(() -> sysUserService.createUser(created, authentication()));
-        assertEquals(0, generations(), "管理者を含まない変更は世代の行に触れない");
-
-        long admin = linkedAdmin("lock-a");
-        assertDoesNotThrow(() -> sysUserService.updateUserStatus(admin, 0, authentication()));
-        assertEquals(1, generations(), "管理者の停止は世代の行を lock する（無ければ作る）");
-    }
-
     /**
-     * ENT-FE-C4（c3b P3-4）: 営業から管理者への昇格は人数を増やすだけなので判定せず（NF07 が開いていて1名でも通る）、世代の行にも触れない。
+     * ENT-FE-C4（c3b P3-4）: 営業から管理者への昇格は人数を増やすだけなので判定しない（NF07 が ON で1名でも通る）。
      * 入れ子の権限 group の再割当も同じ。逆の降格は判定し、割るなら拒否する。
      */
     @Test
-    void 管理者への昇格は判定せず世代の行をlockしないが降格は判定する() {
-        STATE_READER.set(databaseReader(featureStateMapper));
-        openNf07("NF07_RETENTION");
+    void 管理者への昇格は判定しないが降格は判定する() {
         linkedAdmin("promote-a", PRIVACY_ADMIN_GROUP);
         linkedAdmin("promote-b", PRIVACY_ADMIN_GROUP);
-        jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", TENANT);
         long member = user("rb-guard-h2-promoted", "営業");
         member(member, 2L);
         SysUser promote = new SysUser();
         promote.setRole("管理者");
         assertDoesNotThrow(() -> sysUserService.updateUser(member, promote, authentication()));
         assertEquals("管理者", jdbc.queryForObject("SELECT role FROM sys_user WHERE id = ?", String.class, member));
-        assertEquals(0, generations(), "昇格は世代の行に触れない");
 
         long third = linkedAdmin("promote-c", PRIVACY_ADMIN_GROUP);
         linkedAdmin("promote-d");
         SysUser demote = new SysUser();
         demote.setRole("マネージャー");
         assertDoesNotThrow(() -> sysUserService.updateUser(third, demote, authentication()), "3名から2名は割らない");
-        assertEquals(1, generations(), "降格は世代の行を lock する");
         long second = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'rb-guard-h2-promote-b'", Long.class);
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(second, demote, authentication()));
         assertEquals(400, rejected.getCode());
-    }
-
-    private int generations() {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_generation WHERE tenant_id = ?", Integer.class,
-                TENANT);
     }
 
     @Autowired
@@ -507,23 +423,6 @@ class AdministratorContinuityGuardH2Test {
         startupConditions.forEach(source -> source.checkAdministratorConditions()
                 .forEach(check -> counts.put(check.condition().name(), check.count())));
         return counts;
-    }
-
-    /** NF07 を DB の源で読む部品。 */
-    private com.ses.privacy.production.PrivacyEnablementStateReader databaseReader(
-            com.ses.mapper.FeatureEnablementStateMapper stateMapper) {
-        com.ses.featureenablement.config.FeatureEnablementProperties properties =
-                new com.ses.featureenablement.config.FeatureEnablementProperties();
-        properties.setSource(com.ses.featureenablement.config.FeatureEnablementProperties.Source.DATABASE);
-        return new com.ses.privacy.production.PrivacyEnablementStateReader(properties, stateMapper, featureGenerationMapper,
-                com.ses.featureenablement.state.FeatureEnablementTenant.fixed(TENANT), java.time.Clock.systemUTC());
-    }
-
-    /** NF07 の開放単位を DB で開く（開放状態の行）。 */
-    private void openNf07(String featureKey) {
-        jdbc.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, opened_by, opened_at, "
-                        + "updated_at) VALUES (?, ?, 'OPEN', 1, ?, TIMESTAMP '2026-11-20 10:00:00', "
-                        + "TIMESTAMP '2026-11-20 10:00:00')", TENANT, featureKey, operator.getId());
     }
 
     @Test

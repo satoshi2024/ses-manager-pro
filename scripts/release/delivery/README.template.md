@@ -29,7 +29,7 @@ image は次の 3 つです。**digest は、自社の置き場所（ECR）へ�
 3. `cloudformation/README.md` の 3 章の順に、AWS に作る。image の置き場所（20-registry）を作った後に、image を写す（4 章）。
 4. DB を作る（`migrator/README.md`）。
 5. 同じ 3 章の続きで、起動して最初の管理者で login する。
-6. login した後の画面の作業（管理者の登録・二段階認証・single sign-on の登録・追加の機能の開放）は、`manual/admin-guide.md`（管理者の手順書）
+6. login した後の画面の作業（管理者の登録・二段階認証・single sign-on の登録）は、`manual/admin-guide.md`（管理者の手順書）
    に従う。
 
 `task-definitions/offline/` の照合の道具（PowerShell）は、値を入れる前の雛形を `-Mode Template` で、値を入れた JSON を `-Mode Actual` で

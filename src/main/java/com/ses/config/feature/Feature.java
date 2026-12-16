@@ -60,8 +60,8 @@ public enum Feature {
      * NF-03の子: 資格番号（retention class {@code CERTIFICATION_PII}）の入力。
      *
      * <p>遮断するURLは持たない。OFFの間は資格申請・再申請で資格番号を受け付けず（service層で拒否）、
-     * 本人画面の資格番号入力欄を出さない。既定はOFFで、prod は環境変数では
-     * なく画面「機能の開放」で管理者が開く（2026-11-29 の D-11・D-12）。
+     * 本人画面の資格番号入力欄を出さない。既定はON（全 profile。
+     * {@code FEATURE_NF03_CERTIFICATION_PII_ENABLED=false} で閉じる）。
      * 資格の取得日・期限・証憑、学習計画、skill gap等の非PII部分はNF-03本体のスイッチに従う。
      */
     NF03_CERTIFICATION_PII(NF03, "資格番号（CERTIFICATION_PII）の入力",
