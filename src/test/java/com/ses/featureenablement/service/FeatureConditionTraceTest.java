@@ -47,7 +47,7 @@ class FeatureConditionTraceTest {
     @Test
     void 成り立たない条件のcodeだけを1行に書き番号は要求のcorrelation_idになる() {
         String reference = CorrelationContext.begin(null);
-        FeatureEvaluation evaluation = new FeatureEvaluation(Feature.NF02, FeatureEvaluationContext.Purpose.OPEN, List.of(
+        FeatureEvaluation evaluation = new FeatureEvaluation(Feature.NF03, FeatureEvaluationContext.Purpose.OPEN, List.of(
                 FeatureConditionCheck.satisfied("master.allowed", FeatureConditionCheck.Category.MASTER, null),
                 new FeatureConditionCheck("importCenter.permission.otherGroupAllowed[count=2]",
                         FeatureConditionCheck.Category.AUTO, null, FeatureConditionCheck.Status.UNSATISFIED, null,
@@ -57,12 +57,12 @@ class FeatureConditionTraceTest {
                 FeatureConditionCheck.unsatisfied("scheduling.disabled", FeatureConditionCheck.Category.ADVISORY)),
                 Instant.EPOCH);
 
-        assertThat(FeatureConditionTrace.record("preview", Feature.NF02, "CONDITIONS_UNSATISFIED", evaluation))
+        assertThat(FeatureConditionTrace.record("preview", Feature.NF03, "CONDITIONS_UNSATISFIED", evaluation))
                 .isEqualTo(reference);
 
         assertThat(appender.list).singleElement().satisfies(event -> {
             assertThat(event.getLevel()).isEqualTo(Level.INFO);
-            assertThat(event.getFormattedMessage()).isEqualTo("FEATURE_ENABLEMENT_CONDITION operation=preview feature=NF02 "
+            assertThat(event.getFormattedMessage()).isEqualTo("FEATURE_ENABLEMENT_CONDITION operation=preview feature=NF03 "
                     + "outcome=CONDITIONS_UNSATISFIED failing=[importCenter.permission.otherGroupAllowed[count=2]=UNSATISFIED("
                     + "importCenter.permission.otherGroupAllowed[count=2]),importCenter.legalEntity.unverifiable=UNVERIFIABLE] "
                     + "reasons=[] reference=" + reference);

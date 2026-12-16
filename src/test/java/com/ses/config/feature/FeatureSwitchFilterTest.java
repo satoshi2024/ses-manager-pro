@@ -43,15 +43,6 @@ class FeatureSwitchFilterTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    /** 顧客ポータルの問い合わせAPI（{@code PortalCustomerServiceDeskApiController} の全入口の代表）。 */
-    private static final List<String> PORTAL_SERVICE_DESK_APIS = List.of(
-            "/api/portal/customer/service-desk/requests",
-            "/api/portal/customer/service-desk/requests/5",
-            "/api/portal/customer/service-desk/requests/5/comments",
-            "/api/portal/customer/service-desk/requests/5/csat",
-            "/api/portal/customer/service-desk/requests/5/attachments",
-            "/api/portal/customer/service-desk/requests/5/attachments/8/download");
-
     /** 各機能の代表的なAPI入口（内部・本人・portal・管理者専用を含む）。11機能を超えるため Map.ofEntries にする。 */
     private static final Map<Feature, List<String>> API_SAMPLES = Map.ofEntries(
             // 二者確認のAPIも親のNF-01に属する（親OFFで404。子だけOFFならfilterは通し、service層が400にする）
@@ -60,10 +51,6 @@ class FeatureSwitchFilterTest {
                     "/api/my/lifecycle/tasks/5/dual-confirmation")),
             // 二者確認の子スイッチはURLを遮断しない
             Map.entry(Feature.NF01_DUAL_CONFIRMATION, List.of()),
-            Map.entry(Feature.NF02, List.of("/api/service-desk/requests", "/api/service-desk/health/snapshots",
-                    "/api/customer-success/health/9", "/api/customer-success/qbrs")),
-            // 顧客ポータルの問い合わせ（起票・一覧・返信・CSAT・添付）はNF-02の子スイッチで遮断する
-            Map.entry(Feature.NF02_CUSTOMER_PORTAL, PORTAL_SERVICE_DESK_APIS),
             Map.entry(Feature.NF03, List.of("/api/certification-learning-gap/count",
                     "/api/certification-learning-gap/export",
                     "/api/my/certification-learning-gap/learning-plans")),
@@ -92,10 +79,6 @@ class FeatureSwitchFilterTest {
     private static final Map<Feature, List<String>> PAGE_SAMPLES = Map.ofEntries(
             Map.entry(Feature.NF01, List.of("/lifecycle", "/lifecycle/12", "/lifecycle/templates", "/my/lifecycle")),
             Map.entry(Feature.NF01_DUAL_CONFIRMATION, List.of()),
-            Map.entry(Feature.NF02, List.of("/service-desk/requests", "/service-desk/requests/4",
-                    "/customer-success/health", "/service-desk/health")),
-            // portal画面（/portal/customer）は検収・請求等と共用のため遮断せず、問い合わせタブだけをtemplateで隠す
-            Map.entry(Feature.NF02_CUSTOMER_PORTAL, List.of()),
             Map.entry(Feature.NF03, List.of("/certification-learning-skill-gap", "/my/certification-learning-skill-gap")),
             Map.entry(Feature.NF03_CERTIFICATION_PII, List.of()),
             Map.entry(Feature.NF04, List.of("/service-worker.js", "/manifest.webmanifest")),
@@ -108,7 +91,6 @@ class FeatureSwitchFilterTest {
     /** 画面URLを持たない子スイッチ → 子をOFFにしても遮断してはならない埋込み先の画面。 */
     private static final Map<Feature, List<String>> CHILD_HOST_PAGES = Map.of(
             Feature.NF01_DUAL_CONFIRMATION, List.of("/lifecycle/12", "/my/lifecycle"),
-            Feature.NF02_CUSTOMER_PORTAL, List.of("/portal/customer", "/service-desk/requests"),
             Feature.NF03_CERTIFICATION_PII, List.of("/my/certification-learning-skill-gap",
                     "/certification-learning-skill-gap"));
 
@@ -214,59 +196,6 @@ class FeatureSwitchFilterTest {
     }
 
     @Test
-    void NF02がONでも顧客ポータルの子スイッチがOFFならportalの問い合わせAPIだけを遮断する() throws Exception {
-        FeatureSwitches switches = disabledOnly(Feature.NF02_CUSTOMER_PORTAL);
-        FeatureSwitchFilter filter = filter(switches);
-
-        assertThat(switches.isEnabled(Feature.NF02)).isTrue();
-        assertThat(switches.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isFalse();
-        assertThat(switches.disabledKeys()).containsExactly("nf02-customer-portal");
-        for (String uri : PORTAL_SERVICE_DESK_APIS) {
-            for (String method : List.of("GET", "POST")) {
-                MockHttpServletResponse response = new MockHttpServletResponse();
-                MockFilterChain chain = new MockFilterChain();
-
-                filter.doFilter(new MockHttpServletRequest(method, uri), response, chain);
-
-                assertThat(chain.getRequest()).as("%s %s はcontrollerへ到達しない", method, uri).isNull();
-                assertThat(response.getStatus()).as(uri).isEqualTo(404);
-                assertThat(response.getContentType()).startsWith("application/json");
-                assertThat(JSON.readTree(response.getContentAsString()).get("message").asText())
-                        .isEqualTo(FeatureSwitchFilter.NOT_FOUND_MESSAGE);
-            }
-        }
-        // 表記ゆれでも子スイッチの遮断を迂回できない。
-        for (String uri : List.of("/api/portal/customer/service%2Ddesk/requests",
-                "/api/portal/customer//service-desk/requests", "/api/portal/customer/service-desk;x=1/requests",
-                "/api/portal/customer/service-desk")) {
-            assertBlocked(filter, uri);
-        }
-        // 内部サービスデスク・顧客ヘルス・QBRと、portalの他タブ（検収・請求等）は従来どおり通す。
-        for (String uri : List.of("/api/service-desk/requests", "/api/service-desk/requests/5/comments",
-                "/service-desk/requests", "/customer-success/health", "/api/customer-success/qbrs",
-                "/portal/customer", "/api/portal/customer/invoices", "/api/portal/customer/service-desk-guide")) {
-            assertPassesThrough(filter, "POST", uri);
-        }
-    }
-
-    @Test
-    void NF02がOFFなら顧客ポータルの子スイッチをONにしても問い合わせAPIは遮断される() throws Exception {
-        FeatureSwitches childOnly = enabledOnly(Feature.NF02_CUSTOMER_PORTAL);
-        FeatureSwitchFilter filter = filter(childOnly);
-
-        assertThat(childOnly.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isFalse();
-        for (String uri : PORTAL_SERVICE_DESK_APIS) {
-            assertBlocked(filter, uri);
-        }
-        assertBlocked(filter, "/api/service-desk/requests");
-        // 両方ONにして初めてportalの問い合わせAPIが通る。
-        FeatureSwitchFilter both = filter(enabledOnly(Feature.NF02, Feature.NF02_CUSTOMER_PORTAL));
-        for (String uri : PORTAL_SERVICE_DESK_APIS) {
-            assertPassesThrough(both, "POST", uri);
-        }
-    }
-
-    @Test
     void 資格番号の子スイッチはURLを遮断せずNF03の入口はNF03本体のスイッチだけに従う() throws Exception {
         FeatureSwitchFilter piiOff = filter(disabledOnly(Feature.NF03_CERTIFICATION_PII));
 
@@ -335,7 +264,7 @@ class FeatureSwitchFilterTest {
 
     @Test
     void context配下に配置しても機能入口を照合できる() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/ses/api/service-desk/requests");
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/ses/api/lifecycle/cases");
         request.setContextPath("/ses");
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();

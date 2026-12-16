@@ -111,9 +111,8 @@ class ApprovalValueReadGuardTest {
     }
 
     /**
-     * 画面で変える設定（取込元の名単・顧客に見せる範囲・本人請求の3つの設定）の読取りを、公開の定数・key の文字列・源の実装の型・設定の
-     * 一覧を経るものまで固定する（ENT-FE-C2b・C3）。名単は {@code ImportAdmissionSettingSource}、公開範囲は
-     * {@code PortalServiceRequestVisibilityPolicy}、本人請求の設定は {@code PrivacyDsarSettingSource} だけが読む。源の実装
+     * 画面で変える設定（本人請求の3つの設定）の読取りを、公開の定数・key の文字列・源の実装の型・設定の
+     * 一覧を経るものまで固定する（ENT-FE-C2b・C3）。本人請求の設定は {@code PrivacyDsarSettingSource} だけが読む。源の実装
      * （{@code Property}・{@code Database}）を直接受け取る・nested type を wildcard で import すると、dev・test の値を本番で読む・snapshot を
      * 通さずに読む経路ができる。名前だけで探す項目（{@code settingsOf}・{@code settings()}・{@code keys()}）は、無関係の method が同じ名前を
      * 持つと赤くなるが、今の該当は下の許した file だけで、足す時に意味を確かめられるため、そのままにする。
@@ -124,13 +123,6 @@ class ApprovalValueReadGuardTest {
         Map<String, Set<String>> rules = new LinkedHashMap<>();
         String catalog = "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java";
         String settingRules = "com/ses/featureenablement/service/FeatureEnablementSettingRules.java";
-        rules.put("SETTING_NF02_VISIBLE_SINCE", Set.of(catalog, settingRules,
-                "com/ses/featureenablement/condition/PortalVisibleSinceConditionEvaluator.java",
-                // 開放状態の源（DB の源は snapshot の値、property の源は配備の設定の値を返す）
-                "com/ses/featureenablement/state/DatabaseFeatureEnablementStateSource.java",
-                "com/ses/featureenablement/state/PropertyFeatureEnablementStateSource.java",
-                "com/ses/service/servicedesk/PortalServiceRequestVisibilityPolicy.java"));
-        rules.put("\"nf02-customer-portal\\.visible-since\"", Set.of(catalog));
         for (String nf07 : List.of("SETTING_NF07_DUE_DAYS", "SETTING_NF07_PACKAGE_MAX_AGE", "SETTING_NF07_IDENTITY_RULE")) {
             rules.put(nf07, Set.of(catalog, settingRules, "com/ses/privacy/production/dsar/PrivacyDsarSettingSource.java"));
         }
@@ -177,15 +169,14 @@ class ApprovalValueReadGuardTest {
             seen.add(relative);
             violations.addAll(settingAccess(relative, Files.readString(file, StandardCharsets.UTF_8)));
         }
-        assertThat(violations).as("設定は ImportAdmissionSettingSource・PortalServiceRequestVisibilityPolicy・"
-                + "PrivacyDsarSettingSource を経て読む").isEmpty();
+        assertThat(violations).as("設定は PrivacyDsarSettingSource を経て読む").isEmpty();
         SETTING_ACCESS.values().forEach(allowed -> assertThat(seen).as("許した file が実在する").containsAll(allowed));
     }
 
     @Test
     void 走査は公開の定数とkeyの文字列と源の実装の型の注入を検出する() {
         for (String source : List.of(
-                "stateSource.setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE)",
+                "stateSource.setting(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS)",
                 "FeatureEnablementCatalog.settingsOf(Feature.NF07_DSAR).get(0)",
                 // ENT-FE-C3: NF07 の設定・nested type の wildcard・設定の一覧・文字列の中の // の後ろ
                 "snapshot.setting(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE)",
@@ -197,7 +188,7 @@ class ApprovalValueReadGuardTest {
                 "FeatureEnablementSettingRules.keys().forEach(key -> read(key))",
                 "Stream.of(1).flatMap(FeatureEnablementSettingRules::keys)",
                 "snapshot.settings().get(key)", "map(FeatureEnablementSnapshot::settings)",
-                "String url = \"https://example.invalid\"; x = snapshot.setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE);")) {
+                "String url = \"https://example.invalid\"; x = snapshot.setting(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS);")) {
             assertThat(settingAccess("com/ses/other/Reader.java", source)).as(source).isNotEmpty();
         }
         for (String source : List.of(

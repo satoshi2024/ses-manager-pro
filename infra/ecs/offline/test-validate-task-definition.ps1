@@ -480,8 +480,6 @@ try {
     $td = New-Steady 'true'; Set-Env (App $td) 'IMPORT_ADMISSION_DECISION_ID' 'DO-NF06-2026-001'; $td }
   Case 'IMPORT_ADMISSION_APPROVAL_DIGEST in secrets' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'IMPORT_ADMISSION_APPROVAL_DIGEST'; $td }
-  Case 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE empty in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE' ''; $td }
   Case 'PRIVACY_APPROVAL_D01_DECISION_ID in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_APPROVAL_D01_DECISION_ID' 'D01-1'; $td }
   Case 'PRIVACY_DSAR_DUE_DAYS in initial' $Initial 'legacy feature switches and retired settings must not be set' {

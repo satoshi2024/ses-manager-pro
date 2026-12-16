@@ -19,7 +19,7 @@ import java.util.Optional;
  * 大文字小文字と末尾の {@code /} を区別しない（Windows開発機のfile system classpath対策）。
  *
  * <p>子スイッチ: 親機能の一部だけを段階公開する場合は、親を第1引数に取る子機能として登録する
- * （例: {@link #NF02_CUSTOMER_PORTAL}）。子の実効値は「親がON かつ 子がON」であり、親がOFFなら
+ * （例: {@link #NF01_DUAL_CONFIRMATION}）。子の実効値は「親がON かつ 子がON」であり、親がOFFなら
  * 子の設定値に関係なくOFFになる（{@link FeatureSwitches#isEnabled}）。子が持つ入口は親の遮断表から
  * 外して子へ移す（同じpathを親子の両方に登録しない）。入口を持たない子（例: {@link #NF03_CERTIFICATION_PII}）は
  * 画面の入力欄の表示制御とservice層の入力拒否だけに使う。設定キーは {@code app.features.<key>.enabled}
@@ -46,29 +46,6 @@ public enum Feature {
     NF01_DUAL_CONFIRMATION(NF01, "二者確認（DUAL_CONFIRMATION）の提出・確認",
             List.of(),
             List.of(),
-            List.of(),
-            List.of()),
-
-    /**
-     * NF-02 カスタマーサクセス・サービスデスク（内部画面）。
-     * 顧客ポータルの問い合わせは子スイッチ {@link #NF02_CUSTOMER_PORTAL} で別に公開する。
-     */
-    NF02("カスタマーサクセス・サービスデスク",
-            List.of("/service-desk", "/customer-success"),
-            List.of("/api/service-desk", "/api/customer-success"),
-            List.of(),
-            List.of("service-desk", "customer-success")),
-
-    /**
-     * NF-02の子: 顧客ポータルの問い合わせ（起票・返信・CSAT・添付）。
-     *
-     * <p>既定はOFF。初回リリースでは NF-02 本体とともに開く（2026-11-22 利用者決定で B-NF02-2 の「第二段階」を変更。
-     * feature-switches.md 3.1・3.4。prod は環境変数ではなく画面「機能の開放」で開く）。NF-02がONでも本スイッチがOFFなら
-     * portalの問い合わせAPIは404、portal画面の「問い合わせ」タブ・モーダル・scriptは出さない。
-     */
-    NF02_CUSTOMER_PORTAL(NF02, "顧客ポータルの問い合わせ（起票・返信・CSAT）",
-            List.of(),
-            List.of("/api/portal/customer/service-desk"),
             List.of(),
             List.of()),
 
@@ -175,7 +152,7 @@ public enum Feature {
     }
 
     /**
-     * 設定キー・テンプレートで使う小文字の識別子（例: {@code nf01}、子スイッチは {@code nf02-customer-portal}）。
+     * 設定キー・テンプレートで使う小文字の識別子（例: {@code nf01}、子スイッチは {@code nf03-certification-pii}）。
      */
     public String key() {
         return name().toLowerCase(Locale.ROOT).replace('_', '-');

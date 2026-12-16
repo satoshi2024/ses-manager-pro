@@ -52,32 +52,14 @@ class FeatureSwitchChildTemplateRenderingTest {
     }
 
     @Test
-    void 顧客ポータルの子スイッチOFFなら問い合わせタブとモーダルとscriptを描画せず他のタブは残す() {
-        String html = render("portal/customer/index", disabledOnly(Feature.NF02_CUSTOMER_PORTAL).disabledKeys());
+    void 顧客ポータルは問い合わせ導線を持たず他のタブを描画する() {
+        String html = render("portal/customer/index", allOn().disabledKeys());
 
         assertThat(html).doesNotContain("id=\"tabBtnServiceDesk\"", "id=\"tab-service-desk\"",
                 "id=\"portalNewRequestModal\"", "id=\"portalCsatModal\"", "id=\"portalRequestDetailModal\"",
                 "PORTAL_SERVICE_DESK_MESSAGES", "/portal/js/portal-service-desk.js");
         assertThat(html).contains("data-tab=\"acceptances\"", "data-tab=\"contracts\"", "data-tab=\"invoices\"",
                 "data-tab=\"quotations\"", "data-tab=\"sales-orders\"", "/portal/js/portal.js");
-    }
-
-    @Test
-    void NF02本体がOFFでも顧客ポータルの問い合わせ導線は描画しない() {
-        String html = render("portal/customer/index", disabledOnly(Feature.NF02).disabledKeys());
-
-        assertThat(html).doesNotContain("id=\"tabBtnServiceDesk\"", "/portal/js/portal-service-desk.js");
-    }
-
-    @Test
-    void 顧客ポータルの子スイッチONなら問い合わせ導線と文言を全て描画する() {
-        String html = render("portal/customer/index", allOn().disabledKeys());
-
-        // 詳細・返信はpage routeを持たず、同じ画面のモーダルで開く（P3-N2-9）。文言はserver側で解決して渡す（RB-I18N）。
-        assertThat(html).contains("id=\"tabBtnServiceDesk\"", "id=\"tab-service-desk\"", "id=\"portalNewRequestModal\"",
-                "id=\"portalCsatModal\"", "id=\"portalRequestDetailModal\"", "id=\"portalReplyForm\"",
-                "window.PORTAL_SERVICE_DESK_MESSAGES", "/portal/js/portal-service-desk.js");
-        assertThat(html).doesNotContain("/portal/customer/service-desk/requests/");
     }
 
     @Test
@@ -97,18 +79,14 @@ class FeatureSwitchChildTemplateRenderingTest {
      * 源で同じ機能を OFF にした時と同じ表示制御の識別子になり、同じく導線を描画しない。
      */
     @Test
-    void DBの源で顧客ポータルと資格番号と親を閉じてもpropertyの源と同じく導線を描画しない() {
-        for (Feature closed : java.util.List.of(Feature.NF02_CUSTOMER_PORTAL, Feature.NF02, Feature.NF03_CERTIFICATION_PII,
-                Feature.NF03)) {
+    void DBの源で資格番号と親を閉じてもpropertyの源と同じく導線を描画しない() {
+        for (Feature closed : java.util.List.of(Feature.NF03_CERTIFICATION_PII, Feature.NF03)) {
             assertThat(FeatureSwitchTestSupport.standardDatabaseDisabledOnly(closed).disabledKeys()).as(closed.name())
                     .isEqualTo(disabledOnly(closed).disabledKeys());
         }
         assertThat(FeatureSwitchTestSupport.standardDatabaseDisabledOnly().disabledKeys())
                 .isEqualTo(allOn().disabledKeys());
 
-        String portal = render("portal/customer/index",
-                FeatureSwitchTestSupport.standardDatabaseDisabledOnly(Feature.NF02).disabledKeys());
-        assertThat(portal).doesNotContain("id=\"tabBtnServiceDesk\"", "/portal/js/portal-service-desk.js");
         String certification = render("my/certification-learning-skill-gap",
                 FeatureSwitchTestSupport.standardDatabaseDisabledOnly(Feature.NF03_CERTIFICATION_PII).disabledKeys());
         assertThat(certification).doesNotContain("id=\"my-cert-number\"").contains("id=\"my-certification-id\"");

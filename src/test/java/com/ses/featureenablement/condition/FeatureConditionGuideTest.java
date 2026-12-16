@@ -34,7 +34,7 @@ class FeatureConditionGuideTest {
     void 既知の条件のcodeは業務の言葉の区分になる() {
         Map<String, FeatureConditionGuide> expected = Map.ofEntries(
                 Map.entry("master.closed", FeatureConditionGuide.MASTER),
-                Map.entry("parent.NF02.closed", FeatureConditionGuide.PARENT),
+                Map.entry("parent.NF03.closed", FeatureConditionGuide.PARENT),
                 Map.entry("secret.PRIVACY_JOURNAL_DATASOURCE_URL.missing", FeatureConditionGuide.JOURNAL_SETTINGS),
                 Map.entry("secret.SOMETHING_NEW.missing", FeatureConditionGuide.SECRET_KEY),
                 Map.entry("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing", FeatureConditionGuide.IMPORT_KEY),
@@ -55,12 +55,12 @@ class FeatureConditionGuideTest {
                         FeatureConditionGuide.EXTERNAL_CERTIFICATE_PASSWORD),
                 Map.entry("nf05.outbound.truststore.unverifiable",
                         FeatureConditionGuide.EXTERNAL_CERTIFICATE_UNREADABLE),
-                Map.entry(FeatureEnablementCatalog.CODE_NF02_CALENDAR, FeatureConditionGuide.CALENDAR),
-                Map.entry(FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE,
+                Map.entry("calendar.companyWide", FeatureConditionGuide.CALENDAR),
+                Map.entry("calendar.companyWide.unverifiable",
                         FeatureConditionGuide.CALENDAR_UNVERIFIABLE),
                 Map.entry("scheduling.disabled", FeatureConditionGuide.SCHEDULING),
                 Map.entry("dualConfirmation.evidenceTypes.outsideAllowed", FeatureConditionGuide.DUAL_EVIDENCE),
-                Map.entry(PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE, FeatureConditionGuide.VISIBLE_SINCE),
+                Map.entry("setting.visibleSince.unreadable", FeatureConditionGuide.VISIBLE_SINCE),
                 Map.entry("importCenter.admission.sourceCodes.missing", FeatureConditionGuide.IMPORT_SOURCES),
                 Map.entry("importCenter.admission.complete", FeatureConditionGuide.IMPORT_SOURCES),
                 Map.entry("importCenter.admission.sourceCodes.format", FeatureConditionGuide.IMPORT_SOURCES_FORMAT),
@@ -123,7 +123,7 @@ class FeatureConditionGuideTest {
                 Map.entry("something.new", FeatureConditionGuide.OTHER));
         expected.forEach((code, guide) -> assertThat(FeatureConditionGuide.of(code)).as(code).isEqualTo(guide));
         assertThat(FeatureConditionGuide.of(null)).isEqualTo(FeatureConditionGuide.OTHER);
-        assertThat(FeatureConditionGuide.parentOf("parent.NF02.closed")).isEqualTo(Feature.NF02);
+        assertThat(FeatureConditionGuide.parentOf("parent.NF03.closed")).isEqualTo(Feature.NF03);
         assertThat(FeatureConditionGuide.parentOf("parent.UNKNOWN.closed")).isNull();
         assertThat(FeatureConditionGuide.parentOf("master.closed")).isNull();
         assertThat(FeatureConditionGuide.keys()).hasSize(FeatureConditionGuide.values().length);
@@ -170,14 +170,14 @@ class FeatureConditionGuideTest {
                 "journal.verifier.unverifiable", "journal.privilege.unverifiable", "journal.schema.unverifiable",
                 "journal.instance.unverifiable", "journal.instance.serverUuid.unverifiable",
                 "journal.flyway.history.unverifiable", "journal.projection.unverifiable", "state=STATE_IO_ERROR",
-                FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE, "dualConfirmation.evidenceTypes.unverifiable",
+                "calendar.companyWide.unverifiable", "dualConfirmation.evidenceTypes.unverifiable",
                 "importCenter.permission.unverifiable", "importCenter.legalEntity.unverifiable", "legalEntity.unverifiable",
                 "nf05.outbound.truststore.unverifiable");
         List<String> unsatisfied = List.of("privacyAdmins.insufficient[current=1;required=2]",
                 "privacyAdmins.oidcProviderUnavailable", "privacyAdminGroup.notGrantingPrivacy",
                 "privacyAllow.outsidePrivacyAdmin[custom]", "journal.notConfigured", "journal.privilege.missing:pj_head.INSERT",
                 "journal.schema.databaseMismatch", "journal.instance.readOnly", "journal.instance.sameServerAsApplication",
-                "journal.flyway.pending:1", "journal.projection.journalIdMismatch", FeatureEnablementCatalog.CODE_NF02_CALENDAR,
+                "journal.flyway.pending:1", "journal.projection.journalIdMismatch", "calendar.companyWide",
                 "dualConfirmation.evidenceTypes.outsideAllowed", "importCenter.permission.adminGroup.missing[group=role-admin]",
                 "importCenter.permission.otherGroupAllowed[count=1]", "importCenter.legalEntity.notSingle",
                 "legalEntity.unresolved", "nf05.boundary.truststore");
@@ -370,7 +370,7 @@ class FeatureConditionGuideTest {
         Properties messages = load("messages_zh_CN.properties");
         assertThat(messages.getProperty("workCalendar.title")).isEqualTo("休息日设置");
         for (String key : List.of("conditionLabel.calendar", "conditionMissing.calendar", "conditionAction.calendar",
-                "conditionLabel.calendarUnverifiable", "conditionMissing.calendarUnverifiable", "unitImpact.NF02")) {
+                "conditionLabel.calendarUnverifiable", "conditionMissing.calendarUnverifiable")) {
             assertThat(messages.getProperty("featureEnablement." + key)).as(key).contains("休息日");
         }
         for (String key : messages.stringPropertyNames()) {
@@ -539,7 +539,6 @@ class FeatureConditionGuideTest {
         }
         // 日本語の正本の名前（利用者の決定。2026-11-29）
         Properties ja = load("messages.properties");
-        assertThat(ja.getProperty("featureEnablement.unitName.NF02")).isEqualTo("お問い合わせ管理と顧客満足度");
         assertThat(ja.getProperty("featureEnablement.unitName.NF03")).isEqualTo("資格・学習・不足スキルの管理");
         assertThat(ja.getProperty("featureEnablement.unitName.NF07_DSAR")).isEqualTo("本人からの開示・訂正・削除の請求");
         assertThat(ja.getProperty("featureEnablement.subgateName.REG")).isEqualTo("保存期間の規則の登録");

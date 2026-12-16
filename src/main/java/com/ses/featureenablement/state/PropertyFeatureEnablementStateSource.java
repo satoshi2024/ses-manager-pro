@@ -2,14 +2,13 @@ package com.ses.featureenablement.state;
 
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitchProperties;
-import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 
 import java.util.List;
 import java.util.Optional;
 
 /**
  * property の源（dev・test の既定。design §3.1）。現在の {@code FeatureSwitchProperties.toggle(feature).isEnabled()} と、
- * {@code app.features.nf02-customer-portal.visible-since} を返す。世代は 0 固定。
+ * 設定の値は持たない。世代は 0 固定。
  */
 public class PropertyFeatureEnablementStateSource implements FeatureEnablementStateSource {
 
@@ -31,12 +30,8 @@ public class PropertyFeatureEnablementStateSource implements FeatureEnablementSt
 
     @Override
     public Optional<String> setting(String key) {
-        if (properties == null || !FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE.equals(key)
-                || properties.getNf02CustomerPortal() == null) {
-            return Optional.empty();
-        }
-        String value = properties.getNf02CustomerPortal().getVisibleSince();
-        return value == null || value.isBlank() ? Optional.empty() : Optional.of(value);
+        // property の源が返す設定は無い（旧 NF02 の公開範囲は撤去した）。
+        return Optional.empty();
     }
 
     @Override

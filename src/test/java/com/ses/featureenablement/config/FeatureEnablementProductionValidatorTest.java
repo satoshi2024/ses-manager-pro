@@ -51,8 +51,8 @@ class FeatureEnablementProductionValidatorTest {
     @Test
     void prodで開放単位の旧い変数は環境変数とsystem_propertyとJSONのどの綴りでも起動を止める() {
         assertStops(Map.of("FEATURE_NF01_ENABLED", "true"), new Properties(), "FEATURE_NF01_ENABLED");
-        assertStops(Map.of("APP_FEATURES_NF02CUSTOMERPORTAL_ENABLED", "true"), new Properties(),
-                "APP_FEATURES_NF02CUSTOMERPORTAL_ENABLED");
+        assertStops(Map.of("APP_FEATURES_NF01DUALCONFIRMATION_ENABLED", "true"), new Properties(),
+                "APP_FEATURES_NF01DUALCONFIRMATION_ENABLED");
         assertStops(Map.of("app.features.nf03-certification-pii.enabled", "true"), new Properties(),
                 "app.features.nf03-certification-pii.enabled");
         Properties systemProperties = new Properties();
@@ -61,8 +61,8 @@ class FeatureEnablementProductionValidatorTest {
         assertStops(Map.of("SPRING_APPLICATION_JSON", "{\"app\":{\"features\":{\"nf10\":{\"enabled\":true}}}}"),
                 new Properties(), "SPRING_APPLICATION_JSON[app.features.nf10.enabled]");
         Properties json = new Properties();
-        json.setProperty("spring.application.json", "{\"FEATURE_NF02_ENABLED\":\"true\"}");
-        assertStops(Map.of(), json, "SPRING_APPLICATION_JSON[FEATURE_NF02_ENABLED]");
+        json.setProperty("spring.application.json", "{\"FEATURE_NF03_ENABLED\":\"true\"}");
+        assertStops(Map.of(), json, "SPRING_APPLICATION_JSON[FEATURE_NF03_ENABLED]");
     }
 
     @Test
@@ -416,41 +416,6 @@ class FeatureEnablementProductionValidatorTest {
                 Properties::new).validate()).doesNotThrowAnyException();
     }
 
-    /**
-     * 段階の整合 M2（実装 review rb-fe-a2 P2-2 の暫定の拒否を FE-B03 の正式の拒否に替えた）: 本番の目録では NF02 顧客ポータルの公開範囲の
-     * 変数を、配備の設定のどの綴りでも値に依らず（空白も）止め、値を message に出さない。配備の設定でない値と prod 以外は止めない。
-     * 公開範囲は承認で変える設定で、prod の yml は2件の placeholder を持たない（dev・test の property の源の {@code application.yml} だけ）。
-     */
-    @Test
-    void NF02顧客ポータルの公開範囲の旧い変数は値と綴りに依らず止め配備の設定でない値とprod以外は止めない() throws java.io.IOException {
-        String visibleSince = "2027-04-01T00:00:00+09:00";
-        assertThatThrownBy(() -> new FeatureEnablementProductionValidator(prod(), databaseProperties(),
-                FeatureEnablementCatalog.standard(), () -> Map.of("FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", visibleSince),
-                Properties::new).validate())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE")
-                .hasMessageNotContaining(visibleSince).hasMessageNotContaining("2027");
-        assertStopsWithStandard(Map.of("FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", "  "), new Properties(),
-                "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE");
-        assertStopsWithStandard(Map.of("SPRING_APPLICATION_JSON", "{\"app.features.nf02-customer-portal.visible-since\":\""
-                        + visibleSince + "\"}"), new Properties(),
-                "SPRING_APPLICATION_JSON[app.features.nf02-customer-portal.visible-since]");
-
-        MockEnvironment yml = prod();
-        yml.setProperty("app.features.nf02-customer-portal.visible-since", "2000-01-01T00:00:00+09:00");
-        assertThatCode(() -> new FeatureEnablementProductionValidator(yml, databaseProperties(),
-                FeatureEnablementCatalog.standard(), Map::of, Properties::new).validate())
-                .as("試験の application-test.yml の値では prod の context の試験を止めない").doesNotThrowAnyException();
-        MockEnvironment dev = new MockEnvironment();
-        dev.setActiveProfiles("dev");
-        assertThatCode(() -> new FeatureEnablementProductionValidator(dev, databaseProperties(),
-                FeatureEnablementCatalog.standard(), () -> Map.of("FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", visibleSince),
-                Properties::new).validate()).doesNotThrowAnyException();
-        String prodYml = new org.springframework.core.io.ClassPathResource("application-prod.yml")
-                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(prodYml).doesNotContain("${FEATURE_NF01_DUAL_CONFIRMATION_", "${FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE");
-    }
-
     /** FE-B01: NF01 二者確認の開閉の変数と Privacy 署名の参照の変数は、どの綴りでも起動を止める。 */
     @Test
     void 段階BのNF01二者確認の開閉と署名の参照の旧い変数はどの綴りでも起動を止める() {
@@ -469,23 +434,6 @@ class FeatureEnablementProductionValidatorTest {
         assertThat(new FeatureEnablementProductionValidator(prod(), databaseProperties(), FeatureEnablementCatalog.standard(),
                 Map::of, Properties::new).legacySettingPrefixes())
                 .contains("FEATURENF01DUALCONFIRMATIONPRIVACYSIGNOFFREF", "APPFEATURESNF01DUALCONFIRMATIONPRIVACYSIGNOFFREF");
-    }
-
-    /** FE-B03: NF02 顧客ポータルの公開範囲の旧い変数は、空の値でもどの綴りでも起動を止める（承認で変える設定へ移した）。 */
-    @Test
-    void 段階BのNF02顧客ポータルの公開範囲の旧い変数はどの綴りでも起動を止める() {
-        assertStopsWithStandard(Map.of("FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", SECRET_LIKE_VALUE), new Properties(),
-                "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE");
-        assertStopsWithStandard(Map.of("FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", ""), new Properties(),
-                "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE");
-        assertStopsWithStandard(Map.of("APP_FEATURES_NF02CUSTOMERPORTAL_VISIBLESINCE", SECRET_LIKE_VALUE), new Properties(),
-                "APP_FEATURES_NF02CUSTOMERPORTAL_VISIBLESINCE");
-        Properties systemProperties = new Properties();
-        systemProperties.setProperty("app.features.nf02-customer-portal.visible-since", SECRET_LIKE_VALUE);
-        assertStopsWithStandard(Map.of(), systemProperties, "app.features.nf02-customer-portal.visible-since");
-        assertStopsWithStandard(Map.of("SPRING_APPLICATION_JSON", "{\"app\":{\"features\":{\"nf02-customer-portal\":"
-                        + "{\"visible-since\":\"" + SECRET_LIKE_VALUE + "\"}}}}"), new Properties(),
-                "SPRING_APPLICATION_JSON[app.features.nf02-customer-portal.visible-since]");
     }
 
     private static void assertStopsWithStandard(Map<String, String> env, Properties systemProperties, String expectedName) {

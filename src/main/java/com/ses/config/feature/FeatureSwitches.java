@@ -163,7 +163,7 @@ public class FeatureSwitches {
     }
 
     /**
-     * 実効値がOFFの機能の識別子（例: {@code nf01}、{@code nf02-customer-portal}）。テンプレートの表示制御に使う。
+     * 実効値がOFFの機能の識別子（例: {@code nf01}、{@code nf03-certification-pii}）。テンプレートの表示制御に使う。
      * 親がOFFなら子の識別子も含まれるため、子の導線は子の識別子だけで判定すればよい。
      */
     public Set<String> disabledKeys() {
@@ -189,7 +189,7 @@ public class FeatureSwitches {
         return menuKeys.stream().filter(key -> !hidden.contains(key)).toList();
     }
 
-    /** ログ出力用の実効値の一覧（例: {@code NF01=OFF, NF02=ON, NF02_CUSTOMER_PORTAL=OFF}）。 */
+    /** ログ出力用の実効値の一覧（例: {@code NF01=OFF, NF01_DUAL_CONFIRMATION=OFF, NF03=ON}）。 */
     public String describe() {
         return Arrays.stream(Feature.values())
                 .map(feature -> feature.name() + "=" + (isEnabled(feature) ? "ON" : "OFF"))

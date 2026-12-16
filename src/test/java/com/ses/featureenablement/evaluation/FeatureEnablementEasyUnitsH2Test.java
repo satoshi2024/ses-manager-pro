@@ -47,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FeatureEnablementEasyUnitsH2Test {
 
     private static final Set<Feature> EASY_UNITS = Collections.unmodifiableSet(EnumSet.of(
-            Feature.NF01, Feature.NF02, Feature.NF02_CUSTOMER_PORTAL, Feature.NF03, Feature.NF03_CERTIFICATION_PII,
+            Feature.NF01, Feature.NF03, Feature.NF03_CERTIFICATION_PII,
             Feature.NF04, Feature.NF10));
 
     @Autowired
@@ -88,7 +88,7 @@ class FeatureEnablementEasyUnitsH2Test {
     }
 
     @Test
-    void 何も開いていなければ全13件が閉じpropertyの源の全閉と同じ応答になる() {
+    void 何も開いていなければ全件が閉じpropertyの源の全閉と同じ応答になる() {
         holder.reload();
 
         assertSameAsProperty(EnumSet.noneOf(Feature.class));
@@ -100,19 +100,16 @@ class FeatureEnablementEasyUnitsH2Test {
     @Test
     void 親が閉なら開いた子も閉で親を開くと子も開きpropertyの源と同じ応答になる() {
         open(Feature.NF01);
-        open(Feature.NF03);
         open(Feature.NF04);
         open(Feature.NF10);
-        fixture.openDirectly(Feature.NF02_CUSTOMER_PORTAL, requester);
+        fixture.openDirectly(Feature.NF03_CERTIFICATION_PII, requester);
         holder.reload();
 
-        assertSameAsProperty(EnumSet.of(Feature.NF01, Feature.NF03, Feature.NF04, Feature.NF10,
-                Feature.NF02_CUSTOMER_PORTAL));
-        assertThat(database.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).as("親 NF02 が閉なら子も閉").isFalse();
-        assertThat(database.isEnabled(Feature.NF03_CERTIFICATION_PII)).isFalse();
+        assertSameAsProperty(EnumSet.of(Feature.NF01, Feature.NF04, Feature.NF10,
+                Feature.NF03_CERTIFICATION_PII));
+        assertThat(database.isEnabled(Feature.NF03_CERTIFICATION_PII)).as("親 NF03 が閉なら子も閉").isFalse();
 
-        fixture.openDirectly(Feature.NF02, requester);
-        fixture.openDirectly(Feature.NF03_CERTIFICATION_PII, requester);
+        fixture.openDirectly(Feature.NF03, requester);
         holder.reload();
 
         assertSameAsProperty(EnumSet.copyOf(EASY_UNITS));
@@ -123,21 +120,17 @@ class FeatureEnablementEasyUnitsH2Test {
 
     @Test
     void 親を閉じると子も自動閉鎖しpropertyの源で両方を閉じた時と同じ応答になる() {
-        fixture.openDirectly(Feature.NF02, requester);
-        fixture.openDirectly(Feature.NF02_CUSTOMER_PORTAL, requester);
         fixture.openDirectly(Feature.NF03, requester);
         fixture.openDirectly(Feature.NF03_CERTIFICATION_PII, requester);
         holder.reload();
-        assertThat(database.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isTrue();
+        assertThat(database.isEnabled(Feature.NF03_CERTIFICATION_PII)).isTrue();
 
-        service.close(Feature.NF02, fixture.stateVersion(Feature.NF02), "MANUAL_VERIFICATION", null, requester);
         service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_VERIFICATION", null, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
 
-        assertThat(fixture.state(Feature.NF02_CUSTOMER_PORTAL)).isEqualTo("AUTO_CLOSED");
-        assertThat(fixture.closedReason(Feature.NF02_CUSTOMER_PORTAL)).isEqualTo("PARENT_CLOSED");
         assertThat(fixture.state(Feature.NF03_CERTIFICATION_PII)).isEqualTo("AUTO_CLOSED");
+        assertThat(fixture.closedReason(Feature.NF03_CERTIFICATION_PII)).isEqualTo("PARENT_CLOSED");
         assertSameAsProperty(EnumSet.noneOf(Feature.class));
     }
 

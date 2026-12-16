@@ -11,8 +11,6 @@ import com.ses.entity.EngineerCertification;
 import com.ses.entity.ProjectIngestion;
 import com.ses.entity.Proposal;
 import com.ses.entity.ResumeIngestion;
-import com.ses.entity.ServiceAttachmentLink;
-import com.ses.entity.ServiceRequest;
 import com.ses.entity.FileSecurityMetadata;
 import com.ses.mapper.BpAvailabilityIngestionMapper;
 import com.ses.mapper.DocumentLinkMapper;
@@ -66,21 +64,6 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ServiceRequestMapper serviceRequestMapper;
 
-    /** SERVICE_REQUEST添付の参照集合。未取得時はfail-closedとする。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.service.impl.ServiceRequestFileReferenceProvider serviceRequestFileReferenceProvider;
-
-    /** Portal入口以外からも添付リンクを再検証するためのmapper。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.mapper.ServiceAttachmentLinkMapper serviceAttachmentLinkMapper;
-
-    /**
-     * portal添付downloadで扱ってよい問い合わせの範囲（uploadと同じpolicy。W2 r2 P3-1 の多重防御）。
-     * 未注入ならportal起票のみ（fail-closed。{@code ServiceRequestAttachmentService} と同じ既定）。
-     */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy portalServiceRequestVisibilityPolicy;
-
     /**
      * NF07 DSAR の開示 package の保存名の照合用（NF07-A2b）。汎用 file 経路の遮断に使い、無ければ全て拒否する（fail-closed）。
      * 全体の context では常に登録される MyBatis mapper。直接生成する単体テストは明示的に与える。
@@ -90,91 +73,6 @@ public class FileScopeValidationService {
 
     public void assertDownloadAllowed(String storedName) {
         assertDownloadAllowed(storedName, null, null);
-    }
-
-    /**
-     * 顧客ポータルのサービスリクエスト添付専用scope。
-     * 内部メニュー権限へフォールバックせず、リクエスト顧客・文書ID・CLEAN版を同時に検証する。
-     */
-    public void assertPortalServiceRequestDownloadAllowed(String storedName, Long serviceRequestId,
-                                                           Long customerId, Long documentId) {
-        ServiceAttachmentLink link = serviceAttachmentLinkMapper == null ? null
-                : serviceAttachmentLinkMapper.selectOne(new QueryWrapper<ServiceAttachmentLink>()
-                        .eq("service_request_id", serviceRequestId).eq("document_id", documentId)
-                        .last("LIMIT 1"));
-        assertPortalServiceRequestDownloadAllowed(storedName, serviceRequestId, customerId, documentId, link);
-    }
-
-    /** Portal添付の全認可条件を単一のfail-closed境界で検証する。 */
-    public void assertPortalServiceRequestDownloadAllowed(String storedName, Long serviceRequestId,
-                                                           Long customerId, Long documentId,
-                                                           ServiceAttachmentLink attachmentLink) {
-        if (attachmentLink == null
-                || !java.util.Objects.equals(attachmentLink.getServiceRequestId(), serviceRequestId)
-                || !java.util.Objects.equals(attachmentLink.getDocumentId(), documentId)
-                || !"PORTAL_VISIBLE".equals(attachmentLink.getVisibility())) {
-            throw BusinessException.of(404, "error.notFound");
-        }
-        String tenantId = currentTenant();
-        // 問い合わせの顧客とportalの公開範囲を、文書版を引く前に確かめる（W2 r2 P3-1 の多重防御）。
-        // controllerの getPortalDetail を経ない呼出しでも、uploadと同じpolicyで範囲外を他社と同じ404にする。
-        // 版の状態（scan中の403等）より先に判定し、範囲外の問い合わせについて添付の有無・状態を示さない。
-        if (serviceRequestMapper == null || serviceRequestId == null || customerId == null) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-        ServiceRequest request = serviceRequestMapper.selectOne(new QueryWrapper<ServiceRequest>()
-                .eq("tenant_id", tenantId).eq("id", serviceRequestId));
-        if (request == null || !java.util.Objects.equals(request.getCustomerId(), customerId)
-                || !portalServiceRequestVisibility().isVisible(request,
-                com.ses.service.accounting.AccountingTenantContextHolder.getZoneId())) {
-            throw BusinessException.of(404, "error.notFound");
-        }
-        DocumentVersionMapper versionMapper = documentVersionMapperProvider.getIfAvailable();
-        DocumentVersion version = versionMapper == null ? null : versionMapper.selectOne(
-                new QueryWrapper<DocumentVersion>().eq("tenant_id", tenantId)
-                        .eq("storage_key", storedName)
-                        .eq("document_id", documentId).last("LIMIT 1"));
-        if (version == null || !java.util.Objects.equals(version.getDocumentId(), documentId)) {
-            throw BusinessException.of(404, "error.notFound");
-        }
-        if (!"CLEAN".equals(version.getScanStatus())) {
-            throw BusinessException.of(403, "error.file.scanNotReady");
-        }
-
-        com.ses.mapper.DocumentMapper documentMapper = documentMapperProvider.getIfAvailable();
-        com.ses.entity.Document document = documentMapper == null ? null : documentMapper.selectOne(
-                new QueryWrapper<com.ses.entity.Document>().eq("id", documentId).eq("tenant_id", tenantId));
-        if (document == null || !"SERVICE_REQUEST_ATTACHMENT".equals(document.getDocumentType())
-                || !java.util.Objects.equals(tenantId, document.getTenantId())
-                || !java.util.Objects.equals(tenantId, version.getTenantId())) {
-            throw BusinessException.of(404, "error.notFound");
-        }
-        if (Integer.valueOf(1).equals(document.getLegalHoldFlag())
-                || (document.getRetentionUntil() != null
-                && document.getRetentionUntil().isBefore(java.time.LocalDate.now(clock)))) {
-            throw BusinessException.of(403, "error.file.legalHoldActive");
-        }
-
-        DocumentLinkMapper linkMapper = documentLinkMapperProvider.getIfAvailable();
-        boolean typedLink = linkMapper != null && linkMapper.selectList(new QueryWrapper<DocumentLink>()
-                        .eq("tenant_id", tenantId)
-                        .eq("document_id", documentId)
-                        .eq("target_type", "SERVICE_REQUEST")
-                        .eq("target_id", serviceRequestId))
-                .stream().anyMatch(link -> !Integer.valueOf(1).equals(link.getDeletedFlag()));
-        if (!typedLink) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-        if (serviceRequestFileReferenceProvider == null
-                || serviceRequestFileReferenceProvider.referencedFileNames() == null
-                || !serviceRequestFileReferenceProvider.referencedFileNames().contains(storedName)) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-    }
-
-    private com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy portalServiceRequestVisibility() {
-        return portalServiceRequestVisibilityPolicy != null ? portalServiceRequestVisibilityPolicy
-                : com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy.PORTAL_ORIGINATED_ONLY;
     }
 
     /** 資格証憑の専用認可境界。汎用文書リンク規則へフォールバックしない。 */

@@ -88,7 +88,6 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
      * placeholder のうち規則に当たるものが移した値だけであることを {@code FeatureEnablementProductionValidatorTest} が確かめる）。
      * <ul>
      *   <li>FE-B01: NF01 二者確認の Privacy 署名の参照（2026-11-29 の D-12 で署名ごと廃止した）。</li>
-     *   <li>FE-B03: NF02 顧客ポータルの公開範囲（画面で変える設定 {@code nf02-customer-portal.visible-since} へ移した。空の値も拒否する）。</li>
      *   <li>FE-C05・ENT-FE-C3: NF07 の {@code PRIVACY_APPROVAL_*}（決定 ID の束縛。署名ごと廃止した。失効の警告の日数は system 設定
      *       {@code feature-enablement.expiry-warning-days}）と、本人請求の {@code PRIVACY_DSAR_DUE_DAYS}・
      *       {@code PRIVACY_DSAR_PACKAGE_MAX_AGE}・{@code PRIVACY_DSAR_IDENTITY_RULE_REF}（画面で変える設定へ移した。黙って無視すると、設定した
@@ -101,8 +100,6 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
             new LegacySettingRule(Set.of(Feature.NF01_DUAL_CONFIRMATION), List.of(
                     "FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF",
                     "app.features.nf01-dual-confirmation.privacy-sign-off-ref")),
-            new LegacySettingRule(Set.of(Feature.NF02_CUSTOMER_PORTAL), List.of(
-                    "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", "app.features.nf02-customer-portal.visible-since")),
             new LegacySettingRule(Set.of(Feature.NF07_RETENTION, Feature.NF07_DSAR), List.of(
                     "PRIVACY_APPROVAL_", "PRIVACY_DSAR_DUE_DAYS", "PRIVACY_DSAR_PACKAGE_MAX_AGE",
                     "PRIVACY_DSAR_IDENTITY_RULE_REF", "privacy.approval.", "privacy.dsar.due-days",

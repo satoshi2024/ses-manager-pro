@@ -60,10 +60,6 @@ public class GlobalControllerAdvice {
             new NavRoute("/certification-learning-skill-gap", "/certification-learning-skill-gap"),
             new NavRoute("/customer", "/customer"),
             new NavRoute("/project", "/project"),
-            new NavRoute("/service-desk/requests", "/service-desk/requests"),
-            new NavRoute("/service-desk", "/service-desk"),
-            new NavRoute("/customer-success/health", "/customer-success/health"),
-            new NavRoute("/customer-success", "/customer-success"),
             new NavRoute("/candidate", "/candidate"),
             new NavRoute("/resume-ingestion", "/resume-ingestion"),
             new NavRoute("/bp-availability", "/bp-availability"),
@@ -190,7 +186,7 @@ public class GlobalControllerAdvice {
 
     /**
      * 機能スイッチOFFの機能の識別子（例: nf04）。サイドバー以外の埋込み導線
-     * （PWA shell・portalの問い合わせタブ・要員詳細のライフサイクル欄）の表示制御に使う。
+     * （PWA shell・資格番号の入力欄・要員詳細のライフサイクル欄）の表示制御に使う。
      */
     @ModelAttribute("disabledFeatures")
     public java.util.Set<String> disabledFeatures() {

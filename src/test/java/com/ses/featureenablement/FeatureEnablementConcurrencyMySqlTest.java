@@ -275,49 +275,18 @@ class FeatureEnablementConcurrencyMySqlTest {
         assertThat(fixture.state(Feature.NF10)).isIn("MANUALLY_CLOSED", "AUTO_CLOSED");
     }
 
-    /** 開く × 設定の変更: 顧客ポータルは、確かめた公開範囲と違う値になった後には開かない（操作の指紋に値を含む）。 */
-    @Test
-    void 開く操作と設定の変更の並行は確かめた値と違えば開かない() throws Exception {
-        FeatureEnablementActor opener = fixture.admin();
-        FeatureEnablementActor changer = fixture.admin();
-        // 暦に依らず NF02 を開いた状態から始める（この class 専用の DB）
-        if (!"OPEN".equals(fixture.state(Feature.NF02))) {
-            fixture.openDirectly(Feature.NF02, opener);
-        }
-        ensureClosed(Feature.NF02_CUSTOMER_PORTAL, changer);
-        FeatureEnablementOpenCommand command = FeatureEnablementOpening.command(
-                previews.preview(Feature.NF02_CUSTOMER_PORTAL, opener));
-        String key = FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE;
-        int settingVersion = settingChanges.settings(changer).get(0).version();
-
-        List<Object> outcomes = race(
-                () -> service.open(Feature.NF02_CUSTOMER_PORTAL, command, opener),
-                () -> settingChanges.change(key, "2027-04-01T00:00:00+09:00", settingVersion, "並行の試験のため", true, changer));
-
-        assertNoLockFailure(outcomes);
-        assertThat(outcomes.get(1)).as("設定の変更は必ず成功する")
-                .isInstanceOf(FeatureEnablementSettingChangeService.SettingView.class);
-        FeatureEnablementOpenResult result = (FeatureEnablementOpenResult) outcomes.get(0);
-        if (result.opened()) {
-            assertThat(fixture.state(Feature.NF02_CUSTOMER_PORTAL)).isEqualTo("OPEN");
-        } else {
-            assertThat(result.outcome()).as("設定の変更が先なら確かめた内容と違う")
-                    .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
-            assertThat(fixture.state(Feature.NF02_CUSTOMER_PORTAL)).isEqualTo("CLOSED");
-        }
-    }
-
     /** 設定の変更 × 設定の変更: 同じ版を確かめた2人のうち1件だけが成功する。 */
     @Test
     void 同じ設定を同時に変えると1件だけ成功しもう1人は内容の変化の409() throws Exception {
-        FeatureEnablementActor first = fixture.admin();
-        FeatureEnablementActor second = fixture.admin();
-        String key = FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE;
-        int version = settingChanges.settings(first).get(0).version();
+        FeatureEnablementActor first = fixture.privacyAdmin();
+        FeatureEnablementActor second = fixture.privacyAdmin();
+        String key = FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS;
+        int version = settingChanges.settings(first).stream().filter(view -> key.equals(view.key())).findFirst()
+                .orElseThrow().version();
 
         List<Object> outcomes = race(
-                () -> settingChanges.change(key, "2028-01-01T00:00:00+09:00", version, "並行の試験のため", true, first),
-                () -> settingChanges.change(key, "2028-02-01T00:00:00+09:00", version, "並行の試験のため", true, second));
+                () -> settingChanges.change(key, "30", version, "並行の試験のため", true, first),
+                () -> settingChanges.change(key, "31", version, "並行の試験のため", true, second));
 
         assertNoLockFailure(outcomes);
         assertThat(outcomes.stream().filter(FeatureEnablementSettingChangeService.SettingView.class::isInstance).count())

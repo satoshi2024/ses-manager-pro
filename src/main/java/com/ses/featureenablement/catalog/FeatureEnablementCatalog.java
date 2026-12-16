@@ -22,21 +22,12 @@ import java.util.regex.Pattern;
  */
 public final class FeatureEnablementCatalog {
 
-    /** NF02 の公開範囲の設定の key（{@code t_feature_enablement_setting.setting_key}）。 */
-    public static final String SETTING_NF02_VISIBLE_SINCE = "nf02-customer-portal.visible-since";
     /** 本人請求への回答の日数の設定の key（受付日からの暦日数）。 */
     public static final String SETTING_NF07_DUE_DAYS = "nf07.dsar.due-days";
     /** 本人に開示する資料を保存する期間の設定の key。 */
     public static final String SETTING_NF07_PACKAGE_MAX_AGE = "nf07.dsar.package-max-age";
     /** 本人確認の手順書の名称と版の設定の key。 */
     public static final String SETTING_NF07_IDENTITY_RULE = "nf07.dsar.identity-rule-ref";
-    /** NF02 の全社共通カレンダー（開放の時だけの条件。D-9）。評価器は {@code WorkCalendarConditionEvaluator}（FE-A11）。 */
-    public static final String CODE_NF02_CALENDAR = "calendar.companyWide";
-    /**
-     * NF02 の暦を照会できない時の code（評価できない類。開放の時だけの条件のまま扱い、照会の失敗で NF02 を自動閉鎖しない。D-9。
-     * 開く操作では評価できない条件として 409）。
-     */
-    public static final String CODE_NF02_CALENDAR_UNVERIFIABLE = "calendar.companyWide.unverifiable";
 
     /**
      * 手動の閉鎖の理由の区分（{@code closed_reason} に入る。system の理由（{@code PARENT_CLOSED}・{@code MASTER_SWITCH_CLOSED} 等）と
@@ -92,7 +83,6 @@ public final class FeatureEnablementCatalog {
      */
     public static List<String> settingsOf(Feature feature) {
         return switch (feature) {
-            case NF02_CUSTOMER_PORTAL -> List.of(SETTING_NF02_VISIBLE_SINCE);
             case NF07_DSAR -> List.of(SETTING_NF07_DUE_DAYS, SETTING_NF07_PACKAGE_MAX_AGE, SETTING_NF07_IDENTITY_RULE);
             default -> List.of();
         };
@@ -132,15 +122,6 @@ public final class FeatureEnablementCatalog {
 
         // NF01 二者確認（§6.2）。証跡種別の検査は LifecycleDualConfirmationEnablementConditions（FE-B01）
         b.unit(Feature.NF01_DUAL_CONFIRMATION, false, false, true, List.of(), List.of("FS 4.9・4.9.5"));
-
-        // NF02 本体（§6.3）。全社共通カレンダーは開放の時だけの条件（D-9）。評価器は FE-A11
-        b.unit(Feature.NF02, false, false, true, List.of(),
-                List.of("ServiceSlaCalculator.findCalendarForScope の4段目", "FS 4.3"));
-        b.openOnly(Feature.NF02, CODE_NF02_CALENDAR);
-        b.openOnly(Feature.NF02, CODE_NF02_CALENDAR_UNVERIFIABLE);
-
-        // NF02 顧客ポータルの問い合わせ（§6.4）。公開範囲の値の形の検査は PortalVisibleSinceConditionEvaluator
-        b.unit(Feature.NF02_CUSTOMER_PORTAL, false, false, false, List.of(), List.of("FS 4.3.1"));
 
         // NF03 本体（§6.5）。資格番号の暗号鍵は常時（起動時に必須）で条件にしない
         b.unit(Feature.NF03, false, false, false, List.of(), List.of("FS 4.6"));

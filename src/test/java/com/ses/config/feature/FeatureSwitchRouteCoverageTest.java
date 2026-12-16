@@ -58,7 +58,6 @@ class FeatureSwitchRouteCoverageTest {
      */
     private static final Map<String, Feature> NF_SERVICE_PACKAGES = Map.ofEntries(
             Map.entry("com.ses.service.lifecycle", Feature.NF01),
-            Map.entry("com.ses.service.servicedesk", Feature.NF02),
             Map.entry("com.ses.service.certificationlearninggap", Feature.NF03),
             Map.entry("com.ses.service.certification", Feature.NF03),
             Map.entry("com.ses.service.training", Feature.NF03),
@@ -71,9 +70,6 @@ class FeatureSwitchRouteCoverageTest {
     /** ActionPermissionResolverのresource名 → 所属機能（API root・画面rootの解決結果で判定）。 */
     private static final Map<String, Feature> NF_ACTION_RESOURCES = Map.of(
             "lifecycle", Feature.NF01,
-            "service-desk", Feature.NF02,
-            "customer-health", Feature.NF02,
-            "customer-qbr", Feature.NF02,
             "certification-learning-gap", Feature.NF03,
             "management-report", Feature.NF10);
 
@@ -95,9 +91,6 @@ class FeatureSwitchRouteCoverageTest {
     private static final Map<String, Feature> GATED_SCHEDULERS = Map.of(
             "com.ses.service.lifecycle.ExternalAccountRevocationScheduler", Feature.NF01,
             "com.ses.service.scheduler.LifecycleSlaScheduler", Feature.NF01,
-            "com.ses.service.scheduler.CustomerHealthScheduler", Feature.NF02,
-            "com.ses.service.scheduler.ServiceSlaScheduler", Feature.NF02,
-            "com.ses.service.scheduler.ServiceRequestAttachmentCompensationScheduler", Feature.NF02,
             "com.ses.service.certification.CertificationExpiryNotificationScheduler", Feature.NF03,
             // NF07-A2a: DSAR の期限通知（OFF なら privacy-admin へ通知しない）
             "com.ses.privacy.production.dsar.PrivacyDsarDeadlineScheduler", Feature.NF07_DSAR,
@@ -110,7 +103,6 @@ class FeatureSwitchRouteCoverageTest {
     private static final Map<Feature, Set<String>> CHILD_FEATURE_CONTROLLERS = Map.of(
             // 二者確認のAPI（LifecycleDualConfirmationApiController）は親のNF-01の遮断表に属し、子はservice層で判定する
             Feature.NF01_DUAL_CONFIRMATION, Set.of(),
-            Feature.NF02_CUSTOMER_PORTAL, Set.of("PortalCustomerServiceDeskApiController"),
             Feature.NF03_CERTIFICATION_PII, Set.of());
 
     /** NF配下だが意図的に止めないscheduler（理由必須。10件を超えても足せるよう Map.ofEntries にする。A1H-2 review P3-11）。 */
@@ -301,7 +293,7 @@ class FeatureSwitchRouteCoverageTest {
     }
 
     @Test
-    void 子スイッチの遮断表は意図したcontrollerだけに一致し顧客ポータルのNF02入口は全て子スイッチに属する() throws Exception {
+    void 子スイッチの遮断表は意図したcontrollerだけに一致する() throws Exception {
         List<Route> routes = controllerRoutes();
         Map<Feature, Set<String>> actual = new TreeMap<>();
         for (Feature feature : Feature.values()) {
@@ -309,27 +301,16 @@ class FeatureSwitchRouteCoverageTest {
                 actual.put(feature, new TreeSet<>());
             }
         }
-        List<String> violations = new ArrayList<>();
 
         for (Route route : routes) {
-            String path = route.normalized();
-            Optional<Feature> gate = Feature.forPath(path);
+            Optional<Feature> gate = Feature.forPath(route.normalized());
             if (gate.isPresent() && !gate.get().isTopLevel()) {
                 actual.get(gate.get()).add(route.controller().getSimpleName());
-            }
-            // 顧客ポータル配下のNF-02入口が親スイッチだけで公開されると、初回リリースで顧客に問い合わせが開く。
-            if (path.startsWith("/api/portal/") && owners(route).contains(Feature.NF02)
-                    && !gate.equals(Optional.of(Feature.NF02_CUSTOMER_PORTAL))) {
-                violations.add(route.controller().getSimpleName() + " " + route.path()
-                        + " 遮断=" + gate.map(Enum::name).orElse("なし"));
             }
         }
 
         assertThat(actual).as("子スイッチが一致するcontroller（意図しない入口を子スイッチで止めていないか）")
                 .isEqualTo(CHILD_FEATURE_CONTROLLERS);
-        assertThat(violations)
-                .as("顧客ポータルのNF-02入口がNF02_CUSTOMER_PORTALで遮断されていません: %s", violations)
-                .isEmpty();
         for (Feature child : CHILD_FEATURE_CONTROLLERS.keySet()) {
             assertThat(child.parent()).as("%s の親", child).isPresent();
             assertThat(child.menuKeys()).as("子スイッチはメニューを持たない: %s", child).isEmpty();
@@ -456,7 +437,7 @@ class FeatureSwitchRouteCoverageTest {
             }
         }
 
-        assertThat(linkedFeatures).containsExactlyInAnyOrder(Feature.NF01, Feature.NF02, Feature.NF03,
+        assertThat(linkedFeatures).containsExactlyInAnyOrder(Feature.NF01, Feature.NF03,
                 Feature.NF07_RETENTION, Feature.NF07_DSAR, Feature.NF10);
         assertThat(violations).as("NF導線がFeature.menuKeys以外の条件で表示されている: %s", violations).isEmpty();
     }
@@ -475,12 +456,8 @@ class FeatureSwitchRouteCoverageTest {
         assertThat(base).contains("name=\"ses-pwa-shell\" content=\"off\"");
         assertThat(base).contains("<a id=\"pwa-restore-link\" href=\"/offline.html\"");
         assertThat(common).contains("shellDisabled: function()", "this.unregisterShell();", "'ses-pwa-shell-'");
-        // NF-02の子（顧客ポータルの問い合わせ）: portalの問い合わせタブ・画面・モーダル3件（起票・詳細と返信・CSAT）・
-        // 文言を渡す inline script・script の7件（RB-I18N で詳細と返信を同じ画面のモーダルにし、文言 map を足した）。
-        // 親キー（nf02）だけで判定するとNF-02 ON・子OFFのときに顧客へ問い合わせ導線が出るため、子キーだけで判定する。
-        assertThat(count(portal, "disabledFeatures.contains('nf02-customer-portal')")).isEqualTo(7);
-        assertThat(count(portal, "disabledFeatures.contains('nf02')")).isZero();
-        assertThat(portal).contains("if (typeof PortalServiceDesk !== 'undefined') PortalServiceDesk.init();");
+        // 顧客ポータルの問い合わせ（旧NF-02の子）は撤去済み。portal は機能スイッチで隠す導線を持たない
+        assertThat(portal).doesNotContain("disabledFeatures.contains('nf02", "PortalServiceDesk");
         // NF-03の子（資格番号の入力）: 本人画面の資格番号入力欄1件。JSは入力欄の有無で申請・再申請の送信値を切り替える
         assertThat(count(myCertification, "disabledFeatures.contains('nf03-certification-pii')")).isEqualTo(1);
         assertThat(count(myCertification, "id=\"my-cert-number\"")).isEqualTo(1);

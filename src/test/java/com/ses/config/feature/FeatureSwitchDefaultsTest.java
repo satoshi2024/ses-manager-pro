@@ -36,11 +36,11 @@ class FeatureSwitchDefaultsTest {
         for (Feature feature : Feature.values()) {
             assertThat(switches.isEnabled(feature)).as(feature.name()).isFalse();
         }
-        assertThat(switches.disabledKeys()).containsExactly("nf01", "nf01-dual-confirmation", "nf02",
-                "nf02-customer-portal", "nf03", "nf03-certification-pii", "nf04",
+        assertThat(switches.disabledKeys()).containsExactly("nf01", "nf01-dual-confirmation",
+                "nf03", "nf03-certification-pii", "nf04",
                 "nf07-retention", "nf07-dsar", "nf10");
-        assertThat(switches.describe()).isEqualTo("NF01=OFF, NF01_DUAL_CONFIRMATION=OFF, NF02=OFF, "
-                + "NF02_CUSTOMER_PORTAL=OFF, NF03=OFF, NF03_CERTIFICATION_PII=OFF, NF04=OFF, "
+        assertThat(switches.describe()).isEqualTo("NF01=OFF, NF01_DUAL_CONFIRMATION=OFF, "
+                + "NF03=OFF, NF03_CERTIFICATION_PII=OFF, NF04=OFF, "
                 + "NF07_RETENTION=OFF, NF07_DSAR=OFF, NF10=OFF");
     }
 
@@ -48,47 +48,42 @@ class FeatureSwitchDefaultsTest {
     void 設定値が欠落した場合はOFFとして扱う() {
         FeatureSwitchProperties properties = new FeatureSwitchProperties();
         properties.setNf01(null);
-        properties.getNf02().setEnabled(true);
-        properties.setNf02CustomerPortal(null);
+        properties.getNf03().setEnabled(true);
+        properties.setNf03CertificationPii(null);
 
         assertThat(new FeatureSwitches(properties).isEnabled(Feature.NF01)).isFalse();
-        assertThat(new FeatureSwitches(properties).isEnabled(Feature.NF02)).isTrue();
-        assertThat(new FeatureSwitches(properties).isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isFalse();
-        assertThat(new FeatureSwitches((FeatureSwitchProperties) null).isEnabled(Feature.NF02)).isFalse();
+        assertThat(new FeatureSwitches(properties).isEnabled(Feature.NF03)).isTrue();
+        assertThat(new FeatureSwitches(properties).isEnabled(Feature.NF03_CERTIFICATION_PII)).isFalse();
+        assertThat(new FeatureSwitches((FeatureSwitchProperties) null).isEnabled(Feature.NF03)).isFalse();
         assertThat(new FeatureSwitches(properties).isEnabled(null)).isFalse();
     }
 
     @Test
     void 子スイッチの実効値は親との論理積で親がOFFなら子の設定値に関係なくOFF() {
         FeatureSwitchProperties properties = new FeatureSwitchProperties();
-        properties.getNf02CustomerPortal().setEnabled(true);
         properties.getNf03CertificationPii().setEnabled(true);
         properties.getNf01DualConfirmation().setEnabled(true);
         FeatureSwitches childOnly = new FeatureSwitches(properties);
 
-        assertThat(childOnly.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isFalse();
         assertThat(childOnly.isEnabled(Feature.NF03_CERTIFICATION_PII)).isFalse();
         assertThat(childOnly.isEnabled(Feature.NF01_DUAL_CONFIRMATION)).isFalse();
-        assertThat(childOnly.disabledKeys()).contains("nf02-customer-portal", "nf03-certification-pii",
-                "nf01-dual-confirmation");
+        assertThat(childOnly.disabledKeys()).contains("nf03-certification-pii", "nf01-dual-confirmation");
 
-        properties.getNf02().setEnabled(true);
-        properties.getNf02CustomerPortal().setEnabled(false);
+        properties.getNf03().setEnabled(true);
+        properties.getNf03CertificationPii().setEnabled(false);
         FeatureSwitches parentOnly = new FeatureSwitches(properties);
-        assertThat(parentOnly.isEnabled(Feature.NF02)).isTrue();
-        assertThat(parentOnly.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isFalse();
+        assertThat(parentOnly.isEnabled(Feature.NF03)).isTrue();
+        assertThat(parentOnly.isEnabled(Feature.NF03_CERTIFICATION_PII)).isFalse();
 
-        properties.getNf02CustomerPortal().setEnabled(true);
+        properties.getNf03CertificationPii().setEnabled(true);
         FeatureSwitches both = new FeatureSwitches(properties);
-        assertThat(both.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isTrue();
-        assertThat(both.disabledKeys()).doesNotContain("nf02", "nf02-customer-portal")
-                .contains("nf03-certification-pii");
+        assertThat(both.isEnabled(Feature.NF03_CERTIFICATION_PII)).isTrue();
+        assertThat(both.disabledKeys()).doesNotContain("nf03", "nf03-certification-pii")
+                .contains("nf01-dual-confirmation");
     }
 
     @Test
     void 子スイッチは親を持ち親の所属NFへ集約される() {
-        assertThat(Feature.NF02_CUSTOMER_PORTAL.parent()).contains(Feature.NF02);
-        assertThat(Feature.NF02_CUSTOMER_PORTAL.root()).isEqualTo(Feature.NF02);
         assertThat(Feature.NF03_CERTIFICATION_PII.parent()).contains(Feature.NF03);
         assertThat(Feature.NF03_CERTIFICATION_PII.root()).isEqualTo(Feature.NF03);
         assertThat(Feature.NF01_DUAL_CONFIRMATION.parent()).contains(Feature.NF01);
@@ -98,15 +93,14 @@ class FeatureSwitchDefaultsTest {
         assertThat(Feature.NF01_DUAL_CONFIRMATION.pagePrefixes()).isEmpty();
         assertThat(Feature.NF01_DUAL_CONFIRMATION.apiPrefixes()).isEmpty();
         assertThat(Feature.NF01_DUAL_CONFIRMATION.exactPaths()).isEmpty();
-        assertThat(Feature.NF02.parent()).isEmpty();
-        assertThat(Feature.NF02.root()).isEqualTo(Feature.NF02);
-        assertThat(Feature.topLevel()).containsExactly(Feature.NF01, Feature.NF02, Feature.NF03, Feature.NF04,
+        assertThat(Feature.NF03.parent()).isEmpty();
+        assertThat(Feature.NF03.root()).isEqualTo(Feature.NF03);
+        assertThat(Feature.topLevel()).containsExactly(Feature.NF01, Feature.NF03, Feature.NF04,
                 Feature.NF07_RETENTION, Feature.NF07_DSAR, Feature.NF10);
         // NF-07 の2機能は親子にしない（片方だけを公開できる。C-1）
         assertThat(Feature.NF07_DSAR.parent()).isEmpty();
         assertThat(Feature.NF07_DSAR.root()).isEqualTo(Feature.NF07_DSAR);
         // 子はメニューを持たない（メニューの表示可否は親スイッチで決まる）。
-        assertThat(Feature.NF02_CUSTOMER_PORTAL.menuKeys()).isEmpty();
         assertThat(Feature.NF03_CERTIFICATION_PII.menuKeys()).isEmpty();
         // 資格番号の子スイッチはURLを遮断しない（入力欄の表示とservice層の入力拒否だけに使う）。
         assertThat(Feature.NF03_CERTIFICATION_PII.pagePrefixes()).isEmpty();
@@ -164,8 +158,7 @@ class FeatureSwitchDefaultsTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Feature.class, names = {"NF01_DUAL_CONFIRMATION", "NF02_CUSTOMER_PORTAL",
-            "NF03_CERTIFICATION_PII"})
+    @EnumSource(value = Feature.class, names = {"NF01_DUAL_CONFIRMATION", "NF03_CERTIFICATION_PII"})
     void propertyの源で子スイッチの環境変数だけを指定しても親がOFFなら何もONにならない(Feature child) throws IOException {
         FeatureSwitches switches = bind(Map.of(child.environmentVariable(), "true"), "application.yml");
 
@@ -175,8 +168,7 @@ class FeatureSwitchDefaultsTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Feature.class, names = {"NF01_DUAL_CONFIRMATION", "NF02_CUSTOMER_PORTAL",
-            "NF03_CERTIFICATION_PII"})
+    @EnumSource(value = Feature.class, names = {"NF01_DUAL_CONFIRMATION", "NF03_CERTIFICATION_PII"})
     void propertyの源で親だけONにしても子スイッチは既定OFFのまま(Feature child) throws IOException {
         Feature parent = child.parent().orElseThrow();
         FeatureSwitches switches = bind(Map.of(parent.environmentVariable(), "true"), "application.yml");
@@ -188,8 +180,8 @@ class FeatureSwitchDefaultsTest {
 
     @Test
     void 真偽値として解釈できない子スイッチの環境変数もbind失敗で起動を止める() {
-        assertThatThrownBy(() -> bind(Map.of(Feature.NF02.environmentVariable(), "true",
-                        Feature.NF02_CUSTOMER_PORTAL.environmentVariable(), "ture"),
+        assertThatThrownBy(() -> bind(Map.of(Feature.NF03.environmentVariable(), "true",
+                        Feature.NF03_CERTIFICATION_PII.environmentVariable(), "ture"),
                 "application.yml"))
                 .isInstanceOf(BindException.class);
     }
@@ -217,9 +209,6 @@ class FeatureSwitchDefaultsTest {
         assertThat(Feature.NF01.environmentVariable()).isEqualTo("FEATURE_NF01_ENABLED");
         assertThat(Feature.NF10.key()).isEqualTo("nf10");
         // 子スイッチはkebab-caseの設定キー、snake_caseの環境変数名にする。
-        assertThat(Feature.NF02_CUSTOMER_PORTAL.key()).isEqualTo("nf02-customer-portal");
-        assertThat(Feature.NF02_CUSTOMER_PORTAL.propertyName()).isEqualTo("app.features.nf02-customer-portal.enabled");
-        assertThat(Feature.NF02_CUSTOMER_PORTAL.environmentVariable()).isEqualTo("FEATURE_NF02_CUSTOMER_PORTAL_ENABLED");
         assertThat(Feature.NF03_CERTIFICATION_PII.key()).isEqualTo("nf03-certification-pii");
         assertThat(Feature.NF03_CERTIFICATION_PII.propertyName())
                 .isEqualTo("app.features.nf03-certification-pii.enabled");
@@ -237,7 +226,7 @@ class FeatureSwitchDefaultsTest {
         assertThat(Feature.NF07_DSAR.key()).isEqualTo("nf07-dsar");
         assertThat(Feature.NF07_DSAR.propertyName()).isEqualTo("privacy.dsar.enabled");
         assertThat(Feature.NF07_DSAR.environmentVariable()).isEqualTo("PRIVACY_DSAR_ENABLED");
-        assertThat(Set.of(Feature.values())).hasSize(10);
+        assertThat(Set.of(Feature.values())).hasSize(8);
     }
 
     /**
@@ -344,13 +333,10 @@ class FeatureSwitchDefaultsTest {
     @Test
     void propertyの源では設定キーでbindした子スイッチの値は環境変数を使わない形式でも反映される() throws IOException {
         FeatureSwitches switches = bind(Map.of(
-                        Feature.NF02.propertyName(), "true",
-                        Feature.NF02_CUSTOMER_PORTAL.propertyName(), "true",
                         Feature.NF03.propertyName(), "true",
                         Feature.NF03_CERTIFICATION_PII.propertyName(), "true"),
                 "application.yml");
 
-        assertThat(switches.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isTrue();
         assertThat(switches.isEnabled(Feature.NF03_CERTIFICATION_PII)).isTrue();
     }
 

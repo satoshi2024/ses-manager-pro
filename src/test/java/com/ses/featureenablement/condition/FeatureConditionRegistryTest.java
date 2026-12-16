@@ -32,38 +32,15 @@ class FeatureConditionRegistryTest {
     private final FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
 
     @Test
-    void 開放の時だけの条件の不成立は開く操作では開閉を左右し起動時と定期では閉鎖の根拠にならない() {
-        FeatureConditionRegistry registry = registry(stub(Feature.NF02,
-                FeatureConditionCheck.unsatisfied(FeatureEnablementCatalog.CODE_NF02_CALENDAR,
-                        FeatureConditionCheck.Category.AUTO)));
-        FeatureEnablementSnapshot snapshot = validNf02();
-
-        for (FeatureEvaluationContext.Purpose purpose : List.of(FeatureEvaluationContext.Purpose.OPEN)) {
-            FeatureEvaluation evaluation = registry.evaluate(Feature.NF02, context(snapshot, purpose));
-            assertThat(evaluation.openingAllowed()).as(purpose.name()).isFalse();
-            assertThat(evaluation.blocking()).extracting(FeatureConditionCheck::code)
-                    .containsExactly(FeatureEnablementCatalog.CODE_NF02_CALENDAR);
-        }
-        for (FeatureEvaluationContext.Purpose purpose : List.of(FeatureEvaluationContext.Purpose.STARTUP,
-                FeatureEvaluationContext.Purpose.PERIODIC, FeatureEvaluationContext.Purpose.CHANGE)) {
-            FeatureEvaluation evaluation = registry.evaluate(Feature.NF02, context(snapshot, purpose));
-            assertThat(evaluation.closingUnsatisfied()).as(purpose.name()).isEmpty();
-            assertThat(evaluation.closingUnverifiable()).as(purpose.name()).isEmpty();
-            assertThat(evaluation.openOnlyFailures()).as("警告だけ: " + purpose).extracting(FeatureConditionCheck::code)
-                    .containsExactly(FeatureEnablementCatalog.CODE_NF02_CALENDAR);
-        }
-    }
-
-    @Test
     void 目録が宣言していないscopeは継続の条件に直し評価できない類のcodeはUNVERIFIABLEに直す() {
-        FeatureConditionRegistry registry = registry(stub(Feature.NF02,
+        FeatureConditionRegistry registry = registry(stub(Feature.NF01,
                 new FeatureConditionCheck("calendar.other", FeatureConditionCheck.Category.AUTO,
                         FeatureConditionCheck.Scope.OPEN_ONLY, FeatureConditionCheck.Status.UNSATISFIED, null, List.of()),
                 FeatureConditionCheck.unsatisfied("journal.unreachable", FeatureConditionCheck.Category.AUTO),
                 FeatureConditionCheck.unsatisfied("privacyAdmins.unverifiable", FeatureConditionCheck.Category.AUTO)));
 
-        FeatureEvaluation evaluation = registry.evaluate(Feature.NF02,
-                context(validNf02(), FeatureEvaluationContext.Purpose.PERIODIC));
+        FeatureEvaluation evaluation = registry.evaluate(Feature.NF01,
+                context(validNf01(), FeatureEvaluationContext.Purpose.PERIODIC));
 
         assertThat(evaluation.closingUnsatisfied()).extracting(FeatureConditionCheck::code)
                 .containsExactly("calendar.other");
@@ -76,7 +53,7 @@ class FeatureConditionRegistryTest {
         FeatureConditionEvaluator failing = new FeatureConditionEvaluator() {
             @Override
             public Set<Feature> features() {
-                return EnumSet.of(Feature.NF02);
+                return EnumSet.of(Feature.NF01);
             }
 
             @Override
@@ -89,8 +66,8 @@ class FeatureConditionRegistryTest {
                 return "FailingEvaluator";
             }
         };
-        FeatureEvaluation failed = registry(failing).evaluate(Feature.NF02,
-                context(validNf02(), FeatureEvaluationContext.Purpose.PERIODIC));
+        FeatureEvaluation failed = registry(failing).evaluate(Feature.NF01,
+                context(validNf01(), FeatureEvaluationContext.Purpose.PERIODIC));
         assertThat(failed.closingUnverifiable()).extracting(FeatureConditionCheck::code)
                 .containsExactly("evaluator.unverifiable[FailingEvaluator]");
 
@@ -119,8 +96,8 @@ class FeatureConditionRegistryTest {
 
     // ---------------------------------------------------------------- helper
 
-    private FeatureEnablementSnapshot validNf02() {
-        return FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF02).build();
+    private FeatureEnablementSnapshot validNf01() {
+        return FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF01).build();
     }
 
     /**
@@ -147,10 +124,10 @@ class FeatureConditionRegistryTest {
                 throw new IllegalStateException("journal unreachable");
             }
         };
-        FeatureConditionRegistry registry = registry(nf07, stub(Feature.NF02));
+        FeatureConditionRegistry registry = registry(nf07, stub(Feature.NF01));
 
         registry.refreshRemote(Feature.NF07_RETENTION);
-        registry.refreshRemote(Feature.NF02);
+        registry.refreshRemote(Feature.NF01);
 
         assertThat(refreshed).containsExactly(Feature.NF07_RETENTION);
     }

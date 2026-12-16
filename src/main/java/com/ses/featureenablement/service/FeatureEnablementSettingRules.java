@@ -16,9 +16,7 @@ import java.util.TreeSet;
  * 画面で変える設定の規則（値の形・同じ値の判定・広げる変更の判定・対象の開放単位。ENT-FE-C1・C2。requirements §2 の D-14）。
  *
  * <ul>
- *   <li>NF02 の公開範囲（{@value FeatureEnablementCatalog#SETTING_NF02_VISIBLE_SINCE}）: offset 付き ISO-8601
- *       （{@code PortalServiceRequestVisibilityPolicy} の解釈と同じ）か未設定（{@code null}。portal 起票の問い合わせだけを見せる、最も狭い
- *       範囲）。年は {@value #YEAR_MIN}〜{@value #YEAR_MAX}（DB が扱えない年を portal の照会へ渡さない）。</li>
+ *   <li>日時（{@link Kind#DATETIME}）: 旧 NF02 の公開範囲の規則。今は日時の設定が無い。</li>
  *   <li>NF07 の本人請求（{@value FeatureEnablementCatalog#SETTING_NF07_DUE_DAYS}・
  *       {@value FeatureEnablementCatalog#SETTING_NF07_PACKAGE_MAX_AGE}・
  *       {@value FeatureEnablementCatalog#SETTING_NF07_IDENTITY_RULE}）: 値の規則は業務と同じ {@link PrivacyDsarRules}。既定の値は無く、
@@ -30,8 +28,7 @@ import java.util.TreeSet;
 public final class FeatureEnablementSettingRules {
 
     /** 画面で変えられる設定。 */
-    public static final Set<String> CHANGEABLE_KEYS = Set.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE,
-            FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
+    public static final Set<String> CHANGEABLE_KEYS = Set.of(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
             FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE);
     /** code の名単の件数の上限（旧 NF06 の取込元の名単の規則。今は名単の設定が無い）。 */
     static final int MAX_CODES = 50;
@@ -97,7 +94,7 @@ public final class FeatureEnablementSettingRules {
 
     /** 開いている間は未設定にできない設定か（空にすると条件が外れて機能が閉じる。NF07 の本人請求の設定）。 */
     static boolean requiredWhileOpen(String key) {
-        return !FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE.equals(key);
+        return CHANGEABLE_KEYS.contains(key);
     }
 
     /** 設定が効く開放単位。 */

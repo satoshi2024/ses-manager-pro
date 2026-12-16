@@ -40,8 +40,6 @@ class FeatureConditionCodeClassificationTest {
             "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.unverifiable",
             // 段階 C・D の既存の検査が返す照会の失敗（design §4.2 の例）
             "privacyAdmins.unverifiable", "journal.unreachable", "journal.timeout", "state=STATE_IO_ERROR",
-            // FE-A11: NF02 の暦を照会できない（開放の時だけの条件のまま）
-            FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE,
             // 段階 B（FE-B01）: NF01 二者確認の証跡種別を照会できない
             "dualConfirmation.evidenceTypes.unverifiable",
             // 段階 B（FE-B02）: NF06 の権限・単一法人を照会できない
@@ -55,11 +53,11 @@ class FeatureConditionCodeClassificationTest {
 
     /** 条件の不成立を表す code（評価できない類であってはならない）。 */
     private static final List<String> UNSATISFIED = List.of(
-            "master.closed", "parent.NF02.closed",
+            "master.closed", "parent.NF03.closed",
             "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing",
             // 段階 C・D の既存の違反 code（design §4.2 の例）
             "privacyAdmins.insufficient[current=1;required=2]",
-            "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset", "state=MISSING", FeatureEnablementCatalog.CODE_NF02_CALENDAR,
+            "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset", "state=MISSING",
             // FE-A11: NF10 の scheduler の状態（警告だけ）
             SchedulingConditionEvaluator.CODE_DISABLED, SchedulingConditionEvaluator.CODE_ENABLED,
             // 段階 B（FE-B01）: NF01 二者確認の証跡種別
@@ -77,8 +75,6 @@ class FeatureConditionCodeClassificationTest {
             "importCenter.legalEntity.notSingle",
             // 開く操作・内容の確認だけの条件と、旧い process が判定しない印（ENT-FE-C2b）
             FeatureConditionRegistry.CODE_CONFIGURATION_UNAVAILABLE,
-            // NF02 顧客ポータルの公開範囲の設定を解釈できるか（ENT-FE-C1）
-            PortalVisibleSinceConditionEvaluator.CODE_READABLE, PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE,
             // FE-C05: NF07 の評価器の不成立（成立の code を含む）
             "privacyAdmins.oidcProviderUnavailable", "privacyAdminGroup.notGrantingPrivacy", "privacyAdmins.valid",
             "privacyAllow.outsidePrivacyAdmin[custom-policy-viewer]", "dsar.prerequisites", "dsar.providersUnregistered",
@@ -99,7 +95,7 @@ class FeatureConditionCodeClassificationTest {
         when(failing.getProperty(anyString())).thenThrow(new IllegalStateException("io"));
         Map<String, FeatureConditionCheck.Status> emitted = new LinkedHashMap<>();
         FeatureEnablementSnapshot empty = FeatureEnablementTestSnapshots.builder(NOW).master(false).build();
-        FeatureEnablementSnapshot opened = FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF02).build();
+        FeatureEnablementSnapshot opened = FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF03).build();
         for (Environment environment : List.of(new MockEnvironment(), failing)) {
             List<FeatureConditionEvaluator> evaluators = List.of(new MasterSwitchConditionEvaluator(),
                     new ParentConditionEvaluator(),
@@ -125,7 +121,7 @@ class FeatureConditionCodeClassificationTest {
                 assertThat(FeatureEnablementCatalog.isUnverifiableCode(code)).as("不成立・成立の code: " + code).isFalse();
             }
         });
-        assertThat(emitted).containsKeys("master.closed", "parent.NF02.closed", "parent.NF02.open",
+        assertThat(emitted).containsKeys("master.closed", "parent.NF03.closed", "parent.NF03.open",
                 "secret.PRIVACY_JOURNAL_DATASOURCE_URL.unverifiable");
     }
 }

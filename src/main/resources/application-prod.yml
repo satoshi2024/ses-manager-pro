@@ -122,7 +122,7 @@ app:
   # 旧い機能スイッチと、画面の設定へ移したか廃止した値の拒否（FE-E01・FE-E02）。prod では全ての開放単位のスイッチ（FEATURE_NF*_ENABLED・
   # PRIVACY_RETENTION_ENABLED・PRIVACY_DSAR_ENABLED）と、
   # 画面の設定へ移したか廃止した値（FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF・
-  # FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE・PRIVACY_APPROVAL_*・PRIVACY_DSAR_DUE_DAYS・PRIVACY_DSAR_PACKAGE_MAX_AGE・
+  # PRIVACY_APPROVAL_*・PRIVACY_DSAR_DUE_DAYS・PRIVACY_DSAR_PACKAGE_MAX_AGE・
   # PRIVACY_DSAR_IDENTITY_RULE_REF）の placeholder を置かず、それらの旧い変数を設定すると値に依らず
   # 起動しない（FeatureEnablementProductionValidator）。手順: .kiro/specs/production-launch/feature-switches.md
 

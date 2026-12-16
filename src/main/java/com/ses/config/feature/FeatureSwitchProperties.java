@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
  * これらの環境変数が配備の設定にあると起動を中止する（{@code FeatureEnablementProductionValidator}）。
  * 値は起動時に一度だけ読み込むため、切替にはアプリの再起動が必要である。
  * 真偽値として解釈できない値（例: {@code ture}）はbind時に失敗し、アプリは起動しない（OFFへは倒さない）。
- * 子スイッチ（{@code nf02-customer-portal} 等）は設定値であり、実効値は親との論理積で
+ * 子スイッチ（{@code nf03-certification-pii} 等）は設定値であり、実効値は親との論理積で
  * {@link FeatureSwitches#isEnabled} が決める。
  * 運用手順は {@code .kiro/specs/production-launch/feature-switches.md} を参照。
  */
@@ -31,15 +31,6 @@ public class FeatureSwitchProperties {
      * 旧い Privacy 署名の記録 {@code app.features.nf01-dual-confirmation.privacy-sign-off-ref} も持つ（今は使わない）。
      */
     private DualConfirmationToggle nf01DualConfirmation = new DualConfirmationToggle();
-
-    /** NF-02 カスタマーサクセス・サービスデスク（内部画面）。 */
-    private Toggle nf02 = new Toggle();
-
-    /**
-     * NF-02の子: 顧客ポータルの問い合わせ（{@code app.features.nf02-customer-portal.enabled}）。
-     * 公開開始時刻 {@code app.features.nf02-customer-portal.visible-since} も持つ。
-     */
-    private CustomerPortalToggle nf02CustomerPortal = new CustomerPortalToggle();
 
     /** NF-03 資格・学習・スキルギャップ。 */
     private Toggle nf03 = new Toggle();
@@ -79,8 +70,6 @@ public class FeatureSwitchProperties {
         return switch (feature) {
             case NF01 -> nf01;
             case NF01_DUAL_CONFIRMATION -> nf01DualConfirmation;
-            case NF02 -> nf02;
-            case NF02_CUSTOMER_PORTAL -> nf02CustomerPortal;
             case NF03 -> nf03;
             case NF03_CERTIFICATION_PII -> nf03CertificationPii;
             case NF04 -> nf04;
@@ -106,20 +95,5 @@ public class FeatureSwitchProperties {
     public static class DualConfirmationToggle extends Toggle {
         /** 旧い Privacy 署名の参照（使わない）。 */
         private String privacySignOffRef;
-    }
-
-    /**
-     * 顧客ポータルの問い合わせの子スイッチ。ON/OFFに加えて、portalへ出してよい問い合わせの範囲を持つ。
-     *
-     * <p>{@code visibleSince} はoffset付きISO-8601（例: {@code 2027-04-01T00:00:00+09:00}）。未設定・空なら
-     * portalから起票された問い合わせだけをportalへ出す（社内で登録した問い合わせを出さないfail-closed）。
-     * 解釈は {@code com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy} が行い、不正な値は起動失敗になる。
-     */
-    @Data
-    @EqualsAndHashCode(callSuper = true)
-    @ToString(callSuper = true)
-    public static class CustomerPortalToggle extends Toggle {
-        /** 公開開始時刻。この時刻以降に作成された問い合わせは、起票経路にかかわらずportalへ出す。 */
-        private String visibleSince;
     }
 }

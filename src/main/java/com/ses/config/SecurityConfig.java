@@ -274,10 +274,6 @@ public class SecurityConfig {
                     "/audit-log/**",
                     "/api/audit-logs/**",
                     "/api/autocomplete/users",
-                    "/api/customer-success/health/snapshots",
-                    "/api/customer-success/health/snapshots/**",
-                    "/api/service-desk/health/snapshots",
-                    "/api/service-desk/health/snapshots/**",
                     // ポータルユーザーと要員の紐付け（NF01 退社自動処理の対象特定、決定 Q-10）。
                     // portal-admin menuは営業にも付与されるため、紐付けの参照・登録・解除だけを管理者へ静的に限定する。
                     "/api/portal-admin/users/*/engineer-links",
@@ -303,13 +299,6 @@ public class SecurityConfig {
                 // 定期管理レポートは管理者・マネージャーのみ。section/scopeの再検証はserviceで行う。
                 .requestMatchers("/management-reports/**", "/api/management-reports/**")
                 .hasAnyRole("管理者", "マネージャー")
-                // サービスデスク・顧客ヘルス機能は管理者・営業・マネージャーのみ（HR・要員は拒否）
-                .requestMatchers(
-                    "/service-desk/**",
-                    "/api/service-desk/**",
-                    "/customer-success/**",
-                    "/api/customer-success/**"
-                ).hasAnyRole("管理者", "営業", "マネージャー")
                 // 資格・学習・skill gapの管理導線。本人申請はA2の /api/my/** へ分離する。
                 .requestMatchers("/certification-learning-skill-gap/**", "/api/certification-learning-gap/**")
                 .hasAnyRole("管理者", "HR", "マネージャー")

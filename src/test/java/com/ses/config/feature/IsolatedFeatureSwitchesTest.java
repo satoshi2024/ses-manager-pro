@@ -21,8 +21,8 @@ class IsolatedFeatureSwitchesTest {
         FeatureSwitchProperties source = new FeatureSwitchProperties();
         source.getNf01().setEnabled(true);
         source.getNf01DualConfirmation().setEnabled(true);
-        source.getNf02().setEnabled(false);
-        source.getNf02CustomerPortal().setEnabled(true); // 親がOFFなので子もOFF
+        source.getNf03().setEnabled(false);
+        source.getNf03CertificationPii().setEnabled(true); // 親がOFFなので子もOFF
         source.toggle(Feature.NF07_RETENTION).setEnabled(true);
         source.toggle(Feature.NF07_DSAR).setEnabled(true);
         source.getNf10().setEnabled(true);
@@ -43,7 +43,7 @@ class IsolatedFeatureSwitchesTest {
         assertThat(isolated.isEnabled(Feature.NF07_RETENTION)).as("条件を満たさない間はOFF").isFalse();
         assertThat(isolated.isEnabled(Feature.NF07_DSAR)).as("条件の評価が失敗すればOFF").isFalse();
         assertThat(isolated.isEnabled(Feature.NF10)).isTrue();
-        assertThat(isolated.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).as("親がOFFなら子もOFF").isFalse();
+        assertThat(isolated.isEnabled(Feature.NF03_CERTIFICATION_PII)).as("親がOFFなら子もOFF").isFalse();
 
         // 条件は呼出しごとに評価する（実物と同じく、日付の経過等で変わり得る）
         retentionWindowOpen.set(true);

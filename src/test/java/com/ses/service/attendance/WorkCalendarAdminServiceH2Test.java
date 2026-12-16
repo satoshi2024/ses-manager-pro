@@ -15,7 +15,6 @@ import com.ses.dto.attendance.calendar.WorkCalendarStatusRequest;
 import com.ses.dto.attendance.calendar.WorkCalendarUpdateRequest;
 import com.ses.dto.attendance.calendar.WorkCalendarWeekRule;
 import com.ses.mapper.WorkCalendarMapper;
-import com.ses.service.servicedesk.ServiceSlaCalculator;
 import com.ses.test.TenantTestSecurity;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
@@ -61,8 +60,6 @@ class WorkCalendarAdminServiceH2Test {
     @Autowired
     private AttendanceCalculator attendanceCalculator;
     @Autowired
-    private ServiceSlaCalculator slaCalculator;
-    @Autowired
     private JdbcTemplate jdbc;
     @Autowired
     private Clock clock;
@@ -90,7 +87,7 @@ class WorkCalendarAdminServiceH2Test {
     }
 
     @Test
-    void 全社の暦は曜日の規則と祝日から日を作りお問い合わせの期限と機能の開放の条件が読める() {
+    void 全社の暦は曜日の規則と祝日から日を作り全社の暦として読める() {
         WorkCalendarSaveResult result = service.create(company("2027年度", FROM, TO,
                 "2027-04-29,昭和の日\n2027-05-02,日曜に重なる祝日\n2028-04-29,期間の外\n読めない行,x"));
 
@@ -108,9 +105,7 @@ class WorkCalendarAdminServiceH2Test {
         assertThat(days.get(LocalDate.of(2027, 4, 29)).getDayName()).isEqualTo("昭和の日");
         assertThat(days.get(LocalDate.of(2027, 5, 2)).getDayType()).as("法定休日の日曜は弱めない").isEqualTo("法定休日");
 
-        // 読む側: お問い合わせの期限は祝日を休日に読み、開放の条件は全社の暦を見つける
-        assertThat(slaCalculator.isNonWorkingDay(LocalDate.of(2027, 4, 29), null, 1L)).isTrue();
-        assertThat(slaCalculator.isNonWorkingDay(MONDAY, null, 1L)).isFalse();
+        // 読む側: 全社の暦を見つける
         assertThat(workCalendarMapper.selectCompanyWideNotEndedBefore(MONDAY)).hasSize(1);
         // 勤怠は全社の暦を使わない（画面の案内と同じ）
         assertThatThrownBy(() -> attendanceCalculator.calculate(MONDAY, engineerId, 1L, organizationId,

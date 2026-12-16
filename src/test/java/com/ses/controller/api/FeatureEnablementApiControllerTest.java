@@ -177,67 +177,6 @@ class FeatureEnablementApiControllerTest {
         assertThat(fixture.state(Feature.NF03)).isEqualTo("CLOSED");
     }
 
-    /**
-     * FE-B03（復審 rb-fe-b-656d71b8 の P3-4）・ENT-FE-C1: 設定の一覧（{@code GET /settings}）と変更（{@code PUT /settings/{key}}）も、
-     * 営業・HR・マネージャーは group の有無に関わらず 403、CSRF の無い変更は管理者でも 403、未認証は 401。管理者は1名で確かめて変えられ、
-     * 一覧は変えた値が portal に効く源かを返す。
-     */
-    @Test
-    void 設定の一覧と変更も管理者だけでCSRFが要り管理者1名で確かめて変えられる() throws Exception {
-        String url = "/api/feature-enablement/settings/nf02-customer-portal.visible-since";
-        String body = "{\"expectedVersion\":-1,\"value\":\"2027-04-01T00:00:00+09:00\",\"reason\":\"試験のため\","
-                + "\"acknowledged\":true}";
-        long copiedAdminGroup = copiedAdminGroup();
-        for (String role : List.of("営業", "HR", "マネージャー")) {
-            FeatureEnablementActor withoutGroup = fixture.user(role);
-            FeatureEnablementActor withGroup = fixture.user(role);
-            jdbc.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) "
-                    + "VALUES ('default', ?, ?, CURRENT_TIMESTAMP, 0)", withGroup.userId(), copiedAdminGroup);
-            for (FeatureEnablementActor user : List.of(withoutGroup, withGroup)) {
-                mockMvc.perform(get("/api/feature-enablement/settings").with(as(user, role)))
-                        .andExpect(status().isForbidden());
-                mockMvc.perform(post(url + "/preview").with(as(user, role)).with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON).content(body))
-                        .andExpect(status().isForbidden());
-                mockMvc.perform(put(url).with(as(user, role)).with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON).content(body))
-                        .andExpect(status().isForbidden());
-            }
-        }
-        mockMvc.perform(get("/api/feature-enablement/settings")).andExpect(status().isUnauthorized());
-        mockMvc.perform(put(url).with(as(admin, "管理者"))
-                        .contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get("/api/feature-enablement/settings").with(as(admin, "管理者")))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].key").value("nf02-customer-portal.visible-since"))
-                .andExpect(jsonPath("$.data[0].version").value(-1))
-                .andExpect(jsonPath("$.data[0].effective").value(true));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_setting WHERE tenant_id = 'default'",
-                Long.class)).isZero();
-
-        mockMvc.perform(post(url + "/preview").with(as(admin, "管理者")).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.direction").value("WIDEN"))
-                .andExpect(jsonPath("$.data.before").value(org.hamcrest.Matchers.nullValue()))
-                .andExpect(jsonPath("$.data.after").value("2027-04-01T00:00:00+09:00"));
-        mockMvc.perform(put(url).with(as(admin, "管理者")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(body.replace("\"acknowledged\":true", "\"acknowledged\":false")))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(put(url).with(as(admin, "管理者")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(body.replace("試験のため", " ")))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(put(url).with(as(admin, "管理者")).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.version").value(0))
-                .andExpect(jsonPath("$.data.changedBy").value(admin.userId()));
-        mockMvc.perform(put(url).with(as(otherAdmin, "管理者")).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(body.replace("2027-04", "2027-05")))
-                .andExpect(status().isConflict());
-    }
-
     @Test
     void 未認証のAPIは401で画面はloginへ送りCSRFの無いPOSTは403() throws Exception {
         mockMvc.perform(get("/api/feature-enablement/units")).andExpect(status().isUnauthorized());

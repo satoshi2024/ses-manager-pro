@@ -838,7 +838,6 @@ aws ec2 delete-security-group --group-id "$SG"
 
    | `subjectKey=` の最後の部分 | 画面の設定の名前 |
    |---|---|
-   | `visible-since` | 顧客に見せるお問い合わせの範囲 |
    | `due-days` | 請求への回答の日数 |
    | `package-max-age` | 開示する資料を保存する期間 |
    | `identity-rule-ref` | 本人確認の手順書の名称と版 |

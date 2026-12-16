@@ -14,8 +14,8 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * FE-A03（FE-AC-001-01）: 機能の開放の目録が13件の開放単位を網羅し、NF08 を持たず、親が循環せず、
- * 開放の時だけの条件は NF02 の暦だけ・開放の遷移の前提は NF05 outbound の barrier の OFF の記録だけであること。
+ * FE-A03（FE-AC-001-01）: 機能の開放の目録が全ての開放単位を網羅し、NF08 を持たず、親が循環せず、
+ * 開放の時だけの条件と開放の遷移の前提を持つ開放単位が無いこと（NF02 の暦と NF05 の barrier は機能ごと撤去した）。
  */
 class FeatureEnablementCatalogCoverageTest {
 
@@ -25,16 +25,15 @@ class FeatureEnablementCatalogCoverageTest {
     void 全てのFeatureに目録の行がありNF08は無い() {
         assertThat(catalog.units()).extracting(UnitDefinition::feature)
                 .containsExactlyInAnyOrder(Feature.values());
-        assertThat(Feature.values()).hasSize(10);
+        assertThat(Feature.values()).hasSize(8);
         assertThat(Arrays.stream(Feature.values()).map(Enum::name)).noneMatch(name -> name.startsWith("NF08"));
         for (UnitDefinition unit : catalog.units()) {
             assertThat(unit.sources()).as("%s は出処を持つ", unit.feature()).isNotEmpty();
         }
-        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF02 の公開範囲・NF07 の本人請求の2件だけ
+        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF07 の本人請求だけ
         for (Feature feature : Feature.values()) {
             assertThat(FeatureEnablementCatalog.settingsOf(feature)).as(feature.name()).isEqualTo(
-                    feature == Feature.NF02_CUSTOMER_PORTAL ? List.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE)
-                            : feature == Feature.NF07_DSAR ? List.of(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
+                    feature == Feature.NF07_DSAR ? List.of(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
                                     FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE,
                                     FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE)
                             : List.of());
@@ -44,7 +43,7 @@ class FeatureEnablementCatalogCoverageTest {
     }
 
     @Test
-    void 親は循環せず子は3件だけでNF05とNF07は親子にしない() {
+    void 親は循環せず子は2件だけでNF07は親子にしない() {
         Set<Feature> children = EnumSet.noneOf(Feature.class);
         for (Feature feature : Feature.values()) {
             Set<Feature> seen = new HashSet<>();
@@ -55,25 +54,21 @@ class FeatureEnablementCatalogCoverageTest {
                 children.add(feature);
             }
         }
-        assertThat(children).containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF02_CUSTOMER_PORTAL,
+        assertThat(children).containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION,
                 Feature.NF03_CERTIFICATION_PII);
-        assertThat(catalog.children(Feature.NF02)).containsExactly(Feature.NF02_CUSTOMER_PORTAL);
+        assertThat(catalog.children(Feature.NF03)).containsExactly(Feature.NF03_CERTIFICATION_PII);
         assertThat(catalog.children(Feature.NF07_RETENTION)).isEmpty();
     }
 
     @Test
-    void 開放の時だけの条件はNF02の暦だけで開放の遷移の前提はNF05_outboundのbarrierだけ() {
+    void 開放の時だけの条件と開放の遷移の前提を持つ開放単位は無い() {
         Map<Feature, Set<String>> openOnly = catalog.units().stream().filter(unit -> !unit.openOnlyCodes().isEmpty())
                 .collect(Collectors.toMap(UnitDefinition::feature, UnitDefinition::openOnlyCodes));
         Map<Feature, Set<String>> openTransition = catalog.units().stream()
                 .filter(unit -> !unit.openTransitionCodes().isEmpty())
                 .collect(Collectors.toMap(UnitDefinition::feature, UnitDefinition::openTransitionCodes));
 
-        // 暦を照会できない時の code も開放の時だけの条件（照会の失敗で NF02 を自動閉鎖しない。D-9。FE-A11）
-        assertThat(openOnly).containsExactly(Map.entry(Feature.NF02, Set.of(FeatureEnablementCatalog.CODE_NF02_CALENDAR,
-                FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE)));
-        assertThat(FeatureEnablementCatalog.isUnverifiableCode(FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE))
-                .isTrue();
+        assertThat(openOnly).isEmpty();
         assertThat(openTransition).isEmpty();
     }
 
@@ -83,7 +78,7 @@ class FeatureEnablementCatalogCoverageTest {
         assertThat(catalog.units().stream().filter(UnitDefinition::privacyUnit).map(UnitDefinition::feature))
                 .containsExactlyInAnyOrder(Feature.NF07_RETENTION, Feature.NF07_DSAR);
         assertThat(catalog.units().stream().filter(UnitDefinition::specificEvaluatorRequired).map(UnitDefinition::feature))
-                .containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF02, Feature.NF07_RETENTION, Feature.NF07_DSAR);
+                .containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF07_RETENTION, Feature.NF07_DSAR);
         assertThat(catalog.unit(Feature.NF07_RETENTION).subgates()).extracting(Subgate::code)
                 .containsExactly("HOLD_START", "REL", "REG");
         assertThat(catalog.units().stream().filter(unit -> !unit.subgates().isEmpty()).map(UnitDefinition::feature))

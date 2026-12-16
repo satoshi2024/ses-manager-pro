@@ -1,7 +1,6 @@
 package com.ses.featureenablement.state;
 
 import com.ses.config.feature.Feature;
-import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 
 import java.time.Clock;
@@ -62,9 +61,7 @@ public class DatabaseFeatureEnablementStateSource implements FeatureEnablementSt
 
     @Override
     public Optional<String> setting(String key) {
-        if (FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE.equals(key)) {
-            return holder.get().setting(key);
-        }
+        // 業務へ渡す設定は無い（旧 NF02 の公開範囲は撤去した。NF07 の本人請求の設定は Privacy 側が直接読む）。
         return Optional.empty();
     }
 

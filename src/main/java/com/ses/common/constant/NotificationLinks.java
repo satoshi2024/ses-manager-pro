@@ -67,9 +67,6 @@ public final class NotificationLinks {
     /** サーベイ（/my/surveys）— キャンペーン配信通知の遷移先。 */
     public static final String MY_SURVEYS = "/my/surveys";
 
-    /** サービスデスク問い合わせ一覧（/service-desk/requests） */
-    public static final String SERVICE_DESK_REQUESTS = "/service-desk/requests";
-
     /** NF07 本人請求（DSAR）一覧（/privacy/dsar）— 期限通知の遷移先。 */
     public static final String PRIVACY_DSAR = "/privacy/dsar";
 
@@ -85,14 +82,6 @@ public final class NotificationLinks {
             return PRIVACY_DSAR;
         }
         return PRIVACY_DSAR + "/" + id;
-    }
-
-    /** サービスリクエスト詳細への遷移リンク（/service-desk/requests/{id}） */
-    public static String serviceDeskDetail(Long id) {
-        if (id == null) {
-            return SERVICE_DESK_REQUESTS;
-        }
-        return "/service-desk/requests/" + id;
     }
 
     /** 要員詳細への遷移リンク（/engineer/detail?id={id}） */

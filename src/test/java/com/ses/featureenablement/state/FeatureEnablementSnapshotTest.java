@@ -23,7 +23,7 @@ class FeatureEnablementSnapshotTest {
         FeatureEnablementSnapshot.UnitView unit = snapshot.unit(Feature.NF04);
         assertThat(unit.state()).isEqualTo(EnablementState.CLOSED);
         assertThat(unit.restartPending()).isFalse();
-        assertThat(snapshot.setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE)).isEmpty();
+        assertThat(snapshot.setting(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS)).isEmpty();
     }
 
     @Test

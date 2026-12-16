@@ -283,33 +283,6 @@ class FeatureEnablementConditionSchedulerH2Test {
     }
 
     @Test
-    void 開放の時だけの条件が外れても閉じず監査と通知だけを出す() {
-        fixture.openDirectly(Feature.NF02, requester);
-        holder.reload();
-        AtomicReference<FeatureConditionCheck> calendar = new AtomicReference<>(FeatureConditionCheck.unsatisfied(
-                FeatureEnablementCatalog.CODE_NF02_CALENDAR, FeatureConditionCheck.Category.AUTO));
-        FeatureEnablementEvaluationService local = local(evaluator(Feature.NF02, calendar), service,
-                new FeatureEnablementOverlay());
-
-        local.evaluateAtBusinessDayStart();
-
-        assertThat(fixture.state(Feature.NF02)).as("OPEN_ONLY は閉鎖の根拠にしない").isEqualTo("OPEN");
-        assertThat(fixture.countAudit("FEATURE_OPEN_CONDITION_LOST")).isEqualTo(1);
-
-        calendar.set(FeatureConditionCheck.satisfied(FeatureEnablementCatalog.CODE_NF02_CALENDAR,
-                FeatureConditionCheck.Category.AUTO, LocalDate.of(2026, 12, 10)));
-        clock.advance(Duration.ofDays(1));
-        local.evaluateAtBusinessDayStart();
-
-        assertThat(fixture.state(Feature.NF02)).isEqualTo("OPEN");
-        assertThat(fixture.countAudit("FEATURE_OPEN_CONDITION_EXPIRING")).isEqualTo(1);
-        FeatureEnablementH2Fixture.runAfterCommit();
-        assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.recipients().contains(requester.userId())
-                && Feature.NF02 == notice.args()[0]).extracting(FeatureEnablementNotifier.Notice::eventKey)
-                .containsExactlyInAnyOrder("openConditionLost", "openConditionExpiring");
-    }
-
-    @Test
     void 定期の入口はvoidでSchedulerLockを持ち日の始まりは日本時間のcron() throws Exception {
         java.lang.reflect.Method all = FeatureEnablementConditionScheduler.class.getMethod("evaluateAll");
         java.lang.reflect.Method dayStart = FeatureEnablementConditionScheduler.class.getMethod("evaluateAtBusinessDayStart");
@@ -337,9 +310,8 @@ class FeatureEnablementConditionSchedulerH2Test {
     }
 
     /**
-     * 試験の評価器を足した registry。試験の評価器が受け持つ開放単位の本物の固有の評価器（FE-A11 の NF02 の暦・NF10 の scheduler）は
-     * 外し、試験の評価器で置き換える（共通の評価器は残す）。本物の評価器の振舞いは各評価器の試験と
-     * {@code FeatureEnablementNf02CalendarH2Test} が確かめる。
+     * 試験の評価器を足した registry。試験の評価器が受け持つ開放単位の本物の固有の評価器（FE-A11 の NF10 の scheduler）は
+     * 外し、試験の評価器で置き換える（共通の評価器は残す）。本物の評価器の振舞いは各評価器の試験が確かめる。
      */
     private FeatureConditionRegistry registry(FeatureConditionEvaluator extra) {
         List<FeatureConditionEvaluator> all = new ArrayList<>(evaluators);

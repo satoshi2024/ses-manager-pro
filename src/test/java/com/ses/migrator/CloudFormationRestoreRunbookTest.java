@@ -372,7 +372,7 @@ class CloudFormationRestoreRunbookTest {
             assertThat(sources.contains("." + setting.group(1) + "\"")).as(setting.group(1)).isTrue();
             settings++;
         }
-        assertThat(settings).isEqualTo(4);
+        assertThat(settings).isEqualTo(3);
         // 操作の API の path
         for (String path : List.of("\"/api/privacy/holds\"", "\"/api/users\"")) {
             assertThat(sources.contains(path)).as(path).isTrue();
