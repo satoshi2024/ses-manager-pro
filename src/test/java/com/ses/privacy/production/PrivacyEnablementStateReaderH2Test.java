@@ -64,7 +64,7 @@ class PrivacyEnablementStateReaderH2Test {
         fixture.openDirectly(Feature.NF04, fixture.admin());
         assertThat(reader.read()).as("NF07 以外の開放は数えない").isEqualTo(PrivacyEnablementStateReader.Result.INACTIVE);
 
-        fixture.openDirectly(Feature.NF07_DSAR, fixture.admin());
+        fixture.openDirectly(Feature.NF07_RETENTION, fixture.admin());
         assertThat(reader.read()).isEqualTo(PrivacyEnablementStateReader.Result.ACTIVE);
     }
 

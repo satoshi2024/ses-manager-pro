@@ -94,12 +94,6 @@ public enum FeatureConditionGuide {
     EXTERNAL_TOPOLOGY("externalTopology", null, "nf05.boundary.topology"),
     EXTERNAL_ENVIRONMENT("externalEnvironment", null, "nf05.inbound.boundTenant.", "nf05.outbound.boundTenant."),
     EXTERNAL_SETTINGS("externalSettings", null, "nf05."),
-    // NF07 の本人請求の設定（個人情報の管理者が画面で入れる）と、本人の記録の検索元
-    PRIVACY_DSAR_DUE_DAYS("dsarDueDays", FeatureConditionScreen.SETTINGS, "dsar.dueDays"),
-    PRIVACY_DSAR_PACKAGE_MAX_AGE("dsarPackageMaxAge", FeatureConditionScreen.SETTINGS, "dsar.packageMaxAge"),
-    PRIVACY_DSAR_IDENTITY_RULE("dsarIdentityRule", FeatureConditionScreen.SETTINGS, "dsar.identityRule"),
-    PRIVACY_DSAR_PROVIDERS("dsarProviders", null, "dsar.providers"),
-    PRIVACY_DSAR("privacyDsar", null, "dsar."),
     // NF07 の個人情報の管理者（利用者への割当ては画面で直せる。グループの権限の行・有効かどうかを変える画面は無い）
     PRIVACY_ADMINISTRATORS_UNREADABLE("privacyAdministratorsUnreadable", null, "privacyAdmins.unverifiable",
             "privacyAdminGroup.unverifiable", "privacyAllow.unverifiable"),

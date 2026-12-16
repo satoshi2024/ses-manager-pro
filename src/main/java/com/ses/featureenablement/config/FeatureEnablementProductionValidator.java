@@ -83,15 +83,15 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
      * 開閉以外の旧い変数の規則（画面の設定へ移したか、廃止した値。D-5・FE-E02）。段階 B・C・D がそれぞれ足した拒否を1つの表に
      * まとめた（段階の整合 M1）。各行は対応する開放単位（参照情報）と名前（環境変数と property の綴り）で、正規化した名前がどれかの名前
      * （正規化）で始まる変数を無条件に拒否する（前方一致のため list の添字の付いた綴りも拾う。review rb-fe-c P3-8）。
-     * 配備の設定に残る運用値（{@code PRIVACY_DSAR_DEADLINE_WARNING_DAYS}・Journal・trust・行参照の鍵・NF05 の許可の一覧等）は、どの行の
+     * 配備の設定に残る運用値（Journal・trust・行参照の鍵・NF05 の許可の一覧等）は、どの行の
      * 名前でも始まらないように行の名前を選ぶ（運用値に当たると prod はその運用値で起動しなくなる。{@code application*.yml} の
      * placeholder のうち規則に当たるものが移した値だけであることを {@code FeatureEnablementProductionValidatorTest} が確かめる）。
      * <ul>
      *   <li>FE-B01: NF01 二者確認の Privacy 署名の参照（2026-11-29 の D-12 で署名ごと廃止した）。</li>
      *   <li>FE-C05・ENT-FE-C3: NF07 の {@code PRIVACY_APPROVAL_*}（決定 ID の束縛。署名ごと廃止した。失効の警告の日数は system 設定
-     *       {@code feature-enablement.expiry-warning-days}）と、本人請求の {@code PRIVACY_DSAR_DUE_DAYS}・
-     *       {@code PRIVACY_DSAR_PACKAGE_MAX_AGE}・{@code PRIVACY_DSAR_IDENTITY_RULE_REF}（画面で変える設定へ移した。黙って無視すると、設定した
-     *       つもりの値が効かないことに気付けない。ENT-FE-C3b の P3-10）。</li>
+     *       {@code feature-enablement.expiry-warning-days}）と、撤去した本人請求の開閉 {@code PRIVACY_DSAR_ENABLED}・{@code PRIVACY_DSAR_DUE_DAYS}・
+     *       {@code PRIVACY_DSAR_PACKAGE_MAX_AGE}・{@code PRIVACY_DSAR_IDENTITY_RULE_REF}（画面で変える設定へ移した後、DSAR ごと撤去した。
+     *       黙って無視すると、設定したつもりの値が効かないことに気付けない。ENT-FE-C3b の P3-10）。</li>
      *   <li>FE-D05: NF05 の決定 ID と approval digest（D-12 で廃止した。開いた時の接続の内容の指紋を開放状態の行に持つ）。許可する送信元・
      *       送信先の一覧（{@code allowed-client-cidrs}・{@code allowed-destinations}）は配備の設定に残すため含めない。</li>
      * </ul>
@@ -100,9 +100,9 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
             new LegacySettingRule(Set.of(Feature.NF01_DUAL_CONFIRMATION), List.of(
                     "FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF",
                     "app.features.nf01-dual-confirmation.privacy-sign-off-ref")),
-            new LegacySettingRule(Set.of(Feature.NF07_RETENTION, Feature.NF07_DSAR), List.of(
-                    "PRIVACY_APPROVAL_", "PRIVACY_DSAR_DUE_DAYS", "PRIVACY_DSAR_PACKAGE_MAX_AGE",
-                    "PRIVACY_DSAR_IDENTITY_RULE_REF", "privacy.approval.", "privacy.dsar.due-days",
+            new LegacySettingRule(Set.of(Feature.NF07_RETENTION), List.of(
+                    "PRIVACY_APPROVAL_", "PRIVACY_DSAR_ENABLED", "PRIVACY_DSAR_DUE_DAYS", "PRIVACY_DSAR_PACKAGE_MAX_AGE",
+                    "PRIVACY_DSAR_IDENTITY_RULE_REF", "privacy.approval.", "privacy.dsar.enabled", "privacy.dsar.due-days",
                     "privacy.dsar.package-max-age", "privacy.dsar.identity-rule-ref")));
 
     /** 開閉以外の旧い変数の規則の1行（{@code units} は対応する開放単位の参照情報、正規化した {@code names} のどれかで始まる変数を拒否する）。 */

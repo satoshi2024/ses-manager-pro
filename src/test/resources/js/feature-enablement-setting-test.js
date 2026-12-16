@@ -115,19 +115,6 @@ const tests = {
         assert.ok(shown('NARROW').html.indexOf('settingNarrow.nf07.dsar.due-days') >= 0);
         ['SET', 'CLEAR', 'WIDEN'].forEach((direction) => assert.strictEqual(shown(direction).icon, 'warning', direction));
     },
-    '手順書の名称は初めての設定と未設定に戻す変更でも進行中の請求の警告を出す（c3b P3-1）': function () {
-        const warning = 'featureEnablement.settingInProgress.nf07.dsar.identity-rule-ref';
-        const shown = function (key, direction) {
-            const h = harness();
-            h.api.confirmSetting(key, {direction: direction, before: null, after: null, version: 0});
-            return h.dialogs[0].html;
-        };
-        ['SET', 'CLEAR'].forEach((direction) => {
-            assert.ok(shown('nf07.dsar.identity-rule-ref', direction).indexOf(warning) >= 0, direction);
-            assert.ok(shown('nf07.dsar.due-days', direction).indexOf('settingInProgress') < 0, direction);
-        });
-        assert.ok(shown('nf07.dsar.identity-rule-ref', 'WIDEN').indexOf('settingWiden.nf07.dsar.identity-rule-ref') >= 0);
-    },
     '設定の変更の履歴は以前の書き方の行も読める（c2 P3-18）': function () {
         const api = harness().api;
         const key = 'nf02-customer-portal.visible-since';

@@ -1,6 +1,5 @@
 package com.ses.featureenablement;
 
-import com.ses.featureenablement.service.FeatureEnablementSettingChangeService;
 import com.ses.featureenablement.service.FeatureEnablementOpenResult;
 import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
 import com.ses.featureenablement.service.FeatureEnablementOpenCommand;
@@ -78,8 +77,6 @@ class FeatureEnablementConcurrencyMySqlTest {
     private FeatureEnablementService service;
     @Autowired
     private FeatureEnablementOpenPreviewService previews;
-    @Autowired
-    private FeatureEnablementSettingChangeService settingChanges;
     /** {@code FeatureEnablementTestConfiguration} の spy（試験ごとに reset される）。 */
     @Autowired
     private com.ses.service.AuditLogService auditLogService;
@@ -273,26 +270,6 @@ class FeatureEnablementConcurrencyMySqlTest {
                         outcome -> assertThat(outcome).isEqualTo(NOT_OPEN_ANY_MORE));
         assertThat(fixture.state(Feature.NF01)).isEqualTo("OPEN");
         assertThat(fixture.state(Feature.NF10)).isIn("MANUALLY_CLOSED", "AUTO_CLOSED");
-    }
-
-    /** 設定の変更 × 設定の変更: 同じ版を確かめた2人のうち1件だけが成功する。 */
-    @Test
-    void 同じ設定を同時に変えると1件だけ成功しもう1人は内容の変化の409() throws Exception {
-        FeatureEnablementActor first = fixture.privacyAdmin();
-        FeatureEnablementActor second = fixture.privacyAdmin();
-        String key = FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS;
-        int version = settingChanges.settings(first).stream().filter(view -> key.equals(view.key())).findFirst()
-                .orElseThrow().version();
-
-        List<Object> outcomes = race(
-                () -> settingChanges.change(key, "30", version, "並行の試験のため", true, first),
-                () -> settingChanges.change(key, "31", version, "並行の試験のため", true, second));
-
-        assertNoLockFailure(outcomes);
-        assertThat(outcomes.stream().filter(FeatureEnablementSettingChangeService.SettingView.class::isInstance).count())
-                .isEqualTo(1);
-        assertThat(outcomes.stream().filter(outcome -> outcome instanceof BusinessException failure
-                && "error.featureEnablement.contentChanged".equals(failure.getMessageKey())).count()).isEqualTo(1);
     }
 
     /** 監査に失敗した開く操作は、開放状態・履歴・世代を残さない（実際に commit・rollback する経路）。 */

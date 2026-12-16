@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * NF07 W-5（production-bridge-phased-plan.md §6.1、Plan Review 注意事項1）の resolver 分岐を固定する。
  *
  * <p>privacy 分岐は query 除去の直後・画面判定と export/download 判定より前にある。後ろへ動くと
- * {@code /privacy/**} が null（素通し）になり、{@code /api/privacy/dsar/1/export} 等が営業・要員の持つ
+ * {@code /privacy/**} が null（素通し）になり、{@code /api/privacy/holds/export} 等が営業・要員の持つ
  * {@code export.execute} / {@code file.download} に解決される。
  */
 class PrivacyActionPermissionResolverTest {
@@ -38,10 +38,10 @@ class PrivacyActionPermissionResolverTest {
             "PUT,/api/privacy/holds/7,privacy.hold.manage",
             "DELETE,/api/privacy/holds/7,privacy.hold.manage",
             "POST,/api/privacy/holds/7/release,privacy.hold.release",
-            "GET,/api/privacy/dsar,privacy.dsar.view",
-            "POST,/api/privacy/dsar,privacy.dsar.manage",
-            "PATCH,/api/privacy/dsar/3,privacy.dsar.manage",
-            "POST,/api/privacy/dsar/3/approve,privacy.dsar.approve",
+            // 本人請求（DSAR）は V222 で撤去した。旧い入口は専用の action を持たず、汎用の privacy action に留まる
+            "GET,/api/privacy/dsar,privacy.view",
+            "POST,/api/privacy/dsar,privacy.create",
+            "PATCH,/api/privacy/dsar/3,privacy.update",
             "GET,/api/privacy/unknown-sub,privacy.view",
             "POST,/api/privacy/unknown-sub,privacy.create",
             "PUT,/api/privacy/unknown-sub/1,privacy.update",
@@ -54,30 +54,13 @@ class PrivacyActionPermissionResolverTest {
 
     @ParameterizedTest
     @CsvSource({
-            "GET,/api/privacy/dsar/1/package/download",
-            "POST,/api/privacy/dsar/1/export",
-            "GET,/api/privacy/dsar/1/export",
-            "DELETE,/api/privacy/dsar/1/export",
-            "GET,/api/privacy/dsar/1/package/x.pdf",
-            "GET,/api/privacy/dsar/1/package/x.csv",
-            "GET,/api/privacy/dsar/1/package/x.xlsx",
-            "PUT,/api/privacy/dsar/1/package",
-            "GET,/api/privacy/dsar/1/download",
-            "GET,/api/privacy/dsar/1/report.pdf",
-            "GET,/api/privacy/dsar/export",
-            "GET,/api/privacy/dsar/1/export-zip"
-    })
-    void DSARのpackageとexportはexportとdownloadの判定より先にprivacy_dsar_exportへ解決される(String method, String uri) {
-        String action = ActionPermissionResolver.resolve(method, uri);
-        assertEquals("privacy.dsar.export", action);
-    }
-
-    @ParameterizedTest
-    @CsvSource({
             "GET,/api/privacy/holds/export",
             "GET,/api/privacy/policies/report.csv",
             "GET,/api/privacy/unknown/download",
-            "POST,/api/privacy/catalog/export-x"
+            "POST,/api/privacy/catalog/export-x",
+            "GET,/api/privacy/dsar/1/package/download",
+            "POST,/api/privacy/dsar/1/export",
+            "GET,/api/privacy/dsar/1/report.pdf"
     })
     void privacy配下のexportやdownload風の経路も汎用actionへ落ちずprivacy_actionに留まる(String method, String uri) {
         String action = ActionPermissionResolver.resolve(method, uri);
@@ -114,8 +97,7 @@ class PrivacyActionPermissionResolverTest {
     void queryを除いた上でprivacyとして解決し小文字methodも同じ結果になる() {
         assertEquals("privacy.policy.view",
                 ActionPermissionResolver.resolve("get", "/api/privacy/policies/evaluate?moduleCode=X&dataElementId=Y"));
-        assertEquals("privacy.dsar.export",
-                ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/1/package/download?name=x.pdf"));
+        assertEquals("privacy.hold.view", ActionPermissionResolver.resolve("GET", "/api/privacy/holds?status=ACTIVE"));
         assertEquals("privacy.view", ActionPermissionResolver.resolve("GET", "/privacy/holds?tab=1"));
     }
 
@@ -135,7 +117,7 @@ class PrivacyActionPermissionResolverTest {
         // RESOURCE_NAMES に privacy を登録した結果 isKnownAction は true になる。
         // AuthorizationServiceImpl の legacy fallback と BreakGlassServiceImpl はこれを privacy. 接頭辞で拒否する。
         assertTrue(ActionPermissionResolver.isKnownAction("privacy.view"));
-        assertTrue(ActionPermissionResolver.isKnownAction("privacy.dsar.export"));
+        assertTrue(ActionPermissionResolver.isKnownAction("privacy.hold.release"));
         assertFalse(ActionPermissionResolver.isKnownAction("privacyx.view"));
     }
 }

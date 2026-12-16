@@ -24,15 +24,14 @@ class IsolatedFeatureSwitchesTest {
         source.getNf03().setEnabled(false);
         source.getNf03CertificationPii().setEnabled(true); // 親がOFFなので子もOFF
         source.toggle(Feature.NF07_RETENTION).setEnabled(true);
-        source.toggle(Feature.NF07_DSAR).setEnabled(true);
         source.getNf10().setEnabled(true);
         AtomicBoolean retentionWindowOpen = new AtomicBoolean(false);
         List<FeatureRuntimeCondition> conditions = List.of(
                 condition(Feature.NF07_RETENTION, retentionWindowOpen::get),
-                condition(Feature.NF07_DSAR, () -> {
+                condition(Feature.NF10, () -> {
                     throw new IllegalStateException("評価できない条件はOFF");
                 }),
-                condition(Feature.NF10, () -> true));
+                condition(Feature.NF01, () -> true));
 
         FeatureSwitches real = new FeatureSwitches(source);
         real.setRuntimeConditions(conditions);
@@ -41,8 +40,8 @@ class IsolatedFeatureSwitchesTest {
 
         assertSameDecisions(real, isolated);
         assertThat(isolated.isEnabled(Feature.NF07_RETENTION)).as("条件を満たさない間はOFF").isFalse();
-        assertThat(isolated.isEnabled(Feature.NF07_DSAR)).as("条件の評価が失敗すればOFF").isFalse();
-        assertThat(isolated.isEnabled(Feature.NF10)).isTrue();
+        assertThat(isolated.isEnabled(Feature.NF10)).as("条件の評価が失敗すればOFF").isFalse();
+        assertThat(isolated.isEnabled(Feature.NF01)).isTrue();
         assertThat(isolated.isEnabled(Feature.NF03_CERTIFICATION_PII)).as("親がOFFなら子もOFF").isFalse();
 
         // 条件は呼出しごとに評価する（実物と同じく、日付の経過等で変わり得る）

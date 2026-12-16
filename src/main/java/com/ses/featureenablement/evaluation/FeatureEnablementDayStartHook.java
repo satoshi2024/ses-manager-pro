@@ -7,9 +7,8 @@ import java.time.LocalDate;
 /**
  * 日の始まりの処理の拡張点（feature-enablement-console design §7.5）。
  *
- * <p>DSAR が閉じている（自動閉鎖を含む）間に未完了の請求があれば privacy-admin へ件数と最も近い期限日だけを通知する処理は、
- * 段階 C（NF07 の DB 管理）でこの interface の実装として足す（期限の通知の scheduler {@code PrivacyDsarDeadlineScheduler} は
- * 閉じている間止まるため。review P3-21）。例外は日の始まりの他の処理を止めない（呼ぶ側が log に出して続ける）。</p>
+ * <p>例外は日の始まりの他の処理を止めない（呼ぶ側が log に出して続ける）。本人請求（DSAR）の期限の通知をここへ足す予定だったが、
+ * DSAR は V222 で撤去した。</p>
  */
 public interface FeatureEnablementDayStartHook {
 

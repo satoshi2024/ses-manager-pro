@@ -1,4 +1,4 @@
-package com.ses.privacy.production.dsar;
+package com.ses.privacy.production.exportpackage;
 
 import com.ses.entity.privacy.PrivacyExportPackage;
 import com.ses.entity.privacy.PrivacyRequest;

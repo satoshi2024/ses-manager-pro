@@ -97,10 +97,6 @@ class FeatureConditionGuideTest {
                 Map.entry("nf05.loopbackPorts", FeatureConditionGuide.EXTERNAL_TEST_PORTS),
                 Map.entry("nf05.boundary.loopbackPorts", FeatureConditionGuide.EXTERNAL_TEST_PORTS_MISSING),
                 Map.entry("nf05.inbound.policy", FeatureConditionGuide.EXTERNAL_SETTINGS),
-                Map.entry("dsar.dueDaysUnset", FeatureConditionGuide.PRIVACY_DSAR_DUE_DAYS),
-                Map.entry("dsar.packageMaxAgeUnset", FeatureConditionGuide.PRIVACY_DSAR_PACKAGE_MAX_AGE),
-                Map.entry("dsar.identityRuleUnset", FeatureConditionGuide.PRIVACY_DSAR_IDENTITY_RULE),
-                Map.entry("dsar.prerequisites", FeatureConditionGuide.PRIVACY_DSAR),
                 Map.entry("privacyAdmins.insufficient[current=1;required=2]", FeatureConditionGuide.PRIVACY_ADMINISTRATORS),
                 Map.entry("privacyAdmins.oidcProviderUnavailable", FeatureConditionGuide.PRIVACY_LOGIN),
                 Map.entry("privacyAdmins.unverifiable", FeatureConditionGuide.PRIVACY_ADMINISTRATORS_UNREADABLE),
@@ -136,7 +132,7 @@ class FeatureConditionGuideTest {
     @Test
     void NF07の検査が返すcodeはどれも固有の区分を持つ() throws IOException {
         java.util.Set<String> codes = new java.util.TreeSet<>();
-        java.util.regex.Matcher privacy = java.util.regex.Pattern.compile("\"((?:dsar|privacyAdmins|privacyAdminGroup|privacyAllow)"
+        java.util.regex.Matcher privacy = java.util.regex.Pattern.compile("\"((?:privacyAdmins|privacyAdminGroup|privacyAllow)"
                 + "\\.[A-Za-z]+)").matcher(source("privacy/production/PrivacyProductionConfigurationValidator"));
         while (privacy.find()) {
             codes.add(privacy.group(1));
@@ -146,12 +142,11 @@ class FeatureConditionGuideTest {
         while (journal.find()) {
             codes.add(journal.group(1).startsWith("journal.") ? journal.group(1) : "journal." + journal.group(1));
         }
-        codes.removeAll(List.of("dsar.prerequisites", "privacyAdmins.valid", "privacyAdmins.insufficient"));
+        codes.removeAll(List.of("privacyAdmins.valid", "privacyAdmins.insufficient"));
         codes.add("privacyAdmins.insufficient[current=1;required=2]");
         assertThat(codes).hasSizeGreaterThanOrEqualTo(25);
         for (String code : codes) {
-            assertThat(FeatureConditionGuide.of(code)).as(code).isNotIn(FeatureConditionGuide.PRIVACY_DSAR,
-                    FeatureConditionGuide.JOURNAL, FeatureConditionGuide.OTHER);
+            assertThat(FeatureConditionGuide.of(code)).as(code).isNotIn(FeatureConditionGuide.JOURNAL, FeatureConditionGuide.OTHER);
         }
     }
 
@@ -229,8 +224,7 @@ class FeatureConditionGuideTest {
         while (literal.find()) {
             keys.add(literal.group(1));
         }
-        assertThat(keys).hasSizeGreaterThan(50)
-                .contains("featureEnablement.settingInProgress.nf07.dsar.identity-rule-ref");
+        assertThat(keys).hasSizeGreaterThan(50);
         for (String bundle : BUNDLES) {
             assertThat(load(bundle).stringPropertyNames()).as(bundle).containsAll(keys);
         }
@@ -540,7 +534,6 @@ class FeatureConditionGuideTest {
         // 日本語の正本の名前（利用者の決定。2026-11-29）
         Properties ja = load("messages.properties");
         assertThat(ja.getProperty("featureEnablement.unitName.NF03")).isEqualTo("資格・学習・不足スキルの管理");
-        assertThat(ja.getProperty("featureEnablement.unitName.NF07_DSAR")).isEqualTo("本人からの開示・訂正・削除の請求");
         assertThat(ja.getProperty("featureEnablement.subgateName.REG")).isEqualTo("保存期間の規則の登録");
     }
 

@@ -43,7 +43,6 @@ import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserOrganizationMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
-import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier;
 import com.ses.service.EngineerService;
 import com.ses.service.SysUserService;
@@ -232,9 +231,8 @@ class PrivacyContinuityLockOrderMySqlTest {
             ProductionPrivacyProviderRegistry registry = mock(ProductionPrivacyProviderRegistry.class);
             when(registry.providers()).thenReturn(List.of(
                     mock(com.ses.privacy.production.provider.ProductionPrivacyProvider.class)));
-            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(stateSource,
-                    new PrivacyDsarSettingSource.Database(holder), oidc, permissionGroupMapper, userPermissionGroupMapper,
-                    identityProviderMapper, registry);
+            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(stateSource, oidc, permissionGroupMapper, userPermissionGroupMapper,
+                    identityProviderMapper);
             validator.setEnablementStateReader(reader);
             return validator;
         }
@@ -279,12 +277,8 @@ class PrivacyContinuityLockOrderMySqlTest {
         // 前の試験の privacy-admin を外し、この試験の利用者だけを数えさせる（専用 DB）
         removePrivacyAdministrators();
         jdbc.update("DELETE FROM t_feature_enablement_state WHERE tenant_id = ?", TENANT);
-        jdbc.update("DELETE FROM t_feature_enablement_setting WHERE tenant_id = ?", TENANT);
         opener = privacyAdmin(insertUser("管理者").getId());
         hr = insertUser("HR");
-        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30", opener);
-        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, "30", opener);
-        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, "本人確認手順書 第3版", opener);
         holder.reload();
         FeatureConditionRegistry registry = new FeatureConditionRegistry(catalog, List.of(validator));
         opening = new FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog, stateMapper, stateSource,
@@ -441,7 +435,7 @@ class PrivacyContinuityLockOrderMySqlTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Feature.class, names = {"NF07_DSAR", "NF07_RETENTION"})
+    @EnumSource(value = Feature.class, names = {"NF07_RETENTION"})
     void 要員の削除が先なら開く操作は世代の行で待ち減った人数を数えて開かない(Feature feature) throws Exception {
         Resignation engineer = privacyAdminResignation();
         FeatureEnablementOpenCommand command = command(feature);
@@ -482,7 +476,7 @@ class PrivacyContinuityLockOrderMySqlTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Feature.class, names = {"NF07_DSAR", "NF07_RETENTION"})
+    @EnumSource(value = Feature.class, names = {"NF07_RETENTION"})
     void 開く操作が先なら要員の削除は世代の行で待ち開いた状態を読んで拒否する(Feature feature) throws Exception {
         Resignation engineer = privacyAdminResignation();
         FeatureEnablementOpenCommand command = command(feature);
@@ -529,7 +523,7 @@ class PrivacyContinuityLockOrderMySqlTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Feature.class, names = {"NF07_DSAR", "NF07_RETENTION"})
+    @EnumSource(value = Feature.class, names = {"NF07_RETENTION"})
     void 退社の完了が先なら開く操作は世代の行で待ち減った人数を数えて開かない(Feature feature) throws Exception {
         Resignation resignation = privacyAdminResignation();
         FeatureEnablementOpenCommand command = command(feature);
@@ -569,7 +563,7 @@ class PrivacyContinuityLockOrderMySqlTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Feature.class, names = {"NF07_DSAR", "NF07_RETENTION"})
+    @EnumSource(value = Feature.class, names = {"NF07_RETENTION"})
     void 開く操作が先なら退社の完了は世代の行で待ち開いた状態を読んで拒否する(Feature feature) throws Exception {
         Resignation resignation = privacyAdminResignation();
         FeatureEnablementOpenCommand command = command(feature);

@@ -13,15 +13,6 @@ import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
-import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
-import com.ses.privacy.production.provider.PrivacyRecord;
-import com.ses.privacy.production.provider.PrivacySubjectRef;
-import com.ses.privacy.production.provider.PrivacySubjectType;
-import com.ses.privacy.production.provider.ProductionPrivacyProvider;
-import com.ses.privacy.production.provider.ProviderDataElement;
-import com.ses.privacy.production.provider.ProviderTable;
-import com.ses.privacy.production.provider.SubjectLink;
-import com.ses.privacy.production.retention.catalog.SubjectAttribution;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -33,7 +24,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -104,7 +94,7 @@ class PrivacyProductionConfigurationValidatorTest {
         UserPermissionGroupMapper members = mock(UserPermissionGroupMapper.class);
         IdentityProviderMapper providers = mock(IdentityProviderMapper.class);
         PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
-                flags(false, false), oidc(), groups, members, providers, null);
+                flags(false), oidc(), groups, members, providers);
 
         assertDoesNotThrow(validator::validate);
         assertDoesNotThrow(validator::afterSingletonsInstantiated);
@@ -213,8 +203,8 @@ class PrivacyProductionConfigurationValidatorTest {
         OidcSecurityProperties withoutIssuer = oidc(Set.of());
         withoutIssuer.setIssuerUri(" ");
 
-        IllegalStateException error = blocked(new PrivacyProductionConfigurationValidator(flags(true, false), withoutIssuer,
-                        permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, null));
+        IllegalStateException error = blocked(new PrivacyProductionConfigurationValidator(flags(true), withoutIssuer,
+                        permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper));
 
         assertContainsAll(error, "privacyAdmins.oidcProviderUnavailable");
     }
@@ -337,87 +327,6 @@ class PrivacyProductionConfigurationValidatorTest {
         assertDoesNotThrow(validator()::validate);
     }
 
-    /** NF07-A2b・ENT-FE-C3: dsar の検査は、画面で管理者が入れる3つの設定と F2 provider 1件以上。署名の登録は要らない。 */
-    @Test
-    void dsarは期限日数と開示の保存期間と手順書とF2_providerが揃えば条件を満たす() {
-        twoPrivacyAdmins();
-        PrivacyProductionConfigurationValidator validator =
-                dsarValidator(dsarFlags(30, Duration.ofDays(30)), registryWithProvider());
-
-        assertDoesNotThrow(validator::validate);
-        assertTrue(validator.report().satisfied(), () -> validator.report().message());
-    }
-
-    /** 設定の値は個人情報の管理者だけに見せるため、起動の log にも値を出さない（設定済みか否かだけ。ENT-FE-C3b の P3-4）。 */
-    @Test
-    void 起動のlogに本人請求の設定の値を出さない() {
-        twoPrivacyAdmins();
-        PrivacyProductionConfigurationValidator validator =
-                dsarValidator(dsarFlags(123, Duration.ofDays(77)), registryWithProvider());
-        Logger logger = (Logger) LoggerFactory.getLogger(PrivacyProductionConfigurationValidator.class);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
-        appender.start();
-        logger.addAppender(appender);
-        try {
-            validator.validate();
-        } finally {
-            logger.detachAppender(appender);
-        }
-        List<String> messages = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
-        assertTrue(messages.stream().anyMatch(message -> message.contains("設定済み")), messages::toString);
-        assertTrue(messages.stream().noneMatch(message -> message.contains("123") || message.contains("77")
-                || message.contains("PT1848H")), messages::toString);
-    }
-
-    @Test
-    void dsarは設定とF2_providerのどれかが欠ければそれぞれの固定コードで開放の条件を満たさない() {
-        twoPrivacyAdmins();
-
-        PrivacyFeatureProperties none = dsarFlags(null, null);
-        none.getDsar().setIdentityRuleRef(null);
-        IllegalStateException missingAll = blocked(dsarValidator(none, new ProductionPrivacyProviderRegistry(List.of())));
-        assertContainsAll(missingAll, "privacy.dsar.enabled", "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset",
-                "dsar.identityRuleUnset", "dsar.providersUnregistered");
-        assertFalse(missingAll.getMessage().contains("decisionBinding."), "決定の束縛は条件ではない");
-
-        PrivacyFeatureProperties invalid = dsarFlags(367, Duration.ofMinutes(30));
-        invalid.getDsar().setIdentityRuleRef("手順書 TBD");
-        IllegalStateException outOfRange = blocked(dsarValidator(invalid, registryWithProvider()));
-        assertContainsAll(outOfRange, "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset");
-        assertFalse(outOfRange.getMessage().contains("dsar.providersUnregistered"));
-        assertFalse(outOfRange.getMessage().contains("手順書"), "設定の値を出さない");
-
-        IllegalStateException withoutRegistry = blocked(dsarValidator(dsarFlags(30, Duration.ofDays(30)), null));
-        assertContainsAll(withoutRegistry, "dsar.providersUnregistered");
-    }
-
-    /** 評価器は渡された snapshot の設定で判定する（書込みの transaction の中では読み直した値）。 */
-    @Test
-    void 評価器はDBの源では渡されたsnapshotの設定で本人請求の条件を判定する() {
-        twoPrivacyAdmins();
-        FeatureEnablementSnapshotHolder holder = mock(FeatureEnablementSnapshotHolder.class);
-        PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
-                mock(FeatureEnablementStateSource.class), new PrivacyDsarSettingSource.Database(holder),
-                oidc(Set.of("admin", "bg-second")), permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper,
-                registryWithProvider());
-        FeatureEnablementTestSnapshots.Builder builder = FeatureEnablementTestSnapshots.builder(CLOCK.instant());
-        assertEquals(List.of("dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset"),
-                dsarCodes(validator, builder.build()));
-        builder.setting(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30")
-                .setting(FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, "12h");
-        assertEquals(List.of("dsar.identityRuleUnset"), dsarCodes(validator, builder.build()));
-        builder.setting(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, "本人確認手順書 第3版");
-        assertEquals(List.of("dsar.prerequisites"), dsarCodes(validator, builder.build()));
-        verifyNoInteractions(holder);
-    }
-
-    private static List<String> dsarCodes(PrivacyProductionConfigurationValidator validator,
-                                          com.ses.featureenablement.state.FeatureEnablementSnapshot snapshot) {
-        return validator.evaluate(com.ses.config.feature.Feature.NF07_DSAR, context(snapshot)).stream()
-                .map(com.ses.featureenablement.condition.FeatureConditionCheck::code)
-                .filter(code -> code.startsWith("dsar.")).toList();
-    }
-
     @Test
     void 照会できなければ確認できないとして開放の条件を満たさず例外の本文を出さない() {
         PermissionGroupMapper groups = mock(PermissionGroupMapper.class);
@@ -433,7 +342,7 @@ class PrivacyProductionConfigurationValidatorTest {
         when(members.selectEffectivePrivacyAdminUsernames(any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-3"));
         PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
-                flags(true, false), oidc(Set.of()), groups, members, providers, null);
+                flags(true), oidc(Set.of()), groups, members, providers);
 
         IllegalStateException error = blocked(validator);
 
@@ -444,8 +353,8 @@ class PrivacyProductionConfigurationValidatorTest {
         IdentityProviderMapper brokenProviders = mock(IdentityProviderMapper.class);
         when(brokenProviders.selectEnabledByTenantAndIssuer(any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-4"));
-        IllegalStateException providerError = blocked(new PrivacyProductionConfigurationValidator(flags(true, false), oidc(Set.of()),
-                        mock(PermissionGroupMapper.class), mock(UserPermissionGroupMapper.class), brokenProviders, null));
+        IllegalStateException providerError = blocked(new PrivacyProductionConfigurationValidator(flags(true), oidc(Set.of()),
+                        mock(PermissionGroupMapper.class), mock(UserPermissionGroupMapper.class), brokenProviders));
         assertContainsAll(providerError, "privacyAdmins.unverifiable");
         assertFalse(providerError.getMessage().contains("secret-sql"), "例外の本文を出さない");
     }
@@ -479,8 +388,8 @@ class PrivacyProductionConfigurationValidatorTest {
         member(first, privacyAdminGroupId);
         member(admin("nf07b-ops-e"), privacyAdminGroupId);
         PrivacyProductionConfigurationValidator flagsOff = new PrivacyProductionConfigurationValidator(
-                flags(false, false), oidc(Set.of("admin", "bg-second")), permissionGroupMapper,
-                userPermissionGroupMapper, identityProviderMapper, null);
+                flags(false), oidc(Set.of("admin", "bg-second")), permissionGroupMapper,
+                userPermissionGroupMapper, identityProviderMapper);
 
         org.junit.jupiter.api.Assertions.assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(
                         com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2, 2, true)),
@@ -507,10 +416,10 @@ class PrivacyProductionConfigurationValidatorTest {
                 com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2);
 
         for (PrivacyProductionConfigurationValidator broken : List.of(
-                new PrivacyProductionConfigurationValidator(flags(true, false), oidc(Set.of()),
-                        permissionGroupMapper, brokenMembers, identityProviderMapper, null),
-                new PrivacyProductionConfigurationValidator(flags(true, false), oidc(Set.of()),
-                        permissionGroupMapper, userPermissionGroupMapper, brokenProviders, null))) {
+                new PrivacyProductionConfigurationValidator(flags(true), oidc(Set.of()),
+                        permissionGroupMapper, brokenMembers, identityProviderMapper),
+                new PrivacyProductionConfigurationValidator(flags(true), oidc(Set.of()),
+                        permissionGroupMapper, userPermissionGroupMapper, brokenProviders))) {
             org.junit.jupiter.api.Assertions.assertEquals(List.of(unverifiable), broken.checkAdministratorConditions());
             // 起動時の検査でも privacyAdmins.unverifiable（評価できない類。起動は止めない。FE-C05）。
             assertContainsAll(blocked(broken), "privacyAdmins.unverifiable");
@@ -520,8 +429,8 @@ class PrivacyProductionConfigurationValidatorTest {
         OidcSecurityProperties issuerUnset = oidc(Set.of());
         issuerUnset.setIssuerUri(" ");
         PrivacyProductionConfigurationValidator withoutIssuer = new PrivacyProductionConfigurationValidator(
-                flags(false, false), issuerUnset, permissionGroupMapper, userPermissionGroupMapper,
-                identityProviderMapper, null);
+                flags(false), issuerUnset, permissionGroupMapper, userPermissionGroupMapper,
+                identityProviderMapper);
         org.junit.jupiter.api.Assertions.assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(
                         com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 0, 2, false)),
                 withoutIssuer.checkAdministratorConditions());
@@ -543,14 +452,13 @@ class PrivacyProductionConfigurationValidatorTest {
                 .containsAll(startup), () -> "起動時検査の code: " + startup);
         assertTrue(checks.stream().anyMatch(check -> check.code().equals("journal.verifier.unverifiable")),
                 "Journal の起動時検査が無ければ評価できない");
-        assertEquals(java.util.Set.of(com.ses.config.feature.Feature.NF07_RETENTION,
-                com.ses.config.feature.Feature.NF07_DSAR), validator.features());
+        assertEquals(java.util.Set.of(com.ses.config.feature.Feature.NF07_RETENTION), validator.features());
 
         UserPermissionGroupMapper broken = mock(UserPermissionGroupMapper.class);
         when(broken.selectEffectivePrivacyAdminUsernames(any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-7"));
         PrivacyProductionConfigurationValidator unverifiable = new PrivacyProductionConfigurationValidator(
-                flags(true, false), oidc(Set.of()), permissionGroupMapper, broken, identityProviderMapper, null);
+                flags(true), oidc(Set.of()), permissionGroupMapper, broken, identityProviderMapper);
         com.ses.featureenablement.condition.FeatureEvaluation evaluation =
                 new com.ses.featureenablement.condition.FeatureConditionRegistry(
                         com.ses.featureenablement.catalog.FeatureEnablementCatalog.standard(), List.of(unverifiable))
@@ -564,10 +472,8 @@ class PrivacyProductionConfigurationValidatorTest {
     @Test
     void 評価器は署名の条件を1つも出さない() {
         twoPrivacyAdmins();
-        for (com.ses.config.feature.Feature feature : List.of(com.ses.config.feature.Feature.NF07_RETENTION,
-                com.ses.config.feature.Feature.NF07_DSAR)) {
-            List<com.ses.featureenablement.condition.FeatureConditionCheck> checks =
-                    dsarValidator(dsarFlags(30, Duration.ofDays(30)), registryWithProvider()).evaluate(feature, context());
+        for (com.ses.config.feature.Feature feature : List.of(com.ses.config.feature.Feature.NF07_RETENTION)) {
+            List<com.ses.featureenablement.condition.FeatureConditionCheck> checks = validator().evaluate(feature, context());
             assertTrue(checks.stream().noneMatch(check -> check.code().startsWith("decisionBinding.")
                     || check.code().startsWith("signoff.")), feature.name());
             assertTrue(checks.stream().anyMatch(check -> check.code().equals("privacyAdmins.valid")), feature.name());
@@ -622,8 +528,8 @@ class PrivacyProductionConfigurationValidatorTest {
         when(broken.selectEffectivePrivacyAdminUsernames(any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-7"));
         assertEquals(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2),
-                new PrivacyProductionConfigurationValidator(flags(false, false), oidc(Set.of()),
-                        permissionGroupMapper, broken, identityProviderMapper, null).currentPrivacyAdministrators());
+                new PrivacyProductionConfigurationValidator(flags(false), oidc(Set.of()),
+                        permissionGroupMapper, broken, identityProviderMapper).currentPrivacyAdministrators());
         // 参照の画面から呼ぶため、開放状態（世代の行を lock する）を読まない
         verifyNoInteractions(reader);
     }
@@ -636,8 +542,8 @@ class PrivacyProductionConfigurationValidatorTest {
 
         assertEquals(com.ses.config.AdministratorConditionCheck.notEvaluated(
                         com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2),
-                new PrivacyProductionConfigurationValidator(flags(false, false), oidc(Set.of()),
-                        permissionGroupMapper, userPermissionGroupMapper, unregistered, null).currentPrivacyAdministrators());
+                new PrivacyProductionConfigurationValidator(flags(false), oidc(Set.of()),
+                        permissionGroupMapper, userPermissionGroupMapper, unregistered).currentPrivacyAdministrators());
     }
 
     private static com.ses.featureenablement.condition.FeatureEvaluationContext context() {
@@ -647,7 +553,7 @@ class PrivacyProductionConfigurationValidatorTest {
     private static com.ses.featureenablement.condition.FeatureEvaluationContext context(
             com.ses.featureenablement.state.FeatureEnablementSnapshot snapshot) {
         return new com.ses.featureenablement.condition.FeatureEvaluationContext("default",
-                PrivacyBusinessDate.businessDate(CLOCK), CLOCK, snapshot,
+                java.time.LocalDate.now(CLOCK.withZone(java.time.ZoneId.of("Asia/Tokyo"))), CLOCK, snapshot,
                 com.ses.featureenablement.condition.FeatureEvaluationContext.Purpose.PERIODIC, Set.of(), false);
     }
     private void twoPrivacyAdmins() {
@@ -682,54 +588,13 @@ class PrivacyProductionConfigurationValidatorTest {
     }
 
     private PrivacyProductionConfigurationValidator validator(Set<String> breakGlassUsernames) {
-        return new PrivacyProductionConfigurationValidator(flags(true, false), oidc(breakGlassUsernames),
-                permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, null);
+        return new PrivacyProductionConfigurationValidator(flags(true), oidc(breakGlassUsernames),
+                permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper);
     }
 
-    private PrivacyProductionConfigurationValidator dsarValidator(PrivacyFeatureProperties flags,
-                                                                  ProductionPrivacyProviderRegistry registry) {
-        return new PrivacyProductionConfigurationValidator(flags, oidc(Set.of()), permissionGroupMapper,
-                userPermissionGroupMapper, identityProviderMapper, registry);
-    }
-
-    private static PrivacyFeatureProperties dsarFlags(Integer dueDays, Duration packageMaxAge) {
-        PrivacyFeatureProperties properties = flags(true, true);
-        properties.getDsar().setDueDays(dueDays);
-        properties.getDsar().setPackageMaxAge(packageMaxAge);
-        properties.getDsar().setIdentityRuleRef("本人確認手順書 第3版");
-        return properties;
-    }
-
-    /** 1件の F2 provider を登録した registry（DB には触れない fixture）。 */
-    private static ProductionPrivacyProviderRegistry registryWithProvider() {
-        return new ProductionPrivacyProviderRegistry(List.of(new ProductionPrivacyProvider() {
-            @Override
-            public String providerId() {
-                return "validator-fixture";
-            }
-
-            @Override
-            public List<ProviderDataElement> dataElements() {
-                return List.of(ProviderDataElement.exact("VALIDATOR_FIXTURE", SubjectAttribution.ATTRIBUTABLE,
-                        List.of(new SubjectLink(PrivacySubjectType.ENGINEER, "t_engineer.id"))));
-            }
-
-            @Override
-            public List<ProviderTable> tables() {
-                return List.of(new ProviderTable("t_engineer", List.of("id"), List.of()));
-            }
-
-            @Override
-            public List<PrivacyRecord> findBySubject(String tenantId, PrivacySubjectRef subject) {
-                return List.of();
-            }
-        }));
-    }
-
-    private static PrivacyFeatureProperties flags(boolean retention, boolean dsar) {
+    private static PrivacyFeatureProperties flags(boolean retention) {
         PrivacyFeatureProperties properties = new PrivacyFeatureProperties();
         properties.getRetention().setEnabled(retention);
-        properties.getDsar().setEnabled(dsar);
         return properties;
     }
 

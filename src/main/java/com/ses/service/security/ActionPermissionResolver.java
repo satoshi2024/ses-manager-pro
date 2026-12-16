@@ -131,7 +131,7 @@ public final class ActionPermissionResolver {
             uri = uri.substring(0, queryIndex);
         }
         // NF07 privacy は画面判定（/api/ 以外）・export・download の判定より前に解決する。後ろに置くと
-        // /privacy/** が resolvePageAction で null（action判定の素通し）になり、/api/privacy/dsar/1/export が
+        // /privacy/** が resolvePageAction で null（action判定の素通し）になり、/api/privacy/holds/export が
         // export.execute、.../download や .pdf が file.download に解決され、営業・要員が持つactionで通過してしまう。
         if (isPrivacyPath(uri)) {
             return resolvePrivacyAction(method, uri);
@@ -363,17 +363,6 @@ public final class ActionPermissionResolver {
                 return "privacy.hold.release";
             }
             return read ? "privacy.hold.view" : "privacy.hold.manage";
-        }
-        if (matchesPrefix(uri, "/api/privacy/dsar")) {
-            // 開示packageとexportは、形（/package/**・/export・download・.pdf等）とmethodに関係なく専用actionにする。
-            if (uri.matches("/api/privacy/dsar/(.+/)?(package|export)(/.*)?")
-                    || isExportPath(uri) || isDownloadPath(uri)) {
-                return "privacy.dsar.export";
-            }
-            if (uri.matches("/api/privacy/dsar/[^/]+/approve(/.*)?")) {
-                return "privacy.dsar.approve";
-            }
-            return read ? "privacy.dsar.view" : "privacy.dsar.manage";
         }
         // /api/privacy 直下の未知subpath（将来の入口を含む）も privacy.* に留める。
         return action("privacy", method);

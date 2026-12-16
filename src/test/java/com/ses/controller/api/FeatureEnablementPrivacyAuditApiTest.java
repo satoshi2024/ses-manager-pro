@@ -18,7 +18,6 @@ import com.ses.featureenablement.service.FeatureEnablementActorPolicy;
 import com.ses.featureenablement.service.FeatureEnablementOpenCommand;
 import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
 import com.ses.featureenablement.service.FeatureEnablementServiceImpl;
-import com.ses.featureenablement.service.FeatureEnablementSettingChangeService;
 import com.ses.featureenablement.service.FeatureEnablementWriteSupport;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
@@ -65,10 +64,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional(isolation = Isolation.READ_COMMITTED)
 class FeatureEnablementPrivacyAuditApiTest {
 
-    private static final String RULE = "本人確認手順書 監査試験版";
     private static final String OPEN_REASON = "開く理由の正文（個人情報の機能）";
     private static final String CLOSE_REASON = "閉じる理由の正文（個人情報の機能）";
-    private static final String CHANGE_REASON = "設定を変える理由の正文（個人情報の機能）";
     private static final String OTHER_REASON = "開く理由の正文（ほかの機能）";
 
     @Autowired
@@ -93,8 +90,6 @@ class FeatureEnablementPrivacyAuditApiTest {
     private FeatureEnablementSnapshotHolder holder;
     @Autowired
     private FeatureEnablementOverlay overlay;
-    @Autowired
-    private FeatureEnablementSettingChangeService settings;
     @Autowired
     private Clock clock;
     @Autowired
@@ -128,25 +123,24 @@ class FeatureEnablementPrivacyAuditApiTest {
 
     @Test
     void 個人情報の機能の理由と値と指紋は監査の一覧にもCSVにも出ない() throws Exception {
-        settings.change(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, RULE, -1, CHANGE_REASON, true, privacyAdmin);
-        FeatureEnablementOpenPreviewService.Preview preview = open(Feature.NF07_DSAR, OPEN_REASON, privacyAdmin);
-        service.close(Feature.NF07_DSAR, 0, "MANUAL_OTHER", CLOSE_REASON, privacyAdmin);
+        FeatureEnablementOpenPreviewService.Preview preview = open(Feature.NF07_RETENTION, OPEN_REASON, privacyAdmin);
+        service.close(Feature.NF07_RETENTION, 0, "MANUAL_OTHER", CLOSE_REASON, privacyAdmin);
 
         String list = read("/api/audit-logs?method=FEAT_EN&size=500", admin);
         String csv = read("/api/audit-logs/export.csv?method=FEAT_EN", admin);
         for (String body : List.of(list, csv)) {
-            assertThat(body).contains("FEATURE_ENABLEMENT").contains("NF07_DSAR")
-                    .doesNotContain(OPEN_REASON).doesNotContain(CLOSE_REASON).doesNotContain(CHANGE_REASON)
-                    .doesNotContain(RULE).doesNotContain(preview.operationFingerprint());
+            assertThat(body).contains("FEATURE_ENABLEMENT").contains("NF07_RETENTION")
+                    .doesNotContain(OPEN_REASON).doesNotContain(CLOSE_REASON)
+                    .doesNotContain(preview.operationFingerprint());
         }
-        for (String code : List.of("FEATURE_OPENED_REASON", "FEATURE_CLOSED_REASON", "FEATURE_SETTING_REASON")) {
+        for (String code : List.of("FEATURE_OPENED_REASON", "FEATURE_CLOSED_REASON")) {
             List<String> states = jdbc.queryForList("SELECT after_state FROM t_audit_log WHERE application_code = ? AND "
                     + "before_state LIKE '%NF07%' OR application_code = ? AND before_state LIKE '%nf07%'", String.class, code, code);
             assertThat(states).as("理由を書いたことの印は残す: " + code).containsExactly("{\"reason\":\"HISTORY\"}");
         }
         // 正文は履歴の行（追記専用の正本）にある
         assertThat(jdbc.queryForList("SELECT reason FROM t_feature_enablement_event WHERE reason IS NOT NULL", String.class))
-                .contains(OPEN_REASON, CLOSE_REASON, CHANGE_REASON);
+                .contains(OPEN_REASON, CLOSE_REASON);
     }
 
     @Test
@@ -195,7 +189,7 @@ class FeatureEnablementPrivacyAuditApiTest {
 
         @Override
         public Set<Feature> features() {
-            return Set.of(Feature.NF07_DSAR, Feature.NF03);
+            return Set.of(Feature.NF07_RETENTION, Feature.NF03);
         }
 
         @Override

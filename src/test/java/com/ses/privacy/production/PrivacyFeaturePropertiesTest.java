@@ -21,28 +21,23 @@ class PrivacyFeaturePropertiesTest {
     void 新規インスタンスと設定なしのbindは両方ともOFF() {
         PrivacyFeatureProperties fresh = new PrivacyFeatureProperties();
         assertFalse(fresh.getRetention().isEnabled());
-        assertFalse(fresh.getDsar().isEnabled());
 
         PrivacyFeatureProperties bound = bind(Map.of());
         assertFalse(bound.getRetention().isEnabled());
-        assertFalse(bound.getDsar().isEnabled());
     }
 
     @Test
-    void retentionとdsarは互いに独立してONになる() {
+    void retentionはONになり撤去したdsarの値はどのスイッチもONにしない() {
         PrivacyFeatureProperties retentionOnly = bind(Map.of("privacy.retention.enabled", "true"));
         assertTrue(retentionOnly.getRetention().isEnabled());
-        assertFalse(retentionOnly.getDsar().isEnabled());
 
         PrivacyFeatureProperties dsarOnly = bind(Map.of("privacy.dsar.enabled", "true"));
         assertFalse(dsarOnly.getRetention().isEnabled());
-        assertTrue(dsarOnly.getDsar().isEnabled());
     }
 
     @Test
     void 真偽値として解釈できない値はOFFに倒さずbind失敗にする() {
         assertThrows(BindException.class, () -> bind(Map.of("privacy.retention.enabled", "ture")));
-        assertThrows(BindException.class, () -> bind(Map.of("privacy.dsar.enabled", "yes-please")));
     }
 
     private static PrivacyFeatureProperties bind(Map<String, Object> values) {

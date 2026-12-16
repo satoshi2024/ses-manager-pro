@@ -131,8 +131,8 @@ class AdministratorContinuityGuardH2Test {
         AdministratorStartupConditions privacyStartupConditions(PermissionGroupMapper permissionGroupMapper,
                                                                 UserPermissionGroupMapper userPermissionGroupMapper,
                                                                 IdentityProviderMapper identityProviderMapper) {
-            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(null, null,
-                    conditionProperties(), permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, null);
+            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator((com.ses.featureenablement.state.FeatureEnablementStateSource) null,
+                    conditionProperties(), permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper);
             // J-17 の試験が NF07 の開放状態を読む部品を差し替える（既定は無し = NF07 を DB で管理しない従来の判定）
             return () -> {
                 validator.setEnablementStateReader(STATE_READER.get());
@@ -298,7 +298,7 @@ class AdministratorContinuityGuardH2Test {
     }
 
     /**
-     * ENT-FE-C1: guard は開いているか（{@code openLike}）だけを見る。閉じている間は解除を拒まず、開いた後（NF07 の本人請求）は拒む。
+     * ENT-FE-C1: guard は開いているか（{@code openLike}）だけを見る。閉じている間は解除を拒まず、開いた後（NF07 の保持・保全）は拒む。
      * 閉じれば再び拒まない。
      */
     @Test
@@ -310,7 +310,7 @@ class AdministratorContinuityGuardH2Test {
         assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
                 authentication()), "閉じている間は判定しない");
 
-        openNf07("NF07_DSAR");
+        openNf07("NF07_RETENTION");
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
                         authentication()));
@@ -318,7 +318,7 @@ class AdministratorContinuityGuardH2Test {
 
         jdbc.update("UPDATE t_feature_enablement_state SET state = 'MANUALLY_CLOSED', closed_reason = 'MANUAL_OTHER', "
                 + "closed_by = ?, closed_at = TIMESTAMP '2026-11-23 10:00:00' WHERE tenant_id = ? AND feature_key = "
-                + "'NF07_DSAR'", operator.getId(), TENANT);
+                + "'NF07_RETENTION'", operator.getId(), TENANT);
         assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
                 authentication()), "閉じた後は判定しない");
     }

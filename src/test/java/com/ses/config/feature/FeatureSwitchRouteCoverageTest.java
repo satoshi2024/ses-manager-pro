@@ -51,10 +51,8 @@ class FeatureSwitchRouteCoverageTest {
     /**
      * NF機能のservice package → 所属機能（controller/schedulerの依存型・自身のpackageで判定）。
      *
-     * <p>NF-07 は1つのresource（{@code privacy}）が保持・保全とDSARの2機能にまたがるため、
-     * {@link #NF_ACTION_RESOURCES} には登録せず package で判定する。privacy の controller は
-     * {@code com.ses.privacy.production.retention.*}（保持・保全）か {@code com.ses.privacy.production.dsar}（DSAR、A2a）の
-     * 型に依存させる（C-1）。両方に依存する controller は所属が2つになり検出される。
+     * <p>NF-07 の resource（{@code privacy}）は {@link #NF_ACTION_RESOURCES} には登録せず package で判定する。privacy の
+     * controller は {@code com.ses.privacy.production.retention.*}（保持・保全）の型に依存させる（C-1。本人請求（DSAR）は V222 で撤去）。
      */
     private static final Map<String, Feature> NF_SERVICE_PACKAGES = Map.ofEntries(
             Map.entry("com.ses.service.lifecycle", Feature.NF01),
@@ -64,7 +62,6 @@ class FeatureSwitchRouteCoverageTest {
             Map.entry("com.ses.service.skillgap", Feature.NF03),
             Map.entry("com.ses.service.pwa", Feature.NF04),
             Map.entry("com.ses.privacy.production.retention", Feature.NF07_RETENTION),
-            Map.entry("com.ses.privacy.production.dsar", Feature.NF07_DSAR),
             Map.entry("com.ses.service.report", Feature.NF10));
 
     /** ActionPermissionResolverのresource名 → 所属機能（API root・画面rootの解決結果で判定）。 */
@@ -92,8 +89,6 @@ class FeatureSwitchRouteCoverageTest {
             "com.ses.service.lifecycle.ExternalAccountRevocationScheduler", Feature.NF01,
             "com.ses.service.scheduler.LifecycleSlaScheduler", Feature.NF01,
             "com.ses.service.certification.CertificationExpiryNotificationScheduler", Feature.NF03,
-            // NF07-A2a: DSAR の期限通知（OFF なら privacy-admin へ通知しない）
-            "com.ses.privacy.production.dsar.PrivacyDsarDeadlineScheduler", Feature.NF07_DSAR,
             "com.ses.service.scheduler.ManagementReportScheduler", Feature.NF10);
 
     /**
@@ -117,11 +112,7 @@ class FeatureSwitchRouteCoverageTest {
             Map.entry("com.ses.service.job.DocumentRetentionJob",
                     "保存期限文書の廃棄候補の抽出は既存の経路で、NF07はhold gateの判定だけに使う（flagで止めると期限超過の保持になる。A1H-2 D3）"),
             Map.entry("com.ses.service.impl.ResumeRetentionCleanupServiceImpl",
-                    "取込原本・抽出本文の保持期限の清掃は既存の経路で、NF07はhold gateの判定だけに使う（A1H-2 D4・D5）"),
-            // NF07-A2b: DSAR の開示 package（NF07 自身が作った一時 package）の期限超過・終了 case の削除
-            Map.entry("com.ses.privacy.production.dsar.PrivacyExportPackagePurgeScheduler",
-                    "DSARの開示packageのpurge_after超過・終了したcaseのpackageの削除は公開可否と無関係に続ける"
-                            + "（NF07_DSARをOFFへ戻した後も期限を超えてpackageを残さない。I-9。packageが無ければ照会1回で終わる）"));
+                    "取込原本・抽出本文の保持期限の清掃は既存の経路で、NF07はhold gateの判定だけに使う（A1H-2 D4・D5）"));
 
     /**
      * NF の service に依存しないため上の検出に掛からないが、機能のスイッチで止めない scheduler（理由必須。FE-A07。
@@ -132,7 +123,11 @@ class FeatureSwitchRouteCoverageTest {
                     "ログインの節流の古い行（鍵付きの hash と回数だけ）の掃除で、どの機能のスイッチにも属さない"),
             Map.entry("com.ses.featureenablement.evaluation.FeatureEnablementConditionScheduler",
                     "開いている開放単位を条件の不成立・失効・評価できない状態で閉じる側の処理で、スイッチで止めると条件が外れても"
-                            + "開いたままになる（design §7.2）"));
+                            + "開いたままになる（design §7.2）"),
+            // 本人請求（DSAR）の撤去（V222）の前に作られた開示 package の期限超過・終了 case の削除
+            Map.entry("com.ses.privacy.production.exportpackage.PrivacyExportPackagePurgeScheduler",
+                    "撤去の前に作られた開示packageのpurge_after超過・終了したcaseのpackageの削除は、どの機能のスイッチにも属さず続ける"
+                            + "（期限を超えて個人データの写しを残さない。packageが無ければ照会1回で終わる）"));
 
     @Test
     void 機能の開放の定期の評価はスイッチで止めず理由つきで登録されている() throws Exception {
@@ -189,8 +184,6 @@ class FeatureSwitchRouteCoverageTest {
         List<Route> privacyRoutes = controllerRoutes().stream()
                 .filter(route -> Feature.matchesSegmentPrefix(route.normalized(), "/api/privacy")
                         || Feature.matchesSegmentPrefix(route.normalized(), "/privacy"))
-                // DSAR（A2a）の入口は別の最上位機能に属する（下の DSAR の test で確かめる）
-                .filter(route -> !isDsarRoute(route))
                 .toList();
 
         assertThat(privacyRoutes).as("privacyのcontroller入口を検出できること").isNotEmpty();
@@ -223,47 +216,13 @@ class FeatureSwitchRouteCoverageTest {
         assertThat(NF_ACTION_RESOURCES).doesNotContainKey("privacy");
     }
 
-    /**
-     * NF07-A2a（C-1）: DSAR の画面・API は保持・保全とは別の最上位機能 {@code NF07_DSAR} に属し、
-     * controller は {@code com.ses.privacy.production.dsar} の型にだけ依存する。A2b の承認・package の入口も同じ prefix の配下にあり、
-     * package の入口は専用ダウンロードだけである。
-     */
+    /** 本人請求（DSAR）の画面・API は V222 で撤去した。旧い入口は遮断表にも controller にも無い。 */
     @Test
-    void NF07のDSARの画面とAPIは本人請求の機能に属し保持保全とは分かれる() throws Exception {
-        List<Route> dsarRoutes = controllerRoutes().stream().filter(FeatureSwitchRouteCoverageTest::isDsarRoute).toList();
-
-        assertThat(dsarRoutes).as("DSARのcontroller入口").isNotEmpty();
-        assertThat(dsarRoutes).anyMatch(route -> route.normalized().equals("/api/privacy/dsar"));
-        assertThat(dsarRoutes).anyMatch(route -> route.normalized().equals("/privacy/dsar"));
-        assertThat(dsarRoutes).anyMatch(route -> route.normalized().equals("/privacy/dsar/1"));
-        for (Route route : dsarRoutes) {
-            assertThat(owners(route)).as(route.path()).containsExactly(Feature.NF07_DSAR);
-            assertThat(Feature.forPath(route.normalized())).as(route.path()).contains(Feature.NF07_DSAR);
-        }
-        assertThat(Feature.NF07_DSAR.isTopLevel()).isTrue();
-        assertThat(Feature.NF07_DSAR.apiPrefixes()).containsExactly("/api/privacy/dsar");
-        assertThat(Feature.NF07_DSAR.pagePrefixes()).containsExactly("/privacy/dsar");
-        assertThat(Feature.NF07_DSAR.exactPaths()).isEmpty();
-        assertThat(Feature.NF07_DSAR.menuKeys()).containsExactly("privacy-dsar");
-        assertThat(Feature.forPath("/api/privacy/dsar/1/package/download")).contains(Feature.NF07_DSAR);
-        assertThat(Feature.forPath("/api/privacy/dsar/1/approve")).contains(Feature.NF07_DSAR);
-        assertThat(Feature.forPath("/privacy/dsar-like")).isEmpty();
-        assertThat(Feature.forPath("/api/privacy/dsar-like")).isEmpty();
-        assertThat(Feature.forPath("/privacy")).isEmpty();
-        // NF07-A2b: 開示資料の区画・草案・承認・専用ダウンロード・交付記録は同じ prefix の配下にあり、NF07_DSAR だけに属する
-        for (String path : List.of("/api/privacy/dsar/1/delivery", "/api/privacy/dsar/1/preview",
-                "/api/privacy/dsar/1/approve", "/api/privacy/dsar/1/package/download")) {
-            assertThat(dsarRoutes).as(path).anyMatch(route -> route.normalized().equals(path));
-        }
-        assertThat(dsarRoutes).as("package の入口は専用ダウンロードだけで、外部へ送る export の入口は持たない")
-                .filteredOn(route -> route.normalized().contains("/package") || route.normalized().contains("/export"))
-                .extracting(Route::normalized)
-                .containsOnly("/api/privacy/dsar/1/package/download");
-    }
-
-    private static boolean isDsarRoute(Route route) {
-        return Feature.matchesSegmentPrefix(route.normalized(), "/api/privacy/dsar")
-                || Feature.matchesSegmentPrefix(route.normalized(), "/privacy/dsar");
+    void 撤去した本人請求の入口はcontrollerにも遮断表にも無い() throws Exception {
+        assertThat(controllerRoutes()).noneMatch(route -> Feature.matchesSegmentPrefix(route.normalized(), "/api/privacy/dsar")
+                || Feature.matchesSegmentPrefix(route.normalized(), "/privacy/dsar"));
+        assertThat(Feature.forPath("/api/privacy/dsar")).isEmpty();
+        assertThat(Feature.forPath("/privacy/dsar")).isEmpty();
     }
 
     @Test
@@ -438,7 +397,7 @@ class FeatureSwitchRouteCoverageTest {
         }
 
         assertThat(linkedFeatures).containsExactlyInAnyOrder(Feature.NF01, Feature.NF03,
-                Feature.NF07_RETENTION, Feature.NF07_DSAR, Feature.NF10);
+                Feature.NF07_RETENTION, Feature.NF10);
         assertThat(violations).as("NF導線がFeature.menuKeys以外の条件で表示されている: %s", violations).isEmpty();
     }
 

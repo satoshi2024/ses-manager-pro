@@ -440,7 +440,7 @@ const ROLE_MENU_LABEL_KEYS = {
     'myPayroll': 'menu.myPayroll', 'myProfile': 'menu.myProfile',
     'mySurveys': 'menu.mySurveys', 'oneOnOneManagement': 'menu.oneOnOneManagement',
     'organization': 'menu.organization', 'payroll': 'menu.payroll',
-    'portal-admin': 'portalAdmin.title', 'privacy-dsar': 'menu.privacyDsar',
+    'portal-admin': 'portalAdmin.title',
     'privacy-retention': 'menu.privacyHolds', 'project': 'menu.project',
     'project-ingestion': 'menu.projectIngestion', 'proposal': 'menu.proposal',
     'quotation': 'menu.quotation', 'reconciliation': 'menu.reconciliation',

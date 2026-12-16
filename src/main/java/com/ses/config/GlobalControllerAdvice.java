@@ -91,14 +91,11 @@ public class GlobalControllerAdvice {
             new NavRoute("/user", "/user"),
             new NavRoute("/system-config", "/system-config"),
             new NavRoute("/audit-log", "/audit-log"),
-            new NavRoute("/privacy/holds", "/privacy/holds"),
-            new NavRoute("/privacy/dsar", "/privacy/dsar")
+            new NavRoute("/privacy/holds", "/privacy/holds")
     );
 
     /** NF07 保全 hold の画面の action（privacy-admin だけが許可される）。 */
     private static final String PRIVACY_HOLD_VIEW_ACTION = "privacy.hold.view";
-    /** NF07 DSAR の画面の action（privacy-admin だけが許可される）。 */
-    private static final String PRIVACY_DSAR_VIEW_ACTION = "privacy.dsar.view";
 
     private final ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
     private final ObjectProvider<com.ses.service.security.AuthorizationService> authorizationServiceProvider;
@@ -203,12 +200,6 @@ public class GlobalControllerAdvice {
     public boolean privacyHoldMenuAllowed(Authentication authentication) {
         return privacyMenuAllowed(authentication, com.ses.config.feature.Feature.NF07_RETENTION,
                 PRIVACY_HOLD_VIEW_ACTION);
-    }
-
-    /** NF07 DSAR の導線を出すか（{@link #privacyHoldMenuAllowed} と同じ判定を {@code NF07_DSAR}・{@code privacy.dsar.view} で行う）。 */
-    @ModelAttribute("privacyDsarMenuAllowed")
-    public boolean privacyDsarMenuAllowed(Authentication authentication) {
-        return privacyMenuAllowed(authentication, com.ses.config.feature.Feature.NF07_DSAR, PRIVACY_DSAR_VIEW_ACTION);
     }
 
     /** 管理者の人数の不足（ENT-AUTH-F1 裁定4）。スライスでは存在しないためObjectProvider経由で取得し、未取得時は帯を出さない。 */

@@ -801,10 +801,7 @@ const FeatureEnablement = (function () {
         // 初めての設定と未設定に戻す変更は、長くする・短くするのどちらでもない（どちらも目立つ警告を出す）
         const widen = ['WIDEN', 'SET', 'CLEAR'].indexOf(preview.direction) >= 0;
         const texts = {SET: 'featureEnablement.settingSet', CLEAR: 'featureEnablement.settingClear'};
-        // 手順書の名称は、初めての設定・未設定に戻す変更でも、本人確認を済ませた請求に影響する
-        const inProgress = key === 'nf07.dsar.identity-rule-ref'
-            ? ' ' + t('featureEnablement.settingInProgress.nf07.dsar.identity-rule-ref') : '';
-        const warning = texts[preview.direction] ? t(texts[preview.direction]) + inProgress : preview.direction === 'WIDEN'
+        const warning = texts[preview.direction] ? t(texts[preview.direction]) : preview.direction === 'WIDEN'
             ? t('featureEnablement.settingWiden.' + key) : t('featureEnablement.settingNarrow.' + key);
         dialog({
             titleText: t('featureEnablement.setting.confirmTitle', t('featureEnablement.setting.label.' + key)),

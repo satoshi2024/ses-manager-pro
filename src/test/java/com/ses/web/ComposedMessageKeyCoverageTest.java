@@ -68,6 +68,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ComposedMessageKeyCoverageTest {
 
+    /** 値域が空でよい連結の接頭辞（画面で変える設定の説明・警告。今は変えられる設定が無い）。 */
+    private static final Set<String> EMPTY_SETTING_DOMAINS = Set.of("featureEnablement.settingHelp.",
+            "featureEnablement.settingWiden.", "featureEnablement.settingNarrow.");
+
     private static final Path RESOURCES = Path.of("src/main/resources");
     private static final Path MODULES = RESOURCES.resolve("static/js/modules");
     private static final Path MAIN_JAVA = Path.of("src/main/java");
@@ -177,6 +181,10 @@ class ComposedMessageKeyCoverageTest {
                     problems.add(site.where() + " " + site.prefix()
                             + " は値域が無いのに第2引数のfallbackも無い（keyが欠けるとkey名が画面に出る）");
                 }
+                continue;
+            }
+            if (entry.values().isEmpty() && EMPTY_SETTING_DOMAINS.contains(site.prefix())) {
+                // 画面で変える設定は、本人請求（DSAR）の撤去（V222）で1つも無くなった。設定の画面の部品は呼ばれない
                 continue;
             }
             assertThat(entry.values()).as(site.key() + " の値域").isNotEmpty();
@@ -430,27 +438,11 @@ class ComposedMessageKeyCoverageTest {
         registry.put("my-profile.js|my.changeRequest.career.", Entry.fallbackTo("入力欄のplaceholder文言へfallbackする",
                 "ph"));
         registry.put("my-timesheet.js|workRecord.status.", Entry.fallback(statusFallback));
-        registry.put("privacy-dsar.js|privacyDsar.readiness.", Entry.fallback("readiness のcodeへfallbackする"));
-        // #386: データの種類・記録の保管元の表示名（未知のものは「未登録」へfallbackし、内部コードは小さく併記する）
-        registry.put("privacy-dsar.js|privacyDataElement.", Entry.fallbackTo(
-                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#386）",
-                "t('privacyDataElement.unknown')"));
-        registry.put("privacy-dsar.js|privacyProvider.", Entry.fallbackTo(
-                "記録の保管元の表示名。未知の保管元は privacyDsar.provider.unknown へfallbackする（#386）",
-                "t('privacyDsar.provider.unknown')"));
         registry.put("quotation.js|quotation.status.", Entry.fallback(statusFallback));
         registry.put("work-record.js|workRecord.status.", Entry.fallback(statusFallback));
         // #597: 月次締め明細の実績・検収状態も同じ表示名キーで翻訳する
         registry.put("monthly-closing.js|workRecord.status.", Entry.fallback(statusFallback));
         registry.put("monthly-closing.js|acceptance.status.", Entry.fallback(statusFallback));
-        // privacy-dsar.js の label(prefix, value) は t(prefix + value, String(value)) で値そのものへfallbackする
-        // （RB-POSTLAUNCH E-3 で別名関数の走査を足して見えるようになった箇所）
-        for (String prefix : List.of("type.", "status.", "channel.", "hold.", "resolution.", "packageStatus.",
-                "redaction.", "manualReason.", "deliveryMethod.", "reason.", "identity.", "delivery.", "subjectType.",
-                "link.")) {
-            registry.put("privacy-dsar.js|privacyDsar." + prefix,
-                    Entry.fallback("DSARの列挙値のcodeへfallbackする（label() 経由）"));
-        }
         // 機能の開放の画面: effectiveReasonText が連結するのは JS の EFFECTIVE_REASONS だけ（それ以外の理由は other にまとめる）
         registry.put("feature-enablement.js|featureEnablement.reason.", Entry.domain(
                 jsArray("feature-enablement.js", "EFFECTIVE_REASONS"), "feature-enablement.js の EFFECTIVE_REASONS"));

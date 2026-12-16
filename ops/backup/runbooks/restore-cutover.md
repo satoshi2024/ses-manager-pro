@@ -206,9 +206,7 @@ DB を復旧点の DB に替えたのに pointer が旧版のまま、または 
      ```
    - 突き合わせて次を行う。
      - **(a) 復旧点より後に閉じた機能（`subjectType=FEATURE` で `eventType=CLOSED`（`to=MANUALLY_CLOSED`）または `eventType=AUTO_CLOSED`（`to=AUTO_CLOSED`））とその `reason=`**: log の `reason=` は理由の区分の code で、DB の `t_feature_enablement_event` では `reason_code` 列である（同じ表の `reason` 列は、管理者が書いた自由記述の理由で、log には出ない）。1 により開いていた機能は既に `AUTO_CLOSED(MASTER_SWITCH_CLOSED)`（元から閉じていた機能は閉のまま）になっているが、復旧点より後に閉じていた機能と理由（`MANUAL_SECURITY_INCIDENT` 等の手動閉鎖の理由、条件の不成立等）を一覧にし、その原因が解消していることを確かめるまで 3 で開き直さない。
-     - **(b) 復旧点より後に変えた設定（`subjectType=SETTING` で `eventType=CHANGED`）**: 次の 3 つの設定は復旧点の値に戻っている。**log には設定の値が出ない**（key・行為者・時刻だけ）。変えた値は企業の記録から取り、3 で画面の「設定」から入れ直す（記録が無ければ、企業が決め直す）。
-       - 本人確認の手順書の名称と版 `nf07.dsar.identity-rule-ref`: 前の名称に戻る。復元した DB の請求の記録も復旧点のものだが、復旧点より後に変えた名称を入れ直すと、前の名称で本人確認を済ませて終わっていない請求は 409 になる（終了の記録と受付け直しが要る）。**進行中の請求を確かめてから入れ直す**。
-       - 請求への回答の日数 `nf07.dsar.due-days`・開示する資料の保存期間 `nf07.dsar.package-max-age`: 前の値に戻る。期限日・保存の期限が決まった請求・資料は変わらない。新しく受け付ける請求・作る資料が前の値になるため、`NF07_DSAR` を開く前に入れ直す。復旧点より後に受け付けた請求は復元した DB に無い。企業の受付の記録から受け付け直し、期限は元の受付日から数えて管理する。
+     - **(b) 復旧点より後に変えた設定（`subjectType=SETTING` で `eventType=CHANGED`）**: 今は画面で変える設定が無い（本人請求（DSAR）の 3 つの設定 `nf07.dsar.*` は DSAR ごと撤去した）。この事象が出ていたら、撤去の前の記録として扱い、入れ直さない。
    - 照合した時刻範囲、抽出した事象の一覧、入れ直す設定、確認者を change ticket と配備記録に残す。
 3. **DB の上で全ての開放単位が閉じていることを確かめてから、`FEATURE_ENABLEMENT_ALLOWED=true` に戻して再起動し、設定を入れ直し、必要な機能を 1 件ずつ開き直す**。
    - **`true` に戻す前の確認（省かない）**: 1 の閉鎖が DB に書かれていることを、画面「機能の開放」の一覧（全ての開放単位が `CLOSED`・`AUTO_CLOSED`・`MANUALLY_CLOSED` のどれか）と次の SQL（DBA。読むだけ）の両方で確かめる。あわせて、直近の定期の評価の周期に WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が出ていないことを log で確かめる。
@@ -220,7 +218,6 @@ DB を復旧点の DB に替えたのに pointer が旧版のまま、または 
      ```
    - **1 件でも `OPEN` / `OPEN_PENDING_RESTART` が残る、または `FEATURE_AUTO_CLOSE_PENDING` の WARN が続いている間は、`true` に戻さない**（総スイッチが `false` の間は、DB の行が `OPEN` のままでも実効値は閉じている。`true` に戻した起動は DB の行を見るため、`OPEN` のまま残った行は、その時の条件が成り立つ限り、誰の操作も無しに開いた状態へ戻る）。DB に書けない原因（DB の障害・backup の静止の保持・監査）を直し、定期の評価が `AUTO_CLOSED(MASTER_SWITCH_CLOSED)` を書いて WARN が止まり、上の SQL が 0 行になるのを待つ。`APP_SCHEDULING_ENABLED=false` で起動している場合は定期の評価が動かないため、`false` のまま再起動して起動時の評価に書き直させるか、画面で該当の開放単位を手動で閉じる（管理者 1 名。総スイッチが `false` でも閉じる操作はできる）。`deploy-runbook.md` §5.5.1 の「自動閉鎖の DB 書込み待ち」も参照する。
    - 上の確認と 2 の照合が済んだら、task definition の `FEATURE_ENABLEMENT_ALLOWED` を `true` に戻して再起動する（DB の上で全て閉じていれば、`true` に戻しても自動では 1 件も開かない）。
-   - 2 の (b) の設定を画面の「設定」で今の値に入れ直す（NF07 の 3 つは `privacy-admin`。理由に復元の後の入れ直しであることを書く）。
    - 原因の解消と条件の成立を確かめた機能だけを、管理者（NF07 は `privacy-admin`）が画面「機能の開放」で 1 件ずつ開き直す（NF05 を開く場合は、確認画面の接続の内容を確かめて開いた後に再起動し、起動の後に LB/WAF の `/external-api/**` の rule を合わせる。`deploy-runbook.md` §1.7 SRE-2）。NF05 の開いた時の接続の内容の指紋も復旧点の値に戻っているが、1 で閉じているため照合には使われず、開き直す時に今の設定の指紋を残す。
 
 ## 4.8 復元後の設定コードと端末の cookie（ENT-AUTH-E2 P3-14）

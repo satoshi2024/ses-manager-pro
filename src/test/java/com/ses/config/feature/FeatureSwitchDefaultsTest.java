@@ -38,10 +38,10 @@ class FeatureSwitchDefaultsTest {
         }
         assertThat(switches.disabledKeys()).containsExactly("nf01", "nf01-dual-confirmation",
                 "nf03", "nf03-certification-pii", "nf04",
-                "nf07-retention", "nf07-dsar", "nf10");
+                "nf07-retention", "nf10");
         assertThat(switches.describe()).isEqualTo("NF01=OFF, NF01_DUAL_CONFIRMATION=OFF, "
                 + "NF03=OFF, NF03_CERTIFICATION_PII=OFF, NF04=OFF, "
-                + "NF07_RETENTION=OFF, NF07_DSAR=OFF, NF10=OFF");
+                + "NF07_RETENTION=OFF, NF10=OFF");
     }
 
     @Test
@@ -96,10 +96,7 @@ class FeatureSwitchDefaultsTest {
         assertThat(Feature.NF03.parent()).isEmpty();
         assertThat(Feature.NF03.root()).isEqualTo(Feature.NF03);
         assertThat(Feature.topLevel()).containsExactly(Feature.NF01, Feature.NF03, Feature.NF04,
-                Feature.NF07_RETENTION, Feature.NF07_DSAR, Feature.NF10);
-        // NF-07 の2機能は親子にしない（片方だけを公開できる。C-1）
-        assertThat(Feature.NF07_DSAR.parent()).isEmpty();
-        assertThat(Feature.NF07_DSAR.root()).isEqualTo(Feature.NF07_DSAR);
+                Feature.NF07_RETENTION, Feature.NF10);
         // 子はメニューを持たない（メニューの表示可否は親スイッチで決まる）。
         assertThat(Feature.NF03_CERTIFICATION_PII.menuKeys()).isEmpty();
         // 資格番号の子スイッチはURLを遮断しない（入力欄の表示とservice層の入力拒否だけに使う）。
@@ -223,16 +220,13 @@ class FeatureSwitchDefaultsTest {
         assertThat(Feature.NF07_RETENTION.key()).isEqualTo("nf07-retention");
         assertThat(Feature.NF07_RETENTION.propertyName()).isEqualTo("privacy.retention.enabled");
         assertThat(Feature.NF07_RETENTION.environmentVariable()).isEqualTo("PRIVACY_RETENTION_ENABLED");
-        assertThat(Feature.NF07_DSAR.key()).isEqualTo("nf07-dsar");
-        assertThat(Feature.NF07_DSAR.propertyName()).isEqualTo("privacy.dsar.enabled");
-        assertThat(Feature.NF07_DSAR.environmentVariable()).isEqualTo("PRIVACY_DSAR_ENABLED");
-        assertThat(Set.of(Feature.values())).hasSize(8);
+        assertThat(Set.of(Feature.values())).hasSize(7);
     }
 
     /**
-     * 以下の5件は property の源（dev・test。{@code application.yml} だけ）の bind の挙動を確かめる。prod の設定
+     * 以下の4件は property の源（dev・test。{@code application.yml} だけ）の bind の挙動を確かめる。prod の設定
      * （{@code application-prod.yml}）は重ねない: prod は DB の源で property の開閉の値を読まず、ここで使う旧い変数
-     * （{@code PRIVACY_RETENTION_ENABLED}・{@code PRIVACY_DSAR_DUE_DAYS}・{@code app.features.*} 等）が配備の設定に有れば起動を中止する
+     * （{@code PRIVACY_RETENTION_ENABLED}・{@code app.features.*} 等）が配備の設定に有れば起動を中止する
      * （{@code FeatureEnablementLegacySettingTest}。以前は prod の設定を重ねて「効く」ことを確かめており、prod に無い挙動を固定していた。
      * 独立再確認 fe-e-code P3-4）。
      */
@@ -247,85 +241,17 @@ class FeatureSwitchDefaultsTest {
                 "application.yml");
         assertThat(byProperty.isEnabled(Feature.NF07_RETENTION)).isTrue();
 
-        // DSAR は A2a で Feature.NF07_DSAR として登録した。privacy.dsar.enabled だけをONにすると NF07_DSAR だけがONになり、
-        // app.features.* の別名では何もONにならない。
+        // 本人請求（DSAR）は撤去した。旧い privacy.dsar.enabled を与えても、どの機能もONにならない。
         FeatureSwitches dsarOnly = bind(Map.of("PRIVACY_DSAR_ENABLED", "true"),
                 "application.yml");
         for (Feature feature : Feature.values()) {
-            assertThat(dsarOnly.isEnabled(feature)).as(feature.name()).isEqualTo(feature == Feature.NF07_DSAR);
+            assertThat(dsarOnly.isEnabled(feature)).as(feature.name()).isFalse();
         }
-        FeatureSwitches dsarAlias = bind(Map.of("app.features.nf07-dsar.enabled", "true",
-                        "FEATURE_NF07_DSAR_ENABLED", "true"),
-                "application.yml");
-        assertThat(dsarAlias.isEnabled(Feature.NF07_DSAR)).isFalse();
-    }
-
-    @Test
-    void propertyの源ではDSARの期限規則は既定値を持たず通知日数は既定7日である() throws IOException {
-        com.ses.privacy.production.PrivacyFeatureProperties defaults =
-                bindPrivacy(Map.of(), "application.yml");
-        assertThat(defaults.getDsar().getDueDays()).as("法的な値の既定値を持たない（I-1）").isNull();
-        assertThat(defaults.getDsar().getDeadlineWarningDays()).isEqualTo(7);
-
-        com.ses.privacy.production.PrivacyFeatureProperties configured = bindPrivacy(
-                Map.of("PRIVACY_DSAR_DUE_DAYS", "30", "PRIVACY_DSAR_DEADLINE_WARNING_DAYS", "5"),
-                "application.yml");
-        assertThat(configured.getDsar().getDueDays()).isEqualTo(30);
-        assertThat(configured.getDsar().getDeadlineWarningDays()).isEqualTo(5);
-
-        assertThatThrownBy(() -> bindPrivacy(Map.of("PRIVACY_DSAR_DUE_DAYS", "3O"),
-                "application.yml"))
-                .as("整数として解釈できない期限規則は起動を止める").isInstanceOf(BindException.class);
-    }
-
-    /**
-     * prod の設定も DSAR の法的な値の既定値を持たず（I-1）、通知日数（配備の設定に残る運用値）の既定は 7 日のまま。prod の期限規則・
-     * package 最長保存期間は D-06 の署名の構造化された値から読む（変数では与えない）。
-     */
-    @Test
-    void prodの設定もDSARの法的な値の既定値を持たず通知日数の既定は7日である() throws IOException {
-        com.ses.privacy.production.PrivacyFeatureProperties defaults =
-                bindPrivacy(Map.of(), "application.yml", "application-prod.yml");
-        assertThat(defaults.getDsar().getDueDays()).isNull();
-        assertThat(defaults.getDsar().getPackageMaxAge()).isNull();
-        assertThat(defaults.getDsar().getDeadlineWarningDays()).isEqualTo(7);
-        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_DEADLINE_WARNING_DAYS", "5"), "application.yml", "application-prod.yml")
-                .getDsar().getDeadlineWarningDays()).as("通知日数は prod でも配備の設定で変えられる").isEqualTo(5);
-    }
-
-    /** NF07-A2b: D-06 の package 最長保存期間も既定値を持たず、単位の無い数値は日数として解釈する。 */
-    @Test
-    void propertyの源ではDSARのpackage最長保存期間は既定値を持たず単位の無い数値は日数である() throws IOException {
-        com.ses.privacy.production.PrivacyFeatureProperties defaults =
-                bindPrivacy(Map.of(), "application.yml");
-        assertThat(defaults.getDsar().getPackageMaxAge()).as("法的な値の既定値を持たない（I-1）").isNull();
-
-        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "30"), "application.yml")
-                .getDsar().getPackageMaxAge()).isEqualTo(java.time.Duration.ofDays(30));
-        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "PT12H"), "application.yml")
-                .getDsar().getPackageMaxAge()).isEqualTo(java.time.Duration.ofHours(12));
-
-        assertThatThrownBy(() -> bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "3O"),
-                "application.yml"))
-                .as("期間として解釈できない値は起動を止める").isInstanceOf(BindException.class);
-    }
-
-    /** 本人確認の手順書の名称と版も既定値を持たず、dev・test の property の源だけに効く（ENT-FE-C3b の P3-13）。 */
-    @Test
-    void propertyの源では本人確認の手順書の名称は既定値を持たず変数で与えられる() throws IOException {
-        assertThat(bindPrivacy(Map.of(), "application.yml").getDsar().getIdentityRuleRef()).isNullOrEmpty();
-        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_IDENTITY_RULE_REF", "本人確認手順書 第3版"), "application.yml")
-                .getDsar().getIdentityRuleRef()).isEqualTo("本人確認手順書 第3版");
-        assertThat(bindPrivacy(Map.of(), "application.yml", "application-prod.yml").getDsar().getIdentityRuleRef())
-                .as("prod は既定値を持たない").isNullOrEmpty();
     }
 
     @Test
     void propertyの源では真偽値として解釈できないprivacyの環境変数もbind失敗で起動を止める() {
         assertThatThrownBy(() -> bind(Map.of(Feature.NF07_RETENTION.environmentVariable(), "ture"),
-                "application.yml"))
-                .isInstanceOf(BindException.class);
-        assertThatThrownBy(() -> bind(Map.of("PRIVACY_DSAR_ENABLED", "ture"),
                 "application.yml"))
                 .isInstanceOf(BindException.class);
     }
@@ -353,13 +279,7 @@ class FeatureSwitchDefaultsTest {
         return new FeatureSwitches(properties);
     }
 
-    /** {@code privacy.*} だけを bind する（DSAR の期限規則・通知日数の既定値の検査用）。 */
-    private static com.ses.privacy.production.PrivacyFeatureProperties bindPrivacy(Map<String, Object> environment,
-                                                                                 String... yamlResources)
-            throws IOException {
-        return bindPrivacy(binder(environment, yamlResources));
-    }
-
+    /** {@code privacy.*} だけを bind する。 */
     private static com.ses.privacy.production.PrivacyFeatureProperties bindPrivacy(Binder binder) {
         return binder.bind("privacy", Bindable.of(com.ses.privacy.production.PrivacyFeatureProperties.class))
                 .orElseGet(com.ses.privacy.production.PrivacyFeatureProperties::new);

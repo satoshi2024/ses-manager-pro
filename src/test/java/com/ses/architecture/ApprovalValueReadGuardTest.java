@@ -44,14 +44,11 @@ class ApprovalValueReadGuardTest {
     private static final Pattern DSAR_VALUE_GETTER = Pattern.compile(
             "(?:\\.|::)\\s*(getDueDays|getPackageMaxAge|getIdentityRuleRef)\\b");
     /**
-     * 本人請求の設定の getter を呼んでよい file。{@code PrivacyRequest#getIdentityRuleRef}（本人確認の時の記録の列）は同名のため、その列を
-     * 読む2つの service だけを許す（名前で探す走査の見落としではなく、意味の違う読取り）。
+     * 本人請求の設定の getter を呼んでよい file。本人請求（DSAR）は V222 で撤去し、設定もその読み手も無くなった。同名の getter が戻らない
+     * よう、走査だけを残す。
      */
     private static final Set<String> DSAR_VALUE_READERS = Set.of(
-            "com/ses/privacy/production/PrivacyFeatureProperties.java",
-            "com/ses/privacy/production/dsar/PrivacyDsarSettingSource.java",
-            "com/ses/privacy/production/dsar/PrivacyRequestService.java",
-            "com/ses/privacy/production/dsar/PrivacyExportPackageService.java");
+            "com/ses/privacy/production/PrivacyFeatureProperties.java");
 
     /**
      * 設定の property 名の直接の読取り（{@code @Value("${privacy.dsar.due-days…}")}・{@code Environment#getProperty("privacy.dsar…")}・
@@ -124,14 +121,13 @@ class ApprovalValueReadGuardTest {
         String catalog = "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java";
         String settingRules = "com/ses/featureenablement/service/FeatureEnablementSettingRules.java";
         for (String nf07 : List.of("SETTING_NF07_DUE_DAYS", "SETTING_NF07_PACKAGE_MAX_AGE", "SETTING_NF07_IDENTITY_RULE")) {
-            rules.put(nf07, Set.of(catalog, settingRules, "com/ses/privacy/production/dsar/PrivacyDsarSettingSource.java"));
+            // 本人請求（DSAR）の撤去で定数は無くなった。戻らないよう、目録と設定の規則のほかでは許さない
+            rules.put(nf07, Set.of(catalog, settingRules));
         }
         rules.put("\"nf07\\.dsar\\.[a-z-]+\"", Set.of(catalog));
         // 源の実装の型（interface だけを受け取る）と、nested type の import（名前を1つずつでも wildcard でも）
-        rules.put("PrivacyDsarSettingSource\\s*\\.\\s*(?:Property|Database)", Set.of(
-                "com/ses/privacy/production/dsar/PrivacyDsarSettingSourceConfiguration.java",
-                // property の源で包む試験用の生成
-                "com/ses/privacy/production/PrivacyProductionConfigurationValidator.java"));
+        // 本人請求（DSAR）の撤去で源の実装も無くなった（許す場所は無い）
+        rules.put("PrivacyDsarSettingSource\\s*\\.\\s*(?:Property|Database)", Set.of());
         rules.put("import(?: static)? com\\.ses\\.privacy\\.production\\.dsar\\.PrivacyDsarSettingSource\\.", Set.of());
         // 設定の key の一覧を経る読取り（確認画面・詳細・操作の指紋・目録・設定の画面だけ）
         rules.put("settingsOf", Set.of(catalog, settingRules,

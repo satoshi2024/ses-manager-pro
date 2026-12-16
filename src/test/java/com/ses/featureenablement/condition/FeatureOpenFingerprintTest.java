@@ -67,16 +67,6 @@ class FeatureOpenFingerprintTest {
 
         assertThat(changed.values()).doesNotContain(CHILD_DIGEST).doesNotHaveDuplicates();
 
-        // 関係する設定（NF07 の本人請求）は値と未設定のどちらが変わっても指紋が変わる
-        FeatureEvaluation dsar = evaluation(Feature.NF07_DSAR,
-                FeatureConditionCheck.satisfied("master.allowed", FeatureConditionCheck.Category.MASTER, null));
-        String due30 = FeatureOpenFingerprint.of(catalog, Feature.NF07_DSAR, dsar(Map.of(
-                FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30")), dsar);
-        String due31 = FeatureOpenFingerprint.of(catalog, Feature.NF07_DSAR, dsar(Map.of(
-                FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "31")), dsar);
-        String unset = FeatureOpenFingerprint.of(catalog, Feature.NF07_DSAR, dsar(Map.of()), dsar);
-        assertThat(List.of(due30, due31, unset)).doesNotHaveDuplicates();
-
         // 補足の code（件数等）と期日では変わらない
         FeatureEvaluation detail = evaluation(Feature.NF03_CERTIFICATION_PII,
                 new FeatureConditionCheck("master.allowed", FeatureConditionCheck.Category.MASTER,
@@ -103,10 +93,6 @@ class FeatureOpenFingerprintTest {
     private static FeatureEnablementSnapshot child(int version, int parentVersion) {
         return snapshot(Map.of(Feature.NF03_CERTIFICATION_PII, view(EnablementState.AUTO_CLOSED, version),
                 Feature.NF03, view(EnablementState.OPEN, parentVersion)), Map.of());
-    }
-
-    private static FeatureEnablementSnapshot dsar(Map<String, String> settings) {
-        return snapshot(Map.of(Feature.NF07_DSAR, view(EnablementState.CLOSED, 2)), settings);
     }
 
     private static FeatureEnablementSnapshot.UnitView view(EnablementState state, int version) {

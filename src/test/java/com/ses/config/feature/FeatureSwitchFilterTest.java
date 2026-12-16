@@ -62,10 +62,6 @@ class FeatureSwitchFilterTest {
             Map.entry(Feature.NF07_RETENTION, List.of("/api/privacy/policies", "/api/privacy/policies/3",
                     "/api/privacy/policies/evaluate", "/api/privacy/catalog", "/api/privacy/holds",
                     "/api/privacy/holds/x/release")),
-            // NF-07 DSAR（A2a の受付〜SCOPED。A2b の承認・package の入口も同じ prefix の配下で遮断する）
-            Map.entry(Feature.NF07_DSAR, List.of("/api/privacy/dsar", "/api/privacy/dsar/3",
-                    "/api/privacy/dsar/3/identity", "/api/privacy/dsar/3/candidates/5", "/api/privacy/dsar/3/scope",
-                    "/api/privacy/dsar/3/package/download")),
             Map.entry(Feature.NF10, List.of("/api/management-reports/runs",
                     "/api/management-reports/schedules/7/enable")));
 
@@ -84,8 +80,6 @@ class FeatureSwitchFilterTest {
             Map.entry(Feature.NF04, List.of("/service-worker.js", "/manifest.webmanifest")),
             // NF-07 の hold 画面（A1H-1）
             Map.entry(Feature.NF07_RETENTION, List.of("/privacy/holds")),
-            // NF-07 の DSAR 画面（A2a: 一覧・受付と詳細）
-            Map.entry(Feature.NF07_DSAR, List.of("/privacy/dsar", "/privacy/dsar/3")),
             Map.entry(Feature.NF10, List.of("/management-reports")));
 
     /** 画面URLを持たない子スイッチ → 子をOFFにしても遮断してはならない埋込み先の画面。 */

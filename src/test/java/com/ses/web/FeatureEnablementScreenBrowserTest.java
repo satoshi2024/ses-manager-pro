@@ -10,7 +10,6 @@ import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
 import com.ses.privacy.production.PrivacyProductionConfigurationValidator;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
-import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -92,11 +91,11 @@ class FeatureEnablementScreenBrowserTest {
 
         @Bean
         PrivacyProductionConfigurationValidator privacyProductionConfigurationValidator(
-                FeatureEnablementStateSource stateSource, PrivacyDsarSettingSource dsarSettings,
+                FeatureEnablementStateSource stateSource,
                 PermissionGroupMapper permissionGroupMapper, UserPermissionGroupMapper userPermissionGroupMapper,
-                IdentityProviderMapper identityProviderMapper, ProductionPrivacyProviderRegistry providerRegistry) {
-            return new PrivacyProductionConfigurationValidator(stateSource, dsarSettings, new OidcSecurityProperties(),
-                    permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, providerRegistry);
+                IdentityProviderMapper identityProviderMapper) {
+            return new PrivacyProductionConfigurationValidator(stateSource, new OidcSecurityProperties(),
+                    permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper);
         }
     }
 

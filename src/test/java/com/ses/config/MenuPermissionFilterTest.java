@@ -260,7 +260,7 @@ class MenuPermissionFilterTest {
             "POST,/api/feature-enablement/units/NF04/open-preview,feature-enablement.create",
             "POST,/api/feature-enablement/units/NF04/open,feature-enablement.create",
             "POST,/api/feature-enablement/units/NF04/close,feature-enablement.create",
-            "PUT,/api/feature-enablement/settings/nf07.dsar.due-days,feature-enablement.update",
+            "PUT,/api/feature-enablement/settings/any-key,feature-enablement.update",
             "GET,/api/feature-enablement/settings,feature-enablement.view"
     })
     void 機能の開放の画面とAPIは管理者には通りactionはnullにならない(String method, String uri, String action)
@@ -325,7 +325,7 @@ class MenuPermissionFilterTest {
             "GET,/api/privacy/policies,privacy.policy.view",
             "GET,/api/privacy/catalog,privacy.catalog.view",
             "GET,/api/privacy/unknown-sub,privacy.view",
-            "GET,/api/privacy/dsar/1/package/download,privacy.dsar.export"
+            "POST,/api/privacy/holds/7/release,privacy.hold.release"
     })
     void privacy_admin未所属の管理者はprivacyのAPIで403_JSONになる(String method, String uri, String action)
             throws Exception {

@@ -169,7 +169,7 @@ class ActionPermissionMatrixTest {
         assertFalse(authorizationService.isAllowed(sales, "payroll.view"));
         // NF07 W-5: privacy は既知resourceでも営業には開かない（role検査とV191のdeny）。
         assertFalse(authorizationService.isAllowed(sales, "privacy.view"));
-        assertFalse(authorizationService.isAllowed(sales, "privacy.dsar.manage"));
+        assertFalse(authorizationService.isAllowed(sales, "privacy.hold.manage"));
     }
 
     @Test
@@ -184,7 +184,7 @@ class ActionPermissionMatrixTest {
         assertFalse(authorizationService.isAllowed(manager, "audit.security.view"));
         assertFalse(authorizationService.isAllowed(manager, "file.scan.retry"));
         assertFalse(authorizationService.isAllowed(manager, "privacy.view"));
-        assertFalse(authorizationService.isAllowed(manager, "privacy.dsar.manage"));
+        assertFalse(authorizationService.isAllowed(manager, "privacy.hold.manage"));
         // 業務actionは従来どおり通る
         assertTrue(authorizationService.isAllowed(manager, "dashboard.view"));
         assertTrue(authorizationService.isAllowed(manager, "contract.cost.view"));
@@ -370,7 +370,7 @@ class ActionPermissionMatrixTest {
 
     /** privacy の代表action（未知subpathを含む）。BUSINESS_ACTIONS には足さない。 */
     private static final List<String> PRIVACY_ACTIONS = List.of(
-            "privacy.view", "privacy.policy.view", "privacy.hold.manage", "privacy.dsar.approve",
+            "privacy.view", "privacy.policy.view", "privacy.hold.manage", "privacy.hold.release",
             "privacy.unknown-sub.view");
 
     @Test
@@ -391,72 +391,6 @@ class ActionPermissionMatrixTest {
             // 9006: 営業を privacy-admin へ直接所属させた誤割当の再現。code の role 検査で拒否する。
             assertFalse(authorizationService.isAllowed(authenticate(9006L, "営業"), action),
                     "privacy-adminへ誤割当された営業に " + action + " が許可された");
-        }
-    }
-
-    /**
-     * NF07-A2a: DSAR 受付〜SCOPED の入口は {@code privacy.dsar.view}（GET）と {@code privacy.dsar.manage}（POST・PUT）へ解決され、
-     * privacy-admin だけの管理者にしか許可されない。新しい key の列挙ではなく {@code privacy.*} の規則がそのまま効くことを確かめる
-     * （{@code BUSINESS_ACTIONS}・{@code PRIVACY_ACTIONS} は変えない）。
-     */
-    @Test
-    void DSARの受付から範囲確定までの入口はview_manageへ解決されprivacy_admin所属の管理者だけに許可される() {
-        assertEquals("privacy.dsar.view", ActionPermissionResolver.resolve("GET", "/api/privacy/dsar"));
-        assertEquals("privacy.dsar.view", ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/12"));
-        assertEquals("privacy.dsar.manage", ActionPermissionResolver.resolve("POST", "/api/privacy/dsar"));
-        for (String path : List.of("/identity", "/candidates", "/scope", "/block", "/cancel")) {
-            assertEquals("privacy.dsar.manage", ActionPermissionResolver.resolve("POST", "/api/privacy/dsar/12" + path),
-                    path);
-        }
-        assertEquals("privacy.dsar.manage", ActionPermissionResolver.resolve("PUT", "/api/privacy/dsar/12/candidates/3"));
-        assertEquals("privacy.view", ActionPermissionResolver.resolve("GET", "/privacy/dsar"));
-        assertEquals("privacy.view", ActionPermissionResolver.resolve("GET", "/privacy/dsar/12"));
-
-        for (String action : List.of("privacy.dsar.view", "privacy.dsar.manage")) {
-            assertTrue(authorizationService.isAllowed(authenticate(9005L, "管理者"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9007L, "管理者"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9008L, "管理者"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9000L, "管理者"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9002L, "HR"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9004L, "要員"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9006L, "営業"), action), action);
-        }
-    }
-
-    /**
-     * NF07-A2b: 検索〜交付記録の入口は、区画の照会が {@code privacy.dsar.view}、草案・交付記録が {@code privacy.dsar.manage}、承認が
-     * {@code privacy.dsar.approve}、専用ダウンロードが {@code privacy.dsar.export} へ解決され、どれも privacy-admin だけの管理者にしか
-     * 許可されない（新しい key の列挙ではなく {@code privacy.*} の規則がそのまま効く。{@code BUSINESS_ACTIONS}・
-     * {@code PRIVACY_ACTIONS} は変えない）。汎用の file 取得の action（{@code file.download}）には解決されない。
-     */
-    @Test
-    void DSARの草案と承認と専用ダウンロードと交付記録の入口は専用actionへ解決されprivacy_admin所属の管理者だけに許可される() {
-        assertEquals("privacy.dsar.view", ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/12/delivery"));
-        assertEquals("privacy.dsar.manage", ActionPermissionResolver.resolve("POST", "/api/privacy/dsar/12/preview"));
-        assertEquals("privacy.dsar.manage", ActionPermissionResolver.resolve("POST", "/api/privacy/dsar/12/delivery"));
-        assertEquals("privacy.dsar.approve", ActionPermissionResolver.resolve("POST", "/api/privacy/dsar/12/approve"));
-        // review P2-3: 承認者による草案の確認は承認の action（export・file.download ではない）
-        assertEquals("privacy.dsar.approve",
-                ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/12/approve/preview?packageId=7"));
-        // review P2-2: 開示以外の請求の手動対応の完了は manage
-        assertEquals("privacy.dsar.manage", ActionPermissionResolver.resolve("POST", "/api/privacy/dsar/12/resolution"));
-        assertEquals("privacy.dsar.export",
-                ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/12/package/download?packageId=7"));
-        org.junit.jupiter.api.Assertions.assertNotEquals("file.download",
-                ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/12/package/download"));
-
-        for (String action : List.of("privacy.dsar.approve", "privacy.dsar.export")) {
-            assertTrue(authorizationService.isAllowed(authenticate(9005L, "管理者"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9007L, "管理者"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9008L, "管理者"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9000L, "管理者"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9002L, "HR"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9004L, "要員"), action), action);
-            assertFalse(authorizationService.isAllowed(authenticate(9006L, "営業"), action), action);
         }
     }
 
@@ -513,11 +447,9 @@ class ActionPermissionMatrixTest {
 
     @Test
     void privacyのURIはexportとdownloadと画面判定より先にprivacy_actionへ解決される() {
-        assertEquals("privacy.dsar.export",
-                ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/1/package/download"));
-        assertEquals("privacy.dsar.export", ActionPermissionResolver.resolve("POST", "/api/privacy/dsar/1/export"));
-        assertEquals("privacy.dsar.export",
-                ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/1/package/x.pdf"));
+        for (String uri : List.of("/api/privacy/holds/export", "/api/privacy/unknown/download")) {
+            assertTrue(ActionPermissionResolver.resolve("GET", uri).startsWith("privacy."), uri);
+        }
         assertEquals("privacy.hold.manage", ActionPermissionResolver.resolve("POST", "/api/privacy/holds"));
         assertEquals("privacy.view", ActionPermissionResolver.resolve("GET", "/api/privacy/unknown-sub"));
         assertEquals("privacy.view", ActionPermissionResolver.resolve("GET", "/privacy/holds"));
@@ -526,7 +458,7 @@ class ActionPermissionMatrixTest {
         // 営業・要員が持つ汎用actionには解決されない
         for (String action : List.of("export.execute", "file.download")) {
             org.junit.jupiter.api.Assertions.assertNotEquals(action,
-                    ActionPermissionResolver.resolve("GET", "/api/privacy/dsar/1/export"));
+                    ActionPermissionResolver.resolve("GET", "/api/privacy/holds/export"));
         }
     }
 

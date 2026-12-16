@@ -40,9 +40,9 @@ public class PrivacyEnablementStateReader {
 
     /** 読んだ結果。 */
     public enum Result {
-        /** NF07 保持・保全か DSAR が開いている（privacy-admin の人数を判定する）。 */
+        /** NF07 保持・保全が開いている（privacy-admin の人数を判定する。撤去した DSAR の古い行は数えない）。 */
         ACTIVE,
-        /** どちらも閉じている（判定しない）。 */
+        /** 閉じている（判定しない）。 */
         INACTIVE,
         /** 表を読めない（guard は利用者の管理の変更を全て拒否する）。 */
         UNREADABLE,
@@ -99,6 +99,6 @@ public class PrivacyEnablementStateReader {
     }
 
     private static boolean isNf07(String featureKey) {
-        return Feature.NF07_RETENTION.name().equals(featureKey) || Feature.NF07_DSAR.name().equals(featureKey);
+        return Feature.NF07_RETENTION.name().equals(featureKey);
     }
 }

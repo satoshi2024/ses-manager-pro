@@ -22,13 +22,6 @@ import java.util.regex.Pattern;
  */
 public final class FeatureEnablementCatalog {
 
-    /** 本人請求への回答の日数の設定の key（受付日からの暦日数）。 */
-    public static final String SETTING_NF07_DUE_DAYS = "nf07.dsar.due-days";
-    /** 本人に開示する資料を保存する期間の設定の key。 */
-    public static final String SETTING_NF07_PACKAGE_MAX_AGE = "nf07.dsar.package-max-age";
-    /** 本人確認の手順書の名称と版の設定の key。 */
-    public static final String SETTING_NF07_IDENTITY_RULE = "nf07.dsar.identity-rule-ref";
-
     /**
      * 手動の閉鎖の理由の区分（{@code closed_reason} に入る。system の理由（{@code PARENT_CLOSED}・{@code MASTER_SWITCH_CLOSED} 等）と
      * 混ざらないよう {@code MANUAL_} で始まる値だけ。画面は選択肢で出す。review rb-fe-a1 P3-4）。
@@ -79,13 +72,11 @@ public final class FeatureEnablementCatalog {
     }
 
     /**
-     * 開放単位に関係する設定の key（確認画面に今の値を出し、操作の指紋に値を含める。ENT-FE-C1）。
+     * 開放単位に関係する設定の key（確認画面に今の値を出し、操作の指紋に値を含める。ENT-FE-C1）。今は無い（旧 NF07 本人請求の
+     * 3件は DSAR の撤去で無くなった）。
      */
     public static List<String> settingsOf(Feature feature) {
-        return switch (feature) {
-            case NF07_DSAR -> List.of(SETTING_NF07_DUE_DAYS, SETTING_NF07_PACKAGE_MAX_AGE, SETTING_NF07_IDENTITY_RULE);
-            default -> List.of();
-        };
+        return List.of();
     }
 
     /**
@@ -145,10 +136,6 @@ public final class FeatureEnablementCatalog {
         for (String code : List.of("HOLD_START", "REL", "REG")) {
             b.subgate(new Subgate(code, Feature.NF07_RETENTION));
         }
-
-        // NF07 本人請求（§6.12）。期限日数・開示の保存期間・本人確認の手順書は画面で変える設定
-        b.unit(Feature.NF07_DSAR, false, true, true, List.of(),
-                List.of("PrivacyProductionConfigurationValidator.validateDsarPrerequisites", "FS 4.7.2 の表の 2〜5"));
 
         // NF10（§6.13）。scheduler 無効は警告だけ（ADVISORY。評価器は SchedulingConditionEvaluator。FE-A11）
         b.unit(Feature.NF10, false, false, false, List.of(), List.of("FS 4.5"));

@@ -101,10 +101,9 @@ SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.
 SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g ON g.id = u.group_id
  WHERE g.group_key = 'privacy-admin';
 
--- @title 個人情報の保持と開示の menu がある
+-- @title 個人情報の保持の menu があり、撤去した本人請求の menu が無い
 -- @scope fresh
 -- @expect privacy-retention | 260
--- @expect privacy-dsar | 261
 SELECT menu_key, sort_order FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar') ORDER BY sort_order;
 
 -- @title 個人情報の保持と開示の表がある

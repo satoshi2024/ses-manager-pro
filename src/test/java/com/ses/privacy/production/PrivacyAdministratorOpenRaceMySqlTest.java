@@ -33,7 +33,6 @@ import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
-import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier;
 import com.ses.service.SysUserService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
@@ -208,9 +207,8 @@ class PrivacyAdministratorOpenRaceMySqlTest {
             ProductionPrivacyProviderRegistry registry = mock(ProductionPrivacyProviderRegistry.class);
             when(registry.providers()).thenReturn(List.of(
                     mock(com.ses.privacy.production.provider.ProductionPrivacyProvider.class)));
-            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(stateSource,
-                    new PrivacyDsarSettingSource.Database(holder), oidc, permissionGroupMapper, userPermissionGroupMapper,
-                    identityProviderMapper, registry);
+            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(stateSource, oidc, permissionGroupMapper, userPermissionGroupMapper,
+                    identityProviderMapper);
             validator.setEnablementStateReader(reader);
             return validator;
         }
@@ -251,12 +249,8 @@ class PrivacyAdministratorOpenRaceMySqlTest {
         jdbc.update("UPDATE t_user_permission_group SET deleted_flag = 1 WHERE tenant_id = ? AND group_id = ?", TENANT,
                 privacyAdminGroupId);
         jdbc.update("DELETE FROM t_feature_enablement_state WHERE tenant_id = ?", TENANT);
-        jdbc.update("DELETE FROM t_feature_enablement_setting WHERE tenant_id = ?", TENANT);
         opener = privacyAdmin();
         leaving = privacyAdmin();
-        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30", opener);
-        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, "30", opener);
-        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, "本人確認手順書 第3版", opener);
         holder.reload();
         FeatureConditionRegistry registry = new FeatureConditionRegistry(catalog, List.of(validator));
         opening = new FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog, stateMapper, stateSource,
@@ -279,7 +273,7 @@ class PrivacyAdministratorOpenRaceMySqlTest {
     enum Reduction { GROUP, STATUS, DELETE, ROLE }
 
     static Stream<Arguments> reductions() {
-        return Stream.of(Feature.NF07_DSAR, Feature.NF07_RETENTION).flatMap(feature -> Stream.of(Reduction.values())
+        return Stream.of(Feature.NF07_RETENTION).flatMap(feature -> Stream.of(Reduction.values())
                 .map(reduction -> Arguments.of(feature, reduction)));
     }
 
@@ -376,16 +370,16 @@ class PrivacyAdministratorOpenRaceMySqlTest {
             jdbc.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_by, deleted_flag) "
                     + "VALUES (?, ?, ?, 1, 0)", TENANT, leaving.userId(), privacyAdminGroupId);
             holder.reload();
-            FeatureEnablementOpenCommand command = command(Feature.NF07_DSAR);
+            FeatureEnablementOpenCommand command = command(Feature.NF07_RETENTION);
             List<Object> outcomes = race(() -> readCommitted().execute(
-                    status -> opening.open(Feature.NF07_DSAR, command, opener)), () -> {
+                    status -> opening.open(Feature.NF07_RETENTION, command, opener)), () -> {
                 reduce(Reduction.GROUP);
                 return "reduced";
             });
 
             assertThat(outcomes).allSatisfy(outcome -> assertThat(outcome)
                     .isNotInstanceOf(org.springframework.dao.DataAccessException.class));
-            boolean open = "OPEN".equals(fixture.state(Feature.NF07_DSAR));
+            boolean open = "OPEN".equals(fixture.state(Feature.NF07_RETENTION));
             int administrators = privacyAdministrators();
             assertThat(open && administrators < 2).as("round %d: open=%s administrators=%d", round, open, administrators)
                     .isFalse();
@@ -414,25 +408,25 @@ class PrivacyAdministratorOpenRaceMySqlTest {
                 java.util.Map.of("reevaluator", reevaluator)).getBeanProvider(
                 com.ses.service.security.AdministratorChangeListener.class));
         try {
-            FeatureEnablementOpenCommand command = command(Feature.NF07_DSAR);
-            assertThat(readCommitted().execute(status -> opening.open(Feature.NF07_DSAR, command, opener)).opened()).isTrue();
+            FeatureEnablementOpenCommand command = command(Feature.NF07_RETENTION);
+            assertThat(readCommitted().execute(status -> opening.open(Feature.NF07_RETENTION, command, opener)).opened()).isTrue();
 
             reduce(Reduction.GROUP);
             pool.submit(() -> { }).get(WAIT_SECONDS, TimeUnit.SECONDS);
-            assertThat(fixture.state(Feature.NF07_DSAR)).as("2名いる間は開いたまま").isEqualTo("OPEN");
+            assertThat(fixture.state(Feature.NF07_RETENTION)).as("2名いる間は開いたまま").isEqualTo("OPEN");
 
             jdbc.update("UPDATE t_user_external_identity SET review_status = 'REVOKED' WHERE user_id = ?", third.userId());
-            assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("OPEN");
+            assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("OPEN");
             bind(opener);
             users.updateUserStatus(bystander.userId(), 0, SecurityContextHolder.getContext().getAuthentication());
             pool.submit(() -> { }).get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-            assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("AUTO_CLOSED");
-            assertThat(fixture.closedReason(Feature.NF07_DSAR)).isEqualTo("privacyAdmins.insufficient[current=1;required=2]");
+            assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("AUTO_CLOSED");
+            assertThat(fixture.closedReason(Feature.NF07_RETENTION)).isEqualTo("privacyAdmins.insufficient[current=1;required=2]");
         } finally {
             guard.setAdministratorChangeListeners(null);
             shutdown(pool);
-            overlay.open(Feature.NF07_DSAR, com.ses.featureenablement.state.FeatureEnablementOverlay.AUTO_CLOSE_PENDING);
+            overlay.open(Feature.NF07_RETENTION, com.ses.featureenablement.state.FeatureEnablementOverlay.AUTO_CLOSE_PENDING);
         }
     }
 

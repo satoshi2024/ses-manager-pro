@@ -1,7 +1,6 @@
 package com.ses.migration;
 
 import com.ses.privacy.foundation.PrivacyCaseState;
-import com.ses.privacy.production.dsar.PrivacyDsarVocabulary;
 import com.ses.test.MySQLContainer;
 import com.ses.test.MySqlTestImages;
 import com.ses.test.MySqlConstraintRejections;
@@ -35,6 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag("mysql")
 @Testcontainers
 class FlywayNf07PrivacyF1MigrationTest {
+
+    /** V201 の受付経路と交付方法の値（本人請求（DSAR）の画面と流れは撤去したが、表と CHECK は残る）。 */
+    private static final List<String> CHANNELS = List.of("EMAIL", "POSTAL", "WEB_FORM", "PHONE", "IN_PERSON", "OTHER");
+    private static final List<String> DELIVERY_METHODS = List.of("EMAIL", "POSTAL", "IN_PERSON", "SECURE_TRANSFER", "OTHER");
 
     private static final int CHECK_VIOLATION = 3819;
     private static final int DUPLICATE_KEY = 1062;
@@ -240,13 +243,13 @@ class FlywayNf07PrivacyF1MigrationTest {
             for (PrivacyCaseState state : PrivacyCaseState.values()) {
                 insertRequest(connection, tenant, "S-" + state.name(), state.name(), "EMAIL");
             }
-            for (PrivacyDsarVocabulary.Channel channel : PrivacyDsarVocabulary.Channel.values()) {
-                insertRequest(connection, tenant, "C-" + channel.name(), PrivacyCaseState.REQUESTED.name(), channel.name());
+            for (String channel : CHANNELS) {
+                insertRequest(connection, tenant, "C-" + channel, PrivacyCaseState.REQUESTED.name(), channel);
             }
             long request = insertRequest(connection, tenant, "D-1");
-            for (PrivacyDsarVocabulary.DeliveryMethod method : PrivacyDsarVocabulary.DeliveryMethod.values()) {
-                assertEquals(1, st.executeUpdate("UPDATE t_privacy_request SET delivery_method = '" + method.name()
-                        + "' WHERE id = " + request), method.name());
+            for (String method : DELIVERY_METHODS) {
+                assertEquals(1, st.executeUpdate("UPDATE t_privacy_request SET delivery_method = '" + method
+                        + "' WHERE id = " + request), method);
             }
             assertEquals(1, st.executeUpdate("UPDATE t_privacy_request SET delivery_method = NULL WHERE id = " + request),
                     "交付の記録の前は NULL");

@@ -366,8 +366,8 @@ public class FileScopeValidationService {
     }
 
     /**
-     * NF07 DSAR の開示 package（{@code t_privacy_export_package.stored_name}）は専用ダウンロード
-     * （{@code GET /api/privacy/dsar/{id}/package/download}）だけに限定する（production-bridge-phased-plan.md §3.5.2 P2-5）。
+     * NF07 DSAR の開示 package（{@code t_privacy_export_package.stored_name}）は汎用の file 経路から開かせない（DSAR の撤去の後も、
+     * 期限の削除までの package を守る。production-bridge-phased-plan.md §3.5.2 P2-5）。
      * 状態（PURGED を含む）・tenant・role・group に関係なく一律に拒否する。保存名は大文字小文字・末尾の {@code .}／空白の違いで
      * 同じ実体を指し得る（照合順序・file system による）ため、正規化した名前でも照合する（package の保存名は小文字の16進と
      * 小文字の拡張子で作られる）。mapper が無い・tenant が無い・照会に失敗した場合も拒否する（fail-closed）。

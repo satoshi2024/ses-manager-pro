@@ -79,14 +79,12 @@ class PrivacyHoldReleaseRulesTest {
     void 保存期間を開く確認画面は開始者が不明の解除を認める設定を出し既定なら出さない() {
         assertThat(information(Feature.NF07_RETENTION, "ACCEPT")).contains("unknownStarterAccepted");
         assertThat(information(Feature.NF07_RETENTION, "REJECT")).doesNotContain("unknownStarterAccepted");
-        assertThat(information(Feature.NF07_DSAR, "ACCEPT")).as("本人請求には保全の解除が無い")
-                .doesNotContain("unknownStarterAccepted");
     }
 
     private static List<String> information(Feature feature, String unknownStarter) {
         PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
                 new PrivacyFeatureProperties(), new OidcSecurityProperties(), mock(PermissionGroupMapper.class),
-                mock(UserPermissionGroupMapper.class), mock(IdentityProviderMapper.class), null);
+                mock(UserPermissionGroupMapper.class), mock(IdentityProviderMapper.class));
         validator.setHoldDecisions(decisions("prod", "REQUIRED", unknownStarter));
         return validator.openingInformation(feature, new FeatureEvaluationContext("default", LocalDate.of(2026, 11, 28),
                         Clock.fixed(NOW, ZoneOffset.UTC), FeatureEnablementTestSnapshots.builder(NOW).build(),

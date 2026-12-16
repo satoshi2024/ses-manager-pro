@@ -221,7 +221,6 @@ class QaFixesUiContractTest {
                     .contains("id=\"approvalStatus\"", "value=\"withdrawn\"", "value=\"conflict\"");
         }
         assertThat(read("static/js/modules/approval.js")).doesNotContain(".finally(").contains(".always(");
-        assertThat(read("templates/privacy/dsar/list.html")).contains("value=\"APPROVAL_PENDING\"");
         assertThat(read("templates/invoice/list.html"))
                 .contains("id=\"invoiceStatusFilter\"", "id=\"bpPaymentStatusFilter\"",
                         "value=\"未送付\"", "value=\"送付済\"", "value=\"一部入金\"", "value=\"入金済\"",
@@ -267,11 +266,6 @@ class QaFixesUiContractTest {
         assertThat(read("static/js/modules/asset-accounts.js"))
                 .doesNotContain("$('#filterSystemSelect, #filterStatusSelect').on('change'")
                 .contains("$('#btnFilterAccounts').on('click'");
-
-        assertThat(read("templates/privacy/dsar/list.html")).contains("id=\"btnSearchDsar\"");
-        assertThat(read("static/js/modules/privacy-dsar.js"))
-                .doesNotContain("$('#dsar-filter-status').on('change'")
-                .contains("$('#searchForm').on('submit'");
     }
 
     @Test

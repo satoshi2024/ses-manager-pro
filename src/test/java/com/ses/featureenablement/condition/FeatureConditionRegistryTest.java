@@ -110,7 +110,7 @@ class FeatureConditionRegistryTest {
         FeatureConditionEvaluator nf07 = new FeatureConditionEvaluator() {
             @Override
             public Set<Feature> features() {
-                return EnumSet.of(Feature.NF07_RETENTION, Feature.NF07_DSAR);
+                return EnumSet.of(Feature.NF07_RETENTION);
             }
 
             @Override

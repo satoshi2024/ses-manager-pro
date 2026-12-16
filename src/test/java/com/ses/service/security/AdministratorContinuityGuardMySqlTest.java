@@ -134,8 +134,8 @@ class AdministratorContinuityGuardMySqlTest {
         AdministratorStartupConditions privacyStartupConditions(PermissionGroupMapper permissionGroupMapper,
                                                                 UserPermissionGroupMapper userPermissionGroupMapper,
                                                                 IdentityProviderMapper identityProviderMapper) {
-            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(null, null,
-                    conditionProperties(), permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, null);
+            PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator((com.ses.featureenablement.state.FeatureEnablementStateSource) null,
+                    conditionProperties(), permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper);
             return validator::checkAdministratorConditions;
         }
 

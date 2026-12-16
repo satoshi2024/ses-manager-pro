@@ -661,7 +661,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固有値（HFP-03-PROD-001〜008。`.kiro/specs/database-backup-recovery/baseline.md` §4）が未確定の間、production への接続・復元を BLOCKED としている。各値は baseline §4 の owner が確定して証跡を出し、DBA がまとめて配備記録に残す（SRE・DBA を兼ねる場合も、006・008 は Security・運用組織の事項である）。
 - `.env.backup`（形式は `ops/backup/README.md` の「前提」「設定」）:
   - `CONTENT_HASH_TABLES`（DBA-6）。
-  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `221`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
+  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `222`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
   - `BACKUP_REPOSITORY`・`MYSQL_HOST`・`MYSQL_PORT`・`MYSQL_DATABASE`・`MYSQL_USER`。password は `secrets/` の 0600 の file（MySQL と restic）、CA は hashed CA の directory（`secrets/mysql-capath/`）。
   - **通信の検証（必須）**: `MYSQL_TLS_MODE=VERIFY_IDENTITY`。復元・復元の検証・切替え（`restore.sh`・`validate-restore.sh`・`restore-drill.sh`・`cutover.sh`・書込みの再開）では `TARGET_TLS_MODE=VERIFY_IDENTITY` も。script の既定（`VERIFY_CA`）のままにしない: RDS の認証局は AWS の全ての利用者で共通なので、認証局の検証だけでは、別の RDS instance への取違え・なりすましを見つけられない。`MYSQL_HOST`・`TARGET_HOST` は RDS の endpoint の名前で書く（IP では名前の検証に失敗する）。hashed CA の directory には `infra/rds-ca/global-bundle.pem` の証明書を1枚ずつ入れて `openssl rehash` する。
   - uploads: `UPLOADS_ROOT=/app/uploads`・`UPLOADS_POINTER=current`・`UPLOADS_STAGING_PARENT=/var/lib/ses-uploads-staging`（§1.6 の11 (d)。compose の bind 先と同じ値）。`UPLOADS_DIR` は書かない（廃止した。残っていると full・checkpoint・preflight が失敗する）。
@@ -728,7 +728,7 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 開く前の共通の事項:
 
 - **操作する人**: 開く・閉じる・設定を変える操作は、IdP が MFA を保証した OIDC の session でログインした有効な管理者 1 名が行う。NF07 の 2 件を開く・閉じる操作と NF07 の設定（値と理由の閲覧を含む）は、個人情報の管理者（`privacy-admin`）だけが行える。break-glass・bootstrap・local の form login の session では行えない。二人目の確認は無い。誰が・いつ・なぜ行ったかは履歴（追記専用）と監査に残り、全ての管理者へ通知する（管理者の role を新しく得た利用者も、全ての管理者へ通知する。§5.6）。
-- **scheduler を有効にしてから開く**: 条件の不成立・評価できない状態の継続による自動閉鎖、自動閉鎖の書込みの再試行、NF02 のカレンダーの期限の接近の通知、本人請求が閉じている間の未完了の請求の通知は、定期の評価（`FeatureEnablementConditionScheduler`）が行い、`APP_SCHEDULING_ENABLED=false` の間は動かない（§4）。最初の機能を開く前に `APP_SCHEDULING_ENABLED=true` の常態にしておく。
+- **scheduler を有効にしてから開く**: 条件の不成立・評価できない状態の継続による自動閉鎖、自動閉鎖の書込みの再試行、NF02 のカレンダーの期限の接近の通知は、定期の評価（`FeatureEnablementConditionScheduler`）が行い、`APP_SCHEDULING_ENABLED=false` の間は動かない（§4）。最初の機能を開く前に `APP_SCHEDULING_ENABLED=true` の常態にしておく。
 - **自動閉鎖の後は自動では開かない**: 条件の不成立、評価できない状態の継続、親の閉鎖、総スイッチで `AUTO_CLOSED` になった機能は、原因が解消しても自動では開かない。原因を直したうえで、管理者が画面でもう一度開く（理由の一覧は `feature-switches.md` §4.1）。例外は NF07 の副入口 3 件だけである（下の表の副入口の行）。
 
 **対象機能を開く前に整える基盤・DB の準備**（go-live の必須前提ではなく、該当する開放単位を開く前に行う）
@@ -736,12 +736,12 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 | 準備 | 対象の機能 | 行う人 | 何をする | 正本 | 状態 |
 |---|---|---|---|---|---|
 | NF07 の Journal instance と専用 Flyway job | `NF07_RETENTION` | DBA・SRE | 別 instance に `privacy_journal` を用意し（§3.6）、専用 job を実行して `PRIVACY_JOURNAL_*`（`nf07_journal_appender`。AWS の配備では `ses_journal_appender` だけを使い（`nf07_journal_appender` は作らない）、移行用の image の `journal accounts create --app-user=ses_journal_appender` で作る。`--app-user` が 15-hold-journal の secret の `username` と違えば、何も変えずに終了 code 2。§3.6）を task definition に入れて再起動する（評価器が `journal.*` を自動検査する） | §3.6、§1.0 | **未取得** |
-| NF07 の `privacy-admin` の有効な管理者 2 名以上（OIDC の方式は OIDC 管理者、LOCAL の方式はパスワードを持ち初回の設定を終えた管理者。ENT-AUTH-F1） | `NF07_RETENTION`・`NF07_DSAR` | 企業の責任者（対象者を決める）・管理者（画面で割り当てる）・DBA（SQL で確かめる） | bootstrap 完了後に日常の管理者を `privacy-admin` に割り当て、確認 SQL で 2 名以上を確かめる（評価器が `privacyAdmins.*` を自動検査する） | `feature-switches.md` §4.7.4 | **未取得** |
+| NF07 の `privacy-admin` の有効な管理者 2 名以上（OIDC の方式は OIDC 管理者、LOCAL の方式はパスワードを持ち初回の設定を終えた管理者。ENT-AUTH-F1） | `NF07_RETENTION` | 企業の責任者（対象者を決める）・管理者（画面で割り当てる）・DBA（SQL で確かめる） | bootstrap 完了後に日常の管理者を `privacy-admin` に割り当て、確認 SQL で 2 名以上を確かめる（評価器が `privacyAdmins.*` を自動検査する） | `feature-switches.md` §4.7.4 | **未取得** |
 | NF07 の trust 文書と KMS 鍵 | 副入口 `REL`・`REG` | 鍵の管理者・Security・SRE | KMS key（`ECC_NIST_EDWARDS25519`）と EFS 上の trust 文書を用意し、`PRIVACY_TRUST_KMS_ANCHOR_FILE`・`PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE` を設定して再起動する。鍵の使える人・退役した鍵の保管・EFS の書込みの経路と権限を決め、staging で実際の KMS の署名の検証、失効の反映の遅れ、EFS に届かない時に閉じるまでの時間を測る | §1.6 の 11、§4.6 | **未取得** |
 
 **NF07 の inventory の構造 coverage は閉じていない（事実。2026-11-28 の実測。扱いの決定は未取得）**: NF07 の data element catalog の値の正本 `privacy-retention-dsar/pii-inventory.md` は、この実測の時点で migration の 291 表のうち 90 表が未登録で、`source-coverage.md` には 101 表の mapping が無い（`tools/privacy-retention-dsar/inventory-coverage.ps1` が `BLOCKED_COVERAGE_INCOMPLETE`。値と表の一覧は `privacy-retention-dsar/coverage-evidence.md` の「2026-11-28 の再実行」）。未登録の表には NF07・NF02・NF03・NF05・NF06 の表が含まれる。system の開放の条件（評価器）はこの inventory を検査しないため、画面の上では不足があっても開ける。**`NF07_RETENTION`・`NF07_DSAR` を開く前に、不足を埋める（`privacy-retention-dsar/tasks.md` の 0.4）か、不足を企業の個人情報の責任者へ示して扱いを決める（未取得）**。
 
-**扱いの案（製品の提供元の提案（2026-11-29）。企業の確認は未取得）**: 製品の提供元が、go-live の後、`NF07_RETENTION`・`NF07_DSAR` を開く前に、90 表の登録と 101 件の mapping を repository の変更として行う（`privacy-retention-dsar/tasks.md` の 0.4）。列と code の照合で事実（どの表のどの列が個人情報か、どの経路で読むか）まで埋め、利用目的・保存期間等の値は空欄のまま企業の個人情報の責任者へ渡し、企業が値を決める。完了の条件は、`tools/privacy-retention-dsar/inventory-coverage.ps1` の構造の不足が 0 になること（policy unknown は除く。未登録の表と mapping の無い表に加え、列・entity・provider の不足と余分な行を含む）。**埋まるまで NF07 の 2 つの機能を開かない**（副入口は `NF07_RETENTION` が開いていることが前提のため、同じく使わない）。go-live の前提にはしない（配備の直後は全ての機能が `CLOSED`）。
+**扱いの案（製品の提供元の提案（2026-11-29）。企業の確認は未取得）**: 製品の提供元が、go-live の後、`NF07_RETENTION` を開く前に、90 表の登録と 101 件の mapping を repository の変更として行う（`privacy-retention-dsar/tasks.md` の 0.4）。列と code の照合で事実（どの表のどの列が個人情報か、どの経路で読むか）まで埋め、利用目的・保存期間等の値は空欄のまま企業の個人情報の責任者へ渡し、企業が値を決める。完了の条件は、`tools/privacy-retention-dsar/inventory-coverage.ps1` の構造の不足が 0 になること（policy unknown は除く。未登録の表と mapping の無い表に加え、列・entity・provider の不足と余分な行を含む）。**埋まるまで NF07 の機能（保持・保全）を開かない**（副入口は `NF07_RETENTION` が開いていることが前提のため、同じく使わない）。go-live の前提にはしない（配備の直後は全ての機能が `CLOSED`）。
 
 **機能ごとの、system が自動で検査する条件と、企業が開く前に確かめること**（「企業が確かめること」は system が検査しない。結果の記録は企業の手順に従う。どれも**未取得**）
 
@@ -758,7 +758,6 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 | ├ 副入口 `HOLD_START`（hold の開始） | Journal の appender の権限・到達性、配備の設定 `privacy.hold.allowed-target-types`・`privacy.clock.max-skew` | 保全の対象の種類と時計の許容ずれの値。§4.4 の末尾 (1)〜(9) の残余。**解除（`REL`）の準備（trust 文書）が整うまで、始めた hold は解除できない**。<br>**副入口 3 件（`HOLD_START`・`REL`・`REG`）の回復の規則**: 副入口は開く・閉じる操作の単位ではなく、DB の開放状態を持たない。技術の条件（`HOLD_START` は Journal と上の設定、`REL`・`REG` は trust 文書の鮮度・`ACTIVE` の anchor・verifier）が戻れば、管理者の操作なしに自動で使えるようになる（「自動では開かない」の例外）。trust の構造的な不足は、直した後に再起動が要る（§4.6） | §4.4・§4.5、`feature-switches.md` §4.7.2、`feature-enablement-console/requirements.md` §2 の D-10 |
 | ├ 副入口 `REL`（hold の解除） | EFS 上の有効な trust 文書（発行者と承認者の anchor が異なる authority・主体・鍵で `ACTIVE`）、prod の verifier | 解除の発行者・承認者（KMS の鍵を持つ 2 名。要求者・開始者とは別の人）を決める | §4.5・§4.6、`feature-switches.md` §4.7.5 |
 | └ 副入口 `REG`（保存期間の規則の登録・有効化） | EFS 上の有効な trust 文書（規則の発行者の anchor が `ACTIVE`）、prod の verifier | 保存期間の規則の値（下の表）。登録する人と有効にする人を分ける（system が拒む） | `feature-switches.md` §4.7.5、§4.6 |
-| `NF07_DSAR`<br>（行為者 `privacy-admin`。再起動不要） | 画面の設定 3 つ（回答の日数・開示する資料の保存期間・本人確認の手順書の名称と版）、登録済みの読取り provider が 1 件以上、`privacy-admin` 2 名以上、group の形 | 本人確認の手順書そのもの。§4.4 の (8) D14 開示 package を hold で止めないこと・(9) D15 uploads の旧版に届かないこと。WORK_REPORT・RECEIPT の交付の区分。承認者は、承認の前に、開示する資料の全内容を取得できる。その内容の扱い（持ち出さない等）を決めること。redaction の規則を決めてから使うこと | `feature-switches.md` §4.7.2、`privacy-retention-dsar/production-bridge-phased-plan.md` §1、§4.4 |
 | `NF10`<br>（再起動不要） | 助言だけ（開くのを止めない）: `APP_SCHEDULING_ENABLED=true`（定期の配布に要る） | 確定版の配布の相手、「12回」連続失敗の数え方と 30 分 lease に対する所要時間、`RETRY_EXHAUSTED_DISABLED` の連絡先と対応、alert rule と NTP・時刻差の閾値、tenant の timezone を変える時の手順、排水・検出 SQL・復旧の手順 | `scheduled-management-reporting/scheduler-claim-fence-plan.md` §10・§11・§14・§15、`feature-switches.md` §4.5 |
 | NF08 外部送信<br>（**目録外・常時 OFF**） | `AI_EXTERNAL_SEND_ENABLED` は設定禁止（`true` は起動拒否） | 初回リリース後も B2c-2 着手前の利用者承認（**未取得**）→ B2c-2 実装・独立 Review → S-1〜S-9 と NF07-REG（`AI_EXTERNAL_PROVIDER_COPY` の `APPROVED_ACTIVE`）が全て揃うまで開放しない（NF08 の署名は本節の廃止の対象ではない） | `ai-management-copilot/external-send-approval-gate.md` §7.4・§8 |
 
@@ -766,9 +765,6 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 
 | 値 | 入れる場所 | 形・範囲 | 決める前に | 変えた時に起きること |
 |---|---|---|---|---|
-| 本人からの請求への回答の日数（`nf07.dsar.due-days`） | 同上（個人情報の管理者だけ。値と理由も本人たちだけに見える） | 1〜366 日 | 法令の期限、社内の手順の所要 | 新しく受け付ける請求から効く。期限日が決まった請求の期限日は変わらない |
-| 開示する資料を保存する期間（`nf07.dsar.package-max-age`） | 同上 | 1 時間〜366 日（日数か時間数） | 交付に要る日数、要らなくなった資料を持ち続けないこと | 新しく作る資料から効く |
-| 本人確認の手順書の名称と版（`nf07.dsar.identity-rule-ref`） | 同上 | 4〜64 文字の 1 行。仮の名前（未定・TBD 等）・見えない文字・異体字の選択は使えない。個人名を書かない | 手順書そのものを作り、版を付ける | 本人確認を済ませて終わっていない請求は、確かめた時と同じ名称と版の間だけ進められる。変えると終了の記録と受付け直しが要る（未設定に戻して入れ直しても同じ） |
 | 保存期間の規則（保持期間・起算・処分の方式） | 保存期間の規則の登録・有効化（副入口 `REG`。KMS で署名した envelope。登録する人と有効にする人は別） | 規則ごと | 法令・規程、データの種類ごとの根拠 | 有効にすると前の規則を置き換える。規則の無いデータは処分しない |
 | 文書の保存年数・処分の方針（`RESUME_INGESTION`・`IMPORT`・資格の証憑ほか） | 文書種別の設定と廃棄の申請・承認（文書の管理） | 文書種別ごと | 法令・規程 | 初回配備は副本の調整を止めてある（§4.3） |
 | 二者確認の comment 2列の保存期間と見せる範囲、二者確認の受入れ | 画面に入れる欄は無い（企業の規程に書く。§8） | — | 人事・個人情報の担当 | — |
@@ -956,7 +952,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V221（versioned 216件。SQL 215件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V222（versioned 217件。SQL 216件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -975,9 +971,9 @@ SELECT COUNT(*) FROM flyway_schema_history WHERE type = 'BASELINE';             
 SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;                     -- '1'
 -- 最新version（本releaseのLATEST）
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
- ORDER BY installed_rank DESC LIMIT 1;                                                         -- '221'
+ ORDER BY installed_rank DESC LIMIT 1;                                                         -- '222'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 216
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 217
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
@@ -1010,7 +1006,7 @@ SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.
 SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g ON g.id = u.group_id
  WHERE g.group_key = 'privacy-admin';                                                        -- 0（割当は監査・通知付きの画面操作だけで行う）
 SELECT menu_key, sort_order FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar') ORDER BY sort_order;
--- privacy-retention 260 / privacy-dsar 261
+-- privacy-retention 260（privacy-dsar は V222 で消える。本人請求（DSAR）は撤去した）
 -- NF07 F1（V190）: 表は8件作られ、catalog（m_pii_data_element、V196 の seed）以外に行は1件も無い（法的な値はseedしない）
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN
  ('m_pii_data_element', 'm_retention_policy', 't_legal_hold', 't_privacy_projection_state', 't_privacy_request',
@@ -1180,7 +1176,7 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
   - `-D` は `-Duser.timezone` 以外を全て FAIL にする（設定は環境変数で渡す）。`-Dfile.encoding` 等の正当な JVM の設定が必要になったら、validator の許可を変える（変更は復審を経る）。
   - validator を変えたときは、`infra/ecs/offline/test-validate-task-definition.ps1` で規則ごとの正例・負例を pwsh と Windows PowerShell 5.1 の両方で流し、`0 mismatched` を確かめる（AWS・Docker 不要。CI では動かない）。
 - 起動時schema guard: DBの `flyway_schema_history` とartifactのmigrationを照合し、一致しなければTomcatのport・schedulerを開始する前に起動を中止する。移行用の image の変更が途中で終わった印（履歴表の comment の `SES_MIGRATOR|…|APPLYING|…`）がある時も、行が一致していても起動を中止する（最初の migration の途中の強制終了では行が変わらないため。全て適用済みの印 `APPLIED` では止めない。印の読取りの失敗では今までどおり行だけで決める）。専用の Flyway job（Maven）も、同じ印があれば始めない（業務の DB は DDL 凍結の callback、Journal は `UnfinishedDatabaseChangeFlywayCallback`。`migrate` と `repair` の両方。印を読めない時も始めない）。対処は `ops/migrator/README.md` の 6 章（まず `verify`）。
-  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V221 と一致しています`
+  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V222 と一致しています`
   - 失敗: ERROR log `[schema guard] DBのschemaがartifactと一致しないため起動を中止します。...`（未適用・失敗行・artifactに無いmigration・最新versionの不一致・一度も適用されていないRepeatableを列挙する）。jobの結果（§3.4）とartifactのSHA（§1.4）を確認する。
   - guardはplaceholderを置換しないため、アプリへ初期管理者hashを渡す必要は無い。placeholderを含むRepeatable（初期管理者）は「同じscriptの成功適用が履歴にある」ことだけを確認する。jobが `db/migration-prod` を落として実行された（`-Dflyway.locations` 等の上書き）場合は、prodのRepeatableが一度も適用されていないとして起動を止める。
 - `/actuator/health/readiness` がUPであることを確認する。UPであれば §1.0 の18 の鍵検査も通っている（検査に失敗した起動はUPにならずに停止する）。
@@ -1190,7 +1186,7 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
   - **人の確認を条件にしない**: scheduler を有効にしても、閉じている機能の job は動かない（各 scheduler の先頭で開閉を確かめ、閉なら何もしない。`feature-switches.md` §2）。各機能を開く前の準備は §1.7 B にある。V197 の副本の方針も前提にしない（下）。
   - **順序: scheduler を有効にしてから、最初の開放単位を開く**（§1.7 B の冒頭・§5.5.1）。scheduler を止めたまま開くと、条件が外れた時の定期の評価による自動閉鎖と、自動閉鎖の書込みの再試行が働かない。
   - 上の条件は製品の提供元が手順から整理したもので、SRE の確認は**未取得**（§1.7 A の SRE の前提と合わせて確かめる）。
-  - scheduler は file 清掃・契約更新・freee・消込等の中核 job に加え、**機能の開放の定期評価・自動閉鎖の書込みの再試行・日の始まりの評価・NF02 のカレンダーの期限の接近の通知・本人請求が閉じている間の未完了請求の通知（`FeatureEnablementConditionScheduler`）とも共用**である（`APP_SCHEDULING_ENABLED=false` の間はこれらも止まる。`feature-switches.md` §4.1）。したがって通常運用では必ず有効にする。
+  - scheduler は file 清掃・契約更新・freee・消込等の中核 job に加え、**機能の開放の定期評価・自動閉鎖の書込みの再試行・日の始まりの評価・NF02 のカレンダーの期限の接近の通知（`FeatureEnablementConditionScheduler`）とも共用**である（`APP_SCHEDULING_ENABLED=false` の間はこれらも止まる。`feature-switches.md` §4.1）。したがって通常運用では必ず有効にする。
   - 履歴取込の清掃（02:00）は、文書台帳の副本を廃棄候補にする。ただし処分には管理者の承認と執行が要り、初回配備は `RESUME_LEDGER_COPY_ALIGNMENT_ENABLED=false` で止めるため、副本の方針（V197）は scheduler の有効化の前提にしない（方針を決めるまでは `RESUME_INGESTION` の副本の廃棄申請を承認しない。§4.3）。
 - **機能の開放**: task definition に機能別のスイッチ環境変数は置かない（置くと起動も照合も失敗する。配置するのは `FEATURE_ENABLEMENT_ALLOWED=true` だけ）。全 13 件の開放単位は `CLOSED` のまま起動し、§5.5 で bootstrap を終えた後に画面 `/feature-enablement` で 1 件ずつ開く（§5.5.1・`feature-switches.md` §3）。
 
@@ -1303,7 +1299,7 @@ hold 機構（`t_privacy_projection_state` に行がある tenant）を一度も
 | D8 | 同 nonce | 接続しない（個人情報を含まない） | — |
 | D9 | `ExternalApiReadSnapshotPurgeService` | 回の初めに1回（全 tenant） | その回を消さない |
 | D10 | `FileCleanupService.cleanupOrphanFiles`（両 scheduler） | `PrivacyHoldFileReferenceProvider` が hold の対象の保存名を参照に足す | gate が UNAVAILABLE・catalog に行の無い element・保存先が表の列なのに解決できない element の場合は例外で清掃のその回を中止（1件も消さない）。実体が外部 service 側にある element は清掃を止めない（下の「外部にある実体」） |
-| D14 | DSAR の開示 package の削除（`PrivacyExportPackagePurgeScheduler` 毎時 :15、交付の記録、期限切れ草案の作り直し。NF07-A2b） | 接続しない（対象外。下の「D14」） | — |
+| D14 | 撤去した DSAR の開示 package の削除（`PrivacyExportPackagePurgeScheduler` 毎時 :15。DSAR の画面と流れは撤去し、撤去の前に作られた package を期限の後に消す経路だけが残る） | 接続しない（対象外。下の「D14」） | — |
 | D15 | uploads の旧版 directory（`v<n>`）と切替えの残り（`.stage-*`・`.<pointer>.switch-*`）の削除（人手。RB-W） | 接続しない（app の経路ではない。下の「D15」の手順で守る） | — |
 | D16 | backup の書込み静止の信号表の保存期間の削除（`BackupQuiesceResponder` が1日1回、有効な要求が無い時に `JdbcBackupQuiesceSignalRepository.purgeRequests`・`purgeInstances` で物理削除する。30日。U-12。RB-QUIESCE） | 接続しない（対象外。下の「D16」） | — |
 | D17 | **廃止**（ENT-FE-C4）。機能の開放の終わった署名の氏名・元の file 名・文書の消去（`FeatureSignOffPurgeScheduler`）。署名の表ごと撤去した（V211） | — | — |
@@ -1349,34 +1345,28 @@ held な本人・element の実体は、論理削除・却下・link の削除�
 | `LoginProtectionCleanupScheduler`（毎日 04:20 JST） | `t_login_throttle` の使われていない行と、保存期間（`ACCOUNT_RECORD_RETENTION_DAYS`、既定 400 日、90〜3650）を過ぎた `t_login_known_source`・終わった `t_user_activation`・`t_account_security_event` の物理削除（1000 行ずつ）。期限を過ぎた設定コードを終わらせる（有効なコードの行は消さない） | 対象外。節流と知っている送信元の行は鍵付きの hash・回数・日時だけで、本人の記録ではない。設定コードの行は HMAC と日時だけ。口座の安全の出来事（誰が・いつ・何を・なぜ）と設定コードの発行・使用・取消しは、同じ内容が必須の監査（`t_audit_log` の `ACCOUNT_*`。名前の変更は `ACCOUNT_USERNAME_CHANGED`）に残り、冷却の判定に使うのは24時間だけ。名前の変更の行は「最近のログイン」（90日）で前の人の記録を見せない境目にも使うため、保存期間の下限は90日。業務 record ではなく catalog に element が無い。保存期間は企業が決める（**Privacy Owner の確認は未取得**。ENT-AUTH-E2） |
 | `db/migration-prod/R__remove_v2_sample_data.sql` | V2 の見本行 | 対象外（初回・FRESH の状態でだけ動き、hold の対象のデータが存在する前） |
 
-**D14: DSAR の開示 package の削除（NF07-A2b。gate に接続しない＝対象外）**
+**D14: 撤去した DSAR の開示 package の削除（NF07-A2b。gate に接続しない＝対象外）**
+
+本人請求（DSAR）の画面と流れ（受付・検索・草案・承認・交付記録）は撤去した。撤去の前に作られた package は本人の情報の副本のため、期限の後に消す経路（`PrivacyExportPackagePurger`）だけを残す。新しい package は作られない。
 
 | 経路 | 消すもの | 起動 |
 |---|---|---|
-| `PrivacyExportPackagePurgeScheduler` → `PrivacyExportPackageService.purgeDue` | `purge_after`（`privacy.dsar.package-max-age`）を過ぎた package と、終了状態（CONFIRMED・BLOCKED・CANCELLED 等）の case に残った package の実体（`FileStorageService.delete`。package の行は消さず PURGED にする） | 自動（毎時 :15。`NF07_DSAR` が閉でも止めない） |
-| `PrivacyExportPackageService.recordDelivery` | 交付を記録した package の実体（同じ tx の最後。消せなければ交付記録ごと巻き戻す） | privacy-admin の手動 |
-| `PrivacyExportPackageService.preview`（作り直し） | 期限切れの草案の実体（作り直しの前に行を PURGED にし、実体は CAS・記録・監査の後に消す） | privacy-admin の手動 |
-| `FileStorageServiceImpl.store`（草案の保存の scan 失敗） | server 生成の種別（`PRIVACY_EXPORT`）は再scanの対象にせず、quarantine の実体を消して拒否を書いた metadata を論理削除する（review P2-1 (a)） | 同一要求内（D12 と同じ種類） |
-| 同 `preview` の記録の失敗時 | 保存した後に package の行を書けなかった実体（best-effort で消す） | 同一要求内（D12 と同じ種類） |
-| `PrivacyExportPackageService.purgeDue` の孤児の削除 | PURGED でない package の行を持たない `PRIVACY_EXPORT` の file と metadata（上の2行で消し損ねたもの。`created_at` を書いた application の時計で1時間の猶予の後。境界は application が同じ時計から計算して SQL へ渡し、DB の時計とは比べないため、JVM と DB の時刻帯が違っても猶予はずれない。review P2-1 (c)・HYG-FINAL P3-A） | 自動（毎時 :15 の同じ回） |
+| `PrivacyExportPackagePurgeScheduler` → `PrivacyExportPackagePurger.purgeDue` | `purge_after`（撤去の前の設定 `nf07.dsar.package-max-age` で決まった期限）を過ぎた package と、終了状態（CONFIRMED・BLOCKED・CANCELLED 等）の case に残った package の実体（`FileStorageService.delete`。package の行は消さず PURGED にする） | 自動（毎時 :15。機能スイッチでは止めない） |
+| `PrivacyExportPackagePurger.purgeDue` の孤児の削除 | PURGED でない package の行を持たない `PRIVACY_EXPORT` の file と metadata（撤去の前に消し損ねたもの。`created_at` を書いた application の時計で1時間の猶予の後。境界は application が同じ時計から計算して SQL へ渡し、DB の時計とは比べないため、JVM と DB の時刻帯が違っても猶予はずれない。review P2-1 (c)・HYG-FINAL P3-A） | 自動（毎時 :15 の同じ回） |
 
 汎用の file 経路（`GET /api/files/{name}`・`POST /api/files/{name}/rescan`）は、package の行（PURGED を含む。tenant に関係なく）と、照会者の tenant の `PRIVACY_EXPORT` の metadata（論理削除済みを含む）のどちらかに当たる保存名を role に関係なく拒否する（review P2-1 (b)）。metadata を照会者の tenant に絞るのは一意索引 `uk_file_security_stored_name (tenant_id, stored_name)` を使い全表走査を避けるため（HYG-FINAL P3-D。DDL なし）で、他 tenant の metadata だけを持つ名前は、次の保存層の `load`・`rescan` が照会者の tenant の metadata を要して拒否する。保存層でも汎用の `load`・`rescan` は `PRIVACY_EXPORT` を開かず、package 専用の `loadServerGenerated` だけが読む（review P3-8）。
 
-- **交付の記録の前提（HYG-FINAL P3-B）**: 交付の記録（`POST /api/privacy/dsar/{id}/delivery`）は、承認した package を専用ダウンロードで取得した印（`DSAR-DOWNLOAD:`）を要し、無ければ 409 `error.privacy.dsarDeliveryNotDownloaded`。画面は取得の前に「交付を記録」を出さない。取得しないまま期限切れ・PURGED になった承認 package は交付を記録できないため、作り直す（外れた承認は `DSAR-SUPERSEDED:` に残る）。交付記録の hash を、system から実際に取り出した内容に結び付けるため。
-- **承認者による草案の確認の hash（HYG-FINAL P3-C）**: `GET /api/privacy/dsar/{id}/approve/preview` は内容 hash を `X-Content-Sha256` header で受け取り、URL の query には置かない（ALB・proxy の access log は query を残し、header は残さない）。URL に残るのは request ID と package ID だけ。
-- **`PRIVACY_EXPORT` が INFECTED と判定されたとき（HYG-FINAL P3-F）**: 開示 package は server が業務 DB・file から読んだ値で生成する JSON で、利用者の upload ではない。INFECTED は、F2 provider が読んだ元の記録（業務表の値・添付の実体）に既知の signature と一致する文字列が入っていることを意味する。保存の失敗時に実体は quarantine にも残さず、拒否の結果（`scan_status`・`rejection_reason`・`scanner_version`・`scanned_at`）を書いた metadata の行が論理削除で残るだけなので、**調査は quarantine ではなく元の記録に対して行う**: (1) 論理削除済みの metadata の行で判定の時刻・理由・scanner の版を確かめる、(2) その case の本人と範囲から、元の業務表の行と添付を特定し、元の file の scan の状態（`t_file_security_metadata`）を確かめる、(3) 混入した値の除去・訂正は業務の手順で行い、system 側は草案を作り直すだけ（server 生成の種別は再scanの対象にしない）、(4) 誤検知なら scanner の定義の更新の後に作り直す。調査のために package の内容を system の外へ取り出さない。
-- **手動対応の完了と hold（HYG-FINAL P3-F の残り、RB-NF07-HOLD）**: 開示以外の請求の手動対応の完了（`POST /api/privacy/dsar/{id}/resolution`）は、本人が HELD で結果が削除（DELETED）・利用停止（RESTRICTED）でも記録を止めない（system は処分しない）。記録の前は区画と確認の文で、記録の後は応答の `holdConflict`（と `holdState`）と画面の警告 toast で知らせる。警告が出たら、system の外で行った削除・利用停止が hold で保全すべき記録（D1〜D11 が守る原本）に及んでいないかを privacy-admin が確かめ、及んでいれば個人情報の責任者へ報告する。応答の `holdState` が `UNKNOWN` のとき（gate を読めなかった）は、画面が成功ではなく警告の toast を出す（RB-NF07-HOLD review P3-5）ので、区画を開き直して hold の状態を確かめる。
 
 判断の理由:
 
 1. **package は交付用の副本で、原本は別に保存されている。** package は F2 provider が業務表・file から読んだ値を草案として書き出したものである。読んだ元の行・実体は残り、hold は原本の側で D1〜D11 が守る。package を消しても、hold が保全する原本は1件も減らない。
 2. **package 自体は hold の対象（subject / data element）ではない。** hold は catalog（`m_pii_data_element`）の data element と、F2 provider が本人に帰属させる行・実体に効く。package の表（`t_privacy_export_package`）は catalog に無く、F2 provider も解決しない（NF07 自身の作業データ。pii-inventory §6 に除外として記す）。ただし「catalog に無い」は現在の模型の結果で、D4 の「原本と副本は別 element」の考え方では副本も別 element になり得るため、実質の根拠は 1・3・4 である。package の実体の metadata（`t_file_security_metadata`）は catalog の `FILE_SECURITY_METADATA` に当たり、削除で論理削除される（その owner は privacy-admin で本人ではない）。gate に接続すると、hold を使った tenant では分類が UNCLASSIFIED（fail-closed）になり、その tenant の package を1件も消せなくなる。
-3. **接続すると期限超過の保持になる。** 企業が決める最長保存期間（画面の設定 `nf07.dsar.package-max-age`）と「交付記録と同時に PURGED」（plan §3.5）を超えて PII の副本が残り、plan の I-9（期限超過の保持を避ける）に反する。plan の I-4 は「NF07 自身が作った一時 package を交付記録・期限・case の終了で消すこと」を業務データの削除 writer の禁止の対象外とするだけで、hold との関係は決めていない（hold との関係は本節の 1〜4 で決める）。
+3. **接続すると期限超過の保持になる。** 撤去の前に企業が決めた最長保存期間（画面の設定 `nf07.dsar.package-max-age`。package ごとの `purge_after` に残る）と「交付記録と同時に PURGED」（plan §3.5）を超えて PII の副本が残り、plan の I-9（期限超過の保持を避ける）に反する。plan の I-4 は「NF07 自身が作った一時 package を交付記録・期限・case の終了で消すこと」を業務データの削除 writer の禁止の対象外とするだけで、hold との関係は決めていない（hold との関係は本節の 1〜4 で決める）。
 4. **交付の証跡は残る。** package の行（内容 hash・作成者・承認者・承認日時・削除日時）と request の交付記録（方法・証跡の参照・承認した package の id と hash）は消さない。取得の印（`DSAR-DOWNLOAD:`）と、期限切れの作り直しで外れた承認（`DSAR-SUPERSEDED:`）も `t_privacy_action` に残る。何を・いつ・誰の承認で交付したかは hash で照合できる。
 
-`PrivacyExportPackageServiceTest#本人がhold中でも開示packageの削除はgateを見ずに期限で消す` が、本人の SUBJECT hold（gate の `inspect` が HELD を返す）があっても、交付記録・作り直し・期限超過の3経路の削除が gate を照会しないことを固定する。
+`PrivacyExportPackagePurgerTest` が、期限を過ぎた package を gate を照会せずに消し、監査に記録することを固定する。
 
-- **drain 中の遅れ**: 削除の scheduler は毎時だが、`APP_SCHEDULING_ENABLED=false`（drain・全停止）の間は動かない。終了した case・期限を過ぎた package の実体はその間残る（取得・交付記録は状態の確認で拒否される）。再開後の最初の回で消える。
+- **drain 中の遅れ**: 削除の scheduler は毎時だが、`APP_SCHEDULING_ENABLED=false`（drain・全停止）の間は動かない。終了した case・期限を過ぎた package の実体はその間残る（取得の経路は DSAR ごと撤去したため無い）。再開後の最初の回で消える。
 
 **D15: uploads の旧版 directory と切替えの残りの削除（RB-W。人手。gate に接続しない＝手順で守る）**
 
@@ -1841,12 +1831,8 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
 **個人情報（NF07）**
 
 - 個人情報の管理者（`privacy-admin`）は 2 名以上が開く条件で、3 名を推奨する。NF07 が開いている間は、2 名を割る変更（権限の解除・停止・削除・退社の完了・要員の削除）を system が拒む。先に後任を加える。
-- **本人確認の手順書の名称を変える時**: 本人確認を済ませて終わっていない請求は、確かめた時と同じ名称と版の間だけ進められる。変えると（未設定に戻して入れ直す場合も）409 になり、終了の記録と受付け直しが要る。進行中の請求が無い時に変える。
-- **app を 2 つ以上で動かす間**: 手順書の名称を変えた後の数秒、別の process が前の名称で本人確認を記録することがある。その請求は後の段階で 409 になる（安全側）。手順書は、本人確認を行っていない時間に変える。
-- 名称は NFC にそろえて保存する。互換漢字（例: 塚の `U+FA10`）で入れると統合漢字で保存・表示され、字形が変わることがある。異体字の選択・見えない文字は使えない。
-- 本人請求を閉じていても、受け付けた請求の期限は進み続ける。毎日の通知（個人情報の管理者宛て）を見る人を決めておく。
 - 保全（hold）を始められても、解除には KMS の鍵と trust 文書（§4.6）が要る。trust 文書の更新が止まると、鮮度の上限で解除と規則の登録が閉じる（hold の効力と処分の停止は続く）。更新の担当と周期を決めておく。
-- 保存期間の規則・保全・開示の中の二人の確認（解除の発行者と承認者、規則の登録者と有効化者、開示する資料の作成者と承認者）は、機能の開閉と違い 1 名にできない。休暇・退職の時の代わりの人を決めておく。
+- 保存期間の規則・保全の中の二人の確認（解除の発行者と承認者、規則の登録者と有効化者）は、機能の開閉と違い 1 名にできない。休暇・退職の時の代わりの人を決めておく。
 
 **NF01 の二者確認**
 

@@ -20,11 +20,9 @@ import com.ses.featureenablement.service.FeatureEnablementActor;
 import com.ses.featureenablement.service.FeatureEnablementActors;
 import com.ses.featureenablement.service.FeatureEnablementOpenResult;
 import com.ses.featureenablement.service.FeatureEnablementService;
-import com.ses.featureenablement.service.FeatureEnablementSettingChangeService;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
 import com.ses.mapper.SysUserMapper;
-import com.ses.privacy.production.dsar.PrivacyDsarDecisions;
 import com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.security.AdministratorContinuityGuard;
@@ -68,13 +66,11 @@ import static org.mockito.Mockito.when;
 
 /**
  * NF07 の開閉の通し（FE-C05・ENT-FE-C3。feature-enablement-console design §8.5・§14）: {@code prod} の profile の試験の構成で、署名を1件も
- * 登録せずに、privacy-admin の管理者1名が画面の設定（請求への回答の日数・開示する資料を保存する期間・本人確認の手順書の名称と版）を入れ、
- * 保持・保全（{@code NF07_RETENTION}）と本人請求（{@code NF07_DSAR}）を開き、以下を一続きに確かめる。
+ * 登録せずに、privacy-admin の管理者1名が保持・保全（{@code NF07_RETENTION}）を開き、以下を一続きに確かめる（本人請求（DSAR）は撤去した）。
  *
  * <ul>
  *   <li>開いた直後に実効値（{@code FeatureSwitches}）も OPEN になる（決定の期間の実行時条件が残っていない）。</li>
- *   <li>設定が無い・DB を直接変えて使えない値になった時は開けず、開いていれば定期の評価で本人請求だけが閉じる。</li>
- *   <li>閉じて開き直しても手順書の名称は変わらない。</li>
+ *   <li>期日が過ぎても閉じない（署名の期間を持たない）。</li>
  *   <li>技術の条件（Journal・privacy-admin 2名以上・group 外の許可行）は1つも外れていない。</li>
  *   <li>{@code AdministratorContinuityGuard} が、開いている間に {@code privacy-admin} を 2 名未満にする解除を拒否する。</li>
  * </ul>
@@ -87,7 +83,7 @@ import static org.mockito.Mockito.when;
  *       （H2 で起動し、Journal と ClamAV を持たないため。管理者の条件の検査の結果は試験が与える）。</li>
  *   <li>import した {@code application-test.yml} は {@code application-prod.yml} より優先され、OIDC を無効・local login を有効にする
  *       （認証の経路は本試験の対象外。prod の認証の経路は {@code FeatureEnablementProductionSessionIntegrationTest} が確かめる）。</li>
- *   <li>NF07 の旧い開閉の設定（{@code privacy.retention.enabled}・{@code privacy.dsar.enabled}）は与えない: DB の源では読まず、
+ *   <li>NF07 の旧い開閉の設定（{@code privacy.retention.enabled}）は与えない: DB の源では読まず、
  *       本番の配備の設定に有れば起動を中止する値のため（import した設定の値は開閉に効かない）。</li>
  * </ul>
  */
@@ -130,7 +126,6 @@ class FeatureEnablementNf07DemoH2Test {
 
     private static final String TENANT = FeatureEnablementH2Fixture.TENANT;
     private static final String ISSUER = "https://idp.invalid/fe-nf07-demo";
-    private static final String RULE = "本人確認手順書 第3版";
     private static final Path UPLOAD_DIR = createTempUploadDir();
 
     @DynamicPropertySource
@@ -153,10 +148,6 @@ class FeatureEnablementNf07DemoH2Test {
 
     @Autowired
     private org.springframework.context.ApplicationContext context;
-    @Autowired
-    private FeatureEnablementSettingChangeService settings;
-    @Autowired
-    private PrivacyDsarDecisions dsarDecisions;
     @Autowired
     private FeatureEnablementService service;
     @Autowired
@@ -254,7 +245,7 @@ class FeatureEnablementNf07DemoH2Test {
     }
 
     @Test
-    void prod構成で1名が設定を入れてNF07の2件を開き閉じ継続性guardを確かめる() {
+    void prod構成で1名がNF07の保持と保全を開き閉じ継続性guardを確かめる() {
         // 0. NF07 が閉じている間は、privacy-admin 1 名の解除を継続性 guard が止めない（戻してから本編へ進む）
         Authentication secondAuth = authentication(second);
         SecurityContextHolder.getContext().setAuthentication(secondAuth);
@@ -262,51 +253,18 @@ class FeatureEnablementNf07DemoH2Test {
         permissionGroupManagementService.replaceAssignments(first.userId(), Set.of(privacyAdminGroupId), secondAuth);
         SecurityContextHolder.getContext().setAuthentication(authentication(first));
 
-        // 1. 保持・保全は開き、開いた直後に実効値も OPEN になる。本人請求は設定が無い間は開けない
+        // 1. 保持・保全は開き、開いた直後に実効値も OPEN になる
         open(Feature.NF07_RETENTION);
         assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("OPEN");
         assertThat(switches.isEnabled(Feature.NF07_RETENTION)).isTrue();
-        assertThat(codes(Feature.NF07_DSAR)).containsExactlyInAnyOrder("dsar.dueDaysUnset", "dsar.packageMaxAgeUnset",
-                "dsar.identityRuleUnset");
 
-        // 2. 管理者1名が画面の設定を入れると、その1名が開ける
-        settings.change(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30", -1, "社内の手順に合わせるため", true, first);
-        settings.change(FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, "30", -1, "社内の手順に合わせるため", true, first);
-        assertThat(codes(Feature.NF07_DSAR)).containsExactly("dsar.identityRuleUnset");
-        settings.change(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, RULE, -1, "社内の手順に合わせるため", true, first);
-        assertThat(codes(Feature.NF07_DSAR)).isEmpty();
-        open(Feature.NF07_DSAR);
-        assertThat(switches.isEnabled(Feature.NF07_DSAR)).isTrue();
-        assertThat(dsarDecisions.evaluate().identityRuleRef()).isEqualTo(RULE);
-        assertThat(dsarDecisions.evaluate().dueDays()).isEqualTo(30);
-
-        // 3. 閉じて開き直しても、進行中の請求が照合する手順書の名称は変わらない
-        service.close(Feature.NF07_DSAR, fixture.stateVersion(Feature.NF07_DSAR), "MANUAL_VERIFICATION", null, second);
-        FeatureEnablementH2Fixture.runAfterCommit();
-        holder.reload();
-        assertThat(switches.isEnabled(Feature.NF07_DSAR)).isFalse();
-        assertThat(dsarDecisions.evaluate().identityRuleRef()).isEqualTo(RULE);
-        open(Feature.NF07_DSAR);
-        assertThat(dsarDecisions.evaluate().identityRuleRef()).isEqualTo(RULE);
-
-        // 4. 期日が過ぎても閉じない（署名の期間を持たない）。設定が使えない値になれば、定期の評価で本人請求だけが閉じる
+        // 2. 期日が過ぎても閉じない（署名の期間を持たない）
         clock.advance(Duration.ofDays(400));
         evaluation.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
         holder.reload();
         assertThat(switches.isEnabled(Feature.NF07_RETENTION)).isTrue();
-        assertThat(switches.isEnabled(Feature.NF07_DSAR)).isTrue();
-        jdbc.update("UPDATE t_feature_enablement_setting SET setting_value = '手順書 TBD' WHERE setting_key = ?",
-                FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE);
-        evaluation.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
-        holder.reload();
-        assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("AUTO_CLOSED");
-        assertThat(fixture.closedReason(Feature.NF07_DSAR)).isEqualTo("dsar.identityRuleUnset");
-        assertThat(fixture.state(Feature.NF07_RETENTION)).as("保持・保全は開いたまま").isEqualTo("OPEN");
-        jdbc.update("UPDATE t_feature_enablement_setting SET setting_value = ? WHERE setting_key = ?", RULE,
-                FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE);
-        open(Feature.NF07_DSAR);
 
-        // 5. 技術の条件は外れていない: Journal を使えなければ保持・保全だけが閉じる
+        // 3. 技術の条件は外れていない: Journal を使えなければ保持・保全が閉じる
         PrivacyJournalStartupVerifier.Result unavailable = new PrivacyJournalStartupVerifier.Result(
                 PrivacyJournalStartupVerifier.Availability.UNAVAILABLE, List.of("privilege.missing:pj_head.INSERT"));
         when(journalVerifier.reverify()).thenReturn(unavailable);
@@ -314,7 +272,6 @@ class FeatureEnablementNf07DemoH2Test {
         evaluation.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
         holder.reload();
         assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("AUTO_CLOSED");
-        assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("OPEN");
         assertThat(codes(Feature.NF07_RETENTION)).containsExactly("journal.privilege.missing:pj_head.INSERT");
         PrivacyJournalStartupVerifier.Result available = new PrivacyJournalStartupVerifier.Result(
                 PrivacyJournalStartupVerifier.Availability.AVAILABLE, List.of());
@@ -322,7 +279,7 @@ class FeatureEnablementNf07DemoH2Test {
         when(journalVerifier.enablementResult()).thenReturn(available);
         open(Feature.NF07_RETENTION);
 
-        // 6. NF07 が OPEN の間は、別の管理者による privacy-admin 1 名の解除を AdministratorContinuityGuard が拒否する
+        // 4. NF07 が OPEN の間は、別の管理者による privacy-admin 1 名の解除を AdministratorContinuityGuard が拒否する
         // （guard が外側の試験 transaction を rollback-only にするため最後に確かめる）
         SecurityContextHolder.getContext().setAuthentication(secondAuth);
         BusinessException continuityRejected = catchThrowableOfType(
@@ -358,11 +315,7 @@ class FeatureEnablementNf07DemoH2Test {
      */
     @Test
     void 技術の条件はどれが1つ欠けても開けない() {
-        settings.change(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30", -1, "社内の手順に合わせるため", true, first);
-        settings.change(FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, "30", -1, "社内の手順に合わせるため", true, first);
-        settings.change(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, RULE, -1, "社内の手順に合わせるため", true, first);
         assertThat(codes(Feature.NF07_RETENTION)).isEmpty();
-        assertThat(codes(Feature.NF07_DSAR)).isEmpty();
 
         jdbc.update("INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) "
                 + "VALUES (?, 2, 'privacy.hold.view', 0, 0)", TENANT);
@@ -371,9 +324,7 @@ class FeatureEnablementNf07DemoH2Test {
 
         assertThat(jdbc.update("UPDATE t_permission_group_action SET deny_flag = 1 WHERE group_id = ? "
                 + "AND action_key = 'privacy.*' AND deleted_flag = 0", privacyAdminGroupId)).isEqualTo(1);
-        for (Feature feature : List.of(Feature.NF07_RETENTION, Feature.NF07_DSAR)) {
-            assertThat(evaluatedCodes(feature)).as(feature.name()).contains("privacyAdminGroup.notGrantingPrivacy");
-        }
+        assertThat(evaluatedCodes(Feature.NF07_RETENTION)).contains("privacyAdminGroup.notGrantingPrivacy");
         jdbc.update("UPDATE t_permission_group_action SET deny_flag = 0 WHERE group_id = ? AND action_key = 'privacy.*'",
                 privacyAdminGroupId);
 
@@ -381,7 +332,7 @@ class FeatureEnablementNf07DemoH2Test {
         assertBlocked("privacyAdmins.oidcProviderUnavailable");
         jdbc.update("UPDATE m_identity_provider SET enabled = 1 WHERE id = ?", providerId);
 
-        // Journal は保持・保全だけの条件（本人請求は開ける）。未設定・違反の記録の無い異常・検査の結果が無い時も開かない
+        // Journal は保持・保全の条件。未設定・違反の記録の無い異常・検査の結果が無い時も開かない
         for (PrivacyJournalStartupVerifier.Result result : new PrivacyJournalStartupVerifier.Result[]{
                 new PrivacyJournalStartupVerifier.Result(PrivacyJournalStartupVerifier.Availability.NOT_CONFIGURED, List.of()),
                 new PrivacyJournalStartupVerifier.Result(PrivacyJournalStartupVerifier.Availability.UNAVAILABLE, List.of()),
@@ -393,10 +344,8 @@ class FeatureEnablementNf07DemoH2Test {
                     .allMatch(code -> code.startsWith("journal."));
             assertThat(FeatureEnablementOpening.attempt(previews, service, Feature.NF07_RETENTION, first).outcome())
                     .isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
-            assertThat(codes(Feature.NF07_DSAR)).isEmpty();
         }
         assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("CLOSED");
-        assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("CLOSED");
     }
 
     /**
@@ -447,9 +396,9 @@ class FeatureEnablementNf07DemoH2Test {
 
     private final Set<Object> invoked = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
-    /** 2つの機能のどちらも、この1つの条件だけで開けない。 */
+    /** 保持・保全は、この1つの条件だけで開けない。 */
     private void assertBlocked(String code) {
-        for (Feature feature : List.of(Feature.NF07_RETENTION, Feature.NF07_DSAR)) {
+        for (Feature feature : List.of(Feature.NF07_RETENTION)) {
             assertThat(codes(feature)).as(feature.name()).containsExactly(code);
             assertThat(FeatureEnablementOpening.attempt(previews, service, feature, first).outcome()).as(feature.name())
                     .isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
@@ -465,10 +414,9 @@ class FeatureEnablementNf07DemoH2Test {
                 .filter(check -> !check.passing()).map(check -> check.code()).toList();
     }
 
-    /** 開く前の確認画面は、条件に加えて、個人情報の管理者の人数・保存期間の規則の件数・設定の値・副入口の状態を業務の言葉で出せる。 */
+    /** 開く前の確認画面は、条件に加えて、個人情報の管理者の人数・保存期間の規則の件数・副入口の状態を業務の言葉で出せる。 */
     @Test
-    void 確認画面は人数と規則の件数と設定の値と副入口の状態を出す() {
-        settings.change(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30", -1, "社内の手順に合わせるため", true, first);
+    void 確認画面は人数と規則の件数と副入口の状態を出す() {
         FeatureEnablementOpenPreviewService.Preview retention = previews.preview(Feature.NF07_RETENTION, first);
         assertThat(retention.information()).extracting(item -> item.key() + item.args())
                 .containsExactly("privacyAdministrators[2, 2]", "retentionPolicies[0]");
@@ -476,14 +424,6 @@ class FeatureEnablementNf07DemoH2Test {
                 "REG");
         assertThat(retention.subgates()).as("trust の登録が無ければ解除と規則の登録は使えない").filteredOn(
                 subgate -> !"HOLD_START".equals(subgate.code())).allMatch(subgate -> !subgate.ready());
-        FeatureEnablementOpenPreviewService.Preview dsar = previews.preview(Feature.NF07_DSAR, first);
-        assertThat(dsar.information()).extracting(item -> item.key()).containsExactly("privacyAdministrators");
-        assertThat(dsar.subgates()).isEmpty();
-        assertThat(dsar.settings()).filteredOn(value -> value.key().equals(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS))
-                .singleElement().satisfies(value -> {
-                    assertThat(value.value()).isEqualTo("30");
-                    assertThat(value.restricted()).isFalse();
-                });
         // 今の状態は操作の指紋に含めない（人数が変わっても、条件が成り立つ限り同じ内容）
         String fingerprint = retention.operationFingerprint();
         linkedPrivacyAdmin("fe-nf07-pa-3");
@@ -496,8 +436,7 @@ class FeatureEnablementNf07DemoH2Test {
     @Test
     void NF07の実行時条件と署名の部品は残っていない() {
         assertThat(context.getBeansOfType(FeatureRuntimeCondition.class).values())
-                .noneMatch(condition -> condition.feature() == Feature.NF07_RETENTION
-                        || condition.feature() == Feature.NF07_DSAR);
+                .noneMatch(condition -> condition.feature() == Feature.NF07_RETENTION);
         assertThat(context.getBeanDefinitionNames()).noneMatch(name -> name.contains("DecisionWindow")
                 || name.contains("ApprovalSource") || name.contains("SubgateSignOffs")
                 || name.contains("DecisionBindingConsistency"));

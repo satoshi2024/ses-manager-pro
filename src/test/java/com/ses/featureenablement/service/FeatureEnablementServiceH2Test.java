@@ -298,17 +298,18 @@ class FeatureEnablementServiceH2Test {
         assertThat(missing.failing()).extracting(FeatureConditionCheck::code).containsExactly("test.condition.missing");
         assertThat(fixture.stateVersion(Feature.NF04)).as("行を作らない").isEqualTo(-1);
 
-        // 固有の評価器を要する開放単位は評価器が無ければ開けない（FE-AC-001-02）。評価器が prod だけにある NF07 本人請求で確かめる。
+        // 固有の評価器を要する開放単位は評価器が無ければ開けない（FE-AC-001-02）。評価器が prod だけにある NF07 保持・保全で確かめる。
         // NF07 を開閉できるのは privacy-admin の管理者だけ（権限の規則）
-        assertForbidden(() -> previews.preview(Feature.NF07_DSAR, admin));
-        assertForbidden(() -> service.open(Feature.NF07_DSAR, new FeatureEnablementOpenCommand(-1, "0".repeat(64), "理由",
+        assertForbidden(() -> previews.preview(Feature.NF07_RETENTION, admin));
+        assertForbidden(() -> service.open(Feature.NF07_RETENTION, new FeatureEnablementOpenCommand(-1, "0".repeat(64), "理由",
                 true), admin));
         FeatureEnablementActor privacyAdmin = fixture.privacyAdmin();
-        FeatureEnablementOpenResult noEvaluator = FeatureEnablementOpening.attempt(previews, service, Feature.NF07_DSAR,
+        FeatureEnablementOpenResult noEvaluator = FeatureEnablementOpening.attempt(previews, service, Feature.NF07_RETENTION,
                 privacyAdmin);
+        // 保持・保全は Journal の秘密の値の条件も持つ（test では未設定）。評価器が無いことも、その1つとして返る
         assertThat(noEvaluator.failing()).extracting(FeatureConditionCheck::code)
-                .containsExactly(FeatureConditionRegistry.CODE_EVALUATOR_MISSING);
-        assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("CLOSED");
+                .contains(FeatureConditionRegistry.CODE_EVALUATOR_MISSING);
+        assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("CLOSED");
     }
 
     @Test

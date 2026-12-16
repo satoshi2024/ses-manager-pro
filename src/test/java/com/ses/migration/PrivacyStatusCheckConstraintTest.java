@@ -1,7 +1,6 @@
 package com.ses.migration;
 
 import com.ses.privacy.foundation.PrivacyCaseState;
-import com.ses.privacy.production.dsar.PrivacyDsarVocabulary;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -38,12 +37,13 @@ class PrivacyStatusCheckConstraintTest {
 
     @Test
     void V201とH2変種のCHECKはコードのenumと同じ値の集合を持つ() throws IOException {
+        // 受付経路と交付方法は撤去した DSAR の enum の値（表と CHECK は残る）
         Map<String, Constraint> expected = new LinkedHashMap<>();
         expected.put("chk_privacy_request_status", new Constraint("status", names(PrivacyCaseState.values())));
         expected.put("chk_privacy_request_channel",
-                new Constraint("channel", names(PrivacyDsarVocabulary.Channel.values())));
+                new Constraint("channel", List.of("EMAIL", "POSTAL", "WEB_FORM", "PHONE", "IN_PERSON", "OTHER")));
         expected.put("chk_privacy_request_delivery_method",
-                new Constraint("delivery_method", names(PrivacyDsarVocabulary.DeliveryMethod.values())));
+                new Constraint("delivery_method", List.of("EMAIL", "POSTAL", "IN_PERSON", "SECURE_TRANSFER", "OTHER")));
         // hold の種類は D-05 の署名で決まるまで UNKNOWN だけ（application は UNKNOWN しか書かない）
         expected.put("chk_legal_hold_kind", new Constraint("hold_kind", List.of("UNKNOWN")));
 

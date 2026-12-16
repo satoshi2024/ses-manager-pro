@@ -25,18 +25,14 @@ class FeatureEnablementCatalogCoverageTest {
     void 全てのFeatureに目録の行がありNF08は無い() {
         assertThat(catalog.units()).extracting(UnitDefinition::feature)
                 .containsExactlyInAnyOrder(Feature.values());
-        assertThat(Feature.values()).hasSize(8);
+        assertThat(Feature.values()).hasSize(7);
         assertThat(Arrays.stream(Feature.values()).map(Enum::name)).noneMatch(name -> name.startsWith("NF08"));
         for (UnitDefinition unit : catalog.units()) {
             assertThat(unit.sources()).as("%s は出処を持つ", unit.feature()).isNotEmpty();
         }
-        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF07 の本人請求だけ
+        // 関係する設定を持つ開放単位は無い（NF07 の本人請求（DSAR）の撤去で無くなった）
         for (Feature feature : Feature.values()) {
-            assertThat(FeatureEnablementCatalog.settingsOf(feature)).as(feature.name()).isEqualTo(
-                    feature == Feature.NF07_DSAR ? List.of(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
-                                    FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE,
-                                    FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE)
-                            : List.of());
+            assertThat(FeatureEnablementCatalog.settingsOf(feature)).as(feature.name()).isEmpty();
             // 配備の設定の指紋を持つ開放単位は無い（Integration Hub の削除で NF05 が無くなった）
             assertThat(FeatureEnablementCatalog.hasConfigFingerprint(feature)).as(feature.name()).isFalse();
         }
@@ -76,9 +72,9 @@ class FeatureEnablementCatalogCoverageTest {
     void 再起動の要否とNF07の印と固有の評価器の要否と副入口() {
         assertThat(catalog.units().stream().filter(UnitDefinition::restartRequired).map(UnitDefinition::feature)).isEmpty();
         assertThat(catalog.units().stream().filter(UnitDefinition::privacyUnit).map(UnitDefinition::feature))
-                .containsExactlyInAnyOrder(Feature.NF07_RETENTION, Feature.NF07_DSAR);
+                .containsExactly(Feature.NF07_RETENTION);
         assertThat(catalog.units().stream().filter(UnitDefinition::specificEvaluatorRequired).map(UnitDefinition::feature))
-                .containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF07_RETENTION, Feature.NF07_DSAR);
+                .containsExactlyInAnyOrder(Feature.NF01_DUAL_CONFIRMATION, Feature.NF07_RETENTION);
         assertThat(catalog.unit(Feature.NF07_RETENTION).subgates()).extracting(Subgate::code)
                 .containsExactly("HOLD_START", "REL", "REG");
         assertThat(catalog.units().stream().filter(unit -> !unit.subgates().isEmpty()).map(UnitDefinition::feature))
