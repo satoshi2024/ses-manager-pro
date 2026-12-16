@@ -14,25 +14,25 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** {@code privacy.*} の公開スイッチ（§5.1）。既定OFF、真偽値でない値は起動失敗。 */
+/** {@code privacy.*} の公開スイッチ（§5.1）。既定ON（画面「機能の開放」を撤去した時に全て開いた）、真偽値でない値は起動失敗。 */
 class PrivacyFeaturePropertiesTest {
 
     @Test
-    void 新規インスタンスと設定なしのbindは両方ともOFF() {
+    void 新規インスタンスと設定なしのbindは両方ともON() {
         PrivacyFeatureProperties fresh = new PrivacyFeatureProperties();
-        assertFalse(fresh.getRetention().isEnabled());
+        assertTrue(fresh.getRetention().isEnabled());
 
         PrivacyFeatureProperties bound = bind(Map.of());
-        assertFalse(bound.getRetention().isEnabled());
+        assertTrue(bound.getRetention().isEnabled());
     }
 
     @Test
-    void retentionはONになり撤去したdsarの値はどのスイッチもONにしない() {
-        PrivacyFeatureProperties retentionOnly = bind(Map.of("privacy.retention.enabled", "true"));
-        assertTrue(retentionOnly.getRetention().isEnabled());
+    void retentionはOFFにでき撤去したdsarの値はどのスイッチも変えない() {
+        PrivacyFeatureProperties retentionOff = bind(Map.of("privacy.retention.enabled", "false"));
+        assertFalse(retentionOff.getRetention().isEnabled());
 
-        PrivacyFeatureProperties dsarOnly = bind(Map.of("privacy.dsar.enabled", "true"));
-        assertFalse(dsarOnly.getRetention().isEnabled());
+        PrivacyFeatureProperties dsarOff = bind(Map.of("privacy.dsar.enabled", "false"));
+        assertTrue(dsarOff.getRetention().isEnabled());
     }
 
     @Test

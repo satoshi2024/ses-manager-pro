@@ -238,8 +238,8 @@ class RestoreCommandsTest {
                 "String prefix = \"Q-\" + monthStr + \"-\";", "selectMaxQuotationNoIncludingDeleted(prefix)");
         assertThat(source(service + "impl/SalesOrderServiceImpl.java"))
                 .contains("String prefix = \"O-\" + baseDate.format(DateTimeFormatter.ofPattern(\"yyyyMM\")) + \"-\";", "selectMaxOrderNo(prefix)");
-        assertThat(source(service + "servicedesk/impl/ServiceRequestServiceImpl.java")).contains("now.format(DateTimeFormatter.ofPattern(\"yyyyMM\"))",
-                "String.format(\"REQ-%s-%04d\", month, next)", "seqMapper.selectLastNumber(tenantId, month)");
+        // お問い合わせ（REQ）の採番は、サービスデスクの撤去で app から無くなった。表と採番の表は残すため、戻す時の一覧は残った行を読む
+        // （読み方は LostRecordsTest が固定する）
         // 最後の番号は、論理削除した物も含めて引く（一覧の「戻した DB の最後の番号」と同じ）。引く範囲が app の SQL と同じことは、
         // LostRecordsTest#最後の番号を引く範囲はappの採番のSQLと同じ が、app の SQL をそのまま同じ DB で流して確かめる
         String mapper = "src/main/java/com/ses/mapper/";
@@ -247,7 +247,6 @@ class RestoreCommandsTest {
         assertThat(source(mapper + "ContractMapper.java")).contains("SELECT MAX(c.contract_no) FROM t_contract c");
         assertThat(source(mapper + "QuotationMapper.java")).contains("SELECT MAX(quotation_no) FROM t_quotation WHERE quotation_no LIKE");
         assertThat(source(mapper + "SalesOrderMapper.java")).contains("SELECT MAX(order_no) FROM t_sales_order WHERE order_no LIKE");
-        assertThat(source(mapper + "ServiceRequestSequenceMapper.java")).contains(LostRecords.REQUEST_COUNTER, "last_number", "request_month");
         assertThat(LostRecords.SOURCES).filteredOn(source -> source.numbering() != null).extracting(source -> source.numbering().head())
                 .containsExactly("C", "INV", "Q", "O", "REQ");
     }
