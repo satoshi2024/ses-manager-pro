@@ -998,7 +998,7 @@ class CloudFormationSecurityTest {
     @Test
     void task_definitionを変える更新は全て同じ3段で行える() {
         Map<String, String> running = with(steady(), "DesiredCount", "1");
-        threeSteps(running, "SchedulerEnabled", "true");
+        threeSteps(running, "SchedulerEnabled", "false");
         threeSteps(running, "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "ses@example.com");
         threeSteps(running, "FreeeEnabled", "true", "FreeeClientId", "c", "FreeeRedirectUri", "https://ses.example.com/f");
         threeSteps(running, "TaskSize", "Large");

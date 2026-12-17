@@ -126,7 +126,8 @@ SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schem
    AND constraint_type = 'CHECK' AND constraint_name IN ('chk_privacy_request_status',
    'chk_privacy_request_channel', 'chk_privacy_request_delivery_method', 'chk_legal_hold_kind');
 
--- @title 個人情報の項目の一覧（文書の外）の件数（V196の27件＋V198の9件＋V225の資格番号1件）
+-- 内訳: V196の27件＋V198の9件＋V225の資格番号1件
+-- @title 個人情報の項目の一覧（文書の外）の件数
 -- @scope fresh
 -- @expect 37
 SELECT COUNT(*) FROM m_pii_data_element

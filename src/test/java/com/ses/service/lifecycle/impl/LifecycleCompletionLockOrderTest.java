@@ -113,7 +113,7 @@ class LifecycleCompletionLockOrderTest {
         // 取得済みの行への書込み（3・8・9・10 → 14 → 7 → 4）と葉
         order.verify(resignationGateChecker).applyAutomaticScopeActions(locked, engineer);
         order.verify(revocationOutbox).enqueueForResignation(locked, OPERATOR_ID);
-        order.verify(engineerMapper).updateResignedAtForTenant(ENGINEER_ID, TENANT, LocalDate.now(), null);
+        order.verify(engineerMapper).updateResignedAtForTenant(ENGINEER_ID, TENANT, LocalDate.of(2026, 11, 30), null);
         order.verify(caseMapper).updateById(locked);
         order.verify(eventMapper).insert(any(LifecycleEvent.class));
         order.verify(resignationGateChecker).revokeSessionsAfterScopeActions(actions);
@@ -121,7 +121,7 @@ class LifecycleCompletionLockOrderTest {
         verify(caseMapper, never()).selectByIdForUpdateAndTenant(any(), any());
         verify(engineerMapper, never()).selectByIdForUpdateForTenant(any(), any());
         assertEquals("稼動中", engineer.getStatus(), "退社完了でstatusは変えない（#697）");
-        assertEquals(LocalDate.now(), engineer.getResignedAt());
+        assertEquals(LocalDate.of(2026, 11, 30), engineer.getResignedAt());
         assertEquals("COMPLETED", locked.getStatus());
 
         // planは連携ユーザー（rank 3）を要員（rank 7）より先に並べる（旧実装の 4 → 7 → 3 を消す）。

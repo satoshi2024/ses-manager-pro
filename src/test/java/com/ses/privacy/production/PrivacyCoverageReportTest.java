@@ -86,7 +86,7 @@ class PrivacyCoverageReportTest {
         assertThat(report.uncatalogedProviderElements()).allSatisfy(m ->
                 assertThat(m.reason()).isEqualTo(PrivacyCoverageReport.CATALOG_MISSING));
         assertThat(PrivacyCoverageReport.build("tenant-empty", null, registry).summary().uncatalogedProviderElementCount())
-                .isEqualTo(9 + DocumentFileProvider.DOCUMENT_TYPE_RULES.size());
+                .isEqualTo(10 + DocumentFileProvider.DOCUMENT_TYPE_RULES.size());
     }
 
     @Test
@@ -123,7 +123,7 @@ class PrivacyCoverageReportTest {
     /** 初期6 provider の宣言を全て満たす catalog。 */
     private static List<PiiDataElement> fullyCataloged() {
         List<PiiDataElement> rows = new ArrayList<>();
-        for (String id : Arrays.asList("ENGINEER_PROFILE", "ENGINEER_PHOTO")) {
+        for (String id : Arrays.asList("ENGINEER_PROFILE", "ENGINEER_PHOTO", "CERTIFICATION_PII")) {
             rows.add(row(id, "engineer-profile", "ATTRIBUTABLE"));
         }
         rows.add(row("CANDIDATE_PROFILE", "candidate", "ATTRIBUTABLE"));

@@ -111,6 +111,8 @@ class FeatureSwitchRouteCoverageTest {
             // gate は flag に依存しない（hold を使っていない tenant では従来どおり消す）。NF07 の flag で止めると既存の purge が止まる
             Map.entry("com.ses.service.job.DocumentRetentionJob",
                     "保存期限文書の廃棄候補の抽出は既存の経路で、NF07はhold gateの判定だけに使う（flagで止めると期限超過の保持になる。A1H-2 D3）"),
+            Map.entry("com.ses.service.certification.CertificationNumberRetentionService",
+                    "資格番号の保存期限の破棄は機能スイッチの開閉に依存しない（閉じても保存済みの番号の期限は進む。#698）"),
             Map.entry("com.ses.service.impl.ResumeRetentionCleanupServiceImpl",
                     "取込原本・抽出本文の保持期限の清掃は既存の経路で、NF07はhold gateの判定だけに使う（A1H-2 D4・D5）"));
 
