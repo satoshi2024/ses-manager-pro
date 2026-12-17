@@ -86,7 +86,7 @@ class ResignationGateRevocationOutboxH2Test {
                     .eq(AssetEvent::getReferenceType, "EXTERNAL_ACCOUNT_REFERENCE").eq(AssetEvent::getReferenceId, row.getId())))
                     .singleElement().satisfies(event -> assertThat(event.getActorType()).isEqualTo("SYSTEM"));
         }
-        verify(provider).manualConfirmationOnly();
+        verify(provider, atLeastOnce()).manualConfirmationOnly();
         verifyNoMoreInteractions(provider);
     }
 

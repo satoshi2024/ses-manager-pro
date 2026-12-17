@@ -373,7 +373,8 @@ class FlywayNf07PrivacyF1MigrationTest {
             for (int i = 0; i < 2; i++) {
                 for (String script : List.of("db/migration/V196__nf07_privacy_data_element_catalog_seed.sql",
                         "db/migration/V197__resume_ingestion_and_import_document_types.sql",
-                        "db/migration/V198__nf01_dual_confirmation_privacy_catalog.sql")) {
+                        "db/migration/V198__nf01_dual_confirmation_privacy_catalog.sql",
+                        "db/migration/V225__certification_number_and_evidence_retention_5_years.sql")) {
                     org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
                             new org.springframework.core.io.support.EncodedResource(
                                     new org.springframework.core.io.ClassPathResource(script),
