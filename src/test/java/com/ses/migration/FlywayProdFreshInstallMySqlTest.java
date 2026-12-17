@@ -670,8 +670,11 @@ class FlywayProdFreshInstallMySqlTest {
                 + "AND table_name IN ('t_feature_enablement_state', 't_feature_enablement_setting') "
                 + "AND column_name IN ('open_request_id', 'approved_by', 'request_id', 'requested_by', 'approved_at')"),
                 "V204: 申請者と承認者の列を持たない");
-        assertEquals(List.of("管理者"), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m ON m.id = r.menu_id "
-                + "WHERE m.menu_key = 'feature-enablement' ORDER BY r.role"), "menu は管理者だけ");
+        // 画面「機能の開放」は V223 で撤去した（表は残す）。最新版では menu と、その role の割当ても残らない。
+        assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE menu_key = 'feature-enablement'"),
+                "V223: 画面の menu は残らない");
+        assertEquals(List.of(), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m ON m.id = r.menu_id "
+                + "WHERE m.menu_key = 'feature-enablement' ORDER BY r.role"), "V223: menu の role の割当ても残らない");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action WHERE action_key LIKE 'feature-enablement%'"),
                 "権限 group の action は足さない");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id IN "
