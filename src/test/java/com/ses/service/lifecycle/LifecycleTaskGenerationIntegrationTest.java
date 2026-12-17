@@ -301,7 +301,7 @@ class LifecycleTaskGenerationIntegrationTest {
         assertEquals(null, engineerAccountLinkMapper.selectByEngineerId(engineer.getId()), "紐付けは解除される");
         Engineer resigned = engineerMapper.selectById(engineer.getId());
         assertEquals("稼動中", resigned.getStatus(), "退社完了でstatusは変えない（#697）");
-        assertEquals(java.time.LocalDate.now(), resigned.getResignedAt(), "resigned_atに退社完了日が入るはず");
+        assertEquals(anchorDate, resigned.getResignedAt(), "resigned_atに退社基準日（anchorDate）が入るはず");
     }
 
     // ===== fixture =====

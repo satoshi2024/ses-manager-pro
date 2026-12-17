@@ -391,10 +391,10 @@ class FlywayNf07PrivacyF1MigrationTest {
     }
 
     /**
-     * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件と、V198 の NF01 二者確認（B0）の9件。V203 の機能の開放の2件は
+     * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件、V198 の NF01 二者確認（B0）の9件、V225 の資格番号（CERTIFICATION_PII）1件。V203 の機能の開放の2件は
      * V211 が消す。DOCUMENT:<code> は文書種別ごとに数える）。
      */
-    private static final long CATALOG_FIXED_ELEMENTS = 36L;
+    private static final long CATALOG_FIXED_ELEMENTS = 37L;
 
     // ---------------------------------------------------------------- helper
 

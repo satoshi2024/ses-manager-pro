@@ -378,10 +378,10 @@ class ResignationGateFailureDrillTest {
         assertEquals("COMPLETED", finalCase.getStatus());
         assertNotNull(finalCase.getCompletedAt());
 
-        // 2. statusは変えず、resigned_atに退社完了日が入る（#697）
+        // 2. statusは変えず、resigned_atに退社基準日が入る（#697）
         Engineer updatedEngineer = engineerMapper.selectById(engineer.getId());
         assertEquals("稼動中", updatedEngineer.getStatus());
-        assertEquals(java.time.LocalDate.now(), updatedEngineer.getResignedAt());
+        assertEquals(anchorDate, updatedEngineer.getResignedAt(), "resigned_atは完了日ではなく退社基準日");
 
         // 3. ユーザーアカウントが無効化 (status = 0)
         SysUser updatedUser = sysUserMapper.selectById(engineerUser.getId());

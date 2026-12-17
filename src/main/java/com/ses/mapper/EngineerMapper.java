@@ -233,7 +233,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
                              @org.apache.ibatis.annotations.Param("expectedVersion") Integer expectedVersion);
 
     /**
-     * 退社済みの印（resigned_at）だけを書き換える。退社の完了で完了日を入れ、
+     * 退社済みの印（resigned_at）だけを書き換える。退社の完了で退社基準日を入れ、
      * 復職・入社の完了で NULL へ戻す。status は変えない。version の CAS で競合を検出する。
      */
     @org.apache.ibatis.annotations.Update("UPDATE t_engineer SET resigned_at = #{resignedAt}, "

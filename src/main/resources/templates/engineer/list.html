@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
@@ -112,7 +113,7 @@
                         <option value="false" th:text="#{engineer.accountLink.filter.unlinked}">未紐付け</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-2" sec:authorize="hasAnyRole('管理者','HR')">
                     <label for="searchIncludeResigned" class="form-label text-muted small" th:text="#{engineer.resigned.filter}">退社済み</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchIncludeResigned" name="includeResigned">
                         <option value="" th:text="#{common.all}">すべて</option>

@@ -889,7 +889,7 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
     /**
      * 案件を完了する。退社案件では退社ゲートを検証し、自動処理（連携ユーザーの停止・所属の終了・紐付け解除・担当営業の解除）、
      * 外部アカウントの失効要求登録（providerがnoneの時は手動確認待ちとして登録するだけ）、
-     * 要員の退社済み化（{@code resigned_at} に完了日。statusは変えない。#697）、session失効を同じtransactionで行う。
+     * 要員の退社済み化（{@code resigned_at} に退社基準日。statusは変えない。#697）、session失効を同じtransactionで行う。
      * 復職・入社の完了では {@code resigned_at} をNULLへ戻す。dataは削除しない。
      *
      * <p>NF01 W3-16b（細粒度epoch計画 §3.4「completeCase」、§3.5、§4.2、§2.4 E-3）: 単一の {@code REQUIRED}・
@@ -942,9 +942,11 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
             // 順14: 未失効の外部アカウント（全法人）の失効要求を同じcommitで登録する（送信はcommit後）。
             revocationOutbox.enqueueForResignation(lcCase, userId);
 
-            // 退社済みにする（順7はX lock済み）。statusは変えず resigned_at へ完了日を入れる（#697）。
+            // 退社済みにする（順7はX lock済み）。statusは変えず resigned_at へ退社基準日（anchorDate）を入れる（#697）。
+            // KPIの退社月判定と資格番号の保存期限の起算がこの値を使うため、完了操作の日ではなく実際の退社日で固定する。
             // CASが0件のまま完了すると要員だけ在籍扱いで残るため409にする。
-            LocalDate resignedAt = LocalDate.now();
+            LocalDate resignedAt = lcCase.getAnchorDate() != null ? lcCase.getAnchorDate()
+                    : LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"));
             if (engineerMapper.updateResignedAtForTenant(engineer.getId(), tenantId, resignedAt,
                     engineer.getVersion()) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
