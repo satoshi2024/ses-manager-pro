@@ -541,7 +541,7 @@ foreach ($e in @($c.environment | Where-Object { $featureSwitchNames -ccontains 
 $switchedOff = @($featureSwitchNames | Where-Object { $switchValues[$_] -ceq 'false' })
 Ok ('feature switches: ' + $(if ($switchedOff.Count -gt 0) { 'off ' + ($switchedOff -join ',') } else { 'all on (application.yml default)' }))
 
-# NF07 two-person rule (not a feature switch): PRIVACY_TWO_PERSON_RULE_ENABLED, default false (one privacy
+# Privacy two-person rule (not a feature switch): PRIVACY_TWO_PERSON_RULE_ENABLED, default false (one privacy
 # administrator can finish retention policy activation and hold release alone). When set it must be in
 # environment, under exactly this name, with exactly true or false, like the feature switches above.
 $twoPersonRuleNames = @($allNames | Where-Object { (NameKey $_) -eq 'PRIVACYTWOPERSONRULEENABLED' })
@@ -738,8 +738,7 @@ if (((EnvValues 'CLOUDSIGN_ENABLED') | ForEach-Object { $_.ToLowerInvariant() })
   Fail 'CLOUDSIGN_ENABLED=true without CLOUDSIGN_CLIENT_ID stops the prod start'
 }
 # An OpenAI-compatible AI provider has no default destination: the app refuses to start in prod unless the
-# full Chat Completions URL, the host it must match exactly and the model are all given (deploy-runbook
-# section 1.0 rows 46-48). Only the presence of a value is checked here; the app checks the URL and the host.
+# full Chat Completions URL, the host it must match exactly and the model are all given. Only the presence of a value is checked here; the app checks the URL and the host.
 # The default provider is mock and the three names stay empty then. The provider key AI_API_KEY is not a
 # start setting and belongs in the secret store (the secret-like name check above keeps it out of environment).
 if ((@(EnvValues 'AI_PROVIDER' | ForEach-Object { $_.ToLowerInvariant() })) -contains 'openai-compatible') {
