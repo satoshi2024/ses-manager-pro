@@ -1,5 +1,7 @@
 # independent Review handoff
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
 ## Handoff status
 
 - Review対象: `origin/codex/privacy-retention-dsar` のdispatch時点のbranch tip。remote Headを正本とし、dispatch時に `git ls-remote` で取得したSHAとworktree HEADを一致確認して記録する（特定の過去Headを最新とみなさない）。

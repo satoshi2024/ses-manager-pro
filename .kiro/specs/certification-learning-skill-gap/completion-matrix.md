@@ -71,7 +71,7 @@
 
 - Windowsのloopback・既存fixture制約により、plain `mvn -q test`の既存baseline失敗2件・error 16件、MySQL全体の環境/既存テスト結果は下記追補に記録する。NF-03対象reportには失敗/error/skipがない。Docker app経由のBrowser Demoは完了した。
 - 証憑のbinary本文をBrowser downloadファイルとして採取するE2Eは未取得。typed link、exact version/hash、CLEAN、legal hold、ENGINEER-only/mixed/empty/admin境界はservice回帰とFileScope回帰で確認し、Browserではdownload遷移を確認した。
-- `CERTIFICATION_PII`の本番保持年数・自動破棄は承認範囲外のNF-07であり、NF-07承認までは本番有効化しない。
+- 資格番号と証憑の保存期間は5年（2026-12-17 の利用者決定。#698）。証憑（`CERTIFICATION_EVIDENCE`）は起算日（`transaction_date`）から5年で保存期限（`retention_until`）を算出する（`m_document_type.retention_years`、V225。既存の確定済み証憑も算出し直し、legal hold 中と処分済みは変えない）。資格番号は、記録が使われなくなった日（`CANCELLED`・`SUPERSEDED` になった日、`expires_on` を過ぎた日、要員の退社日（`t_engineer.resigned_at`）と完了した退社案件の完了日のうち最も早い日）から設定 `certification.number-retention-years`（既定5）年を過ぎたら、定期処理（`CertificationNumberRetentionService`）が暗号文・鍵 version・形式・mask の4列だけを消す。資格の記録の行・資格名・取得日・有効期限・event の履歴は残す。NF07 の保全 hold が掛かっている要員の資格番号は消さない（hold gate D19）。NF07 の署名付き保存期間の規則は使わない。
 - 実MySQL上のAI accept/rejectを含む人の確定操作は対象service/API回帰で確認したが、AI外部provider接続はscope外。AIはcandidate-only、HR_FINALのみ公式projectionという境界を維持している。
 
 ## Rollback

@@ -1,5 +1,7 @@
 # 17spec単位・主実装AI着手対話
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 本書を通常の派工入口とする。1specにつき1つの主対話を維持し、tasks.mdの原子taskを順番に処理する。
 T001は完了済みであり、本書の実行対象から除外する。`task-start-conversations.md` は例外的な再分割時だけ使う。
 

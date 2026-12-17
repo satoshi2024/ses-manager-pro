@@ -11,6 +11,8 @@ public final class ExternalAccountRevocationStates {
     public static final String FAILED = "REVOKE_SEND_FAILED";
     public static final String SENT = "REVOKE_SENT";
     public static final String UNKNOWN = "REVOKE_SEND_UNKNOWN";
+    /** providerがnone（外部アカウントに接続しない。#697）時の手動確認待ち。送信・再試行の対象にしない。 */
+    public static final String MANUAL = "REVOKE_MANUAL_PENDING";
     public static final Set<String> UNSENT = Set.of(REQUESTED, SENDING, FAILED);
 
     private ExternalAccountRevocationStates() { }

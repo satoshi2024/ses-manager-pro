@@ -1,5 +1,11 @@
 # NF07 SYNTHETIC_FOUNDATION 技術契約案
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-12-17）**: 資格番号（`CERTIFICATION_PII`）の保持期間が未承認とある記述は、保存年数については今は違う。2026-12-17 の利用者決定（#698）で資格番号と証憑の保存期間は5年になり、資格番号の破棄は NF07 の署名付き保存期間の規則ではなく設定 `certification.number-retention-years`（既定5）で行う（hold 中は消さない）。署名付き規則としての未承認（`POLICY_UNKNOWN`）の扱いは変わらない。
+
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 状態: **SF-W0 TECHNICAL PLAN PASS / SF-W1 FOUNDATION CODE PASS（Astra限定Review） / SF-W2以降は合成部分実装あり・各wave未完了**。旧`NF07-DEV-GATE-20260828`の範囲と署名を変更しない。
 2026-11-14 状態整合（[`status-alignment.md`](status-alignment.md) C-05）: 作成時の「SF-W2以降未着手」は過去記録である。現在は W2a journal/hold/fence、W2b projection/witness（Slice B/C）、Slice D2b2 recovery、W3a preview が合成隔離層として `com.ses.privacy.foundation` に存在する（基準 `1be03bea`）。ただしSF-W2/W3/W4の各Demo・完了条件を全件証明した記録はなく、各waveは未完了のままとする。上記のPASS表記は実装側記録の転記であり、正式verdictは外部記録で確認する（C-17）。
 根拠は2026-10-01の依頼者による技術方式選定・開発実行の委任である。

@@ -32,6 +32,9 @@ public class ExternalAccountRevocationDispatcher {
     @Transactional(propagation = Propagation.NOT_SUPPORTED, rollbackFor = Exception.class)
     public int dispatchPending() {
         if (!switches.isEnabled(Feature.NF01)) return 0;
+        // providerがnone（外部アカウントに接続しない。#697）では送信を試みない。
+        // 既存の未送信行も含め、手動確認待ちとして残す（失敗・再試行・警報を繰り返さない）。
+        if (provider.manualConfirmationOnly()) return 0;
         String tenant = AccountingTenantContextHolder.requireTenantContext();
         return dispatchRows(tenant, references.selectOutboxForTenant(tenant, now()));
     }
@@ -40,6 +43,7 @@ public class ExternalAccountRevocationDispatcher {
     @Transactional(propagation = Propagation.NOT_SUPPORTED, rollbackFor = Exception.class)
     public int dispatchRegistered(java.util.List<Long> registered) {
         if (!switches.isEnabled(Feature.NF01)) return 0;
+        if (provider.manualConfirmationOnly()) return 0;
         String tenant = AccountingTenantContextHolder.requireTenantContext();
         java.util.List<ExternalAccountReference> rows = registered.stream().distinct().sorted()
                 .map(id -> references.selectOutboxByIdForTenant(id, tenant, now()))

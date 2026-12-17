@@ -10,7 +10,7 @@ public interface EngineerAccountLinkService {
     /** 要員に要員ロールのログインアカウントを紐付ける（未紐付け・role=要員を検証）。 */
     EngineerAccountLink link(Long engineerId, Long sysUserId, Long linkedBy);
 
-    /** 要員の紐付けを解除する。 */
+    /** 要員の紐付けを解除する。解除した紐付けは履歴（V224）に残る。 */
     void unlinkByEngineerId(Long engineerId);
 
     /** ユーザーIDから担当要員IDを解決する（未紐付けは null）。 */

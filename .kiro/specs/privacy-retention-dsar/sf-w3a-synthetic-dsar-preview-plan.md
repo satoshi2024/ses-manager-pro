@@ -1,5 +1,9 @@
 # SF-W3a Synthetic identity-and-scope preview persistence
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 状態: **実装済みsliceの履歴計画 / 2026-10-18固定Head `92d91d58172288406f6048e69ad38aa85880eb04` をAstraが限定CODE PASS、control `b6e2992b` へ統合。** ledger記録のMySQL acceptanceは26/0/0/0（UTC 12:39:06.5468658〜12:40:50.7872174、JST 21:39:06.5468658〜21:40:50.7872174）で、synthetic preview persistence/as-of再検証/ACK_UNKNOWN/CASに限る。ここは当時のplanであり、今回の修正は新runtime測定・再試験・新Reviewではない。実PII、実業務DB、実file/object、実provider、Spring production bean/controller、migration、export/delivery、外部dispatch、approval、delete/anonymize/restrict、retention処分は含めない。
 
 証拠の読み方: `providerRead` と `crossScopeAccess` はfixture単位で動的計測する値。provider write、dispatch、dispositionは実行回数を測った値ではない。`SyntheticPreviewPort` のread-only API面とserviceの権限依存を構造assertionで検査し、出力では `structural.*Capability=ABSENT` と表す。構造ログは `verifiedCapabilitiesHavePrivateConstructorsAndServiceHasNoAuthorityDependencies` の対応する構造testcase結果と併せて読むこと。AfterEachのログ1行だけではassertion通過を証明しない。これはこのsliceの狭いport/依存境界に関する証拠であり、全システムにwriteや外送能力がないとの主張ではない。

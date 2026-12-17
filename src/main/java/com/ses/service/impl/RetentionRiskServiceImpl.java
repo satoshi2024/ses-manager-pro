@@ -134,6 +134,11 @@ public class RetentionRiskServiceImpl implements RetentionRiskService {
 
     private RetentionRiskDto compute(Engineer engineer, LocalDate today, int benchWarnDays, int intervalDays,
                                      int threshold, LocalDate latestContractEnd, List<EngineerFollowup> followups) {
+        if (engineer.isResigned()) {
+            // 退社済みは離職リスクの対象にしない（#697）。
+            return RetentionRiskDto.builder()
+                    .engineerId(engineer.getId()).score(0).highRisk(false).build();
+        }
         int score = 0;
 
         // 1. 長期Bench: Bench中かつ直近契約終了日(無ければ登録日)からの経過日数が基準を超えたら加点

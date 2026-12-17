@@ -1,5 +1,9 @@
 # SF-Policy-Readonly-Query-Plan: NF03/NF08向け読み取り専用Policy照会・評価契約
 
+> **読み方（2026-12-17）**: 資格番号（`CERTIFICATION_PII`）の保持期間が未決・未承認とある記述は、保存年数については今は違う。2026-12-17 の利用者決定（#698）で資格番号と証憑の保存期間は5年になり、資格番号は記録が使われなくなった日（`CANCELLED`・`SUPERSEDED`・有効期限切れ・退社の最も早い日）から設定 `certification.number-retention-years`（既定5）年で暗号文など4列だけを定期処理で消す（NF07 保全 hold 中は消さない）。この破棄は NF07 の署名付き保存期間の規則（policy envelope・DG-07）ではなく設定で行うため、署名付き規則としての `CERTIFICATION_PII` の状態（`POLICY_UNKNOWN`）は変わらない。
+
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 状態: **PLAN REVISION (R4) / 総括および Astra 独立レビュー待ち。未実装。**（作成時の記録）
 2026-11-14 状態整合（[`status-alignment.md`](status-alignment.md) C-09）: 本計画の合成の読み取り専用照会は実装済み（commit `110eeb36`、`1559d437`。`PolicyReadonlyQueryService` 等）。`c8b78dc3` で対象3 class 42/0/0/0、Fast 4,292件の歴史的固定証拠がある（tasks.md SF-RO-QUERY行）。独立CODE verdictはrepo内に記録が無く **UNKNOWN**（C-11）。本番接続は [`policy-source-catalog-wiring-plan.md`](policy-source-catalog-wiring-plan.md) と [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) を参照。
 本仕様は、NF03（スキル資格情報）および NF08（AI要約・プロンプト・ログ）から参照される「読み取り専用のポリシー照会・評価契約」の限定設計である。実処分、外部送信、worker、IdP 連携、Flyway migration、本番配線、実データ操作は含めない。

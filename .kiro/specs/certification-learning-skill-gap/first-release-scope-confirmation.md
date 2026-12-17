@@ -46,6 +46,8 @@
 
 出力側（参考）: 本人CSV（`/api/my/certification-learning-gap/export`）は資格番号の列を持たない。管理側一覧は mask を表示し、`certification.pii.view` 権限者だけが復号値を受け取る（`CertificationLearningGapQueryServiceImpl`）。子スイッチOFFで運用した期間は暗号文が作られないため「未登録」表示になる。
 
+**保存期間（2026-12-17 利用者決定。#698）:** 資格番号と証憑の保存期間は5年。証憑（`CERTIFICATION_EVIDENCE`）は起算日（`transaction_date`）から5年で保存期限を算出する（`m_document_type.retention_years`、V225。既存の確定済み証憑も算出し直し、legal hold 中と処分済みは変えない）。資格番号は、記録が使われなくなった日（`CANCELLED`・`SUPERSEDED` になった日、`expires_on` を過ぎた日、要員の退社日（`t_engineer.resigned_at`）と完了した退社案件の完了日のうち最も早い日）から設定 `certification.number-retention-years`（既定5）年を過ぎたら、定期処理（`CertificationNumberRetentionService`）が暗号文・鍵 version・形式・mask の4列だけを消す。資格の記録の行・資格名・取得日・有効期限・event の履歴は残す。NF07 の保全 hold が掛かっている要員の資格番号は消さない（hold gate D19）。NF07 の署名付き保存期間の規則は使わない。§0・署名欄の「保持年数・破棄の方針」「DG-07未確定」はこの決定前の記述として読む。
+
 対象外として残すもの（Privacy確認事項）: 証憑（資格証の画像・PDF）は資格番号や氏名を含み得るが、`CERTIFICATION_EVIDENCE` 文書として既存の文書台帳・retention/legal hold・scan・typed resolverに従う（DG-03-2）。verifyに証憑が必須のため、証憑uploadを止めると資格をACTIVEにできない。本資料では証憑を `CERTIFICATION_PII` の入力として扱っていない。
 
 ### 2.2 実装

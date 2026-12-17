@@ -455,6 +455,13 @@ app:
     nf10:
       enabled: ${FEATURE_NF10_ENABLED:true}
 
+# ===== 資格番号の保存期間（#698。2026-12-17 利用者決定で5年） =====
+certification:
+  # 記録が使われなくなった日（CANCELLED・SUPERSEDED・有効期限切れ・退社の最も早い日）から
+  # この年数で資格番号の4列を消す（CertificationNumberRetentionService。hold 中は消さない）。
+  # 証憑（CERTIFICATION_EVIDENCE）の保存年数は m_document_type（V225 で5年）が正本。
+  number-retention-years: ${CERTIFICATION_NUMBER_RETENTION_YEARS:5}
+
 # ===== AI設定（将来のAPI接続用） =====
 ai:
   enabled: true
@@ -617,10 +624,17 @@ compliance:
 # 本人請求（DSAR）の画面と流れは撤去した。撤去の前に作られた開示 package は期限の後に削除する scheduler だけが残る。
 # 法的な値（保持期間等）はここへ書かない。ONでも、hold の開始は Journal の接続（PRIVACY_JOURNAL_*）と appender の権限が揃うまで
 # 409・503 で断り、hold の解除と policy の登録・有効化は trust 文書が揃うまで404になる（起動は止めない）。prod の起動時には
-# PrivacyProductionConfigurationValidator が privacy-admin の有効な管理者2名以上等の条件を検査し、満たさなければ WARN を出す。
+# PrivacyProductionConfigurationValidator が privacy-admin の有効な管理者1名以上等の条件を検査し、満たさなければ WARN を出す
+# （2026-12-17 の利用者決定で privacy-admin は1名で運用できる）。
 privacy:
   retention:
     enabled: ${PRIVACY_RETENTION_ENABLED:true}
+  # NF07 の業務の中の二人の確認（保存期間の規則の登録者と有効化者・envelope の申請者と承認者、保全の解除の
+  # 要求者・発行者・承認者と開始者との分離）。既定 false は1名で最後まで行える（2026-12-17 の利用者決定）。
+  # true にすると従来の別人が必要な規則に戻る。本人請求（DSAR）の二人の確認と、資格情報・権限を変えられてから
+  # 24時間は操作できない冷却（SensitiveActorPolicy）には効かない。
+  two-person-rule:
+    enabled: ${PRIVACY_TWO_PERSON_RULE_ENABLED:false}
   # NF07 の trust（AWS KMS 非対称署名・鍵 version 単位の失効。deploy-runbook §4.6）。anchor-file が空（既定）なら
   # trust は第1期と同じ（anchor 0件・失効状態 UNKNOWN。policy の登録・有効化と hold 解除の入口は404）。値は署名鍵の責任者が設定する。
   trust:

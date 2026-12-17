@@ -553,7 +553,8 @@ class PrivacyHoldReleaseServiceTest {
         MockEnvironment prod = new MockEnvironment();
         prod.setActiveProfiles("prod");
         java.util.List<PrivacyHoldDecisions> enforced = java.util.List.of(
-                new PrivacyHoldConfiguration().privacyHoldDecisions(fixture.holdProperties, fixture.clockProperties, prod),
+                new PrivacyHoldConfiguration().privacyHoldDecisions(fixture.holdProperties, fixture.clockProperties, prod,
+                        twoPersonRuleProperties()),
                 new PrivacyHoldDecisions(fixture.holdProperties, fixture.clockProperties));
         long subject = 7091;
         for (PrivacyHoldDecisions decisions : enforced) {
@@ -577,6 +578,28 @@ class PrivacyHoldReleaseServiceTest {
         assertThat(fixture.releaseService(verifier, authorities.registry(), enforced.get(0))
                 .release(started.holdId(), request(started.holdId(), newCommandId(), REASON)).status()).isEqualTo("RELEASED");
         assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("#RELEASE_RULES?") && uri.contains("separation=REQUIRED"));
+    }
+
+    /** #696: 二人の確認を求めない既定では、開始者・要求者・発行者・承認者が同じ人で、anchor 1件でも解除できる。 */
+    @Test
+    void 二人の確認を求めない設定では同じ人が開始から解除まで行える() {
+        MockEnvironment prod = new MockEnvironment();
+        prod.setActiveProfiles("prod");
+        HoldReleaseVerifier singleVerifier = ProductionPrivacyComponents.holdReleaseVerifier(prod,
+                authorities.registry(), ref -> RevocationStatus.ACTIVE, fixture.clock, () -> false);
+        PrivacyHoldDecisions singleDecisions = new PrivacyHoldDecisions(fixture.holdProperties,
+                fixture.clockProperties, true, () -> false);
+        PrivacyHoldReleaseService single = fixture.releaseService(singleVerifier, authorities.registry(),
+                singleDecisions);
+
+        fixture.actor = new PrivacyHoldService.Actor(TENANT, 20L, "privacy-admin-only");
+        PrivacyHoldStartResult started = startSubject("ENGINEER:7095");
+
+        assertThat(single.isOpen()).isTrue();
+        assertThat(single.release(started.holdId(), singleAnchorRequest(started.holdId(), newCommandId())).status())
+                .isEqualTo("RELEASED");
+        assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("#RELEASE_RULES?")
+                && uri.contains("separation=NOT_REQUIRED"));
     }
 
     @Test
@@ -1024,6 +1047,26 @@ class PrivacyHoldReleaseServiceTest {
         return signedRequest(binding, reasonText);
     }
 
+    /** 発行者と承認者の両方の claim を同じ anchor（ISSUER）で署名した要求（1名運用）。 */
+    private PrivacyHoldReleaseRequest singleAnchorRequest(String holdId, String commandId) {
+        PrivacyHoldProjectionStore.HoldRow hold = fixture.store.hold(TENANT, holdId).orElseThrow();
+        JournalHead head = fixture.journal.head(new JournalPartition(TENANT, hold.partitionRef()));
+        HoldReleaseBinding binding = new HoldReleaseBinding(TENANT, hold.partitionRef(), holdId, hold.journalRevision(),
+                HoldReleaseBinding.reasonHash(REASON_CODE, TICKET, REASON), commandId, head.revision(),
+                head.eventHash(), "sys_user:" + fixture.actor.userId(), PrivacyHoldReleaseService.starterRef(hold));
+        Instant now = fixture.clock.instant();
+        HoldReleaseAuthorityClaim issuer = authorities.sign(ISSUER, HoldReleaseAuthorityClaim.Role.ISSUER, binding,
+                now.minusSeconds(60), now.plus(Duration.ofMinutes(30)));
+        HoldReleaseAuthorityClaim approver = authorities.sign(ISSUER, HoldReleaseAuthorityClaim.Role.APPROVER, binding,
+                now.minusSeconds(60), now.plus(Duration.ofHours(2)));
+        return new PrivacyHoldReleaseRequest(REASON_CODE, REASON, TICKET,
+                new PrivacyHoldReleaseRequest.Binding(binding.tenantId(), binding.subjectRef(), binding.holdId(),
+                        binding.expectedHoldRevision(), binding.reasonHash(), binding.commandId(),
+                        binding.expectedJournalRevision(), binding.expectedJournalHash(), binding.requesterRef(),
+                        binding.holdStarterRef()),
+                claim(issuer), claim(approver));
+    }
+
     private PrivacyHoldReleaseRequest signedRequest(HoldReleaseBinding binding, String reasonText) {
         Instant now = fixture.clock.instant();
         HoldReleaseAuthorityClaim issuer = authorities.sign(ISSUER, HoldReleaseAuthorityClaim.Role.ISSUER, binding,
@@ -1064,6 +1107,14 @@ class PrivacyHoldReleaseServiceTest {
 
     private void assertInvalid(String holdId, PrivacyHoldReleaseRequest request) {
         assertBusiness(() -> release.release(holdId, request), 400, "error.privacy.holdReleaseInvalidRequest");
+    }
+
+    /** 二人の確認を求める設定（従来の分離規則で確かめる）。 */
+    private static com.ses.privacy.production.PrivacyFeatureProperties twoPersonRuleProperties() {
+        com.ses.privacy.production.PrivacyFeatureProperties properties =
+                new com.ses.privacy.production.PrivacyFeatureProperties();
+        properties.getTwoPersonRule().setEnabled(true);
+        return properties;
     }
 
     private static void assertBusiness(Runnable call, int code, String key) {

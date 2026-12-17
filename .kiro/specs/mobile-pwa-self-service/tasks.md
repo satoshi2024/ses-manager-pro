@@ -162,3 +162,8 @@ SW更新、旧cache削除、queue retention、logout cleanup、監視を運用�
 ### Demo
 
 completion matrix、CacheStorage inspection、test report、remote Head、clean worktree、Base..Head diff、approved spec 4点をReviewへ渡す。Review PLAN/IMPLEMENTATIONの双方がPASSするまでPRを作成しない。
+
+## 現在の状態（2026-12-17 利用者決定、#699・#704）
+
+- スマートフォン向け画面（PWA shell）は公開してよい。`NF04` は機能スイッチ `FEATURE_NF04_ENABLED`（既定 `true`）で開閉し、既定は開である。
+- 実機の受入れ（A-NF04-2）は利用者の結合試験で行う。手順は `integration-test-guide.md`、確認項目は `real-device-browser-acceptance-template.md`（S-01〜S-19）、結果は下の `review-ledger.md` §7 の記録表へ記録する。上の Task M の未完了は当時の統合 gate の記録であり、公開を止める条件ではない。
