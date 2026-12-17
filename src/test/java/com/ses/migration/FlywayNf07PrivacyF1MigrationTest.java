@@ -1,7 +1,6 @@
 package com.ses.migration;
 
 import com.ses.privacy.foundation.PrivacyCaseState;
-import com.ses.privacy.production.dsar.PrivacyDsarVocabulary;
 import com.ses.test.MySQLContainer;
 import com.ses.test.MySqlTestImages;
 import com.ses.test.MySqlConstraintRejections;
@@ -35,6 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag("mysql")
 @Testcontainers
 class FlywayNf07PrivacyF1MigrationTest {
+
+    /** V201 の受付経路と交付方法の値（本人請求（DSAR）の画面と流れは撤去したが、表と CHECK は残る）。 */
+    private static final List<String> CHANNELS = List.of("EMAIL", "POSTAL", "WEB_FORM", "PHONE", "IN_PERSON", "OTHER");
+    private static final List<String> DELIVERY_METHODS = List.of("EMAIL", "POSTAL", "IN_PERSON", "SECURE_TRANSFER", "OTHER");
 
     private static final int CHECK_VIOLATION = 3819;
     private static final int DUPLICATE_KEY = 1062;
@@ -146,8 +149,8 @@ class FlywayNf07PrivacyF1MigrationTest {
                     GENERATED_COLUMN_WRITE, "current_key", "生成列への直接書込み");
             assertMysqlFailure(() -> insertPolicy(connection, "nf07-gen-c", "p-1", "r1", "gemini-adapter", "CURRENT", null),
                     CHECK_VIOLATION, "chk_retention_policy_activation", "有効化者の無いCURRENT");
-            assertMysqlFailure(() -> insertPolicy(connection, "nf07-gen-c", "p-1", "r2", "gemini-adapter", "CURRENT", 1L),
-                    CHECK_VIOLATION, "chk_retention_policy_activation", "登録者と同じ有効化者");
+            // V226: 登録者と同じ有効化者の CURRENT は認める（1名運用。分離は設定で求める時だけ application が拒否する）
+            insertPolicy(connection, "nf07-gen-c", "p-1", "r2", "gemini-adapter", "CURRENT", 1L);
         }
     }
 
@@ -240,13 +243,13 @@ class FlywayNf07PrivacyF1MigrationTest {
             for (PrivacyCaseState state : PrivacyCaseState.values()) {
                 insertRequest(connection, tenant, "S-" + state.name(), state.name(), "EMAIL");
             }
-            for (PrivacyDsarVocabulary.Channel channel : PrivacyDsarVocabulary.Channel.values()) {
-                insertRequest(connection, tenant, "C-" + channel.name(), PrivacyCaseState.REQUESTED.name(), channel.name());
+            for (String channel : CHANNELS) {
+                insertRequest(connection, tenant, "C-" + channel, PrivacyCaseState.REQUESTED.name(), channel);
             }
             long request = insertRequest(connection, tenant, "D-1");
-            for (PrivacyDsarVocabulary.DeliveryMethod method : PrivacyDsarVocabulary.DeliveryMethod.values()) {
-                assertEquals(1, st.executeUpdate("UPDATE t_privacy_request SET delivery_method = '" + method.name()
-                        + "' WHERE id = " + request), method.name());
+            for (String method : DELIVERY_METHODS) {
+                assertEquals(1, st.executeUpdate("UPDATE t_privacy_request SET delivery_method = '" + method
+                        + "' WHERE id = " + request), method);
             }
             assertEquals(1, st.executeUpdate("UPDATE t_privacy_request SET delivery_method = NULL WHERE id = " + request),
                     "交付の記録の前は NULL");
@@ -294,11 +297,11 @@ class FlywayNf07PrivacyF1MigrationTest {
             assertPrivacySeed(st, "default", 5);
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g "
                     + "ON g.id = u.group_id WHERE g.group_key='privacy-admin'"), "privacy-adminへ誰も割り当てない");
-            assertEquals(List.of("privacy-retention:260:/privacy/holds:/api/privacy/holds",
-                            "privacy-dsar:261:/privacy/dsar:/api/privacy/dsar"),
+            // V191 は privacy-retention と privacy-dsar の 2 つの menu を入れる。privacy-dsar は V222 で本人請求の機能と一緒に撤去した。
+            assertEquals(List.of("privacy-retention:260:/privacy/holds:/api/privacy/holds"),
                     rows(st, "SELECT CONCAT(menu_key, ':', sort_order, ':', path_prefix, ':', api_prefix) FROM m_menu "
                             + "WHERE menu_key IN ('privacy-retention','privacy-dsar') ORDER BY sort_order"));
-            assertEquals(List.of("管理者", "管理者"), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m "
+            assertEquals(List.of("管理者"), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m "
                     + "ON m.id = r.menu_id WHERE m.menu_key IN ('privacy-retention','privacy-dsar') ORDER BY m.sort_order"));
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE sort_order IN (260, 261) "
                     + "AND menu_key NOT IN ('privacy-retention','privacy-dsar')"), "sort_orderは未使用値");
@@ -370,7 +373,8 @@ class FlywayNf07PrivacyF1MigrationTest {
             for (int i = 0; i < 2; i++) {
                 for (String script : List.of("db/migration/V196__nf07_privacy_data_element_catalog_seed.sql",
                         "db/migration/V197__resume_ingestion_and_import_document_types.sql",
-                        "db/migration/V198__nf01_dual_confirmation_privacy_catalog.sql")) {
+                        "db/migration/V198__nf01_dual_confirmation_privacy_catalog.sql",
+                        "db/migration/V225__certification_number_and_evidence_retention_5_years.sql")) {
                     org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,
                             new org.springframework.core.io.support.EncodedResource(
                                     new org.springframework.core.io.ClassPathResource(script),
@@ -388,10 +392,10 @@ class FlywayNf07PrivacyF1MigrationTest {
     }
 
     /**
-     * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件と、V198 の NF01 二者確認（B0）の9件。V203 の機能の開放の2件は
+     * tenant ごとに入る文書以外の固定の data element の件数（V196 の27件、V198 の NF01 二者確認（B0）の9件、V225 の資格番号（CERTIFICATION_PII）1件。V203 の機能の開放の2件は
      * V211 が消す。DOCUMENT:<code> は文書種別ごとに数える）。
      */
-    private static final long CATALOG_FIXED_ELEMENTS = 36L;
+    private static final long CATALOG_FIXED_ELEMENTS = 37L;
 
     // ---------------------------------------------------------------- helper
 

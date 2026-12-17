@@ -101,31 +101,10 @@ SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.
 SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g ON g.id = u.group_id
  WHERE g.group_key = 'privacy-admin';
 
--- @title 個人情報の保持と開示の menu がある
+-- @title 個人情報の保持の menu があり、撤去した本人請求の menu が無い
 -- @scope fresh
 -- @expect privacy-retention | 260
--- @expect privacy-dsar | 261
 SELECT menu_key, sort_order FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar') ORDER BY sort_order;
-
--- @title 取込センターの menu は管理者だけに見える
--- @scope fresh
--- @expect import-center | 262 | 管理者
-SELECT m.menu_key, m.sort_order, r.role FROM m_menu m JOIN t_role_menu r ON r.menu_id = m.id
- WHERE m.menu_key = 'import-center';
-
--- @title 取込の記録の管理の許可は管理用の group だけにある
--- @scope fresh
--- @expect privacy-admin
--- @expect role-admin
-SELECT g.group_key FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
- WHERE a.action_key = 'import.metadata.manage' AND a.deny_flag = 0 ORDER BY g.group_key;
-
--- @title 取込の記録の管理は、その外の group では拒否されている
--- @scope fresh
--- @expect 4
-SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id
- WHERE a.action_key = 'import.metadata.manage' AND a.deny_flag = 1
-   AND g.group_key NOT IN ('role-admin', 'privacy-admin');
 
 -- @title 個人情報の保持と開示の表がある
 -- @scope always
@@ -147,9 +126,10 @@ SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schem
    AND constraint_type = 'CHECK' AND constraint_name IN ('chk_privacy_request_status',
    'chk_privacy_request_channel', 'chk_privacy_request_delivery_method', 'chk_legal_hold_kind');
 
+-- 内訳: V196の27件＋V198の9件＋V225の資格番号1件
 -- @title 個人情報の項目の一覧（文書の外）の件数
 -- @scope fresh
--- @expect 36
+-- @expect 37
 SELECT COUNT(*) FROM m_pii_data_element
  WHERE tenant_id = 'default' AND data_element_id NOT LIKE 'DOCUMENT:%';
 
@@ -283,7 +263,7 @@ SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE
    AND table_name = 'sys_backup_quiesce_request' AND index_name = 'uk_bq_request_active'
    AND column_name = 'active_slot' AND non_unique = 0;
 
--- @title 機能の開放の表がある
+-- @title 撤去した機能の開放の表が残っている（DROP しない）
 -- @scope always
 -- @expect 4
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 't\_feature\_%';
@@ -311,10 +291,10 @@ SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schem
 -- @expect 0
 SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id LIKE 'FEATURE\_SIGN\_OFF%';
 
--- @title 機能の開放の menu は管理者だけに見える
+-- @title 撤去した機能の開放の menu が無い
 -- @scope fresh
--- @expect 1
-SELECT COUNT(*) FROM m_menu m JOIN t_role_menu r ON r.menu_id = m.id WHERE m.menu_key = 'feature-enablement';
+-- @expect 0
+SELECT COUNT(*) FROM m_menu WHERE menu_key = 'feature-enablement';
 
 -- @title 作業用の procedure が残っていない
 -- @scope always

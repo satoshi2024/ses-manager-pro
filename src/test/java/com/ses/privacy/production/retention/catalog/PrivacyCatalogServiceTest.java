@@ -101,7 +101,7 @@ class PrivacyCatalogServiceTest {
             assertThat(e.subjectAttribution()).isEqualTo("UNKNOWN");
         });
         assertThat(report.uncatalogedProviderElements()).extracting(PrivacyCoverageReport.MissingElement::dataElementId)
-                .containsExactly("ENGINEER_PHOTO");
+                .containsExactly("ENGINEER_PHOTO", "CERTIFICATION_PII");
         verifyNoInteractions(query);
     }
 

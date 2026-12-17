@@ -1,5 +1,7 @@
 # 受入後機能候補 — 独立Review対話
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 > この文書は**独立Review専用**である。実装対話と必ず分離した新規対話で使用する。
 > Review AIは原則read-onlyであり、コード、spec、checkbox、ledgerを変更しない。
 > 指摘修正は元の着手対話へ返し、同じReview対話で修正diffを再Reviewする。

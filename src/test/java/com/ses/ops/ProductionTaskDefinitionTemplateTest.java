@@ -50,7 +50,7 @@ class ProductionTaskDefinitionTemplateTest {
                 .as("初回 bootstrap では再開 ticket と local login を設定しない（§4.2）")
                 .doesNotContain("SECURITY_BOOTSTRAP_REOPEN_TICKET", "LOCAL_LOGIN_ENABLED");
         assertThat(names(app.path("environment")).stream().filter(name -> FEATURE_SWITCH.matcher(name).matches()))
-                .as("機能の開閉は画面 /feature-enablement で行うため、旧い機能スイッチの環境変数は置かない（deploy-runbook §1.0 の42）").isEmpty();
+                .as("機能スイッチは application.yml の既定（全て ON）に任せ、雛形には置かない").isEmpty();
     }
 
     /**
@@ -234,25 +234,20 @@ class ProductionTaskDefinitionTemplateTest {
     }
 
     /**
-     * 機能の開放（feature-enablement-console design §10、deploy-runbook §1.0 の42）: 雛形は緊急の総スイッチを environment に {@code true}
-     * で明示し（secret に置かない）、運用値（{@code APP_FEATURE_ENABLEMENT_*}・総スイッチ以外の {@code FEATURE_ENABLEMENT_*}）を持たない。
-     * 総スイッチは {@code FEATURE_ENABLEMENT_ALLOWED} の placeholder で prod の property に束縛される。
+     * 機能スイッチ: 追加の機能は設定ファイルのスイッチだけで開閉し、{@code application.yml} の既定は全て ON。雛形はスイッチを置かず、
+     * 撤去した画面「機能の開放」の総スイッチ（{@code FEATURE_ENABLEMENT_ALLOWED}）と運用値、廃止した値も置かない。注記に名前と書き方を書く。
      */
     @Test
-    void 雛形は機能の開放の総スイッチをtrueで明示し運用値を持たない() throws IOException {
+    void 雛形は機能スイッチを置かず撤去した画面の総スイッチと廃止した値を持たない() throws IOException {
         JsonNode app = appContainer();
 
-        assertThat(environment(app, "FEATURE_ENABLEMENT_ALLOWED")).isEqualTo("true");
-        assertThat(names(app.path("secrets")).stream().filter(name -> name.startsWith("FEATURE_ENABLEMENT"))).isEmpty();
         List<String> all = new ArrayList<>(names(app.path("environment")));
         all.addAll(names(app.path("secrets")));
         assertThat(all.stream().map(name -> name.toUpperCase(java.util.Locale.ROOT).replaceAll("[._-]", ""))
-                .filter(key -> key.startsWith("APPFEATUREENABLEMENT")
-                        || key.startsWith("FEATUREENABLEMENT") && !key.equals("FEATUREENABLEMENTALLOWED")))
-                .as("運用値は配備の設定で上書きしない（D-5）").isEmpty();
+                .filter(key -> key.startsWith("APPFEATUREENABLEMENT") || key.startsWith("FEATUREENABLEMENT")))
+                .as("撤去した画面「機能の開放」の設定は置かない").isEmpty();
         assertThat(Files.readString(Path.of("src/main/resources/application-prod.yml"), StandardCharsets.UTF_8))
-                .contains("allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}").contains("source: database");
-        // FE-E01: 全13件の旧い機能スイッチと、廃止した値・画面の設定へ移した値は雛形に置かず、注記に書く。app の起動時検査と ps1 の両方が両 phase で拒否する
+                .doesNotContain("feature-enablement:").doesNotContain("FEATURE_ENABLEMENT_ALLOWED");
         assertThat(all).doesNotContain("FEATURE_NF01_ENABLED", "FEATURE_NF01_DUAL_CONFIRMATION_ENABLED",
                 "FEATURE_NF02_ENABLED", "FEATURE_NF02_CUSTOMER_PORTAL_ENABLED", "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE",
                 "FEATURE_NF03_ENABLED", "FEATURE_NF03_CERTIFICATION_PII_ENABLED", "FEATURE_NF04_ENABLED",
@@ -261,32 +256,15 @@ class ProductionTaskDefinitionTemplateTest {
         assertThat(all.stream().filter(name -> name.startsWith("IMPORT_ADMISSION_") || name.startsWith("PRIVACY_APPROVAL_")
                 || name.matches("PRIVACY_DSAR_(DUE_DAYS|PACKAGE_MAX_AGE)")
                 || name.matches("INTEGRATION_HUB_(INBOUND|OUTBOUND)_(DECISION_ID|APPROVAL_DIGEST)"))).isEmpty();
-        assertThat(taskDefinition().path("_offlineAcceptanceNotes").path("FEATURE_ENABLEMENT").asText())
-                .contains("FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF").contains("IMPORT_ADMISSION_*")
-                .contains("FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE").contains("PRIVACY_APPROVAL_*")
-                .contains("INTEGRATION_HUB_(INBOUND|OUTBOUND)_(DECISION_ID|APPROVAL_DIGEST)")
-                .doesNotContain("Transitional").doesNotContain("During stages A to D")
-                // 総スイッチを true に戻しても閉じたままなのは、閉鎖が DB に書けている開放単位だけ（restore-cutover §4.7 の 3）
-                .contains("only the units whose closure is already written to the database stay closed")
-                .contains("errorCode=FEATURE_AUTO_CLOSE_PENDING")
-                .contains("ops/backup/runbooks/restore-cutover.md section 4.7 step 3")
-                .doesNotContain("keeps them closed after it goes back to true");
-    }
-
-    /**
-     * NF05 の配備の tenant（deploy-runbook §1.0「起動は止めないが運用で設定するもの」・SRE-10）: 初回の起動から全ての起動で同じ値を設定する。
-     * 無くても app は起動するため、雛形に置き、照合（ps1）が必須にする。secret ではなく、単一 tenant の配備では {@code OIDC_TENANT_ID} と
-     * 同じ値にする。placeholder の無い値で、{@code integration.hub.topology.bound-tenant-id} に束縛される。
-     */
-    @Test
-    void 雛形はNF05の配備のtenantをenvironmentに持つ() throws IOException {
-        JsonNode app = appContainer();
-
-        assertThat(environment(app, "INTEGRATION_HUB_BOUND_TENANT_ID")).isEqualTo("default")
-                .isEqualTo(environment(app, "OIDC_TENANT_ID"));
-        assertThat(names(app.path("secrets"))).doesNotContain("INTEGRATION_HUB_BOUND_TENANT_ID");
-        assertThat(Files.readString(Path.of("src/main/resources/application.yml"), StandardCharsets.UTF_8))
-                .contains("bound-tenant-id: ${INTEGRATION_HUB_BOUND_TENANT_ID:}");
+        JsonNode notes = taskDefinition().path("_offlineAcceptanceNotes");
+        assertThat(notes.has("FEATURE_ENABLEMENT")).as("撤去した画面の注記は残さない").isFalse();
+        assertThat(notes.path("FEATURE_SWITCHES").asText())
+                .contains("FEATURE_NF01_ENABLED", "FEATURE_NF01_DUAL_CONFIRMATION_ENABLED", "FEATURE_NF03_ENABLED",
+                        "FEATURE_NF03_CERTIFICATION_PII_ENABLED", "FEATURE_NF04_ENABLED", "FEATURE_NF10_ENABLED",
+                        "PRIVACY_RETENTION_ENABLED")
+                .contains("defaults every one to true").contains("exactly false")
+                .contains("FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF").contains("PRIVACY_APPROVAL_*")
+                .doesNotContain("/feature-enablement by one administrator");
     }
 
     /** MFA assurance の許可値は任意の項目（既定で足りる時は置かない）ため、雛形には置かない。secret にも置かない。 */
@@ -355,19 +333,22 @@ class ProductionTaskDefinitionTemplateTest {
                 "privacy-trust", "/app/config", "JAVA_TOOL_OPTIONS", "SPRING_APPLICATION_JSON", "SPRING_PROFILES_ACTIVE",
                 "entryPoint", "management", "UPLOAD_BASE_PATH", "/app/uploads/current", "BACKUP_QUIESCE_ENABLED",
                 "BACKUP_QUIESCE_DISABLED_TICKET", "BACKUP_QUIESCE_STARTUP_WAIT_MAX", "SHUTDOWN_TIMEOUT", "APPBACKUPQUIESCE",
-                "app.backupquiesce", "FEATURE_ENABLEMENT_ALLOWED", "APPFEATUREENABLEMENT", "FEATUREENABLEMENT",
-                "app.featureenablement", "app.features", "app.importcenter", "INTEGRATION_HUB_BOUND_TENANT_ID",
-                "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID", "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR",
+                "app.backupquiesce", "APPFEATUREENABLEMENT", "FEATUREENABLEMENT",
+                "app.featureenablement", "app.features", "app.importcenter",
+                "FEATURE_NF01_ENABLED", "FEATURE_NF01_DUAL_CONFIRMATION_ENABLED", "FEATURE_NF03_ENABLED",
+                "FEATURE_NF03_CERTIFICATION_PII_ENABLED", "FEATURE_NF04_ENABLED", "FEATURE_NF10_ENABLED", "PRIVACY_RETENTION_ENABLED",
+                "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR",
                 "PERSISTENT_SESSION_ENABLED", "MFA_CURRENT_KEY_VERSION", "MFA_KEYRING_V2", "MFA_KEYRING_V3", "LOGIN_MODE",
                 "EMERGENCY_ACCESS_EXPIRES_AT", "EMERGENCY_ACCESS_TICKET", "OIDCENABLED", "LOCALLOGINENABLED", "OIDCTENANTID",
                 "AI_PROVIDER", "AI_API_URL", "AI_ALLOWED_HOST", "AI_MODEL")) {
             assertThat(validator).as("validate-task-definition.ps1 が %s を検査する", name).contains("'" + name + "'");
         }
-        assertThat(validator).contains("$legacySwitchKeys").contains("$legacySettingPrefixes")
+        assertThat(validator).contains("$featureSwitchNames").contains("$legacySettingPrefixes")
+                .doesNotContain("FEATURE_ENABLEMENT_ALLOWED missing").doesNotContain("/feature-enablement")
                 .doesNotContain("feature switches must stay unset for the initial bootstrap start");
         // 多要素を意味しない許可値の一覧は app の起動時検査（ProductionSecurityConfigurationValidator）と揃える
         assertThat(validator).contains("$nonMultiFactorAmr = @('pwd', 'pin', 'kba', 'user', 'rba', 'geo', 'wia')")
-                .contains("$nonMultiFactorAcr = @('0')").contains("'integrationhubboundtenantid'")
+                .contains("$nonMultiFactorAcr = @('0')")
                 .contains("'oidcacceptedmfaamr'").contains("'oidcacceptedmfaacr'");
         // ENT-AUTH-A: 永続 session の無効化の禁止と、MFA の輪番の鍵を secret として扱うこと
         assertThat(validator).contains("'PERSISTENT_SESSION_ENABLED' = 'false'")

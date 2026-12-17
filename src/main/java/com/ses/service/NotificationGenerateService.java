@@ -255,7 +255,9 @@ public class NotificationGenerateService {
                 .filter(c -> !renewedFromIds.contains(c.getId()))
                 .collect(Collectors.toList());
 
+        Set<Long> resignedIds = resignedEngineerIds(contracts.stream().map(Contract::getEngineerId).toList());
         for (Contract c : contracts) {
+            if (resignedIds.contains(c.getEngineerId())) continue;
             String name = getEngineerName(c.getEngineerId());
             String dedupeKey = "CONTRACT_END:" + c.getId() + ":" + c.getEndDate().toString();
             String message = "[\"notification.msg.CONTRACT_END\", \"" + name + "\", \"" + days + "\", \"" + c.getEndDate() + "\"]";
@@ -270,7 +272,9 @@ public class NotificationGenerateService {
         qw.in("status", "書類選考中", "一次面接", "二次面接", "結果待ち")
           .le("updated_at", threshold.atStartOfDay());
         List<Proposal> proposals = proposalMapper.selectList(qw);
+        Set<Long> resignedIds = resignedEngineerIds(proposals.stream().map(Proposal::getEngineerId).toList());
         for (Proposal p : proposals) {
+            if (resignedIds.contains(p.getEngineerId())) continue;
             String dedupeKey = "PROPOSAL_STALE:" + p.getId() + ":" + todayString();
             String message = "[\"notification.msg.PROPOSAL_STALE\", \"" + p.getId() + "\", \"" + days + "\", \"" + p.getStatus() + "\"]";
             notificationService.publishToUser(p.getProposedBy(), "PROPOSAL_STALE", "提案ステータス停滞", message, NotificationLinks.PROPOSAL_KANBAN, dedupeKey);
@@ -280,7 +284,7 @@ public class NotificationGenerateService {
     private void benchLong() {
         int days = systemConfigService.getInt("notice.bench-warn-days", 30);
         QueryWrapper<Engineer> qw = new QueryWrapper<>();
-        qw.eq("status", "Bench");
+        qw.eq("status", "Bench").isNull("resigned_at");
         List<Engineer> engineers = engineerMapper.selectList(qw);
         for (Engineer e : engineers) {
             // Find latest contract end_date or created_at
@@ -323,6 +327,19 @@ public class NotificationGenerateService {
                 .isNull("released_at")
                 .last("LIMIT 1"));
         return primary == null ? null : primary.getSalesUserId();
+    }
+
+    /**
+     * 退社済み要員への・退社済み要員についての業務通知は生成しない（#697）。
+     * 対象の要員IDをまとめて1回で引き、行ごとの selectById（N+1）にしない。
+     */
+    private Set<Long> resignedEngineerIds(java.util.Collection<Long> engineerIds) {
+        List<Long> ids = engineerIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Set.of();
+        return engineerMapper.selectBatchIds(ids).stream()
+                .filter(Engineer::isResigned)
+                .map(Engineer::getId)
+                .collect(Collectors.toSet());
     }
 
     private String getEngineerName(Long engineerId) {
@@ -370,7 +387,10 @@ public class NotificationGenerateService {
         for (EngineerFollowup f : all) {
             latestByEngineer.putIfAbsent(f.getEngineerId(), f);
         }
+        Set<Long> resignedIds = resignedEngineerIds(
+                latestByEngineer.values().stream().map(EngineerFollowup::getEngineerId).toList());
         for (EngineerFollowup f : latestByEngineer.values()) {
+            if (resignedIds.contains(f.getEngineerId())) continue;
             if (f.getNextDate() != null && f.getNextDate().isBefore(today)) {
                 String name = getEngineerName(f.getEngineerId());
                 String dedupeKey = "FOLLOWUP_OVERDUE:" + f.getEngineerId() + ":" + f.getNextDate();

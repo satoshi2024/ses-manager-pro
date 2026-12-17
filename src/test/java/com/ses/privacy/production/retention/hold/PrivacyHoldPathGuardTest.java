@@ -112,7 +112,7 @@ class PrivacyHoldPathGuardTest {
         assertThat(fixture.dataSource.statements.get()).isEqualTo(1);
 
         fixture.dataSource.statements.set(0);
-        assertThat(guard.openGlobalBatch(PrivacyHoldPath.D7).elementVerdict("INTEGRATION_HUB_AUDIT"))
+        assertThat(guard.openGlobalBatch(PrivacyHoldPath.D6).elementVerdict("INTEGRATION_HUB_AUDIT"))
                 .isEqualTo(PrivacyHoldGate.Verdict.ALLOW);
         assertThat(fixture.dataSource.statements.get()).as("使った tenant の列挙1回").isEqualTo(1);
 
@@ -193,7 +193,7 @@ class PrivacyHoldPathGuardTest {
         PrivacyHoldPathGuard.Batch held = guard.openBatch(PrivacyHoldPath.D4, PrivacyHoldTestFixture.TENANT);
         assertThat(held.rowVerdict(List.of("RESUME_INGESTION_TEXT"), HoldSubjectResolver.RESUME_INGESTION_TABLE, 11L))
                 .isEqualTo(PrivacyHoldGate.Verdict.UNAVAILABLE);
-        assertThat(guard.openGlobalBatch(PrivacyHoldPath.D9).elementVerdict("EXTERNAL_API_READ_SNAPSHOT"))
+        assertThat(guard.openGlobalBatch(PrivacyHoldPath.D6).elementVerdict("EXTERNAL_API_READ_SNAPSHOT"))
                 .isEqualTo(PrivacyHoldGate.Verdict.UNAVAILABLE);
         TransactionTemplate transaction = new TransactionTemplate(new DataSourceTransactionManager(fixture.dataSource));
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> guard.requireDocumentDisposable(
@@ -249,7 +249,7 @@ class PrivacyHoldPathGuardTest {
                 .isEqualTo(PrivacyHoldGate.Verdict.UNAVAILABLE);
         assertThat(batch.elementVerdict("DOCUMENT:CONTRACT")).isEqualTo(PrivacyHoldGate.Verdict.UNAVAILABLE);
         assertThat(fixture.dataSource.statements.get()).as("tenant が無ければ gate を照会しない").isZero();
-        assertThatThrownBy(() -> guard.openGlobalBatch(PrivacyHoldPath.D7).rowVerdict(List.of("INTEGRATION_HUB_AUDIT"),
+        assertThatThrownBy(() -> guard.openGlobalBatch(PrivacyHoldPath.D6).rowVerdict(List.of("INTEGRATION_HUB_AUDIT"),
                 HoldSubjectResolver.DOCUMENT_TABLE, 1L)).isInstanceOf(IllegalStateException.class);
     }
 

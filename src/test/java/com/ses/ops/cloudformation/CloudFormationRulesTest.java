@@ -35,7 +35,7 @@ class CloudFormationRulesTest {
     @Test
     void 正しい組は通る() {
         for (Map<String, String> parameters : List.of(bootstrap(), steady(), with(steady(), "SchedulerEnabled", "true", "DesiredCount", "1"),
-                with(bootstrap(), "DesiredCount", "1", "FeatureEnablementAllowed", "false"), local(bootstrap()), local(steady()),
+                with(bootstrap(), "DesiredCount", "1"), local(bootstrap()), local(steady()),
                 with(steady(), emergency()), with(local(steady()), emergency()))) {
             assertThat(CfnFixtures.app(parameters).ruleViolations()).isEmpty();
             assertThat(CfnFixtures.app(parameters).parameterProblems()).isEmpty();
@@ -140,7 +140,7 @@ class CloudFormationRulesTest {
             "AppImageDigest|latest", "AppImageDigest|sha256:ABC", "MigratorImageDigest|1.0.0", "ClamavImageDigest|sha256:",
             "PublicHostName|https://ses.example.com", "PublicHostName|SES.example.com", "PublicHostName|localhost",
             "CertificateArn|arn:aws:iam::123456789012:server-certificate/x",
-            "DesiredCount|2", "Phase|Prod", "SchedulerEnabled|yes", "FeatureEnablementAllowed|TRUE",
+            "DesiredCount|2", "Phase|Prod", "SchedulerEnabled|yes",
             "BootstrapExpiresAt|2026-12-01 18:00", "BootstrapExpiresAt|2026-12-01T18:00:00", "BootstrapExpiresAt|tomorrow",
             "BreakGlassUsernames|one,two", "BreakGlassUsernames|one,two,three", "BreakGlassUsernames|one, two", "BreakGlassUsernames|same,same",
             "BreakGlassUsernames|one,", "BreakGlassUsernames|admin", "BreakGlassUsernames|Admin", "BreakGlassUsernames|' one'",

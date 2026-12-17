@@ -1,5 +1,11 @@
 # Design — 要員フォロー・定着リスク管理（FR-11）
 
+## 退社済み要員と外部アカウントの扱い（2026-12-17。#697）
+
+入社・退社は system の中の変更だけで行い、外部のアカウント（外部 provider）とは接続しない。本番は `external-account.provider: none` のままとし、退社の完了では外部アカウントを「手動確認待ち」（`REVOKE_MANUAL_PENDING`）として登録するだけで送信・再試行・警報を繰り返さない。担当者が外部のサービスで手で止めた後、外部アカウント画面または `POST /api/external-accounts/{id}/confirm-revoke` で確認結果を記録する。
+
+退社しても data は削除しない。要員は `status`（`Bench` 等）を変えず、`t_engineer.resigned_at` に退社基準日（anchorDate）が入る（V224。復職・入社の完了でNULLへ戻る）。退社済みの要員は既定で要員一覧・検索・マッチング・KPI・離職リスク・通知・一括操作から外れる。管理者・人事は要員一覧の「退社済みを表示」（`includeResigned`）で退社済みの要員と過去の記録（契約・精算・資格・手続きの案件）を見られる。紐付けの解除では記録を消さず履歴表 `t_engineer_account_link_history` へ移し、復職で同じ要員を再び紐付けられる。
+
 親: ロードマップ FR-11。再利用: `EngineerSales`（担当営業）・`Engineer`（status=Bench）・`Contract`（Bench期間導出）・`NotificationService`・`DataScopeService`・要員詳細画面。
 
 ## 1. DDL（`db/migration/V4x__engineer_followup.sql`）

@@ -41,6 +41,7 @@ final class ProductionPolicyReadonlyQueryService implements PolicyReadonlyQueryP
     private final RevocationStatusProvider revocations;
     private final ProductionEnvironmentGuard environmentGuard;
     private final Clock clock;
+    private final BooleanSupplier twoPersonRuleEnabled;
 
     ProductionPolicyReadonlyQueryService(BooleanSupplier sourceEnabled,
                                          SecurityContextCallerContextProvider callerProvider,
@@ -50,6 +51,19 @@ final class ProductionPolicyReadonlyQueryService implements PolicyReadonlyQueryP
                                          RevocationStatusProvider revocations,
                                          ProductionEnvironmentGuard environmentGuard,
                                          Clock clock) {
+        this(sourceEnabled, callerProvider, catalog, source, trustRegistry, revocations, environmentGuard, clock,
+                () -> true);
+    }
+
+    ProductionPolicyReadonlyQueryService(BooleanSupplier sourceEnabled,
+                                         SecurityContextCallerContextProvider callerProvider,
+                                         ProductionPolicyCatalogPort catalog,
+                                         CurrentPolicySource source,
+                                         ProductionPolicyTrustRegistry trustRegistry,
+                                         RevocationStatusProvider revocations,
+                                         ProductionEnvironmentGuard environmentGuard,
+                                         Clock clock,
+                                         BooleanSupplier twoPersonRuleEnabled) {
         this.sourceEnabled = Objects.requireNonNull(sourceEnabled, "sourceEnabled must not be null");
         this.callerProvider = Objects.requireNonNull(callerProvider, "callerProvider must not be null");
         this.catalog = Objects.requireNonNull(catalog, "catalog must not be null");
@@ -58,6 +72,7 @@ final class ProductionPolicyReadonlyQueryService implements PolicyReadonlyQueryP
         this.revocations = Objects.requireNonNull(revocations, "revocations must not be null");
         this.environmentGuard = Objects.requireNonNull(environmentGuard, "environmentGuard must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.twoPersonRuleEnabled = twoPersonRuleEnabled == null ? () -> true : twoPersonRuleEnabled;
     }
 
     @Override
@@ -200,7 +215,7 @@ final class ProductionPolicyReadonlyQueryService implements PolicyReadonlyQueryP
                         "production Trust Anchorを確認できません");
             }
             ProductionApprovalEnvelopeVerifier verifier =
-                    new ProductionApprovalEnvelopeVerifier(anchors, revocations, environmentGuard, clock);
+                    new ProductionApprovalEnvelopeVerifier(anchors, revocations, environmentGuard, clock, twoPersonRuleEnabled);
             PolicyLookupResult lookup = new PolicyLookupResult(PolicyLookupResult.LookupStatus.CURRENT_CANDIDATE,
                     envelope, snapshot.revision(), snapshot.digest());
             VerifiedPolicyMetadata verified = verifier.verifyCurrentCandidate(caller, lookup, binding.policyId(),

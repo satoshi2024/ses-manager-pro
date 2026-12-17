@@ -37,7 +37,7 @@ import java.util.stream.Collectors;
  * 管理者の継続性guard（RB-ADMIN-GUARD、deploy-runbook §5.6）。
  *
  * <p>本番で、管理者の人数・状態に関する起動時検査（日常の管理者2名以上、緊急の口座1件（有効な管理者・
- * 認証アプリ登録済み）、privacy-adminに所属しログインできる有効な管理者2名以上。ENT-AUTH-F1）を
+ * 認証アプリ登録済み）、privacy-adminに所属しログインできる有効な管理者1名以上。ENT-AUTH-F1）を
  * <b>変更の前は満たし、変更の後は満たさなくなる</b>書込みを、transactionごとrollbackして拒否する。人数の不足は従来、
  * 次の再起動で初めて起動時検査が止めて分かり、復旧にDBAかbootstrapの再開（§5.7）が要った。</p>
  *
@@ -47,9 +47,8 @@ import java.util.stream.Collectors;
  *   <li><b>判定</b>: 起動時検査そのもの（{@link AdministratorStartupConditions}。{@code ProductionSecurityConfigurationValidator}・
  *       {@code PrivacyProductionConfigurationValidator}）を変更の前後に同じtransactionで呼び、条件の写しを持たない。
  *       起動時検査が判定しない条件（bootstrap中のOIDC管理者・break-glass、OIDCのtenant・issuerが未設定のOIDC管理者）は
- *       判定しない。privacy-adminは、NF07 を DB の開放状態で管理する間は NF07 保持・保全か DSAR が開いている時だけ
- *       判定する（起動時検査が {@code notEvaluated} を返す。開放状態を読めなければ {@code unverifiable} で全て拒否する。
- *       feature-enablement-console design §14・J-17）。DB で管理していない間は開閉に関わらず判定する。</li>
+ *       判定しない。privacy-adminは、NF07 保持・保全の設定スイッチ（{@code privacy.retention.enabled}）がONの時だけ
+ *       判定する（OFFの間は起動時検査が {@code notEvaluated} を返す）。</li>
  *   <li><b>前から満たさない条件では拒否しない</b>: bootstrapで人数を揃えている途中などの変更を止めない（壊れていない状態を
  *       壊す変更だけを止める）。</li>
  *   <li><b>確認できなければ拒否する（fail-closed）</b>: 変更の前・後のどちらかで照会に失敗した（起動時検査の照会が例外になった、
@@ -65,13 +64,10 @@ import java.util.stream.Collectors;
  *       連携ユーザーの無効化。NF01のlock計画を変えない）で、利用者の行のlockを足さずに変更前の判定を取る。この経路どうしの
  *       同時の変更は利用者の行では直列化しない（{@link #lockAndCapture} の経路とは対象の行のlockで直列化される）。</li>
  *   <li><b>管理者を含まない変更は判定しない</b>: 3つの条件はどれも管理者だけを数える（実 SQL の試験で固定）。lockした対象に管理者が
- *       いなければ、判定の源を呼ばない（ENT-FE-C3b の P2-1）。判定の源のうち NF07 の条件は、開放状態を読む前に機能の開放の世代の行をX lock
- *       する（行が無ければ作る。{@code PrivacyEnablementStateReader}）。管理者を含む変更は、NF07 が開いているかに関わらず本番では常に取り、
- *       transactionの終わりまで持つ。</li>
+ *       いなければ、判定の源を呼ばない（ENT-FE-C3b の P2-1）。</li>
  *   <li>同じtransactionで入れ子に呼ばれた場合（利用者の更新から権限groupの再割当）は外側の判定に任せる。</li>
- *   <li><b>commit の後の通知</b>: 管理者を含む変更を拒否しなかった時は、commit の後に {@link AdministratorChangeListener} へ知らせる（機能の
- *       開放が、定期の評価を待たずに条件を評価し直す。FE review の P3-12）。この guard を経ない減員（外部の認証の取消し・DB の直接の変更）は、
- *       次の管理者の変更か、定期の評価で閉じる。</li>
+ *   <li><b>commit の後の通知</b>: 管理者を含む変更を拒否しなかった時は、commit の後に {@link AdministratorChangeListener} へ知らせる
+ *       （現在の実装は無い。拡張点として残す）。</li>
  *   <li><b>拒否</b>: {@link BusinessException}（400。既存の自己lockout防止と同じ）で、どの条件か・変更後の人数・必要な人数を
  *       返す。transactionをrollback-onlyにしてから投げ、rollback後に独立transactionで監査
  *       {@value #AUDIT_APPLICATION_CODE} を残す（best-effort。lock保持中に別transactionを開かない。NF01 §3.5 規則6）。</li>
@@ -172,10 +168,7 @@ public class AdministratorContinuityGuard {
      * 変更する利用者の行を呼出側が既にX lockしている経路で、利用者の行のlockを足さずに変更前の判定を取る
      * （要員の削除・退社案件の完了による連携ユーザーの無効化。NF01のlock計画を変えない）。
      *
-     * <p>利用者が管理者でなければ判定しない（{@link Snapshot#inactive}）。3つの条件はどれも管理者だけを数えるため漏れは無く、NF07の世代の行
-     * （{@code PrivacyEnablementStateReader}）を待たない。待つと、所属の行を先に持つ退社の完了と、世代の行を持って所属の行を待つ上長の停止が
-     * 循環待ちになる（ENT-FE-C3b の P2-1）。管理者なら世代の行を取るが、{@link #lockAndCapture} は世代の行より先に全管理者の行をlockするため、
-     * どちらかが利用者の行で待ち、循環しない。</p>
+     * <p>利用者が管理者でなければ判定しない（{@link Snapshot#inactive}）。3つの条件はどれも管理者だけを数えるため漏れは無い。</p>
      *
      * @param lockedUser 呼出側がX lockして読んだ利用者の行（role はlockの間変わらない）
      * @throws BusinessException 409 起動時条件を確認できない場合
@@ -235,8 +228,7 @@ public class AdministratorContinuityGuard {
     }
 
     /**
-     * 拒否しなかった変更の commit の後に通知する。機能の開放の条件（個人情報の管理者の人数など）は世代の行を先に lock して評価するため、変更の
-     * transaction の中では評価しない（lock の順を変えない）。
+     * 拒否しなかった変更の commit の後に通知する（変更の transaction の中では呼ばない。lock の順を変えない）。
      */
     private void notifyAfterCommit() {
         if (administratorChangeListeners != null) {

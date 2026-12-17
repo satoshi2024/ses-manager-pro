@@ -3,7 +3,8 @@ package com.ses.config;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.backup.quiesce.BackupQuiesceProductionValidator;
-import com.ses.featureenablement.FeatureEnablementTestConfiguration;
+import com.ses.testsupport.ProductionTestClockConfiguration;
+import com.ses.service.security.StepUpRequiredException;
 import com.ses.test.DisableDefaultTenantTestContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -54,7 +55,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * ENT-AUTH-F1 裁定1・3・4・7: ログインの方式 OIDC の本番の組み合わせ（{@code prod} の profile・本物の起動時検査・実際の filter の鎖）。
  * 本物の {@link ProductionSecurityConfigurationValidator} が、起動の前に入れた OIDC でログインできる日常の管理者2名・緊急の口座1つ
  * （{@code sql/ent-auth-f1-oidc-mode-h2.sql}）で通る。login の画面の日常の入口は企業の SSO だけで、日常の管理者のパスワードの
- * login は開かない。IdP が多要素を保証した OIDC の管理者は、直前の確認（LOCAL の方式だけ）なしに1名で機能を開ける（OIDC の流れは変えない）。
+ * login は開かない。IdP が多要素を保証した OIDC の管理者は、直前の確認（LOCAL の方式だけ）なしに管理の操作ができる（OIDC の流れは変えない）。
  *
  * <p>新しい context にする理由と、方式から導く値の確かめ方は {@link LocalLoginModeProductionIntegrationTest} と同じ。IdP との往復は
  * 行わない（{@link OidcLoginTestSupport}。主体は context の {@link OidcLoginUserService} が作る）。ENT-PKCE の試験だけは、login の入口と
@@ -91,7 +92,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "app.security.login-throttle.account-per-source=10",
         "app.security.login-throttle.per-source=300",
         "app.security.login-throttle.per-source-restricted=30",
-        "app.digital-invoice.provider=none",
         "app.batch.token-secret=test-batch-token-hmac-secret",
         "compliance.gate.credential-crypto.current-key-version=v1",
         "compliance.gate.credential-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",
@@ -103,8 +103,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 @ActiveProfiles("prod")
 @DisableDefaultTenantTestContext
-@Import(FeatureEnablementTestConfiguration.class)
-@FeatureEnablementTestConfiguration.AuditLogSpy
+@Import(ProductionTestClockConfiguration.class)
+@ProductionTestClockConfiguration.AuditLogSpy
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class OidcLoginModeProductionIntegrationTest {
 
@@ -142,7 +142,11 @@ class OidcLoginModeProductionIntegrationTest {
     @Autowired
     private LoginSuccessHandler loginSuccessHandler;
     @Autowired
-    private FeatureEnablementTestConfiguration.MutableTestClock clock;
+    private ProductionTestClockConfiguration.MutableTestClock clock;
+    @Autowired
+    private com.ses.service.security.PrivilegedSessionPolicy privilegedSessionPolicy;
+    @Autowired
+    private com.ses.privacy.production.PrivacyProductionConfigurationValidator privacyValidator;
 
     @AfterEach
     void clearSecurityContext() {
@@ -183,30 +187,23 @@ class OidcLoginModeProductionIntegrationTest {
     }
 
     @Test
-    void IdPが多要素を保証したOIDCの管理者は直前の確認なしに1名で機能を開ける() throws Exception {
+    void IdPが多要素を保証したOIDCの管理者は直前の確認なしに管理の操作ができる() throws Exception {
         clock.reset();
         MockHttpSession session = new MockHttpSession();
         completeLogin(session, OidcLoginTestSupport.authentication((OidcLoginUser) oidcLoginUserService.loadUser(
                 OidcLoginTestSupport.userRequest(ISSUER, "f1-oidc-subject-" + OPS_A, AMR_MFA))));
         // 15分を過ぎても OIDC の session には確認を求めない（OIDC の流れは変えない）
         clock.advance(Duration.ofMinutes(20));
-        JsonNode preview = data(response(post("/api/feature-enablement/units/NF03/open-preview").with(csrf()), session));
-        assertThat(preview.get("allowed").asBoolean()).isTrue();
-        MockHttpServletResponse opened = response(post("/api/feature-enablement/units/NF03/open").with(csrf())
-                .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":" + preview.get("version").asInt()
-                        + ",\"operationFingerprint\":\"" + preview.get("operationFingerprint").asText()
-                        + "\",\"reason\":\"OIDC の方式の結合試験\",\"acknowledged\":true}"), session);
-        assertThat(opened.getStatus()).as(opened.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(200);
-        assertThat(opened.getHeader("X-SES-Error-Code")).isNull();
+        MockHttpServletResponse changed = response(post("/api/organizations").with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{}"), session);
+        assertThat(changed.getHeader("X-SES-Error-Code")).as(changed.getContentAsString(StandardCharsets.UTF_8))
+                .isNotEqualTo(StepUpRequiredException.CODE);
+        Object context = session.getAttribute(
+                org.springframework.security.web.context.HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        assertThat(privilegedSessionPolicy.allows(
+                ((org.springframework.security.core.context.SecurityContext) context).getAuthentication(), session)).isTrue();
         // NF07 の privacy-admin は OIDC でログインできる管理者（外部 ID の連携）で数える
-        JsonNode evaluation = data(response(post("/api/feature-enablement/units/NF07_RETENTION/evaluate").with(csrf()), session));
-        List<String> privacyChecks = new java.util.ArrayList<>();
-        evaluation.get("checks").forEach(check -> {
-            if (check.get("code").asText().startsWith("privacyAdmins.")) {
-                privacyChecks.add(check.get("code").asText() + "=" + check.get("status").asText());
-            }
-        });
-        assertThat(privacyChecks).containsExactly("privacyAdmins.valid=SATISFIED");
+        assertThat(privacyValidator.currentPrivacyAdministrators().satisfied()).isTrue();
     }
 
     /**

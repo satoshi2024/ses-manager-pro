@@ -141,18 +141,6 @@
                         <i class="bi bi-kanban me-2"></i><span th:text="#{menu.crm.opportunity}">商機管理</span>
                     </a>
                 </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('service-desk')}">
-                    <a th:href="@{/service-desk/requests}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/service-desk/requests' or currentNavKey == '/service-desk' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-headset me-2 text-accent-blue"></i>
-                        <span th:text="#{menu.serviceDesk}">サービスデスク</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('service-desk')}">
-                    <a th:href="@{/customer-success/health}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/customer-success/health' or currentNavKey == '/customer-success' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-heart-pulse me-2 text-danger"></i>
-                        <span th:text="#{menu.customerHealth}">顧客ヘルス</span>
-                    </a>
-                </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('project')}">
                     <a th:href="@{/project/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/project' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-briefcase me-2"></i>
@@ -281,12 +269,6 @@
                     <a th:href="@{/invoice}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/invoice' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-receipt me-2"></i>
                         <span th:text="#{menu.invoice}">請求・支払</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('inbound-invoice')}">
-                    <a th:href="@{/inbound-invoice}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/inbound-invoice' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-inbox me-2"></i>
-                        <span th:text="#{menu.inboundInvoice}">受信インボイス</span>
                     </a>
                 </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('reconciliation')}">
@@ -443,19 +425,6 @@
                         <span th:text="#{menu.system.config}">システム設定</span>
                     </a>
                 </li>
-                <!-- 機能の開放（feature-enablement-console FE-A10）: 管理者だけ（menu feature-enablement は 管理者 だけに付与。V203） -->
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('feature-enablement')}">
-                    <a th:href="@{/feature-enablement}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/feature-enablement' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-toggles me-2"></i>
-                        <span th:text="#{menu.featureEnablement}">機能の開放</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('import-center')}">
-                    <a th:href="@{/import-center}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/import-center' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-cloud-upload me-2"></i>
-                        <span th:text="#{menu.importCenter}">取込センター</span>
-                    </a>
-                </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('file-quarantine')}">
                     <a th:href="@{/file-quarantine}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/file-quarantine' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-file-earmark-lock me-2"></i>
@@ -473,19 +442,6 @@
                     <a th:href="@{/privacy/holds}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/privacy/holds' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-lock me-2"></i>
                         <span th:text="#{menu.privacyHolds}">プライバシー保全</span>
-                    </a>
-                </li>
-                <!-- NF07 DSAR: 機能のmenu keyに加え、privacy action の判定結果（privacy-admin だけ）で表示する（§6.8） -->
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('privacy-dsar') and privacyDsarMenuAllowed == true}">
-                    <a th:href="@{/privacy/dsar}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/privacy/dsar' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-file-person me-2"></i>
-                        <span th:text="#{menu.privacyDsar}">本人請求（DSAR）</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('管理者')">
-                    <a th:href="@{/integration-hub/inbound-events}" class="nav-link px-3 py-2 rounded-md"
-                       th:classappend="${#strings.startsWith(currentUri, '/integration-hub/inbound-events') ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-shield-lock me-2"></i><span th:text="#{menu.integrationHubInbound}">連携の受信イベント</span>
                     </a>
                 </li>
             </ul>

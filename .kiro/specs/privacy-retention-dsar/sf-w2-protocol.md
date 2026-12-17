@@ -1,5 +1,9 @@
 # SF-W2 独立Journal protocol計画
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 状態: **技術設計案 / Astra追加Plan再Review待ち**（作成時の記録）。前fixed head `3e05b32f`のPlan CONDITIONAL findingsを本書で補正した。
 2026-11-14 状態整合（[`status-alignment.md`](status-alignment.md) C-06）: その後 `.kiro/roadmap/2026-10-01-snf-production-execution-ledger.md` に、W2b Slice B fixed `27dc74d7` 三DB MySQL 10/0/0/0 の限定受理（`:813-815`）、Slice C fixed `1803803f` 13/0/0/0（`:855`）、control C 16/0/0/0 の限定統合証拠PASS（`:914`）が記録されている。いずれも実装側ledgerの転記であり、本protocol全体のPlan PASS、SF-W2完了、NF07完了を意味しない。§11 のhold解除proofは未実装のまま。これはSF-W2実装、migration採番、正式journal運用、DG-07、Privacy/Legal/production承認ではない。SF-W1の限定CODE PASSをNF07全体の完了として扱わない。
 

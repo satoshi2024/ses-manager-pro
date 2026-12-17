@@ -1,6 +1,5 @@
 package com.ses.service.scheduler;
 
-import com.ses.privacy.production.dsar.PrivacyDsarDeadlineScheduler;
 import com.ses.service.certification.CertificationExpiryNotificationScheduler;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -34,15 +33,13 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  */
 @SpringBootTest(properties = {
         "app.features.nf02.enabled=false",
-        "app.features.nf03.enabled=false",
-        "privacy.dsar.enabled=false"})
+        "app.features.nf03.enabled=false"})
 @ActiveProfiles("test")
 @Transactional
 class SchedulerLockProxyInvocationTest {
 
     private static final String[] LOCK_NAMES = {
-            "privacyDsarDeadlineDaily", "certificationExpiryNotificationDaily", "serviceRequestAttachmentCompensation",
-            "featureEnablementEvaluation", "featureEnablementDayStart"};
+            "certificationExpiryNotificationDaily"};
 
     @Autowired
     private ApplicationContext context;
@@ -51,14 +48,7 @@ class SchedulerLockProxyInvocationTest {
 
     static Stream<Arguments> schedulers() {
         return Stream.of(
-                Arguments.of(PrivacyDsarDeadlineScheduler.class, "notifyDaily", LOCK_NAMES[0]),
-                Arguments.of(CertificationExpiryNotificationScheduler.class, "dispatchToday", LOCK_NAMES[1]),
-                Arguments.of(ServiceRequestAttachmentCompensationScheduler.class, "retryDue", LOCK_NAMES[2]),
-                // FE-A06・A07: 機能の開放の定期の評価・日の始まり（test profile の源は properties のため何も書かない）
-                Arguments.of(com.ses.featureenablement.evaluation.FeatureEnablementConditionScheduler.class, "evaluateAll",
-                        LOCK_NAMES[3]),
-                Arguments.of(com.ses.featureenablement.evaluation.FeatureEnablementConditionScheduler.class,
-                        "evaluateAtBusinessDayStart", LOCK_NAMES[4]));
+                Arguments.of(CertificationExpiryNotificationScheduler.class, "dispatchToday", LOCK_NAMES[0]));
     }
 
     @ParameterizedTest

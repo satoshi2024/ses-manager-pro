@@ -51,7 +51,6 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.security.oidc.user-info-uri=https://idp.invalid/userinfo",
         "app.security.oidc.client-id=test-client",
         "app.security.oidc.client-secret=test-secret",
-        "app.digital-invoice.provider=none",
         "app.batch.token-secret=test-batch-token-hmac-secret",
         "compliance.gate.credential-crypto.current-key-version=v1",
         "compliance.gate.credential-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",

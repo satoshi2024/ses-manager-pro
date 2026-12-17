@@ -67,9 +67,12 @@ class InternalTenantContextMockMvcTest {
 
     private Certification tenantAMaster;
     private Long principalId = 1L;
+    /** 共有の context の bean なので、試験の後に元の値（test profile の既定）へ戻す。null のまま残すと後の試験が落ちる。 */
+    private String originalOidcTenantId;
 
     @BeforeEach
     void setUp() {
+        originalOidcTenantId = oidcSecurityProperties.getTenantId();
         oidcSecurityProperties.setTenantId(null);
         tenantAMaster = AccountingTenantContextHolder.runWithTenant("tenant-a", () -> {
             Certification input = new Certification();
@@ -97,7 +100,7 @@ class InternalTenantContextMockMvcTest {
     @AfterEach
     void clearTenantContext() {
         AccountingTenantContextHolder.clear();
-        oidcSecurityProperties.setTenantId(null);
+        oidcSecurityProperties.setTenantId(originalOidcTenantId);
     }
 
     @Test

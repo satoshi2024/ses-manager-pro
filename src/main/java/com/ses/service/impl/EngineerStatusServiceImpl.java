@@ -41,7 +41,7 @@ public class EngineerStatusServiceImpl implements EngineerStatusService {
     public void onProposalCreated(Long engineerId) {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         Engineer engineer = engineerMapper.selectByIdForUpdateForTenant(engineerId, tenantId);
-        if (engineer != null && "Bench".equals(engineer.getStatus())) {
+        if (engineer != null && !engineer.isResigned() && "Bench".equals(engineer.getStatus())) {
             engineer.setStatus("提案中");
             engineerMapper.updateById(engineer);
         }
@@ -51,7 +51,7 @@ public class EngineerStatusServiceImpl implements EngineerStatusService {
     public void onContractActive(Long engineerId) {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         Engineer engineer = engineerMapper.selectByIdForUpdateForTenant(engineerId, tenantId);
-        if (engineer != null) {
+        if (engineer != null && !engineer.isResigned()) {
             engineer.setStatus("稼動中");
             engineerMapper.updateById(engineer);
         }
@@ -61,7 +61,7 @@ public class EngineerStatusServiceImpl implements EngineerStatusService {
     public void releaseIfIdle(Long engineerId) {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         Engineer engineer = engineerMapper.selectByIdForUpdateForTenant(engineerId, tenantId);
-        if (engineer == null) {
+        if (engineer == null || engineer.isResigned()) {
             return;
         }
 

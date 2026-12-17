@@ -85,37 +85,37 @@ class CloudFormationTaskDefinitionTest {
         String[] optional = {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "SmtpPort", "465", "MailFrom", "ses@example.com",
                 "FreeeEnabled", "true", "FreeeClientId", "client-1", "FreeeRedirectUri", "https://ses.example.com/freee/callback",
                 "PrivacyTrustAnchorFile", "/app/privacy-trust/trust.json", "PrivacyTrustMaxDocumentAge", "7d", "QuiesceDisabledTicket", "CHG-1234",
-                "FeatureEnablementAllowed", "false", "ResumeLedgerCopyAlignmentEnabled", "true"};
+                "ResumeLedgerCopyAlignmentEnabled", "true"};
         // IdP の二段階認証の値は OIDC の時だけ書ける
         String[] mfa = {"OidcAcceptedMfaAmr", "mfa,hwk", "OidcAcceptedMfaAcr", "urn:example:acr:2"};
         return List.of(
                 new Scenario("app-initial.json", "app", "Initial", "Disabled", bootstrap()),
                 new Scenario("app-initial-running-network.json", "app", "Initial", "Disabled", with(with(bootstrap(), network), "DesiredCount", "1")),
-                new Scenario("app-steady-scheduler-off.json", "app", "Steady", "Disabled", steady()),
+                new Scenario("app-steady-scheduler-off.json", "app", "Steady", "Disabled", with(steady(), "SchedulerEnabled", "false")),
                 new Scenario("app-steady-scheduler-on.json", "app", "Steady", "Enabled", with(steady(), "SchedulerEnabled", "true", "DesiredCount", "1")),
                 new Scenario("app-steady-network.json", "app", "Steady", "Enabled", with(with(steady(), network), "SchedulerEnabled", "true")),
-                new Scenario("app-steady-optional.json", "app", "Steady", "Disabled", with(with(steady(), optional), mfa)),
+                new Scenario("app-steady-optional.json", "app", "Steady", "Disabled", with(with(with(steady(), optional), mfa), "SchedulerEnabled", "false")),
                 new Scenario("app-steady-optional-network.json", "app", "Steady", "Enabled",
                         with(with(with(with(steady(), optional), mfa), network), "SchedulerEnabled", "true")),
                 // 追加の機能（1 つずつと、全部）
-                new Scenario("app-steady-data-import.json", "app", "Steady", "Disabled", with(steady(), DATA_IMPORT)),
-                new Scenario("app-steady-partner-inbound.json", "app", "Steady", "Disabled", with(steady(), PARTNER_INBOUND)),
-                new Scenario("app-steady-partner-outbound.json", "app", "Steady", "Disabled", with(steady(), PARTNER_OUTBOUND)),
-                new Scenario("app-steady-hold-journal.json", "app", "Steady", "Disabled", with(steady(), HOLD_JOURNAL)),
+                new Scenario("app-steady-data-import.json", "app", "Steady", "Disabled", with(with(steady(), DATA_IMPORT), "SchedulerEnabled", "false")),
+                new Scenario("app-steady-partner-inbound.json", "app", "Steady", "Disabled", with(with(steady(), PARTNER_INBOUND), "SchedulerEnabled", "false")),
+                new Scenario("app-steady-partner-outbound.json", "app", "Steady", "Disabled", with(with(steady(), PARTNER_OUTBOUND), "SchedulerEnabled", "false")),
+                new Scenario("app-steady-hold-journal.json", "app", "Steady", "Disabled", with(with(steady(), HOLD_JOURNAL), "SchedulerEnabled", "false")),
                 new Scenario("app-initial-everything.json", "app", "Initial", "Disabled", with(with(with(bootstrap(), DATA_IMPORT), PARTNER_OUTBOUND), HOLD_JOURNAL)),
                 new Scenario("app-steady-everything.json", "app", "Steady", "Enabled",
                         with(with(with(everything(steady()), optional), mfa), "SchedulerEnabled", "true")),
                 // login の方式が LOCAL（IdP の項目と client の secret を渡さない）
                 new Scenario("app-initial-local.json", "app", "Initial", "Disabled", local(bootstrap())),
                 new Scenario("app-steady-local.json", "app", "Steady", "Enabled", with(local(steady()), "SchedulerEnabled", "true", "DesiredCount", "1")),
-                new Scenario("app-steady-local-optional-network.json", "app", "Steady", "Disabled", with(with(local(steady()), optional), network)),
+                new Scenario("app-steady-local-optional-network.json", "app", "Steady", "Disabled", with(with(with(local(steady()), optional), network), "SchedulerEnabled", "false")),
                 new Scenario("app-initial-local-everything.json", "app", "Initial", "Disabled",
                         with(with(with(local(bootstrap()), DATA_IMPORT), PARTNER_OUTBOUND), HOLD_JOURNAL)),
                 new Scenario("app-steady-local-everything.json", "app", "Steady", "Enabled",
                         with(with(everything(local(steady())), optional), "SchedulerEnabled", "true")),
                 // 緊急の入口を開く（どちらの方式でも同じ 2 つだけを足す）
                 new Scenario("app-steady-emergency.json", "app", "Steady", "Enabled", with(with(steady(), emergency()), "SchedulerEnabled", "true")),
-                new Scenario("app-steady-local-emergency.json", "app", "Steady", "Disabled", with(local(steady()), emergency())),
+                new Scenario("app-steady-local-emergency.json", "app", "Steady", "Disabled", with(with(local(steady()), emergency()), "SchedulerEnabled", "false")),
                 new Scenario("migrator-first.json", "migrator", "", "", bootstrap()),
                 new Scenario("migrator-later.json", "migrator", "", "", with(steady(), "IncludeInitialAdminPassword", "false")),
                 new Scenario("migrator-everything.json", "migrator", "", "", everything(steady())),
@@ -255,6 +255,24 @@ class CloudFormationTaskDefinitionTest {
         assertThat(volume(rendered, "uploads").path("accessPointId")).isNotEqualTo(volume(rendered, "privacy-trust").path("accessPointId"));
     }
 
+    /** SchedulerEnabled の既定は Steady 用の true（2026-12-17 利用者決定）。Bootstrap は false の明示が要り、app へも false が渡る。 */
+    @Test
+    void schedulerはSteadyの既定で有効でBootstrapでは止まる() throws IOException {
+        assertThat(environment(taskDefinition(CfnFixtures.app(steady()), "AppTaskDefinition"), "APP_SCHEDULING_ENABLED"))
+                .as("Steady で SchedulerEnabled を書かなければ既定の true").isEqualTo("true");
+        assertThat(environment(taskDefinition(CfnFixtures.app(bootstrap()), "AppTaskDefinition"), "APP_SCHEDULING_ENABLED"))
+                .as("Bootstrap では false").isEqualTo("false");
+        // Bootstrap で既定（true）のまま・true の明示は、作成・更新の前の Rules で拒む
+        Map<String, String> omitted = bootstrap();
+        omitted.remove("SchedulerEnabled");
+        assertThat(CfnFixtures.app(omitted).ruleViolations()).anyMatch(text -> text.contains("SchedulerEnabled を false"));
+        assertThat(CfnFixtures.app(with(bootstrap(), "SchedulerEnabled", "true")).ruleViolations())
+                .anyMatch(text -> text.contains("SchedulerEnabled を false"));
+        // Steady で明示的に止めることもできる（DB を戻した直後の確認・drain）
+        assertThat(environment(taskDefinition(CfnFixtures.app(with(steady(), "SchedulerEnabled", "false")),
+                "AppTaskDefinition"), "APP_SCHEDULING_ENABLED")).isEqualTo("false");
+    }
+
     @Test
     void secretの参照はJSONの鍵まで雛形と一致しそれぞれの役割のsecretだけを指す() throws IOException {
         for (boolean localLogin : List.of(false, true)) {
@@ -332,7 +350,7 @@ class CloudFormationTaskDefinitionTest {
                 expected.remove("SECURITY_BOOTSTRAP_ENABLED");
                 expected.remove("SECURITY_BOOTSTRAP_EXPIRES_AT");
                 expected.put("BREAK_GLASS_USERNAMES", "emergency1");
-                expected.put("APP_SCHEDULING_ENABLED", given.getOrDefault("SchedulerEnabled", "false"));
+                expected.put("APP_SCHEDULING_ENABLED", given.getOrDefault("SchedulerEnabled", "true"));
             }
             expected.put("TRUSTED_PROXIES", given.get("AlbSubnetCidrs"));
             Set<String> expectedSecrets = new LinkedHashSet<>(secrets(template).keySet());
@@ -340,7 +358,7 @@ class CloudFormationTaskDefinitionTest {
                 expected.putAll(Map.of("SMTP_HOST", "smtp.example.com", "SMTP_PORT", "465", "MAIL_FROM", "ses@example.com", "FREEE_ENABLED", "true",
                         "FREEE_CLIENT_ID", "client-1", "FREEE_REDIRECT_URI", "https://ses.example.com/freee/callback"));
                 expected.putAll(Map.of("PRIVACY_TRUST_KMS_ANCHOR_FILE", "/app/privacy-trust/trust.json", "PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE", "7d",
-                        "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234", "FEATURE_ENABLEMENT_ALLOWED", "false",
+                        "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234",
                         "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "true"));
                 expectedSecrets.addAll(List.of("SMTP_USERNAME", "SMTP_PASSWORD", "FREEE_CLIENT_SECRET", "FREEE_TOKEN_ENCRYPTION_KEY"));
             }
@@ -437,7 +455,8 @@ class CloudFormationTaskDefinitionTest {
     @Test
     void runbookの必須の設定は全てtask_definitionに現れる() throws IOException {
         Map<Integer, String> rows = requiredSettings();
-        assertThat(rows).hasSize(48);
+        // 42（緊急の総スイッチ FEATURE_ENABLEMENT_ALLOWED）は画面「機能の開放」と共に撤去した欠番
+        assertThat(rows).hasSize(47).doesNotContainKey(42);
         for (Scenario scenario : scenarios()) {
             if (!scenario.kind().equals("app")) {
                 continue;
@@ -450,14 +469,14 @@ class CloudFormationTaskDefinitionTest {
             boolean emergencyOpen = !scenario.parameters().getOrDefault("EmergencyAccessTicket", "").isEmpty();
             rows.forEach((number, name) -> {
                 boolean oidcOnly = number >= 6 && number <= 12;
-                if ((number <= 26 || number <= 30 && freee || number == 31 || number == 42 || number == 43) && !(oidcOnly && localLogin)) {
+                if ((number <= 26 || number <= 30 && freee || number == 31 || number == 43) && !(oidcOnly && localLogin)) {
                     assertThat(names).as("%s: %d 番の設定", scenario.file(), number).contains(name.replace("<VERSION>", "V1"));
                 }
                 if (oidcOnly && localLogin) {
                     assertThat(names).as("%s: %d 番の設定（OIDC の方式だけ）", scenario.file(), number).doesNotContain(name);
                 }
             });
-            assertThat(names).contains("INTEGRATION_HUB_BOUND_TENANT_ID", "TZ", "FILE_SCANNER_HOST", "METRICS_SCRAPER_PASSWORD");
+            assertThat(names).contains("TZ", "FILE_SCANNER_HOST", "METRICS_SCRAPER_PASSWORD");
             assertThat(names).doesNotContain("OIDC_ENABLED", "LOCAL_LOGIN_ENABLED");
             assertThat(names.contains(rows.get(44))).as(scenario.file()).isEqualTo(emergencyOpen);
             assertThat(names.contains(rows.get(45))).as(scenario.file()).isEqualTo(emergencyOpen);

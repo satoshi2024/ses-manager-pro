@@ -86,8 +86,12 @@ Self-review notes:
 - W3-09 独立レビュー（`071fb7be`、REQUEST CHANGES）への対応: P1-W309-1（OIDC sessionの期限切れで下書きが復元できなくなる）は 2026-11-14 の利用者決定 (a) で受け入れ、画面文言・説明・決定記録・受入項目（S-14）へ反映した。P2-W309-1（送信中の未送信件数）は修正し、S-15 を追加した。P2-W309-2（iOS Safari・Android Chrome で離脱確認が出ない）は説明・決定記録・S-02 へ明記した。
 - W3-09 増分レビュー（`e527cce3`、REQUEST CHANGES）への対応: R2-P2-1（送信中の下書きが同期パネルに出ない）は、応答が1秒以上返らないときに「送信中」を表示するよう修正し、S-15 を改めた。R2-P3-1〜6（sessionの無い判定のfail-closed、break-glass印のlogin時消去、「サーバーへの要求が無い状態」と最長12時間の明記、`pwa.queued` の4言語化、送信中aggregateでflushが止まる問題、件数不明時のlogout確認）も同じcommitで扱った。
 - 追加・変更したテスト: `PwaRestoreAuthorizationServiceTest`、`PwaRestoreTransactionIntegrationTest`、`MyPwaRestoreApiControllerTest`、`PwaSessionApiControllerTest`（新規）、`PwaRestoreOidcSessionIntegrationTest`（新規）、`PwaAssetContractTest`、`PwaQueueRestoreAvailabilityBrowserTest`（新規、browser）、`PwaQueueChromeIsolationBrowserTest`（stub契約・復元可否の待機の更新）、`PwaRestoreChromeAuthenticationBrowserTest`（復元可否の待機の更新）。実行結果は Runner の記録を正とし、本台帳はPASSを主張しない。
-- 実機ブラウザ受入（A-NF04-2）は `real-device-browser-acceptance-template.md` の様式で、下の記録表へ追記する。
+- 実機ブラウザ受入（A-NF04-2）は、公開の決定（2026-12-17、#699）により利用者の結合試験で行う。手順は `integration-test-guide.md`、確認項目は `real-device-browser-acceptance-template.md`（S-01〜S-19）。
+
+## 7. 結合試験の結果の記録（2026-12-17〜）
+
+利用者が実施した結合試験の結果をここへ記録する。1 行 = 1 端末・1 ブラウザで、項目ごとに結果が違う場合は確認 ID を分けて行を分ける。結果は合格 / 不合格 / 記録のみ。証跡（画面キャプチャ等）は個人情報を写さない環境で取得し、保存先を書く。不合格・期待結果と実装の食い違いは、端末・ブラウザ・版・手順・画面の状態を補足に書き、#699 へも追記する。
 
 | 日付 | 確認者 | OS / 端末 | ブラウザ / 版 | 画面幅 | 機能スイッチ（NF-04） | 確認ID | 結果 | 補足 | 証跡の保存先 |
 |---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | |
+| | | | | | ON | | | | |

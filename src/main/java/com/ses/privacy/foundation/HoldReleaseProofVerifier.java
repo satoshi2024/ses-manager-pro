@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 /**
  * hold 解除 proof の検証（NF07-REL、sf-w2-protocol.md §11.1）。package-private で、{@link ProductionPrivacyComponents}
@@ -22,9 +23,12 @@ import java.util.Objects;
  *       {@link HoldReleaseRules#notBeforeTolerance()} の未来を許し、期限の側は広げない。</li>
  *   <li>Ed25519 署名（束縛の digest を含む {@link HoldReleaseAuthorityClaim#signedBytes}）。主体に関わる判定は署名を
  *       確かめた後に行う（署名の無い要求で「ある authority の主体が自分か」を探れないようにする）。</li>
- *   <li>要求者・発行者・承認者の分離（主体は trust anchor の登録値。authority・鍵の共有も拒否）。</li>
+ *   <li>要求者・発行者・承認者の分離（主体は trust anchor の登録値。authority・鍵の共有も拒否）。二人の確認を
+ *       求めない設定（{@link HoldReleaseRules#twoPersonRuleEnabled()} が false。既定）では判定せず、同じ主体・
+ *       同じ anchor（ISSUER と APPROVER の両方の役割）でもよい（2026-12-17 の利用者決定）。</li>
  *   <li>hold の開始者（解除の承認者規則 {@link HoldReleaseRules}）: 開始者が不明なら既定で {@code HOLD_STARTER_UNKNOWN}。分かって
- *       いれば既定で発行者・承認者は開始者と別の主体（{@code SEPARATION_OF_DUTIES}）。要求者は開始者と同じでもよい。</li>
+ *       いれば既定で発行者・承認者は開始者と別の主体（{@code SEPARATION_OF_DUTIES}。二人の確認を求めない設定では
+ *       求めない）。要求者は開始者と同じでもよい。</li>
  *   <li>失効状態（両 trust anchor が {@code ACTIVE} であること。UNKNOWN・provider 無し・照会不能は拒否）。</li>
  * </ol>
  * 主体の比較は正規形（{@link HoldReleaseTrustAnchor#PRINCIPAL}）の文字列の完全一致だけで行う（anchor・束縛の constructor が
@@ -37,13 +41,31 @@ final class HoldReleaseProofVerifier implements HoldReleaseVerifier {
     private final RevocationStatusProvider revocations;
     private final ProductionEnvironmentGuard environmentGuard;
     private final Clock clock;
+    /** 解除の入口の開放（{@link #trustReady}）で二人の確認を求めるか。検証の分離は {@link HoldReleaseRules} が持つ。 */
+    private final BooleanSupplier twoPersonRuleEnabled;
 
+    /** 二人の確認を求める従来の生成（設定を渡さない場合。厳しい側）。 */
     HoldReleaseProofVerifier(HoldReleaseTrustRegistry registry, RevocationStatusProvider revocations,
                              ProductionEnvironmentGuard environmentGuard, Clock clock) {
+        this(registry, revocations, environmentGuard, clock, () -> true);
+    }
+
+    HoldReleaseProofVerifier(HoldReleaseTrustRegistry registry, RevocationStatusProvider revocations,
+                             ProductionEnvironmentGuard environmentGuard, Clock clock,
+                             BooleanSupplier twoPersonRuleEnabled) {
         this.registry = registry;
         this.revocations = revocations;
         this.environmentGuard = Objects.requireNonNull(environmentGuard, "environmentGuard");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.twoPersonRuleEnabled = twoPersonRuleEnabled == null ? () -> true : twoPersonRuleEnabled;
+    }
+
+    private boolean twoPersonRuleEnabled() {
+        try {
+            return twoPersonRuleEnabled.getAsBoolean();
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     @Override
@@ -88,17 +110,18 @@ final class HoldReleaseProofVerifier implements HoldReleaseVerifier {
         String requester = expected.requesterRef();
         String issuerPrincipal = issuerAnchor.principalRef();
         String approverPrincipal = approverAnchor.principalRef();
-        if (requester.equals(issuerPrincipal) || requester.equals(approverPrincipal)
+        if (effective.twoPersonRuleEnabled()
+                && (requester.equals(issuerPrincipal) || requester.equals(approverPrincipal)
                 || issuerPrincipal.equals(approverPrincipal)
                 || issuerAnchor.authorityId().equals(approverAnchor.authorityId())
-                || issuerAnchor.publicKey().equals(approverAnchor.publicKey())) {
+                || issuerAnchor.publicKey().equals(approverAnchor.publicKey()))) {
             throw reject(HoldReleaseRejection.SEPARATION_OF_DUTIES);
         }
         if (!expected.starterKnown()) {
             if (effective.rejectUnknownStarter()) {
                 throw reject(HoldReleaseRejection.HOLD_STARTER_UNKNOWN);
             }
-        } else if (effective.starterSeparationRequired()
+        } else if (effective.twoPersonRuleEnabled() && effective.starterSeparationRequired()
                 && (expected.holdStarterRef().equals(issuerPrincipal)
                 || expected.holdStarterRef().equals(approverPrincipal))) {
             throw reject(HoldReleaseRejection.SEPARATION_OF_DUTIES);
@@ -117,10 +140,12 @@ final class HoldReleaseProofVerifier implements HoldReleaseVerifier {
     public boolean trustReady(String tenantId) {
         try {
             Map<String, HoldReleaseTrustAnchor> anchors = registry == null ? null : registry.anchors();
-            // 解除には authority・主体・鍵を共有しない発行者と承認者の組が要るため、その組が ACTIVE と確認できるときだけ開く
+            // 二人の確認を求める設定では、authority・主体・鍵を共有しない発行者と承認者の組が ACTIVE と確認できるときだけ開く
             // （anchor の件数ではなく組で数える。同じ authority の2つの鍵では開かない。RB-NF07-REG review P3-1）。
+            // 求めない設定（既定）では、ISSUER と APPROVER の両方の役割を持つ anchor 1件で開く。
             // 有効期間は verify と同じ clock で判定し、tenant は授権 tenant で絞る（RB-NF07-REG delta review P3-1）
-            return PrivacyTrustReadiness.releasePairAvailable(anchors, revocations, clock.instant(), tenantId);
+            return PrivacyTrustReadiness.releasePairAvailable(anchors, revocations, clock.instant(), tenantId,
+                    twoPersonRuleEnabled());
         } catch (RuntimeException e) {
             return false;
         }

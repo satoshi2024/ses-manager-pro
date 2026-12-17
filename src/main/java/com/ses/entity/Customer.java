@@ -70,7 +70,7 @@ public class Customer extends BaseEntity {
     private String trustLevel;
 
     /**
-     * 送付方法 (PDF, EMAIL, PEPPOL)
+     * 送付方法 (PDF, EMAIL)
      */
     private String deliveryPreference;
 

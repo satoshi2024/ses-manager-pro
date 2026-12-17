@@ -1,6 +1,5 @@
 package com.ses.config;
 
-import com.ses.featureenablement.nf05.IntegrationHubEnablementBootResolver;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
@@ -100,7 +99,7 @@ class ProductionDatabaseConnectionGuardTest {
 
     @Test
     void 納品版の検査の後でDBを読む処理より前に動く() {
-        assertThat(guard.getOrder()).isGreaterThan(ReleaseArtifactProfileGuard.ORDER).isLessThan(IntegrationHubEnablementBootResolver.ORDER);
+        assertThat(guard.getOrder()).isGreaterThan(ReleaseArtifactProfileGuard.ORDER);
     }
 
     /** 実際の起動の順序で、context を作る前・DB へ接続する前に止まる（{@code spring.factories} に登録されている）。 */

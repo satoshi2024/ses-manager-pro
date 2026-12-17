@@ -256,14 +256,14 @@ class UserApiControllerTest {
     @Test
     @WithMockUser(username = "admin", roles = "管理者")
     void delete_privacy_adminの継続性guardの拒否は400で人数を返す() throws Exception {
-        doThrow(BusinessException.of(400, "error.user.adminContinuity.privacyAdministrators", 1, 2))
+        doThrow(BusinessException.of(400, "error.user.adminContinuity.privacyAdministrators", 0, 1))
                 .when(sysUserService).deleteUser(eq(5L), any());
 
         mockMvc.perform(delete("/api/users/5").with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.allOf(
                         org.hamcrest.Matchers.containsString("privacy-admin"),
-                        org.hamcrest.Matchers.containsString("1名"), org.hamcrest.Matchers.containsString("2名"))));
+                        org.hamcrest.Matchers.containsString("0名"), org.hamcrest.Matchers.containsString("1名"))));
     }
 
     @Test

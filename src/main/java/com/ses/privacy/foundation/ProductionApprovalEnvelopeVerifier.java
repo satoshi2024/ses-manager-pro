@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 /**
  * production向けpolicy候補（照会の current 候補と、NF07-REG の登録・有効化の対象）だけを検証するpackage内wrapper。
@@ -14,16 +15,36 @@ final class ProductionApprovalEnvelopeVerifier {
     private final RevocationStatusProvider productionRevocations;
     private final ProductionEnvironmentGuard environmentGuard;
     private final Clock trustedClock;
+    /** envelope の申請者と承認者の分離を求めるか（{@code privacy.two-person-rule.enabled}。既定 false）。 */
+    private final BooleanSupplier twoPersonRuleEnabled;
 
+    /** 二人の確認を求める従来の生成（設定を渡さない場合。厳しい側）。 */
     ProductionApprovalEnvelopeVerifier(Map<String, TrustedAuthority> productionTrustAnchors,
                                        RevocationStatusProvider productionRevocations,
                                        ProductionEnvironmentGuard environmentGuard,
                                        Clock trustedClock) {
+        this(productionTrustAnchors, productionRevocations, environmentGuard, trustedClock, () -> true);
+    }
+
+    ProductionApprovalEnvelopeVerifier(Map<String, TrustedAuthority> productionTrustAnchors,
+                                       RevocationStatusProvider productionRevocations,
+                                       ProductionEnvironmentGuard environmentGuard,
+                                       Clock trustedClock,
+                                       BooleanSupplier twoPersonRuleEnabled) {
         this.productionTrustAnchors = productionTrustAnchors == null
                 ? Map.of() : Map.copyOf(productionTrustAnchors);
         this.productionRevocations = productionRevocations;
         this.environmentGuard = Objects.requireNonNull(environmentGuard, "environmentGuard must not be null");
         this.trustedClock = Objects.requireNonNull(trustedClock, "trustedClock must not be null");
+        this.twoPersonRuleEnabled = twoPersonRuleEnabled == null ? () -> true : twoPersonRuleEnabled;
+    }
+
+    private boolean twoPersonRuleEnabled() {
+        try {
+            return twoPersonRuleEnabled.getAsBoolean();
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     VerifiedPolicyMetadata verifyCurrentCandidate(TrustedCallerContext caller,
@@ -110,7 +131,7 @@ final class ProductionApprovalEnvelopeVerifier {
     }
 
     /**
-     * policy 登録（NF07-REG）の検証。保存する前の envelope を、照会と同じ trust anchor・失効状態・時刻・署名・SoD の規則で
+     * policy 登録（NF07-REG）の検証。保存する前の envelope を、照会と同じ trust anchor・失効状態・時刻・署名・SoD（二人の確認の設定に従う）の規則で
      * 確かめる（verify-then-store）。束縛（scope・data element・action・provider）は envelope 自身の値で、登録する行の key になる。
      * audience が {@code PRODUCTION} でなければ {@code SCOPE_MISMATCH}、tenant が登録者の tenant と違えば {@code TENANT_MISMATCH}。
      */
@@ -170,7 +191,7 @@ final class ProductionApprovalEnvelopeVerifier {
         // 本番は canonical bytes の digest 声明への署名だけを受け付ける（KMS の RAW は 4096 bytes まで。NF07-TRUST）
         PurePolicyVerificationKernel.verifyProductionPolicySignature(anchor,
                 ApprovalEnvelopeCanonicalizer.canonicalBytes(candidate), candidate.signature());
-        PurePolicyVerificationKernel.verifyPolicySoD(candidate.metadata());
+        PurePolicyVerificationKernel.verifyPolicySoD(candidate.metadata(), twoPersonRuleEnabled());
         PurePolicyVerificationKernel.verifyPolicyBindings(candidate, expectedTenant, expectedScope,
                 expectedDataElementId, expectedAction, expectedProvider);
 

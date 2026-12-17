@@ -17,12 +17,12 @@ import java.time.Clock;
 import java.time.Instant;
 
 /**
- * 権限の高い操作に使える session の判定（ENT-AUTH-F1 裁定7）。認証の強さは {@link AuthenticationAssuranceResolver} だけで決め、機能の開放の
- * 行為者（{@code FeatureEnablementActorPolicy}）・NF07 の再認可（{@code PrivacyAccessGuard}）・管理の操作の直前の確認
+ * 権限の高い操作に使える session の判定（ENT-AUTH-F1 裁定7）。認証の強さは {@link AuthenticationAssuranceResolver} だけで決め、
+ * NF07 の再認可（{@code PrivacyAccessGuard}）・管理の操作の直前の確認
  * （{@link #requireStepUp}）・要員の PWA の復元が同じ規則を使う。
  *
  * <ul>
- *   <li>緊急の口座の session（incident の印・緊急の口座の名）と bootstrap の session は、機能の開放と NF07 に使えない
+ *   <li>緊急の口座の session（incident の印・緊急の口座の名）と bootstrap の session は、NF07 に使えない
  *       （{@link #allows}）。</li>
  *   <li>OIDC の session: IdP が多要素を保証した login（{@link AuthenticationAssurance.Level#IDP_MFA}）だけ。OIDC の流れは変えない。</li>
  *   <li>local の session: prod の LOCAL の方式では、認証アプリ（TOTP）で確かめた session だけ。回復コードで入った session と、回復コードから
@@ -62,7 +62,7 @@ public class PrivilegedSessionPolicy {
                 null, Clock.systemUTC());
     }
 
-    /** 機能の開放の行為者・NF07 の再認可に使える session か（緊急の口座と bootstrap の session は使えない）。 */
+    /** NF07 の再認可に使える session か（緊急の口座と bootstrap の session は使えない）。 */
     public boolean allows(Authentication authentication, HttpSession session) {
         if (session == null || !AuthenticationSubjects.isAuthenticated(authentication)) {
             return false;

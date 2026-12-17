@@ -1,5 +1,7 @@
 # NF07 SF-W2a synthetic JDBC journal review packet
 
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 ## 審査対象
 
 本packetはsynthetic JDBC journal foundationだけを対象とする。Astraの前回指摘P2（P5のgeneration境界を実待ちで確認できていない）に対応するMySQL回帰を追加し、run 13で直接待機を確認した。固定commitの最終独立Reviewは依頼中であり、この記録はCODE PASSの判定ではない。

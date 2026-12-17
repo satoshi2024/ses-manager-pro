@@ -20,16 +20,14 @@ import java.util.List;
  *   <li>{@link Kind#WRITE}: 更新の method、書込みを伴う既知の GET（OIDC・freee の連携）、file の download（U-10）、
  *       bootstrap・break-glass の session の要求（毎回の監査を残せないため。logout を除く）。portal の logout もここ（U-8 の対象外）。</li>
  *   <li>{@link Kind#LOGOUT}: 社内の {@code POST /logout}（U-8）。bootstrap・break-glass の session の logout も含む（2b review P3-1）。</li>
- *   <li>{@link Kind#EXTERNAL}: 外部 API {@code /external-api/**}（U-6。全 method が監査行を書く）。</li>
  * </ul>
- * 判定の path は復号・正規化済みのアプリ内 path（{@link RequestPaths#pathWithinApplication}。認可・監査と同じ）。外部 API の
- * path だけは生の URI でも照合し、表記ゆれで外部 API の形の 503 を外さない。
+ * 判定の path は復号・正規化済みのアプリ内 path（{@link RequestPaths#pathWithinApplication}。認可・監査と同じ）。
  */
 public final class BackupQuiesceRequestClassifier {
 
     /** 静止中の扱い。 */
     public enum Kind {
-        ALWAYS, READ, WRITE, LOGOUT, EXTERNAL
+        ALWAYS, READ, WRITE, LOGOUT
     }
 
     /** 分類の理由（試験・metric の label の材料）。 */
@@ -37,7 +35,6 @@ public final class BackupQuiesceRequestClassifier {
         ERROR_DISPATCH(Kind.ALWAYS),
         STATIC_RESOURCE(Kind.ALWAYS),
         ACTUATOR(Kind.ALWAYS),
-        EXTERNAL_API(Kind.EXTERNAL),
         PRIVILEGED_SESSION(Kind.WRITE),
         LOGOUT(Kind.LOGOUT),
         UPDATE_METHOD(Kind.WRITE),
@@ -85,9 +82,6 @@ public final class BackupQuiesceRequestClassifier {
             return Classification.ERROR_DISPATCH;
         }
         String normalized = path == null ? "" : path;
-        if (isExternalApi(normalized) || isExternalApi(rawPath)) {
-            return Classification.EXTERNAL_API;
-        }
         boolean safe = isSafeMethod(method);
         boolean readOnlyMethod = "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
         if (readOnlyMethod && isStaticResource(normalized)) {
@@ -131,10 +125,6 @@ public final class BackupQuiesceRequestClassifier {
         return path.equals("/actuator/health") || path.startsWith("/actuator/health/")
                 || path.equals("/actuator/prometheus")
                 || path.equals("/actuator/metrics") || path.startsWith("/actuator/metrics/");
-    }
-
-    private static boolean isExternalApi(String path) {
-        return path != null && (path.equals("/external-api") || path.startsWith("/external-api/"));
     }
 
     private static String rawPath(HttpServletRequest request) {

@@ -96,18 +96,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     }
 
     /**
-     * 管理者の role の付与の通知（管理者は1名で機能を開閉できるため、増えたことに気づけるようにする。feature-enablement-console design §11.1）。
-     * 手動構築のテストでは未配線で、通知しない。
-     */
-    private com.ses.featureenablement.service.AdministratorRoleGrantNotifier administratorRoleGrantNotifier;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setAdministratorRoleGrantNotifier(
-            com.ses.featureenablement.service.AdministratorRoleGrantNotifier administratorRoleGrantNotifier) {
-        this.administratorRoleGrantNotifier = administratorRoleGrantNotifier;
-    }
-
-    /**
      * 作成は管理者の人数を減らさないが、入れ子の権限group割当（rank 3 の利用者行の後に書く）より前に、guardの
      * lock（全管理者の行、rank 3 の昇順）を取って lock順をほかの利用者writerと揃える（作成した行は最大のidになる）。
      * そのためほかの利用者writerと同じく READ_COMMITTED にする。
@@ -161,9 +149,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         // 入れ子の割当置換のguardは、同じtransactionのこのguardに任せる。
         permissionGroupManagementService.replaceAssignments(sysUser.getId(), java.util.Set.of(), authentication);
         verifyAdministratorContinuity(continuity);
-        if (StatusConstants.ROLE_ADMIN.equals(sysUser.getRole())) {
-            notifyAdministratorRoleGranted(sysUser.getId(), operator);
-        }
     }
 
     /**
@@ -260,9 +245,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (StringUtils.hasText(sysUser.getUsername()) && !sysUser.getUsername().equals(old.getUsername())) {
             recordUsernameChange(id, old.getTenantId(), current);
         }
-        if (roleChanged && StatusConstants.ROLE_ADMIN.equals(sysUser.getRole())) {
-            notifyAdministratorRoleGranted(id, current);
-        }
     }
 
     @Override
@@ -297,10 +279,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             revokeUserSessions(id, "USER_DISABLED");
             revokeActivations(id, currentUser(authentication), "USER_DISABLED");
             forgetTrust(id);
-        } else if (!Integer.valueOf(1).equals(old.getStatus()) && StatusConstants.ROLE_ADMIN.equals(old.getRole())) {
-            // 無効の管理者を有効に戻すことも、管理者の能力を得ることとして通知する（feature-enablement-console design §11.1。
-            // review rb-fe-a1 P3-8）。lock の解除は一時の状態の終わりで能力を新たに得ないため通知しない
-            notifyAdministratorRoleGranted(id, currentUser(authentication));
         }
     }
 
@@ -452,14 +430,6 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
         return administratorContinuityGuard.lockAndCapture(operation,
                 targetUserId == null ? java.util.List.of() : java.util.List.of(targetUserId));
-    }
-
-    /** 管理者の role を得た利用者を、有効な管理者全員へ通知する（commit の後。送付の記録の監査は同じ transaction）。 */
-    private void notifyAdministratorRoleGranted(Long grantedUserId, SysUser operator) {
-        if (administratorRoleGrantNotifier != null) {
-            administratorRoleGrantNotifier.administratorRoleGranted(grantedUserId,
-                    operator == null ? null : operator.getId(), operator == null ? null : operator.getUsername());
-        }
     }
 
     private void verifyAdministratorContinuity(AdministratorContinuityGuard.Snapshot continuity) {

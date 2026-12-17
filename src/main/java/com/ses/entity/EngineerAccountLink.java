@@ -8,7 +8,8 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 要員↔ログインアカウント紐付け（物理行・履歴不要）。
+ * 要員↔ログインアカウント紐付け（現行の1件だけを持つ物理行）。
+ * 解除した紐付けは {@link EngineerAccountLinkHistory}（V224）へ移して記録を残す。
  */
 @Data
 @TableName("t_engineer_account_link")

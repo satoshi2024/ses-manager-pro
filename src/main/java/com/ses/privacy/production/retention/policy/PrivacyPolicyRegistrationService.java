@@ -32,8 +32,9 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * NF07 policy の登録と有効化（NF07-REG、W-2。production-bridge-phased-plan.md §4）。登録者と別の privacy-admin だけが有効にできる
- * （業務の中の二人の確認。機能の開閉とは別で、緩めない）。
+ * NF07 policy の登録と有効化（NF07-REG、W-2。production-bridge-phased-plan.md §4）。既定では登録者本人が有効にできる
+ * （1名で運用。2026-12-17 の利用者決定）。設定 {@code privacy.two-person-rule.enabled=true} の間だけ、登録者と別の
+ * privacy-admin だけが有効にできる（業務の中の二人の確認）。
  *
  * <p>開放の gate（{@link #isOpen()}。要求ごとに評価する）: 次の全てが揃うまで、登録・有効化の入口は存在しない URL と同じ404を返す。
  * <ul>
@@ -52,8 +53,9 @@ import java.util.regex.Pattern;
  *       bytes・署名・digest と、envelope から取った key で {@code CANDIDATE} の行を作る。同じ policy・revision の同じ内容の再送は
  *       元の行を返す（{@code replayed}）。内容が違えば409。同じ key に別の policy ID の行（REVOKED 以外）があれば409（catalog が
  *       policy を一意に解決できなくなるため）。</li>
- *   <li>有効化（{@code POST /api/privacy/policies/{id}/activate}）: 登録者と別の privacy-admin だけが行える（職務分離。DB の
- *       {@code chk_retention_policy_activation} も同じ規則）。保存した envelope を同じ規則で検証し直し、key の行を lock して
+ *   <li>有効化（{@code POST /api/privacy/policies/{id}/activate}）: 登録者本人も行える（二人の確認を求める設定の間だけ
+ *       登録者と別の privacy-admin が必要。DB の {@code chk_retention_policy_activation} は V226 で登録者との分離を
+ *       外した）。保存した envelope を同じ規則で検証し直し、key の行を lock して
  *       要求の {@code expectedCurrentId} と実際の current を比べ（CAS）、旧 current を {@code SUPERSEDED}、対象を {@code CURRENT}
  *       にする（同じ transaction。行ごとに status・row_version の CAS）。current の一意性は生成列 {@code current_key} の
  *       UNIQUE が DB で保証する。current があるとき、対象の envelope の発行日時（署名の範囲内）が current の発行日時より後で
@@ -102,8 +104,10 @@ public class PrivacyPolicyRegistrationService {
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final Supplier<Actor> actorSource;
+    /** 登録者と有効化者の分離を求めるか（{@code privacy.two-person-rule.enabled}。既定 false）。 */
+    private final BooleanSupplier twoPersonRuleEnabled;
 
-    /** 二人の確認の冷却（ENT-AUTH-F1 裁定9）。単体の生成（試験等）では未配線で、判定しない。 */
+    /** 冷却（ENT-AUTH-F1 裁定9。二人の確認とは別で、設定に関係なく残る）。単体の生成（試験等）では未配線で、判定しない。 */
     private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -117,6 +121,16 @@ public class PrivacyPolicyRegistrationService {
                                      RetentionPolicyMapper policyMapper, PiiDataElementMapper dataElementMapper,
                                      PrivacyPolicyAudit audit, TransactionTemplate transaction, Clock clock,
                                      Supplier<Actor> actorSource, BooleanSupplier trustStructureSound) {
+        this(accessGuard, oidcProperties, verifier, policyMapper, dataElementMapper, audit, transaction, clock,
+                actorSource, trustStructureSound, () -> true);
+    }
+
+    PrivacyPolicyRegistrationService(PrivacyAccessGuard accessGuard, OidcSecurityProperties oidcProperties,
+                                     PolicyRegistrationVerifier verifier,
+                                     RetentionPolicyMapper policyMapper, PiiDataElementMapper dataElementMapper,
+                                     PrivacyPolicyAudit audit, TransactionTemplate transaction, Clock clock,
+                                     Supplier<Actor> actorSource, BooleanSupplier trustStructureSound,
+                                     BooleanSupplier twoPersonRuleEnabled) {
         this.accessGuard = Objects.requireNonNull(accessGuard, "accessGuard");
         this.oidcProperties = oidcProperties;
         this.trustStructureSound = trustStructureSound == null ? () -> false : trustStructureSound;
@@ -127,6 +141,15 @@ public class PrivacyPolicyRegistrationService {
         this.transaction = Objects.requireNonNull(transaction, "transaction");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.actorSource = actorSource == null ? Actor::fromSecurityContext : actorSource;
+        this.twoPersonRuleEnabled = twoPersonRuleEnabled == null ? () -> true : twoPersonRuleEnabled;
+    }
+
+    private boolean twoPersonRuleEnabled() {
+        try {
+            return twoPersonRuleEnabled.getAsBoolean();
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     /** 登録・有効化の入口が開いているか（trust の構造・verifier・trust）。判定できなければ false。 */
@@ -166,7 +189,7 @@ public class PrivacyPolicyRegistrationService {
         accessGuard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, MANAGE_ACTION);
         Actor actor = requireActor();
         requireOpen();
-        // 冷却の間の管理者は登録できない（登録者と別の privacy-admin が有効にする二人の確認の片方。ENT-AUTH-F1 裁定9）
+        // 冷却の間の管理者は登録できない（ENT-AUTH-F1 裁定9。二人の確認の設定に関係なく残る）
         if (sensitiveActorPolicy != null) {
             sensitiveActorPolicy.requireSettled(actor.userId());
         }
@@ -204,7 +227,7 @@ public class PrivacyPolicyRegistrationService {
         }
     }
 
-    /** CANDIDATE の policy を current にする（登録者と別の privacy-admin だけ）。 */
+    /** CANDIDATE の policy を current にする（既定は登録者本人も可。二人の確認を求める設定では登録者と別人が必要）。 */
     public PrivacyPolicyRegistrationResult activate(long id, PrivacyPolicyActivationRequest request) {
         accessGuard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, MANAGE_ACTION);
         Actor actor = requireActor();
@@ -360,7 +383,7 @@ public class PrivacyPolicyRegistrationService {
         if (!STATUS_CANDIDATE.equals(target.getStatus())) {
             throw BusinessException.of(409, "error.privacy.policyNotCandidate");
         }
-        if (actor.userId().equals(target.getRegisteredBy())) {
+        if (twoPersonRuleEnabled() && actor.userId().equals(target.getRegisteredBy())) {
             throw new Rejected("SEPARATION_OF_DUTIES",
                     BusinessException.of(403, "error.privacy.policyActivationSeparation"));
         }
@@ -427,7 +450,10 @@ public class PrivacyPolicyRegistrationService {
         audit.record(actor.username(), PrivacyPolicyAudit.ACTIVATED, PrivacyPolicyAudit.fields(
                 "id", Long.toString(id), "policy", target.getPolicyId(), "revision", target.getPolicyRevision(),
                 "digest", verified.digest().substring(0, 16),
-                "superseded", current == null ? "none" : Long.toString(current.getId())), 200, true);
+                "superseded", current == null ? "none" : Long.toString(current.getId()),
+                // 登録者本人が有効化したことを監査に残す（1名運用。by=REGISTRANT）
+                "by", actor.userId().equals(target.getRegisteredBy()) ? "REGISTRANT" : "OTHER_PRIVACY_ADMIN"),
+                200, true);
         if (current != null) {
             audit.record(actor.username(), PrivacyPolicyAudit.SUPERSEDED, PrivacyPolicyAudit.fields(
                     "id", Long.toString(current.getId()), "policy", current.getPolicyId(),

@@ -33,12 +33,11 @@ import org.springframework.stereotype.Component;
 public class PrivacyAccessGuard {
 
     /**
-     * 判定対象の公開単位。RETENTION は {@code Feature.NF07_RETENTION}、DSAR は {@code Feature.NF07_DSAR}（A2a で登録）の
+     * 判定対象の公開単位。RETENTION は {@code Feature.NF07_RETENTION} の
      * 実効値で判定する（{@code FeatureSwitchFilter}・sidebar・prod の実行時条件と同じ値になる）。
      */
     public enum Capability {
-        RETENTION,
-        DSAR
+        RETENTION
     }
 
     private static final String PRIVACY_ACTION_PREFIX = "privacy.";
@@ -116,7 +115,6 @@ public class PrivacyAccessGuard {
         }
         return switch (capability) {
             case RETENTION -> switches.isEnabled(Feature.NF07_RETENTION);
-            case DSAR -> switches.isEnabled(Feature.NF07_DSAR);
         };
     }
 

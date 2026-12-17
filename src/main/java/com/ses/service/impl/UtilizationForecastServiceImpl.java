@@ -229,6 +229,7 @@ public class UtilizationForecastServiceImpl implements UtilizationForecastServic
             LocalDate monthEnd = ym.atEndOfMonth();
 
             for (Engineer e : allEngineers) {
+                if (e.isResigned()) continue;
                 List<Contract> engContracts = contractsByEngineer.getOrDefault(e.getId(), Collections.emptyList());
 
                 for (Contract c : engContracts) {

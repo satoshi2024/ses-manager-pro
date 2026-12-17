@@ -1,5 +1,7 @@
 # Contract Document / CloudSign Review Ledger
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれに関する記述は当時の記録で、今の仕様ではない。
+
 ## 1. 運用方法
 
 - 本 ledger は追記型とし、過去の FAIL/BLOCKED/finding を削除・上書きしない。再検証は新しい行を追加する。

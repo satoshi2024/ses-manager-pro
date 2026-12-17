@@ -43,6 +43,15 @@ class ExternalAccountRevocationDispatcherTest {
         verifyNoInteractions(references, outbox, provider);
     }
 
+    @Test void providerがnoneでは送信を試みない() {
+        when(switches.isEnabled(Feature.NF01)).thenReturn(true);
+        when(provider.manualConfirmationOnly()).thenReturn(true);
+        assertThat(dispatcher.dispatchPending()).isZero();
+        assertThat(dispatcher.dispatchRegistered(List.of(5L))).isZero();
+        verifyNoInteractions(references, outbox);
+        verify(provider, never()).requestRevoke(any());
+    }
+
     @Test void CASを取得できた行だけ送信し受理後にSENTへ進める() {
         ExternalAccountReference row = due();
         when(switches.isEnabled(Feature.NF01)).thenReturn(true);
@@ -86,7 +95,8 @@ class ExternalAccountRevocationDispatcherTest {
         when(switches.isEnabled(Feature.NF01)).thenReturn(true);
         when(references.selectOutboxForTenant(eq("tenant-a"), any())).thenReturn(List.of(row));
         dispatcher.dispatchPending();
-        verifyNoInteractions(provider, outbox);
+        verify(provider, never()).requestRevoke(any());
+        verifyNoInteractions(outbox);
     }
 
     private ExternalAccountReference due() {

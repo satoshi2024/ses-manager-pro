@@ -11,8 +11,6 @@ import com.ses.entity.EngineerCertification;
 import com.ses.entity.ProjectIngestion;
 import com.ses.entity.Proposal;
 import com.ses.entity.ResumeIngestion;
-import com.ses.entity.ServiceAttachmentLink;
-import com.ses.entity.ServiceRequest;
 import com.ses.entity.FileSecurityMetadata;
 import com.ses.mapper.BpAvailabilityIngestionMapper;
 import com.ses.mapper.DocumentLinkMapper;
@@ -66,24 +64,6 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ServiceRequestMapper serviceRequestMapper;
 
-    /** SERVICE_REQUEST添付の参照集合。未取得時はfail-closedとする。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.service.impl.ServiceRequestFileReferenceProvider serviceRequestFileReferenceProvider;
-
-    /** Portal入口以外からも添付リンクを再検証するためのmapper。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.mapper.ServiceAttachmentLinkMapper serviceAttachmentLinkMapper;
-
-    /**
-     * portal添付downloadで扱ってよい問い合わせの範囲（uploadと同じpolicy。W2 r2 P3-1 の多重防御）。
-     * 未注入ならportal起票のみ（fail-closed。{@code ServiceRequestAttachmentService} と同じ既定）。
-     */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy portalServiceRequestVisibilityPolicy;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private org.springframework.jdbc.core.JdbcTemplate importMetadataJdbc;
-
     /**
      * NF07 DSAR の開示 package の保存名の照合用（NF07-A2b）。汎用 file 経路の遮断に使い、無ければ全て拒否する（fail-closed）。
      * 全体の context では常に登録される MyBatis mapper。直接生成する単体テストは明示的に与える。
@@ -91,128 +71,8 @@ public class FileScopeValidationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.privacy.PrivacyExportPackageMapper privacyExportPackageMapper;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private org.springframework.beans.factory.ObjectProvider<com.ses.importcenter.metadata.ImportMetadataAuthorizationService>
-            importAuthorizationProvider;
-
-    /** 登録済みsourceの専用reader境界。認可・source snapshot確認より先にstorageを開かない。 */
-    public void assertImportJobDownloadAllowed(Long jobId, Long documentId, Long documentVersionId,
-                                               Integer versionNo, String storageKey, String expectedSha256) {
-        String tenantId = currentTenant();
-        var authorization = importAuthorizationProvider == null ? null : importAuthorizationProvider.getIfAvailable();
-        var context = authorization == null ? null : authorization.requireCurrentAuthorization();
-        if (context == null || !tenantId.equals(context.tenantId()) || importMetadataJdbc == null
-                || jobId == null || documentId == null || documentVersionId == null || versionNo == null
-                || storageKey == null || expectedSha256 == null) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-        Integer matches = importMetadataJdbc.queryForObject("""
-                SELECT COUNT(*)
-                FROM t_import_job j
-                JOIN t_import_source_system s ON s.tenant_id=j.tenant_id AND s.id=j.source_system_id
-                JOIN t_document_link l ON l.tenant_id=j.tenant_id AND l.document_id=j.document_id
-                    AND l.target_type='IMPORT_JOB' AND l.target_id=j.id AND l.deleted_flag=0
-                JOIN t_document d ON d.tenant_id=j.tenant_id AND d.id=j.document_id AND d.deleted_flag=0
-                JOIN t_document_version v ON v.tenant_id=j.tenant_id AND v.document_id=j.document_id
-                    AND v.id=j.document_version_id AND v.deleted_flag=0
-                WHERE j.tenant_id=? AND j.id=? AND j.document_id=? AND j.document_version_id=?
-                  AND j.document_version_no=? AND j.document_sha256=UNHEX(?)
-                  AND s.status='ACTIVE' AND s.version_no=j.source_version
-                  AND d.legal_entity_id=? AND d.legal_hold_flag=0
-                  AND (d.retention_until IS NULL OR d.retention_until>=CURRENT_DATE())
-                  AND v.scan_status='CLEAN' AND v.storage_key=? AND LOWER(v.sha256)=LOWER(?)
-                """, Integer.class, tenantId, jobId, documentId, documentVersionId, versionNo,
-                expectedSha256, Long.toString(context.legalEntityId()), storageKey, expectedSha256);
-        if (matches == null || matches != 1) throw BusinessException.of(403, "error.forbidden");
-    }
-
     public void assertDownloadAllowed(String storedName) {
         assertDownloadAllowed(storedName, null, null);
-    }
-
-    /**
-     * 顧客ポータルのサービスリクエスト添付専用scope。
-     * 内部メニュー権限へフォールバックせず、リクエスト顧客・文書ID・CLEAN版を同時に検証する。
-     */
-    public void assertPortalServiceRequestDownloadAllowed(String storedName, Long serviceRequestId,
-                                                           Long customerId, Long documentId) {
-        ServiceAttachmentLink link = serviceAttachmentLinkMapper == null ? null
-                : serviceAttachmentLinkMapper.selectOne(new QueryWrapper<ServiceAttachmentLink>()
-                        .eq("service_request_id", serviceRequestId).eq("document_id", documentId)
-                        .last("LIMIT 1"));
-        assertPortalServiceRequestDownloadAllowed(storedName, serviceRequestId, customerId, documentId, link);
-    }
-
-    /** Portal添付の全認可条件を単一のfail-closed境界で検証する。 */
-    public void assertPortalServiceRequestDownloadAllowed(String storedName, Long serviceRequestId,
-                                                           Long customerId, Long documentId,
-                                                           ServiceAttachmentLink attachmentLink) {
-        if (attachmentLink == null
-                || !java.util.Objects.equals(attachmentLink.getServiceRequestId(), serviceRequestId)
-                || !java.util.Objects.equals(attachmentLink.getDocumentId(), documentId)
-                || !"PORTAL_VISIBLE".equals(attachmentLink.getVisibility())) {
-            throw BusinessException.of(404, "error.notFound");
-        }
-        String tenantId = currentTenant();
-        // 問い合わせの顧客とportalの公開範囲を、文書版を引く前に確かめる（W2 r2 P3-1 の多重防御）。
-        // controllerの getPortalDetail を経ない呼出しでも、uploadと同じpolicyで範囲外を他社と同じ404にする。
-        // 版の状態（scan中の403等）より先に判定し、範囲外の問い合わせについて添付の有無・状態を示さない。
-        if (serviceRequestMapper == null || serviceRequestId == null || customerId == null) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-        ServiceRequest request = serviceRequestMapper.selectOne(new QueryWrapper<ServiceRequest>()
-                .eq("tenant_id", tenantId).eq("id", serviceRequestId));
-        if (request == null || !java.util.Objects.equals(request.getCustomerId(), customerId)
-                || !portalServiceRequestVisibility().isVisible(request,
-                com.ses.service.accounting.AccountingTenantContextHolder.getZoneId())) {
-            throw BusinessException.of(404, "error.notFound");
-        }
-        DocumentVersionMapper versionMapper = documentVersionMapperProvider.getIfAvailable();
-        DocumentVersion version = versionMapper == null ? null : versionMapper.selectOne(
-                new QueryWrapper<DocumentVersion>().eq("tenant_id", tenantId)
-                        .eq("storage_key", storedName)
-                        .eq("document_id", documentId).last("LIMIT 1"));
-        if (version == null || !java.util.Objects.equals(version.getDocumentId(), documentId)) {
-            throw BusinessException.of(404, "error.notFound");
-        }
-        if (!"CLEAN".equals(version.getScanStatus())) {
-            throw BusinessException.of(403, "error.file.scanNotReady");
-        }
-
-        com.ses.mapper.DocumentMapper documentMapper = documentMapperProvider.getIfAvailable();
-        com.ses.entity.Document document = documentMapper == null ? null : documentMapper.selectOne(
-                new QueryWrapper<com.ses.entity.Document>().eq("id", documentId).eq("tenant_id", tenantId));
-        if (document == null || !"SERVICE_REQUEST_ATTACHMENT".equals(document.getDocumentType())
-                || !java.util.Objects.equals(tenantId, document.getTenantId())
-                || !java.util.Objects.equals(tenantId, version.getTenantId())) {
-            throw BusinessException.of(404, "error.notFound");
-        }
-        if (Integer.valueOf(1).equals(document.getLegalHoldFlag())
-                || (document.getRetentionUntil() != null
-                && document.getRetentionUntil().isBefore(java.time.LocalDate.now(clock)))) {
-            throw BusinessException.of(403, "error.file.legalHoldActive");
-        }
-
-        DocumentLinkMapper linkMapper = documentLinkMapperProvider.getIfAvailable();
-        boolean typedLink = linkMapper != null && linkMapper.selectList(new QueryWrapper<DocumentLink>()
-                        .eq("tenant_id", tenantId)
-                        .eq("document_id", documentId)
-                        .eq("target_type", "SERVICE_REQUEST")
-                        .eq("target_id", serviceRequestId))
-                .stream().anyMatch(link -> !Integer.valueOf(1).equals(link.getDeletedFlag()));
-        if (!typedLink) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-        if (serviceRequestFileReferenceProvider == null
-                || serviceRequestFileReferenceProvider.referencedFileNames() == null
-                || !serviceRequestFileReferenceProvider.referencedFileNames().contains(storedName)) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-    }
-
-    private com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy portalServiceRequestVisibility() {
-        return portalServiceRequestVisibilityPolicy != null ? portalServiceRequestVisibilityPolicy
-                : com.ses.service.servicedesk.PortalServiceRequestVisibilityPolicy.PORTAL_ORIGINATED_ONLY;
     }
 
     /** 資格証憑の専用認可境界。汎用文書リンク規則へフォールバックしない。 */
@@ -506,8 +366,8 @@ public class FileScopeValidationService {
     }
 
     /**
-     * NF07 DSAR の開示 package（{@code t_privacy_export_package.stored_name}）は専用ダウンロード
-     * （{@code GET /api/privacy/dsar/{id}/package/download}）だけに限定する（production-bridge-phased-plan.md §3.5.2 P2-5）。
+     * NF07 DSAR の開示 package（{@code t_privacy_export_package.stored_name}）は汎用の file 経路から開かせない（DSAR の撤去の後も、
+     * 期限の削除までの package を守る。production-bridge-phased-plan.md §3.5.2 P2-5）。
      * 状態（PURGED を含む）・tenant・role・group に関係なく一律に拒否する。保存名は大文字小文字・末尾の {@code .}／空白の違いで
      * 同じ実体を指し得る（照合順序・file system による）ため、正規化した名前でも照合する（package の保存名は小文字の16進と
      * 小文字の拡張子で作られる）。mapper が無い・tenant が無い・照会に失敗した場合も拒否する（fail-closed）。

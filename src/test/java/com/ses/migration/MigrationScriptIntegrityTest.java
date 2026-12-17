@@ -956,6 +956,19 @@ class MigrationScriptIntegrityTest {
                 Pattern.CASE_INSENSITIVE);
         Pattern apiLiteral = Pattern.compile("'(/api/[^']*)'");
 
+        // 後の migration が m_menu から消したメニュー（撤去した機能）は MenuPermissionFilter に現れないため除く
+        Pattern removedMenu = Pattern.compile(
+                "DELETE\\s+FROM\\s+`?m_menu`?\\s+WHERE\\s+menu_key\\s*=\\s*'([A-Za-z0-9_-]+)'",
+                Pattern.CASE_INSENSITIVE);
+        Set<String> removedMenuKeys = new java.util.HashSet<>();
+        for (Resource resource : new PathMatchingResourcePatternResolver()
+                .getResources("classpath:db/migration/*.sql")) {
+            Matcher removed = removedMenu.matcher(stripComments(resource.getContentAsString(StandardCharsets.UTF_8)));
+            while (removed.find()) {
+                removedMenuKeys.add(removed.group(1));
+            }
+        }
+
         Map<String, String> unresolved = new LinkedHashMap<>();
         for (Resource resource : new PathMatchingResourcePatternResolver()
                 .getResources("classpath:db/migration/*.sql")) {
@@ -965,6 +978,9 @@ class MigrationScriptIntegrityTest {
             while (stmt.find()) {
                 Matcher lit = apiLiteral.matcher(stmt.group());
                 while (lit.find()) {
+                    if (removedMenuKeys.contains(menuKeyOf(stmt.group(), lit.start()))) {
+                        continue;
+                    }
                     String apiPrefix = lit.group(1);
                     if (com.ses.service.security.ActionPermissionResolver.resolve("GET", apiPrefix) == null) {
                         unresolved.put(fileName + ": " + apiPrefix, apiPrefix);
@@ -1139,6 +1155,19 @@ class MigrationScriptIntegrityTest {
         } catch (NumberFormatException e) {
             return Double.MAX_VALUE;
         }
+    }
+
+    /** m_menu の DML の中で、位置 pos の literal が属するメニューの menu_key（行の値の組の先頭、または WHERE の menu_key）。 */
+    private static String menuKeyOf(String statement, int pos) {
+        int open = statement.lastIndexOf('(', pos);
+        if (open >= 0) {
+            Matcher first = Pattern.compile("'([^']*)'").matcher(statement);
+            if (first.find(open) && first.start() < pos) {
+                return first.group(1);
+            }
+        }
+        Matcher where = Pattern.compile("menu_key\\s*=\\s*'([^']+)'", Pattern.CASE_INSENSITIVE).matcher(statement);
+        return where.find() ? where.group(1) : null;
     }
 
     /** {@code --} 行コメントを落とす（大文字化はしない）。 */

@@ -307,7 +307,9 @@ class ProductionPrivacyProviderReadOnlyStructureTest {
         expected.put("engineer-profile", Map.of("t_engineer", List.of("id", "tenant_id", "full_name", "full_name_kana",
                 "initial_name", "gender", "birth_date", "nationality", "nearest_station", "prefecture", "railway_company",
                 "phone", "employment_type", "status", "available_date", "experience_years", "japanese_level",
-                "resume_summary", "photo_url", "remarks", "created_at", "updated_at", "deleted_flag")));
+                "resume_summary", "photo_url", "remarks", "created_at", "updated_at", "deleted_flag"),
+                // 資格番号の行（番号4列は含めない。#698）
+                "t_engineer_certification", List.of("id", "tenant_id", "engineer_id", "record_state", "deleted_flag")));
         expected.put("candidate", Map.of(
                 "t_candidate", List.of("id", "tenant_id", "name", "contact_email", "contact_phone", "skill_summary",
                         "desired_rate", "source", "current_stage", "next_action_date", "converted_engineer_id", "remarks",

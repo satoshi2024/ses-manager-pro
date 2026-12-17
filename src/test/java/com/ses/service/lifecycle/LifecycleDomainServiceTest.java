@@ -680,7 +680,8 @@ class LifecycleDomainServiceTest {
         assertEquals("COMPLETED", finalCase.getStatus());
 
         Engineer finalEngineer = engineerMapper.selectById(testEngineer.getId());
-        assertEquals("Bench", finalEngineer.getStatus(), "退社案件完了に伴い要員ステータスが「Bench」に更新されるはず");
+        assertEquals("稼動中", finalEngineer.getStatus(), "退社完了でstatusは変えない（#697）");
+        assertEquals(java.time.LocalDate.now(), finalEngineer.getResignedAt(), "resigned_atに退社基準日が入るはず");
     }
 
     @Test

@@ -1,5 +1,7 @@
 # no-write dry-run 契約と実行結果
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
 ## 1. 安全境界
 
 `tools/privacy-retention-dsar/read-only-dry-run.ps1` は、redacted JSON fixtureをローカルで分類するだけである。

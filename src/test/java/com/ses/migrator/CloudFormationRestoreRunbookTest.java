@@ -345,7 +345,7 @@ class CloudFormationRestoreRunbookTest {
     void 確かめるlogの語はappが実際に出す物() throws IOException {
         String sources = mainSources();
         String text = text();
-        List<String> markers = List.of("API操作監査", "FEATURE_ENABLEMENT_EVENT", "errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED", "errorCode=FEATURE_AUTO_CLOSE_PENDING",
+        List<String> markers = List.of("API操作監査",
                 "[schema guard]", "[privacy-journal] Journal の起動時検査に適合しました（hold の効力・開放の条件とも）",
                 "[privacy-hold] 判断を保留します（gateはUNAVAILABLEのまま）", "[privacy-hold] reconcilerの実行に失敗しました",
                 "[privacy-hold] 保全holdの対象であるか判定できないため処分を拒否します");
@@ -358,21 +358,10 @@ class CloudFormationRestoreRunbookTest {
         assertThat(sources.contains("API操作監査: user={} method={} uri={} status={} ")).isTrue();
         assertThat(text).contains("@message like /status=2\\d\\d /", "@message like /method=DELETE uri=\\S+ status=2\\d\\d /",
                 "@message like /uri=\\/api\\/privacy\\/\\S+ status=2\\d\\d /", "`method=POST uri=/api/privacy/holds `");
-        // 機能の開閉の log の項目と値
-        assertThat(inOrder(sources, "FEATURE_ENABLEMENT_EVENT tenant={} subjectType={} subjectKey={} subjectId={} eventType={} from={} to={} ",
-                "reason={} generation={}", "subjectType, subjectKey, subjectId, eventType, fromState, toState, reasonCode,")).isTrue();
-        for (String value : List.of("\"FEATURE\"", "\"SUBGATE\"", "\"SETTING\"", "\"OPENED\"", "\"CLOSED\"", "\"AUTO_CLOSED\"", "\"CHANGED\"")) {
-            assertThat(sources.contains(value)).as(value).isTrue();
-            assertThat(text).as(value).contains("`" + value.replace("\"", "") + "`");
-        }
-        // 戻す時に入れ直す設定の名前（画面の名前と、log の key の最後の部分）
-        Matcher setting = Pattern.compile("(?m)^   \\| `([a-z-]+)` \\| ([^|]+) \\|$").matcher(section(text, "### 10.1"));
-        int settings = 0;
-        while (setting.find()) {
-            assertThat(sources.contains("." + setting.group(1) + "\"")).as(setting.group(1)).isTrue();
-            settings++;
-        }
-        assertThat(settings).isEqualTo(5);
+        // 撤去した画面「機能の開放」の log の語は手順に残さない（開閉は app の設定で決まり、DB を戻しても変わらない）
+        assertThat(text).doesNotContain("FEATURE_ENABLEMENT_EVENT", "FEATURE_ENABLEMENT_MASTER_CLOSED", "FEATURE_AUTO_CLOSE_PENDING",
+                "FeatureEnablementAllowed", "画面「機能の開放」");
+        assertThat(section(text, "### 10.1")).contains("DB には持ちません", "ここでやり直す操作は");
         // 操作の API の path
         for (String path : List.of("\"/api/privacy/holds\"", "\"/api/users\"")) {
             assertThat(sources.contains(path)).as(path).isTrue();
@@ -394,7 +383,6 @@ class CloudFormationRestoreRunbookTest {
         assertThat(text).containsSubsequence(
                 "aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired-count 0",
                 "`SchedulerEnabled` を `false`",
-                "`FeatureEnablementAllowed` を `false`",
                 "aws rds restore-db-instance-to-point-in-time",
                 "--manage-master-user-password",
                 "--new-db-instance-identifier <10-data の名前>-db-old-<印>",
@@ -405,7 +393,6 @@ class CloudFormationRestoreRunbookTest {
                 "## 7. 無くなった file を補う",
                 "`DesiredCount` だけを `1` にして更新します",
                 "## 9. 業務の確かめ",
-                "`FeatureEnablementAllowed` を `true` に戻します",
                 "オンデマンドバックアップを作成",
                 "`SchedulerEnabled` と `ClientCidr`・`ClientCidr2`・`ClientCidr3` を、3.2 の表に",
                 "## 12. 古い instance の片付け",
@@ -413,9 +400,6 @@ class CloudFormationRestoreRunbookTest {
         // 起動する前に、利用者を入れず、定期の処理と追加の機能を止める
         String stop = section(text, "## 4.");
         assertThat(stop).contains("`ClientCidr` を作業する端末の address（/32）", "`ClientCidr2`・`ClientCidr3` を空");
-        // 全ての機能が閉じたことを確かめてから、総スイッチを戻す
-        assertThat(section(text, "### 10.1")).containsSubsequence("全ての機能が閉じている", "**1 つでも開いたまま残っている間は、次へ進みません**",
-                "`FeatureEnablementAllowed` を `true` に戻します", "1 つずつ開き直します");
         // 保全を始め直してから削除をやり直し、判定できずに拒まれた削除は、定期の処理を戻した後にやり直す
         assertThat(text).containsSubsequence("### 10.2", "始め直します", "### 10.3", "11 章の 4 の後にやり直します", "## 11.", "10.3 の 4 で残した削除をやり直します");
         // 古い instance はすぐ消さない。消す時は最後の snapshot を取り、自動 backup を残す
@@ -529,8 +513,7 @@ class CloudFormationRestoreRunbookTest {
         // 請求書の取消: 承認を経る・締めた月は作れず取り消せない・外部システムへ event が出る
         assertThat(business).contains("取消は、承認されてから行われます", "月次の締めの画面で締めを解除し（承認が要ります）",
                 "番号を飛ばすためだけに作った請求書の、作成と取消の event も、11 章の 6 で外部システムへ届きます");
-        assertThat(mainSources()).contains("monthlyClosingService.assertOpenForUpdate(month);", "\"closing.reopen\"", "\"generate\", \"changeStatus\"",
-                "\"deletePayment\", \"voidInvoice\"");
+        assertThat(mainSources()).contains("monthlyClosingService.assertOpenForUpdate(month);", "\"closing.reopen\"");
     }
 
     /**
@@ -538,17 +521,17 @@ class CloudFormationRestoreRunbookTest {
      * もう一度出る時と扱いを書く。
      */
     @Test
-    void 外部システムとの連携は11章の後に開き送信は種類ごとに扱う() throws IOException {
+    void 外部システムとの連携は11章で知らせてから起動し直し送信は種類ごとに扱う() throws IOException {
         String text = text();
-        assertThat(section(text, "## 4.")).contains("`EnablePartnerInbound`・`PartnerCidr`・`PartnerCidr2`・`PartnerCidr3`）は変えない", "開き直すのは 11 章の 6");
-        assertThat(section(text, "### 10.1")).contains("は、ここでは開きません。**", "切り戻しが").doesNotContain("README の 7.6 のとおり起動し直します");
+        assertThat(section(text, "## 4.")).contains("`EnablePartnerInbound`・`PartnerCidr`・`PartnerCidr2`・`PartnerCidr3`）は変えない", "11 章の 6 で知らせる");
+        assertThat(section(text, "### 10.1")).contains("DB には持ちません").doesNotContain("README の 7.6 のとおり起動し直します");
         assertThat(section(text, "## 11.")).containsSubsequence("**この章を終えると、切り戻し（13 章）はできなくなります**", "6. 外部システムとの連携を使う時は",
                 "README の 7.6 のとおり起動し直します", "公開の ID は、", "もう一度送ってほしい", "同じ event の ID で再び届く");
         String sends = section(text, "## 9.");
         assertThat(sends).contains("| 通知の外への転送（社内の chat。", "| mail（請求書の送付・提案の mail など） | 自動では出ない", "| 定期の管理の報告（使う時） |",
-                "| 外部システムへの送信（使う時） | 11 章の 6 で開き直した後（同じ event の ID のまま送り直す） |", "| freee（使う時） |");
+                "| 外部システムへの送信（使う時） | 11 章の 6 で起動し直した後（同じ event の ID のまま送り直す） |", "| freee（使う時） |");
         String sources = mainSources();
-        assertThat(sources).contains("notification.webhook-url", "class IntegrationHubWebhookDeliveryScheduler", "class ManagementReportScheduler",
+        assertThat(sources).contains("notification.webhook-url", "class ManagementReportScheduler",
                 "class AccountingIntegrationWorker");
         // 2 人目の操作者は、2 つ目の送信元から入る
         assertThat(section(text, "## 4.")).contains("`ClientCidr2` にその端末の address（/32）を書く");

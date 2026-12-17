@@ -23,15 +23,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
     // prod 単独で起動するため、H2/スキーマは test 設定を import（REV-B2-P1-003: prod+test 併用禁止）
     "spring.config.import=optional:classpath:application-test.yml",
-    // importしたapplication-test.ymlは機能スイッチを全てONにし、application-prod.ymlの既定OFFより優先される。
-    // NF-06（FE-B02）と NF01 の二者確認（FE-B01）は system の中で開閉する（prod の源は DB で、app.features.* は使わない）。
-    // 起動時に admission の承認・行参照鍵・Privacy署名の参照で起動を止める検査も無くなった（各機能の開放の条件の評価器）。
+    // 機能スイッチは全 profile で設定の値（既定は全てON）。prod でも app.features.* を読む。
     "spring.flyway.enabled=false",
     "spring.flyway.locations=classpath:db/migration,classpath:db/migration-prod",
-    // FE-B01・FE-B02: NF01 二者確認と NF06 を DB で開き、その条件を満たさない状態から起動する（sql/production-security-nf01-nf06-open-h2.sql）
-    // FE-C06: NF07 保持・保全を DB で開き、その条件を満たさない状態から起動する（sql/production-security-nf07-open-h2.sql）
+    // NF01 二者確認が ON のまま、証跡種別が許可値の外の行がある状態から起動する（sql/production-security-nf01-dual-evidence-h2.sql）
     "spring.sql.init.data-locations=classpath:sql/dummy.sql,classpath:sql/production-security-users-h2.sql,"
-            + "classpath:sql/production-security-nf01-nf06-open-h2.sql,classpath:sql/production-security-nf07-open-h2.sql",
+            + "classpath:sql/production-security-nf01-dual-evidence-h2.sql",
     "app.security.oidc.break-glass-usernames=admin,breakglass2",
     "app.security.mfa.encryption-key=test-production-mfa-encryption-key-0001",
     "app.security.session.hash-key=test-production-session-hash-key-0001"
@@ -45,7 +42,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     ,"app.security.oidc.user-info-uri=https://idp.invalid/userinfo"
     ,"app.security.oidc.client-id=test-client"
     ,"app.security.oidc.client-secret=test-secret"
-    ,"app.digital-invoice.provider=none"
     ,"app.batch.token-secret=test-batch-token-hmac-secret"
     // prod 単独起動時は compliance gate と certification crypto の fail-fast を満たすテスト鍵が必要
     ,"compliance.gate.credential-crypto.current-key-version=v1"
@@ -54,10 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     ,"compliance.gate.fingerprint-keys.default.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE"
     ,"certification.number-crypto.current-key-version=v1"
     ,"certification.number-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE"
-    // importしたapplication-test.ymlはNF07をONにするが、本番既定はOFF。prod の NF07 は DB の開放状態で開閉する（FE-C05）ため
-    // この値は開閉に効かないが、本番既定へ戻しておく（本番既定OFFは FeatureSwitchDefaultsTest が検証する）。
-    ,"privacy.retention.enabled=false"
-    ,"privacy.dsar.enabled=false"
+    // 機能スイッチは指定しない（本番の既定は全てON。FeatureSwitchDefaultsTest が application.yml の既定を確かめる）
     // prod の profile では backup の書込み静止が停止口（DISABLED）で instance を登録し、heartbeat・要求の読取り・保存期間の
     // 削除の thread を動かす。共有の testdb へ書かないよう class 専用の H2 にし、class の後に context を閉じて thread を止める
     // （RB-QUIESCE 2a review P3-5。BackupQuiesceTestContextInventoryTest が固定する）。
@@ -111,54 +104,21 @@ class ProductionSecurityConfigurationTest {
     private com.ses.privacy.production.retention.trust.PrivacyTrustStructureState privacyTrustStructureState;
 
     @Autowired
-    private com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults featureEnablementEvaluationResults;
+    private com.ses.config.feature.FeatureSwitches featureSwitches;
 
     /**
-     * FE-B01・FE-B02（requirements §7「機能を閉じる」、復審 rb-fe-b-656d71b8 の P3-4）: NF01 二者確認と NF06 が DB で開いていて
-     * （起動の時点の実効値は開）、固有の条件（証跡種別の許可値・admission の値と行参照の鍵）を満たさなくても、
-     * prod の完全な context は起動する（以前は NF01 二者確認の起動時検査・{@code ImportAdmissionStartupValidator}・
-     * {@code ImportRowReferenceKeyStartupValidator} が起動を止めた）。起動時の評価が二者確認と NF06 だけを {@code AUTO_CLOSED} にし、
-     * 条件を満たす親の NF01 本体は開いたまま（D-4）。seed は {@code sql/production-security-nf01-nf06-open-h2.sql}。
+     * 機能スイッチは prod でも設定の値（既定は全てON）。NF01 二者確認の証跡種別が許可値の外にあっても、NF07 保持・保全の条件
+     * （privacy-admin・Journal・鍵）を満たさなくても、prod の完全な context は起動する（NF07 の3つの起動時検査 validator・Journal・
+     * trust は起動を止めない）。seed は {@code sql/production-security-nf01-dual-evidence-h2.sql}。
      */
     @Test
-    void NF01二者確認とNF06の条件を満たさないDBでもprodの完全なcontextは起動し起動時の評価がその2件だけを閉じる() {
-        java.util.Map<String, java.util.Map<String, Object>> states = new java.util.HashMap<>();
-        jdbcTemplate.queryForList("SELECT feature_key, state, closed_reason FROM t_feature_enablement_state "
-                + "WHERE tenant_id = 'default' AND feature_key IN ('NF01', 'NF01_DUAL_CONFIRMATION', 'NF06')")
-                .forEach(row -> states.put(String.valueOf(row.get("FEATURE_KEY")), row));
-        org.assertj.core.api.Assertions.assertThat(states.get("NF01_DUAL_CONFIRMATION"))
-                .containsEntry("STATE", "AUTO_CLOSED")
-                .containsEntry("CLOSED_REASON", "dualConfirmation.evidenceTypes.outsideAllowed");
-        org.assertj.core.api.Assertions.assertThat(states.get("NF06")).containsEntry("STATE", "AUTO_CLOSED");
-        org.assertj.core.api.Assertions.assertThat(String.valueOf(states.get("NF06").get("CLOSED_REASON")))
-                .startsWith("importCenter.");
-        org.assertj.core.api.Assertions.assertThat(states.get("NF01")).containsEntry("STATE", "OPEN");
-    }
-
-    /**
-     * FE-C06（requirements §7「機能を閉じる」）: NF07 保持・保全が DB で開いていて、その条件（privacy-admin・Journal・鍵）を
-     * 満たさなくても、prod の完全な context は起動する（NF07 の3つの起動時検査 validator・Journal・trust は起動を止めない）。
-     * 起動時の評価が保持・保全を {@code AUTO_CLOSED} にする。
-     */
-    @Test
-    void NF07の条件を満たさないDBでもprodの完全なcontextは起動し起動時の評価が保持保全を閉じる() {
-        org.assertj.core.api.Assertions.assertThat(jdbcTemplate.queryForObject("SELECT state FROM t_feature_enablement_state "
-                + "WHERE tenant_id = 'default' AND feature_key = 'NF07_RETENTION'", String.class))
-                .isEqualTo("AUTO_CLOSED");
-        // 閉じた根拠が NF07 の固有の評価器の検査であること（評価器が無い evaluator.missing や、鍵の条件だけで閉じたのではない。
-        // review rb-fe-c P3-6）。起動時の WARN（NF07_PRIVACY_STOPPED_AT_STARTUP）は context の生成の中で出るため、ここでは
-        // 評価の結果の code で確かめる
-        java.util.List<String> codes = featureEnablementEvaluationResults.latest(com.ses.config.feature.Feature.NF07_RETENTION)
-                .orElseThrow().checks().stream()
-                .filter(check -> !check.passing())
-                .map(com.ses.featureenablement.condition.FeatureConditionCheck::code).toList();
-        org.assertj.core.api.Assertions.assertThat(codes)
-                .contains("journal.notConfigured", "privacyAdminGroup.notGrantingPrivacy")
-                // 署名（決定の束縛）の不足では閉じない（ENT-FE-C3）
-                .noneMatch(code -> code.startsWith("decisionBinding.") || code.startsWith("signoff."))
-                .doesNotContain(com.ses.featureenablement.condition.FeatureConditionRegistry.CODE_EVALUATOR_MISSING);
+    void 機能スイッチが既定で全てONのprodは条件を満たさなくても起動する() {
+        for (com.ses.config.feature.Feature feature : com.ses.config.feature.Feature.values()) {
+            org.assertj.core.api.Assertions.assertThat(featureSwitches.isEnabled(feature)).as(feature.name()).isTrue();
+        }
         org.assertj.core.api.Assertions.assertThatCode(privacyProductionConfigurationValidator::validate)
                 .doesNotThrowAnyException();
+        org.assertj.core.api.Assertions.assertThat(privacyProductionConfigurationValidator.report().satisfied()).isFalse();
         org.assertj.core.api.Assertions.assertThat(privacyJournalStartupVerifier.protectionResult().availability())
                 .isEqualTo(com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier.Availability.NOT_CONFIGURED);
         org.assertj.core.api.Assertions.assertThat(privacyTrustStructureState.sound()).isTrue();

@@ -37,12 +37,10 @@ INSERT INTO m_menu (menu_key, menu_name, path_prefix, api_prefix, sort_order)
 SELECT 'privacy-retention', 'プライバシー保全', '/privacy/holds', '/api/privacy/holds', 260
 WHERE NOT EXISTS (SELECT 1 FROM m_menu WHERE menu_key = 'privacy-retention');
 
-INSERT INTO m_menu (menu_key, menu_name, path_prefix, api_prefix, sort_order)
-SELECT 'privacy-dsar', '本人請求（DSAR）', '/privacy/dsar', '/api/privacy/dsar', 261
-WHERE NOT EXISTS (SELECT 1 FROM m_menu WHERE menu_key = 'privacy-dsar');
+-- 本人請求（DSAR）の menu（V191）は V222 で消すため、ここでは作らない。
 
 INSERT INTO t_role_menu (role, menu_id)
 SELECT '管理者', m.id
 FROM m_menu m
-WHERE m.menu_key IN ('privacy-retention', 'privacy-dsar')
+WHERE m.menu_key = 'privacy-retention'
   AND NOT EXISTS (SELECT 1 FROM t_role_menu r WHERE r.role = '管理者' AND r.menu_id = m.id);

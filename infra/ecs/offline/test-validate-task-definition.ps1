@@ -158,7 +158,6 @@ try {
     Set-Env $app 'INTEGRATION_HUB_PUBLIC_API_APPROVAL_ALLOWED_CLIENT_CIDRS' '10.1.0.0/24'
     Set-Env $app 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_APPROVAL_ALLOWED_DESTINATIONS' 'hooks.partner.example:443'
     Set-Env $app 'INTEGRATION_HUB_SECURITY_TRUSTED_PROXIES' '10.0.0.0/16'
-    Set-Env $app 'PRIVACY_DSAR_DEADLINE_WARNING_DAYS' '7'
     Set-Env $app 'PRIVACY_JOURNAL_EXPECTED_SCHEMA' 'privacy_journal'
     Add-Secret $app 'INTEGRATION_HUB_PUBLIC_ID_KEY'
     Add-Secret $app 'INTEGRATION_HUB_CRYPTO_KEYS_V1'
@@ -450,23 +449,50 @@ try {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }
   Case 'profile Prod (mixed case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'Prod'; $td }
-  Case 'FEATURE_NF01_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED=true at the first start' $Initial 'PASS' {
     $td = New-Initial; Set-Env (App $td) 'FEATURE_NF01_ENABLED' 'true'; $td }
-  Case 'FEATURE_NF01_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED=false after bootstrap (steady)' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF01_ENABLED' 'false'; $td }
-  Case 'PRIVACY_RETENTION_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'true'; $td }
+  Case 'PRIVACY_RETENTION_ENABLED=false after bootstrap (steady)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'false'; $td }
+  Case 'all seven feature switches false' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'
+    foreach ($n in @('FEATURE_NF01_ENABLED', 'FEATURE_NF01_DUAL_CONFIRMATION_ENABLED', 'FEATURE_NF03_ENABLED',
+        'FEATURE_NF03_CERTIFICATION_PII_ENABLED', 'FEATURE_NF04_ENABLED', 'FEATURE_NF10_ENABLED', 'PRIVACY_RETENTION_ENABLED')) {
+      Set-Env (App $td) $n 'false'
+    }
+    $td }
+  Case 'FEATURE_NF04_ENABLED=yes' $Initial 'FEATURE_NF04_ENABLED must be exactly true or false' {
+    $td = New-Initial; Set-Env (App $td) 'FEATURE_NF04_ENABLED' 'yes'; $td }
+  Case 'FEATURE_NF10_ENABLED=FALSE (upper case)' $SteadyOn 'FEATURE_NF10_ENABLED must be exactly true or false' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF10_ENABLED' 'FALSE'; $td }
+  Case 'PRIVACY_RETENTION_ENABLED with a trailing space' $Initial 'PRIVACY_RETENTION_ENABLED must be exactly true or false' {
+    $td = New-Initial; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'false '; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED=true after bootstrap (steady)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED' 'true'; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED=false at the first start' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED' 'false'; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED=yes' $Initial 'PRIVACY_TWO_PERSON_RULE_ENABLED must be exactly true or false' {
+    $td = New-Initial; Set-Env (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED' 'yes'; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED=TRUE (upper case)' $SteadyOn 'PRIVACY_TWO_PERSON_RULE_ENABLED must be exactly true or false' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED' 'TRUE'; $td }
+  Case 'privacy.two-person-rule.enabled (other spelling) at the first start' $Initial 'PRIVACY_TWO_PERSON_RULE_ENABLED must be set in environment and spelt exactly so' {
+    $td = New-Initial; Set-Env (App $td) 'privacy.two-person-rule.enabled' 'true'; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED from the secret store' $SteadyOn 'PRIVACY_TWO_PERSON_RULE_ENABLED must be set in environment and spelt exactly so' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED'; $td }
+  Case 'FEATURE_NF02_ENABLED (removed feature)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF02_ENABLED' 'true'; $td }
   Case 'INTEGRATION_HUB_PUBLIC_API_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_PUBLIC_API_ENABLED' 'true'; $td }
   Case 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED' 'false'; $td }
-  Case 'APP_FEATURES_NF01_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
+  Case 'APP_FEATURES_NF01_ENABLED (other spelling) at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'APP_FEATURES_NF01_ENABLED' 'true'; $td }
-  Case 'APP_FEATURES_NF01_ENABLED after bootstrap' $SteadyOn 'legacy feature switches and retired settings must not be set' {
+  Case 'APP_FEATURES_NF01_ENABLED (other spelling) after bootstrap' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF01_ENABLED' 'true'; $td }
   Case 'app.features.nf02-customer-portal.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'app.features.nf02-customer-portal.enabled' 'true'; $td }
-  Case 'privacy.retention.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
+  Case 'privacy.retention.enabled (other spelling) at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'privacy.retention.enabled' 'true'; $td }
   Case 'integration.hub.public-api.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'integration.hub.public-api.enabled' 'true'; $td }
@@ -480,8 +506,6 @@ try {
     $td = New-Steady 'true'; Set-Env (App $td) 'IMPORT_ADMISSION_DECISION_ID' 'DO-NF06-2026-001'; $td }
   Case 'IMPORT_ADMISSION_APPROVAL_DIGEST in secrets' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'IMPORT_ADMISSION_APPROVAL_DIGEST'; $td }
-  Case 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE empty in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE' ''; $td }
   Case 'PRIVACY_APPROVAL_D01_DECISION_ID in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_APPROVAL_D01_DECISION_ID' 'D01-1'; $td }
   Case 'PRIVACY_DSAR_DUE_DAYS in initial' $Initial 'legacy feature switches and retired settings must not be set' {
@@ -581,44 +605,6 @@ try {
     $td = New-Steady 'true'; Set-Env (App $td) 'CERTIFICATION_NUMBER_CRYPTO_KEYS_V2' 'plain-text'; $td }
   Case 'SMTP_PASSWORD in environment' $Initial 'names that look like secrets must come from the secret store' {
     $td = New-Initial; Set-Env (App $td) 'SMTP_PASSWORD' 'plain-text'; $td }
-
-  # ---- INTEGRATION_HUB_BOUND_TENANT_ID (deploy-runbook 1.0 and SRE-10: the same value from the first start on)
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID given at the first start' $Initial 'PASS' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'default'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID other than OIDC_TENANT_ID (not compared)' $SteadyOn 'PASS' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'tenant-a'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing in the template' @() 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = Read-Template; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing at the first start' $Initial 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing after bootstrap (steady)' $SteadyOn 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID empty at the first start' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ''; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID blank after bootstrap (steady)' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' '  '; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a leading space' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ' default'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a trailing space' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'default '; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a trailing line feed' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' "default`n"; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID of 101 characters' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ('a' * 101); $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID starting with a dot' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' '.default'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID of 100 allowed characters' $Initial 'PASS' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ('A0._:-' + ('z' * 94)); $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID in the environment SPRING_APPLICATION_JSON' $SteadyOn 'SPRING_APPLICATION_JSON sets guarded properties' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"INTEGRATION_HUB_BOUND_TENANT_ID":"tenant-x"}'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID placeholder left' $Initial 'placeholders left: ses-manager environment:INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'TENANT_PLACEHOLDER'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID from the secret store' $SteadyOn 'settings checked by value must be in environment' {
-    $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Add-Secret (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'integration_hub_bound_tenant_id in lower case' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
-    $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Set-Env (App $td) 'integration_hub_bound_tenant_id' 'default'; $td }
-  Case 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID (canonical name)' $SteadyOn 'the deployment tenant of the external system integration must be given only as INTEGRATION_HUB_BOUND_TENANT_ID' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID' 'tenant-a'; $td }
 
   # ---- accepted MFA claim values OIDC_ACCEPTED_MFA_AMR / OIDC_ACCEPTED_MFA_ACR (both optional; deploy-runbook 1.0)
   Case 'OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR given' $SteadyOn 'PASS' {
@@ -786,29 +772,15 @@ try {
   Case 'SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE replaces SHUTDOWN_TIMEOUT' $Initial 'guarded property trees must use the short names' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE' '100s'; $td }
 
-  # ---- feature enablement (FE-A08, feature-enablement-console design section 10, deploy-runbook 1.0 row 42)
-  Case 'feature enablement master switch false (emergency stop, first start after a restore)' $SteadyOn 'PASS' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED' 'false'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED from the secret store' $Initial 'settings checked by value must be in environment' {
-    $td = New-Initial; Remove-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED'; Add-Secret (App $td) 'FEATURE_ENABLEMENT_ALLOWED'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED missing' $Initial 'FEATURE_ENABLEMENT_ALLOWED missing' {
-    $td = New-Initial; Remove-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED=yes' $Initial 'FEATURE_ENABLEMENT_ALLOWED must be exactly true or false' {
-    $td = New-Initial; Set-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED' 'yes'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED=TRUE (upper case)' $SteadyOn 'FEATURE_ENABLEMENT_ALLOWED must be exactly true or false' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED' 'TRUE'; $td }
-  Case 'APP_FEATURE_ENABLEMENT_MAX_STALENESS override' $SteadyOn 'feature-enablement operational settings must not be set' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURE_ENABLEMENT_MAX_STALENESS' 'PT300S'; $td }
-  Case 'app.feature-enablement.source override' $Initial 'feature-enablement operational settings must not be set' {
-    $td = New-Initial; Set-Env (App $td) 'app.feature-enablement.source' 'properties'; $td }
-  Case 'FEATURE_ENABLEMENT_EVALUATION_INTERVAL override' $SteadyOn 'feature-enablement operational settings must not be set' {
-    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_ENABLEMENT_EVALUATION_INTERVAL' 'PT60M'; $td }
-  Case 'APP_FEATURE_ENABLEMENT_ALLOWED (canonical name of the switch)' $Initial 'feature-enablement operational settings must not be set' {
-    $td = New-Initial; Set-Env (App $td) 'APP_FEATURE_ENABLEMENT_ALLOWED' 'true'; $td }
-  Case 'app.feature-enablement in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
-    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"feature-enablement":{"max-staleness":"PT300S"}}}'; $td }
-  Case 'FEATURE_ENABLEMENT_ALLOWED in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
-    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"FEATURE_ENABLEMENT_ALLOWED":"true"}'; $td }
+  # ---- the removed feature enablement screen: its master switch and settings are refused like other retired settings
+  Case 'FEATURE_ENABLEMENT_ALLOWED (removed master switch)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_ENABLEMENT_ALLOWED' 'true'; $td }
+  Case 'APP_FEATURE_ENABLEMENT_MAX_STALENESS (removed setting)' $Initial 'legacy feature switches and retired settings must not be set' {
+    $td = New-Initial; Set-Env (App $td) 'APP_FEATURE_ENABLEMENT_MAX_STALENESS' 'PT300S'; $td }
+  Case 'app.feature-enablement in the environment SPRING_APPLICATION_JSON' $Initial 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
+    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"feature-enablement":{"allowed":"true"}}}'; $td }
+  Case 'FEATURE_NF01_ENABLED in the environment SPRING_APPLICATION_JSON' $SteadyOn 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"FEATURE_NF01_ENABLED":"false"}'; $td }
   Case 'app.features legacy switch in SPRING_APPLICATION_JSON (A2 N2)' $SteadyOn 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
     $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"features":{"nf01-dual-confirmation":{"enabled":true}}}}'; $td }
   Case 'app.features non-legacy key in SPRING_APPLICATION_JSON (A2 N2)' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {

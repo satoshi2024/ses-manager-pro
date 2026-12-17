@@ -1,5 +1,7 @@
 # 受入後機能候補 — 着手（主実装AI）対話
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 > この文書の対話は**実装専用**である。独立Reviewには使用しない。
 > 対象候補が`APPROVED`でない場合、AIはread-only discoveryとspec作成までで停止し、production codeを変更しない。
 > Reviewは必ず別の新規対話で`2026-08-27-post-acceptance-review-conversations.md`を使用する。

@@ -2,6 +2,7 @@ package com.ses.dto.analytics;
 
 import lombok.Data;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /**
@@ -15,4 +16,6 @@ public class EngineerCreatedAtDto {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private Integer deletedFlag;
+    /** 退社完了日（V224）。対象月末以前ならその月の在籍母数から外す。 */
+    private LocalDate resignedAt;
 }

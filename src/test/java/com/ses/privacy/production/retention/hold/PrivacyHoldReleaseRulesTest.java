@@ -6,9 +6,6 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.feature.Feature;
-import com.ses.featureenablement.FeatureEnablementTestSnapshots;
-import com.ses.featureenablement.condition.FeatureEvaluationContext;
-import com.ses.featureenablement.condition.FeatureOpeningInformation;
 import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
@@ -75,23 +72,30 @@ class PrivacyHoldReleaseRulesTest {
                 .doesNotContain("=ACCEPT"));
     }
 
+    /** 二人の確認を求めない既定では、prod でも開始者との分離を求めず、緩める設定への警告も出さない（#696）。 */
     @Test
-    void 保存期間を開く確認画面は開始者が不明の解除を認める設定を出し既定なら出さない() {
-        assertThat(information(Feature.NF07_RETENTION, "ACCEPT")).contains("unknownStarterAccepted");
-        assertThat(information(Feature.NF07_RETENTION, "REJECT")).doesNotContain("unknownStarterAccepted");
-        assertThat(information(Feature.NF07_DSAR, "ACCEPT")).as("本人請求には保全の解除が無い")
-                .doesNotContain("unknownStarterAccepted");
+    void 二人の確認を求めない設定ではprodでも開始者との分離を求めない() {
+        for (String separation : List.of("REQUIRED", "NOT_REQUIRED")) {
+            PrivacyHoldProperties properties = new PrivacyHoldProperties();
+            properties.getRelease().setStarterSeparation(separation);
+            MockEnvironment environment = new MockEnvironment();
+            environment.setActiveProfiles("prod");
+            List<PrivacyHoldDecisions> built = new ArrayList<>();
+            List<ILoggingEvent> warnings = capture(() -> built.add(new PrivacyHoldConfiguration()
+                    .privacyHoldDecisions(properties, new PrivacyClockProperties(), environment,
+                            twoPersonRuleProperties(false))));
+            assertThat(built.get(0).releaseRules().starterSeparationRequired()).as(separation).isFalse();
+            assertThat(built.get(0).releaseRules().twoPersonRuleEnabled()).isFalse();
+            assertThat(built.get(0).releaseRules().rejectUnknownStarter())
+                    .as("開始者が不明の時の扱いは変えない").isTrue();
+            assertThat(warnings).as("分離を求めない設定では警告しない").isEmpty();
+        }
     }
 
-    private static List<String> information(Feature feature, String unknownStarter) {
-        PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
-                new PrivacyFeatureProperties(), new OidcSecurityProperties(), mock(PermissionGroupMapper.class),
-                mock(UserPermissionGroupMapper.class), mock(IdentityProviderMapper.class), null);
-        validator.setHoldDecisions(decisions("prod", "REQUIRED", unknownStarter));
-        return validator.openingInformation(feature, new FeatureEvaluationContext("default", LocalDate.of(2026, 11, 28),
-                        Clock.fixed(NOW, ZoneOffset.UTC), FeatureEnablementTestSnapshots.builder(NOW).build(),
-                        FeatureEvaluationContext.Purpose.OPEN, EnumSet.of(feature), false))
-                .stream().map(FeatureOpeningInformation::key).toList();
+    private static PrivacyFeatureProperties twoPersonRuleProperties(boolean enabled) {
+        PrivacyFeatureProperties properties = new PrivacyFeatureProperties();
+        properties.getTwoPersonRule().setEnabled(enabled);
+        return properties;
     }
 
     private static PrivacyHoldDecisions decisions(String profile, String starterSeparation, String unknownStarter) {
@@ -100,7 +104,8 @@ class PrivacyHoldReleaseRulesTest {
         properties.getRelease().setUnknownStarter(unknownStarter);
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles(profile);
-        return new PrivacyHoldConfiguration().privacyHoldDecisions(properties, new PrivacyClockProperties(), environment);
+        return new PrivacyHoldConfiguration().privacyHoldDecisions(properties, new PrivacyClockProperties(), environment,
+                twoPersonRuleProperties(true));
     }
 
     private static List<ILoggingEvent> capture(Runnable action) {

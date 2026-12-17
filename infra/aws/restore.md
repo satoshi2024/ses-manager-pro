@@ -81,7 +81,7 @@ DB を戻すと、**戻した時点より後に入力された全ての data が
 
 ### 2.2 戻す時点
 
-1. 壊れた時刻を決めます。誤った操作なら、その操作の log（10.1 の一覧。`API操作監査` の行）の時刻、それ以外は利用者の報告や警報の時刻です。
+1. 壊れた時刻を決めます。誤った操作なら、その操作の log（9 章の 3 の一覧。`API操作監査` の行）の時刻、それ以外は利用者の報告や警報の時刻です。
    戻す時点は、その少し前（1 分ほど前）にします。最新の状態が欲しい時は、下の `LatestRestorableTime` をそのまま使います。
 2. 戻せる最も新しい時点（`LatestRestorableTime`）と、最も古い時点を確かめます。戻す時点は、この間でなければなりません。
 
@@ -146,8 +146,8 @@ DB を戻すと、**戻した時点より後に入力された全ての data が
     security group で、この端末からだけ届くようにします（AWS Backup で戻した file system に file system policy が付くかは B49）。
   - security group: 入口の規則は無し。出口は、VPC の CIDR への 2049 番（EFS）と、`0.0.0.0/0` への 443 番（Session Manager と、EFS の mount の
     道具の入手。VPC の中に Session Manager の入口が無いので、NAT を通ります）。
-- 戻す時に変える 30-app の parameter の、今の値を控えておく（`ClientCidr`・`ClientCidr2`・`ClientCidr3`・`SchedulerEnabled`・
-  `FeatureEnablementAllowed`）。11 章で、この値に戻します。
+- 戻す時に変える 30-app の parameter の、今の値を控えておく（`ClientCidr`・`ClientCidr2`・`ClientCidr3`・`SchedulerEnabled`）。
+  11 章で、この値に戻します。
 
 ### 3.2 作業の前に控える値
 
@@ -169,7 +169,7 @@ DB を戻すと、**戻した時点より後に入力された全ての data が
 | 移行用の task の ARN（`TASK`） | task を実行した時の `echo "$TASK"`（1 章） | |
 | `<一時の file system の ID>`・一時の security group の ID・`<端末の instance ID>` | 7.1 の 3・7.2 の 2・7.2 の 3 | |
 | 作業する端末の address（/32） | 社内の network の担当 | |
-| 30-app の `ClientCidr`・`ClientCidr2`・`ClientCidr3`・`SchedulerEnabled`・`FeatureEnablementAllowed` の今の値 | 30-app の parameter | |
+| 30-app の `ClientCidr`・`ClientCidr2`・`ClientCidr3`・`SchedulerEnabled` の今の値 | 30-app の parameter | |
 | 戻す時点（UTC・日本時間）・`<印>` | 2 章・1 章 | |
 
 ## 4. 止める・定期の処理を止めたままにする
@@ -186,11 +186,10 @@ DB を戻すと、**戻した時点より後に入力された全ての data が
 2. 30-app を、`DesiredCount` だけを `0` にして更新します（README の 7.1 の 3 段の 1 段目。template の値が `1` のままなので、1 から始めます）。
 3. `DesiredCount` が `0` のまま、次のとおりに変えて更新します（2 段目）。変える前の値は 3.2 の表に控えてあります。
    - `SchedulerEnabled` を `false`（定期の処理を止める）
-   - `FeatureEnablementAllowed` を `false`（最初の起動で、開いていた追加の機能を全て閉じる。10 章で開き直す）
    - `ClientCidr` を作業する端末の address（/32）、`ClientCidr2`・`ClientCidr3` を空（利用者を入れない）。9 章・10 章の画面の操作を、別の人が
      別の端末で行う時（個人情報の管理者など）は、`ClientCidr2` にその端末の address（/32）を書く
-   - 外部システムからの参照・受信の parameter（`EnablePartnerInbound`・`PartnerCidr`・`PartnerCidr2`・`PartnerCidr3`）は変えない。最初の起動で
-     その機能も閉じ、閉じている間、app は外部システムからの要求を全て拒む。開き直すのは 11 章の 6
+   - 外部システムからの参照・受信の parameter（`EnablePartnerInbound`・`PartnerCidr`・`PartnerCidr2`・`PartnerCidr3`）は変えない。外部システムの
+     担当者には 11 章の 6 で知らせる
    - `EnableDatabaseAdminTask` が `false` であることを確かめる（5.6 の更新の前提）
 4. app が止まっていることを確かめます（`0 0` と出る）。3 段目（`DesiredCount` を `1`）は、8 章で行います。
 
@@ -720,17 +719,15 @@ aws ec2 delete-security-group --group-id "$SG"
 
 **6.6 の 1（ID の続きを進める）が終了 code 0 で終わってから行います。** app が一度起動すると、その間に振られた ID は戻せません。
 
-1. 30-app を、`DesiredCount` だけを `1` にして更新します（4 章の 3 段の 3 段目）。`SchedulerEnabled` と `FeatureEnablementAllowed` は `false`、
+1. 30-app を、`DesiredCount` だけを `1` にして更新します（4 章の 3 段の 3 段目）。`SchedulerEnabled` は `false`、
    送信元は作業する端末だけのままです。
 2. app の log で、起動を確かめます。
 
    ```bash
    aws logs tail <AppLogGroupName> --since 30m --format short \
-     | grep -E 'FEATURE_ENABLEMENT_MASTER_CLOSED|FEATURE_AUTO_CLOSE_PENDING|schema guard|privacy-journal'
+     | grep -E 'schema guard|privacy-journal'
    ```
 
-   - `errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED` が出る（総スイッチで、開いていた追加の機能が全て閉じた。想定のとおり）。
-   - `errorCode=FEATURE_AUTO_CLOSE_PENDING` が出ない（出たら 10.1 の 4）。
    - `[schema guard]` で始まる行が出ない（出たら README の 8 章の A09）。
    - 保全の記録の DB を使う時は、`[privacy-journal] Journal の起動時検査に適合しました（hold の効力・開放の条件とも）` が出る。
 
@@ -758,15 +755,15 @@ aws ec2 delete-security-group --group-id "$SG"
 4. 利用者の口座の操作（`uri=/api/users/` で始まる行）を確かめます。戻す時点より後に取り消した設定コード（`/security/activation` の DELETE）は、
    戻した DB では、まだ使えるように戻っています。同じ操作を、管理者の画面でもう一度行います。戻す時点より後に作った口座・変えた権限・登録した
    認証アプリ・変えた password も、戻す時点の状態に戻っています。
-5. 外部への送信: 戻す時点より後に送った物は、戻した DB では未送信に戻っていることがあり、定期の処理を戻す（11 章の 3）か、機能を開き直すと、
+5. 外部への送信: 戻す時点より後に送った物は、戻した DB では未送信に戻っていることがあり、定期の処理を戻す（11 章の 3）と、
    もう一度送られます。11 章の前に、送信の種類ごとに次のとおり扱います。
 
    | 送信 | もう一度出る時 | 扱い |
    |---|---|---|
    | 通知の外への転送（社内の chat。管理者の画面で転送先を設定している時） | 11 章の 3 の後、すぐ | 社内の chat の利用者に、同じ通知が再び届くことがあると、事前に知らせる |
    | mail（請求書の送付・提案の mail など） | 自動では出ない（利用者が送る操作をした時だけ） | 3 の一覧の送付の操作と、送った側の記録（送信済みの mail）を照らし、戻した DB で未送付に戻った物を、もう一度送らない（請求書は 6 と合わせる） |
-   | 定期の管理の報告（使う時） | 10.1 で開き直し、11 章の 3 の後の、次の予定の時刻 | 戻す時点より後に配った報告が、もう一度作られて配られることがある。受け取る人に、事前に知らせる |
-   | 外部システムへの送信（使う時） | 11 章の 6 で開き直した後（同じ event の ID のまま送り直す） | 11 章の 6 で、外部システムの担当者に知らせてから開く |
+   | 定期の管理の報告（使う時） | 11 章の 3 の後の、次の予定の時刻 | 戻す時点より後に配った報告が、もう一度作られて配られることがある。受け取る人に、事前に知らせる |
+   | 外部システムへの送信（使う時） | 11 章の 6 で起動し直した後（同じ event の ID のまま送り直す） | 11 章の 6 で、外部システムの担当者に知らせてから起動し直す |
    | freee（使う時） | 11 章の 3 の後、すぐ | 会計・支払連携の画面の未送信の一覧と freee の側の取引を照らし、freee に既にある物の送信を取り消す |
 6. 請求書の番号（6.6 の 2 の一覧に「請求書の番号」の行がある時）: 戻す時点より後に作った請求書は番号ごと失われ、その月の次の請求書には、
    失われた番号がもう一度振られます。番号は手で決められないので、経理の担当者が、請求月ごとに次のとおり扱います。**この扱いを終える
@@ -816,48 +813,11 @@ aws ec2 delete-security-group --group-id "$SG"
 
 ## 10. 機能の開閉と、個人情報の削除のやり直し
 
-### 10.1 機能の開閉と設定
+### 10.1 機能の開閉
 
-戻した DB の、追加の機能の開閉・設定・履歴は、戻す時点の状態です。8 章の起動で全て閉じたので、戻す時点より後の変更を log で確かめてから、
-開き直します。画面「機能の開放」の操作は、日常の管理者（個人情報の機能は、個人情報の管理者）が行います。
-
-1. Logs Insights（9 章の 3 と同じ範囲）で、戻す時点より後の開閉と設定の変更を出します。
-
-   ```text
-   fields @timestamp, @message
-   | filter @message like /FEATURE_ENABLEMENT_EVENT/
-   | sort @timestamp asc
-   ```
-
-   各行の `subjectType=` が `FEATURE` なら機能の開閉、`SETTING` なら設定の変更です。`eventType=` が `CLOSED`（手で閉じた）・`AUTO_CLOSED`
-   （app が閉じた）は閉じた、`OPENED` は開いた、`CHANGED` は設定を変えた、`reason=` は理由の区分です。`subjectType=` が `SUBGATE` の行と、
-   他の `eventType=` の行は、app が条件を確かめて書いた記録で、やり直す操作はありません。
-2. 機能の名前を確かめます。`subjectKey=` は機能の内部の名前で、画面には出ません。同じ `subjectKey=` の、戻す時点より **前** の行を log で探し、
-   その時刻の行を画面「機能の開放」の履歴で見ると、機能の名前が分かります（戻す時点より前に一度も操作していない機能は、戻した DB では閉じた
-   ままなので、開き直す時に初めて決めれば足ります）。設定は、`subjectKey=` の最後の部分で分かります。
-
-   | `subjectKey=` の最後の部分 | 画面の設定の名前 |
-   |---|---|
-   | `visible-since` | 顧客に見せるお問い合わせの範囲 |
-   | `source-codes` | 取り込みを許す元のシステム |
-   | `due-days` | 請求への回答の日数 |
-   | `package-max-age` | 開示する資料を保存する期間 |
-   | `identity-rule-ref` | 本人確認の手順書の名称と版 |
-
-3. 次の 2 つの一覧を作ります。
-   - (a) 戻す時点より後に **閉じた** 機能と、その理由。閉じた原因が解消したと確かめるまで、開き直しません。
-   - (b) 戻す時点より後に **変えた** 設定。log には値が出ないので、変えた値は社内の記録から取ります（記録が無ければ、決め直します）。
-4. 画面「機能の開放」の一覧で、全ての機能が閉じている（「閉」「自動で閉じた」「手で閉じた」のどれか）ことを確かめます。8 章の 2 の log に
-   `errorCode=FEATURE_AUTO_CLOSE_PENDING` が出ていた時は、閉じたことを DB に書けていない機能があります。画面でその機能を閉じるか、30-app の
-   service を入れ替えて（`aws ecs update-service --cluster <ClusterName> --service <ServiceName> --force-new-deployment`）起動し直し、もう一度
-   確かめます。**1 つでも開いたまま残っている間は、次へ進みません**（総スイッチを戻すと、誰の操作も無しに開きます）。
-5. 30-app を、README の 7.1 の 3 段で、`FeatureEnablementAllowed` を `true` に戻します（2 段目で変えます）。
-6. (b) の設定を、画面の「設定」で入れ直します（理由に「DB を戻した後の入れ直し」と書きます）。設定を使う機能より先に入れ直します。
-   本人確認の手順書の名称と版は、進行中の請求を確かめてから入れ直します（前の名称で本人確認を済ませた、終わっていない請求は、受け付け直しが
-   要ります）。
-7. 業務に要る機能を、1 つずつ開き直します（(a) の機能は、原因の解消を確かめてから）。**外部システムとの連携（外部システムからの参照・受信と、
-   外部システムへの送信）は、ここでは開きません。** 11 章の 6 で、外部システムの担当者に知らせてから開きます（ここで開くと、切り戻しが
-   できる間に、外部システムからの書き込みが戻した DB に入り、切り戻すと失われるためです）。
+追加の機能の開閉は、app の設定（機能スイッチ。既定は全て ON）で決まり、DB には持ちません。DB を戻しても開閉は変わらず、8 章の起動の時から、
+設定のとおりに開いています（利用者はまだ入れず、定期の処理も止めたままです）。開閉の操作の記録も DB には無いので、ここでやり直す操作は
+ありません。戻す時点より後に、機能スイッチを変えて起動し直した時は、その設定のまま使います。
 
 ### 10.2 保全（個人情報の保存期間と保全を使う時）
 
@@ -927,12 +887,11 @@ aws ec2 delete-security-group --group-id "$SG"
    `[privacy-hold] 判断を保留します（gateはUNAVAILABLEのまま）` か `[privacy-hold] reconcilerの実行に失敗しました` が続く時は、削除が止まった
    ままです（安全の側）。保全の記録の DB の状態を確かめ、直らなければ製品の提供元へ問い合わせます。
 5. 10.3 の 4 で残した削除をやり直します。10.2 の 2 で重なった保全と、古い ID の保全は、要らない方を二人の確認で解除します。
-6. 外部システムとの連携を使う時は、外部システムの担当者に次を知らせてから、画面「機能の開放」で、外部システムからの参照・受信と、外部
-   システムへの送信を開き直し、README の 7.6 のとおり起動し直します（確認の画面の接続の内容を確かめます）。
+6. 外部システムとの連携を使う時は、外部システムの担当者に次を知らせてから、README の 7.6 のとおり起動し直します。
    - 戻す時点（日本時間）から 4 章で止めた時刻までに、外部システムが受け取った公開の ID と data は、こちらでは失われた。その公開の ID は、
      無い物として扱い、要る data は取り直してほしい（入れ直した登録には、新しい公開の ID が付く）。
    - その間に外部システムから送られた data は、こちらに無い。もう一度送ってほしい。
-   - その間にこちらから送った event が、同じ event の ID で再び届く。受け手が同じ event の ID を 2 度処理する時は、開く前に、受け手の側で
+   - その間にこちらから送った event が、同じ event の ID で再び届く。受け手が同じ event の ID を 2 度処理する時は、受け手の側で、起動し直す前に
      止めてもらう。
    - 番号を飛ばすためだけに作った請求書・契約（9 章の 6 と 8 で控えた番号と時刻）の event も届く。その登録は、無い物として扱ってほしい。
 7. 30-app を、`EnableDatabaseAdminTask` と `EnableOperationsTask` を `false` に戻して更新し、その後で 10-data の `EnableOperationsTask` を `false`
@@ -998,7 +957,7 @@ aws ec2 delete-security-group --group-id "$SG"
 6. 6.2 の `verify` を実行し、`server.serverUuid` と `server.hostname` が 5.1 の 2 の値（元の instance）と同じことを確かめます（5.1 の 2 が空欄
    の時は、6.2 で書いた戻した instance の値と違うこと）。6.6 の 1 で進めた ID の続きは、戻した instance だけの変更で、元の instance は変わって
    いません。
-7. 30-app を README の 7.1 の 3 段で更新し、2 段目で `SchedulerEnabled`・`FeatureEnablementAllowed`・`ClientCidr`・`ClientCidr2`・`ClientCidr3`
+7. 30-app を README の 7.1 の 3 段で更新し、2 段目で `SchedulerEnabled`・`ClientCidr`・`ClientCidr2`・`ClientCidr3`
    を 3.2 の表の元の値に戻し、`EnableDatabaseAdminTask`・`EnableOperationsTask` を `false` に戻します。その後で、10-data の
    `EnableOperationsTask` を `false` に戻します（逆の順では、30-app が 10-data の出力を読んだままなので、10-data の更新が失敗します）。
 8. 7 章で補った file は、本番の file system に残ります（元の instance では、戻す時点より後に消えた file です。参照が無いので、定期の処理が

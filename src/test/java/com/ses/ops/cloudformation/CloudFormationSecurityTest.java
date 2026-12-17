@@ -994,24 +994,11 @@ class CloudFormationSecurityTest {
         assertThat(stack.template().text()).contains("旧い task definition へ自動で戻さない").doesNotContain("resource を保持する");
     }
 
-    /**
-     * 設定の変更は「止めたまま設定を変える → 数だけを 1 にする」で行う。更新が失敗すると CloudFormation は 1 つ前の値へ戻すため、
-     * どの段で失敗しても旧い設定の app が起動しないことを、段ごとに展開した template の差で確かめる。
-     */
-    @Test
-    void 緊急の閉鎖は段ごとに止めて行い途中で失敗しても旧い設定のappが起動しない() {
-        Map<String, String> running = with(steady(), "DesiredCount", "1", "SchedulerEnabled", "true");
-        Map<String, String> changed = threeSteps(running, "FeatureEnablementAllowed", "false");
-
-        assertThat(allowed(running)).isEqualTo("true");
-        assertThat(allowed(changed)).isEqualTo("false");
-    }
-
     /** task definition を変える更新は、全て同じ 3 段（0 だけ → 設定 → 1 だけ）で行う。段ごとの差を、変える物の種類ごとに確かめる。 */
     @Test
     void task_definitionを変える更新は全て同じ3段で行える() {
         Map<String, String> running = with(steady(), "DesiredCount", "1");
-        threeSteps(running, "SchedulerEnabled", "true");
+        threeSteps(running, "SchedulerEnabled", "false");
         threeSteps(running, "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "ses@example.com");
         threeSteps(running, "FreeeEnabled", "true", "FreeeClientId", "c", "FreeeRedirectUri", "https://ses.example.com/f");
         threeSteps(running, "TaskSize", "Large");
@@ -1098,16 +1085,6 @@ class CloudFormationSecurityTest {
         return found;
     }
 
-    private static String allowed(Map<String, String> parameters) {
-        for (JsonNode entry : EcsTaskDefinitionJson.render(CfnFixtures.app(parameters).properties("AppTaskDefinition"))
-                .path("containerDefinitions").get(0).path("environment")) {
-            if (entry.path("name").asText().equals("FEATURE_ENABLEMENT_ALLOWED")) {
-                return entry.path("value").asText();
-            }
-        }
-        return null;
-    }
-
     // ---- 警報
 
     @Test
@@ -1149,15 +1126,14 @@ class CloudFormationSecurityTest {
         }
         // 監視の手順の表（CRITICAL・WARN の行）にある語は、全てどれかの警報が拾う
         Matcher row = Pattern.compile("(?m)^\\| (?:CRITICAL|WARN) \\|(.*)$").matcher(Files.readString(ALERT_TABLE, StandardCharsets.UTF_8));
-        Set<String> required = new TreeSet<>(Set.of("errorCode=LOCK_CONFLICT", "errorCode=FEATURE_AUTO_CLOSE_PENDING",
-                "errorCode=FEATURE_AUTO_CLOSED", "errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED", "[bootstrap]", "[ses-clamav] WARN signature-age"));
+        Set<String> required = new TreeSet<>(Set.of("errorCode=LOCK_CONFLICT", "[bootstrap]", "[ses-clamav] WARN signature-age"));
         while (row.find()) {
             Matcher code = Pattern.compile("errorCode=BACKUP_QUIESCE_[A-Z_]+").matcher(row.group(1));
             while (code.find()) {
                 required.add(code.group());
             }
         }
-        assertThat(required).hasSizeGreaterThanOrEqualTo(13).allSatisfy(word -> assertThat(all.toString()).contains("\"" + word + "\""));
+        assertThat(required).hasSizeGreaterThanOrEqualTo(10).allSatisfy(word -> assertThat(all.toString()).contains("\"" + word + "\""));
     }
 
     /** 1 回（または 1 日に 1 回・5 分に 1 回）しか出ない語は、1 件で知らせる。何度も出る語だけ、続いた時に知らせる。 */
@@ -1175,13 +1151,12 @@ class CloudFormationSecurityTest {
                 assertThat(thresholds.put(word.group(1), (Integer) alarms.get(0))).as("1 つの語を 2 つの警報で数えない").isNull();
             }
         }
-        for (String rare : List.of("FEATURE_ENABLEMENT_SNAPSHOT_STALE", "FEATURE_ENABLEMENT_DAY_START_FAILED",
-                "FEATURE_ENABLEMENT_STARTUP_EVALUATION_FAILED", "FEATURE_ENABLEMENT_EVALUATION_FAILED", "FEATURE_AUTO_CLOSED",
-                "FEATURE_ENABLEMENT_MASTER_CLOSED", "FEATURE_AUTO_CLOSE_PENDING", "BACKUP_QUIESCE_FENCED", "BACKUP_QUIESCE_STARTUP_ABORT")) {
+        for (String rare : List.of("BACKUP_QUIESCE_FENCED", "BACKUP_QUIESCE_STARTUP_ABORT")) {
             assertThat(thresholds).as(rare).containsEntry(rare, 1);
         }
-        assertThat(thresholds).containsEntry("FEATURE_ENABLEMENT_SNAPSHOT_LOAD_FAILED", 3).containsEntry("FEATURE_ENABLEMENT_SNAPSHOT_POLL_FAILED", 3)
-                .containsEntry("LOCK_CONFLICT", 5).containsEntry("BACKUP_QUIESCE_REFUSED", 2);
+        // 画面「機能の開放」の撤去で、その log の語を数える警報も無くした
+        assertThat(thresholds.keySet()).noneMatch(code -> code.startsWith("FEATURE_"));
+        assertThat(thresholds).containsEntry("LOCK_CONFLICT", 5).containsEntry("BACKUP_QUIESCE_REFUSED", 2);
     }
 
     @Test
@@ -1200,9 +1175,6 @@ class CloudFormationSecurityTest {
             assertThat(String.valueOf(alarm.get("AlarmDescription"))).as(id).isEqualTo("See " + number + " in the alarm table of the README");
             assertThat(numbers.add(number)).as(number).isTrue();
             assertThat(alarm.getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(true);
-            // 総スイッチを自分で閉じている間は、そのことを知らせる警報だけを止める（自動の閉鎖の警報は止めない）
-            assertThat(CfnFixtures.app(with(all, "DesiredCount", "1", "FeatureEnablementAllowed", "false")).properties(id)
-                    .getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(!id.equals("FeatureMasterAlarm"));
             assertThat(stopped.properties(id).getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(!whileRunning.contains(id));
         }
         for (String id : running.template().ofType("AWS::Events::Rule")) {
@@ -1212,8 +1184,12 @@ class CloudFormationSecurityTest {
             assertThat(String.valueOf(running.properties(id).get("Targets"))).contains("ses-prod-app-alarms");
         }
         List<String> expected = new ArrayList<>();
+        // A05〜A07・A29・A30 は撤去した画面「機能の開放」の警報の番号で、使い直さない（README の 8 章）
+        Set<Integer> retired = Set.of(5, 6, 7, 29, 30);
         for (int i = 1; i <= 32; i++) {
-            expected.add(String.format("A%02d", i));
+            if (!retired.contains(i)) {
+                expected.add(String.format("A%02d", i));
+            }
         }
         assertThat(numbers).containsExactlyElementsOf(expected);
         // 各 metric filter には、その値を見る警報が 1 つある

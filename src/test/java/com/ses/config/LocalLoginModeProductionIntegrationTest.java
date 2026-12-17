@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.backup.quiesce.BackupQuiesceProductionValidator;
 import com.ses.common.util.TotpUtil;
-import com.ses.featureenablement.FeatureEnablementTestConfiguration;
+import com.ses.testsupport.ProductionTestClockConfiguration;
 import com.ses.service.security.StepUpRequiredException;
 import com.ses.test.DisableDefaultTenantTestContext;
 import org.junit.jupiter.api.AfterEach;
@@ -53,8 +53,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  *   <li>緊急の入口: 配備の設定（{@code EMERGENCY_ACCESS_*}）で、起動の最後に必須の監査と緊急の口座の incident を作り、管理者へ知らせる。
  *       緊急の口座はパスワードとその場で登録する認証アプリで入り、範囲の中（設定コードの発行）だけを使える。</li>
  *   <li>最初の設定: 日常の管理者は設定コードでパスワード（BCrypt）と認証アプリを設定し、本物の {@code POST /login} と確認コードで入る。</li>
- *   <li>1名で機能を開け、15分を過ぎた変更の前は確認（step-up）を求める。NF07 の privacy-admin も IdP 無しで数える。回復コードの
- *       session は機能の開放に使えない。</li>
+ *   <li>1名で管理の API を使え、15分を過ぎた変更の前は確認（step-up）を求める。NF07 の privacy-admin も IdP 無しで数える。回復コードの
+ *       session は権限の高い操作に使えない。</li>
  *   <li>緊急の口座の登録し直し（ENT-BREAKGLASS-UI B2）: 日常の管理者1名が申請し、別の1名が承認すると、承認の応答にだけ緊急の口座用の
  *       設定コードが1回出る。使い終えるとパスワードと認証アプリが入れ替わり、起動の条件（緊急の口座の登録済み1件）は途中も後も満たす。
  *       一般の発行・承認の前・起票者の承認・2回目の使用・期限の後は拒む。</li>
@@ -98,7 +98,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "app.security.login-throttle.account-per-source=10",
         "app.security.login-throttle.per-source=300",
         "app.security.login-throttle.per-source-restricted=30",
-        "app.digital-invoice.provider=none",
         "app.batch.token-secret=test-batch-token-hmac-secret",
         "compliance.gate.credential-crypto.current-key-version=v1",
         "compliance.gate.credential-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",
@@ -110,8 +109,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @AutoConfigureMockMvc
 @ActiveProfiles("prod")
 @DisableDefaultTenantTestContext
-@Import(FeatureEnablementTestConfiguration.class)
-@FeatureEnablementTestConfiguration.AuditLogSpy
+@Import(ProductionTestClockConfiguration.class)
+@ProductionTestClockConfiguration.AuditLogSpy
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class LocalLoginModeProductionIntegrationTest {
 
@@ -152,7 +151,11 @@ class LocalLoginModeProductionIntegrationTest {
     @Autowired
     private org.springframework.context.ApplicationContext applicationContext;
     @Autowired
-    private FeatureEnablementTestConfiguration.MutableTestClock clock;
+    private ProductionTestClockConfiguration.MutableTestClock clock;
+    @Autowired
+    private com.ses.service.security.PrivilegedSessionPolicy privilegedSessionPolicy;
+    @Autowired
+    private com.ses.privacy.production.PrivacyProductionConfigurationValidator privacyValidator;
 
     @AfterEach
     void clearSecurityContext() {
@@ -183,7 +186,7 @@ class LocalLoginModeProductionIntegrationTest {
     }
 
     @Test
-    void IdP無しで緊急の口座が設定コードを発行し日常の管理者が最初の設定とTOTPのloginで機能を1名で開ける() throws Exception {
+    void IdP無しで緊急の口座が設定コードを発行し日常の管理者が最初の設定とTOTPのloginで管理の操作を1名でできる() throws Exception {
         clock.reset();
         // 0. 起動: 本物の起動時検査が通り、初回の完了の印を書いた（認証アプリの未登録の日常の管理者2名を知らせる）
         assertThat(localPrivacyAdministrators()).as("privacy-admin も日常の管理者と同じ数え方（初回の設定の前の %s を数えない）", OPS_C)
@@ -212,13 +215,13 @@ class LocalLoginModeProductionIntegrationTest {
                 + "AND dedupe_key LIKE 'SECURITY:EMERGENCY_ACCESS_OPENED:" + TICKET + ":%'", userId(OPS_A));
         assertThat(page("/login", new MockHttpSession())).as("緊急の口座の入口も同じ form").contains("name=\"password\"");
 
-        // 2. 緊急の口座: 管理者が決めたパスワードと、その場で登録する認証アプリで入る（範囲の外の機能の開放は使えない）
+        // 2. 緊急の口座: 管理者が決めたパスワードと、その場で登録する認証アプリで入る（権限の高い操作の session にはならない）
         jdbc.update("UPDATE sys_user SET password = ? WHERE username = ?", passwordEncoder.encode(EMERGENCY_PASSWORD), EMERGENCY);
         jdbc.update("DELETE FROM t_user_mfa WHERE user_id = ?", userId(EMERGENCY));
         MockHttpSession emergency = login(EMERGENCY, EMERGENCY_PASSWORD, "/mfa/setup");
         String setup = data(response(json(post("/api/security/mfa/setup"), "{}"), emergency)).get("secret").asText();
         assertThat(status(json(post("/api/security/mfa/enable"), code(nextCode(setup))), emergency)).isEqualTo(200);
-        assertThat(status(get("/api/feature-enablement/units"), emergency)).isEqualTo(403);
+        assertThat(privilegedSessionPolicy.allows(authentication(emergency), emergency)).isFalse();
         // ENT-BREAKGLASS-UI B3: 緊急の入口は認証アプリの解除を許すため、利用者の画面に解除の導線を出す。削除は許さないため出さない。
         // 緊急の手続の tab（break-glass.manage）は緊急の口座の session には出さない
         String emergencyUsers = page("/user/list", emergency);
@@ -251,25 +254,14 @@ class LocalLoginModeProductionIntegrationTest {
         MockHttpSession opsA = login(OPS_A, PASSWORD, "/mfa/challenge");
         assertThat(status(json(post("/api/security/mfa/verify"), code(nextCode(secretA))), opsA)).isEqualTo(200);
 
-        // 6. 1名で機能を開く（IdP は無い）
-        assertThat(status(get("/api/feature-enablement/units"), opsA)).isEqualTo(200);
-        JsonNode preview = data(response(post("/api/feature-enablement/units/NF03/open-preview").with(csrf()), opsA));
-        assertThat(preview.get("allowed").asBoolean()).isTrue();
-        MockHttpServletResponse opened = response(json(post("/api/feature-enablement/units/NF03/open"),
-                "{\"expectedVersion\":" + preview.get("version").asInt() + ",\"operationFingerprint\":\""
-                        + preview.get("operationFingerprint").asText() + "\",\"reason\":\"LOCAL の方式の結合試験\",\"acknowledged\":true}"),
-                opsA);
-        assertThat(opened.getStatus()).as(opened.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(200);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_state WHERE feature_key = 'NF03' AND state = 'OPEN' "
-                + "AND opened_by = ?", Long.class, userId(OPS_A))).isEqualTo(1L);
+        // 6. 1名で管理の API を使える（IdP は無い）
+        assertThat(status(get("/api/users"), opsA)).isEqualTo(200);
+        assertThat(privilegedSessionPolicy.allows(authentication(opsA), opsA)).isTrue();
 
         // 7. 15分を過ぎた変更の前は確認を求め、確かめれば続けられる（読むだけの要求は止めない）
         clock.advance(Duration.ofMinutes(16));
-        assertThat(status(get("/api/feature-enablement/units"), opsA)).isEqualTo(200);
-        MockHttpServletResponse stale = response(post("/api/feature-enablement/units/NF03/open-preview").with(csrf()), opsA);
-        assertThat(stale.getStatus()).isEqualTo(403);
-        assertThat(stale.getHeader("X-SES-Error-Code")).isEqualTo(StepUpRequiredException.CODE);
-        // F1b P3-6: 組織・外部の口座・会計の接続の変更と freee の接続の解除も同じく確認を求める（handler の前で止める）
+        assertThat(status(get("/api/users"), opsA)).isEqualTo(200);
+        // F1b P3-6: 組織・外部の口座・会計の接続の変更と freee の接続の解除は確認を求める（handler の前で止める）
         for (String path : List.of("/api/organizations", "/api/external-accounts", "/api/accounting/connections/1/status")) {
             MockHttpServletResponse guarded = response(json(post(path), "{}"), opsA);
             assertThat(guarded.getHeader("X-SES-Error-Code")).as(path).isEqualTo(StepUpRequiredException.CODE);
@@ -278,22 +270,16 @@ class LocalLoginModeProductionIntegrationTest {
                 .delete("/integrations/freee").with(csrf()), opsA);
         assertThat(disconnect.getHeader("X-SES-Error-Code")).as("freee の接続の解除").isEqualTo(StepUpRequiredException.CODE);
         assertThat(status(json(post("/api/security/step-up"), code(nextCode(secretA))), opsA)).isEqualTo(200);
-        assertThat(status(post("/api/feature-enablement/units/NF03/open-preview").with(csrf()), opsA)).isEqualTo(200);
+        MockHttpServletResponse confirmed = response(json(post("/api/organizations"), "{}"), opsA);
+        assertThat(confirmed.getHeader("X-SES-Error-Code")).as("確かめた後は handler へ進む").isNotEqualTo(StepUpRequiredException.CODE);
 
-        // 8. NF07: 開く条件の privacy-admin（2名）を、OIDC の provider と外部 ID の連携なしに数える（その場の評価）
-        JsonNode evaluation = data(response(post("/api/feature-enablement/units/NF07_RETENTION/evaluate").with(csrf()), opsA));
-        List<String> privacyChecks = new ArrayList<>();
-        evaluation.get("checks").forEach(check -> {
-            if (check.get("code").asText().startsWith("privacyAdmins.")) {
-                privacyChecks.add(check.get("code").asText() + "=" + check.get("status").asText());
-            }
-        });
-        assertThat(privacyChecks).containsExactly("privacyAdmins.valid=SATISFIED");
+        // 8. NF07: privacy-admin（1名以上）を、OIDC の provider と外部 ID の連携なしに数える
+        assertThat(privacyValidator.currentPrivacyAdministrators().satisfied()).isTrue();
 
-        // 9. 回復コードで入った session は機能の開放に使えない
+        // 9. 回復コードで入った session は権限の高い操作に使えない
         MockHttpSession recovery = login(OPS_B, PASSWORD, "/mfa/challenge");
         assertThat(status(json(post("/api/security/mfa/verify"), code(b.get(1))), recovery)).isEqualTo(200);
-        assertThat(status(get("/api/feature-enablement/units"), recovery)).isEqualTo(403);
+        assertThat(privilegedSessionPolicy.allows(authentication(recovery), recovery)).isFalse();
         assertThat(secretB).isNotBlank();
 
         // 10. 設定を外して再起動すると、期限の前でも緊急の入口を閉じ、緊急の口座の session を終える（ENT-AUTH-F1b P2-2）
@@ -571,6 +557,13 @@ class LocalLoginModeProductionIntegrationTest {
         MockHttpServletResponse response = mockMvc.perform(request.session(session).with(viaAlb())).andReturn().getResponse();
         SecurityContextHolder.clearContext();
         return response;
+    }
+
+    private static org.springframework.security.core.Authentication authentication(MockHttpSession session) {
+        Object context = session.getAttribute(
+                org.springframework.security.web.context.HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        return context instanceof org.springframework.security.core.context.SecurityContext securityContext
+                ? securityContext.getAuthentication() : null;
     }
 
     private Long userId(String username) {

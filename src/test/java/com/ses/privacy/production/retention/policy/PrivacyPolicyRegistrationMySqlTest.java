@@ -57,8 +57,8 @@ import static org.mockito.Mockito.mock;
  *       して切り替わり、後は 409。確認していない policy を SUPERSEDED にしない。</li>
  *   <li>同じ key に別の policy ID を2人が同時に登録する: 後の登録は先の未 commit の行の lock を待ち、先の commit 後に409
  *       （catalog の「policy ID が1種類」を並行でも保つ。RB-NF07-REG review P3-4）。行は1件。</li>
- *   <li>DB の制約: 生成列 {@code current_key} の UNIQUE が2件目の CURRENT を、{@code chk_retention_policy_activation} が登録者と
- *       同じ有効化者を拒否する。</li>
+ *   <li>DB の制約: 生成列 {@code current_key} の UNIQUE が2件目の CURRENT を拒否し、V226 の
+ *       {@code chk_retention_policy_activation} は登録者と同じ有効化者を認める。</li>
  * </ul>
  * 鍵は test-only（{@link PolicyEnvelopeTestSigner}）、時計は固定。各 test は専用の tenant を使い、commit した行は class 専用の
  * container DB に残る（他の test の行は読まない）。
@@ -161,7 +161,7 @@ class PrivacyPolicyRegistrationMySqlTest {
     }
 
     @Test
-    void DBは同じkeyの2件目のCURRENTと登録者と同じ有効化者を拒否する() {
+    void DBは同じkeyの2件目のCURRENTを拒否し登録者と同じ有効化者を認める() {
         long r1 = service(REGISTRANT).register(signer.sign(POLICY_ID, "r1").request()).id();
         long r2 = service(REGISTRANT).register(signer.sign(POLICY_ID, "r2").request()).id();
         service(ACTIVATOR_A).activate(r1, new PrivacyPolicyActivationRequest(null));
@@ -170,10 +170,9 @@ class PrivacyPolicyRegistrationMySqlTest {
                 + "activated_by = ?, activated_at = NOW(6) WHERE id = ?", ACTIVATOR_B, r2), 1062,
                 "uk_retention_policy_current");
         jdbc.update("UPDATE m_retention_policy SET status = 'SUPERSEDED' WHERE id = ?", r1);
-        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("UPDATE m_retention_policy SET status = 'CURRENT', "
-                        + "activated_by = ?, activated_at = NOW(6) WHERE id = ?", REGISTRANT, r2),
-                MySqlConstraintRejections.CHECK_VIOLATION, "chk_retention_policy_activation");
-        assertThat(status(r2)).isEqualTo("CANDIDATE");
+        assertThat(jdbc.update("UPDATE m_retention_policy SET status = 'CURRENT', "
+                + "activated_by = ?, activated_at = NOW(6) WHERE id = ?", REGISTRANT, r2)).isEqualTo(1);
+        assertThat(status(r2)).isEqualTo("CURRENT");
     }
 
     @Test

@@ -131,6 +131,18 @@ class Issue674To691GroupDI18nLayoutTest {
                 }
             }
         }
+        // 後の migration が m_menu から消したメニュー（撤去した機能）は画面に出ないため除く
+        try (Stream<Path> migrations = Files.list(Path.of("src/main/resources/db/migration"))) {
+            for (Path migration : migrations.toList()) {
+                Matcher removed = Pattern.compile(
+                                "DELETE\\s+FROM\\s+m_menu\\s+WHERE\\s+menu_key\\s*=\\s*'([A-Za-z0-9_-]+)'",
+                                Pattern.CASE_INSENSITIVE)
+                        .matcher(Files.readString(migration, StandardCharsets.UTF_8));
+                while (removed.find()) {
+                    required.remove(removed.group(1));
+                }
+            }
+        }
         required.removeAll(mapped);
         assertTrue(required.isEmpty(), "表示名の対応が無いメニュー: " + required);
     }

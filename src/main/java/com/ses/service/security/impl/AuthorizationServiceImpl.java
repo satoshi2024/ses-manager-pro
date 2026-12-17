@@ -202,27 +202,6 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         return candidates;
     }
 
-    /**
-     * 1つの group の有効な行（{@code action_key}・{@code deny_flag}）だけで、group の評価（{@link #evaluate} の group 部分）と同じ
-     * 規則で action を許すか（拒否行の照合が許可行より先。privacy は全体baseline '*' を許可根拠に数えない）。role に依る短絡
-     * （管理者の許可・管理者専用の action）は含めない。group ごとの実効の許可を判定する評価器が使う（feature-enablement-console
-     * design §8.3 の NF06 の (c)。拒否行の有無ではなく、許可・拒否を評価した結果で判定する。review P3-19。FE-B02）。
-     */
-    public static boolean groupAllows(java.util.Collection<PermissionGroupAction> rows, String actionKey) {
-        if (rows == null || !StringUtils.hasText(actionKey)) {
-            return false;
-        }
-        Set<String> candidates = candidateKeys(actionKey);
-        boolean denied = rows.stream().anyMatch(row -> row != null && Integer.valueOf(1).equals(row.getDenyFlag())
-                && candidates.contains(row.getActionKey()));
-        if (denied) {
-            return false;
-        }
-        Set<String> allowCandidates = isPrivacyAction(actionKey) ? privacyAllowCandidates(actionKey) : candidates;
-        return rows.stream().anyMatch(row -> row != null && Integer.valueOf(0).equals(row.getDenyFlag())
-                && allowCandidates.contains(row.getActionKey()));
-    }
-
     /** NF07 privacy action（{@code privacy.} 接頭辞。{@code privacy-x} 等の別resourceは含めない）。 */
     private static boolean isPrivacyAction(String actionKey) {
         return actionKey.startsWith(PRIVACY_PREFIX);
@@ -249,8 +228,6 @@ public class AuthorizationServiceImpl implements AuthorizationService {
                 || actionKey.startsWith("user.")
                 || actionKey.startsWith("identity-provider.")
                 || actionKey.startsWith("system-config.")
-                // 機能の開放は管理者だけ（FE-RQ-012。group の無い利用者の legacyRoleAllows でも管理者以外を拒否する）
-                || actionKey.startsWith("feature-enablement.")
                 // 全ての組織への法人の割当て（候補・件数の確認を含む）は管理者だけ
                 || actionKey.startsWith("organization.legal-entity.")
                 // 隔離中のファイル（V210）は管理者だけ

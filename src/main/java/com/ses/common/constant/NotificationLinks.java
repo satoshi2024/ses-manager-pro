@@ -67,32 +67,7 @@ public final class NotificationLinks {
     /** サーベイ（/my/surveys）— キャンペーン配信通知の遷移先。 */
     public static final String MY_SURVEYS = "/my/surveys";
 
-    /** サービスデスク問い合わせ一覧（/service-desk/requests） */
-    public static final String SERVICE_DESK_REQUESTS = "/service-desk/requests";
-
-    /** NF07 本人請求（DSAR）一覧（/privacy/dsar）— 期限通知の遷移先。 */
-    public static final String PRIVACY_DSAR = "/privacy/dsar";
-
-    /** 画面「機能の開放」（/feature-enablement）— DSAR が閉じている間の未完了の請求の通知の遷移先（閉じている間 /privacy/dsar は 404）。 */
-    public static final String FEATURE_ENABLEMENT = "/feature-enablement";
-
     private NotificationLinks() {
-    }
-
-    /** 本人請求（DSAR）詳細への遷移リンク（/privacy/dsar/{id}。本文に subject 参照を入れないため ID だけ） */
-    public static String privacyDsarDetail(Long id) {
-        if (id == null) {
-            return PRIVACY_DSAR;
-        }
-        return PRIVACY_DSAR + "/" + id;
-    }
-
-    /** サービスリクエスト詳細への遷移リンク（/service-desk/requests/{id}） */
-    public static String serviceDeskDetail(Long id) {
-        if (id == null) {
-            return SERVICE_DESK_REQUESTS;
-        }
-        return "/service-desk/requests/" + id;
     }
 
     /** 要員詳細への遷移リンク（/engineer/detail?id={id}） */

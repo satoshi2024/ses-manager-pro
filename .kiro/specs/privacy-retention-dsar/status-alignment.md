@@ -1,6 +1,10 @@
 # NF07 状態文書の整合一覧（N7-2 / S-1、2026-11-14）
 
-> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認の扱いは下の読み方（2026-12-17）を見る。NF08 の承認・署名は対象ではない。
+
+> **読み方（2026-12-17。#696・#701）**: privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本文に「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない」「SoD 権限未承認」と読める記述が残っていても、今の仕様ではない。本人請求（DSAR）の二人の確認（準備者と承認者、開示 package の作成者と承認者）と日常の管理者2名以上の規則は変えていない。法務の承認は未取得のままである。
 
 状態: **整合済み（文書のみ）。テストの再実行、Review verdict の記録、承認状態の変更は行っていない。**
 2026-11-14 追記: R1（`3d59ffae`）に対する独立 Plan Review の結果は外部記録（本repo外の review 報告）にあり、本書には転記しない。R2 では X-3 の訳語だけを改めた。
@@ -60,4 +64,5 @@
 | X-1 | `prod-wiring-decision-contract.md` §4.2 の 3.（`:222-224`） | 「外部送信には `CaseApprovalEnvelope` と `VerifiedDispatchFence` が不可欠」が、依頼者の決定 B-NF08-2（2026-11-13、NF08 は署名済み決定IDに束縛した承認設定＋送信毎の監査）と食い違う | §4.2 の後に追記: その条項は NF07 自身の外部 dispatch に適用し、NF08 Copilot は B-NF08-2 に従う。NF07 policy は `nf07PolicyId` で参照する（production-bridge-phased-plan.md §8）。Plan Review の確認対象 |
 | X-2 | `pure-policy-verification-kernel-plan.md:461` | 表の見出しの先頭に中国語の2文字の語（U+4F20 U+5165、「渡された」の意）が残っていた | 「引数」に置き換えた（意味は同じ） |
 | X-3 | `policy-source-catalog-wiring-plan.md:1`（`711aa557`） | 見出しの「接続計画」に当たる語が中国語の字形（U+7EBF、U+8BA1、U+5212 を含む）で書かれていた | N7-1 の取込時に日本語の「接続計画」へ直した（R1 の訳語は中国語式の用語だったため、R2 で改めた） |
+| X-5 | 本人請求（DSAR）の記述全般 | DSAR を有効な機能として書いていた | 撤去済み（PR #695、2026-12-16。V222）。保存期間・保全は有効 | PR #695 | 本書冒頭の読み方（2026-12-17） |
 | X-4 | `dev-gate-evidence.json`（2026-08-28）の Full gate prohibited `F1-M` | Q-8（2026-11-14）と食い違う | JSON は当時の決定記録なので変更しない。tasks.md の変更記録に、Q-8 が実装着手についてだけ上書きすること、validator の FULL_FEATURE_PRODUCTION mode の HARD_STOP は本番承認が無い現状と一致することを書いた |

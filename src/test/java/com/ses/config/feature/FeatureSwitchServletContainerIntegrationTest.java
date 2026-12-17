@@ -152,7 +152,8 @@ class FeatureSwitchServletContainerIntegrationTest {
         // 未認証: Spring Securityの401になる（=機能スイッチより後段で判定されている）
         Client anonymous = anonymous();
         assertThat(anonymous.get("/api/engineers", "application/json").statusCode()).isEqualTo(401);
-        assertThat(anonymous.get("/api/service-desk/requests", "application/json").statusCode()).isEqualTo(401);
+        assertThat(anonymous.get("/api/certification-learning-gap/count", "application/json").statusCode())
+                .isEqualTo(401);
         assertThat(anonymous.get("/api/management-reports/runs", "application/json").statusCode()).isEqualTo(401);
 
         Client admin = login();
@@ -173,7 +174,6 @@ class FeatureSwitchServletContainerIntegrationTest {
     void NF04は環境変数形式でOFFになりService_Workerとmanifestだけを遮断する() throws Exception {
         assertThat(featureSwitches.isEnabled(Feature.NF01)).isFalse();
         assertThat(featureSwitches.isEnabled(Feature.NF04)).isFalse();
-        assertThat(featureSwitches.isEnabled(Feature.NF02)).isTrue();
         assertThat(featureSwitches.isEnabled(Feature.NF03)).isTrue();
         assertThat(featureSwitches.isEnabled(Feature.NF10)).isTrue();
 

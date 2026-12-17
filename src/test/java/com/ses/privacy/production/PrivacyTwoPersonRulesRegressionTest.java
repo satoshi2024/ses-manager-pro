@@ -22,8 +22,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 業務の中の二人の確認（保存期間の規則の登録者と有効化者・本人請求の準備者と承認者・開示 package の作成者と承認者）を DB の CHECK で固定
- * する（ENT-FE-C3）。機能の開閉は個人情報の管理者1名でできるが、これらの規則は1つも変えない。NF01 の二者確認の表（V195）も変えない。
+ * 業務の中の二人の確認の DB の CHECK を固定する。保存期間の規則の登録者と有効化者は 2026-12-17 の利用者決定（#696）で
+ * 同じ人を認める（V226。有効化者と有効化日時は CURRENT で必須のまま）。本人請求の準備者と承認者・開示 package の作成者と
+ * 承認者は変えない。NF01 の二者確認の表（V195）も変えない。
  */
 class PrivacyTwoPersonRulesRegressionTest {
 
@@ -46,14 +47,14 @@ class PrivacyTwoPersonRulesRegressionTest {
     }
 
     @Test
-    void 保存期間の規則は登録者と同じ人が有効にした行をDBが拒む() {
-        assertThatThrownBy(() -> policy("P-1", "CURRENT", 1L, 1L)).isInstanceOf(DataIntegrityViolationException.class);
+    void 保存期間の規則は登録者と同じ人が有効にした行をDBが認め有効化者の無いCURRENTは拒む() {
+        policy("P-1", "CURRENT", 1L, 1L);
         assertThatThrownBy(() -> policy("P-2", "CURRENT", 1L, null)).isInstanceOf(DataIntegrityViolationException.class);
         policy("P-3", "CURRENT", 1L, 2L);
         policy("P-4", "CANDIDATE", 1L, null);
-        assertThatThrownBy(() -> jdbc.update("UPDATE m_retention_policy SET status = 'CURRENT', "
+        assertThat(jdbc.update("UPDATE m_retention_policy SET status = 'CURRENT', "
                 + "activated_by = registered_by, activated_at = CURRENT_TIMESTAMP(6), target_provider = 'other' "
-                + "WHERE policy_id = 'P-4'")).isInstanceOf(DataIntegrityViolationException.class);
+                + "WHERE policy_id = 'P-4'")).isEqualTo(1);
     }
 
     @Test
@@ -87,13 +88,15 @@ class PrivacyTwoPersonRulesRegressionTest {
     }
 
     @Test
-    void 二人の確認のCHECKはmigrationの中で定義されたままで後のmigrationが外さない() throws IOException {
-        List<String> guarded = List.of("chk_retention_policy_activation", "chk_privacy_request_sod",
+    void 本人請求の二人の確認のCHECKは外されず保存期間の規則のCHECKはV226だけが作り直す() throws IOException {
+        List<String> guarded = List.of("chk_privacy_request_sod",
                 "chk_privacy_request_approval_binding", "chk_privacy_export_package_sod",
                 "chk_privacy_export_package_approval");
         List<String> dropped = new ArrayList<>();
+        List<String> retentionRecreated = new ArrayList<>();
         StringBuilder v190 = new StringBuilder();
         StringBuilder v195 = new StringBuilder();
+        StringBuilder v226 = new StringBuilder();
         try (Stream<Path> files = Files.list(MIGRATIONS)) {
             for (Path file : files.filter(path -> path.toString().endsWith(".sql")).toList()) {
                 String sql = Files.readString(file, StandardCharsets.UTF_8);
@@ -104,6 +107,13 @@ class PrivacyTwoPersonRulesRegressionTest {
                 if (name.startsWith("V195__")) {
                     v195.append(sql);
                 }
+                if (name.startsWith("V226__")) {
+                    v226.append(sql.replaceAll("\\s+", " "));
+                }
+                if (Pattern.compile("(?i)DROP\\s+(CONSTRAINT|CHECK)\\s+`?chk_retention_policy_activation")
+                        .matcher(sql).find()) {
+                    retentionRecreated.add(name);
+                }
                 for (String constraint : guarded) {
                     if (Pattern.compile("(?i)DROP\\s+(CONSTRAINT|CHECK)\\s+`?" + constraint).matcher(sql).find()
                             || Pattern.compile("(?i)ALTER\\s+(CONSTRAINT|CHECK)\\s+`?" + constraint).matcher(sql).find()) {
@@ -113,6 +123,11 @@ class PrivacyTwoPersonRulesRegressionTest {
             }
         }
         assertThat(dropped).isEmpty();
+        assertThat(retentionRecreated).containsExactly(
+                "V226__privacy_policy_activation_single_administrator.sql");
+        assertThat(v226.toString())
+                .contains("ADD CONSTRAINT chk_retention_policy_activation CHECK (status <> 'CURRENT' OR "
+                        + "(activated_by IS NOT NULL AND activated_at IS NOT NULL));");
         assertThat(v190.toString())
                 .contains("CONSTRAINT chk_retention_policy_activation CHECK (status <> 'CURRENT' OR (activated_by IS NOT NULL "
                         + "AND activated_at IS NOT NULL AND activated_by <> registered_by))")

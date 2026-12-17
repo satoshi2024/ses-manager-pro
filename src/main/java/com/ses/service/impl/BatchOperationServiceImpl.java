@@ -86,6 +86,11 @@ public class BatchOperationServiceImpl implements BatchOperationService {
                     item.setValid(false);
                     item.setReason("対象要員が存在しません");
                     invalidCount++;
+                } else if (engineer.isResigned()) {
+                    item.setCurrentStatus(engineer.getStatus());
+                    item.setValid(false);
+                    item.setReason("退社済みの要員は一括操作の対象外です");
+                    invalidCount++;
                 } else {
                     item.setCurrentStatus(engineer.getStatus());
                     item.setValid(true);
@@ -130,6 +135,9 @@ public class BatchOperationServiceImpl implements BatchOperationService {
                 Engineer engineer = engineerService.getById(id);
                 if (engineer == null) {
                     throw new BusinessException(404, "対象要員が見つかりません (ID: " + id + ")");
+                }
+                if (engineer.isResigned()) {
+                    throw new BusinessException(409, "退社済みの要員は一括操作の対象外です (ID: " + id + ")");
                 }
                 engineer.setStatus(targetStatus);
                 boolean updated = engineerService.updateById(engineer);

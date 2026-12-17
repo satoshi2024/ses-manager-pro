@@ -58,10 +58,7 @@ class RequestUriDecisionGuardTest {
                     + "permitを求める（静止中は503。厳しい側にだけ働く。他の判定はpathWithinApplication）"));
 
     /** directory単位で許可する範囲（理由付き）。 */
-    private static final Map<String, String> ALLOWED_DIRECTORIES = Map.of(
-            "com/ses/config/integrationhub/",
-            "NF-05公開API（W3-06a laneで扱い本batchでは変更しない）。外部API判定が外れても、chainのsecurityMatcherと"
-                    + "authenticated/denyAll（anonymous無効）で401になる（fail-closed）");
+    private static final Map<String, String> ALLOWED_DIRECTORIES = Map.of();
 
     private record Allowed(int occurrences, String reason) {
     }

@@ -8,7 +8,7 @@
 > 時間/scope/状態/error分類の判断は `design.md` §6「決定表」を正とする。
 >
 > **Migration**: 本specの正式migrationは **V106**（consolidated baseline V1反映済み）。適用済みV106.1はchecksum不変とし、V106到達前legacy preflightはFlyway外の`sql/runbook/v106_legacy_freee_preflight.sql`、新しいcompany boundary forward repairはV106.2へ分離する。過去番号V105.4は作成しない。
-> `V107` は S16 (`jp-pint-digital-invoice`) 予約済みのため使用しない。V59は永久欠番。
+> `V107` は S16（電子請求書。PR #695 で撤去（2026-12-16））が使った適用済み migration のため使用しない。V59は永久欠番。
 
 ---
 

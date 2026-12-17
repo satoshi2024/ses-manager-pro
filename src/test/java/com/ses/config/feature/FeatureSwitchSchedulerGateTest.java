@@ -1,5 +1,9 @@
 package com.ses.config.feature;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.mapper.EngineerCertificationMapper;
 import com.ses.mapper.ReportScheduleMapper;
@@ -15,17 +19,13 @@ import com.ses.service.lifecycle.LifecycleSlaService;
 import com.ses.service.report.ReportDeliveryService;
 import com.ses.service.report.ReportRecipientPreviewService;
 import com.ses.service.report.ReportSnapshotService;
-import com.ses.service.scheduler.CustomerHealthScheduler;
 import com.ses.service.scheduler.LifecycleSlaScheduler;
 import com.ses.service.scheduler.ManagementReportScheduler;
 import com.ses.service.scheduler.ReportScheduleClaimService;
-import com.ses.service.scheduler.ServiceRequestAttachmentCompensationScheduler;
-import com.ses.service.scheduler.ServiceSlaScheduler;
 import com.ses.service.scheduler.TenantAwareBatchRunner;
-import com.ses.service.servicedesk.CustomerHealthService;
-import com.ses.service.servicedesk.ServiceRequestAttachmentCompensationService;
-import com.ses.service.servicedesk.ServiceSlaMonitoringService;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
@@ -59,20 +59,6 @@ class FeatureSwitchSchedulerGateTest {
         verify(runner).run(any());
     }
 
-    /** FE-A04（FE-AC-006-04）: DB の源で閉じた機能の scheduler も、property の源の OFF と同じく何もしない。 */
-    @Test
-    void DBの源でNF01が閉じていれば外部失効outboxもtenant巡回を始めず開けば実行する() {
-        var dispatcher = mock(com.ses.service.ExternalAccountRevocationDispatcher.class);
-        TenantAwareBatchRunner runner = mock(TenantAwareBatchRunner.class);
-        var scheduler = new com.ses.service.lifecycle.ExternalAccountRevocationScheduler(
-                dispatcher, runner, FeatureSwitchTestSupport.databaseDisabledOnly(Feature.NF01));
-        scheduler.dispatchRevocations();
-        verifyNoInteractions(dispatcher, runner);
-        inject(scheduler, FeatureSwitchTestSupport.databaseEnabledOnly(Feature.NF01));
-        scheduler.dispatchRevocations();
-        verify(runner).run(any());
-    }
-
     @Test
     void NF01_OFFならライフサイクルSLA監視は何もせずONなら実行する() {
         LifecycleSlaService slaService = mock(LifecycleSlaService.class);
@@ -86,59 +72,6 @@ class FeatureSwitchSchedulerGateTest {
         inject(scheduler, enabledOnly(Feature.NF01));
         scheduler.runSlaCheck();
         verify(runner).runAndSum(any());
-    }
-
-    @Test
-    void NF02_OFFなら顧客ヘルス日次スナップショットは何もせずONなら実行する() {
-        CustomerHealthService healthService = mock(CustomerHealthService.class);
-        TenantAwareBatchRunner runner = mock(TenantAwareBatchRunner.class);
-        CustomerHealthScheduler scheduler = new CustomerHealthScheduler(healthService, Clock.systemUTC(), runner);
-
-        inject(scheduler, disabledOnly(Feature.NF02));
-        scheduler.runDailySnapshot();
-        verifyNoInteractions(healthService, runner);
-
-        inject(scheduler, enabledOnly(Feature.NF02));
-        scheduler.runDailySnapshot();
-        verify(runner).run(any());
-    }
-
-    @Test
-    void NF02_OFFならSLA違反監視は何もせずONなら実行する() {
-        ServiceSlaMonitoringService monitoringService = mock(ServiceSlaMonitoringService.class);
-        AccountingTimezoneResolver timezoneResolver = mock(AccountingTimezoneResolver.class);
-        TenantAwareBatchRunner runner = mock(TenantAwareBatchRunner.class);
-        ServiceSlaScheduler scheduler = new ServiceSlaScheduler(monitoringService, Clock.systemUTC(),
-                new AccountingTenantInventoryProperties(), timezoneResolver);
-        ReflectionTestUtils.setField(scheduler, "tenantAwareBatchRunner", runner);
-
-        inject(scheduler, disabledOnly(Feature.NF02));
-        scheduler.runSlaMonitoring();
-        verifyNoInteractions(monitoringService, timezoneResolver, runner);
-
-        inject(scheduler, enabledOnly(Feature.NF02));
-        scheduler.runSlaMonitoring();
-        verify(runner).runAndSum(any());
-    }
-
-    @Test
-    void NF02_OFFなら添付補償の再試行は何もせずONなら実行する() {
-        ServiceRequestAttachmentCompensationService compensationService =
-                mock(ServiceRequestAttachmentCompensationService.class);
-        ServiceRequestAttachmentCompensationScheduler scheduler =
-                new ServiceRequestAttachmentCompensationScheduler(compensationService);
-
-        inject(scheduler, disabledOnly(Feature.NF02));
-        scheduler.retryDue();
-        assertThat(scheduler.retryDueNow()).isZero();
-        verifyNoInteractions(compensationService);
-
-        when(compensationService.retryDue(100)).thenReturn(3);
-        inject(scheduler, enabledOnly(Feature.NF02));
-        // 定期実行の入口（void。ShedLock の PROXY_METHOD は primitive を返す method を lock できない）
-        scheduler.retryDue();
-        verify(compensationService).retryDue(100);
-        assertThat(scheduler.retryDueNow()).isEqualTo(3);
     }
 
     @Test
@@ -185,14 +118,49 @@ class FeatureSwitchSchedulerGateTest {
 
     @Test
     void FeatureSwitches未注入のscheduler単体は従来どおり実行する() {
-        ServiceRequestAttachmentCompensationService compensationService =
-                mock(ServiceRequestAttachmentCompensationService.class);
-        when(compensationService.retryDue(100)).thenReturn(1);
+        LifecycleSlaService slaService = mock(LifecycleSlaService.class);
+        TenantAwareBatchRunner runner = mock(TenantAwareBatchRunner.class);
 
         // Spring管理外でnewした既存単体テストの経路（featureSwitches=null）を変えない。
-        assertThat(new ServiceRequestAttachmentCompensationScheduler(compensationService).retryDueNow()).isEqualTo(1);
-        assertThat(FeatureSwitches.allows(null, Feature.NF02)).isTrue();
-        assertThat(FeatureSwitches.allows(FeatureSwitchTestSupport.allOff(), Feature.NF02)).isFalse();
+        new LifecycleSlaScheduler(slaService, runner).runSlaCheck();
+        verify(runner).runAndSum(any());
+        assertThat(FeatureSwitches.allows(null, Feature.NF01)).isTrue();
+        assertThat(FeatureSwitches.allows(FeatureSwitchTestSupport.allOff(), Feature.NF01)).isFalse();
+    }
+
+    @Test
+    void NF10_ONでscheduler_OFFなら起動時にWARNを1行出しそれ以外では出さない() {
+        Logger logger = (Logger) LoggerFactory.getLogger(Nf10SchedulerDisabledWarning.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            // NF10 ON + scheduler OFF: WARN 1 行（固定コード付き）。起動は止めない
+            new Nf10SchedulerDisabledWarning(enabledOnly(Feature.NF10),
+                    new MockEnvironment().withProperty("app.scheduling.enabled", "false"))
+                    .warnIfSchedulerDisabled();
+            assertThat(appender.list).hasSize(1);
+            assertThat(appender.list.get(0).getLevel()).isEqualTo(Level.WARN);
+            assertThat(appender.list.get(0).getFormattedMessage())
+                    .contains(Nf10SchedulerDisabledWarning.LOG_CODE)
+                    .contains("APP_SCHEDULING_ENABLED=true")
+                    .doesNotContain("\n");
+            appender.list.clear();
+
+            // NF10 ON + scheduler ON / 未設定（SchedulingConfig は未設定を有効とみなす）: 出さない
+            new Nf10SchedulerDisabledWarning(enabledOnly(Feature.NF10),
+                    new MockEnvironment().withProperty("app.scheduling.enabled", "true"))
+                    .warnIfSchedulerDisabled();
+            new Nf10SchedulerDisabledWarning(enabledOnly(Feature.NF10), new MockEnvironment())
+                    .warnIfSchedulerDisabled();
+            // NF10 OFF + scheduler OFF: 出さない
+            new Nf10SchedulerDisabledWarning(disabledOnly(Feature.NF10),
+                    new MockEnvironment().withProperty("app.scheduling.enabled", "false"))
+                    .warnIfSchedulerDisabled();
+            assertThat(appender.list).isEmpty();
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 
     private static void inject(Object scheduler, FeatureSwitches switches) {

@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * 破壊的経路（D1〜D7・D9）が NF07 hold の gate を使う入口（production-bridge-phased-plan.md §3.4.1・§3.4.3。A1H-2）。
+ * 破壊的経路（D1〜D7・D9・D19）が NF07 hold の gate を使う入口（production-bridge-phased-plan.md §3.4.1・§3.4.3。A1H-2）。
  *
  * <p>手動経路（D1・D2）は {@link #requireDocumentDisposable} を削除・申請作成と同じ transaction の中、更新の前に呼ぶ
  * （{@link PrivacyHoldGate#evaluateLocked}）。hold に当たる・分類が UNKNOWN・gate が判定できない場合は 409
@@ -100,7 +100,7 @@ public class PrivacyHoldPathGuard {
     }
 
     /**
-     * tenant を持たない batch 経路（D7・D9）。hold 機構を使った全 tenant の判定を1回だけ取る（未使用の環境では照会1回）。
+     * tenant を持たない batch 経路（以前の D7・D9。Integration Hub の削除で今は使う経路が無い）。hold 機構を使った全 tenant の判定を1回だけ取る（未使用の環境では照会1回）。
      * element の判定は tenant のどれか1つでも ALLOW でなければ止める（行に tenant を持たないため、その kind を全体で止める）。
      */
     public Batch openGlobalBatch(PrivacyHoldPath path) {
@@ -294,6 +294,8 @@ public class PrivacyHoldPathGuard {
                             resolver.bpAvailabilityIngestionSubjects(tenantId, decision.heldSubjects());
                     case HoldSubjectResolver.AI_RUN_TABLE ->
                             resolver.aiRecommendationRunSubjects(tenantId, decision.heldSubjects());
+                    case HoldSubjectResolver.CERTIFICATION_TABLE ->
+                            resolver.certificationSubjects(tenantId, decision.heldSubjects());
                     default -> throw new IllegalArgumentException("本人を導出する規則の無い表です");
                 };
                 subjectsByTable.put(table, resolved);

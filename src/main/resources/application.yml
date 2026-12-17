@@ -370,7 +370,6 @@ app:
   # ファイルアップロード保存先（相対パスはアプリ起動ディレクトリ基準）
   upload:
     base-path: ${UPLOAD_BASE_PATH:./uploads}
-    service-request-uploads-per-minute: ${SERVICE_REQUEST_UPLOADS_PER_MINUTE:60}
     scanner-enabled: ${FILE_SCANNER_ENABLED:true}
     scanner-host: ${FILE_SCANNER_HOST:localhost}
     scanner-port: ${FILE_SCANNER_PORT:3310}
@@ -378,17 +377,6 @@ app:
     scanner-read-timeout-ms: ${FILE_SCANNER_READ_TIMEOUT_MS:10000}
     legacy-migration-enabled: ${LEGACY_MIGRATION_ENABLED:true}
     contract-backfill-enabled: ${CONTRACT_BACKFILL_ENABLED:true}
-  # ===== NF-06 取込センターの取込元の許可（Q-5） =====
-  # dev・test の property の源の値。既定は未設定＝全sourceの取込を拒否する。prod は画面「機能の開放」の設定「取り込みを許す元のシステム」
-  # から読み（IMPORT_ADMISSION_* を設定すると prod は起動しない）、名単が無ければ NF-06 を閉じる（起動は止めない）。
-  import-center:
-    admission:
-      # 取り込みを許すsource code（カンマ区切り。比較は小文字）
-      source-codes: ${IMPORT_ADMISSION_SOURCE_CODES:}
-    # preview・error exportへ返す行参照の鍵付きHMAC（W3-12）。Base64で復号後32 byte以上。
-    # 既定値は開発用（prodでは使えない）。本番は IMPORT_ROW_REFERENCE_HMAC_KEY を secret store から注入する。
-    row-reference:
-      hmac-key: ${IMPORT_ROW_REFERENCE_HMAC_KEY:ZGV2LW9ubHktbmYwNi1yb3ctcmVmZXJlbmNlLWtleS1ub3QtZm9yLXByb2Q=}
   # メール差出人
   mail:
     from: ${MAIL_FROM:noreply@example.com}
@@ -401,10 +389,6 @@ app:
     context-secret: ${PWA_CONTEXT_SECRET:dev-only-change-this-pwa-context-secret}
     queue-retention-days: ${PWA_QUEUE_RETENTION_DAYS:30}
     cleanup-cron: ${PWA_QUEUE_CLEANUP_CRON:0 20 3 * * *}
-  # ===== デジタルインボイス（JP PINT。dev/test 既定は mock。prod は application-prod.yml） =====
-  digital-invoice:
-    provider: ${DIGITAL_INVOICE_PROVIDER:mock}
-    webhook-hmac-secret: ${DIGITAL_INVOICE_WEBHOOK_HMAC_SECRET:dev-only-change-this-digital-invoice-hmac}
   # ===== 外部顧客/BPポータル（S13。内部管理画面と分離したchain/session/rate limit: G3） =====
   portal:
     # portal session cookie名（内部JSESSIONIDと分離）
@@ -445,63 +429,38 @@ app:
     # 真偽値として解釈できない値は起動失敗になる。手順: .kiro/specs/production-launch/deploy-runbook.md §4.3
     ledger-copy-alignment:
       enabled: ${RESUME_LEDGER_COPY_ALIGNMENT_ENABLED:true}
-  # 機能の開放（feature-enablement-console design §3・§10）。開閉の源・反映の間隔・古さの上限・評価の間隔。
-  # source は dev・test の既定 properties（app.features.* 等を源にする）、prod は database（application-prod.yml）。
-  # allowed は緊急の総スイッチ FEATURE_ENABLEMENT_ALLOWED（true/false だけ。閉なら全ての開放単位を閉じる）。
-  # 運用値（refresh-interval 等）は範囲を bind の時に検査する（FeatureEnablementProperties）。prod の配備の設定では上書きしない（D-5）。
-  feature-enablement:
-    source: properties
-    allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}
-    refresh-interval: PT5S
-    max-staleness: PT60S
-    evaluation-interval: PT5M
-    journal-reverify-interval: PT10M
-    refresh-thread-enabled: true
-  # ===== 機能スイッチ（段階公開。既定は全てOFF） =====
+  # ===== 機能スイッチ（段階公開。既定は全てON） =====
   # OFFの機能は画面・API・schedulerの入口を止め、サイドバーからも隠す（管理者も迂回不可。応答は404）。
-  # ここの値と環境変数（FEATURE_NF01_ENABLED 等）が効くのは property の源（dev・test。app.feature-enablement.source=properties）
-  # だけ。property の源では1機能ずつ環境変数でONにし、切替はアプリ再起動で反映する。真偽値として解釈できない値（例: ture）は
-  # 起動失敗になる。
-  # prod は DB の源で、全ての機能を画面「機能の開放」（/feature-enablement。管理者 1 名）で開閉する。prod の配備の設定に
-  # これらの環境変数・設定キーがあると、値に依らず起動を中止する（FeatureEnablementProductionValidator。deploy-runbook §1.0）。
+  # 全ての profile（prod を含む）でここの値が開閉の正本で、環境変数（FEATURE_NF01_ENABLED=false 等）で1機能ずつOFFにする。
+  # 切替はアプリ再起動で反映する。真偽値として解釈できない値（例: ture）は起動失敗になる。
+  # 既定ONは 2026-12-15 の利用者決定（画面「機能の開放」を撤去した時に、それまで画面で開閉していた機能を全て開いた）。
   # 運用手順: .kiro/specs/production-launch/feature-switches.md
   features:
     # NF-01 ライフサイクル管理・退社ゲート
     nf01:
-      enabled: ${FEATURE_NF01_ENABLED:false}
+      enabled: ${FEATURE_NF01_ENABLED:true}
     # NF-01の子: 二者確認（DUAL_CONFIRMATION）の提出・確認・差戻し。NF-01がOFFなら本値に関係なくOFF。
-    # privacy-sign-off-ref はどこでも使わない（旧い参照の名前を覚えておくため。prod は従来どおり設定すると起動しない）
     nf01-dual-confirmation:
-      enabled: ${FEATURE_NF01_DUAL_CONFIRMATION_ENABLED:false}
-      privacy-sign-off-ref: ${FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF:}
-    # NF-02 カスタマーサクセス・サービスデスク（内部画面）
-    nf02:
-      enabled: ${FEATURE_NF02_ENABLED:false}
-    # NF-02の子: 顧客ポータルの問い合わせ（起票・返信・CSAT）。NF-02がOFFなら本値に関係なくOFF。既定はOFF。
-    # 初回リリースで開く方針（2026-11-22 利用者決定。feature-switches.md 3.1・3.4）は、prod では task definition の変数ではなく
-    # 画面「機能の開放」で管理者が行う（prod の task definition にこの変数を置くと起動を中止する）
-    nf02-customer-portal:
-      enabled: ${FEATURE_NF02_CUSTOMER_PORTAL_ENABLED:false}
-      # portalへ出す問い合わせの公開開始時刻（offset付きISO-8601。例: 2027-04-01T00:00:00+09:00）。
-      # 未設定ならportal起票の問い合わせだけを出す（社内で登録した問い合わせは顧客へ出さない）。
-      visible-since: ${FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE:}
+      enabled: ${FEATURE_NF01_DUAL_CONFIRMATION_ENABLED:true}
     # NF-03 資格・学習・スキルギャップ
     nf03:
-      enabled: ${FEATURE_NF03_ENABLED:false}
-    # NF-03の子: 資格番号（CERTIFICATION_PII）の入力。NF-03がOFFなら本値に関係なくOFF。DG-07承認までOFF（B-NF03-1。
-    # prod は画面「機能の開放」で、DG-07 の署名の確認の後に開く）
+      enabled: ${FEATURE_NF03_ENABLED:true}
+    # NF-03の子: 資格番号（CERTIFICATION_PII）の入力。NF-03がOFFなら本値に関係なくOFF。
     nf03-certification-pii:
-      enabled: ${FEATURE_NF03_CERTIFICATION_PII_ENABLED:false}
+      enabled: ${FEATURE_NF03_CERTIFICATION_PII_ENABLED:true}
     # NF-04 要員PWAシェル（Service Worker・manifest）。日次入力queue・offline下書き復元は対象外（常時有効）
     nf04:
-      enabled: ${FEATURE_NF04_ENABLED:false}
-    # NF-06 データ移行・取込センター（画面・API。apply系は含まない）。開くには取り込みを許す元のシステムの名単（prod は画面の設定）と
-    # 使える行参照鍵（import-center.row-reference.hmac-key）が要る（不備は NF-06 を閉じる。起動は止めない。FE-B02）
-    nf06:
-      enabled: ${FEATURE_NF06_ENABLED:false}
+      enabled: ${FEATURE_NF04_ENABLED:true}
     # NF-10 定期管理レポート
     nf10:
-      enabled: ${FEATURE_NF10_ENABLED:false}
+      enabled: ${FEATURE_NF10_ENABLED:true}
+
+# ===== 資格番号の保存期間（#698。2026-12-17 利用者決定で5年） =====
+certification:
+  # 記録が使われなくなった日（CANCELLED・SUPERSEDED・有効期限切れ・退社の最も早い日）から
+  # この年数で資格番号の4列を消す（CertificationNumberRetentionService。hold 中は消さない）。
+  # 証憑（CERTIFICATION_EVIDENCE）の保存年数は m_document_type（V225 で5年）が正本。
+  number-retention-years: ${CERTIFICATION_NUMBER_RETENTION_YEARS:5}
 
 # ===== AI設定（将来のAPI接続用） =====
 ai:
@@ -655,90 +614,27 @@ compliance:
       # （正しい名前は deploy-runbook §1.0 の23〜25）。
       #
 
-# ===== NF-05 Integration Hub F1 secret envelope =====
-# deployment secret storeからのみ注入する。未設定時に開発用secretへfallbackしない。
-integration:
-  hub:
-    # NF-05 F2はdefault-off。値を省略せず、起動validatorでfail-closedにする。
-    # inbound（public-api）とoutbound（external-transport）は独立に開放する（Q-12）。
-    # productionでは、画面「機能の開放」で接続の内容を確かめて開いた時の指紋と配備の設定が一致する間だけ開く。
-    public-api:
-      enabled: false
-      # outbound payloadのbindingにも使うため、どちらかの方向を開けるときに必須。
-      public-id-key: ${INTEGRATION_HUB_PUBLIC_ID_KEY:}
-      cursor-ttl-seconds: 300
-      read-snapshot-purge-batch-size: 32
-      read-snapshot-purge-fixed-delay-ms: 60000
-      # retention/nonce purgeは両方向で共用する。
-      retention-purge-batch-size: 100
-      retention-purge-fixed-delay-ms: 60000
-      # inbound webhook処理のlease。outboundのlease-secondsとは独立。
-      inbound-lease-seconds: 60
-      # 有効時に未認証rejectを監査tableへ書く1分あたりの上限（node単位）。超過分はmetricだけに残す。
-      unauthenticated-audit-max-per-minute: 60
-      approval:
-        allowed-client-cidrs: []
-    external-transport:
-      enabled: false
-      batch-size: 32
-      lease-seconds: 60
-      fixed-delay-ms: 1000
-      connect-timeout-ms: 3000
-      read-timeout-ms: 3000
-      dns-timeout-ms: 2000
-      truststore-path: ${INTEGRATION_HUB_TRUSTSTORE_PATH:}
-      truststore-password: ${INTEGRATION_HUB_TRUSTSTORE_PASSWORD:}
-      truststore-type: PKCS12
-      approval:
-        allowed-destinations: []
-    provider:
-      mode: MOCK
-    security:
-      trusted-proxies: []
-      # trusted proxyが送信元を追記するheader。ALB（xff_header_processing.mode=append）はX_FORWARDED_FOR。
-      forwarded-header: X_FORWARDED_FOR
-      allowed-loopback-ports: []
-    topology:
-      mode: DEDICATED_DATABASE
-      bound-tenant-id: ${INTEGRATION_HUB_BOUND_TENANT_ID:}
-    crypto:
-      current-key-version: ${INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION:}
-      keys: {}
-      # credential secretの保存用HMACのpepper（32 byte、=無しのbase64url。暗号鍵と別の値）。N5-P3-2。
-      # 未設定ではcredentialを発行できない（fail closed）。prodのNF05有効時は起動時にも検査する。
-      credential-hash-pepper: ${INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER:}
-
-# ===== NF07 プライバシー（保持・DSAR）。production-bridge-phased-plan.md §5.1 =====
-# 既定OFF。真偽値として解釈できない値（例: ture）は起動失敗になる（app.features.* と同じ扱い）。
+# ===== NF07 プライバシー（保持・保全）。production-bridge-phased-plan.md §5.1 =====
+# 既定ON（app.features.* と同じ）。真偽値として解釈できない値（例: ture）は起動失敗になる（app.features.* と同じ扱い）。
 # privacy.retention.enabled は機能スイッチ Feature.NF07_RETENTION の設定値でもある（app.features.* に別名は作らない）。
+# 全ての profile（prod を含む）でこの値が開閉の正本で、PRIVACY_RETENTION_ENABLED=false で閉じる。
 # OFFの間は登録済みの /api/privacy/policies が404になり（FeatureSwitchFilter と PrivacyAccessGuard）、policy source は
 # 読まずに POLICY_UNKNOWN を返す。登録していない /api/privacy/<x> には handler が無く guard も通らないため、
 # privacy-admin 以外の管理者は403（MenuPermissionFilter）、privacy-admin は Spring の404になる。
-# privacy.dsar.enabled は機能スイッチ Feature.NF07_DSAR の設定値（A2a）。OFFの間は /privacy/dsar・/api/privacy/dsar が404で、
-# 期限通知の scheduler も止まる（開示 package の削除の scheduler は OFF でも止めない。期限を超えて package を残さない）。
-# 法的な値（保持期間・期限・本人確認の手順書等）はここへ書かない（prod は画面「機能の開放」の設定で管理者が与える）。
-# ここの enabled・due-days・package-max-age・identity-rule-ref が効くのは property の源（dev・test）だけ。prod は DB の源で、NF07 の
-# 2つの開放単位（保持・保全、本人請求）を画面「機能の開放」で開閉し、期限日数・開示の保存期間・本人確認の手順書の名称は同じ画面の設定
-# から読む。prod の配備の設定に PRIVACY_RETENTION_ENABLED・PRIVACY_DSAR_ENABLED・PRIVACY_APPROVAL_*（廃止）・PRIVACY_DSAR_DUE_DAYS・
-# PRIVACY_DSAR_PACKAGE_MAX_AGE・PRIVACY_DSAR_IDENTITY_RULE_REF があると起動を中止する（FeatureEnablementProductionValidator）。
-# 開放の条件（privacy-admin の有効な管理者2名以上、privacy-admin 以外のgroupに privacy.* 系の許可行が無いこと、保持・保全は Journal の
-# appender、DSAR は上の3つの設定と F2 provider 1件以上）は PrivacyProductionConfigurationValidator が評価する。prod では満たさなくても
-# 起動は止めず、その開放単位だけを閉じる（手順: .kiro/specs/production-launch/feature-switches.md 4.7）。
+# 本人請求（DSAR）の画面と流れは撤去した。撤去の前に作られた開示 package は期限の後に削除する scheduler だけが残る。
+# 法的な値（保持期間等）はここへ書かない。ONでも、hold の開始は Journal の接続（PRIVACY_JOURNAL_*）と appender の権限が揃うまで
+# 409・503 で断り、hold の解除と policy の登録・有効化は trust 文書が揃うまで404になる（起動は止めない）。prod の起動時には
+# PrivacyProductionConfigurationValidator が privacy-admin の有効な管理者1名以上等の条件を検査し、満たさなければ WARN を出す
+# （2026-12-17 の利用者決定で privacy-admin は1名で運用できる）。
 privacy:
   retention:
-    enabled: ${PRIVACY_RETENTION_ENABLED:false}
-  dsar:
-    enabled: ${PRIVACY_DSAR_ENABLED:false}
-    # 請求への回答の日数: 受付日（JST）から期限日までの暦日数。法的な値のため既定値を持たない（I-1）。
-    # 未設定・1〜366以外、または本人確認の手順書が未設定の間は期限日を計算しない（期限通知も出ない）。
-    due-days: ${PRIVACY_DSAR_DUE_DAYS:}
-    # 期限の何日前から privacy-admin へ通知するか（運用上の値で法的な期限ではない。1〜90に丸める）
-    deadline-warning-days: ${PRIVACY_DSAR_DEADLINE_WARNING_DAYS:7}
-    # 開示する資料（package）を保存する期間（A2b）。法的な値のため既定値を持たない（I-1）。未設定・1時間〜366日以外なら
-    # 草案 package を作らない。単位の無い数値は日数（30 = 30日。PT12H・12h も可）。期限超過・交付記録で package は PURGED になる。
-    package-max-age: ${PRIVACY_DSAR_PACKAGE_MAX_AGE:}
-    # 本人確認の手順書の名称と版（4〜64文字の1行の文）。既定値を持たない。未設定なら本人確認以降へ進めない。
-    identity-rule-ref: ${PRIVACY_DSAR_IDENTITY_RULE_REF:}
+    enabled: ${PRIVACY_RETENTION_ENABLED:true}
+  # NF07 の業務の中の二人の確認（保存期間の規則の登録者と有効化者・envelope の申請者と承認者、保全の解除の
+  # 要求者・発行者・承認者と開始者との分離）。既定 false は1名で最後まで行える（2026-12-17 の利用者決定）。
+  # true にすると従来の別人が必要な規則に戻る。本人請求（DSAR）の二人の確認と、資格情報・権限を変えられてから
+  # 24時間は操作できない冷却（SensitiveActorPolicy）には効かない。
+  two-person-rule:
+    enabled: ${PRIVACY_TWO_PERSON_RULE_ENABLED:false}
   # NF07 の trust（AWS KMS 非対称署名・鍵 version 単位の失効。deploy-runbook §4.6）。anchor-file が空（既定）なら
   # trust は第1期と同じ（anchor 0件・失効状態 UNKNOWN。policy の登録・有効化と hold 解除の入口は404）。値は署名鍵の責任者が設定する。
   trust:

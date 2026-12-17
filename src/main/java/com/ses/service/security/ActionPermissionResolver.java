@@ -37,11 +37,6 @@ public final class ActionPermissionResolver {
             Map.entry("compliance-gate", "compliance-gate"),
             Map.entry("contract-documents", "contract-document"),
             Map.entry("digital-invoices", "digital-invoice"),
-            // 機能の開放（feature-enablement-console FE-RQ-012）。V203 の m_menu seed と対にする（未登録だと /api/feature-enablement/**
-            // が管理者を含む全roleで403になる。CRM-R2-P1-01と同じ罠）。管理者専用で、非管理者のgroupへ feature-enablement.* を seed
-            // しない（role-admin の '*' で通る）。group の無い利用者は AuthorizationServiceImpl.isAdminOnlyAction の接頭辞で拒否する。
-            Map.entry("feature-enablement", "feature-enablement"),
-            Map.entry("inbound-invoices", "inbound-invoice"),
             Map.entry("contracts", "contract"),
             Map.entry("copilot", "copilot"),
             Map.entry("certification-learning-gap", "certification-learning-gap"),
@@ -68,9 +63,6 @@ public final class ActionPermissionResolver {
             // AuthorizationServiceImpl.isAdminOnlyAction の接頭辞で拒否する）。menu の seed と対にする。
             Map.entry("file-quarantine", "file-quarantine"),
             Map.entry("identity-providers", "identity-provider"),
-            // NF-05 B2 inbound DLQ admin API。未登録だと/api/integration-hub/**が
-            // 管理者bypassより前に403になる（CRM-R2-P1-01 / R-NF05 P1-001と同型）。
-            Map.entry("integration-hub", "integration-hub"),
             Map.entry("invoices", "invoice"),
             // attendance-leave-overtime-compliance(S11/T071)。未登録のままだと/api/leaveが
             // 管理者を含む全roleで403になる(CRM-R2-P1-01と同じ罠)。V98の権限seedと対にする。
@@ -119,12 +111,7 @@ public final class ActionPermissionResolver {
             Map.entry("search", "search"),
             Map.entry("tasks", "task"),
             Map.entry("saved-views", "saved-view"),
-            Map.entry("batch-operations", "batch-operation"),
-            // customer-success-service-desk (NF02)
-            Map.entry("service-desk", "service-desk"),
-            Map.entry("customer-success", "customer-health"),
-            Map.entry("customer-health", "customer-health"),
-            Map.entry("customer-qbr", "customer-qbr")
+            Map.entry("batch-operations", "batch-operation")
     );
 
     private ActionPermissionResolver() {
@@ -140,7 +127,7 @@ public final class ActionPermissionResolver {
             uri = uri.substring(0, queryIndex);
         }
         // NF07 privacy は画面判定（/api/ 以外）・export・download の判定より前に解決する。後ろに置くと
-        // /privacy/** が resolvePageAction で null（action判定の素通し）になり、/api/privacy/dsar/1/export が
+        // /privacy/** が resolvePageAction で null（action判定の素通し）になり、/api/privacy/holds/export が
         // export.execute、.../download や .pdf が file.download に解決され、営業・要員が持つactionで通過してしまう。
         if (isPrivacyPath(uri)) {
             return resolvePrivacyAction(method, uri);
@@ -175,9 +162,6 @@ public final class ActionPermissionResolver {
         String root = slash >= 0 ? remainder.substring(0, slash) : remainder;
         if (root.isBlank()) {
             return null;
-        }
-        if ("import-center".equals(root)) {
-            return resolveImportCenterAction(method, uri);
         }
         String resource = RESOURCE_NAMES.get(root);
         if (resource == null) {
@@ -289,29 +273,6 @@ public final class ActionPermissionResolver {
         if (matchesPrefix(uri, "/api/batch-operations")) {
             return action("batch-operation", method);
         }
-        if ("POST".equals(method) && uri.matches("/api/integration-hub/inbound-events/[^/]+/replay")) {
-            return "integration.webhook.replay";
-        }
-        if (matchesPrefix(uri, "/api/customer-success/health/snapshots")
-                || matchesPrefix(uri, "/api/service-desk/health/snapshots")) {
-            return "customer-health.snapshot";
-        }
-        if (matchesPrefix(uri, "/api/customer-success/health")) {
-            return "customer-health.view";
-        }
-        if (matchesPrefix(uri, "/api/customer-success/qbrs")) {
-            return action("customer-qbr", method);
-        }
-        // 顧客ヘルスは2つのURL aliasで公開しているため、snapshot/viewとも同一actionへ正規化する。
-        if (matchesPrefix(uri, "/api/service-desk/health")) {
-            return "customer-health.view";
-        }
-        if (matchesPrefix(uri, "/api/service-desk/policies")) {
-            return "service-desk.view";
-        }
-        if (matchesPrefix(uri, "/api/service-desk")) {
-            return action("service-desk", method);
-        }
         return action(resource, method);
     }
 
@@ -324,7 +285,6 @@ public final class ActionPermissionResolver {
                 || actionKey.equals("file.upload") || actionKey.equals("file.scan.retry")
                 || actionKey.equals("permission.manage") || actionKey.equals("audit.security.view")
                 || actionKey.equals("mfa.reset") || actionKey.equals("sales-order.edit")
-                || actionKey.equals("integration.webhook.replay")
                 || actionKey.equals("ownership-repair.manage")) {
             return true;
         }
@@ -358,27 +318,6 @@ public final class ActionPermissionResolver {
                     || uri.equals("/api/security/sessions/revoke-all");
         }
         return "DELETE".equals(method) && uri.matches("/api/security/sessions/\\d+");
-    }
-
-    /**
-     * NF-06取込センター。初回リリースで公開するrouteだけを完全一致で{@code import.metadata.manage}へ解決し、
-     * それ以外（apply・restart・rollback・compensation等）はnullのまま返してMenuPermissionFilterで403にする
-     * （B-NF06-3。route単位の閉鎖であり、role別のaction allow-listではない。action層はbaseline+denyのまま）。
-     */
-    private static String resolveImportCenterAction(String method, String uri) {
-        boolean published = switch (method) {
-            case "POST" -> "/api/import-center/uploads".equals(uri)
-                    || "/api/import-center/sources".equals(uri)
-                    || uri.matches("/api/import-center/jobs/[0-9]+/validations")
-                    || uri.matches("/api/import-center/sources/[0-9]+/mappings");
-            case "GET" -> uri.matches("/api/import-center/jobs/[0-9]+")
-                    || uri.matches("/api/import-center/jobs/[0-9]+/(preview|error-export)")
-                    || "/api/import-center/sources".equals(uri)
-                    || uri.matches("/api/import-center/sources/[0-9]+/mappings");
-            case "PUT" -> uri.matches("/api/import-center/sources/[0-9]+");
-            default -> false;
-        };
-        return published ? "import.metadata.manage" : null;
     }
 
     private static boolean matchesPrefix(String uri, String prefix) {
@@ -421,17 +360,6 @@ public final class ActionPermissionResolver {
             }
             return read ? "privacy.hold.view" : "privacy.hold.manage";
         }
-        if (matchesPrefix(uri, "/api/privacy/dsar")) {
-            // 開示packageとexportは、形（/package/**・/export・download・.pdf等）とmethodに関係なく専用actionにする。
-            if (uri.matches("/api/privacy/dsar/(.+/)?(package|export)(/.*)?")
-                    || isExportPath(uri) || isDownloadPath(uri)) {
-                return "privacy.dsar.export";
-            }
-            if (uri.matches("/api/privacy/dsar/[^/]+/approve(/.*)?")) {
-                return "privacy.dsar.approve";
-            }
-            return read ? "privacy.dsar.view" : "privacy.dsar.manage";
-        }
         // /api/privacy 直下の未知subpath（将来の入口を含む）も privacy.* に留める。
         return action("privacy", method);
     }
@@ -467,11 +395,6 @@ public final class ActionPermissionResolver {
         if (!("GET".equals(method) || "HEAD".equals(method))) {
             return null;
         }
-        // NF-06取込センター画面（W3-12）。APIと同じ明示action（import.metadata.manage）へ解決する。
-        // 画面は1枚だけで、配下の未知pathは解決しない（Springの404になる前にaction判定を素通しさせない）。
-        if ("/import-center".equals(uri)) {
-            return "import.metadata.manage";
-        }
         String resource = switch (uri) {
             case "/dashboard" -> "dashboard";
             default -> pageResource(uri);
@@ -489,11 +412,8 @@ public final class ActionPermissionResolver {
                 Map.entry("/invoice", "invoice"),
                 Map.entry("/work-record", "work-record"),
                 Map.entry("/approval", "approval"),
-                Map.entry("/service-desk", "service-desk"),
-                Map.entry("/customer-success", "customer-health"),
                 Map.entry("/certification-learning-skill-gap", "certification-learning-gap"),
                 Map.entry("/accounting", "accounting"),
-                Map.entry("/integration-hub", "integration-hub"),
                 Map.entry("/expenses", "expense-request"),
                 Map.entry("/todo", "task"),
                 Map.entry("/compliance", "compliance"),
@@ -506,8 +426,6 @@ public final class ActionPermissionResolver {
                 Map.entry("/analytics", "analytics"),
                 Map.entry("/ai", "ai"),
                 Map.entry("/lifecycle", "lifecycle"),
-                // 機能の開放（FE-RQ-012。V203 の m_menu feature-enablement と対）
-                Map.entry("/feature-enablement", "feature-enablement"),
                 // 休日の設定（V210 の m_menu work-calendar と対）
                 Map.entry("/work-calendar", "work-calendar"),
                 // 隔離中のファイル（V210 の m_menu file-quarantine と対）

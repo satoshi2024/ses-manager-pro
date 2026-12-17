@@ -74,7 +74,10 @@ public class SystemConfigServiceImpl implements SystemConfigService {
 
     private boolean isSystemManagedKey(String key) {
         return SYSTEM_MANAGED_KEYS.contains(key)
-                || com.ses.service.integrationhub.IntegrationHubOutboundStartupBarrier.CONFIG_KEY.equals(key)
+                // 削除した Integration Hub の outbound barrier の行（既存の DB に残っていても画面から変えさせない）
+                || "integration.hub.outbound.runtime.v1".equals(key)
+                // 削除した画面「機能の開放」の警告の日数（既存の DB に残っていても画面から変えさせない）
+                || "feature-enablement.expiry-warning-days".equals(key)
                 || key.startsWith(SYSTEM_MANAGED_PREFIX)
                 || key.startsWith(SYSTEM_MANAGED_IGNORE_PREFIX);
     }
@@ -164,8 +167,6 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         // freee=承認後にfreeeへ自動送信（会計・支払連携のEXPENSE_DEAL_SYNCを使う）、manual=自動送信しない、
         // mock=開発用（freeeへは送らない。prodではsenderが無いため何もしない）。
         SCHEMAS.put("expense.accounting.provider", ConfigSchema.enumOf("freee", "manual", "mock"));
-        // FE-A07（feature-enablement-console design §6.5）: 機能の開放の署名の失効の接近を通知し始める日数（既定 30）
-        SCHEMAS.put("feature-enablement.expiry-warning-days", ConfigSchema.integer(1, 366));
         // #430: V53 seedのコンプライアンス閾値・ルール有効化キー。未登録だと一覧に表示されるのに
         // 全行一括保存が未知キー400になり、他設定の保存まで道連れで失敗していた。
         // ルール有効化キーは AbstractComplianceRule.enabledKey() の生成規則（codeを小文字化し

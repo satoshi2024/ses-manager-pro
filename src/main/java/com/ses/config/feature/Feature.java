@@ -19,7 +19,7 @@ import java.util.Optional;
  * 大文字小文字と末尾の {@code /} を区別しない（Windows開発機のfile system classpath対策）。
  *
  * <p>子スイッチ: 親機能の一部だけを段階公開する場合は、親を第1引数に取る子機能として登録する
- * （例: {@link #NF02_CUSTOMER_PORTAL}）。子の実効値は「親がON かつ 子がON」であり、親がOFFなら
+ * （例: {@link #NF01_DUAL_CONFIRMATION}）。子の実効値は「親がON かつ 子がON」であり、親がOFFなら
  * 子の設定値に関係なくOFFになる（{@link FeatureSwitches#isEnabled}）。子が持つ入口は親の遮断表から
  * 外して子へ移す（同じpathを親子の両方に登録しない）。入口を持たない子（例: {@link #NF03_CERTIFICATION_PII}）は
  * 画面の入力欄の表示制御とservice層の入力拒否だけに使う。設定キーは {@code app.features.<key>.enabled}
@@ -49,29 +49,6 @@ public enum Feature {
             List.of(),
             List.of()),
 
-    /**
-     * NF-02 カスタマーサクセス・サービスデスク（内部画面）。
-     * 顧客ポータルの問い合わせは子スイッチ {@link #NF02_CUSTOMER_PORTAL} で別に公開する。
-     */
-    NF02("カスタマーサクセス・サービスデスク",
-            List.of("/service-desk", "/customer-success"),
-            List.of("/api/service-desk", "/api/customer-success"),
-            List.of(),
-            List.of("service-desk", "customer-success")),
-
-    /**
-     * NF-02の子: 顧客ポータルの問い合わせ（起票・返信・CSAT・添付）。
-     *
-     * <p>既定はOFF。初回リリースでは NF-02 本体とともに開く（2026-11-22 利用者決定で B-NF02-2 の「第二段階」を変更。
-     * feature-switches.md 3.1・3.4。prod は環境変数ではなく画面「機能の開放」で開く）。NF-02がONでも本スイッチがOFFなら
-     * portalの問い合わせAPIは404、portal画面の「問い合わせ」タブ・モーダル・scriptは出さない。
-     */
-    NF02_CUSTOMER_PORTAL(NF02, "顧客ポータルの問い合わせ（起票・返信・CSAT）",
-            List.of(),
-            List.of("/api/portal/customer/service-desk"),
-            List.of(),
-            List.of()),
-
     /** NF-03 資格・学習・スキルギャップ。 */
     NF03("資格・学習・スキルギャップ",
             List.of("/certification-learning-skill-gap", "/my/certification-learning-skill-gap"),
@@ -83,8 +60,8 @@ public enum Feature {
      * NF-03の子: 資格番号（retention class {@code CERTIFICATION_PII}）の入力。
      *
      * <p>遮断するURLは持たない。OFFの間は資格申請・再申請で資格番号を受け付けず（service層で拒否）、
-     * 本人画面の資格番号入力欄を出さない。既定はOFFで、prod は環境変数では
-     * なく画面「機能の開放」で管理者が開く（2026-11-29 の D-11・D-12）。
+     * 本人画面の資格番号入力欄を出さない。既定はON（全 profile。
+     * {@code FEATURE_NF03_CERTIFICATION_PII_ENABLED=false} で閉じる）。
      * 資格の取得日・期限・証憑、学習計画、skill gap等の非PII部分はNF-03本体のスイッチに従う。
      */
     NF03_CERTIFICATION_PII(NF03, "資格番号（CERTIFICATION_PII）の入力",
@@ -111,42 +88,6 @@ public enum Feature {
             List.of()),
 
     /**
-     * NF-05 公開API の inbound（read API・inbound webhook）。機能の開放の開放単位（feature-enablement-console design §3.4）。
-     *
-     * <p>prefix・menu を持たない（{@link FeatureSwitchFilter} は何も遮断しない）。inbound の 404 は既存の
-     * {@code ExternalApiDisabledFilter} が行う。開ける変更は次の起動で反映し、閉じる変更は即時に反映する（D-2。段階 D）。
-     * 設定値は {@code integration.hub.public-api.enabled}（{@link FeatureSwitchProperties#toggle} が返す）。
-     */
-    NF05_INBOUND("公開APIのinbound（read API・inbound webhook）",
-            List.of(),
-            List.of(),
-            List.of(),
-            List.of()),
-
-    /**
-     * NF-05 公開API の outbound（outbound webhook の送信）。prefix・menu を持たない。設定値は
-     * {@code integration.hub.external-transport.enabled}。inbound と親子にしない（独立に開く）。
-     */
-    NF05_OUTBOUND("公開APIのoutbound（outbound webhookの送信）",
-            List.of(),
-            List.of(),
-            List.of(),
-            List.of()),
-
-    /**
-     * NF-06 データ移行・取込センター（初回はupload・検証・preview・error export・source/mapping管理だけ）。
-     *
-     * <p>入口は取込センター画面 {@code /import-center}（W3-12）とAPI {@code /api/import-center}、menu key は
-     * {@code import-center}（V193）。apply系はこのスイッチではなく、route不在・{@code ActionPermissionResolver} の
-     * null解決・admission portで閉じる（B-NF06-3）。
-     */
-    NF06("データ移行・取込センター",
-            List.of("/import-center"),
-            List.of("/api/import-center"),
-            List.of(),
-            List.of("import-center")),
-
-    /**
      * NF-07 保持・保全（policy説明・catalog・hold）。production-bridge-phased-plan.md §3.1.2。
      *
      * <p>設定キーは {@code app.features.*} ではなく {@code privacy.retention.enabled}（環境変数
@@ -157,28 +98,12 @@ public enum Feature {
      * {@code PrivacyAccessGuard} が同じ本文の404にする。登録していない {@code /api/privacy/<x>} には handler が無く
      * guard も通らないため、privacy-admin 以外の管理者は {@code MenuPermissionFilter} の403、privacy-admin は Spring の404になる
      * （入口を足す batch は必ずここへ prefix を登録し、guard を通す）。
-     * DSAR（{@code privacy.dsar.enabled}）は親子にしない別の最上位機能 {@link #NF07_DSAR} である（A2a、C-1）。
      */
     NF07_RETENTION("プライバシー保持・保全（policy説明・catalog・hold）",
             List.of("/privacy/holds"),
             List.of("/api/privacy/policies", "/api/privacy/catalog", "/api/privacy/holds"),
             List.of(),
             List.of("privacy-retention")),
-
-    /**
-     * NF-07 本人請求（DSAR）。production-bridge-phased-plan.md §3.1.2・§3.5（A2a で受付〜SCOPED、A2b で検索〜交付記録）。
-     *
-     * <p>{@link #NF07_RETENTION} とは親子にしない（片方だけを公開できる）。設定キーは {@code privacy.dsar.enabled}
-     * （環境変数 {@code PRIVACY_DSAR_ENABLED}）で、値の正本は {@code PrivacyFeatureProperties}。{@code app.features.*} に
-     * 別名は作らない。入口は A2a の {@code /privacy/dsar}・{@code /api/privacy/dsar}。A2b の承認・package の入口もこの配下に
-     * 置くため、OFF の間は {@code FeatureSwitchFilter} と service 層の {@code PrivacyAccessGuard} が同じ本文の404にし、
-     * 期限の通知（{@code PrivacyDsarDeadlineScheduler}）も止まる。</p>
-     */
-    NF07_DSAR("プライバシー本人請求（DSAR）",
-            List.of("/privacy/dsar"),
-            List.of("/api/privacy/dsar"),
-            List.of(),
-            List.of("privacy-dsar")),
 
     /** NF-10 定期管理レポート。 */
     NF10("定期管理レポート",
@@ -211,7 +136,7 @@ public enum Feature {
     }
 
     /**
-     * 設定キー・テンプレートで使う小文字の識別子（例: {@code nf01}、子スイッチは {@code nf02-customer-portal}）。
+     * 設定キー・テンプレートで使う小文字の識別子（例: {@code nf01}、子スイッチは {@code nf03-certification-pii}）。
      */
     public String key() {
         return name().toLowerCase(Locale.ROOT).replace('_', '-');
@@ -242,41 +167,21 @@ public enum Feature {
     }
 
     /**
-     * 設定プロパティ名（例: {@code app.features.nf01.enabled}。NF-07は {@code privacy.retention.enabled} と
-     * {@code privacy.dsar.enabled}）。
+     * 設定プロパティ名（例: {@code app.features.nf01.enabled}。NF-07は {@code privacy.retention.enabled}）。
      */
     public String propertyName() {
-        if (this == NF05_INBOUND) {
-            return "integration.hub.public-api.enabled";
-        }
-        if (this == NF05_OUTBOUND) {
-            return "integration.hub.external-transport.enabled";
-        }
         if (this == NF07_RETENTION) {
             return "privacy.retention.enabled";
-        }
-        if (this == NF07_DSAR) {
-            return "privacy.dsar.enabled";
         }
         return "app.features." + key() + ".enabled";
     }
 
     /**
-     * 運用で上書きする環境変数名（例: {@code FEATURE_NF01_ENABLED}。NF-07は {@code PRIVACY_RETENTION_ENABLED} と
-     * {@code PRIVACY_DSAR_ENABLED}）。
+     * 運用で上書きする環境変数名（例: {@code FEATURE_NF01_ENABLED}。NF-07は {@code PRIVACY_RETENTION_ENABLED}）。
      */
     public String environmentVariable() {
-        if (this == NF05_INBOUND) {
-            return "INTEGRATION_HUB_PUBLIC_API_ENABLED";
-        }
-        if (this == NF05_OUTBOUND) {
-            return "INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED";
-        }
         if (this == NF07_RETENTION) {
             return "PRIVACY_RETENTION_ENABLED";
-        }
-        if (this == NF07_DSAR) {
-            return "PRIVACY_DSAR_ENABLED";
         }
         return "FEATURE_" + name() + "_ENABLED";
     }

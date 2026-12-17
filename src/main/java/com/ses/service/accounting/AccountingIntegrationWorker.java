@@ -38,7 +38,6 @@ public class AccountingIntegrationWorker {
     private final IntegrationJobService jobService;
     private final SalesInvoiceIntegrationService salesInvoiceIntegrationService;
     private final PurchaseExpensePaymentIntegrationService purchaseIntegrationService;
-    private final com.ses.service.DigitalInvoiceService digitalInvoiceService;
     private final AccountingTimezoneResolver timezoneResolver;
 
     /**
@@ -158,8 +157,6 @@ public class AccountingIntegrationWorker {
         if (job == null || job.getJobType() == null) return;
 
         switch (job.getJobType()) {
-            case "DIGITAL_INVOICE_SEND" -> digitalInvoiceService.processSendJob(job.getId());
-            case "DIGITAL_INVOICE_CREDIT_NOTE" -> digitalInvoiceService.processCreditNoteJob(job.getId());
             case "SALES_INVOICE_SYNC"   -> salesInvoiceIntegrationService.processSalesInvoiceJob(job.getId());
             case "SALES_INVOICE_CANCEL" -> salesInvoiceIntegrationService.processSalesCancelJob(job.getId());
             case "DEPOSIT_RECONCILE_SYNC" -> salesInvoiceIntegrationService.processDepositReconcileJob(job.getId());

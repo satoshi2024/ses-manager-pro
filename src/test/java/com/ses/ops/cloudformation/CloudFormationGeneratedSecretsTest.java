@@ -1,8 +1,6 @@
 package com.ses.ops.cloudformation;
 
 import com.ses.config.ProductionSecurityConfigurationValidator;
-import com.ses.importcenter.metadata.ImportSourceRowReference;
-import com.ses.service.integrationhub.crypto.EnvironmentIntegrationHubKeyring;
 import com.ses.service.certification.CertificationNumberKeyProviderImpl;
 import com.ses.service.compliance.ComplianceGateCredentialKeyProviderImpl;
 import com.ses.service.compliance.ComplianceReviewerFingerprintKeyProviderImpl;
@@ -68,13 +66,6 @@ class CloudFormationGeneratedSecretsTest {
             assertThat(fingerprint.getCurrentKeyVersion("default")).isEqualTo("v1");
             assertThat(fingerprint.getKey("default", "v1")).hasSize(32);
 
-            // 使う時だけの鍵: データの一括取込の行の参照（32 byte 以上）と、外部システムの鍵・pepper（32 byte。互いに別の値）・公開の ID の鍵
-            assertThat(new ImportSourceRowReference(environment).state()).isEqualTo(ImportSourceRowReference.KeyState.AVAILABLE);
-            EnvironmentIntegrationHubKeyring keyring = new EnvironmentIntegrationHubKeyring(environment);
-            assertThat(keyring.currentKeyVersion()).isEqualTo("v1");
-            assertThat(keyring.key("v1")).hasSize(32);
-            assertThat(keyring.credentialHashPepper()).hasSize(32).isNotEqualTo(keyring.key("v1"));
-            assertThat(environment.getProperty("integration.hub.public-api.public-id-key")).hasSizeGreaterThanOrEqualTo(32);
         }
         assertThat(new TreeMap<>(lengths())).isEqualTo(new TreeMap<>(Map.ofEntries(
                 Map.entry("BATCH_TOKEN_SECRET", 64), Map.entry("SESSION_HASH_KEY", 64), Map.entry("MFA_ENCRYPTION_KEY", 64),

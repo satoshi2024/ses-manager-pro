@@ -550,8 +550,6 @@ class PrivacyJournalStartupVerifierTest {
                 () -> List.of(migration("1", "V1__privacy_journal_core.sql")), violations);
 
         assertThat(violations).containsExactly("flyway.history.unverifiable");
-        assertThat(com.ses.featureenablement.catalog.FeatureEnablementCatalog.isUnverifiableCode(
-                "journal.flyway.history.unverifiable")).isTrue();
     }
 
     /** FE-C03: reader の権限の結果は hold の効力では適合、開放の条件（appender を要する）では不適合になる。 */

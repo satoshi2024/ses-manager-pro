@@ -38,8 +38,7 @@ class BackupWriteGateFilterReadOnlyRejectionTest {
         BackupQuiesceMetrics metrics = new BackupQuiesceMetrics(gate);
         metrics.bindTo(registry);
         BackupWriteGateFilter filter = new BackupWriteGateFilter(provider(gate), provider(metrics), provider(null),
-                provider(null), provider(null), provider(null), provider(new BackupQuiesceRejectionRecorder(metrics)),
-                provider(null));
+                provider(null), provider(null), provider(new BackupQuiesceRejectionRecorder(metrics)));
 
         for (SQLException violation : violations()) {
             MockHttpServletRequest page = new MockHttpServletRequest("GET", "/engineer/list");

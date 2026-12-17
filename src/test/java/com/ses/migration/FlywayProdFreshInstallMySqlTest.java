@@ -538,7 +538,7 @@ class FlywayProdFreshInstallMySqlTest {
 
     /**
      * NF07 F1 + PERM（V190 / V191、deploy-runbook §3.4）と F2 catalog seed（V196・V197・V198）の新規導入直後の件数。
-     * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定36件と、文書種別ごとに1件。
+     * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定37件と、文書種別ごとに1件。
      * 件数は文書種別の数に依存させない。owner・分類・inventory は UNKNOWN）。privacy-admin は1件・未割当、privacy.* の
      * deny は既定5 groupに1件ずつ、menu は2件。prod 起動検査（{@code ProductionSecurityConfigurationValidator}）の
      * 不変条件に違反する group も0件であること。V197 の2種別は受領（INCOMING）として登録できること。V201 の状態の CHECK が4件あること。
@@ -550,9 +550,10 @@ class FlywayProdFreshInstallMySqlTest {
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM " + table),
                     "NF07 F1表はfresh installで0件であること（法的な値をseedしない）: " + table);
         }
-        assertEquals(36L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
+        assertEquals(37L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND data_element_id NOT LIKE 'DOCUMENT:%'"),
-                "catalog は文書以外が固定36件（V196 の27件と V198 の9件。V203 が入れる2件は V211 が消す）");
+                "catalog は文書以外が固定37件（V196 の27件と V198 の9件と V225 の CERTIFICATION_PII 1件。"
+                        + "V203 が入れる2件は V211 が消す）");
         // V198: NF01 二者確認（B0）の7表と自由記述2列は provider 未登録・分類 UNKNOWN の構造行（保持期間は持たない）
         assertEquals(9L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND data_element_id LIKE 'LIFECYCLE_DUAL_%' AND storage_kind = 'DB_COLUMN' AND provider_id IS NULL "
@@ -586,7 +587,8 @@ class FlywayProdFreshInstallMySqlTest {
                 + "AND a.action_key IN ('*', 'privacy.*')"));
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g "
                 + "ON g.id = u.group_id WHERE g.group_key = 'privacy-admin'"), "privacy-adminへ誰も割り当てない");
-        assertEquals(2L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar')"));
+        assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar')"),
+                "V191 の 2 つの menu のうち privacy-dsar は V222 で撤去した");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_permission_group g WHERE g.enabled = 1 "
                 + "AND g.deleted_flag = 0 AND g.group_key <> 'privacy-admin' "
                 + "AND EXISTS (SELECT 1 FROM t_permission_group_action a WHERE a.tenant_id = g.tenant_id "
@@ -669,8 +671,11 @@ class FlywayProdFreshInstallMySqlTest {
                 + "AND table_name IN ('t_feature_enablement_state', 't_feature_enablement_setting') "
                 + "AND column_name IN ('open_request_id', 'approved_by', 'request_id', 'requested_by', 'approved_at')"),
                 "V204: 申請者と承認者の列を持たない");
-        assertEquals(List.of("管理者"), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m ON m.id = r.menu_id "
-                + "WHERE m.menu_key = 'feature-enablement' ORDER BY r.role"), "menu は管理者だけ");
+        // 画面「機能の開放」は V223 で撤去した（表は残す）。最新版では menu と、その role の割当ても残らない。
+        assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE menu_key = 'feature-enablement'"),
+                "V223: 画面の menu は残らない");
+        assertEquals(List.of(), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m ON m.id = r.menu_id "
+                + "WHERE m.menu_key = 'feature-enablement' ORDER BY r.role"), "V223: menu の role の割当ても残らない");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action WHERE action_key LIKE 'feature-enablement%'"),
                 "権限 group の action は足さない");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id IN "

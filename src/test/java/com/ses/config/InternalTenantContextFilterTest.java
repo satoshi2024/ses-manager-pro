@@ -55,7 +55,7 @@ class InternalTenantContextFilterTest {
 
     @Test
     void 認証主体のtenantだけをbindしrequest入力を認可根拠にせず完了後にclearする() throws Exception {
-        MockHttpServletRequest request = request("/api/service-desk/requests");
+        MockHttpServletRequest request = request("/api/engineers");
         request.setParameter("tenantId", "tenant-b");
         request.addHeader("X-Tenant-Id", "tenant-b");
         SecurityContextHolder.getContext().setAuthentication(authentication(user("tenant-a")));
@@ -98,7 +98,7 @@ class InternalTenantContextFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain chain = mock(FilterChain.class);
 
-        filter.doFilter(request("/api/service-desk/requests"), response, chain);
+        filter.doFilter(request("/api/engineers"), response, chain);
 
         assertEquals(403, response.getStatus());
         assertTrue(response.getContentAsString().contains(InternalTenantContextFilter.TENANT_CONTEXT_REQUIRED));
@@ -130,7 +130,7 @@ class InternalTenantContextFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain chain = mock(FilterChain.class);
 
-        filter.doFilter(request("/api/service-desk/requests"), response, chain);
+        filter.doFilter(request("/api/engineers"), response, chain);
 
         assertEquals(403, response.getStatus());
         assertTrue(response.getContentAsString().contains(InternalTenantContextFilter.OIDC_TENANT_MISMATCH));
@@ -171,7 +171,7 @@ class InternalTenantContextFilterTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         FilterChain chain = mock(FilterChain.class);
 
-        filter.doFilter(request("/api/service-desk/requests"), response, chain);
+        filter.doFilter(request("/api/engineers"), response, chain);
 
         assertEquals(403, response.getStatus());
         assertTrue(response.getContentAsString().contains(InternalTenantContextFilter.TENANT_CONTEXT_REQUIRED));

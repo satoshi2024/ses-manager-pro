@@ -66,7 +66,8 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
     public List<MatchResultDto> findMatchingProjects(Long engineerId, CopilotExecutionContext context) {
         if (!matchingScopeGuard.allowsEngineer(engineerId, context)) return Collections.emptyList();
         Engineer engineer = engineerMapper.selectById(engineerId);
-        if (engineer == null || !matchingScopeGuard.sameLegalEntity(engineer.getLegalEntityId(), context)) {
+        if (engineer == null || engineer.isResigned()
+                || !matchingScopeGuard.sameLegalEntity(engineer.getLegalEntityId(), context)) {
             return Collections.emptyList();
         }
 
@@ -156,6 +157,7 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
 
         LambdaQueryWrapper<Engineer> eWrapper = new LambdaQueryWrapper<Engineer>()
                 .in(Engineer::getStatus, Arrays.asList("Bench", "提案中"))
+                .isNull(Engineer::getResignedAt)
                 .eq(Engineer::getLegalEntityId, project.getLegalEntityId());
         Set<Long> allowedEngineerIds = matchingScopeGuard.allowedEngineerIds(context);
         if (allowedEngineerIds != null) {

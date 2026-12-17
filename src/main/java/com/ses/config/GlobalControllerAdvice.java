@@ -53,18 +53,12 @@ public class GlobalControllerAdvice {
             new NavRoute("/ai/evaluation", "/ai/evaluation"),
             new NavRoute("/ai/matching", "/ai/matching"),
             new NavRoute("/copilot", "/copilot"),
-            new NavRoute("/feature-enablement", "/feature-enablement"),
-            new NavRoute("/inbound-invoice", "/invoice"),
             new NavRoute("/security", "/security"),
             new NavRoute("/engineer", "/engineer"),
             new NavRoute("/lifecycle", "/lifecycle"),
             new NavRoute("/certification-learning-skill-gap", "/certification-learning-skill-gap"),
             new NavRoute("/customer", "/customer"),
             new NavRoute("/project", "/project"),
-            new NavRoute("/service-desk/requests", "/service-desk/requests"),
-            new NavRoute("/service-desk", "/service-desk"),
-            new NavRoute("/customer-success/health", "/customer-success/health"),
-            new NavRoute("/customer-success", "/customer-success"),
             new NavRoute("/candidate", "/candidate"),
             new NavRoute("/resume-ingestion", "/resume-ingestion"),
             new NavRoute("/bp-availability", "/bp-availability"),
@@ -87,7 +81,6 @@ public class GlobalControllerAdvice {
             new NavRoute("/analytics", "/analytics"),
             new NavRoute("/sales-performance", "/sales-performance"),
             new NavRoute("/management-reports", "/management-reports"),
-            new NavRoute("/import-center", "/import-center"),
             new NavRoute("/monthly-closing", "/monthly-closing"),
             new NavRoute("/compliance", "/compliance"),
             new NavRoute("/todo", "/todo"),
@@ -97,14 +90,11 @@ public class GlobalControllerAdvice {
             new NavRoute("/user", "/user"),
             new NavRoute("/system-config", "/system-config"),
             new NavRoute("/audit-log", "/audit-log"),
-            new NavRoute("/privacy/holds", "/privacy/holds"),
-            new NavRoute("/privacy/dsar", "/privacy/dsar")
+            new NavRoute("/privacy/holds", "/privacy/holds")
     );
 
     /** NF07 保全 hold の画面の action（privacy-admin だけが許可される）。 */
     private static final String PRIVACY_HOLD_VIEW_ACTION = "privacy.hold.view";
-    /** NF07 DSAR の画面の action（privacy-admin だけが許可される）。 */
-    private static final String PRIVACY_DSAR_VIEW_ACTION = "privacy.dsar.view";
 
     private final ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
     private final ObjectProvider<com.ses.service.security.AuthorizationService> authorizationServiceProvider;
@@ -192,7 +182,7 @@ public class GlobalControllerAdvice {
 
     /**
      * 機能スイッチOFFの機能の識別子（例: nf04）。サイドバー以外の埋込み導線
-     * （PWA shell・portalの問い合わせタブ・要員詳細のライフサイクル欄）の表示制御に使う。
+     * （PWA shell・資格番号の入力欄・要員詳細のライフサイクル欄）の表示制御に使う。
      */
     @ModelAttribute("disabledFeatures")
     public java.util.Set<String> disabledFeatures() {
@@ -209,12 +199,6 @@ public class GlobalControllerAdvice {
     public boolean privacyHoldMenuAllowed(Authentication authentication) {
         return privacyMenuAllowed(authentication, com.ses.config.feature.Feature.NF07_RETENTION,
                 PRIVACY_HOLD_VIEW_ACTION);
-    }
-
-    /** NF07 DSAR の導線を出すか（{@link #privacyHoldMenuAllowed} と同じ判定を {@code NF07_DSAR}・{@code privacy.dsar.view} で行う）。 */
-    @ModelAttribute("privacyDsarMenuAllowed")
-    public boolean privacyDsarMenuAllowed(Authentication authentication) {
-        return privacyMenuAllowed(authentication, com.ses.config.feature.Feature.NF07_DSAR, PRIVACY_DSAR_VIEW_ACTION);
     }
 
     /** 管理者の人数の不足（ENT-AUTH-F1 裁定4）。スライスでは存在しないためObjectProvider経由で取得し、未取得時は帯を出さない。 */

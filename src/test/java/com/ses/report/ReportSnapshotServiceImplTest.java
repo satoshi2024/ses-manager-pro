@@ -420,7 +420,7 @@ class ReportSnapshotServiceImplTest {
         Engineer engineer = new Engineer();
         engineer.setId(1L);
         engineer.setTenantId("default");
-        when(engineerMapper.selectPopulationForTenant(eq("default"), any(), any(), any(), any()))
+        when(engineerMapper.selectPopulationForTenant(eq("default"), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(engineer));
         when(contractMapper.selectListForTenant(any(), eq("default")))
                 .thenReturn(List.of(new Contract() {{ setEngineerId(1L); }}));
@@ -436,7 +436,7 @@ class ReportSnapshotServiceImplTest {
             assertThat(section.getCanonicalService()).isEqualTo("UtilizationCalcService");
             assertThat(section.getValueJson()).contains("80.0", "\"workingCount\":8");
         });
-        verify(engineerMapper).selectPopulationForTenant(eq("default"), any(), any(), any(), any());
+        verify(engineerMapper).selectPopulationForTenant(eq("default"), any(), any(), any(), any(), any());
         verify(engineerMapper, never()).selectList(any());
     }
 
@@ -449,7 +449,7 @@ class ReportSnapshotServiceImplTest {
         Engineer engineer = new Engineer();
         engineer.setId(1L);
         engineer.setTenantId("default");
-        when(engineerMapper.selectPopulationForTenant(eq("default"), any(), any(), any(), any()))
+        when(engineerMapper.selectPopulationForTenant(eq("default"), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(engineer));
         when(contractMapper.selectListForTenant(any(), eq("default"))).thenReturn(List.of());
         when(systemConfigService.getString(any(), any())).thenReturn("true");
@@ -458,7 +458,7 @@ class ReportSnapshotServiceImplTest {
 
         service.generate(ReportGenerationCommand.manual(3L, YearMonth.of(2026, 8), "確定", "preview-1"));
 
-        verify(engineerMapper).selectPopulationForTenant(eq("default"), any(), any(), any(), any());
+        verify(engineerMapper).selectPopulationForTenant(eq("default"), any(), any(), any(), any(), any());
         verify(engineerMapper, never()).selectList(any());
     }
 

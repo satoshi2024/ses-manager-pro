@@ -126,7 +126,7 @@ class AdministratorContinuityGuardTest {
                 .thenReturn(List.of(oidc(5), breakGlass(2)), List.of(oidc(5), breakGlass(1)),
                         List.of(oidc(5), breakGlass(2)), List.of(oidc(5), breakGlass(2)));
         when(privacy.checkAdministratorConditions())
-                .thenReturn(List.of(privacy(2)), List.of(privacy(2)), List.of(privacy(2)), List.of(privacy(1)));
+                .thenReturn(List.of(privacy(1)), List.of(privacy(1)), List.of(privacy(1)), List.of(privacy(0)));
 
         AdministratorContinuityGuard.Snapshot first = guard.lockAndCapture("USER_UPDATE", List.of(10L));
         BusinessException breakGlass = assertThrows(BusinessException.class, () -> guard.verify(first));
@@ -137,7 +137,7 @@ class AdministratorContinuityGuardTest {
         assertEquals("error.user.adminContinuity.breakGlassAdministrators", breakGlass.getMessageKey());
         assertArrayEquals(new Object[] {1, 2}, breakGlass.getArgs());
         assertEquals("error.user.adminContinuity.privacyAdministrators", privacyAdmins.getMessageKey());
-        assertArrayEquals(new Object[] {1, 2}, privacyAdmins.getArgs());
+        assertArrayEquals(new Object[] {0, 1}, privacyAdmins.getArgs());
     }
 
     @Test
@@ -146,7 +146,7 @@ class AdministratorContinuityGuardTest {
         when(security.checkAdministratorConditions())
                 .thenReturn(List.of(oidc(2), notEvaluated(Condition.BREAK_GLASS_ADMINISTRATORS, 2)),
                         List.of(oidc(1), notEvaluated(Condition.BREAK_GLASS_ADMINISTRATORS, 2)));
-        when(privacy.checkAdministratorConditions()).thenReturn(List.of(privacy(1)), List.of(privacy(0)));
+        when(privacy.checkAdministratorConditions()).thenReturn(List.of(privacy(0)), List.of(privacy(0)));
 
         AdministratorContinuityGuard.Snapshot snapshot = guard.lockAndCapture("USER_STATUS", List.of(10L));
         guard.verify(snapshot);
@@ -540,7 +540,7 @@ class AdministratorContinuityGuardTest {
     }
 
     private static AdministratorConditionCheck privacy(int count) {
-        return AdministratorConditionCheck.evaluated(Condition.PRIVACY_ADMINISTRATORS, count, 2, count >= 2);
+        return AdministratorConditionCheck.evaluated(Condition.PRIVACY_ADMINISTRATORS, count, 1, count >= 1);
     }
 
     private static AdministratorConditionCheck notEvaluated(Condition condition, int required) {

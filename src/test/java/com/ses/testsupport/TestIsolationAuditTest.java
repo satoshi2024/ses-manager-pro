@@ -65,7 +65,6 @@ class TestIsolationAuditTest {
             entry("com.ses.oneonone.OneOnOneSurveyFlowIntegrationTest", "survey commit可視性", true, "テスト固有surveyをdelete", "oneonone-survey"),
             entry("com.ses.web.EngineerSelfServicePortalMRegressionTest", "portal commit可視性", true, "テスト固有portal rowをdelete", "portal-regression"),
             entry("com.ses.changerequest.EngineerChangeRequestAttachmentApiTest", "添付公開metadataの可視性", true, "テスト固有attachmentをdelete", "change-request-attachment"),
-            entry("com.ses.mapper.IntegrationHubWebhookResourceScopeMapperIntegrationTest", "jdbcTemplate更新後の再読込", true, "テスト固有resource scopeをdelete", "integration-hub-resource-scope"),
             entry("com.ses.report.ReportDeliveryTransactionIntegrationTest", "ReportDeliveryIssueService実Spring proxy TX rollback検証", true, "テスト専用行を@AfterEachで明示削除", "report-delivery-tx"),
             entry("com.ses.report.ReportReauthenticationSessionIntegrationTest", "afterCommit grantとsession間境界の実service検証", true, "一意なテストuser/delivery/runをIDで削除", "report-reauth-session"),
             entry("com.ses.service.ai.AiExecutionGatewayPersistMetadataTest", "gateway永続化metadataの実DB再読込", true, "trace_id固定prefixを@AfterEachでdelete", "ai-gateway-persist-metadata"),
@@ -73,12 +72,9 @@ class TestIsolationAuditTest {
             entry("com.ses.service.pwa.PwaRestoreTransactionIntegrationTest", "REQUIRES_NEWとcommit失敗の実TX境界", true, "専用H2 DBとテスト固有user/linkを@AfterEachでdelete", "pwa-restore-transaction"),
             entry("com.ses.web.PwaRestoreServletBoundaryIntegrationTest", "実Servlet thread/session/listener境界", true, "専用H2 DBとテスト固有user/linkを@AfterEachでdelete", "pwa-restore-servlet"),
             entry("com.ses.config.feature.FeatureSwitchServletContainerIntegrationTest", "機能スイッチOFF時の実Servlet container・Security chain順序・error dispatch（RANDOM_PORTのHTTPはテストTXを共有できない）", true, "専用H2 DBとテスト固有user・session・監査行を@AfterEachでdelete", "feature-switch-servlet"),
-            entry("com.ses.controller.api.ImportRawUploadServletContainerE2ETest", "取込raw uploadの実Tomcat上のContent-Type・chunked転送・413のエンドツーエンド（RANDOM_PORTのHTTPはテストTXを共有できない）", true, "専用H2 DBとテスト固有user・session・監査行を@AfterEachでdelete", "import-raw-upload-servlet"),
             entry("com.ses.config.forwarded.ForwardedHeaderServletContainerIntegrationTest", "転送ヘッダー清浄化の実Tomcat connector検証（RANDOM_PORTのHTTPはテストTXを共有できない）", false, "DB書込なし（認証不要のecho endpointだけを呼ぶ。起動時の初期化はクラス専用H2 DBに閉じ@DirtiesContextで破棄）", "forwarded-header-servlet"),
             entry("com.ses.config.forwarded.ForwardedHeaderUntrustedPeerServletContainerIntegrationTest", "信頼しない接続元の転送ヘッダー無視の実Tomcat connector検証（RANDOM_PORTのHTTPはテストTXを共有できない）", false, "DB書込なし（認証不要のecho endpointだけを呼ぶ。起動時の初期化はクラス専用H2 DBに閉じ@DirtiesContextで破棄）", "forwarded-header-untrusted-servlet"),
             entry("com.ses.config.MultipartPartLimitServletContainerTest", "multipartのpartのheaderとpartの数の上限を、connectorに入った値と、実Tomcatのparserへ送るrequest（headerが2KBを超える・partが11個）で検証（RANDOM_PORTのHTTPはテストTXを共有できず、contextはdatasourceもtransaction managerも持たない）", false, "DB書込なし（datasourceを載せない最小のcontextで試験用のcontrollerだけを呼ぶ。@DirtiesContextで破棄）", "multipart-part-limit-servlet"),
-            entry("com.ses.featureenablement.state.FeatureEnablementAfterCommitRefreshTest", "機能の開放の commit の後の snapshot の読直し（afterCommit はテストTXの rollback では動かない）", true, "専用H2 DBとテスト固有の開放状態・世代の行を@AfterEachでdelete", "feature-enablement-after-commit"),
-            entry("com.ses.featureenablement.service.FeatureEnablementNotificationDeliveryTest", "機能の開放の commit の後の通知（REQUIRES_NEW の新しい transaction で書くため、テストTXの中では確かめられない）", true, "専用H2 DBとテスト固有の利用者・通知・outbox・開放状態・履歴・世代・監査の行を@AfterEachでdelete", "feature-enablement-notification-delivery"),
             entry("com.ses.config.SecondFactorLoginProductionIntegrationTest", "二要素のloginと並行する要求（別threadの要求はテストTXの行を読めない）・commitの後の通知", true, "専用H2 DBとテスト固有のuser・session・MFA・監査・通知・incidentの行を@AfterEachでDELETE FROM", "ent-auth-second-factor"),
             entry("com.ses.config.LocalLoginModeProductionIntegrationTest", "本物の起動時検査が起動の前のDBを読み、緊急の入口が起動の最後にcommitする（テストTXの外）・login・設定コード・commitの後の通知", true, "専用H2 DB（ent_auth_f1_local_mode）を@DirtiesContextで破棄し、試験の時計をresetする。緊急の口座の認証アプリはDELETE FROMで登録し直す", "ent-auth-f1-local-mode"),
             entry("com.ses.config.OidcLoginModeProductionIntegrationTest", "本物の起動時検査が起動の前のDBを読む・OIDCのloginの完了（永続session・監査）と機能の開放のcommit", true, "専用H2 DB（ent_auth_f1_oidc_mode）を@DirtiesContextで破棄し、試験の時計をresetする", "ent-auth-f1-oidc-mode")
@@ -97,8 +93,6 @@ class TestIsolationAuditTest {
      * 業務行をcommitするクラスはここへ追加せず、専用DBか明示削除を持たせること。
      */
     private static final Map<String, String> TEST_TRANSACTION_ESCAPE_ALLOWLIST = Map.of(
-            "com.ses.migration.IntegrationHubF1RetentionH2Test",
-            "REQUIRES_NEW内で必ず例外を投げてrollbackさせ、commitしない",
             "com.ses.service.impl.DocumentAccessLogFailureIntegrationTest",
             "REQUIRES_NEW内で監査ログ失敗を起こして必ずrollbackさせ、commitしない",
             "com.ses.portal.PortalAdminApiTest",

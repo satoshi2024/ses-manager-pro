@@ -237,8 +237,6 @@ class SystemConfigServiceImplTest {
                 List.of("error.config.invalidValue.choice", "compliance.rule.direct-command.enabled", "false / true"));
         cases.put(new SystemConfig("leave.balance.source", "unknown", "残数の正"),
                 List.of("error.config.invalidValue.choice", "leave.balance.source", "external / internal"));
-        cases.put(new SystemConfig("feature-enablement.expiry-warning-days", "400", "日数"),
-                List.of("error.config.invalidValue.range", "feature-enablement.expiry-warning-days", "1", "366"));
         cases.put(new SystemConfig("cashflow.opening-balance", "1,000", "期首残高"),
                 List.of("error.config.invalidValue.number", "cashflow.opening-balance"));
         cases.put(new SystemConfig("renewal.escalation-days", "30:部長", "段階"),

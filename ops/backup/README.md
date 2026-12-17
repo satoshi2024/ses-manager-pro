@@ -485,7 +485,7 @@ account が `SYSTEM_USER` を持つなら restore role にも `SYSTEM_USER` が�
   `runbooks/restore-cutover.md` §4.5.1 を正本とする（deploy-runbook §1.6 の11 (f) もそこを引く）。switch は `cutover.sh` の前、
   rollback は `rollback-cutover.sh` と逆向きの switch を対で行い、`write-enabled` の後は uploads も戻さない。
 - **旧版と残りの削除**: `uploads-cutover.sh` は何も消さない。旧版の directory（`v<n>`）と `.stage-*`・`.<pointer>.switch-*` の
-  削除は人手の物理削除で、deploy-runbook §4.4 の D15 の手順（保持・hold・DSAR の扱い）に従う。
+  削除は人手の物理削除で、deploy-runbook §4.4 の D15 の手順（保持・hold の扱い）に従う。
 
 `validate-restore.sh` は、従来の項目に加えて次を満たさなければ `READY_FOR_CUTOVER` を返さない:
 

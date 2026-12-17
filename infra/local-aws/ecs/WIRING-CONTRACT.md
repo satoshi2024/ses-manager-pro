@@ -24,7 +24,6 @@
 #   AI_PROVIDER=mock
 #   AI_EXTERNAL_SEND_ENABLED=false
 #   CLOUDSIGN_ENABLED=false
-#   DIGITAL_INVOICE_PROVIDER=none
 #   FREEE_* unset → MISCONFIGURED
 #
 # Secrets:

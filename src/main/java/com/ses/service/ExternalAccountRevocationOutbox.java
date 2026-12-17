@@ -9,6 +9,7 @@ import com.ses.mapper.ExternalAccountReferenceMapper;
 import com.ses.mapper.LifecycleCaseMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.provider.ExternalAccountProviderClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,6 +38,7 @@ public class ExternalAccountRevocationOutbox {
     private final SysUserMapper users;
     private final NotificationService notifications;
     private final ObjectProvider<ExternalAccountRevocationDispatcher> dispatcher;
+    private final ExternalAccountProviderClient providerClient;
     private final Clock clock;
 
     /** 呼出元はcase→engineerの順でX lock済み。全法人のaccountをID順にロックする。 */
@@ -126,22 +128,28 @@ public class ExternalAccountRevocationOutbox {
             throw BusinessException.of(403, "TENANT_CONTEXT_MISMATCH");
         }
         LocalDateTime queuedAt = now();
+        // providerがnone（外部アカウントに接続しない。#697）では手動確認待ちとして登録し、
+        // 送信・再試行の対象にしない（next_retry_atはNULL）。人が止めた後に confirm-revoke で記録する。
+        boolean manual = providerClient.manualConfirmationOnly();
+        String syncStatus = manual ? MANUAL : REQUESTED;
         if (isUnregisterable(row) || references.enqueueRevoke(row.getId(), row.getTenantId(),
-                row.getLegalEntityId(), row.getVersion(), oldKey, key, actorId, queuedAt) != 1) {
+                row.getLegalEntityId(), row.getVersion(), oldKey, key, actorId, queuedAt,
+                syncStatus, manual ? null : queuedAt) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         ActorAttribution actor = actorId == null
                 ? ActorAttribution.schedulerPoll("revoke-outbox:" + row.getId(), key)
                 : ActorAttribution.human(actorId, "revoke-outbox:" + row.getId(), key);
-        history(row, REQUESTED, key, "失効要求を登録しました", actor);
+        history(row, syncStatus, key,
+                manual ? "外部アカウントの手動確認待ちとして登録しました" : "失効要求を登録しました", actor);
         // 退社後登録APIの応答にも、同じtransactionで登録した要求状態を返す。
         row.setIdempotencyKey(key);
         row.setStatus("PENDING_CONFIRMATION");
-        row.setExternalSyncStatus(REQUESTED);
+        row.setExternalSyncStatus(syncStatus);
         row.setRevokeRequestedAt(queuedAt);
         row.setRevokeRequestedBy(actorId);
         row.setRetryCount(0);
-        row.setNextRetryAt(queuedAt);
+        row.setNextRetryAt(manual ? null : queuedAt);
         row.setVersion(row.getVersion() + 1);
     }
 
@@ -264,6 +272,7 @@ public class ExternalAccountRevocationOutbox {
     }
 
     private void dispatchAfterCommit(String tenant, List<Long> registered) {
+        if (providerClient.manualConfirmationOnly()) return;
         if (registered.isEmpty() || !TransactionSynchronizationManager.isSynchronizationActive()) return;
         List<Long> ids = List.copyOf(registered);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

@@ -1,5 +1,7 @@
 # S-NF01〜S-NF10 納品状態の読取り専用監査（Remediation Audit）
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 - 監査日: 2026-09-07
 - 監査者: Codex（読取りのみ。本ファイルのみ追加）
 - 監査基点: `origin/main` @ `996289c00983bfccd0b75c4d3bdd3dcc26904136`

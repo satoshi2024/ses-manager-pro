@@ -76,8 +76,8 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
                     new OAuth2Error("oidc_provider_unavailable"), "OIDC providerへ接続できません", e);
         }
 
-        // IdP の MFA の保証（amr／acr の claim）は要求の有無に関わらず確かめ、結果を主体に持たせる。機能の開放の行為者の判定
-        // （FeatureEnablementActorPolicy）がこの値を見る。local の TOTP の検証済みの印は OIDC の login では立たない
+        // IdP の MFA の保証（amr／acr の claim）は要求の有無に関わらず確かめ、結果を主体に持たせる。権限の高い操作の
+        // session の判定（PrivilegedSessionPolicy）がこの値を見る。local の TOTP の検証済みの印は OIDC の login では立たない
         boolean mfaAssured = hasMfaAssurance(oidcUser);
         if (properties.isEnabled() && properties.isRequireMfaAssurance() && !mfaAssured) {
             throw authError("oidc_mfa_assurance_missing", "IdPのMFA assuranceが確認できません");

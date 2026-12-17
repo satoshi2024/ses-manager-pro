@@ -18,6 +18,13 @@ public interface ExternalAccountProviderClient {
      */
     boolean requestRevoke(ExternalAccountReference accountRef);
 
+    /**
+     * 外部アカウントに接続せず、人が外部サービスで止めて system に確認結果を記録する運用か
+     * （{@code external-account.provider=none}。#697）。true の時、失効要求は手動確認待ちとして
+     * 登録するだけで、dispatcher・確認pollは外部へ送信しない。
+     */
+    default boolean manualConfirmationOnly() { return false; }
+
     /** 同じ失効keyの再送をprovider側が冪等に処理すると明示できる実装だけtrueにする。 */
     default boolean supportsIdempotentRevoke() { return false; }
 

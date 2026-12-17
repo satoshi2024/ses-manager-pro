@@ -59,8 +59,7 @@ class PortalInvitationRoleAcceptanceTest extends PortalTestSupport {
 
         PortalUser accepted = userMapper.selectByEmail(email);
         assertThat(accepted).isNotNull();
-        assertThat(permissionKeys(accepted.getId()))
-                .containsExactly(ORG_ADMIN, "service-desk.create", "service-desk.view");
+        assertThat(permissionKeys(accepted.getId())).containsExactly(ORG_ADMIN);
         assertThat(orgAdminCount(org.getId())).isEqualTo(1);
     }
 
@@ -74,7 +73,7 @@ class PortalInvitationRoleAcceptanceTest extends PortalTestSupport {
 
         PortalUser accepted = userMapper.selectByEmail(email);
         assertThat(accepted).isNotNull();
-        assertThat(permissionKeys(accepted.getId())).containsExactly("service-desk.create", "service-desk.view");
+        assertThat(permissionKeys(accepted.getId())).as("顧客組織にも初期権限は無い").isEmpty();
         assertThat(orgAdminCount(org.getId())).isZero();
     }
 
@@ -131,8 +130,8 @@ class PortalInvitationRoleAcceptanceTest extends PortalTestSupport {
         assertThat(accepted.getId()).as("同じuserを再活性化する").isEqualTo(formerAdmin.getId());
         assertThat(accepted.getPortalOrgId()).isEqualTo(next.getId());
         assertThat(permissionKeys(accepted.getId()))
-                .as("招待の権限（MEMBER・顧客組織の初期権限）だけになり、旧組織のorg.adminと権限を残さない")
-                .containsExactly("service-desk.create", "service-desk.view");
+                .as("MEMBER招待の権限（初期権限は無い）だけになり、旧組織のorg.adminと権限を残さない")
+                .isEmpty();
         assertThat(orgAdminCount(next.getId())).isZero();
     }
 

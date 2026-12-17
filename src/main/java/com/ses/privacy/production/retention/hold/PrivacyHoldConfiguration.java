@@ -5,6 +5,7 @@ import com.ses.privacy.foundation.HoldReleaseTrustRegistry;
 import com.ses.privacy.foundation.HoldReleaseVerifier;
 import com.ses.privacy.foundation.ProductionPrivacyComponents;
 import com.ses.privacy.production.PrivacyAccessGuard;
+import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.retention.policy.UnknownRevocationStatusProvider;
 import com.ses.privacy.production.retention.trust.PrivacyTrustSource;
@@ -47,10 +48,14 @@ public class PrivacyHoldConfiguration {
 
     @Bean
     public PrivacyHoldDecisions privacyHoldDecisions(PrivacyHoldProperties holdProperties,
-                                                     PrivacyClockProperties clockProperties, Environment environment) {
-        // 発行者・承認者と開始者の分離は業務の中の人の分離なので、prod では配備の設定で緩められない（ENT-FE-C3b の P2-5）。dev・test は設定のまま
+                                                     PrivacyClockProperties clockProperties, Environment environment,
+                                                     PrivacyFeatureProperties privacyFeatureProperties) {
+        // 発行者・承認者と開始者の分離は、二人の確認を求める設定（privacy.two-person-rule.enabled=true）の間は
+        // prod で配備の設定（privacy.hold.release.starter-separation）で緩められない（ENT-FE-C3b の P2-5）。
+        // 求めない設定（既定）では開始者との分離も求めない（2026-12-17 の利用者決定）。dev・test は設定のまま
         boolean production = environment.acceptsProfiles(Profiles.of("prod"));
-        PrivacyHoldDecisions decisions = new PrivacyHoldDecisions(holdProperties, clockProperties, production);
+        PrivacyHoldDecisions decisions = new PrivacyHoldDecisions(holdProperties, clockProperties, production,
+                privacyFeatureProperties.twoPersonRuleEnabled());
         if (decisions.starterSeparationSettingIgnored()) {
             log.warn("[privacy-hold] 保全の解除で、発行者・承認者と開始者を分ける規則を緩める設定は、本番では使いません（常に分けます）: "
                     + "errorCode={}", LOG_CODE_SEPARATION_IGNORED);
@@ -161,7 +166,8 @@ public class PrivacyHoldConfiguration {
                                                                HoldReleaseTrustRegistry privacyHoldReleaseTrustRegistry,
                                                                Environment environment,
                                                                PrivacyTrustSource privacyTrustSource,
-                                                               ObjectProvider<PrivacyTrustStructureState> trustStructure) {
+                                                               ObjectProvider<PrivacyTrustStructureState> trustStructure,
+                                                               PrivacyFeatureProperties privacyFeatureProperties) {
         PrivacyHoldProjectionStore store = new PrivacyHoldProjectionStore(jdbcTemplate);
         TransactionTemplate requiresNew = requiresNew(transactionManager);
         PrivacyHoldAudit audit = new PrivacyHoldAudit(auditLogService);
@@ -170,7 +176,8 @@ public class PrivacyHoldConfiguration {
         boolean activeProd = java.util.Arrays.asList(environment.getActiveProfiles()).contains("prod");
         HoldReleaseVerifier verifier = activeProd
                 ? ProductionPrivacyComponents.holdReleaseVerifier(environment, privacyHoldReleaseTrustRegistry,
-                PrivacyTrustSource.revocationsOf(privacyTrustSource), resolvedClock)
+                PrivacyTrustSource.revocationsOf(privacyTrustSource), resolvedClock,
+                privacyFeatureProperties.twoPersonRuleEnabled())
                 : null;
         return new PrivacyHoldReleaseService(accessGuard, oidcProperties.getIfAvailable(), privacyHoldDecisions,
                 privacyHoldJournal, store, holdSubjectResolver,

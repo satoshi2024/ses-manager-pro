@@ -123,3 +123,10 @@ Review remediation（`codex/nf10-review-remediation`）: delivery TX/outbox/prev
 | 独立レビュー（`4ffcfb72`、PASS附条件）への対応（第2回） | P3-1（引き継ぎ停止のSQLが結果不明なら読み直して通知）、P3-2（読み直しのlease期限判定を読み直す直前の時刻にし、この試行のretry時刻と回数の一致を判定に加えた）、P3-3（tenant隔離のERRORに安全な要約 `detail=`）、P3-5（引き継ぎによる停止の `last_error_message` を別key）を修正。P3-4・P3-6・P3-7は文書（plan §14.2・§11・§15.1）。数え方は統括の判断で現状のまま（plan §15.1） |
 | 変更しないもの | DDL、`application*.yml`、機能スイッチ実装、共有の `TenantAwareBatchRunner`。新設定 `management-report.clock-skew-warn-seconds` はコード既定値（5秒）で動く。`messages*.properties` は第2回で1 key（`error.managementReport.scheduleStoppedByLeaseExpiry`、4言語）を追加 |
 | 人が行うもの（未取得） | Report Owner署名、確定版の配布方針、「12回」の数え方（引き継ぎを含む）の確認、生成・配布の所要時間の見込み（30分を超え得るならB-NF10-2を見直す）、P2-3の方針、alert ruleの閾値と通知先、NTPの前提と許容する時刻差、§10の手順草案のSRE/DBA承認（`deploy-runbook.md` §1.7、`feature-switches.md` 4.5） |
+
+## 現在の運用（2026-12-17 利用者決定、#700・#705）
+
+- scheduler の有効化は 2026-12-17 に利用者が決定した。通常運用（Steady）では `APP_SCHEDULING_ENABLED=true` にする（CloudFormation の `SchedulerEnabled` の既定は `true`）。初回起動（Bootstrap）は `false` のままで、有効にする順番は `deploy-runbook.md` §4（§5.5 → §4.7 の 1〜4（backup の書込み静止の instance の行・定期 backup の再開・最初の ONLINE checkpoint が VALID）→ `APP_SCHEDULING_ENABLED=true` で再起動）に従う。単一 instance の前提（SRE-5）は変えない。
+- `NF10` が ON で scheduler が OFF の起動では、起動時に WARN `NF10_SCHEDULER_DISABLED` が 1 行出る（起動は止めない）。
+- scheduler を有効にすると NF10 以外の定期の処理（backup の静止・文書の保存期限・履歴書の清掃・外部アカウントの失効など）も一緒に動く。`APP_SCHEDULING_ENABLED` は NF10 だけのスイッチではない。
+- 未決の運用の値（alert の閾値・通知先、`RETRY_EXHAUSTED_DISABLED` の連絡先、NTP の許容時刻差、tenant timezone を変える時の手順等）は `scheduler-claim-fence-plan.md` §16 に整理した。既定の値で動くものは既定で動き、決めないと scheduler が動かないものは無い（alert が無い間、失敗は log と metric でだけ見える）。

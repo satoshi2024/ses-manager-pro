@@ -1,5 +1,7 @@
 # Gate 0 開始準備調査報告書
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 > **履歴資料**: 本書は決定前のreadiness snapshotである。G1〜G6は2026-07-26に決定済みであり、
 > 現在の正は`decision-log.md`と`gate-decisions-g1-g6.md`である。本書の「未決」記述を現在状態として使わない。
 

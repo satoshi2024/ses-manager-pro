@@ -177,7 +177,6 @@ class AccountingWorkerRawExceptionLogTest {
                 dueJobService,
                 dueSalesService,
                 duePurchaseService,
-                mock(com.ses.service.DigitalInvoiceService.class),
                 mock(com.ses.service.accounting.AccountingTimezoneResolver.class)
         ).processDueJobs();
 

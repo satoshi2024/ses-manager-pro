@@ -75,6 +75,15 @@ class EngineerAccountLinkTenantIsolationIntegrationTest {
         assertEquals(engineerA.getId(), linkService.findEngineerIdByUserId(userA.getId()));
         linkService.unlinkByEngineerId(engineerA.getId());
         assertNull(linkService.findEngineerIdByUserId(userA.getId()));
+        // 解除した紐付けは履歴に残り（#697）、復職で同じ要員を再び紐付けられる。
+        Integer historyCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_engineer_account_link_history "
+                        + "WHERE tenant_id = 'tenant-a' AND engineer_id = ? AND sys_user_id = ? AND unlinked_at IS NOT NULL",
+                Integer.class, engineerA.getId(), userA.getId());
+        assertEquals(1, historyCount);
+        EngineerAccountLink relinked = linkService.link(engineerA.getId(), userA.getId(), null);
+        assertEquals(engineerA.getId(), relinked.getEngineerId());
+        assertEquals(engineerA.getId(), linkService.findEngineerIdByUserId(userA.getId()));
     }
 
     private Engineer insertEngineer(String tenantId, String name) {

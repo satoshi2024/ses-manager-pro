@@ -1,6 +1,10 @@
 # privacy-retention-dsar 実施計画
 
-> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認の扱いは下の読み方（2026-12-17）を見る。NF08 の承認・署名は対象ではない。
+
+> **読み方（2026-12-17。#696・#701）**: privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本文に「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない」「SoD 権限未承認」と読める記述が残っていても、今の仕様ではない。本人請求（DSAR）の二人の確認（準備者と承認者、開示 package の作成者と承認者）と日常の管理者2名以上の規則は変えていない。法務の承認は未取得のままである。
 
 ## 2026-11-14 production bridge 段階計画（W3-04 NF07-P）
 
@@ -39,7 +43,7 @@ NF03/NF08のpolicy依存は継続し、実retention/外送を未承認のまま�
 | D0 | dry-run | redacted snapshotのcandidate/blocked/unknown、no-write evidence | DEV-0/D0 Gate。実データ/provider接続なし | DEV-ONLY APPROVED（offline） |
 | F1 | catalog/policy/hold/request/job DDL | versioned policy、hold、case/action/job | DG-07とapproved scope/owner、migration approval | 2026-11-14: 第1期（W3-14）。実装着手可（Q-8、値UNKNOWN・flag OFF）。disposition job表はB1へ移す。本番開放はBLOCKED |
 | F2 | provider/search/dry-run | DB/file/AI/backup/replica provider、scope/redaction | F1、external provider scope/security approval | 2026-11-14: 第1期。read-onlyのみ実装着手可。外部providerは登録しない。本番開放はBLOCKED |
-| A1 | dashboard/hold/approval | hold表示、二者承認、SoD、audit | F2、legal/HR/Privacy owner approval | 2026-11-14: 第1期（Journal adapter + hold開始）。hold解除は署名後。本番開放はBLOCKED |
+| A1 | dashboard/hold/approval | hold表示、解除の承認（既定は1名。二人の確認は設定で戻せる）、audit | F2、legal/HR/Privacy owner approval | 2026-11-14: 第1期（Journal adapter + hold開始）。hold解除は署名後。本番開放はBLOCKED |
 | A2 | DSAR case/export/redaction | identity resolution、第三者redaction、delivery/appeal | A1、期限/identity/export policy approval | 2026-11-14: 第1期（半手動）。前提はF2（A1は表示のみ）。本番開放はBLOCKED |
 | B1 | disposition batch | flag OFF、policy allow-list、CAS/idempotency/retry/partial failure/cancel | A2、backup/restoreと処分方式のgate | BLOCKED（署名後に着手） |
 | B2 | recovery/evidence | DB+binary restore、hash/scope/hold再検証、evidence | B1、backup/recovery gate | BLOCKED（署名後に着手） |

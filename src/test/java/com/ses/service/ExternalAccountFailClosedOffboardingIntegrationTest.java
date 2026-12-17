@@ -30,7 +30,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** fail-closed providerから実台帳・退社blockerまでのH2回帰。 */
+/** provider=none（外部アカウントに接続しない。#697）から実台帳・退社blockerまでのH2回帰。 */
 @TestPropertySource(properties = {"external-account.provider=none", "app.security.oidc.tenant-id=", "app.features.nf01.enabled=true"})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class ExternalAccountFailClosedOffboardingIntegrationTest extends BaseIntegrationTest {
@@ -103,7 +103,7 @@ class ExternalAccountFailClosedOffboardingIntegrationTest extends BaseIntegratio
     }
 
     @RepeatedTest(2)
-    void failClosedRequestRemainsVisibleAndRegisteredRequestsDoNotBlockOffboarding() {
+    void providerNoneRequestIsManualPendingAndDoesNotBlockOffboarding() {
         assertThat(providerClient).isInstanceOf(FailClosedExternalAccountProviderClient.class);
         assertThat(AopUtils.getTargetClass(externalAccountService)).isEqualTo(ExternalAccountServiceImpl.class);
         assertThat(AopUtils.getTargetClass(assetOffboardingService)).isEqualTo(AssetOffboardingServiceImpl.class);
@@ -134,33 +134,25 @@ class ExternalAccountFailClosedOffboardingIntegrationTest extends BaseIntegratio
         assertThat(afterRequest.getRevokeRequestedAt()).isNotNull();
         assertThat(afterRequest.getRevokeRequestedBy()).isEqualTo(actorUserId);
         assertThat(afterRequest.getRevokeConfirmedAt()).isNull();
-        assertThat(afterRequest.getRetryCount()).isEqualTo(1);
-        assertThat(afterRequest.getExternalSyncStatus()).isEqualTo("REVOKE_SEND_FAILED");
-
-        int madeDue = jdbcTemplate.update("""
-                UPDATE t_external_account_reference
-                SET next_retry_at = ?
-                WHERE id = ? AND tenant_id = ? AND legal_entity_id = ?
-                  AND status = 'PENDING_CONFIRMATION' AND deleted_flag = 0
-                """, LocalDateTime.now().minusMinutes(1), referenceId, tenantId, legalEntityId);
-        assertThat(madeDue).isEqualTo(1);
-        assertThat(referenceMapper.selectByIdAndScope(referenceId, tenantId, legalEntityId).getNextRetryAt())
-                .isBeforeOrEqualTo(LocalDateTime.now());
+        // provider=noneでは送信を試みず、手動確認待ちとして登録するだけ（再試行なし。#697）。
+        assertThat(afterRequest.getRetryCount()).isZero();
+        assertThat(afterRequest.getExternalSyncStatus()).isEqualTo("REVOKE_MANUAL_PENDING");
+        assertThat(afterRequest.getNextRetryAt()).isNull();
 
         int confirmedByPoll = externalAccountService.processPendingRevokePollJob();
 
         ExternalAccountReference afterPoll = referenceMapper.selectByIdAndScope(referenceId, tenantId, legalEntityId);
         assertThat(confirmedByPoll).isZero();
         assertThat(afterPoll.getStatus()).isEqualTo("PENDING_CONFIRMATION");
-        assertThat(afterPoll.getExternalSyncStatus()).isEqualTo("REVOKE_SEND_FAILED");
+        assertThat(afterPoll.getExternalSyncStatus()).isEqualTo("REVOKE_MANUAL_PENDING");
         assertThat(afterPoll.getRevokeConfirmedAt()).isNull();
         assertThat(afterPoll.getRevokeConfirmedBy()).isNull();
         assertThat(afterPoll.getActorType()).isNull();
         assertThat(afterPoll.getConfirmationSource()).isNull();
         assertThat(afterPoll.getRevokeConfirmedSource()).isNull();
-        assertThat(afterPoll.getRetryCount()).isEqualTo(1);
+        assertThat(afterPoll.getRetryCount()).isZero();
         assertThat(afterPoll.getVersion()).isEqualTo(afterRequest.getVersion());
-        assertThat(afterPoll.getNextRetryAt()).isBefore(LocalDateTime.now());
+        assertThat(afterPoll.getNextRetryAt()).isNull();
 
         // この機能に外部アカウント専用event tableはない。永続confirmation attributionを全列で検証する。
         OffboardingClearanceResultDto firstCheck = assetOffboardingService

@@ -31,8 +31,9 @@ public class PrivacyHoldProperties {
     }
 
     /**
-     * 「解除の承認者規則」。既定は最も厳しい側（開始者と分離、開始者が不明なら拒否）で、解釈できない値も厳しい側に倒す。発行者と
-     * 承認者の2つの claim は、この設定では緩められない。
+     * 「解除の承認者規則」。既定は最も厳しい側（開始者と分離、開始者が不明なら拒否）で、解釈できない値も厳しい側に倒す。
+     * 要求者・発行者・承認者の分離そのものは {@code privacy.two-person-rule.enabled}（既定 false は1名でよい）で決まり、
+     * この設定では緩められない。
      */
     @Getter
     @Setter
@@ -40,13 +41,14 @@ public class PrivacyHoldProperties {
 
         /**
          * 開始者が分かっている hold で、発行者・承認者を開始者と別の主体にするか（{@code REQUIRED}（既定） / {@code NOT_REQUIRED}）。
-         * dev・test だけに効く。prod は常に {@code REQUIRED} で、緩める値は使わない（{@link PrivacyHoldDecisions}）。
+         * dev・test だけに効く。二人の確認を求める間、prod は常に {@code REQUIRED} で緩める値は使わない
+         * （{@link PrivacyHoldDecisions}）。二人の確認を求めない設定では開始者との分離自体を求めない。
          */
         private String starterSeparation = "REQUIRED";
 
         /**
          * 開始者が不明（reconciler が Journal から復元し、開始者の値が戻っていない）の hold の解除（{@code REJECT}（既定） /
-         * {@code ACCEPT}）。{@code ACCEPT} なら開始者との分離は判定せず、要求者・発行者・承認者の分離だけを判定する。
+         * {@code ACCEPT}）。{@code ACCEPT} なら開始者との分離は判定しない（要求者・発行者・承認者の分離は二人の確認の設定に従う）。
          */
         private String unknownStarter = "REJECT";
 

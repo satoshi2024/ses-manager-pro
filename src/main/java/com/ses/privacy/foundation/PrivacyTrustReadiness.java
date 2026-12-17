@@ -67,8 +67,19 @@ final class PrivacyTrustReadiness {
      */
     static boolean releasePairAvailable(Map<String, HoldReleaseTrustAnchor> anchors,
                                         RevocationStatusProvider revocations, Instant now, String tenantId) {
-        if (anchors == null || anchors.size() < 2 || revocations == null || now == null || tenantId == null
-                || tenantId.isBlank()) {
+        return releasePairAvailable(anchors, revocations, now, tenantId, true);
+    }
+
+    /**
+     * {@code twoPersonRuleEnabled} が false（既定。{@code privacy.two-person-rule.enabled}）なら、ISSUER と
+     * APPROVER の両方の役割を持つ有効な anchor が1件あれば開く（1名で解除できる。2026-12-17 の利用者決定）。
+     * true なら従来どおり、authority・主体・鍵を共有しない組が要る。
+     */
+    static boolean releasePairAvailable(Map<String, HoldReleaseTrustAnchor> anchors,
+                                        RevocationStatusProvider revocations, Instant now, String tenantId,
+                                        boolean twoPersonRuleEnabled) {
+        if (anchors == null || anchors.size() < (twoPersonRuleEnabled ? 2 : 1) || revocations == null
+                || now == null || tenantId == null || tenantId.isBlank()) {
             return false;
         }
         List<HoldReleaseTrustAnchor> issuers = new ArrayList<>();
@@ -91,9 +102,9 @@ final class PrivacyTrustReadiness {
         Map<String, Boolean> checked = new HashMap<>();
         for (HoldReleaseTrustAnchor issuer : issuers) {
             for (HoldReleaseTrustAnchor approver : approvers) {
-                if (issuer.authorityId().equals(approver.authorityId())
+                if (twoPersonRuleEnabled && (issuer.authorityId().equals(approver.authorityId())
                         || issuer.principalRef().equals(approver.principalRef())
-                        || issuer.publicKey().equals(approver.publicKey())) {
+                        || issuer.publicKey().equals(approver.publicKey()))) {
                     continue;
                 }
                 if (checked.computeIfAbsent(issuer.anchorId(), id -> isActive(revocations, id))

@@ -62,6 +62,20 @@ public class Engineer extends BaseEntity {
      * 稼動状態: 稼動中, 退場予定, Bench, 提案中
      */
     private String status;
+
+    /**
+     * 退社完了日（V224。NULLは在籍中）。退社の完了で status は変えず、ここへ完了日を入れる。
+     * 退社済み（非NULL）は既定で一覧・検索・マッチング・KPI・通知・一括操作から外し、
+     * data自体は削除しない。復職・入社の完了でNULLへ戻す（書込みは専用mapper経由。
+     * 部分更新で黙って消えないよう ALWAYS にはしない）。
+     */
+    private LocalDate resignedAt;
+
+    /** 退社済みか（resigned_at が入っているか）。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isResigned() {
+        return resignedAt != null;
+    }
     
     /**
      * 希望単価(円/月)。画面・API・DBとも円で扱う（例: 70万円 = 700000）。

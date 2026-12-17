@@ -21,11 +21,9 @@ import java.util.regex.Pattern;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class CorrelationIdFilter extends OncePerRequestFilter {
 
-    private static final Pattern DIGITAL_INVOICE_PATH = Pattern.compile(
-            "^/api/digital-invoices/(?:preview/|dispatch/)?(\\d+)(?:/.*)?$");
-    private static final Pattern DIGITAL_INVOICE_DETAIL_PATH = Pattern.compile(
-            "^/api/digital-invoices/(\\d+)/(?:status-history|cancel|xml)$");
-    private static final Pattern INBOUND_PATH = Pattern.compile("^/api/inbound-invoices/(\\d+)(?:/.*)?$");
+    /** 請求書の送付（{@code /api/digital-invoices/preview|dispatch/{請求書の ID}}）。 */
+    private static final Pattern INVOICE_DELIVERY_PATH = Pattern.compile(
+            "^/api/digital-invoices/(?:preview|dispatch)/(\\d+)$");
     private static final Pattern JOB_PATH = Pattern.compile("^/api/accounting/jobs/(\\d+)(?:/.*)?$");
 
     @Override
@@ -46,23 +44,9 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         if (uri == null) {
             return;
         }
-        Matcher detail = DIGITAL_INVOICE_DETAIL_PATH.matcher(uri);
-        if (detail.matches()) {
-            CorrelationContext.put(CorrelationContext.DIGITAL_INVOICE_ID, detail.group(1));
-            return;
-        }
-        Matcher digital = DIGITAL_INVOICE_PATH.matcher(uri);
-        if (digital.matches()) {
-            if (uri.contains("/preview/") || uri.contains("/dispatch/")) {
-                CorrelationContext.put(CorrelationContext.INVOICE_ID, digital.group(1));
-            } else {
-                CorrelationContext.put(CorrelationContext.DIGITAL_INVOICE_ID, digital.group(1));
-            }
-            return;
-        }
-        Matcher inbound = INBOUND_PATH.matcher(uri);
-        if (inbound.matches()) {
-            CorrelationContext.put(CorrelationContext.DIGITAL_INVOICE_ID, inbound.group(1));
+        Matcher delivery = INVOICE_DELIVERY_PATH.matcher(uri);
+        if (delivery.matches()) {
+            CorrelationContext.put(CorrelationContext.INVOICE_ID, delivery.group(1));
             return;
         }
         Matcher job = JOB_PATH.matcher(uri);

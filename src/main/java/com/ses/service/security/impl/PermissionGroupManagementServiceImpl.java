@@ -98,7 +98,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
 
     /**
      * 管理者の継続性guard（RB-ADMIN-GUARD。本番だけ判定する）。手動構築のテストでは未配線で、判定しない。
-     * privacy-admin の解除で本番の起動時検査（privacy-admin 2名以上）を満たさなくなる割当替えを拒否する。
+     * privacy-admin の解除で本番の起動時検査（privacy-admin 1名以上。最後の1名の解除）を満たさなくなる割当替えを拒否する。
      */
     private AdministratorContinuityGuard administratorContinuityGuard;
 

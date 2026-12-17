@@ -52,7 +52,35 @@ public final class ProductionPrivacyComponents {
         SecurityContextCallerContextProvider callerProvider = new SecurityContextCallerContextProvider(
                 legalEntityContextService, sysUserMapper, authorizationService, authorizationTenantId, clock);
         return new ProductionPolicyReadonlyQueryService(sourceEnabled, callerProvider, catalog, source,
-                trustRegistry, revocations, guard, clock);
+                trustRegistry, revocations, guard, clock, () -> true);
+    }
+
+    /**
+     * {@link #productionPolicyReadonlyQuery(Environment, BooleanSupplier, LegalEntityContextService, SysUserMapper,
+     * Supplier, String, ProductionPolicyCatalogPort, CurrentPolicySource, ProductionPolicyTrustRegistry,
+     * RevocationStatusProvider, Clock)} に二人の確認の設定
+     * （{@code privacy.two-person-rule.enabled}。既定 false は envelope の申請者と承認者が同じ人でもよい）を渡す形。
+     */
+    public static PolicyReadonlyQueryPort productionPolicyReadonlyQuery(
+            Environment environment,
+            BooleanSupplier sourceEnabled,
+            LegalEntityContextService legalEntityContextService,
+            SysUserMapper sysUserMapper,
+            Supplier<AuthorizationService> authorizationService,
+            String authorizationTenantId,
+            ProductionPolicyCatalogPort catalog,
+            CurrentPolicySource source,
+            ProductionPolicyTrustRegistry trustRegistry,
+            RevocationStatusProvider revocations,
+            Clock clock,
+            BooleanSupplier twoPersonRuleEnabled) {
+        ProductionEnvironmentGuard guard = new ProductionEnvironmentGuard(
+                Objects.requireNonNull(environment, "environment must not be null"));
+        guard.requireProductionProfile();
+        SecurityContextCallerContextProvider callerProvider = new SecurityContextCallerContextProvider(
+                legalEntityContextService, sysUserMapper, authorizationService, authorizationTenantId, clock);
+        return new ProductionPolicyReadonlyQueryService(sourceEnabled, callerProvider, catalog, source,
+                trustRegistry, revocations, guard, clock, twoPersonRuleEnabled);
     }
 
     /**
@@ -82,7 +110,24 @@ public final class ProductionPrivacyComponents {
                 Objects.requireNonNull(environment, "environment must not be null"));
         guard.requireProductionProfile();
         return new ProductionPolicyEnforcementService(sourceEnabled, catalog, source, trustRegistry, revocations,
-                guard, clock);
+                guard, clock, () -> true);
+    }
+
+    /** 二人の確認の設定（{@code privacy.two-person-rule.enabled}）を渡す内部判定 port。 */
+    public static PolicyEnforcementPort productionPolicyEnforcement(
+            Environment environment,
+            BooleanSupplier sourceEnabled,
+            ProductionPolicyCatalogPort catalog,
+            CurrentPolicySource source,
+            ProductionPolicyTrustRegistry trustRegistry,
+            RevocationStatusProvider revocations,
+            Clock clock,
+            BooleanSupplier twoPersonRuleEnabled) {
+        ProductionEnvironmentGuard guard = new ProductionEnvironmentGuard(
+                Objects.requireNonNull(environment, "environment must not be null"));
+        guard.requireProductionProfile();
+        return new ProductionPolicyEnforcementService(sourceEnabled, catalog, source, trustRegistry, revocations,
+                guard, clock, twoPersonRuleEnabled);
     }
 
     /**
@@ -120,7 +165,21 @@ public final class ProductionPrivacyComponents {
         ProductionEnvironmentGuard guard = new ProductionEnvironmentGuard(
                 Objects.requireNonNull(environment, "environment must not be null"));
         guard.requireProductionProfile();
-        return new HoldReleaseProofVerifier(registry, revocations, guard, clock);
+        return new HoldReleaseProofVerifier(registry, revocations, guard, clock, () -> true);
+    }
+
+    /**
+     * 二人の確認の設定（{@code privacy.two-person-rule.enabled}。既定 false は ISSUER と APPROVER の両方の役割を
+     * 持つ anchor 1件で解除の入口が開く）を渡す hold 解除 proof の verifier。検証時の分離は
+     * {@link HoldReleaseRules#twoPersonRuleEnabled()} が持つ。
+     */
+    public static HoldReleaseVerifier holdReleaseVerifier(Environment environment, HoldReleaseTrustRegistry registry,
+                                                          RevocationStatusProvider revocations, Clock clock,
+                                                          BooleanSupplier twoPersonRuleEnabled) {
+        ProductionEnvironmentGuard guard = new ProductionEnvironmentGuard(
+                Objects.requireNonNull(environment, "environment must not be null"));
+        guard.requireProductionProfile();
+        return new HoldReleaseProofVerifier(registry, revocations, guard, clock, twoPersonRuleEnabled);
     }
 
     /**
@@ -141,7 +200,19 @@ public final class ProductionPrivacyComponents {
         ProductionEnvironmentGuard guard = new ProductionEnvironmentGuard(
                 Objects.requireNonNull(environment, "environment must not be null"));
         guard.requireProductionProfile();
-        return new ProductionPolicyRegistrationVerifier(registry, revocations, guard, clock);
+        return new ProductionPolicyRegistrationVerifier(registry, revocations, guard, clock, () -> true);
+    }
+
+    /** 二人の確認の設定（{@code privacy.two-person-rule.enabled}）を渡す policy envelope の登録・有効化の verifier。 */
+    public static PolicyRegistrationVerifier policyRegistrationVerifier(Environment environment,
+                                                                        ProductionPolicyTrustRegistry registry,
+                                                                        RevocationStatusProvider revocations,
+                                                                        Clock clock,
+                                                                        BooleanSupplier twoPersonRuleEnabled) {
+        ProductionEnvironmentGuard guard = new ProductionEnvironmentGuard(
+                Objects.requireNonNull(environment, "environment must not be null"));
+        guard.requireProductionProfile();
+        return new ProductionPolicyRegistrationVerifier(registry, revocations, guard, clock, twoPersonRuleEnabled);
     }
 
     /** 本番 Journal の append・照会の transaction 上限（{@code privacy.journal.pending-timeout} の下限）。 */

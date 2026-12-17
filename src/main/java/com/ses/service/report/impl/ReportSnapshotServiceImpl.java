@@ -603,7 +603,8 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
             }
             engineers = engineerMapper.selectByIdsForTenant(allowedEngineerIds, tenantId);
         } else {
-            engineers = engineerMapper.selectPopulationForTenant(tenantId, null, null, null, null);
+            // 退社済みも含めて読み、対象月より前に退社した要員だけを calc 側で外す（過去月の実績を変えない）。
+            engineers = engineerMapper.selectPopulationForTenant(tenantId, null, null, null, null, true);
         }
         if (engineers == null) {
             engineers = List.of();

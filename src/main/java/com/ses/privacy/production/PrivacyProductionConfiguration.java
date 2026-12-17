@@ -53,7 +53,8 @@ public class PrivacyProductionConfiguration {
             PiiDataElementMapper piiDataElementMapper,
             RetentionPolicyMapper retentionPolicyMapper,
             PrivacyTrustSource privacyTrustSource,
-            Clock clock) {
+            Clock clock,
+            PrivacyFeatureProperties privacyFeatureProperties) {
         String authorizationTenantId = StringUtils.hasText(oidcProperties.getTenantId())
                 ? oidcProperties.getTenantId() : "default";
         return ProductionPrivacyComponents.productionPolicyReadonlyQuery(
@@ -67,12 +68,13 @@ public class PrivacyProductionConfiguration {
                 new DbCurrentPolicySource(retentionPolicyMapper),
                 PrivacyTrustSource.policyAnchorsOf(privacyTrustSource),
                 PrivacyTrustSource.revocationsOf(privacyTrustSource),
-                clock);
+                clock,
+                privacyFeatureProperties.twoPersonRuleEnabled());
     }
 
     /**
      * policy source を読んでよいか（照会のたびに評価する）。NF07 保持・保全の実効値（{@link FeatureSwitches#isEnabled}）で判定する
-     * （feature-enablement-console design §8.5 の 2）。閉じている間は source を読まない（W3-14b）。判定部品が取れない・例外なら false
+     * 。閉じている間は source を読まない（W3-14b）。判定部品が取れない・例外なら false
      * （fail-closed）。
      */
     static BooleanSupplier retentionSourceEnabled(ObjectProvider<FeatureSwitches> featureSwitches) {

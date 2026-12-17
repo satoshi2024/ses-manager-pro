@@ -132,6 +132,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 }
                 Engineer engineer = new Engineer();
                 engineer.setId(e.getId());
+                engineer.setResignedAt(e.getResignedAt());
                 enrolledEngineers.add(engineer);
             }
 
@@ -172,7 +173,8 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             return Collections.emptyList();
         }
         LambdaQueryWrapper<Engineer> benchQuery =
-                new LambdaQueryWrapper<Engineer>().eq(Engineer::getStatus, "Bench");
+                new LambdaQueryWrapper<Engineer>().eq(Engineer::getStatus, "Bench")
+                        .isNull(Engineer::getResignedAt);
         if (allowedEngineerIds != null) {
             benchQuery.in(Engineer::getId, allowedEngineerIds);
         }
@@ -276,7 +278,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         LocalDate toDate = toYearMonth.atEndOfMonth();
 
         LambdaQueryWrapper<Engineer> eqw = new LambdaQueryWrapper<>();
-        eqw.eq(Engineer::getDeletedFlag, 0);
+        eqw.eq(Engineer::getDeletedFlag, 0).isNull(Engineer::getResignedAt);
         // Bench一覧と同じ実効母集団（#625）。空集合はSQL側で0件にする。
         java.util.Set<Long> allowedEngineerIds = effectiveEngineerIds(LocalDate.now());
         if (allowedEngineerIds != null) {

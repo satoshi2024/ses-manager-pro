@@ -1,5 +1,7 @@
 # NF07 最小 Production Current Policy Source / Catalog 接続計画
 
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 状態: **PLAN REVIEW 提出前ドラフト。実装・Spring Bean登録・本番接続は未実施。**
 基準（作成時、2026-11-04）: `498f04ba459557d93d180b9f1a910bf3dff3c71f`（NF07 Batch4a）。作成時の本行は「限定CODE/runtime PASS 76/0/0/0」と記していたが、その76件の証拠dirはrepo内に無く、Batch 4aの独立CODE verdictは **UNKNOWN** として扱う（[`status-alignment.md`](status-alignment.md) C-12）。同SHA範囲の技術証拠としては、`73aa7000` のFULL_GATE artifactにBatch 4aの3 class 19/0/0/0がある（歴史的固定証拠。本取込で再実行していない）。
 取込記録（2026-11-14、W3-04 NF07-P）: 取込元は `origin/codex/backup-20261113-nf07-policy-source-711aa557` の commit `711aa557`（branchはmergeせず、このファイルだけを `git show` で取り出した）。取込先の基準は `1be03bea`（S-NF統合候補。`com.ses.privacy` 配下のコードは `73aa7000` から無変更）。本文の変更は、見出しと「対象」行の中国語表記を日本語へ直したこと（意味は変えていない）、基準行と本取込記録の追加、末尾 §7 の追記だけである。§1〜§6 は原文のまま。

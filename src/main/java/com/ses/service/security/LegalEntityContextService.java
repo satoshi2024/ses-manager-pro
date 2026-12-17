@@ -5,7 +5,6 @@ import com.ses.common.util.SecurityUtils;
 import com.ses.config.LoginUser;
 import com.ses.config.OidcLoginUser;
 import com.ses.config.OidcSecurityProperties;
-import com.ses.config.integrationhub.ExternalApiPrincipal;
 import com.ses.mapper.AttendanceScopeMapper;
 import com.ses.portal.PortalLoginUser;
 import com.ses.service.accounting.AccountingTimezoneResolver;
@@ -44,7 +43,7 @@ public class LegalEntityContextService {
 
     /**
      * 現在のsecurity-bound tenantを返す。
-     * 受け入れるprincipalは LoginUser / OidcLoginUser / ExternalApiPrincipal / PortalLoginUser。
+     * 受け入れるprincipalは LoginUser / OidcLoginUser / PortalLoginUser。
      * AccountingTenantContextHolder や default 推測には依存しない。
      */
     public String requireTenantId() {
@@ -55,7 +54,6 @@ public class LegalEntityContextService {
         Object principal = auth.getPrincipal();
         if (!(principal instanceof LoginUser)
                 && !(principal instanceof OidcLoginUser)
-                && !(principal instanceof ExternalApiPrincipal)
                 && !(principal instanceof PortalLoginUser)) {
             throw BusinessException.of(403, "TENANT_CONTEXT_REQUIRED");
         }
@@ -77,19 +75,6 @@ public class LegalEntityContextService {
             throw BusinessException.of(403, "TENANT_CONTEXT_REQUIRED");
         }
         return timezoneResolver.resolve(tenantId);
-    }
-
-    /**
-     * 管理者の法人contextが数える法人IDの種類の数（{@link #requireCurrentLegalEntityId} の管理者の場合と同じ条件: 論理削除されて
-     * いない組織の法人ID。組織の状態と有効期間は見ない）。ちょうど1でなければ管理者の法人contextは決まらない。security contextを
-     * 読まない（機能の開放の NF06 の単一法人の条件。feature-enablement-console design §8.3。FE-B02）。読めなければ例外。
-     */
-    public int administratorLegalEntityCount() {
-        if (attendanceScopeMapper == null) {
-            throw new IllegalStateException("法人の一覧を読めません");
-        }
-        List<Long> ids = attendanceScopeMapper.selectAllLegalEntityIds();
-        return ids == null ? 0 : (int) ids.stream().filter(Objects::nonNull).distinct().count();
     }
 
     /** 現在ユーザーに一意に束縛された法人を返す。曖昧または不明ならfail-closed。 */

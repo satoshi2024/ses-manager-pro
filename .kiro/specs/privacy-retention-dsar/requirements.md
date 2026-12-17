@@ -1,6 +1,10 @@
 # privacy-retention-dsar 要件
 
-> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認の扱いは下の読み方（2026-12-17）を見る。NF08 の承認・署名は対象ではない。
+
+> **読み方（2026-12-17。#696・#701）**: privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本文に「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない」「SoD 権限未承認」と読める記述が残っていても、今の仕様ではない。本人請求（DSAR）の二人の確認（準備者と承認者、開示 package の作成者と承認者）と日常の管理者2名以上の規則は変えていない。法務の承認は未取得のままである。
 
 ## 2026-11-14 production bridge 段階化（W3-04 NF07-P）
 
@@ -64,7 +68,7 @@ DG-07 および外部専門家/社内責任者 gate が完了していないた�
 - **PII**: 個人を直接または他の要素と組み合わせて識別できる値。氏名、連絡先、住所、顔写真、自由記述、採用/勤怠/給与/健康・相談情報、認証情報、識別子のsnapshotを含む。
 - **処分**: 物理削除、論理削除、匿名化、restrict、binary purgeを区別する。処分の可否はシステムが法的判断しない。
 - **hold**: legal hold、監査保持、紛争/調査、法定保存、active business blockerを含む停止理由。確認不能もfail-closedとする。
-- **本人請求provider**: 本番のDB/table、file store、AI legacy log、バックアップ/replica、外部連携を、認証済みrequest scopeに従って検索する担当adapter。scope外providerは呼び出さない。
+- **本人請求provider（撤去済み。PR #695）**: 本番のDB/table、file store、AI legacy log、バックアップ/replica、外部連携を、認証済みrequest scopeに従って検索する担当adapter。scope外providerは呼び出さない。
 - **同姓同名**: name一致を本人識別に使わない。identity verificationが完了し、曖昧性を人がresolutionするまで blocked とする。
 
 ## 2. 要件
@@ -87,7 +91,9 @@ DG-07 および外部専門家/社内責任者 gate が完了していないた�
 5. `CANDIDATE` は削除/匿名化の許可ではなく、「承認済みpolicy、本人/対象scope、期限、blockerなしが入力上成立した場合の候補」に限る。人の承認と二者承認が別途必要である。
 6. dry-run入力はraw PIIを含まないredacted snapshotに限定する。ログ・出力には氏名、email、電話、住所、自由記述、token、secret、raw promptを出さない。
 
-### PR-R3 DSAR subject resolution と export境界
+### PR-R3 DSAR subject resolution と export境界（撤去済み。PR #695、2026-12-16。番号だけ残す）
+
+> 本節の要件は撤去した本人請求（DSAR）の当時の記録で、今の要件ではない。保存期間・保全の要件（PR-R1・PR-R2・PR-R4・PR-R5）は変えていない。
 
 1. request受付、本人確認、subject resolution、scope確定、検索、第三者redaction、export、delivery、reopen/appealを別状態として管理する。
 2. 本人確認が不十分、同姓同名、複数候補、第三者情報混在の場合は、人によるresolution/確認が終わるまで検索結果を確定しない。

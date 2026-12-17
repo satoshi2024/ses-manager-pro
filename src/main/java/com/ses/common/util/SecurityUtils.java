@@ -2,7 +2,6 @@ package com.ses.common.util;
 
 import com.ses.config.LoginUser;
 import com.ses.config.OidcLoginUser;
-import com.ses.config.integrationhub.ExternalApiPrincipal;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -83,9 +82,6 @@ public final class SecurityUtils {
             return null;
         }
         Object principal = authentication.getPrincipal();
-        if (principal instanceof ExternalApiPrincipal external && hasText(external.tenantId())) {
-            return external.tenantId().trim();
-        }
         if (principal instanceof OidcLoginUser oidc) {
             String claim = firstText(oidc.getClaims(), "tenant_id", "tenantId", "tenant");
             if (hasText(claim)) {

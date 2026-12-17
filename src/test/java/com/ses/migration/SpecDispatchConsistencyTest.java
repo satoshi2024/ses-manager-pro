@@ -59,7 +59,7 @@ class SpecDispatchConsistencyTest {
         // SPEC_BY_CONVERSATION.put("S13", "external-customer-bp-portal"); // V104実装済み（予約→実在へ移行）
         SPEC_BY_CONVERSATION.put("S14", "engineer-self-service-portal-v2");
         // SPEC_BY_CONVERSATION.put("S15", "accounting-payment-integration"); // V106実装済み（予約→実在へ移行）
-        // SPEC_BY_CONVERSATION.put("S16", "jp-pint-digital-invoice"); // V107実装済み（予約→実在へ移行）
+        // S16（電子請求書）は PR #695 で撤去し仕様書フォルダも削除したため、表に載せない（V107 の migration は適用済みで残す）
         // SPEC_BY_CONVERSATION.put("S17", "ai-feedback-learning"); // V108実装済み（予約→実在へ移行）
     }
 
@@ -73,7 +73,6 @@ class SpecDispatchConsistencyTest {
             "external-customer-bp-portal", List.of(104),
             "engineer-self-service-portal-v2", List.of(105),
             "accounting-payment-integration", List.of(106),
-            "jp-pint-digital-invoice", List.of(107),
             "ai-feedback-learning", List.of(108));
 
     /** S10の正式V84とは別に、R19-P1-01受理後のG2 follow-upはV102へ追加する。 */

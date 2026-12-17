@@ -1,5 +1,7 @@
 # 顧客課題→実装→効果 トレーサビリティ
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 | 顧客課題/現状 | 対応spec | 主に接続する既存資産 | 実装後の効果 | 効果確認指標 |
 |---|---|---|---|---|
 | 顧客ごとのDB分離かSaaS共有DBか未確定 | multi-company-tenant-isolation | BaseEntity/MyBatis/Security/全mapper | tenant境界を後付けせず、販売形態に合う分離 | cross-tenant漏洩0、移行差分0 |

@@ -1,5 +1,7 @@
 # NF01 ↔ NF09 退社ライフサイクル・外部アカウント権限取消し連携設計書 (Lifecycle Revocation Bridge Plan)
 
+> **読み方（2026-12-17。#697/#702）**: この文書は当時の計画・検討の記録であり、本文は書き換えていない。現在は、入社・退社は system の中の変更だけで行い外部のアカウント（外部 provider）とは接続しない（本番 `external-account.provider: none`）。退社の完了では外部アカウントを「手動確認待ち」（`REVOKE_MANUAL_PENDING`）として登録するだけで送信・再試行・警報を繰り返さず、担当者が手で止めた後に確認結果を記録する。退社しても data は削除せず、要員は `status` を `Bench` へ変えずに `t_engineer.resigned_at`（退社基準日、V224）で退社済みとなり、既定で要員一覧・検索・マッチング・KPI・離職リスク・通知・一括操作から外れる（管理者・人事は「退社済みを表示」で見られる）。紐付けの解除では記録を消さず履歴表 `t_engineer_account_link_history` へ移す。本文中の「Bench化」「紐付け削除」「失効要求を外部へ送信」等の記述は、現在の仕様ではない。
+
 ## 1. 目的と背景
 
 本設計書は、NF01（Engineer Lifecycle Workflow / 退社オフボーディング）と NF09（Enterprise Identity & External Account Reference / 外部アカウント管理）の間における、安全かつ厳格な権限取消し連携インターフェース仕様を定義する。

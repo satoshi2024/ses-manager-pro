@@ -99,18 +99,6 @@ class SchedulingDisabledDrainTest {
             "@Async用taskExecutor。周期実行は持たない。shutdown時はwaitForTasksToCompleteOnShutdown=true・最大30秒",
             "com.ses.service.ai.impl.CopilotBoundedHttpTransport:CloseableHttpAsyncClient.start",
             "HttpClient5のI/O reactor（@Lazy bean、Copilot送信時に初期化）。周期実行は持たない",
-            "com.ses.service.integrationhub.LoopbackTlsIntegrationHubWebhookTransportCandidate:CloseableHttpAsyncClient.start",
-            "NF05段階A候補のHttpClient5 I/O reactor。package-privateでBean未登録、testからのみ生成する。周期実行は持たず、close()で停止する",
-            "com.ses.service.integrationhub.HttpsIntegrationHubWebhookTransport:CloseableHttpAsyncClient.start",
-            "NF05のHTTPS有効時だけ生成するI/O reactor。周期実行はなくclose()で即時停止する",
-            "com.ses.service.integrationhub.IntegrationHubHttpsEndpointGuard:ThreadPoolExecutor.<init>",
-            "NF05のDNS解決を二thread・待機八件へ制限する。周期実行はなくclose()で中断し最大二秒待つ",
-            "com.ses.service.integrationhub.IntegrationHubHttpsEndpointGuard:Thread.<init>",
-            "DNS専用daemon thread。外部I/Oは要求起点だけで、schedulerの停止と独立にclose()で停止要求する",
-            "com.ses.service.integrationhub.IntegrationHubReplayTlsPreflight:ScheduledThreadPoolExecutor.<init>",
-            "replay総期限timerはadmission四件まで。取消し時に除去しcloseで停止する",
-            "com.ses.service.integrationhub.IntegrationHubReplayTlsPreflight:Thread.<init>",
-            "replay期限を守るdaemon一thread。closeで停止し最大二秒待つ",
             "com.ses.service.skillgap.AiLearningCandidateServiceImpl:CompletableFuture.supplyAsync",
             "request内のAI呼出をcommonPoolでtimeout付き実行する。timeout後もtaskは継続しうるがshutdown待ちは無い",
             "com.ses.privacy.production.retention.trust.KmsPrivacyTrustSource:Thread.<init>",
@@ -141,25 +129,10 @@ class SchedulingDisabledDrainTest {
             "com.ses.backup.quiesce.BackupQuiesceTicker:ScheduledExecutorService.shutdownNow",
             "停止。状態機械は静止応答の破棄で、heartbeat は STOPPED を書く前と anchor の破棄（業務の DataSource の後）で止める",
             "com.ses.backup.quiesce.BackupQuiesceTicker:ScheduledExecutorService.awaitTermination",
-            "停止の待ち（最長12秒。実行中の文は socket の timeout 10秒までに終わる）",
-            // FE-A04: 機能の開放の世代の poll（feature-enablement-console design §3.3）。@Scheduled を使わないため
-            // APP_SCHEDULING_ENABLED=false でも動く（scheduler を一括で止めた時に全ての開放単位が古さで閉じないため）。読むだけで書かない
-            "com.ses.featureenablement.state.FeatureEnablementSnapshotRefresher:Executors.newSingleThreadScheduledExecutor",
-            "世代の1行を refresh-interval（既定5秒）ごとに読み、変われば snapshot を読み直す専用の daemon thread。DB の源で "
-                    + "refresh-thread-enabled が true の時だけ作る（test profile は false）。DB へ書かない",
-            "com.ses.featureenablement.state.FeatureEnablementSnapshotRefresher:Thread.<init>",
-            "上の thread（feature-enablement-refresher）。daemon で JVM の終了を妨げない",
-            "com.ses.featureenablement.state.FeatureEnablementSnapshotRefresher:ScheduledExecutorService.scheduleWithFixedDelay",
-            "上の周期実行。poll の例外は捕まえて次の周期へ回す（周期が黙って止まらない）",
-            "com.ses.featureenablement.state.FeatureEnablementSnapshotRefresher:ScheduledExecutorService.shutdownNow",
-            "停止（lifecycle の stop。実行中の poll は読むだけ）");
+            "停止の待ち（最長12秒。実行中の文は socket の timeout 10秒までに終わる）");
 
     /** 起動時に一度だけ動くhook（{@code app.scheduling.enabled} の外。各自の条件で起動する）。 */
     private static final Map<String, String> STARTUP_HOOK_INVENTORY = inventory(
-            "com.ses.service.integrationhub.IntegrationHubOutboundStartupBarrier:ApplicationRunner",
-            "起動直後に隔離を一batch進める。例外はNF05内で捕捉しアプリ起動を妨げない",
-            "com.ses.service.integrationhub.IntegrationHubOutboundStartupBarrier:Lifecycle",
-            "web serverより前のphaseでOFF/ONを永続化し高水位を確定する。定期復旧は全体scheduler停止に従う",
             "com.ses.config.ContractDocumentBackfillRunner:ApplicationRunner",
             "app.upload.contract-backfill-enabled（未設定=有効）。契約PDFのmetadataを起動時にbackfillする（DB書込あり）",
             "com.ses.config.ContractDocumentDispatchBackfill:ApplicationRunner",
@@ -214,22 +187,7 @@ class SchedulingDisabledDrainTest {
             "prod profile だけ。NF07 の trust 文書の設定を検査する（DB 書込なし）",
             // ENT-AUTH-D2: login・第二要素の counter の 0 での登録
             "com.ses.service.security.AuthenticationMetrics:SmartInitializingSingleton",
-            "login と第二要素の counter を registry に 0 で登録する（memory だけ。DB・thread に触れない）",
-            // FE-A08: 機能の開放の起動時検査（総スイッチの原文・prod の源・運用値の上書き・旧い変数）
-            "com.ses.featureenablement.config.FeatureEnablementProductionValidator:SmartInitializingSingleton",
-            "環境変数・system property・SPRING_APPLICATION_JSON の名前と総スイッチの原文を読んで検査する（設定を読むだけ。DB に"
-                    + "触れない。違反は起動を中止。feature-enablement-console design §10）",
-            // FE-A04: 機能の開放の世代の poll の thread の起動と停止（SmartLifecycle。DB の源で refresh-thread-enabled の時だけ thread を作る）
-            "com.ses.featureenablement.state.FeatureEnablementSnapshotRefresher:Lifecycle",
-            "世代の poll の専用 thread を起動・停止する（読むだけ。DB 書込なし）",
-            // FE-A07: 起動時の評価（SmartLifecycle。web server より前。DB の源の時だけ動く）
-            "com.ses.featureenablement.evaluation.FeatureEnablementStartupEvaluator:Lifecycle",
-            "起動時に開いている開放単位を評価し、成り立たなければ自動閉鎖を書く（scheduler でなく起動の1回。"
-                    + "閉じる側の書込みだけで、書けなければ memory の書込み待ちで閉じる）",
-            // FE-D02: NF05 の起動の後の反映（SmartLifecycle。起動時の評価より前。DB の源の時だけ書く）
-            "com.ses.featureenablement.nf05.IntegrationHubBootDecisionRecorder:Lifecycle",
-            "起動の前の読取りの結果を開放状態に反映する（scheduler でなく起動の1回。再起動待ちの OPEN への遷移と閉じる側の書込み"
-                    + "だけで、書けなければ memory の書込み待ちで閉じる）");
+            "login と第二要素の counter を registry に 0 で登録する（memory だけ。DB・thread に触れない）");
 
     /** {@code @Async} method（taskExecutor上で実行。起点はrequestまたはscheduler）。 */
     private static final Map<String, String> ASYNC_INVENTORY = inventory(

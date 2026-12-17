@@ -65,20 +65,8 @@ class PrivacyHoldPathClassificationTest {
     }
 
     @Test
-    void D8は個人情報を含まないため経路として宣言せずnonceのpurgeはgateを通らない() throws IOException {
-        assertThat(Arrays.stream(PrivacyHoldPath.values()).map(Enum::name)).doesNotContain("D8");
-        String scheduler = Files.readString(Path.of("src/main/java", PrivacyHoldPath.D7.connectionPoint()));
-        String afterRecords = scheduler.substring(scheduler.indexOf("hold.close()"));
-        assertThat(afterRecords).as("nonce の purge は record の判定の後に hold と無関係に呼ぶ")
-                .contains("nonceReplayService.purgeExpired(now, batchSize)");
-    }
-
-    @Test
-    void 文書の経路は全ての文書種別を判定しD7はschedulerの全kindを判定する() {
+    void 文書の経路は全ての文書種別を判定する() {
         assertThat(PrivacyHoldPath.D1.dataElements()).hasSize(
                 com.ses.privacy.production.provider.DocumentFileProvider.DOCUMENT_TYPE_RULES.size());
-        assertThat(PrivacyHoldPath.D7.dataElements()).containsExactly("INTEGRATION_HUB_IDEMPOTENCY",
-                "INTEGRATION_HUB_DELIVERY", "INTEGRATION_HUB_INBOUND", "INTEGRATION_HUB_INBOUND_REPLAY",
-                "INTEGRATION_HUB_AUDIT", "INTEGRATION_HUB_EXTERNAL_AUDIT");
     }
 }

@@ -307,7 +307,7 @@ DISABLED（停止口。U-7）: 登録と heartbeat を続け、gate は閉じな
 | portal の logout（`/api/portal/auth/logout`） | 外部の顧客・BP | 503（U-8 の対象外。DB の session のため失効を遅らせない。§6.13） | WRITE と同じ |
 | 書込みを伴う既知の GET | OIDC の `/oauth2/authorization/**`・`/login/oauth2/code/**`、freee の `/integrations/freee/**` | 503 | 同上 |
 | file の download（`ApiAuditFilter` の download 判定） | | **U-10（決定済み）**: 503（download の監査を欠かさない） | 同上 |
-| 外部 API `/external-api/**`（NF05。go-live の時点では `NF05_INBOUND` は `CLOSED` で、企業の準備が揃った後に、管理者 1 名が画面「機能の開放」で開く（開く変更は次の再起動で反映。2026-11-22 の「初回リリースで ON」は機能の開放を system の中へ移した決定で置き換えた。`deploy-runbook.md` §1.7）。開放までは LB でも遮断） | | **U-6（決定済み）**: `ExternalApiErrorWriter` の 503（retryable・Retry-After）。監査行は書かず抑止の metric だけ。NF05 を開ける前に、企業が外部の相手へ知らせる（受理の手続は無い。`deploy-runbook.md` §8） | 同上（§6.10） |
+| 外部 API `/external-api/**`（NF05。PR #695 で撤去済み（2026-12-16）。この経路は今は無い） | | **U-6（決定済み）**: `ExternalApiErrorWriter` の 503（retryable・Retry-After）。監査行は書かず抑止の metric だけ。NF05 を開ける前に、企業が外部の相手へ知らせる（受理の手続は無い。`deploy-runbook.md` §8） | 同上（§6.10） |
 | bootstrap・break-glass の session の要求（`/logout` の POST を除く） | §5 の bootstrap 作業 | 503（毎回の監査を残せないため） | 同上 |
 | その他の GET・HEAD | 一覧・詳細・dashboard・通知の取得 | 継続。業務の接続は読取り専用。session の最終利用の更新は省き、idle は U-14 のとおり扱う（§6.4）。想定外の書込みは ERROR 1792 → 503。best-effort の監査は **U-9（決定済み）**: DB へ書かず WARN の application log | §6.4・§6.5 |
 | portal の GET・HEAD（`/portal/**`・`/api/portal/**`。portal の静的資源 `/portal/css`・`/portal/js`・`/portal/img` を含む。download を除く） | 検収・契約・請求・見積・注文請の参照、`/api/portal/auth/me` | **U-15（決定済み 2026-11-22）**: 継続。`PortalSessionFilter` の `PortalSessionServiceImpl.resolve` は `t_portal_session` へ書かず（touch も期限切れの失効も）、idle は U-14 と同じ規則で判定する（§6.4）。portal の download は U-10 のとおり 503 | §6.4 |
@@ -1053,3 +1053,8 @@ CI で取る行は、2026-11-22 の PR #128（head `9448aaf1`、run 44979797399�
 |---|---|---|
 | F-1 | prod 以外の profile で静止中に起動すると、`BACKUP_QUIESCE_STARTUP_WAIT` の直後に「backup の静止が解除されたため、起動を続けます」と出て待たずに起動する。§6.2・D-P3-3（prod 以外の UNARMED は書ける）による仕様どおりの挙動だが、静止は解除されておらず、log が事実と違う。BWQ-014 の「起動の待ち」は prod の profile でだけ確かめられる | `awaitStartupPermit` が permit を取る前に UNARMED かつ prod 以外かを見て、「prod 以外の profile では登録の前（UNARMED）でも書込みを許すため、backup の静止（要求の番号 N）の解除を待たずに起動を続けます（静止は解除されていません）」を出す。prod の文言は変えない。`BackupQuiesceResponderTest` |
 | F-2 | `BACKUP_QUIESCE_RESUMED` の log が保持の秒数・保留した非同期の処理・解除後の書込みだけで、§13.1 の拒否・待機・省略の件数を出さない | §13.1 の順で、拒否した要求（`rejected_requests` の全 kind）・待たせた定期実行（`deferred` の `scheduler`）・省いた書込み（`skipped_writes` の全 kind）の件数を足した。値は既存の counter の、要求を読んでからの増分（`BackupQuiesceMetrics.totals()`。新しい数え方は作らない）。`BackupQuiesceResponderTest` |
+
+## `APP_SCHEDULING_ENABLED` の既定（2026-12-17 利用者決定、#700・#705）
+
+- scheduler の有効化は 2026-12-17 に利用者が決定した。CloudFormation の `SchedulerEnabled` の既定は `true` で、通常運用（Steady）では `APP_SCHEDULING_ENABLED=true` が task definition に入る。初回起動（Bootstrap）は `false` のままで、`SchedulerEnabled=false` の明示が要る（既定の `true` のままでは作成・更新を拒み、app へも `false` を渡す）。DB を戻した直後の確認の間も `false` にする。
+- 有効にする順番と前提は変えない: `deploy-runbook.md` §5.5 → §4.7 の 1〜4（backup の書込み静止の instance の行の確認、定期 backup の再開、最初の ONLINE checkpoint が VALID）→ `APP_SCHEDULING_ENABLED=true` で再起動。scheduler を有効にすると、NF10 の定期レポート以外の定期の処理も一緒に動く。

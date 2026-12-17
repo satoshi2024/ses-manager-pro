@@ -95,8 +95,6 @@ class BackupWriteGateMockMvcTest extends com.ses.portal.PortalTestSupport {
     private MeterRegistry registry;
     @Autowired
     private PersistentSessionService persistentSessionService;
-    @Autowired
-    private com.ses.config.integrationhub.IntegrationHubExternalApiProperties externalApiProperties;
 
     private final ObjectMapper json = new ObjectMapper();
 
@@ -259,41 +257,6 @@ class BackupWriteGateMockMvcTest extends com.ses.portal.PortalTestSupport {
     }
 
     @Test
-    void 静止中の外部APIはExternalApiErrorWriterの503で監査行を書かず抑止のmetricを数える() throws Exception {
-        // NF05 の公開 API を開けた状態（OFF の間は平時と同じ 404。下の試験）
-        Boolean previous = externalApiProperties.getPublicApi().getEnabled();
-        externalApiProperties.getPublicApi().setEnabled(true);
-        try {
-            externalApiQuiescedAsOpened();
-        } finally {
-            externalApiProperties.getPublicApi().setEnabled(previous);
-        }
-    }
-
-    @Test
-    void NF05の公開APIがOFFなら静止中も平時と同じ404で抑止はPUBLIC_API_DISABLEDに数える() throws Exception {
-        // 2b review P3-2: §6.4「OFF の機能は静止中も 404」。公開 API の有無と backup の実行を応答から区別させない
-        assertThat(externalApiProperties.getPublicApi().getEnabled()).as("試験の設定は OFF").isNotEqualTo(Boolean.TRUE);
-        closeGate();
-        double disabled = counter("integration_hub_external_api_audit_suppressed_total", "reason", "PUBLIC_API_DISABLED");
-        double quiesced = counter("integration_hub_external_api_audit_suppressed_total", "reason", "BACKUP_QUIESCED");
-        double external = counter(BackupQuiesceMetrics.REJECTED, "kind", "external");
-
-        MvcResult result = mockMvc.perform(get("/external-api/v1/projects"))
-                .andExpect(status().isNotFound())
-                .andExpect(header().doesNotExist("Retry-After"))
-                .andReturn();
-
-        assertThat(json.readTree(result.getResponse().getContentAsString()).get("code").asText())
-                .isEqualTo("RESOURCE_NOT_FOUND");
-        assertThat(counter("integration_hub_external_api_audit_suppressed_total", "reason", "PUBLIC_API_DISABLED"))
-                .isEqualTo(disabled + 1);
-        assertThat(counter("integration_hub_external_api_audit_suppressed_total", "reason", "BACKUP_QUIESCED"))
-                .isEqualTo(quiesced);
-        assertThat(counter(BackupQuiesceMetrics.REJECTED, "kind", "external")).isEqualTo(external);
-    }
-
-    @Test
     @WithMockUser(roles = "管理者")
     void 静止中のAPIのcontrollerの中の拒否もkindごとに数え読取り専用の拒否はserver側もclient側も数えてWARNを間引く()
             throws Exception {
@@ -375,35 +338,6 @@ class BackupWriteGateMockMvcTest extends com.ses.portal.PortalTestSupport {
         persistentSessionService.register(login, token);
         SecurityContextHolder.clearContext();
         return session;
-    }
-
-    private void externalApiQuiescedAsOpened() throws Exception {
-        closeGate();
-        Integer audits = jdbc.queryForObject("SELECT COUNT(*) FROM t_external_api_audit", Integer.class);
-        double suppressed = counter("integration_hub_external_api_audit_suppressed_total", "reason", "BACKUP_QUIESCED");
-
-        MvcResult result = mockMvc.perform(get("/external-api/v1/projects"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(header().exists("Retry-After"))
-                .andReturn();
-
-        JsonNode body = json.readTree(result.getResponse().getContentAsString());
-        assertThat(body.get("code").asText()).isEqualTo("BACKUP_QUIESCED");
-        assertThat(body.get("retryable").asBoolean()).isTrue();
-        assertThat(body.get("correlationId").asText()).isEqualTo(result.getResponse().getHeader("X-Correlation-ID"))
-                .hasSizeGreaterThanOrEqualTo(16);
-        assertThat(body.has("data")).isFalse();
-        // openapi-candidate.yaml の BackupQuiesced の応答と BackupQuiescedError の項目（RB-FIRST-RELEASE review P3-5）
-        assertThat(result.getResponse().getHeader(BackupQuiesceRejections.ERROR_CODE_HEADER))
-                .isEqualTo(BackupQuiesceRejections.ERROR_CODE);
-        assertThat(Integer.parseInt(result.getResponse().getHeader(BackupQuiesceRejections.RETRY_AFTER_HEADER)))
-                .isBetween(BackupQuiesceRejections.RETRY_AFTER_MIN_SECONDS, BackupQuiesceRejections.RETRY_AFTER_MAX_SECONDS);
-        List<String> fields = new java.util.ArrayList<>();
-        body.fieldNames().forEachRemaining(fields::add);
-        assertThat(fields).containsExactlyInAnyOrder("code", "message", "correlationId", "retryable");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_external_api_audit", Integer.class)).isEqualTo(audits);
-        assertThat(counter("integration_hub_external_api_audit_suppressed_total", "reason", "BACKUP_QUIESCED"))
-                .isEqualTo(suppressed + 1);
     }
 
     @Test

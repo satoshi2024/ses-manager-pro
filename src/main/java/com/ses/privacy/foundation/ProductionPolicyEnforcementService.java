@@ -43,6 +43,7 @@ final class ProductionPolicyEnforcementService implements PolicyEnforcementPort 
     private final RevocationStatusProvider revocations;
     private final ProductionEnvironmentGuard environmentGuard;
     private final Clock clock;
+    private final BooleanSupplier twoPersonRuleEnabled;
 
     ProductionPolicyEnforcementService(BooleanSupplier sourceEnabled,
                                        ProductionPolicyCatalogPort catalog,
@@ -51,6 +52,17 @@ final class ProductionPolicyEnforcementService implements PolicyEnforcementPort 
                                        RevocationStatusProvider revocations,
                                        ProductionEnvironmentGuard environmentGuard,
                                        Clock clock) {
+        this(sourceEnabled, catalog, source, trustRegistry, revocations, environmentGuard, clock, () -> true);
+    }
+
+    ProductionPolicyEnforcementService(BooleanSupplier sourceEnabled,
+                                       ProductionPolicyCatalogPort catalog,
+                                       CurrentPolicySource source,
+                                       ProductionPolicyTrustRegistry trustRegistry,
+                                       RevocationStatusProvider revocations,
+                                       ProductionEnvironmentGuard environmentGuard,
+                                       Clock clock,
+                                       BooleanSupplier twoPersonRuleEnabled) {
         this.sourceEnabled = Objects.requireNonNull(sourceEnabled, "sourceEnabled must not be null");
         this.catalog = Objects.requireNonNull(catalog, "catalog must not be null");
         this.source = Objects.requireNonNull(source, "source must not be null");
@@ -58,6 +70,7 @@ final class ProductionPolicyEnforcementService implements PolicyEnforcementPort 
         this.revocations = Objects.requireNonNull(revocations, "revocations must not be null");
         this.environmentGuard = Objects.requireNonNull(environmentGuard, "environmentGuard must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.twoPersonRuleEnabled = twoPersonRuleEnabled == null ? () -> true : twoPersonRuleEnabled;
     }
 
     @Override
@@ -170,7 +183,7 @@ final class ProductionPolicyEnforcementService implements PolicyEnforcementPort 
                 return fail(PolicyFailureReason.UNKNOWN_TRUST_ANCHOR);
             }
             ProductionApprovalEnvelopeVerifier verifier =
-                    new ProductionApprovalEnvelopeVerifier(anchors, revocations, environmentGuard, clock);
+                    new ProductionApprovalEnvelopeVerifier(anchors, revocations, environmentGuard, clock, twoPersonRuleEnabled);
             PolicyLookupResult lookup = new PolicyLookupResult(PolicyLookupResult.LookupStatus.CURRENT_CANDIDATE,
                     envelope, snapshot.revision(), snapshot.digest());
             VerifiedPolicyMetadata verified = verifier.verifyCurrentForEnforcement(key.tenantId(), lookup,
