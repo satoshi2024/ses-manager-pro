@@ -14,7 +14,7 @@
 |:---|:---|:---|:---|:---|
 | 1 | `USER_DEACTIVATION` | ログインアカウント無効化 | 自動実行 | 案件完了時に `sys_user.status = 0` に自動更新。アカウント未連携の場合は対象なし（自動PASS）。 |
 | 2 | `SESSION_REVOCATION` | 全セッション強制失効 | 自動実行 | `PersistentSessionService` による内部セッションの即時破棄（Fail-Closed）。ポータルセッションは10の紐付け済みユーザーだけを対象にする。 |
-| 3 | `PORTAL_UNLINK` | 要員ポータル連携解除 | 自動実行 | `EngineerAccountLinkService.unlinkByEngineerId` による連携解除。ポータル連携なしの場合は対象なし（自動PASS）。 |
+| 3 | `PORTAL_UNLINK` | 要員ポータル連携解除 | 自動実行 | `EngineerAccountLinkService.unlinkByEngineerId` による連携解除。解除した紐付けは履歴表 `t_engineer_account_link_history`（V224）へ移して記録を残し、復職で再び紐付けられる。ポータル連携なしの場合は対象なし（自動PASS）。 |
 | 4 | `SALES_RELEASE` | 担当営業割当の解除 | 自動実行 | `EngineerSales` の全アクティブ割当の `released_at` に基準日を設定。割当なしの場合は対象なし（自動PASS）。 |
 | 5 | `ORG_ASSIGNMENT_CLOSE` | 組織所属の終了 | 自動実行 | `OrganizationService.closeAssignmentsForUser` による組織配属終了。 |
 | 6 | `ASSET_RETURN` | 貸与資産の返却 | 手動タスク | `RESIGN_ASSET_RETURN` タスクが `COMPLETED` または承認済み `WAIVED`。タスク未定義の場合はゲートFAIL。 |
@@ -160,6 +160,8 @@ NF01（prod では画面「機能の開放」`/feature-enablement` の開放単�
 
 ## 6. 外部アカウント失効要求のoutbox（W3-11 / Q-6）
 
+> **読み方（2026-12-17。#697）**: 入社・退社は system の中の変更だけで行い、外部のアカウント（外部 provider）とは接続しない（利用者決定）。本番は `external-account.provider: none` のままとし、退社の完了では外部アカウントを「手動確認待ち」（`REVOKE_MANUAL_PENDING`）として登録するだけで、dispatcher・確認pollは送信を試みず、失敗・再試行・警報を繰り返さない。担当者が外部のサービスで手で止めた後、外部アカウント画面（`asset/accounts.html`）または `POST /api/external-accounts/{id}/confirm-revoke` で確認結果を記録する。下の送信・再試行の記述は、providerを接続する構成にした場合の仕組みの記録として読む。退社しても data は削除せず、要員は `status` を変えずに退社済み（`t_engineer.resigned_at` に退社完了日。V224）となり、既定で要員一覧・検索・マッチング・KPI・離職リスク・通知・一括操作から外れる。管理者・人事は要員一覧の「退社済みを表示」で退社済みの要員と過去の記録を見られる。復職・入社の完了で `resigned_at` はNULLへ戻る。
+
 - 対象は案件tenant内の要員に紐付く全法人の未失効アカウント。所有法人が分かる行は要求登録可能として退社ゲートを通す。法人がNULLまたはEXCEPTION_HOLDの行は登録不能として止め、保留を自動解除しない。資産返却とライセンス解放の条件は残る。資産・ライセンスの承認済み免除があっても、所有法人不明・例外保留の外部アカウントは完了を止める。
 - 完了transactionはengineer行を先にロックし、各account行をID順にロックして要求と履歴を登録する。同じcommitに案件完了が入り、provider I/Oはcommit後だけ行う。定期回収はNF01スイッチとShedLockで制御する。
 - 状態は REVOKE_REQUESTED → REVOKE_SENDING → REVOKE_SENT。明確な不受理はREVOKE_SEND_FAILEDとして指数的に再試行し、待機上限は1440分。通信結果不明・ACK前停止では、providerに同じkeyの冪等再送保証が無ければUNKNOWN / REVOKE_SEND_UNKNOWNとし、無条件に再送しない。未送信の3状態は確認pollの対象外。
@@ -221,7 +223,7 @@ NF01細粒度epoch計画 §3.4「completeCase」・§4.2・§7.5。本節は実�
   1. discovery: lockを取らない通常読取で、案件の状態・操作者の権限・阻害タスク・退社ゲートを確かめる。完了できない要求はlockを取らずに400等で返す。続けて完了処理が書く行を列挙する（`LifecycleCompletionLockPlanner`）。
   2. lock: 3 S{操作者}・X{連携ユーザー}（ID昇順）→ 4 X{案件} → 5 X{全タスク} → 7 X{要員} → 8 X{連携ユーザーの所属行と、連携ユーザーを上長とする他人の所属行} → 9 X{紐付け} → 10 X{現任の担当営業} → 14 X{未失効の外部アカウント（全法人）} を `LifecycleLockExecutor` で1回だけ取る。
   3. lock後: 同じ照会で依存先を列挙し直し、違えば途中でlockを足さず `409 error.common.optimisticLock` で全体をrollbackする。前提（状態・権限・阻害タスク・ゲート）もlock後の現在値で判定し直す。
-  4. 書込み: 取得済みの行（停止 → 所属の終了・上長解除 → 紐付け解除 → 担当営業の解除 → 外部アカウントの失効要求登録 → 要員のBench化 → 案件COMPLETED）と葉（event、内部session・ポータルsessionの失効、commit後の通知と失効要求の送信）だけ。
+  4. 書込み: 取得済みの行（停止 → 所属の終了・上長解除 → 紐付け解除 → 担当営業の解除 → 外部アカウントの失効要求登録（providerがnoneの時は手動確認待ちとして登録するだけ） → 要員の退社済み化（`resigned_at` に完了日。statusは変えない） → 案件COMPLETED）と葉（event、内部session・ポータルsessionの失効、commit後の通知と失効要求の送信）だけ。
 - **epoch**: 連携ユーザーの停止は status 列が変わった時だけactor epochを1進める（所属の終了による増分とは同じtransactionで1回にまとまる）。要員のengineer epochは所属の終了・紐付け解除・担当営業の解除が進め、合わせて1回になる。操作者のepochは変えない。
 - **操作者自身に連携された要員**の退社案件は `400 error.lifecycle.selfResignationCompletion` で拒否する（操作の途中で自分のアカウントを停止しないため。別の管理者またはHRが完了する）。権限不足ではなく業務規則の拒否のため400とし、画面に案内文言を出す（403は画面の共通処理が固定文言へ置き換える）。従来は完了でき操作者自身のアカウントが停止されていたため、リリースノートに挙動の変化として記載する。
 - **409が返る場面（運用）**: 完了の確認から実行までの間に、対象要員の紐付け解除・要員削除・所属の登録/異動、担当営業の割当、外部アカウントの登録が確定した場合。画面を再読み込みして退社ゲートを確認し直し、再度「完了確定」を押す。自動再試行はしない（計画 §9 RR-9）。

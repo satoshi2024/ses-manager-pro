@@ -1,5 +1,7 @@
 # gate evidence validation（開発側のhard-stop検証）
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
 ## 目的と境界
 
 これは承認、法的判断、Review verdictを生成する文書ではない。`DEV_0_D0` と `FULL_FEATURE_PRODUCTION` を分離し、development-only authorizationの範囲だけを検証可能にし、Full Feature/Productionの証跡欠落時はF1以降を停止するための開発側validatorである。

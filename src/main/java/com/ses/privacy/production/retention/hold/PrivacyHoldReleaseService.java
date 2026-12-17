@@ -40,14 +40,17 @@ import java.util.regex.Pattern;
 
 /**
  * NF07 hold の解除（NF07-REL、production-bridge-phased-plan.md §4、sf-w2-protocol.md §11.1）。発行者と承認者の2つの署名付き claim
- * を要する（業務の中の二人の確認。機能の開閉とは別で、緩めない）。
+ * を要する。既定では要求者・発行者・承認者が同じ主体でもよく、1つの anchor（ISSUER と APPROVER の両方の役割）で
+ * 署名できる（1名で運用。2026-12-17 の利用者決定）。設定 {@code privacy.two-person-rule.enabled=true} の間だけ
+ * 別々の主体・authority・鍵と開始者との分離を求める。署名・有効期間・tenant・失効状態・束縛の検証は設定に関係なく残る。
  *
  * <p>開放の gate（{@link #isOpen()}）: 次の全てが揃うまで、解除の入口は存在しない URL と同じ 404 を返す（理由は報告参照）。
  * <ul>
  *   <li>verifier がある（{@code ProductionPrivacyComponents.holdReleaseVerifier} は prod profile でしか生成できない）。</li>
  *   <li>解除 authority の trust anchor が1件以上登録されている（trust 文書（AWS KMS の adapter
  *       {@code KmsPrivacyTrustSource}）を設定するまでは registry が空）。</li>
- *   <li>発行者と承認者の組（authority・主体・鍵を共有しない）の両方が、verifier と同じ clock の時刻に有効期間内で、授権 tenant
+ *   <li>発行者と承認者の組（二人の確認を求める設定では authority・主体・鍵を共有しない組。求めない設定では両方の役割を
+ *       持つ anchor 1件）の両方が、verifier と同じ clock の時刻に有効期間内で、授権 tenant
  *       （{@code OIDC_TENANT_ID}、未設定なら {@code default}）を範囲に含み、失効 provider が ACTIVE と答える
  *       （{@code HoldReleaseVerifier#trustReady(String)}。trust 文書を設定するまでは失効 provider が常に UNKNOWN のため開かない。
  *       REL review P3-9、RB-NF07-REG delta review P3-1）。</li>
@@ -102,7 +105,7 @@ public class PrivacyHoldReleaseService {
     private final Clock clock;
     private final Supplier<PrivacyHoldService.Actor> actorSource;
 
-    /** 二人の確認の冷却（ENT-AUTH-F1 裁定9）。単体の生成（試験等）では未配線で、判定しない。 */
+    /** 冷却（ENT-AUTH-F1 裁定9。二人の確認とは別で、設定に関係なく残る）。単体の生成（試験等）では未配線で、判定しない。 */
     private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)

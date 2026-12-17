@@ -118,8 +118,19 @@ final class PurePolicyVerificationKernel {
     }
 
     // --- Policy-only 専用ヘルパー ---
+    /** 合成層（case を伴う検証）向け: 申請者と承認者の分離を常に求める。 */
     static void verifyPolicySoD(ApprovalEnvelopeMetadata metadata) throws PolicySecurityException {
-        if (metadata.requesterId().equals(metadata.approverId())) {
+        verifyPolicySoD(metadata, true);
+    }
+
+    /**
+     * policy envelope の申請者と承認者の分離。{@code twoPersonRuleEnabled} が false（既定。
+     * {@code privacy.two-person-rule.enabled}。2026-12-17 の利用者決定）なら同じ人を許し、判定しない。
+     * true なら従来どおり別人が必要（{@code SOD_VIOLATION}）。
+     */
+    static void verifyPolicySoD(ApprovalEnvelopeMetadata metadata, boolean twoPersonRuleEnabled)
+            throws PolicySecurityException {
+        if (twoPersonRuleEnabled && metadata.requesterId().equals(metadata.approverId())) {
             throw new PolicySecurityException(PolicyFailureReason.SOD_VIOLATION, "職務分離違反: 申請者と承認者は異なる必要があります");
         }
     }
@@ -148,6 +159,19 @@ final class PurePolicyVerificationKernel {
                                               TrustedAuthority policyAuthority, TrustedAuthority caseAuthority,
                                               String currentTenant, String actualTargetVersion, String actualTargetHash,
                                               String expectedAction, String expectedProvider, Instant now) throws SecurityException {
+        return verifyCaseAndPolicyBindings(policy, approval, policyAuthority, caseAuthority, currentTenant,
+                actualTargetVersion, actualTargetHash, expectedAction, expectedProvider, now, true);
+    }
+
+    /**
+     * {@code policyTwoPersonRuleEnabled} は policy envelope 側の申請者と承認者の分離だけに効く。
+     * case（本人請求等）の申請者と承認者の分離は設定に関係なく常に求める（DSAR の二人の確認は変えない）。
+     */
+    static Instant verifyCaseAndPolicyBindings(PolicyApprovalEnvelope policy, CaseApprovalEnvelope approval,
+                                              TrustedAuthority policyAuthority, TrustedAuthority caseAuthority,
+                                              String currentTenant, String actualTargetVersion, String actualTargetHash,
+                                              String expectedAction, String expectedProvider, Instant now,
+                                              boolean policyTwoPersonRuleEnabled) throws SecurityException {
         String policyDigest = ApprovalEnvelopeCanonicalizer.digest(ApprovalEnvelopeCanonicalizer.canonicalBytes(policy));
         requireEqual(policyDigest, approval.policyDigest(), "caseがこのpolicy revisionに紐付いていません");
         requireEqual(policy.metadata().tenantId(), approval.metadata().tenantId(), "tenantが一致しません");
@@ -163,7 +187,8 @@ final class PurePolicyVerificationKernel {
                 || approval.identityVerifiedAt().isBefore(approval.metadata().effectiveAt())) {
             deny("本人確認時刻がcaseの有効期間外です");
         }
-        if (policy.metadata().requesterId().equals(policy.metadata().approverId())
+        if ((policyTwoPersonRuleEnabled
+                && policy.metadata().requesterId().equals(policy.metadata().approverId()))
                 || approval.metadata().requesterId().equals(approval.metadata().approverId())) {
             deny("職務分離条件に違反しています");
         }

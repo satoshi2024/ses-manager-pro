@@ -1,5 +1,7 @@
 # 受入後機能候補 — 対応表・決定台帳
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 ## 2026-10-01 Production Readiness 再判定（最新追記）
 
 **総合NO-GO。** 下記の2026-08/09の承認・COMPLETE・Gate記録は当時のscope/Headの履歴として保持し、

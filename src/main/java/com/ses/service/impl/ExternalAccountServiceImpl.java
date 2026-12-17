@@ -223,7 +223,7 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
         return externalAccountReferenceMapper.selectList(new LambdaQueryWrapper<ExternalAccountReference>()
                 .eq(ExternalAccountReference::getTenantId, tenant)
                 .in(ExternalAccountReference::getExternalSyncStatus, List.of("REVOKE_REQUESTED", "REVOKE_SENDING",
-                        "REVOKE_SEND_FAILED", "REVOKE_SEND_UNKNOWN", "REVOKE_SENT"))
+                        "REVOKE_SEND_FAILED", "REVOKE_SEND_UNKNOWN", "REVOKE_SENT", "REVOKE_MANUAL_PENDING"))
                 .ne(ExternalAccountReference::getStatus, "REVOKED")
                 .orderByAsc(ExternalAccountReference::getId).last("LIMIT 100"));
     }
@@ -231,6 +231,8 @@ public class ExternalAccountServiceImpl implements ExternalAccountService {
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED, rollbackFor = Exception.class)
     public int processPendingRevokePollJob() {
+        // providerがnone（外部アカウントに接続しない。#697）では確認pollも外部へ問い合わせない。
+        if (providerClient.manualConfirmationOnly()) return 0;
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         LocalDateTime now = com.ses.service.ExternalAccountRevocationStates.seconds(LocalDateTime.now());
         List<ExternalAccountReference> pendingList = externalAccountReferenceMapper.selectPendingForTenant(tenantId, now);

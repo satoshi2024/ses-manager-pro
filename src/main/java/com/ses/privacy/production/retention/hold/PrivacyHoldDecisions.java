@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * hold 開始の設定の前提と、解除の判定規則（production-bridge-phased-plan.md §3.4.4 の1・§5.2）。状態を持たず、呼出しごとに評価する。
@@ -25,6 +26,8 @@ public class PrivacyHoldDecisions {
     private final PrivacyHoldProperties holdProperties;
     private final PrivacyClockProperties clockProperties;
     private final boolean starterSeparationEnforced;
+    /** 二人の確認を求めるか（{@code privacy.two-person-rule.enabled}。既定 false は1名で解除できる）。 */
+    private final BooleanSupplier twoPersonRuleEnabled;
 
     /** 開始者との分離を固定する生成（既定は厳しい側。緩める設定を使う dev・test は false を明示する）。 */
     public PrivacyHoldDecisions(PrivacyHoldProperties holdProperties, PrivacyClockProperties clockProperties) {
@@ -32,14 +35,33 @@ public class PrivacyHoldDecisions {
     }
 
     /**
-     * @param starterSeparationEnforced 開始者との分離を、設定に依らず常に求めるか（prod は true。業務の中の人の分離なので、配備の設定で緩め
-     *                                  られない。ENT-FE-C3b の P2-5）
+     * @param starterSeparationEnforced 開始者との分離を、解除の承認者規則の設定に依らず常に求めるか（prod は true。
+     *                                  二人の確認を求める間は配備の設定で緩められない。ENT-FE-C3b の P2-5）
      */
     public PrivacyHoldDecisions(PrivacyHoldProperties holdProperties, PrivacyClockProperties clockProperties,
                                 boolean starterSeparationEnforced) {
+        this(holdProperties, clockProperties, starterSeparationEnforced, () -> true);
+    }
+
+    /**
+     * @param twoPersonRuleEnabled 二人の確認を求めるか（{@code privacy.two-person-rule.enabled}。false なら
+     *                             要求者・発行者・承認者が同じ主体でもよく、開始者との分離も求めない。
+     *                             2026-12-17 の利用者決定。判定できなければ厳しい側＝求める）
+     */
+    public PrivacyHoldDecisions(PrivacyHoldProperties holdProperties, PrivacyClockProperties clockProperties,
+                                boolean starterSeparationEnforced, BooleanSupplier twoPersonRuleEnabled) {
         this.holdProperties = holdProperties;
         this.clockProperties = clockProperties;
         this.starterSeparationEnforced = starterSeparationEnforced;
+        this.twoPersonRuleEnabled = twoPersonRuleEnabled == null ? () -> true : twoPersonRuleEnabled;
+    }
+
+    private boolean twoPersonRuleEnabled() {
+        try {
+            return twoPersonRuleEnabled.getAsBoolean();
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     /** 現在の前提の評価。 */
@@ -58,19 +80,23 @@ public class PrivacyHoldDecisions {
 
     /**
      * 解除 proof の判定規則（解除の承認者規則と時計の許容ずれ）。呼出しごとに設定から作る。設定が無い・解釈できない場合は最も厳しい側
-     * （開始者と分離、開始者が不明なら拒否、許容ずれ 0）。prod では開始者との分離を常に求め、緩める設定を使わない。
+     * （開始者と分離、開始者が不明なら拒否、許容ずれ 0）。二人の確認を求める間、prod では開始者との分離を常に求め、
+     * 緩める設定を使わない。二人の確認を求めない設定（既定）では開始者との分離も求めない。
      */
     public com.ses.privacy.foundation.HoldReleaseRules releaseRules() {
         PrivacyHoldProperties.Release release = holdProperties == null ? null : holdProperties.getRelease();
-        boolean separation = starterSeparationEnforced || release == null || release.starterSeparationRequired();
+        boolean twoPerson = twoPersonRuleEnabled();
+        boolean separation = twoPerson
+                && (starterSeparationEnforced || release == null || release.starterSeparationRequired());
         boolean rejectUnknown = release == null || release.rejectUnknownStarter();
-        return new com.ses.privacy.foundation.HoldReleaseRules(separation, rejectUnknown, maxSkew());
+        return new com.ses.privacy.foundation.HoldReleaseRules(separation, rejectUnknown, maxSkew(), twoPerson);
     }
 
-    /** 開始者との分離を緩める設定が有り、使わずに固定しているか（prod の起動の警告）。 */
+    /** 開始者との分離を緩める設定が有り、使わずに固定しているか（prod の起動の警告。二人の確認を求める間だけ）。 */
     boolean starterSeparationSettingIgnored() {
         PrivacyHoldProperties.Release release = holdProperties == null ? null : holdProperties.getRelease();
-        return starterSeparationEnforced && release != null && !release.starterSeparationRequired();
+        return twoPersonRuleEnabled() && starterSeparationEnforced && release != null
+                && !release.starterSeparationRequired();
     }
 
     /** 開始者が不明の hold の解除を認める設定か（起動の警告と、保持・保全を開く確認画面に出す）。 */

@@ -163,3 +163,8 @@ register時は既存registrationを再利用し、`updatefound`/`waiting`を一�
 ## 11. Test evidence design
 
 通常UI harnessとSW/cache security runを分離する。各runはbuild SHA、Base SHA、actor、browser/version、390×844または指定viewport、network profile、trace/video/screenshot/HAR、console/page error、DB before/afterを保存する。Cache security runではSWを有効化し、Cache Storageの全entry URLと禁止route件数を出力する。
+
+## 12. 現在の状態（2026-12-17 利用者決定、#699・#704）
+
+- スマートフォン向け画面（PWA shell）は公開してよい。`NF04` は機能スイッチ `FEATURE_NF04_ENABLED`（既定 `true`）で開閉し、既定は開である。画面「機能の開放」で開く手順は無い（撤去済み）。
+- 実機の受入れは利用者の結合試験で行う。手順は `integration-test-guide.md`、確認項目は `real-device-browser-acceptance-template.md`（S-01〜S-19、`NF04` が開の前提）、結果の記録先は `review-ledger.md` §7 である。実機受入れが未取得であることは、公開を止める条件ではない。

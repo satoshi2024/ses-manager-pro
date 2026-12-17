@@ -1,5 +1,7 @@
 # NF-10 scheduler claim fence 修正計画
 
+> **読み方（2026-12-17。#700・#705）**: 本書は当時の計画・対応の記録であり、本文は変えていない。scheduler の有効化は 2026-12-17 に利用者が決定した（通常運用（Steady）で `APP_SCHEDULING_ENABLED=true`、CloudFormation の `SchedulerEnabled` の既定は `true`、初回起動（Bootstrap）は `false` のまま）。§10・§11・§14・§15 の未決の運用の値のうち、既定で動くものと決めないと動かないものの確認結果は §16 にある。`NF10` が ON で scheduler が OFF の起動では WARN `NF10_SCHEDULER_DISABLED` が 1 行出る。
+
 状態: **実装済・`821076c0` の対象限定fast 292/0/0/0・対象限定MySQL 41/0/0/0・browser 1/0/0/0（PowerShell環境）通過・統合候補 `328c2d8b` へ取込済・統合候補 `8000d94e` のCI 7 job通過。** COMPLETE/PASSではない（§10のSRE/DBA承認、§11のOwner判断が未了）。対象は `m_report_schedule` のscheduler claim所有権競合とclaim時刻の正確性に限定する。NF-10全体の再承認、production/運用gateの承認、remote/release承認を意味しない。
 
 - 当初Planの基準Head: `9bac40c9624e7d964bcf6e18f480b3457662206e`（§1〜§8は当時の記述を保持し、変更点は各節の「改訂」注記と§9以降に記す）。
@@ -497,3 +499,20 @@ P2-2を見送る理由: (1) lease列はnext/retryと同じtenant timezoneのLoca
 | P3-7 timezone変更と数え方の関係 | 文書 | §11のP2-3の行と§14.2に記した |
 
 - 追加・更新test: `ManagementReportSchedulerTest`（引き継ぎ停止の結果不明は読み直してこの試行の停止だけ通知、読み直し時点でlease期限を過ぎていれば判定しない、他workerの停止を自分の停止と数えない、停止のmessage、tenant隔離のERRORの `detail` とmessage非出力）、`ReportScheduleClaimFenceMySqlTest`（停止行の `last_error_message`）。fastには `MessageBundleConsistencyTest` を加える（bundleに1 keyを追加したため）。
+
+## 16. 未決の運用の値の確認（2026-12-17、#700）
+
+scheduler の有効化の決定（2026-12-17）にあたり、§10・§11・§14・§15 の未決の運用の値を確かめた。**決めないと scheduler が動かないものは無い。** 既定の値で動くものは次のとおりで、未決のまま残るものは運用の監視・連絡の取り決めである（決めるまでは、失敗は log と metric でだけ見え、通知は届かない）。
+
+| 値 | 扱い |
+|---|---|
+| 連続失敗の上限「12 回」（初回実行を含む。引き継ぎも 1 回と数える） | 既定で動く（`ReportScheduleMapper.MAX_CONSECUTIVE_FAILURES`。§14.2）。上限で自動停止し、ERROR と metric `RETRY_EXHAUSTED_DISABLED` が出る |
+| lease 30 分・延長なし | 既定で動く（§14.2・§14.4。重複は run_key・delivery dedupe で収束） |
+| 時計の差の WARN の閾値 5 秒 | コード既定で動く（`management-report.clock-skew-warn-seconds`。許容値の決定ではない。§11 P2-2） |
+| legacy lease の drain 確認時刻 | 既定（空 = 未確認）で fail-closed に動く。旧版の lease が残る環境でだけ、確認時刻の設定が要る（§14.1） |
+| 配布の相手 | schedule の設定（recipient preview）で決まる。scheduler の有効化に先立つ一括の決定は要らない。確定版を誰へ配るかは schedule ごとに業務が決める |
+| alert rule の閾値・評価窓・重要度・通知先（§10.6） | **未決のまま**（SRE / Report Owner）。決めるまで alert は無く、ERROR log と metric の確認が運用になる |
+| `RETRY_EXHAUSTED_DISABLED` の連絡先と対応 | **未決のまま**（Report Owner）。自動停止した schedule は管理者の有効化で再開できる（§14.2） |
+| NTP の前提と許容する時刻差（§11 P2-2） | **未決のまま**（SRE）。差は gauge と WARN で見える |
+| tenant timezone を変える時の手順（§11 P2-3） | **未決のまま**（Report Owner）。変えた場合の挙動は §11 のとおりで保証しない |
+| 生成・配布の所要時間の見込み（30 分 lease との関係） | **未取得のまま**（Report Owner）。正常な実行が 30 分を超えるなら lease 延長の要否を見直す（§14.2） |

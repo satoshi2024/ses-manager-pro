@@ -72,6 +72,8 @@ class ScopeSourceWriterFenceTest {
             OWNERSHIP_REPAIR_SERVICE_IMPL, "EngineerAccountLinkMapper#assignTenantForRepair", 1,
             ENGINEER_ACCOUNT_LINK_SERVICE_IMPL, "EngineerAccountLinkMapper#insert", 1,
             ENGINEER_ACCOUNT_LINK_SERVICE_IMPL, "EngineerAccountLinkMapper#deleteByIdForTenant", 1,
+            // #697: 解除した紐付けは履歴表へ移してから外す（同じlock下・同じtransaction）。
+            ENGINEER_ACCOUNT_LINK_SERVICE_IMPL, "EngineerAccountLinkMapper#insertHistoryByIdForTenant", 1,
             // 会計履歴（rank 11）は呼出元の要員行X lock配下で書く。
             ENGINEER_SERVICE_IMPL, "EngineerAccountingHistoryMapper#updateById", 1,
             ENGINEER_SERVICE_IMPL, "EngineerAccountingHistoryMapper#closeCurrent", 1,
@@ -81,9 +83,10 @@ class ScopeSourceWriterFenceTest {
             "com/ses/service/impl/CandidateServiceImpl.java", "EngineerMapper#updateByIdForTenant", 1,
             "com/ses/service/impl/EngineerSkillServiceImpl.java", "EngineerMapper#bumpVersionForTenant", 1,
             "com/ses/service/impl/EngineerStatusServiceImpl.java", "EngineerMapper#updateById", 3,
-            // W3-16b（退社完了の要員status。述語外の列。案件完了のlock planで rank 7 X を取得済みの行をlock後に読み、
-            // @VersionのCASで書き戻す。engineer epochは入れ子の紐付け解除・担当営業の解除・所属の終了が進める）
-            "com/ses/service/lifecycle/impl/LifecycleCaseServiceImpl.java", "EngineerMapper#updateById", 1,
+            // W3-16b/#697（退社完了・復職完了の resigned_at。述語外の列。案件完了のlock planで rank 7 X を
+            // 取得済みの行をlock後に読み、versionのCASで書き換える。engineer epochは入れ子の紐付け解除・
+            // 担当営業の解除・所属の終了が進める）
+            "com/ses/service/lifecycle/impl/LifecycleCaseServiceImpl.java", "EngineerMapper#updateResignedAtForTenant", 2,
             // 接続済み（W3-16a後半、組織・所属）。どれも呼出元のwriterが rank 3 → 6 → 7 → 8 のanchorをlockした後に書く。
             // 統合（merge）の要員付替（rank 7）・会計履歴（rank 11）。
             ORGANIZATION_SERVICE_IMPL, "EngineerMapper#reassignOrganization", 1,
@@ -127,7 +130,7 @@ class ScopeSourceWriterFenceTest {
             "AuthorizationEpochMapper#incrementEngineer", "AuthorizationEpochMapper#incrementOrganization",
             "EngineerMapper#assignTenantForRepair", "EngineerMapper#bumpVersionForTenant",
             "EngineerMapper#updateByIdForTenant", "EngineerMapper#deleteByIdForTenant",
-            "EngineerMapper#reassignOrganization",
+            "EngineerMapper#reassignOrganization", "EngineerMapper#updateResignedAtForTenant",
             "EngineerAccountLinkMapper#deleteByIdForTenant", "EngineerAccountLinkMapper#assignTenantForRepair",
             "EngineerAccountingHistoryMapper#closeCurrent", "OrganizationRelationHistoryMapper#closeCurrent",
             "UserOrganizationMapper#clearManager");
@@ -490,7 +493,7 @@ class ScopeSourceWriterFenceTest {
                 "acquireCompletionLocks(plan, caseId)", "caseMapper.selectByIdAndTenant(caseId, tenantId)",
                 "requireSameCompletionDependencies(plan, completionLockPlanner.plan(", "assertCompletable(",
                 "resignationGateChecker.applyAutomaticScopeActions(", "revocationOutbox.enqueueForResignation(",
-                "engineerMapper.updateById(engineer)", "caseMapper.updateById(lcCase)", "eventMapper.insert(",
+                "engineerMapper.updateResignedAtForTenant(engineer.getId()", "caseMapper.updateById(lcCase)", "eventMapper.insert(",
                 "resignationGateChecker.revokeSessionsAfterScopeActions("));
         violations.addAll(order(relative, "acquireCompletionLocks", lifecycle, "private void acquireCompletionLocks(",
                 "lockExecutor.acquire(plan)", "error.common.optimisticLock"));

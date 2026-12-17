@@ -259,19 +259,22 @@ class AdministratorContinuityGuardH2Test {
     }
 
     @Test
-    void 本番ではprivacy_adminの解除で2名を割るなら拒否する() {
+    void 本番ではprivacy_adminは2名から1名への解除を通し最後の1名の解除を拒否する() {
         // role-admin は privacy.* を拒否する（V191）ため、privacy管理者は privacy-admin だけに所属する。
         long first = linkedAdmin("privacy-a", PRIVACY_ADMIN_GROUP);
-        linkedAdmin("privacy-b", PRIVACY_ADMIN_GROUP);
+        long second = linkedAdmin("privacy-b", PRIVACY_ADMIN_GROUP);
+
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
+                authentication()), "2名から1名への解除は通す");
 
         BusinessException rejected = assertThrows(BusinessException.class,
-                () -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
+                () -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
                         authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 1, 2);
+        assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 0, 1);
     }
 
-    /** NF07 保持・保全の設定スイッチが OFF の間は privacy-admin を2名未満にする解除を拒否せず、ON なら拒否する。 */
+    /** NF07 保持・保全の設定スイッチが OFF の間は最後の privacy-admin の解除も拒否せず、ON なら拒否する。 */
     @Test
     void 本番でNF07がOFFならprivacy_adminの解除を拒否せずONなら拒否する() {
         RETENTION.set(false);
@@ -281,12 +284,14 @@ class AdministratorContinuityGuardH2Test {
         assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
                 authentication()), "NF07 が OFF なら判定しない");
 
-        linkedAdmin("privacy-e", PRIVACY_ADMIN_GROUP);
+        long third = linkedAdmin("privacy-e", PRIVACY_ADMIN_GROUP);
         RETENTION.set(true);
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
+                authentication()), "ON でも2名から1名への解除は通す");
         BusinessException rejected = assertThrows(BusinessException.class,
-                () -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
+                () -> permissionGroupManagementService.replaceAssignments(third, Set.of(ROLE_ADMIN_GROUP),
                         authentication()));
-        assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 1, 2);
+        assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 0, 1);
     }
 
     /**
@@ -410,8 +415,11 @@ class AdministratorContinuityGuardH2Test {
         demote.setRole("マネージャー");
         assertDoesNotThrow(() -> sysUserService.updateUser(third, demote, authentication()), "3名から2名は割らない");
         long second = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'rb-guard-h2-promote-b'", Long.class);
+        assertDoesNotThrow(() -> sysUserService.updateUser(second, demote, authentication()),
+                "privacy-admin は2名から1名への降格も割らない（1名でよい）");
+        long first = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'rb-guard-h2-promote-a'", Long.class);
         BusinessException rejected = assertThrows(BusinessException.class,
-                () -> sysUserService.updateUser(second, demote, authentication()));
+                () -> sysUserService.updateUser(first, demote, authentication()));
         assertEquals(400, rejected.getCode());
     }
 

@@ -46,3 +46,10 @@ NF-10/DG-10 は2026-08-28に承認済みである。月次reportの対象は売�
 - schedulerは明示system principalを使用し、HTTP sessionに依存しない。schedule作成時にcronの次回発火時刻とscopeを固定し、実行時は保存scope/hashとDB CAS/retryを検証する。既存正本service/DTOを利用し、report独自SQL・集計式・丸めを作らない。
 
 承認済みplan/spec/tasksへ昇格済みであり、F1/F2/A1/B1/B2/Mを実装・検証済みである。実装対話ではPRを作成しない。Review用のbase/head、task対応、テスト証拠は`completion-matrix.md`に集約する。Java 21 loopback制約により全面fast/MySQL/browserの一部既存HTTPテストは環境エラーとなるため、feature-specific green、targeted MySQL smoke、responsive DOM、backup/recoveryの証跡と分離して記録する。
+
+## 現在の運用（2026-12-17 利用者決定、#700・#705）
+
+- scheduler の有効化は 2026-12-17 に利用者が決定した。通常運用（Steady）では `APP_SCHEDULING_ENABLED=true` にする（CloudFormation の `SchedulerEnabled` の既定は `true`）。初回起動（Bootstrap）は `false` のままで、有効にする順番は `deploy-runbook.md` §4（§5.5 → §4.7 の 1〜4（backup の書込み静止の instance の行・定期 backup の再開・最初の ONLINE checkpoint が VALID）→ `APP_SCHEDULING_ENABLED=true` で再起動）に従う。単一 instance の前提（SRE-5）は変えない。
+- `NF10` が ON で scheduler が OFF の起動では、起動時に WARN `NF10_SCHEDULER_DISABLED` が 1 行出る（起動は止めない）。
+- scheduler を有効にすると NF10 以外の定期の処理（backup の静止・文書の保存期限・履歴書の清掃・外部アカウントの失効など）も一緒に動く。`APP_SCHEDULING_ENABLED` は NF10 だけのスイッチではない。
+- 未決の運用の値（alert の閾値・通知先、`RETRY_EXHAUSTED_DISABLED` の連絡先、NTP の許容時刻差、tenant timezone を変える時の手順等）は `scheduler-claim-fence-plan.md` §16 に整理した。既定の値で動くものは既定で動き、決めないと scheduler が動かないものは無い（alert が無い間、失敗は log と metric でだけ見える）。

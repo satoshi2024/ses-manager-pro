@@ -27,7 +27,8 @@ import java.util.TreeSet;
 
 /**
  * 本番の NF07（保持・保全）の起動時の条件の検査（W3-14b、production-bridge-phased-plan.md §3.1.1・§5.1）。署名の登録は条件にしない
- * （requirements §2 の D-12）。業務の中の二人の確認（解除の2つの claim・規則の登録者と有効化者）は、それぞれの業務の側で変わらずに守る。
+ * （requirements §2 の D-12）。業務の中の二人の確認は既定では求めず、1名で最後まで行える（2026-12-17 の利用者決定。設定
+ * {@code privacy.two-person-rule.enabled=true} で従来の別人が必要な規則に戻る）。
  *
  * <p>検査の内容（固定の違反コードだけを列挙し、設定値・username は出さない）:</p>
  * <ol>
@@ -36,7 +37,8 @@ import java.util.TreeSet;
  *       OIDC でログインできる管理者だけを数え、break-glass username は大文字小文字を区別せず除く。LOCAL の方式は local でログインできる
  *       管理者を数え、緊急の口座と {@code admin} を除く。{@link UserPermissionGroupMapper#selectEffectiveLocalPrivacyAdminUsernames}。
  *       ENT-AUTH-F1 裁定8）が
- *       {@value #MIN_PRIVACY_ADMINISTRATORS} 名以上（業務の中の二人の確認の前提）。アカウントロックは数え方に影響しない（review P2-1）。</li>
+ *       {@value #MIN_PRIVACY_ADMINISTRATORS} 名以上（1名で運用できる。2026-12-17 の利用者決定）。
+ *       アカウントロックは数え方に影響しない（review P2-1）。</li>
  *   <li>{@code privacy-admin} 以外の有効な group が {@code privacy.} 接頭辞の許可行を持たない（review P3-2）。</li>
  * </ol>
  *
@@ -53,8 +55,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
 
     private static final Logger log = LoggerFactory.getLogger(PrivacyProductionConfigurationValidator.class);
 
-    /** 登録者と有効化者の分離（NF07-REG）等の SoD に要る privacy-admin の人数（§5.1）。 */
-    public static final int MIN_PRIVACY_ADMINISTRATORS = 2;
+    /** NF07 保持・保全を使うのに要る privacy-admin の人数（1名でよい。2026-12-17 の利用者決定）。 */
+    public static final int MIN_PRIVACY_ADMINISTRATORS = 1;
 
     /** 開いている NF07 の開放単位の条件を満たさないまま起動したことを示す固定コード（監視のlog検索用）。 */
     public static final String LOG_CODE_STOPPED = "NF07_PRIVACY_STOPPED_AT_STARTUP";

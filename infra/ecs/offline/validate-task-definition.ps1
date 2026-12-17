@@ -541,6 +541,20 @@ foreach ($e in @($c.environment | Where-Object { $featureSwitchNames -ccontains 
 $switchedOff = @($featureSwitchNames | Where-Object { $switchValues[$_] -ceq 'false' })
 Ok ('feature switches: ' + $(if ($switchedOff.Count -gt 0) { 'off ' + ($switchedOff -join ',') } else { 'all on (application.yml default)' }))
 
+# NF07 two-person rule (not a feature switch): PRIVACY_TWO_PERSON_RULE_ENABLED, default false (one privacy
+# administrator can finish retention policy activation and hold release alone). When set it must be in
+# environment, under exactly this name, with exactly true or false, like the feature switches above.
+$twoPersonRuleNames = @($allNames | Where-Object { (NameKey $_) -eq 'PRIVACYTWOPERSONRULEENABLED' })
+$misnamedTwoPersonRule = @($twoPersonRuleNames | Where-Object { $_ -cne 'PRIVACY_TWO_PERSON_RULE_ENABLED' -or ($secretNames -contains $_) })
+if ($misnamedTwoPersonRule.Count -gt 0) {
+  Fail ('PRIVACY_TWO_PERSON_RULE_ENABLED must be set in environment and spelt exactly so: ' + ($misnamedTwoPersonRule -join ','))
+}
+foreach ($e in @($c.environment | Where-Object { [string]$_.name -ceq 'PRIVACY_TWO_PERSON_RULE_ENABLED' })) {
+  $value = [string]$e.value
+  if ($value -cne 'true' -and $value -cne 'false') { Fail "PRIVACY_TWO_PERSON_RULE_ENABLED must be exactly true or false: yes, on, 1, upper case and spaces are refused" }
+}
+Ok 'privacy two-person rule: PRIVACY_TWO_PERSON_RULE_ENABLED unset (false) or exactly true/false in environment'
+
 # Settings judged by their value must be visible, so they belong in environment, not in the secret store.
 $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY_BOOTSTRAP_ENABLED', 'SECURITY_BOOTSTRAP_EXPIRES_AT',
   'SECURITY_BOOTSTRAP_REOPEN_TICKET', 'BREAK_GLASS_USERNAMES', 'TRUSTED_PROXIES', 'TZ', 'FILE_SCANNER_HOST', 'FILE_SCANNER_PORT',
@@ -549,6 +563,7 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
   'FEATURE_NF01_ENABLED', 'FEATURE_NF01_DUAL_CONFIRMATION_ENABLED', 'FEATURE_NF03_ENABLED',
   'FEATURE_NF03_CERTIFICATION_PII_ENABLED', 'FEATURE_NF04_ENABLED', 'FEATURE_NF10_ENABLED', 'PRIVACY_RETENTION_ENABLED',
+  'PRIVACY_TWO_PERSON_RULE_ENABLED',
   'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
   'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION', 'LOGIN_MODE', 'EMERGENCY_ACCESS_EXPIRES_AT', 'EMERGENCY_ACCESS_TICKET',
   'AI_PROVIDER', 'AI_API_URL', 'AI_ALLOWED_HOST', 'AI_MODEL')

@@ -263,7 +263,7 @@ network の確認、DB の schema と利用者、DB の表、file の置き場�
    利用者の範囲にします。
 2. 日常の管理者が login できることを確かめます（`OIDC` は single sign-on、`LOCAL` はパスワードと認証アプリ）。
 3. 定期の処理を始める前に、DB の「最新の復元可能時刻」が 10 分以内であることと、AWS Backup の画面に file の復旧ポイントが 1 つ以上あることを
-   確かめ、7.1 の 3 段で `SchedulerEnabled` を `true` にします。
+   確かめ、7.1 の 3 段で `SchedulerEnabled` を `true` にします（既定は `true` ですが、Bootstrap の間は `false` を明示しているため、ここで `true` へ戻します）。
 4. 初期管理者の password を変えた後は、`IncludeInitialAdminPassword` を `false` にできます（app は変わらないので、そのまま更新できます）。
 
 `Steady` から `Bootstrap` へは戻しません（戻しても app は起動しません）。
@@ -377,7 +377,7 @@ parameter はありません。
 | `DesiredCount` | `0` | app の数。`0`（停止）か `1`（稼働） |
 | `BootstrapExpiresAt` | 空 | Bootstrap の時だけ。準備の期限（app を起動する時から 24 時間以内。例 `2026-01-31T18:00:00+09:00`） |
 | `BreakGlassUsernames` | 空 | Steady の時だけ。日常の管理者が login できない時の緊急の口座 1 つ（`admin` と別。日常の管理者 2 名と緊急の口座 1 つ。7.8） |
-| `SchedulerEnabled` | `false` | 定期の処理（file の清掃・契約の更新・通知など）。通常の運用では `true` |
+| `SchedulerEnabled` | `true` | 定期の処理（file の清掃・契約の更新・通知など）。通常の運用（Steady）では既定の `true` のまま。初回の準備（Bootstrap）の間は `false` を明示する（既定のままでは作成・更新を拒む）。DB を戻した直後の確認の間も `false` |
 | `IncludeInitialAdminPassword` | `true` | 移行用の task に初期管理者の password を渡すか |
 | `LoginMode` | 必須 | login の方式。`OIDC`（企業の IdP の single sign-on）か `LOCAL`（全員がパスワードと認証アプリ）。**作った後は変えない** |
 | `OidcIssuerUri` | 空 | `OIDC` の時は必須（`LOCAL` の時は空のまま。下の 6 つも同じ）。IdP の issuer。末尾の `/` の有無まで同じに書く |

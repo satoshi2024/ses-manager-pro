@@ -1,6 +1,10 @@
 # completion mapping
 
-> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認の扱いは下の読み方（2026-12-17）を見る。NF08 の承認・署名は対象ではない。
+
+> **読み方（2026-12-17。#696・#701）**: privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本文に「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない」「SoD 権限未承認」と読める記述が残っていても、今の仕様ではない。本人請求（DSAR）の二人の確認（準備者と承認者、開示 package の作成者と承認者）と日常の管理者2名以上の規則は変えていない。法務の承認は未取得のままである。
 
 ## 2026-11-14 状態整合と production bridge 段階計画（基準 `1be03bea`）
 
@@ -79,7 +83,7 @@
 * **技術配線ギャップ**: 純粋検証カーネルの独立審査未完、本番用 Trust Anchor / KMS 連携不在、本番独立 Journal/Witness インフラ不在、実テーブル/ファイル/AI プロバイダー不在、Outbox ディスパッチャー不在、本番用 Spring Security Context 呼出元プロバイダー不在。
 * **OIDC テナント解決（P1解消）**: `OidcLoginUser` のテナントは内部認証バインディング `oidc.getTenantId()` のみを唯一の根拠とし、トークンクレーム（`tenant_id` 等）は一致性検査のみに使用（上書き・フォールバック禁止）。不一致・内部欠落・クレーム衝突はすべて `ACCESS_DENIED`。
 * **ログ証跡の扱い**: 本スライスはデータベース監査（`t_audit_log`）への書き込みを行わない（0 DB write）。ログがファイルや外部基盤で永続化されるかを保証するものではなく、アプリDBへの永続化を行わない規約とする。DB 監査未実装の現段階において生産監査完備を主張してはならない。
-* **人手承認ギャップ**: DG-07 未承認、正式 Privacy Owner 未選任、法的留置（Hold）/SoD 権限未承認、DSAR 本人確認・第三者マスキング SOP 未承認、外部 AI ベンダー DPA 未確認。
+* **人手承認ギャップ**: DG-07 未承認、正式 Privacy Owner 未選任、法的留置（Hold）の権限者・解除の規則は2026-12-17に利用者が1名運用を決定（法務の承認は未取得のまま。二人の確認は設定 `PRIVACY_TWO_PERSON_RULE_ENABLED` で戻せる）、DSAR 本人確認・第三者マスキング SOP 未承認、外部 AI ベンダー DPA 未確認。
 * **安全保護の根拠**: `privacy.retention.enabled` および `privacy.dsar.enabled` は導入予定・未実装であり、現行の保護根拠は「実際の `SyntheticEnvironmentGuard` による fail-closed 拒絶」および「破壊的実行能力の構造的不在」に立脚する。
 
 ### 6. 純粋Policy検証カーネル実装（Batch 2 実装完了・CODE REVIEW PENDING。2026-11-14 時点の独立CODE verdictは UNKNOWN、C-10）
@@ -126,7 +130,7 @@ DEV decision: `NF07-DEV-GATE-20260828` / `APPROVED_DEV_ONLY` / Owner role `Proje
 | PR-R2.4 | invalid identity/disposition fixtures、script allow-list | `UNVERIFIED`はBLOCKED、未知dispositionはUNKNOWNで、raw PII keyは拒否 | COMPLETE（offline） |
 | PR-R1.3 mechanical coverage | `inventory-coverage.ps1`、`coverage-evidence.md`、`source-coverage.md`、`pii-inventory.md` §4 | migration 116/180/4,279/153（CREATE/ALTER）、entity 176、provider候補424（filename/content semantic scan）、source unique column 2,652、privacy catalog 180/0/78（explicit/unclassified/policy unknown）、source coverage unmapped/missing/extra column/entity/provider 0/0/0/0/0/0 | COMPLETE（構造coverageのみ。policy unknown 78は処分BLOCKED） |
 | PR-R1.4 / 0.5 developer gate validator | `gate-evidence-validator.ps1`、`gate-evidence-validation.md`、dev gate evidence、missing fixture、validator test | DEV decisionはDEV scopeのみexit 0、Full evidence/DEV evidence欠落はHARD_STOP・exit 2。F1-M/本番処分/provider/PRをfalse、providerCallCount/writeCountを0にする | COMPLETE（DEV-only補助統制。独立Review verdictは生成しない） |
-| PR-R3 | `requirements.md` §2 PR-R3、`design.md` §5 | identity/third-party redaction/export/providerを未実装・fail-closedとして明示 | SPEC ONLY |
+| PR-R3 | `requirements.md` §2 PR-R3、`design.md` §5 | identity/third-party redaction/export/providerを未実装・fail-closedとして明示 | 撤去（PR #695、2026-12-16） |
 | PR-R4 | `requirements.md` §2 PR-R4、`tasks.md` F1〜M | DG-07未完、flag OFF、処分経路なしを確認 | BLOCKED BY GATE |
 | DEV-0/D0 plan | `plan.md`、`dev-gate-evidence.json` | `NF07-DEV-GATE-20260828`のscopeに限定してPASS相当。独立ReviewはDEV-0/D0 scopeだけ | APPROVED_DEV_ONLY / REVIEW REQUIRED |
 | Full Feature / Production plan | `plan.md` | policy/owner/Base/DG-07/外部gate未完。F1-M、本番処分、PRは不可 | BLOCKED BY GATE |

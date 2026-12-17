@@ -1,5 +1,7 @@
 # NF01 細粒度epoch・CONFIRM初回slice 実施計画（W3-01 NF01-P）
 
+> **読み方（2026-12-17。#697/#702）**: この文書は当時の計画・検討の記録であり、本文は書き換えていない。現在は、入社・退社は system の中の変更だけで行い外部のアカウント（外部 provider）とは接続しない（本番 `external-account.provider: none`）。退社の完了では外部アカウントを「手動確認待ち」（`REVOKE_MANUAL_PENDING`）として登録するだけで送信・再試行・警報を繰り返さず、担当者が手で止めた後に確認結果を記録する。退社しても data は削除せず、要員は `status` を `Bench` へ変えずに `t_engineer.resigned_at`（退社完了日、V224）で退社済みとなり、既定で要員一覧・検索・マッチング・KPI・離職リスク・通知・一括操作から外れる（管理者・人事は「退社済みを表示」で見られる）。紐付けの解除では記録を消さず履歴表 `t_engineer_account_link_history` へ移す。本文中の「Bench化」「紐付け削除」「失効要求を外部へ送信」等の記述は、現在の仕様ではない。
+
 - 作成日: 2026-11-14（r2: 同日、Plan Review `a9e08002` のREQUEST CHANGESを反映。対応表は§13）
 - コード調査基準HEAD: `1be03bea7d0780481f4b91be432c766c9340fd69`（`codex/snf-w3-nf01p-20261114`）。本書の`ファイル:行`は、特記がない限りこのHEADの行番号である。W3-02の最終SHA `9f6d7c0e`（`codex/snf-w3-nf01-0-20261114`）で確認した事実は「W3-02（9f6d7c0e）」と明記する。W3-02の統合後、後続バッチは行番号を統合後の状態で引き直すこと。本書のdoc-only commitは基準HEADを更新しない。
 - 状態: PLAN（Plan Review r2待ち）。コード・migration・H2 schemaの変更を含まない。Maven/java/dockerは実行していない。本書の事実はすべて静的確認であり、MySQLでの挙動はM系テストで実証するまで推定として扱う。
