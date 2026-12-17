@@ -256,6 +256,7 @@ public class NotificationGenerateService {
                 .collect(Collectors.toList());
 
         for (Contract c : contracts) {
+            if (isResignedEngineer(c.getEngineerId())) continue;
             String name = getEngineerName(c.getEngineerId());
             String dedupeKey = "CONTRACT_END:" + c.getId() + ":" + c.getEndDate().toString();
             String message = "[\"notification.msg.CONTRACT_END\", \"" + name + "\", \"" + days + "\", \"" + c.getEndDate() + "\"]";
@@ -271,6 +272,7 @@ public class NotificationGenerateService {
           .le("updated_at", threshold.atStartOfDay());
         List<Proposal> proposals = proposalMapper.selectList(qw);
         for (Proposal p : proposals) {
+            if (isResignedEngineer(p.getEngineerId())) continue;
             String dedupeKey = "PROPOSAL_STALE:" + p.getId() + ":" + todayString();
             String message = "[\"notification.msg.PROPOSAL_STALE\", \"" + p.getId() + "\", \"" + days + "\", \"" + p.getStatus() + "\"]";
             notificationService.publishToUser(p.getProposedBy(), "PROPOSAL_STALE", "提案ステータス停滞", message, NotificationLinks.PROPOSAL_KANBAN, dedupeKey);
@@ -280,7 +282,7 @@ public class NotificationGenerateService {
     private void benchLong() {
         int days = systemConfigService.getInt("notice.bench-warn-days", 30);
         QueryWrapper<Engineer> qw = new QueryWrapper<>();
-        qw.eq("status", "Bench");
+        qw.eq("status", "Bench").isNull("resigned_at");
         List<Engineer> engineers = engineerMapper.selectList(qw);
         for (Engineer e : engineers) {
             // Find latest contract end_date or created_at
@@ -323,6 +325,13 @@ public class NotificationGenerateService {
                 .isNull("released_at")
                 .last("LIMIT 1"));
         return primary == null ? null : primary.getSalesUserId();
+    }
+
+    /** 退社済み要員への・退社済み要員についての業務通知は生成しない（#697）。 */
+    private boolean isResignedEngineer(Long engineerId) {
+        if (engineerId == null) return false;
+        Engineer eng = engineerMapper.selectById(engineerId);
+        return eng != null && eng.isResigned();
     }
 
     private String getEngineerName(Long engineerId) {
@@ -371,6 +380,7 @@ public class NotificationGenerateService {
             latestByEngineer.putIfAbsent(f.getEngineerId(), f);
         }
         for (EngineerFollowup f : latestByEngineer.values()) {
+            if (isResignedEngineer(f.getEngineerId())) continue;
             if (f.getNextDate() != null && f.getNextDate().isBefore(today)) {
                 String name = getEngineerName(f.getEngineerId());
                 String dedupeKey = "FOLLOWUP_OVERDUE:" + f.getEngineerId() + ":" + f.getNextDate();

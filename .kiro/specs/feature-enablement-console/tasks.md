@@ -1,5 +1,9 @@
 # 機能の開放を system 内で行う 実装タスク
 
+> **読み方（2026-12-17）**: 画面「機能の開放」は PR #695 で撤去した（2026-12-16。V223）。追加の機能は `production-launch/feature-switches.md` の機能スイッチ（既定 ON）で開閉する。本書は当時の記録で、節番号は code と試験が参照するため変えない。 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 > **読み方（2026-11-30。ENT-FE-C4）**: 段階 A〜E（FE-A01〜FE-E05）は、申請・二人の承認・署名の登録を前提にした当時の実装の記録である。そのうち申請・承認・署名・組・延長・消去に関わる部分は、2026-11-29 の利用者決定 D-11・D-12 で廃止し、ENT-FE-C1〜C4 で撤去した。今の要件と設計は `requirements.md`・`design.md`（書き直し済み）。記録の中の節の番号・FE-AC の番号は、当時の版（git の履歴）を指すことがある。**未完了のまま残るのは FE-E04・FE-E05 の staging の Demo（人が行う。未取得）だけ**で、手順は `deploy-runbook.md` §1.7 A の行と `restore-cutover.md` §4.7 が正本である。
 
 ## 実行規約

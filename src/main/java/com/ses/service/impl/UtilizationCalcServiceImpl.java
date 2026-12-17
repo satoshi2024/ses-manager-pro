@@ -64,9 +64,17 @@ public class UtilizationCalcServiceImpl implements UtilizationCalcService {
         }
         Map<Long, List<Contract>> byEngineer = contractsByEngineer != null ? contractsByEngineer : Collections.emptyMap();
 
-        int totalCount = engineers.size();
+        // 退社済みは退社した月以降の在籍母数から外す（#697）。退社前の月は従来どおり数える。
+        java.time.LocalDate monthEnd = month.atEndOfMonth();
+        List<Engineer> enrolled = engineers.stream()
+                .filter(e -> e.getResignedAt() == null || e.getResignedAt().isAfter(monthEnd))
+                .toList();
+        if (enrolled.isEmpty()) {
+            return new UtilizationSnapshot(0, 0, 0, 0.0);
+        }
+        int totalCount = enrolled.size();
         int workingCount = 0;
-        for (Engineer e : engineers) {
+        for (Engineer e : enrolled) {
             List<Contract> engContracts = byEngineer.getOrDefault(e.getId(), Collections.emptyList());
             if (isActiveInMonth(engContracts, month, assumeRenew)) {
                 workingCount++;

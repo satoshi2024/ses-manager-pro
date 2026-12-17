@@ -106,6 +106,7 @@ $(document).ready(function() {
                 $('#searchSalesUser').val(filters.salesUserId || '');
                 $('#searchRiskLevel').val(filters.riskLevel || '');
                 $('#searchAccountLink').val(filters.accountLinked || '');
+                $('#searchIncludeResigned').val(filters.includeResigned || '');
                 loadEngineers(1);
             } catch(e) { console.error(e); }
         }, function() {
@@ -117,7 +118,8 @@ $(document).ready(function() {
                     skillId: $('#searchSkill').val(),
                     salesUserId: $('#searchSalesUser').val(),
                     riskLevel: $('#searchRiskLevel').val(),
-                    accountLinked: $('#searchAccountLink').val()
+                    accountLinked: $('#searchAccountLink').val(),
+                    includeResigned: $('#searchIncludeResigned').val()
                 },
                 pageSize: 10
             };
@@ -372,6 +374,7 @@ function loadEngineers(page = 1) {
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
         accountLinked: $('#searchAccountLink').val(),
+        includeResigned: $('#searchIncludeResigned').val(),
         skillIds: selectedSkills // jQuery ajax will format this as skillIds[]=1&skillIds[]=2 or we can set traditional: true
     };
 
@@ -466,7 +469,9 @@ function renderEngineers(records) {
         else if (eng.status === '提案中') statusClass = 'status-warning';
         else if (eng.status === '退場予定') statusClass = 'status-danger';
         const statusLabel = eng.status ? SES.i18n.e('engineerStatus', eng.status) : '-';
-        const statusBadge = `<span class="status-badge ${statusClass}">${SES.escapeHtml(statusLabel)}</span>`;
+        const resignedBadge = eng.resignedAt
+            ? ' <span class="badge bg-secondary">' + SES.escapeHtml(SES.i18n.t('engineer.resigned.badge', [eng.resignedAt])) + '</span>' : '';
+        const statusBadge = `<span class="status-badge ${statusClass}">${SES.escapeHtml(statusLabel)}</span>${resignedBadge}`;
 
         const priceStr = eng.expectedUnitPrice ? eng.expectedUnitPrice.toLocaleString() + SES.i18n.t('engineer.expectedPrice.currency') : '-';
         const expStr = eng.experienceYears ? eng.experienceYears + SES.i18n.t('engineer.experience.unit') : '-';
@@ -680,6 +685,7 @@ async function exportEngineers() {
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
         accountLinked: $('#searchAccountLink').val(),
+        includeResigned: $('#searchIncludeResigned').val(),
         skillIds: selectedSkills
     };
     await SES.download('/api/engineers/export?' + $.param(params, true), '要員一覧.xlsx');
@@ -693,6 +699,7 @@ async function exportEngineersCsv() {
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
         accountLinked: $('#searchAccountLink').val(),
+        includeResigned: $('#searchIncludeResigned').val(),
         skillIds: $('#searchSkill').val()
     };
     await SES.download('/api/engineers/export-csv?' + $.param(params, true), '要員一覧.csv');

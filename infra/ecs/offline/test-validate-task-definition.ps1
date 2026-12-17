@@ -468,6 +468,18 @@ try {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF10_ENABLED' 'FALSE'; $td }
   Case 'PRIVACY_RETENTION_ENABLED with a trailing space' $Initial 'PRIVACY_RETENTION_ENABLED must be exactly true or false' {
     $td = New-Initial; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'false '; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED=true after bootstrap (steady)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED' 'true'; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED=false at the first start' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED' 'false'; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED=yes' $Initial 'PRIVACY_TWO_PERSON_RULE_ENABLED must be exactly true or false' {
+    $td = New-Initial; Set-Env (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED' 'yes'; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED=TRUE (upper case)' $SteadyOn 'PRIVACY_TWO_PERSON_RULE_ENABLED must be exactly true or false' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED' 'TRUE'; $td }
+  Case 'privacy.two-person-rule.enabled (other spelling) at the first start' $Initial 'PRIVACY_TWO_PERSON_RULE_ENABLED must be set in environment and spelt exactly so' {
+    $td = New-Initial; Set-Env (App $td) 'privacy.two-person-rule.enabled' 'true'; $td }
+  Case 'PRIVACY_TWO_PERSON_RULE_ENABLED from the secret store' $SteadyOn 'PRIVACY_TWO_PERSON_RULE_ENABLED must be set in environment and spelt exactly so' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'PRIVACY_TWO_PERSON_RULE_ENABLED'; $td }
   Case 'FEATURE_NF02_ENABLED (removed feature)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF02_ENABLED' 'true'; $td }
   Case 'INTEGRATION_HUB_PUBLIC_API_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {

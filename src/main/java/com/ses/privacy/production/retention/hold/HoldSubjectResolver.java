@@ -43,6 +43,7 @@ public class HoldSubjectResolver {
     public static final String RESUME_INGESTION_TABLE = "t_resume_ingestion";
     public static final String BP_INGESTION_TABLE = "t_bp_availability_ingestion";
     public static final String AI_RUN_TABLE = "t_ai_recommendation_run";
+    public static final String CERTIFICATION_TABLE = "t_engineer_certification";
     static final String FILE_OBJECT = "FILE_OBJECT";
     /** catalog の {@code storage_ref} が application の表の列であることを示す接頭辞（V196・V197 は全て {@code t_<表>.<列>}）。 */
     static final String APPLICATION_TABLE_PREFIX = "t_";
@@ -147,6 +148,11 @@ public class HoldSubjectResolver {
     /** D6: AI 推薦の run（{@code t_ai_recommendation_run}）。{@link AiLogProvider} の rank 1 の要員と source 要員の照合。 */
     public Map<Long, Set<String>> aiRecommendationRunSubjects(String tenantId, Collection<String> heldSubjects) {
         return heldSubjectsByRow(tenantId, heldSubjects, AiLogProvider.PROVIDER_ID, AI_RUN_TABLE);
+    }
+
+    /** D19: 資格番号（{@code t_engineer_certification}）。{@link EngineerProfileProvider} の engineer_id。 */
+    public Map<Long, Set<String>> certificationSubjects(String tenantId, Collection<String> heldSubjects) {
+        return heldSubjectsByRow(tenantId, heldSubjects, EngineerProfileProvider.PROVIDER_ID, CERTIFICATION_TABLE);
     }
 
     /**

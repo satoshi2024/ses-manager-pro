@@ -1,5 +1,7 @@
 # NF07 production bridge 段階実施計画（W3-04 NF07-P）
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。画面「機能の開放」も PR #695 で撤去し（V223）、追加の機能は機能スイッチ（既定 ON）で開閉する。本書の画面での開閉の記述も当時の記録である。
+
 状態: **PLAN R2（Plan Review 再提出用）。この文書ではコード・migration・Spring Bean・設定を変更しない。**
 作成日: 2026-11-14（Asia/Tokyo）。基準: `1be03bea`（S-NF 統合候補、branch `codex/snf-w3-nf07p-20261114`）。`com.ses.privacy` 配下のコードは `73aa7000` から無変更（main 68 file、test 24 file、Spring アノテーションなし、package 外からの参照なし）。
 
@@ -61,16 +63,17 @@
 > | 以前の項目 | 今の扱い |
 > |---|---|
 > | D-01（正式 Privacy Owner） | 廃止。企業の個人情報の責任者を決めることは企業の体制の事項（system は検査しない） |
-> | D-02・DG-07（保存期間・trigger・法的根拠） | 企業が決め、KMS で署名した envelope を保存期間の規則として登録・有効化する（副入口 `REG`。登録する人と有効にする人は別） |
+> | D-02・DG-07（保存期間・trigger・法的根拠） | 企業が決め、KMS で署名した envelope を保存期間の規則として登録・有効化する（副入口 `REG`。登録する人と有効にする人は同じ人でよい（既定。下の 2026-12-17 の読み方）） |
 > | D-03（Trust Anchor・KMS・失効） | 技術の条件として残る（trust 文書。`deploy-runbook.md` §4.6）。D-03 owner は「鍵の管理者」と読む。署名の登録は廃止 |
 > | D-04（処分方式） | 保存期間の規則の中の値として企業が決める |
-> | D-05（hold の権限者・SoD・種類・解除の規則） | hold を使える人は `privacy.hold.manage` の権限で決まる。対象の種類は配備の設定 `privacy.hold.allowed-target-types`。解除の承認者規則のうち、開始者との分離は prod で常に求め（緩められない）、開始者が不明の時の扱いだけ `privacy.hold.release.unknown-starter` で企業が決める。D-05 owner の受理事項は「企業の個人情報の責任者が知っておく残余」（`deploy-runbook.md` §4.4 の末尾）と読む |
+> | D-05（hold の権限者・SoD・種類・解除の規則） | hold を使える人は `privacy.hold.manage` の権限で決まる。対象の種類は配備の設定 `privacy.hold.allowed-target-types`。解除の承認者規則のうち、開始者との分離は二人の確認を求める設定（`PRIVACY_TWO_PERSON_RULE_ENABLED=true`）の間だけ prod で常に求め、求めない設定（既定）では求めない。開始者が不明の時の扱いは `privacy.hold.release.unknown-starter` で企業が決める。D-05 owner の受理事項は「企業の個人情報の責任者が知っておく残余」（`deploy-runbook.md` §4.4 の末尾）と読む |
 > | D-06（DSAR SOP） | 画面の設定 `nf07.dsar.due-days`・`nf07.dsar.package-max-age`・`nf07.dsar.identity-rule-ref`（企業が決めて入れる。`PrivacyDsarRules`）。redaction の規則は未定義のまま（自動の出力は 0 件） |
 > | D-07（unquarantine） | B2 の着手の時に決める（変更なし） |
 > | D-08（外部 AI・電子契約 DPA） | NF08 の側の事項（**NF08 の承認・署名は廃止の対象ではない**） |
 > | D-09（本番 flag 開放） | 廃止。画面で開く操作に置き換わった |
 >
-> - **変えていないもの（1 つも緩めていない）**: 業務の中の二人の確認（hold 解除の発行者と承認者、保存期間の規則の登録者と有効化者、開示する資料の作成者と承認者）と CHECK、hold の gate が開閉と独立に効くこと、Journal の event の形と V1 の検証（`request_hash` は V2 を足し、V1 と混ぜて検証する）、`t_privacy_request.identity_rule_ref`・`due_date`・`scope_snapshot_hash`（key `d06.decision-id` を含む）、開示 JSON の `identityRuleRef`、`PRIVACY_EXPORT` の 5 つの登録と D10・孤児の清掃。
+> - **読み方（2026-12-17。#696）**: privacy-admin は1名で運用でき、業務の中の二人の確認（hold 解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る。DB の CHECK は V226 で登録者との分離を外した）。本文の「二人の確認は緩めない」「privacy-admin 2名以上」と読める記述は当時の記録として読み、今の仕様はこの読み方と `deploy-runbook.md` §1.7・§4.5・§4.6、`feature-switches.md` §4.7 が正本である。
+> - **変えていないもの**: 本人請求（DSAR）の二人の確認（開示する資料の作成者と承認者）とその CHECK、24時間の冷却、署名・失効・tenant の検証、hold の gate が開閉と独立に効くこと、Journal の event の形と V1 の検証（`request_hash` は V2 を足し、V1 と混ぜて検証する）、`t_privacy_request.identity_rule_ref`・`due_date`・`scope_snapshot_hash`（key `d06.decision-id` を含む）、開示 JSON の `identityRuleRef`、`PRIVACY_EXPORT` の 5 つの登録と D10・孤児の清掃。
 > - 以下の本文は、計画と実装の記録として残す（当時の名前のまま）。手順の正本は `.kiro/specs/production-launch/feature-switches.md` §4.7、`deploy-runbook.md` §1.7・§4.4〜4.6。
 
 ---

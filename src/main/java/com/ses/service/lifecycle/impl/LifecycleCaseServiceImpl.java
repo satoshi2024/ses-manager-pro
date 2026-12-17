@@ -888,7 +888,9 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
 
     /**
      * 案件を完了する。退社案件では退社ゲートを検証し、自動処理（連携ユーザーの停止・所属の終了・紐付け解除・担当営業の解除）、
-     * 外部アカウントの失効要求登録、要員のBench化、session失効を同じtransactionで行う。
+     * 外部アカウントの失効要求登録（providerがnoneの時は手動確認待ちとして登録するだけ）、
+     * 要員の退社済み化（{@code resigned_at} に完了日。statusは変えない。#697）、session失効を同じtransactionで行う。
+     * 復職・入社の完了では {@code resigned_at} をNULLへ戻す。dataは削除しない。
      *
      * <p>NF01 W3-16b（細粒度epoch計画 §3.4「completeCase」、§3.5、§4.2、§2.4 E-3）: 単一の {@code REQUIRED}・
      * {@code READ_COMMITTED} transactionで、次の順に処理する。CONFIRMのcoordinator（{@code NEVER}・自動再試行）は使わない。</p>
@@ -940,11 +942,27 @@ public class LifecycleCaseServiceImpl extends ServiceImpl<LifecycleCaseMapper, L
             // 順14: 未失効の外部アカウント（全法人）の失効要求を同じcommitで登録する（送信はcommit後）。
             revocationOutbox.enqueueForResignation(lcCase, userId);
 
-            // 要員ステータスをBenchへ更新（順7はX lock済みで、lock後に読んだ行を@VersionのCASで書き戻す）。
-            // CASが0件のまま完了すると要員だけ稼動扱いで残るため409にする。
-            engineer.setStatus("Bench");
-            if (engineerMapper.updateById(engineer) != 1) {
+            // 退社済みにする（順7はX lock済み）。statusは変えず resigned_at へ完了日を入れる（#697）。
+            // CASが0件のまま完了すると要員だけ在籍扱いで残るため409にする。
+            LocalDate resignedAt = LocalDate.now();
+            if (engineerMapper.updateResignedAtForTenant(engineer.getId(), tenantId, resignedAt,
+                    engineer.getVersion()) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+            engineer.setResignedAt(resignedAt);
+            if (engineer.getVersion() != null) {
+                engineer.setVersion(engineer.getVersion() + 1);
+            }
+        } else if (("REINSTATEMENT".equals(lcCase.getLifecycleType())
+                || "JOIN".equals(lcCase.getLifecycleType())) && engineer.getResignedAt() != null) {
+            // 復職・入社の完了で在籍中へ戻す。紐付けは履歴に残っているため、同じ要員を再び紐付けられる。
+            if (engineerMapper.updateResignedAtForTenant(engineer.getId(), tenantId, null,
+                    engineer.getVersion()) != 1) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+            engineer.setResignedAt(null);
+            if (engineer.getVersion() != null) {
+                engineer.setVersion(engineer.getVersion() + 1);
             }
         }
 

@@ -67,7 +67,7 @@ public class TenantOwnershipResolver {
                                           Long engineerId, String engineerName, String engineerStatus) {
         requireBoundTenant(tenantId);
         Set<Long> ids = allowedIds == null ? null : Set.copyOf(allowedIds);
-        return engineerMapper.selectPopulationForTenant(tenantId, ids, engineerId, engineerName, engineerStatus);
+        return engineerMapper.selectPopulationForTenant(tenantId, ids, engineerId, engineerName, engineerStatus, false);
     }
 
     public Engineer selectEngineer(String tenantId, Long engineerId) {

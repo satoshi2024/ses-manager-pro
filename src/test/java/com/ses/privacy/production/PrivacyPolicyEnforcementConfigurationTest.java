@@ -109,7 +109,8 @@ class PrivacyPolicyEnforcementConfigurationTest {
 
         // Spring 登録と同じ bean method で1回だけ作り、以後は作り直さない（再起動しない）
         PolicyEnforcementPort port = new PrivacyPolicyEnforcementConfiguration().productionPolicyEnforcementPort(prod,
-                switchesProvider, dataElements, policies, trust, Clock.fixed(now, ZoneOffset.UTC));
+                switchesProvider, dataElements, policies, trust, Clock.fixed(now, ZoneOffset.UTC),
+                new com.ses.privacy.production.PrivacyFeatureProperties());
         assertThat(trust.anchorReads.get() + trust.revocationReads.get()).as("構築時に trust source を読まない").isZero();
         com.ses.service.ai.AiExternalSendPrivacyPolicyCheck check =
                 com.ses.service.ai.AiExternalSendApprovalFixtures.privacyPolicyCheck(port, null);

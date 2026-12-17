@@ -70,7 +70,8 @@ class PrivacyPolicyRegistrationConfigurationTest {
                 .privacyPolicyRegistrationService(mock(PrivacyAccessGuard.class), provider(OidcSecurityProperties.class,
                                 oidc), mock(RetentionPolicyMapper.class),
                         mock(PiiDataElementMapper.class), mock(AuditLogService.class), mock(PlatformTransactionManager.class),
-                        provider(Clock.class, clock), prod, trust, provider(PrivacyTrustStructureState.class, null));
+                        provider(Clock.class, clock), prod, trust, provider(PrivacyTrustStructureState.class, null),
+                        new PrivacyFeatureProperties());
         assertThat(trust.calls.get()).as("Bean の構築時には trust を読まない").isZero();
 
         assertThat(service.isOpen()).isTrue();
@@ -79,7 +80,8 @@ class PrivacyPolicyRegistrationConfigurationTest {
                 .privacyPolicyRegistrationService(mock(PrivacyAccessGuard.class), provider(OidcSecurityProperties.class,
                                 null), mock(RetentionPolicyMapper.class),
                         mock(PiiDataElementMapper.class), mock(AuditLogService.class), mock(PlatformTransactionManager.class),
-                        provider(Clock.class, clock), prod, trust, provider(PrivacyTrustStructureState.class, null));
+                        provider(Clock.class, clock), prod, trust, provider(PrivacyTrustStructureState.class, null),
+                        new PrivacyFeatureProperties());
         assertThat(otherTenant.isOpen()).isFalse();
         assertThat(otherTenant.readiness().missing()).containsExactly("trust");
         assertThat(trust.calls.get()).isPositive();
@@ -125,7 +127,7 @@ class PrivacyPolicyRegistrationConfigurationTest {
                 provider(com.ses.config.feature.FeatureSwitches.class, null),
                 mock(LegalEntityContextService.class), mock(SysUserMapper.class),
                 provider(AuthorizationService.class, null), oidc, mock(PiiDataElementMapper.class),
-                mock(RetentionPolicyMapper.class), trust, clock);
+                mock(RetentionPolicyMapper.class), trust, clock, features);
 
         assertThat(trust.calls.get()).isZero();
     }

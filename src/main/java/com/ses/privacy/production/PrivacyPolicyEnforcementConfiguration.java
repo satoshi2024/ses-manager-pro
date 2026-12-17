@@ -41,7 +41,8 @@ public class PrivacyPolicyEnforcementConfiguration {
             PiiDataElementMapper piiDataElementMapper,
             RetentionPolicyMapper retentionPolicyMapper,
             PrivacyTrustSource privacyTrustSource,
-            Clock clock) {
+            Clock clock,
+            PrivacyFeatureProperties privacyFeatureProperties) {
         return ProductionPrivacyComponents.productionPolicyEnforcement(
                 environment,
                 PrivacyProductionConfiguration.retentionSourceEnabled(featureSwitches),
@@ -51,7 +52,8 @@ public class PrivacyPolicyEnforcementConfiguration {
                 // review P2-1 の契約。anchor の削除・失効は再起動せずに次の送信判定から拒否になる）。
                 PrivacyTrustSource.policyAnchorsOf(privacyTrustSource),
                 PrivacyTrustSource.revocationsOf(privacyTrustSource),
-                clock);
+                clock,
+                privacyFeatureProperties.twoPersonRuleEnabled());
     }
 
     @Bean

@@ -72,13 +72,40 @@ class PrivacyHoldReleaseRulesTest {
                 .doesNotContain("=ACCEPT"));
     }
 
+    /** 二人の確認を求めない既定では、prod でも開始者との分離を求めず、緩める設定への警告も出さない（#696）。 */
+    @Test
+    void 二人の確認を求めない設定ではprodでも開始者との分離を求めない() {
+        for (String separation : List.of("REQUIRED", "NOT_REQUIRED")) {
+            PrivacyHoldProperties properties = new PrivacyHoldProperties();
+            properties.getRelease().setStarterSeparation(separation);
+            MockEnvironment environment = new MockEnvironment();
+            environment.setActiveProfiles("prod");
+            List<PrivacyHoldDecisions> built = new ArrayList<>();
+            List<ILoggingEvent> warnings = capture(() -> built.add(new PrivacyHoldConfiguration()
+                    .privacyHoldDecisions(properties, new PrivacyClockProperties(), environment,
+                            twoPersonRuleProperties(false))));
+            assertThat(built.get(0).releaseRules().starterSeparationRequired()).as(separation).isFalse();
+            assertThat(built.get(0).releaseRules().twoPersonRuleEnabled()).isFalse();
+            assertThat(built.get(0).releaseRules().rejectUnknownStarter())
+                    .as("開始者が不明の時の扱いは変えない").isTrue();
+            assertThat(warnings).as("分離を求めない設定では警告しない").isEmpty();
+        }
+    }
+
+    private static PrivacyFeatureProperties twoPersonRuleProperties(boolean enabled) {
+        PrivacyFeatureProperties properties = new PrivacyFeatureProperties();
+        properties.getTwoPersonRule().setEnabled(enabled);
+        return properties;
+    }
+
     private static PrivacyHoldDecisions decisions(String profile, String starterSeparation, String unknownStarter) {
         PrivacyHoldProperties properties = new PrivacyHoldProperties();
         properties.getRelease().setStarterSeparation(starterSeparation);
         properties.getRelease().setUnknownStarter(unknownStarter);
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles(profile);
-        return new PrivacyHoldConfiguration().privacyHoldDecisions(properties, new PrivacyClockProperties(), environment);
+        return new PrivacyHoldConfiguration().privacyHoldDecisions(properties, new PrivacyClockProperties(), environment,
+                twoPersonRuleProperties(true));
     }
 
     private static List<ILoggingEvent> capture(Runnable action) {

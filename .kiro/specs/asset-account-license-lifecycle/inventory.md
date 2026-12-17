@@ -37,7 +37,7 @@
   - 実際の認証認可・SSOセッションは **外部IdP（Microsoft Entra ID 等）が正本**。
   - 端末の遠隔制御・暗号化状態は **外部MDM（Microsoft Intune 等）が正本**。
 - **連携範囲**:
-  - 初版では外部システムとの直接同期は Mock Adapter / Webhook / 手動失効確認を基本とし、NF-05（`integration-hub-public-api`）整備後に自動プロビジョニング/デプロビジョニングへ拡張する。
+  - 初版では外部システムとの直接同期は Mock Adapter / Webhook / 手動失効確認を基本とし、外部連携（NF-05）は PR #695 で撤去した（2026-12-16）ため、自動プロビジョニング/デプロビジョニングへの拡張は行わない。
   - 外部呼出しのタイムアウトやエラー時は失効完了とみなさない **Fail-Closed 原則** を徹底する。
   - 同一失効keyのclaimはMySQLのatomic updateで1回に限定し、confirmation例外はaccount単位でretry状態を保存してpollを継続する。
 

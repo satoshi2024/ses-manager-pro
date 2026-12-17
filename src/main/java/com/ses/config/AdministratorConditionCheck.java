@@ -33,7 +33,7 @@ public record AdministratorConditionCheck(Condition condition, boolean evaluated
         DAILY_ADMINISTRATORS,
         /** 緊急の口座（ちょうど1件。admin と別の、有効な管理者・認証アプリ登録済み）。 */
         BREAK_GLASS_ADMINISTRATORS,
-        /** privacy-adminに所属しログインできる有効な管理者（2名以上。LOCAL の方式は認証アプリの登録も要る）。 */
+        /** privacy-adminに所属しログインできる有効な管理者（1名以上。LOCAL の方式は認証アプリの登録も要る）。 */
         PRIVACY_ADMINISTRATORS
     }
 

@@ -40,6 +40,16 @@ class PrivacyFeaturePropertiesTest {
         assertThrows(BindException.class, () -> bind(Map.of("privacy.retention.enabled", "ture")));
     }
 
+    /** #696: 二人の確認は既定で求めず（1名運用）、true で従来の分離に戻る。真偽値でない値は bind 失敗。 */
+    @Test
+    void 二人の確認は既定で求めずtrueで求める() {
+        assertFalse(new PrivacyFeatureProperties().twoPersonRuleEnabled().getAsBoolean());
+        assertFalse(bind(Map.of()).twoPersonRuleEnabled().getAsBoolean());
+        assertTrue(bind(Map.of("privacy.two-person-rule.enabled", "true")).twoPersonRuleEnabled().getAsBoolean());
+        assertFalse(bind(Map.of("privacy.two-person-rule.enabled", "false")).twoPersonRuleEnabled().getAsBoolean());
+        assertThrows(BindException.class, () -> bind(Map.of("privacy.two-person-rule.enabled", "ture")));
+    }
+
     private static PrivacyFeatureProperties bind(Map<String, Object> values) {
         MutablePropertySources sources = new MutablePropertySources();
         sources.addFirst(new MapPropertySource("test", values));

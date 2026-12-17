@@ -273,7 +273,7 @@ class LocalLoginModeProductionIntegrationTest {
         MockHttpServletResponse confirmed = response(json(post("/api/organizations"), "{}"), opsA);
         assertThat(confirmed.getHeader("X-SES-Error-Code")).as("確かめた後は handler へ進む").isNotEqualTo(StepUpRequiredException.CODE);
 
-        // 8. NF07: privacy-admin（2名以上）を、OIDC の provider と外部 ID の連携なしに数える
+        // 8. NF07: privacy-admin（1名以上）を、OIDC の provider と外部 ID の連携なしに数える
         assertThat(privacyValidator.currentPrivacyAdministrators().satisfied()).isTrue();
 
         // 9. 回復コードで入った session は権限の高い操作に使えない

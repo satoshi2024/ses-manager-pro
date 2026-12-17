@@ -1,5 +1,7 @@
 # mechanical source coverage evidence
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
 実行日: 2026-08-28（Asia/Tokyo）
 実行方式: read-only。DB、filesystem、backup/replica、HTTP、外部providerへの接続なし。
 

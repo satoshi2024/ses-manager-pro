@@ -1,5 +1,7 @@
 # S07 Round 4 Review manifest — code baseline Head / Review成果物commit
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 > ファイル名は既存Packetからの参照互換のため維持する。内容の基準は旧`10dc316d`、`74329e9`、`92fad28`、`94e82cd`の各Packet snapshotではなく、実Gitで確認した以下の2層を分離する。
 > - **code baseline Head** = `68fbbba4dff8255b3a745ce61e73e686a78bef3e`（Base→Head **23 commits / 219 paths**）。S07のproduction/code実装のReview対象であり、219 paths（#001〜#212＋`68fbbba`で追加された7 unique paths #213〜#219）はすべてcode baseline Headにcommit済みである。
 > - **初回Review evidence commit** = `2978461be1fd36334a00a97fabe37f5613e374a4`（Base→commit **24 commits / 272 paths**、browser evidence・runbook/test修正・Packet文書を含む。**履歴**）。

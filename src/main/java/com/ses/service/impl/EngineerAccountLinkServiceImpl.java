@@ -89,6 +89,7 @@ public class EngineerAccountLinkServiceImpl implements EngineerAccountLinkServic
     /**
      * 紐付けを解除する。discovery（紐付け→連携ユーザー）を伴うため READ_COMMITTED（E-3）で、lock後に読み直す。
      * 要員削除の後段（同じtransactionで要員を論理削除した後）からも呼ばれるため、要員の削除状態では絞らない。
+     * 解除した紐付けは履歴表（V224）へ移してから外し、記録自体は消さない（復職で再び紐付けられる）。
      */
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
@@ -111,6 +112,9 @@ public class EngineerAccountLinkServiceImpl implements EngineerAccountLinkServic
         if (!Objects.equals(link.getId(), discovered.getId())
                 || !Objects.equals(link.getSysUserId(), discovered.getSysUserId())) {
             // lockを取った連携ユーザーと別の紐付けへ替わっている。lockしていない利用者の紐付けは消さない。
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        if (linkMapper.insertHistoryByIdForTenant(link.getId(), tenantId) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         if (linkMapper.deleteByIdForTenant(link.getId(), tenantId) != 1) {

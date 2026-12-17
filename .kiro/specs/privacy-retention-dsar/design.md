@@ -1,6 +1,10 @@
 # privacy-retention-dsar 設計（Discovery / Dry-run increment）
 
-> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認の扱いは下の読み方（2026-12-17）を見る。NF08 の承認・署名は対象ではない。
+
+> **読み方（2026-12-17。#696・#701）**: privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本文に「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない」「SoD 権限未承認」と読める記述が残っていても、今の仕様ではない。本人請求（DSAR）の二人の確認（準備者と承認者、開示 package の作成者と承認者）と日常の管理者2名以上の規則は変えていない。法務の承認は未取得のままである。
 
 ## 2026-11-14 production bridge 段階計画の設計正本
 
@@ -31,7 +35,7 @@ Astra/総括によるP1指摘を受け、OidcLoginUser認証バインディン�
 | local action | APPROVED→CLAIMED→AUTHORIZATION_PENDING | DB lease generation/CAS。外部I/OをDB lock保持中に実行しない |
 | journal action | NONE→DISPATCH_AUTHORIZED | hold/期限/署名/対象revisionと同subject sequenceを検証しintentをatomic append。ACK前呼出禁止 |
 | external action | DISPATCH_AUTHORIZED→EXECUTING→CONFIRMED/UNKNOWN/PARTIAL_FAILED | 認可receiptを検証し、安定keyで実行・照会。未知結果を成功/未実行としない |
-| hold | NONE/RELEASED→ACTIVE→RELEASED | 独立journalのdurable appendが正本。DBはprojection。解除は権限/SoD/expected revisionが必要 |
+| hold | NONE/RELEASED→ACTIVE→RELEASED | 独立journalのdurable appendが正本。DBはprojection。解除は権限/署名/expected revisionが必要（SoD は二人の確認を求める設定の間だけ。既定は1名でよい） |
 | restore | QUARANTINED→REPLAYING→VERIFIED | 独立watermark、intent/receipt、holdを照合。欠落/gap/未知結果はQUARANTINED維持 |
 
 dispatch認可commitが外部操作とholdの線形化点である。認可後のholdでは既認可操作をin-flightとして扱う。
@@ -83,7 +87,7 @@ requirements/designの候補には次のテーブルを置くが、今回のbran
 | `m_pii_data_element` | DB/file/AI要素とprovider、scope、owner、purposeのcatalog | source/provider未登録、owner未確定 |
 | `m_retention_policy` | versioned policy、trigger、期間、approved decision | policy未承認、trigger計算不能、期限NULL |
 | `t_legal_hold` | holdの対象、開始/解除、authority、根拠 | hold状態不明、解除権限/二者承認不明 |
-| `t_privacy_request` | request/case、本人確認、期限、owner、decision、delivery | 本人確認未完、期限/owner不明 |
+| `t_privacy_request` | request/case、本人確認、期限、owner、decision、delivery（本人請求の画面・流れは PR #695 で撤去。表は DROP せず残る） | 本人確認未完、期限/owner不明 |
 | `t_privacy_request_subject_link` | 1 requestとverified subjectの明示link | 同姓同名/複数候補/人のresolutionなし |
 | `t_privacy_action` | search/export/restrict/anonymize/disposeのclaimとevidence | scope外、第三者redaction不能、CAS失敗 |
 | `t_disposition_job` / `t_disposition_item` | batch、再送、部分失敗、誤対象取消、flag/approval | idempotencyなし、対象snapshotなし、flag OFF |
@@ -100,7 +104,7 @@ requirements/designの候補には次のテーブルを置くが、今回のbran
 | policy effective range | `valid_from` / `valid_to` | 境界を含む。複数policyが重なる場合は一意に解決できずUNKNOWN |
 | `retention_until = NULL` | unknown | 文書archiveの既存規約どおり、期限未確定として候補にしない |
 
-## 5. subject × operation × scope
+## 5. subject × operation × scope（本人請求（DSAR）の行は撤去済み。PR #695、2026-12-16）
 
 | subject/operation | scope source | 許可条件 | unknown/blocked時 |
 |---|---|---|---|

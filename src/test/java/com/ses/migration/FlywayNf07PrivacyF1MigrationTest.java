@@ -149,8 +149,8 @@ class FlywayNf07PrivacyF1MigrationTest {
                     GENERATED_COLUMN_WRITE, "current_key", "生成列への直接書込み");
             assertMysqlFailure(() -> insertPolicy(connection, "nf07-gen-c", "p-1", "r1", "gemini-adapter", "CURRENT", null),
                     CHECK_VIOLATION, "chk_retention_policy_activation", "有効化者の無いCURRENT");
-            assertMysqlFailure(() -> insertPolicy(connection, "nf07-gen-c", "p-1", "r2", "gemini-adapter", "CURRENT", 1L),
-                    CHECK_VIOLATION, "chk_retention_policy_activation", "登録者と同じ有効化者");
+            // V226: 登録者と同じ有効化者の CURRENT は認める（1名運用。分離は設定で求める時だけ application が拒否する）
+            insertPolicy(connection, "nf07-gen-c", "p-1", "r2", "gemini-adapter", "CURRENT", 1L);
         }
     }
 

@@ -1,5 +1,9 @@
 # 機能の開放を system 内で行う（管理者 1 名が条件を確かめて画面から開く）要件
 
+> **読み方（2026-12-17）**: 画面「機能の開放」は PR #695 で撤去した（2026-12-16。V223）。追加の機能は `production-launch/feature-switches.md` の機能スイッチ（既定 ON）で開閉する。本書は当時の記録で、節番号は code と試験が参照するため変えない。 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 - 状態: **実装済み（ENT-FE-C1〜C4。staging の Demo と FE-E04 は人が行う。未取得）**。2026-11-30 に、今の動きだけを書く文書へ書き直した。以前の版（申請・二人の承認・署名の登録・組・失効）は、git の履歴（`90f60593` まで）にある。
 - 設計は `design.md`、実装の手順と記録は `tasks.md`。
 - 関連する正本: `.kiro/specs/production-launch/feature-switches.md`（以下「FS」）、`.kiro/specs/production-launch/deploy-runbook.md`（以下「RB」）、`ops/backup/runbooks/restore-cutover.md`、`ops/security/runbooks/integration-hub-public-api.md`、`.kiro/specs/data-migration-import-center/a1a-ingress-operations.md`、`.kiro/specs/privacy-retention-dsar/production-bridge-phased-plan.md`。

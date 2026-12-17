@@ -66,8 +66,12 @@ class EngineerAccountLinkFilterIntegrationTest {
     }
 
     private List<EngineerListDto> search(Boolean accountLinked) {
+        return search(accountLinked, null);
+    }
+
+    private List<EngineerListDto> search(Boolean accountLinked, Boolean includeResigned) {
         ApiResult<Page<EngineerListDto>> result =
-                controller.page(1, 100, null, null, null, null, null, null, accountLinked);
+                controller.page(1, 100, null, null, null, null, null, null, accountLinked, includeResigned);
         return result.getData().getRecords();
     }
 
@@ -100,6 +104,32 @@ class EngineerAccountLinkFilterIntegrationTest {
         List<Long> unlinkedIds = search(false).stream().map(e -> e.getId()).toList();
         assertTrue(unlinkedIds.contains(unlinkedEngineerId));
         assertFalse(unlinkedIds.contains(linkedEngineerId));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "管理者")
+    void 退社済みは既定で一覧から外れ退社済みを表示で出る() {
+        jdbcTemplate.update("INSERT INTO t_engineer (full_name, tenant_id, employment_type, status, deleted_flag, resigned_at) "
+                + "VALUES ('退社済み次郎', 'default', '正社員', '稼動中', 0, DATE '2026-12-01')");
+        Long resignedId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_engineer WHERE full_name = '退社済み次郎'", Long.class);
+
+        assertFalse(search(null).stream().map(EngineerListDto::getId).toList().contains(resignedId),
+                "既定では退社済みを出さないこと");
+        assertTrue(search(null, true).stream().map(EngineerListDto::getId).toList().contains(resignedId),
+                "管理者の「退社済みを表示」では出ること");
+    }
+
+    @Test
+    @WithMockUser(username = "sales", roles = "営業")
+    void 営業が退社済みを表示を付けても退社済みは出ない() {
+        jdbcTemplate.update("INSERT INTO t_engineer (full_name, tenant_id, employment_type, status, deleted_flag, resigned_at) "
+                + "VALUES ('退社済み三郎', 'default', '正社員', '稼動中', 0, DATE '2026-12-01')");
+        Long resignedId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_engineer WHERE full_name = '退社済み三郎'", Long.class);
+
+        assertFalse(search(null, true).stream().map(EngineerListDto::getId).toList().contains(resignedId),
+                "管理者・人事以外では退社済みを表示できないこと");
     }
 
     @Test

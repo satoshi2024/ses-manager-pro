@@ -1,5 +1,7 @@
 # NF04 baseline 独立静的Review
 
+> **読み方（2026-12-17。#699・#704）**: 本書は当時の記録であり、本文は変えていない。スマートフォン向け画面（PWA shell）の公開は 2026-12-17 に利用者が決定し、`NF04` は機能スイッチ`FEATURE_NF04_ENABLED`（既定 `true`）で開く。実機の受入れは利用者の結合試験で行い（手順 `mobile-pwa-self-service/integration-test-guide.md`、項目 S-01〜S-19、記録先 `review-ledger.md` §7）、本書の「production NO-GO」「実機受入れまで公開しない」等の記述は今の状態を表さない。
+
 - Reviewer: `astra_review_baseline` / gpt-6-astra
 - Fixed Head: `8ad0c34eacbb04a031667934f313a2b6965583f1`（main `1443fb68`とtree同一）
 - read-only、試験未実施。総括による日本語転記。

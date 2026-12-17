@@ -9,7 +9,7 @@ public interface PolicyRegistrationVerifier {
     /**
      * 保存する前（登録）または current にする前（有効化）の envelope を検証する。canonical bytes を厳格に復号し
      * （正規形でない表現・末尾の余分な bytes・別 kind を拒否）、照会と同じ規則で trust anchor・範囲・時刻・失効状態・
-     * Ed25519 署名・envelope の SoD を確かめる。
+     * Ed25519 署名・envelope の SoD（二人の確認の設定に従う。既定は申請者と承認者が同じ人でもよい）を確かめる。
      *
      * @param callerTenant 登録者・有効化者の tenant（envelope の tenant と完全一致しなければ拒否）
      * @param canonical    envelope の canonical bytes（{@link ApprovalEnvelopeCanonicalizer} の v1 形式）

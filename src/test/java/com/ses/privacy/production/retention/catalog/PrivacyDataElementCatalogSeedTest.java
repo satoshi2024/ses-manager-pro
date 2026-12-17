@@ -49,6 +49,7 @@ class PrivacyDataElementCatalogSeedTest {
     private static final String SEED = "db/migration/V196__nf07_privacy_data_element_catalog_seed.sql";
     /** V198: NF01 二者確認（B0）の7表と自由記述2列の catalog 行。 */
     private static final String B0_SEED = "db/migration/V198__nf01_dual_confirmation_privacy_catalog.sql";
+    private static final String CERTIFICATION_SEED = "db/migration/V225__certification_number_and_evidence_retention_5_years.sql";
     private static final String TENANT = "default";
 
     /** V198 が入れる B0 の data element と保存先（V195 の7表と、別の data element にした自由記述2列）。 */
@@ -119,7 +120,7 @@ class PrivacyDataElementCatalogSeedTest {
         // V196 の27件と V198（NF01 二者確認 B0）の9件（V203 の機能の開放の署名の2件は V211 が消す。ENT-FE-C4）
         long fixed = jdbc.queryForObject("SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = ? "
                 + "AND data_element_id NOT LIKE 'DOCUMENT:%'", Long.class, TENANT);
-        assertThat(fixed).isEqualTo(36L);
+        assertThat(fixed).isEqualTo(37L); // V196 の27件＋V198 の9件＋V225 の CERTIFICATION_PII 1件（#698）
         // 配備の手順（RB §3.4 の DBA 立会いの照合 SQL）の件数も seed と同じ（review rb-fe-a1 P2-4。migration を足した時の書き漏れを防ぐ）
         java.util.regex.Matcher runbook = java.util.regex.Pattern.compile(
                 "data_element_id NOT LIKE 'DOCUMENT:%';\\s*--\\s*(\\d+)").matcher(java.nio.file.Files.readString(
@@ -312,7 +313,7 @@ class PrivacyDataElementCatalogSeedTest {
 
     /** catalog の seed（V196・V198）を再実行する。 */
     private static void runSeed(Connection connection) throws java.io.IOException {
-        for (String script : List.of(SEED, B0_SEED)) {
+        for (String script : List.of(SEED, B0_SEED, CERTIFICATION_SEED)) {
             ScriptUtils.executeSqlScript(connection, new EncodedResource(new ClassPathResource(script),
                     StandardCharsets.UTF_8));
         }

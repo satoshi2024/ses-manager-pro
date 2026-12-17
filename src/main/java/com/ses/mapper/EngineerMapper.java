@@ -42,6 +42,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
             AND EXISTS (SELECT 1 FROM t_engineer_sales esales WHERE esales.engineer_id = e.id
               AND esales.sales_user_id = #{salesUserId} AND esales.released_at IS NULL AND esales.deleted_flag = 0)
           </if>
+          <if test="includeResigned == null or includeResigned == false">AND e.resigned_at IS NULL</if>
           <if test="accountLinked != null">
             <choose>
               <when test="accountLinked">AND EXISTS (SELECT 1 FROM t_engineer_account_link l WHERE l.engineer_id = e.id AND l.tenant_id = #{tenantId})</when>
@@ -59,7 +60,8 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
                                        @Param("employmentType") String employmentType,
                                        @Param("skillIds") Collection<Long> skillIds,
                                        @Param("salesUserId") Long salesUserId,
-                                       @Param("accountLinked") Boolean accountLinked);
+                                       @Param("accountLinked") Boolean accountLinked,
+                                       @Param("includeResigned") Boolean includeResigned);
 
     /**
      * 稼動率推移の集計用に id/created_at のみを取得する軽量プロジェクション。
@@ -68,7 +70,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
      * 絞らないと他tenantの要員が分母だけに入る）。論理削除行は過去月の在籍判定のため
      * deleted_flag 付きで返し、絞り込みは呼び出し側が行う。
      */
-    @Select("SELECT id, created_at, updated_at, deleted_flag FROM t_engineer WHERE tenant_id = #{tenantId}")
+    @Select("SELECT id, created_at, updated_at, deleted_flag, resigned_at FROM t_engineer WHERE tenant_id = #{tenantId}")
     List<EngineerCreatedAtDto> selectCreatedAtOnly(@Param("tenantId") String tenantId);
 
     /** 孤児ファイル清掃用: 参照中の顔写真保存名を軽量取得する。 */
@@ -105,6 +107,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
           <if test="engineerStatus != null and engineerStatus != ''">
             AND e.status = #{engineerStatus}
           </if>
+          <if test="includeResigned == null or includeResigned == false">AND e.resigned_at IS NULL</if>
         ORDER BY e.id DESC
         </script>
         """)
@@ -112,7 +115,8 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
                                              @Param("allowedIds") Collection<Long> allowedIds,
                                              @Param("engineerId") Long engineerId,
                                              @Param("engineerName") String engineerName,
-                                             @Param("engineerStatus") String engineerStatus);
+                                             @Param("engineerStatus") String engineerStatus,
+                                             @Param("includeResigned") Boolean includeResigned);
 
     /** 経費・会計プレビューの要員も明示的tenant ownershipで解決する。 */
     @Select("SELECT e.* FROM t_engineer e "
@@ -185,6 +189,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
              AND uo.primary_flag = 1 AND uo.deleted_flag = 0
              AND uo.valid_from &lt;= #{monthStart} AND (uo.valid_to IS NULL OR uo.valid_to &gt;= #{monthStart})
         WHERE e.deleted_flag = 0 AND e.tenant_id = #{tenantId}
+          AND (e.resigned_at IS NULL OR e.resigned_at &gt; #{monthEnd})
           AND NOT EXISTS (
             SELECT 1 FROM t_contract c
             JOIN m_customer mc ON mc.id = c.customer_id AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0
@@ -226,6 +231,18 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
     int bumpVersionForTenant(@org.apache.ibatis.annotations.Param("id") Long id,
                              @org.apache.ibatis.annotations.Param("tenantId") String tenantId,
                              @org.apache.ibatis.annotations.Param("expectedVersion") Integer expectedVersion);
+
+    /**
+     * 退社済みの印（resigned_at）だけを書き換える。退社の完了で完了日を入れ、
+     * 復職・入社の完了で NULL へ戻す。status は変えない。version の CAS で競合を検出する。
+     */
+    @org.apache.ibatis.annotations.Update("UPDATE t_engineer SET resigned_at = #{resignedAt}, "
+            + "version = version + 1 "
+            + "WHERE id = #{id} AND tenant_id = #{tenantId} AND version = #{expectedVersion} AND deleted_flag = 0")
+    int updateResignedAtForTenant(@org.apache.ibatis.annotations.Param("id") Long id,
+                                  @org.apache.ibatis.annotations.Param("tenantId") String tenantId,
+                                  @org.apache.ibatis.annotations.Param("resignedAt") java.time.LocalDate resignedAt,
+                                  @org.apache.ibatis.annotations.Param("expectedVersion") Integer expectedVersion);
 
     // 希望単価・所属組織・原価部門・経験年数・都道府県・鉄道会社・経歴サマリは
     // 編集で空にしたらNULLへ戻せるよう、nullでも常に書く（#268。Engineer側のALWAYSと揃える）。
@@ -329,6 +346,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
                END
              AND ou.deleted_flag = 0
         WHERE e.deleted_flag = 0
+          AND (e.resigned_at IS NULL OR e.resigned_at &gt; #{monthEnd})
           AND NOT EXISTS (
             SELECT 1 FROM t_contract c
             WHERE c.engineer_id = e.id AND c.deleted_flag = 0
@@ -400,6 +418,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
              AND uo.deleted_flag = 0
              AND uo.valid_from &lt;= #{monthStart} AND (uo.valid_to IS NULL OR uo.valid_to &gt;= #{monthStart})
         WHERE e.deleted_flag = 0
+          AND (e.resigned_at IS NULL OR e.resigned_at &gt; #{monthEnd})
           AND NOT EXISTS (
             SELECT 1 FROM t_contract c
             WHERE c.engineer_id = e.id AND c.deleted_flag = 0

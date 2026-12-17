@@ -3,6 +3,7 @@ package com.ses.privacy.foundation;
 import java.time.Clock;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 /**
  * policy envelope の登録・有効化の検証（NF07-REG）。package-private で、{@link ProductionPrivacyComponents} からだけ生成する
@@ -19,13 +20,21 @@ final class ProductionPolicyRegistrationVerifier implements PolicyRegistrationVe
     private final RevocationStatusProvider revocations;
     private final ProductionEnvironmentGuard environmentGuard;
     private final Clock clock;
+    private final BooleanSupplier twoPersonRuleEnabled;
 
     ProductionPolicyRegistrationVerifier(ProductionPolicyTrustRegistry registry, RevocationStatusProvider revocations,
                                          ProductionEnvironmentGuard environmentGuard, Clock clock) {
+        this(registry, revocations, environmentGuard, clock, () -> true);
+    }
+
+    ProductionPolicyRegistrationVerifier(ProductionPolicyTrustRegistry registry, RevocationStatusProvider revocations,
+                                         ProductionEnvironmentGuard environmentGuard, Clock clock,
+                                         BooleanSupplier twoPersonRuleEnabled) {
         this.registry = registry;
         this.revocations = revocations;
         this.environmentGuard = Objects.requireNonNull(environmentGuard, "environmentGuard");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.twoPersonRuleEnabled = twoPersonRuleEnabled == null ? () -> true : twoPersonRuleEnabled;
     }
 
     @Override
@@ -43,7 +52,7 @@ final class ProductionPolicyRegistrationVerifier implements PolicyRegistrationVe
                 throw new PolicyRegistrationRejectedException(PolicyFailureReason.UNKNOWN_TRUST_ANCHOR);
             }
             VerifiedPolicyMetadata verified = new ProductionApprovalEnvelopeVerifier(anchors, revocations,
-                    environmentGuard, clock).verifyForRegistration(callerTenant, envelope);
+                    environmentGuard, clock, twoPersonRuleEnabled).verifyForRegistration(callerTenant, envelope);
             return new VerifiedPolicyRegistration(envelope, canonical, verified);
         } catch (PolicySecurityException rejected) {
             throw new PolicyRegistrationRejectedException(rejected.reason());

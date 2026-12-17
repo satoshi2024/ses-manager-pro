@@ -4,9 +4,9 @@
 - 対象: `deploy-runbook.md` §4.4 の D15（uploads の旧版 directory `v<n>` と切替えの残り `.stage-*`・`.<pointer>.switch-*` の人手の削除）のうち、本書は次の4つを扱う。(a) 旧版の保存期間、(b) 旧版の読取り専用化の方式、(c) 旧版に hold の対象の実体が無いことの確かめ方、(d) DSAR の削除と保持期限の purge が旧版に届かないことの受理。切替えの残り（`.stage-*`・`.<pointer>.switch-*`）は唯一の写しではなく、runbook D15 のとおり restore 主体が消してよい（本書の対象外）。
 - 正本: `deploy-runbook.md` §4.4 の D15 と末尾の残余 (9)、`.kiro/specs/database-backup-recovery/design.md` §10・§12、`ops/backup/README.md`「uploads の版の切替え（`uploads-cutover.sh`）」、`ops/backup/runbooks/restore-cutover.md` §2・§4.5.1、NF07 の hold の設計（CLAUDE.md の S-NF の節、`PrivacyHoldPathGuard`・`PrivacyHoldFileReferenceProvider`）。
 
-## 0. 初回リリースとの関係（2026-11-22 利用者決定を、機能の開放を system の中へ移した決定で置き換えた）
+## 0. 初回リリースとの関係（2026-12-17 改訂。画面「機能の開放」の撤去と本人請求（DSAR）の撤去を反映）
 
-2026-11-22 の時点では NF07 保持・保全と NF07 本人請求（DSAR）を初回リリースで ON にする方針で、本書の (c)・(d) を go-live の前提としていた。その後、機能の開放を system の中へ移した（`deploy-runbook.md` §1.7 の基本方針）ため、**go-live の時点では NF07 の 2 件は `CLOSED` で、(c)・(d) は go-live を阻まない**。現在の位置づけは次のとおり: 本書の (c)（hold）と (d)（DSAR・保持期限の purge）は、**企業が `NF07_RETENTION`・`NF07_DSAR` を画面「機能の開放」で開く前に決めること**である（system は検査しない。署名の登録は廃止した。runbook §1.7 B・§4.4 末尾の残余 (9)。**未取得**）。
+画面「機能の開放」は PR #695 で撤去し（2026-12-16。V223）、追加の機能は設定ファイルの機能スイッチ（既定は全て ON）で開閉する。本人請求（DSAR）も PR #695 で撤去した（V222）。現在の位置づけは次のとおり: 本書の (c)（hold）は、**企業が保持・保全（`NF07_RETENTION`、既定 ON）を使い始める前に決めること**である（system は検査しない。runbook §1.7 B・§4.4 末尾の残余 (9)。**未取得**）。(d) のうち DSAR の削除に関する部分は撤去により対象が無くなり、保持期限の purge が旧版に届かないことの受理だけが残る。
 
 (a)・(b) は、旧版が初めてできる時（最初の本番の restore の uploads の switch）の前に要る。ただし (d) の受理は「旧版がいつまで残るか」（(a) の上限）を前提にするため、**(a) も (d) の受理の前に合わせて決めることを推奨する**（決定は下の (a) の「決める人」。go-live の前提ではない）。
 
@@ -55,7 +55,7 @@
   ```
 - 推奨: 初回リリースは c-1。c-2 は企業の個人情報の責任者が個別に認めた場合の例外の手順、c-3 は後続の batch の候補。決める人: 企業の個人情報の責任者（runbook D15 の「確かめ方（照会と記録の形）」）。確かめるのは privacy-admin、消すのは restore 主体。
 
-## 5. (d) DSAR の削除と保持期限の purge が旧版に届かないことの受理（`HOLD_START`・`NF07_DSAR` を開く前の前提。go-live は阻まない）
+## 5. (d) 保持期限の purge が旧版に届かないことの受理（DSAR の削除の部分は撤去済み。PR #695）
 
 | 候補 | 内容 | 利点 | 欠点 |
 |---|---|---|---|
@@ -71,8 +71,8 @@
 |---|---|---|---|---|
 | (a) 保存期間 | a-1（`write-enabled` の後30日。延長は incident commander が記録） | DBA・企業の個人情報の責任者（延長は incident commander） | (d) の受理の前（(d) の前提のため。推奨）。遅くとも最初の本番の restore の前 | **未決定** |
 | (b) 読取り専用化 | b-2（`write-enabled` の後に書込みの mode を外す） | DBA・企業の個人情報の責任者 | 最初の本番の restore の前 | **未決定** |
-| (c) hold の確かめ方 | c-1（有効な hold が1件でもあれば消さない。hold 画面で Journal への追随を確かめる） | 企業の個人情報の責任者 | **`NF07_RETENTION` を画面で開く前**（残余 (9)。go-live は阻まない） | **未決定・未取得** |
-| (d) DSAR・purge の不及の受理 | d-1（(a) の上限の間残ることを受理し、SOP と回答に書く） | 企業の個人情報の責任者 | **`NF07_RETENTION`・`NF07_DSAR` を画面で開く前**（残余 (9)。go-live は阻まない） | **未取得** |
+| (c) hold の確かめ方 | c-1（有効な hold が1件でもあれば消さない。hold 画面で Journal への追随を確かめる） | 企業の個人情報の責任者 | **保持・保全（`NF07_RETENTION`、既定 ON）を使い始める前**（残余 (9)） | **未決定・未取得** |
+| (d) purge の不及の受理（DSAR の削除の部分は撤去済み。PR #695） | d-1（(a) の上限の間残ることを受理し、SOP に書く） | 企業の個人情報の責任者 | **保持・保全（`NF07_RETENTION`、既定 ON）を使い始める前**（残余 (9)） | **未取得** |
 
 - 決まったら runbook §4.4 の D15 の「保持」「hold」「DSAR・保持期間の purge との関係」「read-only 化」の各項を決定の内容に書き換え、本書は経緯として残す。
 - 記録は runbook D15 の「記録」のとおり（消した版・残りの名前、日時、確かめた者（hold の確認を含む）、消す前後の `status` の出力を change ticket と配備記録に残す）。b-2 を選んだ場合は mode を外した日時と前後の `ls -ld` も残す。

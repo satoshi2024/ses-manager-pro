@@ -128,6 +128,16 @@ public interface EngineerAccountLinkMapper extends BaseMapper<EngineerAccountLin
     List<Long> selectLinkedUserIdsAndTenant(@Param("sysUserIds") List<Long> sysUserIds,
                                             @Param("tenantId") String tenantId);
 
+    /**
+     * 解除する紐付けを履歴表（V224）へ移す。現行行を外す前に同じtransactionで呼ぶ。
+     * 記録を消さないためのもので、現行の紐付け判定はこの表を見ない。
+     */
+    @org.apache.ibatis.annotations.Insert("INSERT INTO t_engineer_account_link_history "
+            + "(tenant_id, engineer_id, sys_user_id, linked_by, linked_at, unlinked_at, original_link_id) "
+            + "SELECT tenant_id, engineer_id, sys_user_id, linked_by, linked_at, CURRENT_TIMESTAMP, id "
+            + "FROM t_engineer_account_link WHERE id = #{id} AND tenant_id = #{tenantId}")
+    int insertHistoryByIdForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
+
     @org.apache.ibatis.annotations.Delete("DELETE FROM t_engineer_account_link "
             + "WHERE id = #{id} AND tenant_id = #{tenantId}")
     int deleteByIdForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);

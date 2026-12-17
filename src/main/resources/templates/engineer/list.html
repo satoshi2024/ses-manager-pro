@@ -113,6 +113,13 @@
                     </select>
                 </div>
                 <div class="col-md-2">
+                    <label for="searchIncludeResigned" class="form-label text-muted small" th:text="#{engineer.resigned.filter}">退社済み</label>
+                    <select class="form-select bg-dark border-secondary text-light" id="searchIncludeResigned" name="includeResigned">
+                        <option value="" th:text="#{common.all}">すべて</option>
+                        <option value="true" th:text="#{engineer.resigned.filter.include}">退社済みを表示</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
                     <button type="submit" class="btn btn-outline-primary w-100">
                         <i class="bi bi-filter me-1"></i><th:block th:text="#{common.filter}">絞り込み</th:block>
                     </button>

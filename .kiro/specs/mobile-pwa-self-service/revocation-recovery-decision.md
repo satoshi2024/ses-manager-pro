@@ -1,5 +1,7 @@
 # NF04 撤回・復元境界の追加判断
 
+> **読み方（2026-12-17。#699・#704）**: 本書は当時の記録であり、本文は変えていない。スマートフォン向け画面（PWA shell）の公開は 2026-12-17 に利用者が決定し、`NF04` は機能スイッチ`FEATURE_NF04_ENABLED`（既定 `true`）で開く。実機の受入れは利用者の結合試験で行い（手順 `mobile-pwa-self-service/integration-test-guide.md`、項目 S-01〜S-19、記録先 `review-ledger.md` §7）、本書の「production NO-GO」「実機受入れまで公開しない」等の記述は今の状態を表さない。
+
 状態: **技術修復案 / 追加Plan Review待ち / production NO-GO**。総括は安全側の技術方式を選定するが、Ownerの受入条件変更承認やPrivacy/Legal署名を代行しない。従来のrequirementsは履歴として変更しない。
 
 ## 固定されたReview結果

@@ -6,6 +6,7 @@ import com.ses.mapper.privacy.RetentionPolicyMapper;
 import com.ses.privacy.foundation.PolicyRegistrationVerifier;
 import com.ses.privacy.foundation.ProductionPrivacyComponents;
 import com.ses.privacy.production.PrivacyAccessGuard;
+import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.retention.trust.PrivacyTrustSource;
 import com.ses.privacy.production.retention.trust.PrivacyTrustStructureState;
 import com.ses.service.AuditLogService;
@@ -44,14 +45,16 @@ public class PrivacyPolicyRegistrationConfiguration {
             ObjectProvider<Clock> clock,
             Environment environment,
             PrivacyTrustSource privacyTrustSource,
-            ObjectProvider<PrivacyTrustStructureState> trustStructure) {
+            ObjectProvider<PrivacyTrustStructureState> trustStructure,
+            PrivacyFeatureProperties privacyFeatureProperties) {
         Clock resolvedClock = clock.getIfAvailable(Clock::systemDefaultZone);
         // foundation の guard と同じく active profile だけで判定する（default profile の prod では生成しない）
         boolean activeProd = Arrays.asList(environment.getActiveProfiles()).contains("prod");
         PolicyRegistrationVerifier verifier = activeProd
                 ? ProductionPrivacyComponents.policyRegistrationVerifier(environment,
                 PrivacyTrustSource.policyAnchorsOf(privacyTrustSource),
-                PrivacyTrustSource.revocationsOf(privacyTrustSource), resolvedClock)
+                PrivacyTrustSource.revocationsOf(privacyTrustSource), resolvedClock,
+                privacyFeatureProperties.twoPersonRuleEnabled())
                 : null;
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
@@ -60,6 +63,6 @@ public class PrivacyPolicyRegistrationConfiguration {
                 transaction, resolvedClock, null, () -> {
                     PrivacyTrustStructureState state = trustStructure.getIfAvailable();
                     return state == null || state.sound();
-                });
+                }, privacyFeatureProperties.twoPersonRuleEnabled());
     }
 }

@@ -7,6 +7,7 @@ import com.ses.mapper.ExternalAccountReferenceMapper;
 import com.ses.mapper.LifecycleCaseMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.provider.ExternalAccountProviderClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,12 +39,13 @@ class ExternalAccountRevocationOutboxTest {
     @Mock NotificationService notifications;
     @Mock ObjectProvider<ExternalAccountRevocationDispatcher> provider;
     @Mock ExternalAccountRevocationDispatcher dispatcher;
+    @Mock ExternalAccountProviderClient providerClient;
     ExternalAccountRevocationOutbox outbox;
     final Clock clock = Clock.fixed(Instant.parse("2026-11-14T01:00:00.875Z"), ZoneId.of("Asia/Tokyo"));
 
     @BeforeEach void setUp() {
         AccountingTenantContextHolder.setTenantId("tenant-a");
-        outbox = new ExternalAccountRevocationOutbox(references, cases, events, users, notifications, provider, clock);
+        outbox = new ExternalAccountRevocationOutbox(references, cases, events, users, notifications, provider, providerClient, clock);
     }
     @AfterEach void clear() {
         if (TransactionSynchronizationManager.isSynchronizationActive()) TransactionSynchronizationManager.clearSynchronization();
@@ -57,14 +59,14 @@ class ExternalAccountRevocationOutboxTest {
         when(references.selectByIdForUpdate(11L, "tenant-a", 1L)).thenReturn(a);
         when(references.selectByIdForUpdate(12L, "tenant-a", 2L)).thenReturn(b);
         when(references.selectByIdForUpdate(13L, "tenant-a", 1L)).thenReturn(registered);
-        when(references.enqueueRevoke(any(), any(), any(), any(), isNull(), any(), any(), any())).thenReturn(1);
+        when(references.enqueueRevoke(any(), any(), any(), any(), isNull(), any(), any(), any(), any(), any())).thenReturn(1);
         TransactionSynchronizationManager.initSynchronization();
         outbox.enqueueForResignation(resignation(), 9L);
         verifyNoInteractions(dispatcher, provider);
         verify(references).enqueueRevoke(eq(11L), eq("tenant-a"), eq(1L), eq(0), isNull(),
-                eq("lifecycle-resign:100:11:g1"), eq(9L), any());
+                eq("lifecycle-resign:100:11:g1"), eq(9L), any(), eq(REQUESTED), any());
         verify(references).enqueueRevoke(eq(12L), eq("tenant-a"), eq(2L), eq(0), isNull(),
-                eq("lifecycle-resign:100:12:g1"), eq(9L), any());
+                eq("lifecycle-resign:100:12:g1"), eq(9L), any(), eq(REQUESTED), any());
         when(provider.getObject()).thenReturn(dispatcher);
         doAnswer(invocation -> {
             assertThat(AccountingTenantContextHolder.requireTenantContext()).isEqualTo("tenant-a");
@@ -76,6 +78,24 @@ class ExternalAccountRevocationOutboxTest {
         assertThat(AccountingTenantContextHolder.requireTenantContext()).isEqualTo("tenant-b");
         verify(events, times(2)).recordExternalAccountConfirmation(any(), eq("EXTERNAL_ACCOUNT_REVOKE_OUTBOX"),
                 any(), eq(REQUESTED), any(), any(), any());
+    }
+
+
+    @Test void providerがnoneでは手動確認待ちとして登録し送信しない() {
+        ExternalAccountReference row = row(11L, 1L);
+        when(providerClient.manualConfirmationOnly()).thenReturn(true);
+        when(references.selectUnrevokedForEngineer("tenant-a", 7L)).thenReturn(List.of(row));
+        when(references.selectByIdForUpdate(11L, "tenant-a", 1L)).thenReturn(row);
+        when(references.enqueueRevoke(any(), any(), any(), any(), isNull(), any(), any(), any(), any(), any())).thenReturn(1);
+        TransactionSynchronizationManager.initSynchronization();
+        outbox.enqueueForResignation(resignation(), 9L);
+        verify(references).enqueueRevoke(eq(11L), eq("tenant-a"), eq(1L), eq(0), isNull(),
+                eq("lifecycle-resign:100:11:g1"), eq(9L), any(), eq(MANUAL), isNull());
+        verify(events).recordExternalAccountConfirmation(eq(11L), any(), any(), eq(MANUAL), any(), any(), any());
+        assertThat(row.getExternalSyncStatus()).isEqualTo(MANUAL);
+        assertThat(row.getNextRetryAt()).isNull();
+        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        verifyNoInteractions(dispatcher, provider);
     }
 
     @Test void rollback時はdispatcherを呼ばない() {
@@ -90,7 +110,7 @@ class ExternalAccountRevocationOutboxTest {
     @Test void 法人不明のアカウントでは登録を拒否する() {
         when(references.selectUnrevokedForEngineer("tenant-a", 7L)).thenReturn(List.of(row(11L, null)));
         assertThatThrownBy(() -> outbox.enqueueForResignation(resignation(), 9L)).isInstanceOf(BusinessException.class);
-        verify(references, never()).enqueueRevoke(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(references, never()).enqueueRevoke(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test void 別経路で登録済みの要求は上書きしない() {
@@ -99,7 +119,7 @@ class ExternalAccountRevocationOutboxTest {
         when(references.selectUnrevokedForEngineer("tenant-a", 7L)).thenReturn(List.of(row));
         when(references.selectByIdForUpdate(11L, "tenant-a", 1L)).thenReturn(row);
         outbox.enqueueForResignation(resignation(), 9L);
-        verify(references, never()).enqueueRevoke(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(references, never()).enqueueRevoke(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test void 再入社があれば事後登録を自動失効しない() {
@@ -112,20 +132,20 @@ class ExternalAccountRevocationOutboxTest {
     @Test void 退社後の事後登録は同じ案件で登録する() {
         ExternalAccountReference row = row(11L, 1L);
         when(cases.selectLatestCompletedResignationWithoutReentry("tenant-a", 7L)).thenReturn(resignation());
-        when(references.enqueueRevoke(any(), any(), any(), any(), isNull(), any(), any(), any())).thenReturn(1);
+        when(references.enqueueRevoke(any(), any(), any(), any(), isNull(), any(), any(), any(), any(), any())).thenReturn(1);
         outbox.enqueueLateRegistration(row, 9L);
         verify(references).enqueueRevoke(eq(11L), eq("tenant-a"), eq(1L), eq(0), isNull(),
-                eq("lifecycle-resign:100:11:g1"), eq(9L), any());
+                eq("lifecycle-resign:100:11:g1"), eq(9L), any(), eq(REQUESTED), any());
     }
 
     @Test void 結果不明からの再要求は旧keyを残してgenerationを増やす() {
         ExternalAccountReference row = row(11L, 1L);
         row.setStatus("UNKNOWN"); row.setIdempotencyKey("lifecycle-resign:100:11:g1"); row.setExternalSyncStatus(UNKNOWN);
         when(references.selectByIdForUpdate(11L, "tenant-a", 1L)).thenReturn(row);
-        when(references.enqueueRevoke(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
+        when(references.enqueueRevoke(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1);
         outbox.reRequestUnknown(11L, "tenant-a", 1L, 9L);
         verify(references).enqueueRevoke(eq(11L), eq("tenant-a"), eq(1L), eq(0),
-                eq("lifecycle-resign:100:11:g1"), eq("lifecycle-resign:100:11:g2"), eq(9L), any());
+                eq("lifecycle-resign:100:11:g1"), eq("lifecycle-resign:100:11:g2"), eq(9L), any(), eq(REQUESTED), any());
         verify(events).recordExternalAccountConfirmation(eq(11L), any(), eq(UNKNOWN), eq(REQUESTED), any(), any(), any());
     }
 
@@ -150,7 +170,7 @@ class ExternalAccountRevocationOutboxTest {
     @Test void 人間の要求はHUMANで記録しkey列にも原文を残さない() {
         ExternalAccountReference row = row(11L, 1L);
         when(references.selectByIdForUpdate(11L, "tenant-a", 1L)).thenReturn(row);
-        when(references.enqueueRevoke(any(), any(), any(), any(), isNull(), any(), any(), any())).thenReturn(1);
+        when(references.enqueueRevoke(any(), any(), any(), any(), isNull(), any(), any(), any(), any(), any())).thenReturn(1);
         outbox.request(11L, "tenant-a", 1L, "private-idempotency-text", 9L);
         var actor = org.mockito.ArgumentCaptor.forClass(com.ses.common.audit.ActorAttribution.class);
         verify(events).recordExternalAccountConfirmation(eq(11L), any(), any(), eq(REQUESTED), actor.capture(), any(), any());

@@ -50,7 +50,7 @@ T001は完了済みであり、再実行・再Reviewしない。
 `crm-contact-opportunity`, `order-acceptance-workflow`, `dispatch-outsourcing-compliance-ledger`,
 `attendance-leave-overtime-compliance`, `staffing-capacity-planning`,
 `external-customer-bp-portal`, `engineer-self-service-portal-v2`,
-`accounting-payment-integration`, `jp-pint-digital-invoice`, `ai-feedback-learning`。
+`accounting-payment-integration`, `ai-feedback-learning`。（電子請求書 S16 は PR #695 で撤去（2026-12-16）し、仕様書フォルダも削除した）
 
 ## 0. 前提の訂正（既に実装済み・spec化済みの機能）
 

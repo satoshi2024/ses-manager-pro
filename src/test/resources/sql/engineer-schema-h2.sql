@@ -76,6 +76,8 @@ CREATE TABLE t_engineer (
   version             INT NOT NULL DEFAULT 0,
   -- V189: 要員単位のscope世代（entityへは写像しない。NF01 epoch A）
   engineer_scope_epoch BIGINT NOT NULL DEFAULT 0,
+  -- V224（#697）: 退社日。NULLは在籍。資格番号の保存期限の起算に使う（#698）
+  resigned_at         DATE,
   CONSTRAINT ck_engineer_scope_epoch CHECK (engineer_scope_epoch >= 0)
 );
 
@@ -797,6 +799,18 @@ CREATE TABLE t_engineer_account_link (
   sys_user_id BIGINT NOT NULL UNIQUE,
   linked_by   BIGINT,
   linked_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+DROP TABLE IF EXISTS t_engineer_account_link_history CASCADE;
+CREATE TABLE t_engineer_account_link_history (
+  id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id        VARCHAR(100) NOT NULL DEFAULT 'default',
+  engineer_id      BIGINT NOT NULL,
+  sys_user_id      BIGINT NOT NULL,
+  linked_by        BIGINT,
+  linked_at        DATETIME,
+  unlinked_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  original_link_id BIGINT
 );
 
 DROP TABLE IF EXISTS t_work_record_daily CASCADE;
@@ -3377,7 +3391,7 @@ CREATE TABLE IF NOT EXISTS m_retention_policy (
   CONSTRAINT uk_retention_policy_current UNIQUE (current_key),
   CONSTRAINT chk_retention_policy_status CHECK (status IN ('CANDIDATE', 'CURRENT', 'SUPERSEDED', 'REVOKED')),
   CONSTRAINT chk_retention_policy_activation
-    CHECK (status <> 'CURRENT' OR (activated_by IS NOT NULL AND activated_at IS NOT NULL AND activated_by <> registered_by)),
+    CHECK (status <> 'CURRENT' OR (activated_by IS NOT NULL AND activated_at IS NOT NULL)),
   CONSTRAINT chk_retention_policy_digest CHECK (CHAR_LENGTH(envelope_digest) = 64)
 );
 

@@ -58,3 +58,10 @@ delivery は recipient preview、scope decision、dedupe/idempotency、outbox st
 ## 承認済み実装条件
 
 R1〜R5は承認済みplan/spec/tasksとしてF1〜Mを実装する。既存の正本service/DTOを使用し、report独自SQL・集計式・丸めを作らない。schedulerは明示system principalを使用し、HTTP sessionに依存しない。
+
+## 現在の運用（2026-12-17 利用者決定、#700・#705）
+
+- scheduler の有効化は 2026-12-17 に利用者が決定した。通常運用（Steady）では `APP_SCHEDULING_ENABLED=true` にする（CloudFormation の `SchedulerEnabled` の既定は `true`）。初回起動（Bootstrap）は `false` のままで、有効にする順番は `deploy-runbook.md` §4（§5.5 → §4.7 の 1〜4（backup の書込み静止の instance の行・定期 backup の再開・最初の ONLINE checkpoint が VALID）→ `APP_SCHEDULING_ENABLED=true` で再起動）に従う。単一 instance の前提（SRE-5）は変えない。
+- `NF10` が ON で scheduler が OFF の起動では、起動時に WARN `NF10_SCHEDULER_DISABLED` が 1 行出る（起動は止めない）。
+- scheduler を有効にすると NF10 以外の定期の処理（backup の静止・文書の保存期限・履歴書の清掃・外部アカウントの失効など）も一緒に動く。`APP_SCHEDULING_ENABLED` は NF10 だけのスイッチではない。
+- 未決の運用の値（alert の閾値・通知先、`RETRY_EXHAUSTED_DISABLED` の連絡先、NTP の許容時刻差、tenant timezone を変える時の手順等）は `scheduler-claim-fence-plan.md` §16 に整理した。既定の値で動くものは既定で動き、決めないと scheduler が動かないものは無い（alert が無い間、失敗は log と metric でだけ見える）。

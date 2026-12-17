@@ -281,6 +281,29 @@ class HoldReleaseProofVerifierTest {
         assertThat(verify(binding, issuer(binding), approver(binding)).binding().holdStarterRef()).isEqualTo(STARTER);
     }
 
+    /** #696: 二人の確認を求めない既定では、要求者・開始者・発行者・承認者が同じ主体で、同じ anchor の両役割でも通る。 */
+    @Test
+    void 二人の確認を求めない設定では同じ主体と同じanchorの両役割で解除できる() {
+        rules = new HoldReleaseRules(false, true, Duration.ZERO, false);
+        authorities.rebindPrincipal(ISSUER, STARTER);
+        HoldReleaseBinding byStarter = copy(binding, null, null, null, -1, null, null, -1, null, STARTER);
+        HoldReleaseAuthorityClaim selfApproval = authorities.sign(ISSUER, Role.APPROVER, byStarter,
+                NOW.minusSeconds(60), NOW.plusSeconds(3600));
+
+        VerifiedHoldRelease proof = verify(byStarter, issuer(byStarter), selfApproval);
+
+        assertThat(proof.issuerAnchorId()).isEqualTo(ISSUER + ":k1");
+        assertThat(proof.approverAnchorId()).isEqualTo(ISSUER + ":k1");
+
+        // 署名の改竄は二人の確認を求めない設定でも拒否する
+        byte[] tampered = selfApproval.signature();
+        tampered[0] ^= 0x01;
+        HoldReleaseAuthorityClaim broken = new HoldReleaseAuthorityClaim(selfApproval.role(),
+                selfApproval.authorityId(), selfApproval.keyId(), selfApproval.issuedAt(),
+                selfApproval.expiresAt(), tampered);
+        assertRejected(() -> verify(byStarter, issuer(byStarter), broken), HoldReleaseRejection.SIGNATURE_INVALID);
+    }
+
     @Test
     void 要求者はholdの開始者と同じでもよい() {
         HoldReleaseBinding byStarter = copy(binding, null, null, null, -1, null, null, -1, null, STARTER);
@@ -651,9 +674,31 @@ class HoldReleaseProofVerifierTest {
                 ref -> RevocationStatus.ACTIVE)).isFalse();
     }
 
+    /** #696: 二人の確認を求めない既定では両役割を持つ anchor 1件で入口が開き、失効・範囲外では開かない。 */
+    @Test
+    void 二人の確認を求めない設定では両役割のanchor1件でtrustReadyになる() {
+        HoldReleaseTrustAnchor both = anchor("issuer-a", "k1", "sys_user:20", Set.of(Role.ISSUER, Role.APPROVER));
+        java.util.Map<String, HoldReleaseTrustAnchor> single = java.util.Map.of(both.anchorId(), both);
+
+        assertThat(readyWith(single, ref -> RevocationStatus.ACTIVE, () -> false)).isTrue();
+        assertThat(readyWith(single, ref -> RevocationStatus.ACTIVE, () -> true))
+                .as("二人の確認を求める設定では1件では開かない").isFalse();
+        assertThat(readyWith(single, ref -> RevocationStatus.REVOKED, () -> false)).isFalse();
+        assertThat(readyWith(single, ref -> RevocationStatus.UNKNOWN, () -> false)).isFalse();
+
+        HoldReleaseTrustAnchor issuerOnly = anchor("issuer-a", "k1", "sys_user:20", Set.of(Role.ISSUER));
+        assertThat(readyWith(java.util.Map.of(issuerOnly.anchorId(), issuerOnly),
+                ref -> RevocationStatus.ACTIVE, () -> false)).as("片方の役割だけでは開かない").isFalse();
+    }
+
     private boolean readyWith(java.util.Map<String, HoldReleaseTrustAnchor> anchors, RevocationStatusProvider provider) {
+        return readyWith(anchors, provider, () -> true);
+    }
+
+    private boolean readyWith(java.util.Map<String, HoldReleaseTrustAnchor> anchors, RevocationStatusProvider provider,
+                              java.util.function.BooleanSupplier twoPersonRuleEnabled) {
         return ProductionPrivacyComponents.holdReleaseVerifier(prod(), () -> anchors, provider,
-                Clock.fixed(NOW, ZoneOffset.UTC)).trustReady(TENANT);
+                Clock.fixed(NOW, ZoneOffset.UTC), twoPersonRuleEnabled).trustReady(TENANT);
     }
 
     private static HoldReleaseTrustAnchor anchor(String authorityId, String keyId, String principal, Set<Role> roles) {

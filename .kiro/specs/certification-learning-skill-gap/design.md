@@ -93,6 +93,8 @@ feature有効化より前の期間にeventがない場合は`historical_data_una
 
 eventには`evidence_document_id`、`evidence_document_version_id`、version hashを保存し、download/export時にDocumentLinkのrecord owner、要求version、tenant、hash、scan status=CLEAN、retention/legal hold、menu＋DataScopeを再検証する。version不一致、unknown stored name、未scan、REJECTED、linkなしはfail closedする。
 
+**保存期間（2026-12-17 利用者決定。#698）:** 資格番号と証憑の保存期間は5年（2026-12-17 の利用者決定。#698）。証憑（`CERTIFICATION_EVIDENCE`）は起算日（`transaction_date`）から5年で保存期限（`retention_until`）を算出する（`m_document_type.retention_years`、V225。既存の確定済み証憑も算出し直し、legal hold 中と処分済みは変えない）。資格番号は、記録が使われなくなった日（`CANCELLED`・`SUPERSEDED` になった日、`expires_on` を過ぎた日、要員の退社日（`t_engineer.resigned_at`）と完了した退社案件の完了日のうち最も早い日）から設定 `certification.number-retention-years`（既定5）年を過ぎたら、定期処理（`CertificationNumberRetentionService`）が暗号文・鍵 version・形式・mask の4列だけを消す。資格の記録の行・資格名・取得日・有効期限・event の履歴は残す。NF07 の保全 hold が掛かっている要員の資格番号は消さない（hold gate D19）。NF07 の署名付き保存期間の規則は使わない。
+
 **FileScopeValidationServiceの必須補正（P1-09）:** 現状の`document-archive`経路は、非管理者でlinkが空なら許可し、管理者はlink検査をbypassする。`CERTIFICATION_EVIDENCE`は`RECEIPT`/`CHANGE_REQUEST_ATTACHMENT`と同様に、**`document-archive`判定より前**の専用分岐とする。
 
 1. `documentTypeOf`が`CERTIFICATION_EVIDENCE`のとき、typed `CERTIFICATION_RECORD` linkが**1件以上**あり、要求record ownerがDataScope内であること。link空・generic `ENGINEER`のみ・未知`target_type`は403。
@@ -167,7 +169,7 @@ SELFをstaffing gap・配置候補・commission計算の入力に使うことは
 
 | data | classification | list/detail | export | AI/log | decision |
 |---|---|---|---|---|---|
-| 資格番号raw | restricted PII（AES-256-GCM または token） | 本人＋`certification.pii.view` のみ full、他 mask | raw omit | deny | DG-03-1。NF-07 で production 保持 |
+| 資格番号raw | restricted PII（AES-256-GCM または token） | 本人＋`certification.pii.view` のみ full、他 mask | raw omit | deny | DG-03-1。保存期間は下記（5年） |
 | 資格番号masked | derived restricted | scope内のみ | scope内のみ | deny | full valueを再構成できないmask方式 |
 | issuer/code/name | business data（番号と結合時はrestricted） | scope内 | scope内 | allowlist候補 | 外部コードの公開性 |
 | evidence metadata | business＋個人関連情報 | link scope内 | metadataのみ候補 | deny raw file | export項目、保管期間 |

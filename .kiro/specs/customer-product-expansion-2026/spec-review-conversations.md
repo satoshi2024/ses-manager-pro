@@ -1,5 +1,7 @@
 # 17spec単位・独立Review対話
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 各Reviewは実装対話と分離した新規対話で実行する。過去の会話を貼らず、spec、review ledger、commit/diffをrepositoryから読む。
 T001は完了済みのため本書のReview対象から除外する。
 

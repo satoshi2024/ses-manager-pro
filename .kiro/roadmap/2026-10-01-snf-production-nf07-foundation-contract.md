@@ -1,5 +1,8 @@
 # NF07 SYNTHETIC_FOUNDATION 技術契約案
 
+> **読み方（2026-12-17）**: 資格番号（`CERTIFICATION_PII`）の保持期間が未承認とある記述は、保存年数については今は違う。2026-12-17 の利用者決定（#698）で資格番号と証憑の保存期間は5年になり、資格番号の破棄は NF07 の署名付き保存期間の規則ではなく設定 `certification.number-retention-years`（既定5）で行う（hold 中は消さない）。署名付き規則としての未承認（`POLICY_UNKNOWN`）の扱いは変わらない。
+
+
 状態: **履歴設計案（後続specへ同期済み）**。最新の技術Planはspec側`synthetic-foundation.md`、
 実装・独立Reviewは`2026-10-01-snf-production-fix-reviews.md`を参照する。
 Plan `f007ef9a`はPASS、SF-W1 `6ec4ca28`は限定CODE PASS。W2以降は未実装。

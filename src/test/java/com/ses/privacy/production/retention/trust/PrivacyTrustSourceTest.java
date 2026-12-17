@@ -28,6 +28,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class PrivacyTrustSourceTest {
 
+    /** 二人の確認を求める設定（従来の分離規則で確かめる）。 */
+    private static com.ses.privacy.production.PrivacyFeatureProperties twoPersonRuleProperties() {
+        com.ses.privacy.production.PrivacyFeatureProperties properties =
+                new com.ses.privacy.production.PrivacyFeatureProperties();
+        properties.getTwoPersonRule().setEnabled(true);
+        return properties;
+    }
+
     private static final Instant NOW = Instant.parse("2026-11-17T03:00:00Z");
 
     /**
@@ -83,7 +91,7 @@ class PrivacyTrustSourceTest {
                         org.mockito.Mockito.mock(com.ses.service.AuditLogService.class),
                         org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class),
                         beans.getBeanProvider(Clock.class), registry, prod, trust,
-                        beans.getBeanProvider(PrivacyTrustStructureState.class));
+                        beans.getBeanProvider(PrivacyTrustStructureState.class), twoPersonRuleProperties());
         assertThat(calls.get()).as("Bean の構築時には trust を読まない").isZero();
 
         assertThat(service.isOpen()).isTrue();

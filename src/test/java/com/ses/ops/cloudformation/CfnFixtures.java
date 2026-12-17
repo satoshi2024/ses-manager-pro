@@ -70,6 +70,8 @@ public final class CfnFixtures {
         parameters.put("Phase", "Bootstrap");
         parameters.put("BootstrapClientCidr", "203.0.113.10/32");
         parameters.put("BootstrapExpiresAt", inHours(20));
+        // SchedulerEnabled の既定は Steady 用の true。Bootstrap では false の明示が要る（template の Rules）
+        parameters.put("SchedulerEnabled", "false");
         return parameters;
     }
 

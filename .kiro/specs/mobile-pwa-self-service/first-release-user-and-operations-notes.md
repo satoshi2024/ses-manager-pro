@@ -96,11 +96,11 @@
 - 端末の保存期間30日は利用者の決定（B-NF04-2）で受け入れたものであり、Privacy の署名は別途必要である（4章）。
 - Privacy上の注意（W3-09 P3-13）: OIDC sessionでは、復元できないロック中の下書き（勤怠・経費等の入力内容を含む）が、logoutまたは30日経過まで端末のIndexedDBに残る。個別の破棄操作は無く、すぐに消す手段はlogout（端末内の下書きを全件削除）である。ロック中の下書きの個別破棄UIは、他タブで入力中のrecordと区別する仕組み（tab単位の所有印）が無いと他タブの未送信を消し得るため、本batchでは設けない。保持期間の短縮または破棄UIの要否は、Privacy の30日署名と合わせて判断する。
 
-### 2.3 機能の開放（スイッチ）との関係
+### 2.3 機能スイッチとの関係
 
-- prod では画面「機能の開放」（`/feature-enablement`）の開放単位 `NF04`（既定 `CLOSED`。dev・test の配備設定の源では `FEATURE_NF04_ENABLED` で、prod では旧い変数として起動を拒否する）で止まるのは PWA shell（Service Worker とインストール用manifest）だけである。日次入力の一時保存・送信、ロック中の下書きの復元（ローカルパスワードsessionだけ。2.4）、server側台帳の削除は、`NF04` の開閉に関係なく初回配備から常に有効である（`feature-switches.md` §4.4、`deploy-runbook.md` §1.7「初回配備から有効になる部分」）。
+- スマートフォン向け画面の公開は 2026-12-17 に利用者が決定し、受入れは利用者の結合試験で行う（結果は記録の様式へ。`integration-test-guide.md`）。画面「機能の開放」は撤去済みで、`NF04` は機能スイッチ `FEATURE_NF04_ENABLED`（既定 `true`）で開閉する。`NF04` を閉じて止まるのは PWA shell（Service Worker とインストール用manifest）だけである。日次入力の一時保存・送信、ロック中の下書きの復元（ローカルパスワードsessionだけ。2.4）、server側台帳の削除は、`NF04` の開閉に関係なく初回配備から常に有効である（`feature-switches.md` §4.4、`deploy-runbook.md` §1.7「初回配備から有効になる部分」）。
 - NF-04 をOFFにしても、1.2〜1.7 の説明は変わらない（オフライン中に画面を開き直せなくなることだけが異なる）。
-- Service Worker のshell cacheは版（`ses-pwa-shell-v4`）で入れ替える。`pwa-queue.js`・`offline.html` 等のshell資産を変えたときは `service-worker.js` の `CACHE_NAME` も上げる（cache優先で配るため、上げないとSW登録済みの端末へ新しい資産が届かない）。新しいSWが有効になるまでは旧版の画面が動く（server側の拒否は旧画面にも効く）。SW更新の確認は「下書きは維持される」とは表示しない（読み込み直すと未送信の下書きはロック中になるため）。
+- Service Worker のshell cacheは版（`ses-pwa-shell-v6`。版は `service-worker.js` の `CACHE_NAME` が正本）で入れ替える。`pwa-queue.js`・`offline.html` 等のshell資産を変えたときは `service-worker.js` の `CACHE_NAME` も上げる（cache優先で配るため、上げないとSW登録済みの端末へ新しい資産が届かない）。新しいSWが有効になるまでは旧版の画面が動く（server側の拒否は旧画面にも効く）。SW更新の確認は「下書きは維持される」とは表示しない（読み込み直すと未送信の下書きはロック中になるため）。
 
 ### 2.4 既知の制限（運用者向けの正確な記述）
 
@@ -137,8 +137,8 @@
 
 ### 2.5 対応ブラウザの検証状況と受入記録
 
-- 自動テストで確認しているのは Chromium系（Chrome。CDP経由）である。Edge・Safari・Android Chrome・iOS Safari の実機受入は、業務受入者による手動確認が必要である（backlog A-NF04-2）。Safari のITP、iOS・Androidでの離脱確認の有無（2.4）は実機でしか確認できない。
-- 手動受入は `real-device-browser-acceptance-template.md` の確認項目と記録様式を使う（記録先: 本specの `review-ledger.md`）。
+- 自動テストで確認しているのは Chromium系（Chrome。CDP経由）である。Edge・Safari・Android Chrome・iOS Safari の実機受入は、利用者の結合試験で行う（2026-12-17 利用者決定、#699）。Safari のITP、iOS・Androidでの離脱確認の有無（2.4）は実機でしか確認できない。
+- 結合試験は `integration-test-guide.md` の手順で環境を用意し、`real-device-browser-acceptance-template.md` の確認項目（S-01〜S-19）と記録様式を使う（記録先: 本specの `review-ledger.md`）。
 
 ## 3. 問い合わせ対応の早見表
 
@@ -164,4 +164,4 @@
 | 2.4 撤回時の既知の制限（B-NF04-4 受入条件差分） | Owner / Security | | | | 判断待ち |
 | 2.4 OIDC sessionでは復元しない（P1-N4-1 方案A） | Owner / Security | | | | 2026-11-14 利用者決定。方案B（step-up再認証）は別batch |
 | 2.4 OIDC sessionの期限切れで下書きが復元できなくなる（P1-W309-1 (a)） | Owner / Security | | | | 2026-11-14 利用者決定（受入・告知）。緩和案 (b) は別batch |
-| 2.5 実機受入 | 業務受入者 | | | | iOS / Android / Safari / Edge。`real-device-browser-acceptance-template.md` |
+| 2.5 実機受入 | 利用者（結合試験） | | | | 公開は 2026-12-17 に利用者が決定。iOS / Android / Safari / Edge。`integration-test-guide.md`・`real-device-browser-acceptance-template.md` |

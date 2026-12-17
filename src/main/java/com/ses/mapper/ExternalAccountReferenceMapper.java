@@ -82,9 +82,9 @@ public interface ExternalAccountReferenceMapper extends BaseMapper<ExternalAccou
                                                        @Param("now") LocalDateTime now);
 
     @Update("UPDATE t_external_account_reference SET idempotency_key = #{newKey}, "
-            + "status = 'PENDING_CONFIRMATION', external_sync_status = 'REVOKE_REQUESTED', "
+            + "status = 'PENDING_CONFIRMATION', external_sync_status = #{syncStatus}, "
             + "revoke_requested_at = #{now}, revoke_requested_by = #{actorId}, retry_count = 0, "
-            + "next_retry_at = #{now}, last_error_message = NULL, sync_error_message = NULL, version = version + 1 "
+            + "next_retry_at = #{nextRetryAt}, last_error_message = NULL, sync_error_message = NULL, version = version + 1 "
             + "WHERE id = #{id} AND tenant_id = #{tenantId} AND legal_entity_id = #{legalEntityId} "
             + "AND version = #{version} AND deleted_flag = 0 AND status <> 'REVOKED' "
             + "AND revoke_confirmed_at IS NULL AND "
@@ -93,7 +93,9 @@ public interface ExternalAccountReferenceMapper extends BaseMapper<ExternalAccou
     int enqueueRevoke(@Param("id") Long id, @Param("tenantId") String tenantId,
                        @Param("legalEntityId") Long legalEntityId, @Param("version") Integer version,
                        @Param("oldKey") String oldKey, @Param("newKey") String newKey,
-                       @Param("actorId") Long actorId, @Param("now") LocalDateTime now);
+                       @Param("actorId") Long actorId, @Param("now") LocalDateTime now,
+                       @Param("syncStatus") String syncStatus,
+                       @Param("nextRetryAt") LocalDateTime nextRetryAt);
 
     /** key・version・送信状態が全て現在値と一致する場合だけ遷移する。 */
     @Update("UPDATE t_external_account_reference SET status = #{status}, external_sync_status = #{toState}, "
@@ -112,7 +114,7 @@ public interface ExternalAccountReferenceMapper extends BaseMapper<ExternalAccou
     @Select("SELECT * FROM t_external_account_reference "
             + "WHERE tenant_id = #{tenantId} AND legal_entity_id IS NOT NULL "
             + "AND status IN ('PENDING_CONFIRMATION', 'SUSPENDED', 'UNKNOWN') "
-            + "AND (external_sync_status IS NULL OR external_sync_status NOT IN ('REVOKE_REQUESTED','REVOKE_SENDING','REVOKE_SEND_FAILED')) "
+            + "AND (external_sync_status IS NULL OR external_sync_status NOT IN ('REVOKE_REQUESTED','REVOKE_SENDING','REVOKE_SEND_FAILED','REVOKE_MANUAL_PENDING')) "
             + "AND (next_retry_at IS NULL OR next_retry_at <= #{now}) "
             + "AND deleted_flag = 0 ORDER BY id")
     List<ExternalAccountReference> selectPendingForTenant(@Param("tenantId") String tenantId,

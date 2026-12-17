@@ -53,7 +53,8 @@ public class PrivacyProductionConfiguration {
             PiiDataElementMapper piiDataElementMapper,
             RetentionPolicyMapper retentionPolicyMapper,
             PrivacyTrustSource privacyTrustSource,
-            Clock clock) {
+            Clock clock,
+            PrivacyFeatureProperties privacyFeatureProperties) {
         String authorizationTenantId = StringUtils.hasText(oidcProperties.getTenantId())
                 ? oidcProperties.getTenantId() : "default";
         return ProductionPrivacyComponents.productionPolicyReadonlyQuery(
@@ -67,7 +68,8 @@ public class PrivacyProductionConfiguration {
                 new DbCurrentPolicySource(retentionPolicyMapper),
                 PrivacyTrustSource.policyAnchorsOf(privacyTrustSource),
                 PrivacyTrustSource.revocationsOf(privacyTrustSource),
-                clock);
+                clock,
+                privacyFeatureProperties.twoPersonRuleEnabled());
     }
 
     /**

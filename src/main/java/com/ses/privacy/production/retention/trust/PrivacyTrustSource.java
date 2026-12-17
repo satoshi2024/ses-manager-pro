@@ -35,7 +35,7 @@ import com.ses.privacy.foundation.RevocationStatusProvider;
  *       {@code revocationReference} の両方に答える。{@code ACTIVE} は失効していないことを確認できたときだけ返し、照会できない・
  *       応答が古すぎる・障害なら {@code UNKNOWN}（決して {@code ACTIVE} を既定にしない）。失効は次の照会から {@code REVOKED} に
  *       なる（照会は {@code POLICY_REVOKED}、登録・有効化・解除は拒否）。開放の gate も要求ごとに anchor を照会する
- *       （REG は1件、REL は発行者と承認者の1組まで）ため、外部照会の方式では 設定の鮮度の上限で cache する。</li>
+ *       （REG は1件、REL は発行者と承認者の1組まで。二人の確認を求めない設定では両方の役割を持つ1件）ため、外部照会の方式では 設定の鮮度の上限で cache する。</li>
  * </ul>
  */
 public interface PrivacyTrustSource {

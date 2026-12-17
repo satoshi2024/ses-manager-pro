@@ -46,6 +46,14 @@ import java.util.regex.Pattern;
  * <p>policy の anchor の {@code envelopeKinds} は {@code POLICY}、{@code audiences} は {@code PRODUCTION} に固定する（verifier は
  * 本番の policy envelope にこの2つを要求し、それ以外の値は使われないため、文書には書かせない）。解除の anchor の主体は
  * {@code sys_user:<id>} の正規形（{@link HoldReleaseTrustAnchor} の constructor が検査する）。不変で、状態を持たない。
+ *
+ * <p>1名で運用する書き方（2026-12-17 の利用者決定。二人の確認を求めない設定
+ * {@code privacy.two-person-rule.enabled=false}（既定）の間）: hold 解除の anchor は1件でよく、その
+ * {@code roles} に {@code ISSUER} と {@code APPROVER} の両方を持たせる。例:
+ * {@code {"authorityId":"privacy-admin","keyId":"v1","principal":"sys_user:42","roles":["ISSUER","APPROVER"],
+ * "targetTypes":["SUBJECT","DATA_ELEMENT"], ...}}（共通項目は上のとおり）。この1件が有効期間内で
+ * {@code ACTIVE} なら解除の入口が開き、同じ鍵で発行者と承認者の両方の claim に署名できる。
+ * 二人の確認を求める設定では、authority・主体・鍵を共有しない2件の組が要る。
  */
 final class KmsTrustDocument {
 

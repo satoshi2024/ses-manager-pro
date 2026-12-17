@@ -169,16 +169,16 @@ class PermissionGroupManagementServiceImplTest {
         service.setPrivacyAdministratorCounterProvider(provider);
 
         when(counter.currentPrivacyAdministrators())
-                .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 2, false));
-        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 1, 2, false, null),
+                .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 0, 1, false));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 0, 1, false, null),
                 service.privacyAdministratorCount());
         when(counter.currentPrivacyAdministrators())
-                .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true));
-        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 2, 2, true, null),
+                .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 1, true));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 1, 1, true, null),
                 service.privacyAdministratorCount());
         when(counter.currentPrivacyAdministrators())
-                .thenReturn(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2));
-        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, false, 0, 2, false, null),
+                .thenReturn(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 1));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, false, 0, 1, false, null),
                 service.privacyAdministratorCount());
     }
 
@@ -187,7 +187,7 @@ class PermissionGroupManagementServiceImplTest {
     void 人数を数えられない時は理由を返す() {
         com.ses.privacy.production.PrivacyAdministratorCounter counter = () ->
                 com.ses.config.AdministratorConditionCheck.notEvaluated(
-                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2);
+                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 1);
         @SuppressWarnings("unchecked")
         org.springframework.beans.factory.ObjectProvider<com.ses.privacy.production.PrivacyAdministratorCounter> provider =
                 org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
@@ -211,7 +211,7 @@ class PermissionGroupManagementServiceImplTest {
         AdministratorContinuityGuard.Snapshot snapshot = new AdministratorContinuityGuard.Snapshot(
                 "PERMISSION_GROUP_REPLACE", List.of(7L), List.of(), true);
         when(guard.lockAndCapture("PERMISSION_GROUP_REPLACE", List.of(7L))).thenReturn(snapshot);
-        org.mockito.Mockito.doThrow(BusinessException.of(400, "error.user.adminContinuity.privacyAdministrators", 1, 2))
+        org.mockito.Mockito.doThrow(BusinessException.of(400, "error.user.adminContinuity.privacyAdministrators", 0, 1))
                 .when(guard).verify(snapshot);
         service.setAdministratorContinuityGuard(guard);
         SysUser target = new SysUser();

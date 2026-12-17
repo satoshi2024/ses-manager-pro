@@ -1,5 +1,7 @@
 # 受入後機能候補 — 要件・設計基線
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 - 親文書: `2026-08-27-post-acceptance-feature-backlog.md`
 - 状態: **候補設計**。採用時に対象feature専用の`requirements.md`、`design.md`、`tasks.md`へ転記し、現行inventoryで更新する。
 - 原則: 本書のtable/API名は衝突調査前の候補であり、確定名ではない。Migration番号は予約しない。

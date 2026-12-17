@@ -46,7 +46,8 @@ public class EngineerApiController {
             @RequestParam(required = false) java.util.List<Long> skillIds,
             @RequestParam(required = false) Long salesUserId,
             @RequestParam(required = false) String riskLevel,
-            @RequestParam(required = false) Boolean accountLinked) {
+            @RequestParam(required = false) Boolean accountLinked,
+            @RequestParam(required = false) Boolean includeResigned) {
 
         // A7-11: PageUtils.safePage で size<=0 の全件取得と上限超過を防ぐ（旧 defaultSize 1000 はそのまま引き継ぐ）
         Page<Engineer> page = PageUtils.safePage(current, size, 1000L);
@@ -59,13 +60,17 @@ public class EngineerApiController {
             return ApiResult.success(new Page<>(current, size, 0));
         }
 
+        // 退社済みは既定で外す。「退社済みを表示」は管理者・人事だけが効く（#697）。
+        boolean includeResignedEffective =
+                com.ses.service.security.ResignedEngineerVisibility.includeResigned(includeResigned);
         boolean highRiskOnly = "high".equalsIgnoreCase(riskLevel);
         Page<com.ses.dto.engineer.EngineerListDto> dtoPage;
         if (highRiskOnly) {
             // 定着リスクは算出項目のためDBクエリで絞り込めない。上限(1000件)まで取得しメモリ上でフィルタ・ページングする。
             java.util.List<Engineer> all = engineerMapper.selectPageForTenant(
                     new Page<>(1, PageUtils.MAX_PAGE_SIZE), currentTenant(), allowedIds,
-                    fullName, status, employmentType, skillIds, salesUserId, accountLinked).getRecords();
+                    fullName, status, employmentType, skillIds, salesUserId, accountLinked,
+                    includeResignedEffective).getRecords();
             java.util.List<com.ses.dto.engineer.EngineerListDto> filtered = toDtoList(all).stream()
                     .filter(dto -> Boolean.TRUE.equals(dto.getRetentionHighRisk()))
                     .collect(java.util.stream.Collectors.toList());
@@ -78,7 +83,8 @@ public class EngineerApiController {
             dtoPage.setRecords(filtered.subList(fromIndex, toIndex));
         } else {
             Page<Engineer> resultPage = engineerMapper.selectPageForTenant(page, currentTenant(), allowedIds,
-                    fullName, status, employmentType, skillIds, salesUserId, accountLinked);
+                    fullName, status, employmentType, skillIds, salesUserId, accountLinked,
+                    includeResignedEffective);
             dtoPage = new Page<>(resultPage.getCurrent(), resultPage.getSize(), resultPage.getTotal());
             dtoPage.setRecords(toDtoList(resultPage.getRecords()));
         }

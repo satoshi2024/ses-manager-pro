@@ -1,6 +1,10 @@
 # privacy-retention-dsar tasks
 
-> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認の扱いは下の読み方（2026-12-17）を見る。NF08 の承認・署名は対象ではない。
+
+> **読み方（2026-12-17。#696・#701）**: privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本文に「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない」「SoD 権限未承認」と読める記述が残っていても、今の仕様ではない。本人請求（DSAR）の二人の確認（準備者と承認者、開示 package の作成者と承認者）と日常の管理者2名以上の規則は変えていない。法務の承認は未取得のままである。
 
 読み方（2026-11-14、[`status-alignment.md`](status-alignment.md) §1）: 本書の「Astra PASS」「受理」表記は実装側の転記であり、正式なReview verdictではない（review-ledger.md:22、C-17）。production bridge の段階計画は末尾「F1〜M」節と [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md)。
 
@@ -20,7 +24,7 @@ Base: `1443fb68943849a3260d7ebe005259f3eb609d60`。計画固定Head `f007ef9aecc
 | [ ] SF-KERNEL-EXTRACT-IMPL | 純粋Policy検証カーネル実装および単体テスト（Batch 2）。PurePolicyVerificationKernelの実装、ApprovalEnvelopeVerifierの委任化、オーケストレーション維持（Policy完備先行、先行バッチ照会禁止、ラッパー末端でのVerifiedApproval構築）、行動等価性・異常系の受入れ単体テスト（PurePolicyVerificationKernelTest新規、ApprovalEnvelopeVerifierTest 7項目追加）。Astraおよび総括の独立CODE Review待ち（CODE PASS未取得） | コード改修完了、単体テスト追加完了。本番wrapper未実装、状態機械/環境防護/プロファイル改変なし、独立CODE Review待ち。2026-11-14: 2026-11-04 の受理はテスト履歴（57件・4,307件）であり CODE PASS ではないため、独立CODE verdictは UNKNOWN（C-10） |
 | [ ] SF-W2 | [`sf-w2-protocol.md`](sf-w2-protocol.md)のAstra追加Plan PASS後に、event単位1 revisionのjournal CAS/compound authorization event、独立projection、最新watermark witnessを実装 | MySQL実並行でholdと認可順序、transaction中断時event/intent=0、journal ACK前call=0、old valid watermark拒否、profile/capability境界を検証。2026-11-14: W2a/W2b/D2b2 は合成隔離層として部分実装済み（下の注記、C-05）。本行の完了条件の全件証明は無いため `[ ]` のまま |
 | [ ] SF-W3 | outbox worker、dispatchごとの期限/失効再検証、current/historical receipt verifier分離、lease/idempotency、UNKNOWN/partial/emergency stop | 認可commit〜HTTP間hold、送信前後crash、期限後result fact、rotation/compromise/backdate、authoritative query、wrong binding、二worker、stale fenceを検証。取消receiptなしでCANCELLEDにせず、in-flight/UNKNOWNを保持 |
-| [ ] SF-W4 | restore quarantine、journal replay、DSAR合成export/redaction、NF03/NF08拒否integration | old snapshotへ新hold/intentを再適用、gap/改竄/遅延で公開不可、第三者情報0、反復hash一致 |
+| [ ] SF-W4 | restore quarantine、journal replay、DSAR合成export/redaction（DSAR は撤去。PR #695）、NF03/NF08拒否integration | old snapshotへ新hold/intentを再適用、gap/改竄/遅延で公開不可、第三者情報0、反復hash一致 |
 | [ ] SF-M | 全synthetic waveを固定RCで試験し独立Review | synthetic foundationの達成範囲と未完人工gateを記録。全NF07完成へ読み替えない |
 
 SF-W3a preview persistence sliceは別途履歴として記録する。ledgerによれば固定Head `92d91d58172288406f6048e69ad38aa85880eb04` の限定CODE PASS（26/0/0/0、Astra受理）後、9 commitがcontrol `b6e2992b`へ統合済みで、対象はsynthetic preview persistence/as-of再検証/ACK_UNKNOWN/CASのみ。これはSF-W3全体またはSF-Mの完了ではない。`providerRead`/`crossScopeAccess`は動的fixture counter、provider write/dispatch/dispositionは`SyntheticPreviewPort`/service依存の構造上の能力不在をassertする契約であり、runtime回数0や全システムの外送不能性を意味しない。本追記は新たなruntime結果ではない。
@@ -119,7 +123,7 @@ Full Feature / Production Gateは `BLOCKED` のままであり、F1-M、実PII�
   - **Objective**: 独立 Journal の本番 adapter と設定契約、hold 開始、実際に消す全経路（文書処分の実行を含む）への hold 接続。帰属できない行は SUBJECT hold で止めない。hold 解除は NF07-REL（実装は A1H の直後に前倒し、開放は署名後）。
   - **Implementation / Test / Demo**: plan §3.3、§3.4（§3.4.1 破壊的経路、§3.4.3 帰属できない行、§3.4.4 gate・reconciler）、[`journal-witness-grant-design.md`](journal-witness-grant-design.md)。
   - **本番開放条件（旧停止条件）**: hold start/release authority、SoD、監査、emergency stopがPASS（D-05、G-DBA、G-BKP）。
-- [ ] **A2 DSAR case/export/redaction（NF07-A2a 受付〜SCOPED → NF07-A2b 検索〜交付記録、半手動）**
+- [ ] **A2 DSAR case/export/redaction（撤去。PR #695、2026-12-16。NF07-A2a 受付〜SCOPED → NF07-A2b 検索〜交付記録、半手動）**
   - **Objective**: 受付〜交付記録の追跡、read-only 検索、redaction 済み草案、package に束縛した二者承認、専用経路だけの取得。交付は system 外で人が行う。
   - **Implementation / Test / Demo**: plan §3.5（§3.5.1 A2a、§3.5.2 A2b）。
   - **本番開放条件（旧停止条件）**: identity verification、同姓同名のhuman resolution、第三者redaction、deadline/appeal/reopenがPASS（D-06、G-AUD）。
