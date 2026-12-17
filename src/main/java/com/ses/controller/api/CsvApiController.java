@@ -82,11 +82,16 @@ public class CsvApiController {
             @RequestParam(required = false) Long salesUserId,
             @RequestParam(required = false) String riskLevel,
             @RequestParam(required = false) Boolean accountLinked,
+            @RequestParam(required = false) Boolean includeResigned,
             HttpServletResponse response) throws IOException {
 
         ExportConcurrencyLimiter.acquire();
         try {
             LambdaQueryWrapper<Engineer> qw = new LambdaQueryWrapper<>();
+            // 退社済みは既定で外す。「退社済みを表示」は管理者・人事だけが効く（#697。一覧と同じ）。
+            if (!com.ses.service.security.ResignedEngineerVisibility.includeResigned(includeResigned)) {
+                qw.isNull(Engineer::getResignedAt);
+            }
             if (StringUtils.hasText(fullName)) qw.like(Engineer::getFullName, fullName);
             if (StringUtils.hasText(status)) qw.eq(Engineer::getStatus, status);
             if (StringUtils.hasText(employmentType)) qw.eq(Engineer::getEmploymentType, employmentType);

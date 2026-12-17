@@ -100,9 +100,8 @@ class PrivacyProductionConfigurationValidatorTest {
     // ---------------------------------------------------------------- flag ON
 
     @Test
-    void 署名が1件も無くてもprivacy_admin2名が揃えば条件を満たす() {
+    void 署名が1件も無くてもprivacy_admin1名が居れば条件を満たす() {
         member(admin("nf07b-ops-d"), privacyAdminGroupId);
-        member(admin("nf07b-ops-e"), privacyAdminGroupId);
 
         assertDoesNotThrow(validator()::validate);
         assertDoesNotThrow(validator()::afterSingletonsInstantiated);
@@ -112,36 +111,39 @@ class PrivacyProductionConfigurationValidatorTest {
     /** 起動は止めず（log だけ）、条件を満たさないことを固定のコードで WARN に出す（username・設定値は出さない）。 */
     @Test
     void 条件を満たさなければ起動を止めずに固定コードのWARNを出す() {
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
 
         List<ILoggingEvent> warnings = captureWarnings(() -> assertDoesNotThrow(validator()::validate));
 
         assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage().contains(
                         PrivacyProductionConfigurationValidator.LOG_CODE_STOPPED)
-                        && event.getFormattedMessage().contains("privacyAdmins.insufficient[current=1;required=2]")),
+                        && event.getFormattedMessage().contains("privacyAdmins.insufficient[current=0;required=1]")),
                 "起動時にWARNを出す");
         assertTrue(warnings.stream().noneMatch(event -> event.getFormattedMessage().contains("nf07b-ops")),
                 "usernameをWARNへ出さない");
     }
 
     @Test
-    void privacy_adminが1名だけなら開放の条件を満たさない() {
+    void privacy_adminが1名だけでも開放の条件を満たす() {
         member(admin("nf07b-ops-d"), privacyAdminGroupId);
 
-        IllegalStateException error = blocked(validator());
-
-        assertContainsAll(error, "privacyAdmins.insufficient[current=1;required=2]");
-        assertFalse(error.getMessage().contains("nf07b-ops-d"), "usernameを出さない");
+        assertDoesNotThrow(validator()::validate);
+        assertTrue(validator().report().satisfied(), () -> validator().report().message());
     }
 
     @Test
-    void privacy_admin2名のうち1名が無効なら開放の条件を満たさない() {
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
+    void privacy_adminが0名なら開放の条件を満たさない() {
+        IllegalStateException error = blocked(validator());
+
+        assertContainsAll(error, "privacyAdmins.insufficient[current=0;required=1]");
+    }
+
+    @Test
+    void 無効なprivacy_adminだけなら開放の条件を満たさない() {
         long disabled = admin("nf07b-ops-e");
         jdbcTemplate.update("UPDATE sys_user SET status = 0 WHERE id = ?", disabled);
         member(disabled, privacyAdminGroupId);
 
-        assertInsufficient(1);
+        assertInsufficient(0);
     }
 
     // 同じtransaction内では MyBatis の local cache が同じ引数の照会結果を返すため、DBを書き換えて再検査する
@@ -150,7 +152,6 @@ class PrivacyProductionConfigurationValidatorTest {
     @Test
     void ロック中のprivacy_adminも起動時の人数に数える() {
         // 未認証者がlogin失敗でロックを起こせるため、ロックで起動を止めない（review P2-1）。実行時は要求ごとに拒否される。
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
         long locked = admin("nf07b-ops-e");
         jdbcTemplate.update("UPDATE sys_user SET locked_until = ?, failed_count = 5 WHERE id = ?",
                 LocalDateTime.of(2026, 11, 14, 12, 30), locked);
@@ -161,7 +162,6 @@ class PrivacyProductionConfigurationValidatorTest {
 
     @Test
     void OIDCでログインできない管理者は有効なprivacy_adminに数えない() {
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
 
         long noLink = user("nf07b-no-link", "管理者", TENANT);
         member(noLink, privacyAdminGroupId);
@@ -179,7 +179,7 @@ class PrivacyProductionConfigurationValidatorTest {
         identity(otherProvider, insertProvider(TENANT, "OIDC", ISSUER + "/other", 1), "APPROVED");
         member(otherProvider, privacyAdminGroupId);
 
-        assertInsufficient(1);
+        assertInsufficient(0);
     }
 
     @Test
@@ -207,29 +207,26 @@ class PrivacyProductionConfigurationValidatorTest {
 
     @Test
     void privacy系の個別の拒否行を持つgroupにも所属する管理者は数えない() {
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
         long narrowDeny = insertGroup("custom-policy-deny", 1);
         deny(narrowDeny, "privacy.policy.view");
         long partlyDenied = admin("nf07b-partly-denied");
         member(partlyDenied, privacyAdminGroupId);
         member(partlyDenied, narrowDeny);
 
-        assertInsufficient(1);
+        assertInsufficient(0);
     }
 
     @Test
     void break_glass_usernameは大文字小文字を区別せず除く() {
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
         member(admin("nf07b-bg-second"), privacyAdminGroupId);
 
         IllegalStateException error = blocked(validator(Set.of(" NF07B-BG-Second ")));
 
-        assertContainsAll(error, "privacyAdmins.insufficient[current=1;required=2]");
+        assertContainsAll(error, "privacyAdmins.insufficient[current=0;required=1]");
     }
 
     @Test
     void 論理削除_管理者以外のrole_他tenant_所属行の削除は有効なprivacy_adminに数えない() {
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
 
         long deletedUser = admin("nf07b-deleted");
         jdbcTemplate.update("UPDATE sys_user SET deleted_flag = 1 WHERE id = ?", deletedUser);
@@ -247,12 +244,11 @@ class PrivacyProductionConfigurationValidatorTest {
         long membershipId = member(removedMembership, privacyAdminGroupId);
         jdbcTemplate.update("UPDATE t_user_permission_group SET deleted_flag = 1 WHERE id = ?", membershipId);
 
-        assertInsufficient(1);
+        assertInsufficient(0);
     }
 
     @Test
     void privacyを拒否するgroupにも所属する管理者とbreak_glass口座は数えない() {
-        member(admin("nf07b-ops-d"), privacyAdminGroupId);
         long both = admin("nf07b-both");
         member(both, privacyAdminGroupId);
         member(both, roleAdminGroupId);
@@ -260,7 +256,7 @@ class PrivacyProductionConfigurationValidatorTest {
 
         IllegalStateException error = blocked(validator(Set.of("admin", "nf07b-bg-second")));
 
-        assertContainsAll(error, "privacyAdmins.insufficient[current=1;required=2]");
+        assertContainsAll(error, "privacyAdmins.insufficient[current=0;required=1]");
     }
 
     @Test
@@ -291,7 +287,7 @@ class PrivacyProductionConfigurationValidatorTest {
 
         IllegalStateException error = blocked(validator());
 
-        assertContainsAll(error, "privacyAdminGroup.notGrantingPrivacy", "privacyAdmins.insufficient[current=0;required=2]");
+        assertContainsAll(error, "privacyAdminGroup.notGrantingPrivacy", "privacyAdmins.insufficient[current=0;required=1]");
     }
 
     @Test
@@ -388,18 +384,19 @@ class PrivacyProductionConfigurationValidatorTest {
         PrivacyProductionConfigurationValidator flagsOff = new PrivacyProductionConfigurationValidator(
                 flags(false), oidc(Set.of("admin", "bg-second")), permissionGroupMapper,
                 userPermissionGroupMapper, identityProviderMapper);
-        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.notEvaluated(condition, 2)),
+        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.notEvaluated(condition, 1)),
                 flagsOff.checkAdministratorConditions());
 
-        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true)),
+        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 1, true)),
                 validator().checkAdministratorConditions());
         assertDoesNotThrow(validator()::validate);
 
+        // 2名から1名へ減らしても条件を満たす（最後の1名を外す変更だけが拒まれる）。
         jdbcTemplate.update("UPDATE t_user_permission_group SET deleted_flag = 1 WHERE user_id = ? AND group_id = ?",
                 first, privacyAdminGroupId);
-        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 2, false)),
+        assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 1, true)),
                 validator().checkAdministratorConditions());
-        assertInsufficient(1);
+        assertDoesNotThrow(validator()::validate);
     }
 
     @Test
@@ -411,7 +408,7 @@ class PrivacyProductionConfigurationValidatorTest {
         when(brokenProviders.selectEnabledByTenantAndIssuer(any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-6"));
         com.ses.config.AdministratorConditionCheck unverifiable = com.ses.config.AdministratorConditionCheck.unverifiable(
-                com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2);
+                com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 1);
 
         for (PrivacyProductionConfigurationValidator broken : List.of(
                 new PrivacyProductionConfigurationValidator(flags(true), oidc(Set.of()),
@@ -430,7 +427,7 @@ class PrivacyProductionConfigurationValidatorTest {
                 flags(true), issuerUnset, permissionGroupMapper, userPermissionGroupMapper,
                 identityProviderMapper);
         org.junit.jupiter.api.Assertions.assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(
-                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 0, 2, false)),
+                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 0, 1, false)),
                 withoutIssuer.checkAdministratorConditions());
     }
 
@@ -444,18 +441,18 @@ class PrivacyProductionConfigurationValidatorTest {
         com.ses.config.AdministratorConditionCheck.Condition condition =
                 com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
 
-        assertEquals(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true),
+        assertEquals(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 1, true),
                 validator.currentPrivacyAdministrators());
 
         jdbcTemplate.update("UPDATE t_user_permission_group SET deleted_flag = 1 WHERE user_id = ? AND group_id = ?",
                 first, privacyAdminGroupId);
-        assertEquals(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 2, false),
+        assertEquals(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 1, true),
                 validator.currentPrivacyAdministrators());
 
         UserPermissionGroupMapper broken = mock(UserPermissionGroupMapper.class);
         when(broken.selectEffectivePrivacyAdminUsernames(any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-7"));
-        assertEquals(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2),
+        assertEquals(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 1),
                 new PrivacyProductionConfigurationValidator(flags(false), oidc(Set.of()),
                         permissionGroupMapper, broken, identityProviderMapper).currentPrivacyAdministrators());
     }
@@ -467,7 +464,7 @@ class PrivacyProductionConfigurationValidatorTest {
         IdentityProviderMapper unregistered = mock(IdentityProviderMapper.class);
 
         assertEquals(com.ses.config.AdministratorConditionCheck.notEvaluated(
-                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2),
+                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 1),
                 new PrivacyProductionConfigurationValidator(flags(false), oidc(Set.of()),
                         permissionGroupMapper, userPermissionGroupMapper, unregistered).currentPrivacyAdministrators());
     }
@@ -479,7 +476,7 @@ class PrivacyProductionConfigurationValidatorTest {
 
     private void assertInsufficient(int current) {
         IllegalStateException error = blocked(validator());
-        assertContainsAll(error, "privacyAdmins.insufficient[current=" + current + ";required=2]");
+        assertContainsAll(error, "privacyAdmins.insufficient[current=" + current + ";required=1]");
     }
 
     /**

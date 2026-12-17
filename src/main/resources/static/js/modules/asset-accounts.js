@@ -18,7 +18,13 @@ $(function () {
         NONE: '未同期',
         SYNCED: '同期済',
         PENDING: '処理中',
-        FAILED: '失敗'
+        FAILED: '失敗',
+        REVOKE_REQUESTED: '失効要求登録済',
+        REVOKE_SENDING: '失効要求送信中',
+        REVOKE_SEND_FAILED: '失効要求送信失敗',
+        REVOKE_SEND_UNKNOWN: '失効要求結果不明',
+        REVOKE_SENT: '失効要求送信済',
+        REVOKE_MANUAL_PENDING: '手動確認待ち'
     };
     const ASSIGNEE_TYPE_LABELS = { ENGINEER: '要員', USER: '社内ユーザー' };
     let systemsCache = [];

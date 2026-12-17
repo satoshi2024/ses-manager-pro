@@ -1,5 +1,7 @@
 # 115タスク別・着手対話カタログ
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 本書は、顧客視点プロダクト拡張17spec・全115タスクを、例外的に1タスクずつ再分割するときの補助プロンプト集である。
 各対話は担当範囲を意図的に狭くし、先行依存、blocking decision、migration予約、共有ファイル競合を着手前に検査させる。
 通常運用は `spec-start-conversations.md` と `spec-review-conversations.md` を使用し、本書から115対話を作らない。

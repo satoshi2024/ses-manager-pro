@@ -1,6 +1,8 @@
 # NF07 純粋 Policy 検証カーネル抽出・実施設計書
 （Pure Policy Verification Kernel Extraction Plan）
 
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 状態: **PLAN PASS（Astra 限定 PLAN PASS 受理、コミット `93b40985`）/ Batch 2 実装完了、CODE REVIEW PENDING**（作成時の記録）<br>
 2026-11-14 状態整合（[`status-alignment.md`](status-alignment.md) C-10 / C-11）: Batch 2 の独立CODE verdictは **UNKNOWN**。`.kiro/roadmap/2026-11-04-snf-autonomous-coordination.md:44` の「57件の対象検証および4307件の全Fast履歴が受理済み」はテスト履歴の受理であり、CODE PASSの記録ではない。Batch 2 のコードは `35f16aad` で統合され、基準 `1be03bea` まで無変更。下の §5 の Batch 3「REVIEW PENDING」も、repo内に受理記録が無いため **UNKNOWN** と読む。<br>
 対象ブランチ: `codex/snf-prod-nf07-evidence-contract`<br>

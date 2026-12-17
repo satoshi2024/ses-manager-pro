@@ -255,3 +255,8 @@
 
 - **BWQ-AC-014-01** full の最中に新しい instance を登録すると、10 秒以内に要求が `ABORTED`（`NEW_INSTANCE`）になり、app の gate が開き、新しい instance が起動し、`backup-full.sh` は非 0 で終わり、WARN `BACKUP_QUIESCE_FULL_ABORTED` が出る。checkpoint の最中の新しい instance は ack して checkpoint は続く。release は ack の無い新しい instance の RESUMED を待たない（重大の誤報を出さない）。
 - **BWQ-AC-014-02** APP_STOPPED の full の最中に起動しようとした task では、要求は `ABORTED` にならず、その task は起動を中止する。
+
+## `APP_SCHEDULING_ENABLED` の既定（2026-12-17 利用者決定、#700・#705）
+
+- scheduler の有効化は 2026-12-17 に利用者が決定した。CloudFormation の `SchedulerEnabled` の既定は `true` で、通常運用（Steady）では `APP_SCHEDULING_ENABLED=true` が task definition に入る。初回起動（Bootstrap）は `false` のままで、`SchedulerEnabled=false` の明示が要る（既定の `true` のままでは作成・更新を拒み、app へも `false` を渡す）。DB を戻した直後の確認の間も `false` にする。
+- 有効にする順番と前提は変えない: `deploy-runbook.md` §5.5 → §4.7 の 1〜4（backup の書込み静止の instance の行の確認、定期 backup の再開、最初の ONLINE checkpoint が VALID）→ `APP_SCHEDULING_ENABLED=true` で再起動。scheduler を有効にすると、NF10 の定期レポート以外の定期の処理も一緒に動く。

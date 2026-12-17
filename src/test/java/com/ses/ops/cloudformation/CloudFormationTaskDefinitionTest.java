@@ -91,31 +91,31 @@ class CloudFormationTaskDefinitionTest {
         return List.of(
                 new Scenario("app-initial.json", "app", "Initial", "Disabled", bootstrap()),
                 new Scenario("app-initial-running-network.json", "app", "Initial", "Disabled", with(with(bootstrap(), network), "DesiredCount", "1")),
-                new Scenario("app-steady-scheduler-off.json", "app", "Steady", "Disabled", steady()),
+                new Scenario("app-steady-scheduler-off.json", "app", "Steady", "Disabled", with(steady(), "SchedulerEnabled", "false")),
                 new Scenario("app-steady-scheduler-on.json", "app", "Steady", "Enabled", with(steady(), "SchedulerEnabled", "true", "DesiredCount", "1")),
                 new Scenario("app-steady-network.json", "app", "Steady", "Enabled", with(with(steady(), network), "SchedulerEnabled", "true")),
-                new Scenario("app-steady-optional.json", "app", "Steady", "Disabled", with(with(steady(), optional), mfa)),
+                new Scenario("app-steady-optional.json", "app", "Steady", "Disabled", with(with(with(steady(), optional), mfa), "SchedulerEnabled", "false")),
                 new Scenario("app-steady-optional-network.json", "app", "Steady", "Enabled",
                         with(with(with(with(steady(), optional), mfa), network), "SchedulerEnabled", "true")),
                 // 追加の機能（1 つずつと、全部）
-                new Scenario("app-steady-data-import.json", "app", "Steady", "Disabled", with(steady(), DATA_IMPORT)),
-                new Scenario("app-steady-partner-inbound.json", "app", "Steady", "Disabled", with(steady(), PARTNER_INBOUND)),
-                new Scenario("app-steady-partner-outbound.json", "app", "Steady", "Disabled", with(steady(), PARTNER_OUTBOUND)),
-                new Scenario("app-steady-hold-journal.json", "app", "Steady", "Disabled", with(steady(), HOLD_JOURNAL)),
+                new Scenario("app-steady-data-import.json", "app", "Steady", "Disabled", with(with(steady(), DATA_IMPORT), "SchedulerEnabled", "false")),
+                new Scenario("app-steady-partner-inbound.json", "app", "Steady", "Disabled", with(with(steady(), PARTNER_INBOUND), "SchedulerEnabled", "false")),
+                new Scenario("app-steady-partner-outbound.json", "app", "Steady", "Disabled", with(with(steady(), PARTNER_OUTBOUND), "SchedulerEnabled", "false")),
+                new Scenario("app-steady-hold-journal.json", "app", "Steady", "Disabled", with(with(steady(), HOLD_JOURNAL), "SchedulerEnabled", "false")),
                 new Scenario("app-initial-everything.json", "app", "Initial", "Disabled", with(with(with(bootstrap(), DATA_IMPORT), PARTNER_OUTBOUND), HOLD_JOURNAL)),
                 new Scenario("app-steady-everything.json", "app", "Steady", "Enabled",
                         with(with(with(everything(steady()), optional), mfa), "SchedulerEnabled", "true")),
                 // login の方式が LOCAL（IdP の項目と client の secret を渡さない）
                 new Scenario("app-initial-local.json", "app", "Initial", "Disabled", local(bootstrap())),
                 new Scenario("app-steady-local.json", "app", "Steady", "Enabled", with(local(steady()), "SchedulerEnabled", "true", "DesiredCount", "1")),
-                new Scenario("app-steady-local-optional-network.json", "app", "Steady", "Disabled", with(with(local(steady()), optional), network)),
+                new Scenario("app-steady-local-optional-network.json", "app", "Steady", "Disabled", with(with(with(local(steady()), optional), network), "SchedulerEnabled", "false")),
                 new Scenario("app-initial-local-everything.json", "app", "Initial", "Disabled",
                         with(with(with(local(bootstrap()), DATA_IMPORT), PARTNER_OUTBOUND), HOLD_JOURNAL)),
                 new Scenario("app-steady-local-everything.json", "app", "Steady", "Enabled",
                         with(with(everything(local(steady())), optional), "SchedulerEnabled", "true")),
                 // 緊急の入口を開く（どちらの方式でも同じ 2 つだけを足す）
                 new Scenario("app-steady-emergency.json", "app", "Steady", "Enabled", with(with(steady(), emergency()), "SchedulerEnabled", "true")),
-                new Scenario("app-steady-local-emergency.json", "app", "Steady", "Disabled", with(local(steady()), emergency())),
+                new Scenario("app-steady-local-emergency.json", "app", "Steady", "Disabled", with(with(local(steady()), emergency()), "SchedulerEnabled", "false")),
                 new Scenario("migrator-first.json", "migrator", "", "", bootstrap()),
                 new Scenario("migrator-later.json", "migrator", "", "", with(steady(), "IncludeInitialAdminPassword", "false")),
                 new Scenario("migrator-everything.json", "migrator", "", "", everything(steady())),
@@ -255,6 +255,24 @@ class CloudFormationTaskDefinitionTest {
         assertThat(volume(rendered, "uploads").path("accessPointId")).isNotEqualTo(volume(rendered, "privacy-trust").path("accessPointId"));
     }
 
+    /** SchedulerEnabled の既定は Steady 用の true（2026-12-17 利用者決定）。Bootstrap は false の明示が要り、app へも false が渡る。 */
+    @Test
+    void schedulerはSteadyの既定で有効でBootstrapでは止まる() throws IOException {
+        assertThat(environment(taskDefinition(CfnFixtures.app(steady()), "AppTaskDefinition"), "APP_SCHEDULING_ENABLED"))
+                .as("Steady で SchedulerEnabled を書かなければ既定の true").isEqualTo("true");
+        assertThat(environment(taskDefinition(CfnFixtures.app(bootstrap()), "AppTaskDefinition"), "APP_SCHEDULING_ENABLED"))
+                .as("Bootstrap では false").isEqualTo("false");
+        // Bootstrap で既定（true）のまま・true の明示は、作成・更新の前の Rules で拒む
+        Map<String, String> omitted = bootstrap();
+        omitted.remove("SchedulerEnabled");
+        assertThat(CfnFixtures.app(omitted).ruleViolations()).anyMatch(text -> text.contains("SchedulerEnabled を false"));
+        assertThat(CfnFixtures.app(with(bootstrap(), "SchedulerEnabled", "true")).ruleViolations())
+                .anyMatch(text -> text.contains("SchedulerEnabled を false"));
+        // Steady で明示的に止めることもできる（DB を戻した直後の確認・drain）
+        assertThat(environment(taskDefinition(CfnFixtures.app(with(steady(), "SchedulerEnabled", "false")),
+                "AppTaskDefinition"), "APP_SCHEDULING_ENABLED")).isEqualTo("false");
+    }
+
     @Test
     void secretの参照はJSONの鍵まで雛形と一致しそれぞれの役割のsecretだけを指す() throws IOException {
         for (boolean localLogin : List.of(false, true)) {
@@ -332,7 +350,7 @@ class CloudFormationTaskDefinitionTest {
                 expected.remove("SECURITY_BOOTSTRAP_ENABLED");
                 expected.remove("SECURITY_BOOTSTRAP_EXPIRES_AT");
                 expected.put("BREAK_GLASS_USERNAMES", "emergency1");
-                expected.put("APP_SCHEDULING_ENABLED", given.getOrDefault("SchedulerEnabled", "false"));
+                expected.put("APP_SCHEDULING_ENABLED", given.getOrDefault("SchedulerEnabled", "true"));
             }
             expected.put("TRUSTED_PROXIES", given.get("AlbSubnetCidrs"));
             Set<String> expectedSecrets = new LinkedHashSet<>(secrets(template).keySet());

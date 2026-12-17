@@ -1,5 +1,9 @@
 package com.ses.config.feature;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.mapper.EngineerCertificationMapper;
 import com.ses.mapper.ReportScheduleMapper;
@@ -20,6 +24,8 @@ import com.ses.service.scheduler.ManagementReportScheduler;
 import com.ses.service.scheduler.ReportScheduleClaimService;
 import com.ses.service.scheduler.TenantAwareBatchRunner;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
@@ -120,6 +126,41 @@ class FeatureSwitchSchedulerGateTest {
         verify(runner).runAndSum(any());
         assertThat(FeatureSwitches.allows(null, Feature.NF01)).isTrue();
         assertThat(FeatureSwitches.allows(FeatureSwitchTestSupport.allOff(), Feature.NF01)).isFalse();
+    }
+
+    @Test
+    void NF10_ONでscheduler_OFFなら起動時にWARNを1行出しそれ以外では出さない() {
+        Logger logger = (Logger) LoggerFactory.getLogger(Nf10SchedulerDisabledWarning.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            // NF10 ON + scheduler OFF: WARN 1 行（固定コード付き）。起動は止めない
+            new Nf10SchedulerDisabledWarning(enabledOnly(Feature.NF10),
+                    new MockEnvironment().withProperty("app.scheduling.enabled", "false"))
+                    .warnIfSchedulerDisabled();
+            assertThat(appender.list).hasSize(1);
+            assertThat(appender.list.get(0).getLevel()).isEqualTo(Level.WARN);
+            assertThat(appender.list.get(0).getFormattedMessage())
+                    .contains(Nf10SchedulerDisabledWarning.LOG_CODE)
+                    .contains("APP_SCHEDULING_ENABLED=true")
+                    .doesNotContain("\n");
+            appender.list.clear();
+
+            // NF10 ON + scheduler ON / 未設定（SchedulingConfig は未設定を有効とみなす）: 出さない
+            new Nf10SchedulerDisabledWarning(enabledOnly(Feature.NF10),
+                    new MockEnvironment().withProperty("app.scheduling.enabled", "true"))
+                    .warnIfSchedulerDisabled();
+            new Nf10SchedulerDisabledWarning(enabledOnly(Feature.NF10), new MockEnvironment())
+                    .warnIfSchedulerDisabled();
+            // NF10 OFF + scheduler OFF: 出さない
+            new Nf10SchedulerDisabledWarning(disabledOnly(Feature.NF10),
+                    new MockEnvironment().withProperty("app.scheduling.enabled", "false"))
+                    .warnIfSchedulerDisabled();
+            assertThat(appender.list).isEmpty();
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 
     private static void inject(Object scheduler, FeatureSwitches switches) {

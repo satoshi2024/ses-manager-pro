@@ -1,5 +1,7 @@
 # G6 文書用語整備・出典一覧（2026-11-14）
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 ## 1. 調査範囲と判断方法
 
 - 基準SHA: `b7da82993b8d534fbcf56e59806cc5476380321f`。行番号はこの基準の原文を指す。本文整備で行の増減は行っていない。

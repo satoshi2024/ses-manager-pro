@@ -281,11 +281,11 @@ Parameters:
     Description: Steady の時だけ。日常の管理者が login できない時に使う緊急の口座の利用者名 1 つ（初期管理者 admin と別。例 emergency1。管理者は日常の 2 名と緊急の 1 つ）。
   SchedulerEnabled:
     Type: String
-    Default: 'false'
+    Default: 'true'
     AllowedValues:
       - 'true'
       - 'false'
-    Description: 定期の処理。初回の準備の間は false、その後の通常の運用では true にします。DB を戻した直後の確認の間も false にします。
+    Description: 定期の処理。通常の運用（Steady）では既定の true のままにします。初回の準備（Bootstrap）の間は false を明示してください（既定の true のままでは作成・更新を拒み、app へも false を渡します）。DB を戻した直後の確認の間も false にします。
   IncludeInitialAdminPassword:
     Type: String
     Default: 'true'

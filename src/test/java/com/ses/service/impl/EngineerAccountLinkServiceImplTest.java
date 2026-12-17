@@ -163,12 +163,14 @@ class EngineerAccountLinkServiceImplTest {
     }
 
     @Test
-    void unlink_deletesWhenPresent() {
+    void unlink_履歴へ移してから解除する() {
         EngineerAccountLink link = existingLink(11L, 3L);
         when(linkMapper.selectByEngineerIdAndLinkTenant(1L, "default")).thenReturn(link);
         when(engineerMapper.selectScopeAnchorForUpdate(1L)).thenReturn(engineer(1L));
+        when(linkMapper.insertHistoryByIdForTenant(11L, "default")).thenReturn(1);
         when(linkMapper.deleteByIdForTenant(11L, "default")).thenReturn(1);
         service.unlinkByEngineerId(1L);
+        verify(linkMapper).insertHistoryByIdForTenant(11L, "default");
         verify(linkMapper).deleteByIdForTenant(11L, "default");
         verify(scopeChangeInvalidator).invalidate();
         // discovery → 3 S{連携ユーザー} → 7 X{要員（削除済みも含む）} → 読み直し → 9 → engineer epoch +1
@@ -177,6 +179,7 @@ class EngineerAccountLinkServiceImplTest {
         order.verify(actorShareLock).lockActive(3L, "default");
         order.verify(engineerMapper).selectScopeAnchorForUpdate(1L);
         order.verify(linkMapper).selectByEngineerIdAndLinkTenant(1L, "default");
+        order.verify(linkMapper).insertHistoryByIdForTenant(11L, "default");
         order.verify(linkMapper).deleteByIdForTenant(11L, "default");
         order.verify(authorizationEpochFence).advance(ENGINEER_ANCHOR);
     }

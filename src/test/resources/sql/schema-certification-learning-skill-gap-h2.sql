@@ -110,7 +110,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_cert_event_idempotency
     ON t_certification_event(tenant_id, idempotency_key);
 
 INSERT INTO m_document_type (code, name, direction, retention_years, retention_start_rule, legal_hold_supported)
-SELECT 'CERTIFICATION_EVIDENCE', '資格証憑', 'INCOMING', 7, 'TRANSACTION_DATE', 1
+SELECT 'CERTIFICATION_EVIDENCE', '資格証憑', 'INCOMING', 5, 'TRANSACTION_DATE', 1
 WHERE NOT EXISTS (SELECT 1 FROM m_document_type WHERE code = 'CERTIFICATION_EVIDENCE');
 
 -- ---- F1-3: course・plan・enrollment ----

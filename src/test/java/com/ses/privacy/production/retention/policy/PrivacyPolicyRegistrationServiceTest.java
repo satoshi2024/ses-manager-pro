@@ -64,7 +64,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * NF07-REG: 署名済み envelope の登録（verify-then-store）と、別の privacy-admin による current の切替を H2 上で確かめる
+ * NF07-REG: 署名済み envelope の登録（verify-then-store）と current の切替を H2 上で確かめる（既定の生成は二人の確認を
+ * 求める側で、求めない設定では登録者本人が有効化できる）
  * （production-bridge-phased-plan.md §4 の対象限定テスト: 改竄・未知 anchor・失効 UNKNOWN・SoD・二重 current の CAS）。
  *
  * <p>鍵は test-only（{@link PolicyEnvelopeTestSigner}。実行のたびに memory 上で生成）。verifier は prod の {@link MockEnvironment}
@@ -161,7 +162,8 @@ class PrivacyPolicyRegistrationServiceTest {
         assertThat(current.getActivatedBy()).isEqualTo(ACTIVATOR);
         assertThat(current.getActivatedAt()).isNotNull();
         assertThat(current.getRowVersion()).isEqualTo(1L);
-        assertThat(auditUris).anyMatch(uri -> uri.contains("#ACTIVATED?id=" + registered.id()) && uri.contains("superseded=none"));
+        assertThat(auditUris).anyMatch(uri -> uri.contains("#ACTIVATED?id=" + registered.id()) && uri.contains("superseded=none")
+                && uri.contains("by=OTHER_PRIVACY_ADMIN"));
 
         PolicyExplanationResult explained = explain(ACTIVATOR);
         assertThat(explained.status()).as(explained.explanationReason()).isEqualTo(PolicyDecisionStatus.APPROVED_ACTIVE);
@@ -265,7 +267,7 @@ class PrivacyPolicyRegistrationServiceTest {
     // --- 職務分離 ---
 
     @Test
-    void 登録者は有効化できずenvelopeの申請者と承認者が同じなら登録を拒否する() {
+    void 二人の確認を求める設定では登録者は有効化できずenvelopeの申請者と承認者が同じなら登録を拒否する() {
         PrivacyPolicyRegistrationResult registered = service.register(signer.sign(POLICY_ID, "r1").request());
 
         assertBusiness(() -> service.activate(registered.id(), new PrivacyPolicyActivationRequest(null)), 403,
@@ -273,15 +275,34 @@ class PrivacyPolicyRegistrationServiceTest {
         assertThat(auditUris).anyMatch(uri -> uri.contains("#REJECTED?operation=ACTIVATE") && uri.contains("reason=SEPARATION_OF_DUTIES"));
         assertThat(policyMapper.selectById(registered.id()).getStatus()).isEqualTo("CANDIDATE");
 
-        // DB の CHECK も登録者と同じ有効化者を拒否する
-        assertThatThrownBy(() -> jdbc.update("UPDATE m_retention_policy SET status = 'CURRENT', activated_by = ?, "
-                + "activated_at = CURRENT_TIMESTAMP WHERE id = ?", REGISTRANT, registered.id()))
-                .isInstanceOf(DataIntegrityViolationException.class);
+        // DB の CHECK は V226 で登録者と同じ有効化者を認める（分離は設定で求める時だけ service が拒否する）
+        assertThat(jdbc.update("UPDATE m_retention_policy SET status = 'CURRENT', activated_by = ?, "
+                + "activated_at = CURRENT_TIMESTAMP WHERE id = ?", REGISTRANT, registered.id())).isEqualTo(1);
+        jdbc.update("UPDATE m_retention_policy SET status = 'CANDIDATE', activated_by = NULL, "
+                + "activated_at = NULL WHERE id = ?", registered.id());
 
         PolicyEnvelopeTestSigner.Signed selfApproved = signer.sign(POLICY_ID, "r2", PolicyEnvelopeTestSigner.AUTHORITY,
                 "same-person", "same-person", "TEST_ONLY_RULE");
         assertBusiness(() -> service.register(selfApproved.request()), 403, "error.privacy.policyEnvelopeRejected");
         assertThat(auditUris).anyMatch(uri -> uri.contains("reason=SOD_VIOLATION"));
+    }
+
+    /** #696: 二人の確認を求めない既定では、申請者と承認者が同じ envelope を登録者が登録し、本人が有効化できる（監査に残る）。 */
+    @Test
+    void 二人の確認を求めない設定では登録者本人が有効化でき監査に残る() {
+        PrivacyPolicyRegistrationService single = serviceWith(
+                verifierWith(signer.registry(), () -> false), () -> false);
+        PolicyEnvelopeTestSigner.Signed selfApproved = signer.sign(POLICY_ID, "r1",
+                PolicyEnvelopeTestSigner.AUTHORITY, "same-person", "same-person", "TEST_ONLY_RULE");
+
+        PrivacyPolicyRegistrationResult registered = single.register(selfApproved.request());
+        PrivacyPolicyRegistrationResult activated = single.activate(registered.id(),
+                new PrivacyPolicyActivationRequest(null));
+
+        assertThat(activated.registrationStatus()).isEqualTo("CURRENT");
+        assertThat(policyMapper.selectById(registered.id()).getActivatedBy()).isEqualTo(REGISTRANT);
+        assertThat(auditUris).anyMatch(uri -> uri.contains("#ACTIVATED?id=" + registered.id())
+                && uri.contains("by=REGISTRANT"));
     }
 
     /** ENT-AUTH-F1 裁定9: 冷却の間の登録者は登録できず、有効にする人か登録者が冷却の間なら有効にしない（何も書かない）。 */
@@ -572,13 +593,24 @@ class PrivacyPolicyRegistrationServiceTest {
     // --- helpers ---
 
     private PolicyRegistrationVerifier verifierWith(ProductionPolicyTrustRegistry registry) {
+        return verifierWith(registry, () -> true);
+    }
+
+    private PolicyRegistrationVerifier verifierWith(ProductionPolicyTrustRegistry registry,
+                                                    java.util.function.BooleanSupplier twoPersonRuleEnabled) {
         MockEnvironment prod = new MockEnvironment();
         prod.setActiveProfiles("prod");
         RevocationStatusProvider provider = ref -> revocation.get().apply(ref);
-        return ProductionPrivacyComponents.policyRegistrationVerifier(prod, registry, provider, clock);
+        return ProductionPrivacyComponents.policyRegistrationVerifier(prod, registry, provider, clock,
+                twoPersonRuleEnabled);
     }
 
     private PrivacyPolicyRegistrationService serviceWith(PolicyRegistrationVerifier verifierToUse) {
+        return serviceWith(verifierToUse, () -> true);
+    }
+
+    private PrivacyPolicyRegistrationService serviceWith(PolicyRegistrationVerifier verifierToUse,
+                                                         java.util.function.BooleanSupplier twoPersonRuleEnabled) {
         AuditLogService auditLogService = mock(AuditLogService.class);
         doAnswer(invocation -> {
             auditUris.add(invocation.getArgument(2));
@@ -587,7 +619,7 @@ class PrivacyPolicyRegistrationServiceTest {
                 anyBoolean());
         return new PrivacyPolicyRegistrationService(guard, oidc, verifierToUse, policyMapper,
                 dataElementMapper, new PrivacyPolicyAudit(auditLogService), new TransactionTemplate(transactionManager),
-                clock, actor::get, () -> true);
+                clock, actor::get, () -> true, twoPersonRuleEnabled);
     }
 
     private void as(long userId) {

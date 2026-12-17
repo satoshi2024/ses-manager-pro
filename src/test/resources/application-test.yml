@@ -119,6 +119,13 @@ spring:
         - classpath:sql/schema-enterprise-admin-h2.sql
         # V212: 設定コード・節流・知っている送信元・口座の安全の記録（t_mfa_attempt_guard の2列は schema-enterprise-identity-h2.sql）
         - classpath:sql/schema-local-account-lifecycle-h2.sql
+        # V224（#697）: t_engineer.resigned_at（退社日）。資格番号の保存期限（#698）の起算に使う
+        - classpath:sql/schema-engineer-resigned-at-h2.sql
+        # V225（#698）: 証憑 CERTIFICATION_EVIDENCE の保存年数 7→5 と既存 retention_until の算出し直し、
+        # 資格番号 CERTIFICATION_PII の catalog 行（H2 でもそのまま実行できる。文書・catalog・sys_user の seed より後）
+        - classpath:db/migration/V225__certification_number_and_evidence_retention_5_years.sql
+        # V224: NF01 退社済みの非表示（t_engineer.resigned_at）と紐付け解除の履歴表
+        - classpath:sql/schema-nf01-resigned-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

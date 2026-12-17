@@ -1,5 +1,9 @@
 # SF-W2b 投影・attestation 技術実行計画
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
+> **読み方（2026-12-17。#696・#701）**: 本書は当時の計画・記録であり、本文は変えていない。本文の「privacy-admin 2名以上」「hold の解除・policy の有効化は別人でなければならない（職務分離・SoD）」と読める記述は今の仕様ではない。2026-12-17 の利用者決定で privacy-admin は1名で運用でき、業務の中の二人の確認（hold の解除の要求者・発行者・承認者と開始者との分離、保存期間の規則の登録者と有効化者、envelope の申請者と承認者）は既定では求めない（設定 `PRIVACY_TWO_PERSON_RULE_ENABLED`、既定 `false`。`true` で従来の別人が必要な規則に戻る）。本人請求（DSAR）の二人の確認は変えていない。
+
 状態: **実装前の技術実行案 / Astra追加Review待ち**（作成時の記録）。
 2026-11-14 状態整合（[`status-alignment.md`](status-alignment.md) C-07）: 本計画のprojection/attestor/witness/recoveryは合成隔離層として実装済み（`JdbcPrivacyProjectionAdapter`、`JdbcLatestWitnessAdapter`、`PrivacyRecoveryService` 等、基準 `1be03bea`）。限定受理・限定証拠PASSの記録は execution-ledger `:813-815,855,914` と `sf-w2b-slice-d-recovery-plan.md` の2026-10-16節にある（実装側転記）。production witness耐久性・非巻戻し境界・運用者分離は未充足のhuman gateのまま。
 対象は合成journalからapplication DBへの再構築可能投影、独立attestor署名checkpoint、latest witness照合とquarantine契約に限る。実PII、実credential、実provider、外部呼出、production bean/接続、Flyway migration、実処分、policy/Legal承認を追加しない。W2aの`HOLD_RELEASED` fail-closedと合成`DISPATCH_AUTHORIZED` ACKの非送信許可性を維持する。

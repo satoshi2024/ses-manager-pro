@@ -206,6 +206,12 @@ class PurePolicyVerificationKernelTest {
         assertEquals(PolicyFailureReason.SOD_VIOLATION, pseSoD.reason());
         assertEquals("職務分離違反: 申請者と承認者は異なる必要があります", pseSoD.getMessage());
 
+        // 二人の確認を求めない設定（既定）では同じ人を許し、求める設定では従来どおり拒否する（#696）
+        assertDoesNotThrow(() -> PurePolicyVerificationKernel.verifyPolicySoD(sameActor, false));
+        PolicySecurityException pseStrict = assertThrows(PolicySecurityException.class,
+                () -> PurePolicyVerificationKernel.verifyPolicySoD(sameActor, true));
+        assertEquals(PolicyFailureReason.SOD_VIOLATION, pseStrict.reason());
+
         ApprovalEnvelopeMetadata validMeta = metadata("authority-1", "key-1");
         assertDoesNotThrow(() -> PurePolicyVerificationKernel.verifyPolicySoD(validMeta));
 

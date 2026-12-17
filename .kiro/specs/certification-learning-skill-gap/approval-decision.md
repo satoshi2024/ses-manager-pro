@@ -1,5 +1,8 @@
 # NF-03 開発開始承認 Decision
 
+> **読み方（2026-12-17）**: 本書は当時の計画・review・承認の記録であり、本文は変えていない。資格番号（`CERTIFICATION_PII`）と証憑（`CERTIFICATION_EVIDENCE`）の保存年数・自動破棄が「未承認（NF-07）」「本番有効化しない」とある記述は今は違う。2026-12-17 の利用者決定（#698）で保存期間は5年になり、証憑は起算日から5年（V225）、資格番号は記録が使われなくなった日（`CANCELLED`・`SUPERSEDED`・有効期限切れ・退社の最も早い日）から設定 `certification.number-retention-years`（既定5）年で暗号文など4列だけを定期処理で消す（NF07 保全 hold 中は消さない。署名付きの保存期間の規則は使わない）。今の仕様は `requirements.md`・`design.md` を正とする。
+
+
 > **Status:** `APPROVED`（中央 traceability NF-03 と同期）
 
 ## Decision evidence

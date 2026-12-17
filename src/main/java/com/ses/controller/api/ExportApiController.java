@@ -107,12 +107,13 @@ public class ExportApiController {
             @RequestParam(required = false) Long salesUserId,
             @RequestParam(required = false) String riskLevel,
             @RequestParam(required = false) Boolean accountLinked,
+            @RequestParam(required = false) Boolean includeResigned,
             HttpServletResponse response) throws IOException {
 
         com.ses.service.export.ExportConcurrencyLimiter.acquire();
         try {
             exportEngineersInternal(fullName, status, employmentType, skillIds, salesUserId, riskLevel,
-                    accountLinked, response);
+                    accountLinked, includeResigned, response);
         } finally {
             com.ses.service.export.ExportConcurrencyLimiter.release();
         }
@@ -120,10 +121,14 @@ public class ExportApiController {
 
     private void exportEngineersInternal(String fullName, String status, String employmentType,
                                          List<Long> skillIds, Long salesUserId, String riskLevel,
-                                         Boolean accountLinked,
+                                         Boolean accountLinked, Boolean includeResigned,
                                          HttpServletResponse response) throws IOException {
 
         LambdaQueryWrapper<Engineer> queryWrapper = new LambdaQueryWrapper<>();
+        // 退社済みは既定で外す。「退社済みを表示」は管理者・人事だけが効く（#697。一覧と同じ）。
+        if (!com.ses.service.security.ResignedEngineerVisibility.includeResigned(includeResigned)) {
+            queryWrapper.isNull(Engineer::getResignedAt);
+        }
         if (StringUtils.hasText(fullName)) {
             queryWrapper.like(Engineer::getFullName, fullName);
         }

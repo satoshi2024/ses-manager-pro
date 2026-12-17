@@ -67,6 +67,26 @@ class PrivacyTrustReadinessWindowTest {
         assertThat(releaseReady(issuer, approver, NOW.plusSeconds(3600))).isFalse();
     }
 
+    /** #696: 二人の確認を求めない既定では両役割の anchor 1件で開くが、期限切れ・tenant 外では開かない。 */
+    @Test
+    void 二人の確認を求めない設定では両役割のanchor1件でRELのgateが開く() throws Exception {
+        HoldReleaseTrustAnchor both = hold("issuer-a", "sys_user:20", NOW.minusSeconds(3600),
+                NOW.plusSeconds(3600), TENANT);
+        assertThat(singleReleaseReady(both, NOW, false)).isTrue();
+        assertThat(singleReleaseReady(both, NOW, true)).as("二人の確認を求める設定では開かない").isFalse();
+        assertThat(singleReleaseReady(hold("issuer-a", "sys_user:20", NOW.minusSeconds(3600), NOW, TENANT),
+                NOW, false)).as("期限切れ").isFalse();
+        assertThat(singleReleaseReady(hold("issuer-a", "sys_user:20", NOW.minusSeconds(3600),
+                NOW.plusSeconds(3600), "other-tenant"), NOW, false)).as("tenant 外").isFalse();
+    }
+
+    private static boolean singleReleaseReady(HoldReleaseTrustAnchor anchor, Instant now,
+                                              boolean twoPersonRuleEnabled) {
+        return ProductionPrivacyComponents.holdReleaseVerifier(prod(),
+                () -> Map.of(anchor.anchorId(), anchor), ref -> RevocationStatus.ACTIVE,
+                Clock.fixed(now, ZoneOffset.UTC), () -> twoPersonRuleEnabled).trustReady(TENANT);
+    }
+
     private static boolean policyReady(TrustedAuthority anchor, Instant now) {
         return ProductionPrivacyComponents.policyRegistrationVerifier(prod(),
                 () -> Map.of(anchor.authorityId() + ":" + anchor.keyId(), anchor), ref -> RevocationStatus.ACTIVE,

@@ -1,5 +1,7 @@
 # 顧客視点プロダクト拡張 2026 — 全体実装ロードマップ
 
+> **読み方（2026-12-17）**: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 > 実装・Reviewの現行基線は `execution-review-handbook.md` v2.0である。S02のReview反復から得た再発防止は
 > `s02-review-retrospective.md` に記録する。2026-07-28以前のcopyable conversationも
 > `shared-standards.md`を介して本基線へ更新される。

@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS m_retention_policy (
   CONSTRAINT uk_retention_policy_current UNIQUE (current_key),
   CONSTRAINT chk_retention_policy_status CHECK (status IN ('CANDIDATE', 'CURRENT', 'SUPERSEDED', 'REVOKED')),
   CONSTRAINT chk_retention_policy_activation
-    CHECK (status <> 'CURRENT' OR (activated_by IS NOT NULL AND activated_at IS NOT NULL AND activated_by <> registered_by)),
+    CHECK (status <> 'CURRENT' OR (activated_by IS NOT NULL AND activated_at IS NOT NULL)),
   CONSTRAINT chk_retention_policy_digest CHECK (CHAR_LENGTH(envelope_digest) = 64)
 );
 

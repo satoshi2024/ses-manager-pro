@@ -4,7 +4,7 @@
 
 - **Spec**: `accounting-payment-integration` (S15)
 - **Wave**: Wave 3
-- **Migration 正式採番**: `V106`（Consolidated baseline V1反映済み）。適用済み `V106.1` と `V106.2` はbyte-for-byte不変とし、通常Flywayは`V106`→`V106.1`→`V106.2`のみとする。V106到達前のlegacy退避はFlyway外の`sql/runbook/v106_legacy_freee_preflight.sql`、旧V106.1適用済み環境のcompany境界修復は`V106.2`へ分離した。過去番号V105.4は作成しない。`V107` は S16 (`jp-pint-digital-invoice`) 予約済みのため使用しない。
+- **Migration 正式採番**: `V106`（Consolidated baseline V1反映済み）。適用済み `V106.1` と `V106.2` はbyte-for-byte不変とし、通常Flywayは`V106`→`V106.1`→`V106.2`のみとする。V106到達前のlegacy退避はFlyway外の`sql/runbook/v106_legacy_freee_preflight.sql`、旧V106.1適用済み環境のcompany境界修復は`V106.2`へ分離した。過去番号V105.4は作成しない。`V107` は S16（電子請求書。PR #695 で撤去（2026-12-16））が使った適用済み migration のため使用しない。
 - **現行総合判定**: **CONDITIONAL PASS**（R7独立再ReviewでP0/P1/P2=0。R3-P0-01およびR6-R1は`VERIFIED_CLOSED`。S15本番deployは`GATE-S15-FREEE-PROD`と実2 JVM 401競合確認まで保留）
 - **Stage A SpecHead Review Head**: `e0d8a96f` / **SpecHead Base**: `f8b81e77`
 - **S15 Independent Re-Review R5 (Base `7219fd2a` → FixHead `fe69dd3a`)**: P0=1 / P1=0 / P2=0、総合FAIL。R4のP1×5はVERIFIED_CLOSED。V105.4の過去番号追加によるout-of-order P0を本Fixで是正したが、独立再Review待ちであり、S16はBLOCKED。

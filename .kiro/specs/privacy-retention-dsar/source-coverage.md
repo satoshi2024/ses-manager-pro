@@ -1,5 +1,7 @@
 # source coverage manifest
 
+> **読み方（2026-12-17）**: 本人請求（DSAR）は PR #695 で撤去した（2026-12-16。V222）。本書の DSAR に関する記述は当時の記録で、今の動きではない。保存期間と保全は今も有効。
+
 このmanifestは`inventory-coverage.ps1`のsource table/entity/provider候補走査結果から生成した。値はcolumn名、source path、状態だけで、実データを含まない。
 
 各行はschemaのtable/columnとentity/source/provider候補を明示する。Privacy catalogでowner/purpose/trigger/policy version/legal hold/disposition/DSAR provider/result evidenceが確定していない対象は`UNKNOWN/BLOCKED`であり、処分候補ではない。

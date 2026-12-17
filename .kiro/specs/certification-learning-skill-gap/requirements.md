@@ -65,7 +65,7 @@ HRはcourse/provider、費用（JPY）、期間、capacity、対象canonical ski
 - 証憑の登録はDocumentService、version、scan、retention/legal holdを通る。
 - scan statusがCLEANでないfile、unknown stored name、scope外linkはfail closed。
 - 証憑のview/download/exportは同じscope checkを通り、一般文書の複数link unionとは分離したrestricted priority ruleを適用する。
-- 資格番号は AES-256-GCM ciphertext または token reference で保存し、plaintext を domain table に持たない。本人と `certification.pii.view` 権限を持つ HR/admin のみ full 参照可、その他は mask。list/export/notification/log/audit detail/AI prompt へ raw を出さない。retention class `CERTIFICATION_PII`。NF-03 では自動削除しない（NF-07 release gate で production 保持を決定）。
+- 資格番号は AES-256-GCM ciphertext または token reference で保存し、plaintext を domain table に持たない。本人と `certification.pii.view` 権限を持つ HR/admin のみ full 参照可、その他は mask。list/export/notification/log/audit detail/AI prompt へ raw を出さない。retention class `CERTIFICATION_PII`。資格番号と証憑の保存期間は5年（2026-12-17 の利用者決定。#698）。証憑（`CERTIFICATION_EVIDENCE`）は起算日（`transaction_date`）から5年で保存期限（`retention_until`）を算出する（`m_document_type.retention_years`、V225。既存の確定済み証憑も算出し直し、legal hold 中と処分済みは変えない）。資格番号は、記録が使われなくなった日（`CANCELLED`・`SUPERSEDED` になった日、`expires_on` を過ぎた日、要員の退社日（`t_engineer.resigned_at`）と完了した退社案件の完了日のうち最も早い日）から設定 `certification.number-retention-years`（既定5）年を過ぎたら、定期処理（`CertificationNumberRetentionService`）が暗号文・鍵 version・形式・mask の4列だけを消す。資格の記録の行・資格名・取得日・有効期限・event の履歴は残す。NF07 の保全 hold が掛かっている要員の資格番号は消さない（hold gate D19）。NF07 の署名付き保存期間の規則は使わない。
 - 資格証憑は`CERTIFICATION_EVIDENCE`＋`CERTIFICATION_RECORD` linkだけを認可根拠とし、generic `ENGINEER` linkが同じdocumentにあってもrestricted policyを優先する。eventに紐づくexact document version、hash、CLEANをdownload/export時に再検証する。
 
 ## R6 通知・監査・再実行安全性

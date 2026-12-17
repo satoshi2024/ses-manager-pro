@@ -1,3 +1,5 @@
+読み方（2026-12-17）: 本書が参照する `jp-pint-digital-invoice`・`data-migration-import-center`・`customer-success-service-desk`・`integration-hub-public-api` の仕様書フォルダは、機能の撤去（PR #695、2026-12-16）に伴い `.kiro/specs/` から削除した。本書のそれらに関する記述は当時の記録で、今の仕様ではない。
+
 これは `jp-pint-digital-invoice` 専用の独立Review対話です。実装対話の説明を信用せず、spec、review ledger、実diffから検証してください。
 Review中はfileを変更しません。問題の修正は元の実装対話へ返してください。
 

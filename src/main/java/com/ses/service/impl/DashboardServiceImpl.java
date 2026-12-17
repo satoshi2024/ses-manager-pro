@@ -187,9 +187,12 @@ public class DashboardServiceImpl implements DashboardService {
                             StatusConstants.PROPOSAL_FIRST_INTERVIEW,
                             StatusConstants.PROPOSAL_SECOND_INTERVIEW,
                             StatusConstants.PROPOSAL_WAITING_RESULT));
+            // 退社済み要員の提案は売上着地予測に入れない（#697）。
             if (legalEntityId != null) {
-                proposalQuery.apply("engineer_id IN (SELECT id FROM t_engineer WHERE legal_entity_id = {0} AND deleted_flag = 0)",
+                proposalQuery.apply("engineer_id IN (SELECT id FROM t_engineer WHERE legal_entity_id = {0} AND deleted_flag = 0 AND resigned_at IS NULL)",
                         legalEntityId);
+            } else {
+                proposalQuery.apply("engineer_id IN (SELECT id FROM t_engineer WHERE deleted_flag = 0 AND resigned_at IS NULL)");
             }
             Set<Long> allowedPipelineEngineerIds = effectiveEngineerIds(asOf, scopeSnapshot);
             if (allowedPipelineEngineerIds != null) {
@@ -281,16 +284,21 @@ public class DashboardServiceImpl implements DashboardService {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         retiringEngineerIds.retainAll(existingEngineerIds);
+        // 退社済みは当月のKPI・ステータス構成・退場予定から外す（#697）。
+        // 稼働率の前月比のため allEngineers 自体には残し、calc が月ごとに外す。
+        java.util.Set<Long> resignedEngineerIds = allEngineers.stream()
+                .filter(Engineer::isResigned).map(Engineer::getId).collect(Collectors.toSet());
+        retiringEngineerIds.removeAll(resignedEngineerIds);
 
         long activeCount = allEngineers.stream()
-                .filter(e -> "稼動中".equals(e.getStatus()) && !retiringEngineerIds.contains(e.getId()))
+                .filter(e -> !e.isResigned() && "稼動中".equals(e.getStatus()) && !retiringEngineerIds.contains(e.getId()))
                 .count();
         long benchCount = allEngineers.stream()
-                .filter(e -> "Bench".equals(e.getStatus()) && !retiringEngineerIds.contains(e.getId()))
+                .filter(e -> !e.isResigned() && "Bench".equals(e.getStatus()) && !retiringEngineerIds.contains(e.getId()))
                 .count();
         long retiringCount = retiringEngineerIds.size();
         long proposingCount = allEngineers.stream()
-                .filter(e -> "提案中".equals(e.getStatus()) && !retiringEngineerIds.contains(e.getId()))
+                .filter(e -> !e.isResigned() && "提案中".equals(e.getStatus()) && !retiringEngineerIds.contains(e.getId()))
                 .count();
 
         // 全社稼動率は契約ベースの共通集計基準サービスで算出する。将来稼働率予測(FR-07)の当月値と
