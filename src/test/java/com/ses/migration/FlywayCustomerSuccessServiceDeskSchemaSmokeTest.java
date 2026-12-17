@@ -86,9 +86,9 @@ class FlywayCustomerSuccessServiceDeskSchemaSmokeTest {
             int policyCount = queryInt(statement, "SELECT COUNT(*) FROM m_service_sla_policy");
             assertEquals(4, policyCount, "初期SLAポリシー4件が存在すること");
 
-            // メニュー登録検証
+            // メニュー: サービスデスクの画面は V221 で撤去した（表は残す）。最新版では menu が残らない。
             int menuCount = queryInt(statement, "SELECT COUNT(*) FROM m_menu WHERE menu_key = 'service-desk'");
-            assertEquals(1, menuCount, "service-desk メニューが登録されていること");
+            assertEquals(0, menuCount, "service-desk メニューは V221 で撤去されていること");
         }
     }
 

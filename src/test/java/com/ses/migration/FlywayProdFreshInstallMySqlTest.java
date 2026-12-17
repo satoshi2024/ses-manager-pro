@@ -586,7 +586,8 @@ class FlywayProdFreshInstallMySqlTest {
                 + "AND a.action_key IN ('*', 'privacy.*')"));
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g "
                 + "ON g.id = u.group_id WHERE g.group_key = 'privacy-admin'"), "privacy-adminへ誰も割り当てない");
-        assertEquals(2L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar')"));
+        assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar')"),
+                "V191 の 2 つの menu のうち privacy-dsar は V222 で撤去した");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_permission_group g WHERE g.enabled = 1 "
                 + "AND g.deleted_flag = 0 AND g.group_key <> 'privacy-admin' "
                 + "AND EXISTS (SELECT 1 FROM t_permission_group_action a WHERE a.tenant_id = g.tenant_id "

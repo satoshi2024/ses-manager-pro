@@ -297,11 +297,11 @@ class FlywayNf07PrivacyF1MigrationTest {
             assertPrivacySeed(st, "default", 5);
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g "
                     + "ON g.id = u.group_id WHERE g.group_key='privacy-admin'"), "privacy-adminへ誰も割り当てない");
-            assertEquals(List.of("privacy-retention:260:/privacy/holds:/api/privacy/holds",
-                            "privacy-dsar:261:/privacy/dsar:/api/privacy/dsar"),
+            // V191 は privacy-retention と privacy-dsar の 2 つの menu を入れる。privacy-dsar は V222 で本人請求の機能と一緒に撤去した。
+            assertEquals(List.of("privacy-retention:260:/privacy/holds:/api/privacy/holds"),
                     rows(st, "SELECT CONCAT(menu_key, ':', sort_order, ':', path_prefix, ':', api_prefix) FROM m_menu "
                             + "WHERE menu_key IN ('privacy-retention','privacy-dsar') ORDER BY sort_order"));
-            assertEquals(List.of("管理者", "管理者"), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m "
+            assertEquals(List.of("管理者"), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m "
                     + "ON m.id = r.menu_id WHERE m.menu_key IN ('privacy-retention','privacy-dsar') ORDER BY m.sort_order"));
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE sort_order IN (260, 261) "
                     + "AND menu_key NOT IN ('privacy-retention','privacy-dsar')"), "sort_orderは未使用値");

@@ -121,6 +121,14 @@ class FlywayNf06V184MetadataMigrationTest {
                     "SELECT COUNT(*) FROM flyway_schema_history WHERE version='184'"));
         }
 
+        // V219〜V223 は削除した機能の permission action を意図して消すので、V184 が既存の行を変えないことは
+        // その手前の V218 で確かめる。
+        flyway(UPGRADE).target("218").load().migrate();
+        try (Connection connection = UPGRADE.createConnection(""); Statement statement = connection.createStatement()) {
+            assertEquals(permissionActionsBefore, scalar(statement, PERMISSION_ACTIONS_BEFORE_V184_SCOPE),
+                    "V184の適用は既存permission actionを変更しない");
+        }
+
         Flyway latest = flyway(UPGRADE).load();
         latest.migrate();
         latest.validate();
@@ -129,8 +137,6 @@ class FlywayNf06V184MetadataMigrationTest {
             assertMetadataSchema(statement);
             assertEquals(before, scalar(statement, "SELECT COUNT(*) FROM sys_user"),
                     "upgrade前の既存ユーザー行が保持される");
-            assertEquals(permissionActionsBefore, scalar(statement, PERMISSION_ACTIONS_BEFORE_V184_SCOPE),
-                    "V184の適用は既存permission actionを変更しない");
             assertUpgradeSentinelPreserved(statement);
             assertEquals(1L, scalar(statement,
                     "SELECT COUNT(*) FROM sys_user WHERE username='admin'"),
