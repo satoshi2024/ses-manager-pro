@@ -9,6 +9,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.groups.Default;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -44,7 +45,15 @@ public class ContractSaveDto {
             "salesUserId",
             "commissionBaseType",
             "commissionRate",
-            "acceptanceExemptionReason");
+            "acceptanceExemptionReason",
+            // #723: 発注コンプライアンス必須明示事項。明示 null でクリアできるよう
+            // ALWAYS 列と同じ present 追跡に載せる（entity の updateStrategy は変えない）。
+            "contractDate",
+            "jobDescription",
+            "workLocation",
+            "inspectionDueDate",
+            "paymentDueDate",
+            "paymentMethod");
 
     /** Contract エンティティ上の ALWAYS フィールド名一覧（補完対象の照合用）。 */
     public static final Set<String> ALL_ALWAYS_FIELDS = Set.of(
@@ -57,7 +66,13 @@ public class ContractSaveDto {
             "commissionBaseType",
             "commissionRate",
             "acceptanceExemptionReason",
-            "renewalDecision");
+            "renewalDecision",
+            "contractDate",
+            "jobDescription",
+            "workLocation",
+            "inspectionDueDate",
+            "paymentDueDate",
+            "paymentMethod");
 
     private Long id;
     private String contractNo;
@@ -126,6 +141,29 @@ public class ContractSaveDto {
     /** 検収不要理由（acceptanceRequired=false時は必須。R3.3）。 */
     private String acceptanceExemptionReason;
 
+    /**
+     * 発注コンプライアンス必須明示事項（#723）。BP所属のある要員では稼働開始までに
+     * 必須だが、登録・準備中の編集では空欄を許可するためここでは必須にしない。
+     * 具体的支払期日はBP会社の支払条件（BpTerms）があれば空欄でよい。
+     */
+    private LocalDate contractDate;
+
+    /** t_contract.job_description は TEXT。画面入力の上限として2000文字に限る。 */
+    @Size(max = 2000, message = "error.contract.validation.jobDescriptionTooLong")
+    private String jobDescription;
+
+    /** t_contract.work_location は VARCHAR(255)。 */
+    @Size(max = 255, message = "error.contract.validation.workLocationTooLong")
+    private String workLocation;
+
+    private LocalDate inspectionDueDate;
+
+    private LocalDate paymentDueDate;
+
+    /** t_contract.payment_method は VARCHAR(100)。 */
+    @Size(max = 100, message = "error.contract.validation.paymentMethodTooLong")
+    private String paymentMethod;
+
     /** 更新対象としてクライアントが読み取った契約行の版番号。 */
     @NotNull(groups = Update.class, message = "error.contract.validation.versionRequired")
     @PositiveOrZero(groups = Update.class, message = "error.contract.validation.versionRequired")
@@ -176,6 +214,36 @@ public class ContractSaveDto {
     public void setAcceptanceExemptionReason(String acceptanceExemptionReason) {
         this.acceptanceExemptionReason = acceptanceExemptionReason;
         presentAlwaysFields.add("acceptanceExemptionReason");
+    }
+
+    public void setContractDate(LocalDate contractDate) {
+        this.contractDate = contractDate;
+        presentAlwaysFields.add("contractDate");
+    }
+
+    public void setJobDescription(String jobDescription) {
+        this.jobDescription = jobDescription;
+        presentAlwaysFields.add("jobDescription");
+    }
+
+    public void setWorkLocation(String workLocation) {
+        this.workLocation = workLocation;
+        presentAlwaysFields.add("workLocation");
+    }
+
+    public void setInspectionDueDate(LocalDate inspectionDueDate) {
+        this.inspectionDueDate = inspectionDueDate;
+        presentAlwaysFields.add("inspectionDueDate");
+    }
+
+    public void setPaymentDueDate(LocalDate paymentDueDate) {
+        this.paymentDueDate = paymentDueDate;
+        presentAlwaysFields.add("paymentDueDate");
+    }
+
+    public void setPaymentMethod(String paymentMethod) {
+        this.paymentMethod = paymentMethod;
+        presentAlwaysFields.add("paymentMethod");
     }
 
     /** JSON に出現した ALWAYS フィールド名（変更不可ビュー）。 */

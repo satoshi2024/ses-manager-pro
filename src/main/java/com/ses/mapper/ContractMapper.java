@@ -144,7 +144,9 @@ public interface ContractMapper extends BaseMapper<Contract> {
     @Select("""
         <script>
         SELECT c.id, CONCAT(COALESCE(c.contract_no, 'No Number'), ' - ', COALESCE(c.status, ''),
-               ' / ', mc.company_name, ' / ', e.full_name) AS name
+               ' / ', mc.company_name, ' / ', e.full_name) AS name,
+               COALESCE(c.contract_no, 'No Number') AS contractNo, c.status AS status,
+               mc.company_name AS customerName, e.full_name AS engineerName
         FROM t_contract c INNER JOIN m_customer mc ON mc.id = c.customer_id
              AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0
              INNER JOIN t_engineer e ON e.id = c.engineer_id
@@ -160,7 +162,7 @@ public interface ContractMapper extends BaseMapper<Contract> {
         ORDER BY c.id DESC
         </script>
         """)
-    List<com.ses.dto.common.OptionDto> selectOptionsForTenant(
+    List<com.ses.dto.contract.ContractOptionDto> selectOptionsForTenant(
             @org.apache.ibatis.annotations.Param("tenantId") String tenantId,
             @org.apache.ibatis.annotations.Param("allowedIds") Collection<Long> allowedIds);
 

@@ -147,6 +147,26 @@ class LeaveApprovalAdapterTest {
     }
 
     @Test
+    void 全社の月次締め済み月は承認も取消承認も拒否する() {
+        // #741: 申請後に全社締めが済んだ月は、承認時に再判定して止める
+        insertGrant(960);
+        LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        jdbcTemplate.update("INSERT INTO t_monthly_closing (tenant_id, work_month, confirmed_by, confirmed_at, version) "
+                + "VALUES ('default', '2026-08', ?, CURRENT_TIMESTAMP, 1)", USER_ID);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0)));
+        assertEquals("error.leave.closedMonth", e.getMessageKey());
+        assertEquals("申請中", leaveRequestMapper.selectById(leave.getId()).getStatus());
+
+        LeaveRequest approved = insertLeave("有給", "承認済", 480);
+        BusinessException cancelError = assertThrows(BusinessException.class,
+                () -> adapter.applyApproved(approvalRequest(approved, LeaveApprovalAdapter.CANCEL_REQUEST_TYPE, 0)));
+        assertEquals("error.leave.closedMonth", cancelError.getMessageKey());
+        assertEquals("承認済", leaveRequestMapper.selectById(approved.getId()).getStatus());
+    }
+
+    @Test
     void 取消承認で取消済へ遷移し消化行と月次leaveMinutesを戻す() {
         insertGrant(960);
         LeaveRequest leave = insertLeave("有給", "承認済", 480);

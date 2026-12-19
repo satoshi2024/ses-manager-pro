@@ -92,6 +92,10 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.LearningPlanMapper learningPlanMapper;
 
+    /** 却下・差戻し理由の取得（#734）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ApprovalActionMapper approvalActionMapper;
+
     // ----------------------------------------------------------------
     // 本人
     // ----------------------------------------------------------------
@@ -232,6 +236,11 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         }
         // #640: 上限・未来日チェック前に保存された下書きも、そのまま申請できないよう申請時にも検証する。
         validateDateAndAmount(expense.getExpenseDate(), expense.getAmount(), planned);
+        // #735: 領収書は全科目必須（仕様判断。科目例外なし）。学習計画の予定費用だけは
+        // 申請時点で領収書が存在し得ないため対象外（submitPlanned経由のplanned=true）。
+        if (!planned && expense.getReceiptDocumentId() == null) {
+            throw BusinessException.of(400, "error.expense.receiptRequiredForSubmit");
+        }
         assertOpenForExpenseDate(expense.getExpenseDate());
         // 申請受付（snapshot内で下書き遷移を検証。engine.requestは冪等キーで二重申請を返す）。
         ApprovalRequest approval = approvalTargetAdapterRegistry.request(
@@ -278,8 +287,12 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
         // #640: 差戻し・競合からの再申請も申請時と同じ検証を通す（上限・未来日チェック前に
         // 保存された行が、再申請だけ素通りしていた）。内容は変えられない再申請なので
         // 計画費用もここでは止めず、予定費用として未来日だけ許す（編集・通常申請は計画側へ誘導）。
-        validateDateAndAmount(expense.getExpenseDate(), expense.getAmount(),
-                isLearningPlanExpense(expense));
+        boolean plannedExpense = isLearningPlanExpense(expense);
+        validateDateAndAmount(expense.getExpenseDate(), expense.getAmount(), plannedExpense);
+        // #735: 差戻しからの再申請でも領収書必須を素通りさせない（予定費用は対象外）。
+        if (!plannedExpense && expense.getReceiptDocumentId() == null) {
+            throw BusinessException.of(400, "error.expense.receiptRequiredForSubmit");
+        }
         assertOpenForExpenseDate(expense.getExpenseDate());
         if (expense.getApprovalRequestId() == null) {
             throw BusinessException.of(400, "error.expense.notReturned");
@@ -595,6 +608,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                         .map(ExpenseRequest::getEngineerId).collect(Collectors.toSet()))
                 : Map.of();
         RelatedNames related = relatedNamesOf(page.getRecords());
+        Map<Long, String> approvalComments = approvalCommentsOf(approvals.values());
         List<ExpenseRequestDto> dtos = page.getRecords().stream()
                 .map(expense -> {
                     ApprovalRequest approval = expense.getApprovalRequestId() == null
@@ -602,7 +616,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                     return toDto(expense, engineerNames.get(expense.getEngineerId()), approval,
                             receiptVersions.get(expense.getReceiptDocumentId()),
                             related.customerNames().get(expense.getCustomerId()),
-                            related.projectNames().get(expense.getProjectId()));
+                            related.projectNames().get(expense.getProjectId()),
+                            approval == null ? null : approvalComments.get(approval.getId()));
                 })
                 .toList();
         Page<ExpenseRequestDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
@@ -635,10 +650,24 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 ? null : approvalRequestMapper.selectByIdAndTenant(expense.getApprovalRequestId(),
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
         RelatedNames related = relatedNamesOf(List.of(expense));
+        Map<Long, String> approvalComments = approval == null
+                ? Map.of() : approvalCommentsOf(List.of(approval));
         return toDto(expense, engineerName, approval,
                 latestReceiptVersionNo(expense.getReceiptDocumentId()),
                 related.customerNames().get(expense.getCustomerId()),
-                related.projectNames().get(expense.getProjectId()));
+                related.projectNames().get(expense.getProjectId()),
+                approval == null ? null : approvalComments.get(approval.getId()));
+    }
+
+    /** 却下・差戻しの理由（#734）。再申請後に古い理由が残らないよう、その2状態のときだけ出す。 */
+    private Map<Long, String> approvalCommentsOf(java.util.Collection<ApprovalRequest> approvals) {
+        List<Long> ids = approvals.stream()
+                .filter(a -> "rejected".equals(a.getStatus()) || "returned".equals(a.getStatus()))
+                .map(ApprovalRequest::getId)
+                .toList();
+        return com.ses.service.approval.ApprovalActionComments.latestRejectOrReturnComments(
+                approvalActionMapper,
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), ids);
     }
 
     /** 関連顧客・案件の表示名（自tenantの顧客に紐付くものだけ。他tenantの名称は出さない）。 */
@@ -674,14 +703,16 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
     }
 
     private ExpenseRequestDto toDto(ExpenseRequest expense, String engineerName, ApprovalRequest approval,
-                                    Integer receiptVersionNo, String customerName, String projectName) {
+                                    Integer receiptVersionNo, String customerName, String projectName,
+                                    String approvalComment) {
         return new ExpenseRequestDto(
                 expense.getId(), expense.getExpenseNo(), expense.getExpenseDate(), expense.getCategory(),
                 expense.getAmount(), expense.getCustomerId(), expense.getProjectId(), expense.getDescription(),
                 expense.getReceiptDocumentId(), receiptVersionNo, expense.getVersion(), expense.getStatus(),
                 expense.getApprovalRequestId(),
                 approval == null ? null : approval.getStatus(), expense.getPaidAt(),
-                expense.getCreatedAt(), expense.getEngineerId(), engineerName, customerName, projectName);
+                expense.getCreatedAt(), expense.getEngineerId(), engineerName, customerName, projectName,
+                approvalComment);
     }
 
     private Integer latestReceiptVersionNo(Long documentId) {

@@ -9,6 +9,8 @@
 const ContractCompliance = (function () {
     let contractId = null;
     let detail = null;
+    // #723: 必須明示事項カード用に保持する契約本体（GET /api/contracts/{id}）
+    let bpContract = null;
 
     function init() {
         const match = location.pathname.match(/^\/contract\/detail\/(\d+)/);
@@ -107,6 +109,8 @@ const ContractCompliance = (function () {
         if (detail.canEdit) {
             $('#cd-save-btn').prop('disabled', false);
         }
+
+        loadBpCompliance();
 
         // 法定帳票・交付（T064 B1。営業=LIMITEDはcompliance権限なしとして非表示）
         if (detail.maskLevel !== 'LIMITED') {
@@ -325,6 +329,98 @@ const ContractCompliance = (function () {
                     ? err.responseJSON.message : SES.i18n.t('js.common.error_network', '通信エラー');
                 Toast.error(msg);
                 $('#cd-save-btn').prop('disabled', false);
+            }
+        });
+    }
+
+    // ===== #723 BP発注コンプライアンス必須明示事項 =====
+    // 契約本体の項目のため compliance-profile とは別に取得・保存する。
+    // 保存は通常の契約更新（PUT /api/contracts/{id}）へ、取得済みの現在値を
+    // そのまま載せて送り、このカードの6項目だけを差し替える。
+    function loadBpCompliance() {
+        $.ajax({
+            url: '/api/contracts/' + contractId,
+            method: 'GET',
+            success: function (res) {
+                if (res.code !== 200 || !res.data) {
+                    return;
+                }
+                bpContract = res.data;
+                $('#cd-bp-contractDate').val(bpContract.contractDate || '');
+                $('#cd-bp-jobDescription').val(bpContract.jobDescription || '');
+                $('#cd-bp-workLocation').val(bpContract.workLocation || '');
+                $('#cd-bp-inspectionDueDate').val(bpContract.inspectionDueDate || '');
+                $('#cd-bp-paymentMethod').val(bpContract.paymentMethod || '');
+                $('#cd-bp-paymentDueDate').val(bpContract.paymentDueDate || '');
+                const editable = !!(detail && detail.canEdit);
+                $('#cd-bp-compliance-card input, #cd-bp-compliance-card textarea')
+                    .prop('disabled', !editable);
+                $('#cd-bp-save-btn').prop('disabled', !editable);
+                $('#cd-bp-compliance-card').removeClass('d-none');
+            },
+            error: function () {
+                // 契約本体が読めない場合はカードを出さない（編集モーダル側で入力できる）。
+            }
+        });
+    }
+
+    function saveBpCompliance() {
+        if (!bpContract) return;
+        const val = function (sel) {
+            const v = $(sel).val();
+            return v !== '' && v != null ? v : null;
+        };
+        const c = bpContract;
+        const payload = {
+            version: c.version,
+            engineerId: c.engineerId,
+            projectId: c.projectId,
+            customerId: c.customerId,
+            salesUserId: c.salesUserId != null ? c.salesUserId : null,
+            costCenterId: c.costCenterId != null ? c.costCenterId : null,
+            contractType: c.contractType,
+            startDate: c.startDate,
+            endDate: c.endDate != null ? c.endDate : null,
+            sellingPrice: c.sellingPrice,
+            // 原価を見られない利用者は送らない（サーバが旧値を保つ。#636）
+            costPrice: c.canViewCost === true ? c.costPrice : null,
+            settlementHoursMin: c.settlementHoursMin != null ? c.settlementHoursMin : null,
+            settlementHoursMax: c.settlementHoursMax != null ? c.settlementHoursMax : null,
+            fractionRule: c.fractionRule != null ? c.fractionRule : null,
+            directCommandFlag: !!c.directCommandFlag,
+            acceptanceRequired: c.acceptanceRequired !== false,
+            acceptanceExemptionReason: c.acceptanceExemptionReason != null ? c.acceptanceExemptionReason : null,
+            autoRenew: c.autoRenew != null ? c.autoRenew : 0,
+            commissionBaseType: c.commissionBaseType != null ? c.commissionBaseType : null,
+            commissionRate: c.commissionRate != null ? c.commissionRate : null,
+            remarks: c.remarks != null ? c.remarks : null,
+            contractDate: val('#cd-bp-contractDate'),
+            jobDescription: val('#cd-bp-jobDescription'),
+            workLocation: val('#cd-bp-workLocation'),
+            inspectionDueDate: val('#cd-bp-inspectionDueDate'),
+            paymentMethod: val('#cd-bp-paymentMethod'),
+            paymentDueDate: val('#cd-bp-paymentDueDate')
+        };
+        $('#cd-bp-save-btn').prop('disabled', true);
+        $.ajax({
+            url: '/api/contracts/' + contractId,
+            method: 'PUT',
+            contentType: 'application/json',
+            data: JSON.stringify(payload),
+            success: function (res) {
+                if (res.code === 200) {
+                    Toast.success(SES.i18n.t('cpp.saved', '保存しました'));
+                    loadBpCompliance();
+                } else {
+                    Toast.error(res.message || SES.i18n.t('js.common.error_network', '通信エラー'));
+                    $('#cd-bp-save-btn').prop('disabled', false);
+                }
+            },
+            error: function (err) {
+                const msg = err.responseJSON && err.responseJSON.message
+                    ? err.responseJSON.message : SES.i18n.t('js.common.error_network', '通信エラー');
+                Toast.error(msg);
+                $('#cd-bp-save-btn').prop('disabled', false);
             }
         });
     }
@@ -584,7 +680,7 @@ Toast.error((err.responseJSON && err.responseJSON.message)
     }
 
 return {
-init: init, save: save,
+init: init, save: save, saveBpCompliance: saveBpCompliance,
 generateDocument: generateDocument, previewDocument: previewDocument,
 confirmDelivery: confirmDelivery, downloadDelivery: downloadDelivery,
 ackFinding: ackFinding, resolveFinding: resolveFinding, exceptionFinding: exceptionFinding

@@ -72,6 +72,9 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     private final ApprovalNotificationService approvalNotificationService;
     private final ObjectMapper objectMapper;
     private final Map<String, ApprovalTargetAdapter> adaptersByType = new ConcurrentHashMap<>();
+    /** ROLE型承認者への組織範囲の適用（#743）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     public ApprovalEngineServiceImpl(ApprovalRequestMapper approvalRequestMapper,
                                       ApprovalActionMapper approvalActionMapper,
@@ -145,7 +148,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         }
 
         RouteSnapshot snapshot = new RouteSnapshot(route.routeId(), route.versionNo(),
-                route.organizationId(), route.steps());
+                route.organizationId(), route.steps(), command.organizationId());
         RouteStepGroup firstStep = route.steps().stream()
                 .min(Comparator.comparingInt(RouteStepGroup::stepNo))
                 .orElseThrow(() -> BusinessException.of("error.approval.approverUnresolved"));
@@ -211,7 +214,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
         RouteSnapshot snapshot = readJson(request.getRouteSnapshotJson(), RouteSnapshot.class);
         RouteStepGroup currentStep = findStep(snapshot, request.getCurrentStep());
-        ApproverResolution resolution = authorizeActor(request, currentStep, actingUserId, request.getRequestType());
+        ApproverResolution resolution = authorizeActor(request, snapshot, currentStep, actingUserId, request.getRequestType());
         if (resolution == null) {
             throw BusinessException.of(403, "error.approval.notApprover");
         }
@@ -298,7 +301,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
         RouteSnapshot snapshot = readJson(request.getRouteSnapshotJson(), RouteSnapshot.class);
         RouteStepGroup currentStep = findStep(snapshot, request.getCurrentStep());
-        ApproverResolution resolution = authorizeActor(request, currentStep, actingUserId, request.getRequestType());
+        ApproverResolution resolution = authorizeActor(request, snapshot, currentStep, actingUserId, request.getRequestType());
         if (resolution == null) {
             throw BusinessException.of(403, "error.approval.notApprover");
         }
@@ -309,6 +312,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         notifyApplicant(request, "APPROVAL_REJECTED", "承認申請が却下されました",
                 ApprovalNotificationKeys.rejected(requestId, roundNo(request), currentStep.stepNo(),
                         resolution.slotOwnerId()));
+        notifySelfServiceApplicant(request, false, comment);
         boolean updated = casUpdate(request, w -> w
                 .set("status", STATUS_REJECTED)
                 .set("finalized_at", LocalDateTime.now())
@@ -326,7 +330,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
         RouteSnapshot snapshot = readJson(request.getRouteSnapshotJson(), RouteSnapshot.class);
         RouteStepGroup currentStep = findStep(snapshot, request.getCurrentStep());
-        ApproverResolution resolution = authorizeActor(request, currentStep, actingUserId, request.getRequestType());
+        ApproverResolution resolution = authorizeActor(request, snapshot, currentStep, actingUserId, request.getRequestType());
         if (resolution == null) {
             throw BusinessException.of(403, "error.approval.notApprover");
         }
@@ -337,6 +341,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         notifyApplicant(request, "APPROVAL_RETURNED", "承認申請が差し戻されました",
                 ApprovalNotificationKeys.returned(requestId, roundNo(request), currentStep.stepNo(),
                         resolution.slotOwnerId()));
+        notifySelfServiceApplicant(request, true, comment);
         boolean updated = casUpdate(request, w -> w.set("status", STATUS_RETURNED));
         if (!updated) {
             throw BusinessException.of("error.common.optimisticLock");
@@ -419,7 +424,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 request.getRequestType(), organizationId,
                 amountForRoute, applicantId, LocalDate.now());
         RouteSnapshot snapshot = new RouteSnapshot(resolved.routeId(), resolved.versionNo(),
-                resolved.organizationId(), resolved.steps());
+                resolved.organizationId(), resolved.steps(), organizationId);
         RouteStepGroup firstStep = snapshot.steps().stream()
                 .min(Comparator.comparingInt(RouteStepGroup::stepNo))
                 .orElseThrow(() -> BusinessException.of("error.approval.approverUnresolved"));
@@ -556,7 +561,8 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
      * 職務分離済みのstep候補に対し、本人一致または承認操作時点で有効な代理を認可する。
      * 同一人物が複数slotの候補になっている場合は、snapshot順で最初の未充足slotだけを解決する。
      */
-    private ApproverResolution authorizeActor(ApprovalRequest request, RouteStepGroup step,
+    private ApproverResolution authorizeActor(ApprovalRequest request, RouteSnapshot snapshot,
+                                              RouteStepGroup step,
                                               Long actingUserId, String requestType) {
         // 職務分離(R1.4): 申請者本人の承認は、slot所有者一致・代理経由を含め常に禁止する。
         // 代理作成時の from==to チェックだけでは to=申請者 の経路を止められない。
@@ -581,6 +587,12 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
         LocalDate today = LocalDate.now();
         for (RouteSlot slot : step.slots()) {
+            // #743: ROLE型承認者には組織範囲を掛ける。修正前から審査中の申請でも、
+            // 別組織のマネージャー（代理含む）は承認・却下・差戻しできない。
+            // 本人・全社範囲者と明示指定（USER等）の承認者は従来どおり。
+            if ("ROLE".equals(slot.approverType()) && !withinOrganizationScope(request, snapshot, today)) {
+                continue;
+            }
             for (Long slotOwner : slot.candidateUserIds()) {
                 if (slotOwner == null) {
                     continue;
@@ -626,6 +638,22 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
             }
         }
         return null;
+    }
+
+    /**
+     * 現在の操作者（組織範囲を受けるマネージャー）が対象組織の範囲内か（#743）。
+     * 対象組織がsnapshotにあればそれを、無ければ（修正前の申請）申請者の所属で判定する。
+     */
+    private boolean withinOrganizationScope(ApprovalRequest request, RouteSnapshot snapshot, LocalDate today) {
+        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+            return true;
+        }
+        Long targetOrganizationId = snapshot == null ? null : snapshot.targetOrganizationId();
+        if (targetOrganizationId != null
+                && organizationScopeService.allowedOrganizationIds(today).contains(targetOrganizationId)) {
+            return true;
+        }
+        return organizationScopeService.isAllowedUser(request.getApplicantId(), today);
     }
 
     /** 子表を正本とする。子行0件は全種別対象。request_types_jsonは参照しない。 */
@@ -732,6 +760,41 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
                 request.getRequestType() == null ? "" : request.getRequestType()));
         notificationService.publishToUser(request.getApplicantId(), type, title, message,
                 NotificationLinks.APPROVAL_INBOX, dedupeKey, "approval");
+    }
+
+    /**
+     * 経費・休暇の却下・差戻しは、理由（コメント）入りの本人向け通知も発行する（#734）。
+     * approval engineのAPPROVAL_*通知はmenuKey=approvalで要員には不可視のため、
+     * 本人が持つメニュー（myExpenses / myLeave）へ紐付けて別途出す。
+     */
+    private void notifySelfServiceApplicant(ApprovalRequest request, boolean returned, String comment) {
+        String type;
+        String title;
+        String linkUrl;
+        String menuKey;
+        switch (request.getRequestType() == null ? "" : request.getRequestType()) {
+            case "expense.request" -> {
+                type = returned ? "EXPENSE_RETURNED" : "EXPENSE_REJECTED";
+                title = returned ? "経費申請が差し戻されました" : "経費申請が却下されました";
+                linkUrl = "/my/expenses";
+                menuKey = "myExpenses";
+            }
+            case "leave.request", "leave.cancel" -> {
+                type = returned ? "LEAVE_RETURNED" : "LEAVE_REJECTED";
+                title = returned ? "休暇申請が差し戻されました" : "休暇申請が却下されました";
+                linkUrl = "/my/leave";
+                menuKey = "myLeave";
+            }
+            default -> {
+                return;
+            }
+        }
+        String reason = comment == null || comment.isBlank() ? "-" : comment.trim();
+        String message = writeJson(List.of("notification.msg." + type, request.getRequestNo(), reason));
+        notificationService.publishToUser(request.getApplicantId(), type, title, message, linkUrl,
+                "self-service-" + type.toLowerCase(java.util.Locale.ROOT) + ":" + request.getId()
+                        + ":" + roundNo(request) + ":" + request.getCurrentStep(),
+                menuKey);
     }
 
     /**

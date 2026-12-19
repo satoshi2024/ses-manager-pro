@@ -252,6 +252,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
 
         if (record != null && Integer.valueOf(1).equals(record.getAccountingDimensionFrozen())) {
             // #681: 履歴を見ずにNULLで凍結された既存行だけ、対象月の要員会計履歴（証明できる帰属）で補う。
+            // 対象月が初期履歴（登録・投入日開始）より前なら初期履歴の組織を使う（#731/#732）。
             // 履歴が無い・UNKNOWN・NULLの行は現在の所属へ推測で広げない（mapper側のscope条件と同じ規則）。
             Long frozenOrganizationId = record.getOrganizationId() != null ? record.getOrganizationId()
                     : historyOrganizationId(contract.getEngineerId(), asOf);
@@ -265,11 +266,12 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         }
 
         com.ses.entity.EngineerAccountingHistory history = engineerAccountingHistoryMapper == null
-                ? null : engineerAccountingHistoryMapper.selectAt(contract.getEngineerId(), asOf);
+                ? null : engineerAccountingHistoryMapper.selectAtOrInitial(contract.getEngineerId(), asOf);
         if (history != null) {
             // 対象月の要員履歴に組織がある場合、account-linkの所属で上書きしない。
             // 直属上長だけは組織scopeへの追加許可として扱う。
-            if (history.getOrganizationId() != null) {
+            if (!"UNKNOWN".equals(history.getOrganizationHistoryStatus())
+                    && history.getOrganizationId() != null) {
                 if (allowedOrganizationIds.contains(history.getOrganizationId())
                         || isDirectUserAllowed(contract, asOf)) {
                     return;
@@ -515,7 +517,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @Transactional(rollbackFor = Exception.class)
     public void confirmMonth(String workMonth) {
         com.ses.common.util.DateUtils.parseYearMonth(workMonth);
-        // まだ来ていない月の実績は確定できない。当月は可（#621）。入力自体は止めない。
+        // まだ来ていない月の実績は確定できない。当月は可（#621/#737）。
         assertMonthNotFuture(workMonth);
         checkClosing(workMonth);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
@@ -572,13 +574,16 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         }
     }
 
-    /** 対象日時点の要員会計履歴の所属組織。履歴なし・UNKNOWN・NULLはいずれもnull（推測しない。#681）。 */
+    /**
+     * 対象日時点の要員会計履歴の所属組織。対象月が初期履歴より前なら初期履歴の組織
+     * （#731/#732）。履歴なし・UNKNOWN・NULLはいずれもnull（推測しない。#681）。
+     */
     private Long historyOrganizationId(Long engineerId, LocalDate asOf) {
         if (engineerAccountingHistoryMapper == null || engineerId == null) {
             return null;
         }
         com.ses.entity.EngineerAccountingHistory history =
-                engineerAccountingHistoryMapper.selectAt(engineerId, asOf);
+                engineerAccountingHistoryMapper.selectAtOrInitial(engineerId, asOf);
         return history == null || "UNKNOWN".equals(history.getOrganizationHistoryStatus())
                 ? null : history.getOrganizationId();
     }
@@ -596,10 +601,12 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 : com.ses.common.util.DateUtils.parseYearMonth(record.getWorkMonth()).atDay(1);
         // 対象月の要員会計履歴を正とする（#681。以前はアカウント連携しか見ず、連携の無い
         // 大半の要員の過去月がorganization_id=NULLで凍結され、組織scopeから全滅した）。
+        // 対象月が初期履歴（登録・投入日開始）より前なら初期履歴の組織で凍結する（#731/#732。
+        // 登録が遅れた要員の過去月が未配賦のまま組織マネージャーから見えなくなっていた）。
         // 履歴行がある場合はUNKNOWN/NULLも履歴値そのものとして扱い、連携・現在値で補完しない。
         com.ses.entity.EngineerAccountingHistory history = engineerAccountingHistoryMapper == null
                 || contract.getEngineerId() == null ? null
-                : engineerAccountingHistoryMapper.selectAt(contract.getEngineerId(), asOf);
+                : engineerAccountingHistoryMapper.selectAtOrInitial(contract.getEngineerId(), asOf);
         Long organizationId = history == null || "UNKNOWN".equals(history.getOrganizationHistoryStatus())
                 ? null : history.getOrganizationId();
         if (history == null && engineerAccountLinkMapper != null && userOrganizationMapper != null
@@ -829,6 +836,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         if (daily != null && daily.getRemarks() != null && daily.getRemarks().length() > 200) {
             throw BusinessException.of(400, "error.workRecord.dailyRemarksTooLong");
         }
+        // まだ来ていない月の日次実績は入力できない（#737。当月は可）。
+        assertMonthNotFuture(workMonth);
         checkClosing(workMonth);
         if (!YearMonth.from(daily.getWorkDate()).equals(com.ses.common.util.DateUtils.parseYearMonth(workMonth))) {
             throw BusinessException.of("error.workRecord.invalidMonth");
@@ -979,6 +988,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void submitByMonth(Long contractId, String workMonth) {
+        // 未来月の提出は、0h提出で新規行を作る前に拒否する（#737）。
+        assertMonthNotFuture(workMonth);
         checkClosing(workMonth);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         WorkRecord w = baseMapper.selectByContractIdAndMonthForTenant(contractId, workMonth, tenantId);
@@ -1010,6 +1021,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         }
 
         requireTransition(record, "提出済");
+        // 未来月の実績は提出できない（#737。既存の未来月行の後始末は削除・差戻しで）。
+        assertMonthNotFuture(record.getWorkMonth());
         // 条件付きUPDATE（CAS）。再提出で差戻しコメントをクリアする（R3R-10/R3R-12）。
         int updated = baseMapper.updateToSubmittedForTenant(workRecordId, record.getVersion(), tenantId);
         if (updated != 1) {
@@ -1021,6 +1034,33 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 "[\"notification.msg.TIMESHEET_SUBMITTED\", \"" + record.getWorkMonth() + "\"]",
                 NotificationLinks.WORK_RECORD,
                 "timesheet-submitted-" + record.getId() + "-" + System.currentTimeMillis());
+    }
+
+    /**
+     * ログイン紐付けの無い要員の代理提出（#733）。紐付けのある要員は本人の
+     * マイ勤怠から提出するため、代理提出では拒否する。組織・担当scopeは
+     * {@link #submit} と同じく assertAllowed で検証する。呼出元のロール制限
+     * （管理者・営業・マネージャー）はcontrollerの {@code @PreAuthorize} が担う。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void submitOnBehalf(Long workRecordId) {
+        assertAllowed(workRecordId);
+        WorkRecord record = this.getById(workRecordId);
+        if (record == null) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        Contract contract = contractMapper.selectByIdForUpdateForTenant(record.getContractId(), tenantId);
+        if (contract == null || contract.getEngineerId() == null) {
+            throw BusinessException.of("error.workRecord.noContract");
+        }
+        com.ses.entity.EngineerAccountLink link = engineerAccountLinkMapper == null ? null
+                : engineerAccountLinkMapper.selectByEngineerIdAndTenant(contract.getEngineerId(), tenantId);
+        if (link != null && link.getSysUserId() != null) {
+            throw BusinessException.of(400, "error.workRecord.proxySubmitLinked");
+        }
+        submit(workRecordId);
     }
 
     private void publishToRecordOrganizations(WorkRecord record, String type, String title, String message,

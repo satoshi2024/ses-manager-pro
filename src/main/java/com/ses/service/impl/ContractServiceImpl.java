@@ -403,6 +403,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
 
         validateReferencesForTenant(contract, tenantId);
         validate(contract, old);
+        // #723: 稼動中の編集は、必須明示事項に関わる項目の変更で新たに生じる
+        // 発注コンプライアンス ERROR だけを止める。備考など無関係な項目の変更や、
+        // 既存の不足を少しずつ埋める編集は止めない（不足の全件拒否は稼働開始側で行う）。
+        assertNoNewBpComplianceErrorsOnActiveEdit(old, contract);
         int updated;
         try {
             updated = this.baseMapper.updateByIdForTenant(contract, tenantId, old.getVersion());
@@ -424,28 +428,6 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             engineerStatusService.releaseIfIdle(oldEngineerId);
         }
         if ("稼動中".equals(newStatus)) {
-            // エンジニアの所属BP会社を解決 (BP案件・発注の場合のみコンプライアンス評価を実行)
-            Long bpCompanyId = null;
-            if (newEngineerId != null && engineerBpAffiliationService != null) {
-                com.ses.entity.EngineerBpAffiliation affiliation =
-                        engineerBpAffiliationService.getActiveAffiliationAsOf(newEngineerId, LocalDate.now());
-                if (affiliation != null) {
-                    bpCompanyId = affiliation.getBpCompanyId();
-                }
-            }
-            // 発注コンプライアンス必須明示項目等の判定 (ERRORがあれば確定拒否)
-            if (bpComplianceService != null && bpCompanyId != null) {
-                List<com.ses.dto.compliance.ProcurementComplianceFinding> findings =
-                        bpComplianceService.evaluateContractCompliance(bpCompanyId, contract, null);
-                boolean hasError = findings.stream().anyMatch(f -> "ERROR".equalsIgnoreCase(f.getSeverity()));
-                if (hasError) {
-                    String errorMsg = findings.stream()
-                            .filter(f -> "ERROR".equalsIgnoreCase(f.getSeverity()))
-                            .map(com.ses.dto.compliance.ProcurementComplianceFinding::getMessage)
-                            .reduce((a, b) -> a + "; " + b).orElse("必須明示事項が不足しています");
-                    throw new BusinessException(400, "発注コンプライアンス不合格のため確定できません: " + errorMsg);
-                }
-            }
             if (newEngineerId != null) {
                 engineerStatusService.onContractActive(newEngineerId);
             }
@@ -484,12 +466,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (incoming.getCustomerId() == null) incoming.setCustomerId(old.getCustomerId());
         if (incoming.getContractType() == null) incoming.setContractType(old.getContractType());
         if (incoming.getStartDate() == null) incoming.setStartDate(old.getStartDate());
-        if (incoming.getContractDate() == null) incoming.setContractDate(old.getContractDate());
-        if (incoming.getJobDescription() == null) incoming.setJobDescription(old.getJobDescription());
-        if (incoming.getWorkLocation() == null) incoming.setWorkLocation(old.getWorkLocation());
-        if (incoming.getInspectionDueDate() == null) incoming.setInspectionDueDate(old.getInspectionDueDate());
-        if (incoming.getPaymentDueDate() == null) incoming.setPaymentDueDate(old.getPaymentDueDate());
-        if (incoming.getPaymentMethod() == null) incoming.setPaymentMethod(old.getPaymentMethod());
+        // 発注コンプライアンス必須明示事項の6項目は明示クリアを許可するため
+        // restoreAbsentAlwaysFields 側で未出現キーだけ旧値補完する（#723）。
         if (incoming.getSellingPrice() == null) incoming.setSellingPrice(old.getSellingPrice());
         if (incoming.getCostPrice() == null) incoming.setCostPrice(old.getCostPrice());
         if (incoming.getCostCenterId() == null) incoming.setCostCenterId(old.getCostCenterId());
@@ -535,6 +513,123 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (!present.contains("renewalDecision")) {
             incoming.setRenewalDecision(old.getRenewalDecision());
         }
+        // #723: 必須明示事項。画面が明示 null を送ればクリアでき、キー未出現なら旧値を保つ。
+        if (!present.contains("contractDate")) {
+            incoming.setContractDate(old.getContractDate());
+        }
+        if (!present.contains("jobDescription")) {
+            incoming.setJobDescription(old.getJobDescription());
+        }
+        if (!present.contains("workLocation")) {
+            incoming.setWorkLocation(old.getWorkLocation());
+        }
+        if (!present.contains("inspectionDueDate")) {
+            incoming.setInspectionDueDate(old.getInspectionDueDate());
+        }
+        if (!present.contains("paymentDueDate")) {
+            incoming.setPaymentDueDate(old.getPaymentDueDate());
+        }
+        if (!present.contains("paymentMethod")) {
+            incoming.setPaymentMethod(old.getPaymentMethod());
+        }
+    }
+
+    /**
+     * BP所属のある要員の契約について、発注コンプライアンスの ERROR だけを返す。
+     * BP所属が無い（正社員など）場合は空で、検査自体を実行しない（#723）。
+     */
+    private List<com.ses.dto.compliance.ProcurementComplianceFinding> bpComplianceErrors(Contract contract) {
+        if (bpComplianceService == null || engineerBpAffiliationService == null
+                || contract == null || contract.getEngineerId() == null) {
+            return List.of();
+        }
+        // 所属の判定日は現在と契約開始日の遅い方。開始日が未来で所属もその頃から
+        // 有効になる契約を、現在所属が無いという理由で素通りさせない。
+        LocalDate today = LocalDate.now();
+        LocalDate asOf = contract.getStartDate() != null && contract.getStartDate().isAfter(today)
+                ? contract.getStartDate() : today;
+        com.ses.entity.EngineerBpAffiliation affiliation =
+                engineerBpAffiliationService.getActiveAffiliationAsOf(contract.getEngineerId(), asOf);
+        if (affiliation == null || affiliation.getBpCompanyId() == null) {
+            return List.of();
+        }
+        List<com.ses.dto.compliance.ProcurementComplianceFinding> findings =
+                bpComplianceService.evaluateContractCompliance(affiliation.getBpCompanyId(), contract, null);
+        if (findings == null) {
+            return List.of();
+        }
+        return findings.stream()
+                .filter(f -> "ERROR".equalsIgnoreCase(f.getSeverity()))
+                .toList();
+    }
+
+    /**
+     * 拒否文言は messages のキーで返し、不足項目は finding code の列で渡す。
+     * 表示側（SafeErrorPolicy）が code を利用者の言語の項目名へ解決するため、
+     * ここに日本語の finding message を埋め込まない（#723）。
+     */
+    private BusinessException bpComplianceException(
+            String messageKey, List<com.ses.dto.compliance.ProcurementComplianceFinding> errors) {
+        String codes = errors.stream()
+                .map(com.ses.dto.compliance.ProcurementComplianceFinding::getCode)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(java.util.stream.Collectors.joining(","));
+        return BusinessException.of(400, messageKey, codes);
+    }
+
+    /** 稼働開始（申請時・適用時共通）の発注コンプライアンス検査。ERROR があれば止める。 */
+    private void assertBpComplianceForActivation(Contract contract) {
+        List<com.ses.dto.compliance.ProcurementComplianceFinding> errors = bpComplianceErrors(contract);
+        if (!errors.isEmpty()) {
+            throw bpComplianceException("error.contract.bpComplianceFailed", errors);
+        }
+    }
+
+    /**
+     * 稼動中契約の編集（#723）。必須明示事項に関わる項目が変わった場合だけ、
+     * 変更前には無かった ERROR が新たに生じる編集を止める。無関係な項目の変更、
+     * 既存不足の解消・部分的な補完は通す。要員をBP所属の要員へ替える編集は
+     * 変更前の ERROR が空のため、不足があればここで止まる。
+     */
+    private void assertNoNewBpComplianceErrorsOnActiveEdit(Contract old, Contract contract) {
+        if (!"稼動中".equals(old.getStatus()) || !bpComplianceRelevantChanged(old, contract)) {
+            return;
+        }
+        List<com.ses.dto.compliance.ProcurementComplianceFinding> newErrors = bpComplianceErrors(contract);
+        if (newErrors.isEmpty()) {
+            return;
+        }
+        Set<String> oldCodes = bpComplianceErrors(old).stream()
+                .map(com.ses.dto.compliance.ProcurementComplianceFinding::getCode)
+                .collect(java.util.stream.Collectors.toSet());
+        List<com.ses.dto.compliance.ProcurementComplianceFinding> introduced = newErrors.stream()
+                .filter(f -> !oldCodes.contains(f.getCode()))
+                .toList();
+        if (!introduced.isEmpty()) {
+            throw bpComplianceException("error.contract.bpComplianceEditFailed", introduced);
+        }
+    }
+
+    /** 発注コンプライアンス判定の入力になる契約項目（BpComplianceServiceImpl の参照項目）。 */
+    private boolean bpComplianceRelevantChanged(Contract old, Contract contract) {
+        return !Objects.equals(old.getEngineerId(), contract.getEngineerId())
+                || !Objects.equals(old.getContractDate(), contract.getContractDate())
+                || !Objects.equals(old.getJobDescription(), contract.getJobDescription())
+                || !Objects.equals(old.getWorkLocation(), contract.getWorkLocation())
+                || !Objects.equals(old.getInspectionDueDate(), contract.getInspectionDueDate())
+                || !Objects.equals(old.getPaymentDueDate(), contract.getPaymentDueDate())
+                || !Objects.equals(old.getPaymentMethod(), contract.getPaymentMethod())
+                || !Objects.equals(old.getStartDate(), contract.getStartDate())
+                || !Objects.equals(old.getEndDate(), contract.getEndDate())
+                || !sameAmount(old.getCostPrice(), contract.getCostPrice());
+    }
+
+    private boolean sameAmount(BigDecimal a, BigDecimal b) {
+        if (a == null || b == null) {
+            return a == b;
+        }
+        return a.compareTo(b) == 0;
     }
 
     /**
@@ -651,6 +746,13 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 .getOrDefault(contract.getStatus(), Set.of()).contains(newStatus)) {
             throw BusinessException.of(409, "error.contract.statusTransitionInvalid",
                     contract.getStatus(), newStatus);
+        }
+        if ("稼動中".equals(newStatus)) {
+            // #723: BP所属のある要員は必須明示事項が揃うまで稼働開始できない。
+            // 申請時（validateBeforeRequest）と承認適用時（changeStatus）の両方が
+            // この検査を通るため、承認待ちの間に項目が欠けても適用で止まる。
+            assertBpComplianceForActivation(contract);
+            return;
         }
         if (!StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
             return;

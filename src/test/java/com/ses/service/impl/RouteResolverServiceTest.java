@@ -656,6 +656,33 @@ class RouteResolverServiceTest {
         assertTrue(currentCandidates.contains(manager2), "現在asOfではmanager2が候補");
     }
 
+    @Test
+    void ROLE型マネージャー承認者は組織範囲内の候補だけに絞られる() {
+        // #743: 別組織のマネージャーは休暇・経費等の承認候補に入らない。
+        LocalDate today = LocalDate.now();
+        Long orgA = insertOrganization("route-role-scope-org-a");
+        Long orgB = insertOrganization("route-role-scope-org-b");
+        Long managerA = insertUser("route-role-scope-manager-a", "マネージャー");
+        Long managerB = insertUser("route-role-scope-manager-b", "マネージャー");
+        insertUserOrganization(managerA, orgA, null, today.minusDays(1), today.plusDays(30));
+        insertUserOrganization(managerB, orgB, null, today.minusDays(1), today.plusDays(30));
+        insertUserOrganization(applicantId, orgA, managerA, today.minusDays(1), today.plusDays(30));
+
+        String type = "route.role-scope." + System.nanoTime();
+        insertSourceRoute(type, "ROLE", "マネージャー", null,
+                today.minusDays(1), today.plusDays(30));
+        List<Long> candidates = resolveAt(type, orgA, today).steps().get(0).approverUserIds();
+        assertTrue(candidates.contains(managerA), "自組織のマネージャーは候補に残る");
+        assertTrue(!candidates.contains(managerB), "別組織のマネージャーは候補から外れる");
+
+        // 全社範囲のROLE（管理者）は従来どおり組織で絞らない。
+        String adminType = "route.role-scope-admin." + System.nanoTime();
+        insertSourceRoute(adminType, "ROLE", "管理者", null,
+                today.minusDays(1), today.plusDays(30));
+        assertTrue(resolveAt(adminType, orgA, today).steps().get(0).approverUserIds()
+                .contains(approverId));
+    }
+
     private void insertUserOrganization(Long userId, Long organizationId, Long managerUserId,
                                         LocalDate validFrom, LocalDate validTo) {
         com.ses.entity.UserOrganization uo = com.ses.entity.UserOrganization.builder()

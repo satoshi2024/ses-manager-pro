@@ -175,6 +175,7 @@ class ApprovalDiffAndLabelTest {
         expense.setAmount(new BigDecimal("12000"));
         expense.setExpenseDate(LocalDate.of(2026, 12, 10));
         expense.setDescription("客先訪問");
+        expense.setReceiptDocumentId(99L);
         expense.setVersion(1);
         ExpenseRequestMapper mapper = mock(ExpenseRequestMapper.class);
         when(mapper.selectByIdForTenant(7L, "default")).thenReturn(expense);

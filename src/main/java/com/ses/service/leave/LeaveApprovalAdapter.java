@@ -12,6 +12,7 @@ import com.ses.mapper.AttendanceMonthMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.LeaveLedgerMapper;
 import com.ses.mapper.LeaveRequestMapper;
+import com.ses.service.MonthlyClosingService;
 import com.ses.service.NotificationService;
 import com.ses.service.EngineerSalesService;
 import com.ses.service.SystemConfigService;
@@ -62,6 +63,8 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
     private final NotificationService notificationService;
     private final SystemConfigService systemConfigService;
     private final AttendanceCalculator attendanceCalculator;
+    /** 全社の月次締め（t_monthly_closing）の承認時再判定（#741）。 */
+    private final MonthlyClosingService monthlyClosingService;
 
     @Override
     public String requestType() {
@@ -119,6 +122,8 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         if (!APPLIED.equals(leave.getStatus()) && !RETURNED.equals(leave.getStatus())) {
             throw BusinessException.of(400, "error.leave.invalidTransition", leave.getStatus(), APPROVED);
         }
+        // 申請後に全社の月次締めが済んだ月は承認しない（#741。締め行ロックで締め確定と直列化）。
+        assertCompanyMonthOpen(leave);
         assertBalanceAtApproval(leave);
         Map<LocalDate, Integer> byMonth = monthMinutes(leave);
         assertMinutesUnchanged(leave, byMonth);
@@ -133,11 +138,31 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         if (!APPROVED.equals(leave.getStatus())) {
             throw BusinessException.of(400, "error.leave.notApproved");
         }
+        // 締め済み月の休暇取消も承認しない（leave_minutesを締め後に変えない。#741）。
+        assertCompanyMonthOpen(leave);
         casStatus(leave, CANCELLED);
         leaveLedgerMapper.delete(new LambdaQueryWrapper<LeaveLedger>()
                 .eq(LeaveLedger::getLeaveRequestId, leave.getId()));
         Map<LocalDate, Integer> approved = approvedMonthMinutes(leave);
         applyMonths(leave, approved == null ? monthMinutes(leave) : approved, false);
+    }
+
+    /** 休暇期間の全月が全社の月次締め済みでないことを、締め行ロック付きで確認する（#741）。 */
+    private void assertCompanyMonthOpen(LeaveRequest leave) {
+        Engineer engineer = engineerMapper.selectById(leave.getEngineerId());
+        String tenantId = engineer == null ? null : engineer.getTenantId();
+        YearMonth from = YearMonth.from(leave.getStartDate());
+        YearMonth to = YearMonth.from(leave.getEndDate());
+        for (YearMonth month = from; !month.isAfter(to); month = month.plusMonths(1)) {
+            try {
+                monthlyClosingService.assertOpenForUpdate(tenantId, month.toString());
+            } catch (BusinessException e) {
+                if ("error.closing.hardLocked".equals(e.getMessageKey())) {
+                    throw BusinessException.of(400, "error.leave.closedMonth");
+                }
+                throw e;
+            }
+        }
     }
 
     /**

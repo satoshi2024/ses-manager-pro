@@ -113,6 +113,17 @@ public class WorkRecordApiController {
 
     // ===== 承認側（engineer-self-service-timesheet / P1） =====
 
+    /**
+     * ログイン紐付けの無い要員の代理提出（#733）。紐付けのある要員は本人の
+     * マイ勤怠から提出するためservice側で拒否する。組織・担当scopeもserviceで検証する。
+     */
+    @PostMapping("/{id}/submit")
+    @PreAuthorize("hasAnyRole('管理者', '営業', 'マネージャー')")
+    public ApiResult<Void> submitOnBehalf(@PathVariable Long id) {
+        workRecordService.submitOnBehalf(id);
+        return ApiResult.success(null);
+    }
+
     @PostMapping("/{id}/approve")
     public ApiResult<Void> approve(@PathVariable Long id) {
         workRecordService.approve(id);

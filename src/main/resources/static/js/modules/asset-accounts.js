@@ -5,28 +5,21 @@ $(function () {
     'use strict';
 
     const canReRequestRevoke = document.getElementById('outbox-rerequest-permission') !== null;
-    const PLAN_STATUS_LABELS = { ACTIVE: '有効', INACTIVE: '無効', SUSPENDED: '停止中' };
-    const ACCOUNT_STATUS_LABELS = {
-        ACTIVE: '有効',
-        PENDING_CONFIRMATION: '確認待ち',
-        UNKNOWN: '要確認',
-        EXCEPTION_HOLD: '保留',
-        SUSPENDED: '停止中',
-        REVOKED: '失効済'
-    };
-    const SYNC_STATUS_LABELS = {
-        NONE: '未同期',
-        SYNCED: '同期済',
-        PENDING: '処理中',
-        FAILED: '失敗',
-        REVOKE_REQUESTED: '失効要求登録済',
-        REVOKE_SENDING: '失効要求送信中',
-        REVOKE_SEND_FAILED: '失効要求送信失敗',
-        REVOKE_SEND_UNKNOWN: '失効要求結果不明',
-        REVOKE_SENT: '失効要求送信済',
-        REVOKE_MANUAL_PENDING: '手動確認待ち'
-    };
-    const ASSIGNEE_TYPE_LABELS = { ENGINEER: '要員', USER: '社内ユーザー' };
+    // 状態コードは表示言語へ写す（#729。未知のコードは値そのもの）。
+    function labelOf(prefix, code) {
+        if (!code) return '-';
+        const key = prefix + code;
+        const label = SES.i18n.t(key, code);
+        return label === key ? code : label;
+    }
+    const planStatusLabel = code => labelOf('asset.accounts.planStatus.', code);
+    const accountStatusLabel = code => labelOf('asset.accounts.status.', code);
+    const syncStatusLabel = code => labelOf('asset.accounts.syncStatus.', code);
+    const assigneeTypeLabel = code => labelOf('asset.assigneeType.', code === 'ENGINEER' ? 'engineer' : code === 'USER' ? 'user' : code);
+    const actorTypeLabel = code => (!code || code === '未確認')
+        ? SES.i18n.t('asset.accounts.unconfirmed', '未確認') : labelOf('lifecycle.event.actorType.', code);
+    const confirmationSourceLabel = code => (!code || code === '未確認')
+        ? SES.i18n.t('asset.accounts.unconfirmed', '未確認') : labelOf('asset.accounts.confirmationSource.', code);
     let systemsCache = [];
     const accountModal = new bootstrap.Modal(document.getElementById('accountModal'));
     const planModal = new bootstrap.Modal(document.getElementById('planModal'));
@@ -69,14 +62,14 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     accountModal.hide();
-                    SES.toast.success('外部アカウント参照を登録しました。');
+                    SES.toast.success(SES.i18n.t('asset.accounts.msg.accountRegistered', '外部アカウント参照を登録しました。'));
                     loadAccounts();
                 } else {
-                    SES.toast.error(res.message || '登録に失敗しました。');
+                    SES.toast.error(res.message || SES.i18n.t('asset.accounts.msg.accountRegisterFailed', '登録に失敗しました。'));
                 }
             },
             error: function (xhr) {
-                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : 'エラーが発生しました。');
+                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
             }
         });
     });
@@ -102,14 +95,14 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     planModal.hide();
-                    SES.toast.success('ライセンスプランを保存しました。');
+                    SES.toast.success(SES.i18n.t('asset.accounts.msg.planSaved', 'ライセンスプランを保存しました。'));
                     loadPlans();
                 } else {
-                    SES.toast.error(res.message || '保存に失敗しました。');
+                    SES.toast.error(res.message || SES.i18n.t('asset.msg.saveFailed', '保存に失敗しました。'));
                 }
             },
             error: function (xhr) {
-                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : 'エラーが発生しました。');
+                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error', 'エラーが発生しました。'));
             }
         });
     });
@@ -153,7 +146,7 @@ $(function () {
         container.empty();
 
         if (!plans || plans.length === 0) {
-            container.append('<div class="col-12 text-center text-muted py-2">登録されているライセンスプランはありません</div>');
+            container.append('<div class="col-12 text-center text-muted py-2">' + escapeHtml(SES.i18n.t('asset.accounts.plan.empty', '登録されているライセンスプランはありません')) + '</div>');
             return;
         }
 
@@ -169,15 +162,15 @@ $(function () {
                             <span class="badge bg-secondary">${escapeHtml(p.planCode)}</span>
                         </div>
                         <div class="d-flex justify-content-between small text-muted mb-1">
-                            <span>席数消費: ${p.allocatedCount} / ${p.seatLimit} 席</span>
+                            <span>${escapeHtml(SES.i18n.t('asset.accounts.plan.seatUsage', [p.allocatedCount, p.seatLimit], '席数消費: {0} / {1} 席'))}</span>
                             <span>${usagePercent}%</span>
                         </div>
                         <div class="progress bg-secondary" style="height: 6px;">
                             <div class="progress-bar ${progressColor}" role="progressbar" style="width: ${usagePercent}%"></div>
                         </div>
                         <div class="d-flex justify-content-between align-items-center mt-2 small text-muted">
-                            <span>単価: ${p.costPerSeat ? Number(p.costPerSeat).toLocaleString() + ' 円/席' : '-'}</span>
-                            <span class="badge ${p.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${escapeHtml(PLAN_STATUS_LABELS[p.status] || p.status || '-')}</span>
+                            <span>${p.costPerSeat ? escapeHtml(SES.i18n.t('asset.accounts.plan.costPerSeat', [Number(p.costPerSeat).toLocaleString()], '単価: {0} 円/席')) : '-'}</span>
+                            <span class="badge ${p.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${escapeHtml(planStatusLabel(p.status))}</span>
                         </div>
                     </div>
                 </div>
@@ -211,40 +204,40 @@ $(function () {
         tbody.empty();
 
         if (!records || records.length === 0) {
-            tbody.append('<tr><td colspan="11" class="text-center py-4 text-muted">該当する外部アカウント参照はありません</td></tr>');
+            tbody.append('<tr><td colspan="11" class="text-center py-4 text-muted">' + escapeHtml(SES.i18n.t('asset.accounts.account.empty', '該当する外部アカウント参照はありません')) + '</td></tr>');
             return;
         }
 
         records.forEach(function (acc) {
-            const accStatusText = ACCOUNT_STATUS_LABELS[acc.status] || acc.status || '-';
+            const accStatusText = accountStatusLabel(acc.status);
             const syncStatusCode = acc.externalSyncStatus || 'NONE';
-            const syncStatusText = SYNC_STATUS_LABELS[syncStatusCode] || syncStatusCode;
-            const assigneeTypeText = ASSIGNEE_TYPE_LABELS[acc.assigneeType] || acc.assigneeType || '-';
+            const syncStatusText = syncStatusLabel(syncStatusCode);
+            const assigneeTypeText = assigneeTypeLabel(acc.assigneeType);
             const statusBadge = '<span class="badge bg-secondary">' + escapeHtml(accStatusText) + '</span>'
                 + '<br><small>' + escapeHtml(syncStatusText) + '</small>';
             const sys = systemsCache.find(x => x.id === acc.systemId);
-            const sysName = sys ? sys.systemName : 'システム（名称不明）';
-            const actorType = acc.actorTypeDisplay || acc.actorType || '未確認';
-            const confirmationSource = acc.confirmationSourceDisplay || acc.confirmationSource || '未確認';
+            const sysName = sys ? sys.systemName : SES.i18n.t('asset.accounts.systemUnknown', 'システム（名称不明）');
+            const actorType = actorTypeLabel(acc.actorType || acc.actorTypeDisplay);
+            const confirmationSource = confirmationSourceLabel(acc.confirmationSource || acc.confirmationSourceDisplay);
             const reRequestButton = canReRequestRevoke && acc.status === 'UNKNOWN'
                 && /^lifecycle-resign:[0-9]+:[0-9]+:g[0-9]+$/.test(acc.idempotencyKey || '')
-                ? '<button class="btn btn-outline-warning btn-sm text-nowrap btn-rerequest-revoke" data-id="' + acc.id + '">失効要求を再登録</button>' : '';
+                ? '<button class="btn btn-outline-warning btn-sm text-nowrap btn-rerequest-revoke" data-id="' + acc.id + '">' + escapeHtml(SES.i18n.t('asset.accounts.action.reRequestRevoke', '失効要求を再登録')) + '</button>' : '';
 
             const tr = $(`
                 <tr>
                     <td><strong>${escapeHtml(sysName)}</strong></td>
                     <td><span class="text-info">${escapeHtml(acc.accountIdentifier)}</span></td>
-                    <td>${acc.assigneeName ? escapeHtml(acc.assigneeName) + '（' + escapeHtml(assigneeTypeText) + '）' : escapeHtml(assigneeTypeText) + '（名称不明）'}</td>
+                    <td>${escapeHtml(acc.assigneeName ? SES.i18n.t('asset.assigneeWithType', [acc.assigneeName, assigneeTypeText], '{0}（{1}）') : SES.i18n.t('asset.assigneeUnknown', [assigneeTypeText], '{0}（名称不明）'))}</td>
                     <td><span class="badge bg-dark">${escapeHtml(acc.permissionLevel || 'MEMBER')}</span></td>
                     <td>${statusBadge}</td>
                     <td><small class="text-muted">${acc.provisionedAt ? acc.provisionedAt.substring(0, 10) : '-'}</small></td>
-                    <td><small class="text-muted">${acc.revokeRequestedBy ? '社内ユーザー' : '-'}</small></td>
+                    <td><small class="text-muted">${acc.revokeRequestedBy ? escapeHtml(SES.i18n.t('asset.assigneeType.user', '社内ユーザー')) : '-'}</small></td>
                     <td><small class="text-muted">${acc.revokeConfirmedAt ? acc.revokeConfirmedAt.replace('T', ' ').substring(0, 16) : '-'}</small></td>
                     <td><span class="badge bg-secondary">${escapeHtml(actorType)}</span></td>
                     <td><span class="badge bg-dark">${escapeHtml(confirmationSource)}</span></td>
                     <td class="text-end text-nowrap">
                         ${reRequestButton}
-                        ${acc.status !== 'REVOKED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-confirm-revoke" data-id="${acc.id}" data-id-str="${escapeHtml(acc.accountIdentifier)}">失効確認</button>` : ''}
+                        ${acc.status !== 'REVOKED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-confirm-revoke" data-id="${acc.id}" data-id-str="${escapeHtml(acc.accountIdentifier)}">${escapeHtml(SES.i18n.t('asset.accounts.action.confirmRevoke', '失効確認'))}</button>` : ''}
                     </td>
                 </tr>
             `);
@@ -253,16 +246,16 @@ $(function () {
 
         $('.btn-rerequest-revoke').on('click', function () {
             const id = $(this).data('id');
-            Swal.fire({title: '失効要求を新しい世代で再登録しますか？', icon: 'warning',
-                showCancelButton: true, confirmButtonText: '再登録', cancelButtonText: 'キャンセル'})
+            Swal.fire({title: SES.i18n.t('asset.accounts.confirm.reRequestTitle', '失効要求を新しい世代で再登録しますか？'), icon: 'warning',
+                showCancelButton: true, confirmButtonText: SES.i18n.t('asset.accounts.confirm.reRequestButton', '再登録'), cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')})
                 .then(function (result) {
                     if (!result.isConfirmed) return;
                     $.ajax({url: '/api/external-accounts/' + id + '/re-request-revoke', method: 'POST',
                         headers: SES.csrf.header(), success: function (res) {
-                            if (res.code === 200) { SES.toast.success('失効要求を再登録しました。'); loadAccounts(); }
-                            else SES.toast.error(res.message || '再登録に失敗しました。');
+                            if (res.code === 200) { SES.toast.success(SES.i18n.t('asset.accounts.msg.reRequested', '失効要求を再登録しました。')); loadAccounts(); }
+                            else SES.toast.error(res.message || SES.i18n.t('asset.accounts.msg.reRequestFailed', '再登録に失敗しました。'));
                         }, error: function (xhr) {
-                            SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : '再登録に失敗しました。');
+                            SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.accounts.msg.reRequestFailed', '再登録に失敗しました。'));
                         }});
                 });
         });
@@ -271,12 +264,12 @@ $(function () {
             const id = $(this).data('id');
             const idStr = $(this).data('id-str');
             Swal.fire({
-                title: '外部アカウントの失効を確認しますか？',
-                text: `アカウント「${idStr}」が外部プロバイダ側で削除/無効化されたことを確認し、台帳ステータスを「失効済」に更新します。`,
+                title: SES.i18n.t('asset.accounts.confirm.revokeTitle', '外部アカウントの失効を確認しますか？'),
+                text: SES.i18n.t('asset.accounts.confirm.revokeText', [idStr], 'アカウント「{0}」が外部プロバイダ側で削除/無効化されたことを確認し、台帳ステータスを「失効済」に更新します。'),
                 icon: 'warning',
                 showCancelButton: true,
-                confirmButtonText: '失効確認完了',
-                cancelButtonText: 'キャンセル',
+                confirmButtonText: SES.i18n.t('asset.accounts.confirm.revokeButton', '失効確認完了'),
+                cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
                 confirmButtonColor: '#d33'
             }).then((result) => {
                 if (result.isConfirmed) {
@@ -286,10 +279,10 @@ $(function () {
                         headers: SES.csrf.header(),
                         success: function (res) {
                             if (res.code === 200) {
-                                SES.toast.success('アカウントの失効を確認しました。');
+                                SES.toast.success(SES.i18n.t('asset.accounts.msg.revoked', 'アカウントの失効を確認しました。'));
                                 loadAccounts();
                             } else {
-                                SES.toast.error(res.message || '失効確認に失敗しました。');
+                                SES.toast.error(res.message || SES.i18n.t('asset.accounts.msg.revokeFailed', '失効確認に失敗しました。'));
                             }
                         }
                     });

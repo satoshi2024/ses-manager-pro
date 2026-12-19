@@ -225,6 +225,46 @@ class ExpensePlanAndResubmitRulesTest {
         verify(expenseMapper, never()).update(any(), any());
     }
 
+    @Test
+    void 領収書なしの申請と再申請は科目によらず拒否される() {
+        // #735: 領収書は全科目必須（仕様判断。科目例外なし）。
+        planExpense(false);
+        ExpenseRequest draft = expense("下書き", PAST, "1280");
+        draft.setCategory("交通費");
+        when(expenseMapper.selectByIdForTenant(50L, "default")).thenReturn(draft);
+        assertThatThrownBy(() -> service.submit(20L, 50L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getCode()).isEqualTo(400);
+                    assertThat(((BusinessException) e).getMessageKey())
+                            .isEqualTo("error.expense.receiptRequiredForSubmit");
+                });
+
+        ExpenseRequest returnedExpense = expense("申請中", PAST, "1280");
+        returnedExpense.setApprovalRequestId(70L);
+        when(expenseMapper.selectByIdForTenant(50L, "default")).thenReturn(returnedExpense);
+        assertThatThrownBy(() -> service.resubmit(20L, 50L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.expense.receiptRequiredForSubmit");
+
+        // 汎用承認画面からの申請（adapter snapshot）でも素通りしない。
+        assertThatThrownBy(() -> adapter.snapshot(50L, Map.of()))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getMessageKey())
+                .isEqualTo("error.expense.receiptRequiredForSubmit");
+    }
+
+    @Test
+    void 学習計画の予定費用は領収書なしでも申請できる() {
+        // 予定費用は申請時点で領収書が存在し得ないため #735 の対象外。
+        planExpense(true);
+        when(expenseMapper.selectByIdForTenant(50L, "default"))
+                .thenReturn(expense("申請中", FUTURE, "100000"));
+        assertThat(adapter.snapshot(50L, Map.of()).amountSnapshot())
+                .isEqualByComparingTo("100000");
+    }
+
     private void planExpense(boolean planned) {
         when(planMapper.selectCount(any())).thenReturn(planned ? 1L : 0L);
     }

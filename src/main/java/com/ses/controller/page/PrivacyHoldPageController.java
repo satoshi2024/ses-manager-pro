@@ -2,9 +2,11 @@ package com.ses.controller.page;
 
 import com.ses.common.exception.BusinessException;
 import com.ses.privacy.production.PrivacyAccessGuard;
+import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.retention.hold.PrivacyHoldService;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -18,13 +20,16 @@ import org.springframework.web.server.ResponseStatusException;
 public class PrivacyHoldPageController {
 
     private final PrivacyHoldService holdService;
+    private final PrivacyFeatureProperties privacyFeatureProperties;
 
-    public PrivacyHoldPageController(PrivacyHoldService holdService) {
+    public PrivacyHoldPageController(PrivacyHoldService holdService,
+                                     PrivacyFeatureProperties privacyFeatureProperties) {
         this.holdService = holdService;
+        this.privacyFeatureProperties = privacyFeatureProperties;
     }
 
     @GetMapping("/privacy/holds")
-    public String holds() {
+    public String holds(Model model) {
         try {
             holdService.requirePageAccess();
         } catch (PrivacyAccessGuard.PrivacyEntryNotFoundException e) {
@@ -32,6 +37,9 @@ public class PrivacyHoldPageController {
         } catch (BusinessException e) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
+        // 解除文言は二人の確認の設定で切り替える（#726。既定 false は1名運用の文言）。
+        model.addAttribute("privacyTwoPersonRuleEnabled",
+                privacyFeatureProperties.twoPersonRuleEnabled().getAsBoolean());
         return "privacy/holds";
     }
 }

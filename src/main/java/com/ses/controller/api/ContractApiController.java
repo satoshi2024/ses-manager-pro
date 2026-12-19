@@ -91,11 +91,11 @@ public class ContractApiController {
      * ドロップダウン用契約一覧（軽量化）
      */
     @GetMapping("/options")
-    public ApiResult<java.util.List<com.ses.dto.common.OptionDto>> getOptions() {
+    public ApiResult<java.util.List<com.ses.dto.contract.ContractOptionDto>> getOptions() {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         java.util.Set<Long> allowed = effectiveContractIds();
         if (allowed != null && allowed.isEmpty()) return ApiResult.success(java.util.Collections.emptyList());
-        java.util.List<com.ses.dto.common.OptionDto> options = contractMapper.selectOptionsForTenant(tenantId, allowed);
+        java.util.List<com.ses.dto.contract.ContractOptionDto> options = contractMapper.selectOptionsForTenant(tenantId, allowed);
         return ApiResult.success(options);
     }
 

@@ -61,7 +61,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * #620（新規行のversion）・#621（未来月の確定/検収/請求）・#622（入金削除で送付状態へ戻す）・
+ * #620（新規行のversion）・#621（未来月の確定/検収/請求）・#737（未来月の日次入力/提出）・#622（入金削除で送付状態へ戻す）・
  * #623（未来の入金日/支払日）・#624（検収未了の文言）の回帰テスト。
  * 業務日は2026-12-14（Asia/Tokyo）に固定し、当月・当日が許可される境界も併せて確認する。
  */
@@ -185,6 +185,40 @@ class WorkRecordInvoiceFutureGuardTest {
         assertThatThrownBy(() -> workRecords.approve(5L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.futureMonth");
+    }
+
+    @Test
+    void 未来月の日次入力と提出は拒否する() {
+        // #737: saveDaily（マイ勤怠の日次保存）
+        com.ses.entity.WorkRecordDaily daily = new com.ses.entity.WorkRecordDaily();
+        daily.setWorkDate(LocalDate.of(2027, 1, 5));
+        daily.setStartTime(java.time.LocalTime.of(9, 0));
+        daily.setEndTime(java.time.LocalTime.of(18, 0));
+        daily.setBreakMinutes(60);
+        assertThatThrownBy(() -> workRecords.saveDaily(10L, "2027-01", daily))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.futureMonth");
+        verify(dailyMapper, never()).insert(any(com.ses.entity.WorkRecordDaily.class));
+
+        // submitByMonth は0h提出の新規行を作る前に拒否する
+        assertThatThrownBy(() -> workRecords.submitByMonth(10L, "2027-01"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.futureMonth");
+        verify(workRecordMapper, never()).insert(any(WorkRecord.class));
+
+        // 既存の未来月行も提出できない
+        WorkRecord record = new WorkRecord();
+        record.setId(5L);
+        record.setContractId(10L);
+        record.setWorkMonth("2027-01");
+        record.setStatus("入力中");
+        record.setVersion(0);
+        when(workRecordMapper.selectByIdForTenant(5L, "default")).thenReturn(record);
+        activeContract();
+        assertThatThrownBy(() -> workRecords.submit(5L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.futureMonth");
+        verify(workRecordMapper, never()).updateToSubmittedForTenant(anyLong(), any(), anyString());
     }
 
     @SuppressWarnings("unchecked")

@@ -1628,29 +1628,183 @@ class ContractServiceImplTest {
         verifyNoInteractions(bpComplianceService);
     }
 
+    // ===== #723 BP発注コンプライアンス: 検査は稼働開始へ、稼働中編集は無関係項目を止めない =====
+
+    private com.ses.entity.EngineerBpAffiliation bpAffiliation(long bpCompanyId) {
+        com.ses.entity.EngineerBpAffiliation affiliation = new com.ses.entity.EngineerBpAffiliation();
+        affiliation.setBpCompanyId(bpCompanyId);
+        return affiliation;
+    }
+
+    private com.ses.dto.compliance.ProcurementComplianceFinding bpError(String code) {
+        return new com.ses.dto.compliance.ProcurementComplianceFinding(
+                code, "ERROR", code + " message", null, null);
+    }
+
     @Test
-    void updateWithBusinessRules_bpContract_rejectsWhenComplianceHasError() {
+    void validateStatusChange_bp所属で必須明示事項が欠けると申請時に止まり不足項目が分かる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenReturn(java.util.List.of(
+                        bpError("MISSING_CONTRACT_DATE"), bpError("MISSING_JOB_DESCRIPTION"),
+                        new com.ses.dto.compliance.ProcurementComplianceFinding(
+                                "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.validateStatusChange(2L, "稼動中", null));
+        assertEquals("error.contract.bpComplianceFailed", ex.getMessageKey());
+        // 不足項目は finding code で渡り、表示側が言語別の項目名へ解決する
+        assertEquals("MISSING_CONTRACT_DATE,MISSING_JOB_DESCRIPTION", ex.getArgs()[0]);
+    }
+
+    @Test
+    void changeStatus_bp所属で必須明示事項が欠けると適用時にも止まる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenReturn(java.util.List.of(bpError("MISSING_PAYMENT_METHOD")));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.changeStatus(2L, "稼動中", null));
+        assertEquals("error.contract.bpComplianceFailed", ex.getMessageKey());
+        assertEquals("準備中", old.getStatus());
+        verify(engineerStatusService, never()).onContractActive(anyLong());
+    }
+
+    @Test
+    void changeStatus_bp所属でも必須明示事項が揃えば稼働開始できる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        // WARNING（法適用区分未確認）だけでは止めない
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenReturn(java.util.List.of(new com.ses.dto.compliance.ProcurementComplianceFinding(
+                        "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null)));
+
+        contractService.changeStatus(2L, "稼動中", null);
+
+        verify(engineerStatusService).onContractActive(20L);
+    }
+
+    @Test
+    void updateWithBusinessRules_稼働中のbp契約で備考だけの編集は不足があっても止まらない() {
         Contract old = contractFixture();
         old.setId(2L);
         old.setEngineerId(20L);
         old.setStatus("稼動中");
+        old.setRemarks("旧備考");
         when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
 
         Contract update = contractFixture();
         update.setVersion(0);
         update.setId(2L);
         update.setEngineerId(20L);
-        update.setStatus("稼動中");
+        update.setRemarks("新備考");
 
-        com.ses.entity.EngineerBpAffiliation affiliation = new com.ses.entity.EngineerBpAffiliation();
-        affiliation.setBpCompanyId(500L);
-        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class))).thenReturn(affiliation);
+        contractService.updateWithBusinessRules(update);
 
-        com.ses.dto.compliance.ProcurementComplianceFinding finding = new com.ses.dto.compliance.ProcurementComplianceFinding(
-                "MISSING_CONTRACT_DATE", "ERROR", "委託日未設定", "発注年月日がありません", "/api/contracts/2");
-        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any())).thenReturn(java.util.List.of(finding));
+        // 必須明示事項に関わる項目が変わっていないため検査自体を実行しない
+        verifyNoInteractions(bpComplianceService);
+        verify(contractMapper, times(1)).updateById(update);
+    }
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> contractService.updateWithBusinessRules(update));
-        assertTrue(ex.getMessage().contains("発注コンプライアンス不合格"));
+    @Test
+    void updateWithBusinessRules_稼働中のbp契約で不足を部分的に埋める編集は止まらない() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("稼動中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        // 役務内容が入ればその不足だけが解消し、委託日の不足は残る
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenAnswer(invocation -> {
+                    Contract target = invocation.getArgument(1);
+                    return target.getJobDescription() == null
+                            ? java.util.List.of(bpError("MISSING_CONTRACT_DATE"), bpError("MISSING_JOB_DESCRIPTION"))
+                            : java.util.List.of(bpError("MISSING_CONTRACT_DATE"));
+                });
+
+        Contract update = contractFixture();
+        update.setVersion(0);
+        update.setId(2L);
+        update.setEngineerId(20L);
+        update.setJobDescription("システム開発");
+
+        contractService.updateWithBusinessRules(update);
+
+        verify(contractMapper, times(1)).updateById(update);
+    }
+
+    @Test
+    void updateWithBusinessRules_稼働中のbp契約で必須項目を消す編集は止まる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("稼動中");
+        old.setJobDescription("システム開発");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenAnswer(invocation -> {
+                    Contract target = invocation.getArgument(1);
+                    return target.getJobDescription() == null || target.getJobDescription().isBlank()
+                            ? java.util.List.of(bpError("MISSING_JOB_DESCRIPTION"))
+                            : java.util.List.of();
+                });
+
+        Contract update = contractFixture();
+        update.setVersion(0);
+        update.setId(2L);
+        update.setEngineerId(20L);
+        update.setJobDescription("");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.updateWithBusinessRules(update));
+        assertEquals("error.contract.bpComplianceEditFailed", ex.getMessageKey());
+        assertEquals("MISSING_JOB_DESCRIPTION", ex.getArgs()[0]);
+        verify(contractMapper, never()).updateById(any(Contract.class));
+    }
+
+    @Test
+    void updateWithBusinessRules_稼働中契約の要員を不足のあるbp要員へ替える編集は止まる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(10L);
+        old.setStatus("稼動中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(10L), any(LocalDate.class)))
+                .thenReturn(null);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenReturn(java.util.List.of(bpError("MISSING_CONTRACT_DATE")));
+
+        Contract update = contractFixture();
+        update.setVersion(0);
+        update.setId(2L);
+        update.setEngineerId(20L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.updateWithBusinessRules(update));
+        assertEquals("error.contract.bpComplianceEditFailed", ex.getMessageKey());
+        verify(contractMapper, never()).updateById(any(Contract.class));
     }
 }

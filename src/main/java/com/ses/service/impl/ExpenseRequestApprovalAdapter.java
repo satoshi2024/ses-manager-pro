@@ -57,6 +57,14 @@ public class ExpenseRequestApprovalAdapter implements ApprovalTargetAdapter {
         // #640: 汎用承認画面からの申請・再申請も本人画面と同じ上限・未来日検証を通す
         // （学習計画の予定費用だけ未来日を許す）。
         validateDateAndAmount(expense);
+        // #735: 領収書は全科目必須。汎用承認画面からの申請・再申請でも素通りさせない
+        // （学習計画の予定費用は申請時点で領収書が存在し得ないため対象外）。
+        if (expense.getReceiptDocumentId() == null
+                && !com.ses.service.expense.ExpenseRequestRules.isLearningPlanExpense(
+                        learningPlanMapper, expense.getId(),
+                        AccountingTenantContextHolder.requireTenantContext())) {
+            throw BusinessException.of(400, "error.expense.receiptRequiredForSubmit");
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("expenseNo", expense.getExpenseNo());
         payload.put("category", expense.getCategory());

@@ -206,6 +206,39 @@ public class MessageBundleConsistencyTest {
         }
     }
 
+    /**
+     * #740: コードが {@code BusinessException.of(..., "error.*")} で参照する文言キーが
+     * 4言語すべてに定義されていること。未定義だと SafeErrorPolicy がstatus別の汎用文言
+     * （「入力内容を確認してください。」等）に置き換え、理由が利用者に伝わらない
+     * （error.closing.hardLocked がこの形で漏れていた）。動的に組み立てるキーは対象外。
+     */
+    @Test
+    public void testBusinessExceptionMessageKeysExistInAllBundles() throws Exception {
+        Pattern keyPattern = Pattern.compile(
+                "BusinessException\\.of\\(\\s*(?:\\d+\\s*,\\s*)?\"(error\\.[A-Za-z0-9_.\\-]+)\"");
+        Set<String> usedKeys = new TreeSet<>();
+        try (var stream = java.nio.file.Files.walk(java.nio.file.Path.of("src/main/java"))) {
+            for (java.nio.file.Path source : stream
+                    .filter(path -> path.toString().endsWith(".java")).toList()) {
+                Matcher matcher = keyPattern.matcher(
+                        java.nio.file.Files.readString(source, StandardCharsets.UTF_8));
+                while (matcher.find()) {
+                    usedKeys.add(matcher.group(1));
+                }
+            }
+        }
+        assertTrue(usedKeys.size() > 500, "BusinessExceptionのキーを拾えていること: " + usedKeys.size());
+        assertTrue(usedKeys.contains("error.closing.hardLocked"), usedKeys.toString());
+
+        for (String bundle : EXPECTED_BUNDLES) {
+            Properties properties = PropertiesLoaderUtils.loadProperties(new ClassPathResource(bundle));
+            Set<String> missing = new TreeSet<>(usedKeys);
+            missing.removeAll(properties.stringPropertyNames());
+            assertTrue(missing.isEmpty(),
+                    bundle + " に未定義のBusinessException文言キー（汎用文言に置き換わる）: " + missing);
+        }
+    }
+
     private Set<String> extractArgs(Pattern p, String val) {
         Set<String> args = new HashSet<>();
         Matcher m = p.matcher(val);

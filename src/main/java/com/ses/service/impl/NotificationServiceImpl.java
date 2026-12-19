@@ -161,7 +161,8 @@ public class NotificationServiceImpl implements NotificationService {
             // approval engineのAPPROVAL_*通知はmenuKey=approvalのため要員には不可視であり、
             // 各featureが本人向け通知を別途発行する（T089/T091実装ガイダンス）。
             case "CHANGE_REQUEST_APPLIED" -> "myProfile";
-            case "EXPENSE_ACCOUNTING_SENT", "EXPENSE_PAID" -> "myExpenses";
+            case "EXPENSE_ACCOUNTING_SENT", "EXPENSE_PAID", "EXPENSE_REJECTED", "EXPENSE_RETURNED" -> "myExpenses";
+            case "LEAVE_REJECTED", "LEAVE_RETURNED" -> "myLeave";
             case "SURVEY_CAMPAIGN" -> "mySurveys";
             case "CERTIFICATION_EXPIRY" -> "engineer";
             case "ASSET_OVERDUE", "ASSET_RETURN_REMINDER", "ASSET_LEASE_EXPIRING",

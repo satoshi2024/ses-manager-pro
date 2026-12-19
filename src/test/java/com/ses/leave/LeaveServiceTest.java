@@ -227,6 +227,20 @@ class LeaveServiceTest {
     }
 
     @Test
+    void 全社の月次締め済み月と重なる申請は勤怠月が無くても拒否する() {
+        // #741: t_attendance_month に行が無くても、t_monthly_closing が締め済みなら拒否
+        jdbcTemplate.update("INSERT INTO t_monthly_closing (tenant_id, work_month, confirmed_by, confirmed_at, version) "
+                + "VALUES ('default', '2026-08', ?, CURRENT_TIMESTAMP, 1)", USER_ID);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> leaveService.apply(request("有給", LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 3), null, null)));
+        assertEquals("error.leave.closedMonth", e.getMessageKey());
+        assertEquals(0, leaveRequestMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<LeaveRequest>()
+                        .eq(LeaveRequest::getEngineerId, engineerId)));
+    }
+
+    @Test
     void 取消は承認済みだけが理由必須で申請できる() {
         stubApproval(5L);
         leaveService.apply(request("有給", LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 3), null, null));

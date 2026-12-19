@@ -199,7 +199,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             w.status AS status,
             w.remarks AS remarks,
             w.reject_comment AS rejectComment,
-            w.version AS version
+            w.version AS version, CASE WHEN EXISTS (SELECT 1 FROM t_engineer_account_link l WHERE l.engineer_id = e.id AND l.tenant_id = #{tenantId} AND l.sys_user_id IS NOT NULL) THEN 1 ELSE 0 END AS engineerAccountLinked
         FROM t_contract c
         INNER JOIN t_engineer e ON c.engineer_id = e.id AND e.tenant_id IS NOT NULL
           AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
@@ -252,7 +252,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             w.status AS status,
             w.remarks AS remarks,
             w.reject_comment AS rejectComment,
-            w.version AS version
+            w.version AS version, CASE WHEN EXISTS (SELECT 1 FROM t_engineer_account_link l WHERE l.engineer_id = e.id AND l.tenant_id = #{tenantId} AND l.sys_user_id IS NOT NULL) THEN 1 ELSE 0 END AS engineerAccountLinked
         FROM t_contract c
         INNER JOIN t_engineer e ON c.engineer_id = e.id AND e.tenant_id IS NOT NULL
           AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
@@ -310,7 +310,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             c.fraction_rule AS fractionRule, e.employment_type AS employmentType,
             w.id AS workRecordId, w.work_month AS workMonth, w.actual_hours AS actualHours,
             w.billing_amount AS billingAmount, w.payment_amount AS paymentAmount,
-            w.status AS status, w.remarks AS remarks, w.reject_comment AS rejectComment, w.version AS version
+            w.status AS status, w.remarks AS remarks, w.reject_comment AS rejectComment, w.version AS version, CASE WHEN EXISTS (SELECT 1 FROM t_engineer_account_link l WHERE l.engineer_id = e.id AND l.tenant_id = #{tenantId} AND l.sys_user_id IS NOT NULL) THEN 1 ELSE 0 END AS engineerAccountLinked
         FROM t_contract c
         INNER JOIN t_engineer e ON c.engineer_id = e.id AND e.tenant_id IS NOT NULL
           AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
@@ -334,7 +334,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             AND (
               <if test="allowedOrganizationIds != null and allowedOrganizationIds.size() > 0">
                 (
-                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1)) ELSE e.organization_id END
+                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND ((eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE))) OR (eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND NOT EXISTS (SELECT 1 FROM t_engineer_accounting_history eh0 WHERE eh0.engineer_id = eh.engineer_id AND eh0.deleted_flag = 0 AND eh0.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)))) ORDER BY CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN 0 ELSE 1 END, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END ASC, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END ASC LIMIT 1)) ELSE e.organization_id END
                     IN <foreach collection="allowedOrganizationIds" item="id" open="(" separator="," close=")">#{id}</foreach>
                   OR (
                     (w.accounting_dimension_frozen IS NULL OR w.accounting_dimension_frozen &lt;&gt; 1)
@@ -397,7 +397,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             c.fraction_rule AS fractionRule, e.employment_type AS employmentType,
             w.id AS workRecordId, w.work_month AS workMonth, w.actual_hours AS actualHours,
             w.billing_amount AS billingAmount, w.payment_amount AS paymentAmount,
-            w.status AS status, w.remarks AS remarks, w.reject_comment AS rejectComment, w.version AS version
+            w.status AS status, w.remarks AS remarks, w.reject_comment AS rejectComment, w.version AS version, CASE WHEN EXISTS (SELECT 1 FROM t_engineer_account_link l WHERE l.engineer_id = e.id AND l.tenant_id = #{tenantId} AND l.sys_user_id IS NOT NULL) THEN 1 ELSE 0 END AS engineerAccountLinked
         FROM t_contract c
         INNER JOIN t_engineer e ON c.engineer_id = e.id AND e.tenant_id IS NOT NULL
           AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0
@@ -421,7 +421,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             AND (
               <if test="allowedOrganizationIds != null and allowedOrganizationIds.size() > 0">
                 (
-                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1)) ELSE e.organization_id END
+                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND ((eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE))) OR (eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND NOT EXISTS (SELECT 1 FROM t_engineer_accounting_history eh0 WHERE eh0.engineer_id = eh.engineer_id AND eh0.deleted_flag = 0 AND eh0.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)))) ORDER BY CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN 0 ELSE 1 END, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END ASC, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END ASC LIMIT 1)) ELSE e.organization_id END
                     IN <foreach collection="allowedOrganizationIds" item="id" open="(" separator="," close=")">#{id}</foreach>
                   OR (
                     (w.accounting_dimension_frozen IS NULL OR w.accounting_dimension_frozen &lt;&gt; 1)
@@ -515,7 +515,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             AND (
               <if test="allowedOrganizationIds != null and allowedOrganizationIds.size() > 0">
                 (
-                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1)) ELSE e.organization_id END
+                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND ((eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE))) OR (eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND NOT EXISTS (SELECT 1 FROM t_engineer_accounting_history eh0 WHERE eh0.engineer_id = eh.engineer_id AND eh0.deleted_flag = 0 AND eh0.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)))) ORDER BY CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN 0 ELSE 1 END, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END ASC, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END ASC LIMIT 1)) ELSE e.organization_id END
                     IN <foreach collection="allowedOrganizationIds" item="orgId" open="(" separator="," close=")">#{orgId}</foreach>
                   OR (
                     (w.accounting_dimension_frozen IS NULL OR w.accounting_dimension_frozen &lt;&gt; 1)
@@ -727,7 +727,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             AND (
               <if test="allowedOrganizationIds != null and allowedOrganizationIds.size() > 0">
                 (
-                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1)) ELSE e.organization_id END
+                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND ((eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE))) OR (eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND NOT EXISTS (SELECT 1 FROM t_engineer_accounting_history eh0 WHERE eh0.engineer_id = eh.engineer_id AND eh0.deleted_flag = 0 AND eh0.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)))) ORDER BY CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN 0 ELSE 1 END, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END ASC, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END ASC LIMIT 1)) ELSE e.organization_id END
                     IN <foreach collection="allowedOrganizationIds" item="id" open="(" separator="," close=")">#{id}</foreach>
                   OR (
                     (w.accounting_dimension_frozen IS NULL OR w.accounting_dimension_frozen &lt;&gt; 1)
@@ -841,7 +841,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             AND (
               <if test="allowedOrganizationIds != null and allowedOrganizationIds.size() > 0">
                 (
-                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)) ORDER BY eh.valid_from DESC, eh.id DESC LIMIT 1)) ELSE e.organization_id END
+                  CASE WHEN w.accounting_dimension_frozen = 1 THEN COALESCE(w.organization_id, (SELECT CASE WHEN eh.organization_history_status = 'UNKNOWN' THEN NULL ELSE eh.organization_id END FROM t_engineer_accounting_history eh WHERE eh.engineer_id = e.id AND eh.deleted_flag = 0 AND w.work_month IS NOT NULL AND TRIM(w.work_month) &lt;&gt; '' AND ((eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND (eh.valid_to IS NULL OR eh.valid_to &gt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE))) OR (eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) AND NOT EXISTS (SELECT 1 FROM t_engineer_accounting_history eh0 WHERE eh0.engineer_id = eh.engineer_id AND eh0.deleted_flag = 0 AND eh0.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE)))) ORDER BY CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN 0 ELSE 1 END, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.valid_from END ASC, CASE WHEN eh.valid_from &lt;= CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END DESC, CASE WHEN eh.valid_from &gt; CAST(CONCAT(TRIM(w.work_month), '-01') AS DATE) THEN eh.id END ASC LIMIT 1)) ELSE e.organization_id END
                     IN <foreach collection="allowedOrganizationIds" item="id" open="(" separator="," close=")">#{id}</foreach>
                   OR (
                     (w.accounting_dimension_frozen IS NULL OR w.accounting_dimension_frozen &lt;&gt; 1)

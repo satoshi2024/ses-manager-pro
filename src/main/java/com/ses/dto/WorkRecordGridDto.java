@@ -26,4 +26,6 @@ public class WorkRecordGridDto {
     private String rejectComment;
     /** 楽観ロック用。既存勤怠行があるときのみ設定される。 */
     private Integer version;
+    /** 要員にログイン紐付けがあるか。無い要員だけ代理提出ボタンを出す（#733）。 */
+    private Boolean engineerAccountLinked;
 }

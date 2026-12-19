@@ -220,6 +220,37 @@
                             <input type="text" id="cont-fractionRule" class="form-control form-control-dark bg-secondary text-white border-dark">
                             <div class="form-text text-muted small mt-1"><i class="bi bi-info-circle me-1"></i><th:block th:text="#{contract.fractionRule.note}">精算計算は常に1円未満切り捨てです。この欄はメモであり計算には適用されません。</th:block></div>
                         </div>
+                        <!-- #723: BP所属要員の必須明示事項。BP所属が無い要員では任意（空欄可）。 -->
+                        <div class="mb-3">
+                            <div class="text-accent-blue fw-bold small mb-1" th:text="#{contract.bpCompliance.section}">発注コンプライアンス必須明示事項（BP所属要員）</div>
+                            <div class="form-text text-muted small mb-2" th:text="#{contract.bpCompliance.note}">BP所属の要員は、稼働開始までに次の項目が必須です。</div>
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label class="form-label text-muted small" for="cont-contractDate" th:text="#{contract.contractDate}">委託日</label>
+                                    <input type="date" id="cont-contractDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label text-muted small" for="cont-inspectionDueDate" th:text="#{contract.inspectionDueDate}">検査完了期日</label>
+                                    <input type="date" id="cont-inspectionDueDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label text-muted small" for="cont-jobDescription" th:text="#{contract.jobDescription}">役務内容</label>
+                                    <textarea id="cont-jobDescription" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="2000"></textarea>
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label text-muted small" for="cont-workLocation" th:text="#{contract.workLocation}">提供場所</label>
+                                    <input type="text" id="cont-workLocation" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="255">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label text-muted small" for="cont-paymentMethod" th:text="#{contract.paymentMethod}">支払方法</label>
+                                    <input type="text" id="cont-paymentMethod" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label text-muted small" for="cont-paymentDueDate" th:text="#{contract.paymentDueDate}">具体的支払期日</label>
+                                    <input type="date" id="cont-paymentDueDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                                </div>
+                            </div>
+                        </div>
                         <div class="mb-3" id="cont-quotationLinkWrapper" style="display:none">
                             <label class="form-label text-muted small">参照見積</label>
                             <div><a href="#" id="cont-quotationDetailLink" class="text-info text-decoration-none me-3"><i class="bi bi-file-text"></i> 元見積を開く</a>

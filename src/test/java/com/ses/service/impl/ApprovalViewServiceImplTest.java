@@ -127,6 +127,51 @@ class ApprovalViewServiceImplTest {
                 .isInstanceOf(BusinessException.class);
     }
 
+    @Test
+    void 別組織のROLE型マネージャーは詳細を見られず明示指定と本人は見られる() throws Exception {
+        // #743: 修正前から審査中の申請（snapshotにROLE slotが残る）でも組織範囲を掛ける。
+        com.ses.service.security.OrganizationScopeService scope =
+                org.mockito.Mockito.mock(com.ses.service.security.OrganizationScopeService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "organizationScopeService", scope);
+        lenient().when(scope.hasFullAccess()).thenReturn(false);
+        lenient().when(scope.allowedOrganizationIds(any())).thenReturn(java.util.Set.of(99L));
+        lenient().when(scope.isAllowedUser(eq(10L), any())).thenReturn(false);
+
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(requestWithSlot("ROLE", 10L, 20L));
+        assertThatThrownBy(() -> service.detail(1L, 20L, "マネージャー", authentication))
+                .isInstanceOf(BusinessException.class);
+        // 本人は従来どおり見られる。
+        assertThat(service.detail(1L, 10L, "要員", authentication).applicantId()).isEqualTo(10L);
+
+        // 明示指定（USER）の承認者は組織範囲で絞らない。
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(requestWithSlot("USER", 10L, 20L));
+        assertThat(service.detail(1L, 20L, "マネージャー", authentication).canApprove()).isTrue();
+
+        // 自組織のROLE型マネージャーは見られる。
+        lenient().when(scope.isAllowedUser(eq(10L), any())).thenReturn(true);
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(requestWithSlot("ROLE", 10L, 20L));
+        assertThat(service.detail(1L, 20L, "マネージャー", authentication).canApprove()).isTrue();
+    }
+
+    private ApprovalRequest requestWithSlot(String approverType, Long applicantId, Long approverId)
+            throws Exception {
+        String route = objectMapper.writeValueAsString(new RouteSnapshot(1L, 1, null,
+                List.of(new RouteStepGroup(1, null, List.of(approverId),
+                        List.of(new com.ses.service.approval.RouteSlot(0, approverType,
+                                List.of(approverId), 1)))),
+                42L));
+        ApprovalRequest result = ApprovalRequest.builder().requestNo("AR-1").requestType("leave.request")
+                .targetType("LEAVE_REQUEST").targetId(42L).targetVersion(1L).applicantId(applicantId)
+                .payloadJson("{}").diffJson("{}").routeSnapshotJson(route)
+                .status("in_review").currentStep(1).requestedAt(LocalDateTime.now()).version(0)
+                .tenantId("default").build();
+        result.setId(1L);
+        return result;
+    }
+
     private ApprovalRequest request(String status, Long applicantId, String diff) throws Exception {
         String route = objectMapper.writeValueAsString(new RouteSnapshot(1L, 1, 1L,
                 List.of(new RouteStepGroup(1, null, List.of(20L)))));

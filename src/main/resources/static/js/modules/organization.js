@@ -428,7 +428,9 @@
             if (res.code !== 200) { showError(res.message); return; }
             users = res.data || [];
             var options = users.map(function (user) {
-                return '<option value="' + user.id + '">' + escapeHtml((user.realName || user.username) + ' (' + user.role + ')') + '</option>';
+                // ロールはDB値が日本語のため表示言語へ写す（#725。未知のロールは値そのもの）。
+                var roleLabel = window.SES && SES.i18n && SES.i18n.e ? SES.i18n.e('userRole', user.role) : user.role;
+                return '<option value="' + user.id + '">' + escapeHtml((user.realName || user.username) + ' (' + roleLabel + ')') + '</option>';
             }).join('');
             $('#assignmentUser').html(options);
             $('#assignmentManager').html('<option value="">—</option>' + options);
