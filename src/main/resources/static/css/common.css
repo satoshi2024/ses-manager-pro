@@ -2049,6 +2049,21 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     font-weight: 600;
 }
 
+/* ================== DASHBOARD ROLL-OFF TABLE ================== */
+/* #757: 英語表示では「Renewal Calendar」ボタン等で表がカード幅を超え、
+   ACTION列が見切れていた。列幅を固定してカード内に収め、長い文言は折り返す。 */
+.rolloff-table {
+    table-layout: fixed;
+    width: 100%;
+}
+.rolloff-table th,
+.rolloff-table td {
+    overflow-wrap: anywhere;
+}
+.table-responsive .rolloff-table .btn {
+    white-space: normal;
+}
+
 /* ================== PRINT STYLES ================== */
 @media print {
     body {

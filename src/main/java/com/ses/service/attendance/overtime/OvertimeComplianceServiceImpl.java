@@ -160,11 +160,10 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
             Set<Long> recipients = resolveRecipients(engineerId, targetMonth, finding);
             String warningCode = warningCode(finding);
             String dedupeKey = "OVERTIME_COMPLIANCE:" + engineerId + ":" + targetMonth + ":" + warningCode;
-            String detail = finding.rule().name()
-                    + (finding.severity() == OvertimeComplianceSeverity.INDETERMINATE ? "(判定不能)" : "(超過)")
-                    + (finding.actualMinutes() == null ? "" : " actual=" + finding.actualMinutes())
-                    + (finding.limitMinutes() == null ? "" : " limit=" + finding.limitMinutes());
-            String message = "[\"notification.msg.FOLLOW_UP\", \"" + escapeJson(detail) + "\"]";
+            // #751: 内部コード（rule名・actual=/limit=）を本文へ出さず、ruleごとの文言keyで保存し
+            // 表示時に閲覧者の言語へ解決する（NotificationMessageText）。判定不能は引数なし、
+            // 超過は実績と上限だけを引数にする（RULE6は分数でなく回数。文言側で単位を持つ）。
+            String message = notificationMessage(finding);
             for (Long userId : recipients) {
                 notificationService.publishToUser(userId, "OVERTIME_COMPLIANCE",
                         "時間外コンプライアンス", message, LINK, dedupeKey, MENU_KEY);
@@ -342,10 +341,12 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
         return v == null ? 0 : v;
     }
 
-    private static String escapeJson(String value) {
-        if (value == null) {
-            return "";
+    /** finding を通知本文の文言key形式（JSON配列。先頭がkey、残りが引数）にする。 */
+    private static String notificationMessage(OvertimeComplianceFinding finding) {
+        String key = "notification.msg.OVERTIME_COMPLIANCE." + finding.rule().name();
+        if (finding.actualMinutes() == null || finding.limitMinutes() == null) {
+            return "[\"" + key + "\"]";
         }
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+        return "[\"" + key + "\", \"" + finding.actualMinutes() + "\", \"" + finding.limitMinutes() + "\"]";
     }
 }

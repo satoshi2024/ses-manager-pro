@@ -9,38 +9,38 @@
 <div layout:fragment="content" class="container-fluid p-4">
 
     <!-- Header -->
-    <div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h4 class="fw-bold mb-0 text-white"><i class="bi bi-shield-lock me-2"></i><span th:text="#{asset.accounts.title}">外部アカウント・ライセンス管理</span></h4>
             <p class="text-muted small mb-0" th:text="#{asset.accounts.subtitle}">SaaS/IdPアカウント参照・秘密非保存統制・有償ライセンス席数管理</p>
         </div>
-        <div class="d-flex gap-2">
-            <a class="btn btn-outline-light btn-sm" href="/api/external-accounts/export.csv">
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-outline-light btn-sm text-nowrap" href="/api/external-accounts/export.csv">
                 <i class="bi bi-filetype-csv me-1"></i><span th:text="#{asset.accounts.csvExport}">CSV出力</span>
             </a>
-            <button class="btn btn-outline-info btn-sm" id="btnOpenPlanModal">
+            <button class="btn btn-outline-info btn-sm text-nowrap" id="btnOpenPlanModal">
                 <i class="bi bi-plus-circle me-1"></i><span th:text="#{asset.accounts.planRegister}">ライセンスプラン登録</span>
             </button>
-            <button class="btn btn-primary btn-sm" id="btnOpenAccountModal">
+            <button class="btn btn-primary btn-sm text-nowrap" id="btnOpenAccountModal">
                 <i class="bi bi-person-plus me-1"></i><span th:text="#{asset.accounts.accountRegister}">アカウント参照登録</span>
             </button>
         </div>
     </div>
 
     <!-- Navigation Tabs -->
-    <ul class="nav nav-tabs mb-4 border-secondary">
+    <ul class="nav nav-tabs flex-nowrap overflow-auto mb-4 border-secondary">
         <li class="nav-item">
-            <a class="nav-link text-secondary" href="/asset/list">
+            <a class="nav-link text-secondary text-nowrap" href="/asset/list">
                 <i class="bi bi-pc-display me-1"></i><span th:text="#{asset.tab.ledger}">資産台帳</span>
             </a>
         </li>
         <li class="nav-item">
-            <a class="nav-link text-secondary" href="/asset/inventory">
+            <a class="nav-link text-secondary text-nowrap" href="/asset/inventory">
                 <i class="bi bi-clipboard-check me-1"></i><span th:text="#{asset.tab.inventory}">棚卸し管理</span>
             </a>
         </li>
         <li class="nav-item">
-            <a class="nav-link active fw-bold text-white bg-tertiary" href="/asset/accounts">
+            <a class="nav-link active fw-bold text-white bg-tertiary text-nowrap" href="/asset/accounts">
                 <i class="bi bi-shield-lock me-1"></i><span th:text="#{asset.tab.accounts}">外部アカウント・ライセンス</span>
             </a>
         </li>
@@ -63,11 +63,11 @@
     <div class="card bg-secondary border-secondary">
         <div class="card-header border-secondary d-flex justify-content-between align-items-center">
             <span class="fw-bold"><i class="bi bi-people me-1"></i><span th:text="#{asset.accounts.accountList}">外部アカウント参照一覧</span></span>
-            <div class="d-flex gap-2">
-                <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterSystemSelect" style="width: 200px;">
+            <div class="d-flex flex-wrap gap-2">
+                <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterSystemSelect" style="width: 200px; max-width: 100%; min-width: 0;">
                     <option value="" th:text="#{asset.accounts.allSystems}">全外部システム</option>
                 </select>
-                <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterStatusSelect" style="width: 150px;">
+                <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterStatusSelect" style="width: 150px; max-width: 100%; min-width: 0;">
                     <option value="" th:text="#{asset.allStatuses}">全ステータス</option>
                     <option value="OUTBOX" sec:authorize="hasAnyRole('管理者','HR')" th:text="#{asset.accounts.filter.outbox}">失効要求の未処理一覧（全法人）</option>
                     <option value="PENDING_CONFIRMATION" th:text="#{asset.accounts.status.PENDING_CONFIRMATION}">確認待ち</option>

@@ -197,9 +197,66 @@ class PrivateNoteDocumentAclTest {
                 "HRの一覧母集団にPRIVATE_NOTEが現れる");
     }
 
+    /**
+     * #750: 既定の role-admin（action_key='*'）だけを持つ一般管理者は、group未割当の管理者と
+     * 同じく PRIVATE_NOTE の detail・download・一覧から外れる。明示割当を併せ持つ指定管理者は読める。
+     */
+    @Test
+    void roleAdminのbaselineだけの一般管理者はPRIVATE_NOTEを読めない() {
+        long baselineAdmin = insertUser("管理者");
+        long designatedAdmin = insertUser("管理者");
+        assignBaselineGroup(baselineAdmin);
+        assignBaselineGroup(designatedAdmin);
+        designate(designatedAdmin);
+        SecurityContextHolder.clearContext();
+
+        authenticate(baselineAdmin, "管理者");
+        BusinessException detailEx = assertThrows(BusinessException.class, () ->
+                documentService.getDocumentDetail(privateNoteDocumentId),
+                "role-adminだけの一般管理者はPRIVATE_NOTE detailで403（#750）");
+        assertEquals(403, detailEx.getCode());
+        BusinessException downloadEx = assertThrows(BusinessException.class, () ->
+                fileScopeValidationService.assertDownloadAllowed(privateNoteStorageKey),
+                "role-adminだけの一般管理者はPRIVATE_NOTE downloadで403（#750）");
+        assertEquals(403, downloadEx.getCode());
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.document.DocumentListDTO> page =
+                documentService.searchDocuments(new com.ses.dto.document.DocumentSearchQuery());
+        assertTrue(page.getRecords().stream().noneMatch(d -> d.getId().equals(privateNoteDocumentId)),
+                "role-adminだけの一般管理者の一覧母集団にPRIVATE_NOTEが現れない（#750）");
+
+        authenticate(designatedAdmin, "管理者");
+        assertDoesNotThrow(() -> documentService.getDocumentDetail(privateNoteDocumentId),
+                "baselineと明示割当を併せ持つ指定管理者はPRIVATE_NOTE detailを閲覧できる");
+        assertDoesNotThrow(() -> fileScopeValidationService.assertDownloadAllowed(privateNoteStorageKey),
+                "baselineと明示割当を併せ持つ指定管理者はPRIVATE_NOTE downloadを許可される");
+    }
+
     // ----------------------------------------------------------------
     // ヘルパー
     // ----------------------------------------------------------------
+
+    /** 既定の role-admin 相当（全体baseline '*' だけ）の group を割り当てる。 */
+    private void assignBaselineGroup(long adminUserId) {
+        PermissionGroup group = new PermissionGroup();
+        group.setTenantId("default");
+        group.setGroupKey("role-admin-baseline-" + System.nanoTime());
+        group.setGroupName("管理者既定権限相当");
+        group.setEnabled(1);
+        permissionGroupMapper.insert(group);
+
+        com.ses.entity.PermissionGroupAction action = new com.ses.entity.PermissionGroupAction();
+        action.setTenantId("default");
+        action.setGroupId(group.getId());
+        action.setActionKey("*");
+        action.setDenyFlag(0);
+        permissionGroupActionMapper.insert(action);
+
+        UserPermissionGroup assignment = new UserPermissionGroup();
+        assignment.setTenantId("default");
+        assignment.setUserId(adminUserId);
+        assignment.setGroupId(group.getId());
+        userPermissionGroupMapper.insert(assignment);
+    }
 
     /** 指定管理者: 新規permission groupを作成しone-on-one.confidentialを割当、ユーザーを割当。 */
     private void designate(long adminUserId) {

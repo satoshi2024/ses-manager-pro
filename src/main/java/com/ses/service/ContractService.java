@@ -89,6 +89,8 @@ public interface ContractService extends IService<Contract> {
     /**
      * 注文明細から契約ドラフト（準備中）を生成する（order-acceptance-workflow / R2.2）。
      * t_contract.order_line_id のUNIQUEで1明細→1契約を保証する（二重clickでも1件、R5）。
+     * 同じ見積由来の未結付ドラフト（要員・案件・顧客が一致）があれば新規作成せず、
+     * その契約を明細へ結び付けて再利用する（#762。再利用できない状態・条件では理由を示して拒否）。
      * @param line   注文明細
      * @param order  注文
      * @return 生成（または既存）の契約

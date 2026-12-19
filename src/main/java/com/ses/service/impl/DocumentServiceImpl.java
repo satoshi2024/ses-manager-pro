@@ -118,6 +118,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     /** NF07 保全hold（subject・data element 単位。正本は Journal）の判定。廃棄の申請・執行（D1・D2）で使う（A1H-2）。 */
     private final com.ses.privacy.production.retention.hold.PrivacyHoldPathGuard privacyHoldPathGuard;
 
+    /** 文書種別名の表示言語解決用（#754）。単体の生成（試験等）では未配線で、マスタ名をそのまま返す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<org.springframework.context.MessageSource> messageSourceProvider;
+
     /** 二人の確認の冷却（ENT-AUTH-F1 裁定9）。単体の生成（試験等）では未配線で、判定しない。 */
     private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
 
@@ -857,6 +861,30 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmIfDraft(Long documentId) {
+        Document doc = getDocumentForUpdateOrThrow(documentId);
+        if ("DRAFT".equals(doc.getStatus())) {
+            LocalDate retentionUntil = computeRetentionUntil(doc);
+            documentEligibilityService.confirm(doc, retentionUntil);
+            log.info("[文書台帳] 確定: documentId={} retentionUntil={}", documentId, retentionUntil);
+            return;
+        }
+        if ("CONFIRMED".equals(doc.getStatus()) || "AMENDED".equals(doc.getStatus())) {
+            // 手動確定済み等で保存期限だけ欠けている場合は、種別の保存年数から補う（#759）。
+            // alignRetention は legal hold 中・既に同日以前の期限では何もしない。
+            if (doc.getRetentionUntil() == null) {
+                LocalDate retentionUntil = computeRetentionUntil(doc);
+                if (retentionUntil != null) {
+                    documentEligibilityService.alignRetention(doc, retentionUntil);
+                }
+            }
+            return;
+        }
+        throw BusinessException.of(400, "error.document.notDraft");
+    }
+
+    @Override
     public InputStream download(Long documentId, Integer versionNo) {
         DocumentVersion version = findVersion(documentId, versionNo);
         if (version == null) {
@@ -1283,7 +1311,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         List<com.ses.dto.document.DocumentListDTO> dtoList = new ArrayList<>();
         for (Document doc : pageResult.getRecords()) {
             DocumentVersion latestVersion = findLatestVersion(doc.getTenantId(), doc.getId());
-            String typeName = typeNameMap.getOrDefault(doc.getDocumentType(), doc.getDocumentType());
+            String typeName = localizedDocumentTypeName(doc.getDocumentType(),
+                    typeNameMap.getOrDefault(doc.getDocumentType(), doc.getDocumentType()));
 
             com.ses.dto.document.DocumentListDTO dto = com.ses.dto.document.DocumentListDTO.builder()
                     .id(doc.getId())
@@ -1368,7 +1397,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 .id(doc.getId())
                 .tenantId(doc.getTenantId())
                 .documentType(doc.getDocumentType())
-                .documentTypeName(type != null ? type.getName() : doc.getDocumentType())
+                .documentTypeName(localizedDocumentTypeName(doc.getDocumentType(),
+                        type != null ? type.getName() : doc.getDocumentType()))
                 .documentNo(doc.getDocumentNo())
                 .title(doc.getTitle())
                 .counterpartyType(doc.getCounterpartyType())
@@ -1387,6 +1417,56 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                 .versions(versionDTOs)
                 .links(linkDTOs)
                 .build();
+    }
+
+    /** 文書種別コード → {@code document.type.*} キーの接尾辞（document/list.html の選択肢と同一集合）。 */
+    private static final Map<String, String> DOCUMENT_TYPE_MESSAGE_SUFFIX = Map.ofEntries(
+            Map.entry("CONTRACT", "contract"),
+            Map.entry("INVOICE_OUT", "invoiceOut"),
+            Map.entry("INVOICE_IN", "invoiceIn"),
+            Map.entry("QUOTATION", "quotation"),
+            Map.entry("WORK_REPORT", "workReport"),
+            Map.entry("SIGNED_PDF", "signedPdf"),
+            Map.entry("ESIGN_CERT", "esignCert"),
+            Map.entry("DISPATCH_LEDGER", "dispatchLedger"),
+            Map.entry("ORDER_RECEIVED", "orderReceived"),
+            Map.entry("ORDER_ACKNOWLEDGEMENT", "orderAcknowledgement"),
+            Map.entry("ACCEPTANCE", "acceptance"),
+            Map.entry("INDIVIDUAL_CONTRACT", "individualContract"),
+            Map.entry("DISPATCH_NOTICE", "dispatchNotice"),
+            Map.entry("EMPLOYMENT_CONDITIONS_STATEMENT", "employmentConditionsStatement"),
+            Map.entry("RECEIPT", "receipt"),
+            Map.entry("SKILL_SHEET", "skillSheet"),
+            Map.entry("RESUME_INGESTION", "resumeIngestion"),
+            Map.entry("IMPORT", "import"),
+            Map.entry("BP_SUBMISSION", "bpSubmission"),
+            Map.entry("CERTIFICATION_EVIDENCE", "certificationEvidence"),
+            Map.entry("CHANGE_REQUEST_ATTACHMENT", "changeRequestAttachment"),
+            Map.entry("SERVICE_REQUEST_ATTACHMENT", "serviceRequestAttachment"),
+            Map.entry("MANAGEMENT_REPORT", "managementReport"),
+            Map.entry("PRIVATE_NOTE", "privateNote"));
+
+    /**
+     * 一覧・詳細の文書種別バッジ名を表示言語で解決する（#754）。
+     * マスタ（{@code m_document_type.name}）は日本語名のため、そのまま返すと
+     * zh-CN/ko/en 表示でも日本語が残る。対応キーが無い種別（追加マスタ等）と
+     * MessageSource 未配線の単体構成ではマスタ名へ落とす。
+     */
+    private String localizedDocumentTypeName(String documentType, String masterName) {
+        String suffix = documentType == null ? null : DOCUMENT_TYPE_MESSAGE_SUFFIX.get(documentType);
+        org.springframework.context.MessageSource source =
+                messageSourceProvider == null ? null : messageSourceProvider.getIfAvailable();
+        if (suffix == null || source == null) {
+            return masterName;
+        }
+        String key = "document.type." + suffix;
+        try {
+            String resolved = source.getMessage(key, null, masterName,
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale());
+            return resolved == null || resolved.equals(key) ? masterName : resolved;
+        } catch (RuntimeException unresolved) {
+            return masterName;
+        }
     }
 
     /**

@@ -54,7 +54,7 @@
                 </div>
                 <div class="col-md-3">
                     <label for="searchCounterpartyName" class="form-label small" th:text="#{document.counterpartyName}">取引先名称</label>
-                    <input type="text" class="form-control form-control-sm" id="searchCounterpartyName" name="counterpartyName" placeholder="取引先名で検索...">
+                    <input type="text" class="form-control form-control-sm" id="searchCounterpartyName" name="counterpartyName" th:placeholder="#{document.search.counterpartyPlaceholder}" placeholder="取引先名で検索...">
                 </div>
                 <div class="col-md-3">
                     <label for="searchStartDate" class="form-label small" th:text="#{document.transactionDateStart}">取引日 (開始)</label>
@@ -71,7 +71,7 @@
                 </div>
                 <div class="col-md-3">
                     <label for="searchMaxAmount" class="form-label small" th:text="#{document.maxAmount}">最大金額 (円)</label>
-                    <input type="number" class="form-control form-control-sm" id="searchMaxAmount" name="maxAmount" placeholder="無制限">
+                    <input type="number" class="form-control form-control-sm" id="searchMaxAmount" name="maxAmount" th:placeholder="#{document.search.maxAmountPlaceholder}" placeholder="無制限">
                 </div>
                 <div class="col-md-3">
                     <label for="searchStatus" class="form-label small" th:text="#{document.status}">ステータス</label>

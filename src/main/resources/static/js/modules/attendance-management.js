@@ -53,6 +53,10 @@
                 // 承認・締めの前に日次明細を確認できるよう、状態・権限によらず明細ボタンを出す（#206）
                 let actions = `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-attendance-detail="${id}" data-engineer-name="${esc(row.engineerName || row.engineerId)}">${esc(SES.i18n.t('workRecord.btn.daily', '日次明細'))}</button>`;
                 if (canApprove && row.status === '提出済') actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning') + action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認', 'btn-outline-success');
+                // #763: 再オープン承認後は「承認済」になる。API（AttendanceServiceImpl.reject）は
+                // 承認済からの差戻しも受けるため、差戻しボタンを出して要員が再編集できる状態に戻せるようにする。
+                // canApprove（管理者/マネージャー）はサーバー側 requireManagerRole と一致する。
+                if (canApprove && row.status === '承認済') actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning');
                 if (canClose && row.status === '承認済') actions += action(`/api/work-records/attendance/${id}/close?month=${m}`, 'attendance.close', '締め', 'btn-outline-primary');
                 if (canReopen && row.status === '締め済') actions += action(`/api/work-records/attendance/${id}/reopen?month=${m}`, 'attendance.reopen', '再オープン', 'btn-outline-secondary', true);
                 const mins = Number(row.workedMinutes || 0);

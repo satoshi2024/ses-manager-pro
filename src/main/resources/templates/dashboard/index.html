@@ -247,9 +247,15 @@
                 </div>
                 <div class="card-body p-0" style="max-height: 320px; overflow-y: auto;">
                     <div class="table-responsive">
-                        <table class="table table-dark table-hover table-striped mb-0 align-middle">
+                        <table class="table table-dark table-hover table-striped mb-0 align-middle rolloff-table">
+                            <colgroup>
+                                <col style="width: 30%">
+                                <col style="width: 30%">
+                                <col style="width: 18%">
+                                <col style="width: 22%">
+                            </colgroup>
                             <thead class="table-dark-header border-bottom border-dark sticky-top">
-                                <tr class="text-nowrap">
+                                <tr>
                                     <th class="px-3 py-2 text-muted small text-uppercase" th:text="#{dashboard.list.col.engineer}">要員</th>
                                     <th class="py-2 text-muted small text-uppercase" th:text="#{dashboard.list.col.project}">案件 / 終了日</th>
                                     <th class="py-2 text-muted small text-uppercase" th:text="#{contract.salesUser}">担当営業</th>

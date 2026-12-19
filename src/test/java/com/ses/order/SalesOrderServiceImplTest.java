@@ -186,6 +186,19 @@ class SalesOrderServiceImplTest {
     }
 
     @Test
+    @DisplayName("#758 注文請書PDF未発行のダウンロードは500ではなく409の業務エラー")
+    void downloadAcknowledgementPdfWhenNotIssuedReturns409() {
+        draft(23L, StatusConstants.ORDER_DRAFT);
+
+        assertThatThrownBy(() -> service.downloadAcknowledgementPdf(23L))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessageKey()).isEqualTo("error.order.acknowledgementNotIssued");
+                });
+        org.mockito.Mockito.verify(documentService, org.mockito.Mockito.never()).download(any(), any());
+    }
+
+    @Test
     @DisplayName("#240 任意項目はupdateStrategy=ALWAYSで空にしたらNULL保存できる")
     void clearableFieldsUseAlwaysUpdateStrategy() throws Exception {
         // グローバルのnot_null戦略ではnullがSET句から外れ旧値が残るため、任意項目はALWAYS必須。

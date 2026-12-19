@@ -81,6 +81,7 @@ class DashboardServiceImplTest {
 
     @AfterEach
     void clearSecurityContext() {
+        org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
         com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
@@ -232,6 +233,33 @@ class DashboardServiceImplTest {
         assertEquals(12, result.getCharts().getRevenue().getLabels().size());
         assertEquals("4月", result.getCharts().getRevenue().getLabels().get(0));
         assertEquals("3月", result.getCharts().getRevenue().getLabels().get(11));
+    }
+
+    /** #756: 売上・粗利推移の月ラベルが表示言語（en/zh-CN/ko/ja）で返ること。 */
+    @Test
+    void testGetSummary_MonthLabelsFollowLocale() {
+        when(engineerMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(Collections.emptyList());
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+        var en = dashboardService.getSummary(2026).getCharts().getRevenue().getLabels();
+        assertEquals("Apr", en.get(0));
+        assertEquals("Mar", en.get(11));
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.SIMPLIFIED_CHINESE);
+        var zh = dashboardService.getSummary(2026).getCharts().getRevenue().getLabels();
+        assertEquals("4月", zh.get(0));
+        assertEquals("3月", zh.get(11));
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.KOREAN);
+        var ko = dashboardService.getSummary(2026).getCharts().getRevenue().getLabels();
+        assertEquals("4월", ko.get(0));
+        assertEquals("3월", ko.get(11));
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+        var ja = dashboardService.getSummary(2026).getCharts().getRevenue().getLabels();
+        assertEquals("4月", ja.get(0));
+        assertEquals("3月", ja.get(11));
     }
 
     @Test

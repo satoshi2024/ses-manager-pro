@@ -30,6 +30,17 @@ public final class NotificationMessageText {
             "snapshotを確認できます（ダウンロード時に再認証が必要です）。";
 
     /**
+     * #751 以前に保存された36協定通知の旧形式（{@code ["notification.msg.FOLLOW_UP", "RULE名(超過) actual=… limit=…"]}）。
+     * 内部コードをそのまま出さないよう、表示時に rule ごとの文言keyへ読み替える。
+     */
+    private static final java.util.regex.Pattern LEGACY_OVERTIME_DETAIL = java.util.regex.Pattern.compile(
+            "^([A-Z0-9_]+)\\((?:判定不能|超過)\\)(?: actual=(\\d+))?(?: limit=(\\d+))?$");
+    private static final java.util.Set<String> OVERTIME_RULES = java.util.Set.of(
+            "RULE1_MONTH_NORMAL", "RULE2_YEAR_NORMAL", "RULE3_YEAR_SPECIAL", "RULE4_MONTH_TOTAL",
+            "RULE5_MULTI_MONTH_AVERAGE", "RULE6_EXCEED_MONTH_COUNT",
+            "AGREEMENT_MISSING", "APPLICABILITY_UNKNOWN", "HISTORY_INSUFFICIENT");
+
+    /**
      * 文言の引数のうち内部コードを渡しているものと、その表示名のkeyの接頭辞（#537）。
      * 保存済みの通知も表示時に置き換えるため、書込側はコードのまま残し、言語ごとの表示名へ写す。
      */
@@ -74,6 +85,16 @@ public final class NotificationMessageText {
         }
         String key = parts.get(0);
         Object[] args = parts.subList(1, parts.size()).toArray();
+        // #751: 旧形式の36協定通知は rule ごとの文言keyへ読み替える（保存済みの行も内部コードを出さない）
+        if ("notification.msg.FOLLOW_UP".equals(key) && parts.size() == 2 && parts.get(1) != null) {
+            java.util.regex.Matcher legacy = LEGACY_OVERTIME_DETAIL.matcher(parts.get(1));
+            if (legacy.matches() && OVERTIME_RULES.contains(legacy.group(1))) {
+                key = "notification.msg.OVERTIME_COMPLIANCE." + legacy.group(1);
+                args = legacy.group(2) == null || legacy.group(3) == null
+                        ? new Object[0]
+                        : new Object[]{legacy.group(2), legacy.group(3)};
+            }
+        }
         try {
             localizeCodeArguments(key, args, messageSource, locale);
             String translated = messageSource.getMessage(key, args, UNRESOLVED, locale);

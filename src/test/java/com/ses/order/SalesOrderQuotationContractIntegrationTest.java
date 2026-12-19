@@ -44,6 +44,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class SalesOrderQuotationContractIntegrationTest {
 
     @Autowired private SalesOrderService orderService;
+    @Autowired private com.ses.service.ContractService contractService;
+    @Autowired private com.ses.service.QuotationService quotationService;
     @Autowired private QuotationMapper quotationMapper;
     @Autowired private ContractMapper contractMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -231,6 +233,95 @@ class SalesOrderQuotationContractIntegrationTest {
         assertEquals("契約化", orderService.getById(order.getId()).getStatus());
         orderService.applyCancellation(order.getId());
         assertEquals("取消", orderService.getById(order.getId()).getStatus());
+    }
+
+    @Test
+    @DisplayName("#762 見積受注の契約ドラフトがある注文は契約化で新規作成せず既存ドラフトを結び付けて再利用する")
+    void contractizationReusesQuotationDraft() {
+        Quotation q = newQuotation("F2ドラフト再利用", new BigDecimal("700000"),
+                new BigDecimal("140.0"), new BigDecimal("180.0"));
+        // 見積受注時に契約ドラフトを生成し、原価だけ編集しておく（再利用で保持されること）。
+        Contract draft = contractService.createDraftFromQuotation(q);
+        jdbcTemplate.update("UPDATE t_contract SET cost_price = 500000 WHERE id = ?", draft.getId());
+
+        SalesOrder order = orderService.createDraftFromQuotation(q.getId());
+        // 注文期間はドラフト既定（翌月1日開始）と違う条件にする。単価・精算は見積と同じ（差分承認なし）。
+        SalesOrderSaveRequest req = new SalesOrderSaveRequest();
+        req.setLegalEntityId(legalEntityId);
+        req.setCustomerId(customerId);
+        req.setOrderDate(LocalDate.now());
+        req.setStartDate(LocalDate.now().plusDays(10));
+        req.setEndDate(LocalDate.now().plusMonths(6));
+        SalesOrderSaveRequest.Line line = new SalesOrderSaveRequest.Line();
+        line.setEngineerId(engineerId);
+        line.setProjectId(projectId);
+        line.setUnitPrice(new BigDecimal("700000"));
+        line.setSettlementMin(new BigDecimal("140.0"));
+        line.setSettlementMax(new BigDecimal("180.0"));
+        req.setLines(List.of(line));
+        orderService.updateFromRequest(order.getId(), req);
+        orderService.changeStatus(order.getId(), "受領確認");
+        orderService.changeStatus(order.getId(), "注文請提出");
+
+        List<Contract> contracts = orderService.createContractDrafts(order.getId());
+
+        assertEquals(1, contracts.size());
+        assertEquals(draft.getId(), contracts.get(0).getId(), "新規契約を作らず既存ドラフトを再利用する");
+        assertNotNull(contracts.get(0).getOrderLineId(), "既存ドラフトが注文明細へ結び付く");
+        assertEquals(LocalDate.now().plusDays(10), contracts.get(0).getStartDate(), "期間は注文条件へ同期する");
+        assertEquals(LocalDate.now().plusMonths(6), contracts.get(0).getEndDate());
+        assertEquals(0, new BigDecimal("700000").compareTo(contracts.get(0).getSellingPrice()));
+        assertEquals(0, new BigDecimal("500000").compareTo(contracts.get(0).getCostPrice()),
+                "ドラフト側で編集した原価は保持する");
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_contract WHERE quotation_id = ? AND deleted_flag = 0",
+                Integer.class, q.getId()), "同じ見積の契約は1件だけ");
+        // 見積一覧の「契約ドラフト生成を申請」ボタン非表示判定（#762）。
+        assertTrue(quotationService.quotationIdsWithContract(List.of(q.getId())).contains(q.getId()));
+    }
+
+    @Test
+    @DisplayName("#762 条件の違う稼動中契約が見積由来である注文は、重複契約を作らず理由を示して契約化を拒否する")
+    void contractizationRejectsNonReusableActiveQuotationContract() {
+        Quotation q = newQuotation("F2再利用不可", new BigDecimal("700000"), null, null);
+        Contract draft = contractService.createDraftFromQuotation(q);
+        // ドラフトが既に稼動中になり、単価も注文（見積単価）と違う状態。
+        jdbcTemplate.update("UPDATE t_contract SET status = '稼動中', selling_price = 650000 WHERE id = ?",
+                draft.getId());
+
+        SalesOrder order = orderService.createDraftFromQuotation(q.getId());
+        orderService.changeStatus(order.getId(), "受領確認");
+        orderService.changeStatus(order.getId(), "注文請提出");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> orderService.createContractDrafts(order.getId()));
+        assertEquals(409, ex.getCode());
+        assertTrue(ex.getMessage().contains("error.contract.quotationDraftNotReusable"), ex.getMessage());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_contract WHERE quotation_id = ? AND deleted_flag = 0",
+                Integer.class, q.getId()), "拒否時に2件目を作らない");
+    }
+
+    @Test
+    @DisplayName("#762 要員が違う明細は見積ドラフトを奪わず新規作成し、ドラフトは未結付のまま残る")
+    void contractizationForOtherEngineerDoesNotStealQuotationDraft() {
+        Quotation q = newQuotation("F2要員違い", new BigDecimal("700000"), null, null);
+        Contract draft = contractService.createDraftFromQuotation(q);
+
+        SalesOrder order = orderService.createDraftFromQuotation(q.getId());
+        // 注文明細の要員だけ差し替える（単価は見積と同じ）。
+        jdbcTemplate.update("UPDATE t_sales_order_line SET engineer_id = ? WHERE order_id = ?",
+                engineerId2, order.getId());
+        orderService.changeStatus(order.getId(), "受領確認");
+        orderService.changeStatus(order.getId(), "注文請提出");
+
+        List<Contract> contracts = orderService.createContractDrafts(order.getId());
+        assertEquals(1, contracts.size());
+        assertNotEquals(draft.getId(), contracts.get(0).getId());
+        assertEquals(engineerId2, contracts.get(0).getEngineerId());
+        assertNull(jdbcTemplate.queryForObject(
+                "SELECT order_line_id FROM t_contract WHERE id = ?", Long.class, draft.getId()),
+                "要員Aのドラフトは結び付けられない");
     }
 
     private SalesOrderSaveRequest orderRequest(long customer, Long quotationId) {

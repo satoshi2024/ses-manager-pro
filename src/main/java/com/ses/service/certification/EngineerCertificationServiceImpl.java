@@ -33,6 +33,8 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
     private final CertificationEvidenceValidator evidenceValidator;
     private final java.time.Clock clock;
     private final CertificationContinuityGroupMapper continuityGroupMapper;
+    /** 確認（verify）時に証憑文書を確定し保存期限を固定する正規経路（#759）。互換constructorではnull。 */
+    private final com.ses.service.DocumentService documentService;
 
     /**
      * 資格番号（CERTIFICATION_PII）入力の子スイッチ判定に使う。既存のconstructorを保つためfield injectionにする。
@@ -48,7 +50,7 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
                                             EngineerMapper engineerMapper,
                                             CertificationNumberCryptoService cryptoService) {
         this(engineerCertificationMapper, certificationMapper, engineerMapper, cryptoService, null, null,
-                java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo")), null);
+                java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo")), null, null);
     }
 
     public EngineerCertificationServiceImpl(EngineerCertificationMapper engineerCertificationMapper,
@@ -59,7 +61,19 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
                                             CertificationEvidenceValidator evidenceValidator,
                                             java.time.Clock clock) {
         this(engineerCertificationMapper, certificationMapper, engineerMapper, cryptoService, eventMapper,
-                evidenceValidator, clock, null);
+                evidenceValidator, clock, null, null);
+    }
+
+    public EngineerCertificationServiceImpl(EngineerCertificationMapper engineerCertificationMapper,
+                                            CertificationMapper certificationMapper,
+                                            EngineerMapper engineerMapper,
+                                            CertificationNumberCryptoService cryptoService,
+                                            CertificationEventMapper eventMapper,
+                                            CertificationEvidenceValidator evidenceValidator,
+                                            java.time.Clock clock,
+                                            CertificationContinuityGroupMapper continuityGroupMapper) {
+        this(engineerCertificationMapper, certificationMapper, engineerMapper, cryptoService, eventMapper,
+                evidenceValidator, clock, continuityGroupMapper, null);
     }
 
     @Autowired
@@ -70,7 +84,8 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
                                             CertificationEventMapper eventMapper,
                                             CertificationEvidenceValidator evidenceValidator,
                                             java.time.Clock clock,
-                                            CertificationContinuityGroupMapper continuityGroupMapper) {
+                                            CertificationContinuityGroupMapper continuityGroupMapper,
+                                            com.ses.service.DocumentService documentService) {
         this.engineerCertificationMapper = engineerCertificationMapper;
         this.certificationMapper = certificationMapper;
         this.engineerMapper = engineerMapper;
@@ -79,6 +94,7 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
         this.evidenceValidator = evidenceValidator;
         this.clock = clock;
         this.continuityGroupMapper = continuityGroupMapper;
+        this.documentService = documentService;
     }
 
     @Override
@@ -203,6 +219,13 @@ public class EngineerCertificationServiceImpl implements EngineerCertificationSe
             throw BusinessException.of(400, "certification.evidence.versionRequired");
         }
         evidenceValidator.validate(recordId, evidenceDocumentId, evidenceDocumentVersionId, evidenceHash);
+        // #759: 承認した証憑文書を同じtransactionで確定し、種別（CERTIFICATION_EVIDENCE）の
+        // 保存年数（V225で5年）から retention_until を固定する。確定できない証憑（取消・処分済み等）では
+        // 資格もACTIVEにしない。手動確定済みの証憑は confirmIfDraft が冪等に扱う。
+        if (documentService == null) {
+            throw BusinessException.of(503, "certification.evidence.confirmUnavailable");
+        }
+        documentService.confirmIfDraft(evidenceDocumentId);
         Integer revision = nextRevision(record);
         update(record, CertificationRecordStates.ACTIVE, 1, record.getContinuityGroupId(),
                 record.getAcquiredOn(), record.getExpiresOn(), record.getExpiryRuleVersion(), revision, actorUserId);
