@@ -2,8 +2,14 @@
 (() => {
     const month = document.getElementById('managementMonth');
     if (!month) return;
+    // 承認詳細からの遷移（#746）: month は対象月、engineerId は対象要員の行の強調。
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramMonth = urlParams.get('month');
+    const highlightEngineerId = urlParams.get('engineerId');
     const now = new Date();
-    month.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    month.value = paramMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(paramMonth)
+        ? paramMonth
+        : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     let managementCurrent = 1;
     const managementSize = 50;
     document.getElementById('managementReload').addEventListener('click', () => { managementCurrent = 1; load(); });
@@ -51,8 +57,11 @@
                 if (canReopen && row.status === '締め済') actions += action(`/api/work-records/attendance/${id}/reopen?month=${m}`, 'attendance.reopen', '再オープン', 'btn-outline-secondary', true);
                 const mins = Number(row.workedMinutes || 0);
                 const hoursDisplay = `${mins.toLocaleString()}${esc(SES.i18n.t('attendance.minutesUnit', '分'))} <span class="text-muted small">(${(mins / 60).toFixed(1)}h)</span>`;
-                return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
+                const highlighted = highlightEngineerId && String(row.engineerId) === highlightEngineerId;
+                return `<tr data-engineer-id="${esc(row.engineerId)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
             }).join('');
+            const highlightedRow = document.querySelector('#attendanceManagementBody tr.table-warning');
+            if (highlightedRow) highlightedRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
             document.querySelectorAll('[data-attendance-action]').forEach(button => button.addEventListener('click', () => run(button)));
             document.querySelectorAll('[data-attendance-detail]').forEach(button => button.addEventListener('click', () => openDailyDetail(button)));
             const start = total === 0 ? 0 : (current - 1) * size + 1;

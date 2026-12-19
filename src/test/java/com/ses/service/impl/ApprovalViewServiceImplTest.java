@@ -156,6 +156,92 @@ class ApprovalViewServiceImplTest {
         assertThat(service.detail(1L, 20L, "マネージャー", authentication).canApprove()).isTrue();
     }
 
+    @Test
+    void targetUrlは遷移先画面が実際に読むパラメータを使う() throws Exception {
+        // #746: 以前は一律 ?id= で見積・契約などが開かず、注文はリンク自体が無かった。
+        java.util.Map<String, String> expected = new java.util.LinkedHashMap<>();
+        expected.put("QUOTATION", "/quotation?openId=42");
+        expected.put("SALES_ORDER", "/sales-order?openId=42");
+        expected.put("CONTRACT", "/contract/detail/42");
+        expected.put("INVOICE", "/invoice?openId=42");
+        expected.put("BP_PAYMENT", "/invoice?tab=bp-payment&bpPaymentId=42");
+        expected.put("CHANGE_REQUEST", "/engineer-change-requests?openId=42");
+        expected.put("EXPENSE_REQUEST", "/expenses?openId=42");
+        expected.put("ACCEPTANCE", "/acceptance?workMonth=2026-11&acceptanceId=42");
+        expected.put("LEAVE_REQUEST", "/leave?month=2026-12&leaveId=42");
+        expected.put("ATTENDANCE_MONTH", "/work-record/attendance?month=2026-11&engineerId=7");
+        expected.put("ALLOCATION_PLAN", "/engineer/detail?id=7");
+        expected.put("LIFECYCLE_TASK", "/lifecycle/9");
+        expected.put("BP_BANK_ACCOUNT", "/bp-company/5?bankAccountId=42");
+        String payload = "{\"workMonth\":\"2026-11\",\"startDate\":\"2026-12-24\","
+                + "\"engineerId\":7,\"caseId\":9,\"bpCompanyId\":5}";
+        for (var entry : expected.entrySet()) {
+            when(requestMapper.selectByIdAndTenant(1L, "default"))
+                    .thenReturn(targetRequest(entry.getKey(), 42L, payload));
+            assertThat(service.detail(1L, 10L, "営業", authentication).targetUrl())
+                    .as(entry.getKey()).isEqualTo(entry.getValue());
+        }
+
+        // 月次締めは対象行が無く targetId が null でも導線を出す。
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(targetRequest("MONTHLY_CLOSING", null, "{\"month\":\"2026-11\"}"));
+        assertThat(service.detail(1L, 10L, "営業", authentication).targetUrl())
+                .isEqualTo("/monthly-closing");
+    }
+
+    @Test
+    void targetUrlはpayloadの不正な値をURLへ入れない() throws Exception {
+        // payloadは汎用申請API経由では申請者が書けるため、形式が合わない値は使わない。
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(targetRequest("ACCEPTANCE", 42L, "{\"workMonth\":\"2026-11&acceptanceId=1\"}"));
+        assertThat(service.detail(1L, 10L, "営業", authentication).targetUrl())
+                .isEqualTo("/acceptance?acceptanceId=42");
+
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(targetRequest("ALLOCATION_PLAN", 42L, "{\"engineerId\":\"7 OR 1=1\"}"));
+        assertThat(service.detail(1L, 10L, "営業", authentication).targetUrl()).isNull();
+
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(targetRequest("UNKNOWN_TYPE", 42L, "{}"));
+        assertThat(service.detail(1L, 10L, "営業", authentication).targetUrl()).isNull();
+    }
+
+    @Test
+    void targetUrlのパラメータを遷移先画面JSが読む() throws Exception {
+        // #746 の再発防止: URL側だけ・JS側だけが変わると再び「開かないリンク」になる。
+        java.nio.file.Path js = java.nio.file.Path.of("src/main/resources/static/js/modules");
+        assertThat(java.nio.file.Files.readString(js.resolve("quotation.js"))).contains("get('openId')");
+        assertThat(java.nio.file.Files.readString(js.resolve("sales-order.js"))).contains("get('openId')");
+        assertThat(java.nio.file.Files.readString(js.resolve("invoice.js")))
+                .contains("get('openId')", "get('bpPaymentId')");
+        assertThat(java.nio.file.Files.readString(js.resolve("expense-management.js")))
+                .contains("get('openId')", "openExpenseDetail(openId)");
+        assertThat(java.nio.file.Files.readString(js.resolve("engineer-change-requests.js")))
+                .contains("get('openId')", "loadDetail(openId)");
+        assertThat(java.nio.file.Files.readString(js.resolve("acceptance.js")))
+                .contains("get('acceptanceId')", "get('workMonth')");
+        assertThat(java.nio.file.Files.readString(js.resolve("leave-management.js")))
+                .contains("get('month')", "get('leaveId')");
+        assertThat(java.nio.file.Files.readString(js.resolve("attendance-management.js")))
+                .contains("get('month')", "get('engineerId')");
+        assertThat(java.nio.file.Files.readString(js.resolve("bp-company.js")))
+                .contains("get('bankAccountId')");
+        assertThat(java.nio.file.Files.readString(js.resolve("engineer-detail.js"))).contains("get('id')");
+    }
+
+    private ApprovalRequest targetRequest(String targetType, Long targetId, String payloadJson)
+            throws Exception {
+        String route = objectMapper.writeValueAsString(new RouteSnapshot(1L, 1, 1L,
+                List.of(new RouteStepGroup(1, null, List.of(20L)))));
+        ApprovalRequest result = ApprovalRequest.builder().requestNo("AR-1").requestType("test.request")
+                .targetType(targetType).targetId(targetId).targetVersion(1L).applicantId(10L)
+                .organizationId(1L).payloadJson(payloadJson).diffJson("{}").routeSnapshotJson(route)
+                .status("in_review").currentStep(1).requestedAt(LocalDateTime.now()).version(0)
+                .tenantId("default").build();
+        result.setId(1L);
+        return result;
+    }
+
     private ApprovalRequest requestWithSlot(String approverType, Long applicantId, Long approverId)
             throws Exception {
         String route = objectMapper.writeValueAsString(new RouteSnapshot(1L, 1, null,

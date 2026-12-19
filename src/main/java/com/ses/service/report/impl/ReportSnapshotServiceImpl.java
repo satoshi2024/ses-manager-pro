@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.audit.ActorAttribution;
 import com.ses.common.audit.ExecutionActorContext;
@@ -558,7 +560,8 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
                 JsonNode source = sourceCache.computeIfAbsent("utilization",
                         ignored -> objectMapper.valueToTree(utilizationForecastService.getForecast(target, 1)));
                 JsonNode value = ReportSectionKey.UTILIZATION.equals(sectionKey)
-                        ? source.path("monthlyForecasts") : source.path("monthlyForecasts");
+                        ? source.path("monthlyForecasts")
+                        : benchForecastValue(source.path("monthlyForecasts"));
                 yield new SectionValue(source, value, "予測",
                         UtilizationForecastService.class.getSimpleName(), UtilizationForecastDto.class.getName());
             }
@@ -590,6 +593,28 @@ public class ReportSnapshotServiceImpl implements ReportSnapshotService {
             }
             default -> throw BusinessException.of(400, "error.managementReport.sectionNotAccepted");
         };
+    }
+
+    /**
+     * 速報の待機者（bench）は、確定側と同じく月表示と待機人数・在籍人数だけに絞る（#748）。
+     * 利用率（utilization）と同じ月次予測をそのまま出すと、稼働人数・稼働率まで重複する。
+     * 元の予測ノードは書き換えず、sourceHash 用の source は呼び出し側でそのまま保持する。
+     */
+    private JsonNode benchForecastValue(JsonNode monthlyForecasts) {
+        ArrayNode bench = objectMapper.createArrayNode();
+        if (monthlyForecasts == null || !monthlyForecasts.isArray()) {
+            return bench;
+        }
+        for (JsonNode month : monthlyForecasts) {
+            ObjectNode row = bench.addObject();
+            for (String field : List.of("month", "yearMonth", "benchCount", "totalCount")) {
+                JsonNode fieldValue = month.path(field);
+                if (!fieldValue.isMissingNode()) {
+                    row.set(field, fieldValue);
+                }
+            }
+        }
+        return bench;
     }
 
     /** Dashboard KPIと同一のUtilizationCalcService集計基準で実績稼働/Benchを取得する。 */

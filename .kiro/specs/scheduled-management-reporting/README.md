@@ -53,3 +53,4 @@ NF-10/DG-10 は2026-08-28に承認済みである。月次reportの対象は売�
 - `NF10` が ON で scheduler が OFF の起動では、起動時に WARN `NF10_SCHEDULER_DISABLED` が 1 行出る（起動は止めない）。
 - scheduler を有効にすると NF10 以外の定期の処理（backup の静止・文書の保存期限・履歴書の清掃・外部アカウントの失効など）も一緒に動く。`APP_SCHEDULING_ENABLED` は NF10 だけのスイッチではない。
 - 未決の運用の値（alert の閾値・通知先、`RETRY_EXHAUSTED_DISABLED` の連絡先、NTP の許容時刻差、tenant timezone を変える時の手順等）は `scheduler-claim-fence-plan.md` §16 に整理した。既定の値で動くものは既定で動き、決めないと scheduler が動かないものは無い（alert が無い間、失敗は log と metric でだけ見える）。
+- 受信者と閲覧の範囲（#749 で再確認）: 全社（COMPANY）scopeの定期実行・生成結果は管理者だけが受信・閲覧できる。受信者にマネージャーを入れても受信者確認で `DENY` / `RECIPIENT_SCOPE_MISMATCH` になり、通知も届かず、run一覧にも出ず、詳細・出力は403になる（design.md §3.2）。マネージャーへ配る場合は、マネージャー自身の組織scopeで定期実行を作り、管理者が有効化する。同一schedule・対象月・版・scopeの定期実行は1つの論理runへ収束するため、cronを短い間隔にしても生成結果・配布は増えず、`last_run_at` / `next_run_at` だけが進む（scheduler-claim-fence-plan.md §14.4）。結合テストの期待もこの前提で書く。

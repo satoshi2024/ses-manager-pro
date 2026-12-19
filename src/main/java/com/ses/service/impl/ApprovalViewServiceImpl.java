@@ -120,7 +120,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         return new ApprovalRequestView(request.getId(), request.getRequestNo(), request.getRequestType(),
                 request.getTargetType(), request.getTargetId(), request.getTargetVersion(), request.getApplicantId(),
                 request.getOrganizationId(), request.getAmountSnapshot(), request.getStatus(), request.getCurrentStep(),
-                request.getRequestedAt(), request.getFinalizedAt(), targetUrl(request.getTargetType(), request.getTargetId()),
+                request.getRequestedAt(), request.getFinalizedAt(),
+                targetUrl(request.getTargetType(), request.getTargetId(), payload),
                 diffItems(request, payload, authentication), actions,
                 maskMap(payload, authentication), approver && "in_review".equals(request.getStatus()),
                 approver && "in_review".equals(request.getStatus()), approver && "in_review".equals(request.getStatus()),
@@ -144,7 +145,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         Map<String, Object> payload = readMap(r.getPayloadJson());
         return new ApprovalRequestListItem(r.getId(), r.getRequestNo(), r.getRequestType(), r.getTargetType(),
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
-                r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId()),
+                r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId(), payload),
                 requestTypeLabel(r, payload), targetLabel(r, payload));
     }
 
@@ -522,19 +523,93 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 || normalized.contains("bank") || normalized.contains("account");
     }
 
-    private String targetUrl(String type, Long id) {
-        if (id == null || type == null) return null;
+    /**
+     * 承認対象への導線（#746）。遷移先画面が実際に読むパラメータだけを使う。
+     * 以前は一律 {@code ?id=} で、見積（{@code openId} のみ読む）・契約一覧など
+     * 対象が開かない画面が大半だった。注文（SALES_ORDER）は分岐自体が無かった。
+     *
+     * <p>対象行の特定に月・親IDが要る種別は申請時payloadの値を使う。payloadは
+     * 汎用申請API経由では申請者が自由に書けるため、数値・年月・日付の形式を
+     * 検証できた値だけをURLへ入れる（形式が合わなければその部分を付けない）。
+     */
+    private String targetUrl(String type, Long id, Map<String, Object> payload) {
+        if (type == null) return null;
+        // 月次締めは対象行を持たず targetId が null のため、id の有無より先に判定する。
+        if ("MONTHLY_CLOSING".equalsIgnoreCase(type)) return "/monthly-closing";
+        if (id == null) return null;
         return switch (type.toUpperCase()) {
-            case "QUOTATION" -> "/quotation?id=" + id;
-            case "CONTRACT" -> "/contract/list?id=" + id;
-            case "INVOICE" -> "/invoice?id=" + id;
-            case "BP_PAYMENT" -> "/bp-company/list?id=" + id;
-            case "MONTHLY_CLOSING" -> "/monthly-closing";
-            // S14 engineer-self-service-portal-v2（T089/T091）
-            case "CHANGE_REQUEST" -> "/engineer-change-requests?id=" + id;
-            case "EXPENSE_REQUEST" -> "/expenses?id=" + id;
+            // quotation.js / sales-order.js が読むのは openId（契約・文書台帳からの導線と同じ）。
+            case "QUOTATION" -> "/quotation?openId=" + id;
+            case "SALES_ORDER" -> "/sales-order?openId=" + id;
+            // 契約は一覧のパラメータではなく詳細ページへ直接行く。
+            case "CONTRACT" -> "/contract/detail/" + id;
+            // invoice.js の invoiceId は督促モーダルを開くため使わない（#652）。openId は対象行の強調。
+            case "INVOICE" -> "/invoice?openId=" + id;
+            // BP支払は請求画面のBP支払タブにある（BP会社一覧ではない）。
+            case "BP_PAYMENT" -> "/invoice?tab=bp-payment&bpPaymentId=" + id;
+            // S14 engineer-self-service-portal-v2（T089/T091）。各画面JSが openId で詳細を開く。
+            case "CHANGE_REQUEST" -> "/engineer-change-requests?openId=" + id;
+            case "EXPENSE_REQUEST" -> "/expenses?openId=" + id;
+            // 検収一覧は対象月で絞るため、payloadの workMonth が無いと別月の対象は出ない。
+            case "ACCEPTANCE" -> {
+                String workMonth = payloadMonth(payload, "workMonth");
+                yield workMonth == null
+                        ? "/acceptance?acceptanceId=" + id
+                        : "/acceptance?workMonth=" + workMonth + "&acceptanceId=" + id;
+            }
+            // 休暇管理は開始日の月で絞る。leaveId は対象行の強調用。
+            case "LEAVE_REQUEST" -> {
+                String month = payloadDateMonth(payload, "startDate");
+                yield month == null
+                        ? "/leave?leaveId=" + id
+                        : "/leave?month=" + month + "&leaveId=" + id;
+            }
+            // 雇用勤怠管理は月×要員の行が対象。payloadの engineerId / workMonth でその行を指す。
+            case "ATTENDANCE_MONTH" -> {
+                String month = payloadMonth(payload, "workMonth");
+                String engineerId = payloadId(payload, "engineerId");
+                if (month == null) yield "/work-record/attendance";
+                yield "/work-record/attendance?month=" + month
+                        + (engineerId == null ? "" : "&engineerId=" + engineerId);
+            }
+            // 配賦計画の編集・確認は要員詳細の配賦欄にある。
+            case "ALLOCATION_PLAN" -> {
+                String engineerId = payloadId(payload, "engineerId");
+                yield engineerId == null ? null : "/engineer/detail?id=" + engineerId;
+            }
+            // ライフサイクルは案件詳細の中にタスク一覧がある。payloadの caseId が案件。
+            case "LIFECYCLE_TASK" -> {
+                String caseId = payloadId(payload, "caseId");
+                yield caseId == null ? "/lifecycle" : "/lifecycle/" + caseId;
+            }
+            // BP口座はBP会社詳細の口座一覧にある。payloadの bpCompanyId が親会社。
+            case "BP_BANK_ACCOUNT" -> {
+                String bpCompanyId = payloadId(payload, "bpCompanyId");
+                yield bpCompanyId == null
+                        ? "/bp-company/list"
+                        : "/bp-company/" + bpCompanyId + "?bankAccountId=" + id;
+            }
             default -> null;
         };
+    }
+
+    /** payloadのID値。数字だけのときだけURLへ使える形で返す。 */
+    private String payloadId(Map<String, Object> payload, String key) {
+        String value = ApprovalPayloads.displayText(payload, key);
+        return value.matches("\\d+") ? value : null;
+    }
+
+    /** payloadの年月（yyyy-MM）値。形式が合うときだけ返す。 */
+    private String payloadMonth(Map<String, Object> payload, String key) {
+        String value = ApprovalPayloads.displayText(payload, key);
+        return value.matches("\\d{4}-(0[1-9]|1[0-2])") ? value : null;
+    }
+
+    /** payloadの日付（yyyy-MM-dd）値から年月部分だけを返す。 */
+    private String payloadDateMonth(Map<String, Object> payload, String key) {
+        String value = ApprovalPayloads.displayText(payload, key);
+        return value.matches("\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])")
+                ? value.substring(0, 7) : null;
     }
 
     private String text(Map<?, ?> map, String key, String fallback) {

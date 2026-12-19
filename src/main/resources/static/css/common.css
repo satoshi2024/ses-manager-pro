@@ -1038,7 +1038,11 @@ a:hover {
     position: fixed;
     right: 1rem;
     bottom: 1rem;
-    z-index: 1040;
+    /* #745: サイドバー(1030)より下に置く。スマホでドロワーを開いたとき、
+       未送信下書きのパネルが下端の「ログアウト」を覆って押せなくなるため。
+       backdrop(1025)・ヘッダー(1020)よりは上なので、ドロワーを閉じれば
+       下書き警告はそのまま見えて操作できる。 */
+    z-index: 1029;
     width: min(30rem, calc(100vw - 2rem));
     max-height: min(24rem, calc(100vh - 2rem));
     overflow: auto;
