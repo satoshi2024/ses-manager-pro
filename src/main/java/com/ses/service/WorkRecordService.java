@@ -36,6 +36,8 @@ public interface WorkRecordService extends IService<WorkRecord> {
     void assertAllowed(Long workRecordId);
     /** 入力中/差戻し→提出済（承認者へ通知）。 */
     void submit(Long workRecordId);
+    /** ログイン紐付けの無い要員の代理提出（#733。管理者・営業・マネージャー用）。 */
+    void submitOnBehalf(Long workRecordId);
     void submitByMonth(Long contractId, String workMonth);
     /** 提出済→確定（confirmMonth と同じBP生成後続処理を単契約分）。 */
     void approve(Long workRecordId);

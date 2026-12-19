@@ -104,12 +104,15 @@ class OvertimeComplianceWiringTest {
         assertEquals(List.of(OvertimeRule.RULE1_MONTH_NORMAL),
                 findings.stream().map(OvertimeComplianceFinding::rule).toList());
         assertFollowup("RULE1_MONTH_NORMAL");
-        // @Async通知の完了を待つ（taskExecutor）
+        // @Async通知の完了を待つ（taskExecutor）。#751: 本文は文言key形式で、
+        // 内部コードや actual=/limit= を含まない（本文そのものを一致条件にする）
         verify(notificationService, timeout(5000).atLeastOnce()).publishToUser(
                 ArgumentMatchers.anyLong(),
                 ArgumentMatchers.eq("OVERTIME_COMPLIANCE"),
-                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any(),
-                ArgumentMatchers.any(), ArgumentMatchers.any());
+                ArgumentMatchers.any(),
+                ArgumentMatchers.eq("[\"notification.msg.OVERTIME_COMPLIANCE.RULE1_MONTH_NORMAL\", \""
+                        + (MONTH_LIMIT + 1) + "\", \"" + MONTH_LIMIT + "\"]"),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
     }
 
     @Test
@@ -159,6 +162,13 @@ class OvertimeComplianceWiringTest {
         assertEquals(1, findings.size());
         assertEquals(OvertimeRule.AGREEMENT_MISSING, findings.get(0).rule());
         assertFollowup("AGREEMENT_MISSING");
+        // #751: 判定不能の通知本文も文言key形式で、内部コードを含まない
+        verify(notificationService, timeout(5000).atLeastOnce()).publishToUser(
+                ArgumentMatchers.anyLong(),
+                ArgumentMatchers.eq("OVERTIME_COMPLIANCE"),
+                ArgumentMatchers.any(),
+                ArgumentMatchers.eq("[\"notification.msg.OVERTIME_COMPLIANCE.AGREEMENT_MISSING\"]"),
+                ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
     }
 
     @Test

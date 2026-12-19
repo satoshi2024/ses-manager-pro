@@ -73,7 +73,8 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     /** {@link #isAllowed} と {@link #isAllowedForActor} の共通判定。利用者IDは従来どおりDB判定の例外処理の内側で解決する。 */
     private boolean evaluate(String role, java.util.function.Supplier<Long> userIdResolver, String actionKey) {
         boolean privacyAction = isPrivacyAction(actionKey);
-        if ("one-on-one.confidential".equals(actionKey)) {
+        boolean confidentialAction = "one-on-one.confidential".equals(actionKey);
+        if (confidentialAction) {
             if (ROLE_HR.equals(role)) {
                 return true;
             }
@@ -120,9 +121,12 @@ public class AuthorizationServiceImpl implements AuthorizationService {
                     if (matches(enabledGroupIds, candidates, 1)) {
                         return false;
                     }
-                    // privacy の許可候補からは全体baseline '*' を外す（多重防御）。'*' を複製した group が
-                    // privacy.* の deny を欠いても privacy は開かない。許可根拠は privacy-admin の明示 'privacy.*' だけになる。
-                    return matches(enabledGroupIds, privacyAction ? privacyAllowCandidates(actionKey) : candidates, 0);
+                    // privacy と one-on-one.confidential の許可候補からは全体baseline '*' を外す（多重防御）。
+                    // '*' を複製した group が deny を欠いても開かない。privacy の許可根拠は privacy-admin の
+                    // 明示 'privacy.*' だけ、confidential の許可根拠は明示割当の 'one-on-one.confidential' だけ
+                    // になる（#750。role-admin の '*' だけの一般管理者は機密メモを読めない）。
+                    return matches(enabledGroupIds,
+                            privacyAction || confidentialAction ? explicitAllowCandidates(actionKey) : candidates, 0);
                 }
             }
             return legacyRoleAllows(role, actionKey);
@@ -194,11 +198,20 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         return candidates;
     }
 
-    /** privacy の許可候補（action本体と resource wildcard だけ。全体baseline '*' は含めない）。 */
-    private static Set<String> privacyAllowCandidates(String actionKey) {
+    /**
+     * 明示割当だけを許可根拠にする action の許可候補（全体baseline '*' は含めない）。
+     *
+     * <p>privacy は action 本体と resource wildcard（{@code privacy.*}。privacy-admin だけが持つ）。
+     * {@code one-on-one.confidential} は action 本体だけとし、{@code one-on-one.*} は数えない
+     * （営業・HR・マネージャーの既定 group に seed 済みのため、resource wildcard を数えると
+     * その group を併せ持つ管理者へ機密メモが開いてしまう。HR は role で許可済み）。</p>
+     */
+    private static Set<String> explicitAllowCandidates(String actionKey) {
         Set<String> candidates = new java.util.LinkedHashSet<>();
         candidates.add(actionKey);
-        candidates.add(PRIVACY_WILDCARD);
+        if (isPrivacyAction(actionKey)) {
+            candidates.add(PRIVACY_WILDCARD);
+        }
         return candidates;
     }
 

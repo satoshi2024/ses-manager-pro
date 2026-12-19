@@ -16,7 +16,7 @@
         <div class="card-body">
             <form id="searchForm" class="row g-2 mb-3 align-items-end" onsubmit="event.preventDefault();">
                 <div class="col-md-4">
-                    <input type="text" id="quotationKeyword" name="keyword" class="form-control" placeholder="件名・見積番号">
+                    <input type="text" id="quotationKeyword" name="keyword" class="form-control" th:placeholder="#{quotation.search.placeholder}" placeholder="件名・見積番号">
                 </div>
                 <div class="col-md-3">
                     <select id="quotationStatusFilter" name="status" class="form-select">

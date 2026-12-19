@@ -2,8 +2,14 @@
 (() => {
     const month = document.getElementById('leaveMonth');
     if (!month) return;
+    // 承認詳細からの遷移（#746）: month は対象の開始月、leaveId は対象行の強調。
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramMonth = urlParams.get('month');
+    const highlightLeaveId = urlParams.get('leaveId');
     const now = new Date();
-    month.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    month.value = paramMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(paramMonth)
+        ? paramMonth
+        : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     month.addEventListener('change', load);
     document.getElementById('leaveBalanceLoad').addEventListener('click', loadBalance);
     loadEngineerOptions();
@@ -143,8 +149,11 @@
         document.getElementById('leaveManagementBody').innerHTML = rows.map(row => {
             const mins = Number(row.requestedMinutes != null ? row.requestedMinutes : 0);
             const minsText = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${formatWithUnit(mins.toLocaleString(), t('leave.minutesUnit', '分'))})</span>`;
-            return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(leaveTypeLabel(row.leaveType))}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(displayStatus(row))}</td><td class="text-nowrap">${esc(approvalStatusLabel(row.approvalStatus))}</td></tr>`;
+            const highlighted = highlightLeaveId && String(row.id) === highlightLeaveId;
+            return `<tr data-leave-id="${esc(row.id)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(leaveTypeLabel(row.leaveType))}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(displayStatus(row))}</td><td class="text-nowrap">${esc(approvalStatusLabel(row.approvalStatus))}</td></tr>`;
         }).join('');
+        const highlightedRow = document.querySelector('#leaveManagementBody tr.table-warning');
+        if (highlightedRow) highlightedRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
 
     function read(response) {

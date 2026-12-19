@@ -41,6 +41,7 @@ class EngineerCertificationLifecycleServiceTest {
     @Mock private CertificationEventMapper eventMapper;
     @Mock private CertificationEvidenceValidator evidenceValidator;
     @Mock private CertificationContinuityGroupMapper continuityGroupMapper;
+    @Mock private com.ses.service.DocumentService documentService;
 
     private EngineerCertificationService service;
     private final Clock clock = Clock.fixed(Instant.parse("2026-08-28T00:00:00Z"), ZoneId.of("Asia/Tokyo"));
@@ -51,6 +52,7 @@ class EngineerCertificationLifecycleServiceTest {
         service = new EngineerCertificationServiceImpl(recordMapper, certificationMapper, engineerMapper,
                 cryptoService, eventMapper, evidenceValidator, clock);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "continuityGroupMapper", continuityGroupMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "documentService", documentService);
     }
 
     @AfterEach
@@ -73,6 +75,8 @@ class EngineerCertificationLifecycleServiceTest {
         assertEquals(CertificationRecordStates.ACTIVE, verified.getRecordState());
         assertEquals(1, verified.getCurrentFlag());
         verify(evidenceValidator).validate(1L, 10L, 100L, "abc123");
+        // #759: 承認と同時に証憑文書を確定する（保存期限の固定はDocumentService側）
+        verify(documentService).confirmIfDraft(10L);
 
         EngineerCertification corrected = service.correct(1L, 1, LocalDate.of(2026, 1, 2),
                 LocalDate.of(2026, 12, 31), 7L, "日付の訂正");
@@ -89,6 +93,21 @@ class EngineerCertificationLifecycleServiceTest {
         assertThrows(com.ses.common.exception.BusinessException.class,
                 () -> service.verify(1L, 0, 7L, null, null, null));
         verify(evidenceValidator, never()).validate(anyLong(), any(), any(), any());
+        verify(recordMapper, never()).updateLifecycleCas(anyLong(), eq("default"), anyInt(), any(), any(), any(), any(), any(), any(), any(), anyLong());
+    }
+
+    @Test
+    void verifyは証憑文書を確定できなければACTIVEにしない() {
+        EngineerCertification record = activeRecord();
+        record.setRecordState(CertificationRecordStates.SUBMITTED);
+        record.setCurrentFlag(0);
+        record.setCurrentHolderKey(null);
+        when(recordMapper.selectByTenantIdForUpdate("default", 1L)).thenReturn(record);
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(400, "error.document.notDraft"))
+                .when(documentService).confirmIfDraft(10L);
+
+        assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> service.verify(1L, 0, 7L, 10L, 100L, "abc123"));
         verify(recordMapper, never()).updateLifecycleCas(anyLong(), eq("default"), anyInt(), any(), any(), any(), any(), any(), any(), any(), anyLong());
     }
 

@@ -25,6 +25,7 @@ class DashboardScopeKeyGeneratorTest {
 
     @AfterEach
     void clearContext() {
+        org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
         SecurityContextHolder.clearContext();
     }
 
@@ -224,6 +225,27 @@ class DashboardScopeKeyGeneratorTest {
         when(authorization.isAllowed(org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.eq("contract.cost.view"))).thenReturn(true);
         assertThat(keyGen.generate(this, method, new Object[]{2026})).isNotEqualTo(hrWithoutCost);
+    }
+
+    /** #756: 月ラベルが表示言語で変わるため、同一利用者でも locale が違えばキーを分けること。 */
+    @Test
+    void sameUser_keyChangesWithLocale() throws Exception {
+        DataScopeService dataScope = mock(DataScopeService.class);
+        when(dataScope.isScoped()).thenReturn(false);
+        OrganizationScopeService orgScope = mock(OrganizationScopeService.class);
+        when(orgScope.hasFullAccess()).thenReturn(true);
+        KeyGenerator keyGen = buildKeyGenerator(dataScope, orgScope);
+        Method method = DashboardScopeKeyGeneratorTest.class.getDeclaredMethod("dummyMethod");
+        setAuth(1L, "管理者");
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+        Object jaKey = keyGen.generate(this, method, new Object[]{2026});
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+        Object enKey = keyGen.generate(this, method, new Object[]{2026});
+
+        assertThat(enKey).isNotEqualTo(jaKey);
+        assertThat(jaKey.toString()).contains(":Lja:");
+        assertThat(enKey.toString()).contains(":Len:");
     }
 
     private void setAuth(Long userId, String role) {

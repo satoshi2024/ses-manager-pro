@@ -151,6 +151,62 @@ class ApprovalEngineSelfReviewTest {
     }
 
     @Test
+    void 別組織のROLE型マネージャーは承認も却下も差戻しもできない() {
+        // #743: snapshotにROLE slotが残る審査中申請でも組織範囲を掛ける。
+        steps = List.of(new RouteStepGroup(1, null, List.of(20L),
+                List.of(new com.ses.service.approval.RouteSlot(0, "ROLE", List.of(20L), 1))));
+        com.ses.service.security.OrganizationScopeService scope =
+                mock(com.ses.service.security.OrganizationScopeService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "organizationScopeService", scope);
+        when(scope.hasFullAccess()).thenReturn(false);
+        when(scope.allowedOrganizationIds(any())).thenReturn(Set.of(99L));
+        when(scope.isAllowedUser(any(), any())).thenReturn(false);
+
+        ApprovalRequest request = request("quotation.submit", "QUOTATION", 42L,
+                Map.of("status", "提出済"), "key-role-scope");
+        assertThatThrownBy(() -> service.approve(request.getId(), 20L, "承認"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThatThrownBy(() -> service.reject(request.getId(), 20L, "却下"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThatThrownBy(() -> service.returnForRevision(request.getId(), 20L, "差戻し"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThat(actions).isEmpty();
+
+        // 自組織のマネージャーは従来どおり承認できる。
+        when(scope.isAllowedUser(any(), any())).thenReturn(true);
+        assertThat(service.approve(request.getId(), 20L, "承認")).isEqualTo("approved");
+    }
+
+    @Test
+    void 経費と休暇の却下差戻しは理由入りの本人向け通知を発行する() {
+        // #734: approval menuを持たない要員向けに myExpenses / myLeave へ紐付けて出す。
+        ApprovalRequest expense = request("expense.request", "EXPENSE_REQUEST", 51L,
+                Map.of(), "key-expense-reject");
+        service.reject(expense.getId(), 20L, "経路を記入してください");
+        assertThat(notificationTargets).contains("10:EXPENSE_REJECTED");
+        verify(notificationService).publishToUser(
+                org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.eq("EXPENSE_REJECTED"),
+                any(), org.mockito.ArgumentMatchers.contains("経路を記入してください"),
+                org.mockito.ArgumentMatchers.eq("/my/expenses"), any(),
+                org.mockito.ArgumentMatchers.eq("myExpenses"));
+
+        ApprovalRequest leave = request("leave.request", "LEAVE_REQUEST", 52L,
+                Map.of(), "key-leave-return");
+        service.returnForRevision(leave.getId(), 20L, "日程を確認してください");
+        assertThat(notificationTargets).contains("10:LEAVE_RETURNED");
+        verify(notificationService).publishToUser(
+                org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.eq("LEAVE_RETURNED"),
+                any(), org.mockito.ArgumentMatchers.contains("日程を確認してください"),
+                org.mockito.ArgumentMatchers.eq("/my/leave"), any(),
+                org.mockito.ArgumentMatchers.eq("myLeave"));
+    }
+
+    @Test
     void 競合後の新規申請があると旧申請を再申請できない() {
         ApprovalRequest first = request("quotation.submit", "QUOTATION", 42L,
                 Map.of("status", "提出済"), "key-1");

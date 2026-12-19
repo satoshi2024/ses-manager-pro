@@ -23,7 +23,7 @@ function loadContracts() {
             allContracts = res.data || [];
             let options = '<option value="">' + SES.escapeHtml(SES.i18n.t('contractDocument.selectContractPlaceholder')) + '</option>';
             allContracts.forEach(c => {
-                options += `<option value="${c.id}">${SES.escapeHtml(c.name)}</option>`;
+                options += `<option value="${c.id}">${SES.escapeHtml(contractOptionLabel(c))}</option>`;
             });
             $('#contractIdSelect').html(options);
             $('#newDocContractId').html(options);
@@ -41,6 +41,14 @@ function loadContracts() {
     });
 }
 
+// 契約ステータスはDB値が日本語のため表示言語へ写す（#738。構造化フィールドが無い応答は従来のname）。
+function contractOptionLabel(c) {
+    if (!c.contractNo && !c.customerName && !c.engineerName) return c.name || '';
+    const status = c.status ? SES.i18n.e('contractStatus', c.status) : '';
+    return (c.contractNo || 'No Number') + (status ? ' - ' + status : '')
+        + ' / ' + (c.customerName || '') + ' / ' + (c.engineerName || '');
+}
+
 function loadTemplates() {
     $.get('/api/contract-documents/templates', function(res) {
         if (res.code === 200) {
@@ -52,7 +60,7 @@ function loadTemplates() {
                 trs += `<tr>
                     <td>${t.id}</td>
                     <td>${SES.escapeHtml(t.name)}</td>
-                    <td>${SES.escapeHtml(t.contractType)}</td>
+                    <td>${SES.escapeHtml(SES.i18n.e('contractType', t.contractType))}</td>
                     <td>${SES.escapeHtml(String(t.version))}</td>
                 </tr>`;
             });

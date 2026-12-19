@@ -192,6 +192,115 @@ class CertificationNumberRetentionH2Test {
         assertThat(retentionUntil(BASE + 304)).isNull();
     }
 
+    @Autowired
+    private EngineerCertificationService certificationService;
+
+    /**
+     * #759: 資格の確認（verify）で証憑文書が確定され、transaction_date から5年の
+     * retention_until が入る。手動確定済みの証憑でも確認は失敗しない。
+     */
+    @Test
+    void 資格の確認で証憑文書が確定され保存期限が5年で入る() {
+        long engineerId = engineer(BASE + 401, null);
+        long cert = certificationMaster(BASE + 402);
+        long recordId = record(BASE + 403, engineerId, cert, "SUBMITTED", null, false);
+        insertEvidence(BASE + 404, "DRAFT", 0, LocalDate.of(2026, 12, 19), null);
+        insertEvidenceVersionAndLink(BASE + 405, BASE + 404, recordId);
+
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId(TENANT);
+        try {
+            certificationService.verify(recordId, 0, 7L, BASE + 404, BASE + 405, "abc123");
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT record_state FROM t_engineer_certification WHERE id = ?",
+                String.class, recordId)).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT status FROM t_document WHERE id = ?",
+                String.class, BASE + 404)).isEqualTo("CONFIRMED");
+        assertThat(retentionUntil(BASE + 404)).isEqualTo(LocalDate.of(2031, 12, 19));
+    }
+
+    @Test
+    void 手動確定済みの証憑でも資格の確認は失敗せず保存期限が補われる() {
+        long engineerId = engineer(BASE + 411, null);
+        long cert = certificationMaster(BASE + 412);
+        long recordId = record(BASE + 413, engineerId, cert, "SUBMITTED", null, false);
+        // 手動確定済みだが保存期限が欠けている状態
+        insertEvidence(BASE + 414, "CONFIRMED", 0, LocalDate.of(2026, 12, 19), null);
+        insertEvidenceVersionAndLink(BASE + 415, BASE + 414, recordId);
+
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId(TENANT);
+        try {
+            certificationService.verify(recordId, 0, 7L, BASE + 414, BASE + 415, "abc123");
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT status FROM t_document WHERE id = ?",
+                String.class, BASE + 414)).isEqualTo("CONFIRMED");
+        assertThat(retentionUntil(BASE + 414)).isEqualTo(LocalDate.of(2031, 12, 19));
+    }
+
+    /**
+     * #759 / V228: 既に承認済み（VERIFY event あり）の DRAFT 証憑だけを確定して
+     * 保存期限を回填し、未承認の証憑と legal hold 中の文書は変えない。
+     */
+    @Test
+    void V228は承認済み証憑だけを確定して保存期限を回填する() throws Exception {
+        long engineerId = engineer(BASE + 421, null);
+        long cert = certificationMaster(BASE + 422);
+        long verifiedRecord = record(BASE + 423, engineerId, cert, "ACTIVE", null, false);
+        long pendingRecord = record(BASE + 424, engineerId, cert, "SUBMITTED", null, false);
+
+        insertEvidence(BASE + 431, "DRAFT", 0, LocalDate.of(2026, 12, 19), null);
+        insertVerifyEvent(verifiedRecord, BASE + 431);
+        insertEvidence(BASE + 432, "DRAFT", 0, LocalDate.of(2026, 12, 19), null);
+        insertEvidence(BASE + 433, "DRAFT", 1, LocalDate.of(2026, 12, 19), null);
+        insertVerifyEvent(verifiedRecord, BASE + 433);
+        insertEvidence(BASE + 434, "CONFIRMED", 0, LocalDate.of(2026, 12, 19), null);
+        insertVerifyEvent(verifiedRecord, BASE + 434);
+        // 未承認の証憑（linkだけある）
+        insertEvidenceVersionAndLink(BASE + 435, BASE + 432, pendingRecord);
+
+        Connection connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(dataSource);
+        try {
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource(
+                    "db/migration/V228__confirm_verified_certification_evidence.sql"));
+        } finally {
+            org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, dataSource);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT status FROM t_document WHERE id = ?",
+                String.class, BASE + 431)).isEqualTo("CONFIRMED");
+        assertThat(retentionUntil(BASE + 431)).isEqualTo(LocalDate.of(2031, 12, 19));
+        assertThat(jdbc.queryForObject("SELECT status FROM t_document WHERE id = ?",
+                String.class, BASE + 432)).isEqualTo("DRAFT");
+        assertThat(retentionUntil(BASE + 432)).isNull();
+        assertThat(jdbc.queryForObject("SELECT status FROM t_document WHERE id = ?",
+                String.class, BASE + 433)).isEqualTo("DRAFT");
+        assertThat(retentionUntil(BASE + 433)).isNull();
+        assertThat(retentionUntil(BASE + 434)).isEqualTo(LocalDate.of(2031, 12, 19));
+    }
+
+    private void insertEvidenceVersionAndLink(long versionId, long documentId, long recordId) {
+        jdbc.update("INSERT INTO t_document_version (id, tenant_id, document_id, version_no, storage_key, "
+                        + "original_name, sha256, source_type, business_key, version_discriminator, scan_status, "
+                        + "created_by, deleted_flag) VALUES (?, ?, ?, 1, ?, 'evidence.png', 'abc123', 'RECEIVED', ?, "
+                        + "'v1', 'CLEAN', 7, 0)",
+                versionId, TENANT, documentId, "evidence-" + versionId, "CERTIFICATION_EVIDENCE:test:" + documentId);
+        jdbc.update("INSERT INTO t_document_link (tenant_id, document_id, target_type, target_id, deleted_flag) "
+                        + "VALUES (?, ?, 'CERTIFICATION_RECORD', ?, 0)",
+                TENANT, documentId, recordId);
+    }
+
+    private void insertVerifyEvent(long recordId, long documentId) {
+        jdbc.update("INSERT INTO t_certification_event (tenant_id, certification_record_id, event_type, "
+                        + "occurred_at, effective_record_state, evidence_document_id, idempotency_key, created_at) "
+                        + "VALUES (?, ?, 'VERIFY', CURRENT_TIMESTAMP, 'ACTIVE', ?, ?, CURRENT_TIMESTAMP)",
+                TENANT, recordId, documentId, TENANT + ":" + recordId + ":VERIFY:" + documentId);
+    }
+
     private void insertEvidence(long id, String status, int legalHold,
                                 LocalDate transactionDate, LocalDate retentionUntil) {
         jdbc.update("INSERT INTO t_document (id, tenant_id, document_type, direction, status, "

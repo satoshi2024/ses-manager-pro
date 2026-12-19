@@ -47,6 +47,9 @@ public class RouteResolverServiceImpl implements RouteResolverService {
     private final UserOrganizationMapper userOrganizationMapper;
     private final UserPermissionGroupMapper userPermissionGroupMapper;
     private final ApprovalResponsibilityMapper approvalResponsibilityMapper;
+    /** ROLE型承認者への組織範囲の適用（#743）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     @Override
     public ResolvedRoute resolve(String requestType, Long organizationId, BigDecimal amountSnapshot,
@@ -156,12 +159,14 @@ public class RouteResolverServiceImpl implements RouteResolverService {
                     yield List.of();
                 }
             }
-            case "ROLE" -> sysUserMapper.selectList(
+            case "ROLE" -> filterRoleCandidatesByOrganizationScope(
+                    sysUserMapper.selectList(
                             new LambdaQueryWrapper<SysUser>()
                                     .eq(SysUser::getRole, step.getApproverValue())
                                     .eq(SysUser::getTenantId, tenantId)
                                     .eq(SysUser::getStatus, 1))
-                    .stream().map(SysUser::getId).toList();
+                            .stream().map(SysUser::getId).toList(),
+                    step.getApproverValue(), applicantId, organizationId, asOf);
             case "PERMISSION_GROUP" -> resolvePermissionGroup(step.getApproverValue());
             case "APPLICANT_MANAGER" -> activeUserIds(resolveApplicantManager(applicantId, asOf));
             case "ORGANIZATION_MANAGER" -> resolveResponsibilities("ORGANIZATION_MANAGER", organizationId, asOf);
@@ -169,6 +174,49 @@ public class RouteResolverServiceImpl implements RouteResolverService {
             default -> List.of();
         };
         return ids.stream().filter(id -> !id.equals(applicantId)).toList();
+    }
+
+    /**
+     * ROLE型承認者には組織範囲を掛ける（#743の仕様判断）。
+     * 別組織のマネージャーは承認候補に入らず、受信箱・詳細・承認のいずれにも出ない。
+     * 全社範囲の承認者（管理者・組織範囲を受けないロール・範囲無効時）は従来どおり。
+     * 対象組織も申請者の所属も分からない申請（全社共通の申請等）は絞り込まない。
+     * 明示指定の承認者（USER / APPLICANT_MANAGER / ORGANIZATION_MANAGER等）は対象外。
+     */
+    private List<Long> filterRoleCandidatesByOrganizationScope(List<Long> candidateIds, String role,
+                                                               Long applicantId, Long organizationId,
+                                                               LocalDate asOf) {
+        if (organizationScopeService == null || candidateIds.isEmpty()
+                || organizationScopeService.hasFullAccessFor(role)) {
+            return candidateIds;
+        }
+        java.util.Set<Long> targetOrganizationIds = new java.util.HashSet<>();
+        if (organizationId != null) {
+            targetOrganizationIds.add(organizationId);
+        } else if (applicantId != null) {
+            userOrganizationMapper.selectList(new LambdaQueryWrapper<UserOrganization>()
+                            .eq(UserOrganization::getTenantId,
+                                    AccountingTenantContextHolder.requireTenantContext())
+                            .eq(UserOrganization::getUserId, applicantId)
+                            .le(UserOrganization::getValidFrom, asOf)
+                            .and(w -> w.isNull(UserOrganization::getValidTo)
+                                    .or().ge(UserOrganization::getValidTo, asOf)))
+                    .forEach(row -> {
+                        if (row.getOrganizationId() != null) {
+                            targetOrganizationIds.add(row.getOrganizationId());
+                        }
+                    });
+        }
+        if (targetOrganizationIds.isEmpty()) {
+            return candidateIds;
+        }
+        return candidateIds.stream()
+                .filter(candidateId -> (applicantId != null
+                        && organizationScopeService.allowedDirectUserIdsFor(candidateId, role, asOf)
+                                .contains(applicantId))
+                        || organizationScopeService.allowedOrganizationIdsFor(candidateId, role, asOf)
+                                .stream().anyMatch(targetOrganizationIds::contains))
+                .toList();
     }
 
     private List<Long> resolvePermissionGroup(String groupKey) {

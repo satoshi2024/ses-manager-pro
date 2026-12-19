@@ -415,9 +415,12 @@ function loadBankAccounts() {
                     tbody.append(`<tr><td colspan="6" class="text-center text-muted py-3">${escapeHtml(bpMessage('bpCompany.bank.empty', '登録された口座はありません'))}</td></tr>`);
                     return;
                 }
+                // 承認詳細からの遷移（#746）: bankAccountId の口座行を強調する。
+                const highlightBankAccountId = new URLSearchParams(window.location.search).get('bankAccountId');
                 res.data.forEach(b => {
+                    const highlighted = highlightBankAccountId && String(b.id) === highlightBankAccountId;
                     tbody.append(`
-                        <tr class="border-secondary">
+                        <tr class="border-secondary${highlighted ? ' table-warning' : ''}" data-bank-account-id="${b.id}">
                             <td>${escapeHtml(b.bankName || '')} ${escapeHtml(b.branchName || '')}</td>
                             <td>${escapeHtml(bpBankAccountTypeLabel(b.accountType))}</td>
                             <td>${escapeHtml(b.accountHolder || '')}</td>

@@ -95,6 +95,12 @@ public class QuotationApiController {
                     com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), "QUOTATION",
                     dtoList.stream().map(com.ses.dto.quotation.QuotationListDto::getId).toList()));
             dtoList.forEach(dto -> dto.setApprovalPending(pendingIds.contains(dto.getId())));
+            // #762: 契約が既にある見積には「契約ドラフト生成を申請」を出さないよう一覧分まとめて付ける。
+            java.util.Set<Long> contractQuotationIds = quotationService.quotationIdsWithContract(
+                    dtoList.stream().map(com.ses.dto.quotation.QuotationListDto::getId).toList());
+            if (contractQuotationIds != null) {
+                dtoList.forEach(dto -> dto.setContractExists(contractQuotationIds.contains(dto.getId())));
+            }
         }
         Page<com.ses.dto.quotation.QuotationListDto> dtoPage = new Page<>(pageResult.getCurrent(), pageResult.getSize(), pageResult.getTotal());
         dtoPage.setRecords(dtoList);
@@ -123,6 +129,8 @@ public class QuotationApiController {
         org.springframework.beans.BeanUtils.copyProperties(q, dto);
         dto.setApprovalPending(approvalRequestMapper.countPendingByTarget(
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), "QUOTATION", id) > 0);
+        java.util.Set<Long> contractQuotationIds = quotationService.quotationIdsWithContract(java.util.List.of(id));
+        dto.setContractExists(contractQuotationIds != null && contractQuotationIds.contains(id));
         return ApiResult.success(dto);
     }
 

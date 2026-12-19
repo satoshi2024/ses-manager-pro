@@ -734,6 +734,11 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         }
         // 初回発行後は動的再生成せず、archive正本を返す。
         if (!StatusConstants.ORDER_RECEIVED.equals(order.getStatus())) {
+            // 進行済みなのに正本が無いのはデータ不整合のため fail-closed（500）とする。
+            // 未発行のダウンロード（409）とは区別する（#758）。
+            if (order.getAcknowledgementDocumentId() == null) {
+                throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
+            }
             try (java.io.InputStream archived = downloadAcknowledgementPdf(orderId)) {
                 return archived.readAllBytes();
             } catch (java.io.IOException e) {
@@ -760,7 +765,8 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         SalesOrder order = require(orderId);
         assertAllowedOrder(orderId);
         if (order.getAcknowledgementDocumentId() == null) {
-            throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
+            // 未発行はサーバー障害ではなく現在の状態ではダウンロードできない業務エラー（#758）。
+            throw BusinessException.of(409, "error.order.acknowledgementNotIssued");
         }
         return documentService.download(order.getAcknowledgementDocumentId(), null);
     }

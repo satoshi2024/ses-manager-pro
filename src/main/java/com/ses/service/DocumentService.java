@@ -138,6 +138,16 @@ public interface DocumentService {
     void confirm(Long documentId);
 
     /**
+     * 文書がDRAFTなら {@link #confirm} と同じく確定して保存期限を固定し、確定済み
+     * （CONFIRMED・AMENDED）なら保存期限が未設定の場合だけ算出して補う冪等な確定。
+     * 業務側の承認（資格証憑の確認等）から、文書が手動確定済みでも失敗しないよう使う（#759）。
+     * CANCELLED・DISPOSED 等の確定できない状態は {@code error.document.notDraft} で拒否する。
+     *
+     * @param documentId 文書ID
+     */
+    void confirmIfDraft(Long documentId);
+
+    /**
      * 条件付き文書台帳検索（ページネーション・認可母集団適用）。
      */
     com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.document.DocumentListDTO> searchDocuments(com.ses.dto.document.DocumentSearchQuery query);

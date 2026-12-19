@@ -128,6 +128,49 @@ public class MessageBundleConsistencyTest {
         }
     }
 
+    /**
+     * #752: 改行欠落で次の定義が値へ連結されていないことを検証する。
+     * {@code error.invoice.legacyPaidData} の末尾に
+     * {@code error.workRecord.concurrentModified=...} が同一行で連結され、
+     * Properties 読み込みでは後続の重複定義が勝つ一方、連結文字列が利用者へ露出していた。
+     * 重複キー検査（行頭のキーだけを見る）では検出できないため、値の中に
+     * {@code key=} 形式（ドット区切りのキー＋{@code =}）が埋め込まれていないことを見る。
+     */
+    @Test
+    public void testNoEmbeddedKeyAssignmentInValue() throws Exception {
+        Pattern embedded = Pattern.compile("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_-]+)+=");
+        for (String file : EXPECTED_BUNDLES) {
+            List<String> violations = new ArrayList<>();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                    new ClassPathResource(file).getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                int lineNo = 0;
+                while ((line = br.readLine()) != null) {
+                    lineNo++;
+                    String t = line.trim();
+                    if (t.isEmpty() || t.startsWith("#") || !t.contains("=")) {
+                        continue;
+                    }
+                    String value = t.substring(t.indexOf('=') + 1);
+                    Matcher m = embedded.matcher(value);
+                    if (m.find()) {
+                        violations.add(file + ":" + lineNo + " 値に埋め込まれたキー定義 " + m.group());
+                    }
+                }
+            }
+            assertTrue(violations.isEmpty(),
+                    "改行欠落で次のキー定義が値へ連結されています: " + violations);
+
+            Properties bundle = PropertiesLoaderUtils.loadProperties(new ClassPathResource(file));
+            String legacy = bundle.getProperty("error.invoice.legacyPaidData");
+            assertNotNull(legacy, file + " に error.invoice.legacyPaidData がありません");
+            assertFalse(legacy.contains("error.workRecord.concurrentModified"),
+                    file + " の error.invoice.legacyPaidData に連結文字列が残っています: " + legacy);
+            assertNotNull(bundle.getProperty("error.workRecord.concurrentModified"),
+                    file + " に error.workRecord.concurrentModified がありません");
+        }
+    }
+
     @Test
     public void testMessageBundleConsistency() throws Exception {
         Properties ja = PropertiesLoaderUtils.loadProperties(new ClassPathResource("messages.properties"));
@@ -203,6 +246,39 @@ public class MessageBundleConsistencyTest {
             Set<String> missing = new TreeSet<>(usedKeys);
             missing.removeAll(properties.stringPropertyNames());
             assertTrue(missing.isEmpty(), bundle + " に未定義の文言キー: " + missing);
+        }
+    }
+
+    /**
+     * #740: コードが {@code BusinessException.of(..., "error.*")} で参照する文言キーが
+     * 4言語すべてに定義されていること。未定義だと SafeErrorPolicy がstatus別の汎用文言
+     * （「入力内容を確認してください。」等）に置き換え、理由が利用者に伝わらない
+     * （error.closing.hardLocked がこの形で漏れていた）。動的に組み立てるキーは対象外。
+     */
+    @Test
+    public void testBusinessExceptionMessageKeysExistInAllBundles() throws Exception {
+        Pattern keyPattern = Pattern.compile(
+                "BusinessException\\.of\\(\\s*(?:\\d+\\s*,\\s*)?\"(error\\.[A-Za-z0-9_.\\-]+)\"");
+        Set<String> usedKeys = new TreeSet<>();
+        try (var stream = java.nio.file.Files.walk(java.nio.file.Path.of("src/main/java"))) {
+            for (java.nio.file.Path source : stream
+                    .filter(path -> path.toString().endsWith(".java")).toList()) {
+                Matcher matcher = keyPattern.matcher(
+                        java.nio.file.Files.readString(source, StandardCharsets.UTF_8));
+                while (matcher.find()) {
+                    usedKeys.add(matcher.group(1));
+                }
+            }
+        }
+        assertTrue(usedKeys.size() > 500, "BusinessExceptionのキーを拾えていること: " + usedKeys.size());
+        assertTrue(usedKeys.contains("error.closing.hardLocked"), usedKeys.toString());
+
+        for (String bundle : EXPECTED_BUNDLES) {
+            Properties properties = PropertiesLoaderUtils.loadProperties(new ClassPathResource(bundle));
+            Set<String> missing = new TreeSet<>(usedKeys);
+            missing.removeAll(properties.stringPropertyNames());
+            assertTrue(missing.isEmpty(),
+                    bundle + " に未定義のBusinessException文言キー（汎用文言に置き換わる）: " + missing);
         }
     }
 

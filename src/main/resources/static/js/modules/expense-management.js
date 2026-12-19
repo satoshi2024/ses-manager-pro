@@ -3,6 +3,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('searchForm');
     if (form) form.addEventListener('submit', (e) => { e.preventDefault(); loadExpenses(1); });
     loadExpenses(1);
+    // 承認詳細からの遷移（#746）: openId の経費申請の詳細を開く。
+    const openId = new URLSearchParams(window.location.search).get('openId');
+    if (openId && /^\d+$/.test(openId)) openExpenseDetail(openId);
 });
 
 let expensePage = { current: 1, size: 10, total: 0 };

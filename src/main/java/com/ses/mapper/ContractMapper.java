@@ -144,7 +144,9 @@ public interface ContractMapper extends BaseMapper<Contract> {
     @Select("""
         <script>
         SELECT c.id, CONCAT(COALESCE(c.contract_no, 'No Number'), ' - ', COALESCE(c.status, ''),
-               ' / ', mc.company_name, ' / ', e.full_name) AS name
+               ' / ', mc.company_name, ' / ', e.full_name) AS name,
+               COALESCE(c.contract_no, 'No Number') AS contractNo, c.status AS status,
+               mc.company_name AS customerName, e.full_name AS engineerName
         FROM t_contract c INNER JOIN m_customer mc ON mc.id = c.customer_id
              AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0
              INNER JOIN t_engineer e ON e.id = c.engineer_id
@@ -160,7 +162,7 @@ public interface ContractMapper extends BaseMapper<Contract> {
         ORDER BY c.id DESC
         </script>
         """)
-    List<com.ses.dto.common.OptionDto> selectOptionsForTenant(
+    List<com.ses.dto.contract.ContractOptionDto> selectOptionsForTenant(
             @org.apache.ibatis.annotations.Param("tenantId") String tenantId,
             @org.apache.ibatis.annotations.Param("allowedIds") Collection<Long> allowedIds);
 
@@ -365,6 +367,34 @@ public interface ContractMapper extends BaseMapper<Contract> {
             + CONTRACT_REFERENCE_OWNERSHIP_C + " LIMIT 1 FOR UPDATE")
     Contract selectByOrderLineForUpdateForTenant(@org.apache.ibatis.annotations.Param("sourceId") Long sourceId,
                                                  @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
+    /**
+     * 同じ見積から作られ、まだ注文明細へ結び付いていない契約を古い順にロックして返す（#762）。
+     * 注文の契約化で見積受注時のドラフトを再利用する候補。行ロックで、同じドラフトを
+     * 2つの明細・注文へ同時に結び付ける競合を直列化する。
+     */
+    @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.quotation_id = #{sourceId} "
+            + "AND c.order_line_id IS NULL "
+            + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0"
+            + CONTRACT_REFERENCE_OWNERSHIP_C + " ORDER BY c.id FOR UPDATE")
+    List<Contract> selectUnlinkedByQuotationForUpdateForTenant(
+            @org.apache.ibatis.annotations.Param("sourceId") Long sourceId,
+            @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
+    /**
+     * 指定した見積のうち、同じ見積から作成した契約（ドラフト含む）が既にある見積ID（#762）。
+     * 見積一覧で「契約ドラフト生成を申請」ボタンを隠す判定用に、一覧分をまとめて引く。
+     */
+    @Select("<script>SELECT DISTINCT c.quotation_id FROM t_contract c "
+            + "JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 "
+            + "WHERE c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 "
+            + "AND c.quotation_id IN <foreach collection='quotationIds' item='quotationId' open='(' separator=',' close=')'>#{quotationId}</foreach>"
+            + CONTRACT_REFERENCE_OWNERSHIP_C + "</script>")
+    List<Long> selectQuotationIdsWithContractForTenant(
+            @org.apache.ibatis.annotations.Param("tenantId") String tenantId,
+            @org.apache.ibatis.annotations.Param("quotationIds") Collection<Long> quotationIds);
 
     @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
             + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.tenant_id IS NOT NULL "

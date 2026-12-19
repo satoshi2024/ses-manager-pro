@@ -12,6 +12,7 @@ import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.LeaveLedgerMapper;
 import com.ses.mapper.LeaveRequestMapper;
 import com.ses.service.EngineerAccountLinkService;
+import com.ses.service.MonthlyClosingService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.approval.ApprovalEngineService;
 import com.ses.service.attendance.AttendanceCalculator;
@@ -72,7 +73,10 @@ class LeaveBalanceCurrentReadTest {
         AttendanceMonthMapper months = mock(AttendanceMonthMapper.class);
         when(months.selectList(any())).thenReturn(List.of());
         EngineerMapper engineers = mock(EngineerMapper.class);
-        when(engineers.selectByIdForUpdate(20L)).thenReturn(new Engineer());
+        Engineer engineer = new Engineer();
+        engineer.setTenantId("default");
+        when(engineers.selectByIdForUpdate(20L)).thenReturn(engineer);
+        when(engineers.selectById(20L)).thenReturn(engineer);
         SystemConfigService config = mock(SystemConfigService.class);
         when(config.getString(eq("leave.balance.source"), any())).thenReturn("internal");
         when(config.getString(eq("leave.balance.types"), any())).thenReturn("有給");
@@ -81,7 +85,8 @@ class LeaveBalanceCurrentReadTest {
         service = new LeaveServiceImpl(leaveRequestMapper, leaveLedgerMapper,
                 mock(ApprovalRequestMapper.class), months, engineers, link, scope, calculator,
                 mock(OrganizationScopeService.class), mock(ApprovalEngineService.class), config,
-                mock(OrganizationShareLock.class), mock(ActorShareLock.class));
+                mock(OrganizationShareLock.class), mock(ActorShareLock.class),
+                mock(MonthlyClosingService.class));
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("9", "n/a",
                         List.of(new SimpleGrantedAuthority("ROLE_要員"))));

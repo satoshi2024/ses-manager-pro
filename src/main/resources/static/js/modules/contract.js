@@ -421,6 +421,13 @@ function openEditContract(id) {
             $('#cont-quotationLinkWrapper').hide();
         }
         $('#cont-commissionRate').val(c.commissionRate != null ? c.commissionRate : '');
+        // #723: 発注コンプライアンス必須明示事項
+        $('#cont-contractDate').val(c.contractDate || '');
+        $('#cont-jobDescription').val(c.jobDescription || '');
+        $('#cont-workLocation').val(c.workLocation || '');
+        $('#cont-inspectionDueDate').val(c.inspectionDueDate || '');
+        $('#cont-paymentMethod').val(c.paymentMethod || '');
+        $('#cont-paymentDueDate').val(c.paymentDueDate || '');
         $('#contractModalTitle').text(SES.i18n.t('contract.edit'));
         $('#contractSaveBtnLabel').text(SES.i18n.t('common.save'));
         bootstrap.Modal.getOrCreateInstance(document.getElementById('contractModal')).show();
@@ -453,7 +460,14 @@ function buildContractPayload() {
         acceptanceExemptionReason: val('#cont-acceptanceExemptionReason'),
         autoRenew: val('#cont-autoRenew') != null ? parseInt(val('#cont-autoRenew')) : 0,
         commissionBaseType: val('#cont-commissionBaseType'),
-        commissionRate: val('#cont-commissionRate') ? parseFloat(val('#cont-commissionRate')) : null
+        commissionRate: val('#cont-commissionRate') ? parseFloat(val('#cont-commissionRate')) : null,
+        // #723: 必須明示事項。空欄は明示 null で送り、クリアを反映させる。
+        contractDate: val('#cont-contractDate'),
+        jobDescription: val('#cont-jobDescription'),
+        workLocation: val('#cont-workLocation'),
+        inspectionDueDate: val('#cont-inspectionDueDate'),
+        paymentMethod: val('#cont-paymentMethod'),
+        paymentDueDate: val('#cont-paymentDueDate')
     };
 }
 
@@ -562,6 +576,65 @@ function promptCancelDate(id) {
 }
 
 function postStatusChange(id, newStatus, cancelDate) {
+    // #723: 稼働開始の申請前に、既存の compliance-check で不足項目を見せる。
+    // 事前確認ができない場合（権限なし等）は申請を止めず、サーバ側の検査に委ねる。
+    if (newStatus === '稼動中') {
+        preCheckBpCompliance(id).then(function (proceed) {
+            if (proceed) {
+                doPostStatusChange(id, newStatus, cancelDate);
+            }
+        });
+        return;
+    }
+    doPostStatusChange(id, newStatus, cancelDate);
+}
+
+// BP所属がある場合だけ不足項目を表示して false を返す。それ以外（所属なし・
+// 確認不能）は true（申請へ進む）。サーバ側でも同じ検査で止まるため、
+// ここで止められなくても必須明示事項が欠けたまま稼働開始はできない。
+function preCheckBpCompliance(id) {
+    return $.get('/api/contracts/' + id).then(function (res) {
+        const c = res && res.data;
+        if (!c || c.engineerId == null) return true;
+        // サーバ側と同じく、所属の判定日は現在と契約開始日の遅い方にする。
+        const today = new Date();
+        const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0')
+            + '-' + String(today.getDate()).padStart(2, '0');
+        const asOf = c.startDate && c.startDate > todayStr ? c.startDate : todayStr;
+        return $.get('/api/bp-affiliations/engineer/' + c.engineerId + '/active?targetDate=' + asOf).then(function (affRes) {
+            const affiliation = affRes && affRes.data;
+            if (!affiliation || affiliation.bpCompanyId == null) return true;
+            return $.ajax({
+                url: '/api/bp-companies/' + affiliation.bpCompanyId + '/compliance-check',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify(c)
+            }).then(function (checkRes) {
+                const findings = ((checkRes && checkRes.data) || []).filter(function (f) {
+                    if (!f || String(f.severity).toUpperCase() !== 'ERROR') return false;
+                    // 原価を見られない利用者には原価が返らないため、その不足は誤検知になる。
+                    if (f.code === 'MISSING_REMUNERATION' && c.canViewCost !== true) return false;
+                    return true;
+                });
+                if (findings.length === 0) return true;
+                const items = findings.map(function (f) {
+                    const labelKey = 'error.contract.bpCompliance.finding.' + f.code;
+                    const label = SES.i18n.t(labelKey);
+                    return '<li>' + SES.escapeHtml(label !== labelKey ? label : (f.message || f.code)) + '</li>';
+                }).join('');
+                return Swal.fire({
+                    icon: 'warning',
+                    title: SES.i18n.t('contract.bpCompliance.section'),
+                    html: '<p>' + SES.escapeHtml(SES.i18n.t('contract.bpCompliance.missingBeforeActivation'))
+                        + '</p><ul class="text-start">' + items + '</ul>',
+                    confirmButtonText: SES.i18n.t('common.confirm')
+                }).then(function () { return false; });
+            });
+        });
+    }).catch(function () { return true; });
+}
+
+function doPostStatusChange(id, newStatus, cancelDate) {
     $.ajax({
         url: '/api/contracts/' + id + '/status',
         method: 'PUT',

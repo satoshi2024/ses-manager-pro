@@ -177,6 +177,10 @@ function renderWorkRecordActions(item) {
     }
     // 英語等の長いボタン文言でも操作列の外へはみ出さず、列内で折り返す（#666）。
     let html = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">';
+    // ログイン紐付けの無い要員は本人が提出できないため、管理側で代理提出する（#733）。
+    if ((item.status === '入力中' || item.status === '差戻し') && !item.engineerAccountLinked) {
+        html += `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="submitWorkRecordOnBehalf(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.proxySubmit'))}</button>`;
+    }
     if (item.status === '提出済') {
         html += `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="approveWorkRecord(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.approve'))}</button>`;
         html += `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="rejectWorkRecord(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.reject'))}</button>`;
@@ -285,6 +289,21 @@ function approveWorkRecord(id) {
         if (!result.isConfirmed) return;
         return postWorkRecordAction(`/api/work-records/${encodeURIComponent(id)}/approve`,
             { method: 'POST', headers: SES.csrf.header() }, 'workRecord.toast.approved');
+    });
+}
+
+function submitWorkRecordOnBehalf(id) {
+    return Swal.fire({
+        title: SES.i18n.t('workRecord.proxySubmitConfirm.title'),
+        text: SES.i18n.t('workRecord.proxySubmitConfirm.text'),
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('workRecord.proxySubmit'),
+        cancelButtonText: SES.i18n.t('common.back', '戻る')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        return postWorkRecordAction(`/api/work-records/${encodeURIComponent(id)}/submit`,
+            { method: 'POST', headers: SES.csrf.header() }, 'workRecord.toast.proxySubmitted');
     });
 }
 

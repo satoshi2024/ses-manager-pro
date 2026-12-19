@@ -28,7 +28,7 @@ class PwaAssetContractTest {
 
         assertThat(worker).contains("const SHELL_ASSETS = [");
         // shell資産（common.css・pwa-queue.js・offline.html）を変えたためcache版を上げ、旧shellを入れ替える（W3-09、RB-I18N P3-N4-6）。
-        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v6'");
+        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v7'");
         assertThat(worker).doesNotContain("isDynamicOrSensitive");
         assertThat(worker).contains("path === '/js/i18n.js'");
         assertThat(worker).contains("request.method === 'GET'");
@@ -101,6 +101,27 @@ class PwaAssetContractTest {
         assertThat(header).contains("id=\"pwa-status\"", "aria-live=\"polite\"", "aria-expanded=\"false\"");
         assertThat(sidebar).contains("id=\"sidebar-close-btn\"", "aria-label=\"メニューを閉じる\"");
         assertThat(css).contains("min-height: 44px", ":focus-visible", ".pwa-status[data-state=\"offline\"]");
+    }
+
+    @Test
+    void 同期キューパネルはサイドバーより下でbackdropより上に置く() throws Exception {
+        // #745: パネルがサイドバーより上だと、スマホでドロワーを開いたとき
+        // 未送信下書きのパネルが下端の「ログアウト」を覆って押せなくなる。
+        String css = Files.readString(STATIC_ROOT.resolve("css/common.css"), StandardCharsets.UTF_8);
+        int panel = zIndex(css, ".pwa-queue-panel {");
+        int sidebar = zIndex(css, ".sidebar {");
+        int backdrop = zIndex(css, ".sidebar-backdrop {");
+        assertThat(panel).isLessThan(sidebar);
+        assertThat(panel).isGreaterThan(backdrop);
+    }
+
+    private int zIndex(String css, String selector) {
+        int start = css.indexOf(selector);
+        assertThat(start).as(selector).isNotNegative();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("z-index:\\s*(\\d+)")
+                .matcher(css.substring(start, css.indexOf('}', start)));
+        assertThat(matcher.find()).as(selector + " の z-index").isTrue();
+        return Integer.parseInt(matcher.group(1));
     }
 
     @Test

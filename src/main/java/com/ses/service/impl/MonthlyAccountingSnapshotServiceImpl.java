@@ -155,7 +155,7 @@ public class MonthlyAccountingSnapshotServiceImpl implements MonthlyAccountingSn
             if (payment.getCostCenterId() != null) bpCostByRecord.putIfAbsent(payment.getWorkRecordId(), payment.getCostCenterId());
         }
         // #681の補完対象（凍結済み・組織NULL・未snapshot）の履歴は、他の参照と同じく
-        // 対象要員をまとめて1回で引く。要員ごとの先頭が selectAt の1件と一致する並び。
+        // 対象要員をまとめて1回で引く。要員ごとの先頭が selectAtOrInitial の1件と一致する並び（初期履歴より前の月は初期履歴。#731/#732）。
         java.util.Map<Long, com.ses.entity.EngineerAccountingHistory> historyByEngineer =
                 new java.util.HashMap<>();
         if (engineerAccountingHistoryMapper != null) {
@@ -191,7 +191,7 @@ public class MonthlyAccountingSnapshotServiceImpl implements MonthlyAccountingSn
             boolean frozen = Integer.valueOf(1).equals(record.getAccountingDimensionFrozen());
             if (frozen && organizationId == null
                     && contract != null && contract.getEngineerId() != null) {
-                // #681: 履歴を見ずにNULLで凍結された既存行は対象月の要員会計履歴だけで補う
+                // #681: 履歴を見ずにNULLで凍結された既存行は対象月の要員会計履歴だけで補う（初期履歴より前の月は初期履歴。#731/#732）
                 // （V217回填前の行・履歴なし/UNKNOWNは未配賦のまま。現在の所属は推測に使わない）。
                 com.ses.entity.EngineerAccountingHistory history =
                         historyByEngineer.get(contract.getEngineerId());

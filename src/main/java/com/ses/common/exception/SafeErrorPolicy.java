@@ -117,10 +117,34 @@ public final class SafeErrorPolicy {
     private static final Set<String> IMPORT_CSV_HEADER_ARG_KEYS = Set.of(
             "error.import.csv.unknownHeader", "error.import.csv.missingRequiredHeader",
             "error.import.csv.duplicateHeader");
+
+    /**
+     * BP発注コンプライアンスの拒否（#723）。差し込み値は不足項目の finding code 列
+     * （サーバ固定の語彙）だけで、利用者入力は含まない。表示時に code を
+     * {@code error.contract.bpCompliance.finding.<code>} の項目名へ利用者の言語で
+     * 解決する。未知の code は項目名にせず落とす（生の文字列は通さない）。
+     * code の正本は BpComplianceServiceImpl。
+     */
+    private static final Set<String> BP_COMPLIANCE_ARG_KEYS = Set.of(
+            "error.contract.bpComplianceFailed", "error.contract.bpComplianceEditFailed");
+    private static final Set<String> KNOWN_BP_COMPLIANCE_FINDING_CODES = Set.of(
+            "INVALID_BP_COMPANY", "UNCHECKED_COMPLIANCE_APPLICABILITY", "MISSING_CONTRACT",
+            "MISSING_CONTRACT_DATE", "MISSING_SERVICE_PERIOD", "MISSING_JOB_DESCRIPTION",
+            "MISSING_WORK_LOCATION", "MISSING_INSPECTION_DUE_DATE", "MISSING_PAYMENT_METHOD",
+            "MISSING_REMUNERATION", "VAGUE_PAYMENT_DAY", "MISSING_TERMS",
+            "MISSING_PAYMENT_DUE_DATE", "EXCEEDS_MAX_PAYMENT_DAYS", "FEE_BEARER_PAYEE_WARNING");
     private static final Pattern IMPORT_CSV_NUMBER = Pattern.compile("[0-9]{1,10}");
     private static final Pattern IMPORT_CSV_HEADER =
             Pattern.compile("[\\p{L}\\p{N}\\p{M}_.:\\-/()（）・ ]{1,64}");
     private static final Pattern LONG_DIGIT_RUN = Pattern.compile(".*[0-9]{8,}.*", Pattern.DOTALL);
+
+    /**
+     * 対象月の差し込み値（#742）。{@code yyyy-MM} 単体、または {@code ", "} でつないだ一覧
+     * （解約拒否の対象月一覧など、サーバが実績月から作る値）だけを通す。月文字列自体は
+     * 個人情報ではなく、形が固定されているためkeyを限定しない。件数は10年分（120か月）まで。
+     */
+    private static final Pattern YEAR_MONTH_LIST = Pattern.compile(
+            "[0-9]{4}-(?:0[1-9]|1[0-2])(?:, [0-9]{4}-(?:0[1-9]|1[0-2])){0,119}");
 
     private static Set<String> loadAllowedMessageKeys() {
         Set<String> keys = new HashSet<>(Set.of(
@@ -296,7 +320,10 @@ public final class SafeErrorPolicy {
         int code = safeHttpCode(exception == null ? 500 : exception.getCode());
         if (exception != null && isConfiguredMessageKey(exception.getMessageKey(), source, locale)) {
             try {
-                Object[] safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
+                Object[] safeArgs = bpComplianceArgs(exception, source, locale);
+                if (safeArgs == null) {
+                    safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
+                }
                 String resolved = source.getMessage(exception.getMessageKey(), safeArgs,
                         null, locale == null ? java.util.Locale.getDefault() : locale);
                 if (resolved != null && !resolved.isBlank()) {
@@ -357,6 +384,37 @@ public final class SafeErrorPolicy {
         }
     }
 
+    /**
+     * BP発注コンプライアンス拒否の差し込み値を、既知 finding code の項目名列へ解決する。
+     * 対象 key でない場合は null（通常の safeArgs へ）。既知 code が1つも無い場合は
+     * 「入力値」に倒し、未知の文字列をそのまま出さない。
+     */
+    private static Object[] bpComplianceArgs(BusinessException exception,
+                                             org.springframework.context.MessageSource source,
+                                             java.util.Locale locale) {
+        if (!BP_COMPLIANCE_ARG_KEYS.contains(exception.getMessageKey())) {
+            return null;
+        }
+        Object[] args = exception.getArgs();
+        if (args == null || args.length == 0 || !(args[0] instanceof String codes)) {
+            return new Object[]{"入力値"};
+        }
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        for (String code : codes.split(",")) {
+            String trimmed = code.trim();
+            if (!KNOWN_BP_COMPLIANCE_FINDING_CODES.contains(trimmed)) {
+                continue;
+            }
+            String label = source.getMessage(
+                    "error.contract.bpCompliance.finding." + trimmed, null, null,
+                    locale == null ? java.util.Locale.getDefault() : locale);
+            if (label != null && !label.isBlank()) {
+                labels.add(label);
+            }
+        }
+        return new Object[]{labels.isEmpty() ? "入力値" : String.join("; ", labels)};
+    }
+
     private static Object[] safeArgs(String messageKey, Object[] args) {
         if (args == null || args.length == 0) {
             return null;
@@ -384,6 +442,8 @@ public final class SafeErrorPolicy {
             } else if (messageKey != null && IMPORT_CSV_HEADER_ARG_KEYS.contains(messageKey)
                     && arg instanceof String value && IMPORT_CSV_HEADER.matcher(value).matches()
                     && !LONG_DIGIT_RUN.matcher(value).matches()) {
+                result[i] = value;
+            } else if (arg instanceof String value && YEAR_MONTH_LIST.matcher(value).matches()) {
                 result[i] = value;
             } else {
                 result[i] = "入力値";

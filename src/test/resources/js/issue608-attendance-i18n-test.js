@@ -27,10 +27,12 @@ const detailButton = {
   addEventListener(ev, fn) { if (ev === 'click') detailHandler = fn; }
 };
 const sandbox = {
-  console, URL,
-  window: { location: { origin: 'http://localhost' }, bootstrap: null },
+  console, URL, URLSearchParams,
+  // #746: 承認詳細からの遷移パラメータ（month・engineerId）を受ける
+  window: { location: { origin: 'http://localhost', search: '?month=2026-11&engineerId=7' }, bootstrap: null },
   document: {
     getElementById: fakeEl,
+    querySelector: () => null,
     querySelectorAll: (sel) => sel === '[data-attendance-detail]' ? [detailButton] : []
   },
   SES: {
@@ -59,6 +61,9 @@ vm.runInContext(fs.readFileSync('src/main/resources/static/js/modules/attendance
 
 setImmediate(() => setImmediate(() => {
   const body = elements['attendanceManagementBody'].innerHTML;
+  // #746: month パラメータで対象月が初期表示され、engineerId の行が強調される
+  assert.strictEqual(elements['managementMonth'].value, '2026-11');
+  assert(body.includes('data-engineer-id="7"') && body.includes('table-warning'), body);
   // #608: 状態バッジと分単位が英語で出る
   assert(body.includes('Submitted'), body);
   assert(body.includes('10,800min'), body);

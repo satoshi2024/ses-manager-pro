@@ -267,7 +267,7 @@ class WorkRecordServiceImplTest {
         when(workRecordMapper.selectByIdForUpdate(79L)).thenReturn(record);
         when(contractMapper.selectByIdForUpdate(90L)).thenReturn(contract);
         when(engineerMapper.selectById(99L)).thenReturn(engineer);
-        when(engineerAccountingHistoryMapper.selectAt(eq(99L), any(LocalDate.class))).thenReturn(history);
+        when(engineerAccountingHistoryMapper.selectAtOrInitial(eq(99L), any(LocalDate.class))).thenReturn(history);
         when(workRecordMapper.update(isNull(), any())).thenReturn(1);
         when(workRecordMapper.selectEmploymentTypeByContractId(90L)).thenReturn(null);
 
@@ -323,7 +323,7 @@ class WorkRecordServiceImplTest {
         when(workRecordMapper.selectByIdForUpdate(recordId)).thenReturn(record);
         when(contractMapper.selectByIdForUpdate(contractId)).thenReturn(contract);
         when(engineerMapper.selectById(engineerId)).thenReturn(engineer);
-        when(engineerAccountingHistoryMapper.selectAt(eq(engineerId), any(LocalDate.class))).thenReturn(history);
+        when(engineerAccountingHistoryMapper.selectAtOrInitial(eq(engineerId), any(LocalDate.class))).thenReturn(history);
         when(workRecordMapper.update(isNull(), any())).thenReturn(1);
         when(workRecordMapper.selectEmploymentTypeByContractId(contractId)).thenReturn(null);
 
@@ -644,7 +644,7 @@ class WorkRecordServiceImplTest {
         history.setEngineerId(7L);
         history.setOrganizationId(200L);
         history.setOrganizationHistoryStatus("KNOWN");
-        when(engineerAccountingHistoryMapper.selectAt(7L, LocalDate.of(2026, 6, 1))).thenReturn(history);
+        when(engineerAccountingHistoryMapper.selectAtOrInitial(7L, LocalDate.of(2026, 6, 1))).thenReturn(history);
 
         com.ses.entity.EngineerAccountLink link = new com.ses.entity.EngineerAccountLink();
         link.setEngineerId(7L);
@@ -1230,6 +1230,40 @@ class WorkRecordServiceImplTest {
         assertThatThrownBy(() -> workRecordService.submit(5L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.workRecord.statusTransitionInvalid");
+    }
+
+    @Test
+    void 代理提出はログイン紐付けの無い要員だけ可能で紐付けありは拒否する() {
+        // #733: 紐付けなし要員（BP・正社員とも）は管理側で代理提出できる
+        WorkRecord r = new WorkRecord();
+        r.setId(5L);
+        r.setStatus("入力中");
+        r.setWorkMonth("2026-07");
+        r.setContractId(1L);
+        when(workRecordMapper.selectById(5L)).thenReturn(r);
+        Contract contract = new Contract();
+        contract.setId(1L);
+        contract.setEngineerId(20L);
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(contract);
+        when(contractMapper.selectOrganizationIdsByContractIds(anyList())).thenReturn(java.util.List.of(1L));
+        when(workRecordMapper.update(isNull(), any())).thenReturn(1);
+        when(engineerAccountLinkMapper.selectByEngineerId(20L)).thenReturn(null);
+
+        workRecordService.submitOnBehalf(5L);
+
+        verify(workRecordMapper).update(isNull(), any());
+        verify(notificationService).publishToOrganization(
+                eq(1L), eq("TIMESHEET_SUBMITTED"), any(), any(), any(),
+                org.mockito.ArgumentMatchers.startsWith("timesheet-submitted-5-"));
+
+        // 紐付けのある要員は本人が提出するため代理提出を拒否する
+        com.ses.entity.EngineerAccountLink link = new com.ses.entity.EngineerAccountLink();
+        link.setEngineerId(20L);
+        link.setSysUserId(99L);
+        when(engineerAccountLinkMapper.selectByEngineerId(20L)).thenReturn(link);
+        assertThatThrownBy(() -> workRecordService.submitOnBehalf(5L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.proxySubmitLinked");
     }
 
     @Test

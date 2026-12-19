@@ -332,6 +332,7 @@ class ExpenseRequestFlowIntegrationTest {
 
         ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
                 cmd(LocalDate.of(2026, 8, 12), "立替経費", new BigDecimal("5400")));
+        attachReceipt(engineerId, draft.id());
         ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, draft.id());
 
         authenticate(approver, "管理者");
@@ -359,6 +360,7 @@ class ExpenseRequestFlowIntegrationTest {
         authenticate(applicant, "要員");
         ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
                 cmd(LocalDate.of(2026, 8, 12), "交通費", new BigDecimal("5400")));
+        attachReceipt(engineerId, draft.id());
         ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, draft.id());
 
         authenticate(approver, "管理者");
@@ -369,6 +371,15 @@ class ExpenseRequestFlowIntegrationTest {
                 .pageForEngineer(engineerId, "rejected", 1, 100).getRecords().stream()
                 .filter(d -> d.id().equals(draft.id())).findFirst().orElseThrow();
         assertEquals("rejected", row.approvalStatus());
+        // #734: 却下理由が本人画面のDTOと本人向け通知（myExpenses）に出る。
+        assertEquals("領収書が不足しています", row.approvalComment());
+        List<Notification> rejectedNotices = notificationMapper.selectList(
+                new LambdaQueryWrapper<Notification>()
+                        .eq(Notification::getType, "EXPENSE_REJECTED")
+                        .eq(Notification::getRecipientUserId, applicant));
+        assertEquals(1, rejectedNotices.size());
+        assertEquals("myExpenses", rejectedNotices.get(0).getMenuKey());
+        assertTrue(rejectedNotices.get(0).getMessage().contains("領収書が不足しています"));
         assertFalse(expenseRequestService.pageForEngineer(engineerId, "申請中", 1, 100)
                 .getRecords().stream().anyMatch(d -> d.id().equals(draft.id())));
         authenticate(applicant, "管理者");
@@ -400,9 +411,11 @@ class ExpenseRequestFlowIntegrationTest {
         authenticate(applicant, "要員");
         ExpenseRequestService.ExpenseRequestDto returned = expenseRequestService.createDraft(engineerId,
                 cmd(LocalDate.of(2026, 8, 13), "交通費", new BigDecimal("1000")));
+        attachReceipt(engineerId, returned.id());
         ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, returned.id());
         ExpenseRequestService.ExpenseRequestDto inReview = expenseRequestService.createDraft(engineerId,
                 cmd(LocalDate.of(2026, 8, 14), "交通費", new BigDecimal("2000")));
+        attachReceipt(engineerId, inReview.id());
         expenseRequestService.submit(engineerId, inReview.id());
 
         authenticate(approver, "管理者");
@@ -425,6 +438,8 @@ class ExpenseRequestFlowIntegrationTest {
         ExpenseRequestService.ExpenseRequestDto row = returnedPage.getRecords().stream()
                 .filter(d -> d.id().equals(returned.id())).findFirst().orElseThrow();
         assertEquals("出張交通費", row.description());
+        // #734: 差戻し理由も本人画面のDTOに出る。
+        assertEquals("確認してください", row.approvalComment());
         assertNull(row.paidAt());
         authenticate(applicant, "管理者");
         // 管理一覧側も同じ母集団で絞れる（#396）
@@ -462,7 +477,8 @@ class ExpenseRequestFlowIntegrationTest {
         assertEquals(400, scan.getCode());
         assertNull(expenseRequestMapper.selectById(draft.id()).getReceiptDocumentId());
 
-        // 申請→承認後は領収書差替え不可（R3.3）
+        // 申請→承認後は領収書差替え不可（R3.3。#735で申請には領収書が必須）
+        attachReceipt(engineerId, draft.id());
         ExpenseRequestService.ExpenseRequestDto applied = expenseRequestService.submit(engineerId, draft.id());
         authenticate(approver, "管理者");
         approvalEngineService.approve(applied.approvalRequestId(), approver, "承認します");
@@ -647,6 +663,7 @@ class ExpenseRequestFlowIntegrationTest {
         ExpenseRequestService.ExpenseRequestDto draft = expenseRequestService.createDraft(engineerId,
                 new ExpenseRequestService.ExpenseDraftCommand(LocalDate.of(2026, 8, 3), "交通費",
                         new BigDecimal("1200"), customerId, projectId, "顧客訪問の交通費"));
+        attachReceipt(engineerId, draft.id());
         expenseRequestService.submit(engineerId, draft.id());
         ExpenseRequestService.ExpenseRequestDto other = expenseRequestService.createDraft(engineerId,
                 new ExpenseRequestService.ExpenseDraftCommand(LocalDate.of(2026, 8, 4), "交通費",
@@ -775,6 +792,12 @@ class ExpenseRequestFlowIntegrationTest {
                 jdbcTemplate.update("DELETE FROM t_integration_job WHERE id = ?", integrationJobId);
             }
         }
+    }
+
+    /** #735: 領収書必須のため、申請前に領収書を添付する。 */
+    private void attachReceipt(long engineerId, long expenseId) {
+        expenseRequestService.attachReceipt(engineerId, expenseId, "receipt.pdf", "application/pdf",
+                new java.io.ByteArrayInputStream("%PDF-1.4 ok\n%%EOF".getBytes(StandardCharsets.UTF_8)));
     }
 
     /** 下書き→申請→承認まで進めた経費IDを返す（schedulerは呼ばない）。 */

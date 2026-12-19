@@ -46,24 +46,28 @@ public class CustomErrorController implements ErrorController {
         // backup の書込み静止で 503 にした画面の要求（RB-QUIESCE §6.10）は、静止中の文言を利用者の locale で出す
         boolean quiesced = status == 503 && Boolean.TRUE.equals(request.getAttribute(BackupWriteGate.REJECTED_ATTRIBUTE));
         MessageSource source = messageSource == null ? null : messageSource.getIfAvailable();
+        java.util.Locale locale = LocaleContextHolder.getLocale();
         String message = quiesced
                 ? BackupQuiesceRejections.message(BackupQuiesceRejections.PAGE_MESSAGE_KEY,
-                        BackupQuiesceRejections.PAGE_MESSAGE_FALLBACK, source, LocaleContextHolder.getLocale())
-                : messageFor(status);
+                        BackupQuiesceRejections.PAGE_MESSAGE_FALLBACK, source, locale)
+                : messageFor(status, source, locale);
 
         // API / AJAX にはJSONを返す
         if (isJsonRequest(request, requestUri)) {
             return ResponseEntity.status(status).body(ApiResult.error(status, quiesced
-                    ? BackupQuiesceRejections.writeUnavailableMessage(source, LocaleContextHolder.getLocale())
+                    ? BackupQuiesceRejections.writeUnavailableMessage(source, locale)
                     : message));
         }
 
         model.addAttribute("status", status);
         model.addAttribute("title", quiesced
                 ? BackupQuiesceRejections.message(BackupQuiesceRejections.PAGE_TITLE_KEY,
-                        BackupQuiesceRejections.PAGE_TITLE_FALLBACK, source, LocaleContextHolder.getLocale())
-                : titleFor(status));
+                        BackupQuiesceRejections.PAGE_TITLE_FALLBACK, source, locale)
+                : titleFor(status, source, locale));
         model.addAttribute("message", message);
+        // error.html の <title>/エラーコード欄のフォールバック表記も表示言語に合わせる（#754）
+        model.addAttribute("errorLabel", localized(source, "errorPage.label", "エラー", locale));
+        model.addAttribute("htmlLang", locale == null ? "ja" : locale.toLanguageTag());
         model.addAttribute("icon", quiesced ? BackupQuiesceRejections.PAGE_ICON : iconFor(status));
         return "error";
     }
@@ -96,17 +100,22 @@ public class CustomErrorController implements ErrorController {
         return value != null ? value.toString() : null;
     }
 
-    private String titleFor(int status) {
-        return switch (status) {
+    /**
+     * 統一エラー画面の見出し（#754）。表示言語は利用者の locale に合わせ、
+     * MessageSource が無い単体構成・キー未解決時は従来の日本語文言へ落とす。
+     */
+    private String titleFor(int status, MessageSource source, java.util.Locale locale) {
+        String fallback = switch (status) {
             case 400 -> "リクエストに誤りがあります";
             case 403 -> "アクセス権限がありません";
             case 404 -> "ページが見つかりません";
             default -> status >= 500 ? "サーバーエラーが発生しました" : "エラーが発生しました";
         };
+        return localized(source, "errorPage.title." + statusSuffix(status), fallback, locale);
     }
 
-    private String messageFor(int status) {
-        return switch (status) {
+    private String messageFor(int status, MessageSource source, java.util.Locale locale) {
+        String fallback = switch (status) {
             case 400 -> "リクエストの内容に誤りがあります。入力内容をご確認ください。";
             case 403 -> "このページを表示する権限がありません。管理者にお問い合わせください。";
             case 404 -> "お探しのページは存在しないか、移動された可能性があります。";
@@ -114,6 +123,27 @@ public class CustomErrorController implements ErrorController {
                     ? "システムでエラーが発生しました。しばらく時間をおいて再度お試しください。"
                     : "予期しないエラーが発生しました。";
         };
+        return localized(source, "errorPage.message." + statusSuffix(status), fallback, locale);
+    }
+
+    private String statusSuffix(int status) {
+        return switch (status) {
+            case 400, 403, 404 -> String.valueOf(status);
+            default -> status >= 500 ? "500" : "other";
+        };
+    }
+
+    private String localized(MessageSource source, String key, String fallback, java.util.Locale locale) {
+        if (source == null) {
+            return fallback;
+        }
+        try {
+            String resolved = source.getMessage(key, null, fallback, locale);
+            // use-code-as-default-message 有効時にキー文字列そのものが返ったら日本語へ落とす
+            return resolved == null || resolved.equals(key) ? fallback : resolved;
+        } catch (RuntimeException unresolved) {
+            return fallback;
+        }
     }
 
     private String iconFor(int status) {

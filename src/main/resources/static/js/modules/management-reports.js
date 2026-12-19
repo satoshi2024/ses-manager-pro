@@ -90,6 +90,7 @@ const REPORT_VALUE_KEYS = {
     kpiSales: 'managementReport.valueKey.kpiSales',
     invoicedSubtotal: 'managementReport.valueKey.invoicedSubtotal',
     difference: 'managementReport.valueKey.difference',
+    scoped: 'managementReport.valueKey.scoped',
     inflow: 'managementReport.valueKey.inflow',
     outflow: 'managementReport.valueKey.outflow',
     net: 'managementReport.valueKey.net',

@@ -111,6 +111,12 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
         draft.setSettlementHoursMax(original.getSettlementHoursMax());
         draft.setFractionRule(original.getFractionRule());
         draft.setAutoRenew(original.getAutoRenew());
+        // #723: 必須明示事項のうち継続する内容（役務内容・提供場所・支払方法）は引き継ぐ。
+        // 委託日・検査完了期日・具体的支払期日は元の発注固有の日付のため引き継がず、
+        // 稼働開始前の入力に委ねる（不足は稼働開始の検査で止まる）。
+        draft.setJobDescription(original.getJobDescription());
+        draft.setWorkLocation(original.getWorkLocation());
+        draft.setPaymentMethod(original.getPaymentMethod());
         
         Long primaryId = original.getSalesUserId();
         if (primaryId != null && !engineerSalesService.isActiveSalesUser(primaryId)) {

@@ -21,6 +21,7 @@ import com.ses.service.approval.ApprovalNotificationService;
 import com.ses.service.approval.ApprovalPayloads;
 import com.ses.service.approval.ApprovalTargetLabelResolver;
 import com.ses.service.approval.ApprovalViewService;
+import com.ses.service.approval.RouteSlot;
 import com.ses.service.approval.RouteSnapshot;
 import com.ses.service.approval.RouteStepGroup;
 import com.ses.service.accounting.AccountingTenantContextHolder;
@@ -53,6 +54,9 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     /** 申請種別・差分ラベル・未指定マーカーを閲覧者の言語で出す（#667）。未配線sliceでは日本語の既定文言。 */
     @Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
+    /** ROLE型承認者への組織範囲の適用（#743）。未配線sliceでは従来どおり。 */
+    @Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     /** 既存の直接テストconstructorを維持する。child mapperが無いsliceでは全種別扱いにする。 */
     public ApprovalViewServiceImpl(ApprovalRequestMapper requestMapper, ApprovalActionMapper actionMapper,
@@ -82,9 +86,19 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<ApprovalRequest> page =
                 PageUtils.safePage(current, size);
         requestMapper.selectVisiblePage(page, userId, "管理者".equals(role), tenant(), LocalDate.now(), view, status);
-        List<ApprovalRequestListItem> records = page.getRecords().stream()
+        // #743: 新規申請は経路解決時に別組織のROLE承認者を候補から外すが、修正前から
+        // 審査中の申請はparticipantに残るため、一覧でも組織範囲外のROLE承認者には出さない。
+        // 可視性そのものはSQL（participant等）が正で、ここでは組織範囲で隠す分だけを除く。
+        // snapshotが無い・閲覧者がsnapshot承認者でない行を詳細用のisVisibleで落とすと、
+        // participantとして見えるはずの行まで消えてページ境界も崩れる。
+        List<ApprovalRequest> visible = page.getRecords().stream()
+                .filter(request -> !isOrganizationScopeHidden(request, userId, role))
+                .toList();
+        long filtered = page.getRecords().size() - visible.size();
+        List<ApprovalRequestListItem> records = visible.stream()
                 .map(this::toListItem).toList();
-        return new ApprovalRequestListResponse(records, page.getTotal(), page.getCurrent(), page.getPages());
+        return new ApprovalRequestListResponse(records, Math.max(0, page.getTotal() - filtered),
+                page.getCurrent(), page.getPages());
     }
 
     @Override
@@ -109,7 +123,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         return new ApprovalRequestView(request.getId(), request.getRequestNo(), request.getRequestType(),
                 request.getTargetType(), request.getTargetId(), request.getTargetVersion(), request.getApplicantId(),
                 request.getOrganizationId(), request.getAmountSnapshot(), request.getStatus(), request.getCurrentStep(),
-                request.getRequestedAt(), request.getFinalizedAt(), targetUrl(request.getTargetType(), request.getTargetId()),
+                request.getRequestedAt(), request.getFinalizedAt(),
+                targetUrl(request.getTargetType(), request.getTargetId(), payload),
                 diffItems(request, payload, authentication), actions,
                 maskMap(payload, authentication), approver && "in_review".equals(request.getStatus()),
                 approver && "in_review".equals(request.getStatus()), approver && "in_review".equals(request.getStatus()),
@@ -133,7 +148,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         Map<String, Object> payload = readMap(r.getPayloadJson());
         return new ApprovalRequestListItem(r.getId(), r.getRequestNo(), r.getRequestType(), r.getTargetType(),
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
-                r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId()),
+                r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId(), payload),
                 requestTypeLabel(r, payload), targetLabel(r, payload));
     }
 
@@ -205,7 +220,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             Map.entry("見積ステータス", "quotationStatus"), Map.entry("注文操作", "orderOperation"),
             Map.entry("タスクステータス", "taskStatus"), Map.entry("免除理由", "waiverReason"),
             Map.entry("是正完了期限", "remedyDeadline"), Map.entry("休暇申請の状態", "leaveStatus"),
-            Map.entry("配置計画の状態", "allocationStatus"), Map.entry("状態", "status"));
+            Map.entry("配置計画の状態", "allocationStatus"), Map.entry("状態", "status"),
+            Map.entry("スキル", "skills"));
     private static final java.util.Set<String> DIFF_FIELD_KEYS = java.util.Set.of(
             "leaveType", "requestedMinutes", "engineerId", "allocationType", "startDate", "endDate",
             "allocationPercent", "skills", "careers", "fullName", "fullNameKana", "initialName",
@@ -229,35 +245,134 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 : targetLabelResolver.label(request, payload, tenant());
     }
 
-    /** design §6.3: applicant OR snapshot承認者 OR delegation当事者。組織scopeは加えない。 */
+    /**
+     * design §6.3: applicant OR snapshot承認者 OR delegation当事者。
+     * ただしROLE型承認者には組織範囲を掛ける（#743の仕様判断）: 別組織のマネージャーは
+     * 受信箱・詳細に出ない。本人・管理者・全社範囲者と、明示指定（USER等）の承認者は従来どおり。
+     */
     private boolean isVisible(ApprovalRequest request, Long userId, String role) {
         if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return true;
         RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
+        if (snapshot == null || snapshot.steps() == null) return false;
+        boolean roleSlotOnly = true;
+        boolean approver = false;
+        for (RouteStepGroup step : snapshot.steps()) {
+            for (RouteSlot slot : step.slots()) {
+                if (slot.candidateUserIds().contains(userId)) {
+                    approver = true;
+                    if (!"ROLE".equals(slot.approverType())) {
+                        roleSlotOnly = false;
+                    }
+                }
+            }
+        }
+        if (approver) {
+            return !roleSlotOnly || withinOrganizationScope(request, snapshot);
+        }
         Set<Long> approvers = snapshot.steps().stream().flatMap(s -> s.approverUserIds().stream()).collect(Collectors.toSet());
-        if (approvers.contains(userId)) return true;
         if (approvers.isEmpty()) return false;
         LocalDate today = LocalDate.now();
-        return delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
+        List<ApprovalDelegation> delegations = delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
                         .eq(ApprovalDelegation::getTenantId, tenant())
                         .in(ApprovalDelegation::getFromUserId, approvers)
                         .eq(ApprovalDelegation::getToUserId, userId)
                         .le(ApprovalDelegation::getValidFrom, today)
                         .and(w -> w.isNull(ApprovalDelegation::getValidTo).or().ge(ApprovalDelegation::getValidTo, today)))
-                .stream().anyMatch(d -> requestTypeAllowed(d, request.getRequestType()));
+                .stream().filter(d -> requestTypeAllowed(d, request.getRequestType())).toList();
+        if (delegations.isEmpty()) return false;
+        // 代理元がROLE型slotだけの場合は、代理者にも組織範囲を掛ける。
+        boolean delegatedFromNonRoleSlot = snapshot.steps().stream()
+                .flatMap(step -> step.slots().stream())
+                .filter(slot -> !"ROLE".equals(slot.approverType()))
+                .anyMatch(slot -> delegations.stream()
+                        .anyMatch(d -> slot.candidateUserIds().contains(d.getFromUserId())));
+        return delegatedFromNonRoleSlot || withinOrganizationScope(request, snapshot);
+    }
+
+    /**
+     * 一覧で組織範囲のために隠す行か（#743）。一覧の可視性はSQLが決めるため、
+     * ここで隠すのは「ROLE型slotだけの承認者（またはその代理）で、組織範囲外」の場合だけ。
+     * snapshotが読めない・閲覧者がsnapshot承認者でも代理でもない行は隠さない
+     * （participantとしてSQLで見えている行を落とさない）。
+     */
+    private boolean isOrganizationScopeHidden(ApprovalRequest request, Long userId, String role) {
+        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return false;
+        RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
+        if (snapshot == null || snapshot.steps() == null) return false;
+        boolean roleSlotOnly = true;
+        boolean approver = false;
+        for (RouteStepGroup step : snapshot.steps()) {
+            for (RouteSlot slot : step.slots()) {
+                if (slot.candidateUserIds().contains(userId)) {
+                    approver = true;
+                    if (!"ROLE".equals(slot.approverType())) {
+                        roleSlotOnly = false;
+                    }
+                }
+            }
+        }
+        if (approver) {
+            return roleSlotOnly && !withinOrganizationScope(request, snapshot);
+        }
+        Set<Long> approvers = snapshot.steps().stream().flatMap(s -> s.approverUserIds().stream()).collect(Collectors.toSet());
+        if (approvers.isEmpty()) return false;
+        LocalDate today = LocalDate.now();
+        List<ApprovalDelegation> delegations = delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
+                        .eq(ApprovalDelegation::getTenantId, tenant())
+                        .in(ApprovalDelegation::getFromUserId, approvers)
+                        .eq(ApprovalDelegation::getToUserId, userId)
+                        .le(ApprovalDelegation::getValidFrom, today)
+                        .and(w -> w.isNull(ApprovalDelegation::getValidTo).or().ge(ApprovalDelegation::getValidTo, today)))
+                .stream().filter(d -> requestTypeAllowed(d, request.getRequestType())).toList();
+        if (delegations.isEmpty()) return false;
+        boolean delegatedFromNonRoleSlot = snapshot.steps().stream()
+                .flatMap(step -> step.slots().stream())
+                .filter(slot -> !"ROLE".equals(slot.approverType()))
+                .anyMatch(slot -> delegations.stream()
+                        .anyMatch(d -> slot.candidateUserIds().contains(d.getFromUserId())));
+        return !delegatedFromNonRoleSlot && !withinOrganizationScope(request, snapshot);
+    }
+
+    /**
+     * 現在の閲覧者（組織範囲を受けるマネージャー）が対象組織の範囲内か（#743）。
+     * 対象組織がsnapshotにあればそれを、無ければ（修正前の申請）申請者の所属で判定する。
+     */
+    private boolean withinOrganizationScope(ApprovalRequest request, RouteSnapshot snapshot) {
+        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+            return true;
+        }
+        Long targetOrganizationId = snapshot == null ? null : snapshot.targetOrganizationId();
+        if (targetOrganizationId != null
+                && organizationScopeService.allowedOrganizationIds(LocalDate.now())
+                        .contains(targetOrganizationId)) {
+            return true;
+        }
+        return organizationScopeService.isAllowedUser(request.getApplicantId(), LocalDate.now());
     }
 
     private boolean isCurrentApprover(RouteSnapshot snapshot, ApprovalRequest request, Long userId) {
         if (snapshot == null || request.getCurrentStep() == null) return false;
         RouteStepGroup step = snapshot.steps().stream().filter(s -> s.stepNo() == request.getCurrentStep()).findFirst().orElse(null);
         if (step == null) return false;
-        if (step.approverUserIds().contains(userId)) return true;
+        if (step.approverUserIds().contains(userId)) {
+            // #743: ROLE型slotだけの承認者は組織範囲外なら承認操作も出さない。
+            boolean nonRoleSlot = step.slots().stream()
+                    .anyMatch(slot -> !"ROLE".equals(slot.approverType())
+                            && slot.candidateUserIds().contains(userId));
+            return nonRoleSlot || withinOrganizationScope(request, snapshot);
+        }
         LocalDate today = LocalDate.now();
-        return step.approverUserIds().stream().anyMatch(owner -> delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
+        boolean delegated = step.approverUserIds().stream().anyMatch(owner -> delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
                 .eq(ApprovalDelegation::getTenantId, tenant())
                 .eq(ApprovalDelegation::getFromUserId, owner).eq(ApprovalDelegation::getToUserId, userId)
                 .le(ApprovalDelegation::getValidFrom, today)
                 .and(w -> w.isNull(ApprovalDelegation::getValidTo).or().ge(ApprovalDelegation::getValidTo, today)))
                 .stream().anyMatch(d -> requestTypeAllowed(d, request.getRequestType())));
+        if (!delegated) return false;
+        // #743: 代理元がROLE型slotだけなら代理者にも組織範囲を掛ける。
+        boolean nonRoleSlot = step.slots().stream()
+                .anyMatch(slot -> !"ROLE".equals(slot.approverType()));
+        return nonRoleSlot || withinOrganizationScope(request, snapshot);
     }
 
     /** child table is the authority; no child rows mean all request types. */
@@ -455,19 +570,93 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 || normalized.contains("bank") || normalized.contains("account");
     }
 
-    private String targetUrl(String type, Long id) {
-        if (id == null || type == null) return null;
+    /**
+     * 承認対象への導線（#746）。遷移先画面が実際に読むパラメータだけを使う。
+     * 以前は一律 {@code ?id=} で、見積（{@code openId} のみ読む）・契約一覧など
+     * 対象が開かない画面が大半だった。注文（SALES_ORDER）は分岐自体が無かった。
+     *
+     * <p>対象行の特定に月・親IDが要る種別は申請時payloadの値を使う。payloadは
+     * 汎用申請API経由では申請者が自由に書けるため、数値・年月・日付の形式を
+     * 検証できた値だけをURLへ入れる（形式が合わなければその部分を付けない）。
+     */
+    private String targetUrl(String type, Long id, Map<String, Object> payload) {
+        if (type == null) return null;
+        // 月次締めは対象行を持たず targetId が null のため、id の有無より先に判定する。
+        if ("MONTHLY_CLOSING".equalsIgnoreCase(type)) return "/monthly-closing";
+        if (id == null) return null;
         return switch (type.toUpperCase()) {
-            case "QUOTATION" -> "/quotation?id=" + id;
-            case "CONTRACT" -> "/contract/list?id=" + id;
-            case "INVOICE" -> "/invoice?id=" + id;
-            case "BP_PAYMENT" -> "/bp-company/list?id=" + id;
-            case "MONTHLY_CLOSING" -> "/monthly-closing";
-            // S14 engineer-self-service-portal-v2（T089/T091）
-            case "CHANGE_REQUEST" -> "/engineer-change-requests?id=" + id;
-            case "EXPENSE_REQUEST" -> "/expenses?id=" + id;
+            // quotation.js / sales-order.js が読むのは openId（契約・文書台帳からの導線と同じ）。
+            case "QUOTATION" -> "/quotation?openId=" + id;
+            case "SALES_ORDER" -> "/sales-order?openId=" + id;
+            // 契約は一覧のパラメータではなく詳細ページへ直接行く。
+            case "CONTRACT" -> "/contract/detail/" + id;
+            // invoice.js の invoiceId は督促モーダルを開くため使わない（#652）。openId は対象行の強調。
+            case "INVOICE" -> "/invoice?openId=" + id;
+            // BP支払は請求画面のBP支払タブにある（BP会社一覧ではない）。
+            case "BP_PAYMENT" -> "/invoice?tab=bp-payment&bpPaymentId=" + id;
+            // S14 engineer-self-service-portal-v2（T089/T091）。各画面JSが openId で詳細を開く。
+            case "CHANGE_REQUEST" -> "/engineer-change-requests?openId=" + id;
+            case "EXPENSE_REQUEST" -> "/expenses?openId=" + id;
+            // 検収一覧は対象月で絞るため、payloadの workMonth が無いと別月の対象は出ない。
+            case "ACCEPTANCE" -> {
+                String workMonth = payloadMonth(payload, "workMonth");
+                yield workMonth == null
+                        ? "/acceptance?acceptanceId=" + id
+                        : "/acceptance?workMonth=" + workMonth + "&acceptanceId=" + id;
+            }
+            // 休暇管理は開始日の月で絞る。leaveId は対象行の強調用。
+            case "LEAVE_REQUEST" -> {
+                String month = payloadDateMonth(payload, "startDate");
+                yield month == null
+                        ? "/leave?leaveId=" + id
+                        : "/leave?month=" + month + "&leaveId=" + id;
+            }
+            // 雇用勤怠管理は月×要員の行が対象。payloadの engineerId / workMonth でその行を指す。
+            case "ATTENDANCE_MONTH" -> {
+                String month = payloadMonth(payload, "workMonth");
+                String engineerId = payloadId(payload, "engineerId");
+                if (month == null) yield "/work-record/attendance";
+                yield "/work-record/attendance?month=" + month
+                        + (engineerId == null ? "" : "&engineerId=" + engineerId);
+            }
+            // 配賦計画の編集・確認は要員詳細の配賦欄にある。
+            case "ALLOCATION_PLAN" -> {
+                String engineerId = payloadId(payload, "engineerId");
+                yield engineerId == null ? null : "/engineer/detail?id=" + engineerId;
+            }
+            // ライフサイクルは案件詳細の中にタスク一覧がある。payloadの caseId が案件。
+            case "LIFECYCLE_TASK" -> {
+                String caseId = payloadId(payload, "caseId");
+                yield caseId == null ? "/lifecycle" : "/lifecycle/" + caseId;
+            }
+            // BP口座はBP会社詳細の口座一覧にある。payloadの bpCompanyId が親会社。
+            case "BP_BANK_ACCOUNT" -> {
+                String bpCompanyId = payloadId(payload, "bpCompanyId");
+                yield bpCompanyId == null
+                        ? "/bp-company/list"
+                        : "/bp-company/" + bpCompanyId + "?bankAccountId=" + id;
+            }
             default -> null;
         };
+    }
+
+    /** payloadのID値。数字だけのときだけURLへ使える形で返す。 */
+    private String payloadId(Map<String, Object> payload, String key) {
+        String value = ApprovalPayloads.displayText(payload, key);
+        return value.matches("\\d+") ? value : null;
+    }
+
+    /** payloadの年月（yyyy-MM）値。形式が合うときだけ返す。 */
+    private String payloadMonth(Map<String, Object> payload, String key) {
+        String value = ApprovalPayloads.displayText(payload, key);
+        return value.matches("\\d{4}-(0[1-9]|1[0-2])") ? value : null;
+    }
+
+    /** payloadの日付（yyyy-MM-dd）値から年月部分だけを返す。 */
+    private String payloadDateMonth(Map<String, Object> payload, String key) {
+        String value = ApprovalPayloads.displayText(payload, key);
+        return value.matches("\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])")
+                ? value.substring(0, 7) : null;
     }
 
     private String text(Map<?, ?> map, String key, String fallback) {

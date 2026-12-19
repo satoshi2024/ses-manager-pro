@@ -24,7 +24,7 @@ public final class NotificationTypeCategory {
             "order", List.of("ORDER_*"),
             "expense", List.of("EXPENSE_*"),
             "task", List.of("TASK_*"),
-            "attendance", List.of("TIMESHEET_*", "ATTENDANCE_*", "ATT_*"));
+            "attendance", List.of("TIMESHEET_*", "ATTENDANCE_*", "ATT_*", "LEAVE_*"));
 
     private NotificationTypeCategory() {
     }

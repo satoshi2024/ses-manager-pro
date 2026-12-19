@@ -2,6 +2,7 @@ package com.ses.report;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.dto.dashboard.DashboardSummaryDto;
+import com.ses.dto.dashboard.UtilizationForecastDto;
 import com.ses.common.audit.ExecutionActorContext;
 import com.ses.dto.invoice.AgingReportDto;
 import com.ses.dto.report.ReportGenerationCommand;
@@ -77,6 +78,7 @@ class ReportSnapshotServiceImplTest {
     private OrganizationScopeService scopeService;
     private SysUserMapper userMapper;
     private UtilizationCalcService utilizationCalcService;
+    private UtilizationForecastService utilizationService;
     private EngineerMapper engineerMapper;
     private ContractMapper contractMapper;
     private SystemConfigService systemConfigService;
@@ -97,7 +99,7 @@ class ReportSnapshotServiceImplTest {
         monthlyClosingService = mock(MonthlyClosingService.class);
         dashboardService = mock(DashboardService.class);
         utilizationCalcService = mock(UtilizationCalcService.class);
-        UtilizationForecastService utilizationService = mock(UtilizationForecastService.class);
+        utilizationService = mock(UtilizationForecastService.class);
         engineerMapper = mock(EngineerMapper.class);
         contractMapper = mock(ContractMapper.class);
         systemConfigService = mock(SystemConfigService.class);
@@ -438,6 +440,40 @@ class ReportSnapshotServiceImplTest {
         });
         verify(engineerMapper).selectPopulationForTenant(eq("default"), any(), any(), any(), any(), any());
         verify(engineerMapper, never()).selectList(any());
+    }
+
+    /** #748: 速報の待機者は利用率と同じ月次予測を出さず、確定側と同様に待機人数・在籍人数へ絞る。 */
+    @Test
+    void 速報の待機者sectionは月と待機人数と在籍人数だけに絞る() {
+        ReportTemplateVersion version = templateVersionMapper.selectOne(any());
+        version.setSectionConfigJson("{\"sections\":[\"utilization\",\"bench\"]}");
+        when(sectionMapper.selectOne(any())).thenReturn(null);
+        UtilizationForecastDto forecast = new UtilizationForecastDto();
+        forecast.setMonthlyForecasts(List.of(
+                UtilizationForecastDto.MonthlyForecastDto.builder()
+                        .month("2026/08").yearMonth("2026-08")
+                        .workingCount(2).benchCount(7).totalCount(9).utilizationRate(22.2).build(),
+                UtilizationForecastDto.MonthlyForecastDto.builder()
+                        .month("2026/09").yearMonth("2026-09")
+                        .workingCount(3).benchCount(6).totalCount(9).utilizationRate(33.3).build()));
+        forecast.setRolloffEngineers(List.of());
+        when(utilizationService.getForecast(YearMonth.of(2026, 8), 1)).thenReturn(forecast);
+
+        ReportGenerationResult result = service.generate(ReportGenerationCommand.manual(
+                3L, YearMonth.of(2026, 8), "速報", "preview-1"));
+
+        assertThat(result.getSections()).hasSize(2);
+        ReportSectionSnapshot utilization = result.getSections().stream()
+                .filter(section -> "utilization".equals(section.getSectionKey())).findFirst().orElseThrow();
+        ReportSectionSnapshot bench = result.getSections().stream()
+                .filter(section -> "bench".equals(section.getSectionKey())).findFirst().orElseThrow();
+        assertThat(utilization.getValueJson()).contains("\"workingCount\":2", "\"utilizationRate\":22.2");
+        assertThat(bench.getValueJson()).isEqualTo(
+                "[{\"month\":\"2026/08\",\"yearMonth\":\"2026-08\",\"benchCount\":7,\"totalCount\":9},"
+                        + "{\"month\":\"2026/09\",\"yearMonth\":\"2026-09\",\"benchCount\":6,\"totalCount\":9}]");
+        assertThat(bench.getValueJson()).doesNotContain("workingCount", "utilizationRate");
+        assertThat(bench.getConfirmation()).isEqualTo("速報");
+        assertThat(bench.getSnapshotHash()).isNotEqualTo(utilization.getSnapshotHash());
     }
 
     @Test

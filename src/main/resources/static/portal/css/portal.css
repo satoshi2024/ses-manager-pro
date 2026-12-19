@@ -46,30 +46,41 @@
     margin-top: 1.5rem;
 }
 
+/* #730: 英語表示のスマホ幅（390px）でも見切れないよう、header は折り返しを許し、
+ * 各要素は縮小・折り返し可能にする（横オーバーフローを作らない）。 */
 .portal-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 1rem;
+    gap: 0.5rem 1rem;
     padding: 0.75rem 1rem;
     background: #1a3a5c;
     color: #ffffff;
+    box-sizing: border-box;
+    max-width: 100%;
 }
 
 .portal-header-brand {
     font-weight: 700;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .portal-header-user {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
     text-align: right;
     font-size: 0.85rem;
     color: #d8e2ee;
+    overflow-wrap: anywhere;
 }
+
 
 .portal-notify-toggle {
     font-size: 0.8rem;
     color: #d8e2ee;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 /*
@@ -79,6 +90,8 @@
  * 文字 #ffffff / 背景 #1a3a5c = 約11.6:1、hover時は反転（文字 #1a3a5c / 背景 #ffffff）。
  */
 .portal-header .portal-header-logout {
+    flex-shrink: 0;
+    white-space: nowrap;
     --bs-btn-color: #ffffff;
     --bs-btn-border-color: #d8e2ee;
     --bs-btn-hover-color: #1a3a5c;
@@ -152,10 +165,13 @@
     border-bottom: 1px solid #dde3ea;
 }
 
+/* #730: 長い英語タブ名を途中切れさせない。タブは内容幅を保ち、収まらない分は
+ * .portal-tabs の横スクロールで読めるようにする。 */
 .portal-tab {
-    flex: 1;
+    flex: 1 0 auto;
     min-width: 4.5rem;
-    padding: 0.5rem 0.25rem;
+    white-space: nowrap;
+    padding: 0.5rem 0.75rem;
     border: 1px solid #dde3ea;
     border-radius: 6px;
     background: #f8fafc;

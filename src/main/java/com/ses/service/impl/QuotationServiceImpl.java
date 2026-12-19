@@ -55,6 +55,9 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     private com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
 
     @Autowired
+    private com.ses.mapper.ContractMapper contractMapper;
+
+    @Autowired
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
             portalNotificationServiceProvider;
 
@@ -251,5 +254,14 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
             throw BusinessException.of(409, "error.quotation.notAccepted");
         }
         return contractService.createDraftFromQuotation(q);
+    }
+
+    @Override
+    public java.util.Set<Long> quotationIdsWithContract(java.util.Collection<Long> quotationIds) {
+        if (quotationIds == null || quotationIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        return new java.util.HashSet<>(contractMapper.selectQuotationIdsWithContractForTenant(tenantId, quotationIds));
     }
 }

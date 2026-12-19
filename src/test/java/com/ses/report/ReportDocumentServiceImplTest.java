@@ -258,6 +258,51 @@ class ReportDocumentServiceImplTest {
         assertThat(english).doesNotContain("grossProfit", "GENERATED_AT", "valueJson");
     }
 
+    /** #747: 突合の scoped は表示名で出し、小数表記の金額にも桁区切りを付ける（率はそのまま）。 */
+    @Test
+    void 突合の絞り込み表示名と小数表記金額の桁区切りを全形式で出す() throws Exception {
+        ReportSectionSnapshot section = new ReportSectionSnapshot();
+        section.setSectionKey("cash-flow");
+        section.setSectionStatus("SUCCEEDED");
+        section.setFactType("予測");
+        section.setConfirmation("速報");
+        section.setDataAsOfAt(LocalDateTime.of(2026, 8, 31, 23, 59));
+        section.setSnapshotHash("cashflow-hash");
+        // 管理会計の金額は 1.95E+6 のような小数表記で保存される。稼働率は小数部を持つ率。
+        section.setValueJson("{\"totalRevenue\":1.95E+6,\"totalCost\":1540000.0,"
+                + "\"revenueVariance\":-4.1E5,\"rows\":[{\"revenue\":8.0E5}],"
+                + "\"utilizationRate\":22.2,"
+                + "\"reconciliation\":{\"month\":\"2026-11\",\"kpiSales\":1950000,"
+                + "\"invoicedSubtotal\":1950000,\"difference\":0,\"scoped\":false}}");
+        when(snapshotService.listSections(10L)).thenReturn(List.of(section));
+
+        String csv = new String(service.render(10L, "CSV"), StandardCharsets.UTF_8);
+        String xlsx;
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(service.render(10L, "XLSX")))) {
+            xlsx = workbook.getSheetAt(0).getRow(4).getCell(6).getStringCellValue();
+        }
+        String pdf;
+        try (PdfReader reader = new PdfReader(service.render(10L, "PDF"))) {
+            pdf = new PdfTextExtractor(reader).getTextFromPage(1);
+        }
+        for (String out : List.of(csv, xlsx, pdf)) {
+            assertThat(out).contains("売上合計: 1,950,000", "原価合計: 1,540,000",
+                    "売上予実差: -410,000", "内訳 / 1 / 売上: 800,000",
+                    "稼働率: 22.2", "突合 / 閲覧範囲で絞り込み: いいえ");
+            assertThat(out).doesNotContain("scoped", "1950000", "1540000");
+        }
+        // 画面側の項目名表にも同じ対応がある（画面だけ内部名が残らない）
+        String uiJs = new ClassPathResource("static/js/modules/management-reports.js")
+                .getContentAsString(StandardCharsets.UTF_8);
+        assertThat(uiJs).contains("scoped: 'managementReport.valueKey.scoped'");
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+        String english = new String(service.render(10L, "CSV"), StandardCharsets.UTF_8);
+        assertThat(english).contains("Reconciliation / Limited to viewing scope: No",
+                "Total revenue: 1,950,000");
+        assertThat(english).doesNotContain("scoped");
+    }
+
     @Test
     void 共有される登録文書は非日本語の文脈でも日本語で直接出力だけ閲覧者言語に従う() throws Exception {
         Document document = new Document();
