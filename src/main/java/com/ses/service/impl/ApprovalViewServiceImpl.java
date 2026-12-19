@@ -88,8 +88,11 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         requestMapper.selectVisiblePage(page, userId, "管理者".equals(role), tenant(), LocalDate.now(), view, status);
         // #743: 新規申請は経路解決時に別組織のROLE承認者を候補から外すが、修正前から
         // 審査中の申請はparticipantに残るため、一覧でも組織範囲外のROLE承認者には出さない。
+        // 可視性そのものはSQL（participant等）が正で、ここでは組織範囲で隠す分だけを除く。
+        // snapshotが無い・閲覧者がsnapshot承認者でない行を詳細用のisVisibleで落とすと、
+        // participantとして見えるはずの行まで消えてページ境界も崩れる。
         List<ApprovalRequest> visible = page.getRecords().stream()
-                .filter(request -> isVisible(request, userId, role))
+                .filter(request -> !isOrganizationScopeHidden(request, userId, role))
                 .toList();
         long filtered = page.getRecords().size() - visible.size();
         List<ApprovalRequestListItem> records = visible.stream()
@@ -284,6 +287,50 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 .anyMatch(slot -> delegations.stream()
                         .anyMatch(d -> slot.candidateUserIds().contains(d.getFromUserId())));
         return delegatedFromNonRoleSlot || withinOrganizationScope(request, snapshot);
+    }
+
+    /**
+     * 一覧で組織範囲のために隠す行か（#743）。一覧の可視性はSQLが決めるため、
+     * ここで隠すのは「ROLE型slotだけの承認者（またはその代理）で、組織範囲外」の場合だけ。
+     * snapshotが読めない・閲覧者がsnapshot承認者でも代理でもない行は隠さない
+     * （participantとしてSQLで見えている行を落とさない）。
+     */
+    private boolean isOrganizationScopeHidden(ApprovalRequest request, Long userId, String role) {
+        if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return false;
+        RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
+        if (snapshot == null || snapshot.steps() == null) return false;
+        boolean roleSlotOnly = true;
+        boolean approver = false;
+        for (RouteStepGroup step : snapshot.steps()) {
+            for (RouteSlot slot : step.slots()) {
+                if (slot.candidateUserIds().contains(userId)) {
+                    approver = true;
+                    if (!"ROLE".equals(slot.approverType())) {
+                        roleSlotOnly = false;
+                    }
+                }
+            }
+        }
+        if (approver) {
+            return roleSlotOnly && !withinOrganizationScope(request, snapshot);
+        }
+        Set<Long> approvers = snapshot.steps().stream().flatMap(s -> s.approverUserIds().stream()).collect(Collectors.toSet());
+        if (approvers.isEmpty()) return false;
+        LocalDate today = LocalDate.now();
+        List<ApprovalDelegation> delegations = delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
+                        .eq(ApprovalDelegation::getTenantId, tenant())
+                        .in(ApprovalDelegation::getFromUserId, approvers)
+                        .eq(ApprovalDelegation::getToUserId, userId)
+                        .le(ApprovalDelegation::getValidFrom, today)
+                        .and(w -> w.isNull(ApprovalDelegation::getValidTo).or().ge(ApprovalDelegation::getValidTo, today)))
+                .stream().filter(d -> requestTypeAllowed(d, request.getRequestType())).toList();
+        if (delegations.isEmpty()) return false;
+        boolean delegatedFromNonRoleSlot = snapshot.steps().stream()
+                .flatMap(step -> step.slots().stream())
+                .filter(slot -> !"ROLE".equals(slot.approverType()))
+                .anyMatch(slot -> delegations.stream()
+                        .anyMatch(d -> slot.candidateUserIds().contains(d.getFromUserId())));
+        return !delegatedFromNonRoleSlot && !withinOrganizationScope(request, snapshot);
     }
 
     /**

@@ -24,9 +24,12 @@ function fakeEl(id) {
 }
 fakeEl('leaveBalanceEngineer').value = '7';
 const sandbox = {
-  console,
+  console, URLSearchParams,
+  // #746: 承認詳細からの遷移パラメータ（month・leaveId）を受ける
+  window: { location: { search: '?month=2026-11&leaveId=11' } },
   document: {
     getElementById: fakeEl,
+    querySelector: () => null,
     createElement: () => ({ value: '', textContent: '' })
   },
   SES: {
@@ -45,8 +48,8 @@ const sandbox = {
       ] };
     } else {
       data = { code: 200, data: [
-        { engineerName: 'A', leaveType: '特別休暇', startDate: '2026-12-01', endDate: '2026-12-01', requestedMinutes: 960, status: '承認済', approvalStatus: 'approved' },
-        { engineerName: 'B', leaveType: '時間休', startDate: '2026-12-02', endDate: null, requestedMinutes: 60, status: '申請中', approvalStatus: null }
+        { id: 11, engineerName: 'A', leaveType: '特別休暇', startDate: '2026-12-01', endDate: '2026-12-01', requestedMinutes: 960, status: '承認済', approvalStatus: 'approved' },
+        { id: 12, engineerName: 'B', leaveType: '時間休', startDate: '2026-12-02', endDate: null, requestedMinutes: 60, status: '申請中', approvalStatus: null }
       ] };
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve(data) });
@@ -59,6 +62,10 @@ const tick = () => new Promise(r => setImmediate(r));
 (async () => {
   await tick(); await tick();
   const body = elements['leaveManagementBody'].innerHTML;
+  // #746: month パラメータで対象月が初期表示され、leaveId の行だけが強調される
+  assert.strictEqual(elements['leaveMonth'].value, '2026-11');
+  assert(body.includes('data-leave-id="11"') && body.includes('table-warning'), body);
+  assert.strictEqual((body.match(/table-warning/g) || []).length, 1, body);
   // #610: 一覧の種別・状態・分単位・承認状態が英語で出る
   assert(body.includes('Special leave') && body.includes('Hourly leave'), body);
   assert(body.includes('Approved') && body.includes('Applied'), body);

@@ -113,8 +113,10 @@ class LeaveApprovalConcurrentTest {
                 "leave-cc-" + suffix, "leave-cc-" + suffix);
         organizationId = jdbcTemplate.queryForObject(
                 "SELECT id FROM m_organization_unit WHERE code = ?", Long.class, "leave-cc-" + suffix);
-        jdbcTemplate.update("INSERT INTO t_engineer (full_name, employment_type, status, organization_id) "
-                + "VALUES (?, '正社員', 'Bench', ?)", "leave-cc-eng-" + suffix, organizationId);
+        // #741: 承認時の全社月次締め判定は要員行の tenant を正とするため、tenant を明示する
+        // （NULL の legacy 行は業務母集団に入らず fail-closed で 403 になる）。
+        jdbcTemplate.update("INSERT INTO t_engineer (tenant_id, legal_entity_id, full_name, employment_type, status, organization_id) "
+                + "VALUES ('default', 70001, ?, '正社員', 'Bench', ?)", "leave-cc-eng-" + suffix, organizationId);
         engineerId = jdbcTemplate.queryForObject(
                 "SELECT id FROM t_engineer WHERE full_name = ?", Long.class, "leave-cc-eng-" + suffix);
         jdbcTemplate.update("INSERT INTO m_work_calendar (legal_entity_id, organization_id, engineer_id, name, valid_from, status) "

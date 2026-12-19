@@ -27,10 +27,11 @@ let swalResults = [];
 const posts = [];
 const toasts = [];
 const sandbox = {
-  console, URL,
-  window: { location: { origin: 'http://localhost' }, prompt: () => { throw new Error('window.prompt must not be used'); } },
+  console, URL, URLSearchParams,
+  window: { location: { origin: 'http://localhost', search: '' }, prompt: () => { throw new Error('window.prompt must not be used'); } },
   document: {
     getElementById: fakeEl,
+    querySelector: () => null,
     querySelectorAll: (sel) => {
       if (sel === '[data-attendance-action]') return actionButtons;
       if (sel === '[data-discrepancy-confirm]') return [discrepancyButton];

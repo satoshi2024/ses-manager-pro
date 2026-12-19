@@ -148,9 +148,12 @@ class LeaveApprovalAdapterTest {
 
     @Test
     void 全社の月次締め済み月は承認も取消承認も拒否する() {
-        // #741: 申請後に全社締めが済んだ月は、承認時に再判定して止める
+        // #741: 申請後に全社締めが済んだ月は、承認時に再判定して止める。
+        // 他のテストが ensureRow で ('default','2026-08') の未締め行を残している場合があるため、
+        // 先に消してから締め済み行を入れる（実行順に依存させない。テストtxのrollbackで元に戻る）。
         insertGrant(960);
         LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default' AND work_month = '2026-08'");
         jdbcTemplate.update("INSERT INTO t_monthly_closing (tenant_id, work_month, confirmed_by, confirmed_at, version) "
                 + "VALUES ('default', '2026-08', ?, CURRENT_TIMESTAMP, 1)", USER_ID);
 
@@ -164,6 +167,21 @@ class LeaveApprovalAdapterTest {
                 () -> adapter.applyApproved(approvalRequest(approved, LeaveApprovalAdapter.CANCEL_REQUEST_TYPE, 0)));
         assertEquals("error.leave.closedMonth", cancelError.getMessageKey());
         assertEquals("承認済", leaveRequestMapper.selectById(approved.getId()).getStatus());
+    }
+
+    @Test
+    void tenant未設定の要員の休暇は承認時にfailClosedで拒否する() {
+        // #741: 全社締め判定のtenantは要員行を正とする。NULLのlegacy行は業務母集団に
+        // 入らないため、default等へ推測補完せず403で止める（CI shard 1 の回帰固定）。
+        insertGrant(960);
+        LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        jdbcTemplate.update("UPDATE t_engineer SET tenant_id = NULL WHERE id = ?", engineerId);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0)));
+        assertEquals(403, e.getCode());
+        assertEquals("TENANT_CONTEXT_REQUIRED", e.getMessageKey());
+        assertEquals("申請中", leaveRequestMapper.selectById(leave.getId()).getStatus());
     }
 
     @Test

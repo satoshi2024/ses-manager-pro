@@ -228,7 +228,10 @@ class LeaveServiceTest {
 
     @Test
     void 全社の月次締め済み月と重なる申請は勤怠月が無くても拒否する() {
-        // #741: t_attendance_month に行が無くても、t_monthly_closing が締め済みなら拒否
+        // #741: t_attendance_month に行が無くても、t_monthly_closing が締め済みなら拒否。
+        // 他のテストが ensureRow で ('default','2026-08') の未締め行を残している場合があるため、
+        // 先に消してから締め済み行を入れる（実行順に依存させない。テストtxのrollbackで元に戻る）。
+        jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default' AND work_month = '2026-08'");
         jdbcTemplate.update("INSERT INTO t_monthly_closing (tenant_id, work_month, confirmed_by, confirmed_at, version) "
                 + "VALUES ('default', '2026-08', ?, CURRENT_TIMESTAMP, 1)", USER_ID);
 
