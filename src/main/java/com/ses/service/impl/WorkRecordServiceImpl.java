@@ -446,12 +446,17 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             costPrice = rp.getCostPrice();
         }
 
+        // 精算単位（#828）: 合計実績を単位へ丸めた時間を精算対象とする。
+        // actual_hours には丸める前の値を保存し、金額・超過控除内訳だけ丸め後で計算する
+        // （作業報告書の超過・不足時間と請求明細を一致させる）。
+        BigDecimal settlementHours = SettlementCalculator.roundToUnit(
+                actualHours, contract.getSettlementUnitMinutes());
         // 精算内訳（超過・控除の時間と単価）も請求明細用に落庫する（#824）。金額は calc と同一。
         SettlementCalculator.Breakdown breakdown = SettlementCalculator.breakdown(
                 sellingPrice,
                 contract.getSettlementHoursMin(),
                 contract.getSettlementHoursMax(),
-                actualHours
+                settlementHours
         );
         BigDecimal billingAmount = breakdown.amount();
 
@@ -461,7 +466,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                     costPrice,
                     contract.getSettlementHoursMin(),
                     contract.getSettlementHoursMax(),
-                    actualHours
+                    settlementHours
             );
         }
 

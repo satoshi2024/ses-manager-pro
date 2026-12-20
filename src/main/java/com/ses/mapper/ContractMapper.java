@@ -179,6 +179,7 @@ public interface ContractMapper extends BaseMapper<Contract> {
                end_date = #{contract.endDate}, selling_price = #{contract.sellingPrice},
                cost_price = #{contract.costPrice}, cost_center_id = #{contract.costCenterId},
                settlement_hours_min = #{contract.settlementHoursMin}, settlement_hours_max = #{contract.settlementHoursMax},
+               settlement_unit_minutes = #{contract.settlementUnitMinutes},
                fraction_rule = #{contract.fractionRule}, auto_renew = #{contract.autoRenew},
                remarks = #{contract.remarks}, direct_command_flag = #{contract.directCommandFlag},
                sales_user_id = #{contract.salesUserId}, commission_base_type = #{contract.commissionBaseType},

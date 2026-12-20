@@ -500,6 +500,9 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (!present.contains("settlementHoursMax")) {
             incoming.setSettlementHoursMax(old.getSettlementHoursMax());
         }
+        if (!present.contains("settlementUnitMinutes")) {
+            incoming.setSettlementUnitMinutes(old.getSettlementUnitMinutes());
+        }
         if (!present.contains("fractionRule")) {
             incoming.setFractionRule(old.getFractionRule());
         }
@@ -936,7 +939,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 quotation.getId(),
                 null,
                 null,
-                quotation.getWorkPeriodFrom(), quotation.getWorkPeriodTo());
+                quotation.getWorkPeriodFrom(), quotation.getWorkPeriodTo(),
+                null, quotation.getSettlementUnitMinutes());
         return buildAndSaveDraft(src);
     }
 
@@ -1016,7 +1020,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                     null,
                     null,
                     quotation.getWorkPeriodFrom(), quotation.getWorkPeriodTo(),
-                    line.getId());
+                    line.getId(), quotation.getSettlementUnitMinutes());
             Contract draft = buildAndSaveDraft(src);
             if (first == null) {
                 first = draft;
@@ -1224,6 +1228,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         contract.setCostPrice(BigDecimal.ZERO);
         contract.setSettlementHoursMin(src.settlementMin());
         contract.setSettlementHoursMax(src.settlementMax());
+        // 精算単位（#828）も見積から引き継ぐ（#825 の残留対応）。
+        contract.setSettlementUnitMinutes(src.settlementUnitMinutes());
         // 生成元に期間があれば引き継ぎ、無ければ従来どおり翌月1日開始・終了日未設定
         contract.setStartDate(src.startDate() != null
                 ? src.startDate()
@@ -1438,18 +1444,21 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 com.ses.service.billing.ContractPriceResolver.ResolvedPrice rp =
                         com.ses.service.billing.ContractPriceResolver.resolveFrom(contract, ym, fresh);
                 // 単価改定で金額を再計算したら精算内訳も追随させる（#824）。
+                // 精算単位の丸め（#828）も実績保存時と同じく適用する。
+                java.math.BigDecimal settlementHours = com.ses.service.billing.SettlementCalculator
+                        .roundToUnit(wr.getActualHours(), contract.getSettlementUnitMinutes());
                 com.ses.service.billing.SettlementCalculator.Breakdown breakdown =
                         com.ses.service.billing.SettlementCalculator.breakdown(
                                 rp.getSellingPrice(),
                                 contract.getSettlementHoursMin(),
                                 contract.getSettlementHoursMax(),
-                                wr.getActualHours());
+                                settlementHours);
                 BigDecimal bAmt = breakdown.amount();
                 BigDecimal pAmt = rp.getCostPrice() != null ? com.ses.service.billing.SettlementCalculator.calc(
                         rp.getCostPrice(),
                         contract.getSettlementHoursMin(),
                         contract.getSettlementHoursMax(),
-                        wr.getActualHours()) : null;
+                        settlementHours) : null;
                 int updated = workRecordMapper.updateBillingAndPayment(
                         wr.getId(), wr.getActualHours(), bAmt, rp.getSellingPrice(), pAmt,
                         breakdown.overHours(), breakdown.underHours(),
@@ -1550,7 +1559,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             Long positionId,
             java.time.LocalDate startDate,
             java.time.LocalDate endDate,
-            Long quotationLineId) {
+            Long quotationLineId,
+            Integer settlementUnitMinutes) {
 
         /** 見積明細結び付きが無い生成元（提案・注文・明細なし見積）用。 */
         DraftSource(Long engineerId, Long projectId, Long customerId, BigDecimal sellingPrice,
@@ -1559,7 +1569,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                     java.time.LocalDate startDate, java.time.LocalDate endDate) {
             this(engineerId, projectId, customerId, sellingPrice, settlementMin, settlementMax,
                     remarks, proposalId, quotationId, orderLineId, positionId, startDate, endDate,
-                    null);
+                    null, null);
         }
     }
 }

@@ -132,4 +132,21 @@ class SettlementCalculatorTest {
             }
         }
     }
+
+    @Test
+    void testRoundToUnit() {
+        // 15分単位: 139.90h -> 140.00h、190.10h -> 190.00h（四捨五入）
+        assertThat(SettlementCalculator.roundToUnit(new BigDecimal("139.90"), 15))
+                .isEqualByComparingTo("140.00");
+        assertThat(SettlementCalculator.roundToUnit(new BigDecimal("190.10"), 15))
+                .isEqualByComparingTo("190.00");
+        assertThat(SettlementCalculator.roundToUnit(new BigDecimal("190.13"), 15))
+                .isEqualByComparingTo("190.25");
+        // 単位なし・不正単位・実績なしは丸めない
+        assertThat(SettlementCalculator.roundToUnit(new BigDecimal("139.90"), null))
+                .isEqualByComparingTo("139.90");
+        assertThat(SettlementCalculator.roundToUnit(new BigDecimal("139.90"), 0))
+                .isEqualByComparingTo("139.90");
+        assertThat(SettlementCalculator.roundToUnit(null, 15)).isNull();
+    }
 }
