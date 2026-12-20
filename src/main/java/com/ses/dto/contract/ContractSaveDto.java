@@ -42,6 +42,7 @@ public class ContractSaveDto {
             "endDate",
             "settlementHoursMin",
             "settlementHoursMax",
+            "settlementUnitMinutes",
             "fractionRule",
             "salesUserId",
             "commissionBaseType",
@@ -62,6 +63,7 @@ public class ContractSaveDto {
             "endDate",
             "settlementHoursMin",
             "settlementHoursMax",
+            "settlementUnitMinutes",
             "fractionRule",
             "salesUserId",
             "commissionBaseType",
@@ -121,6 +123,9 @@ public class ContractSaveDto {
     @PositiveOrZero(message = "error.contract.settlementHoursInvalid")
     @Digits(integer = 4, fraction = 1, message = "error.contract.validation.settlementMaxDigits")
     private BigDecimal settlementHoursMax;
+    /** 精算単位（分。#828）。NULL=丸めなし。 */
+    @Positive(message = "error.contract.settlementUnitInvalid")
+    private Integer settlementUnitMinutes;
     private String fractionRule;
     private Integer autoRenew;
     private String status;
@@ -190,6 +195,11 @@ public class ContractSaveDto {
     public void setSettlementHoursMax(BigDecimal settlementHoursMax) {
         this.settlementHoursMax = settlementHoursMax;
         presentAlwaysFields.add("settlementHoursMax");
+    }
+
+    public void setSettlementUnitMinutes(Integer settlementUnitMinutes) {
+        this.settlementUnitMinutes = settlementUnitMinutes;
+        presentAlwaysFields.add("settlementUnitMinutes");
     }
 
     public void setFractionRule(String fractionRule) {

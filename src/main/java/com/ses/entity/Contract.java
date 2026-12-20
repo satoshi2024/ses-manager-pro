@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -116,6 +117,14 @@ public class Contract extends BaseEntity {
      */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal settlementHoursMax;
+
+    /**
+     * 精算単位（分。#828）。合計実績時間をこの単位へ四捨五入して精算対象とする。
+     * NULL=丸めなし。updateStrategy=ALWAYS: 編集でクリア（丸めなしに戻す）できるようにする。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    @Positive(message = "精算単位は1分以上を指定してください")
+    private Integer settlementUnitMinutes;
 
     /**
      * 端数処理ルール（自由記述メモ。精算計算には適用されない）

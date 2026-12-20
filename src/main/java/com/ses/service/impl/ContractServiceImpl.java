@@ -1333,18 +1333,21 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 com.ses.service.billing.ContractPriceResolver.ResolvedPrice rp =
                         com.ses.service.billing.ContractPriceResolver.resolveFrom(contract, ym, fresh);
                 // 単価改定で金額を再計算したら精算内訳も追随させる（#824）。
+                // 精算単位の丸め（#828）も実績保存時と同じく適用する。
+                java.math.BigDecimal settlementHours = com.ses.service.billing.SettlementCalculator
+                        .roundToUnit(wr.getActualHours(), contract.getSettlementUnitMinutes());
                 com.ses.service.billing.SettlementCalculator.Breakdown breakdown =
                         com.ses.service.billing.SettlementCalculator.breakdown(
                                 rp.getSellingPrice(),
                                 contract.getSettlementHoursMin(),
                                 contract.getSettlementHoursMax(),
-                                wr.getActualHours());
+                                settlementHours);
                 BigDecimal bAmt = breakdown.amount();
                 BigDecimal pAmt = rp.getCostPrice() != null ? com.ses.service.billing.SettlementCalculator.calc(
                         rp.getCostPrice(),
                         contract.getSettlementHoursMin(),
                         contract.getSettlementHoursMax(),
-                        wr.getActualHours()) : null;
+                        settlementHours) : null;
                 int updated = workRecordMapper.updateBillingAndPayment(
                         wr.getId(), wr.getActualHours(), bAmt, rp.getSellingPrice(), pAmt,
                         breakdown.overHours(), breakdown.underHours(),

@@ -53,6 +53,22 @@ public final class SettlementCalculator {
      * 「時間×単価」と金額（残差で確定する請求明細）とは1円未満でずれることがある。
      * 精算幅が無い・0以下・実績なしの固定契約では超過・控除とも null。
      */
+    /**
+     * 合計実績時間を精算単位（分）へ四捨五入する（#828）。
+     * 単位が null・0以下、または実績が null のときはそのまま返す（丸めなし）。
+     * 作業報告書の超過・不足と請求明細の超過・控除を一致させるため、
+     * 実績保存時の精算計算と報告書表示の両方がこの丸め後時間を使う。
+     */
+    public static BigDecimal roundToUnit(BigDecimal actualHours, Integer unitMinutes) {
+        if (actualHours == null || unitMinutes == null || unitMinutes <= 0) {
+            return actualHours;
+        }
+        BigDecimal unitHours = BigDecimal.valueOf(unitMinutes)
+                .divide(BigDecimal.valueOf(60), 10, RoundingMode.HALF_UP);
+        return actualHours.divide(unitHours, 0, RoundingMode.HALF_UP)
+                .multiply(unitHours).setScale(2, RoundingMode.HALF_UP);
+    }
+
     public record Breakdown(BigDecimal amount, BigDecimal overHours, BigDecimal underHours,
                             BigDecimal overUnitPrice, BigDecimal underUnitPrice) {
     }

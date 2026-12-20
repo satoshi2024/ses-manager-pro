@@ -231,6 +231,7 @@ CREATE TABLE t_contract (
   cost_center_id          BIGINT,
   settlement_hours_min    DECIMAL(5,1),
   settlement_hours_max    DECIMAL(5,1),
+  settlement_unit_minutes INT,
   fraction_rule           VARCHAR(50),
   auto_renew              TINYINT DEFAULT 0,
   status                  VARCHAR(20) DEFAULT '稼動中',
