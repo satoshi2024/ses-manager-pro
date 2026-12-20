@@ -123,8 +123,9 @@ class QaFixesUiContractTest {
                 .doesNotContain("DISCREPANCY (差異あり)");
 
         String dashboardJs = read("static/js/modules/dashboard.js");
-        // #757: 英語表示で表がカード幅を超えるため、更新カレンダーボタンは折り返す（text-wrap）。
-        assertThat(dashboardJs).contains("btn-outline-info text-wrap rounded-pill px-2 py-1")
+        // #810: text-wrap だとスマホ幅で単語途中改行の縦長カプセルになるため text-nowrap に変更
+        // （表側は内部スクロールで吸収する。#757 の方式は廃止）。
+        assertThat(dashboardJs).contains("btn-outline-info text-nowrap rounded-pill px-2 py-1")
                 .doesNotContain("btn-outline-info border-0");
 
         String messagesProps = read("messages.properties");
@@ -440,6 +441,15 @@ class QaFixesUiContractTest {
         }
         assertThat(migration).contains("経費の会計連携の方法", "匿名性を守るため", "休暇残数の管理方法",
                 "ポータル利用規約の現在の版", "資金不足の警告で先読みする月数");
+    }
+
+    @Test
+    @DisplayName("#798: 候補者変換の紐付けは非同期前に候補者IDを退避し失敗を通知する")
+    void candidateConversionLink_capturesCandidateIdBeforeAsync() throws Exception {
+        String engineerJs = read("static/js/modules/engineer.js");
+        assertThat(engineerJs).contains("const targetCandidateId = prefillCandidateId;");
+        assertThat(engineerJs).contains("encodeURIComponent(targetCandidateId) + '/converted-engineer'");
+        assertThat(engineerJs).doesNotContain("'/api/candidates/' + prefillCandidateId");
     }
 
     private static String read(String relative) throws Exception {

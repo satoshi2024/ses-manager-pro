@@ -170,6 +170,27 @@ class DocumentEligibilityServiceTest {
     }
 
     @Test
+    void 保存期限未経過なら廃棄申請も執行も登録しない() {
+        Document notYet = disposable();
+        notYet.setRetentionUntil(LocalDate.now().plusYears(5));
+        when(documentMapper.selectOne(any())).thenReturn(notYet);
+
+        BusinessException requestFailure = assertThrows(BusinessException.class,
+                () -> service.requestDisposal(TENANT, DOCUMENT_ID, 3L, "理由"));
+        assertEquals(400, requestFailure.getCode());
+        assertEquals("error.document.retentionNotExpired", requestFailure.getMessageKey());
+        verify(disposalMapper, never()).insert(any(DocumentDisposalRequest.class));
+
+        completeTransaction();
+        beginTransaction();
+        BusinessException executeFailure = assertThrows(BusinessException.class,
+                () -> service.executeDisposal(TENANT, DOCUMENT_ID, 80L));
+        assertEquals("error.document.retentionNotExpired", executeFailure.getMessageKey());
+        verify(documentMapper, never()).update(any(), any());
+        verify(epochMapper, never()).incrementDocument(anyLong(), anyString());
+    }
+
+    @Test
     void 同一transactionで法的hold解除と廃棄申請を行っても増分は1回() {
         when(documentMapper.update(any(), any())).thenReturn(1);
         when(documentMapper.selectOne(any())).thenReturn(disposable());
@@ -296,6 +317,7 @@ class DocumentEligibilityServiceTest {
         document.setTenantId(TENANT);
         document.setStatus(status);
         document.setLegalHoldFlag(hold);
+        document.setRetentionUntil(TODAY.minusDays(1));
         document.setVersion(4L);
         return document;
     }

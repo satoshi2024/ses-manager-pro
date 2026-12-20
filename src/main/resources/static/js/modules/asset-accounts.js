@@ -225,16 +225,16 @@ $(function () {
 
             const tr = $(`
                 <tr>
-                    <td><strong>${escapeHtml(sysName)}</strong></td>
+                    <td style="min-width: 140px;"><strong>${escapeHtml(sysName)}</strong></td>
                     <td><span class="text-info">${escapeHtml(acc.accountIdentifier)}</span></td>
-                    <td>${escapeHtml(acc.assigneeName ? SES.i18n.t('asset.assigneeWithType', [acc.assigneeName, assigneeTypeText], '{0}（{1}）') : SES.i18n.t('asset.assigneeUnknown', [assigneeTypeText], '{0}（名称不明）'))}</td>
+                    <td style="min-width: 150px;">${escapeHtml(acc.assigneeName ? SES.i18n.t('asset.assigneeWithType', [acc.assigneeName, assigneeTypeText], '{0}（{1}）') : SES.i18n.t('asset.assigneeUnknown', [assigneeTypeText], '{0}（名称不明）'))}</td>
                     <td><span class="badge bg-dark">${escapeHtml(acc.permissionLevel || 'MEMBER')}</span></td>
-                    <td>${statusBadge}</td>
+                    <td class="text-nowrap">${statusBadge}</td>
                     <td><small class="text-muted">${acc.provisionedAt ? acc.provisionedAt.substring(0, 10) : '-'}</small></td>
                     <td><small class="text-muted">${acc.revokeRequestedBy ? escapeHtml(SES.i18n.t('asset.assigneeType.user', '社内ユーザー')) : '-'}</small></td>
                     <td><small class="text-muted">${acc.revokeConfirmedAt ? acc.revokeConfirmedAt.replace('T', ' ').substring(0, 16) : '-'}</small></td>
-                    <td><span class="badge bg-secondary">${escapeHtml(actorType)}</span></td>
-                    <td><span class="badge bg-dark">${escapeHtml(confirmationSource)}</span></td>
+                    <td class="text-nowrap"><span class="badge bg-secondary">${escapeHtml(actorType)}</span></td>
+                    <td class="text-nowrap"><span class="badge bg-dark">${escapeHtml(confirmationSource)}</span></td>
                     <td class="text-end text-nowrap">
                         ${reRequestButton}
                         ${acc.status !== 'REVOKED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-confirm-revoke" data-id="${acc.id}" data-id-str="${escapeHtml(acc.accountIdentifier)}">${escapeHtml(SES.i18n.t('asset.accounts.action.confirmRevoke', '失効確認'))}</button>` : ''}

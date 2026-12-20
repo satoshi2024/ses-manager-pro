@@ -222,6 +222,55 @@ class ApprovalViewServiceImplTest {
         assertThat(service.detail(1L, 40L, "管理者", authentication).canApprove()).isFalse();
     }
 
+    /** snapshotに対象組織が無い旧申請（#787）。申請行のorganizationIdだけが対象組織を持つ。 */
+    private ApprovalRequest legacyRequest(Long id, Long organizationId, Long snapshotTarget)
+            throws Exception {
+        String route = objectMapper.writeValueAsString(new RouteSnapshot(1L, 1, organizationId,
+                List.of(new RouteStepGroup(1, null, List.of(20L),
+                        List.of(new com.ses.service.approval.RouteSlot(0, "ROLE",
+                                List.of(20L), 1)))),
+                snapshotTarget));
+        ApprovalRequest result = ApprovalRequest.builder().requestNo("AR-" + id)
+                .requestType("quotation.submit").targetType("QUOTATION").targetId(42L)
+                .targetVersion(1L).applicantId(10L).organizationId(organizationId)
+                .payloadJson("{}").diffJson("{}").routeSnapshotJson(route)
+                .status("in_review").currentStep(1).requestedAt(LocalDateTime.now()).version(0)
+                .tenantId("default").build();
+        result.setId(id);
+        return result;
+    }
+
+    @Test
+    void snapshotに対象組織が無い既存申請は申請行の組織で範囲判定する() throws Exception {
+        // #787: 申請者が別組織（営業）でも、対象組織のマネージャーには詳細・一覧とも見える。
+        // 範囲外のマネージャーには従来どおり見えず、snapshotに対象組織がある場合は
+        // 申請行の組織よりsnapshotを優先する。
+        java.util.Map<Long, java.util.Set<Long>> allowed = scopeByOwner();
+        allowed.put(20L, java.util.Set.of(42L));
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(legacyRequest(1L, 42L, null));
+        assertThat(service.detail(1L, 20L, "マネージャー", authentication).canApprove()).isTrue();
+
+        List<ApprovalRequest> rows = List.of(legacyRequest(1L, 42L, null));
+        when(requestMapper.selectVisibleScopeRows(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                any(), any(), any(), any())).thenReturn(rows);
+        when(requestMapper.selectByIdsAndTenant(any(), any())).thenReturn(rows);
+        var list = service.list("inbox", null, 1, 20, 20L, "マネージャー", authentication);
+        assertThat(list.total()).isEqualTo(1L);
+        assertThat(list.records()).extracting(r -> r.id()).containsExactly(1L);
+
+        allowed.put(20L, java.util.Set.of(99L));
+        assertThatThrownBy(() -> service.detail(1L, 20L, "マネージャー", authentication))
+                .isInstanceOf(BusinessException.class);
+
+        // snapshot側の対象組織（99）が申請行（42）より優先される。
+        allowed.put(20L, java.util.Set.of(42L));
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(legacyRequest(1L, 42L, 99L));
+        assertThatThrownBy(() -> service.detail(1L, 20L, "マネージャー", authentication))
+                .isInstanceOf(BusinessException.class);
+    }
+
     @Test
     void 一覧は組織範囲で隠れる行を除いてからtotalとpagesを計算する() throws Exception {
         // #743 review: 本ページ分だけtotalから引くと、他ページの隠れる行の分だけ
@@ -250,6 +299,62 @@ class ApprovalViewServiceImplTest {
         assertThat(secondPage.total()).isEqualTo(3L);
         assertThat(secondPage.pages()).isEqualTo(2L);
         assertThat(secondPage.records()).extracting(r -> r.id()).containsExactly(5L);
+    }
+
+    /** SQLページング経路のmock: 渡されたpageへ1件・total=1を詰める。 */
+    private void stubVisiblePage() throws Exception {
+        ApprovalRequest listed = request("in_review", 10L, "{}");
+        org.mockito.Mockito.doAnswer(invocation -> {
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<ApprovalRequest> page =
+                    invocation.getArgument(0);
+            page.setRecords(List.of(listed));
+            page.setTotal(1);
+            return page;
+        }).when(requestMapper).selectVisiblePage(any(), any(),
+                org.mockito.ArgumentMatchers.anyBoolean(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 一覧はmineと非マネージャー委任なしでは全件取得せずSQLページングを使う() throws Exception {
+        // #786: 隠れる行が出得ない閲覧者・viewで可視行を全件読まない。
+        // total/pagesは隠す行が無いためSQL側の件数がそのまま除外後件数になる。
+        scopeByOwner();
+        stubVisiblePage();
+
+        var mine = service.list("mine", null, 1, 20, 20L, "マネージャー", authentication);
+        assertThat(mine.total()).isEqualTo(1L);
+        assertThat(mine.records()).hasSize(1);
+
+        var sales = service.list("inbox", null, 1, 20, 20L, "営業", authentication);
+        assertThat(sales.total()).isEqualTo(1L);
+        assertThat(sales.records()).hasSize(1);
+
+        var completed = service.list("completed", null, 1, 20, 20L, "HR", authentication);
+        assertThat(completed.total()).isEqualTo(1L);
+
+        org.mockito.Mockito.verify(requestMapper, org.mockito.Mockito.never())
+                .selectVisibleScopeRows(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                        any(), any(), any(), any());
+    }
+
+    @Test
+    void 一覧は非マネージャーでも有効な委任があれば組織範囲で隠す() throws Exception {
+        // #786: 代理経由では委任元（マネージャー）の範囲で隠れる行が出得るため
+        // 全件取得経路を維持し、範囲外の行はtotalにも数えない。
+        java.util.Map<Long, java.util.Set<Long>> allowed = scopeByOwner();
+        allowed.put(20L, java.util.Set.of(99L));
+        addDelegation(20L, 30L);
+        List<ApprovalRequest> rows = List.of(requestWithSlotAndTarget(1L, 42L));
+        when(requestMapper.selectVisibleScopeRows(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                any(), any(), any(), any())).thenReturn(rows);
+
+        var list = service.list("inbox", null, 1, 20, 30L, "営業", authentication);
+
+        assertThat(list.total()).isEqualTo(0L);
+        assertThat(list.records()).isEmpty();
+        org.mockito.Mockito.verify(requestMapper, org.mockito.Mockito.never())
+                .selectVisiblePage(any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                        any(), any(), any(), any());
     }
 
     @Test

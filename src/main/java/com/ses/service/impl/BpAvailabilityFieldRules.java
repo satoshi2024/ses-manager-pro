@@ -50,10 +50,13 @@ public final class BpAvailabilityFieldRules {
         }
     }
 
-    /** 経験年数は 0 以上（#559）。 */
+    /** 経験年数は 0〜100（#559/#794。要員・ポータル側の上限と揃える）。 */
     public static void assertExperienceYears(Integer experienceYears) {
         if (experienceYears != null && experienceYears < 0) {
             throw BusinessException.of(400, "error.bpAvailability.validation.experienceYearsNegative");
+        }
+        if (experienceYears != null && experienceYears > 100) {
+            throw BusinessException.of(400, "error.bpAvailability.validation.experienceYearsTooLarge");
         }
     }
 

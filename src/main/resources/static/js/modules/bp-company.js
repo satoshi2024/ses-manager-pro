@@ -56,14 +56,14 @@ function renderTable(records) {
                     <a href="/bp-company/${c.id}" class="text-info fw-bold text-decoration-none">${escapeHtml(c.legalName)}</a>
                     <div class="text-muted small">${escapeHtml(c.nameKana || '')}</div>
                 </td>
-                <td><span class="status-badge status-secondary">${escapeHtml(entityLabel)}</span></td>
+                <td class="text-nowrap"><span class="status-badge status-secondary">${escapeHtml(entityLabel)}</span></td>
                 <td class="small">
                     <div>${escapeHtml(bpMessage('bpCompany.list.corporatePrefix', '法'))}: ${escapeHtml(c.corporateNumber || '-')}</div>
                     <div>${escapeHtml(bpMessage('bpCompany.list.invoicePrefix', '番'))}: ${escapeHtml(c.invoiceRegistrationNumber || '-')}</div>
                 </td>
-                <td>${complianceLabel}</td>
+                <td class="text-nowrap">${complianceLabel}</td>
                 <td><i class="bi bi-star-fill text-warning me-1"></i>${c.rating || 0}</td>
-                <td>${statusBadge}</td>
+                <td class="text-nowrap">${statusBadge}</td>
                 <td class="text-end">
                     <button type="button" class="btn btn-outline-primary btn-sm" onclick="openBpCompanyEditModal(${c.id})"><i class="bi bi-pencil"></i> ${escapeHtml(bpMessage('common.edit', '編集'))}</button>
                     <a href="/bp-company/${c.id}" class="btn btn-outline-info btn-sm"><i class="bi bi-eye"></i> ${escapeHtml(bpMessage('common.detail', '詳細'))}</a>

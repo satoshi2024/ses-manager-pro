@@ -1,5 +1,7 @@
 package com.ses.service;
 
+import com.ses.common.util.LikeEscape;
+
 import com.ses.dto.document.DocumentRegisterRequest;
 import com.ses.dto.document.IntegrityFinding;
 import com.ses.entity.Document;
@@ -200,7 +202,7 @@ public interface DocumentService {
     default void applyCounterpartyNameFilter(
             com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.Document> wrapper,
             String counterpartyName, String tenantId) {
-        wrapper.like(com.ses.entity.Document::getCounterpartyNameSnapshot, counterpartyName.trim());
+        wrapper.like(com.ses.entity.Document::getCounterpartyNameSnapshot, LikeEscape.escape(counterpartyName.trim()));
     }
 
     /**

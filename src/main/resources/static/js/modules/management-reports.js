@@ -168,7 +168,7 @@ function loadReportTemplates() {
         reportTemplates = res.data || [];
         const html = reportTemplates.length === 0
             ? '<div class="text-muted small">' + SES.i18n.t('managementReport.noTemplates', 'テンプレートがありません。作成してください。') + '</div>'
-            : reportTemplates.map(t => `<div class="d-flex gap-2 mb-2"><button class="btn btn-outline-light btn-sm flex-grow-1 text-start" onclick="loadReportVersions(${t.id})">${SES.escapeHtml(t.templateName)} <span class="text-muted">(${SES.escapeHtml(reportStatusLabel(t.status))})</span></button><button class="btn btn-outline-info btn-sm" onclick="openReportVersionModal(${t.id})">${SES.i18n.t('managementReport.createVersion', '版を作成')}</button></div>`).join('');
+            : reportTemplates.map(t => `<div class="d-flex align-items-start gap-2 mb-2"><button class="btn btn-outline-light btn-sm flex-grow-1 text-start text-break" style="min-width: 0;" onclick="loadReportVersions(${t.id})">${SES.escapeHtml(t.templateName)} <span class="text-muted">(${SES.escapeHtml(reportStatusLabel(t.status))})</span></button><button class="btn btn-outline-info btn-sm flex-shrink-0 text-nowrap" onclick="openReportVersionModal(${t.id})">${SES.i18n.t('managementReport.createVersion', '版を作成')}</button></div>`).join('');
         $('#report-template-list').html(html);
         if (reportTemplates.length > 0) loadReportVersions(reportTemplates[0].id);
     });

@@ -248,6 +248,18 @@ class NotificationServiceImplTest {
     }
 
     @Test
+    void 宛先未指定の業務通知は全体配信せず作成しない() {
+        // #797: SYSTEM以外の宛先未指定は破棄される（warnログで可視化する）。
+        // 呼出側が宛先を解決するのが正で、ここで全体配信へ広げない。
+        notificationService.publish("CONTRACT_RENEWAL_DRAFT", "Title", "Msg", "Url", "Key");
+        notificationService.publishToUser(null, "CONTRACT_END", "Title", "Msg", "Url", "Key2");
+        notificationService.publishToOrganization(null, "INVOICE_OVERDUE", "Title", "Msg",
+                "Url", "Key3");
+
+        verify(notificationMapper, never()).insert(any(Notification.class));
+    }
+
+    @Test
     void testPublishToUser_setsRecipientOrganization() {
         com.ses.entity.SysUser recipient = new com.ses.entity.SysUser();
         recipient.setId(7L);

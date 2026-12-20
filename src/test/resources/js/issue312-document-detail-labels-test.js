@@ -38,6 +38,11 @@ const sandbox = {
     console,
     document: {},
     SES: {
+        util: {
+            // common.js の SES.util.getLocalDateString と同じ作法（#791 で document.js が使用）
+            getLocalDateString: (d = new Date()) =>
+                `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        },
         i18n: { t: (key, fallback) => fallback || key },
         toast: { error: () => {}, success: () => {} }
     },

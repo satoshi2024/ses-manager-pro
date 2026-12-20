@@ -111,8 +111,8 @@ function renderUsers(records) {
         const tr = `
             <tr>
                 <td class="ps-4 py-3 fw-bold text-light">${SES.escapeHtml(user.username)}</td>
-                <td>${SES.escapeHtml(user.realName || '-')}</td>
-                <td><span class="status-badge status-primary">${SES.i18n.e('userRole', user.role)}</span>${unlinkedBadge}</td>
+                <td class="text-nowrap">${SES.escapeHtml(user.realName || '-')}</td>
+                <td class="text-nowrap"><span class="status-badge status-primary">${SES.i18n.e('userRole', user.role)}</span>${unlinkedBadge}</td>
                 <td>${SES.escapeHtml(user.email || '-')}</td>
                 <td>${statusBadge}</td>
                 <td class="text-end pe-4">

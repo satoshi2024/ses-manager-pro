@@ -208,7 +208,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         assertThat(returnedAs.getStatus()).isEqualTo("RETURNED");
         assertThatThrownBy(() -> assetAssignmentService.softDeleteAssignment(returnedAs.getId()))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("貸与履歴は論理削除できません");
+                .hasMessageContaining("error.asset.assignment.historyNotDeletable");
 
         Asset updatedAsset = assetService.getById(asset.getId());
         assertThat(updatedAsset.getStatus()).isEqualTo("IN_STOCK");
@@ -237,11 +237,11 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         assertThatThrownBy(() -> assetAssignmentService.returnAssignment(
                 assignment.getId(), startDate.minusDays(1), null, "開始日前返却", 1L))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("開始日以降かつ本日以前");
+                .hasMessageContaining("error.asset.assignment.actualReturnDateInvalid");
         assertThatThrownBy(() -> assetAssignmentService.returnAssignment(
                 assignment.getId(), today.plusDays(1), null, "未来日返却", 1L))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("開始日以降かつ本日以前");
+                .hasMessageContaining("error.asset.assignment.actualReturnDateInvalid");
         assertThat(assetAssignmentService.returnAssignment(
                 assignment.getId(), today, null, "本日返却", 1L).getStatus()).isEqualTo("RETURNED");
     }
@@ -1269,7 +1269,7 @@ class AssetBoundaryAndLifecycleIntegrationTest extends BaseIntegrationTest {
         // ACTIVE貸与が存在する状態での論理削除は Business Exception で拒否される
         assertThatThrownBy(() -> assetService.softDeleteAsset(asset.getId()))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("未返却貸与");
+                .hasMessageContaining("error.asset.deleteWithActiveAssignment");
 
         // 2. 未失効アカウントは論理削除できない
         ExternalAccountSystem system = ExternalAccountSystem.builder()

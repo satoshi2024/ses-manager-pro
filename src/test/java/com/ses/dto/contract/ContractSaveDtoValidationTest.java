@@ -93,7 +93,15 @@ class ContractSaveDtoValidationTest {
         // #535: 日本語の原文は GlobalExceptionHandler に捨てられ「入力内容に誤りがあります。」だけになっていた
         ContractSaveDto negative = valid();
         negative.setSellingPrice(new BigDecimal("-1"));
-        assertThat(messages(negative)).containsExactly("error.contract.validation.sellingPriceNegative");
+        assertThat(messages(negative)).containsExactly("error.contract.validation.sellingPriceNotPositive");
+
+        // #796: 売単価0円も拒否する（原価0円は従来どおり許容）
+        ContractSaveDto zero = valid();
+        zero.setSellingPrice(BigDecimal.ZERO);
+        assertThat(messages(zero)).containsExactly("error.contract.validation.sellingPriceNotPositive");
+        ContractSaveDto zeroCost = valid();
+        zeroCost.setCostPrice(BigDecimal.ZERO);
+        assertThat(messages(zeroCost)).isEmpty();
 
         ContractSaveDto period = valid();
         period.setStartDate(LocalDate.of(2027, 4, 1));

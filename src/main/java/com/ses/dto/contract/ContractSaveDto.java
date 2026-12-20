@@ -8,6 +8,7 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.groups.Default;
@@ -95,7 +96,7 @@ public class ContractSaveDto {
     private LocalDate endDate;
 
     @NotNull(message = "error.contract.validation.sellingPriceRequired")
-    @PositiveOrZero(message = "error.contract.validation.sellingPriceNegative")
+    @Positive(message = "error.contract.validation.sellingPriceNotPositive")
     // t_contract.selling_price は DECIMAL(10,0)。超える桁はDBで500になるため入力エラーにする（#534）。
     @Digits(integer = 10, fraction = 0, message = "error.contract.validation.sellingPriceDigits")
     private BigDecimal sellingPrice;

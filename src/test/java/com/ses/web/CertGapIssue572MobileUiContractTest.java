@@ -23,9 +23,11 @@ class CertGapIssue572MobileUiContractTest {
         // CSV出力ボタンのラベル非表示ルールが無いこと
         assertThat(html).doesNotContain(".cert-gap-actions .btn-label");
         assertThat(html).contains(".cert-gap-actions .btn { width: auto !important;",
-                ".cert-gap-table .optional-column { display: none; }",
-                ".cert-gap-table .cert-gap-summary { min-width: 0; }",
-                "white-space: normal");
+                ".cert-gap-table .optional-column { display: none; }");
+        // #801: 全セルへの white-space: normal / word-break: break-word 強制は
+        // 英語見出しの単語途中改行を起こすため廃止し、要約列だけ折り返す
+        assertThat(html).doesNotContain("word-break: break-word")
+                .contains(".cert-gap-table .cert-gap-summary { min-width: 160px; white-space: normal;");
         // ヘッダー2列（ライフサイクル・学習計画）と本文セル2列に optional-column が付くこと（列数一致）
         assertThat(html.split("class=\"optional-column\"", -1)).hasSize(3);
         assertThat(js.split("class=\"optional-column\"", -1)).hasSize(3);

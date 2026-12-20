@@ -140,6 +140,31 @@ class LifecycleNotificationDualRecipientsTest {
         assertThat(second.getAllValues()).containsExactly(10L, 11L);
     }
 
+    @Test
+    void 担当者申請者がいない通知は管理者とHRへ送り全体配信しない() {
+        // #797: 宛先未指定のpublishは破棄されていたため、管理者・HRへ個別に送る。
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "tenant-a"))
+                .thenReturn(List.of(user(10L)));
+        when(sysUserMapper.selectActiveByRoleAndTenant("HR", "tenant-a"))
+                .thenReturn(List.of(user(11L)));
+        LifecycleTask unassigned = task(null);
+        unassigned.setDueDate(java.time.LocalDate.now().plusDays(1));
+        LifecycleCase lcCase = lifecycleCase("tenant-a");
+
+        service.notifyTaskDueSoon(unassigned, lcCase, 1L);
+        service.notifyCaseBlocked(lcCase, List.of(unassigned));
+        service.notifyCaseCompleted(lcCase);
+
+        for (String type : List.of("TASK_DUE_SOON", "CASE_BLOCKED", "CASE_COMPLETED")) {
+            verify(notificationService).publishToUser(eq(10L), eq(type), anyString(),
+                    anyString(), eq("/lifecycle/30"), anyString());
+            verify(notificationService).publishToUser(eq(11L), eq(type), anyString(),
+                    anyString(), eq("/lifecycle/30"), anyString());
+        }
+        verify(notificationService, never()).publish(anyString(), anyString(), anyString(),
+                anyString(), anyString());
+    }
+
     private static SysUser user(Long id) {
         SysUser user = new SysUser();
         user.setId(id);

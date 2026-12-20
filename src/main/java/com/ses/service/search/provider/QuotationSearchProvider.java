@@ -1,5 +1,7 @@
 package com.ses.service.search.provider;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.dto.search.GlobalSearchResultDTO;
@@ -48,8 +50,8 @@ public class QuotationSearchProvider implements GlobalSearchProvider {
         }
 
         LambdaQueryWrapper<Quotation> wrapper = new LambdaQueryWrapper<>();
-        wrapper.and(w -> w.like(Quotation::getQuotationNo, query)
-                .or().like(Quotation::getTitle, query));
+        wrapper.and(w -> w.like(Quotation::getQuotationNo, LikeEscape.escape(query))
+                .or().like(Quotation::getTitle, LikeEscape.escape(query)));
 
         if (dataScopeService.isScoped()) {
             wrapper.and(w -> {

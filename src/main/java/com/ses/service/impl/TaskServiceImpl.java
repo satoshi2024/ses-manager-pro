@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.common.exception.BusinessException;
@@ -294,7 +296,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         }
         if (StringUtils.hasText(keyword)) {
             String kw = keyword.trim();
-            query.and(q -> q.like(Task::getTitle, kw).or().like(Task::getDescription, kw));
+            query.and(q -> q.like(Task::getTitle, LikeEscape.escape(kw)).or().like(Task::getDescription, LikeEscape.escape(kw)));
         }
         if (Boolean.TRUE.equals(overdue)) {
             query.isNotNull(Task::getDueDate).lt(Task::getDueDate, LocalDate.now())

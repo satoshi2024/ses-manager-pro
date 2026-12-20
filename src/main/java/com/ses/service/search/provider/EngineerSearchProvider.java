@@ -1,5 +1,7 @@
 package com.ses.service.search.provider;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.dto.search.GlobalSearchResultDTO;
@@ -44,8 +46,8 @@ public class EngineerSearchProvider implements GlobalSearchProvider {
 
         LambdaQueryWrapper<Engineer> wrapper = new LambdaQueryWrapper<>();
         wrapper.isNull(Engineer::getResignedAt);
-        wrapper.and(w -> w.like(Engineer::getFullName, query)
-                .or().like(Engineer::getFullNameKana, query));
+        wrapper.and(w -> w.like(Engineer::getFullName, LikeEscape.escape(query))
+                .or().like(Engineer::getFullNameKana, LikeEscape.escape(query)));
 
         if (dataScopeService.isScoped()) {
             wrapper.in(Engineer::getId, dataScopeService.allowedEngineerIds());

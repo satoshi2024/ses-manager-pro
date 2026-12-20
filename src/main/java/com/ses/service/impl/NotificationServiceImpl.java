@@ -23,6 +23,7 @@ import java.util.List;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class NotificationServiceImpl implements NotificationService {
@@ -213,6 +214,8 @@ public class NotificationServiceImpl implements NotificationService {
     public void publishToOrganization(Long organizationId, String type, String title, String message,
                                        String linkUrl, String dedupeKey) {
         if (organizationId == null) {
+            // #797: 宛先が解決できない通知を無言で捨てない（呼出側の宛先解決漏れを検知する）。
+            log.warn("宛先組織が未指定のため通知を作成しません: type={} dedupeKey={}", type, dedupeKey);
             return;
         }
         publishInternal(null, type, title, message, linkUrl, dedupeKey, menuKeyForType(type), organizationId, true);
@@ -228,6 +231,10 @@ public class NotificationServiceImpl implements NotificationService {
         // 宛先ユーザーも組織も解決できない業務通知を全体配信へフォールバックさせない。
         // NULL組織を許すのは、明示的なプラットフォーム共通通知(SYSTEM)だけとする。
         if (userId == null && organizationId == null && !"SYSTEM".equals(type)) {
+            // #797: 全体配信へのフォールバックはしないが、無言破棄にもしない。
+            // 本文には個人情報が入り得るためtypeとdedupeKeyだけを残す。
+            log.warn("宛先ユーザー・組織が未指定のため通知を作成しません: type={} dedupeKey={}",
+                    type, dedupeKey);
             return null;
         }
         try {
@@ -235,6 +242,8 @@ public class NotificationServiceImpl implements NotificationService {
             String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
             if (userId != null && sysUserMapper.selectByIdAndTenant(userId, tenantId) == null) {
                 // recipient IDだけを別tenantから持ち込む経路を許可しない。
+                log.warn("宛先ユーザーがtenant内に存在しないため通知を作成しません: type={} dedupeKey={}",
+                        type, dedupeKey);
                 return null;
             }
             notification.setTenantId(tenantId);

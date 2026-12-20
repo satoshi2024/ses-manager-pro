@@ -109,7 +109,7 @@ public interface ProjectMapper extends BaseMapper<Project> {
             AND c.deleted_flag = 0
         WHERE p.deleted_flag = 0
         <if test="projectName != null and projectName != ''">
-            AND p.project_name LIKE CONCAT('%', #{projectName}, '%')
+            AND p.project_name LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(#{projectName}, '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
         </if>
         <if test="status != null and status != ''">
             AND p.status = #{status}
@@ -118,7 +118,7 @@ public interface ProjectMapper extends BaseMapper<Project> {
             AND p.customer_id = #{customerId}
         </if>
         <if test="customerName != null and customerName != ''">
-            AND c.company_name LIKE CONCAT('%', #{customerName}, '%')
+            AND c.company_name LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(#{customerName}, '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
         </if>
         <if test="allowedIds != null">
             <choose>

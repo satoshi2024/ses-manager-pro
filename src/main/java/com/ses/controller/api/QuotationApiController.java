@@ -1,5 +1,7 @@
 package com.ses.controller.api;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.common.result.ApiResult;
@@ -71,7 +73,7 @@ public class QuotationApiController {
             query.eq("customer_id", customerId);
         }
         if (keyword != null && !keyword.isEmpty()) {
-            query.and(w -> w.like("title", keyword).or().like("quotation_no", keyword));
+            query.and(w -> w.like("title", LikeEscape.escape(keyword)).or().like("quotation_no", LikeEscape.escape(keyword)));
         }
         query.orderByDesc("id");
         Page<Quotation> pageResult = quotationService.page(page, query);

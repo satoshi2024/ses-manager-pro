@@ -325,6 +325,11 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void returnForRevision(Long requestId, Long actingUserId, String comment) {
+        // #792: 差戻し理由が無いと申請者は何を直すか分からない。画面だけでなく
+        // API・他入口からも空・空白のみのコメントを受け付けない（400）。
+        if (comment == null || comment.isBlank()) {
+            throw BusinessException.of(400, "error.approval.returnCommentRequired");
+        }
         ApprovalRequest request = lockRequest(requestId);
         requireStatus(request, STATUS_IN_REVIEW);
 
@@ -351,7 +356,8 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ApprovalRequest resubmit(Long requestId, Long applicantId, Map<String, Object> updatedPayload,
-                                     Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot) {
+                                     Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot,
+                                     String comment) {
         ApprovalRequest request = lockRequest(requestId);
         if (!STATUS_RETURNED.equals(request.getStatus()) && !STATUS_CONFLICT.equals(request.getStatus())) {
             throw BusinessException.of("error.approval.invalidState");
@@ -428,6 +434,14 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         RouteStepGroup firstStep = snapshot.steps().stream()
                 .min(Comparator.comparingInt(RouteStepGroup::stepNo))
                 .orElseThrow(() -> BusinessException.of("error.approval.approverUnresolved"));
+
+        // #793: 再申請も承認・差戻し・取下げと同じく履歴へ残す。roundは差戻しを受けた
+        // 現在roundに付ける（新roundの先頭stepへ申請者本人のactionを置くと、同一roundの
+        // 取下げ履歴と一意制約で衝突して取下げ行が落ちるため）。CAS失敗時は同一
+        // transactionのrollbackでこの行も消える。空白だけのコメントは未入力として扱う。
+        insertActionIdempotent(request, firstStep.stepNo(), applicantId,
+                new ApproverResolution(applicantId, false, 0), "RESUBMIT",
+                comment == null || comment.isBlank() ? null : comment);
 
         int nextRound = roundNo(request) + 1;
         final Map<String, Object> finalPayload = payload;
@@ -715,8 +729,8 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     /**
      * slot所有者（代理時は委任元）の組織範囲内か（#743 review）。
      * 経路解決時の絞り込み（RouteResolverServiceImpl）と同じ規則: 申請者が所有者の
-     * 直属か、対象組織が所有者の許可組織に入るか。対象組織がsnapshotに無い申請
-     * （修正前・組織なし申請）は申請者の所属で判定する。
+     * 直属か、対象組織が所有者の許可組織に入るか。対象組織がsnapshotにも申請行にも
+     * 無い申請（組織なし申請）は申請者の所属で判定する。
      * 所有者のロールがマネージャー以外（管理者・一般ロール・範囲無効時）は全社範囲。
      * 所有者が引けない場合はマネージャーとして扱いfail-closedに倒す。
      */
@@ -731,7 +745,13 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         if (organizationScopeService.hasFullAccessFor(slotOwnerRole)) {
             return true;
         }
+        // #787: 一覧・詳細（ApprovalViewServiceImpl）と同じく、snapshotに対象組織が無い
+        // 既存申請は申請行のorganization_id（対象組織として定義された列）で判定する。
+        // ここを揃えないと、見えるのに承認・差戻しだけできない申請が残る。
         Long targetOrganizationId = snapshot == null ? null : snapshot.targetOrganizationId();
+        if (targetOrganizationId == null) {
+            targetOrganizationId = request.getOrganizationId();
+        }
         if (targetOrganizationId == null) {
             return organizationScopeService.isAllowedUserFor(
                     slotOwnerId, slotOwnerRole, request.getApplicantId(), today);

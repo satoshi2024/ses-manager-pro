@@ -1,5 +1,7 @@
 package com.ses.controller.api;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.common.result.ApiResult;
@@ -46,7 +48,7 @@ public class UserApiController {
         LambdaQueryWrapper<SysUser> queryWrapper = new LambdaQueryWrapper<>();
 
         if (StringUtils.hasText(username)) {
-            queryWrapper.like(SysUser::getUsername, username);
+            queryWrapper.like(SysUser::getUsername, LikeEscape.escape(username));
         }
         if (StringUtils.hasText(role)) {
             queryWrapper.eq(SysUser::getRole, role);

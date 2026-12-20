@@ -50,7 +50,7 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
                                             String note,
                                             Long actorUserId) {
         if (assetId == null) {
-            throw new BusinessException("対象資産IDは必須です。");
+            throw BusinessException.of(400, "error.asset.assignment.assetIdRequired");
         }
         // 存在しない要員・ユーザー（他tenant含む）への貸与を拒否する（#293）。
         assigneeType = assetAssigneeValidator.validateAndNormalize(assigneeType, assigneeId);
@@ -58,23 +58,23 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
             startDate = LocalDate.now();
         }
         if (expectedReturnDate != null && expectedReturnDate.isBefore(startDate)) {
-            throw new BusinessException("返却予定日は貸与開始日以降の日付を指定してください。");
+            throw BusinessException.of(400, "error.asset.assignment.expectedReturnDateBeforeStart");
         }
 
         // 1. 行ロックにより対象資産を取得
         Asset asset = assetMapper.selectByIdForUpdate(assetId);
         if (asset == null) {
-            throw new BusinessException("指定された資産が見つかりません。");
+            throw BusinessException.of(404, "error.asset.notFound");
         }
         if (!"IN_STOCK".equals(asset.getStatus())) {
-            throw new BusinessException("指定された資産は現在貸出可能（保管中）ではありません。現在の状態: " + asset.getStatus());
+            throw BusinessException.of(400, "error.asset.assignment.notLendable");
         }
 
         // 2. 期間重複判定
         int overlappingCount = assetAssignmentMapper.countOverlappingAssignments(
                 assetId, startDate, expectedReturnDate, null);
         if (overlappingCount > 0) {
-            throw new BusinessException(409, "指定された期間には既に有効な貸与が存在します。重複貸与は禁止されています。");
+            throw BusinessException.of(409, "error.asset.assignment.overlapping");
         }
 
         // 3. 貸与レコード作成
@@ -101,7 +101,7 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
         // 4. 資産ステータスを ASSIGNED に更新
         int updated = assetMapper.updateStatusWithCas(assetId, "IN_STOCK", "ASSIGNED", asset.getVersion());
         if (updated == 0) {
-            throw new BusinessException(409, "資産ステータスの更新に失敗しました（並行更新競合）。");
+            throw BusinessException.of(409, "error.asset.assignment.statusUpdateConflict");
         }
 
         // 5. イベント記録
@@ -137,28 +137,28 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
         // 1. 常に資産→貸与の順でロックする。返却と例外免除の順序を揃え、deadlockを防止する。
         AssetAssignment hint = assetAssignmentMapper.selectById(assignmentId);
         if (hint == null) {
-            throw new BusinessException("指定された貸与データが見つかりません。");
+            throw BusinessException.of(404, "error.asset.assignment.notFound");
         }
         Asset asset = assetMapper.selectByIdForUpdate(hint.getAssetId());
         if (asset == null) {
-            throw new BusinessException("対象の資産が見つかりません。");
+            throw BusinessException.of(404, "error.asset.notFound");
         }
 
         AssetAssignment assignment = assetAssignmentMapper.selectByIdForUpdate(assignmentId);
         if (assignment == null) {
-            throw new BusinessException("指定された貸与データが見つかりません。");
+            throw BusinessException.of(404, "error.asset.assignment.notFound");
         }
         if (!asset.getId().equals(assignment.getAssetId())) {
-            throw new BusinessException(409, "貸与対象資産が変更されたため、返却を再実行してください。");
+            throw BusinessException.of(409, "error.asset.assignment.assetChangedRetryReturn");
         }
         if (assignment.getActualReturnDate() != null || !List.of("ACTIVE", "OVERDUE").contains(assignment.getStatus())) {
-            throw new BusinessException("この貸与は既に返却または免除済みです。");
+            throw BusinessException.of(400, "error.asset.assignment.alreadyClosed");
         }
         LocalDate today = LocalDate.now();
         if (assignment.getStartDate() == null
                 || actualReturnDate.isBefore(assignment.getStartDate())
                 || actualReturnDate.isAfter(today)) {
-            throw new BusinessException(400, "実返却日は貸与開始日以降かつ本日以前の日付を指定してください。");
+            throw BusinessException.of(400, "error.asset.assignment.actualReturnDateInvalid");
         }
         if (StringUtils.hasText(note)) {
             note = StringUtils.hasText(assignment.getNote()) ? assignment.getNote() + " / " + note : note;
@@ -167,14 +167,22 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
         }
 
         // 2. 資産状態と貸与終端状態をともにCAS更新してから履歴を追記する。
-        int assetRows = assetMapper.updateStatusWithCas(asset.getId(), "ASSIGNED", "IN_STOCK", asset.getVersion());
-        if (assetRows != 1) {
-            throw new BusinessException(409, "資産状態の更新が競合しました。再読み込みして返却してください。");
+        // 紛失（LOST）後に発見・返却された場合も保管中へ戻す（#789）。廃棄済み等で
+        // 未返却貸与だけが残る旧データは、資産状態を変えず貸与だけを閉じて救済する。
+        String assetFromStatus = asset.getStatus();
+        String assetToStatus = assetFromStatus;
+        if ("ASSIGNED".equals(assetFromStatus) || "LOST".equals(assetFromStatus)) {
+            int assetRows = assetMapper.updateStatusWithCas(
+                    asset.getId(), assetFromStatus, "IN_STOCK", asset.getVersion());
+            if (assetRows != 1) {
+                throw BusinessException.of(409, "error.asset.assignment.returnConflict");
+            }
+            assetToStatus = "IN_STOCK";
         }
         int assignmentRows = assetAssignmentMapper.markReturnedWithCas(
                 assignment.getId(), actualReturnDate, returnEvidenceDocId, note, assignment.getVersion());
         if (assignmentRows != 1) {
-            throw new BusinessException(409, "貸与状態の更新が競合しました。再読み込みして返却してください。");
+            throw BusinessException.of(409, "error.asset.assignment.returnConflict");
         }
         assignment.setActualReturnDate(actualReturnDate);
         assignment.setReturnEvidenceDocId(returnEvidenceDocId);
@@ -194,8 +202,8 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
                 actorUserId,
                 assignment.getAssigneeType(),
                 assignment.getAssigneeId(),
-                "ASSIGNED",
-                "IN_STOCK",
+                assetFromStatus,
+                assetToStatus,
                 returnEvidenceDocId,
                 "資産が返却されました（返却日: " + actualReturnDate + "）",
                 note
@@ -213,40 +221,45 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
                                             Long approvalRequestId,
                                             Long actorUserId) {
         // §3 rank 2の承認申請を資産・貸与より前にロックする。
-        if (approvalRequestId == null) throw new BusinessException(400, "貸与免除には承認済みの例外申請が必要です。");
+        if (approvalRequestId == null) throw BusinessException.of(400, "error.asset.assignment.waiverApprovalRequired");
         ApprovalRequest lockedApproval = approvalRequestMapper.selectByIdForUpdate(approvalRequestId);
         AssetAssignment hint = assetAssignmentMapper.selectById(assignmentId);
         if (hint == null) {
-            throw new BusinessException("指定された貸与データが見つかりません。");
+            throw BusinessException.of(404, "error.asset.assignment.notFound");
         }
         Asset asset = assetMapper.selectByIdForUpdate(hint.getAssetId());
         if (asset == null) {
-            throw new BusinessException("対象の資産が見つかりません。");
+            throw BusinessException.of(404, "error.asset.notFound");
         }
         AssetAssignment assignment = assetAssignmentMapper.selectByIdForUpdate(assignmentId);
         if (assignment == null || !asset.getId().equals(assignment.getAssetId())) {
-            throw new BusinessException(409, "貸与対象資産が変更されたため、免除を再実行してください。");
+            throw BusinessException.of(409, "error.asset.assignment.assetChangedRetryWaive");
         }
         if (assignment.getActualReturnDate() != null || !List.of("ACTIVE", "OVERDUE").contains(assignment.getStatus())) {
-            throw new BusinessException("この貸与は既に返却または免除済みです。");
+            throw BusinessException.of(400, "error.asset.assignment.alreadyClosed");
         }
         assertWaiverApproval(assignment, lockedApproval);
-        if (!"ASSIGNED".equals(asset.getStatus())) {
-            throw new BusinessException(409, "資産状態が貸与中ではないため、免除を完了できません。");
-        }
+        // 紛失（LOST）・廃棄済み（DISPOSED）の資産でも、承認済み例外申請があれば
+        // 貸与を免除して閉じられる（#789）。その場合資産状態は変えない
+        // （紛失資産が保管中に戻ったことにはならない）。
         LocalDate waivedDate = LocalDate.now();
         String updatedNote = assignment.getNote();
         if (StringUtils.hasText(reason)) {
             updatedNote = StringUtils.hasText(updatedNote) ? updatedNote + " [例外免除: " + reason + "]" : "[例外免除: " + reason + "]";
         }
-        int assetRows = assetMapper.updateStatusWithCas(asset.getId(), "ASSIGNED", "IN_STOCK", asset.getVersion());
-        if (assetRows != 1) {
-            throw new BusinessException(409, "資産状態の更新が競合しました。免除を再実行してください。");
+        String assetFromStatus = asset.getStatus();
+        String assetToStatus = assetFromStatus;
+        if ("ASSIGNED".equals(assetFromStatus)) {
+            int assetRows = assetMapper.updateStatusWithCas(asset.getId(), "ASSIGNED", "IN_STOCK", asset.getVersion());
+            if (assetRows != 1) {
+                throw BusinessException.of(409, "error.asset.assignment.waiveConflict");
+            }
+            assetToStatus = "IN_STOCK";
         }
         int assignmentRows = assetAssignmentMapper.markWaivedWithCas(
                 assignment.getId(), waivedDate, updatedNote, assignment.getVersion());
         if (assignmentRows != 1) {
-            throw new BusinessException(409, "貸与状態の更新が競合しました。免除を再実行してください。");
+            throw BusinessException.of(409, "error.asset.assignment.waiveConflict");
         }
         assignment.setStatus("WAIVED");
         assignment.setActualReturnDate(waivedDate);
@@ -258,8 +271,8 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
                 actorUserId,
                 assignment.getAssigneeType(),
                 assignment.getAssigneeId(),
-                "ASSIGNED",
-                "IN_STOCK",
+                assetFromStatus,
+                assetToStatus,
                 null,
                 "貸与返却が例外免除されました (承認申請ID: " + approvalRequestId + ", 理由: " + reason + ")",
                 reason
@@ -271,7 +284,7 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
     private void assertWaiverApproval(AssetAssignment assignment, ApprovalRequest approval) {
         if (approval == null || !"LIFECYCLE_EXCEPTION".equals(approval.getRequestType())
                 || approval.getStatus() == null || !"APPROVED".equalsIgnoreCase(approval.getStatus())) {
-            throw new BusinessException(400, "有効な承認済み例外申請が見つかりません。");
+            throw BusinessException.of(400, "error.asset.assignment.waiverApprovalInvalid");
         }
         boolean targetMatches = "ASSET_ASSIGNMENT".equals(approval.getTargetType())
                 && assignment.getId().equals(approval.getTargetId());
@@ -286,7 +299,7 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
                     && lcCase != null && assignment.getAssigneeId().equals(lcCase.getEngineerId());
         }
         if (!targetMatches) {
-            throw new BusinessException(400, "例外申請の対象が指定貸与と一致しません。");
+            throw BusinessException.of(400, "error.asset.assignment.waiverTargetMismatch");
         }
     }
 
@@ -351,6 +364,6 @@ public class AssetAssignmentServiceImpl implements AssetAssignmentService {
         if (id == null || assetAssignmentMapper.selectById(id) == null) {
             return;
         }
-        throw new BusinessException("資産貸与履歴は論理削除できません。返却・移管履歴を台帳上に保持してください。");
+        throw BusinessException.of(400, "error.asset.assignment.historyNotDeletable");
     }
 }

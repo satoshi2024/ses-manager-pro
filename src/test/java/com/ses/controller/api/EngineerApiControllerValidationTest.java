@@ -231,6 +231,26 @@ class EngineerApiControllerValidationTest {
                 .andExpect(jsonPath("$.code").value(200));
     }
 
+    /** #794: 経験年数101・-1は項目別文言付き400になる */
+    @Test
+    void save_experienceYearsOutOfRange_returns400WithFieldMessage() throws Exception {
+        for (int years : new int[]{101, -1}) {
+            Engineer engineer = Engineer.builder()
+                    .fullName("山田太郎")
+                    .employmentType("正社員")
+                    .status("Bench")
+                    .experienceYears(years)
+                    .build();
+            mockMvc.perform(post("/api/engineers").with(tenantAuthentication()).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(engineer)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers
+                            .containsString("経験年数は0〜100の範囲で入力してください")));
+        }
+        org.mockito.Mockito.verify(engineerService, org.mockito.Mockito.never()).save(any(Engineer.class));
+    }
+
     private RequestPostProcessor tenantAuthentication() {
         com.ses.entity.SysUser user = new com.ses.entity.SysUser();
         user.setId(1L);

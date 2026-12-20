@@ -48,10 +48,11 @@ class Issue755To763UiContractTest {
         String css = read("static/css/common.css");
         String js = read("static/js/modules/dashboard.js");
 
-        // #757: 列幅を固定して表をカード幅に収め、見出し行の nowrap を外す
+        // #757: 列幅を固定して表をカード幅に収め、見出し行の nowrap を外す。
+        // #810: 操作列は「Renewal Calendar」が1行に収まる34%へ再配分した
         assertThat(html).contains("rolloff-table");
-        assertThat(html).contains("<col style=\"width: 30%\">", "<col style=\"width: 18%\">",
-                "<col style=\"width: 22%\">");
+        assertThat(html).contains("<col style=\"width: 25%\">", "<col style=\"width: 14%\">",
+                "<col style=\"width: 34%\">");
         int table = html.indexOf("rolloff-table");
         int tbody = html.indexOf("id=\"rolloff-table-body\"");
         assertThat(table).isGreaterThanOrEqualTo(0);
@@ -60,13 +61,16 @@ class Issue755To763UiContractTest {
 
         assertThat(css).containsPattern("(?s)\\.rolloff-table\\s*\\{[^}]*table-layout:\\s*fixed");
         assertThat(css).containsPattern("(?s)\\.rolloff-table th,\\s*\\.rolloff-table td\\s*\\{[^}]*overflow-wrap:\\s*anywhere");
-        // モバイル用 .table-responsive .btn { white-space: nowrap } より強い指定で折り返す
+        // #810: ボタンは1行のままにし、狭いカード幅では表の最小幅＋内部スクロールで収める
+        // （#757 の折り返し方式は単語途中改行の縦長カプセルになったため廃止）
         assertThat(css).containsPattern(
-                "(?s)\\.table-responsive \\.rolloff-table \\.btn\\s*\\{[^}]*white-space:\\s*normal");
+                "(?s)\\.table-responsive \\.rolloff-table \\.btn\\s*\\{[^}]*white-space:\\s*nowrap");
+        assertThat(css).containsPattern(
+                "(?s)@media \\(max-width: 1399\\.98px\\) \\{\\s*\\.rolloff-table \\{\\s*min-width: 560px;");
 
-        // 「Renewal Calendar」ボタンは折返し可能にし、長い名前もセル内で折る
-        assertThat(js).contains("btn btn-sm btn-outline-info text-wrap rounded-pill");
-        assertThat(js).doesNotContain("btn btn-sm btn-outline-info text-nowrap rounded-pill");
+        // 「Renewal Calendar」ボタンは途中改行させず、長い名前はセル内で折る
+        assertThat(js).contains("btn btn-sm btn-outline-info text-nowrap rounded-pill");
+        assertThat(js).doesNotContain("btn btn-sm btn-outline-info text-wrap rounded-pill");
     }
 
     @Test

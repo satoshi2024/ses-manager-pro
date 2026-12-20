@@ -97,7 +97,7 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
             </choose>
           </if>
           <if test="engineerName != null and engineerName != ''">
-            AND LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', LOWER(#{engineerName}), '%')
+            AND LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{engineerName}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
           </if>
           <choose>
             <when test="status == 'returned' or status == 'conflict' or status == 'rejected' or status == 'withdrawn'">

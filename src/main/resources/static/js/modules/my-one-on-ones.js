@@ -89,12 +89,12 @@ function render(rows) {
         const ops = `<button class="btn btn-sm btn-outline-info me-1" data-detail-id="${r.id}">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button>`
             + (canCancel ? `<button class="btn btn-sm btn-outline-secondary" data-id="${r.id}">${SES.escapeHtml(SES.i18n.t('my.oneOnOne.cancel','取消'))}</button>` : '');
         return `<tr>
-            <td>${SES.escapeHtml(r.counterpartName || '')}</td>
-            <td>${SES.escapeHtml((r.candidateDates || []).join(', '))}</td>
-            <td>${SES.escapeHtml(r.scheduledAt || '—')}</td>
-            <td>${SES.escapeHtml(oneOnOneStatusLabel(r.status))}</td>
-            <td>${SES.escapeHtml(r.employeeVisibleNote || '—')}</td>
-            <td>${ops}</td>
+            <td class="text-nowrap">${SES.escapeHtml(r.counterpartName || '')}</td>
+            <td style="min-width: 120px;">${(r.candidateDates || []).map(d => `<span class="text-nowrap">${SES.escapeHtml(d)}</span>`).join(', ')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(r.scheduledAt || '—')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(oneOnOneStatusLabel(r.status))}</td>
+            <td style="min-width: 10rem;">${SES.escapeHtml(r.employeeVisibleNote || '—')}</td>
+            <td class="text-nowrap">${ops}</td>
         </tr>`;
     }).join('');
     body.querySelectorAll('button[data-id]').forEach(btn => btn.addEventListener('click', () => cancel(btn.dataset.id)));

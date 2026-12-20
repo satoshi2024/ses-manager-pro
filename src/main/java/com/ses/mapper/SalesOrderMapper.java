@@ -56,8 +56,8 @@ public interface SalesOrderMapper extends BaseMapper<SalesOrder> {
         WHERE o.deleted_flag = 0
           <if test="status != null and status != ''">AND o.status = #{status}</if>
           <if test="keyword != null and keyword != ''">
-            AND (o.order_no LIKE CONCAT('%', #{keyword}, '%')
-              OR o.customer_po_no LIKE CONCAT('%', #{keyword}, '%'))
+            AND (o.order_no LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(#{keyword}, '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
+              OR o.customer_po_no LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(#{keyword}, '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!')
           </if>
           <if test="dateFrom != null">AND o.order_date &gt;= #{dateFrom}</if>
           <if test="dateTo != null">AND o.order_date &lt;= #{dateTo}</if>

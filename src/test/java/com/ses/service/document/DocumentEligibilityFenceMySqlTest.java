@@ -136,14 +136,22 @@ class DocumentEligibilityFenceMySqlTest {
                     jdbc.update("UPDATE t_document SET legal_hold_flag = 1 WHERE id = ?", f.documentId());
                     return f;
                 }, f -> eligibility.changeLegalHold(snapshot(f), false)),
-                new WriterCase("廃棄申請", f -> f,
-                        f -> eligibility.requestDisposal(f.tenant(), f.documentId(), 2L, "期限")),
+                new WriterCase("廃棄申請", f -> {
+                    // #791: 保存期限未経過は申請時点で拒否されるため、期限経過済みにする
+                    jdbc.update("UPDATE t_document SET retention_until = ? WHERE id = ?",
+                            Date.valueOf(LocalDate.of(2020, 1, 1)), f.documentId());
+                    return f;
+                }, f -> eligibility.requestDisposal(f.tenant(), f.documentId(), 2L, "期限")),
                 new WriterCase("廃棄申請の却下", f -> f.withRequest(insertRequest(f.documentId(), "PENDING")),
                         f -> eligibility.rejectDisposal(f.tenant(), f.documentId(), f.requestId(), 3L, "却下理由: 継続")),
                 new WriterCase("廃棄申請の承認", f -> f.withRequest(insertRequest(f.documentId(), "PENDING")),
                         f -> eligibility.approveDisposal(f.tenant(), f.documentId(), f.requestId(), 3L)),
-                new WriterCase("廃棄の執行", f -> f.withRequest(insertRequest(f.documentId(), "APPROVED")),
-                        f -> eligibility.executeDisposal(f.tenant(), f.documentId(), f.requestId())),
+                new WriterCase("廃棄の執行", f -> {
+                    // #791: 保存期限未経過は執行時点でも拒否されるため、期限経過済みにする
+                    jdbc.update("UPDATE t_document SET retention_until = ? WHERE id = ?",
+                            Date.valueOf(LocalDate.of(2020, 1, 1)), f.documentId());
+                    return f.withRequest(insertRequest(f.documentId(), "APPROVED"));
+                }, f -> eligibility.executeDisposal(f.tenant(), f.documentId(), f.requestId())),
                 new WriterCase("保存期限jobの廃棄候補（tenant contextなし）", f -> {
                     jdbc.update("UPDATE t_document SET retention_until = ? WHERE id = ?",
                             Date.valueOf(LocalDate.now().minusDays(1)), f.documentId());
@@ -270,6 +278,9 @@ class DocumentEligibilityFenceMySqlTest {
     @Test
     void 同じtransactionで複数の変化があっても1だけ進む() {
         Fixture f = fixture();
+        // #791: 保存期限未経過は廃棄申請時点で拒否されるため、期限経過済みにする
+        jdbc.update("UPDATE t_document SET retention_until = ? WHERE id = ?",
+                Date.valueOf(LocalDate.of(2020, 1, 1)), f.documentId());
         inTransaction(() -> {
             linkCommand.link(f.tenant(), f.documentId(), "ENGINEER", 7L);
             eligibility.changeLegalHold(snapshot(f), true);

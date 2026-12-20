@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -181,8 +183,8 @@ public class LicenseServiceImpl extends ServiceImpl<LicensePlanMapper, LicensePl
         Page<LicensePlan> pageable = new Page<>(page, size);
         LambdaQueryWrapper<LicensePlan> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
-            wrapper.and(w -> w.like(LicensePlan::getPlanCode, keyword.trim())
-                    .or().like(LicensePlan::getPlanName, keyword.trim()));
+            wrapper.and(w -> w.like(LicensePlan::getPlanCode, LikeEscape.escape(keyword.trim()))
+                    .or().like(LicensePlan::getPlanName, LikeEscape.escape(keyword.trim())));
         }
         if (StringUtils.hasText(status)) {
             wrapper.eq(LicensePlan::getStatus, status);

@@ -1351,7 +1351,10 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     border-color: var(--border-color);
 }
 
-/* Status Badges */
+/* Status Badges
+   バッジは短いラベル専用。nowrap が無いと日本語ラベルが1文字ずつ改行され、
+   細長いピルに潰れる（#802・#803・#804・#811）。長い警告文を入れる箇所は
+   Bootstrap の text-wrap（!important）で明示的に上書きする（compliance.js）。 */
 .status-badge {
     padding: 0.25em 0.6em;
     border-radius: 50rem;
@@ -1360,6 +1363,13 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     display: inline-flex;
     align-items: center;
     border: 1px solid transparent;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* 円形アバターは flex 行の中で潰れて楕円にならないようにする（#811） */
+.avatar {
+    flex-shrink: 0;
 }
 
 .status-success { background: rgba(16, 185, 129, 0.15) !important; color: var(--accent-green) !important; border-color: rgba(16, 185, 129, 0.3) !important; }
@@ -1777,6 +1787,26 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     .table-responsive th {
         white-space: nowrap;
     }
+    /* 列数の多い一覧表は、短い日本語見出しの min-content だけでは表全体が
+       画面幅に圧縮され、列が42〜68pxの縦長セルになる（#811・#788・#800 等）。
+       列数に応じて表の最小幅を確保し、.table-responsive 内の横スクロールで
+       読める列幅を保つ。5列未満の小さな表は従来どおり画面幅に収める。 */
+    .table-responsive > table:has(> thead > tr > th:nth-child(5)) {
+        min-width: 640px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(7)) {
+        min-width: 840px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(9)) {
+        min-width: 1080px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(11)) {
+        min-width: 1320px;
+    }
+    /* 見出し行が無い・列数が少ない表でも、セルが極端に細く潰れない下限 */
+    .table-responsive td {
+        min-width: 4rem;
+    }
 
     /* カード見出し・ページネーションも狭い幅で押し合わないようにする */
     .content-area .card-header.d-flex.justify-content-between.align-items-center,
@@ -2050,8 +2080,10 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 }
 
 /* ================== DASHBOARD ROLL-OFF TABLE ================== */
-/* #757: 英語表示では「Renewal Calendar」ボタン等で表がカード幅を超え、
-   ACTION列が見切れていた。列幅を固定してカード内に収め、長い文言は折り返す。 */
+/* #757 で列幅を固定してカード内に収めたが、ボタン文言を折り返す方式は
+   #810 で単語途中改行の縦長カプセルになった。ボタンは1行のままにし、
+   カードが狭い幅では表に最小幅を持たせて .table-responsive 内で
+   横スクロールさせる（カード自体ははみ出さない）。 */
 .rolloff-table {
     table-layout: fixed;
     width: 100%;
@@ -2061,7 +2093,12 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     overflow-wrap: anywhere;
 }
 .table-responsive .rolloff-table .btn {
-    white-space: normal;
+    white-space: nowrap;
+}
+@media (max-width: 1399.98px) {
+    .rolloff-table {
+        min-width: 560px;
+    }
 }
 
 /* ================== PRINT STYLES ================== */

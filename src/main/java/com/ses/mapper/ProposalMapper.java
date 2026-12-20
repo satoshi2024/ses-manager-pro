@@ -40,9 +40,9 @@ public interface ProposalMapper extends BaseMapper<Proposal> {
             "<if test='status != null and status != \"\"'> AND p.status = #{status} </if>" +
             "<if test='keyword != null and keyword != \"\"'> " +
             " AND (" +
-            "  LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%') " +
-            "  OR LOWER(COALESCE(pj.project_name, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%') " +
-            "  OR LOWER(COALESCE(c.company_name, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')" +
+            "  LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!' " +
+            "  OR LOWER(COALESCE(pj.project_name, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!' " +
+            "  OR LOWER(COALESCE(c.company_name, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'" +
             " ) " +
             "</if>" +
             "<if test='allowedIds != null'>" +

@@ -42,7 +42,8 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         if (task.getAssigneeUserId() != null) {
             notificationService.publishToUser(task.getAssigneeUserId(), "TASK_DUE_SOON", title, message, link, dedupeKey);
         } else {
-            notificationService.publish("TASK_DUE_SOON", title, message, link, dedupeKey);
+            // #797: 宛先未指定のpublishは破棄されるため、未割当タスクは管理者・HRへ送る。
+            publishToFallbackRecipients(lcCase, "TASK_DUE_SOON", title, message, link, dedupeKey);
         }
     }
 
@@ -76,7 +77,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         if (lcCase.getApplicantUserId() != null) {
             notificationService.publishToUser(lcCase.getApplicantUserId(), "CASE_BLOCKED", title, message, link, dedupeKey);
         } else {
-            notificationService.publish("CASE_BLOCKED", title, message, link, dedupeKey);
+            publishToFallbackRecipients(lcCase, "CASE_BLOCKED", title, message, link, dedupeKey);
         }
     }
 
@@ -91,7 +92,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         if (lcCase.getApplicantUserId() != null) {
             notificationService.publishToUser(lcCase.getApplicantUserId(), "CASE_COMPLETED", title, message, link, dedupeKey);
         } else {
-            notificationService.publish("CASE_COMPLETED", title, message, link, dedupeKey);
+            publishToFallbackRecipients(lcCase, "CASE_COMPLETED", title, message, link, dedupeKey);
         }
     }
 
@@ -142,6 +143,33 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
             recipients.add(task.getAssigneeUserId());
         }
         return recipients;
+    }
+
+    /**
+     * 担当者・申請者が解決できない通知のフォールバック宛先（#797）: 案件tenantの
+     * 有効な管理者・HR（二者確認の確認者と同じ母集団）。宛先が1人もいなければ
+     * 無言で捨てずwarnに残す。
+     */
+    private void publishToFallbackRecipients(LifecycleCase lcCase, String type, String title,
+                                             String message, String link, String dedupeKey) {
+        String tenantId = lcCase.getTenantId();
+        Set<Long> recipients = new LinkedHashSet<>();
+        if (tenantId != null && !tenantId.isBlank()) {
+            for (String role : DUAL_CONFIRMER_ROLES) {
+                List<SysUser> users = sysUserMapper.selectActiveByRoleAndTenant(role, tenantId.trim());
+                if (users != null) {
+                    users.stream().filter(Objects::nonNull).map(SysUser::getId)
+                            .filter(Objects::nonNull).forEach(recipients::add);
+                }
+            }
+        }
+        if (recipients.isEmpty()) {
+            log.warn("[ライフサイクル通知] 宛先を解決できないため通知を作成しません: type={} caseId={}",
+                    type, lcCase.getId());
+            return;
+        }
+        recipients.forEach(recipient -> notificationService.publishToUser(
+                recipient, type, title, message, link, dedupeKey));
     }
 
     /** 担当者が有効（status=1・未削除。tenantがあればそのtenant内）か（W3-21b review P3-3(a)）。 */

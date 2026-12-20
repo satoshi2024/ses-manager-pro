@@ -949,7 +949,7 @@ public interface ContractMapper extends BaseMapper<Contract> {
           <if test="projectId != null">AND c.project_id = #{projectId}</if>
           <if test="salesUserId != null">AND c.sales_user_id = #{salesUserId}</if>
           <if test="salesUnassigned != null and salesUnassigned">AND c.sales_user_id IS NULL</if>
-          <if test="contractNo != null and contractNo != ''">AND c.contract_no LIKE CONCAT('%', #{contractNo}, '%')</if>
+          <if test="contractNo != null and contractNo != ''">AND c.contract_no LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(#{contractNo}, '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'</if>
           <if test="endDateFrom != null">AND c.end_date &gt;= #{endDateFrom}</if>
           <if test="endDateTo != null">AND c.end_date &lt;= #{endDateTo}</if>
           <!-- ガント期間フィルタ (R7-08): 期間と重なる契約を取得 -->

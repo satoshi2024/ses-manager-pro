@@ -15,10 +15,10 @@ public interface CandidateMapper extends BaseMapper<Candidate> {
             <script>
             SELECT c.* FROM t_candidate c
             WHERE c.tenant_id = #{tenantId} AND c.deleted_flag = 0
-            <if test="name != null and name != ''">AND c.name LIKE CONCAT('%', #{name}, '%')</if>
+            <if test="name != null and name != ''">AND c.name LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(#{name}, '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'</if>
             <if test="stage != null and stage != ''">AND c.current_stage = #{stage}</if>
             <if test="skillKeyword != null and skillKeyword != ''">
-              AND c.skill_summary LIKE CONCAT('%', #{skillKeyword}, '%')
+              AND c.skill_summary LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(#{skillKeyword}, '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
             </if>
             ORDER BY c.id DESC
             </script>

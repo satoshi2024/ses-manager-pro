@@ -44,7 +44,7 @@ function renderTemplates(list) {
         const tr = `
             <tr>
                 <td class="px-4 py-3 text-white fw-bold">${SES.escapeHtml(t.templateName)}</td>
-                <td class="py-3"><span class="status-badge ${typeBadge}">${SES.i18n.e('emailTemplateType', t.templateType)}</span></td>
+                <td class="py-3 text-nowrap"><span class="status-badge ${typeBadge}">${SES.i18n.e('emailTemplateType', t.templateType)}</span></td>
                 <td class="py-3 text-muted text-truncate" style="max-width:300px;">${SES.escapeHtml(t.subjectTemplate)}</td>
                 <td class="px-4 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
                     <button class="btn btn-sm btn-outline-secondary" title="${SES.i18n.t('common.edit', '編集')}" aria-label="${SES.i18n.t('common.edit', '編集')}" onclick="editTemplate(${t.id})">

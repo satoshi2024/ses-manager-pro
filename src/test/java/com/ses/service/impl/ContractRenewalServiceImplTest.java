@@ -127,6 +127,52 @@ class ContractRenewalServiceImplTest {
     }
 
     @Test
+    void generateRenewalDrafts_更新ドラフト通知は担当営業へ個別に送る() {
+        // #797: 宛先未指定のpublishは破棄され、通知が一切作成されなかった。
+        when(systemConfigService.getInt("notice.contract-end-days", 30)).thenReturn(30);
+        Contract original = sourceContract(1L, LocalDate.now().plusDays(10));
+        original.setSalesUserId(5L);
+        when(engineerSalesService.isActiveSalesUser(5L)).thenReturn(true);
+        when(contractMapper.selectList(any())).thenReturn(List.of(original));
+        when(contractMapper.countRenewedDraftsIncludingDeleted(1L)).thenReturn(0);
+
+        assertEquals(1, service.generateRenewalDrafts());
+
+        verify(notificationService).publishToUser(eq(5L), eq("CONTRACT_RENEWAL_DRAFT"),
+                eq("契約更新ドラフトを作成しました"), anyString(),
+                eq(com.ses.common.constant.NotificationLinks.CONTRACT_LIST),
+                eq("CONTRACT_RENEWAL_DRAFT:1"));
+        verify(notificationService, never()).publish(anyString(), anyString(), anyString(),
+                any(), anyString());
+    }
+
+    @Test
+    void generateRenewalDrafts_担当営業が解決できなければ管理者へ送る() {
+        when(systemConfigService.getInt("notice.contract-end-days", 30)).thenReturn(30);
+        Contract original = sourceContract(1L, LocalDate.now().plusDays(10));
+        original.setSalesUserId(5L);
+        // 担当営業が退職・無効ならドラフトの担当は空になるため管理者へフォールバックする。
+        when(engineerSalesService.isActiveSalesUser(5L)).thenReturn(false);
+        com.ses.mapper.SysUserMapper sysUserMapper = mock(com.ses.mapper.SysUserMapper.class);
+        com.ses.entity.SysUser admin = new com.ses.entity.SysUser();
+        admin.setId(9L);
+        admin.setStatus(1);
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "tenant-a"))
+                .thenReturn(List.of(admin));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "sysUserMapper",
+                sysUserMapper);
+        when(contractMapper.selectList(any())).thenReturn(List.of(original));
+        when(contractMapper.countRenewedDraftsIncludingDeleted(1L)).thenReturn(0);
+
+        assertEquals(1, service.generateRenewalDrafts());
+
+        verify(notificationService).publishToUser(eq(9L), eq("CONTRACT_RENEWAL_DRAFT"),
+                anyString(), anyString(), anyString(), eq("CONTRACT_RENEWAL_DRAFT:1"));
+        verify(notificationService, never()).publish(anyString(), anyString(), anyString(),
+                any(), anyString());
+    }
+
+    @Test
     void generateRenewalDrafts_既にドラフトがあれば重複生成しない() {
         when(systemConfigService.getInt("notice.contract-end-days", 30)).thenReturn(30);
         Contract original = sourceContract(1L, LocalDate.now().plusDays(10));

@@ -1,5 +1,7 @@
 package com.ses.service.attendance;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -124,7 +126,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
             query.eq(WorkCalendar::getStatus, status);
         }
         if (StringUtils.hasText(keyword)) {
-            query.like(WorkCalendar::getName, keyword.trim());
+            query.like(WorkCalendar::getName, LikeEscape.escape(keyword.trim()));
         }
         // 全社の暦を先に出し、新しい期間から並べる。
         query.orderByAsc(WorkCalendar::getEngineerId).orderByAsc(WorkCalendar::getOrganizationId)

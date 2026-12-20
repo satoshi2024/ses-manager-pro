@@ -3,6 +3,7 @@ package com.ses.dto.engineer;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Size;
@@ -16,7 +17,7 @@ import java.util.Set;
 // 文字数・桁数の上限は t_engineer のカラム定義（V1）に合わせ、桁あふれの500を防ぐ（#266）
 @Data
 public class EngineerSaveDto {
-    @NotBlank(message = "氏名は必須です")
+    @NotBlank(message = "error.engineer.validation.nameRequired")
     @Size(max = 100, message = "error.engineer.validation.nameTooLong")
     private String fullName;
     @Size(max = 100, message = "error.engineer.validation.nameKanaTooLong")
@@ -25,12 +26,12 @@ public class EngineerSaveDto {
     private String initialName;
 
     /** 性別: DB ENUM に合わせた allowlist（空値＝未入力を許容） */
-    @Pattern(regexp = "^(男性|女性|)$", message = "性別が不正です")
+    @Pattern(regexp = "^(男性|女性|)$", message = "error.engineer.validation.genderInvalid")
     private String gender;
 
     private LocalDate birthDate;
 
-    @Size(max = 50, message = "国籍は50文字以内で入力してください")
+    @Size(max = 50, message = "error.engineer.validation.nationalityTooLong")
     private String nationality;
 
     @Size(max = 100, message = "error.engineer.validation.nearestStationTooLong")
@@ -41,10 +42,10 @@ public class EngineerSaveDto {
     private String railwayCompany;
 
     /** 雇用形態: DB ENUM に合わせた allowlist */
-    @Pattern(regexp = "^(正社員|契約社員|BP|)$", message = "雇用形態が不正です")
+    @Pattern(regexp = "^(正社員|契約社員|BP|)$", message = "error.engineer.validation.employmentTypeInvalid")
     private String employmentType;
 
-    @Pattern(regexp = "^(稼動中|退場予定|Bench|提案中|)$", message = "ステータスが不正です")
+    @Pattern(regexp = "^(稼動中|退場予定|Bench|提案中|)$", message = "error.engineer.validation.statusInvalid")
     private String status;
 
     @PositiveOrZero(message = "error.engineer.validation.expectedUnitPriceNegative")
@@ -58,12 +59,13 @@ public class EngineerSaveDto {
 
     private LocalDate availableDate;
 
-    @Min(value = 0, message = "経験年数は0以上で入力してください")
+    @Min(value = 0, message = "error.engineer.validation.experienceYearsRange")
+    @Max(value = 100, message = "error.engineer.validation.experienceYearsRange")
     private Integer experienceYears;
 
     /** 日本語レベル: VARCHAR(20)。値域は '不問' を含む主要選択肢のみ許可（空値＝未入力を許容） */
-    @Pattern(regexp = "^(ネイティブ|ビジネスレベル|日常会話レベル|基礎レベル|不問|)$", message = "日本語レベルが不正です")
-    @Size(max = 20, message = "日本語レベルは20文字以内で入力してください")
+    @Pattern(regexp = "^(ネイティブ|ビジネスレベル|日常会話レベル|基礎レベル|不問|)$", message = "error.engineer.validation.japaneseLevelInvalid")
+    @Size(max = 20, message = "error.engineer.validation.japaneseLevelTooLong")
     private String japaneseLevel;
 
     private String resumeSummary;

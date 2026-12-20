@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
@@ -812,8 +814,8 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
                     .eq(com.ses.entity.DocumentVersion::getTenantId, tenantId())
                     .eq(com.ses.entity.DocumentVersion::getScanStatus, "CLEAN")
                     .eq(com.ses.entity.DocumentVersion::getDeletedFlag, 0)
-                    .and(w -> w.like(com.ses.entity.DocumentVersion::getOriginalName, query)
-                            .or().like(com.ses.entity.DocumentVersion::getBusinessKey, query))
+                    .and(w -> w.like(com.ses.entity.DocumentVersion::getOriginalName, LikeEscape.escape(query))
+                            .or().like(com.ses.entity.DocumentVersion::getBusinessKey, LikeEscape.escape(query)))
                     .orderByDesc(com.ses.entity.DocumentVersion::getCreatedAt)
                     .last("LIMIT 50"));
         } else {

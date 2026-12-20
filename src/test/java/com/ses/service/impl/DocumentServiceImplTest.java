@@ -397,6 +397,21 @@ class DocumentServiceImplTest {
     }
 
     @Test
+    void requestDisposal_retentionNotExpired_throwsBusinessException() {
+        Document doc = new Document();
+        doc.setId(8L);
+        doc.setTenantId("default");
+        doc.setLegalHoldFlag(0);
+        doc.setRetentionUntil(LocalDate.now().plusYears(5));
+        doc.setStatus("CONFIRMED");
+        when(documentMapper.selectOne(any())).thenReturn(doc);
+
+        var ex = assertThrows(BusinessException.class, () -> sut.requestDisposal(8L, "廃棄理由"));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.document.retentionNotExpired", ex.getMessageKey());
+    }
+
+    @Test
     void placeLegalHold_optimisticLockConflict_throwsBusinessException() {
         Document doc = new Document();
         doc.setId(7L);
