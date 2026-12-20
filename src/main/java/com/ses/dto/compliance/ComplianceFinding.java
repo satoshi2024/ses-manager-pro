@@ -5,6 +5,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 /**
  * コンプライアンス検査ruleの1件分のfinding（既存 / FR-10系）。
@@ -31,6 +32,9 @@ public class ComplianceFinding {
      * リスク一覧と契約詳細の「コンプライアンス指摘」欄で同じ状態を表示するために使う。
      */
     private String status;
+
+    /** 例外承認の有効期限（永続化済みfindingから補う。一覧で期限を確認できるようにする。#844）。 */
+    private LocalDateTime exceptionExpiresAt;
 
     /** rule評価結果用コンストラクタ（statusは永続化側で決まるため未設定）。 */
     public ComplianceFinding(String code, String severity, String message, Long contractId,

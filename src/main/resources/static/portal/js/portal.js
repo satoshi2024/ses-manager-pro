@@ -555,7 +555,7 @@
                             + ' <span class="portal-badge">' + escapeHtml(portalStatusLabel(a.status)) + '</span></div>'
                             + '<div class="portal-muted">' + escapeHtml(a.engineerName || '') + ' / '
                             + money(a.amountSnapshot) + '</div>'
-                            + (a.rejectComment ? '<div class="portal-reject-comment">'
+                            + (a.status === '差戻し' && a.rejectComment ? '<div class="portal-reject-comment">'
                                 + escapeHtml(portalT('portal.customer.rejectReason', a.rejectComment)) + '</div>' : '')
                             + '<div class="portal-row-actions">' + operate + doc + '</div></div>';
                     }).join('');

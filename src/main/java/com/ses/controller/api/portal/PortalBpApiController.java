@@ -106,8 +106,9 @@ public class PortalBpApiController {
     /** 受領確認の一回性CAS（R3.2）。 */
     @PostMapping("/payments/{id}/confirm-receipt")
     public ApiResult<Void> confirmReceipt(@PathVariable Long id, jakarta.servlet.http.HttpServletRequest request) {
-        audit("CONFIRM_RECEIPT", "BP_PAYMENT", id, request);
         bpService.confirmReceipt(id, bpCompanyId());
+        // 監査は業務処理の成功後にだけ書く（#849。400/409拒否分を実行済みのように残さない）
+        audit("CONFIRM_RECEIPT", "BP_PAYMENT", id, request);
         return ApiResult.success(null);
     }
 
@@ -120,9 +121,10 @@ public class PortalBpApiController {
             throw com.ses.common.exception.BusinessException.of(400, "error.portal.bp.documentRequired");
         }
         try {
+            PortalBpSubmissionDto submitted = bpService.submitDocument(id, bpCompanyId(),
+                    file.getOriginalFilename(), file.getContentType(), file.getBytes());
             audit("SUBMIT", "BP_PAYMENT", id, request);
-            return ApiResult.success(bpService.submitDocument(id, bpCompanyId(),
-                    file.getOriginalFilename(), file.getContentType(), file.getBytes()));
+            return ApiResult.success(submitted);
         } catch (IOException e) {
             throw com.ses.common.exception.BusinessException.of(400, "error.portal.bp.documentReadFailed");
         }
@@ -137,12 +139,13 @@ public class PortalBpApiController {
     public ResponseEntity<InputStreamResource> downloadSubmission(@PathVariable Long paymentId,
                                                                   @PathVariable Long documentId,
                                                                   jakarta.servlet.http.HttpServletRequest request) {
-        audit("DOWNLOAD_SUBMISSION", "BP_PAYMENT", paymentId, request);
         InputStream stream = bpService.downloadSubmission(documentId, paymentId, bpCompanyId());
+        String fileName = bpService.downloadSubmissionFileName(documentId, paymentId, bpCompanyId());
+        audit("DOWNLOAD_SUBMISSION", "BP_PAYMENT", paymentId, request);
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename*=UTF-8''" + URLEncoder.encode(bpService.downloadSubmissionFileName(documentId, paymentId, bpCompanyId()),
+                        "attachment; filename*=UTF-8''" + URLEncoder.encode(fileName,
                                 StandardCharsets.UTF_8).replace("+", "%20"))
                 .body(new InputStreamResource(stream));
     }
@@ -159,8 +162,8 @@ public class PortalBpApiController {
     @PostMapping("/bank-accounts")
     public ApiResult<Void> requestBankAccountChange(@Valid @RequestBody PortalBpBankAccountRequest request,
                                                      jakarta.servlet.http.HttpServletRequest httpRequest) {
-        audit("BANK_REQUEST", "BP_BANK_ACCOUNT", null, httpRequest);
         bpService.requestBankAccountChange(bpCompanyId(), request);
+        audit("BANK_REQUEST", "BP_BANK_ACCOUNT", null, httpRequest);
         return ApiResult.success(null);
     }
 }

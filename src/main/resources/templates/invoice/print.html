@@ -70,8 +70,8 @@
             originalTransactionDate: [[#{invoice.print.originalTransactionDate}]]
         };
     </script>
-    <script>
-        const invoiceId = /*[[${invoiceId}]]*/ [[${invoiceId}]];
+    <script th:inline="javascript">
+        const invoiceId = /*[[${invoiceId}]]*/ 0;
         
         document.addEventListener('DOMContentLoaded', () => {
             fetch(`/api/invoices/${invoiceId}`)

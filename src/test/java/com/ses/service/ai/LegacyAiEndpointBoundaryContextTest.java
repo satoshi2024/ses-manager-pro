@@ -134,6 +134,53 @@ class LegacyAiEndpointBoundaryContextTest {
         assertEquals(503, ex.getCode());
     }
 
+    @Test
+    void 法人backfill未完了は404に隠蔽せず503で返す() {
+        // #836 V2見本データ等の法人未設定が残ると全ロール404になっていた。
+        when(contextFactory.create()).thenThrow(
+                BusinessException.of(503, "LEGAL_ENTITY_BACKFILL_INCOMPLETE"));
+        BusinessException ex = assertThrows(BusinessException.class, boundary()::createContext);
+        assertEquals(503, ex.getCode());
+        assertEquals("error.legalEntity.backfillIncomplete", ex.getMessageKey());
+    }
+
+    @Test
+    void 法人backfill未完了の案内文言は4言語にある() throws Exception {
+        for (String bundle : List.of("messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties")) {
+            String text = Files.readString(
+                    Path.of("src/main/resources", bundle), StandardCharsets.UTF_8);
+            assertTrue(text.contains("error.legalEntity.backfillIncomplete="), bundle);
+            assertTrue(text.contains("error.legalEntity.readinessUnavailable="), bundle);
+        }
+        String zh = Files.readString(Path.of("src/main/resources/messages_zh_CN.properties"),
+                StandardCharsets.UTF_8);
+        for (String line : zh.split("\\R")) {
+            if (line.startsWith("error.legalEntity.")) {
+                assertFalse(line.contains("要员"), line);
+                assertFalse(line.contains("・"), line);
+            }
+        }
+    }
+
+    @Test
+    void システム側503はそのまま返しscope403だけ404に寄せる() {
+        when(contextFactory.create()).thenThrow(
+                BusinessException.of(503, "error.legalEntity.readinessUnavailable"));
+        BusinessException unavailable = assertThrows(BusinessException.class,
+                boundary()::createContext);
+        assertEquals(503, unavailable.getCode());
+        assertEquals("error.legalEntity.readinessUnavailable", unavailable.getMessageKey());
+
+        // 対象の存在を伏せるscope・法人contextの403は従来どおり404。
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"))
+                .when(contextFactory).create();
+        BusinessException denied = assertThrows(BusinessException.class,
+                boundary()::createContext);
+        assertEquals(404, denied.getCode());
+        assertEquals("error.scope.notFound", denied.getMessageKey());
+    }
+
     private LegacyAiEndpointBoundary boundary() {
         AiConfig config = new AiConfig();
         config.setEnabled(true);

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.security.OutboundUrlGuard;
 import com.ses.config.AiConfig;
 import com.ses.service.ai.AiGenerationResult;
+import com.ses.service.ai.AiProviderFailureException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpEntity;
@@ -163,8 +164,63 @@ class AiProviderUsageParseTest {
         var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
                 mock(OutboundUrlGuard.class));
 
+        // #833 解析失敗でもusageを例外に載せ、監査RESULTへtokenを残せるようにする。
         assertThatThrownBy(() -> svc.generateWithUsage("prompt", 1024, true))
-                .isInstanceOf(com.ses.common.exception.BusinessException.class);
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> {
+                    AiProviderFailureException failure = (AiProviderFailureException) ex;
+                    assertThat(failure.getCode()).isEqualTo(500);
+                    assertThat(failure.getMessageKey()).isEqualTo("error.ai.parseError");
+                    assertThat(failure.usage()).isNotNull();
+                    assertThat(failure.usage().promptTokenCount()).isEqualTo(405);
+                    assertThat(failure.usage().candidateTokenCount()).isEqualTo(1024);
+                    assertThat(failure.usage().totalTokenCount()).isEqualTo(1429);
+                });
+    }
+
+    @Test
+    void 本文が取れない応答でもusageを例外に載せる() {
+        // #833 choices空・本文なし・本文が文字列でない場合も同型。
+        for (String body : java.util.List.of(
+                "{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}",
+                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{}}],"
+                        + "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}",
+                "{\"choices\":[{\"finish_reason\":\"content_filter\",\"message\":{\"content\":123}}],"
+                        + "\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}")) {
+            AiConfig config = new AiConfig();
+            config.setProvider("openai-compatible");
+            config.setApiKey("test-key");
+            config.setApiUrl("https://ai.example.com/v1/chat/completions");
+            config.setAllowedHost("ai.example.com");
+            config.setModel("some-model");
+            RestTemplate rest = mock(RestTemplate.class);
+            when(rest.postForEntity(anyString(), any(), eq(String.class)))
+                    .thenReturn(ResponseEntity.ok(body));
+            var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                    mock(OutboundUrlGuard.class));
+            assertThatThrownBy(() -> svc.generateWithUsage("prompt", 1024, true))
+                    .isInstanceOf(AiProviderFailureException.class)
+                    .satisfies(ex -> assertThat(((AiProviderFailureException) ex).usage()
+                            .totalTokenCount()).isEqualTo(12));
+        }
+    }
+
+    @Test
+    void geminiは候補が無い応答でもusageを返す() {
+        // #833 Geminiは空文字＋usageで返し、gatewayの失敗監査にもtokenが残る。
+        AiConfig config = new AiConfig();
+        config.setProvider("gemini");
+        config.setApiKey("test-key");
+        config.setModel("some-model");
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForObject(anyString(), any(), eq(String.class))).thenReturn(
+                "{\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":90,"
+                        + "\"candidatesTokenCount\":0,\"totalTokenCount\":90}}");
+        var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        AiGenerationResult result = svc.generateWithUsage("prompt", 512);
+        assertThat(result.text()).isEmpty();
+        assertThat(result.usage().totalTokenCount()).isEqualTo(90);
     }
 
     @Test

@@ -155,7 +155,7 @@ public interface AcceptanceMapper extends BaseMapper<Acceptance> {
             a.status AS status,
             a.submitted_at AS submittedAt,
             a.accepted_at AS acceptedAt,
-            a.reject_comment AS rejectComment,
+            CASE WHEN a.status = '差戻し' THEN a.reject_comment END AS rejectComment,
             a.hours_snapshot AS hoursSnapshot,
             a.amount_snapshot AS amountSnapshot,
             a.customer_contact_name_snapshot AS customerContactNameSnapshot,

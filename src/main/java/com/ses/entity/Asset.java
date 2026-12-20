@@ -98,6 +98,14 @@ public class Asset extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String note;
 
+    /** 現在の貸与先区分（ENGINEER/USER）。一覧表示用に解決する非永続項目（#840）。 */
+    @TableField(exist = false)
+    private String currentAssigneeType;
+
+    /** 現在の貸与先表示名。閲覧scope内の貸与先だけ解決する非永続項目（#840）。 */
+    @TableField(exist = false)
+    private String currentAssigneeName;
+
     /**
      * 楽観ロック用バージョン
      */

@@ -148,6 +148,15 @@ public class LegacyAiEndpointBoundary {
         try {
             return contextBinder.bind(contextFactory.create());
         } catch (BusinessException e) {
+            // #836 法人backfill未完了等のシステム側503を、権限不足・対象なしの404に隠蔽しない。
+            // 対象の存在を伏せる必要があるのはscope・法人contextの403系だけ。
+            if (com.ses.service.security.LegalEntityReadinessService.BACKFILL_INCOMPLETE
+                    .equals(e.getMessageKey())) {
+                throw BusinessException.of(503, "error.legalEntity.backfillIncomplete");
+            }
+            if (e.getCode() >= 500) {
+                throw e;
+            }
             throw denied();
         }
     }

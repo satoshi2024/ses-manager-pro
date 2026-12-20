@@ -64,7 +64,7 @@ public interface BpPaymentMapper extends BaseMapper<BpPayment> {
             @Param("status") String status);
 
     /**
-     * 受領確認の一回性CAS（R3.2）。自社分・未払・未確認のみ設定できる。更新0件=既に確認済み。
+     * 受領確認の一回性CAS（R3.2）。自社分・未払・未確認のみ設定できる。更新0件の理由（確認済み／未払以外）は呼び出し側で再読して区別する（#848）。
      */
     @org.apache.ibatis.annotations.Update("UPDATE t_bp_payment SET received_confirmed_at = #{now}"
             + " WHERE id = #{id} AND bp_company_id = #{bpCompanyId}"

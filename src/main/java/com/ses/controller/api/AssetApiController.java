@@ -49,6 +49,8 @@ public class AssetApiController {
             @RequestParam(required = false) Long ownerCompanyId) {
         IPage<Asset> result = assetService.searchAssetsScoped(page, size, keyword, category, status, ownerCompanyId,
                 assetScopeService.getAccessibleAssetIds(SecurityUtils.currentRole(), SecurityUtils.currentUserId()));
+        // 「保管場所 / 貸与先」列用に現在の貸与先を詰める（scope外の氏名は出ない。#840）。
+        assetService.fillCurrentAssignees(result.getRecords());
         return ApiResult.success(result);
     }
 
@@ -59,6 +61,7 @@ public class AssetApiController {
             return ApiResult.error(404, "資産が見つかりません。");
         }
         assertAccessible(id);
+        assetService.fillCurrentAssignees(List.of(asset));
         return ApiResult.success(asset);
     }
 

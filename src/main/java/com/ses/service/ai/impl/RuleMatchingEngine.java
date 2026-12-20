@@ -62,8 +62,12 @@ public class RuleMatchingEngine {
      */
     static final String BP_STATUS_PROPOSABLE = "提案可能";
 
-    /** 規則採点済み候補。fields は AI 説明を付ける場合だけ使う allow-list 送信項目。 */
-    record ScoredCandidate(MatchResultDto dto, Map<String, Object> fields, int ruleScore) {
+    /**
+     * 規則採点済み候補。fields は AI 説明を付ける場合だけ使う allow-list 送信項目。
+     * priceVerdict は AI 説明が単価判定と矛盾していないかの後処理検査に使う（#834）。
+     */
+    record ScoredCandidate(MatchResultDto dto, Map<String, Object> fields, int ruleScore,
+                           MatchScore.PriceVerdict priceVerdict) {
     }
 
     private final EngineerMapper engineerMapper;
@@ -139,7 +143,9 @@ public class RuleMatchingEngine {
                             .map(EngineerSkillDetailDto::getSkillName)
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
+                    AiAllowlistFields.ruleScore(score, engineer.getExpectedUnitPrice(),
+                            p.getUnitPriceMin(), p.getUnitPriceMax())),
+                    score.getTotalScore(), score.getPriceVerdict()));
         }
         return topCandidates(candidates);
     }
@@ -213,7 +219,9 @@ public class RuleMatchingEngine {
                             .map(id -> tagNameMap.getOrDefault(id, ""))
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
+                    AiAllowlistFields.ruleScore(score, e.getExpectedUnitPrice(),
+                            project.getUnitPriceMin(), project.getUnitPriceMax())),
+                    score.getTotalScore(), score.getPriceVerdict()));
         }
 
         // --- BpAvailability の検索 (提案可能のみ) ---
@@ -254,7 +262,9 @@ public class RuleMatchingEngine {
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
                     AiAllowlistFields.project(project),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
+                    AiAllowlistFields.ruleScore(score, bpPrice,
+                            project.getUnitPriceMin(), project.getUnitPriceMax())),
+                    score.getTotalScore(), score.getPriceVerdict()));
         }
         return topCandidates(scored);
     }

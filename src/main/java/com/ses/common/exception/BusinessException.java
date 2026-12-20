@@ -52,7 +52,8 @@ public class BusinessException extends RuntimeException {
         this.args = null;
     }
 
-    private BusinessException(int code, String messageKey, Object[] args) {
+    /** 文言キー付きの派生例外（監査用の追加情報を運ぶ等）のためのコンストラクタ。 */
+    protected BusinessException(int code, String messageKey, Object[] args) {
         super(messageKey); // For stacktrace
         this.code = code;
         this.messageKey = messageKey;

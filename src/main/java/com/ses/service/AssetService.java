@@ -46,6 +46,12 @@ public interface AssetService {
      */
     IPage<Asset> searchAssets(int page, int size, String keyword, String category, String status, Long ownerCompanyId);
 
+    /**
+     * 一覧表示用に現在の貸与先（区分・表示名）を詰める（#840）。
+     * 表示名は現在ユーザーの閲覧scope内の貸与先だけ解決し、scope外の氏名は出さない。
+     */
+    void fillCurrentAssignees(List<Asset> assets);
+
     /** 認可済みID集合をSQL条件として適用した一覧検索。null=全件、空=0件。 */
     IPage<Asset> searchAssetsScoped(int page, int size, String keyword, String category, String status,
                                     Long ownerCompanyId, List<Long> accessibleAssetIds);

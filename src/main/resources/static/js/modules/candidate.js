@@ -355,6 +355,18 @@ function renderCandidateDetail(c) {
     $('#info-desiredRate').text(c.desiredRate ? Number(c.desiredRate).toLocaleString() : '-');
     $('#info-source').text(c.source || '-');
     $('#info-nextActionDate').text(c.nextActionDate || '-');
+    // 変換済みの場合は変換先要員のIDと要員詳細への導線を表示する（#839）。
+    // IDは数値として検証してからリンクに使い、未変換時は行自体を隠す。
+    const convertedEngineerId = Number(c.convertedEngineerId);
+    if (Number.isSafeInteger(convertedEngineerId) && convertedEngineerId > 0) {
+        const link = $('<a>').attr('href', '/engineer/detail?id=' + encodeURIComponent(convertedEngineerId))
+            .text(convertedEngineerId);
+        $('#info-convertedEngineerId').empty().append(link);
+        $('#row-convertedEngineer').removeClass('d-none');
+    } else {
+        $('#info-convertedEngineerId').text('-');
+        $('#row-convertedEngineer').addClass('d-none');
+    }
     $('#info-skillSummary').text(c.skillSummary || '-');
     $('#info-remarks').text(c.remarks || '-');
 
@@ -409,6 +421,7 @@ function renderActivities(records) {
                             <h6 class="mb-1 text-light">${SES.escapeHtml(stageLabel(act.stage))}</h6>
                             <span class="text-muted small"><i class="bi bi-calendar3 me-1"></i>${SES.escapeHtml((act.changedAt || '').replace('T', ' '))}</span>
                         </div>
+                        ${act.changedByName ? `<div class="text-light small mb-1"><strong>${SES.escapeHtml(SES.i18n.t('candidate.activity.changedBy'))}:</strong> ${SES.escapeHtml(act.changedByName)}</div>` : ''}
                         ${act.reason ? `<div class="text-light small mb-1"><strong>${SES.i18n.t('candidate.activity.reason')}:</strong> ${SES.escapeHtml(act.reason)}</div>` : ''}
                         ${act.remarks ? `<div class="text-muted small">${SES.escapeHtml(act.remarks)}</div>` : ''}
                     </div>

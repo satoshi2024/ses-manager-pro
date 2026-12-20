@@ -9,11 +9,15 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class LegalEntityReadinessService {
+
+    /** 法人未設定・不整合行が残っていることを表す内部コード（health・起動時診断用）。 */
+    public static final String BACKFILL_INCOMPLETE = "LEGAL_ENTITY_BACKFILL_INCOMPLETE";
+
     private final JdbcTemplate jdbcTemplate;
 
     public void assertReady() {
         if (unresolvedCount() > 0) {
-            throw BusinessException.of(503, "LEGAL_ENTITY_BACKFILL_INCOMPLETE");
+            throw BusinessException.of(503, BACKFILL_INCOMPLETE);
         }
     }
 

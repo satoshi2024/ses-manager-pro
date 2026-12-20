@@ -56,10 +56,7 @@ public class CopilotExecutionContextFactory {
     }
 
     public CopilotExecutionContext create() {
-        if (legalEntityReadinessService == null) {
-            throw BusinessException.of(503, "LEGAL_ENTITY_READINESS_UNAVAILABLE");
-        }
-        legalEntityReadinessService.assertReady();
+        assertLegalEntityReady();
         java.time.Instant asOf = clock.instant();
         String configuredTenantId = legalEntityContextService.requireTenantId();
         if (configuredTenantId == null || configuredTenantId.isBlank() || SecurityUtils.currentRole() == null) {
@@ -78,6 +75,25 @@ public class CopilotExecutionContextFactory {
     }
 
     /**
+     * 法人backfill未完了は利用者へ原因が分かる503にする（#836）。
+     * 内部コードのままでは汎用文言に化け、legacy入口では404に隠蔽されていた。
+     */
+    private void assertLegalEntityReady() {
+        if (legalEntityReadinessService == null) {
+            throw BusinessException.of(503, "error.legalEntity.readinessUnavailable");
+        }
+        try {
+            legalEntityReadinessService.assertReady();
+        } catch (BusinessException e) {
+            if (com.ses.service.security.LegalEntityReadinessService.BACKFILL_INCOMPLETE
+                    .equals(e.getMessageKey())) {
+                throw BusinessException.of(503, "error.legalEntity.backfillIncomplete");
+            }
+            throw e;
+        }
+    }
+
+    /**
      * response直前の再認可用contextを作る。新しい現在時刻は生成せず、元queryのasOf/tenant/legal
      * entity/timezoneを再利用したうえで、権限サービスだけを現在値で再評価する。
      */
@@ -89,10 +105,7 @@ public class CopilotExecutionContextFactory {
                 || !original.effectiveScopeSnapshot().scopeHash().equals(original.scopeHash())) {
             throw BusinessException.of(403, "EXECUTION_CONTEXT_SCOPE_MISMATCH");
         }
-        if (legalEntityReadinessService == null) {
-            throw BusinessException.of(503, "LEGAL_ENTITY_READINESS_UNAVAILABLE");
-        }
-        legalEntityReadinessService.assertReady();
+        assertLegalEntityReady();
 
         String currentTenantId = legalEntityContextService.requireTenantId();
         ZoneId currentZone = legalEntityContextService.resolveTenantZone(currentTenantId);

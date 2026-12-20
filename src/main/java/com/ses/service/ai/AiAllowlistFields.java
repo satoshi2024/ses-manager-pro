@@ -6,6 +6,7 @@ import com.ses.entity.BpAvailability;
 import com.ses.entity.Engineer;
 import com.ses.entity.Project;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -74,6 +75,16 @@ public final class AiAllowlistFields {
     }
 
     public static Map<String, Object> ruleScore(MatchScore score) {
+        return ruleScore(score, null, null, null);
+    }
+
+    /**
+     * 規則スコアに単価判定の事実文を添える（#834）。単価の数値と点数だけでは
+     * AIが大小比較を誤るため、判定（レンジ内／外・方向・差額）を確定した文で渡す。
+     * 金額が渡されない呼出しでは判定区分だけの文になる。
+     */
+    public static Map<String, Object> ruleScore(MatchScore score, BigDecimal expectedPrice,
+                                                BigDecimal priceMin, BigDecimal priceMax) {
         Map<String, Object> fields = new LinkedHashMap<>();
         if (score == null) {
             return fields;
@@ -82,7 +93,16 @@ public final class AiAllowlistFields {
         fields.put("ruleScore.mustCoverage", score.getMustCoverage());
         fields.put("ruleScore.priceScore", score.getPriceScore());
         fields.put("ruleScore.dateScore", score.getDateScore());
+        fields.put("ruleScore.priceVerdict",
+                MatchScoreCalculator.priceVerdictFact(expectedPrice, priceMin, priceMax));
         return fields;
+    }
+
+    /** 要員と案件の両方を指定したチャット用に、単価判定の事実文だけを返す（#834）。 */
+    public static Map<String, Object> priceVerdict(BigDecimal expectedPrice,
+                                                   BigDecimal priceMin, BigDecimal priceMax) {
+        return Map.of("ruleScore.priceVerdict",
+                MatchScoreCalculator.priceVerdictFact(expectedPrice, priceMin, priceMax));
     }
 
     @SafeVarargs

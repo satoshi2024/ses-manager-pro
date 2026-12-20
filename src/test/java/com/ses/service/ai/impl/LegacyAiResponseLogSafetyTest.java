@@ -72,8 +72,12 @@ class LegacyAiResponseLogSafetyTest {
                 new ObjectMapper(),
                 new com.ses.service.ai.AiMatchingExplanationExecutor(new com.ses.config.AiConfig()));
 
+        // #834 parseAiResponseIntoDtoは単価判定を持つ候補を受け取る。
+        RuleMatchingEngine.ScoredCandidate candidate = new RuleMatchingEngine.ScoredCandidate(
+                new MatchResultDto(), java.util.Map.of(), 0,
+                com.ses.dto.ai.MatchScore.PriceVerdict.UNREGISTERED);
         ReflectionTestUtils.invokeMethod(service, "parseAiResponseIntoDto",
-                response, new MatchResultDto(), 0);
+                response, candidate.dto(), candidate);
 
         assertSafeLogs(response);
     }

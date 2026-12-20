@@ -48,6 +48,19 @@ public interface AssetAssignmentMapper extends BaseMapper<AssetAssignment> {
                                     @Param("endDate") LocalDate endDate,
                                     @Param("excludeAssignmentId") Long excludeAssignmentId);
 
+    /** 資産一覧用に現在の貸与（未返却）を資産ID集合で一括取得する（#840）。 */
+    @Select("""
+            <script>
+            SELECT * FROM t_asset_assignment
+            WHERE deleted_flag = 0 AND actual_return_date IS NULL
+              AND status IN ('ACTIVE', 'OVERDUE')
+              AND asset_id IN
+              <foreach collection="assetIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            ORDER BY id DESC
+            </script>
+            """)
+    List<AssetAssignment> selectActiveByAssetIds(@Param("assetIds") List<Long> assetIds);
+
     @Select("SELECT * FROM t_asset_assignment " +
             "WHERE assignee_type = #{assigneeType} AND assignee_id = #{assigneeId} " +
             "  AND (status IN ('ACTIVE', 'OVERDUE') OR actual_return_date IS NULL) AND deleted_flag = 0")

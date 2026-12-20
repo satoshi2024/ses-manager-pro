@@ -32,6 +32,7 @@ public final class AiPiiMasker {
             "bp.experienceYears", "bp.unitPrice", "bp.availableFrom", "bp.skillNames",
             "bp.initialName", "bp.bpCompany",
             "ruleScore.total", "ruleScore.mustCoverage", "ruleScore.priceScore", "ruleScore.dateScore",
+            "ruleScore.priceVerdict",
             "catalog.queryId", "catalog.catalogVersion", "summary.claimKeys");
 
     public static final Set<String> NEVER_SEND = Set.of(
