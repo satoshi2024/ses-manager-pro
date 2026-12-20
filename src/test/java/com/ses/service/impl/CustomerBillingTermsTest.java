@@ -91,8 +91,13 @@ class CustomerBillingTermsTest {
         next.setAccountNumberOverride("1234567");
         try {
             setRole("営業");
-            assertThrows(BusinessException.class,
+            BusinessException denied = assertThrows(BusinessException.class,
                     () -> CustomerServiceImpl.assertBankOverrideChangeAllowed(current, next));
+            assertEquals(403, denied.getCode());
+            // 既存上書きを消す変更も管理者限定。
+            BusinessException clearDenied = assertThrows(BusinessException.class,
+                    () -> CustomerServiceImpl.assertBankOverrideChangeAllowed(next, current));
+            assertEquals(403, clearDenied.getCode());
             // 値が変わらなければ通常の顧客編集として通る。
             Customer same = new Customer();
             same.setBankNameOverride("上書き銀行");

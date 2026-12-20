@@ -1545,6 +1545,131 @@ public class InvoiceServiceImplTest {
         verify(invoicePaymentMapper, never()).insert(any(InvoicePayment.class));
     }
 
+    @Test
+    void generate_基本行だけが二重請求防止の請求権を持つ() {
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "190", "950000")));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        invoiceService.generate(1L, "2026-07");
+
+        java.util.List<InvoiceItem> items = capturedItems();
+        assertEquals(10L, items.get(0).getActiveWorkRecordId());
+        assertNull(items.get(1).getActiveWorkRecordId());
+    }
+
+    @Test
+    void generate_請求権が既にあれば二重請求として409になる() {
+        // 同時生成の2本目: 実績ロック取得後に1本目の請求権が見える状態。
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "160", "900000")));
+        when(invoiceMapper.selectActiveClaimWorkRecordIdsForUpdate(anyList()))
+                .thenReturn(List.of(10L));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> invoiceService.generate(1L, "2026-07"));
+        assertEquals(409, e.getCode());
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+        verify(invoiceItemMapper, never()).insert(any(InvoiceItem.class));
+    }
+
+    @Test
+    void buildWorkRecordItems_適用単価が無い旧実績は超過でも基本行1行で合計一致する() {
+        UnbilledWorkRecordDto dto = unbilled("600000", "190", "583333");
+        dto.setSellingPrice(null);
+        var items = InvoiceServiceImpl.buildWorkRecordItems(dto, java.time.YearMonth.of(2026, 7));
+        assertEquals(1, items.size());
+        assertEquals(0, new BigDecimal("583333").compareTo(items.get(0).getAmount()));
+        assertEquals(10L, items.get(0).getActiveWorkRecordId());
+    }
+
+    @Test
+    void createReturnInvoice_原請求書明細の請求権を解放する() {
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        original.setTotal(new BigDecimal("990000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineType("BASE");
+        base.setLineNo(1);
+        base.setWorkRecordId(10L);
+        base.setActiveWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base));
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        invoiceService.createReturnInvoice(1L, null);
+
+        // 請求権の解放（active_work_record_id=NULL）と返還済への更新の両方が行われる。
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<InvoiceItem>>
+                captor = org.mockito.ArgumentCaptor.captor();
+        verify(invoiceItemMapper).update(isNull(), captor.capture());
+        assertTrue(captor.getValue().getSqlSet().contains("active_work_record_id"),
+                captor.getValue().getSqlSet());
+        // 返還明細自体は請求権を持たない。
+        assertNull(capturedItems().get(0).getActiveWorkRecordId());
+    }
+
+    @Test
+    void voidInvoice_再請求済みの返還請求書は取消できない() {
+        Invoice returned = editableInvoice();
+        returned.setId(2L);
+        returned.setInvoiceType("RETURN");
+        returned.setOriginalInvoiceId(1L);
+        Invoice original = editableInvoice();
+        original.setStatus("返還済");
+        original.setInvoiceType("NORMAL");
+        when(invoiceMapper.selectOne(any())).thenReturn(returned, original);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineType("BASE");
+        base.setWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base));
+        // 実績は訂正後の請求書に再請求済み（請求権がそちらにある）。
+        when(invoiceMapper.selectActiveClaimWorkRecordIdsForUpdate(anyList()))
+                .thenReturn(List.of(10L));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> invoiceService.voidInvoice(2L));
+        assertEquals(409, e.getCode());
+        verify(invoiceItemMapper, never()).delete(any());
+        verify(invoiceMapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void addManualItem_返還請求書には手入力行を追加できない() {
+        Invoice returned = editableInvoice();
+        returned.setInvoiceType("RETURN");
+        when(invoiceMapper.selectOne(any())).thenReturn(returned);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+
+        com.ses.dto.invoice.InvoiceItemCreateRequest request =
+                new com.ses.dto.invoice.InvoiceItemCreateRequest();
+        request.setItemName("調整");
+        request.setQuantity(BigDecimal.ONE);
+        request.setUnitPrice(new BigDecimal("1000"));
+        assertThrows(BusinessException.class, () -> invoiceService.addManualItem(1L, request));
+        verify(invoiceItemMapper, never()).insert(any(InvoiceItem.class));
+    }
+
+    @Test
+    void deliveryWarnings_締め済み月の返還済みは再請求の案内を出す() {
+        Invoice original = editableInvoice();
+        original.setStatus("返還済");
+        when(invoiceMapper.selectById(1L)).thenReturn(original);
+        when(monthlyClosingService.isClosed("2026-07")).thenReturn(true);
+
+        assertTrue(invoiceService.deliveryWarnings(1L)
+                .contains("invoice.warning.rebillAfterReopen"));
+    }
+
     private Customer legalCustomer(Long id) {
         Customer customer = new Customer();
         customer.setId(id);

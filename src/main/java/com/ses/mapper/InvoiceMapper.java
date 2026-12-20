@@ -583,4 +583,37 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         </script>
         """)
     long countAcceptanceRequiredWorkRecords(@Param("workRecordIds") List<Long> workRecordIds);
+
+    /**
+     * 請求生成の対象実績行を id 順に FOR UPDATE でロックする（#824）。
+     * 同じ顧客・月の請求生成が同時に走っても、2本目はここで待ち、
+     * ロック取得後の請求権確認（{@link #selectActiveClaimWorkRecordIdsForUpdate}）で
+     * 1本目の請求済みを検出して409になる。id順は生成同士のデッドロック回避。
+     */
+    @Select("""
+        <script>
+        SELECT id FROM t_work_record
+        WHERE id IN <foreach collection="workRecordIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id
+        FOR UPDATE
+        </script>
+        """)
+    List<Long> lockWorkRecordsByIds(@Param("workRecordIds") List<Long> workRecordIds);
+
+    /**
+     * 対象実績のうち、既に有効な請求書の基本行が請求権を持つものを返す（#824）。
+     * FOR UPDATE のロック読みで最新コミットを見る（REPEATABLE READ の
+     * スナップショットでは同時生成した1本目の明細が見えないため）。
+     * 請求生成時の二重請求検出と、返還取消時の再請求済み検出で共用する。
+     */
+    @Select("""
+        <script>
+        SELECT active_work_record_id FROM t_invoice_item
+        WHERE active_work_record_id IN
+          <foreach collection="workRecordIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        FOR UPDATE
+        </script>
+        """)
+    List<Long> selectActiveClaimWorkRecordIdsForUpdate(
+            @Param("workRecordIds") List<Long> workRecordIds);
 }

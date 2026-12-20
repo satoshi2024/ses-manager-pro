@@ -42,7 +42,7 @@ public class CustomerSaveDto {
     @Size(max = 1000, message = "error.customer.validation.remarksTooLong")
     private String remarks;
 
-    /** 支払サイト締め日（1-31、99=月末。#824。NULLは全体の支払期限ルール） */
+    /** 支払サイト締め日（1-31、99=月末。#824。月単位請求の期限計算には使わず、互換のため保持するだけ） */
     @Min(value = 1, message = "error.customer.validation.paymentDayInvalid")
     @Max(value = 99, message = "error.customer.validation.paymentDayInvalid")
     private Integer paymentClosingDay;

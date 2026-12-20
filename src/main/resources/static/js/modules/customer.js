@@ -186,6 +186,8 @@ function editCustomer(id) {
             $('#cust-deliveryPreference').val(cust.deliveryPreference || 'PDF');
             $('#cust-contactPerson').val(cust.contactPerson);
             $('#cust-contactPhone').val(cust.contactPhone);
+            // 締め日は入力欄を出さないが、既存値を編集で消さないよう保持して送り返す。
+            $('#cust-paymentClosingDay').val(cust.paymentClosingDay != null ? cust.paymentClosingDay : '');
             $('#cust-paymentMonthOffset').val(cust.paymentMonthOffset != null ? cust.paymentMonthOffset : '');
             $('#cust-paymentDay').val(cust.paymentDay != null ? cust.paymentDay : '');
             $('#cust-defaultSubject').val(cust.defaultSubject || '');
@@ -210,6 +212,7 @@ function editCustomer(id) {
         $('#cust-deliveryPreference').val('PDF');
         $('#cust-contactPerson').val('');
         $('#cust-contactPhone').val('');
+        $('#cust-paymentClosingDay').val('');
         $('#cust-paymentMonthOffset').val('');
         $('#cust-paymentDay').val('');
         $('#cust-defaultSubject').val('');
@@ -237,7 +240,7 @@ function saveCustomer() {
         commercialFlow: $('#cust-commercialFlow').val(),
         trustLevel: $('#cust-trustLevel').val(),
         deliveryPreference: $('#cust-deliveryPreference').val(),
-        paymentClosingDay: null,
+        paymentClosingDay: $('#cust-paymentClosingDay').val() === '' ? null : parseInt($('#cust-paymentClosingDay').val(), 10),
         paymentMonthOffset: $('#cust-paymentMonthOffset').val() === '' ? null : parseInt($('#cust-paymentMonthOffset').val(), 10),
         paymentDay: $('#cust-paymentDay').val() === '' ? null : parseInt($('#cust-paymentDay').val(), 10),
         defaultSubject: $('#cust-defaultSubject').val() || null,

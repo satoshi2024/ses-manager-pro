@@ -130,12 +130,16 @@ public interface AcceptanceMapper extends BaseMapper<Acceptance> {
 
     @Select("SELECT * FROM t_acceptance WHERE contract_id = #{contractId} AND work_month = #{workMonth} AND deleted_flag = 0 FOR UPDATE")
     Acceptance selectByContractAndMonthForUpdate(@Param("contractId") Long contractId, @Param("workMonth") String workMonth);
-    /** 検収取消前に、対象work recordが有効な請求書明細へ使用済みかを確認する（R09-P1-03対応）。 */
+    /**
+     * 検収取消前に、対象work recordが有効な請求書明細へ使用済みかを確認する（R09-P1-03対応）。
+     * 返還済の原請求書は除く（#824。返還後は実績が未請求へ戻るため、訂正に伴う検収取消を妨げない）。
+     */
     @Select("""
         SELECT COUNT(*)
         FROM t_invoice_item ii
         JOIN t_invoice i ON i.id = ii.invoice_id AND i.deleted_flag = 0
         WHERE ii.work_record_id = #{workRecordId}
+          AND i.status != '返還済'
         """)
     long countActiveInvoiceItemsByWorkRecordId(@Param("workRecordId") Long workRecordId);
 

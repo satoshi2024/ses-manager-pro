@@ -125,7 +125,7 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public IssuerProfile save(IssuerProfile profile, List<IssuerBankAccount> accounts) {
         validate(profile, accounts);
         List<IssuerBankAccount> safeAccounts = accounts == null ? List.of() : accounts;
