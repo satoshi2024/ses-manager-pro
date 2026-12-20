@@ -1,6 +1,8 @@
 package com.ses.service.ai.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.common.audit.ActorAttribution;
+import com.ses.common.audit.ExecutionActorContext;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
 import com.ses.config.AiConfig;
@@ -786,6 +788,16 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
                                       String tenantId, Long legalEntityId, String queryId, Long artifactVersionId) {
     }
 
+    /** 認証中の利用者ID。非同期取込（#819）では操作利用者のactorへ倒す。 */
+    static Long currentUserIdOrActor() {
+        Long userId = SecurityUtils.currentUserId();
+        if (userId != null) {
+            return userId;
+        }
+        ActorAttribution actor = ExecutionActorContext.current();
+        return actor == null ? null : actor.humanUserId();
+    }
+
     /**
      * #657 通常機能の外部送信の開始。送信前監査（既存の {@link AiExternalSendAuditor}）を必須で
      * 永続化し、失敗した場合はprovider I/Oを開始しない。local providerではnull。
@@ -823,8 +835,10 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         AiOrdinaryUsageLimitGuard.Reservation reservation = null;
         if (ordinaryUsageLimitGuard != null) {
             try {
+                // #819 取込は非同期threadで認証が無い。操作利用者はExecutionActorContext
+                // （取込jobの作成者・再解析者）で引き継がれるため、利用者上限の判定に使う。
                 reservation = ordinaryUsageLimitGuard.checkAndReserve(tenantId,
-                        SecurityUtils.currentUserId(), SecurityUtils.currentUsername(),
+                        currentUserIdOrActor(), SecurityUtils.currentUsername(),
                         request.getUseCase(), promptBytes,
                         aiConfig.maxOutputTokensFor(request.getUseCase()));
             } catch (AiOrdinaryUsageLimitGuard.AiUsageLimitExceededException ex) {

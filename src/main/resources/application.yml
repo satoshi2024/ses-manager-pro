@@ -557,11 +557,16 @@ ai:
     ingest-bp-availability: ${AI_MAX_TOKENS_INGEST_BP_AVAILABILITY:4096}
     learning-candidate: ${AI_MAX_TOKENS_LEARNING_CANDIDATE:512}
   # マッチングAI説明の全体締切り・説明件数・説明cache（tenant/法人境界をまたがない）。
+  # thinking無効化（#815/#818）。DeepSeek系model/ホストの場合だけ
+  # "thinking":{"type":"disabled"} を送る。通常用途は短いJSON・構造化解析のため既定true。
+  thinking-disabled: ${AI_THINKING_DISABLED:true}
   matching-explanation:
     deadline-ms: ${AI_MATCHING_EXPLANATION_DEADLINE_MS:15000}
     max-explanations: ${AI_MATCHING_MAX_EXPLANATIONS:5}
     cache-ttl-seconds: ${AI_MATCHING_EXPLANATION_CACHE_TTL_SECONDS:3600}
     cache-max-entries: ${AI_MATCHING_EXPLANATION_CACHE_MAX_ENTRIES:1000}
+    # 締切り・失敗で説明が付かなかった候補を再送しない期間（秒、#817）。0以下は抑止なし。
+    retry-suppression-seconds: ${AI_MATCHING_EXPLANATION_RETRY_SUPPRESSION_SECONDS:600}
   # 通常用途の利用上限。tenantはJST日/月の総token、利用者はJST日の送信回数。
   # 上限に達すると外部へ送らず429になり、理由が監査に残る。
   usage-limit:

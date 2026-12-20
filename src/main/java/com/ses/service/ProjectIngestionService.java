@@ -36,6 +36,14 @@ public interface ProjectIngestionService extends IService<ProjectIngestion> {
     void parseAsync(Long id, String tenantId, Long expectedLegalEntityId);
 
     /**
+     * 操作利用者（作成者・再解析者）を非同期解析へ引き継ぐ（#819）。
+     * AI外部送信の利用者上限と監査主体に使う。nullならjob作成者へ倒す。
+     */
+    default void parseAsync(Long id, String tenantId, Long expectedLegalEntityId, Long operatorUserId) {
+        parseAsync(id, tenantId, expectedLegalEntityId);
+    }
+
+    /**
      * 失敗/要確認状態のジョブを再解析キューに入れる。
      */
     void reparse(Long id);

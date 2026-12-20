@@ -58,6 +58,10 @@ public class AiMatchingExplanationExecutor {
     private final AiConfig aiConfig;
     private final ExecutorService executor;
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
+    /** 送信中の説明（#817）。同じ候補の再実行が重なっても二重送信しない。 */
+    private final ConcurrentHashMap<String, Future<String>> inFlight = new ConcurrentHashMap<>();
+    /** 締切り・失敗で説明が付かなかった候補の再送抑止期限（#817）。 */
+    private final ConcurrentHashMap<String, Long> retrySuppressedUntil = new ConcurrentHashMap<>();
 
     private record CacheEntry(String text, long expiresAtNanos) {
     }
@@ -150,42 +154,109 @@ public class AiMatchingExplanationExecutor {
      * @throws RuntimeException AI呼出し自体の失敗（上限429等は呼出側で後続候補の扱いを決める）
      */
     public Optional<String> explain(String cacheKey, Deadline deadline, Supplier<String> aiCall) {
+        return await(submit(cacheKey, deadline, aiCall), deadline);
+    }
+
+    /**
+     * AI説明の送信を開始する（#816）。上位候補分を先に全件submitして並行に送り、
+     * {@link #await} で締切り内に回収する。逐次送信では1件3〜15秒×5件が
+     * 全体締切り15秒に入らず、後半は毎回「説明なし」になっていた。
+     * cache命中・再送抑止中・締切り経過済みは送信せず即時結果のhandleを返す。
+     * 同じcacheKeyが送信中ならその呼出しを共有し、二重送信しない（#817）。
+     */
+    public ExplanationHandle submit(String cacheKey, Deadline deadline, Supplier<String> aiCall) {
         Optional<String> cached = cached(cacheKey);
         if (cached.isPresent()) {
-            return cached;
+            return ExplanationHandle.completed(cached.get());
         }
         if (deadline != null && deadline.expired()) {
-            return Optional.empty();
+            return new ExplanationHandle(cacheKey, null, "");
+        }
+        if (cacheKey != null) {
+            Future<String> existing = inFlight.get(cacheKey);
+            if (existing != null && !existing.isDone()) {
+                return new ExplanationHandle(cacheKey, existing, null);
+            }
+            if (isRetrySuppressed(cacheKey)) {
+                return new ExplanationHandle(cacheKey, null, "");
+            }
         }
         ContextSnapshot context = ContextSnapshot.capture();
         Future<String> future;
         try {
             future = executor.submit(() -> context.call(() -> {
-                String text = aiCall.get();
-                if (text != null && !text.isBlank()) {
-                    putCache(cacheKey, text);
+                try {
+                    String text = aiCall.get();
+                    if (text != null && !text.isBlank()) {
+                        putCache(cacheKey, text);
+                        if (cacheKey != null) {
+                            retrySuppressedUntil.remove(cacheKey);
+                        }
+                    } else {
+                        suppressRetry(cacheKey);
+                    }
+                    return text;
+                } catch (RuntimeException ex) {
+                    // 失敗した候補も開き直しのたびに送り直さない（#817）。
+                    // ただし利用上限429は上限が解ければ次回試せるよう抑止しない。
+                    if (!(ex instanceof com.ses.common.exception.BusinessException business
+                            && business.getCode() == 429)) {
+                        suppressRetry(cacheKey);
+                    }
+                    throw ex;
+                } finally {
+                    if (cacheKey != null) {
+                        inFlight.remove(cacheKey);
+                    }
                 }
-                return text;
             }));
         } catch (RejectedExecutionException ex) {
             log.warn("AI説明executorが飽和しているため規則の理由で返します");
+            return new ExplanationHandle(cacheKey, null, "");
+        }
+        if (cacheKey != null) {
+            Future<String> raced = inFlight.putIfAbsent(cacheKey, future);
+            if (raced != null && !raced.isDone()) {
+                // 競合した先行呼出しを共有する。自前の呼出しは未開始なら取り消す
+                // （開始済みなら完了してcacheへ入る。課金は通常どおり監査に残る）。
+                future.cancel(false);
+                return new ExplanationHandle(cacheKey, raced, null);
+            }
+            if (raced != null) {
+                inFlight.put(cacheKey, future);
+            }
+        }
+        return new ExplanationHandle(cacheKey, future, null);
+    }
+
+    /** submitした説明を全体締切りまで待つ。締切り超過分は割り込まず完了させcacheへ入れる。 */
+    public Optional<String> await(ExplanationHandle handle, Deadline deadline) {
+        if (handle == null) {
             return Optional.empty();
+        }
+        if (handle.completedText != null && !handle.completedText.isBlank()) {
+            return Optional.of(handle.completedText);
+        }
+        if (handle.future == null) {
+            // 再送抑止・締切り経過で送信しなかった候補。遅れてcacheへ入っていれば使う。
+            return cached(handle.cacheKey);
         }
         try {
             long remaining = deadline == null ? Long.MAX_VALUE : deadline.remainingNanos();
             String text = remaining == Long.MAX_VALUE
-                    ? future.get()
-                    : future.get(Math.max(0, remaining), TimeUnit.NANOSECONDS);
+                    ? handle.future.get()
+                    : handle.future.get(Math.max(0, remaining), TimeUnit.NANOSECONDS);
             return text == null || text.isBlank() ? Optional.empty() : Optional.of(text);
         } catch (TimeoutException ex) {
             // 待ちだけを打ち切る。呼出しは割り込まず完了させ、成功すればcacheへ入る
             // （割込みだとHTTP送信や結果監査の書込み中に割り込む恐れがある）。
-            future.cancel(false);
+            handle.future.cancel(false);
+            suppressRetry(handle.cacheKey);
             log.warn("AI説明が全体締切りを過ぎたため規則の理由で返します");
             return Optional.empty();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            future.cancel(false);
+            handle.future.cancel(false);
             return Optional.empty();
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
@@ -194,6 +265,56 @@ public class AiMatchingExplanationExecutor {
             }
             throw new IllegalStateException("AI説明の取得に失敗しました", cause);
         }
+    }
+
+    /** submit済み説明のhandle。即時結果（cache命中等）と送信中を同じ形で扱う。 */
+    public static final class ExplanationHandle {
+        private final String cacheKey;
+        private final Future<String> future;
+        private final String completedText;
+
+        private ExplanationHandle(String cacheKey, Future<String> future, String completedText) {
+            this.cacheKey = cacheKey;
+            this.future = future;
+            this.completedText = completedText;
+        }
+
+        private static ExplanationHandle completed(String text) {
+            return new ExplanationHandle(null, null, text);
+        }
+
+        private static ExplanationHandle empty() {
+            return new ExplanationHandle(null, null, "");
+        }
+    }
+
+    private boolean isRetrySuppressed(String cacheKey) {
+        if (retrySuppressionNanos() <= 0) {
+            return false;
+        }
+        Long until = retrySuppressedUntil.get(cacheKey);
+        if (until == null) {
+            return false;
+        }
+        if (System.nanoTime() >= until) {
+            retrySuppressedUntil.remove(cacheKey, until);
+            return false;
+        }
+        return true;
+    }
+
+    private void suppressRetry(String cacheKey) {
+        long nanos = retrySuppressionNanos();
+        if (cacheKey == null || nanos <= 0 || cacheTtlNanos() <= 0) {
+            return;
+        }
+        retrySuppressedUntil.put(cacheKey, System.nanoTime() + nanos);
+    }
+
+    private long retrySuppressionNanos() {
+        AiConfig.MatchingExplanation config = aiConfig.getMatchingExplanation();
+        long seconds = config == null ? 600 : config.getRetrySuppressionSeconds();
+        return seconds <= 0 ? 0 : TimeUnit.SECONDS.toNanos(seconds);
     }
 
     private Optional<String> cached(String cacheKey) {

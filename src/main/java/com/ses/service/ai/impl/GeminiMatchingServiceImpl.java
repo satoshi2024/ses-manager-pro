@@ -92,56 +92,75 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
     }
 
     /**
-     * 上位候補へ順に AI 説明を付ける。件数上限（既定上位5件）・全体締切り・利用上限429の後は
-     * AIを呼ばず、規則の理由に「AI の説明なし」の印を付ける（AI-06）。
-     * 1件の失敗は fillMatchExplanation 内でその候補だけの印に閉じ、他の候補を落とさない。
+     * 上位候補へAI説明を付ける（#816）。件数上限（既定上位5件）分を先に全件
+     * 並行submitし、全体締切りの中で回収する。逐次送信では1件3〜15秒かかり
+     * 締切り15秒に5件が入らなかった。利用上限429が出た後の候補は規則の理由へ倒す。
+     * 1件の失敗はその候補だけの印に閉じ、他の候補を落とさない。
      * provider呼出しの別thread化と文脈引継ぎは {@link AiMatchingExplanationExecutor} が行う。
      */
     private void applyAiExplanations(List<RuleMatchingEngine.ScoredCandidate> candidates,
                                      CopilotExecutionContext context) {
         int maxExplanations = Math.min(explanationExecutor.maxExplanations(), MAX_AI_EXPLANATIONS);
         AiMatchingExplanationExecutor.Deadline deadline = explanationExecutor.newDeadline();
+        // 先に全件submitする（cache命中・再送抑止中は送信されない）。
+        java.util.List<AiMatchingExplanationExecutor.ExplanationHandle> handles =
+                new java.util.ArrayList<>(candidates.size());
+        for (int i = 0; i < candidates.size(); i++) {
+            RuleMatchingEngine.ScoredCandidate candidate = candidates.get(i);
+            if (i >= maxExplanations) {
+                handles.add(null);
+            } else {
+                handles.add(submitExplanation(candidate, context, deadline));
+            }
+        }
         boolean aiUnavailable = false;
         for (int i = 0; i < candidates.size(); i++) {
             RuleMatchingEngine.ScoredCandidate candidate = candidates.get(i);
             MatchResultDto dto = candidate.dto();
-            if (aiUnavailable || i >= maxExplanations || deadline.expired()) {
+            if (aiUnavailable || handles.get(i) == null) {
                 markNoAiExplanation(dto);
             } else {
-                aiUnavailable = !fillMatchExplanation(dto, candidate, context, deadline);
+                aiUnavailable = !collectExplanation(dto, candidate, handles.get(i), deadline);
             }
             // #724 AI-04: 表示・記録されるスコアは常に規則スコア。AI 応答の score は採用しない。
             dto.setScore(candidate.ruleScore());
         }
     }
 
-    /** @return 後続候補もAIを試してよいか（利用上限429の後は試さない） */
-    private boolean fillMatchExplanation(MatchResultDto dto, RuleMatchingEngine.ScoredCandidate candidate,
-                                         CopilotExecutionContext context,
-                                         AiMatchingExplanationExecutor.Deadline deadline) {
+    private AiMatchingExplanationExecutor.ExplanationHandle submitExplanation(
+            RuleMatchingEngine.ScoredCandidate candidate, CopilotExecutionContext context,
+            AiMatchingExplanationExecutor.Deadline deadline) {
+        MatchResultDto dto = candidate.dto();
         Map<String, Object> fields = candidate.fields();
         String cacheKey = AiMatchingExplanationExecutor.cacheKey(
                 context == null ? null : context.tenantId(),
                 context == null ? null : context.legalEntityId(),
                 dto.getEngineerId(), dto.getProjectId(), dto.getBpAvailabilityId(), fields);
+        return explanationExecutor.submit(cacheKey, deadline, () -> {
+            AiGatewayResult result = aiExecutionGateway.execute(AiGatewayRequest.legacyMatching(context)
+                    .trustedInstruction("""
+                            あなたはSES営業アシスタントです。提示された要員・案件情報のみを根拠に
+                            （内部用語や項目名を出力に含めないでください）
+                            マッチ理由とアピールポイントをJSONで返してください。HTMLは禁止です。
+                            スコアは出力しないでください（スコアは規則で確定済みです）。
+                            {"reason":"...","sellingPoints":"..."}
+                            """)
+                    .allowlistedFields(fields)
+                    .persistRun(false)
+                    .requireJson(true)
+                    .build());
+            return result.getText();
+        });
+    }
+
+    /** @return 後続候補もAIを試してよいか（利用上限429の後は試さない） */
+    private boolean collectExplanation(MatchResultDto dto, RuleMatchingEngine.ScoredCandidate candidate,
+                                       AiMatchingExplanationExecutor.ExplanationHandle handle,
+                                       AiMatchingExplanationExecutor.Deadline deadline) {
         try {
-            Optional<String> explanation = explanationExecutor.explain(cacheKey, deadline, () -> {
-                AiGatewayResult result = aiExecutionGateway.execute(AiGatewayRequest.legacyMatching(context)
-                        .trustedInstruction("""
-                                あなたはSES営業アシスタントです。提示された要員・案件情報のみを根拠に
-                                （内部用語や項目名を出力に含めないでください）
-                                マッチ理由とアピールポイントをJSONで返してください。HTMLは禁止です。
-                                スコアは出力しないでください（スコアは規則で確定済みです）。
-                                {"reason":"...","sellingPoints":"..."}
-                                """)
-                        .allowlistedFields(fields)
-                        .persistRun(false)
-                        .requireJson(true)
-                        .build());
-                return result.getText();
-            });
+            Optional<String> explanation = explanationExecutor.await(handle, deadline);
             if (explanation.isEmpty()) {
-                // 締切り超過・executor飽和。規則エンジンの理由に印を付けて返す。
+                // 締切り超過・executor飽和・再送抑止。規則エンジンの理由に印を付けて返す。
                 markNoAiExplanation(dto);
                 return true;
             }
@@ -150,7 +169,8 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
         } catch (BusinessException e) {
             log.warn("AI match explanation failed: category=PIPELINE_ERROR safety=REDACTED");
             markNoAiExplanation(dto);
-            // 利用上限429は後続候補でも同じ結果になるため、拒否監査を量産せず規則の理由で返す。
+            // 利用上限429は後続候補でも同じ結果になるため、規則の理由で返す。
+            // 並行submit済みの分は完了してcacheへ入る（次回表示で再利用できる）。
             return e.getCode() != 429;
         } catch (Exception e) {
             log.warn("AI match explanation failed: category=PIPELINE_ERROR safety=REDACTED");

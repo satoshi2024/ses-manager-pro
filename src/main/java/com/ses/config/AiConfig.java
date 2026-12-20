@@ -79,6 +79,16 @@ public class AiConfig {
     /** 用途ごとの出力トークン上限（{@code ai.max-tokens-by-use-case.*}、#724 AI-06）。 */
     private MaxTokensByUseCase maxTokensByUseCase = new MaxTokensByUseCase();
 
+    /**
+     * thinking無効化（{@code ai.thinking-disabled}、#815/#818）。通常用途は短いJSON・
+     * 構造化解析が中心でthinkingの恩恵より、出力上限をthinkingが食って本文が切れる
+     * （提案文1024で実測）・遅延・token浪費の害が大きいため既定で無効化する。
+     * ただし {@code "thinking":{"type":"disabled"}} はDeepSeek系の指定であり、
+     * 未知パラメータを拒否するproviderへ送らないよう、送信はmodel名または
+     * 許可ホストがDeepSeek系の場合だけに限る（OpenAiCompatibleTextServiceImpl）。
+     */
+    private boolean thinkingDisabled = true;
+
     /** マッチングAI説明の締切り・件数・cache（{@code ai.matching-explanation.*}、#724 AI-06）。 */
     private MatchingExplanation matchingExplanation = new MatchingExplanation();
 
@@ -154,6 +164,12 @@ public class AiConfig {
         private long cacheTtlSeconds = 3600;
         /** 説明cacheの最大保持件数（プロセス内）。 */
         private int cacheMaxEntries = 1000;
+        /**
+         * 締切り・失敗で説明が付かなかった候補を再送しない期間（秒、#817）。
+         * 同じ画面を開き直すたびに未説明候補だけ送り直してtokenを消費しないため。
+         * 成功した説明のcacheが入ればそちらを優先する。0以下は再送抑止なし。
+         */
+        private long retrySuppressionSeconds = 600;
     }
 
     /**

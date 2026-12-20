@@ -133,4 +133,67 @@ class AiMatchingExplanationExecutorTest {
         assertEquals(1, calls.get());
         assertEquals(false, interrupted.get());
     }
+
+    @Test
+    void 並行submitで5件が締切り内にそろう() {
+        // #816 逐次では1件600ms×5件=3秒で締切り2秒に入らない。並行なら入る。
+        AiMatchingExplanationExecutor executor = new AiMatchingExplanationExecutor(config(2_000, 3600));
+        AiMatchingExplanationExecutor.Deadline deadline = executor.newDeadline();
+        java.util.List<AiMatchingExplanationExecutor.ExplanationHandle> handles = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            int index = i;
+            handles.add(executor.submit("key-parallel-" + i, deadline, () -> {
+                try {
+                    Thread.sleep(600);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                return "説明" + index;
+            }));
+        }
+        for (int i = 0; i < 5; i++) {
+            assertEquals(Optional.of("説明" + i), executor.await(handles.get(i), deadline));
+        }
+    }
+
+    @Test
+    void 締切りで付かなかった候補は再送抑止期間内は送り直さない() throws Exception {
+        // #817 遅い呼出しが失敗に終わった場合、開き直しても再送しない。
+        AiMatchingExplanationExecutor executor = new AiMatchingExplanationExecutor(config(100, 3600));
+        AtomicInteger calls = new AtomicInteger();
+        java.util.function.Supplier<String> ai = () -> {
+            calls.incrementAndGet();
+            try {
+                Thread.sleep(400);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            throw new IllegalStateException("provider error");
+        };
+        assertTrue(executor.explain("key-suppress", executor.newDeadline(), ai).isEmpty());
+        Thread.sleep(800);
+        assertTrue(executor.explain("key-suppress", executor.newDeadline(), ai).isEmpty());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void 送信中の同じ候補は二重送信しない() throws Exception {
+        // #817 1回目が送信中のうちに再実行しても同じ呼出しを共有する。
+        AiMatchingExplanationExecutor executor = new AiMatchingExplanationExecutor(config(5_000, 3600));
+        AtomicInteger calls = new AtomicInteger();
+        java.util.function.Supplier<String> ai = () -> {
+            calls.incrementAndGet();
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return "説明";
+        };
+        var first = executor.submit("key-inflight", executor.newDeadline(), ai);
+        var second = executor.submit("key-inflight", executor.newDeadline(), ai);
+        assertEquals(Optional.of("説明"), executor.await(first, executor.newDeadline()));
+        assertEquals(Optional.of("説明"), executor.await(second, executor.newDeadline()));
+        assertEquals(1, calls.get());
+    }
 }
