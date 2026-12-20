@@ -99,9 +99,41 @@ class IssuerProfileServiceImplTest {
 
     @Test
     void プロフィールが無い法人はlegacy設定で解決できる() {
-        // 法人未指定は company.*（V9 seed: SES Manager Pro）を使う従来挙動
-        IssuerSnapshot snapshot = issuerProfileService.resolve(null, "INVOICE");
-        assertThat(snapshot.legalName()).isEqualTo("SES Manager Pro");
+        // 共有DBの company.*（他テストが書き換えうる）に依存しないようモックで固定する。
+        com.ses.service.SystemConfigService config =
+                org.mockito.Mockito.mock(com.ses.service.SystemConfigService.class);
+        org.mockito.Mockito.when(config.getString(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(inv -> switch ((String) inv.getArgument(0)) {
+                    case "company.name" -> "株式会社レガシー";
+                    case "company.invoice-registration-number" -> "T1111111111111";
+                    case "company.bank-info" -> "レガシー銀行 普通 1111111";
+                    default -> inv.getArgument(1);
+                });
+        com.ses.mapper.OrganizationUnitMapper orgMapper =
+                org.mockito.Mockito.mock(com.ses.mapper.OrganizationUnitMapper.class);
+        org.mockito.Mockito.when(orgMapper.selectList(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of());
+        com.ses.mapper.LegalEntityUsageMapper usageMapper =
+                org.mockito.Mockito.mock(com.ses.mapper.LegalEntityUsageMapper.class);
+        IssuerProfileServiceImpl service = new IssuerProfileServiceImpl(
+                org.mockito.Mockito.mock(com.ses.mapper.IssuerProfileMapper.class),
+                org.mockito.Mockito.mock(com.ses.mapper.IssuerBankAccountMapper.class),
+                orgMapper, usageMapper, config, new ObjectMapper());
+
+        // 法人未指定は company.* を使う従来挙動
+        IssuerSnapshot snapshot = service.resolve(null, "INVOICE");
+        assertThat(snapshot.legalName()).isEqualTo("株式会社レガシー");
+        assertThat(snapshot.registrationNumber()).isEqualTo("T1111111111111");
+
+        // 複数法人の環境では他法人の company.*（登録番号・振込先）を使わない。
+        // 登録番号警告が他法人の番号で消える食い違いを防ぐ。
+        org.mockito.Mockito.when(usageMapper.selectOrganizationLegalEntityIds())
+                .thenReturn(List.of(1L, 2L));
+        IssuerSnapshot multi = service.resolve(1L, "INVOICE");
+        assertThat(multi.legalName()).isNull();
+        assertThat(multi.registrationNumber()).isNull();
+        assertThat(multi.bankLine()).isEmpty();
     }
 
     @Test

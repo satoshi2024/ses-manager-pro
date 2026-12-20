@@ -91,8 +91,13 @@ class CustomerBillingTermsTest {
         next.setAccountNumberOverride("1234567");
         try {
             setRole("営業");
-            assertThrows(BusinessException.class,
+            BusinessException denied = assertThrows(BusinessException.class,
                     () -> CustomerServiceImpl.assertBankOverrideChangeAllowed(current, next));
+            assertEquals(403, denied.getCode());
+            // 既存上書きを消す変更も管理者限定。
+            BusinessException clearDenied = assertThrows(BusinessException.class,
+                    () -> CustomerServiceImpl.assertBankOverrideChangeAllowed(next, current));
+            assertEquals(403, clearDenied.getCode());
             // 値が変わらなければ通常の顧客編集として通る。
             Customer same = new Customer();
             same.setBankNameOverride("上書き銀行");
@@ -103,6 +108,20 @@ class CustomerBillingTermsTest {
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
+    }
+
+    @Test
+    void 基本契約名は前後空白を除き空文字は未設定へ倒す() {
+        Customer customer = new Customer();
+        customer.setBasicContractName("  業務委託基本契約  ");
+        customer.setBasicContractDate(java.time.LocalDate.of(2026, 4, 1));
+        CustomerServiceImpl.normalizeBillingTerms(customer);
+        assertEquals("業務委託基本契約", customer.getBasicContractName());
+        assertEquals(java.time.LocalDate.of(2026, 4, 1), customer.getBasicContractDate());
+
+        customer.setBasicContractName("   ");
+        CustomerServiceImpl.normalizeBillingTerms(customer);
+        assertNull(customer.getBasicContractName());
     }
 
     private static void setRole(String role) {

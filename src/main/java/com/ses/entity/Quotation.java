@@ -80,6 +80,63 @@ public class Quotation {
     /** 発行時点の発行者snapshot（IssuerSnapshot JSON。#823。再発行でも当時の値を使う） */
     private String issuerSnapshotJson;
 
+    // ===== #825 見積書の取引条件・宛名・担当（V233） =====
+    // 発行日・宛名snapshotは固定後に編集しない項目のため ALWAYS にしない
+    // （部分更新で null が来ても消えない。設定は提出済遷移／PDF生成の専用経路のみ）。
+    /** 発行日（PDF生成時／提出済遷移で未設定なら当日を固定。以後不変） */
+    private LocalDate issuedDate;
+    /** 提出時点の宛名snapshot（AddresseeSnapshot JSON。提出済遷移で凍結） */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String customerContactSnapshotJson;
+
+    // 以下は任意項目。編集で空にしたら NULL 保存できるよう ALWAYS とし、
+    // 未送信は presentAlwaysFields で区別して既存値を保持する（#180 と同じ方式）。
+    /** 宛名の顧客担当者ID（任意） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long contactId;
+    /** 契約形態（準委任契約（SES）等） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String contractType;
+    /** 作業期間開始日 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDate workPeriodFrom;
+    /** 作業期間終了日 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDate workPeriodTo;
+    /** 更新条件（以降3か月ごと更新等） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String renewalNote;
+    /** 作業場所 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String workLocation;
+    /** リモート条件（週2日リモート可等） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String remoteNote;
+    /** 支払条件（月末締め翌月末払い等） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String paymentTerms;
+    /** 精算単位（分。15等。NULLは未設定） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer settlementUnitMinutes;
+    /** 自社担当者（sys_user ID。未設定は発行者profileの担当名） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Long salesUserId;
+
+    /** 精算方式（上下割のみ。他値は保存時に400） */
+    private String settlementMethod;
+    /** 年齢・性別を印字するか（1=出す。既定0=出さない） */
+    private Integer showAgeGender;
+    /** 期間全体額を印字するか（1=出す。既定0=月額のみ） */
+    private Integer showPeriodTotal;
+
+    /**
+     * 明細（t_quotation_line。#825）。保存時は送信された明細が正で、親の
+     * engineerId/unitPrice/settlementHoursMin/Max は先頭行の写しになる。
+     * 未送信（null）の旧クライアント更新は親項目から1行を再生成する。
+     */
+    @TableField(exist = false)
+    private java.util.List<QuotationLine> lines;
+
     /**
      * JSON／呼出元で明示的に出現した ALWAYS フィールド名（Engineer と同じ方式）。
      * Bean プロパティにすると BeanUtils.copyProperties が変更不可ビューを
@@ -134,6 +191,56 @@ public class Quotation {
     public void setRemarks(String remarks) {
         this.remarks = remarks;
         markPresent("remarks");
+    }
+
+    public void setContactId(Long contactId) {
+        this.contactId = contactId;
+        markPresent("contactId");
+    }
+
+    public void setContractType(String contractType) {
+        this.contractType = contractType;
+        markPresent("contractType");
+    }
+
+    public void setWorkPeriodFrom(LocalDate workPeriodFrom) {
+        this.workPeriodFrom = workPeriodFrom;
+        markPresent("workPeriodFrom");
+    }
+
+    public void setWorkPeriodTo(LocalDate workPeriodTo) {
+        this.workPeriodTo = workPeriodTo;
+        markPresent("workPeriodTo");
+    }
+
+    public void setRenewalNote(String renewalNote) {
+        this.renewalNote = renewalNote;
+        markPresent("renewalNote");
+    }
+
+    public void setWorkLocation(String workLocation) {
+        this.workLocation = workLocation;
+        markPresent("workLocation");
+    }
+
+    public void setRemoteNote(String remoteNote) {
+        this.remoteNote = remoteNote;
+        markPresent("remoteNote");
+    }
+
+    public void setPaymentTerms(String paymentTerms) {
+        this.paymentTerms = paymentTerms;
+        markPresent("paymentTerms");
+    }
+
+    public void setSettlementUnitMinutes(Integer settlementUnitMinutes) {
+        this.settlementUnitMinutes = settlementUnitMinutes;
+        markPresent("settlementUnitMinutes");
+    }
+
+    public void setSalesUserId(Long salesUserId) {
+        this.salesUserId = salesUserId;
+        markPresent("salesUserId");
     }
 
     private void markPresent(String field) {

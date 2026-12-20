@@ -22,6 +22,14 @@ public class InvoiceItem {
     private Long invoiceId;
     /** 対象実績ID（手入力行はNULL。uk_invoice_item_work_record_line で行種別ごとに1行） */
     private Long workRecordId;
+    /**
+     * 二重請求防止の請求権（#824）。有効な（返還済でない）請求書の基本行だけが
+     * workRecordId と同じ値を持ち、uk_invoice_item_active_work_record で
+     * 請求書を跨いだ重複をDBで止める。超過/控除行・手入力行・返還明細はNULL。
+     * 内部の整合性用であり画面・APIへは出さない。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Long activeWorkRecordId;
     /** 摘要（旧形の表示・互換用） */
     private String description;
     /** 金額（円・税抜。控除行は負） */

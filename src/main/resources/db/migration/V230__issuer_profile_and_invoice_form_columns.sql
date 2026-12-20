@@ -60,6 +60,12 @@ CREATE TABLE t_issuer_bank_account (
   COMMENT='発行法人の振込先口座（#823。複数可・既定1件）';
 
 -- 請求書: 件名・返還・発行時点snapshot・税率別集計（#824）
+-- status に返還済を追加する（V28 の ENUM のままでは返還時の UPDATE が
+-- strict mode で必ず失敗する。既存値はそのまま残す）。
+ALTER TABLE t_invoice
+    MODIFY status ENUM('未送付','送付済','一部入金','入金済','返還済')
+        DEFAULT '未送付' COMMENT 'ステータス';
+
 ALTER TABLE t_invoice
     ADD COLUMN subject VARCHAR(200) NULL COMMENT '件名',
     ADD COLUMN invoice_type VARCHAR(10) NOT NULL DEFAULT 'NORMAL' COMMENT 'NORMAL/RETURN（返還請求書）',
@@ -75,10 +81,20 @@ ALTER TABLE t_invoice
     ADD COLUMN exempt_amount DECIMAL(14,0) NULL COMMENT '対象外（不課税・非課税）合計（円）',
     ADD INDEX idx_invoice_original (original_invoice_id);
 
+-- 同じ原請求書への有効な返還請求書は1枚だけ（全額反転のため2枚目は必ず過大な返還）。
+-- 未送付の返還請求書を取り消す（論理削除）と生成列がNULLへ戻り、出し直せる。
+-- 既存行は invoice_type が既定の NORMAL のため生成列は全てNULLで、重複はあり得ない。
+ALTER TABLE t_invoice
+    ADD COLUMN active_return_original_id BIGINT
+        GENERATED ALWAYS AS (IF(invoice_type = 'RETURN' AND COALESCE(deleted_flag, 0) = 0,
+                                original_invoice_id, CAST(NULL AS SIGNED))) VIRTUAL
+        COMMENT '有効な返還請求書の元請求書ID（生成列。一意制約用）',
+    ADD UNIQUE KEY uk_invoice_active_return_original (active_return_original_id);
+
 -- 請求書明細: 基本/超過/控除/立替/調整の行と税区分・精算内訳（#824）。
 -- 1実績から基本行+超過/控除行を作るため work_record_id 単列UNIQUEを外し、
 -- (invoice_id, work_record_id, line_type) のUNIQUEへ替える。手入力行は work_record_id がNULL。
--- 請求書を跨いだ重複は未請求抽出（返還済の元請求書は除く）で防ぎ、返還後の再請求を許す。
+-- 請求書を跨いだ二重請求は active_work_record_id の一意制約で止める（下記）。
 -- 既存行は line_type がNULLのまま旧形（摘要・金額）で表示し、再計算しない。
 ALTER TABLE t_invoice_item
     ADD COLUMN line_type VARCHAR(10) NULL COMMENT 'BASE/OVER/UNDER/EXPENSE/ADJUST（既存行はNULL=旧形）',
@@ -105,6 +121,24 @@ ALTER TABLE t_invoice_item
 ALTER TABLE t_invoice_item
     DROP INDEX work_record_id,
     ADD UNIQUE KEY uk_invoice_item_work_record_line (invoice_id, work_record_id, line_type);
+
+-- 二重請求防止の請求権（claim）。有効な（返還済でない）請求書の基本行だけが
+-- active_work_record_id = work_record_id を持ち、一意制約で請求書を跨いだ重複を止める。
+-- 超過/控除行・手入力行・返還請求書の明細はNULL。返還時は原請求書の明細をNULLへ戻して
+-- 実績を未請求へ解放し（再請求可）、返還取消時は基本行へ戻す（再請求済みなら一意制約で失敗）。
+-- 既存行は V5 の単列UNIQUEにより実績ごとに最大1行しか無いため、backfill で重複は生じない。
+-- 論理削除済み請求書の明細（取消時は明細を物理削除するため通常は残らない）には付けない。
+ALTER TABLE t_invoice_item
+    ADD COLUMN active_work_record_id BIGINT NULL
+        COMMENT '二重請求防止の請求権（有効な請求書の基本行のみ実績ID。それ以外はNULL）';
+
+UPDATE t_invoice_item it
+  JOIN t_invoice i ON i.id = it.invoice_id AND COALESCE(i.deleted_flag, 0) = 0
+   SET it.active_work_record_id = it.work_record_id
+ WHERE it.work_record_id IS NOT NULL;
+
+ALTER TABLE t_invoice_item
+    ADD UNIQUE KEY uk_invoice_item_active_work_record (active_work_record_id);
 
 -- 実績: 超過/控除の内訳を確定時に固定する（#824。計算式は変えない）
 ALTER TABLE t_work_record
@@ -176,10 +210,14 @@ SELECT ou.legal_entity_id,
 -- 移行seed 3: seed 1 で作ったプロフィールの空項目を、単一法人の場合だけ company.* で補う。
 -- （legal_entity.{id}.address だけ設定された環境で、これまで印字されていた
 --   company.name / company.invoice-registration-number が消えるのを防ぐ）
+-- 正式名称だけは company.name を優先する。seed 1 の名称は組織名からの推定で、
+-- これまで請求書に印字されていたのは company.name のため（単一法人では同一法人の値）。
+-- 住所・登録番号は legal_entity.{id}.*（注文請書が使っていた法人別の値）を優先し、
+-- 空の場合だけ company.* で補う。
 UPDATE t_issuer_profile p
-   SET p.legal_name = CASE WHEN p.legal_name IS NULL OR p.legal_name = ''
-        THEN COALESCE(NULLIF((SELECT config_value FROM m_system_config WHERE config_key = 'company.name'), ''), p.legal_name)
-        ELSE p.legal_name END,
+   SET p.legal_name = COALESCE(
+        NULLIF((SELECT config_value FROM m_system_config WHERE config_key = 'company.name'), ''),
+        p.legal_name),
        p.address_line1 = COALESCE(p.address_line1,
         NULLIF((SELECT config_value FROM m_system_config WHERE config_key = 'company.address'), '')),
        p.registration_number = COALESCE(p.registration_number,

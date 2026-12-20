@@ -12,4 +12,6 @@ public class QuotationListDto extends Quotation {
     private boolean approvalPending;
     /** 同じ見積から作成した契約（ドラフト含む）が既にあるか。ある場合は「契約ドラフト生成を申請」を出さない（#762）。 */
     private boolean contractExists;
+    /** 月額税抜合計（明細合計。明細が無い旧データは親単価 / #825）。 */
+    private java.math.BigDecimal monthlyTotalExclTax;
 }
