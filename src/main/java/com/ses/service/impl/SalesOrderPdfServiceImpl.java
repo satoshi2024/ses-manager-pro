@@ -281,9 +281,8 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
             terms.add(labels.contractType() + ": " + order.getContractType().trim());
         }
         if (order.getSettlementUnitMinutes() != null) {
-            boolean en = "en".equals(locale.getLanguage());
             terms.add(labels.settlementUnit() + ": " + order.getSettlementUnitMinutes()
-                    + (en ? " min units, fractions truncated" : "分単位・円未満切捨て"));
+                    + switch (locale.getLanguage()) { case "en" -> " min units, fractions truncated"; case "ko" -> "분 단위, 엔 미만 절사"; case "zh" -> "分钟单位，不足1日元舍去"; default -> "分単位・円未満切捨て"; });
         }
         if (StringUtils.hasText(order.getPaymentTermsSnapshot())) {
             String label = labels.paymentTerms();
@@ -337,7 +336,6 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
 
     /** 精算条件（幅・上下割・超過/控除単価）。単価は保存値優先、無ければ上下割で算出する。 */
     private static String settlementText(SalesOrderLine line, Locale locale) {
-        boolean en = "en".equals(locale.getLanguage());
         if (line.getSettlementMin() == null && line.getSettlementMax() == null) {
             return "-";
         }
@@ -347,22 +345,22 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                 + (line.getSettlementMax() == null
                         ? "" : FormFormats.quantity(line.getSettlementMax()) + "h");
         StringBuilder text = new StringBuilder(range)
-                .append(en ? " / up-down split" : " / 上下割");
+                .append(switch (locale.getLanguage()) { case "en" -> " / up-down split"; case "ko" -> " / 상하할"; case "zh" -> " / 上下割"; default -> " / 上下割"; });
         BigDecimal over = line.getOverUnitPrice() != null ? line.getOverUnitPrice()
                 : SettlementCalculator.overUnitPriceYen(line.getUnitPrice(), line.getSettlementMax());
         BigDecimal under = line.getUnderUnitPrice() != null ? line.getUnderUnitPrice()
                 : SettlementCalculator.underUnitPriceYen(line.getUnitPrice(), line.getSettlementMin());
         List<String> unitPrices = new ArrayList<>();
         if (over != null) {
-            unitPrices.add((en ? "Over " : "超過 ") + FormFormats.yenPlain(over)
-                    + (en ? " JPY/h" : "円/h"));
+            unitPrices.add(switch (locale.getLanguage()) { case "en" -> "Over "; case "ko" -> "초과 "; case "zh" -> "超过 "; default -> "超過 "; } + FormFormats.yenPlain(over)
+                    + switch (locale.getLanguage()) { case "en" -> " JPY/h"; case "ko" -> "엔/h"; case "zh" -> "日元/h"; default -> "円/h"; });
         }
         if (under != null) {
-            unitPrices.add((en ? "Under " : "控除 ") + FormFormats.yenPlain(under)
-                    + (en ? " JPY/h" : "円/h"));
+            unitPrices.add(switch (locale.getLanguage()) { case "en" -> "Under "; case "ko" -> "공제 "; case "zh" -> "扣除 "; default -> "控除 "; } + FormFormats.yenPlain(under)
+                    + switch (locale.getLanguage()) { case "en" -> " JPY/h"; case "ko" -> "엔/h"; case "zh" -> "日元/h"; default -> "円/h"; });
         }
         if (!unitPrices.isEmpty()) {
-            text.append("\n").append(String.join(en ? " / " : "・", unitPrices));
+            text.append("\n").append(String.join("ja".equals(locale.getLanguage()) ? "・" : " / ", unitPrices));
         }
         return text.toString();
     }

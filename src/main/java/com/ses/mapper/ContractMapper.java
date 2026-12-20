@@ -329,6 +329,15 @@ public interface ContractMapper extends BaseMapper<Contract> {
     Contract selectByQuotationForTenant(@org.apache.ibatis.annotations.Param("sourceId") Long sourceId,
                                         @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
+    /** 見積に結び付いた契約の全件（明細IDなし旧契約の行ごと割当用）。 */
+    @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.quotation_id = #{sourceId} "
+            + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0"
+            + CONTRACT_REFERENCE_OWNERSHIP_C + " ORDER BY c.id")
+    java.util.List<Contract> selectListByQuotationForTenant(
+            @org.apache.ibatis.annotations.Param("sourceId") Long sourceId,
+            @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
     @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
             + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.order_line_id = #{sourceId} "
             + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0"

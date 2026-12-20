@@ -69,6 +69,10 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     @Autowired(required = false)
     private com.ses.mapper.CustomerContactMapper customerContactMapper;
 
+    /** 担当営業の在職・ロール判定（契約と同じ基準）。テストslice等で無い場合は省略する。 */
+    @Autowired(required = false)
+    private com.ses.service.EngineerSalesService engineerSalesService;
+
     /** 自社担当者（#825）。テストslice等で無い場合は存在検証を省略する。 */
     @Autowired(required = false)
     private com.ses.mapper.SysUserMapper sysUserMapper;
@@ -153,6 +157,13 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         if (q.getSettlementHoursMin() != null && q.getSettlementHoursMax() != null
                 && q.getSettlementHoursMin().compareTo(q.getSettlementHoursMax()) > 0) {
             throw BusinessException.of("error.quotation.settlementRangeInvalid");
+        }
+    }
+
+    private void assertSalesUserActive(Long salesUserId) {
+        if (salesUserId != null && engineerSalesService != null
+                && !engineerSalesService.isActiveSalesUser(salesUserId)) {
+            throw BusinessException.of("error.quotation.salesUserNotFound");
         }
     }
 
@@ -270,6 +281,7 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void saveWithBusinessRules(Quotation q) {
+        assertSalesUserActive(q.getSalesUserId());
         validate(q);
         // 全登録経路を下書き開始に固定する（内部経路からの受注等の状態注入を防ぐ / R3R-26）。
         q.setStatus("下書き");
@@ -338,6 +350,22 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         if (q.getPaymentTerms() == null && !present.contains("paymentTerms")) q.setPaymentTerms(current.getPaymentTerms());
         if (q.getSettlementUnitMinutes() == null && !present.contains("settlementUnitMinutes")) q.setSettlementUnitMinutes(current.getSettlementUnitMinutes());
         if (q.getSalesUserId() == null && !present.contains("salesUserId")) q.setSalesUserId(current.getSalesUserId());
+        // 明細未送信の更新では既存明細を保持する（親項目から1行へ潰さない）。
+        // 親の要員・単価・精算幅が送られていれば先頭行だけ同期する。
+        if (q.getLines() == null) {
+            java.util.List<com.ses.entity.QuotationLine> existing = listLines(q.getId());
+            if (!existing.isEmpty()) {
+                com.ses.entity.QuotationLine first = existing.get(0);
+                if (q.getEngineerId() != null) first.setEngineerId(q.getEngineerId());
+                if (q.getUnitPrice() != null) first.setUnitPrice(q.getUnitPrice());
+                if (present.contains("settlementHoursMin")) first.setSettlementMin(q.getSettlementHoursMin());
+                if (present.contains("settlementHoursMax")) first.setSettlementMax(q.getSettlementHoursMax());
+                q.setLines(existing);
+            }
+        }
+        if (!java.util.Objects.equals(current.getSalesUserId(), q.getSalesUserId())) {
+            assertSalesUserActive(q.getSalesUserId());
+        }
         // 精算方式・印字フラグは未送信（null）なら既存値を保持する。
         if (q.getSettlementMethod() == null) q.setSettlementMethod(current.getSettlementMethod());
         if (q.getShowAgeGender() == null) q.setShowAgeGender(current.getShowAgeGender());

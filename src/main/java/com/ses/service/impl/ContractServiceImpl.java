@@ -956,11 +956,19 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 throw BusinessException.of("error.quotation.engineerRequired");
             }
         }
-        Contract legacy = this.baseMapper.selectByQuotationForTenant(quotation.getId(), tenantId);
-        if (legacy != null && legacy.getQuotationLineId() != null) {
-            legacy = null; // 明細結び付き済み。行ごとの冪等判定に任せる。
+        // 明細IDなしの旧契約（注文経由で先に作られた契約を含む）は全件取り、
+        // 要員が一致する行へ1件ずつ割り当てて再利用する（使った契約は除外）。
+        java.util.List<Contract> legacyContracts = new java.util.ArrayList<>();
+        java.util.List<Contract> byQuotation =
+                this.baseMapper.selectListByQuotationForTenant(quotation.getId(), tenantId);
+        if (byQuotation != null) {
+            for (Contract c : byQuotation) {
+                if (c.getQuotationLineId() == null) {
+                    legacyContracts.add(c);
+                }
+            }
         }
-        if (legacy == null
+        if (legacyContracts.isEmpty()
                 && this.baseMapper.countActiveByQuotationIncludingHidden(quotation.getId()) > 0
                 && lines.stream().noneMatch(line -> line.getId() != null
                         && this.baseMapper.selectByQuotationLine(line.getId(), tenantId) != null)) {
@@ -968,25 +976,20 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             // 冪等の範囲は提案と同じく全ての契約とし、2つ目を作らない。
             throw BusinessException.of(409, "error.contract.quotationAlreadyContracted");
         }
-        // 旧契約は要員が一致する行へ、一致が無ければ先頭行へ結び付けて再利用する
-        // （契約総数が明細数を超えないようにする）。
-        int legacyLineIndex = -1;
-        if (legacy != null) {
-            legacyLineIndex = 0;
-            for (int i = 0; i < lines.size(); i++) {
-                if (Objects.equals(legacy.getEngineerId(), lines.get(i).getEngineerId())) {
-                    legacyLineIndex = i;
-                    break;
-                }
-            }
-        }
         Contract first = null;
         for (int i = 0; i < lines.size(); i++) {
             com.ses.entity.QuotationLine line = lines.get(i);
             Contract existing = line.getId() == null ? null
                     : this.baseMapper.selectByQuotationLine(line.getId(), tenantId);
-            if (existing == null && i == legacyLineIndex) {
-                existing = legacy;
+            if (existing == null) {
+                for (java.util.Iterator<Contract> it = legacyContracts.iterator(); it.hasNext();) {
+                    Contract legacy = it.next();
+                    if (Objects.equals(legacy.getEngineerId(), line.getEngineerId())) {
+                        existing = legacy;
+                        it.remove();
+                        break;
+                    }
+                }
             }
             if (existing != null) {
                 validateLegalEntityRelations(existing, existing);

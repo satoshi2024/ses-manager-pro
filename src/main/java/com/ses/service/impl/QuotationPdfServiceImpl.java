@@ -195,7 +195,8 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         }
         LocalDate today = LocalDate.now();
         q.setIssuedDate(today);
-        if (quotationMapper == null || q.getId() == null) {
+        // 下書きプレビューでは保存しない（当日で描くだけ。固定は提出済遷移／下書き以外の生成）。
+        if ("下書き".equals(q.getStatus()) || quotationMapper == null || q.getId() == null) {
             return;
         }
         try {
@@ -413,7 +414,6 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
 
     /** 精算条件（幅・上下割・超過/控除単価）。単価は請求と同じ SettlementCalculator で算出する。 */
     private static String settlementText(QuotationLine line, Locale locale) {
-        boolean en = "en".equals(locale.getLanguage());
         if (line.getSettlementMin() == null && line.getSettlementMax() == null) {
             return "-";
         }
@@ -423,22 +423,22 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                 + (line.getSettlementMax() == null
                         ? "" : FormFormats.quantity(line.getSettlementMax()) + "h");
         StringBuilder text = new StringBuilder(range)
-                .append(en ? " / up-down split" : " / 上下割");
+                .append(switch (locale.getLanguage()) { case "en" -> " / up-down split"; case "ko" -> " / 상하할"; case "zh" -> " / 上下割"; default -> " / 上下割"; });
         BigDecimal over = SettlementCalculator.overUnitPriceYen(
                 line.getUnitPrice(), line.getSettlementMax());
         BigDecimal under = SettlementCalculator.underUnitPriceYen(
                 line.getUnitPrice(), line.getSettlementMin());
         List<String> unitPrices = new ArrayList<>();
         if (over != null) {
-            unitPrices.add((en ? "Over " : "超過 ") + FormFormats.yenPlain(over)
-                    + (en ? " JPY/h" : "円/h"));
+            unitPrices.add(switch (locale.getLanguage()) { case "en" -> "Over "; case "ko" -> "초과 "; case "zh" -> "超过 "; default -> "超過 "; } + FormFormats.yenPlain(over)
+                    + switch (locale.getLanguage()) { case "en" -> " JPY/h"; case "ko" -> "엔/h"; case "zh" -> "日元/h"; default -> "円/h"; });
         }
         if (under != null) {
-            unitPrices.add((en ? "Under " : "控除 ") + FormFormats.yenPlain(under)
-                    + (en ? " JPY/h" : "円/h"));
+            unitPrices.add(switch (locale.getLanguage()) { case "en" -> "Under "; case "ko" -> "공제 "; case "zh" -> "扣除 "; default -> "控除 "; } + FormFormats.yenPlain(under)
+                    + switch (locale.getLanguage()) { case "en" -> " JPY/h"; case "ko" -> "엔/h"; case "zh" -> "日元/h"; default -> "円/h"; });
         }
         if (!unitPrices.isEmpty()) {
-            text.append("\n").append(String.join(en ? " / " : "・", unitPrices));
+            text.append("\n").append(String.join("ja".equals(locale.getLanguage()) ? "・" : " / ", unitPrices));
         }
         return text.toString();
     }
@@ -469,9 +469,8 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
             terms.add(labels.workLocationLabel() + ": " + location);
         }
         if (q.getSettlementUnitMinutes() != null) {
-            boolean en = "en".equals(locale.getLanguage());
             terms.add(labels.settlementUnitLabel() + ": " + q.getSettlementUnitMinutes()
-                    + (en ? " min units, fractions truncated" : "分単位・円未満切捨て"));
+                    + switch (locale.getLanguage()) { case "en" -> " min units, fractions truncated"; case "ko" -> "분 단위, 엔 미만 절사"; case "zh" -> "分钟单位，不足1日元舍去"; default -> "分単位・円未満切捨て"; });
         }
         if (StringUtils.hasText(q.getPaymentTerms())) {
             terms.add(labels.paymentTermsLabel() + ": " + q.getPaymentTerms().trim());

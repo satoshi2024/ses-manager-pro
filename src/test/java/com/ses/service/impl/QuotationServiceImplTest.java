@@ -644,6 +644,29 @@ public class QuotationServiceImplTest {
     }
 
     @Test
+    void update_明細未送信なら既存の複数行を保持する() {
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("下書き");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        when(engineerMapper.selectById(anyLong())).thenReturn(new com.ses.entity.Engineer());
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+        when(quotationLineMapper.selectByQuotationId(1L)).thenReturn(new java.util.ArrayList<>(
+                java.util.List.of(line(2L, "900000", "140", "180"),
+                        line(3L, "800000", "140", "180"))));
+
+        Quotation edit = valid();
+        edit.setId(1L);
+        edit.setLines(null);
+        edit.resetPresentAlwaysFields(java.util.Set.of());
+        quotationService.updateWithBusinessRules(edit);
+
+        assertEquals(2, edit.getLines().size(), "明細未送信で2行目が消えない");
+        verify(quotationLineMapper, times(2)).insert(any(com.ses.entity.QuotationLine.class));
+    }
+
+    @Test
     void changeStatus_提出済で発行日と宛名snapshotを凍結する() {
         Quotation q = new Quotation();
         q.setId(1L);
