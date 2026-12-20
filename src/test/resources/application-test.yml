@@ -126,6 +126,8 @@ spring:
         - classpath:db/migration/V225__certification_number_and_evidence_retention_5_years.sql
         # V224: NF01 退社済みの非表示（t_engineer.resigned_at）と紐付け解除の履歴表
         - classpath:sql/schema-nf01-resigned-h2.sql
+        # V230（#823/#824）: 発行法人プロフィール・振込先口座と請求書明細/税区分等の列
+        - classpath:sql/schema-issuer-profile-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

@@ -59,4 +59,36 @@ class QuotationPdfServiceImplTest {
             reader.close();
         }
     }
+
+    @Test
+    void generate_下書きはDRAFT透かし_金額書式とイニシャルのみ() throws Exception {
+        Quotation q = new Quotation(); q.setId(1L); q.setQuotationNo("Q-202607-0001");
+        q.setTitle("金融システム開発"); q.setUnitPrice(new java.math.BigDecimal("700000"));
+        q.setCustomerId(1L); q.setEngineerId(2L); q.setStatus("下書き");
+        q.setCreatedAt(java.time.LocalDateTime.of(2026, 7, 1, 10, 0));
+        q.setValidUntil(java.time.LocalDate.of(2026, 7, 31));
+        byte[] bytes = service().generate(q);
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            assertTrue(text.contains("DRAFT"), text);
+            assertTrue(text.contains("¥700,000-"), text);
+            assertTrue(text.contains("Y.T"), text);
+            assertFalse(text.contains("山田太郎"), "要員フルネームが出ないこと: " + text);
+            assertFalse(text.contains("原価"), text);
+        } finally {
+            reader.close();
+        }
+    }
+
+    @Test
+    void buildModel_提出済はDRAFTでない() {
+        Quotation q = new Quotation(); q.setStatus("提出済");
+        q.setUnitPrice(new java.math.BigDecimal("700000"));
+        var model = QuotationPdfServiceImpl.buildModel(q, null, null, null,
+                new QuotationPdfServiceImpl.Labels("見積書", "お見積金額（税抜）", "有効期限:",
+                        "備考: ", "税抜", "要員", "件名", "単価", "精算幅"),
+                java.util.Locale.JAPANESE);
+        assertFalse(model.header().draft());
+    }
 }

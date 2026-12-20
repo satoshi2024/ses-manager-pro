@@ -60,6 +60,7 @@ class SalesOrderServiceImplTest {
     @Mock private com.ses.mapper.DocumentVersionMapper documentVersionMapper;
     @Mock private com.ses.service.SalesOrderPdfService salesOrderPdfService;
     @Mock private com.ses.service.security.OrganizationScopeService organizationScopeService;
+    @Mock private com.ses.service.IssuerProfileService issuerProfileService;
 
     @InjectMocks
     private SalesOrderServiceImpl service;
@@ -132,6 +133,25 @@ class SalesOrderServiceImplTest {
 
         assertThat(order.getTotalAmountSnapshot()).isEqualByComparingTo("1100000");
         assertThat(order.getStatus()).isEqualTo(StatusConstants.ORDER_RECEIVED);
+    }
+
+    @Test
+    @DisplayName("受領確認への遷移で発行者snapshotが凍結される")
+    void issuerSnapshotFixedOnReceipt() {
+        SalesOrder order = draft(6L, StatusConstants.ORDER_DRAFT);
+        order.setLegalEntityId(7L);
+        when(lineMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        com.ses.dto.form.IssuerSnapshot issuer = new com.ses.dto.form.IssuerSnapshot(
+                7L, "株式会社自社", null, null, null, null, null, null, null, "T1",
+                null, null, null, null, null, null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "issuerProfileService", issuerProfileService);
+        when(issuerProfileService.resolve(7L, "SALES_ORDER")).thenReturn(issuer);
+        when(issuerProfileService.toJson(issuer)).thenReturn("{\"issuer\":true}");
+
+        service.changeStatus(6L, StatusConstants.ORDER_RECEIVED);
+
+        assertThat(order.getIssuerSnapshotJson()).isEqualTo("{\"issuer\":true}");
     }
 
     @Test

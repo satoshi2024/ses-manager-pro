@@ -35,6 +35,16 @@ CREATE TABLE m_customer (
   trust_level       VARCHAR(10) DEFAULT 'B',
   delivery_preference VARCHAR(20) DEFAULT 'PDF',
   remarks           TEXT,
+  -- V230（#824）: 支払サイト・既定件名・振込先上書き
+  payment_closing_day INT,
+  payment_month_offset INT,
+  payment_day         INT,
+  default_subject     VARCHAR(200),
+  bank_name_override  VARCHAR(100),
+  branch_name_override VARCHAR(100),
+  account_type_override VARCHAR(20),
+  account_number_override VARCHAR(20),
+  account_holder_kana_override VARCHAR(100),
   created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag      TINYINT DEFAULT 0,
@@ -282,6 +292,7 @@ CREATE TABLE t_sales_order (
   payment_terms_snapshot   VARCHAR(200),
   source_document_id       BIGINT,
   acknowledgement_document_id BIGINT,
+  issuer_snapshot_json     TEXT,
   version                  INT NOT NULL DEFAULT 0,
   created_by               BIGINT,
   created_at               DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -344,6 +355,7 @@ CREATE TABLE t_quotation (
   valid_until           DATE,
   status                VARCHAR(20) NOT NULL DEFAULT '下書き',
   remarks               VARCHAR(500),
+  issuer_snapshot_json  TEXT,
   source_opportunity_id BIGINT,
   created_by            BIGINT,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -395,6 +407,11 @@ CREATE TABLE t_work_record (
   payment_amount DECIMAL(12,0),
   organization_id BIGINT,
   cost_center_id BIGINT,
+  -- V230（#824）: 超過/控除の内訳
+  over_hours      DECIMAL(6,2),
+  under_hours     DECIMAL(6,2),
+  over_unit_price DECIMAL(14,2),
+  under_unit_price DECIMAL(14,2),
   accounting_dimension_frozen TINYINT DEFAULT 0,
   reject_comment VARCHAR(500),
   status         VARCHAR(20) DEFAULT '入力中',
@@ -427,6 +444,19 @@ CREATE TABLE t_invoice (
   payment_expected_date DATE,
   portal_inquiry VARCHAR(1000),
   remarks       VARCHAR(500),
+  -- V230（#823/#824）: 件名・返還・snapshot・税率別集計
+  subject       VARCHAR(200),
+  invoice_type  VARCHAR(10) NOT NULL DEFAULT 'NORMAL',
+  original_invoice_id BIGINT,
+  issuer_snapshot_json TEXT,
+  billing_contact_snapshot_json TEXT,
+  bank_account_snapshot_json TEXT,
+  tax_rounding_mode VARCHAR(10),
+  taxable_10    DECIMAL(14,0),
+  tax_10        DECIMAL(14,0),
+  taxable_8     DECIMAL(14,0),
+  tax_8         DECIMAL(14,0),
+  exempt_amount DECIMAL(14,0),
   created_by    BIGINT,
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -435,12 +465,73 @@ CREATE TABLE t_invoice (
 );
 
 DROP TABLE IF EXISTS t_invoice_item CASCADE;
+-- V230（#824）: 1実績から基本+超過/控除行を作るため work_record_id はNULL可・単列UNIQUEなし
 CREATE TABLE t_invoice_item (
-  id             BIGINT AUTO_INCREMENT PRIMARY KEY,
-  invoice_id     BIGINT NOT NULL,
-  work_record_id BIGINT NOT NULL UNIQUE,
-  description    VARCHAR(300),
-  amount         DECIMAL(12,0) NOT NULL
+  id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+  invoice_id            BIGINT NOT NULL,
+  work_record_id        BIGINT,
+  description           VARCHAR(300),
+  amount                DECIMAL(12,0) NOT NULL,
+  line_type             VARCHAR(10),
+  line_no               INT,
+  item_name             VARCHAR(200),
+  detail_text           VARCHAR(1000),
+  quantity              DECIMAL(10,2),
+  unit                  VARCHAR(20),
+  unit_price            DECIMAL(14,2),
+  tax_category          VARCHAR(10),
+  engineer_display_name VARCHAR(100),
+  work_period_from      DATE,
+  work_period_to        DATE,
+  actual_hours          DECIMAL(6,2),
+  settlement_min        DECIMAL(6,2),
+  settlement_max        DECIMAL(6,2)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_invoice_item_work_record_line
+  ON t_invoice_item(work_record_id, line_type);
+
+-- V230（#823）: 発行法人プロフィールと振込先口座
+DROP TABLE IF EXISTS t_issuer_bank_account CASCADE;
+DROP TABLE IF EXISTS t_issuer_profile CASCADE;
+CREATE TABLE t_issuer_profile (
+  id                   BIGINT AUTO_INCREMENT PRIMARY KEY,
+  legal_entity_id      BIGINT NOT NULL,
+  legal_name           VARCHAR(200) NOT NULL,
+  postal_code          VARCHAR(10),
+  address_line1        VARCHAR(200),
+  address_line2        VARCHAR(200),
+  phone                VARCHAR(20),
+  fax                  VARCHAR(20),
+  representative_title VARCHAR(50),
+  representative_name  VARCHAR(100),
+  registration_number  VARCHAR(14),
+  logo_document_id     BIGINT,
+  seal_document_id     BIGINT,
+  default_remarks_json TEXT,
+  staff_name           VARCHAR(100),
+  effective_from       DATE,
+  effective_to         DATE,
+  profile_version      INT NOT NULL DEFAULT 1,
+  created_at           DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at           DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag         TINYINT NOT NULL DEFAULT 0,
+  version              INT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_issuer_profile_legal_entity
+  ON t_issuer_profile(legal_entity_id, deleted_flag);
+CREATE TABLE t_issuer_bank_account (
+  id                  BIGINT AUTO_INCREMENT PRIMARY KEY,
+  legal_entity_id     BIGINT NOT NULL,
+  bank_name           VARCHAR(100) NOT NULL,
+  branch_name         VARCHAR(100),
+  account_type        VARCHAR(20),
+  account_number      VARCHAR(20),
+  account_holder_kana VARCHAR(100),
+  default_flag        TINYINT NOT NULL DEFAULT 0,
+  sort_order          INT NOT NULL DEFAULT 0,
+  created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag        TINYINT NOT NULL DEFAULT 0
 );
 
 DROP TABLE IF EXISTS t_invoice_payment CASCADE;

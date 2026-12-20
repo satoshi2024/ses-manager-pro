@@ -207,7 +207,8 @@
             DOCUMENT: 'organization.legalEntity.record.document',
             IMPORT: 'organization.legalEntity.record.importJob',
             AI: 'organization.legalEntity.record.ai',
-            RETENTION: 'organization.legalEntity.record.retention'
+            RETENTION: 'organization.legalEntity.record.retention',
+            ISSUER_PROFILE: 'organization.legalEntity.record.issuerProfile'
         };
         return message(keys[category] || 'organization.legalEntity.record.other', category);
     }

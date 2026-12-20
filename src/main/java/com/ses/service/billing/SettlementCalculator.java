@@ -43,7 +43,35 @@ public final class SettlementCalculator {
             BigDecimal under = base.divide(hoursMin, 10, RoundingMode.HALF_UP); // 控除単価 = 売上/下限
             return base.subtract(hoursMin.subtract(actualHours).multiply(under)).setScale(0, RoundingMode.DOWN);
         }
-        
+
         return base;
+    }
+
+    /**
+     * 精算の内訳（#824）。金額は {@link #calc} と同じで、超過・控除の時間と単価を併せて返す。
+     * 超過単価は単価÷上限、控除単価は単価÷下限（上下割）。単価は表示・保存用に小数2桁へ丸めるため、
+     * 「時間×単価」と金額（残差で確定する請求明細）とは1円未満でずれることがある。
+     * 精算幅が無い・0以下・実績なしの固定契約では超過・控除とも null。
+     */
+    public record Breakdown(BigDecimal amount, BigDecimal overHours, BigDecimal underHours,
+                            BigDecimal overUnitPrice, BigDecimal underUnitPrice) {
+    }
+
+    public static Breakdown breakdown(BigDecimal unitPriceYen, BigDecimal hoursMin,
+                                      BigDecimal hoursMax, BigDecimal actualHours) {
+        BigDecimal amount = calc(unitPriceYen, hoursMin, hoursMax, actualHours);
+        if (unitPriceYen == null || hoursMin == null || hoursMax == null || actualHours == null
+                || hoursMin.signum() <= 0 || hoursMax.signum() <= 0) {
+            return new Breakdown(amount, null, null, null, null);
+        }
+        if (actualHours.compareTo(hoursMax) > 0) {
+            return new Breakdown(amount, actualHours.subtract(hoursMax), null,
+                    unitPriceYen.divide(hoursMax, 2, RoundingMode.HALF_UP), null);
+        }
+        if (actualHours.compareTo(hoursMin) < 0) {
+            return new Breakdown(amount, null, hoursMin.subtract(actualHours), null,
+                    unitPriceYen.divide(hoursMin, 2, RoundingMode.HALF_UP));
+        }
+        return new Breakdown(amount, null, null, null, null);
     }
 }

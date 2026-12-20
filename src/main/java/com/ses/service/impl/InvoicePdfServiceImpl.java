@@ -1,34 +1,44 @@
 package com.ses.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
 import com.lowagie.text.Font;
-import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
-import com.lowagie.text.Phrase;
 import com.lowagie.text.pdf.BaseFont;
-import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
-import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.form.FormFormats;
+import com.ses.common.form.FormLayout;
 import com.ses.dto.InvoiceDetailDto;
+import com.ses.dto.form.AddresseeSnapshot;
+import com.ses.dto.form.IssuerSnapshot;
 import com.ses.entity.InvoiceItem;
 import com.ses.service.InvoicePdfService;
+import com.ses.service.IssuerProfileService;
 import com.ses.service.SystemConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.awt.Color;
 import java.io.ByteArrayOutputStream;
-import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * OpenPDF(独自API、HTML変換ではなくPdfPTable等で直接描画)による請求書PDF生成。
- * 日本語描画にはCJK対応のTrueTypeフォントの埋め込みが必須。
+ * 請求書PDF生成（#823 共通レイアウト＋#824 インボイス記載事項）。
+ * 発行者は issuer snapshot 優先・無ければ {@link IssuerProfileService#resolveForDocument}、
+ * 宛名は請求先担当者 snapshot 優先。明細は line_type を持つ新形式（基本／超過／控除／立替等）と
+ * 既存請求書の旧形式（摘要・金額）の両方を描く。旧形式は再計算しない。
+ * 原価・支払額・BP名は内容モデルに一切入れない。
  */
 @Slf4j
 @Service
@@ -37,62 +47,95 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
 
     private final SystemConfigService systemConfigService;
     private final com.ses.common.util.PdfFontUtils pdfFontUtils;
-    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+    private final ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<IssuerProfileService> issuerProfileServiceProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** 帳票ラベル（i18n解決済み）。キーが無い間はロケール既定文言を使う。 */
+    public record Labels(String title, String returnTitle, String amountLabel, String dueLabel,
+                         String intro, String returnIntro, String bankLabel, String remarksLabel,
+                         String colNo, String colItem, String colQuantity, String colUnit,
+                         String colUnitPrice, String colAmount, String colTax,
+                         String colDescription, String totalLabel,
+                         String originalInvoiceNoLabel, String originalTransactionDateLabel) {
+        static Labels defaults(Locale locale) {
+            boolean en = locale != null && "en".equals(locale.getLanguage());
+            return en
+                    ? new Labels("Invoice", "Return Invoice", "Total Amount (incl. tax)", "Due Date:",
+                            "Please remit payment as follows.", "We hereby return the following amount.",
+                            "Bank Transfer: ", "Remarks: ",
+                            "No", "Item / Description", "Qty", "Unit", "Unit Price", "Amount", "Tax",
+                            "Description", "Total (incl. tax)",
+                            "Original Invoice No.: ", "Original Transaction Date: ")
+                    : new Labels("請求書", "返還請求書", "ご請求金額（税込）", "お支払期限:",
+                            "下記のとおりご請求申し上げます。", "下記のとおり返還いたします。",
+                            "振込先: ", "備考: ",
+                            "No", "品目・内容", "数量", "単位", "単価", "金額", "税率",
+                            "摘要", "合計（税込）",
+                            "元請求書番号: ", "元取引年月日: ");
+        }
+    }
+
+    /** 明細1行の内容モデル（書式適用済み文字列）。 */
+    public record Row(String no, String content, String quantity, String unit,
+                      String unitPrice, String amount, String taxLabel) {
+    }
+
+    /** 請求書PDFの内容モデル。描画前にテストで突き合わせられる。 */
+    public record Model(FormLayout.Header header, Labels labels, boolean legacy,
+                        List<Row> rows, List<String> totalLines, String bankLine, String remarks,
+                        String originalInfo) {
+    }
 
     @Override
     public byte[] generate(InvoiceDetailDto detail) {
-        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
-        Font titleFont = new Font(baseFont, 18, Font.BOLD);
-        Font normalFont = new Font(baseFont, 10, Font.NORMAL);
-        Font boldFont = new Font(baseFont, 12, Font.BOLD);
-        Font headerFont = new Font(baseFont, 10, Font.BOLD, Color.WHITE);
+        Locale locale = Locale.JAPANESE;
+        Labels labels = labels(locale);
+        IssuerSnapshot issuer = resolveIssuer(detail);
+        AddresseeSnapshot addressee = resolveAddressee(detail);
+        String bankLine = resolveBankLine(detail, issuer);
+        Model model = buildModel(detail, issuer, addressee, bankLine, labels, locale);
+        byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
+        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
 
-        Document document = new Document(PageSize.A4, 40, 40, 50, 50);
+        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+        Document document = FormLayout.newDocument();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try {
-            PdfWriter.getInstance(document, baos);
+            FormLayout.attach(document, baos, header, baseFont);
             document.open();
-
-            document.add(new Paragraph("請求書", titleFont));
-            document.add(new Paragraph(" "));
-
-            Paragraph info = new Paragraph();
-            info.setFont(normalFont);
-            info.add("請求書番号: " + nz(detail.getInvoiceNo()) + "\n");
-            info.add("発行日: " + (detail.getIssuedDate() != null ? detail.getIssuedDate().toString() : "-") + "\n");
-            info.add("対象月: " + nz(detail.getBillingMonth()) + "\n");
-            if (detail.getDueDate() != null) {
-                info.add("お支払期限: " + detail.getDueDate() + "\n");
+            FormLayout.addHeader(document, header, baseFont);
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            boolean isReturn = "RETURN".equals(detail.getInvoiceType());
+            document.add(new Paragraph(isReturn ? labels.returnIntro() : labels.intro(),
+                    FormLayout.normalFont(baseFont)));
+            if (StringUtils.hasText(model.originalInfo())) {
+                document.add(new Paragraph(model.originalInfo(), FormLayout.normalFont(baseFont)));
             }
-            info.add("\n");
-            if (detail.getCustomer() != null) {
-                info.add(nz(detail.getCustomer().getCompanyName()) + " 御中\n\n");
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(buildItemsTable(model, baseFont));
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            for (String line : model.totalLines()) {
+                Paragraph p = new Paragraph(line,
+                        line.startsWith(labels.totalLabel())
+                                ? FormLayout.boldFont(baseFont) : FormLayout.normalFont(baseFont));
+                p.setAlignment(Element.ALIGN_RIGHT);
+                document.add(p);
             }
-            document.add(info);
-
-            document.add(buildItemsTable(detail.getItems(), headerFont, normalFont));
-            document.add(new Paragraph(" "));
-            document.add(buildTotalsParagraph(detail, normalFont, boldFont));
-
-            String bankInfo = systemConfigService.getString("company.bank-info", "");
-            if (StringUtils.hasText(bankInfo)) {
-                document.add(new Paragraph(" "));
-                document.add(new Paragraph("お振込先: " + bankInfo, normalFont));
+            if (StringUtils.hasText(model.bankLine())) {
+                document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+                document.add(new Paragraph(labels.bankLabel() + model.bankLine(),
+                        FormLayout.normalFont(baseFont)));
             }
-
-            document.add(new Paragraph(" "));
-            String companyName = systemConfigService.getString("company.name", "SES Manager Pro");
-            document.add(new Paragraph(companyName, normalFont));
-            String companyAddress = systemConfigService.getString("company.address", "");
-            if (StringUtils.hasText(companyAddress)) {
-                document.add(new Paragraph(companyAddress, normalFont));
+            if (StringUtils.hasText(model.remarks())) {
+                document.add(new Paragraph(labels.remarksLabel() + model.remarks(),
+                        FormLayout.normalFont(baseFont)));
             }
-            // 適格請求書発行事業者 登録番号(未設定なら出力しない)
-            String registrationNo = systemConfigService.getString("company.invoice-registration-number", "");
-            if (StringUtils.hasText(registrationNo)) {
-                document.add(new Paragraph("登録番号: " + registrationNo, normalFont));
-            }
-
             document.close();
             byte[] pdfBytes = baos.toByteArray();
             registerInvoiceToLedger(detail, pdfBytes);
@@ -103,19 +146,283 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         }
     }
 
+    /** 内容モデル組み立て（DB・設定に触れない純粋関数）。 */
+    public static Model buildModel(InvoiceDetailDto detail, IssuerSnapshot issuer,
+                                   AddresseeSnapshot addressee, String bankLine,
+                                   Labels labels, Locale locale) {
+        boolean isReturn = "RETURN".equals(detail.getInvoiceType());
+        String subject = StringUtils.hasText(detail.getSubject())
+                ? detail.getSubject() : defaultSubject(detail.getBillingMonth(), locale);
+        FormLayout.Header header = new FormLayout.Header(
+                isReturn ? labels.returnTitle() : labels.title(),
+                detail.getInvoiceNo(), detail.getIssuedDate(), addressee, issuer,
+                subject, labels.amountLabel(), detail.getTotal(),
+                labels.dueLabel(), detail.getDueDate(),
+                false, null, locale);
+
+        List<InvoiceItem> items = detail.getItems() == null ? List.of() : detail.getItems();
+        boolean legacy = items.stream().noneMatch(i -> StringUtils.hasText(i.getLineType()));
+        List<Row> rows = new ArrayList<>();
+        if (legacy) {
+            for (InvoiceItem item : items) {
+                rows.add(new Row("", nz(item.getDescription()), "", "", "",
+                        FormFormats.yenPlain(item.getAmount()), ""));
+            }
+        } else {
+            List<InvoiceItem> sorted = new ArrayList<>(items);
+            sorted.sort(Comparator.comparing(i -> i.getLineNo() == null ? Integer.MAX_VALUE : i.getLineNo()));
+            int no = 1;
+            for (InvoiceItem item : sorted) {
+                rows.add(new Row(String.valueOf(no++), contentOf(item, locale),
+                        FormFormats.quantity(item.getQuantity()), nz(item.getUnit()),
+                        item.getUnitPrice() == null ? "" : FormFormats.yenPlain(item.getUnitPrice()),
+                        FormFormats.yenPlain(item.getAmount()),
+                        taxLabel(item.getTaxCategory(), detail.getTaxRatePercent(), locale)));
+            }
+        }
+
+        String remarks = joinRemarks(issuer == null ? null : issuer.defaultRemarks(), detail.getRemarks());
+        // 返還請求書は元請求書番号・元取引年月日を印字する（適格返還請求書の記載事項。#824）。
+        String originalInfo = null;
+        if (isReturn && (StringUtils.hasText(detail.getOriginalInvoiceNo())
+                || detail.getOriginalTransactionDate() != null)) {
+            List<String> parts = new ArrayList<>();
+            if (StringUtils.hasText(detail.getOriginalInvoiceNo())) {
+                parts.add(labels.originalInvoiceNoLabel() + detail.getOriginalInvoiceNo());
+            }
+            if (detail.getOriginalTransactionDate() != null) {
+                parts.add(labels.originalTransactionDateLabel()
+                        + FormFormats.date(detail.getOriginalTransactionDate(), locale));
+            }
+            originalInfo = String.join("　", parts);
+        }
+        return new Model(header, labels, legacy, rows, totalLines(detail, labels, locale),
+                bankLine, remarks, originalInfo);
+    }
+
+    private static String contentOf(InvoiceItem item, Locale locale) {
+        StringBuilder sb = new StringBuilder();
+        String name = StringUtils.hasText(item.getItemName()) ? item.getItemName() : nz(item.getDescription());
+        sb.append(name);
+        if (StringUtils.hasText(item.getEngineerDisplayName())) {
+            sb.append(" ").append(item.getEngineerDisplayName().trim());
+            if (locale == null || !"en".equals(locale.getLanguage())) {
+                sb.append(" 様");
+            }
+        }
+        if (StringUtils.hasText(item.getDetailText())) {
+            sb.append("\n").append(item.getDetailText().trim());
+        }
+        List<String> meta = new ArrayList<>();
+        if (item.getWorkPeriodFrom() != null || item.getWorkPeriodTo() != null) {
+            meta.add(FormFormats.date(item.getWorkPeriodFrom(), locale)
+                    + "〜" + FormFormats.date(item.getWorkPeriodTo(), locale));
+        }
+        if (item.getActualHours() != null) {
+            String hours = "実績 " + FormFormats.hours(item.getActualHours());
+            if (item.getSettlementMin() != null || item.getSettlementMax() != null) {
+                hours += "（精算幅 " + FormFormats.quantity(item.getSettlementMin())
+                        + "h〜" + FormFormats.quantity(item.getSettlementMax()) + "h）";
+            }
+            meta.add(hours);
+        }
+        if (!meta.isEmpty()) {
+            sb.append("\n").append(String.join(" / ", meta));
+        }
+        return sb.toString();
+    }
+
+    private static String taxLabel(String taxCategory, String taxRatePercent, Locale locale) {
+        boolean en = locale != null && "en".equals(locale.getLanguage());
+        if (taxCategory == null || taxCategory.isBlank() || "10".equals(taxCategory)) {
+            return (StringUtils.hasText(taxRatePercent) ? taxRatePercent : "10") + "%";
+        }
+        return switch (taxCategory) {
+            case "8R", "8" -> en ? "8% (reduced)" : "8%（軽減）";
+            case "EXEMPT" -> en ? "Exempt" : "対象外";
+            default -> taxCategory;
+        };
+    }
+
+    private static List<String> totalLines(InvoiceDetailDto detail, Labels labels, Locale locale) {
+        List<String> lines = new ArrayList<>();
+        boolean en = locale != null && "en".equals(locale.getLanguage());
+        boolean hasSummary = detail.getTaxable10() != null || detail.getTaxable8() != null
+                || detail.getExemptAmount() != null;
+        if (hasSummary) {
+            if (detail.getTaxable10() != null) {
+                lines.add("10%" + (en ? " taxable: " : "対象 小計: ")
+                        + FormFormats.yen(detail.getTaxable10(), locale)
+                        + (en ? "  Tax: " : "  消費税: ")
+                        + FormFormats.yen(detail.getTax10(), locale));
+            }
+            if (detail.getTaxable8() != null) {
+                lines.add("8%" + (en ? " taxable: " : "対象 小計: ")
+                        + FormFormats.yen(detail.getTaxable8(), locale)
+                        + (en ? "  Tax: " : "  消費税: ")
+                        + FormFormats.yen(detail.getTax8(), locale));
+            }
+            if (detail.getExemptAmount() != null && detail.getExemptAmount().signum() != 0) {
+                lines.add((en ? "Exempt: " : "対象外: ")
+                        + FormFormats.yen(detail.getExemptAmount(), locale));
+            }
+        } else {
+            String taxPct = StringUtils.hasText(detail.getTaxRatePercent()) ? detail.getTaxRatePercent() : "10";
+            lines.add(taxPct + "%" + (en ? " taxable: " : "対象 小計: ")
+                    + FormFormats.yen(detail.getSubtotal(), locale));
+            lines.add((en ? "Tax (" : "消費税(") + taxPct + "%): "
+                    + FormFormats.yen(detail.getTax(), locale));
+        }
+        lines.add(labels.totalLabel() + ": " + FormFormats.yen(detail.getTotal(), locale));
+        return lines;
+    }
+
+    private PdfPTable buildItemsTable(Model model, BaseFont baseFont) throws DocumentException {
+        Font normal = FormLayout.normalFont(baseFont);
+        Font headerFont = FormLayout.headerFont(baseFont);
+        Labels labels = model.labels();
+        if (model.legacy()) {
+            PdfPTable table = FormLayout.styledTable(new float[]{3, 1},
+                    new String[]{labels.colDescription(), labels.colAmount()}, headerFont, normal);
+            for (Row row : model.rows()) {
+                table.addCell(FormLayout.textCell(row.content(), normal));
+                table.addCell(FormLayout.rightCell(row.amount(), normal));
+            }
+            return table;
+        }
+        PdfPTable table = FormLayout.styledTable(new float[]{0.5f, 3.4f, 0.8f, 0.6f, 1.2f, 1.2f, 0.9f},
+                new String[]{labels.colNo(), labels.colItem(), labels.colQuantity(), labels.colUnit(),
+                        labels.colUnitPrice(), labels.colAmount(), labels.colTax()},
+                headerFont, normal);
+        for (Row row : model.rows()) {
+            table.addCell(FormLayout.centerCell(row.no(), normal));
+            table.addCell(FormLayout.textCell(row.content(), normal));
+            table.addCell(FormLayout.rightCell(row.quantity(), normal));
+            table.addCell(FormLayout.centerCell(row.unit(), normal));
+            table.addCell(FormLayout.rightCell(row.unitPrice(), normal));
+            table.addCell(FormLayout.rightCell(row.amount(), normal));
+            table.addCell(FormLayout.centerCell(row.taxLabel(), normal));
+        }
+        return table;
+    }
+
+    // ---- snapshot / profile 解決 ----
+
+    private IssuerSnapshot resolveIssuer(InvoiceDetailDto detail) {
+        IssuerProfileService svc = issuerProfileServiceProvider == null
+                ? null : issuerProfileServiceProvider.getIfAvailable();
+        if (svc != null) {
+            IssuerSnapshot resolved = svc.resolveForDocument(
+                    detail.getIssuerSnapshotJson(), detail.getLegalEntityId(), "INVOICE");
+            if (resolved != null) {
+                return resolved;
+            }
+        }
+        // profile未整備時のフォールバック: detailの会社情報→システム設定（legacy）
+        String name = firstText(detail.getCompanyName(),
+                systemConfigService.getString("company.name", "SES Manager Pro"));
+        String address = firstText(detail.getCompanyAddress(),
+                systemConfigService.getString("company.address", ""));
+        String registration = firstText(detail.getCompanyRegistrationNumber(),
+                systemConfigService.getString("company.invoice-registration-number", ""));
+        String bank = firstText(detail.getCompanyBankInfo(),
+                systemConfigService.getString("company.bank-info", ""));
+        return new IssuerSnapshot(detail.getLegalEntityId(), name, null, address, null,
+                null, null, null, null, registration,
+                null, null, null, null, null, bank, null, null, null, null);
+    }
+
+    private AddresseeSnapshot resolveAddressee(InvoiceDetailDto detail) {
+        AddresseeSnapshot fromSnapshot = parseAddressee(detail.getBillingContactSnapshotJson());
+        if (fromSnapshot != null && StringUtils.hasText(fromSnapshot.companyName())) {
+            return fromSnapshot;
+        }
+        if (detail.getCustomer() != null) {
+            return new AddresseeSnapshot(detail.getCustomer().getCompanyName(), null, null,
+                    null, detail.getCustomer().getAddress());
+        }
+        return fromSnapshot;
+    }
+
+    private String resolveBankLine(InvoiceDetailDto detail, IssuerSnapshot issuer) {
+        String fromSnapshot = parseBankLine(detail.getBankAccountSnapshotJson());
+        if (StringUtils.hasText(fromSnapshot)) {
+            return fromSnapshot;
+        }
+        if (issuer != null && StringUtils.hasText(issuer.bankLine())) {
+            return issuer.bankLine();
+        }
+        return firstText(detail.getCompanyBankInfo(),
+                systemConfigService.getString("company.bank-info", ""));
+    }
+
+    static AddresseeSnapshot parseAddressee(String json) {
+        JsonNode node = parseJson(json);
+        if (node == null) {
+            return null;
+        }
+        return new AddresseeSnapshot(text(node, "companyName"), text(node, "department"),
+                text(node, "contactName"), text(node, "postalCode"), text(node, "address"));
+    }
+
+    static String parseBankLine(String json) {
+        JsonNode node = parseJson(json);
+        if (node == null) {
+            return null;
+        }
+        if (node.isTextual()) {
+            return node.asText();
+        }
+        List<String> parts = new ArrayList<>();
+        for (String field : List.of("bankName", "branchName", "accountType", "accountNumber",
+                "accountHolderKana")) {
+            String v = text(node, field);
+            if (StringUtils.hasText(v)) {
+                parts.add(v.trim());
+            }
+        }
+        if (!parts.isEmpty()) {
+            return String.join(" ", parts);
+        }
+        return firstText(text(node, "bankInfoLegacy"), text(node, "bankLine"), text(node, "text"));
+    }
+
+    private static JsonNode parseJson(String json) {
+        if (!StringUtils.hasText(json)) {
+            return null;
+        }
+        try {
+            return JSON.readTree(json);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode v = node.get(field);
+        return v == null || v.isNull() ? null : v.asText();
+    }
+
+    // ---- 文書台帳（検索3項目: 取引年月日・取引金額・取引先） ----
+
     private void registerInvoiceToLedger(InvoiceDetailDto detail, byte[] pdfBytes) {
         com.ses.service.DocumentService docService = documentServiceProvider.getIfAvailable();
         if (docService == null || detail == null || pdfBytes == null || pdfBytes.length == 0) {
             return;
         }
         try {
+            LocalDate transactionDate = detail.getIssuedDate() != null
+                    ? detail.getIssuedDate() : billingMonthEnd(detail.getBillingMonth());
             com.ses.dto.document.DocumentRegisterRequest req = com.ses.dto.document.DocumentRegisterRequest.builder()
                     .documentType("INVOICE_OUT")
                     .title("請求書 PDF: " + nz(detail.getInvoiceNo()))
                     .documentNo(detail.getInvoiceNo())
                     .counterpartyType("CUSTOMER")
                     .counterpartyId(detail.getCustomerId())
-                    .transactionDate(detail.getIssuedDate())
+                    .counterpartyNameSnapshot(detail.getCustomer() == null
+                            ? null : detail.getCustomer().getCompanyName())
+                    .legalEntityId(detail.getLegalEntityId())
+                    .transactionDate(transactionDate)
                     .amount(detail.getTotal())
                     .direction("OUTGOING")
                     .originalName("invoice_" + nz(detail.getInvoiceNo()) + ".pdf")
@@ -126,7 +433,6 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                     .targetType("INVOICE")
                     .targetId(detail.getId())
                     .build();
-
             try (java.io.InputStream is = new java.io.ByteArrayInputStream(pdfBytes)) {
                 docService.registerGenerated(req, is);
             }
@@ -135,52 +441,83 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         }
     }
 
-    private PdfPTable buildItemsTable(List<InvoiceItem> items, Font headerFont, Font normalFont) throws DocumentException {
-        PdfPTable table = new PdfPTable(2);
-        table.setWidthPercentage(100);
-        table.setWidths(new float[]{3, 1});
-
-        addHeaderCell(table, "摘要", headerFont);
-        addHeaderCell(table, "金額(円)", headerFont);
-
-        if (items != null) {
-            for (InvoiceItem item : items) {
-                table.addCell(new Phrase(nz(item.getDescription()), normalFont));
-                PdfPCell amountCell = new PdfPCell(new Phrase(formatYen(item.getAmount()), normalFont));
-                amountCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
-                table.addCell(amountCell);
+    static LocalDate billingMonthEnd(String billingMonth) {
+        if (StringUtils.hasText(billingMonth)) {
+            try {
+                return YearMonth.parse(billingMonth.trim()).atEndOfMonth();
+            } catch (Exception ignored) {
+                // 形式不正は発行日側へ倒す
             }
         }
-        return table;
+        return null;
     }
 
-    private void addHeaderCell(PdfPTable table, String text, Font headerFont) {
-        PdfPCell cell = new PdfPCell(new Phrase(text, headerFont));
-        cell.setBackgroundColor(new Color(52, 58, 64));
-        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
-        cell.setPadding(6);
-        table.addCell(cell);
+    private static String defaultSubject(String billingMonth, Locale locale) {
+        if (StringUtils.hasText(billingMonth)) {
+            try {
+                YearMonth ym = YearMonth.parse(billingMonth.trim());
+                boolean en = locale != null && "en".equals(locale.getLanguage());
+                return en ? ym + " Service Fee"
+                        : ym.getYear() + "年" + ym.getMonthValue() + "月分 業務委託料";
+            } catch (Exception ignored) {
+                // 下の既定へ
+            }
+        }
+        return null;
     }
 
-    private Paragraph buildTotalsParagraph(InvoiceDetailDto detail, Font normalFont, Font boldFont) {
-        String taxPct = StringUtils.hasText(detail.getTaxRatePercent()) ? detail.getTaxRatePercent() : "10";
-        Paragraph totals = new Paragraph();
-        totals.setAlignment(Element.ALIGN_RIGHT);
-        totals.add(new Phrase(taxPct + "%対象 小計: " + formatYen(detail.getSubtotal()) + " 円\n", normalFont));
-        totals.add(new Phrase("消費税(" + taxPct + "%): " + formatYen(detail.getTax()) + " 円\n", normalFont));
-        totals.add(new Phrase("合計: " + formatYen(detail.getTotal()) + " 円", boldFont));
-        return totals;
+    private Labels labels(Locale locale) {
+        Labels d = Labels.defaults(locale);
+        return new Labels(
+                msg("invoice.pdf.title", locale, d.title()),
+                msg("invoice.pdf.returnTitle", locale, d.returnTitle()),
+                msg("invoice.pdf.amountLabel", locale, d.amountLabel()),
+                msg("invoice.pdf.dueLabel", locale, d.dueLabel()),
+                msg("invoice.pdf.intro", locale, d.intro()),
+                msg("invoice.pdf.returnIntro", locale, d.returnIntro()),
+                msg("invoice.pdf.bankLabel", locale, d.bankLabel()),
+                msg("invoice.pdf.remarksLabel", locale, d.remarksLabel()),
+                msg("invoice.pdf.col.no", locale, d.colNo()),
+                msg("invoice.pdf.col.item", locale, d.colItem()),
+                msg("invoice.pdf.col.quantity", locale, d.colQuantity()),
+                msg("invoice.pdf.col.unit", locale, d.colUnit()),
+                msg("invoice.pdf.col.unitPrice", locale, d.colUnitPrice()),
+                msg("invoice.pdf.col.amount", locale, d.colAmount()),
+                msg("invoice.pdf.col.tax", locale, d.colTax()),
+                msg("invoice.pdf.col.description", locale, d.colDescription()),
+                msg("invoice.pdf.totalLabel", locale, d.totalLabel()),
+                msg("invoice.pdf.originalInvoiceNo", locale, d.originalInvoiceNoLabel()),
+                msg("invoice.pdf.originalTransactionDate", locale, d.originalTransactionDateLabel()));
     }
 
-    private String formatYen(BigDecimal amount) {
-        return amount == null ? "0" : String.format("%,d", amount.longValue());
+    private String msg(String key, Locale locale, String defaultText) {
+        if (messageSource == null) {
+            return defaultText;
+        }
+        return messageSource.getMessage(key, null, defaultText, locale);
     }
 
-    private String nz(String s) {
+    private static String joinRemarks(String defaultRemarks, String remarks) {
+        List<String> parts = new ArrayList<>();
+        if (StringUtils.hasText(defaultRemarks)) {
+            parts.add(defaultRemarks.trim());
+        }
+        if (StringUtils.hasText(remarks)) {
+            parts.add(remarks.trim());
+        }
+        return parts.isEmpty() ? null : String.join("\n", parts);
+    }
+
+    private static String firstText(String... values) {
+        for (String v : values) {
+            if (StringUtils.hasText(v)) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private static String nz(String s) {
         return s == null ? "" : s;
     }
-
-
 }
-
-

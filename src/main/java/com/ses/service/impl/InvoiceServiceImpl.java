@@ -106,6 +106,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired
     private CustomerContactService customerContactService;
 
+    /** 発行法人プロフィール（#823）。テストslice等で無い場合はlegacy設定へフォールバックする。 */
+    @Autowired(required = false)
+    private com.ses.service.IssuerProfileService issuerProfileService;
+
     /** 請求生成時の法人は顧客payloadではなく組織/security contextから解決する。 */
     @Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -233,16 +237,24 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of(409, "error.invoice.acceptanceChanged");
         }
 
-        BigDecimal subtotal = BigDecimal.ZERO;
+        // 明細は実績ごとに基本→超過／控除の順（#824）。超過・控除金額は
+        // billingAmount との残差で確定し、精算計算（SettlementCalculator#calc）と1円もずらさない。
+        java.time.YearMonth ym = com.ses.common.util.DateUtils.parseYearMonth(billingMonth);
+        List<InvoiceItem> items = new java.util.ArrayList<>();
+        int lineNo = 1;
         for (UnbilledWorkRecordDto dto : unbilledList) {
-            if (dto.getBillingAmount() != null) {
-                subtotal = subtotal.add(dto.getBillingAmount());
+            for (InvoiceItem item : buildWorkRecordItems(dto, ym)) {
+                item.setLineNo(lineNo++);
+                items.add(item);
             }
         }
 
         BigDecimal taxRate = systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
-        BigDecimal tax = subtotal.multiply(taxRate).setScale(0, RoundingMode.DOWN);
-        BigDecimal total = subtotal.add(tax);
+        if (taxRate == null) {
+            taxRate = new BigDecimal("0.10");
+        }
+        RoundingMode roundingMode = taxRoundingMode(
+                systemConfigService.getString("billing.tax-rounding-mode", "DOWN"));
 
         Invoice invoice = new Invoice();
         invoice.setCustomerId(customerId);
@@ -250,24 +262,23 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // request/customer payload由来の値は使わず、後続の公開readでも再利用できる不変の境界とする。
         invoice.setLegalEntityId(legalEntityId);
         invoice.setBillingMonth(billingMonth);
-        invoice.setSubtotal(subtotal);
-        invoice.setTax(tax);
-        invoice.setTotal(total);
-        // 生成時点の適用税率を保存する(税率改定後も過去請求書の表示・保存税額が矛盾しないように)。
+        // 生成時点の適用税率・端数処理を保存する(改定後も過去請求書の表示・保存税額が矛盾しないように)。
         invoice.setTaxRate(taxRate);
+        invoice.setTaxRoundingMode(roundingMode.name());
+        invoice.setInvoiceType("NORMAL");
+        invoice.setSubject(defaultSubject(customer, billingMonth));
+        applyTaxSummary(invoice, recalcTaxSummary(items, taxRate, roundingMode));
         invoice.setStatus("未送付");
         invoice.setIssuedDate(legalEntityContextService.requireCurrentDate());
-        invoice.setDueDate(calcDueDate(billingMonth,
+        invoice.setDueDate(calcDueDate(customer, billingMonth,
                 systemConfigService.getString("billing.payment-due-rule", "next-month-end")));
+        // 発行時点の発行者・振込先・宛名を凍結する（#823/#824）。顧客側の口座上書きが優先。
+        freezeSnapshots(invoice, customer);
 
         insertWithInvoiceNoRetry(invoice, billingMonth);
 
-        for (UnbilledWorkRecordDto dto : unbilledList) {
-            InvoiceItem item = new InvoiceItem();
+        for (InvoiceItem item : items) {
             item.setInvoiceId(invoice.getId());
-            item.setWorkRecordId(dto.getWorkRecordId());
-            item.setDescription(String.format("【%s】%s", dto.getEngineerName(), dto.getProjectName()));
-            item.setAmount(dto.getBillingAmount() != null ? dto.getBillingAmount() : BigDecimal.ZERO);
             try {
                 invoiceItemMapper.insert(item);
             } catch (DuplicateKeyException e) {
@@ -309,6 +320,352 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         java.time.YearMonth ym = com.ses.common.util.DateUtils.parseYearMonth(billingMonth);
         int plus = "next-next-month-end".equals(rule) ? 2 : 1;
         return ym.plusMonths(plus).atEndOfMonth();
+    }
+
+
+    // ===== #824 明細・税・snapshot =====
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper SNAPSHOT_JSON =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** 税率別集計。subtotal は対象外を含む税抜合計、tax は税率ごとに1回だけ端数処理した税額の合計。 */
+    record TaxSummary(BigDecimal subtotal, BigDecimal tax, BigDecimal total,
+                      BigDecimal taxable10, BigDecimal tax10,
+                      BigDecimal taxable8, BigDecimal tax8, BigDecimal exemptAmount) {
+    }
+
+    /**
+     * 明細から税率別集計を再計算する共通処理（生成・手入力行・返還で共用）。
+     * 消費税は税率ごとの対価合計に対して1回だけ端数処理する（明細ごとには計算しない）。
+     * 税区分が無い旧明細は10%区分として扱うが、既存請求書の再計算には使わない。
+     */
+    static TaxSummary recalcTaxSummary(List<InvoiceItem> items, BigDecimal rate10, RoundingMode mode) {
+        BigDecimal taxable10 = BigDecimal.ZERO;
+        BigDecimal taxable8 = BigDecimal.ZERO;
+        BigDecimal exempt = BigDecimal.ZERO;
+        if (items != null) {
+            for (InvoiceItem item : items) {
+                BigDecimal amount = item.getAmount() != null ? item.getAmount() : BigDecimal.ZERO;
+                String category = item.getTaxCategory() != null ? item.getTaxCategory() : "10";
+                switch (category) {
+                    case "8R" -> taxable8 = taxable8.add(amount);
+                    case "EXEMPT" -> exempt = exempt.add(amount);
+                    default -> taxable10 = taxable10.add(amount);
+                }
+            }
+        }
+        BigDecimal effectiveRate = rate10 != null ? rate10 : new BigDecimal("0.10");
+        RoundingMode effectiveMode = mode != null ? mode : RoundingMode.DOWN;
+        BigDecimal tax10 = taxable10.multiply(effectiveRate).setScale(0, effectiveMode);
+        BigDecimal tax8 = taxable8.multiply(new BigDecimal("0.08")).setScale(0, effectiveMode);
+        BigDecimal subtotal = taxable10.add(taxable8).add(exempt);
+        BigDecimal tax = tax10.add(tax8);
+        return new TaxSummary(subtotal, tax, subtotal.add(tax),
+                taxable10, tax10, taxable8, tax8, exempt);
+    }
+
+    private static void applyTaxSummary(Invoice invoice, TaxSummary summary) {
+        invoice.setSubtotal(summary.subtotal());
+        invoice.setTax(summary.tax());
+        invoice.setTotal(summary.total());
+        invoice.setTaxable10(summary.taxable10());
+        invoice.setTax10(summary.tax10());
+        invoice.setTaxable8(summary.taxable8());
+        invoice.setTax8(summary.tax8());
+        invoice.setExemptAmount(summary.exemptAmount());
+    }
+
+    /** billing.tax-rounding-mode（DOWN既定／HALF_UP／UP）。不正値は既定の切捨てへ倒す。 */
+    static RoundingMode taxRoundingMode(String value) {
+        if (value == null) {
+            return RoundingMode.DOWN;
+        }
+        return switch (value.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "HALF_UP" -> RoundingMode.HALF_UP;
+            case "UP" -> RoundingMode.UP;
+            default -> RoundingMode.DOWN;
+        };
+    }
+
+    /** 件名の既定値「{対象月}分 {顧客の既定件名 or 業務委託料}」。 */
+    static String defaultSubject(Customer customer, String billingMonth) {
+        java.time.YearMonth ym = com.ses.common.util.DateUtils.parseYearMonth(billingMonth);
+        String base = customer != null && customer.getDefaultSubject() != null
+                && !customer.getDefaultSubject().isBlank()
+                ? customer.getDefaultSubject().trim() : "業務委託料";
+        String subject = ym.getYear() + "年" + ym.getMonthValue() + "月分 " + base;
+        return subject.length() > 200 ? subject.substring(0, 200) : subject;
+    }
+
+    /**
+     * 支払期限。顧客の支払サイト（締め日・支払月オフセット・支払日、月末=99）が
+     * 設定されていればそちらを優先し、無ければ従来の billing.payment-due-rule を使う。
+     * 締め日より後の対象月は翌締め扱いになるが、請求は月単位のため対象月末を締めとして数える。
+     */
+    static LocalDate calcDueDate(Customer customer, String billingMonth, String rule) {
+        if (customer != null && customer.getPaymentDay() != null
+                && customer.getPaymentMonthOffset() != null) {
+            java.time.YearMonth ym = com.ses.common.util.DateUtils.parseYearMonth(billingMonth)
+                    .plusMonths(customer.getPaymentMonthOffset());
+            int day = customer.getPaymentDay();
+            return day >= 99 || day > ym.lengthOfMonth() ? ym.atEndOfMonth() : ym.atDay(Math.max(1, day));
+        }
+        return calcDueDate(billingMonth, rule);
+    }
+
+    /**
+     * 実績1件から基本行＋超過／控除行を作る。基本は月額単価、超過・控除金額は
+     * billingAmount との残差（精算計算と1円一致）。精算幅が無い契約は基本行だけ。
+     */
+    static List<InvoiceItem> buildWorkRecordItems(UnbilledWorkRecordDto dto, java.time.YearMonth ym) {
+        BigDecimal billingAmount = dto.getBillingAmount() != null ? dto.getBillingAmount() : BigDecimal.ZERO;
+        String engineer = dto.getEngineerInitialName() != null && !dto.getEngineerInitialName().isBlank()
+                ? dto.getEngineerInitialName().trim() : "-";
+        boolean hasRange = dto.getSettlementHoursMin() != null && dto.getSettlementHoursMax() != null
+                && dto.getSettlementHoursMin().signum() > 0 && dto.getSettlementHoursMax().signum() > 0
+                && dto.getActualHours() != null;
+        BigDecimal baseAmount = hasRange && dto.getSellingPrice() != null
+                ? dto.getSellingPrice() : billingAmount;
+
+        LocalDate periodFrom = ym.atDay(1);
+        LocalDate periodTo = ym.atEndOfMonth();
+        if (dto.getContractStartDate() != null && dto.getContractStartDate().isAfter(periodFrom)) {
+            periodFrom = dto.getContractStartDate();
+        }
+        if (dto.getContractEndDate() != null && dto.getContractEndDate().isBefore(periodTo)) {
+            periodTo = dto.getContractEndDate();
+        }
+
+        List<InvoiceItem> result = new java.util.ArrayList<>();
+        InvoiceItem base = new InvoiceItem();
+        base.setWorkRecordId(dto.getWorkRecordId());
+        base.setLineType("BASE");
+        base.setItemName("SES業務委託料（基本） " + engineer + " 様");
+        base.setDetailText(workDetailText(dto, periodFrom, periodTo, hasRange));
+        base.setQuantity(BigDecimal.ONE);
+        base.setUnit("式");
+        base.setUnitPrice(baseAmount);
+        base.setTaxCategory("10");
+        base.setEngineerDisplayName(engineer);
+        base.setWorkPeriodFrom(periodFrom);
+        base.setWorkPeriodTo(periodTo);
+        base.setActualHours(dto.getActualHours());
+        base.setSettlementMin(dto.getSettlementHoursMin());
+        base.setSettlementMax(dto.getSettlementHoursMax());
+        base.setAmount(baseAmount);
+        base.setDescription(truncateDescription(base.getItemName()
+                + (dto.getProjectName() != null ? " / " + dto.getProjectName() : "")));
+        result.add(base);
+
+        if (!hasRange) {
+            return result;
+        }
+        BigDecimal residual = billingAmount.subtract(baseAmount);
+        BigDecimal overHours = dto.getOverHours() != null && dto.getOverHours().signum() > 0
+                ? dto.getOverHours()
+                : dto.getActualHours().compareTo(dto.getSettlementHoursMax()) > 0
+                        ? dto.getActualHours().subtract(dto.getSettlementHoursMax()) : null;
+        BigDecimal underHours = dto.getUnderHours() != null && dto.getUnderHours().signum() > 0
+                ? dto.getUnderHours()
+                : dto.getActualHours().compareTo(dto.getSettlementHoursMin()) < 0
+                        ? dto.getSettlementHoursMin().subtract(dto.getActualHours()) : null;
+        if (overHours != null) {
+            BigDecimal unitPrice = dto.getOverUnitPrice() != null ? dto.getOverUnitPrice()
+                    : baseAmount.divide(dto.getSettlementHoursMax(), 2, RoundingMode.HALF_UP);
+            result.add(settlementItem(dto, engineer, "OVER", "超過精算 " + engineer + " 様",
+                    "実績 " + formatHours(dto.getActualHours()) + " − 上限 "
+                            + formatHours(dto.getSettlementHoursMax()),
+                    overHours, unitPrice, residual, periodFrom, periodTo));
+        } else if (underHours != null) {
+            BigDecimal unitPrice = dto.getUnderUnitPrice() != null ? dto.getUnderUnitPrice()
+                    : baseAmount.divide(dto.getSettlementHoursMin(), 2, RoundingMode.HALF_UP);
+            // 控除行の単価はマイナス、金額は残差（負）。
+            result.add(settlementItem(dto, engineer, "UNDER", "控除精算 " + engineer + " 様",
+                    "下限 " + formatHours(dto.getSettlementHoursMin()) + " − 実績 "
+                            + formatHours(dto.getActualHours()),
+                    underHours, unitPrice.negate(), residual, periodFrom, periodTo));
+        }
+        return result;
+    }
+
+    private static InvoiceItem settlementItem(UnbilledWorkRecordDto dto, String engineer, String lineType,
+                                              String itemName, String detailText, BigDecimal hours,
+                                              BigDecimal unitPrice, BigDecimal amount,
+                                              LocalDate periodFrom, LocalDate periodTo) {
+        InvoiceItem item = new InvoiceItem();
+        item.setWorkRecordId(dto.getWorkRecordId());
+        item.setLineType(lineType);
+        item.setItemName(itemName);
+        item.setDetailText(detailText);
+        item.setQuantity(hours);
+        item.setUnit("h");
+        item.setUnitPrice(unitPrice);
+        item.setTaxCategory("10");
+        item.setEngineerDisplayName(engineer);
+        item.setWorkPeriodFrom(periodFrom);
+        item.setWorkPeriodTo(periodTo);
+        item.setActualHours(dto.getActualHours());
+        item.setSettlementMin(dto.getSettlementHoursMin());
+        item.setSettlementMax(dto.getSettlementHoursMax());
+        item.setAmount(amount);
+        item.setDescription(truncateDescription(itemName
+                + (dto.getProjectName() != null ? " / " + dto.getProjectName() : "")));
+        return item;
+    }
+
+    private static String workDetailText(UnbilledWorkRecordDto dto, LocalDate from, LocalDate to,
+                                         boolean hasRange) {
+        StringBuilder sb = new StringBuilder();
+        if (dto.getProjectName() != null && !dto.getProjectName().isBlank()) {
+            sb.append("案件: ").append(dto.getProjectName()).append(" / ");
+        }
+        sb.append("期間 ").append(formatDate(from)).append("〜").append(formatDate(to));
+        if (dto.getActualHours() != null) {
+            sb.append(" / 実績 ").append(formatHours(dto.getActualHours()));
+            if (hasRange) {
+                sb.append("（精算幅 ").append(formatHours(dto.getSettlementHoursMin()))
+                        .append("〜").append(formatHours(dto.getSettlementHoursMax())).append("）");
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String formatDate(LocalDate date) {
+        return date.getYear() + "/" + date.getMonthValue() + "/" + date.getDayOfMonth();
+    }
+
+    private static String formatHours(BigDecimal hours) {
+        return hours == null ? "" : hours.setScale(2, RoundingMode.HALF_UP).toPlainString() + "h";
+    }
+
+    private static String truncateSubject(String text) {
+        return text != null && text.length() > 200 ? text.substring(0, 200) : text;
+    }
+
+    private static String truncateDescription(String text) {
+        return text != null && text.length() > 300 ? text.substring(0, 300) : text;
+    }
+
+    /**
+     * 発行時点の発行者・振込先・宛名を凍結する。振込先は顧客側の上書きを優先し、
+     * 実効口座を bank_account_snapshot_json（IssuerSnapshotの口座項目だけのJSON）へ残す。
+     */
+    private void freezeSnapshots(Invoice invoice, Customer customer) {
+        com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService != null
+                ? issuerProfileService.resolve(invoice.getLegalEntityId(), "INVOICE") : null;
+        if (issuer != null && customer != null && hasBankOverride(customer)) {
+            // 顧客側の口座上書きを実効口座としてsnapshotへ入れる（項目単位で上書き）。
+            issuer = new com.ses.dto.form.IssuerSnapshot(
+                    issuer.legalEntityId(), issuer.legalName(), issuer.postalCode(),
+                    issuer.addressLine1(), issuer.addressLine2(), issuer.phone(), issuer.fax(),
+                    issuer.representativeTitle(), issuer.representativeName(),
+                    issuer.registrationNumber(),
+                    firstNonBlank(customer.getBankNameOverride(), issuer.bankName()),
+                    firstNonBlank(customer.getBranchNameOverride(), issuer.branchName()),
+                    firstNonBlank(customer.getAccountTypeOverride(), issuer.accountType()),
+                    firstNonBlank(customer.getAccountNumberOverride(), issuer.accountNumber()),
+                    firstNonBlank(customer.getAccountHolderKanaOverride(),
+                            issuer.accountHolderKana()),
+                    null,
+                    issuer.logoDocumentId(), issuer.sealDocumentId(), issuer.defaultRemarks(),
+                    issuer.staffName());
+        }
+        if (issuer != null) {
+            String json = issuerProfileService.toJson(issuer);
+            invoice.setIssuerSnapshotJson(json);
+            // 振込先snapshotも同じ形（IssuerSnapshot）で残す。
+            invoice.setBankAccountSnapshotJson(json);
+        }
+        com.ses.dto.form.AddresseeSnapshot addressee = resolveAddressee(customer, invoice.getIssuedDate());
+        if (addressee != null) {
+            invoice.setBillingContactSnapshotJson(toSnapshotJson(addressee));
+        }
+    }
+    private static boolean hasBankOverride(Customer customer) {
+        return customer != null && (isNonBlank(customer.getBankNameOverride())
+                || isNonBlank(customer.getBranchNameOverride())
+                || isNonBlank(customer.getAccountTypeOverride())
+                || isNonBlank(customer.getAccountNumberOverride())
+                || isNonBlank(customer.getAccountHolderKanaOverride()));
+    }
+
+    private static boolean isNonBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        return isNonBlank(first) ? first.trim() : isNonBlank(second) ? second : null;
+    }
+
+    /** 請求役割を持つ有効な顧客担当者（主担当優先）を宛名snapshotにする。無ければ null。 */
+    private com.ses.dto.form.AddresseeSnapshot resolveAddressee(Customer customer, LocalDate asOf) {
+        if (customer == null || customerContactService == null) {
+            return null;
+        }
+        List<com.ses.dto.customer.CustomerContactDto> candidates;
+        try {
+            candidates = customerContactService.recipientCandidates(customer.getId(),
+                    asOf != null ? asOf : today(), "請求");
+        } catch (BusinessException e) {
+            // recipientCandidates は CRM scope（基準日=今日）でも判定するため、請求生成側の
+            // scope（営業担当・対象月の組織）で通ってもここで拒否されうる。宛名snapshotは
+            // 補助情報なので、拒否されたら会社名＋御中へ倒し、請求生成自体は止めない
+            // （担当者情報は出さないので漏洩にはならない）。
+            log.warn("[請求書] 請求先担当者を取得できませんでした（会社名宛名で生成）: customerId={} error={}",
+                    customer.getId(), e.getMessage());
+            return null;
+        }
+        if (candidates == null || candidates.isEmpty()) {
+            return null;
+        }
+        com.ses.dto.customer.CustomerContactDto contact = candidates.stream()
+                .sorted(Comparator.comparingInt(
+                        c -> Integer.valueOf(1).equals(c.getPrimaryFlag()) ? 0 : 1))
+                .findFirst().orElse(null);
+        if (contact == null || !isNonBlank(contact.getName())) {
+            return null;
+        }
+        return new com.ses.dto.form.AddresseeSnapshot(customer.getCompanyName(),
+                contact.getDepartment(), contact.getName(), null, customer.getAddress());
+    }
+
+    private static String toSnapshotJson(Object value) {
+        try {
+            return SNAPSHOT_JSON.writeValueAsString(value);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("snapshotのJSON化に失敗しました", e);
+        }
+    }
+
+    private static com.ses.dto.form.AddresseeSnapshot parseAddressee(String json) {
+        if (!isNonBlank(json)) {
+            return null;
+        }
+        try {
+            return SNAPSHOT_JSON.readValue(json, com.ses.dto.form.AddresseeSnapshot.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** bank_account_snapshot_json（IssuerSnapshotと同じ形）の口座を発行者snapshotへ反映する。 */
+    private com.ses.dto.form.IssuerSnapshot applyBankSnapshot(
+            com.ses.dto.form.IssuerSnapshot issuer, String bankSnapshotJson) {
+        if (issuer == null || !isNonBlank(bankSnapshotJson) || issuerProfileService == null) {
+            return issuer;
+        }
+        com.ses.dto.form.IssuerSnapshot bank = issuerProfileService.fromJson(bankSnapshotJson);
+        if (bank == null) {
+            return issuer;
+        }
+        return new com.ses.dto.form.IssuerSnapshot(
+                issuer.legalEntityId(), issuer.legalName(), issuer.postalCode(),
+                issuer.addressLine1(), issuer.addressLine2(), issuer.phone(), issuer.fax(),
+                issuer.representativeTitle(), issuer.representativeName(), issuer.registrationNumber(),
+                bank.bankName(), bank.branchName(), bank.accountType(), bank.accountNumber(),
+                bank.accountHolderKana(), bank.bankInfoLegacy(),
+                issuer.logoDocumentId(), issuer.sealDocumentId(), issuer.defaultRemarks(),
+                issuer.staffName());
     }
 
     @Override
@@ -390,6 +747,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         assertInvoiceLegalEntity(invoice);
         assertInvoiceWriteScope(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
+        // 返還請求書（負の請求）への入金は概念が無いため拒否する（#824）。
+        if ("RETURN".equals(invoice.getInvoiceType())
+                || (invoice.getTotal() != null && invoice.getTotal().signum() < 0)) {
+            throw BusinessException.of(409, "error.invoice.returnPaymentNotAllowed");
+        }
         if ("入金済".equals(invoice.getStatus()) && listPayments(invoiceId).isEmpty()) {
             throw BusinessException.of("error.invoice.legacyPaidData");
         }
@@ -716,7 +1078,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         assertInvoiceLegalEntity(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
         LocalDate today = legalEntityContextService.requireCurrentDate();
-        if (!InvoiceService.isOverdue(invoice.getStatus(), invoice.getDueDate(), today)) {
+        // 返還請求書は督促対象にしない（#824）。
+        if ("RETURN".equals(invoice.getInvoiceType())
+                || !InvoiceService.isOverdue(invoice.getStatus(), invoice.getDueDate(), today)) {
             throw BusinessException.of("error.invoice.reminderNotAllowed");
         }
 
@@ -825,8 +1189,261 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (!payments.isEmpty() || "入金済".equals(invoice.getStatus())) {
             throw BusinessException.of("error.invoice.cancelPaidInvoice");
         }
+        // 取消は未送付のみ（#824）。送付済以降の減額・取消は返還請求書で扱う。
+        if (!"未送付".equals(invoice.getStatus())) {
+            throw BusinessException.of(409, "error.invoice.voidNotAllowed");
+        }
         invoiceItemMapper.delete(new QueryWrapper<InvoiceItem>().eq("invoice_id", id));
         this.removeById(id);
+    }
+
+
+    // ===== #824 手入力行・件名・返還 =====
+
+    /** 編集可能（未送付・無入金）な請求書を行ロックして返す。返還請求書も未送付なら編集可。 */
+    private Invoice requireEditableInvoice(Long invoiceId) {
+        Invoice invoice = this.baseMapper.selectOne(
+                new QueryWrapper<Invoice>().eq("id", invoiceId).last("FOR UPDATE"));
+        if (invoice == null) {
+            throw BusinessException.of("error.invoice.notFound");
+        }
+        assertInvoiceLegalEntity(invoice);
+        assertSalesDataScopeCustomer(invoice.getCustomerId());
+        checkClosing(invoice.getBillingMonth());
+        if (!"未送付".equals(invoice.getStatus()) || !listPayments(invoiceId).isEmpty()) {
+            throw BusinessException.of(409, "error.invoice.notEditable");
+        }
+        return invoice;
+    }
+
+    private List<InvoiceItem> itemsOf(Long invoiceId) {
+        List<InvoiceItem> items = invoiceItemMapper.selectList(new QueryWrapper<InvoiceItem>()
+                .eq("invoice_id", invoiceId)
+                .orderByAsc("line_no", "id"));
+        return items != null ? items : List.of();
+    }
+
+    /** 明細から税率別集計を再計算して請求書へ反映する（保存済みの税率・端数処理を使う）。 */
+    private void recalcAndSave(Invoice invoice) {
+        BigDecimal rate = invoice.getTaxRate() != null ? invoice.getTaxRate()
+                : systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
+        applyTaxSummary(invoice, recalcTaxSummary(itemsOf(invoice.getId()), rate,
+                taxRoundingMode(invoice.getTaxRoundingMode())));
+        updateLoadedInvoice(invoice);
+    }
+
+    private void auditInvoiceChange(String method, Long invoiceId, String applicationCode) {
+        if (auditLogService != null) {
+            auditLogService.record(com.ses.common.util.SecurityUtils.currentUsername(), method,
+                    "/api/invoices/" + invoiceId, 200, applicationCode, true);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public InvoiceItem addManualItem(Long invoiceId,
+                                     com.ses.dto.invoice.InvoiceItemCreateRequest request) {
+        Invoice invoice = requireEditableInvoice(invoiceId);
+        if (request == null || !isNonBlank(request.getItemName())
+                || request.getQuantity() == null || request.getQuantity().signum() == 0
+                || request.getUnitPrice() == null) {
+            throw BusinessException.of(400, "error.invoice.itemInvalid");
+        }
+        String lineType = isNonBlank(request.getLineType())
+                ? request.getLineType().trim().toUpperCase(java.util.Locale.ROOT) : "EXPENSE";
+        if (!"EXPENSE".equals(lineType) && !"ADJUST".equals(lineType)) {
+            throw BusinessException.of(400, "error.invoice.itemInvalid");
+        }
+        String taxCategory = isNonBlank(request.getTaxCategory())
+                ? request.getTaxCategory().trim().toUpperCase(java.util.Locale.ROOT)
+                : "EXPENSE".equals(lineType) ? "EXEMPT" : "10";
+        if (!Set.of("10", "8R", "EXEMPT").contains(taxCategory)) {
+            throw BusinessException.of(400, "error.invoice.itemInvalid");
+        }
+        if (request.getItemName().trim().length() > 200
+                || (request.getDetailText() != null && request.getDetailText().length() > 500)
+                || (request.getUnit() != null && request.getUnit().length() > 20)) {
+            throw BusinessException.of(400, "error.invoice.itemInvalid");
+        }
+        int nextLineNo = itemsOf(invoiceId).stream()
+                .map(InvoiceItem::getLineNo).filter(java.util.Objects::nonNull)
+                .max(Integer::compareTo).orElse(0) + 1;
+        InvoiceItem item = new InvoiceItem();
+        item.setInvoiceId(invoiceId);
+        item.setWorkRecordId(null);
+        item.setLineType(lineType);
+        item.setLineNo(nextLineNo);
+        item.setItemName(request.getItemName().trim());
+        item.setDetailText(isNonBlank(request.getDetailText()) ? request.getDetailText().trim() : null);
+        item.setQuantity(request.getQuantity());
+        item.setUnit(isNonBlank(request.getUnit()) ? request.getUnit().trim() : "式");
+        item.setUnitPrice(request.getUnitPrice());
+        item.setTaxCategory(taxCategory);
+        item.setAmount(request.getQuantity().multiply(request.getUnitPrice())
+                .setScale(0, RoundingMode.DOWN));
+        item.setDescription(truncateDescription(item.getItemName()));
+        invoiceItemMapper.insert(item);
+        recalcAndSave(invoice);
+        auditInvoiceChange("POST", invoiceId, "INVOICE_ITEM_ADD");
+        return item;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteManualItem(Long invoiceId, Long itemId) {
+        Invoice invoice = requireEditableInvoice(invoiceId);
+        InvoiceItem item = itemId != null ? invoiceItemMapper.selectById(itemId) : null;
+        if (item == null || !invoiceId.equals(item.getInvoiceId())) {
+            throw BusinessException.of(404, "error.invoice.itemNotFound");
+        }
+        // 基本／超過／控除行は実績との対応を壊すため削除できない（取消は請求書ごと）。
+        if (item.getWorkRecordId() != null
+                || !Set.of("EXPENSE", "ADJUST").contains(
+                        item.getLineType() != null ? item.getLineType() : "")) {
+            throw BusinessException.of(409, "error.invoice.itemNotDeletable");
+        }
+        invoiceItemMapper.deleteById(itemId);
+        recalcAndSave(invoice);
+        auditInvoiceChange("DELETE", invoiceId, "INVOICE_ITEM_DELETE");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Invoice updateSubject(Long invoiceId,
+                                 com.ses.dto.invoice.InvoiceSubjectUpdateRequest request) {
+        Invoice invoice = requireEditableInvoice(invoiceId);
+        String subject = request != null && isNonBlank(request.getSubject())
+                ? request.getSubject().trim() : null;
+        String remarks = request != null && isNonBlank(request.getRemarks())
+                ? request.getRemarks().trim() : null;
+        if ((subject != null && subject.length() > 200)
+                || (remarks != null && remarks.length() > 500)) {
+            throw BusinessException.of(400, "error.invoice.itemInvalid");
+        }
+        invoice.setSubject(subject);
+        invoice.setRemarks(remarks);
+        // 件名・備考のクリア（NULL化）も保存できるよう明示SETする。
+        this.update(new UpdateWrapper<Invoice>()
+                .eq("id", invoiceId)
+                .set("subject", subject)
+                .set("remarks", remarks)
+                .setSql("version = version + 1"));
+        auditInvoiceChange("PUT", invoiceId, "INVOICE_SUBJECT_UPDATE");
+        return invoice;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Invoice createReturnInvoice(Long invoiceId,
+                                       com.ses.dto.invoice.InvoiceReturnRequest request) {
+        Invoice original = this.baseMapper.selectOne(
+                new QueryWrapper<Invoice>().eq("id", invoiceId).last("FOR UPDATE"));
+        if (original == null) {
+            throw BusinessException.of("error.invoice.notFound");
+        }
+        assertInvoiceLegalEntity(original);
+        assertSalesDataScopeCustomer(original.getCustomerId());
+        checkClosing(original.getBillingMonth());
+        // 返還は送付済以降の原請求書に対してだけ。返還請求書への返還は作らない。
+        if ("RETURN".equals(original.getInvoiceType())
+                || "未送付".equals(original.getStatus())) {
+            throw BusinessException.of(409, "error.invoice.returnNotAllowed");
+        }
+        List<InvoiceItem> originalItems = itemsOf(invoiceId);
+        if (originalItems.isEmpty()) {
+            throw BusinessException.of(409, "error.invoice.returnNotAllowed");
+        }
+        Customer customer = customerMapper.selectById(original.getCustomerId());
+
+        Invoice invoice = new Invoice();
+        invoice.setCustomerId(original.getCustomerId());
+        invoice.setLegalEntityId(original.getLegalEntityId());
+        invoice.setBillingMonth(original.getBillingMonth());
+        invoice.setTaxRate(original.getTaxRate());
+        invoice.setTaxRoundingMode(original.getTaxRoundingMode());
+        invoice.setInvoiceType("RETURN");
+        invoice.setOriginalInvoiceId(original.getId());
+        invoice.setSubject(request != null && isNonBlank(request.getSubject())
+                ? request.getSubject().trim()
+                : isNonBlank(original.getSubject())
+                        ? truncateSubject(original.getSubject() + "（返還）")
+                        : truncateSubject(defaultSubject(customer, original.getBillingMonth()) + "（返還）"));
+        invoice.setRemarks(request != null && isNonBlank(request.getRemarks())
+                ? request.getRemarks().trim() : original.getRemarks());
+        invoice.setStatus("未送付");
+        invoice.setIssuedDate(legalEntityContextService.requireCurrentDate());
+        invoice.setDueDate(original.getDueDate());
+        // 発行者・振込先・宛名は原請求書のsnapshotを引き継ぐ（発行時点を変えない）。
+        invoice.setIssuerSnapshotJson(original.getIssuerSnapshotJson());
+        invoice.setBankAccountSnapshotJson(original.getBankAccountSnapshotJson());
+        invoice.setBillingContactSnapshotJson(original.getBillingContactSnapshotJson());
+        if (invoice.getIssuerSnapshotJson() == null && customer != null) {
+            freezeSnapshots(invoice, customer);
+        }
+
+        // 明細は符号反転して複製する。実績との対応は原請求書側に残すため workRecordId は持たせない。
+        List<InvoiceItem> items = new java.util.ArrayList<>();
+        int lineNo = 1;
+        for (InvoiceItem source : originalItems) {
+            InvoiceItem item = new InvoiceItem();
+            item.setWorkRecordId(null);
+            item.setLineType(source.getLineType() != null ? source.getLineType() : "ADJUST");
+            item.setLineNo(lineNo++);
+            item.setItemName(source.getItemName());
+            item.setDetailText(source.getDetailText());
+            item.setQuantity(source.getQuantity());
+            item.setUnit(source.getUnit());
+            item.setUnitPrice(source.getUnitPrice() != null ? source.getUnitPrice().negate() : null);
+            item.setTaxCategory(source.getTaxCategory() != null ? source.getTaxCategory() : "10");
+            item.setEngineerDisplayName(source.getEngineerDisplayName());
+            item.setWorkPeriodFrom(source.getWorkPeriodFrom());
+            item.setWorkPeriodTo(source.getWorkPeriodTo());
+            item.setActualHours(source.getActualHours());
+            item.setSettlementMin(source.getSettlementMin());
+            item.setSettlementMax(source.getSettlementMax());
+            item.setAmount(source.getAmount() != null ? source.getAmount().negate() : BigDecimal.ZERO);
+            item.setDescription(source.getDescription());
+            items.add(item);
+        }
+        BigDecimal rate = original.getTaxRate() != null ? original.getTaxRate()
+                : systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
+        applyTaxSummary(invoice, recalcTaxSummary(items, rate,
+                taxRoundingMode(original.getTaxRoundingMode())));
+
+        insertWithInvoiceNoRetry(invoice, original.getBillingMonth());
+        for (InvoiceItem item : items) {
+            item.setInvoiceId(invoice.getId());
+            invoiceItemMapper.insert(item);
+        }
+        auditInvoiceChange("POST", invoice.getId(), "INVOICE_RETURN_CREATE");
+        return invoice;
+    }
+
+    @Override
+    public List<String> deliveryWarnings(Long invoiceId) {
+        Invoice invoice = this.getById(invoiceId);
+        if (invoice == null) {
+            throw BusinessException.of("error.invoice.notFound");
+        }
+        assertInvoiceLegalEntity(invoice);
+        assertSalesDataScopeCustomer(invoice.getCustomerId());
+        return registrationWarnings(invoice);
+    }
+
+    /** 登録番号が無いと適格請求書にならない旨の警告（i18nキー）。発行・送付は止めない。 */
+    private List<String> registrationWarnings(Invoice invoice) {
+        String registrationNumber = null;
+        if (issuerProfileService != null) {
+            com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService.resolveForDocument(
+                    invoice.getIssuerSnapshotJson(), invoice.getLegalEntityId(), "INVOICE");
+            registrationNumber = issuer != null ? issuer.registrationNumber() : null;
+        }
+        if (!isNonBlank(registrationNumber)) {
+            registrationNumber = systemConfigService.getString(
+                    "company.invoice-registration-number", "");
+        }
+        return isNonBlank(registrationNumber)
+                ? List.of() : List.of("invoice.warning.registrationNumberMissing");
     }
 
     @Override
@@ -860,30 +1477,61 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         assertSalesDataScopeCustomer(invoice.getCustomerId());
 
         Customer customer = customerMapper.selectById(invoice.getCustomerId());
-        
-        QueryWrapper<InvoiceItem> itemQuery = new QueryWrapper<>();
-        itemQuery.eq("invoice_id", id);
-        List<InvoiceItem> items = invoiceItemMapper.selectList(itemQuery);
+
+        // 明細は line_no 順（旧明細は line_no が無いため id 順に落ちる）。既存請求書は再計算しない。
+        List<InvoiceItem> items = itemsOf(id);
 
         InvoiceDetailDto dto = new InvoiceDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(invoice, dto);
         dto.setCustomer(customer);
         dto.setItems(items);
+        dto.setAddressee(parseAddressee(invoice.getBillingContactSnapshotJson()));
+        dto.setWarnings(registrationWarnings(invoice));
+        // 返還請求書は元請求書番号・元取引年月日を印字する（適格返還請求書の記載事項。#824）。
+        // 元取引年月日は文書台帳の取引年月日と同じ定義（発行日、無ければ対象月末）。
+        if ("RETURN".equals(invoice.getInvoiceType()) && invoice.getOriginalInvoiceId() != null) {
+            Invoice original = this.getById(invoice.getOriginalInvoiceId());
+            if (original != null) {
+                dto.setOriginalInvoiceNo(original.getInvoiceNo());
+                dto.setOriginalTransactionDate(original.getIssuedDate() != null
+                        ? original.getIssuedDate()
+                        : isNonBlank(original.getBillingMonth())
+                                ? com.ses.common.util.DateUtils.parseYearMonth(original.getBillingMonth())
+                                        .atEndOfMonth()
+                                : null);
+            }
+        }
 
-        // 適格請求書の記載事項(発行者情報・適用税率)をシステム設定から詰める
-        dto.setCompanyName(systemConfigService.getString("company.name", ""));
-        dto.setCompanyRegistrationNumber(systemConfigService.getString("company.invoice-registration-number", ""));
-        dto.setCompanyAddress(systemConfigService.getString("company.address", ""));
-        dto.setCompanyBankInfo(systemConfigService.getString("company.bank-info", ""));
+        // 発行者情報は発行時点snapshot優先。無ければ法人プロフィール／legacy設定から解決する（#823）。
+        com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService != null
+                ? issuerProfileService.resolveForDocument(invoice.getIssuerSnapshotJson(),
+                        invoice.getLegalEntityId(), "INVOICE")
+                : null;
+        issuer = applyBankSnapshot(issuer, invoice.getBankAccountSnapshotJson());
+        dto.setIssuer(issuer);
+        if (issuer != null) {
+            dto.setCompanyName(issuer.legalName() != null ? issuer.legalName() : "");
+            dto.setCompanyRegistrationNumber(
+                    issuer.registrationNumber() != null ? issuer.registrationNumber() : "");
+            dto.setCompanyAddress(issuer.addressLine() != null ? issuer.addressLine() : "");
+            dto.setCompanyBankInfo(issuer.bankLine() != null ? issuer.bankLine() : "");
+        } else {
+            dto.setCompanyName(systemConfigService.getString("company.name", ""));
+            dto.setCompanyRegistrationNumber(systemConfigService.getString("company.invoice-registration-number", ""));
+            dto.setCompanyAddress(systemConfigService.getString("company.address", ""));
+            dto.setCompanyBankInfo(systemConfigService.getString("company.bank-info", ""));
+        }
         // 適用税率は保存値(生成時点)を優先し、NULL(本対応以前の既存行)のみ現在設定へフォールバックする。
         BigDecimal rate = invoice.getTaxRate() != null
                 ? invoice.getTaxRate()
                 : systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
+        if (rate == null) {
+            rate = new BigDecimal("0.10");
+        }
         dto.setTaxRatePercent(rate.multiply(new BigDecimal("100")).stripTrailingZeros().toPlainString());
 
         return dto;
     }
-
     /**
      * 営業固有のDataScopeだけを請求書操作へ適用する。
      * マネージャーの履歴請求書はController/SQLの対象月組織scopeで判定する。
@@ -996,6 +1644,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             if ("入金済".equals(invoice.getStatus())) {
                 return new com.ses.dto.mail.BulkReminderRowResult(
                         id, "SKIPPED", "error.invoice.reminderAlreadyPaid", null);
+            }
+            if ("RETURN".equals(invoice.getInvoiceType())) {
+                return new com.ses.dto.mail.BulkReminderRowResult(
+                        id, "SKIPPED", "error.invoice.reminderNotAllowed", null);
             }
             if (!InvoiceService.isOverdue(invoice.getStatus(), invoice.getDueDate(), targetDate)) {
                 return new com.ses.dto.mail.BulkReminderRowResult(

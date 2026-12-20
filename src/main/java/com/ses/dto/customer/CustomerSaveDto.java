@@ -2,6 +2,8 @@ package com.ses.dto.customer;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -39,6 +41,41 @@ public class CustomerSaveDto {
 
     @Size(max = 1000, message = "error.customer.validation.remarksTooLong")
     private String remarks;
+
+    /** 支払サイト締め日（1-31、99=月末。#824。NULLは全体の支払期限ルール） */
+    @Min(value = 1, message = "error.customer.validation.paymentDayInvalid")
+    @Max(value = 99, message = "error.customer.validation.paymentDayInvalid")
+    private Integer paymentClosingDay;
+
+    /** 支払サイト支払月（締め月からの月数。1=翌月。#824） */
+    @Min(value = 0, message = "error.customer.validation.paymentMonthOffsetInvalid")
+    @Max(value = 12, message = "error.customer.validation.paymentMonthOffsetInvalid")
+    private Integer paymentMonthOffset;
+
+    /** 支払サイト支払日（1-31、99=月末。#824） */
+    @Min(value = 1, message = "error.customer.validation.paymentDayInvalid")
+    @Max(value = 99, message = "error.customer.validation.paymentDayInvalid")
+    private Integer paymentDay;
+
+    /** 請求書の既定件名（#824） */
+    @Size(max = 200, message = "error.customer.validation.defaultSubjectTooLong")
+    private String defaultSubject;
+
+    /** 振込先上書き（#824。空欄は発行法人の既定口座を使う） */
+    @Size(max = 100, message = "error.customer.validation.bankOverrideTooLong")
+    private String bankNameOverride;
+
+    @Size(max = 100, message = "error.customer.validation.bankOverrideTooLong")
+    private String branchNameOverride;
+
+    @Size(max = 20, message = "error.customer.validation.bankOverrideTooLong")
+    private String accountTypeOverride;
+
+    @Size(max = 20, message = "error.customer.validation.bankOverrideTooLong")
+    private String accountNumberOverride;
+
+    @Size(max = 100, message = "error.customer.validation.bankOverrideTooLong")
+    private String accountHolderKanaOverride;
 
     /** 楽観ロック用バージョン。新規作成時は不要、更新時は必須。 */
     private Integer version;

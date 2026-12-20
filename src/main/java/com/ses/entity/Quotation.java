@@ -77,6 +77,8 @@ public class Quotation {
 
     @TableLogic
     private Integer deletedFlag;
+    /** 発行時点の発行者snapshot（IssuerSnapshot JSON。#823。再発行でも当時の値を使う） */
+    private String issuerSnapshotJson;
 
     /**
      * JSON／呼出元で明示的に出現した ALWAYS フィールド名（Engineer と同じ方式）。

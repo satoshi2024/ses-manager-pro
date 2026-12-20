@@ -79,6 +79,33 @@ public class Customer extends BaseEntity {
      */
     private String remarks;
 
+    /** 支払サイト締め日（1-31、99=月末。#824。NULLは全体の支払期限ルールを使う） */
+    private Integer paymentClosingDay;
+
+    /** 支払サイト支払月（締め月からの月数。1=翌月。#824） */
+    private Integer paymentMonthOffset;
+
+    /** 支払サイト支払日（1-31、99=月末。#824） */
+    private Integer paymentDay;
+
+    /** 請求書の既定件名（#824。件名既定「{対象月}分 {既定件名 or 業務委託料}」） */
+    private String defaultSubject;
+
+    /** 振込先上書き 銀行名（#824。顧客ごとに口座を変える場合。発行法人の既定口座より優先） */
+    private String bankNameOverride;
+
+    /** 振込先上書き 支店名 */
+    private String branchNameOverride;
+
+    /** 振込先上書き 口座種別 */
+    private String accountTypeOverride;
+
+    /** 振込先上書き 口座番号 */
+    private String accountNumberOverride;
+
+    /** 振込先上書き 口座名義カナ */
+    private String accountHolderKanaOverride;
+
     /** 楽観ロック用バージョン */
     @Version
     private Integer version;

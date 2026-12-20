@@ -446,12 +446,14 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             costPrice = rp.getCostPrice();
         }
 
-        BigDecimal billingAmount = SettlementCalculator.calc(
+        // 精算内訳（超過・控除の時間と単価）も請求明細用に落庫する（#824）。金額は calc と同一。
+        SettlementCalculator.Breakdown breakdown = SettlementCalculator.breakdown(
                 sellingPrice,
                 contract.getSettlementHoursMin(),
                 contract.getSettlementHoursMax(),
                 actualHours
         );
+        BigDecimal billingAmount = breakdown.amount();
 
         BigDecimal paymentAmount = null;
         if (costPrice != null) {
@@ -483,6 +485,10 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
 
         record.setActualHours(actualHours);
         record.setBillingAmount(billingAmount);
+        record.setOverHours(breakdown.overHours());
+        record.setUnderHours(breakdown.underHours());
+        record.setOverUnitPrice(breakdown.overUnitPrice());
+        record.setUnderUnitPrice(breakdown.underUnitPrice());
         record.setPaymentAmount(paymentAmount);
         record.setRemarks(remarks);
         // 入力レコード作成時点で帰属を固定する。後日の異動後に過去月を遅延承認しても

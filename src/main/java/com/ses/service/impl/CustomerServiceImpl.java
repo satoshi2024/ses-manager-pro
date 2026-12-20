@@ -44,6 +44,7 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         if (entity == null || legalEntityContextService == null) {
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
+        normalizeBillingTerms(entity);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         entity.setTenantId(tenantId);
         entity.setLegalEntityId(legalEntityContextService.requireCurrentLegalEntityId());
@@ -65,6 +66,7 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
             legalEntityContextService.assertSame(entity.getLegalEntityId(), current.getLegalEntityId());
         }
         entity.setLegalEntityId(current.getLegalEntityId());
+        normalizeBillingTerms(entity);
         return super.updateById(entity);
     }
 
@@ -86,10 +88,45 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         // 法人変更は常に拒否し、保存済みの値をcanonicalとする。
         legalEntityContextService.assertSame(current.getLegalEntityId(), customer.getLegalEntityId());
         customer.setLegalEntityId(current.getLegalEntityId());
+        normalizeBillingTerms(customer);
         if (baseMapper.updateByIdForTenant(customer, tenantId, customer.getVersion()) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
         return true;
+    }
+
+    /**
+     * 支払サイト・既定件名・振込先上書き（#824）の正規化と検証。
+     * 締め日・支払日は 1〜31 または 99（月末）、支払月は締め月から 0〜12 か月。
+     * 空文字は NULL（未設定＝全体ルール／発行法人の既定口座）へ倒す。
+     * DTO を経由しない保存経路でも不正な支払サイトを落とさないための最終ガード。
+     */
+    static void normalizeBillingTerms(Customer customer) {
+        if (customer == null) {
+            return;
+        }
+        assertPaymentDay(customer.getPaymentClosingDay());
+        assertPaymentDay(customer.getPaymentDay());
+        Integer offset = customer.getPaymentMonthOffset();
+        if (offset != null && (offset < 0 || offset > 12)) {
+            throw BusinessException.of(400, "error.customer.validation.paymentMonthOffsetInvalid");
+        }
+        customer.setDefaultSubject(trimToNull(customer.getDefaultSubject()));
+        customer.setBankNameOverride(trimToNull(customer.getBankNameOverride()));
+        customer.setBranchNameOverride(trimToNull(customer.getBranchNameOverride()));
+        customer.setAccountTypeOverride(trimToNull(customer.getAccountTypeOverride()));
+        customer.setAccountNumberOverride(trimToNull(customer.getAccountNumberOverride()));
+        customer.setAccountHolderKanaOverride(trimToNull(customer.getAccountHolderKanaOverride()));
+    }
+
+    private static void assertPaymentDay(Integer day) {
+        if (day != null && !((day >= 1 && day <= 31) || day == 99)) {
+            throw BusinessException.of(400, "error.customer.validation.paymentDayInvalid");
+        }
+    }
+
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     @Override

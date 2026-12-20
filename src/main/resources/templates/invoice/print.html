@@ -50,7 +50,23 @@
             taxWithRate: [[#{invoice.print.taxWithRate}]],
             total: [[#{invoice.table.total}]],
             bankInfo: [[#{invoice.print.bankInfo}]],
-            loadFailed: [[#{invoice.print.loadFailed}]]
+            loadFailed: [[#{invoice.print.loadFailed}]],
+            returnDocumentTitle: [[#{invoice.print.returnDocumentTitle}]],
+            subject: [[#{invoice.print.subject}]],
+            totalAmount: [[#{invoice.print.totalAmount}]],
+            itemName: [[#{invoice.edit.itemName}]],
+            quantity: [[#{invoice.edit.quantity}]],
+            unit: [[#{invoice.edit.unit}]],
+            unitPrice: [[#{invoice.edit.unitPrice}]],
+            taxCategory: [[#{invoice.edit.taxCategory}]],
+            taxExempt: [[#{invoice.edit.taxExempt}]],
+            exemptAmount: [[#{invoice.print.exemptAmount}]],
+            remarks: [[#{invoice.payment.remarks}]],
+            tel: [[#{invoice.print.tel}]],
+            staff: [[#{invoice.print.staff}]],
+            honorific: [[#{invoice.print.honorific}]],
+            originalInvoiceNo: [[#{invoice.print.originalInvoiceNo}]],
+            originalTransactionDate: [[#{invoice.print.originalTransactionDate}]]
         };
     </script>
     <script>
@@ -93,25 +109,88 @@
                 ? `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
                 : new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric' }).format(date);
             const taxPct = data.taxRatePercent || '10';
+            const yen = value => '￥' + Number(value || 0).toLocaleString();
+            const isReturn = data.invoiceType === 'RETURN';
+            // 明細に税区分が無い旧請求書は従来の摘要・金額の形で出す（再計算しない。#824）。
+            const legacy = !(data.items || []).some(item => item.lineType);
 
-            // 発行者(自社)情報: 登録番号は未設定なら行ごと非表示
-            const issuerName = data.companyName || '';
-            const regLine = data.companyRegistrationNumber
-                ? `${esc(labels.registrationNumber)}: ${esc(data.companyRegistrationNumber)}<br>` : '';
-            const addrLine = data.companyAddress ? `${esc(data.companyAddress)}<br>` : '';
+            // 宛名: 担当者があれば会社名に御中を付けず部署・担当者様、無ければ会社名御中。
+            let addresseeHtml = '';
+            if (data.addressee && data.addressee.contactName) {
+                addresseeHtml = `${esc(data.addressee.companyName || '')}<br>`
+                    + (data.addressee.department ? `${esc(data.addressee.department)}<br>` : '')
+                    + `${esc(data.addressee.contactName)} ${esc(labels.honorific)}<br>`
+                    + (data.addressee.address ? `${esc(data.addressee.address)}<br>` : '');
+            } else if (data.customer) {
+                addresseeHtml = `${printMessage(esc(labels.customerLine), esc(data.customer.companyName))}<br>`
+                    + (data.customer.address ? `${esc(data.customer.address)}<br>` : '');
+            }
+
+            // 発行者ブロック（snapshot優先のdetail.issuer。旧請求書はcompany*へフォールバック済み）。
+            const issuer = data.issuer || {};
+            const issuerName = issuer.legalName || data.companyName || '';
+            const postal = issuer.postalCode ? `〒${esc(issuer.postalCode)} ` : '';
+            const address = [issuer.addressLine1, issuer.addressLine2].filter(Boolean).join(' ')
+                || data.companyAddress || '';
+            const issuerHtml = `${esc(issuerName)}<br>`
+                + (address ? `${postal}${esc(address)}<br>` : '')
+                + (issuer.phone ? `${esc(labels.tel)}: ${esc(issuer.phone)}<br>` : '')
+                + (data.companyRegistrationNumber
+                    ? `${esc(labels.registrationNumber)}: ${esc(data.companyRegistrationNumber)}<br>` : '')
+                + (issuer.staffName ? `${esc(labels.staff)}: ${esc(issuer.staffName)}<br>` : '');
 
             let itemsHtml = '';
-            if (data.items) {
-                data.items.forEach(item => {
+            (data.items || []).forEach((item, index) => {
+                if (legacy) {
                     itemsHtml += `
                         <tr class="item">
                             <td>${esc(item.description || '')}</td>
-                            <td class="text-right">￥${item.amount.toLocaleString()}</td>
-                        </tr>
-                    `;
-                });
-            }
+                            <td class="text-right">${yen(item.amount)}</td>
+                        </tr>`;
+                    return;
+                }
+                const taxLabel = item.taxCategory === '8R' ? '8%'
+                    : item.taxCategory === 'EXEMPT' ? labels.taxExempt : taxPct + '%';
+                itemsHtml += `
+                    <tr class="item">
+                        <td class="text-center">${index + 1}</td>
+                        <td>${esc(item.itemName || item.description || '')}
+                            ${item.detailText ? `<div style="font-size: 13px; color: #777;">${esc(item.detailText)}</div>` : ''}</td>
+                        <td class="text-right">${item.quantity != null ? esc(String(item.quantity)) : ''}</td>
+                        <td class="text-center">${esc(item.unit || '')}</td>
+                        <td class="text-right">${item.unitPrice != null ? yen(item.unitPrice) : ''}</td>
+                        <td class="text-right">${yen(item.amount)}</td>
+                        <td class="text-center">${esc(taxLabel)}</td>
+                    </tr>`;
+            });
 
+            // 税率別集計: 該当行が無い税率は出さない。旧請求書は従来の1税率表示。
+            let totalsHtml = '';
+            const totalRow = (label, value) => `
+                    <tr class="total">
+                        <td class="text-right" colspan="${legacy ? 1 : 5}">${label}:</td>
+                        <td class="text-right">${yen(value)}</td>
+                        ${legacy ? '' : '<td></td>'}
+                    </tr>`;
+            if (!legacy && (data.taxable10 != null || data.taxable8 != null || data.exemptAmount != null)) {
+                if (Number(data.taxable10 || 0) !== 0) {
+                    totalsHtml += totalRow(printMessage(esc(labels.taxableSubtotal), esc(taxPct)), data.taxable10);
+                    totalsHtml += totalRow(printMessage(esc(labels.taxWithRate), esc(taxPct)), data.tax10);
+                }
+                if (Number(data.taxable8 || 0) !== 0) {
+                    totalsHtml += totalRow(printMessage(esc(labels.taxableSubtotal), '8'), data.taxable8);
+                    totalsHtml += totalRow(printMessage(esc(labels.taxWithRate), '8'), data.tax8);
+                }
+                if (Number(data.exemptAmount || 0) !== 0) {
+                    totalsHtml += totalRow(esc(labels.exemptAmount), data.exemptAmount);
+                }
+            } else {
+                totalsHtml += totalRow(printMessage(esc(labels.taxableSubtotal), esc(taxPct)), data.subtotal);
+                totalsHtml += totalRow(printMessage(esc(labels.taxWithRate), esc(taxPct)), data.tax);
+            }
+            totalsHtml += totalRow(esc(labels.total), data.total);
+
+            const remarks = [issuer.defaultRemarks, data.remarks].filter(Boolean).join('\n');
             const html = `
                 <table cellpadding="0" cellspacing="0">
                     <tr class="top">
@@ -119,7 +198,7 @@
                             <table>
                                 <tr>
                                     <td class="title">
-                                        <h2>${esc(labels.documentTitle)}</h2>
+                                        <h2>${esc(isReturn ? labels.returnDocumentTitle : labels.documentTitle)}</h2>
                                     </td>
                                     <td class="text-right">
                                         ${esc(labels.invoiceNumber)}: ${esc(data.invoiceNo)}<br>
@@ -135,39 +214,35 @@
                         <td colspan="2">
                             <table>
                                 <tr>
-                                    <td>
-                                        ${data.customer ? printMessage(esc(labels.customerLine), esc(data.customer.companyName)) : ''}<br>
-                                    </td>
-                                    <td class="text-right">
-                                        ${esc(issuerName)}<br>
-                                        ${addrLine}
-                                        ${regLine}
-                                    </td>
+                                    <td>${addresseeHtml}</td>
+                                    <td class="text-right">${issuerHtml}</td>
                                 </tr>
                             </table>
                         </td>
                     </tr>
                 </table>
+                ${data.subject ? `<div style="margin-bottom: 10px;"><strong>${esc(labels.subject)}:</strong> ${esc(data.subject)}</div>` : ''}
+                ${isReturn && (data.originalInvoiceNo || data.originalTransactionDate) ? `<div style="margin-bottom: 10px;">${data.originalInvoiceNo ? esc(labels.originalInvoiceNo) + ': ' + esc(data.originalInvoiceNo) : ''}${data.originalInvoiceNo && data.originalTransactionDate ? '　' : ''}${data.originalTransactionDate ? esc(labels.originalTransactionDate) + ': ' + esc(data.originalTransactionDate) : ''}</div>` : ''}
+                <div style="border: 2px solid #555; padding: 10px 16px; margin-bottom: 16px; font-size: 20px;">
+                    <strong>${esc(labels.totalAmount)}</strong>
+                    <span style="float: right;"><strong>${yen(data.total)}-</strong></span>
+                </div>
                 <table>
                     <tr class="heading">
-                        <td>${esc(labels.description)}</td>
-                        <td class="text-right">${esc(labels.amount)}</td>
+                        ${legacy
+                            ? `<td>${esc(labels.description)}</td><td class="text-right">${esc(labels.amount)}</td>`
+                            : `<td class="text-center">No</td><td>${esc(labels.itemName)}</td>
+                               <td class="text-right">${esc(labels.quantity)}</td>
+                               <td class="text-center">${esc(labels.unit)}</td>
+                               <td class="text-right">${esc(labels.unitPrice)}</td>
+                               <td class="text-right">${esc(labels.amount)}</td>
+                               <td class="text-center">${esc(labels.taxCategory)}</td>`}
                     </tr>
                     ${itemsHtml}
-                    <tr class="total">
-                        <td class="text-right">${printMessage(esc(labels.taxableSubtotal), esc(taxPct))}:</td>
-                        <td class="text-right">￥${data.subtotal.toLocaleString()}</td>
-                    </tr>
-                    <tr class="total">
-                        <td class="text-right">${printMessage(esc(labels.taxWithRate), esc(taxPct))}:</td>
-                        <td class="text-right">￥${data.tax.toLocaleString()}</td>
-                    </tr>
-                    <tr class="total">
-                        <td class="text-right">${esc(labels.total)}:</td>
-                        <td class="text-right">￥${data.total.toLocaleString()}</td>
-                    </tr>
+                    ${totalsHtml}
                 </table>
                 ${data.companyBankInfo ? `<div style="margin-top: 40px;"><strong>${esc(labels.bankInfo)}:</strong><br><span>${esc(data.companyBankInfo).replace(/\n/g, '<br>')}</span></div>` : ''}
+                ${remarks ? `<div style="margin-top: 20px;"><strong>${esc(labels.remarks)}:</strong><br><span>${esc(remarks).replace(/\n/g, '<br>')}</span></div>` : ''}
             `;
             document.getElementById('invoiceContent').innerHTML = html;
         }

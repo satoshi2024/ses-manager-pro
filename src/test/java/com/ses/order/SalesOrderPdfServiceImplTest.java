@@ -24,6 +24,7 @@ import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -47,6 +48,7 @@ class SalesOrderPdfServiceImplTest {
         EngineerMapper em = Mockito.mock(EngineerMapper.class);
         Engineer e = new Engineer();
         e.setFullName("山田太郎");
+        e.setInitialName("Y.T");
         when(em.selectById(2L)).thenReturn(e);
 
         ProjectMapper pm = Mockito.mock(ProjectMapper.class);
@@ -118,6 +120,11 @@ class SalesOrderPdfServiceImplTest {
             assertTrue(text.contains("株式会社発行法人"));
             assertTrue(text.contains("東京都千代田区1-2-3"));
             assertTrue(text.contains("T1234567890123"));
+            assertTrue(text.contains("¥600,000-"), "金額書式: " + text);
+            assertFalse(text.contains("600000.00"), text);
+            assertTrue(text.contains("Y.T"), text);
+            assertFalse(text.contains("山田太郎"), "要員フルネームが出ないこと: " + text);
+            assertFalse(text.contains("原価"), text);
         } finally {
             reader.close();
         }
@@ -135,5 +142,25 @@ class SalesOrderPdfServiceImplTest {
                 com.ses.common.exception.BusinessException.class, () -> service().generate(order));
         assertEquals(400, ex.getCode());
         assertEquals("error.order.legalEntityRequired", ex.getMessageKey());
+    }
+
+    @Test
+    void generate_下書きはDRAFT透かし() throws Exception {
+        SalesOrder order = new SalesOrder();
+        order.setId(3L);
+        order.setOrderNo("O-202608-0003");
+        order.setCustomerId(1L);
+        order.setLegalEntityId(500L);
+        order.setOrderDate(LocalDate.of(2026, 8, 5));
+        order.setStatus("下書き");
+        order.setTotalAmountSnapshot(new BigDecimal("600000"));
+        byte[] bytes = service().generate(order).pdf();
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            assertTrue(text.contains("DRAFT"), text);
+        } finally {
+            reader.close();
+        }
     }
 }

@@ -3,15 +3,15 @@ package com.ses.service.impl;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
-import com.lowagie.text.Font;
-import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
-import com.lowagie.text.Phrase;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
-import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.form.FormFormats;
+import com.ses.common.form.FormLayout;
+import com.ses.dto.form.AddresseeSnapshot;
+import com.ses.dto.form.IssuerSnapshot;
 import com.ses.entity.Contract;
 import com.ses.entity.Customer;
 import com.ses.entity.Engineer;
@@ -24,17 +24,27 @@ import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ProjectMapper;
 import com.ses.mapper.WorkRecordDailyMapper;
 import com.ses.mapper.WorkRecordMapper;
+import com.ses.service.IssuerProfileService;
+import com.ses.service.SystemConfigService;
 import com.ses.service.TimesheetPdfService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
-import java.awt.Color;
 import java.io.ByteArrayOutputStream;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * OpenPDF による作業報告書（月報）PDF生成。請求書PDFと同じフォント解決方針。
+ * 作業報告書（月報）PDF生成（#823 共通レイアウト）。発行者は契約の法人から
+ * {@link IssuerProfileService#resolveForDocument}（snapshot列は無いため profile／legacy）。
+ * 文書台帳の検索3項目は amount=billingAmount・transactionDate=対象月末・counterparty=顧客。
+ * 支払額（paymentAmount）・原価・BP名は出さない。
  */
 @Slf4j
 @Service
@@ -48,7 +58,24 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     private final ProjectMapper projectMapper;
     private final CustomerMapper customerMapper;
     private final com.ses.common.util.PdfFontUtils pdfFontUtils;
-    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+    private final ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<IssuerProfileService> issuerProfileServiceProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SystemConfigService systemConfigService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
+    /** 日次1行の内容モデル。 */
+    public record Row(String date, String start, String end, String breakMinutes,
+                      String workedHours, String remarks) {
+    }
+
+    /** 作業報告書PDFの内容モデル。 */
+    public record Model(FormLayout.Header header, List<String> infoLines, List<Row> rows,
+                        String totalHoursLine, String defaultRemarks) {
+    }
 
     @Override
     public byte[] generate(Long workRecordId) {
@@ -68,43 +95,38 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<WorkRecordDaily>()
                         .eq("work_record_id", workRecordId).orderByAsc("work_date"));
 
-        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
-        Font titleFont = new Font(baseFont, 16, Font.BOLD);
-        Font normalFont = new Font(baseFont, 10, Font.NORMAL);
-        Font boldFont = new Font(baseFont, 12, Font.BOLD);
-        Font headerFont = new Font(baseFont, 10, Font.BOLD, Color.WHITE);
+        Locale locale = Locale.JAPANESE;
+        IssuerSnapshot issuer = resolveIssuer(contract);
+        Model model = buildModel(record, engineer, project, customer, dailies, issuer,
+                LocalDate.now(), msg("timesheet.pdf.title", locale, "作業報告書"), locale);
+        byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
+        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
 
-        Document document = new Document(PageSize.A4, 40, 40, 50, 50);
+        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+        Document document = FormLayout.newDocument();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try {
-            PdfWriter.getInstance(document, baos);
+            FormLayout.attach(document, baos, header, baseFont);
             document.open();
-
-            document.add(new Paragraph("作業報告書", titleFont));
-            document.add(new Paragraph(" "));
-
-            Paragraph info = new Paragraph();
-            info.setFont(normalFont);
-            info.add("対象月: " + nz(record.getWorkMonth()) + "\n");
-            info.add("要員名: " + (engineer != null ? nz(engineer.getFullName()) : "-") + "\n");
-            info.add("案件名: " + (project != null ? nz(project.getProjectName()) : "-") + "\n");
-            info.add("客先名: " + (customer != null ? nz(customer.getCompanyName()) : "-") + "\n");
-            document.add(info);
-            document.add(new Paragraph(" "));
-
-            if (!dailies.isEmpty()) {
-                document.add(buildDailyTable(dailies, headerFont, normalFont));
+            FormLayout.addHeader(document, header, baseFont);
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            for (String info : model.infoLines()) {
+                document.add(new Paragraph(info, FormLayout.normalFont(baseFont)));
             }
-            document.add(new Paragraph(" "));
-            document.add(new Paragraph("合計稼働時間: "
-                    + (record.getActualHours() != null ? record.getActualHours().toPlainString() : "0") + " h", boldFont));
-
-            document.add(new Paragraph(" "));
-            document.add(buildApprovalTable(headerFont, normalFont));
-
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            if (!model.rows().isEmpty()) {
+                document.add(buildDailyTable(model, baseFont, locale));
+            }
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(new Paragraph(model.totalHoursLine(), FormLayout.boldFont(baseFont)));
+            if (StringUtils.hasText(model.defaultRemarks())) {
+                document.add(new Paragraph(model.defaultRemarks(), FormLayout.normalFont(baseFont)));
+            }
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(buildApprovalTable(baseFont, locale));
             document.close();
             byte[] pdfBytes = baos.toByteArray();
-            registerTimesheetToLedger(record, contract, pdfBytes);
+            registerTimesheetToLedger(record, contract, customer, pdfBytes);
             return pdfBytes;
         } catch (DocumentException e) {
             log.error("作業報告書PDF生成に失敗しました: workRecordId={}", workRecordId, e);
@@ -112,7 +134,67 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         }
     }
 
-    private void registerTimesheetToLedger(WorkRecord record, Contract contract, byte[] pdfBytes) {
+    /** 内容モデル組み立て（純粋関数）。 */
+    public static Model buildModel(WorkRecord record, Engineer engineer, Project project,
+                                   Customer customer, List<WorkRecordDaily> dailies,
+                                   IssuerSnapshot issuer, LocalDate issueDate,
+                                   String title, Locale locale) {
+        AddresseeSnapshot addressee = customer == null ? null
+                : new AddresseeSnapshot(customer.getCompanyName(), null, null, null, customer.getAddress());
+        String subject = subjectOf(record.getWorkMonth(), locale);
+        FormLayout.Header header = new FormLayout.Header(
+                title, "WR-" + record.getId(), issueDate, addressee, issuer,
+                subject, null, null, null, null, false, null, locale);
+        List<String> info = new ArrayList<>();
+        info.add("対象月: " + nz(record.getWorkMonth()));
+        info.add("要員名: " + (engineer != null ? nz(engineer.getFullName()) : "-"));
+        info.add("案件名: " + (project != null ? nz(project.getProjectName()) : "-"));
+        info.add("客先名: " + (customer != null ? nz(customer.getCompanyName()) : "-"));
+        List<Row> rows = new ArrayList<>();
+        if (dailies != null) {
+            for (WorkRecordDaily d : dailies) {
+                rows.add(new Row(
+                        FormFormats.date(d.getWorkDate(), locale),
+                        d.getStartTime() != null ? d.getStartTime().toString() : "",
+                        d.getEndTime() != null ? d.getEndTime().toString() : "",
+                        d.getBreakMinutes() != null ? String.valueOf(d.getBreakMinutes()) : "0",
+                        d.getWorkedHours() != null ? FormFormats.hours(d.getWorkedHours()) : "",
+                        nz(d.getRemarks())));
+            }
+        }
+        String total = "合計稼働時間: " + FormFormats.hours(
+                record.getActualHours() == null ? java.math.BigDecimal.ZERO : record.getActualHours());
+        return new Model(header, info, rows, total,
+                issuer == null ? null : issuer.defaultRemarks());
+    }
+
+    private IssuerSnapshot resolveIssuer(Contract contract) {
+        Long legalEntityId = contract == null ? null : contract.getLegalEntityId();
+        IssuerProfileService svc = issuerProfileServiceProvider == null
+                ? null : issuerProfileServiceProvider.getIfAvailable();
+        if (svc != null) {
+            IssuerSnapshot resolved = svc.resolveForDocument(null, legalEntityId, "TIMESHEET");
+            if (resolved != null) {
+                return resolved;
+            }
+        }
+        if (systemConfigService == null) {
+            return null;
+        }
+        return new IssuerSnapshot(legalEntityId,
+                systemConfigService.getString("company.name", "SES Manager Pro"), null,
+                systemConfigService.getString("company.address", ""), null,
+                null, null, null, null,
+                systemConfigService.getString("company.invoice-registration-number", ""),
+                null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /**
+     * 文書台帳登録。検索3項目（#823）: amount=billingAmount、
+     * transactionDate=対象月末、counterparty=顧客（ID＋名称snapshot）。
+     */
+    private void registerTimesheetToLedger(WorkRecord record, Contract contract,
+                                           Customer customer, byte[] pdfBytes) {
         com.ses.service.DocumentService docService = documentServiceProvider.getIfAvailable();
         if (docService == null || record == null || pdfBytes == null || pdfBytes.length == 0) {
             return;
@@ -122,10 +204,12 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                     .documentType("WORK_REPORT")
                     .title("作業報告書 PDF: " + record.getWorkMonth() + " ID:" + record.getId())
                     .documentNo("WR-" + record.getId())
-                    .counterpartyType(contract != null ? "CUSTOMER" : null)
+                    .counterpartyType(contract != null && contract.getCustomerId() != null ? "CUSTOMER" : null)
                     .counterpartyId(contract != null ? contract.getCustomerId() : null)
-                    .transactionDate(record.getUpdatedAt() != null ? record.getUpdatedAt().toLocalDate() : java.time.LocalDate.now())
-                    .amount(null)
+                    .counterpartyNameSnapshot(customer == null ? null : customer.getCompanyName())
+                    .legalEntityId(contract == null ? null : contract.getLegalEntityId())
+                    .transactionDate(workMonthEnd(record))
+                    .amount(record.getBillingAmount())
                     .direction("OUTGOING")
                     .originalName("timesheet_" + record.getWorkMonth() + "_" + record.getId() + ".pdf")
                     .contentType("application/pdf")
@@ -135,7 +219,6 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                     .targetType("WORK_RECORD")
                     .targetId(record.getId())
                     .build();
-
             try (java.io.InputStream is = new java.io.ByteArrayInputStream(pdfBytes)) {
                 docService.registerGenerated(req, is);
             }
@@ -144,60 +227,80 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         }
     }
 
-    private PdfPTable buildDailyTable(List<WorkRecordDaily> dailies, Font headerFont, Font normalFont)
-            throws DocumentException {
-        PdfPTable table = new PdfPTable(6);
-        table.setWidthPercentage(100);
-        table.setWidths(new float[]{2, 2, 2, 1.5f, 1.5f, 3});
-        addHeaderCell(table, "日付", headerFont);
-        addHeaderCell(table, "開始", headerFont);
-        addHeaderCell(table, "終了", headerFont);
-        addHeaderCell(table, "休憩(分)", headerFont);
-        addHeaderCell(table, "稼働(h)", headerFont);
-        addHeaderCell(table, "備考", headerFont);
-        for (WorkRecordDaily d : dailies) {
-            table.addCell(new Phrase(d.getWorkDate() != null ? d.getWorkDate().toString() : "", normalFont));
-            table.addCell(new Phrase(d.getStartTime() != null ? d.getStartTime().toString() : "", normalFont));
-            table.addCell(new Phrase(d.getEndTime() != null ? d.getEndTime().toString() : "", normalFont));
-            
-            PdfPCell brk = new PdfPCell(new Phrase(d.getBreakMinutes() != null ? String.valueOf(d.getBreakMinutes()) : "0", normalFont));
-            brk.setHorizontalAlignment(Element.ALIGN_RIGHT);
-            table.addCell(brk);
+    /** 対象月（yyyy-MM）の月末。形式不正時は更新日時→当日に倒す。 */
+    static LocalDate workMonthEnd(WorkRecord record) {
+        if (record != null && StringUtils.hasText(record.getWorkMonth())) {
+            try {
+                return YearMonth.parse(record.getWorkMonth().trim()).atEndOfMonth();
+            } catch (Exception ignored) {
+                // 下のフォールバックへ
+            }
+        }
+        if (record != null && record.getUpdatedAt() != null) {
+            return record.getUpdatedAt().toLocalDate();
+        }
+        return LocalDate.now();
+    }
 
-            PdfPCell h = new PdfPCell(new Phrase(d.getWorkedHours() != null ? d.getWorkedHours().toPlainString() : "", normalFont));
-            h.setHorizontalAlignment(Element.ALIGN_RIGHT);
-            table.addCell(h);
-            table.addCell(new Phrase(nz(d.getRemarks()), normalFont));
+    private PdfPTable buildDailyTable(Model model, BaseFont baseFont, Locale locale)
+            throws DocumentException {
+        PdfPTable table = FormLayout.styledTable(new float[]{2, 2, 2, 1.5f, 1.5f, 3},
+                new String[]{msg("timesheet.pdf.col.date", locale, "日付"),
+                        msg("timesheet.pdf.col.start", locale, "開始"),
+                        msg("timesheet.pdf.col.end", locale, "終了"),
+                        msg("timesheet.pdf.col.break", locale, "休憩(分)"),
+                        msg("timesheet.pdf.col.hours", locale, "稼働(h)"),
+                        msg("timesheet.pdf.col.remarks", locale, "備考")},
+                FormLayout.headerFont(baseFont), FormLayout.normalFont(baseFont));
+        for (Row row : model.rows()) {
+            table.addCell(FormLayout.textCell(row.date(), FormLayout.normalFont(baseFont)));
+            table.addCell(FormLayout.textCell(row.start(), FormLayout.normalFont(baseFont)));
+            table.addCell(FormLayout.textCell(row.end(), FormLayout.normalFont(baseFont)));
+            table.addCell(FormLayout.rightCell(row.breakMinutes(), FormLayout.normalFont(baseFont)));
+            table.addCell(FormLayout.rightCell(row.workedHours(), FormLayout.normalFont(baseFont)));
+            table.addCell(FormLayout.textCell(row.remarks(), FormLayout.normalFont(baseFont)));
         }
         return table;
     }
 
-    private PdfPTable buildApprovalTable(Font headerFont, Font normalFont) throws DocumentException {
-        PdfPTable table = new PdfPTable(2);
+    private PdfPTable buildApprovalTable(BaseFont baseFont, Locale locale) throws DocumentException {
+        PdfPTable table = FormLayout.styledTable(new float[]{1, 1},
+                new String[]{msg("timesheet.pdf.customerSeal", locale, "客先確認印"),
+                        msg("timesheet.pdf.companySeal", locale, "自社確認印")},
+                FormLayout.headerFont(baseFont), FormLayout.normalFont(baseFont));
         table.setWidthPercentage(60);
         table.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        addHeaderCell(table, "客先確認印", headerFont);
-        addHeaderCell(table, "自社確認印", headerFont);
-        PdfPCell c1 = new PdfPCell(new Phrase(" ", normalFont));
+        PdfPCell c1 = new PdfPCell(new com.lowagie.text.Phrase(" ", FormLayout.normalFont(baseFont)));
         c1.setFixedHeight(50);
-        PdfPCell c2 = new PdfPCell(new Phrase(" ", normalFont));
+        PdfPCell c2 = new PdfPCell(new com.lowagie.text.Phrase(" ", FormLayout.normalFont(baseFont)));
         c2.setFixedHeight(50);
         table.addCell(c1);
         table.addCell(c2);
         return table;
     }
 
-    private void addHeaderCell(PdfPTable table, String text, Font headerFont) {
-        PdfPCell cell = new PdfPCell(new Phrase(text, headerFont));
-        cell.setBackgroundColor(new Color(52, 58, 64));
-        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
-        cell.setPadding(6);
-        table.addCell(cell);
+    private String msg(String key, Locale locale, String defaultText) {
+        if (messageSource == null) {
+            return defaultText;
+        }
+        return messageSource.getMessage(key, null, defaultText, locale);
     }
 
-    private String nz(String s) {
+    private static String subjectOf(String workMonth, Locale locale) {
+        if (StringUtils.hasText(workMonth)) {
+            try {
+                YearMonth ym = YearMonth.parse(workMonth.trim());
+                boolean en = locale != null && "en".equals(locale.getLanguage());
+                return en ? ym + " Work Report"
+                        : ym.getYear() + "年" + ym.getMonthValue() + "月分 作業報告書";
+            } catch (Exception ignored) {
+                // 下の既定へ
+            }
+        }
+        return null;
+    }
+
+    private static String nz(String s) {
         return s == null ? "" : s;
     }
-
-
 }

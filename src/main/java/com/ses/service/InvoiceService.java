@@ -19,6 +19,22 @@ public interface InvoiceService extends IService<Invoice> {
     void changeBpPaymentStatus(Long id, String status, LocalDate paidDate);
     void voidInvoice(Long id);
     InvoiceDetailDto detail(Long id);
+
+    // ===== #824 明細・件名・返還 =====
+    /** 手入力行（立替・調整）を追加し税率別集計を再計算する。未送付・無入金のみ。 */
+    com.ses.entity.InvoiceItem addManualItem(Long invoiceId,
+            com.ses.dto.invoice.InvoiceItemCreateRequest request);
+    /** 手入力行を削除し税率別集計を再計算する。未送付・無入金のみ。基本／超過／控除行は削除できない。 */
+    void deleteManualItem(Long invoiceId, Long itemId);
+    /** 件名・備考を更新する。未送付・無入金のみ。 */
+    Invoice updateSubject(Long invoiceId, com.ses.dto.invoice.InvoiceSubjectUpdateRequest request);
+    /**
+     * 送付済以降の請求書に対する返還請求書を別番号で発行する（明細は符号反転）。
+     * 原請求書は変更しない。返還請求書自体・未送付の原請求書には発行できない。
+     */
+    Invoice createReturnInvoice(Long invoiceId, com.ses.dto.invoice.InvoiceReturnRequest request);
+    /** 送付プレビューの警告（i18nキー）。登録番号未設定など。送付は止めない。 */
+    List<String> deliveryWarnings(Long invoiceId);
     /** 請求書一覧（顧客名付き）。絞り込み条件は呼び出し側で組み立てる。 */
     com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.invoice.InvoiceListDto> pageForList(
             com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice> page,

@@ -204,7 +204,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                     : '<td class="text-nowrap">-</td>';
                 tr.innerHTML = `
                     <td class="text-center"><input type="checkbox" class="invoice-select" value="${inv.id}"></td>
-                    <td class="text-nowrap font-monospace">${SES.escapeHtml(inv.invoiceNo)}</td>
+                    <td class="text-nowrap font-monospace">${SES.escapeHtml(inv.invoiceNo)}${inv.invoiceType === 'RETURN' ? ` <span class="badge bg-warning text-dark">${SES.escapeHtml(SES.i18n.t('invoice.type.return', '返還'))}</span>` : ''}</td>
                     <td>${SES.escapeHtml(inv.customerName || '-')}</td>
                     <td class="text-nowrap">${SES.escapeHtml(inv.billingMonth)}</td>
                     <td class="text-end text-nowrap">￥${inv.subtotal.toLocaleString()}</td>
@@ -216,10 +216,12 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                     <td class="text-nowrap">${inv.paidDate || ''}</td>
                     ${invoicePortalRegistrationCell(inv)}
                     <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1"><a href="/invoice/${inv.id}/print" target="_blank" class="btn btn-sm btn-outline-secondary text-nowrap">${SES.escapeHtml(SES.i18n.t('common.btn.print'))}</a>
+                        ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="openInvoiceEditModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>` : ''}
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.send', '請求書送付'))}</button>` : ''}
+                        ${['送付済', '一部入金', '入金済'].includes(inv.status) && inv.invoiceType !== 'RETURN' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="createReturnInvoice(${inv.id}, '${SES.escapeHtml(inv.invoiceNo)}')">${SES.escapeHtml(SES.i18n.t('invoice.btn.return', '返還請求書'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
                         ${overdue && ['送付済', '一部入金'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
-                        ${['未送付', '送付済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
+                        ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
                     </div></td>
                 `;
                 tbody.appendChild(tr);
@@ -951,6 +953,9 @@ function openDigitalInvoiceModal(invoiceId) {
     SES.api.get(`/api/digital-invoices/preview/${encodeURIComponent(invoiceId)}`).then(data => {
         let html = `<p>${SES.escapeHtml(SES.i18n.t('invoice.digital.deliveryPreference', '顧客の送付設定'))}: <strong>${SES.escapeHtml(data.deliveryPreference || '-')}</strong></p>`;
 
+        (data.warnings || []).forEach(key => {
+            html += `<p class="text-danger"><i class="bi bi-exclamation-triangle"></i> ${SES.escapeHtml(SES.i18n.t(key, key))}</p>`;
+        });
         if (data.deliveryPreference === 'EMAIL') {
             html += `<p class="text-info"><i class="bi bi-envelope"></i> ${SES.escapeHtml(SES.i18n.t('invoice.digital.emailPdf', 'メールにPDFを添付して送信します。'))}</p>`;
         } else {
@@ -985,5 +990,148 @@ function dispatchDigitalInvoice(invoiceId) {
         // 送信受付に失敗したら「送付済」へ進めず、理由を画面に出す（#410）
         console.error(error);
         SES.toast.error(error.message || SES.i18n.t('invoice.digital.dispatchFailed', '請求書の送付処理に失敗しました。'));
+    });
+}
+
+// ===== #824 請求書編集（未送付のみ: 件名・備考・手入力行）と返還請求書 =====
+let invoiceEditId = null;
+
+function invoiceTaxCategoryLabel(category) {
+    if (category === '8R') return '8%';
+    if (category === 'EXEMPT') return SES.i18n.t('invoice.edit.taxExempt', '対象外');
+    return '10%';
+}
+
+function renderInvoiceEdit(data) {
+    document.getElementById('invoiceEditNo').textContent = data.invoiceNo || '';
+    document.getElementById('invoiceEditSubject').value = data.subject || '';
+    document.getElementById('invoiceEditRemarks').value = data.remarks || '';
+    const tbody = document.querySelector('#invoiceEditItemsTable tbody');
+    tbody.innerHTML = '';
+    (data.items || []).forEach(item => {
+        const tr = document.createElement('tr');
+        const manual = !item.workRecordId && ['EXPENSE', 'ADJUST'].includes(item.lineType);
+        tr.innerHTML = `
+            <td>${SES.escapeHtml(item.itemName || item.description || '')}
+                ${item.detailText ? `<div class="small text-muted">${SES.escapeHtml(item.detailText)}</div>` : ''}</td>
+            <td class="text-end">${item.quantity != null ? SES.escapeHtml(String(item.quantity)) : ''}</td>
+            <td>${SES.escapeHtml(item.unit || '')}</td>
+            <td class="text-end">${item.unitPrice != null ? '￥' + Number(item.unitPrice).toLocaleString() : ''}</td>
+            <td>${SES.escapeHtml(invoiceTaxCategoryLabel(item.taxCategory))}</td>
+            <td class="text-end">￥${Number(item.amount || 0).toLocaleString()}</td>
+            <td class="text-end">${manual ? `<button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteInvoiceItem(${item.id})">${SES.escapeHtml(SES.i18n.t('common.delete', '削除'))}</button>` : ''}</td>`;
+        tbody.appendChild(tr);
+    });
+    const totals = [];
+    if (data.taxable10 != null && Number(data.taxable10) !== 0) {
+        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', '{0}%対象 小計').replace('{0}', '10')}: ￥${Number(data.taxable10).toLocaleString()} / ${SES.i18n.t('invoice.print.taxWithRate', '消費税({0}%)').replace('{0}', '10')}: ￥${Number(data.tax10 || 0).toLocaleString()}`);
+    }
+    if (data.taxable8 != null && Number(data.taxable8) !== 0) {
+        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', '{0}%対象 小計').replace('{0}', '8')}: ￥${Number(data.taxable8).toLocaleString()} / ${SES.i18n.t('invoice.print.taxWithRate', '消費税({0}%)').replace('{0}', '8')}: ￥${Number(data.tax8 || 0).toLocaleString()}`);
+    }
+    if (data.exemptAmount != null && Number(data.exemptAmount) !== 0) {
+        totals.push(`${SES.i18n.t('invoice.edit.taxExempt', '対象外')}: ￥${Number(data.exemptAmount).toLocaleString()}`);
+    }
+    totals.push(`${SES.i18n.t('invoice.table.total', '合計')}: ￥${Number(data.total || 0).toLocaleString()}`);
+    document.getElementById('invoiceEditTotals').innerHTML =
+        totals.map(line => `<div>${SES.escapeHtml(line)}</div>`).join('');
+}
+
+function reloadInvoiceEdit() {
+    return fetch(`/api/invoices/${encodeURIComponent(invoiceEditId)}`)
+        .then(res => res.json())
+        .then(data => {
+            if (data.code === 200) {
+                renderInvoiceEdit(data.data);
+            } else {
+                SES.toast.error(data.message || SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。'));
+            }
+        });
+}
+
+function openInvoiceEditModal(invoiceId) {
+    invoiceEditId = invoiceId;
+    reloadInvoiceEdit().then(() => {
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('invoiceEditModal')).show();
+    }).catch(() => SES.toast.error(SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。')));
+}
+
+function invoiceEditRequest(url, method, body) {
+    return fetch(url, {
+        method: method,
+        headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+        body: body != null ? JSON.stringify(body) : undefined
+    }).then(res => res.json()).then(data => {
+        if (data.code !== 200) {
+            throw new Error(data.message || SES.i18n.t('common.msg.saveFail', '保存に失敗しました'));
+        }
+        return data;
+    });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('btnSaveInvoiceSubject')?.addEventListener('click', () => {
+        if (!invoiceEditId) return;
+        invoiceEditRequest(`/api/invoices/${encodeURIComponent(invoiceEditId)}/subject`, 'PUT', {
+            subject: document.getElementById('invoiceEditSubject').value,
+            remarks: document.getElementById('invoiceEditRemarks').value
+        }).then(() => {
+            SES.toast.success(SES.i18n.t('common.msg.saveSuccess', '保存しました'));
+            loadInvoices();
+        }).catch(error => SES.toast.error(error.message));
+    });
+    document.getElementById('btnAddInvoiceItem')?.addEventListener('click', () => {
+        if (!invoiceEditId) return;
+        const form = document.getElementById('invoiceItemForm');
+        const value = name => form.querySelector(`[name="${name}"]`).value;
+        if (!value('itemName').trim() || !value('quantity') || !value('unitPrice')) {
+            SES.toast.error(SES.i18n.t('invoice.edit.itemRequired', '品目・数量・単価を入力してください'));
+            return;
+        }
+        invoiceEditRequest(`/api/invoices/${encodeURIComponent(invoiceEditId)}/items`, 'POST', {
+            lineType: value('lineType'),
+            itemName: value('itemName'),
+            detailText: value('detailText'),
+            quantity: Number(value('quantity')),
+            unit: value('unit'),
+            unitPrice: Number(value('unitPrice')),
+            taxCategory: value('taxCategory')
+        }).then(() => {
+            form.reset();
+            form.querySelector('[name="quantity"]').value = '1';
+            form.querySelector('[name="unit"]').value = '式';
+            return reloadInvoiceEdit();
+        }).then(() => loadInvoices())
+            .catch(error => SES.toast.error(error.message));
+    });
+});
+
+function deleteInvoiceItem(itemId) {
+    if (!invoiceEditId) return;
+    invoiceEditRequest(
+        `/api/invoices/${encodeURIComponent(invoiceEditId)}/items/${encodeURIComponent(itemId)}`, 'DELETE')
+        .then(() => reloadInvoiceEdit())
+        .then(() => loadInvoices())
+        .catch(error => SES.toast.error(error.message));
+}
+
+function createReturnInvoice(invoiceId, invoiceNo) {
+    Swal.fire({
+        title: SES.i18n.t('common.title.confirm'),
+        text: SES.i18n.t('invoice.confirm.return', '請求書 {invoiceNo} の返還請求書を発行しますか？元の請求書は変更されません。')
+            .replace('{invoiceNo}', invoiceNo),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('invoice.btn.return', '返還請求書'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        invoiceEditRequest(`/api/invoices/${encodeURIComponent(invoiceId)}/return`, 'POST', {})
+            .then(data => {
+                SES.toast.success(SES.i18n.t('invoice.alert.returnSuccess', '返還請求書を発行しました。')
+                    + (data.data && data.data.invoiceNo ? ' ' + data.data.invoiceNo : ''));
+                loadInvoices();
+            })
+            .catch(error => SES.toast.error(error.message));
     });
 }

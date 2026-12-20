@@ -170,6 +170,17 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
         return text.length() <= FREEE_DETAIL_DESCRIPTION_MAX ? text : text.substring(0, FREEE_DETAIL_DESCRIPTION_MAX);
     }
 
+    /**
+     * 返還請求書（invoice_type=RETURN）・負額請求書は freee へ売上として連携しない（#824）。
+     * 負額の売上取引を作ると freee 側の売上・消費税が二重に減るため、元の取引の取消・修正は
+     * freee 側の操作（取消ジョブ／手修正）に寄せる。送付（メール）自体は止めない。
+     */
+    static boolean isReturnOrNegative(Invoice invoice) {
+        return invoice != null && ("RETURN".equals(invoice.getInvoiceType())
+                || (invoice.getTotal() != null && invoice.getTotal().signum() < 0)
+                || (invoice.getSubtotal() != null && invoice.getSubtotal().signum() < 0));
+    }
+
     private static String customerCode(Invoice invoice) {
         return "CUST-" + invoice.getCustomerId();
     }
@@ -185,6 +196,9 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
         // ステータス適格性ガード (送付済 / 入金済 / 一部入金 のみ許可) (P1-07)
         if (!SENDABLE_STATUSES.contains(invoice.getStatus())) {
             throw BusinessException.of(400, "error.accounting.invoiceNotSendable");
+        }
+        if (isReturnOrNegative(invoice)) {
+            throw BusinessException.of(400, "error.accounting.returnInvoiceNotSyncable");
         }
 
         // freeeの管理番号（ref_number）は20文字以内。請求書番号をそのまま使うため送信前に拒否する
@@ -249,8 +263,13 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
                 .map(required -> mappingService.inspect(connectionId, required[0], required[1]))
                 .toList();
         // 送信ガードと同じ状態判定をプレビューでも行い、未送付等は理由付きで送信不可にする（#647）。
-        List<String> blockers = invoice.getStatus() != null && SENDABLE_STATUSES.contains(invoice.getStatus())
-                ? List.of() : List.of("error.accounting.invoiceNotSendable");
+        List<String> blockers = new java.util.ArrayList<>();
+        if (invoice.getStatus() == null || !SENDABLE_STATUSES.contains(invoice.getStatus())) {
+            blockers.add("error.accounting.invoiceNotSendable");
+        }
+        if (isReturnOrNegative(invoice)) {
+            blockers.add("error.accounting.returnInvoiceNotSyncable");
+        }
         return AccountingSendPreviewDto.of("SALES", buildSyncCanonical(invoice, connectionId), checks,
                 conn != null && "CONNECTED".equals(conn.getStatus()),
                 legalEntityResolver.check(conn, legalEntityResolver.ofInvoice(invoice)), blockers);
@@ -371,6 +390,13 @@ public class SalesInvoiceIntegrationServiceImpl implements SalesInvoiceIntegrati
         AccountingTenantContextHolder.runWithTenant(job.getTenantId(), timezoneResolver.resolve(job.getTenantId()), () -> {
             try {
                 CanonicalSalesInvoice canonical = objectMapper.readValue(job.getPayloadSnapshot(), CanonicalSalesInvoice.class);
+                // 返還請求書・負額の売上取引は作らない（#824。trigger側ガードの迂回・旧ジョブ対策）。
+                if ((canonical.getTotal() != null && canonical.getTotal().signum() < 0)
+                        || (canonical.getSubtotal() != null && canonical.getSubtotal().signum() < 0)) {
+                    jobService.markFailed(jobId, "RETURN_INVOICE_NOT_SYNCABLE",
+                            "返還請求書（負額）はfreeeへ売上として連携できません");
+                    return;
+                }
 
                 AccountingProvider provider = providerFactory.getProvider(conn);
                 // 再試行（試行2回目以降）は前回の試行で作成済みの取引を確認してからPOSTする（再POSTで二重に作らない）

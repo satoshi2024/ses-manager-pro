@@ -34,6 +34,8 @@ public class QuotationServiceImplTest {
     private ProjectMapper projectMapper;
     @Mock
     private com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
+    @Mock
+    private com.ses.service.IssuerProfileService issuerProfileService;
 
     @InjectMocks
     private QuotationServiceImpl quotationService;
@@ -146,6 +148,29 @@ public class QuotationServiceImplTest {
         when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
         quotationService.changeStatus(1L, "提出済");
         verify(quotationMapper).updateById(any(Quotation.class));
+    }
+
+    @Test
+    void changeStatus_提出時点で発行者snapshotを凍結する() {
+        Quotation q = new Quotation();
+        q.setId(1L);
+        q.setCustomerId(1L);
+        q.setStatus("下書き");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(q);
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+        Customer customer = new Customer();
+        customer.setId(1L);
+        customer.setLegalEntityId(7L);
+        when(customerMapper.selectById(1L)).thenReturn(customer);
+        com.ses.dto.form.IssuerSnapshot issuer = new com.ses.dto.form.IssuerSnapshot(
+                7L, "株式会社自社", null, null, null, null, null, null, null, "T1",
+                null, null, null, null, null, null, null, null, null, null);
+        when(issuerProfileService.resolve(7L, "QUOTATION")).thenReturn(issuer);
+        when(issuerProfileService.toJson(issuer)).thenReturn("{\"issuer\":true}");
+
+        quotationService.changeStatus(1L, "提出済");
+
+        assertEquals("{\"issuer\":true}", q.getIssuerSnapshotJson());
     }
 
     @Test

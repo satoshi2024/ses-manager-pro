@@ -227,7 +227,21 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             w.id AS workRecordId,
             w.billing_amount AS billingAmount,
             e.full_name AS engineerName,
-            p.project_name AS projectName
+            p.project_name AS projectName,
+            COALESCE((SELECT ph.selling_price FROM t_contract_price_history ph
+                      WHERE ph.contract_id = c.id AND ph.apply_from_month <= #{billingMonth}
+                      ORDER BY ph.apply_from_month DESC, ph.id DESC LIMIT 1),
+                     c.selling_price) AS sellingPrice,
+            c.settlement_hours_min AS settlementHoursMin,
+            c.settlement_hours_max AS settlementHoursMax,
+            c.start_date AS contractStartDate,
+            c.end_date AS contractEndDate,
+            e.initial_name AS engineerInitialName,
+            w.actual_hours AS actualHours,
+            w.over_hours AS overHours,
+            w.under_hours AS underHours,
+            w.over_unit_price AS overUnitPrice,
+            w.under_unit_price AS underUnitPrice
         FROM t_work_record w
         INNER JOIN t_contract c ON w.contract_id = c.id
         INNER JOIN t_engineer e ON c.engineer_id = e.id
@@ -244,7 +258,9 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
           )
+        ORDER BY w.id
     """)
     List<UnbilledWorkRecordDto> selectUnbilledWorkRecords(@Param("customerId") Long customerId, @Param("billingMonth") String billingMonth);
 
@@ -274,7 +290,21 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             w.id AS workRecordId,
             w.billing_amount AS billingAmount,
             e.full_name AS engineerName,
-            p.project_name AS projectName
+            p.project_name AS projectName,
+            COALESCE((SELECT ph.selling_price FROM t_contract_price_history ph
+                      WHERE ph.contract_id = c.id AND ph.apply_from_month &lt;= #{billingMonth}
+                      ORDER BY ph.apply_from_month DESC, ph.id DESC LIMIT 1),
+                     c.selling_price) AS sellingPrice,
+            c.settlement_hours_min AS settlementHoursMin,
+            c.settlement_hours_max AS settlementHoursMax,
+            c.start_date AS contractStartDate,
+            c.end_date AS contractEndDate,
+            e.initial_name AS engineerInitialName,
+            w.actual_hours AS actualHours,
+            w.over_hours AS overHours,
+            w.under_hours AS underHours,
+            w.over_unit_price AS overUnitPrice,
+            w.under_unit_price AS underUnitPrice
         FROM t_work_record w
         INNER JOIN t_contract c ON w.contract_id = c.id
         INNER JOIN t_engineer e ON c.engineer_id = e.id
@@ -296,6 +326,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
           )
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
@@ -310,6 +341,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             </if>
             <if test="(organizationIds == null or organizationIds.size() == 0) and (directUserIds == null or directUserIds.size() == 0)">1 = 0</if>
           )
+        ORDER BY w.id
         </script>
         """)
     List<UnbilledWorkRecordDto> selectUnbilledWorkRecordsScoped(
@@ -337,6 +369,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
           )
     """)
     long countConfirmedUnbilledWorkRecords(@Param("customerId") Long customerId,
@@ -363,6 +396,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
           )
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
@@ -447,6 +481,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
           )
           <if test="contractIds != null">
             <choose>

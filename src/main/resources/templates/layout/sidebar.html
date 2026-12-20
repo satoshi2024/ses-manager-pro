@@ -425,6 +425,13 @@
                         <span th:text="#{menu.system.config}">システム設定</span>
                     </a>
                 </li>
+                <!-- 発行法人プロフィール（#823。システム設定配下・管理者のみ） -->
+                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('system-config')}">
+                    <a th:href="@{/system-config/issuer-profile}" class="nav-link px-3 py-2 rounded-md ps-4" th:classappend="${currentUri == '/system-config/issuer-profile' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                        <i class="bi bi-building me-2"></i>
+                        <span th:text="#{menu.issuerProfile}">発行法人プロフィール</span>
+                    </a>
+                </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('file-quarantine')}">
                     <a th:href="@{/file-quarantine}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/file-quarantine' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-file-earmark-lock me-2"></i>

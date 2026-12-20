@@ -34,6 +34,7 @@ public class InvoiceDeliveryApiController {
 
     private final InvoiceDeliveryDispatcher deliveryDispatcher;
     private final DataScopeService dataScopeService;
+    private final com.ses.service.InvoiceService invoiceService;
 
     @GetMapping("/preview/{invoiceId}")
     public ApiResult<Map<String, Object>> previewDelivery(@PathVariable Long invoiceId) {
@@ -47,6 +48,8 @@ public class InvoiceDeliveryApiController {
             result.put("invoiceId", invoice.getId());
             result.put("deliveryPreference", customer.getDeliveryPreference());
             result.put("canSend", true);
+            // 登録番号未設定の警告（#824）。適格請求書にならない旨を出すが送付は止めない。
+            result.put("warnings", invoiceService.deliveryWarnings(invoiceId));
             return ApiResult.success(result);
         } catch (BusinessException e) {
             throw e;

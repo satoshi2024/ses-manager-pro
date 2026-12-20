@@ -147,6 +147,36 @@
                                 </select>
                             </div>
                         </div>
+                        <!-- 支払サイト・既定件名・振込先上書き（#824。空欄は全体ルール／発行法人の既定口座） -->
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{customer.paymentClosingDay}">支払サイト締め日</label>
+                                <input type="number" id="cust-paymentClosingDay" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="99">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{customer.paymentMonthOffset}">支払サイト支払月</label>
+                                <input type="number" id="cust-paymentMonthOffset" class="form-control form-control-dark bg-secondary text-white border-dark" min="0" max="12">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{customer.paymentDay}">支払サイト支払日</label>
+                                <input type="number" id="cust-paymentDay" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="99">
+                            </div>
+                            <div class="col-12"><div class="form-text text-muted" th:text="#{customer.paymentTermsHint}">締め日・支払日は1〜31、月末は99</div></div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" th:text="#{customer.defaultSubject}">請求書の既定件名</label>
+                            <input type="text" id="cust-defaultSubject" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" th:text="#{customer.bankOverride}">振込先上書き</label>
+                            <div class="row g-2">
+                                <div class="col-md-6"><input type="text" id="cust-bankNameOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.bankNameOverride}"></div>
+                                <div class="col-md-6"><input type="text" id="cust-branchNameOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.branchNameOverride}"></div>
+                                <div class="col-md-4"><input type="text" id="cust-accountTypeOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="20" th:placeholder="#{customer.accountTypeOverride}"></div>
+                                <div class="col-md-4"><input type="text" id="cust-accountNumberOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="20" th:placeholder="#{customer.accountNumberOverride}"></div>
+                                <div class="col-md-4"><input type="text" id="cust-accountHolderKanaOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.accountHolderKanaOverride}"></div>
+                            </div>
+                        </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{customer.contactPerson}">担当者名</label>
                             <input type="text" id="cust-contactPerson" class="form-control form-control-dark bg-secondary text-white border-dark" readonly>

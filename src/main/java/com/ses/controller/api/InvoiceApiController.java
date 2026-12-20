@@ -129,6 +129,40 @@ public class InvoiceApiController {
                 .body(bytes);
     }
 
+    // ===== #824 手入力行・件名／備考・返還請求書 =====
+
+    /** 手入力行（立替・調整）の追加。未送付・無入金のみ（service側で判定）。 */
+    @PostMapping("/{id}/items")
+    public ApiResult<?> addItem(@PathVariable Long id,
+                                @RequestBody com.ses.dto.invoice.InvoiceItemCreateRequest request) {
+        assertInvoiceVisible(id);
+        return ApiResult.success(invoiceService.addManualItem(id, request));
+    }
+
+    @DeleteMapping("/{id}/items/{itemId}")
+    public ApiResult<?> deleteItem(@PathVariable Long id, @PathVariable Long itemId) {
+        assertInvoiceVisible(id);
+        invoiceService.deleteManualItem(id, itemId);
+        return ApiResult.success(null);
+    }
+
+    /** 件名・備考の更新。未送付・無入金のみ。 */
+    @PutMapping("/{id}/subject")
+    public ApiResult<?> updateSubject(@PathVariable Long id,
+                                      @RequestBody com.ses.dto.invoice.InvoiceSubjectUpdateRequest request) {
+        assertInvoiceVisible(id);
+        return ApiResult.success(invoiceService.updateSubject(id, request));
+    }
+
+    /** 返還請求書の発行（送付済以降の原請求書に対して別番号で発行）。 */
+    @PostMapping("/{id}/return")
+    public ApiResult<?> createReturn(@PathVariable Long id,
+                                     @RequestBody(required = false)
+                                     com.ses.dto.invoice.InvoiceReturnRequest request) {
+        assertInvoiceVisible(id);
+        return ApiResult.success(invoiceService.createReturnInvoice(id, request));
+    }
+
     @PutMapping("/{id}/status")
     public ApiResult<?> changeStatus(@PathVariable Long id, @RequestBody InvoiceStatusUpdateRequest request) {
         assertInvoiceVisible(id);

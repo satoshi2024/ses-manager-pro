@@ -78,6 +78,39 @@ class SalesInvoiceDetailAllocationTest {
                 .hasMessage("error.accounting.taxRateUnsupported");
     }
 
+    @Test
+    void 返還請求書と負額請求書はfreee売上連携の対象にしない() {
+        Invoice returned = invoice("-950000", "-95000", "-1045000", "0.10");
+        returned.setInvoiceType("RETURN");
+        returned.setStatus("送付済");
+        assertThat(SalesInvoiceIntegrationServiceImpl.isReturnOrNegative(returned)).isTrue();
+
+        // invoice_type が無くても負額なら連携しない（旧データ・手修正対策）。
+        Invoice negative = invoice("-1000", "-100", "-1100", "0.10");
+        assertThat(SalesInvoiceIntegrationServiceImpl.isReturnOrNegative(negative)).isTrue();
+
+        Invoice normal = invoice("950000", "95000", "1045000", "0.10");
+        normal.setInvoiceType("NORMAL");
+        assertThat(SalesInvoiceIntegrationServiceImpl.isReturnOrNegative(normal)).isFalse();
+    }
+
+    @Test
+    void triggerSalesSync_返還請求書は送信ジョブを作らず拒否する() {
+        Invoice returned = invoice("-950000", "-95000", "-1045000", "0.10");
+        returned.setInvoiceType("RETURN");
+        returned.setStatus("送付済");
+        com.ses.service.InvoiceService invoiceService =
+                org.mockito.Mockito.mock(com.ses.service.InvoiceService.class);
+        org.mockito.Mockito.when(invoiceService.getById(1L)).thenReturn(returned);
+        SalesInvoiceIntegrationServiceImpl service = new SalesInvoiceIntegrationServiceImpl(
+                invoiceService, null, null, null, null, null, null, null, null,
+                new com.fasterxml.jackson.databind.ObjectMapper(), null, null, null, null, null);
+
+        assertThatThrownBy(() -> service.triggerSalesSync(1L, 1L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessage("error.accounting.returnInvoiceNotSyncable");
+    }
+
     private static void assertSingle(List<CanonicalSalesInvoice.Detail> details, String total) {
         assertThat(details).hasSize(1);
         assertThat(details.get(0).getAmount()).isEqualByComparingTo(total);

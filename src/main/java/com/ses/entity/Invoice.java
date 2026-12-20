@@ -56,4 +56,33 @@ public class Invoice {
     
     @TableLogic
     private Integer deletedFlag;
+
+    /** 件名（#824。既定は「{対象月}分 {顧客の既定件名 or 業務委託料}」。未送付の間だけ編集可） */
+    private String subject;
+    /** NORMAL/RETURN（返還請求書。#824） */
+    private String invoiceType;
+    /** 返還請求書の元請求書ID（NORMALはNULL） */
+    private Long originalInvoiceId;
+    /** 発行時点の発行者snapshot（IssuerSnapshot JSON。#823。再発行でも当時の値を使う） */
+    private String issuerSnapshotJson;
+    /** 発行時点の請求先担当者snapshot（AddresseeSnapshot JSON。#824） */
+    private String billingContactSnapshotJson;
+    /** 発行時点の振込先snapshot（顧客上書き適用後のIssuerSnapshot JSON。#824） */
+    private String bankAccountSnapshotJson;
+    /** 消費税端数処理（DOWN/HALF_UP/UP。生成時点の billing.tax-rounding-mode。#824） */
+    private String taxRoundingMode;
+    /** 10%対象 税抜合計（円）。既存請求書はNULL=旧形表示で再計算しない */
+    @TableField("taxable_10")
+    private BigDecimal taxable10;
+    /** 10%対象 消費税額（円。税率ごとに1回だけ端数処理） */
+    @TableField("tax_10")
+    private BigDecimal tax10;
+    /** 8%（軽減）対象 税抜合計（円） */
+    @TableField("taxable_8")
+    private BigDecimal taxable8;
+    /** 8%（軽減）対象 消費税額（円） */
+    @TableField("tax_8")
+    private BigDecimal tax8;
+    /** 対象外（不課税・非課税）合計（円） */
+    private BigDecimal exemptAmount;
 }

@@ -2,7 +2,13 @@ package com.ses.dto.invoice;
 
 import lombok.Data;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
+/**
+ * 未請求の確定実績1件。請求書の基本／超過／控除明細（#824）を作るため、
+ * 契約単価・精算幅・契約期間・要員イニシャル・実績時間・精算内訳も運ぶ。
+ * 全顧客版クエリ（月次締め）は従来列だけを埋め、追加列は null のままになる。
+ */
 @Data
 public class UnbilledWorkRecordDto {
     private Long workRecordId;
@@ -12,4 +18,20 @@ public class UnbilledWorkRecordDto {
     /** 全顧客版クエリ(月次締め)のみ設定。顧客単位クエリでは null。 */
     private Long customerId;
     private String customerName;
+
+    // ===== #824 請求明細の内訳 =====
+    /** 対象月に有効な月額単価（単価改定履歴があれば履歴単価）。基本行の単価になる。 */
+    private BigDecimal sellingPrice;
+    private BigDecimal settlementHoursMin;
+    private BigDecimal settlementHoursMax;
+    private LocalDate contractStartDate;
+    private LocalDate contractEndDate;
+    /** 客先提出物の要員名はイニシャル（見積書と統一）。 */
+    private String engineerInitialName;
+    private BigDecimal actualHours;
+    /** 実績保存時に落庫した精算内訳。旧実績は null で、その場合は実績時間と精算幅から導く。 */
+    private BigDecimal overHours;
+    private BigDecimal underHours;
+    private BigDecimal overUnitPrice;
+    private BigDecimal underUnitPrice;
 }
