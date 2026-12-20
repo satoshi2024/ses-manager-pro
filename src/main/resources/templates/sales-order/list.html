@@ -114,6 +114,32 @@
                             <label for="soPaymentTerms" class="form-label" th:text="#{salesOrder.modal.paymentTerms}">支払条件</label>
                             <input id="soPaymentTerms" type="text" class="form-control" name="paymentTerms">
                         </div>
+                        <div class="col-md-3">
+                            <label for="soCustomerPoDate" class="form-label" th:text="#{salesOrder.modal.customerPoDate}">顧客注文書日</label>
+                            <input id="soCustomerPoDate" type="date" class="form-control" name="customerPoDate">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="soAcknowledgedDate" class="form-label" th:text="#{salesOrder.modal.acknowledgedDate}">請書日</label>
+                            <input id="soAcknowledgedDate" type="date" class="form-control" name="acknowledgedDate">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="soWorkLocation" class="form-label" th:text="#{salesOrder.modal.workLocation}">作業場所</label>
+                            <input id="soWorkLocation" type="text" class="form-control" name="workLocation" maxlength="200">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="soContractType" class="form-label" th:text="#{salesOrder.modal.contractType}">契約形態</label>
+                            <input id="soContractType" type="text" class="form-control" name="contractType" maxlength="50">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="soSettlementUnitMinutes" class="form-label" th:text="#{salesOrder.modal.settlementUnitMinutes}">精算単位（分）</label>
+                            <input id="soSettlementUnitMinutes" type="number" class="form-control" name="settlementUnitMinutes" min="1" max="1440">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="soSettlementMethod" class="form-label" th:text="#{salesOrder.modal.settlementMethod}">精算方式</label>
+                            <select id="soSettlementMethod" class="form-select" name="settlementMethod">
+                                <option value="上下割" th:text="#{salesOrder.settlementMethod.upDown}">上下割</option>
+                            </select>
+                        </div>
                         <div class="col-12 mt-2">
                             <div class="d-flex justify-content-between align-items-center mb-1">
                                 <label class="form-label mb-0" th:text="#{salesOrder.modal.lines}">注文明細</label>
@@ -128,6 +154,9 @@
                                             <th th:text="#{salesOrder.modal.line.unitPrice}">単価(円/月)</th>
                                             <th th:text="#{salesOrder.modal.line.settlementMin}">精算下限</th>
                                             <th th:text="#{salesOrder.modal.line.settlementMax}">精算上限</th>
+                                            <th th:text="#{salesOrder.modal.line.workDescription}">作業内容</th>
+                                            <th th:text="#{salesOrder.modal.line.periodFrom}">期間開始</th>
+                                            <th th:text="#{salesOrder.modal.line.periodTo}">期間終了</th>
                                             <th th:text="#{salesOrder.modal.line.remarks}">備考</th>
                                             <th></th>
                                         </tr>

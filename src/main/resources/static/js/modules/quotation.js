@@ -21,6 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.getElementById('btnNewQuotation').addEventListener('click', () => openQuotationModal());
     document.getElementById('btnSaveQuotation').addEventListener('click', saveQuotation);
+    document.getElementById('btnAddQuotationLine').addEventListener('click', () => addQuotationLineRow());
 
     // 提案カンバンからのプリセット（?fromProposal=ID）
     const params = new URLSearchParams(location.search);
@@ -35,14 +36,16 @@ document.addEventListener('DOMContentLoaded', () => {
         openQuotationModalById(openId);
     }
 
-    // 顧客選択時に案件リストを絞り込み
+    // 顧客選択時に案件リストと宛名担当者を絞り込み
     document.getElementById('quotationForm').customerId.addEventListener('change', function() {
         const customerId = this.value;
-        const projectSelect = document.getElementById('quotationForm').projectId;
+        const form = document.getElementById('quotationForm');
         if (customerId) {
-            loadSelect(`/api/projects/options?customerId=${customerId}`, projectSelect, 'id', r => r.name);
+            loadSelect(`/api/projects/options?customerId=${customerId}`, form.projectId, 'id', r => r.name);
+            loadContactSelect(customerId, form.contactId);
         } else {
-            projectSelect.innerHTML = '<option value=""></option>';
+            form.projectId.innerHTML = '<option value=""></option>';
+            form.contactId.innerHTML = '<option value=""></option>';
         }
     });
 });
@@ -62,19 +65,103 @@ function loadSelect(url, sel, valueField, labelFn, selected) {
     });
 }
 
+function loadContactSelect(customerId, sel, selected) {
+    if (!customerId) {
+        sel.innerHTML = '<option value=""></option>';
+        return Promise.resolve();
+    }
+    return loadSelect(`/api/customers/${customerId}/contacts`, sel, 'id',
+        r => (r.department ? r.department + ' ' : '') + (r.name || ''), selected);
+}
+
 function loadSelects(q) {
     q = q || {};
     const form = document.getElementById('quotationForm');
-    
-    const projectPromise = q.customerId 
+
+    const projectPromise = q.customerId
         ? loadSelect(`/api/projects/options?customerId=${q.customerId}`, form.projectId, 'id', r => r.name, q.projectId)
         : Promise.resolve(form.projectId.innerHTML = '<option value=""></option>');
 
     return Promise.all([
         loadSelect('/api/customers/options', form.customerId, 'id', r => r.name, q.customerId),
         projectPromise,
-        loadSelect('/api/engineers/options', form.engineerId, 'id', r => r.name, q.engineerId)
+        loadSelect('/api/engineers/options', form.engineerId, 'id', r => r.name, q.engineerId),
+        loadContactSelect(q.customerId, form.contactId, q.contactId),
+        loadSelect('/api/engineers/sales-user-options', form.salesUserId, 'id', r => r.realName, q.salesUserId)
     ]);
+}
+
+// ===== #825 明細行編集 =====
+
+function addQuotationLineRow(line) {
+    line = line || {};
+    const tbody = document.getElementById('quotationLinesBody');
+    const tr = document.createElement('tr');
+    tr.className = 'quotation-line-row';
+    tr.innerHTML = `
+        <td><select class="form-select form-select-sm" name="lineEngineerId"></select></td>
+        <td><input type="text" class="form-control form-control-sm" name="lineWorkDescription" maxlength="500"></td>
+        <td><input type="text" class="form-control form-control-sm" name="lineSkillSummary" maxlength="500"></td>
+        <td><input type="number" class="form-control form-control-sm" name="lineUnitPrice" required min="0"></td>
+        <td><input type="number" step="0.1" min="0" class="form-control form-control-sm" name="lineSettlementMin"></td>
+        <td><input type="number" step="0.1" min="0" class="form-control form-control-sm" name="lineSettlementMax"></td>
+        <td class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-danger quotation-line-remove">${SES.escapeHtml(SES.i18n.t('quotation.btn.removeLine', '削除'))}</button></td>`;
+    tr.querySelector('[name="lineWorkDescription"]').value = line.workDescription || '';
+    tr.querySelector('[name="lineSkillSummary"]').value = line.skillSummary || '';
+    tr.querySelector('[name="lineUnitPrice"]').value = line.unitPrice != null ? line.unitPrice : '';
+    tr.querySelector('[name="lineSettlementMin"]').value = line.settlementMin != null ? line.settlementMin : '';
+    tr.querySelector('[name="lineSettlementMax"]').value = line.settlementMax != null ? line.settlementMax : '';
+    tr.querySelector('.quotation-line-remove').addEventListener('click', () => {
+        // 明細は1件以上必須（サーバー側でも検証する）。
+        if (tbody.querySelectorAll('.quotation-line-row').length <= 1) return;
+        tr.remove();
+    });
+    tbody.appendChild(tr);
+    loadSelect('/api/engineers/options', tr.querySelector('[name="lineEngineerId"]'),
+        'id', r => r.name, line.engineerId);
+    return tr;
+}
+
+function renderQuotationLines(q) {
+    const tbody = document.getElementById('quotationLinesBody');
+    tbody.innerHTML = '';
+    let lines = q && Array.isArray(q.lines) && q.lines.length > 0 ? q.lines : null;
+    if (!lines) {
+        // 明細が無い見積（新規・旧データ・提案プリセット）は親項目から1行を作る。
+        lines = [{
+            engineerId: q ? q.engineerId : null,
+            workDescription: q ? (q.title || '') : '',
+            unitPrice: q ? q.unitPrice : null,
+            settlementMin: q ? q.settlementHoursMin : null,
+            settlementMax: q ? q.settlementHoursMax : null
+        }];
+    }
+    lines.forEach(line => addQuotationLineRow(line));
+}
+
+function collectQuotationLines() {
+    return Array.from(document.querySelectorAll('#quotationLinesBody .quotation-line-row')).map(tr => ({
+        engineerId: tr.querySelector('[name="lineEngineerId"]').value || null,
+        workDescription: tr.querySelector('[name="lineWorkDescription"]').value || null,
+        skillSummary: tr.querySelector('[name="lineSkillSummary"]').value || null,
+        unitPrice: tr.querySelector('[name="lineUnitPrice"]').value
+            ? Number(tr.querySelector('[name="lineUnitPrice"]').value) : null,
+        settlementMin: tr.querySelector('[name="lineSettlementMin"]').value
+            ? Number(tr.querySelector('[name="lineSettlementMin"]').value) : null,
+        settlementMax: tr.querySelector('[name="lineSettlementMax"]').value
+            ? Number(tr.querySelector('[name="lineSettlementMax"]').value) : null
+    }));
+}
+
+// 親の要員・単価・精算は明細1行目の写し。必須検証を通すため保存前に同期する。
+function syncQuotationParentFromFirstLine() {
+    const form = document.getElementById('quotationForm');
+    const lines = collectQuotationLines();
+    if (lines.length === 0) return;
+    form.engineerId.value = lines[0].engineerId || '';
+    form.unitPrice.value = lines[0].unitPrice != null ? lines[0].unitPrice : '';
+    form.settlementHoursMin.value = lines[0].settlementMin != null ? lines[0].settlementMin : '';
+    form.settlementHoursMax.value = lines[0].settlementMax != null ? lines[0].settlementMax : '';
 }
 
 function quotationStatusBadge(status, expiredBadge) {
@@ -187,7 +274,7 @@ function loadQuotations(page = 1) {
                     <td class="text-nowrap font-monospace">${SES.escapeHtml(q.quotationNo)}</td>
                     <td>${SES.escapeHtml(q.customerName || q.customerId || '')}</td>
                     <td>${SES.escapeHtml(q.title)}</td>
-                    <td class="text-end text-nowrap">￥${Number(q.unitPrice).toLocaleString()}</td>
+                    <td class="text-end text-nowrap">￥${Number(q.monthlyTotalExclTax != null ? q.monthlyTotalExclTax : q.unitPrice).toLocaleString()}</td>
                     <td class="text-nowrap">${quotationStatusBadge(q.status, expiredBadge)}${pendingBadge}</td>
                     <td class="text-nowrap">${SES.escapeHtml(q.validUntil || '-')}</td>
                     <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${actions}</div></td>`;
@@ -231,7 +318,19 @@ function openQuotationModal(q) {
             form.settlementHoursMax.value = q.settlementHoursMax || '';
             form.validUntil.value = q.validUntil || '';
             form.remarks.value = q.remarks || '';
+            form.contractType.value = q.contractType || '';
+            form.workPeriodFrom.value = q.workPeriodFrom || '';
+            form.workPeriodTo.value = q.workPeriodTo || '';
+            form.renewalNote.value = q.renewalNote || '';
+            form.workLocation.value = q.workLocation || '';
+            form.remoteNote.value = q.remoteNote || '';
+            form.paymentTerms.value = q.paymentTerms || '';
+            form.settlementUnitMinutes.value = q.settlementUnitMinutes != null ? q.settlementUnitMinutes : '';
+            form.settlementMethod.value = q.settlementMethod || '上下割';
+            form.showAgeGender.checked = q.showAgeGender === 1 || q.showAgeGender === true;
+            form.showPeriodTotal.checked = q.showPeriodTotal === 1 || q.showPeriodTotal === true;
         }
+        renderQuotationLines(q);
 
         const isTerminal = q && (q.status === '受注' || q.status === '失注');
         // 承認待ち中は閲覧のみ（備考追記もversionを進めるため出さない / #325）。
@@ -243,12 +342,17 @@ function openQuotationModal(q) {
 
         Array.from(form.elements).forEach(el => {
             if (el.tagName !== 'BUTTON' && el.id !== 'additionalRemarks') {
-                if (el.tagName === 'SELECT') {
+                if (el.tagName === 'SELECT' || el.type === 'checkbox') {
                     el.disabled = isReadOnly;
                 } else {
                     el.readOnly = isReadOnly;
                 }
             }
+        });
+        // 明細の追加・削除も閲覧専用時は出さない。
+        document.getElementById('btnAddQuotationLine').style.display = isReadOnly ? 'none' : '';
+        document.querySelectorAll('.quotation-line-remove').forEach(btn => {
+            btn.style.display = isReadOnly ? 'none' : '';
         });
 
         if (isReadOnly) {
@@ -289,24 +393,44 @@ function openQuotationModal(q) {
 
 function collectForm() {
     const form = document.getElementById('quotationForm');
+    const lines = collectQuotationLines();
     return {
         id: form.id.value || null,
         proposalId: form.proposalId.value || null,
         customerId: form.customerId.value || null,
         projectId: form.projectId.value || null,
-        engineerId: form.engineerId.value || null,
+        engineerId: lines.length > 0 ? lines[0].engineerId : (form.engineerId.value || null),
         title: form.title.value,
-        unitPrice: form.unitPrice.value ? Number(form.unitPrice.value) : null,
-        settlementHoursMin: form.settlementHoursMin.value ? Number(form.settlementHoursMin.value) : null,
-        settlementHoursMax: form.settlementHoursMax.value ? Number(form.settlementHoursMax.value) : null,
+        unitPrice: lines.length > 0 ? lines[0].unitPrice
+            : (form.unitPrice.value ? Number(form.unitPrice.value) : null),
+        settlementHoursMin: lines.length > 0 ? lines[0].settlementMin
+            : (form.settlementHoursMin.value ? Number(form.settlementHoursMin.value) : null),
+        settlementHoursMax: lines.length > 0 ? lines[0].settlementMax
+            : (form.settlementHoursMax.value ? Number(form.settlementHoursMax.value) : null),
         validUntil: form.validUntil.value || null,
-        remarks: form.remarks.value || null
+        remarks: form.remarks.value || null,
+        contactId: form.contactId.value || null,
+        contractType: form.contractType.value || null,
+        workPeriodFrom: form.workPeriodFrom.value || null,
+        workPeriodTo: form.workPeriodTo.value || null,
+        renewalNote: form.renewalNote.value || null,
+        workLocation: form.workLocation.value || null,
+        remoteNote: form.remoteNote.value || null,
+        paymentTerms: form.paymentTerms.value || null,
+        settlementUnitMinutes: form.settlementUnitMinutes.value
+            ? Number(form.settlementUnitMinutes.value) : null,
+        settlementMethod: form.settlementMethod.value || '上下割',
+        showAgeGender: form.showAgeGender.checked ? 1 : 0,
+        showPeriodTotal: form.showPeriodTotal.checked ? 1 : 0,
+        salesUserId: form.salesUserId.value || null,
+        lines: lines
     };
 }
 
 function saveQuotation() {
     // 必須未入力・負数などは送信前にブラウザ標準UIで項目を特定して知らせる（#185）。
     const form = document.getElementById('quotationForm');
+    syncQuotationParentFromFirstLine();
     if (!form.checkValidity()) {
         form.reportValidity();
         return;

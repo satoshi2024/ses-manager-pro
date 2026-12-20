@@ -36,6 +36,14 @@ public class QuotationServiceImplTest {
     private com.ses.mapper.ApprovalRequestMapper approvalRequestMapper;
     @Mock
     private com.ses.service.IssuerProfileService issuerProfileService;
+    @Mock
+    private com.ses.mapper.EngineerMapper engineerMapper;
+    @Mock
+    private com.ses.mapper.QuotationLineMapper quotationLineMapper;
+    @Mock
+    private com.ses.mapper.CustomerContactMapper customerContactMapper;
+    @Mock
+    private com.ses.mapper.SysUserMapper sysUserMapper;
 
     @InjectMocks
     private QuotationServiceImpl quotationService;
@@ -338,6 +346,7 @@ public class QuotationServiceImplTest {
         com.ses.entity.Project project = new com.ses.entity.Project();
         project.setCustomerId(1L);
         when(projectMapper.selectById(59L)).thenReturn(project);
+        when(engineerMapper.selectById(4L)).thenReturn(new com.ses.entity.Engineer());
         when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
 
         Quotation edit = valid();
@@ -459,5 +468,247 @@ public class QuotationServiceImplTest {
         org.mockito.ArgumentCaptor<Quotation> cap = org.mockito.ArgumentCaptor.forClass(Quotation.class);
         verify(quotationMapper).updateById(cap.capture());
         assertEquals(7, cap.getValue().getVersion());
+    }
+
+    // ===== #825 明細・取引条件 =====
+
+    private com.ses.entity.QuotationLine line(Long engineerId, String unitPrice,
+                                              String min, String max) {
+        com.ses.entity.QuotationLine line = new com.ses.entity.QuotationLine();
+        line.setEngineerId(engineerId);
+        line.setUnitPrice(new BigDecimal(unitPrice));
+        line.setSettlementMin(min == null ? null : new BigDecimal(min));
+        line.setSettlementMax(max == null ? null : new BigDecimal(max));
+        return line;
+    }
+
+    @Test
+    void save_複数明細は親が先頭行の写しで超過控除を自動算出する() {
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        when(engineerMapper.selectById(anyLong())).thenReturn(new com.ses.entity.Engineer());
+        when(quotationMapper.selectMaxQuotationNoIncludingDeleted(anyString())).thenReturn(null);
+        when(quotationMapper.insert(any(Quotation.class))).thenAnswer(inv -> {
+            ((Quotation) inv.getArgument(0)).setId(10L);
+            return 1;
+        });
+        Quotation q = valid();
+        q.setUnitPrice(null);
+        q.setLines(new java.util.ArrayList<>(java.util.List.of(
+                line(2L, "900000", "140", "180"),
+                line(3L, "800000", "140", "180"))));
+
+        quotationService.saveWithBusinessRules(q);
+
+        assertEquals(2L, q.getEngineerId());
+        assertEquals(new BigDecimal("900000"), q.getUnitPrice());
+        assertEquals(new BigDecimal("140"), q.getSettlementHoursMin());
+        // 超過=単価÷上限・控除=単価÷下限（円未満切捨て。SettlementCalculatorと一致）
+        assertEquals(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
+                new BigDecimal("900000"), new BigDecimal("180")), q.getLines().get(0).getOverUnitPrice());
+        assertEquals(new BigDecimal("5000"), q.getLines().get(0).getOverUnitPrice());
+        assertEquals(new BigDecimal("6428"), q.getLines().get(0).getUnderUnitPrice());
+        assertEquals("上下割", q.getSettlementMethod());
+        verify(quotationLineMapper).deletePhysicalByQuotationId(10L);
+        verify(quotationLineMapper, times(2)).insert(any(com.ses.entity.QuotationLine.class));
+    }
+
+    @Test
+    void save_明細未送信の旧クライアントは親項目から1行を作る() {
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        when(quotationMapper.selectMaxQuotationNoIncludingDeleted(anyString())).thenReturn(null);
+        when(quotationMapper.insert(any(Quotation.class))).thenAnswer(inv -> {
+            ((Quotation) inv.getArgument(0)).setId(11L);
+            return 1;
+        });
+        Quotation q = valid();
+        q.setSettlementHoursMin(new BigDecimal("140"));
+        q.setSettlementHoursMax(new BigDecimal("180"));
+
+        quotationService.saveWithBusinessRules(q);
+
+        assertEquals(1, q.getLines().size());
+        assertEquals(new BigDecimal("700000"), q.getLines().get(0).getUnitPrice());
+        assertEquals("金融システム開発", q.getLines().get(0).getWorkDescription());
+        verify(quotationLineMapper, times(1)).insert(any(com.ses.entity.QuotationLine.class));
+    }
+
+    @Test
+    void save_明細0件と精算方式他値と精算単位範囲外と期間逆転は400() {
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+
+        Quotation emptyLines = valid();
+        emptyLines.setLines(new java.util.ArrayList<>());
+        assertTrue(assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(emptyLines))
+                .getMessage().contains("error.quotation.lineRequired"));
+
+        Quotation method = valid();
+        method.setSettlementMethod("中割");
+        BusinessException methodEx = assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(method));
+        assertEquals(400, methodEx.getCode());
+        assertTrue(methodEx.getMessage().contains("error.quotation.settlementMethodInvalid"));
+
+        Quotation unit = valid();
+        unit.setSettlementUnitMinutes(1441);
+        assertTrue(assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(unit))
+                .getMessage().contains("error.quotation.settlementUnitMinutesInvalid"));
+
+        Quotation period = valid();
+        period.setWorkPeriodFrom(LocalDate.of(2027, 4, 1));
+        period.setWorkPeriodTo(LocalDate.of(2027, 3, 31));
+        assertTrue(assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(period))
+                .getMessage().contains("error.quotation.workPeriodInvalid"));
+
+        Quotation linePrice = valid();
+        linePrice.setLines(new java.util.ArrayList<>(java.util.List.of(
+                line(null, "-1", null, null))));
+        assertTrue(assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(linePrice))
+                .getMessage().contains("error.quotation.lineUnitPriceInvalid"));
+    }
+
+    @Test
+    void save_宛名担当者は同一顧客のみ_自社担当と要員は存在必須() {
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+
+        com.ses.entity.CustomerContact other = new com.ses.entity.CustomerContact();
+        other.setCustomerId(999L);
+        when(customerContactMapper.selectById(5L)).thenReturn(other);
+        Quotation contactMismatch = valid();
+        contactMismatch.setContactId(5L);
+        assertTrue(assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(contactMismatch))
+                .getMessage().contains("error.quotation.contactCustomerMismatch"));
+
+        when(sysUserMapper.selectById(6L)).thenReturn(null);
+        Quotation salesMissing = valid();
+        salesMissing.setSalesUserId(6L);
+        assertTrue(assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(salesMissing))
+                .getMessage().contains("error.quotation.salesUserNotFound"));
+
+        when(engineerMapper.selectById(7L)).thenReturn(null);
+        Quotation engineerMissing = valid();
+        engineerMissing.setLines(new java.util.ArrayList<>(java.util.List.of(
+                line(7L, "700000", null, null))));
+        assertTrue(assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(engineerMissing))
+                .getMessage().contains("error.engineer.notFound"));
+    }
+
+    @Test
+    void update_未送信の取引条件は保持し明示nullは消える_明細は差し替える() {
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("下書き");
+        current.setContactId(5L);
+        current.setContractType("準委任契約（SES）");
+        current.setWorkLocation("東京都千代田区");
+        current.setPaymentTerms("月末締め翌月末払い");
+        current.setSettlementUnitMinutes(15);
+        current.setShowAgeGender(1);
+        current.setIssuedDate(LocalDate.of(2026, 12, 20));
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        com.ses.entity.CustomerContact contact = new com.ses.entity.CustomerContact();
+        contact.setCustomerId(1L);
+        when(customerContactMapper.selectById(5L)).thenReturn(contact);
+        when(engineerMapper.selectById(anyLong())).thenReturn(new com.ses.entity.Engineer());
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+
+        Quotation edit = valid();
+        edit.setId(1L);
+        edit.setWorkLocation(null); // 明示クリア
+        edit.setLines(new java.util.ArrayList<>(java.util.List.of(
+                line(2L, "900000", "140", "180"),
+                line(3L, "800000", "140", "180"))));
+        // setter経由の出現記録を、未送信項目が残る形に絞る（DTO経由の部分送信相当）。
+        edit.resetPresentAlwaysFields(java.util.Set.of("workLocation"));
+        quotationService.updateWithBusinessRules(edit);
+
+        org.mockito.ArgumentCaptor<Quotation> cap = org.mockito.ArgumentCaptor.forClass(Quotation.class);
+        verify(quotationMapper).updateById(cap.capture());
+        Quotation saved = cap.getValue();
+        assertEquals(5L, saved.getContactId(), "未送信の宛名担当者は保持");
+        assertEquals("準委任契約（SES）", saved.getContractType());
+        assertNull(saved.getWorkLocation(), "明示nullはNULL保存");
+        assertEquals("月末締め翌月末払い", saved.getPaymentTerms());
+        assertEquals(15, saved.getSettlementUnitMinutes());
+        assertEquals(1, saved.getShowAgeGender());
+        assertEquals(LocalDate.of(2026, 12, 20), saved.getIssuedDate(), "発行日は編集で変わらない");
+        verify(quotationLineMapper).deletePhysicalByQuotationId(1L);
+        verify(quotationLineMapper, times(2)).insert(any(com.ses.entity.QuotationLine.class));
+    }
+
+    @Test
+    void changeStatus_提出済で発行日と宛名snapshotを凍結する() {
+        Quotation q = new Quotation();
+        q.setId(1L);
+        q.setCustomerId(1L);
+        q.setContactId(5L);
+        q.setStatus("下書き");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(q);
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+        Customer customer = new Customer();
+        customer.setId(1L);
+        customer.setCompanyName("株式会社テスト商事");
+        customer.setAddress("東京都千代田区1-1");
+        when(customerMapper.selectById(1L)).thenReturn(customer);
+        com.ses.entity.CustomerContact contact = new com.ses.entity.CustomerContact();
+        contact.setCustomerId(1L);
+        contact.setDepartment("開発部");
+        contact.setName("佐藤花子");
+        when(customerContactMapper.selectById(5L)).thenReturn(contact);
+        when(issuerProfileService.resolve(null, "QUOTATION")).thenReturn(null);
+
+        quotationService.changeStatus(1L, "提出済");
+
+        assertEquals(LocalDate.now(), q.getIssuedDate());
+        assertNotNull(q.getCustomerContactSnapshotJson());
+        assertTrue(q.getCustomerContactSnapshotJson().contains("佐藤花子"),
+                q.getCustomerContactSnapshotJson());
+        assertTrue(q.getCustomerContactSnapshotJson().contains("開発部"));
+    }
+
+    @Test
+    void changeStatus_受注は全明細行の要員が必須() {
+        Quotation q = new Quotation();
+        q.setId(1L);
+        q.setCustomerId(1L);
+        q.setProjectId(9L);
+        q.setEngineerId(2L);
+        q.setStatus("提出済");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(q);
+        com.ses.entity.QuotationLine first = line(2L, "900000", null, null);
+        com.ses.entity.QuotationLine second = line(null, "800000", null, null);
+        when(quotationLineMapper.selectByQuotationId(1L)).thenReturn(java.util.List.of(first, second));
+        when(engineerMapper.selectById(2L)).thenReturn(new com.ses.entity.Engineer());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> quotationService.changeStatus(1L, "受注"));
+        assertEquals(409, ex.getCode());
+        assertTrue(ex.getMessage().contains("error.quotation.engineerRequired"));
+    }
+
+    @Test
+    void approvalSnapshot_金額は明細合計になる() {
+        Quotation q = valid();
+        q.setId(1L);
+        q.setStatus("下書き");
+        q.setUnitPrice(new BigDecimal("900000"));
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(q);
+        when(quotationLineMapper.selectByQuotationId(1L)).thenReturn(java.util.List.of(
+                line(2L, "900000", null, null), line(3L, "800000", null, null)));
+        QuotationApprovalAdapter adapter = new QuotationApprovalAdapter(quotationMapper, quotationService,
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(com.ses.service.approval.ApprovalOrganizationResolver.class));
+        ReflectionTestUtils.setField(adapter, "quotationLineMapper", quotationLineMapper);
+
+        var snapshot = adapter.snapshot(1L, java.util.Map.of("operation", "status", "status", "提出済"));
+
+        assertEquals(new BigDecimal("1700000"), snapshot.amountSnapshot());
     }
 }

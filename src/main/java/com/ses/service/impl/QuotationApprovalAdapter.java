@@ -32,6 +32,10 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
         this.organizationResolver = organizationResolver;
     }
 
+    /** 見積明細（#825 金額snapshotは明細合計）。無い場合は親単価を使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.QuotationLineMapper quotationLineMapper;
+
     @Override public String requestType() { return "quotation.submit"; }
     @Override public Set<String> supportedRequestTypes() { return Set.of("quotation.submit", "quotation.accept", "quotation.status"); }
 
@@ -47,8 +51,18 @@ public class QuotationApprovalAdapter implements ApprovalTargetAdapter {
         payload.put("createDraft", Boolean.TRUE.equals(command.get("createDraft")));
         Map<String, Object> diff = new java.util.LinkedHashMap<>();
         diff.put("status", Map.of("label", "見積ステータス", "before", q.getStatus() == null ? "" : q.getStatus(), "after", status == null ? "" : status));
-        // SES見積は単一行モデル（明細テーブル無し）。金額帯は単価(=唯一の行金額)を正とする（S07-AMT-01）。
+        // 金額帯は月額税抜の明細合計を正とする（#825。明細が無い旧データは親単価）。
         BigDecimal amount = q.getUnitPrice();
+        if (quotationLineMapper != null) {
+            java.util.List<com.ses.entity.QuotationLine> lines =
+                    quotationLineMapper.selectByQuotationId(q.getId());
+            if (lines != null && !lines.isEmpty()) {
+                amount = lines.stream()
+                        .map(line -> line.getUnitPrice() == null
+                                ? BigDecimal.ZERO : line.getUnitPrice())
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+            }
+        }
         return new ApprovalSnapshot(version(q.getVersion()), amount, organizationResolver.forQuotation(q), payload, diff);
     }
 

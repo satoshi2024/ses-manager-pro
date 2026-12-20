@@ -336,6 +336,29 @@ public interface ContractMapper extends BaseMapper<Contract> {
     Contract selectByOrderLineForTenant(@org.apache.ibatis.annotations.Param("sourceId") Long sourceId,
                                         @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
+    /** 見積明細から作った契約（#825 行ごとの契約生成の冪等判定）。 */
+    @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.quotation_line_id = #{sourceId} "
+            + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0"
+            + CONTRACT_REFERENCE_OWNERSHIP_C + " LIMIT 1")
+    Contract selectByQuotationLine(@org.apache.ibatis.annotations.Param("sourceId") Long sourceId,
+                                   @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
+    /**
+     * 見積明細から作った契約の数を、{@code uk_contract_quotation_line}（V233。論理削除した行も含む DB 全体）と同じ範囲で数える。
+     * {@link #selectByQuotationLine} で見えない契約（論理削除した契約を含む）があると、INSERT は必ずこの UNIQUE に当たる。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract c WHERE c.quotation_line_id = #{quotationLineId}")
+    int countByQuotationLineIncludingHidden(@org.apache.ibatis.annotations.Param("quotationLineId") Long quotationLineId);
+
+    /** 一意制約競合後、REPEATABLE READのsnapshotを避けて勝者行の現在値を取得する（見積明細版）。 */
+    @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
+            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.quotation_line_id = #{sourceId} "
+            + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0"
+            + CONTRACT_REFERENCE_OWNERSHIP_C + " LIMIT 1 FOR UPDATE")
+    Contract selectByQuotationLineForUpdateForTenant(@org.apache.ibatis.annotations.Param("sourceId") Long sourceId,
+                                                     @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+
     /**
      * 提案から作った契約の数を、{@code uk_contract_active_proposal}（V18。論理削除していない行の {@code proposal_id}、DB 全体）と同じ範囲で
      * 数える（ENT-CONTRACT-NO）。{@link #selectByProposalForTenant} は tenant と関連（顧客・案件・要員・担当営業・案件の作成者）の所有で

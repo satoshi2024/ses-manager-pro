@@ -175,6 +175,17 @@
                                 <div class="col-md-4"><input type="text" id="cust-accountHolderKanaOverride" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="100" th:placeholder="#{customer.accountHolderKanaOverride}"></div>
                             </div>
                         </div>
+                        <!-- 基本契約（#826。注文請書の備考既定文に差し込む） -->
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-8">
+                                <label class="form-label text-muted small" th:text="#{customer.basicContractName}">基本契約の名称</label>
+                                <input type="text" id="cust-basicContractName" class="form-control form-control-dark bg-secondary text-white border-dark" maxlength="200">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label text-muted small" th:text="#{customer.basicContractDate}">基本契約の締結日</label>
+                                <input type="date" id="cust-basicContractDate" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                        </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{customer.contactPerson}">担当者名</label>
                             <input type="text" id="cust-contactPerson" class="form-control form-control-dark bg-secondary text-white border-dark" readonly>

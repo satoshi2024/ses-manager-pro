@@ -7,6 +7,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 /**
  * 注文明細エンティティ（t_sales_order_line）。
@@ -49,4 +50,20 @@ public class SalesOrderLine extends BaseEntity {
 
     /** 備考 */
     private String remarks;
+
+    // ===== #826 注文請書の行条件（V233） =====
+    /** 作業内容 */
+    private String workDescription;
+
+    /** 行の期間開始日（NULLは注文期間を使う） */
+    private LocalDate periodFrom;
+
+    /** 行の期間終了日（NULLは注文期間を使う） */
+    private LocalDate periodTo;
+
+    /** 超過単価（円/h。保存時に上下割で自動算出・円未満切捨て） */
+    private BigDecimal overUnitPrice;
+
+    /** 控除単価（円/h。保存時に上下割で自動算出・円未満切捨て） */
+    private BigDecimal underUnitPrice;
 }

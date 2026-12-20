@@ -106,6 +106,12 @@ public class Customer extends BaseEntity {
     /** 振込先上書き 口座名義カナ */
     private String accountHolderKanaOverride;
 
+    /** 基本契約の名称（#826。注文請書の備考既定文に差し込む） */
+    private String basicContractName;
+
+    /** 基本契約の締結日（#826） */
+    private java.time.LocalDate basicContractDate;
+
     /** 楽観ロック用バージョン */
     @Version
     private Integer version;
