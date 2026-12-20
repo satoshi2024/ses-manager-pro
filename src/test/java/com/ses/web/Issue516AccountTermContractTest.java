@@ -26,7 +26,16 @@ class Issue516AccountTermContractTest {
             "bpCompany.bank.", "bpCompany.btn.addBank", "bpCompany.msg.bankRegistered",
             "bpCompany.tab.bank", "error.bpCompany.bankAccount.",
             // #667 で追加した承認対象の BP 振込先口座（銀行口座を指す）
-            "approval.targetType.BP_BANK_ACCOUNT");
+            "approval.targetType.BP_BANK_ACCOUNT",
+            // #823/#824 で追加した発行法人プロフィール・顧客別の振込先上書き（いずれも銀行口座を指す）
+            "customer.accountHolderKanaOverride", "customer.accountNumberOverride",
+            "customer.accountTypeOverride", "customer.bankOverride",
+            "error.customer.validation.bankOverrideInvalid",
+            "error.issuerProfile.accountNumberInvalid", "error.issuerProfile.multipleDefaultAccounts",
+            "invoice.warning.bankAccountMissing", "invoice.warning.customerBankOverride",
+            "issuerProfile.accountHolderKana", "issuerProfile.accountNumber",
+            "issuerProfile.accountType", "issuerProfile.addAccount",
+            "issuerProfile.bankAccounts", "issuerProfile.removeAccount");
 
     @Test
     void 日本語の文言で口座を使うのは銀行口座の文言だけ() throws Exception {
