@@ -299,7 +299,7 @@ function renderContracts(list) {
         // 遷移可能なステータスがあれば状態変更ボタンを表示
         const transitions = STATUS_TRANSITIONS[c.status] || [];
         const statusBtn = transitions.length > 0
-            ? `<button type="button" class="btn btn-outline-info btn-sm" title="${SES.i18n.t('approval.request', '申請')}" aria-label="${SES.i18n.t('approval.request', '申請')}" onclick="changeContractStatus(${c.id}, '${c.status}')"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>`
+            ? `<button type="button" class="btn btn-outline-info btn-sm" title="${SES.i18n.t('approval.request', '申請')}" aria-label="${SES.i18n.t('approval.request', '申請')}" onclick="changeContractStatus(${c.id}, '${c.status}', '${c.endDate || ''}')"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>`
             : '';
 
         const tr = `
@@ -522,8 +522,10 @@ function saveContract() {
     });
 }
 
-// 状態遷移。解約のみ解約日入力ダイアログを挟む。
-function changeContractStatus(id, currentStatus) {
+// 状態遷移。解約は解約日、終了は実終了日の入力ダイアログを挟む（#768）。
+// 終了も日付を明示させないと、月末前の事務処理で end_date が業務日へ
+// 前倒しされ、その月の残りの日の日次入力が期間外で拒否されてしまう。
+function changeContractStatus(id, currentStatus, currentEndDate) {
     const transitions = STATUS_TRANSITIONS[currentStatus] || [];
     if (transitions.length === 0) {
         return;
@@ -546,6 +548,8 @@ function changeContractStatus(id, currentStatus) {
         const newStatus = result.value;
         if (newStatus === '解約') {
             promptCancelDate(id);
+        } else if (newStatus === '終了') {
+            promptEndDate(id, currentEndDate);
         } else {
             postStatusChange(id, newStatus, null);
         }
@@ -572,6 +576,31 @@ function promptCancelDate(id) {
     }).then((result) => {
         if (!result.isConfirmed || !result.value) return;
         postStatusChange(id, '解約', result.value);
+    });
+}
+
+function promptEndDate(id, currentEndDate) {
+    // 既定値は元の終了日（満了どおりの終了が通常の流れ）。元の終了日が
+    // 無い契約だけ今日を既定にし、実終了日を明示してもらう。
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const defaultDate = /^\d{4}-\d{2}-\d{2}$/.test(currentEndDate || '') ? currentEndDate : today;
+    Swal.fire({
+        title: SES.i18n.t('contract.end.title'),
+        text: SES.i18n.t('contract.end.datePrompt'),
+        input: 'date',
+        inputValue: defaultDate,
+        showCancelButton: true,
+        confirmButtonColor: '#0d6efd',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: SES.i18n.t('contract.action.setEnded'),
+        cancelButtonText: SES.i18n.t('js.project.delete.cancel'),
+        inputValidator: (value) => {
+            if (!value) return SES.i18n.t('error.contract.endDateRequired') || '';
+        }
+    }).then((result) => {
+        if (!result.isConfirmed || !result.value) return;
+        postStatusChange(id, '終了', result.value);
     });
 }
 

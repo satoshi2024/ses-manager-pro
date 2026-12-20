@@ -1,4 +1,6 @@
 /*
+ * #733 保存成功後の操作列再描画でも紐付け有無を引き継ぎ、紐付けのある要員に
+ * 代理提出ボタンを出さないこと、
  * #764 確定済・提出済の行や値を変えていない欄を離れても保存を送らないこと、
  * #769 承認の申請者・履歴の氏名はサーバーDTOの氏名を優先すること、
  * #770 未紐付けの /my/timesheet で説明だけが出て権限トーストと二重にならないこと
@@ -16,8 +18,8 @@ const escapeHtml = s => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-// ---------- #764: work-record.js ----------
-function loadWorkRecord() {
+// ---------- #733/#764: work-record.js ----------
+function loadWorkRecord(linked) {
     const ajaxCalls = [];
     const toasts = [];
     let tbodyHtml = [];
@@ -28,11 +30,28 @@ function loadWorkRecord() {
     };
     const inputStub = (input) => ({
         val: () => input.value,
-        attr: (name) => name === 'data-original-value' ? input.original : undefined
+        attr: (name, value) => {
+            if (value !== undefined) return undefined;
+            return name === 'data-original-value' ? input.original : undefined;
+        }
+    });
+    // 保存成功時に書き換わるセル（操作列など）の受け皿。
+    const cells = {};
+    const cellStub = (selector) => cells[selector] || (cells[selector] = {
+        htmlValue: '',
+        textValue: '',
+        html(value) { this.htmlValue = value; },
+        text(value) { this.textValue = value; }
     });
     const row = {
-        find: (selector) => selector === '.actual-hours-input'
-            ? inputStub(inputs.hours) : inputStub(inputs.remarks)
+        attr: (name) => name === 'data-engineer-account-linked'
+            ? (linked ? 'true' : 'false') : undefined,
+        find: (selector) => {
+            if (selector === '.actual-hours-input') return inputStub(inputs.hours);
+            if (selector === '.remarks-input') return inputStub(inputs.remarks);
+            if (selector.includes('input')) return inputStub(inputs.hours);
+            return cellStub(selector);
+        }
     };
     function jquery(arg) {
         if (arg === '#work-record-table-body') {
@@ -78,7 +97,7 @@ function loadWorkRecord() {
             + '\n;globalThis.__saveHours = saveHours; globalThis.__render = renderWorkRecords;',
         sandbox, { filename: 'work-record.js' });
     const element = (attrs, readOnly) => ({ __element: true, attrs, readOnly: !!readOnly });
-    return { sandbox, ajaxCalls, toasts, inputs, element, tbody: () => tbodyHtml.join('') };
+    return { sandbox, ajaxCalls, toasts, inputs, element, cells, tbody: () => tbodyHtml.join('') };
 }
 
 function testWorkRecord() {
@@ -134,6 +153,38 @@ function testWorkRecord() {
     assert.ok(!ctx.tbody().includes('onblur="saveHours(this)"'), '#764: 提出済行に保存handlerを付けない');
     ctx.sandbox.__render([{ ...base, status: '入力中' }], '2026-12');
     assert.ok(ctx.tbody().includes('onblur="saveHours(this)"'), '入力中行には保存handlerを付ける');
+    // #733: 紐付け有無を行に保持し、紐付けのある入力中行には代理提出を出さない
+    assert.ok(ctx.tbody().includes('data-engineer-account-linked="true"'),
+        '#733: 紐付け有無を行に保持する');
+    assert.ok(!ctx.tbody().includes('workRecord.proxySubmit'),
+        '#733: 紐付けのある要員に代理提出ボタンを出さない');
+    ctx.sandbox.__render([{ ...base, status: '入力中', engineerAccountLinked: false }], '2026-12');
+    assert.ok(ctx.tbody().includes('data-engineer-account-linked="false"'));
+    assert.ok(ctx.tbody().includes('workRecord.proxySubmit'),
+        '#733: 紐付けの無い要員には代理提出ボタンを出す');
+}
+
+function testWorkRecordSaveKeepsAccountLinked() {
+    // #733: 保存成功後の操作列再描画で紐付け有無を落とさない
+    for (const linked of [true, false]) {
+        const ctx = loadWorkRecord(linked);
+        ctx.inputs.hours.value = '41';
+        ctx.sandbox.__saveHours(ctx.element(
+            { 'data-work-month': '2026-11', 'data-version': '3' }, false));
+        assert.strictEqual(ctx.ajaxCalls.length, 1, '変更があればPUTを送る');
+        ctx.ajaxCalls[0].success({
+            code: 200,
+            data: { id: 9, status: '入力中', billingAmount: 1000, paymentAmount: 800, version: 4 }
+        });
+        const actions = ctx.cells['.actions-cell-7'].htmlValue;
+        if (linked) {
+            assert.ok(!actions.includes('workRecord.proxySubmit'),
+                '#733: 保存後も紐付けのある要員に代理提出ボタンを出さない');
+        } else {
+            assert.ok(actions.includes('workRecord.proxySubmit'),
+                '#733: 保存後も紐付けの無い要員には代理提出ボタンを出す');
+        }
+    }
 }
 
 // ---------- #769: approval.js ----------
@@ -279,6 +330,7 @@ async function testMyTimesheetErrorDisplay() {
 
 (async () => {
     testWorkRecord();
+    testWorkRecordSaveKeepsAccountLinked();
     testApprovalDisplayName();
     await testCommonForbiddenHandling();
     await testMyTimesheetErrorDisplay();

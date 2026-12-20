@@ -89,29 +89,81 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                                             Long userId, String role, Authentication authentication) {
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<ApprovalRequest> page =
                 PageUtils.safePage(current, size);
-        requestMapper.selectVisiblePage(page, userId, "管理者".equals(role), tenant(), LocalDate.now(), view, status);
         // #743: 新規申請は経路解決時に別組織のROLE承認者を候補から外すが、修正前から
         // 審査中の申請はparticipantに残るため、一覧でも組織範囲外のROLE承認者には出さない。
-        // 可視性そのものはSQL（participant等）が正で、ここでは組織範囲で隠す分だけを除く。
-        // snapshotが無い・閲覧者がsnapshot承認者でない行を詳細用のisVisibleで落とすと、
-        // participantとして見えるはずの行まで消えてページ境界も崩れる。
-        List<ApprovalRequest> visible = page.getRecords().stream()
-                .filter(request -> !isOrganizationScopeHidden(request, userId, role))
+        // 隠す判定はsnapshot内のslot種別・委任元・組織範囲の組合せで決まり、participant表に
+        // slot種別が無いためSQLへ押し込めない（JSON関数はMySQL/H2で互換性もない）。
+        // 本ページ分だけ隠してtotalを引くと件数・ページ数が実態とずれる（#743 review）ため、
+        // 隠す可能性がある場合だけ可視行の軽量列（id・申請者・種別・snapshot）を全件引き、
+        // 除外後にtotal/pagesを計算してから当該ページの行だけを取得する。
+        // 管理者・組織範囲無効時は隠す行が存在しないため従来のSQLページングのまま。
+        boolean scopeFilteringNeeded = organizationScopeService != null
+                && !"管理者".equals(role)
+                && !organizationScopeService.hasFullAccessFor("マネージャー");
+        if (!scopeFilteringNeeded) {
+            requestMapper.selectVisiblePage(page, userId, "管理者".equals(role), tenant(),
+                    LocalDate.now(), view, status);
+            Map<Long, String> applicantNames = displayNames(
+                    page.getRecords().stream().map(ApprovalRequest::getApplicantId).toList());
+            List<ApprovalRequestListItem> records = page.getRecords().stream()
+                    .map(r -> toListItem(r, applicantNames)).toList();
+            return new ApprovalRequestListResponse(records, page.getTotal(),
+                    page.getCurrent(), page.getPages());
+        }
+        LocalDate today = LocalDate.now();
+        List<ApprovalRequest> scopeRows = requestMapper.selectVisibleScopeRows(
+                userId, false, tenant(), today, view, status);
+        ScopeCheckCache cache = new ScopeCheckCache();
+        if (userId != null && role != null) {
+            cache.roleByUserId.put(userId, role);
+        }
+        Map<Long, RouteSnapshot> snapshotsById = new java.util.HashMap<>();
+        scopeRows.forEach(row -> snapshotsById.put(row.getId(),
+                read(row.getRouteSnapshotJson(), RouteSnapshot.class)));
+        prefetchSlotOwnerRoles(snapshotsById.values(), cache);
+        List<ApprovalDelegation> delegationsToViewer = delegationMapper.selectList(
+                new LambdaQueryWrapper<ApprovalDelegation>()
+                        .eq(ApprovalDelegation::getTenantId, tenant())
+                        .eq(ApprovalDelegation::getToUserId, userId)
+                        .le(ApprovalDelegation::getValidFrom, today)
+                        .and(w -> w.isNull(ApprovalDelegation::getValidTo)
+                                .or().ge(ApprovalDelegation::getValidTo, today)));
+        List<ApprovalRequest> visibleRows = scopeRows.stream()
+                .filter(row -> !isOrganizationScopeHidden(row, snapshotsById.get(row.getId()),
+                        userId, role, delegationsToViewer, cache))
                 .toList();
-        long filtered = page.getRecords().size() - visible.size();
+        long total = visibleRows.size();
+        long pageSize = page.getSize();
+        long pages = total == 0 ? 0 : (total + pageSize - 1) / pageSize;
+        long fromIndex = (page.getCurrent() - 1) * pageSize;
+        List<Long> pageIds = fromIndex >= total ? List.of()
+                : visibleRows.subList((int) fromIndex,
+                        (int) Math.min(total, fromIndex + pageSize)).stream()
+                        .map(ApprovalRequest::getId).toList();
+        List<ApprovalRequest> pageRows = List.of();
+        if (!pageIds.isEmpty()) {
+            Map<Long, ApprovalRequest> rowsById = new java.util.HashMap<>();
+            requestMapper.selectByIdsAndTenant(pageIds, tenant())
+                    .forEach(row -> rowsById.put(row.getId(), row));
+            pageRows = pageIds.stream().map(rowsById::get)
+                    .filter(Objects::nonNull).toList();
+        }
         Map<Long, String> applicantNames = displayNames(
-                visible.stream().map(ApprovalRequest::getApplicantId).toList());
-        List<ApprovalRequestListItem> records = visible.stream()
+                pageRows.stream().map(ApprovalRequest::getApplicantId).toList());
+        List<ApprovalRequestListItem> records = pageRows.stream()
                 .map(r -> toListItem(r, applicantNames)).toList();
-        return new ApprovalRequestListResponse(records, Math.max(0, page.getTotal() - filtered),
-                page.getCurrent(), page.getPages());
+        return new ApprovalRequestListResponse(records, total, page.getCurrent(), pages);
     }
 
     @Override
     public ApprovalRequestView detail(Long requestId, Long userId, String role,
                                       Authentication authentication) {
         ApprovalRequest request = requestMapper.selectByIdAndTenant(requestId, tenant());
-        if (request == null || !isVisible(request, userId, role)) {
+        ScopeCheckCache cache = new ScopeCheckCache();
+        if (userId != null && role != null) {
+            cache.roleByUserId.put(userId, role);
+        }
+        if (request == null || !isVisible(request, userId, role, cache)) {
             throw BusinessException.of(404, "error.approval.notFound");
         }
         RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
@@ -133,7 +185,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                         a.getDelegatedFrom() != null,
                         displayNames.get(a.getApproverUserId()),
                         displayNames.get(a.getDelegatedFrom()))).toList();
-        boolean approver = isCurrentApprover(snapshot, request, userId);
+        boolean approver = isCurrentApprover(snapshot, request, userId, role, actionRows, cache);
         boolean applicant = Objects.equals(request.getApplicantId(), userId);
         Map<String, Object> payload = readMap(request.getPayloadJson());
         return new ApprovalRequestView(request.getId(), request.getRequestNo(), request.getRequestType(),
@@ -158,7 +210,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         if ("mine".equals(view)) return Objects.equals(request.getApplicantId(), userId);
         if ("completed".equals(view)) return TERMINAL.contains(request.getStatus());
         return "inbox".equals(view) && List.of("requested", "in_review").contains(request.getStatus())
-                && isCurrentApprover(read(request.getRouteSnapshotJson(), RouteSnapshot.class), request, userId);
+                && isCurrentApprover(read(request.getRouteSnapshotJson(), RouteSnapshot.class), request,
+                        userId, null, List.of(), new ScopeCheckCache());
     }
 
     private ApprovalRequestListItem toListItem(ApprovalRequest r, Map<Long, String> applicantNames) {
@@ -284,142 +337,236 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 : targetLabelResolver.label(request, payload, tenant());
     }
 
+    /** 組織範囲判定の照会cache。1回のlist/detailの中でだけ使う（スレッド間共有しない）。 */
+    private static final class ScopeCheckCache {
+        private final Map<Long, String> roleByUserId = new java.util.HashMap<>();
+        private final Map<String, Boolean> withinByKey = new java.util.HashMap<>();
+        private final Map<Long, List<String>> delegationTypesById = new java.util.HashMap<>();
+    }
+
+    /** snapshot承認者本人・代理の経路が、組織範囲込みで見えるか。 */
+    private enum ApproverPath {
+        /** 本人でも代理でもない。 */
+        NONE,
+        /** 明示指定slot、または範囲内のROLE slot所有者（本人・委任元）経由。 */
+        VISIBLE,
+        /** ROLE slot経由しかなく、slot所有者が全員組織範囲外。 */
+        HIDDEN
+    }
+
     /**
      * design §6.3: applicant OR snapshot承認者 OR delegation当事者。
      * ただしROLE型承認者には組織範囲を掛ける（#743の仕様判断）: 別組織のマネージャーは
-     * 受信箱・詳細に出ない。本人・管理者・全社範囲者と、明示指定（USER等）の承認者は従来どおり。
+     * 受信箱・詳細に出ない。代理経由は操作者ではなく委任元（slot所有者）の範囲で判定する
+     * （#743 review）。明示指定（USER等）の承認者は従来どおり。
      */
-    private boolean isVisible(ApprovalRequest request, Long userId, String role) {
+    private boolean isVisible(ApprovalRequest request, Long userId, String role,
+                              ScopeCheckCache cache) {
         if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return true;
         RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
         if (snapshot == null || snapshot.steps() == null) return false;
-        boolean roleSlotOnly = true;
-        boolean approver = false;
-        for (RouteStepGroup step : snapshot.steps()) {
-            for (RouteSlot slot : step.slots()) {
-                if (slot.candidateUserIds().contains(userId)) {
-                    approver = true;
-                    if (!"ROLE".equals(slot.approverType())) {
-                        roleSlotOnly = false;
-                    }
-                }
-            }
-        }
-        if (approver) {
-            return !roleSlotOnly || withinOrganizationScope(request, snapshot);
-        }
-        Set<Long> approvers = snapshot.steps().stream().flatMap(s -> s.approverUserIds().stream()).collect(Collectors.toSet());
-        if (approvers.isEmpty()) return false;
-        LocalDate today = LocalDate.now();
-        List<ApprovalDelegation> delegations = delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
-                        .eq(ApprovalDelegation::getTenantId, tenant())
-                        .in(ApprovalDelegation::getFromUserId, approvers)
-                        .eq(ApprovalDelegation::getToUserId, userId)
-                        .le(ApprovalDelegation::getValidFrom, today)
-                        .and(w -> w.isNull(ApprovalDelegation::getValidTo).or().ge(ApprovalDelegation::getValidTo, today)))
-                .stream().filter(d -> requestTypeAllowed(d, request.getRequestType())).toList();
-        if (delegations.isEmpty()) return false;
-        // 代理元がROLE型slotだけの場合は、代理者にも組織範囲を掛ける。
-        boolean delegatedFromNonRoleSlot = snapshot.steps().stream()
-                .flatMap(step -> step.slots().stream())
-                .filter(slot -> !"ROLE".equals(slot.approverType()))
-                .anyMatch(slot -> delegations.stream()
-                        .anyMatch(d -> slot.candidateUserIds().contains(d.getFromUserId())));
-        return delegatedFromNonRoleSlot || withinOrganizationScope(request, snapshot);
+        return approverPath(request, snapshot, snapshot.steps(), userId,
+                delegationsToViewer(snapshot.steps(), userId), cache) == ApproverPath.VISIBLE;
     }
 
     /**
      * 一覧で組織範囲のために隠す行か（#743）。一覧の可視性はSQLが決めるため、
-     * ここで隠すのは「ROLE型slotだけの承認者（またはその代理）で、組織範囲外」の場合だけ。
+     * ここで隠すのは「ROLE型slot経由しかなく、slot所有者が組織範囲外」の場合だけ。
      * snapshotが読めない・閲覧者がsnapshot承認者でも代理でもない行は隠さない
      * （participantとしてSQLで見えている行を落とさない）。
      */
-    private boolean isOrganizationScopeHidden(ApprovalRequest request, Long userId, String role) {
+    private boolean isOrganizationScopeHidden(ApprovalRequest request, RouteSnapshot snapshot,
+                                              Long userId, String role,
+                                              List<ApprovalDelegation> delegationsToViewer,
+                                              ScopeCheckCache cache) {
         if ("管理者".equals(role) || Objects.equals(request.getApplicantId(), userId)) return false;
-        RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
         if (snapshot == null || snapshot.steps() == null) return false;
-        boolean roleSlotOnly = true;
-        boolean approver = false;
-        for (RouteStepGroup step : snapshot.steps()) {
+        return approverPath(request, snapshot, snapshot.steps(), userId,
+                delegationsToViewer, cache) == ApproverPath.HIDDEN;
+    }
+
+    /**
+     * 対象step群の中で、閲覧者が本人または代理として承認者になれる経路があるか。
+     * 本人経路は所有者=閲覧者、代理経路は所有者=委任元で組織範囲を判定する。
+     * どちらか一方でも見える経路があればVISIBLE（範囲外の本人slotと範囲内の委任が
+     * 併存する場合はエンジンも委任経由で承認できる）。
+     */
+    private ApproverPath approverPath(ApprovalRequest request, RouteSnapshot snapshot,
+                                      List<RouteStepGroup> steps, Long userId,
+                                      List<ApprovalDelegation> delegationsToViewer,
+                                      ScopeCheckCache cache) {
+        boolean hasPath = false;
+        for (RouteStepGroup step : steps) {
             for (RouteSlot slot : step.slots()) {
                 if (slot.candidateUserIds().contains(userId)) {
-                    approver = true;
-                    if (!"ROLE".equals(slot.approverType())) {
-                        roleSlotOnly = false;
+                    hasPath = true;
+                    if (!"ROLE".equals(slot.approverType())
+                            || withinOrganizationScope(request, snapshot, userId, cache)) {
+                        return ApproverPath.VISIBLE;
                     }
                 }
             }
         }
-        if (approver) {
-            return roleSlotOnly && !withinOrganizationScope(request, snapshot);
+        if (delegationsToViewer != null) {
+            for (ApprovalDelegation delegation : delegationsToViewer) {
+                if (!requestTypeAllowed(delegation, request.getRequestType(), cache)) {
+                    continue;
+                }
+                Long slotOwnerId = delegation.getFromUserId();
+                for (RouteStepGroup step : steps) {
+                    for (RouteSlot slot : step.slots()) {
+                        if (slot.candidateUserIds().contains(slotOwnerId)) {
+                            hasPath = true;
+                            if (!"ROLE".equals(slot.approverType())
+                                    || withinOrganizationScope(request, snapshot, slotOwnerId, cache)) {
+                                return ApproverPath.VISIBLE;
+                            }
+                        }
+                    }
+                }
+            }
         }
-        Set<Long> approvers = snapshot.steps().stream().flatMap(s -> s.approverUserIds().stream()).collect(Collectors.toSet());
-        if (approvers.isEmpty()) return false;
-        LocalDate today = LocalDate.now();
-        List<ApprovalDelegation> delegations = delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
-                        .eq(ApprovalDelegation::getTenantId, tenant())
-                        .in(ApprovalDelegation::getFromUserId, approvers)
-                        .eq(ApprovalDelegation::getToUserId, userId)
-                        .le(ApprovalDelegation::getValidFrom, today)
-                        .and(w -> w.isNull(ApprovalDelegation::getValidTo).or().ge(ApprovalDelegation::getValidTo, today)))
-                .stream().filter(d -> requestTypeAllowed(d, request.getRequestType())).toList();
-        if (delegations.isEmpty()) return false;
-        boolean delegatedFromNonRoleSlot = snapshot.steps().stream()
+        return hasPath ? ApproverPath.HIDDEN : ApproverPath.NONE;
+    }
+
+    /** 対象step群の承認者から閲覧者への有効な委任（種別条件はapproverPath側で見る）。 */
+    private List<ApprovalDelegation> delegationsToViewer(List<RouteStepGroup> steps, Long userId) {
+        Set<Long> approvers = steps.stream()
                 .flatMap(step -> step.slots().stream())
-                .filter(slot -> !"ROLE".equals(slot.approverType()))
-                .anyMatch(slot -> delegations.stream()
-                        .anyMatch(d -> slot.candidateUserIds().contains(d.getFromUserId())));
-        return !delegatedFromNonRoleSlot && !withinOrganizationScope(request, snapshot);
+                .flatMap(slot -> slot.candidateUserIds().stream())
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (approvers.isEmpty() || userId == null) return List.of();
+        LocalDate today = LocalDate.now();
+        return delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
+                .eq(ApprovalDelegation::getTenantId, tenant())
+                .in(ApprovalDelegation::getFromUserId, approvers)
+                .eq(ApprovalDelegation::getToUserId, userId)
+                .le(ApprovalDelegation::getValidFrom, today)
+                .and(w -> w.isNull(ApprovalDelegation::getValidTo).or().ge(ApprovalDelegation::getValidTo, today)));
     }
 
     /**
-     * 現在の閲覧者（組織範囲を受けるマネージャー）が対象組織の範囲内か（#743）。
-     * 対象組織がsnapshotにあればそれを、無ければ（修正前の申請）申請者の所属で判定する。
+     * slot所有者（代理時は委任元）の組織範囲内か（#743 review）。
+     * 経路解決時の絞り込みと同じ規則: 申請者が所有者の直属か、対象組織が所有者の
+     * 許可組織に入るか。対象組織がsnapshotに無い申請は申請者の所属で判定する。
+     * 所有者のロールがマネージャー以外は全社範囲。所有者が引けない場合は
+     * マネージャーとして扱いfail-closedに倒す。
      */
-    private boolean withinOrganizationScope(ApprovalRequest request, RouteSnapshot snapshot) {
-        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
-            return true;
+    private boolean withinOrganizationScope(ApprovalRequest request, RouteSnapshot snapshot,
+                                            Long slotOwnerId, ScopeCheckCache cache) {
+        if (organizationScopeService == null || slotOwnerId == null) {
+            return organizationScopeService == null;
         }
         Long targetOrganizationId = snapshot == null ? null : snapshot.targetOrganizationId();
-        if (targetOrganizationId != null
-                && organizationScopeService.allowedOrganizationIds(LocalDate.now())
-                        .contains(targetOrganizationId)) {
-            return true;
-        }
-        return organizationScopeService.isAllowedUser(request.getApplicantId(), LocalDate.now());
+        String key = slotOwnerId + "|" + targetOrganizationId + "|" + request.getApplicantId();
+        return cache.withinByKey.computeIfAbsent(key, ignored -> {
+            String slotOwnerRole = slotOwnerRole(slotOwnerId, cache);
+            if (organizationScopeService.hasFullAccessFor(slotOwnerRole)) {
+                return true;
+            }
+            LocalDate today = LocalDate.now();
+            if (targetOrganizationId == null) {
+                return organizationScopeService.isAllowedUserFor(
+                        slotOwnerId, slotOwnerRole, request.getApplicantId(), today);
+            }
+            return organizationScopeService.allowedDirectUserIdsFor(slotOwnerId, slotOwnerRole, today)
+                            .contains(request.getApplicantId())
+                    || organizationScopeService.allowedOrganizationIdsFor(slotOwnerId, slotOwnerRole, today)
+                            .contains(targetOrganizationId);
+        });
     }
 
-    private boolean isCurrentApprover(RouteSnapshot snapshot, ApprovalRequest request, Long userId) {
-        if (snapshot == null || request.getCurrentStep() == null) return false;
-        RouteStepGroup step = snapshot.steps().stream().filter(s -> s.stepNo() == request.getCurrentStep()).findFirst().orElse(null);
-        if (step == null) return false;
-        if (step.approverUserIds().contains(userId)) {
-            // #743: ROLE型slotだけの承認者は組織範囲外なら承認操作も出さない。
-            boolean nonRoleSlot = step.slots().stream()
-                    .anyMatch(slot -> !"ROLE".equals(slot.approverType())
-                            && slot.candidateUserIds().contains(userId));
-            return nonRoleSlot || withinOrganizationScope(request, snapshot);
+    private String slotOwnerRole(Long slotOwnerId, ScopeCheckCache cache) {
+        return cache.roleByUserId.computeIfAbsent(slotOwnerId, id -> {
+            if (sysUserMapper != null) {
+                com.ses.entity.SysUser slotOwner = sysUserMapper.selectByIdAndTenant(id, tenant());
+                if (slotOwner != null && slotOwner.getRole() != null) {
+                    return slotOwner.getRole();
+                }
+            }
+            return "マネージャー";
+        });
+    }
+
+    /** 一覧の全可視行についてslot所有者のロールを1回の照会でcacheへ入れる。 */
+    private void prefetchSlotOwnerRoles(java.util.Collection<RouteSnapshot> snapshots,
+                                        ScopeCheckCache cache) {
+        if (sysUserMapper == null) return;
+        Set<Long> ownerIds = snapshots.stream()
+                .filter(Objects::nonNull)
+                .filter(snapshot -> snapshot.steps() != null)
+                .flatMap(snapshot -> snapshot.steps().stream())
+                .flatMap(step -> step.slots().stream())
+                .flatMap(slot -> slot.candidateUserIds().stream())
+                .filter(Objects::nonNull)
+                .filter(id -> !cache.roleByUserId.containsKey(id))
+                .collect(Collectors.toSet());
+        if (ownerIds.isEmpty()) return;
+        List<com.ses.entity.SysUser> owners = sysUserMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.SysUser>()
+                        .eq(com.ses.entity.SysUser::getTenantId, tenant())
+                        .in(com.ses.entity.SysUser::getId, ownerIds));
+        if (owners != null) {
+            owners.forEach(owner -> {
+                if (owner.getId() != null && owner.getRole() != null) {
+                    cache.roleByUserId.put(owner.getId(), owner.getRole());
+                }
+            });
         }
-        LocalDate today = LocalDate.now();
-        boolean delegated = step.approverUserIds().stream().anyMatch(owner -> delegationMapper.selectList(new LambdaQueryWrapper<ApprovalDelegation>()
-                .eq(ApprovalDelegation::getTenantId, tenant())
-                .eq(ApprovalDelegation::getFromUserId, owner).eq(ApprovalDelegation::getToUserId, userId)
-                .le(ApprovalDelegation::getValidFrom, today)
-                .and(w -> w.isNull(ApprovalDelegation::getValidTo).or().ge(ApprovalDelegation::getValidTo, today)))
-                .stream().anyMatch(d -> requestTypeAllowed(d, request.getRequestType())));
-        if (!delegated) return false;
-        // #743: 代理元がROLE型slotだけなら代理者にも組織範囲を掛ける。
-        boolean nonRoleSlot = step.slots().stream()
-                .anyMatch(slot -> !"ROLE".equals(slot.approverType()));
-        return nonRoleSlot || withinOrganizationScope(request, snapshot);
+    }
+
+    private boolean isCurrentApprover(RouteSnapshot snapshot, ApprovalRequest request, Long userId,
+                                      String role, List<ApprovalAction> actions,
+                                      ScopeCheckCache cache) {
+        if (snapshot == null || snapshot.steps() == null || request.getCurrentStep() == null) return false;
+        RouteStepGroup step = snapshot.steps().stream()
+                .filter(s -> s.stepNo() == request.getCurrentStep()).findFirst().orElse(null);
+        if (step == null) return false;
+        if (approverPath(request, snapshot, List.of(step), userId,
+                delegationsToViewer(List.of(step), userId), cache) == ApproverPath.VISIBLE) {
+            return true;
+        }
+        // 管理者回退（#743 review）: ROLE slotの候補が全員組織範囲外の審査中申請は
+        // 管理者が承認できるため、操作ボタンも出す。エンジン側の判定と揃える。
+        if (!"管理者".equals(role) || organizationScopeService == null
+                || Objects.equals(request.getApplicantId(), userId)) {
+            return false;
+        }
+        // 範囲外の候補から委任を受けた管理者には回退の操作を出さない（エンジンと揃える）。
+        boolean delegatedFromCandidate = delegationsToViewer(List.of(step), userId).stream()
+                .filter(d -> requestTypeAllowed(d, request.getRequestType(), cache))
+                .anyMatch(d -> step.slots().stream()
+                        .anyMatch(slot -> slot.candidateUserIds().contains(d.getFromUserId())));
+        if (delegatedFromCandidate) {
+            return false;
+        }
+        List<ApprovalAction> safeActions = actions == null ? List.of() : actions;
+        return step.slots().stream()
+                .filter(slot -> "ROLE".equals(slot.approverType()))
+                .filter(slot -> safeActions.stream()
+                        .filter(a -> "APPROVE".equals(a.getAction()))
+                        .filter(a -> Objects.equals(a.getStepNo(), step.stepNo()))
+                        .filter(a -> (a.getSlotIndex() == null ? 0 : a.getSlotIndex()) == slot.slotIndex())
+                        .filter(a -> slot.candidateUserIds().contains(a.getApproverSlotUserId())
+                                || Objects.equals(a.getApproverSlotUserId(), a.getApproverUserId()))
+                        .map(ApprovalAction::getApproverSlotUserId)
+                        .distinct().count() < slot.requiredCount())
+                .anyMatch(slot -> slot.candidateUserIds().stream()
+                        .filter(Objects::nonNull)
+                        .filter(candidate -> !Objects.equals(candidate, request.getApplicantId()))
+                        .noneMatch(candidate ->
+                                withinOrganizationScope(request, snapshot, candidate, cache)));
     }
 
     /** child table is the authority; no child rows mean all request types. */
-    private boolean requestTypeAllowed(ApprovalDelegation d, String requestType) {
+    private boolean requestTypeAllowed(ApprovalDelegation d, String requestType,
+                                       ScopeCheckCache cache) {
         if (delegationTypeMapper == null || d.getId() == null) {
             return true;
         }
-        List<String> types = delegationTypeMapper.selectRequestTypes(d.getId(), tenant());
+        List<String> types = cache.delegationTypesById.computeIfAbsent(d.getId(),
+                id -> delegationTypeMapper.selectRequestTypes(id, tenant()));
         return types == null || types.isEmpty() || types.contains(requestType);
     }
 

@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
+ * #733 保存成功後の再描画でも紐付けのある要員に代理提出ボタンを出さないこと、
  * #764 読み取り専用・未変更の勤怠欄を離れても保存を送らないこと、
  * #769 承認の申請者・履歴の氏名はサーバーDTOの氏名を優先すること、
  * #770 未紐付けのマイ勤怠で説明と権限トーストが二重に出ないことを Node で固定する。

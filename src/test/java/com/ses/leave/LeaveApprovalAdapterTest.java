@@ -85,14 +85,31 @@ class LeaveApprovalAdapterTest {
         calendarId = jdbcTemplate.queryForObject("SELECT id FROM m_work_calendar WHERE engineer_id = ?", Long.class, engineerId);
         jdbcTemplate.update("INSERT INTO m_work_calendar_day (calendar_id, calendar_date, day_type, scheduled_minutes) "
                 + "VALUES (?, '2026-08-03', '通常', 480)", calendarId);
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(String.valueOf(USER_ID), "n/a",
                         List.of(new SimpleGrantedAuthority("ROLE_要員"))));
     }
 
+    private void authenticateWithTenant(String tenantId) {
+        UsernamePasswordAuthenticationToken token = new UsernamePasswordAuthenticationToken(
+                String.valueOf(USER_ID), "n/a",
+                List.of(new SimpleGrantedAuthority("ROLE_要員")));
+        token.setDetails(java.util.Map.of("tenant_id", tenantId));
+        SecurityContextHolder.getContext().setAuthentication(token);
+    }
+
+    private void closeCompanyMonth(String tenantId) {
+        jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = ? AND work_month = '2026-08'",
+                tenantId);
+        jdbcTemplate.update("INSERT INTO t_monthly_closing (tenant_id, work_month, confirmed_by, confirmed_at, version) "
+                + "VALUES (?, '2026-08', ?, CURRENT_TIMESTAMP, 1)", tenantId, USER_ID);
+    }
+
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
 
     @Test
@@ -170,17 +187,50 @@ class LeaveApprovalAdapterTest {
     }
 
     @Test
-    void tenant未設定の要員の休暇は承認時にfailClosedで拒否する() {
-        // #741: 全社締め判定のtenantは要員行を正とする。NULLのlegacy行は業務母集団に
-        // 入らないため、default等へ推測補完せず403で止める（CI shard 1 の回帰固定）。
+    void tenant未設定の要員でも認証tenantがあれば承認できる() {
+        // #741 review: 要員行tenantがNULL（legacy行）でも、認証tenantへ
+        // fallbackして全社締め判定ができれば承認を通す（全403にしない）。
         insertGrant(960);
         LeaveRequest leave = insertLeave("有給", "申請中", 480);
         jdbcTemplate.update("UPDATE t_engineer SET tenant_id = NULL WHERE id = ?", engineerId);
+        jdbcTemplate.update("DELETE FROM t_monthly_closing WHERE tenant_id = 'default' AND work_month = '2026-08'");
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        authenticateWithTenant("default");
+
+        adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0));
+
+        assertEquals("承認済", leaveRequestMapper.selectById(leave.getId()).getStatus());
+    }
+
+    @Test
+    void tenant未設定の要員は認証tenantの締め済み月で承認を拒否する() {
+        // #741 review: fallback先（認証tenant）の締め済み月は正しく検出する。
+        insertGrant(960);
+        LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        jdbcTemplate.update("UPDATE t_engineer SET tenant_id = NULL WHERE id = ?", engineerId);
+        closeCompanyMonth("default");
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        authenticateWithTenant("default");
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0)));
-        assertEquals(403, e.getCode());
-        assertEquals("TENANT_CONTEXT_REQUIRED", e.getMessageKey());
+        assertEquals("error.leave.closedMonth", e.getMessageKey());
+        assertEquals("申請中", leaveRequestMapper.selectById(leave.getId()).getStatus());
+    }
+
+    @Test
+    void 要員tenantが非空なら認証tenantと不一致でも要員tenantで判定する() {
+        // #741 review: 跨tenantへ広げない。要員行tenant（default）が締め済みなら、
+        // 認証tenantが別でも要員行を正として拒否する。
+        insertGrant(960);
+        LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        closeCompanyMonth("default");
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        authenticateWithTenant("other-tenant");
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0)));
+        assertEquals("error.leave.closedMonth", e.getMessageKey());
         assertEquals("申請中", leaveRequestMapper.selectById(leave.getId()).getStatus());
     }
 

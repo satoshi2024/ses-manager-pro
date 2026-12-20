@@ -265,6 +265,24 @@ class NotificationServiceImplTest {
         assertEquals(7L, captor.getValue().getRecipientUserId());
     }
 
+    /** #734 review: 列幅を超えるtitle/messageは保存直前に切り詰め、呼出元をrollbackさせない。 */
+    @Test
+    void 列幅を超える通知は代理対を割らずに切り詰めて保存する() {
+        String title = "あ".repeat(250);
+        // 境界（500字目）に代理対が来る本文。文字数で500字以内、末尾は省略記号。
+        String message = "a".repeat(498) + "😀" + "b".repeat(100);
+
+        notificationService.publish("SYSTEM", title, message, "Url", "Key-long");
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationMapper).insert(captor.capture());
+        Notification saved = captor.getValue();
+        assertEquals(200, saved.getTitle().codePointCount(0, saved.getTitle().length()));
+        assertTrue(saved.getTitle().endsWith("…"));
+        assertEquals(500, saved.getMessage().codePointCount(0, saved.getMessage().length()));
+        assertTrue(saved.getMessage().endsWith("😀…"), saved.getMessage());
+    }
+
     @Test
     void testPublish_Duplicate() {
         doThrow(new DuplicateKeyException("Duplicate")).when(notificationMapper).insert(any(Notification.class));

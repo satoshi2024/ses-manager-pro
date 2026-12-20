@@ -136,7 +136,8 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
 
     /**
      * participant/delegation typeを可視性のSQL境界へ置いた承認一覧。
-     * Java側で全件取得してからfilter/subListしてはならない。
+     * 可視性そのものをJava側で全件取得してからfilter/subListしてはならない。
+     * 組織範囲による除外だけはsnapshot依存のため {@link #selectVisibleScopeRows} を使う。
      */
     @Select("""
             <script>
@@ -209,4 +210,95 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
                                              @Param("today") LocalDate today,
                                              @Param("view") String view,
                                              @Param("status") String status);
+
+    /**
+     * {@link #selectVisiblePage} と同じ可視性条件で、組織範囲による除外判定に必要な
+     * 軽量列だけを全件返す（#743 review）。除外はsnapshotのslot種別・委任元・
+     * 組織範囲の組合せで決まりSQLへ押し込めないため、一覧のtotal/pagesを
+     * 除外後の実態に合わせるには全可視行の判定が要る。条件を変更する場合は
+     * selectVisiblePage と必ず揃えること。
+     */
+    @Select("""
+            <script>
+            SELECT r.id, r.applicant_id, r.request_type, r.route_snapshot_json
+            FROM t_approval_request r
+            WHERE r.tenant_id = #{tenantId}
+              AND r.deleted_flag = 0
+            <if test="admin == false">
+              AND (
+                EXISTS (
+                  SELECT 1
+                  FROM t_approval_participant p
+                  WHERE p.request_id = r.id
+                    AND p.tenant_id = r.tenant_id
+                    AND p.round_no = r.round_no
+                    AND p.user_id = #{userId}
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM t_approval_participant p
+                  JOIN t_approval_delegation d ON d.from_user_id = p.user_id
+                                             AND d.tenant_id = p.tenant_id
+                  WHERE p.request_id = r.id
+                    AND p.tenant_id = r.tenant_id
+                    AND p.round_no = r.round_no
+                    AND p.participant_role = 'approver'
+                    AND d.to_user_id = #{userId}
+                    AND d.deleted_flag = 0
+                    AND d.valid_from &lt;= #{today}
+                    AND (d.valid_to IS NULL OR d.valid_to &gt;= #{today})
+                    AND (
+                      NOT EXISTS (
+                        SELECT 1
+                        FROM t_approval_delegation_type dt_any
+                        WHERE dt_any.tenant_id = d.tenant_id
+                          AND dt_any.delegation_id = d.id
+                      )
+                      OR EXISTS (
+                        SELECT 1
+                        FROM t_approval_delegation_type dt
+                        WHERE dt.tenant_id = d.tenant_id
+                          AND dt.delegation_id = d.id
+                          AND dt.request_type = r.request_type
+                      )
+                    )
+                )
+              )
+            </if>
+            <choose>
+              <when test="status != null and status != ''">
+                AND r.status = #{status}
+              </when>
+              <when test="view == 'completed'">
+                AND r.status IN ('approved', 'rejected', 'withdrawn', 'conflict')
+              </when>
+              <when test="view == 'inbox'">
+                AND r.status IN ('requested', 'in_review')
+              </when>
+            </choose>
+            <if test="view == 'mine'">
+              AND r.applicant_id = #{userId}
+            </if>
+            ORDER BY r.requested_at DESC, r.id DESC
+            </script>
+            """)
+    List<ApprovalRequest> selectVisibleScopeRows(@Param("userId") Long userId,
+                                                  @Param("admin") boolean admin,
+                                                  @Param("tenantId") String tenantId,
+                                                  @Param("today") LocalDate today,
+                                                  @Param("view") String view,
+                                                  @Param("status") String status);
+
+    /** 除外判定後に確定したページ分の行だけを引く（順序は呼出側でid順に並べ直す）。 */
+    @Select("""
+            <script>
+            SELECT * FROM t_approval_request
+            WHERE tenant_id = #{tenantId} AND deleted_flag = 0 AND id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">
+              #{id}
+            </foreach>
+            </script>
+            """)
+    List<ApprovalRequest> selectByIdsAndTenant(@Param("ids") Collection<Long> ids,
+                                               @Param("tenantId") String tenantId);
 }

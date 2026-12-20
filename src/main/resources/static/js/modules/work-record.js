@@ -225,8 +225,9 @@ function renderWorkRecords(list, month) {
                                 ${readonly}
                                 ${blurHandler}>`;
 
+        // 紐付け有無は行に保持し、保存成功後の操作列再描画でも引き継ぐ（#733）。
         const tr = `
-            <tr>
+            <tr data-engineer-account-linked="${item.engineerAccountLinked ? 'true' : 'false'}">
                 <td class="px-4 py-3" style="min-width: 200px;">
                     <div class="fw-bold text-white text-nowrap">${SES.escapeHtml(item.engineerName || '-')}</div>
                     <div class="small text-muted" style="overflow-wrap: anywhere;">${SES.escapeHtml(item.projectName || '-')}</div>
@@ -404,7 +405,12 @@ function saveHours(element) {
                 row.find('.billing-amount-' + contractId).text(rec.billingAmount != null ? '¥' + rec.billingAmount.toLocaleString() : '-');
                 row.find('.payment-amount-' + contractId).text(rec.paymentAmount != null ? '¥' + rec.paymentAmount.toLocaleString() : '-');
                 row.find('.status-cell-' + contractId).html(getStatusBadge(rec.status));
-                row.find('.actions-cell-' + contractId).html(renderWorkRecordActions({ workRecordId: rec.id, status: rec.status }));
+                // 紐付けのある要員に保存後だけ代理提出ボタンが出ないよう、行の保持値を渡す（#733）。
+                row.find('.actions-cell-' + contractId).html(renderWorkRecordActions({
+                    workRecordId: rec.id,
+                    status: rec.status,
+                    engineerAccountLinked: row.attr('data-engineer-account-linked') === 'true'
+                }));
                 // 保存成功後に version を進め、次の編集で競合しないようにする
                 if (rec.version != null) {
                     row.find('.actual-hours-input, .remarks-input').attr('data-version', rec.version);

@@ -444,7 +444,11 @@ public class LeaveServiceImpl implements LeaveService {
      * 要員ごとの勤怠月（t_attendance_month）だけでなく、全社の月次締め
      * （t_monthly_closing）が締め済みの月も拒否する（#741）。全社締めは
      * 締め行をFOR UPDATEでロックして判定するため、締め確定と直列化される。
-     * tenantは対象要員の行を正とする（申請者にtenant contextが無い経路でも判定できる）。
+     * tenantは対象要員の行を優先する（申請者にtenant contextが無い経路でも
+     * 判定できる）。要員行のtenantがNULL（legacy行・論理削除で引けない場合）
+     * のときだけ認証tenantへfallbackする（経費側の締め判定と同じ解決順。
+     * #741 review）。要員行のtenantが非空なら認証tenantと不一致でも要員行を
+     * 正とし、跨tenantへは広げない。どちらも無ければfail-closed（403）。
      */
     private void assertNoClosedMonth(Long engineerId, LeaveRequest leave) {
         List<AttendanceMonth> months = attendanceMonthMapper.selectList(new LambdaQueryWrapper<AttendanceMonth>()
@@ -457,7 +461,7 @@ public class LeaveServiceImpl implements LeaveService {
             }
         }
         Engineer engineer = engineerMapper.selectById(engineerId);
-        String tenantId = engineer == null ? null : engineer.getTenantId();
+        String tenantId = resolveClosingTenantId(engineer);
         YearMonth from = YearMonth.from(leave.getStartDate());
         YearMonth to = YearMonth.from(leave.getEndDate());
         for (YearMonth month = from; !month.isAfter(to); month = month.plusMonths(1)) {
@@ -470,6 +474,19 @@ public class LeaveServiceImpl implements LeaveService {
                 throw e;
             }
         }
+    }
+
+    /**
+     * 全社締め判定のtenant解決（#741 review）: 要員行のtenant優先、NULL・空・
+     * 要員行なしのときだけ認証tenant（明示context→認証principal）へfallback。
+     * どちらも無ければnullを返し、締め判定側でfail-closed（403）にする。
+     */
+    private String resolveClosingTenantId(Engineer engineer) {
+        String engineerTenantId = engineer == null ? null : engineer.getTenantId();
+        if (engineerTenantId != null && !engineerTenantId.isBlank()) {
+            return engineerTenantId.trim();
+        }
+        return tenantIdOrNull();
     }
 
     /**

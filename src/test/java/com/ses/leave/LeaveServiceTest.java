@@ -96,6 +96,7 @@ class LeaveServiceTest {
         link.setEngineerId(engineerId);
         link.setSysUserId(USER_ID);
         engineerAccountLinkMapper.insert(link);
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
         authenticate(USER_ID, "要員");
         when(approvalEngineService.request(any())).thenReturn(null);
         // SystemConfigServiceは起動時1回だけDBからcacheするため、testではmockでモードを制御する。
@@ -119,6 +120,7 @@ class LeaveServiceTest {
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
         jdbcTemplate.update("DELETE FROM t_engineer_account_link WHERE sys_user_id = ? OR engineer_id = ?", USER_ID, engineerId);
         jdbcTemplate.update("DELETE FROM t_user_organization WHERE user_id IN (92023, 92024)");
         jdbcTemplate.update("DELETE FROM sys_user WHERE id IN (?, 92023, 92024)", USER_ID);

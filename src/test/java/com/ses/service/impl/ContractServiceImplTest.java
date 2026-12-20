@@ -968,6 +968,56 @@ class ContractServiceImplTest {
     }
 
     @Test
+    void changeStatus_同月内の終了は日付未指定なら元の終了日を残す() {
+        // #768 review: 月末前に事務処理しただけで end_date が業務日へ前倒し
+        // されると、その月の残りの日の日次入力が期間外で拒否される。
+        // 未指定かつ業務日と元の終了日が同月なら元の終了日を残す。
+        LocalDate today = LocalDate.now();
+        LocalDate endDate = java.time.YearMonth.from(today).atEndOfMonth();
+        Contract c = activeContract(1L, endDate.minusMonths(6), endDate);
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "終了", null);
+
+        assertEquals(endDate, c.getEndDate());
+        assertEquals("終了", c.getStatus());
+        // 短縮していないため確定済み月の検査は走らない。
+        verify(workRecordMapper, never()).selectSettledMonthsAfterForTenant(anyLong(), any(), any());
+    }
+
+    @Test
+    void changeStatus_跨月の終了は日付未指定なら業務日へ短縮する() {
+        // #768: 終了月より前の月に終えた契約は、未指定でも業務日へ寄せて
+        // 翌月以降を稼働・売上に数えない（同月防御で跨月まで止めない）。
+        LocalDate today = LocalDate.now();
+        Contract c = activeContract(1L, today.minusMonths(6),
+                today.plusMonths(2).withDayOfMonth(15));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "終了", null);
+
+        assertTrue(c.getEndDate().equals(today) || c.getEndDate().equals(LocalDate.now()),
+                "end_date は業務日であること: " + c.getEndDate());
+        assertEquals("終了", c.getStatus());
+    }
+
+    @Test
+    void changeStatus_同月内でも明示した実終了日は尊重する() {
+        // #768 review: 画面で実終了日を明示した場合は同月内でもその日へ
+        // 短縮する（防御は未指定経路だけに効かせる）。
+        LocalDate endDate = java.time.YearMonth.now().atEndOfMonth();
+        LocalDate explicit = endDate.minusDays(1);
+        Contract c = activeContract(1L, endDate.minusMonths(6), endDate);
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "終了", explicit);
+
+        assertEquals(explicit, c.getEndDate());
+        assertEquals("終了", c.getStatus());
+        verify(contractMapper).updateStatusForTenant(1L, "tenant-a", 0, "終了", explicit);
+    }
+
+    @Test
     void changeStatus_満了後の終了は元の終了日を残す() {
         Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
         when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);

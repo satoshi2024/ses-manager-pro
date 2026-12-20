@@ -45,8 +45,8 @@ public interface MonthlyClosingService {
 
     /**
      * {@link #assertOpenForUpdate(String)} のtenant明示版。休暇のように対象要員の
-     * tenantが正で、呼出側にtenant contextが無い経路（承認adapter等）から使う。
-     * tenantが空ならfail-closedで例外を送出する。
+     * tenantを優先し、NULLのときだけ認証tenantへfallbackして解決したtenantを
+     * 渡す経路（承認adapter等）から使う。tenantが空ならfail-closedで例外を送出する。
      */
     void assertOpenForUpdate(String tenantId, String month);
 }

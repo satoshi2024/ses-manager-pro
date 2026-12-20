@@ -3,6 +3,7 @@ package com.ses.service.leave;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.SecurityUtils;
 import com.ses.entity.ApprovalRequest;
 import com.ses.entity.AttendanceMonth;
 import com.ses.entity.Engineer;
@@ -147,10 +148,16 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         applyMonths(leave, approved == null ? monthMinutes(leave) : approved, false);
     }
 
-    /** 休暇期間の全月が全社の月次締め済みでないことを、締め行ロック付きで確認する（#741）。 */
+    /**
+     * 休暇期間の全月が全社の月次締め済みでないことを、締め行ロック付きで確認する（#741）。
+     * tenantは要員行を優先し、NULL（legacy行・論理削除で引けない場合）のときだけ
+     * 認証tenantへfallbackする（申請側・経費側と同じ解決順。#741 review）。
+     * 要員行のtenantが非空なら認証tenantと不一致でも要員行を正とし、跨tenantへは
+     * 広げない。どちらも無ければfail-closed（403）。
+     */
     private void assertCompanyMonthOpen(LeaveRequest leave) {
         Engineer engineer = engineerMapper.selectById(leave.getEngineerId());
-        String tenantId = engineer == null ? null : engineer.getTenantId();
+        String tenantId = resolveClosingTenantId(engineer);
         YearMonth from = YearMonth.from(leave.getStartDate());
         YearMonth to = YearMonth.from(leave.getEndDate());
         for (YearMonth month = from; !month.isAfter(to); month = month.plusMonths(1)) {
@@ -163,6 +170,21 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
                 throw e;
             }
         }
+    }
+
+    /**
+     * 全社締め判定のtenant解決（#741 review）: 要員行のtenant優先、NULL・空・
+     * 要員行なしのときだけ認証tenant（明示context→認証principal）へfallback。
+     * どちらも無ければnullを返し、締め判定側でfail-closed（403）にする。
+     */
+    private String resolveClosingTenantId(Engineer engineer) {
+        String engineerTenantId = engineer == null ? null : engineer.getTenantId();
+        if (engineerTenantId != null && !engineerTenantId.isBlank()) {
+            return engineerTenantId.trim();
+        }
+        String explicit = com.ses.service.accounting.AccountingTenantContextHolder
+                .getExplicitTenantId();
+        return explicit != null ? explicit : SecurityUtils.currentTenantId();
     }
 
     /**

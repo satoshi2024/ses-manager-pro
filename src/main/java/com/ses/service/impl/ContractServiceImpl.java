@@ -703,8 +703,11 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         // どれもが終了後の月を数え続ける。判定側で終端状態だけを除外すると
         // end_date を読む他の集計と口径が割れるため、解約と同じく源頭で揃える。
         // 明示された日付（cancelDate）があればそれを実終了日とし、無ければ
-        // 承認日（業務日）と元の終了日の早い方にする。満了後に「終了」へ
-        // 変える通常の流れでは元の終了日がそのまま残る。
+        // 承認日（業務日）と元の終了日の早い方にする。ただし業務日と元の
+        // 終了日が同月の間は元の終了日を残す（月末前に事務処理しただけで
+        // end_date が前倒しされ、残りの日の日次入力が期間外で拒否されるのを
+        // 防ぐ。画面は実終了日を明示入力させるが、未指定経路への防御）。
+        // 満了後に「終了」へ変える通常の流れでは元の終了日がそのまま残る。
         if (StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
             contract.setEndDate(cancelDate);
         } else if (StatusConstants.CONTRACT_ENDED.equals(newStatus)) {
@@ -799,16 +802,26 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
 
     /**
      * 「終了」遷移で {@code end_date} に書く実終了日（#768）。
-     * 明示された日付があればそれを使い、無ければ業務日と元の終了日の早い方
-     * （終了日が無い契約は業務日）にする。
+     * 明示された日付があればそれを尊重し、無ければ業務日と元の終了日の
+     * 早い方（終了日が無い契約は業務日）にする。ただし未指定で業務日と
+     * 元の終了日が同月の場合は元の終了日を残す。同月内の前倒し短縮は
+     * 集計月を変えない一方、その月の残りの日の日次実績入力を期間外にして
+     * しまうため（実終了日が月内の日なら画面で明示指定してもらう）。
      */
     private LocalDate effectiveEndDate(Contract contract, LocalDate cancelDate) {
         if (cancelDate != null) {
             return cancelDate;
         }
         LocalDate today = requireBusinessDate();
-        return contract.getEndDate() == null || today.isBefore(contract.getEndDate())
-                ? today : contract.getEndDate();
+        LocalDate endDate = contract.getEndDate();
+        if (endDate == null) {
+            return today;
+        }
+        if (today.isBefore(endDate)
+                && java.time.YearMonth.from(today).equals(java.time.YearMonth.from(endDate))) {
+            return endDate;
+        }
+        return today.isBefore(endDate) ? today : endDate;
     }
 
     /**

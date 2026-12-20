@@ -48,7 +48,8 @@ public interface ContractService extends IService<Contract> {
      * 契約状態を許可された遷移だけ変更する。
      * 解約遷移のときは cancelDate(解約日=実質終了日)が必須で、end_date を当該日で上書きする。
      * 終了遷移でも end_date を実終了日に寄せる（#768）: cancelDate があればそれを実終了日とし、
-     * 無ければ承認日（業務日）と元の終了日の早い方にする。終了日より前に終えた契約が
+     * 無ければ承認日（業務日）と元の終了日の早い方にする（同月内は元の終了日を残す）。
+     * 終了日より前に終えた契約が
      * 将来の end_date を残して終了後の月を稼働・売上に数え続けるのを防ぐため。
      * 稼動開始遷移では cancelDate は無視される。
      * @param contractId 契約ID
