@@ -196,4 +196,51 @@ class AiMatchingExplanationExecutorTest {
         assertEquals(Optional.of("説明"), executor.await(second, executor.newDeadline()));
         assertEquals(1, calls.get());
     }
+
+    @Test
+    void 短い締切りの待ち打ち切りが共有先の結果を取り消さない() {
+        // #817レビュー指摘: A(100ms)が締切りで戻っても、B(5s)は説明を受け取れる。
+        AiMatchingExplanationExecutor executor = new AiMatchingExplanationExecutor(config(5_000, 3600));
+        AtomicInteger calls = new AtomicInteger();
+        java.util.function.Supplier<String> ai = () -> {
+            calls.incrementAndGet();
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            return "説明";
+        };
+        AiConfig shortConfig = config(100, 3600);
+        var shortDeadline = new AiMatchingExplanationExecutor(shortConfig).newDeadline();
+        var first = executor.submit("key-shared", executor.newDeadline(), ai);
+        var second = executor.submit("key-shared", executor.newDeadline(), ai);
+        assertTrue(executor.await(first, shortDeadline).isEmpty());
+        assertEquals(Optional.of("説明"), executor.await(second, executor.newDeadline()));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void 即時失敗を繰り返しても送信中と再送抑止が際限なく増えない() throws Exception {
+        // #817レビュー指摘: 登録前に完了する呼出しで完了済みFutureが残らないこと、
+        // 再送抑止表がcache上限（ここでは10）を超えないこと。
+        AiConfig cfg = config(5_000, 3600);
+        cfg.getMatchingExplanation().setCacheMaxEntries(10);
+        AiMatchingExplanationExecutor executor = new AiMatchingExplanationExecutor(cfg);
+        for (int i = 0; i < 200; i++) {
+            String key = "key-fail-" + i;
+            try {
+                executor.explain(key, executor.newDeadline(),
+                        () -> { throw new IllegalStateException("provider error"); });
+            } catch (IllegalStateException expected) {
+                // 即時失敗
+            }
+        }
+        var inFlightField = AiMatchingExplanationExecutor.class.getDeclaredField("inFlight");
+        inFlightField.setAccessible(true);
+        var suppressedField = AiMatchingExplanationExecutor.class.getDeclaredField("retrySuppressedUntil");
+        suppressedField.setAccessible(true);
+        assertEquals(0, ((java.util.Map<?, ?>) inFlightField.get(executor)).size());
+        assertTrue(((java.util.Map<?, ?>) suppressedField.get(executor)).size() <= 10);
+    }
 }

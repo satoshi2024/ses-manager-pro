@@ -170,7 +170,8 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
             log.warn("AI match explanation failed: category=PIPELINE_ERROR safety=REDACTED");
             markNoAiExplanation(dto);
             // 利用上限429は後続候補でも同じ結果になるため、規則の理由で返す。
-            // 並行submit済みの分は完了してcacheへ入る（次回表示で再利用できる）。
+            // 並行submit済みの分はそれぞれ送信判定に入る（429で拒否された分は
+            // 拒否監査が残り、送信できた分は完了してcacheへ入る）。
             return e.getCode() != 429;
         } catch (Exception e) {
             log.warn("AI match explanation failed: category=PIPELINE_ERROR safety=REDACTED");

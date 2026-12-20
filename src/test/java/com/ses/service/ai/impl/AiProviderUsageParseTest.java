@@ -166,4 +166,34 @@ class AiProviderUsageParseTest {
         assertThatThrownBy(() -> svc.generateWithUsage("prompt", 1024, true))
                 .isInstanceOf(com.ses.common.exception.BusinessException.class);
     }
+
+    @Test
+    void テキスト用途で出力上限に当たっても本文を返す() {
+        // #815レビュー指摘: チャット（requireJson=false）は切れた本文を表示できる。
+        AiConfig config = new AiConfig();
+        config.setProvider("openai-compatible");
+        config.setApiKey("test-key");
+        config.setApiUrl("https://api.deepseek.com/chat/completions");
+        config.setAllowedHost("api.deepseek.com");
+        config.setModel("deepseek-v4-flash");
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"choices\":[{\"finish_reason\":\"length\","
+                        + "\"message\":{\"content\":\"長い回答の途中まで\"}}]}"));
+        var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class));
+
+        assertThat(svc.generateWithUsage("prompt", 1024, false).text())
+                .isEqualTo("長い回答の途中まで");
+    }
+
+    @Test
+    void 非同期取込の操作利用者が利用者上限判定に使われる() {
+        // #819レビュー指摘: 認証が無いthreadではExecutionActorContextの操作利用者で数える。
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        assertThat(AiExecutionGatewayImpl.currentUserIdOrActor()).isNull();
+        com.ses.common.audit.ExecutionActorContext.runAsOperator(42L,
+                () -> assertThat(AiExecutionGatewayImpl.currentUserIdOrActor()).isEqualTo(42L));
+        assertThat(AiExecutionGatewayImpl.currentUserIdOrActor()).isNull();
+    }
 }

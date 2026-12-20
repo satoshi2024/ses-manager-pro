@@ -240,6 +240,59 @@ public class ProjectIngestionServiceImplTest {
     }
 
     @Test
+    void parseAsync_操作利用者が解析中のactorになり未指定時はjob作成者へ倒れる() throws Exception {
+        // #819レビュー指摘: 非同期解析中のgateway呼出し（projectParseService経由）に
+        // 操作利用者が渡ること。未指定時はjob作成者。
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        AccountingTenantContextHolder.clear();
+        java.util.List<Long> seenActorIds = new java.util.ArrayList<>();
+        when(projectParseService.parse(anyString())).thenAnswer(invocation -> {
+            var actor = com.ses.common.audit.ExecutionActorContext.current();
+            seenActorIds.add(actor == null ? null : actor.humanUserId());
+            return new com.ses.dto.projectingestion.ParsedProjectDto();
+        });
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+        when(aiConfig.getProvider()).thenReturn("mock");
+        when(aiConfig.getModel()).thenReturn("mock");
+
+        for (long[] ids : new long[][] {{20L, 42L}, {21L, -1L}}) {
+            long jobId = ids[0];
+            ProjectIngestion pending = new ProjectIngestion();
+            pending.setId(jobId);
+            pending.setTenantId("default");
+            pending.setLegalEntityId(1L);
+            pending.setSourceType("PASTE");
+            pending.setRawText("Java開発案件");
+            pending.setStatus("取込待ち");
+            pending.setVersion(0);
+            pending.setCreatedBy(7L);
+            ProjectIngestion parsing = new ProjectIngestion();
+            parsing.setId(jobId);
+            parsing.setTenantId("default");
+            parsing.setLegalEntityId(1L);
+            parsing.setSourceType("PASTE");
+            parsing.setRawText("Java開発案件");
+            parsing.setStatus("抽出中");
+            parsing.setVersion(1);
+            parsing.setCreatedBy(7L);
+            when(projectIngestionMapper.selectByIdForTenant(jobId, "default"))
+                    .thenReturn(pending, parsing);
+            when(projectIngestionMapper.casStatusForTenant(jobId, "default", "取込待ち", "抽出中", 0))
+                    .thenReturn(1);
+            when(projectIngestionMapper.saveParsedForTenant(eq(jobId), eq("default"), anyString(),
+                    anyString(), eq("mock"), eq("mock"), eq(1))).thenReturn(1);
+            if (ids[1] > 0) {
+                service.parseAsync(jobId, "default", 1L, ids[1]);
+            } else {
+                service.parseAsync(jobId, "default", 1L);
+            }
+            // 解析後はactorが残らないこと
+            assertNull(com.ses.common.audit.ExecutionActorContext.current());
+        }
+        assertEquals(java.util.List.of(42L, 7L), seenActorIds);
+    }
+
+    @Test
     void confirm_寄せたスキル名はレビューメモに残る() {
         ProjectIngestion job = new ProjectIngestion();
         job.setId(1L);

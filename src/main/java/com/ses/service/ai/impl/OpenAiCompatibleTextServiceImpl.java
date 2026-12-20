@@ -152,7 +152,7 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                         GeminiTextServiceImpl.responseByteLength(response.getBody()));
                 throw BusinessException.of(502, "error.ai.unexpected");
             }
-            return parseResponse(response.getBody());
+            return parseResponse(response.getBody(), requireJson);
         } catch (HttpClientErrorException e) {
             int status = e.getStatusCode().value();
             log.error("OpenAI互換AI クライアントエラー: status={} category=CLIENT_ERROR model={} responseBytes={}",
@@ -183,7 +183,7 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
      * 本文が取れない応答（非JSON・choices空・contentが文字列でない・空文字）は
      * 空文字の「成功」にしない（#657。呼出側が空の提案文・解析結果として進んでしまう）。
      */
-    private AiGenerationResult parseResponse(String json) {
+    private AiGenerationResult parseResponse(String json, boolean requireJson) {
         JsonNode root;
         try {
             root = json == null || json.isBlank() ? null : objectMapper.readTree(json);
@@ -195,12 +195,18 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
         if (choices != null && choices.isArray() && !choices.isEmpty()) {
             String finishReason = choices.get(0).path("finish_reason").asText("");
             if ("length".equals(finishReason)) {
-                // #815 出力上限で本文が切れた応答を成功にしない。切れたJSONの解析失敗と
-                // 区別できるよう、固定値のfinish_reasonだけをlogへ残す（本文は出さない）。
-                log.error("OpenAI互換AIの応答が出力上限で打ち切られました: category=OUTPUT_TRUNCATED"
-                        + " finishReason=length responseBytes={}",
+                // #815 出力上限で切れたJSONを成功にしない（提案文等のJSON用途）。
+                // テキスト用途（チャット）は切れた本文でも表示できるため失敗にせず、
+                // 固定値のfinish_reasonだけをlogへ残す（本文は出さない）。
+                if (requireJson) {
+                    log.error("OpenAI互換AIの応答が出力上限で打ち切られました: category=OUTPUT_TRUNCATED"
+                            + " finishReason=length responseBytes={}",
+                            GeminiTextServiceImpl.responseByteLength(json));
+                    throw BusinessException.of(500, "error.ai.parseError");
+                }
+                log.warn("OpenAI互換AIの応答が出力上限で打ち切られました（テキスト用途は本文を返す）:"
+                        + " category=OUTPUT_TRUNCATED finishReason=length responseBytes={}",
                         GeminiTextServiceImpl.responseByteLength(json));
-                throw BusinessException.of(500, "error.ai.parseError");
             }
             JsonNode content = choices.get(0).path("message").path("content");
             if (content.isTextual() && !content.asText().isBlank()) {

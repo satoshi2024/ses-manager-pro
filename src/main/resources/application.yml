@@ -556,10 +556,10 @@ ai:
     ingest-project: ${AI_MAX_TOKENS_INGEST_PROJECT:4096}
     ingest-bp-availability: ${AI_MAX_TOKENS_INGEST_BP_AVAILABILITY:4096}
     learning-candidate: ${AI_MAX_TOKENS_LEARNING_CANDIDATE:512}
-  # マッチングAI説明の全体締切り・説明件数・説明cache（tenant/法人境界をまたがない）。
   # thinking無効化（#815/#818）。DeepSeek系model/ホストの場合だけ
   # "thinking":{"type":"disabled"} を送る。通常用途は短いJSON・構造化解析のため既定true。
   thinking-disabled: ${AI_THINKING_DISABLED:true}
+  # マッチングAI説明の全体締切り・説明件数・説明cache（tenant/法人境界をまたがない）。
   matching-explanation:
     deadline-ms: ${AI_MATCHING_EXPLANATION_DEADLINE_MS:15000}
     max-explanations: ${AI_MATCHING_MAX_EXPLANATIONS:5}

@@ -18,10 +18,12 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
@@ -182,51 +184,63 @@ public class AiMatchingExplanationExecutor {
             }
         }
         ContextSnapshot context = ContextSnapshot.capture();
-        Future<String> future;
-        try {
-            future = executor.submit(() -> context.call(() -> {
-                try {
-                    String text = aiCall.get();
-                    if (text != null && !text.isBlank()) {
-                        putCache(cacheKey, text);
-                        if (cacheKey != null) {
-                            retrySuppressedUntil.remove(cacheKey);
-                        }
-                    } else {
-                        suppressRetry(cacheKey);
-                    }
-                    return text;
-                } catch (RuntimeException ex) {
-                    // 失敗した候補も開き直しのたびに送り直さない（#817）。
-                    // ただし利用上限429は上限が解ければ次回試せるよう抑止しない。
-                    if (!(ex instanceof com.ses.common.exception.BusinessException business
-                            && business.getCode() == 429)) {
-                        suppressRetry(cacheKey);
-                    }
-                    throw ex;
-                } finally {
+        // #817 登録前に完了して完了済みFutureが残らないよう、FutureTaskを先に作って
+        // inFlightへ登録してから実行する。共有先があれば自前は実行しない。
+        java.util.concurrent.atomic.AtomicReference<FutureTask<String>> taskRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        FutureTask<String> task = new FutureTask<>(() -> context.call(() -> {
+            try {
+                String text = aiCall.get();
+                if (text != null && !text.isBlank()) {
+                    putCache(cacheKey, text);
                     if (cacheKey != null) {
-                        inFlight.remove(cacheKey);
+                        retrySuppressedUntil.remove(cacheKey);
                     }
+                } else {
+                    suppressRetry(cacheKey);
                 }
-            }));
+                return text;
+            } catch (RuntimeException ex) {
+                // 失敗した候補も開き直しのたびに送り直さない（#817）。
+                // ただし利用上限429は上限が解ければ次回試せるよう抑止しない。
+                if (!(ex instanceof com.ses.common.exception.BusinessException business
+                        && business.getCode() == 429)) {
+                    suppressRetry(cacheKey);
+                }
+                throw ex;
+            } finally {
+                if (cacheKey != null) {
+                    // 自分のtaskだけを消す（後から登録された別のFutureを消さない）。
+                    inFlight.remove(cacheKey, taskRef.get());
+                }
+            }
+        }));
+        taskRef.set(task);
+        if (cacheKey != null) {
+            while (true) {
+                Future<String> existing = inFlight.putIfAbsent(cacheKey, task);
+                if (existing == null) {
+                    break;
+                }
+                if (!existing.isDone()) {
+                    return new ExplanationHandle(cacheKey, existing, null);
+                }
+                // 完了済みの残骸は取り除いて登録し直す。
+                if (inFlight.remove(cacheKey, existing)) {
+                    continue;
+                }
+            }
+        }
+        try {
+            executor.execute(task);
         } catch (RejectedExecutionException ex) {
+            if (cacheKey != null) {
+                inFlight.remove(cacheKey, task);
+            }
             log.warn("AI説明executorが飽和しているため規則の理由で返します");
             return new ExplanationHandle(cacheKey, null, "");
         }
-        if (cacheKey != null) {
-            Future<String> raced = inFlight.putIfAbsent(cacheKey, future);
-            if (raced != null && !raced.isDone()) {
-                // 競合した先行呼出しを共有する。自前の呼出しは未開始なら取り消す
-                // （開始済みなら完了してcacheへ入る。課金は通常どおり監査に残る）。
-                future.cancel(false);
-                return new ExplanationHandle(cacheKey, raced, null);
-            }
-            if (raced != null) {
-                inFlight.put(cacheKey, future);
-            }
-        }
-        return new ExplanationHandle(cacheKey, future, null);
+        return new ExplanationHandle(cacheKey, task, null);
     }
 
     /** submitした説明を全体締切りまで待つ。締切り超過分は割り込まず完了させcacheへ入れる。 */
@@ -250,13 +264,15 @@ public class AiMatchingExplanationExecutor {
         } catch (TimeoutException ex) {
             // 待ちだけを打ち切る。呼出しは割り込まず完了させ、成功すればcacheへ入る
             // （割込みだとHTTP送信や結果監査の書込み中に割り込む恐れがある）。
-            handle.future.cancel(false);
+            // cancel(false)もしない: 同じ候補を共有する別リクエストの結果まで
+            // CANCELLEDにしてしまうため（#817レビュー指摘）。
             suppressRetry(handle.cacheKey);
             log.warn("AI説明が全体締切りを過ぎたため規則の理由で返します");
             return Optional.empty();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            handle.future.cancel(false);
+            return Optional.empty();
+        } catch (CancellationException ex) {
             return Optional.empty();
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();
@@ -308,7 +324,19 @@ public class AiMatchingExplanationExecutor {
         if (cacheKey == null || nanos <= 0 || cacheTtlNanos() <= 0) {
             return;
         }
-        retrySuppressedUntil.put(cacheKey, System.nanoTime() + nanos);
+        long now = System.nanoTime();
+        retrySuppressedUntil.put(cacheKey, now + nanos);
+        // cacheと同じ上限で抑止表も際限なく増やさない（#817レビュー指摘）。
+        // まず期限切れを掃除し、それでも溢れる場合は期限の近い順に落とす。
+        int maxEntries = maxCacheEntries();
+        if (retrySuppressedUntil.size() > maxEntries) {
+            retrySuppressedUntil.entrySet().removeIf(entry -> now >= entry.getValue());
+            while (retrySuppressedUntil.size() > maxEntries) {
+                retrySuppressedUntil.entrySet().stream()
+                        .min(Map.Entry.comparingByValue())
+                        .ifPresent(oldest -> retrySuppressedUntil.remove(oldest.getKey(), oldest.getValue()));
+            }
+        }
     }
 
     private long retrySuppressionNanos() {

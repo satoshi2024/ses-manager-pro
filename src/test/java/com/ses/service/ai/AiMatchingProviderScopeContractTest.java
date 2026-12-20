@@ -20,8 +20,9 @@ class AiMatchingProviderScopeContractTest {
         assertTrue(rule.contains("matchingScopeGuard.allowsBp"));
         assertTrue(gemini.contains("RuleMatchingEngine"));
         assertTrue(gemini.contains("AiGatewayRequest.legacyMatching(context)"));
-        assertTrue(gemini.contains("fillMatchExplanation(dto"));
-        assertTrue(gemini.contains("CopilotExecutionContext context,\n                                         AiMatchingExplanationExecutor.Deadline deadline"));
+        // #816 送信（submit）と回収（collect）に分かれた。AI説明は規則候補だけに重ねる。
+        assertTrue(gemini.contains("submitExplanation(candidate, context, deadline)"));
+        assertTrue(gemini.contains("collectExplanation(dto"));
     }
 
     private static String source(String relative) throws Exception {
