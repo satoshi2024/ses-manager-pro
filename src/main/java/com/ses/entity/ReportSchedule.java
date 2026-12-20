@@ -40,7 +40,7 @@ public class ReportSchedule extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private Integer enabled;
     private String lockKey;
-    /** 次回実行予定。作成時のみentityから設定し、以後はsuccess completionだけが進める。 */
+    /** 次回実行予定。作成時のみentityから設定し、以後はsuccess completionと管理者の有効化（#771の再計算）・停止（未設定化）だけが進める。停止中は未設定（null）の場合がある。 */
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private LocalDateTime nextRunAt;
     /** 最終論理実行時刻。claim/completion SQLだけが更新する。 */

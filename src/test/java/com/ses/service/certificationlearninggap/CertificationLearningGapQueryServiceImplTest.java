@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -84,7 +85,7 @@ class CertificationLearningGapQueryServiceImplTest {
         when(documentLinkMapper.selectList(any())).thenReturn(List.of());
         when(authorizationService.isAllowed(any(), any())).thenReturn(false);
         when(tenantOwnershipResolver.resolveEngineerIds("default")).thenReturn(Set.of(1L, 2L));
-        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any()))
+        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any(), anyBoolean()))
                 .thenReturn(List.of(engineer(1L, "対象 一郎"), engineer(2L, "対象 二郎")));
     }
 
@@ -108,7 +109,7 @@ class CertificationLearningGapQueryServiceImplTest {
     void list_detail_count_exportは同じID母集団で番号policyだけが異なる() {
         Engineer first = engineer(1L, "対象 一郎");
         Engineer second = engineer(2L, "対象 二郎");
-        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any()))
+        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any(), anyBoolean()))
                 .thenReturn(List.of(first, second));
 
         EngineerCertification record = new EngineerCertification();
@@ -162,7 +163,7 @@ class CertificationLearningGapQueryServiceImplTest {
 
     @Test
     void skillGapにはSELFやMANAGERの評価を混入させない() {
-        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any()))
+        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any(), anyBoolean()))
                 .thenReturn(List.of(engineer(1L, "対象 一郎")));
         when(skillGapService.calculate(any())).thenReturn(new com.ses.dto.skillgap.SkillGapResult(
                 SkillGapService.STATUS_OK, null, LocalDate.of(2026, 8, 28), LocalDate.of(2026, 8, 28),
@@ -177,7 +178,7 @@ class CertificationLearningGapQueryServiceImplTest {
 
     @Test
     void 学習計画の版を詳細応答に含める() {
-        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any()))
+        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any(), anyBoolean()))
                 .thenReturn(List.of(engineer(1L, "対象 一郎")));
         LearningPlan plan = new LearningPlan();
         plan.setId(13L);
@@ -191,6 +192,32 @@ class CertificationLearningGapQueryServiceImplTest {
                 null, null, LocalDate.of(2026, 8, 28), null, SkillGapService.DemandSource.COMBINED), authentication);
 
         assertEquals(3, row.trainings().get(0).version(), "承認・却下でexpectedVersionとして送る版");
+    }
+
+    @Test
+    void 退社者は管理者とHRの資格画面だけ母集団に入り営業では入らない() {
+        // #766: 資格画面は退社者の記録を見せる経路だが、見せてよいのは管理者・HRだけ。
+        // 母集団のincludeResignedがロールで切り替わることを固定する（提案等の選択肢は別経路で常にfalse）。
+        Engineer resigned = engineer(2L, "退社 二郎");
+        resigned.setResignedAt(LocalDate.of(2026, 12, 20));
+        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any(), eq(true)))
+                .thenReturn(List.of(engineer(1L, "対象 一郎"), resigned));
+        when(tenantOwnershipResolver.selectEngineers(eq("default"), anySet(), any(), any(), any(), eq(false)))
+                .thenReturn(List.of(engineer(1L, "対象 一郎")));
+        CertificationLearningGapFilter filter = new CertificationLearningGapFilter(null, null, null, null, null,
+                LocalDate.of(2026, 12, 21), null, SkillGapService.DemandSource.COMBINED);
+
+        assertEquals(List.of(1L, 2L), service.page(filter, 1, 10, authentication).getRecords().stream()
+                .map(CertificationLearningGapRow::engineerId).toList(), "HRは退社者も見える");
+        Authentication admin = new TestingAuthenticationToken("101", "n", "ROLE_管理者");
+        assertEquals(List.of(1L, 2L), service.page(filter, 1, 10, admin).getRecords().stream()
+                .map(CertificationLearningGapRow::engineerId).toList(), "管理者は退社者も見える");
+        Authentication sales = new TestingAuthenticationToken("102", "n", "ROLE_営業");
+        assertEquals(List.of(1L), service.page(filter, 1, 10, sales).getRecords().stream()
+                .map(CertificationLearningGapRow::engineerId).toList(), "営業の範囲は広げない");
+        Authentication manager = new TestingAuthenticationToken("103", "n", "ROLE_マネージャー");
+        assertEquals(List.of(1L), service.page(filter, 1, 10, manager).getRecords().stream()
+                .map(CertificationLearningGapRow::engineerId).toList(), "マネージャーの範囲は広げない");
     }
 
     private Engineer engineer(Long id, String name) {

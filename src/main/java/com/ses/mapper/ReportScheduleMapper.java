@@ -233,22 +233,53 @@ public interface ReportScheduleMapper extends BaseMapper<ReportSchedule> {
     Long selectDbEpochSecond();
 
     /**
-     * 管理者のenable/disable。lease/next/retry/failure列を読取時点の値で書き戻さないよう、enabledと監査列、
-     * 楽観lock versionだけを更新する。論理削除済み行は対象外。更新者不明（null）の場合は既存の
+     * 管理者のenable/disable。lease/retry/failure列を読取時点の値で書き戻さないよう、enabledと監査列、
+     * 楽観lock versionと、下記の条件を満たす場合の {@code next_run_at} だけを更新する。
+     * 論理削除済み行は対象外。更新者不明（null）の場合は既存の
      * {@code updated_by} を保持する（global {@code update-strategy: not_null} と同じ扱い）。
      *
      * <p>retry上限で自動停止した行（{@code enabled = 0} かつ {@code last_error_code = }
      * {@link #RETRY_EXHAUSTED_ERROR_CODE}）を有効化する時だけ、連続失敗回数を0へ戻す（手動再開）。
      * retry予定・logical run・停止理由のerror codeは保持し、次のcompletionが上書き/clearする。
-     * {@code failure_count} の式は {@code enabled} の代入より前に置く（MySQLのSET句左から評価への対策）。
+     *
+     * <p>{@code next_run_at} の扱い（#771。scheduler-claim-fence-plan.md §14.2）:
+     * <ul>
+     *   <li>手動有効化（停止中→有効で、保持中の論理runが無く、自動停止の再開でもない）で
+     *       {@code next_run_at} が未設定または {@code now} 以前なら、呼出側が cron から
+     *       計算した {@code recomputedNextRunAt}（有効化時点より後の次回）へ進める。
+     *       停止中に過ぎた回を直後に補って実行・配布しないため。未到来の
+     *       {@code next_run_at} はそのままにし、次回を飛ばさない。</li>
+     *   <li>保持中の論理run（{@code retry_scheduled_at} または
+     *       {@code processing_logical_run_at} がある）・自動停止からの再開では
+     *       {@code next_run_at} を変えず、保持した位置から同一論理runを再開する。</li>
+     *   <li>手動停止では、保持中の論理runが無い行の {@code next_run_at} を NULL にする。
+     *       停止中は次回が無いことを表し、過去時刻が一覧に残って誤解を招かないようにする。
+     *       保持中の論理runがある行は再開位置として残す。</li>
+     * </ul>
+     * 条件はこのUPDATEのWHEREではなくSET句のCASEでDBの現在値に対して判定する。
+     * 読取後にschedulerがclaim・completionで状態を進めていたら、古い読取値ではなく
+     * DB側の新しい状態で判定され、進んだ {@code next_run_at} を巻き戻さない。
+     * {@code failure_count} と {@code next_run_at} の式は {@code enabled} の代入より前に
+     * 置く（MySQLのSET句左から評価で、更新後の {@code enabled} を読まないため）。
      */
     @Update("<script>UPDATE m_report_schedule SET "
             + "<if test=\"enabled == 1\">failure_count = CASE WHEN enabled = 0 AND last_error_code = '"
             + RETRY_EXHAUSTED_ERROR_CODE + "' THEN 0 ELSE failure_count END, </if>"
+            + "next_run_at = CASE "
+            + "WHEN #{enabled} = 1 AND enabled = 0 AND retry_scheduled_at IS NULL "
+            + "AND processing_logical_run_at IS NULL "
+            + "AND (last_error_code IS NULL OR last_error_code &lt;&gt; '" + RETRY_EXHAUSTED_ERROR_CODE + "') "
+            + "AND (next_run_at IS NULL OR next_run_at &lt;= #{now}) "
+            + "AND #{recomputedNextRunAt} IS NOT NULL THEN #{recomputedNextRunAt} "
+            + "WHEN #{enabled} = 0 AND retry_scheduled_at IS NULL "
+            + "AND processing_logical_run_at IS NULL THEN NULL "
+            + "ELSE next_run_at END, "
             + "enabled = #{enabled}, "
             + "<if test=\"updatedBy != null\">updated_by = #{updatedBy}, </if>"
             + "version = version + 1, updated_at = CURRENT_TIMESTAMP "
             + "WHERE tenant_id = #{tenantId} AND id = #{id} AND deleted_flag = 0</script>")
     int updateEnabled(@Param("tenantId") String tenantId, @Param("id") Long id,
-                      @Param("enabled") int enabled, @Param("updatedBy") Long updatedBy);
+                      @Param("enabled") int enabled, @Param("updatedBy") Long updatedBy,
+                      @Param("now") LocalDateTime now,
+                      @Param("recomputedNextRunAt") LocalDateTime recomputedNextRunAt);
 }

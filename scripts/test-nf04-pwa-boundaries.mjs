@@ -125,7 +125,7 @@ assert.equal(element('offline-drafts').hidden, false, '明示確認後だけDOM�
 assert.match(element('offline-draft-list').textContent, /2026-10-07/);
 
 const workerEvents = new Map();
-const cacheData = new Map([['ses-pwa-shell-v1', new Map()], ['ses-pwa-shell-v2', new Map()], ['ses-pwa-shell-v3', new Map()], ['ses-pwa-shell-v4', new Map()], ['ses-pwa-shell-v5', new Map()], ['other-cache', new Map()]]);
+const cacheData = new Map([['ses-pwa-shell-v1', new Map()], ['ses-pwa-shell-v2', new Map()], ['ses-pwa-shell-v3', new Map()], ['ses-pwa-shell-v4', new Map()], ['ses-pwa-shell-v5', new Map()], ['ses-pwa-shell-v6', new Map()], ['other-cache', new Map()]]);
 const caches = {
     async open(name) {
         if (!cacheData.has(name)) cacheData.set(name, new Map());
@@ -155,8 +155,8 @@ await installPromise;
 let activatePromise;
 workerEvents.get('activate')({ waitUntil(promise) { activatePromise = promise; } });
 await activatePromise;
-assert.deepEqual([...cacheData.keys()].sort(), ['other-cache', 'ses-pwa-shell-v6'].sort(),
-    'v6 worker activation purges v1/v2/v3/v4/v5 shell caches and retains unrelated caches');
+assert.deepEqual([...cacheData.keys()].sort(), ['other-cache', 'ses-pwa-shell-v7'].sort(),
+    'v7 worker activation purges v1/v2/v3/v4/v5/v6 shell caches and retains unrelated caches');
 networkAvailable = false;
 let offlineResponse;
 workerEvents.get('fetch')({

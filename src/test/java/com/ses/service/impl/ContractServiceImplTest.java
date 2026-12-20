@@ -938,16 +938,79 @@ class ContractServiceImplTest {
     }
 
     @Test
-    void changeStatus_endDoesNotChangeEndDate() {
+    void changeStatus_終了で明示した実終了日へend_dateを寄せる() {
+        // #768: 終了日より前に終えた契約が将来の end_date を残すと、終了後の月が
+        // 稼働に数えられる。明示日があればそれを実終了日として書く。
         Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
         when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
-        when(contractMapper.updateById(any(Contract.class))).thenReturn(1);
 
-        // 終了遷移では cancelDate を渡しても end_date は不変(自然満了)
         contractService.changeStatus(1L, "終了", LocalDate.of(2026, 7, 15));
 
-        assertEquals(LocalDate.of(2026, 12, 31), c.getEndDate());
+        assertEquals(LocalDate.of(2026, 7, 15), c.getEndDate());
         assertEquals("終了", c.getStatus());
+        verify(contractMapper).updateStatusForTenant(1L, "tenant-a", 0, "終了",
+                LocalDate.of(2026, 7, 15));
+    }
+
+    @Test
+    void changeStatus_終了日より前の終了は承認日へend_dateを寄せる() {
+        // #768 の再現形: 終了日が将来の契約を日付未指定で「終了」にすると、
+        // end_date は承認日（業務日）になり、翌月以降は稼働に数えない。
+        LocalDate today = LocalDate.now();
+        Contract c = activeContract(1L, today.minusMonths(6), today.plusMonths(2));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "終了", null);
+
+        assertTrue(c.getEndDate().equals(today) || c.getEndDate().equals(LocalDate.now()),
+                "end_date は承認日であること: " + c.getEndDate());
+        assertEquals("終了", c.getStatus());
+    }
+
+    @Test
+    void changeStatus_満了後の終了は元の終了日を残す() {
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        // 承認日が終了日より後（満了後の後付け終了）でも終了日は延ばさない。
+        // 実行日が2026-12-31以前の間は明示日で同じ形を作る。
+        contractService.changeStatus(1L, "終了", LocalDate.of(2026, 12, 31));
+
+        assertEquals(LocalDate.of(2026, 12, 31), c.getEndDate());
+        // 短縮していないため確定済み月の検査は走らない。
+        verify(workRecordMapper, never()).selectSettledMonthsAfterForTenant(anyLong(), any(), any());
+    }
+
+    @Test
+    void changeStatus_実終了日より後に確定済みの月があれば終了できない() {
+        // #768: 短縮で請求書だけが契約期間外に残る形は解約（#630）と同じく止める。
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+        when(workRecordMapper.selectSettledMonthsAfterForTenant(1L, "2027-01", "tenant-a"))
+                .thenReturn(java.util.List.of("2027-02"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.changeStatus(1L, "終了", LocalDate.of(2027, 1, 31)));
+        assertEquals("error.contract.endHasSettledMonths", ex.getMessage());
+        assertEquals("2027-02", ex.getArgs()[0]);
+        verify(contractMapper, never()).updateStatusForTenant(anyLong(), any(), any(), any(), any());
+        assertEquals("稼動中", c.getStatus());
+        assertEquals(LocalDate.of(2027, 3, 31), c.getEndDate());
+    }
+
+    @Test
+    void validateStatusChange_終了の実終了日が期間外なら申請時に弾く() {
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        assertEquals("error.contract.endEffectiveDateInvalid",
+                assertThrows(BusinessException.class,
+                        () -> contractService.validateStatusChange(1L, "終了",
+                                LocalDate.of(2026, 3, 31))).getMessage());
+        assertEquals("error.contract.endEffectiveDateAfterEnd",
+                assertThrows(BusinessException.class,
+                        () -> contractService.validateStatusChange(1L, "終了",
+                                LocalDate.of(2027, 1, 31))).getMessage());
     }
 
     // ===== WS-G: 成約→契約ドラフト自動生成 =====

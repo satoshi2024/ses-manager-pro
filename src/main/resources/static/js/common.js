@@ -84,12 +84,14 @@ const SES = {
      * fetch APIのラッパー。CSRF対策、共通エラーハンドリングを含む。
      */
     api: {
-        get: async function(url, params = {}) {
+        // options.suppressForbiddenToast: 403を画面側で表示する呼出し向け（#770）。
+        // 共通トーストを出さず、例外の status / serverMessage で画面が表示を決める。
+        get: async function(url, params = {}, options = {}) {
             if (Object.keys(params).length > 0) {
                 const searchParams = new URLSearchParams(params);
                 url += '?' + searchParams.toString();
             }
-            return this._fetch(url, { method: 'GET' });
+            return this._fetch(url, Object.assign({ method: 'GET' }, options));
         },
         
         post: async function(url, data) {
@@ -174,6 +176,20 @@ const SES = {
                             && SES.stepUp && await SES.stepUp.confirm()) {
                         options.stepUpRetried = true;
                         return this._fetch(url, options);
+                    }
+                    if (options.suppressForbiddenToast) {
+                        // 画面側が403の理由を表示する呼出し（#770）。サーバーの文言を
+                        // 例外へ載せて渡し、共通トーストと二重に出さない。文言が読めない
+                        // 場合も status は渡すので、画面は権限エラーとして表示できる。
+                        let serverMessage = null;
+                        try {
+                            const errBody = await response.json();
+                            if (errBody && errBody.message) serverMessage = errBody.message;
+                        } catch (_) { /* JSONでない403は文言なしで画面へ渡す */ }
+                        const forbidden = new Error('Forbidden');
+                        forbidden.status = 403;
+                        forbidden.serverMessage = serverMessage;
+                        throw forbidden;
                     }
                     SES.toast.error('アクセス権限がありません。');
                     throw new Error('Forbidden');

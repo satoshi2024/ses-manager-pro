@@ -16,6 +16,7 @@ import com.ses.mapper.ApprovalActionMapper;
 import com.ses.mapper.ApprovalDelegationMapper;
 import com.ses.mapper.ApprovalDelegationTypeMapper;
 import com.ses.mapper.ApprovalRequestMapper;
+import com.ses.mapper.SysUserMapper;
 import com.ses.common.util.PageUtils;
 import com.ses.service.approval.ApprovalNotificationService;
 import com.ses.service.approval.ApprovalPayloads;
@@ -57,6 +58,9 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     /** ROLE型承認者への組織範囲の適用（#743）。未配線sliceでは従来どおり。 */
     @Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
+    /** 申請者・履歴の氏名解決（#769）。未配線sliceでは氏名なしで返し、画面側のfallbackに任せる。 */
+    @Autowired(required = false)
+    private SysUserMapper sysUserMapper;
 
     /** 既存の直接テストconstructorを維持する。child mapperが無いsliceでは全種別扱いにする。 */
     public ApprovalViewServiceImpl(ApprovalRequestMapper requestMapper, ApprovalActionMapper actionMapper,
@@ -95,8 +99,10 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 .filter(request -> !isOrganizationScopeHidden(request, userId, role))
                 .toList();
         long filtered = page.getRecords().size() - visible.size();
+        Map<Long, String> applicantNames = displayNames(
+                visible.stream().map(ApprovalRequest::getApplicantId).toList());
         List<ApprovalRequestListItem> records = visible.stream()
-                .map(this::toListItem).toList();
+                .map(r -> toListItem(r, applicantNames)).toList();
         return new ApprovalRequestListResponse(records, Math.max(0, page.getTotal() - filtered),
                 page.getCurrent(), page.getPages());
     }
@@ -109,14 +115,24 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             throw BusinessException.of(404, "error.approval.notFound");
         }
         RouteSnapshot snapshot = read(request.getRouteSnapshotJson(), RouteSnapshot.class);
-        List<ApprovalActionView> actions = actionMapper.selectList(new LambdaQueryWrapper<ApprovalAction>()
+        List<ApprovalAction> actionRows = actionMapper.selectList(new LambdaQueryWrapper<ApprovalAction>()
                         .eq(ApprovalAction::getTenantId, tenant())
                         .eq(ApprovalAction::getRequestId, requestId)
                         .orderByAsc(ApprovalAction::getActedAt)
-                        .orderByAsc(ApprovalAction::getId))
-                .stream().map(a -> new ApprovalActionView(a.getId(), a.getStepNo(), a.getApproverUserId(),
+                        .orderByAsc(ApprovalAction::getId));
+        List<Long> displayNameIds = new ArrayList<>();
+        displayNameIds.add(request.getApplicantId());
+        actionRows.forEach(a -> {
+            displayNameIds.add(a.getApproverUserId());
+            displayNameIds.add(a.getDelegatedFrom());
+        });
+        Map<Long, String> displayNames = displayNames(displayNameIds);
+        List<ApprovalActionView> actions = actionRows.stream()
+                .map(a -> new ApprovalActionView(a.getId(), a.getStepNo(), a.getApproverUserId(),
                         a.getDelegatedFrom(), a.getAction(), a.getComment(), a.getActedAt(),
-                        a.getDelegatedFrom() != null)).toList();
+                        a.getDelegatedFrom() != null,
+                        displayNames.get(a.getApproverUserId()),
+                        displayNames.get(a.getDelegatedFrom()))).toList();
         boolean approver = isCurrentApprover(snapshot, request, userId);
         boolean applicant = Objects.equals(request.getApplicantId(), userId);
         Map<String, Object> payload = readMap(request.getPayloadJson());
@@ -133,7 +149,8 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 // snapshot を再生成する）。競合で再申請ボタンを出さないと、申請者は
                 // 取り下げも再申請もできない申請を抱えることになる（#627）。
                 applicant && ("returned".equals(request.getStatus()) || "conflict".equals(request.getStatus())),
-                requestTypeLabel(request, payload), targetLabel(request, payload));
+                requestTypeLabel(request, payload), targetLabel(request, payload),
+                displayNames.get(request.getApplicantId()));
     }
 
     private boolean viewMatches(ApprovalRequest request, String view, Long userId) {
@@ -144,12 +161,34 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
                 && isCurrentApprover(read(request.getRouteSnapshotJson(), RouteSnapshot.class), request, userId);
     }
 
-    private ApprovalRequestListItem toListItem(ApprovalRequest r) {
+    private ApprovalRequestListItem toListItem(ApprovalRequest r, Map<Long, String> applicantNames) {
         Map<String, Object> payload = readMap(r.getPayloadJson());
         return new ApprovalRequestListItem(r.getId(), r.getRequestNo(), r.getRequestType(), r.getTargetType(),
                 r.getTargetId(), r.getApplicantId(), r.getAmountSnapshot(), r.getStatus(), r.getCurrentStep(),
                 r.getRequestedAt(), r.getFinalizedAt(), targetUrl(r.getTargetType(), r.getTargetId(), payload),
-                requestTypeLabel(r, payload), targetLabel(r, payload));
+                requestTypeLabel(r, payload), targetLabel(r, payload),
+                applicantNames.get(r.getApplicantId()));
+    }
+
+    /**
+     * 申請者・承認履歴の氏名（#769）。割り当て可能な利用者の一覧（組織scope・有効のみ）で
+     * 引くと、他組織・無効・退社した申請者が {@code #ID} になるため、表示専用の照会で
+     * 同じtenantの利用者を状態・組織・論理削除を問わず引く。他tenantの名前は出さない。
+     * 氏名が空の利用者はログインIDを出し、どちらも無い場合は氏名なし（画面はID表示）。
+     */
+    private Map<Long, String> displayNames(List<Long> userIds) {
+        if (sysUserMapper == null || userIds == null) return Map.of();
+        List<Long> ids = userIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        Map<Long, String> names = new LinkedHashMap<>();
+        sysUserMapper.selectDisplayNamesByIdsAndTenant(ids, tenant()).forEach(user -> {
+            String name = user.getRealName() != null && !user.getRealName().isBlank()
+                    ? user.getRealName() : user.getUsername();
+            if (name != null && !name.isBlank()) {
+                names.put(user.getId(), name);
+            }
+        });
+        return names;
     }
 
     /**
@@ -478,15 +517,27 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         String next = ApprovalPayloads.displayText(payload, "status");
         diff.put("status", ApprovalPayloads.diff("契約状態", operation.get("before"), next));
         String cancelDate = ApprovalPayloads.displayText(payload, "cancelDate");
-        // 新しい差分と同じ規則（#615）: 終了日を書くのは解約と、終了日が無い契約の
-        // 終了だけ。旧差分には変更前の終了日が無いため、終了は現在の契約で
-        // 終了日が無いことを確認できた場合だけ出す（確認できなければ推測で出さない）。
+        // 新しい差分と同じ規則（#615・#768）: 解約は解約日を、終了は実終了日
+        // （明示日、無ければ承認日と元の終了日の早い方）を end_date へ書く。
+        // 旧差分には変更前の終了日が無いため、現在の契約の終了日を変更前として
+        // 出す。現在の契約を確認できない場合は、明示日がある時だけ出す
+        // （未指定の短縮は推測で出さない）。
         if ("解約".equals(next) && !cancelDate.isEmpty()) {
             diff.put("cancelDate", ApprovalPayloads.diff("解約日", "", cancelDate));
-        } else if ("終了".equals(next) && targetLabelResolver != null
-                && targetLabelResolver.contractEndDateMissing(request.getTargetId(), tenant())) {
-            diff.put("cancelDate", ApprovalPayloads.diff("終了日", "",
-                    cancelDate.isEmpty() ? ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE : cancelDate));
+        } else if ("終了".equals(next)) {
+            java.time.LocalDate currentEnd = targetLabelResolver == null ? null
+                    : targetLabelResolver.contractEndDate(request.getTargetId(), tenant());
+            boolean endMissing = targetLabelResolver != null
+                    && targetLabelResolver.contractEndDateMissing(request.getTargetId(), tenant());
+            boolean writesEnd = !cancelDate.isEmpty()
+                    ? currentEnd == null || !cancelDate.equals(currentEnd.toString())
+                    : endMissing || (currentEnd != null
+                            && currentEnd.isAfter(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"))));
+            if (writesEnd) {
+                diff.put("cancelDate", ApprovalPayloads.diff("終了日",
+                        currentEnd == null ? "" : currentEnd.toString(),
+                        cancelDate.isEmpty() ? ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE : cancelDate));
+            }
         }
         return diff;
     }

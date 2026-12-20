@@ -369,11 +369,26 @@ class ApprovalDiffAndLabelTest {
 
     @Test
     void 終了日の差分は実際に終了日を書く遷移だけに出す() throws Exception {
-        // self review #615: 適用側は解約と終了日なしの終了でしか終了日を書かない。
+        // #615・#768: 適用側は解約で解約日を、終了で実終了日（明示日、無ければ
+        // 承認日と元の終了日の早い方）を書く。短縮される終了は承認者に見せる。
         Contract withEnd = contract("稼動中");
         withEnd.setEndDate(LocalDate.of(2027, 3, 31));
-        assertThat(contractAdapter(withEnd).snapshot(304L,
-                command("operation", "status", "status", "終了", "cancelDate", "2026-12-31")).diff())
+        ApprovalSnapshot shortened = contractAdapter(withEnd).snapshot(304L,
+                command("operation", "status", "status", "終了", "cancelDate", "2026-12-31"));
+        assertThat(item(shortened, "cancelDate")).containsEntry("label", "終了日")
+                .containsEntry("before", "2027-03-31")
+                .containsEntry("after", "2026-12-31");
+        // 日付未指定で終了日が将来なら承認日へ短縮されるため、未指定マーカーで出す。
+        ApprovalSnapshot undatedShortened = contractAdapter(withEnd).snapshot(304L,
+                command("operation", "status", "status", "終了", "cancelDate", null));
+        assertThat(item(undatedShortened, "cancelDate"))
+                .containsEntry("before", "2027-03-31")
+                .containsEntry("after", com.ses.service.approval.ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE);
+        // 満了どおり（終了日が既に過ぎ、日付未指定）は終了日が変わらないため出さない。
+        Contract expired = contract("稼動中");
+        expired.setEndDate(LocalDate.of(2020, 3, 31));
+        assertThat(contractAdapter(expired).snapshot(304L,
+                command("operation", "status", "status", "終了", "cancelDate", null)).diff())
                 .containsOnlyKeys("status");
         assertThat(contractAdapter(contract("準備中")).snapshot(304L,
                 command("operation", "status", "status", "稼動中", "cancelDate", "2026-12-31")).diff())
@@ -393,12 +408,12 @@ class ApprovalDiffAndLabelTest {
                         + "\"after\":\"approval.diff.unspecifiedApprovalDate\"}}");
         assertThat(diff(shown.diff(), "cancelDate").after()).isEqualTo("未指定（承認日）");
 
-        // 旧い差分形も同じ規則: 稼動開始・終了日を確認できない終了には日付を出さず、
-        // 解約だけ解約日を出す。
+        // 旧い差分形も同じ規則: 稼動開始には日付を出さず、明示日のある終了は
+        // 終了日を、解約は解約日を出す。
         String legacy = "{\"operation\":{\"label\":\"契約操作\",\"before\":\"稼動中\",\"after\":\"status\"}}";
-        assertThat(detail("contract.status", "CONTRACT",
-                "{\"status\":\"終了\",\"cancelDate\":\"2026-12-31\"}", legacy).diff())
-                .noneMatch(d -> d.field().equals("cancelDate"));
+        assertThat(diff(detail("contract.status", "CONTRACT",
+                "{\"status\":\"終了\",\"cancelDate\":\"2026-12-31\"}", legacy).diff(),
+                "cancelDate").label()).isEqualTo("終了日");
         assertThat(detail("contract.activate", "CONTRACT",
                 "{\"status\":\"稼動中\",\"cancelDate\":\"2026-12-31\"}", legacy).diff())
                 .noneMatch(d -> d.field().equals("cancelDate"));

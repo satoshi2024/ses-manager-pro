@@ -13,16 +13,23 @@ const myRowMap = new Map();
 
 function loadMyTimesheet() {
     myMonthValue = document.getElementById('myMonth').value;
-    SES.api.get('/api/my/timesheet', { month: myMonthValue })
+    // 403はこの画面で表示するため共通トーストを抑止する（#770。説明とトーストの二重表示防止）。
+    SES.api.get('/api/my/timesheet', { month: myMonthValue }, { suppressForbiddenToast: true })
         .then(data => {
             const rows = (data && data.rows) || [];
             renderMySummary(rows);
             renderMy(rows, data && data.engineerName);
         })
         .catch(err => {
-            // 未紐付け(403)はトーストに加え、初日の行き止まりを避ける案内を画面にも出す。
-            if (err && err.message === 'Forbidden') {
-                renderMyError({ code: 403 });
+            if (err && (err.status === 403 || err.message === 'Forbidden')) {
+                // 未紐付けの403だけ案内付きの説明を出す。それ以外の403（本当の権限エラー）は
+                // サーバーの文言をそのまま出し、未紐付けの説明で覆わない。
+                if (err.serverMessage && err.serverMessage === SES.i18n.t('error.my.notLinked')) {
+                    renderMyError({ code: 403, notLinked: true });
+                } else {
+                    renderMyError({ code: 403, message: err.serverMessage
+                        || SES.i18n.t('error.forbidden', 'アクセス権限がありません。') });
+                }
             }
         });
 }
@@ -95,7 +102,7 @@ function renderMyError(data) {
     const container = document.getElementById('myContracts');
     container.innerHTML = '';
     const box = document.createElement('div');
-    if (data.code === 403) {
+    if (data.code === 403 && data.notLinked) {
         box.className = 'alert alert-warning';
         const title = document.createElement('div');
         title.className = 'fw-bold mb-1';

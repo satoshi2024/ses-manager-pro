@@ -110,6 +110,20 @@ class EngineerAccountLinkApiControllerTest {
     }
 
     @Test
+    void candidates_退社済み要員は候補を出さずRESIGNEDを返す() throws Exception {
+        // #767: 候補が存在しても、退社者には紐付けUIの選択肢を出さない。
+        Engineer resigned = new Engineer();
+        resigned.setResignedAt(java.time.LocalDate.of(2026, 12, 20));
+        when(tenantOwnershipResolver.selectEngineer(anyString(), any())).thenReturn(resigned);
+        when(sysUserMapper.selectByRoleAndTenant(anyString(), anyString())).thenReturn(List.of(user(10L, "eng1", 1)));
+
+        mockMvc.perform(get("/api/engineers/1/account-link/candidates").with(administrator()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.candidates").isEmpty())
+                .andExpect(jsonPath("$.data.emptyReason").value("RESIGNED"));
+    }
+
+    @Test
     void candidates_未紐付けの有効な要員は候補になりemptyReasonはnull() throws Exception {
         when(sysUserMapper.selectByRoleAndTenant(anyString(), anyString())).thenReturn(List.of(user(10L, "eng1", 1), user(11L, "eng2", 0)));
 

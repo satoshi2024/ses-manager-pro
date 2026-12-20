@@ -46,17 +46,21 @@ public interface ContractService extends IService<Contract> {
 
     /**
      * 契約状態を許可された遷移だけ変更する。
-     * 解約(解約)遷移のときは cancelDate(解約日=実質終了日)が必須で、end_date を当該日で上書きする。
-     * それ以外の遷移では cancelDate は無視される。
+     * 解約遷移のときは cancelDate(解約日=実質終了日)が必須で、end_date を当該日で上書きする。
+     * 終了遷移でも end_date を実終了日に寄せる（#768）: cancelDate があればそれを実終了日とし、
+     * 無ければ承認日（業務日）と元の終了日の早い方にする。終了日より前に終えた契約が
+     * 将来の end_date を残して終了後の月を稼働・売上に数え続けるのを防ぐため。
+     * 稼動開始遷移では cancelDate は無視される。
      * @param contractId 契約ID
      * @param newStatus 新ステータス
-     * @param cancelDate 解約日(解約遷移時のみ必須)
+     * @param cancelDate 解約日(解約遷移時のみ必須。終了遷移では任意の実終了日)
      */
     void changeStatus(Long contractId, String newStatus, LocalDate cancelDate);
 
     /**
      * 状態変更が現在の契約に対して成立するかだけを検査する（遷移可否・解約日の必須と
-     * 契約期間内・解約日より後に確定／検収／請求済みの月が無いこと）。
+     * 契約期間内・実終了日より後に確定／検収／請求済みの月が無いこと。終了遷移の
+     * 短縮も同じ検査を通す。#768）。
      * 承認申請の受付時に同じ検査をして、条件を満たさない申請を作らないため（#631）。
      * 承認時の {@link #changeStatus} も同じ検査を再実行する。契約行ロックを取るため、
      * 呼出側の transaction 内で使うこと。

@@ -204,6 +204,9 @@ function renderWorkRecords(list, month) {
         // 保存可能なのは「未入力」「入力中」「差戻し」のみ（提出済・確定は編集不可）
         const editable = !item.status || item.status === '未入力' || item.status === '入力中' || item.status === '差戻し';
         const readonly = editable ? '' : 'readonly';
+        // 読み取り専用の欄（提出済・確定）には保存handler自体を付けない（#764）。
+        // クリックして離れるだけで保存が送られ、確定済みエラーになるのを防ぐ。
+        const blurHandler = editable ? 'onblur="saveHours(this)"' : '';
         const hoursInput = `<input type="number" step="0.01" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark actual-hours-input"
                                 data-contract-id="${item.contractId}"
                                 data-work-month="${SES.escapeHtml(month || '')}"
@@ -211,7 +214,7 @@ function renderWorkRecords(list, month) {
                                 data-original-value="${item.actualHours != null ? item.actualHours : ''}"
                                 value="${item.actualHours != null ? item.actualHours : ''}"
                                 ${readonly}
-                                onblur="saveHours(this)">`;
+                                ${blurHandler}>`;
 
         const remarksInput = `<input type="text" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark remarks-input"
                                 data-contract-id="${item.contractId}"
@@ -220,7 +223,7 @@ function renderWorkRecords(list, month) {
                                 data-original-value="${SES.escapeHtml(item.remarks || '')}"
                                 value="${SES.escapeHtml(item.remarks || '')}"
                                 ${readonly}
-                                onblur="saveHours(this)">`;
+                                ${blurHandler}>`;
 
         const tr = `
             <tr>
@@ -346,6 +349,9 @@ function getStatusBadge(status) {
 }
 
 function saveHours(element) {
+    // 読み取り専用の欄からは保存しない（#764。描画側でhandlerを付けないのに加え、
+    // 古いDOMや直接呼出しでも確定済み・提出済の行へPUTを送らない）。
+    if (element && element.readOnly) return;
     const row = $(element).closest('tr');
     const contractId = $(element).data('contract-id');
     const actualHoursStr = row.find('.actual-hours-input').val();
@@ -355,12 +361,20 @@ function saveHours(element) {
     const month = $(element).attr('data-work-month') || workRecordDisplayedMonth;
     if (!month) return;
 
+    // 値を変えていない欄を離れただけでは保存しない（#764）。
+    // 実績時間は 40 と 40.00 のような表記違いを未変更として扱う。
+    const originalHours = row.find('.actual-hours-input').attr('data-original-value') || '';
+    const originalRemarks = row.find('.remarks-input').attr('data-original-value') || '';
+    const currentHours = (actualHoursStr || '').trim();
+    const hoursUnchanged = (currentHours === '' && originalHours.trim() === '')
+        || (currentHours !== '' && originalHours.trim() !== ''
+            && Number(currentHours) === Number(originalHours));
+    if (hoursUnchanged && (remarks || '') === originalRemarks) return;
+
     if (!actualHoursStr || !actualHoursStr.trim()) {
         // 実績時間はサーバー側で必須のため、空のままでは備考だけの保存もできない。
         // 未変更の空行を通過しただけなら通知せず、備考入力や実績の消去など変更がある場合だけ
         // 保存されていないことを知らせる。入力は消さないので、実績時間を入れれば備考も一緒に保存できる。
-        const originalHours = row.find('.actual-hours-input').attr('data-original-value') || '';
-        const originalRemarks = row.find('.remarks-input').attr('data-original-value') || '';
         if (originalHours.trim() !== '' || (remarks || '') !== originalRemarks) {
             Toast.warning(SES.i18n.t('workRecord.msg.actualHoursRequiredForSave'));
         }

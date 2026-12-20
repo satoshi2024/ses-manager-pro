@@ -14,7 +14,10 @@ import java.util.List;
 @Mapper
 public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
 
-    /** 本人の経費一覧も、要員account linkのtenant所有権をSQL内で解決する。 */
+    /**
+     * 本人の経費一覧。tenant所有権は要員行（t_engineer.tenant_id）で解決し、
+     * account linkは任意（退社で紐付けが履歴へ移っても経費自体は消えない。#765）。
+     */
     @Select("""
         <script>
         SELECT er.*
@@ -23,10 +26,10 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                 ON e.id = er.engineer_id
                AND e.tenant_id = #{tenantId}
                AND e.deleted_flag = 0
-        INNER JOIN t_engineer_account_link l
+        LEFT JOIN t_engineer_account_link l
                 ON l.engineer_id = er.engineer_id
                AND l.tenant_id = #{tenantId}
-        INNER JOIN sys_user u
+        LEFT JOIN sys_user u
                 ON u.id = l.sys_user_id
                AND u.deleted_flag = 0
                AND u.tenant_id = #{tenantId}
@@ -63,8 +66,9 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                                                       @Param("tenantId") String tenantId);
 
     /**
-     * 管理画面の経費一覧。経費本体にtenant列を追加せず、要員account linkとsys_userを
-     * ownershipの正本としてSQL内で解決する。検索・状態・scope・並び順は全てDBへ渡す。
+     * 管理画面の経費一覧。経費本体にtenant列を追加せず、要員行のtenant所有権で解決する。
+     * account linkは退社完了で履歴へ移るため必須にしない（#765。必須にすると退社者の
+     * 未払経費が一覧から消える）。検索・状態・scope・並び順は全てDBへ渡す。
      */
     @Select("""
         <script>
@@ -73,10 +77,10 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
         INNER JOIN t_engineer e ON e.id = er.engineer_id
                                 AND e.tenant_id = #{tenantId}
                                 AND e.deleted_flag = 0
-        INNER JOIN t_engineer_account_link l
+        LEFT JOIN t_engineer_account_link l
                 ON l.engineer_id = er.engineer_id
                AND l.tenant_id = #{tenantId}
-        INNER JOIN sys_user u
+        LEFT JOIN sys_user u
                 ON u.id = l.sys_user_id
                AND u.deleted_flag = 0
                AND u.tenant_id = #{tenantId}
@@ -128,15 +132,17 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                                                @Param("engineerName") String engineerName,
                                                @Param("status") String status);
 
+    /** tenant所有権は要員行で解決する。account linkは退社で外れるため必須にしない（#765）。 */
     @Select("SELECT er.* FROM t_expense_request er "
             + "JOIN t_engineer e ON e.id = er.engineer_id AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0 "
-            + "JOIN t_engineer_account_link l ON l.engineer_id = er.engineer_id "
+            + "LEFT JOIN t_engineer_account_link l ON l.engineer_id = er.engineer_id "
             + "AND l.tenant_id = #{tenantId} "
-            + "JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0 "
-            + "WHERE er.id = #{id} AND u.tenant_id = #{tenantId} AND er.deleted_flag = 0")
+            + "LEFT JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0 "
+            + "AND u.tenant_id = #{tenantId} "
+            + "WHERE er.id = #{id} AND er.deleted_flag = 0")
     ExpenseRequest selectByIdForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
 
-    /** 会計WorkerのCAS更新も、ジョブtenantと要員account linkの所有権を同時に検証する。 */
+    /** 会計WorkerのCAS更新も、ジョブtenantと要員行の所有権を同時に検証する（linkは退社で外れるため必須にしない。#765）。 */
     @Update("""
         UPDATE t_expense_request er
            SET status = #{toStatus}
@@ -145,11 +151,6 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
            AND er.deleted_flag = 0
            AND EXISTS (
                SELECT 1 FROM t_engineer e
-                JOIN t_engineer_account_link l ON l.engineer_id = e.id
-                                              AND l.tenant_id = #{tenantId}
-                JOIN sys_user u ON u.id = l.sys_user_id
-                               AND u.tenant_id = #{tenantId}
-                               AND u.deleted_flag = 0
                WHERE e.id = er.engineer_id
                  AND e.tenant_id = #{tenantId}
                  AND e.deleted_flag = 0
@@ -162,10 +163,11 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
 
     @Select("SELECT er.* FROM t_expense_request er "
             + "JOIN t_engineer e ON e.id = er.engineer_id AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0 "
-            + "JOIN t_engineer_account_link l ON l.engineer_id = er.engineer_id "
+            + "LEFT JOIN t_engineer_account_link l ON l.engineer_id = er.engineer_id "
             + "AND l.tenant_id = #{tenantId} "
-            + "JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0 "
-            + "WHERE u.tenant_id = #{tenantId} AND er.status = '承認済' "
+            + "LEFT JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0 "
+            + "AND u.tenant_id = #{tenantId} "
+            + "WHERE er.status = '承認済' "
             + "AND er.accounting_job_id IS NULL AND er.deleted_flag = 0 "
             + "ORDER BY er.id LIMIT #{limit}")
     List<ExpenseRequest> selectApprovedUnaccountedByTenant(@Param("tenantId") String tenantId,
@@ -173,14 +175,15 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
 
     /**
      * freee会計送信の候補（承認後: 承認済・会計連携済・支払済）。経費会計連携schedulerの処理有無では絞らない。
-     * tenant境界は selectApprovedUnaccountedByTenant と同じ要員account link経由で適用する。
+     * tenant境界は selectApprovedUnaccountedByTenant と同じ要員行の所有権で適用する（link必須にしない。#765）。
      */
     @Select("SELECT DISTINCT er.* FROM t_expense_request er "
             + "JOIN t_engineer e ON e.id = er.engineer_id AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0 "
-            + "JOIN t_engineer_account_link l ON l.engineer_id = er.engineer_id "
+            + "LEFT JOIN t_engineer_account_link l ON l.engineer_id = er.engineer_id "
             + "AND l.tenant_id = #{tenantId} "
-            + "JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0 "
-            + "WHERE u.tenant_id = #{tenantId} AND er.status IN ('承認済', '会計連携済', '支払済') AND er.deleted_flag = 0 "
+            + "LEFT JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0 "
+            + "AND u.tenant_id = #{tenantId} "
+            + "WHERE er.status IN ('承認済', '会計連携済', '支払済') AND er.deleted_flag = 0 "
             + "ORDER BY er.id DESC LIMIT #{limit}")
     List<ExpenseRequest> selectApprovedByTenant(@Param("tenantId") String tenantId,
                                                 @Param("limit") int limit);
@@ -189,13 +192,13 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
     @Select("SELECT * FROM t_expense_request WHERE id = #{id} AND deleted_flag = 0 FOR UPDATE")
     ExpenseRequest selectByIdForUpdate(@Param("id") Long id);
 
-    /** PWAのFOR UPDATEもtenant所有権をSQLで検証する。 */
+    /**
+     * PWAのFOR UPDATEもtenant所有権（要員行）をSQLで検証する。account linkは退社で
+     * 外れるため必須にせず、FOR UPDATEのlock対象を広げないようjoin自体を置かない（#765）。
+     */
     @Select("SELECT er.* FROM t_expense_request er "
             + "JOIN t_engineer e ON e.id = er.engineer_id AND e.tenant_id = #{tenantId} AND e.deleted_flag = 0 "
-            + "JOIN t_engineer_account_link l ON l.engineer_id = er.engineer_id "
-            + "AND l.tenant_id = #{tenantId} "
-            + "JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0 "
-            + "WHERE er.id = #{id} AND u.tenant_id = #{tenantId} AND er.deleted_flag = 0 FOR UPDATE")
+            + "WHERE er.id = #{id} AND er.deleted_flag = 0 FOR UPDATE")
     ExpenseRequest selectByIdForUpdateForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
 
     /** 会計連携プレビュー用の組織スコープ付き取得 (R1-P1-06 / design §5.1, §5.2)。権限外は null。 */
@@ -209,14 +212,6 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
              WHERE owner_engineer.id = er.engineer_id
                AND owner_engineer.tenant_id = #{tenantId}
                AND owner_engineer.deleted_flag = 0
-          )
-          AND EXISTS (
-            SELECT 1 FROM t_engineer_account_link owner_link
-            JOIN sys_user owner_user ON owner_user.id = owner_link.sys_user_id
-                 AND owner_user.deleted_flag = 0
-            WHERE owner_link.engineer_id = er.engineer_id
-              AND owner_link.tenant_id = #{tenantId}
-              AND owner_user.tenant_id = #{tenantId}
           )
           AND (
             <if test="orgIds.size() == 0">1 = 0</if>
@@ -268,14 +263,6 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
                AND owner_engineer.tenant_id = #{tenantId}
                AND owner_engineer.deleted_flag = 0
           )
-          AND EXISTS (
-            SELECT 1 FROM t_engineer_account_link owner_link
-            JOIN sys_user owner_user ON owner_user.id = owner_link.sys_user_id
-                 AND owner_user.deleted_flag = 0
-            WHERE owner_link.engineer_id = er.engineer_id
-              AND owner_link.tenant_id = #{tenantId}
-              AND owner_user.tenant_id = #{tenantId}
-          )
           AND (
             <if test="orgIds.size() == 0">1 = 0</if>
             <if test="orgIds.size() > 0">
@@ -326,13 +313,6 @@ public interface ExpenseRequestMapper extends BaseMapper<ExpenseRequest> {
              WHERE owner_engineer.id = er.engineer_id
                AND owner_engineer.tenant_id = #{tenantId}
                AND owner_engineer.deleted_flag = 0
-          )
-          AND EXISTS (
-            SELECT 1 FROM t_engineer_account_link l
-            JOIN sys_user u ON u.id = l.sys_user_id AND u.deleted_flag = 0
-            WHERE l.engineer_id = er.engineer_id
-              AND l.tenant_id = #{tenantId}
-              AND u.tenant_id = #{tenantId}
           )
         ORDER BY er.id
         """)

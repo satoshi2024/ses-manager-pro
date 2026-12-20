@@ -229,6 +229,62 @@ class ApprovalViewServiceImplTest {
         assertThat(java.nio.file.Files.readString(js.resolve("engineer-detail.js"))).contains("get('id')");
     }
 
+    @Test
+    void 一覧と詳細は他組織無効退社者でも申請者と履歴の氏名を返す() throws Exception {
+        // #769: 割り当て可能な利用者の一覧（組織scope・有効のみ）で引くと #ID になるため、
+        // サーバーが表示専用の照会（状態・組織・論理削除を問わない）で氏名を付ける。
+        com.ses.mapper.SysUserMapper sysUserMapper =
+                org.mockito.Mockito.mock(com.ses.mapper.SysUserMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "sysUserMapper", sysUserMapper);
+        com.ses.entity.SysUser applicant = new com.ses.entity.SysUser();
+        applicant.setId(10L);
+        applicant.setUsername("it.mem4");
+        applicant.setRealName("田中 次郎");
+        applicant.setStatus(0); // 無効・退社後でも氏名を出す
+        com.ses.entity.SysUser approver = new com.ses.entity.SysUser();
+        approver.setId(20L);
+        approver.setUsername("it.mgr1");
+        approver.setRealName("佐藤 部長");
+        com.ses.entity.SysUser delegatedFrom = new com.ses.entity.SysUser();
+        delegatedFrom.setId(30L);
+        delegatedFrom.setUsername("it.mgr0");
+        delegatedFrom.setRealName(""); // 氏名が空ならログインIDを出す
+        lenient().when(sysUserMapper.selectDisplayNamesByIdsAndTenant(any(), eq("default")))
+                .thenReturn(List.of(applicant, approver, delegatedFrom));
+
+        // 詳細: 申請者・履歴の担当者・委任元の氏名
+        when(requestMapper.selectByIdAndTenant(1L, "default"))
+                .thenReturn(request("in_review", 10L, "{}"));
+        com.ses.entity.ApprovalAction action = new com.ses.entity.ApprovalAction();
+        action.setId(5L);
+        action.setStepNo(1);
+        action.setApproverUserId(20L);
+        action.setDelegatedFrom(30L);
+        action.setAction("APPROVE");
+        action.setActedAt(LocalDateTime.now());
+        when(actionMapper.selectList(any())).thenReturn(List.of(action));
+        var view = service.detail(1L, 20L, "マネージャー", authentication);
+        assertThat(view.applicantName()).isEqualTo("田中 次郎");
+        assertThat(view.actions()).singleElement().satisfies(a -> {
+            assertThat(a.approverName()).isEqualTo("佐藤 部長");
+            assertThat(a.delegatedFromName()).isEqualTo("it.mgr0");
+        });
+
+        // 一覧（受信箱）: 申請者の氏名
+        ApprovalRequest listed = request("in_review", 10L, "{}");
+        org.mockito.Mockito.doAnswer(invocation -> {
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<ApprovalRequest> page =
+                    invocation.getArgument(0);
+            page.setRecords(List.of(listed));
+            page.setTotal(1);
+            return page;
+        }).when(requestMapper).selectVisiblePage(any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                any(), any(), any(), any());
+        var list = service.list("inbox", null, 1, 20, 20L, "マネージャー", authentication);
+        assertThat(list.records()).singleElement()
+                .satisfies(r -> assertThat(r.applicantName()).isEqualTo("田中 次郎"));
+    }
+
     private ApprovalRequest targetRequest(String targetType, Long targetId, String payloadJson)
             throws Exception {
         String route = objectMapper.writeValueAsString(new RouteSnapshot(1L, 1, 1L,

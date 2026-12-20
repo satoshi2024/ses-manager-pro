@@ -98,15 +98,22 @@ public class ContractApprovalAdapter implements ApprovalTargetAdapter {
         String nextStatus = ApprovalPayloads.displayText(command, "status");
         diff.put("status", ApprovalPayloads.diff("契約状態", c.getStatus(), nextStatus));
         String cancelDate = ApprovalPayloads.displayText(command, "cancelDate");
-        // 適用側（ContractServiceImpl.changeStatus）が終了日を書くのは、解約と、
-        // 終了日が無い契約の終了だけ。終了日がある契約の終了や稼動開始に日付が
-        // 付いてきても終了日は変わらないため、変わるかのように差分へ出さない。
+        // 適用側（ContractServiceImpl.changeStatus）は解約で解約日を、終了で
+        // 実終了日（明示日、無ければ承認日と元の終了日の早い方）を end_date へ
+        // 書く（#768）。稼動開始に日付が付いてきても終了日は変わらないため出さない。
+        // 満了どおりの終了（元の終了日が既に過ぎ、日付未指定）は終了日が
+        // 変わらないため、変わるかのように差分へ出さない。
         if ("解約".equals(nextStatus) && !cancelDate.isEmpty()) {
             diff.put("cancelDate", ApprovalPayloads.diff("解約日",
                     c.getEndDate() == null ? "" : c.getEndDate().toString(), cancelDate));
-        } else if ("終了".equals(nextStatus) && c.getEndDate() == null) {
-            // 未指定の終了は承認日（業務日）が終了日になる。
-            diff.put("cancelDate", ApprovalPayloads.diff("終了日", "",
+        } else if ("終了".equals(nextStatus)
+                && (!cancelDate.isEmpty()
+                        ? c.getEndDate() == null || !cancelDate.equals(c.getEndDate().toString())
+                        : c.getEndDate() == null
+                                || c.getEndDate().isAfter(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Tokyo"))))) {
+            // 未指定の終了は承認日（業務日）と元の終了日の早い方が終了日になる。
+            diff.put("cancelDate", ApprovalPayloads.diff("終了日",
+                    c.getEndDate() == null ? "" : c.getEndDate().toString(),
                     cancelDate.isEmpty() ? ApprovalPayloads.UNSPECIFIED_APPROVAL_DATE : cancelDate));
         }
         return diff;

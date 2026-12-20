@@ -155,6 +155,9 @@ const scheduleHtml = el('#report-schedule-list').htmlValue;
 assert(scheduleHtml.includes('2027-01-01 09:00') && scheduleHtml.includes('2026-12-01 09:00'),
   '次回実行・直近の実行が読める形で表示されること: ' + scheduleHtml);
 assert(!scheduleHtml.includes('T09:00'), '定期実行にISO日時が出ないこと: ' + scheduleHtml);
+// #771: 停止中の定期実行は次回実行を表示しない（過去時刻が残って誤解を招かない）
+assert(!scheduleHtml.includes('2026-05-04'), '停止中の次回実行が表示されないこと: ' + scheduleHtml);
+assert(scheduleHtml.includes('—'), '停止中の次回実行が未設定表示になること: ' + scheduleHtml);
 
 // #551: 生成直後の結果表示に SUCCEEDED・run=・dataAsOf= 等の内部表記やISO日時が出ないこと
 el('#report-version').val('11');

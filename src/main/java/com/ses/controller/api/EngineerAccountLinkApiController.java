@@ -45,8 +45,16 @@ public class EngineerAccountLinkApiController {
     @GetMapping("/candidates")
     public ApiResult<?> candidates(@PathVariable Long engineerId) {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
-        if (tenantOwnershipResolver.selectEngineer(tenantId, engineerId) == null) {
+        com.ses.entity.Engineer engineer = tenantOwnershipResolver.selectEngineer(tenantId, engineerId);
+        if (engineer == null) {
             throw com.ses.common.exception.BusinessException.of(404, "error.notFound");
+        }
+        // 退社済み要員には紐付け候補を出さない（#767。サーバー側のlink拒否と対にする）。
+        if (engineer.getResignedAt() != null) {
+            Map<String, Object> resigned = new java.util.LinkedHashMap<>();
+            resigned.put("candidates", List.of());
+            resigned.put("emptyReason", "RESIGNED");
+            return ApiResult.success(resigned);
         }
         // 有効・無効を分けて数えたいので status で絞らずに取得する。
         List<SysUser> engineerRoleUsers = sysUserMapper.selectByRoleAndTenant("要員", tenantId);

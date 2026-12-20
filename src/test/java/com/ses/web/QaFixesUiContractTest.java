@@ -123,7 +123,8 @@ class QaFixesUiContractTest {
                 .doesNotContain("DISCREPANCY (差異あり)");
 
         String dashboardJs = read("static/js/modules/dashboard.js");
-        assertThat(dashboardJs).contains("btn-outline-info text-nowrap rounded-pill px-2 py-1")
+        // #757: 英語表示で表がカード幅を超えるため、更新カレンダーボタンは折り返す（text-wrap）。
+        assertThat(dashboardJs).contains("btn-outline-info text-wrap rounded-pill px-2 py-1")
                 .doesNotContain("btn-outline-info border-0");
 
         String messagesProps = read("messages.properties");

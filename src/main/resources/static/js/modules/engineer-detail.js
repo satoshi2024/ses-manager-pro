@@ -101,7 +101,11 @@ function renderEngineerDetail(eng) {
     if (eng.status === 'Bench') { statusColor = 'text-warning'; statusIcon = 'bi-pause-circle-fill'; }
     if (eng.status === '退場予定') { statusColor = 'text-danger'; statusIcon = 'bi-exclamation-circle-fill'; }
     
-    $('#det-status').html(`<span class="${statusColor}"><i class="bi ${statusIcon} me-1"></i>${SES.escapeHtml(eng.status ? SES.i18n.e('engineerStatus', eng.status) : SES.i18n.t('common.notSet'))}</span>`);
+    // 退社済みは一覧と同じ印（退社済み（日付））を状態の横に出す（#767）。
+    // status自体は退社で変えないため、これが無いと「待機」だけに見える。
+    const resignedBadge = eng.resignedAt
+        ? ' <span class="badge bg-secondary">' + SES.escapeHtml(SES.i18n.t('engineer.resigned.badge', [eng.resignedAt])) + '</span>' : '';
+    $('#det-status').html(`<span class="${statusColor}"><i class="bi ${statusIcon} me-1"></i>${SES.escapeHtml(eng.status ? SES.i18n.e('engineerStatus', eng.status) : SES.i18n.t('common.notSet'))}</span>${resignedBadge}`);
     
     // Experience
     $('#det-experience').text(eng.experienceYears ? eng.experienceYears + SES.i18n.t('engineer.experience.unit') : '-');

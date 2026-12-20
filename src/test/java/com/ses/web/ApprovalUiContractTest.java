@@ -69,9 +69,13 @@ class ApprovalUiContractTest {
         // #617: 種別は対象種別で代用せず、対象は契約番号・要員名などを優先する。
         String js = read("static/js/modules/approval.js");
         assertThat(js).contains("r.requestTypeLabel", "r.targetLabel", "approvalRequestTypeLabel(data)",
-                "approvalTargetDisplay(data)", "approvalUserDisplay(data.applicantId)",
+                "approvalTargetDisplay(data)", "approvalUserDisplay(data.applicantId, data.applicantName)",
                 "approvalFormatDateTime(data.requestedAt)");
         assertThat(js).doesNotContain("r.targetType || r.requestType", "data.targetType || data.requestType");
+        // #769: 申請者・履歴の氏名はサーバーDTOの氏名を優先する（他組織・無効・退社者でも #ID にしない）。
+        assertThat(js).contains("approvalUserDisplay(r.applicantId, r.applicantName)",
+                "approvalUserDisplay(a.approverUserId, a.approverName)",
+                "approvalUserDisplay(a.delegatedFrom, a.delegatedFromName)");
         for (String page : new String[] {"templates/approval/inbox.html", "templates/approval/requests.html"}) {
             assertThat(read(page)).contains("approval.create.requestType", "approval.table.type");
         }

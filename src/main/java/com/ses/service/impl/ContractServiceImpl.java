@@ -698,12 +698,17 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         LocalDate originalEndDate = contract.getEndDate();
         // 解約遷移では解約日(実質終了日)で end_date を上書きする。
         // 解約日以降の月は集計対象から自然に外れる(R2/R3)。
+        // 終了遷移も同じく end_date を実終了日に寄せる（#768）。終了日より前に
+        // 「終了」にした契約が将来の end_date を残すと、稼働判定・Bench・売上見込みの
+        // どれもが終了後の月を数え続ける。判定側で終端状態だけを除外すると
+        // end_date を読む他の集計と口径が割れるため、解約と同じく源頭で揃える。
+        // 明示された日付（cancelDate）があればそれを実終了日とし、無ければ
+        // 承認日（業務日）と元の終了日の早い方にする。満了後に「終了」へ
+        // 変える通常の流れでは元の終了日がそのまま残る。
         if (StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
             contract.setEndDate(cancelDate);
-        } else if (StatusConstants.CONTRACT_ENDED.equals(newStatus) || "終了".equals(newStatus)) {
-            if (contract.getEndDate() == null) {
-                contract.setEndDate(cancelDate != null ? cancelDate : requireBusinessDate());
-            }
+        } else if (StatusConstants.CONTRACT_ENDED.equals(newStatus)) {
+            contract.setEndDate(effectiveEndDate(contract, cancelDate));
         }
         contract.setStatus(newStatus);
         int updated = this.baseMapper.updateStatusForTenant(contractId, tenantId, versionOf(contract),
@@ -754,6 +759,26 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             assertBpComplianceForActivation(contract);
             return;
         }
+        if (StatusConstants.CONTRACT_ENDED.equals(newStatus)) {
+            // 終了も end_date を実終了日へ短縮し得るため、解約と同じ検査を通す（#768）。
+            // 日付未指定の実終了日は申請時と承認時で業務日が変わり得るため、両方で
+            // その時点の実終了日で検査する（承認までの間に確定した実績は承認側で止まる）。
+            LocalDate effectiveEnd = effectiveEndDate(contract, cancelDate);
+            if (contract.getStartDate() != null && effectiveEnd.isBefore(contract.getStartDate())) {
+                throw BusinessException.of("error.contract.endEffectiveDateInvalid");
+            }
+            if (contract.getEndDate() != null && effectiveEnd.isAfter(contract.getEndDate())) {
+                throw BusinessException.of("error.contract.endEffectiveDateAfterEnd");
+            }
+            // 短縮（または終了日の新規設定）で新たに期間外になる月だけを止める。
+            // 満了どおりの終了（実終了日＝元の終了日）は既存の期間外実績を
+            // 新たに作らないため、従来どおり通す。
+            if (contract.getEndDate() == null || effectiveEnd.isBefore(contract.getEndDate())) {
+                assertNoSettledMonthsAfter(contract, effectiveEnd, tenantId,
+                        "error.contract.endHasSettledMonths");
+            }
+            return;
+        }
         if (!StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
             return;
         }
@@ -768,14 +793,35 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (contract.getEndDate() != null && cancelDate.isAfter(contract.getEndDate())) {
             throw BusinessException.of("error.contract.cancelDateAfterEnd");
         }
-        // 解約日より後の月に確定・検収・請求済みの実績が残る解約は通さない（#630）。
-        // 通すと請求書だけが残り、契約期間外の請求を後から説明できなくなる。
-        // 解約日を含む月は解約日までの稼動があり得るため対象にしない。
+        assertNoSettledMonthsAfter(contract, cancelDate, tenantId,
+                "error.contract.cancelHasSettledMonths");
+    }
+
+    /**
+     * 「終了」遷移で {@code end_date} に書く実終了日（#768）。
+     * 明示された日付があればそれを使い、無ければ業務日と元の終了日の早い方
+     * （終了日が無い契約は業務日）にする。
+     */
+    private LocalDate effectiveEndDate(Contract contract, LocalDate cancelDate) {
+        if (cancelDate != null) {
+            return cancelDate;
+        }
+        LocalDate today = requireBusinessDate();
+        return contract.getEndDate() == null || today.isBefore(contract.getEndDate())
+                ? today : contract.getEndDate();
+    }
+
+    /**
+     * 実終了日より後の月に確定・検収・請求済みの実績が残る短縮は通さない（#630）。
+     * 通すと請求書だけが残り、契約期間外の請求を後から説明できなくなる。
+     * 実終了日を含む月はその日までの稼動があり得るため対象にしない。
+     */
+    private void assertNoSettledMonthsAfter(Contract contract, LocalDate effectiveEnd,
+                                            String tenantId, String errorKey) {
         List<String> settledMonths = workRecordMapper.selectSettledMonthsAfterForTenant(
-                contract.getId(), java.time.YearMonth.from(cancelDate).toString(), tenantId);
+                contract.getId(), java.time.YearMonth.from(effectiveEnd).toString(), tenantId);
         if (settledMonths != null && !settledMonths.isEmpty()) {
-            throw BusinessException.of("error.contract.cancelHasSettledMonths",
-                    String.join(", ", settledMonths));
+            throw BusinessException.of(errorKey, String.join(", ", settledMonths));
         }
     }
 
