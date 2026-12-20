@@ -74,4 +74,44 @@ public final class SettlementCalculator {
         }
         return new Breakdown(amount, null, null, null, null);
     }
+
+    /**
+     * 超過単価（円/h・上下割・円未満切捨て）。見積書・注文請書の表示と保存に使う（#825/#826）。
+     * 精算上限が無い・0以下の固定では null。請求明細の保存単価（小数2桁）とは表示粒度だけが違い、
+     * 計算式（単価÷上限）は同じ。
+     */
+    public static BigDecimal overUnitPriceYen(BigDecimal unitPriceYen, BigDecimal hoursMax) {
+        if (unitPriceYen == null || hoursMax == null || hoursMax.signum() <= 0) {
+            return null;
+        }
+        return unitPriceYen.divide(hoursMax, 0, RoundingMode.DOWN);
+    }
+
+    /** 控除単価（円/h・上下割・円未満切捨て）。精算下限が無い・0以下では null。 */
+    public static BigDecimal underUnitPriceYen(BigDecimal unitPriceYen, BigDecimal hoursMin) {
+        if (unitPriceYen == null || hoursMin == null || hoursMin.signum() <= 0) {
+            return null;
+        }
+        return unitPriceYen.divide(hoursMin, 0, RoundingMode.DOWN);
+    }
+
+    /** 消費税額（税抜合計へ税率を掛け1回だけ端数処理。請求書と同じ規則）。 */
+    public static BigDecimal taxAmount(BigDecimal taxableTotal, BigDecimal taxRate, RoundingMode mode) {
+        if (taxableTotal == null || taxRate == null) {
+            return BigDecimal.ZERO;
+        }
+        return taxableTotal.multiply(taxRate).setScale(0, mode != null ? mode : RoundingMode.DOWN);
+    }
+
+    /** billing.tax-rounding-mode（DOWN既定／HALF_UP／UP）。不正値は切捨てへ倒す。 */
+    public static RoundingMode taxRoundingMode(String value) {
+        if (value == null) {
+            return RoundingMode.DOWN;
+        }
+        return switch (value.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "HALF_UP" -> RoundingMode.HALF_UP;
+            case "UP" -> RoundingMode.UP;
+            default -> RoundingMode.DOWN;
+        };
+    }
 }

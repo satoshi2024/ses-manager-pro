@@ -86,4 +86,32 @@ public class SalesOrder extends BaseEntity {
     private Long createdBy;
     /** 発行時点の発行者snapshot（IssuerSnapshot JSON。#823。再発行でも当時の値を使う） */
     private String issuerSnapshotJson;
+
+    // ===== #826 注文請書の請書日・取引条件・宛名（V233） =====
+    /** 受領確認時点の宛名snapshot（AddresseeSnapshot JSON。受領確認遷移で凍結） */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String customerContactSnapshotJson;
+
+    // 以下は任意項目。編集で空にしたら NULL 保存できるよう ALWAYS とし、
+    // 未送信は SalesOrderSaveRequest.presentAlwaysFields で区別して既存値を保持する（#240）。
+    // 更新経路はいずれもロード済み entity への updateById のため、ALWAYS でも
+    // 未送信項目が null で上書きされることはない（サービス側で既存値を保持する）。
+    /** 請書日（受領確認遷移で未設定なら当日を固定。既存値は保持） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDate acknowledgedDate;
+    /** 顧客注文書の日付 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDate customerPoDate;
+    /** 作業場所 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String workLocation;
+    /** 契約形態（準委任契約等） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String contractType;
+    /** 精算単位（分。15等。NULLは未設定） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer settlementUnitMinutes;
+    /** 精算方式（上下割のみ。他値は保存時に400） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String settlementMethod;
 }

@@ -127,6 +127,8 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
             throw BusinessException.of(400, "error.customer.validation.paymentSitePairInvalid");
         }
         customer.setDefaultSubject(trimToNull(customer.getDefaultSubject()));
+        // 基本契約（#826）も空文字は NULL（未設定）へ倒す。
+        customer.setBasicContractName(trimToNull(customer.getBasicContractName()));
         customer.setBankNameOverride(trimToNull(customer.getBankNameOverride()));
         customer.setBranchNameOverride(trimToNull(customer.getBranchNameOverride()));
         customer.setAccountTypeOverride(trimToNull(customer.getAccountTypeOverride()));

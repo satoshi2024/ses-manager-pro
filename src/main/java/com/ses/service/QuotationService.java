@@ -42,6 +42,17 @@ public interface QuotationService extends IService<Quotation> {
     /** 受注した見積から契約ドラフトを生成する（冪等・要員必須）。 */
     Contract createDraftFromQuotation(Long quotationId);
 
+    /** 見積明細を明細番号順に返す（#825。詳細取得・PDF・契約生成の共通入口）。 */
+    default java.util.List<com.ses.entity.QuotationLine> listLines(Long quotationId) {
+        return java.util.List.of();
+    }
+
+    /** 見積ごとの月額税抜合計（明細合計。一覧表示用 / #825）。 */
+    default java.util.Map<Long, java.math.BigDecimal> monthlyTotals(
+            java.util.Collection<Long> quotationIds) {
+        return java.util.Map.of();
+    }
+
     /**
      * 指定した見積のうち、同じ見積から作成した契約（ドラフト含む）が既にある見積IDを返す（#762）。
      * 一覧で「契約ドラフト生成を申請」ボタンを出すかの判定に使う。

@@ -45,6 +45,9 @@ CREATE TABLE m_customer (
   account_type_override VARCHAR(20),
   account_number_override VARCHAR(20),
   account_holder_kana_override VARCHAR(100),
+  -- V233（#826）: 基本契約の名称・締結日
+  basic_contract_name VARCHAR(200),
+  basic_contract_date DATE,
   created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag      TINYINT DEFAULT 0,
@@ -249,6 +252,7 @@ CREATE TABLE t_contract (
   quotation_id            BIGINT,
   renewal_decision        VARCHAR(20),
   order_line_id           BIGINT,
+  quotation_line_id       BIGINT,
   acceptance_required     TINYINT NOT NULL DEFAULT 1,
   acceptance_exemption_reason VARCHAR(500),
   created_by              BIGINT,
@@ -293,6 +297,14 @@ CREATE TABLE t_sales_order (
   source_document_id       BIGINT,
   acknowledgement_document_id BIGINT,
   issuer_snapshot_json     TEXT,
+  -- V233（#826）: 請書日・顧客注文書日・作業場所・契約形態・精算単位/方式・宛名snapshot
+  acknowledged_date        DATE,
+  customer_po_date         DATE,
+  work_location            VARCHAR(200),
+  contract_type            VARCHAR(50),
+  settlement_unit_minutes  INT,
+  settlement_method        VARCHAR(20) DEFAULT '上下割',
+  customer_contact_snapshot_json TEXT,
   version                  INT NOT NULL DEFAULT 0,
   created_by               BIGINT,
   created_at               DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -313,6 +325,12 @@ CREATE TABLE t_sales_order_line (
   settlement_max DECIMAL(5,1),
   amount         DECIMAL(12,0),
   remarks        VARCHAR(500),
+  -- V233（#826）: 作業内容・行期間・超過/控除単価
+  work_description VARCHAR(500),
+  period_from    DATE,
+  period_to      DATE,
+  over_unit_price DECIMAL(10,0),
+  under_unit_price DECIMAL(10,0),
   created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag   TINYINT NOT NULL DEFAULT 0
@@ -357,6 +375,21 @@ CREATE TABLE t_quotation (
   remarks               VARCHAR(500),
   issuer_snapshot_json  TEXT,
   source_opportunity_id BIGINT,
+  issued_date           DATE,
+  contact_id            BIGINT,
+  customer_contact_snapshot_json TEXT,
+  contract_type         VARCHAR(50),
+  work_period_from      DATE,
+  work_period_to        DATE,
+  renewal_note          VARCHAR(200),
+  work_location         VARCHAR(200),
+  remote_note           VARCHAR(200),
+  payment_terms         VARCHAR(200),
+  settlement_unit_minutes INT,
+  settlement_method     VARCHAR(20) DEFAULT '上下割',
+  show_age_gender       TINYINT DEFAULT 0,
+  show_period_total     TINYINT DEFAULT 0,
+  sales_user_id         BIGINT,
   created_by            BIGINT,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -364,6 +397,16 @@ CREATE TABLE t_quotation (
   version               INT NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_quotation_source_opportunity ON t_quotation(source_opportunity_id);
+DROP TABLE IF EXISTS t_quotation_line CASCADE;
+CREATE TABLE t_quotation_line (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY, quotation_id BIGINT NOT NULL, line_no INT NOT NULL,
+  engineer_id BIGINT, work_description VARCHAR(500), skill_summary VARCHAR(500),
+  unit_price DECIMAL(10,0) NOT NULL, settlement_min DECIMAL(5,1), settlement_max DECIMAL(5,1),
+  over_unit_price DECIMAL(10,0), under_unit_price DECIMAL(10,0),
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_quotation_line ON t_quotation_line(quotation_id, line_no);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_contract_quotation_line ON t_contract(quotation_line_id);
 
 DROP TABLE IF EXISTS t_proposal CASCADE;
 

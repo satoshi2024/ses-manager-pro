@@ -83,6 +83,9 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
     /** 発行法人プロフィール（#823）。テストslice等で無い場合は凍結しない。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.IssuerProfileService issuerProfileService;
+    /** 見積明細（#825/#826）。無い場合は親項目から1行で注文を作る。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.QuotationLineMapper quotationLineMapper;
     /** portal通知（R4.1）。portal未導入環境ではnull（Optional dependency） */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
             portalNotificationServiceProvider;
@@ -123,6 +126,12 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         dto.setStatus(order.getStatus());
         dto.setTotalAmountSnapshot(order.getTotalAmountSnapshot());
         dto.setPaymentTermsSnapshot(order.getPaymentTermsSnapshot());
+        dto.setAcknowledgedDate(order.getAcknowledgedDate());
+        dto.setCustomerPoDate(order.getCustomerPoDate());
+        dto.setWorkLocation(order.getWorkLocation());
+        dto.setContractType(order.getContractType());
+        dto.setSettlementUnitMinutes(order.getSettlementUnitMinutes());
+        dto.setSettlementMethod(order.getSettlementMethod());
         dto.setSourceDocumentId(order.getSourceDocumentId());
         dto.setAcknowledgementDocumentId(order.getAcknowledgementDocumentId());
         dto.setVersion(order.getVersion());
@@ -153,6 +162,11 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             dto.setSettlementMax(line.getSettlementMax());
             dto.setAmount(line.getAmount());
             dto.setRemarks(line.getRemarks());
+            dto.setWorkDescription(line.getWorkDescription());
+            dto.setPeriodFrom(line.getPeriodFrom());
+            dto.setPeriodTo(line.getPeriodTo());
+            dto.setOverUnitPrice(line.getOverUnitPrice());
+            dto.setUnderUnitPrice(line.getUnderUnitPrice());
             Contract contract = contractMapper.selectByOrderLineForTenant(line.getId(),
                     com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
             if (contract != null) {
@@ -182,7 +196,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             throw BusinessException.of("error.order.customerRequired");
         }
         dataScopeService.assertAllowedCustomer(request.getCustomerId());
-        validateRequest(request);
+        validateRequest(request, true);
         assertQuotationUsable(request.getCustomerId(), request.getQuotationId(), null);
         SalesOrder order = new SalesOrder();
         order.setCustomerId(request.getCustomerId());
@@ -196,6 +210,12 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         order.setStatus(StatusConstants.ORDER_DRAFT);
         // 下書きの間は支払条件snapshotに編集値を保持（受領確認で固定）。未入力はNULL=未確定。
         order.setPaymentTermsSnapshot(trimToNull(request.getPaymentTerms()));
+        order.setAcknowledgedDate(request.getAcknowledgedDate());
+        order.setCustomerPoDate(request.getCustomerPoDate());
+        order.setWorkLocation(trimToNull(request.getWorkLocation()));
+        order.setContractType(trimToNull(request.getContractType()));
+        order.setSettlementUnitMinutes(request.getSettlementUnitMinutes());
+        order.setSettlementMethod(request.getSettlementMethod());
         try {
             insertWithNoRetry(order);
         } catch (DuplicateKeyException e) {
@@ -220,7 +240,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         if (request.getCustomerId() != null && !Objects.equals(order.getCustomerId(), request.getCustomerId())) {
             dataScopeService.assertAllowedCustomer(request.getCustomerId());
         }
-        validateRequest(request);
+        validateRequest(request, false);
         // quotationId 未送信（null）は既存の見積紐付けを保持する（updateById の not_null 戦略でも消えない）。
         // 保持する場合も、顧客だけ差し替えて別顧客の見積が残らないよう実効値の組み合わせで検証する（#633）。
         Long effectiveCustomerId = request.getCustomerId() != null ? request.getCustomerId() : order.getCustomerId();
@@ -237,6 +257,20 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         if (present.contains("startDate")) order.setStartDate(request.getStartDate());
         if (present.contains("endDate")) order.setEndDate(request.getEndDate());
         if (present.contains("paymentTerms")) order.setPaymentTermsSnapshot(trimToNull(request.getPaymentTerms()));
+        // #826 の任意項目も明示送信された場合だけ上書きする（未送信で消さない）。
+        if (present.contains("acknowledgedDate")) order.setAcknowledgedDate(request.getAcknowledgedDate());
+        if (present.contains("customerPoDate")) order.setCustomerPoDate(request.getCustomerPoDate());
+        if (present.contains("workLocation")) order.setWorkLocation(trimToNull(request.getWorkLocation()));
+        if (present.contains("contractType")) order.setContractType(trimToNull(request.getContractType()));
+        if (present.contains("settlementUnitMinutes")) {
+            order.setSettlementUnitMinutes(request.getSettlementUnitMinutes());
+        }
+        if (present.contains("settlementMethod")) order.setSettlementMethod(request.getSettlementMethod());
+        // 片側だけ更新した場合も実効期間で検証する。
+        if (order.getStartDate() != null && order.getEndDate() != null
+                && order.getEndDate().isBefore(order.getStartDate())) {
+            throw BusinessException.of("error.order.dateRangeInvalid");
+        }
         try {
             this.baseMapper.updateById(order);
         } catch (DuplicateKeyException e) {
@@ -309,7 +343,19 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         }
         if (StatusConstants.ORDER_RECEIVED.equals(newStatus)) {
             // 注文確定時点で金額・支払条件snapshotを固定する（design §5.1）。
+            // totalAmountSnapshot は税抜月額合計のまま（税込は注文請PDF・台帳側で算出。#826）。
             order.setTotalAmountSnapshot(calcTotal(order.getId()));
+            // 請書日は受領確認で固定する（既存値があれば保持。#826）。
+            if (order.getAcknowledgedDate() == null) {
+                order.setAcknowledgedDate(LocalDate.now());
+            }
+            // 宛名snapshotを凍結する（contact優先、無ければ会社名+御中。#826）。
+            if (order.getCustomerContactSnapshotJson() == null && order.getCustomerId() != null) {
+                Customer customer = customerMapper.selectById(order.getCustomerId());
+                if (customer != null) {
+                    order.setCustomerContactSnapshotJson(toJson(resolveAddressee(order, customer)));
+                }
+            }
             // 発行者snapshotも同じ時点で凍結する（#823）。注文請PDFはこれを優先する。
             if (order.getIssuerSnapshotJson() == null && issuerProfileService != null) {
                 Long legalEntityId = order.getLegalEntityId();
@@ -396,17 +442,38 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         // #670: 見積→注文draft経路でも下書き・期限切れ等から新規生成しない
         // （生成済み注文がある場合は上の冪等返却が先に効く）。
         assertQuotationOrderable(quotation);
-        if (quotation.getEngineerId() == null) {
-            throw BusinessException.of(400, "error.order.quotationEngineerRequired");
+        // 見積明細（#825）があれば行ごとに注文明細を作る。明細が無い旧見積は親項目から1行。
+        List<com.ses.entity.QuotationLine> quotationLines = loadQuotationLines(quotationId);
+        if (quotationLines.isEmpty()) {
+            if (quotation.getEngineerId() == null) {
+                throw BusinessException.of(400, "error.order.quotationEngineerRequired");
+            }
+        } else {
+            for (com.ses.entity.QuotationLine qLine : quotationLines) {
+                if (qLine.getEngineerId() == null) {
+                    throw BusinessException.of(400, "error.order.quotationEngineerRequired");
+                }
+            }
         }
         // 削除済み注文が uk_sales_order_quotation を塞いでいれば空ける（#632。見積行ロック内）。
         this.baseMapper.clearQuotationIdOfDeletedOrders(quotationId);
         SalesOrder order = new SalesOrder();
         order.setCustomerId(quotation.getCustomerId());
+        order.setContactId(quotation.getContactId());
         order.setQuotationId(quotation.getId());
         order.setOrderDate(LocalDate.now());
-        order.setStartDate(quotation.getValidUntil());
+        // 期間は見積の作業期間を引き継ぐ（無ければ従来どおり有効期限を開始日にする）。
+        order.setStartDate(quotation.getWorkPeriodFrom() != null
+                ? quotation.getWorkPeriodFrom() : quotation.getValidUntil());
+        order.setEndDate(quotation.getWorkPeriodTo());
         order.setStatus(StatusConstants.ORDER_DRAFT);
+        // 取引条件は見積から引き継ぎ、注文請書の単価・精算条件を見積と一致させる（#826）。
+        order.setWorkLocation(quotation.getWorkLocation());
+        order.setContractType(quotation.getContractType());
+        order.setSettlementUnitMinutes(quotation.getSettlementUnitMinutes());
+        order.setSettlementMethod(StringUtils.hasText(quotation.getSettlementMethod())
+                ? quotation.getSettlementMethod() : "上下割");
+        order.setPaymentTermsSnapshot(quotation.getPaymentTerms());
         try {
             insertWithNoRetry(order);
         } catch (org.springframework.dao.DataIntegrityViolationException e) {
@@ -418,18 +485,61 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             throw e;
         }
 
-        SalesOrderLine line = new SalesOrderLine();
-        line.setOrderId(order.getId());
-        line.setLineNo(1);
-        line.setProjectId(quotation.getProjectId());
-        line.setEngineerId(quotation.getEngineerId());
-        line.setQuantity(1);
-        line.setUnitPrice(quotation.getUnitPrice());
-        line.setSettlementMin(quotation.getSettlementHoursMin());
-        line.setSettlementMax(quotation.getSettlementHoursMax());
-        line.setAmount(quotation.getUnitPrice());
-        lineMapper.insert(line);
+        if (quotationLines.isEmpty()) {
+            SalesOrderLine line = new SalesOrderLine();
+            line.setOrderId(order.getId());
+            line.setLineNo(1);
+            line.setProjectId(quotation.getProjectId());
+            line.setEngineerId(quotation.getEngineerId());
+            line.setQuantity(1);
+            line.setUnitPrice(quotation.getUnitPrice());
+            line.setSettlementMin(quotation.getSettlementHoursMin());
+            line.setSettlementMax(quotation.getSettlementHoursMax());
+            line.setAmount(quotation.getUnitPrice());
+            line.setWorkDescription(quotation.getTitle());
+            line.setPeriodFrom(quotation.getWorkPeriodFrom());
+            line.setPeriodTo(quotation.getWorkPeriodTo());
+            line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
+                    quotation.getUnitPrice(), quotation.getSettlementHoursMax()));
+            line.setUnderUnitPrice(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
+                    quotation.getUnitPrice(), quotation.getSettlementHoursMin()));
+            lineMapper.insert(line);
+            return order;
+        }
+        int lineNo = 1;
+        for (com.ses.entity.QuotationLine qLine : quotationLines) {
+            SalesOrderLine line = new SalesOrderLine();
+            line.setOrderId(order.getId());
+            line.setLineNo(lineNo++);
+            line.setProjectId(quotation.getProjectId());
+            line.setEngineerId(qLine.getEngineerId());
+            line.setQuantity(1);
+            line.setUnitPrice(qLine.getUnitPrice());
+            line.setSettlementMin(qLine.getSettlementMin());
+            line.setSettlementMax(qLine.getSettlementMax());
+            line.setAmount(qLine.getUnitPrice());
+            line.setWorkDescription(qLine.getWorkDescription());
+            line.setPeriodFrom(quotation.getWorkPeriodFrom());
+            line.setPeriodTo(quotation.getWorkPeriodTo());
+            // 超過・控除単価は見積行の保存値を引き継ぐ（無ければ上下割で算出）。
+            line.setOverUnitPrice(qLine.getOverUnitPrice() != null ? qLine.getOverUnitPrice()
+                    : com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
+                            qLine.getUnitPrice(), qLine.getSettlementMax()));
+            line.setUnderUnitPrice(qLine.getUnderUnitPrice() != null ? qLine.getUnderUnitPrice()
+                    : com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
+                            qLine.getUnitPrice(), qLine.getSettlementMin()));
+            lineMapper.insert(line);
+        }
         return order;
+    }
+
+    /** 見積明細の取得（#825/#826）。mapperが無い・取得失敗時は空（親項目fallback）。 */
+    private List<com.ses.entity.QuotationLine> loadQuotationLines(Long quotationId) {
+        if (quotationLineMapper == null || quotationId == null) {
+            return List.of();
+        }
+        List<com.ses.entity.QuotationLine> lines = quotationLineMapper.selectByQuotationId(quotationId);
+        return lines == null ? List.of() : lines;
     }
 
     @Override
@@ -485,15 +595,29 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         List<SalesOrderLine> lines = lineMapper.selectList(new LambdaQueryWrapper<SalesOrderLine>()
                 .eq(SalesOrderLine::getOrderId, order.getId())
                 .orderByAsc(SalesOrderLine::getLineNo));
+        // 見積明細（#825）がある場合は要員が一致する見積行と比較する（同一要員が複数行なら順に消費）。
+        // 一致する行が無い・明細が無い旧見積は親項目と比較する（従来互換）。
+        List<com.ses.entity.QuotationLine> quotationLines = quotation == null
+                ? List.of() : new ArrayList<>(loadQuotationLines(quotation.getId()));
         for (SalesOrderLine line : lines) {
             String engineerName = engineerName(line.getEngineerId());
             if (quotation != null) {
+                com.ses.entity.QuotationLine matched = null;
+                for (int i = 0; i < quotationLines.size(); i++) {
+                    if (Objects.equals(quotationLines.get(i).getEngineerId(), line.getEngineerId())) {
+                        matched = quotationLines.remove(i);
+                        break;
+                    }
+                }
                 addDiff(diffs, "unitPrice", "単価", engineerName,
-                        quotation.getUnitPrice(), line.getUnitPrice(), "QUOTATION");
+                        matched != null ? matched.getUnitPrice() : quotation.getUnitPrice(),
+                        line.getUnitPrice(), "QUOTATION");
                 addDiff(diffs, "settlementMin", "精算下限", engineerName,
-                        quotation.getSettlementHoursMin(), line.getSettlementMin(), "QUOTATION");
+                        matched != null ? matched.getSettlementMin() : quotation.getSettlementHoursMin(),
+                        line.getSettlementMin(), "QUOTATION");
                 addDiff(diffs, "settlementMax", "精算上限", engineerName,
-                        quotation.getSettlementHoursMax(), line.getSettlementMax(), "QUOTATION");
+                        matched != null ? matched.getSettlementMax() : quotation.getSettlementHoursMax(),
+                        line.getSettlementMax(), "QUOTATION");
             }
             Contract contract = contractMapper.selectByOrderLineForTenant(line.getId(),
                     com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
@@ -611,6 +735,14 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             line.setSettlementMax(req.getSettlementMax());
             line.setAmount(req.getUnitPrice());
             line.setRemarks(trimToNull(req.getRemarks()));
+            line.setWorkDescription(trimToNull(req.getWorkDescription()));
+            line.setPeriodFrom(req.getPeriodFrom());
+            line.setPeriodTo(req.getPeriodTo());
+            // 超過・控除単価は手入力値を無視し上下割で自動算出する（見積と一致させる。#826）。
+            line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
+                    req.getUnitPrice(), req.getSettlementMax()));
+            line.setUnderUnitPrice(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
+                    req.getUnitPrice(), req.getSettlementMin()));
             lineMapper.insert(line);
         }
     }
@@ -634,7 +766,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         return ids == null ? List.of() : new ArrayList<>(ids);
     }
 
-    private void validateRequest(SalesOrderSaveRequest request) {
+    private void validateRequest(SalesOrderSaveRequest request, boolean create) {
         if (request.getLegalEntityId() == null) {
             throw BusinessException.of(400, "error.order.legalEntityRequired");
         }
@@ -664,10 +796,32 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
                     && line.getSettlementMin().compareTo(line.getSettlementMax()) > 0) {
                 throw BusinessException.of("error.order.settlementRangeInvalid");
             }
+            if (line.getPeriodFrom() != null && line.getPeriodTo() != null
+                    && line.getPeriodTo().isBefore(line.getPeriodFrom())) {
+                throw BusinessException.of("error.order.linePeriodInvalid");
+            }
         }
         if (request.getEndDate() != null && request.getStartDate() != null
                 && request.getEndDate().isBefore(request.getStartDate())) {
             throw BusinessException.of("error.order.dateRangeInvalid");
+        }
+        // ===== #826 取引条件の検証（customerPoDate は任意で検証なし） =====
+        if (request.getSettlementUnitMinutes() != null
+                && (request.getSettlementUnitMinutes() < 1
+                        || request.getSettlementUnitMinutes() > 1440)) {
+            throw BusinessException.of("error.order.settlementUnitMinutesInvalid");
+        }
+        // 精算方式は上下割のみ（#826 判断確定）。未設定は上下割で保存する。
+        // 更新で未送信の場合は既存値を保持するため正規化しない（setter が出現記録を付けるため）。
+        if (!create && !request.getPresentAlwaysFields().contains("settlementMethod")) {
+            return;
+        }
+        if (request.getSettlementMethod() == null || request.getSettlementMethod().isBlank()) {
+            request.setSettlementMethod("上下割");
+        } else if (!"上下割".equals(request.getSettlementMethod().trim())) {
+            throw BusinessException.of("error.order.settlementMethodInvalid");
+        } else {
+            request.setSettlementMethod("上下割");
         }
     }
 
@@ -819,6 +973,29 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
 
     private String trimToNull(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    /** 宛名snapshotの組み立て（#826。contact優先、無ければ会社名のみ＝御中）。 */
+    private com.ses.dto.form.AddresseeSnapshot resolveAddressee(SalesOrder order, Customer customer) {
+        if (order.getContactId() != null) {
+            com.ses.entity.CustomerContact contact = customerContactMapper.selectById(order.getContactId());
+            if (contact != null && order.getCustomerId() != null
+                    && order.getCustomerId().equals(contact.getCustomerId())
+                    && StringUtils.hasText(contact.getName())) {
+                return new com.ses.dto.form.AddresseeSnapshot(customer.getCompanyName(),
+                        contact.getDepartment(), contact.getName(), null, customer.getAddress());
+            }
+        }
+        return new com.ses.dto.form.AddresseeSnapshot(customer.getCompanyName(),
+                null, null, null, customer.getAddress());
+    }
+
+    private static String toJson(Object value) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("snapshotのJSON化に失敗しました", e);
+        }
     }
 
     private void addDiff(List<SalesOrderDetailDto.DiffItem> diffs, String field, String label,

@@ -20,6 +20,7 @@ import com.ses.mapper.ProjectMapper;
 import com.ses.mapper.SalesOrderLineMapper;
 import com.ses.service.IssuerProfileService;
 import com.ses.service.SalesOrderPdfService;
+import com.ses.service.billing.SettlementCalculator;
 import com.ses.service.SystemConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,16 +31,21 @@ import org.springframework.util.StringUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * 注文請書PDF生成（#823 共通レイアウト）。発行者は issuer snapshot 優先
- * （受領確認での凍結は SalesOrderService 側）・無ければ profile、さらに無ければ
- * legal_entity_id から組織名＋設定キーの従来解決。global設定への fallback は禁止。
+ * 注文請書PDF生成（#823 共通レイアウト＋#826 顧客注文書との対応・行ごとの期間と精算条件・税）。
+ * 発行者は issuer snapshot 優先（受領確認での凍結は SalesOrderService 側）・無ければ profile、
+ * さらに無ければ legal_entity_id から組織名＋設定キーの従来解決。global設定への fallback は禁止。
+ * 宛名は受領確認時点の snapshot 優先、無ければ contact／会社名+御中。
+ * 金額枠は月額・税込（税抜合計 totalAmountSnapshot へ billing.tax-rate を1回、端数は請求と同じ
+ * billing.tax-rounding-mode）。請書日は acknowledgedDate、無ければ注文日。
  * 下書きは DRAFT 透かし。要員名はイニシャル、金額は {@code ¥1,234,567} 書式。
- * 原価・支払額・BP名は出さない。
+ * 原価・支払額・BP名・フルネームは出さない。
  */
 @Slf4j
 @Service
@@ -58,22 +64,67 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ObjectProvider<IssuerProfileService> issuerProfileServiceProvider;
+    /** 宛名担当者（#826）。無い場合は会社名+御中で描く。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CustomerContactMapper customerContactMapper;
 
-    /** 帳票ラベル（既存 salesOrder.pdf.* キー優先）。 */
+    /** 帳票ラベル（既存 salesOrder.pdf.* キー優先、無いものはロケール既定）。 */
     public record Labels(String title, String amountLabel, String poNo, String period,
                          String total, String paymentTerms, String ackNote,
                          String colNo, String colEngineer, String colProject,
-                         String colUnitPrice, String colAmount) {
+                         String colUnitPrice, String colAmount,
+                         String colPeriod, String colSettlement,
+                         String subtotal, String tax,
+                         String workLocation, String contractType, String settlementUnit,
+                         String remarks, String poIntro, String poIntroNoDate,
+                         String poIntroDateOnly, String intro,
+                         String basicContractNote, String basicContractNoteNoDate) {
+
+        /** #826 以前の12項目コンストラクタ（既存テスト・呼出互換）。 */
+        public Labels(String title, String amountLabel, String poNo, String period,
+                      String total, String paymentTerms, String ackNote,
+                      String colNo, String colEngineer, String colProject,
+                      String colUnitPrice, String colAmount) {
+            this(title, amountLabel, poNo, period, total, paymentTerms, ackNote,
+                    colNo, colEngineer, colProject, colUnitPrice, colAmount,
+                    "期間", "精算条件", "月額小計（税抜）", "消費税",
+                    "作業場所", "契約形態", "精算単位", "備考",
+                    "貴社ご注文書 No. {0}（{1}付）のとおり、下記の業務をお請けいたします。",
+                    "貴社ご注文書 No. {0} のとおり、下記の業務をお請けいたします。",
+                    "貴社ご注文書（{0}付）のとおり、下記の業務をお請けいたします。",
+                    "下記の業務をお請けいたします。",
+                    "本請書は貴社との{0}（{1}付）に基づきます。",
+                    "本請書は貴社との{0}に基づきます。");
+        }
     }
 
-    /** 明細1行の内容モデル（要員はイニシャル解決済み）。 */
+    /** 明細1行の内容モデル（要員はイニシャル解決済み。projectName は案件・作業内容）。 */
     public record Row(String no, String engineerInitial, String projectName,
-                      String unitPrice, String amount) {
+                      String unitPrice, String amount, String period, String settlementText) {
+
+        /** #826 以前の5項目コンストラクタ（既存テスト・呼出互換）。 */
+        public Row(String no, String engineerInitial, String projectName,
+                   String unitPrice, String amount) {
+            this(no, engineerInitial, projectName, unitPrice, amount, "-", "-");
+        }
     }
 
-    /** 注文請書PDFの内容モデル。 */
+    /**
+     * 注文請書PDFの内容モデル。total は月額・税込合計（金額枠）。
+     * subtotal は税抜月額合計（totalAmountSnapshot 優先）、taxAmount は消費税。
+     */
     public record Model(FormLayout.Header header, Labels labels, List<Row> rows,
-                        BigDecimal total, List<String> infoLines) {
+                        BigDecimal total, List<String> infoLines,
+                        BigDecimal subtotal, BigDecimal taxAmount, BigDecimal totalInclTax,
+                        BigDecimal taxRate, List<String> terms, String basicContractNote) {
+
+        /** #826 以前のコンストラクタ（既存テスト互換）。 */
+        public Model(FormLayout.Header header, Labels labels, List<Row> rows,
+                     BigDecimal total, List<String> infoLines) {
+            this(header, labels, rows, total, infoLines,
+                    total == null ? BigDecimal.ZERO : total, BigDecimal.ZERO,
+                    total == null ? BigDecimal.ZERO : total, null, List.of(), null);
+        }
     }
 
     private String msg(String key, Locale locale, String defaultText) {
@@ -106,14 +157,23 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
             com.ses.entity.Project project = line.getProjectId() == null ? null
                     : projectMapper.selectById(line.getProjectId());
             rows.add(new Row(String.valueOf(line.getLineNo()), initialOf(engineer),
-                    project == null ? "-" : nz(project.getProjectName()),
+                    projectAndWork(project, line),
                     FormFormats.yenPlain(line.getUnitPrice()),
-                    FormFormats.yenPlain(line.getAmount())));
+                    FormFormats.yenPlain(line.getAmount()),
+                    periodText(line, order),
+                    settlementText(line, targetLocale)));
         }
         BigDecimal linesTotal = lines.stream()
                 .map(l -> l.getAmount() == null ? BigDecimal.ZERO : l.getAmount())
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        Model model = buildModel(order, customer, rows, linesTotal, issuer, labels(targetLocale), targetLocale);
+        BigDecimal taxRate = systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
+        if (taxRate == null) {
+            taxRate = new BigDecimal("0.10");
+        }
+        RoundingMode taxMode = SettlementCalculator.taxRoundingMode(
+                systemConfigService.getString("billing.tax-rounding-mode", "DOWN"));
+        Model model = buildModel(order, customer, rows, linesTotal, issuer, labels(targetLocale),
+                targetLocale, resolveAddressee(order, customer), taxRate, taxMode);
         byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
         FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
 
@@ -129,15 +189,14 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
             }
             document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
             document.add(buildItemsTable(model, baseFont));
+            document.add(buildTotalsTable(model, targetLocale, baseFont));
             document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
-            Paragraph totalPara = new Paragraph(model.labels().total() + " "
-                    + FormFormats.yen(model.total(), targetLocale), FormLayout.boldFont(baseFont));
-            totalPara.setAlignment(Element.ALIGN_RIGHT);
-            document.add(totalPara);
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
-            if (StringUtils.hasText(order.getPaymentTermsSnapshot())) {
-                document.add(new Paragraph(model.labels().paymentTerms() + " "
-                        + order.getPaymentTermsSnapshot(), FormLayout.normalFont(baseFont)));
+            for (String term : model.terms()) {
+                document.add(new Paragraph(term, FormLayout.normalFont(baseFont)));
+            }
+            if (StringUtils.hasText(model.basicContractNote())) {
+                document.add(new Paragraph(model.labels().remarks() + ": "
+                        + model.basicContractNote(), FormLayout.normalFont(baseFont)));
             }
             if (issuer != null && StringUtils.hasText(issuer.defaultRemarks())) {
                 document.add(new Paragraph(issuer.defaultRemarks(), FormLayout.normalFont(baseFont)));
@@ -145,7 +204,7 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
             document.add(new Paragraph(model.labels().ackNote(), FormLayout.normalFont(baseFont)));
             document.close();
             byte[] pdfBytes = baos.toByteArray();
-            Long documentId = registerToLedger(order, customer, model.total(), pdfBytes);
+            Long documentId = registerToLedger(order, customer, model.totalInclTax(), pdfBytes);
             return new GeneratedPdf(pdfBytes, documentId);
         } catch (DocumentException e) {
             log.error("注文請書PDF生成に失敗しました: orderNo={}", order.getOrderNo(), e);
@@ -153,44 +212,239 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
         }
     }
 
-    /** 内容モデル組み立て（純粋関数）。 */
+    /** 内容モデル組み立て（#826 以前のシグネチャ。税率10%・切捨て、宛名は会社名+御中）。 */
     public static Model buildModel(SalesOrder order, Customer customer, List<Row> rows,
                                    BigDecimal linesTotal, IssuerSnapshot issuer, Labels labels, Locale locale) {
         AddresseeSnapshot addressee = customer == null ? null
                 : new AddresseeSnapshot(customer.getCompanyName(), null, null, null, customer.getAddress());
-        // 合計は totalAmountSnapshot 優先、無ければ明細合計。
-        BigDecimal total = order.getTotalAmountSnapshot() != null
+        return buildModel(order, customer, rows, linesTotal, issuer, labels, locale,
+                addressee, new BigDecimal("0.10"), RoundingMode.DOWN);
+    }
+
+    /**
+     * 内容モデル組み立て（純粋関数）。請書番号・請書日（acknowledgedDate、無ければ注文日）を
+     * header へ、金額枠は月額・税込合計。税抜小計は totalAmountSnapshot（税抜のまま）優先、
+     * 無ければ明細合計。消費税は税抜合計へ税率を1回だけ掛ける。
+     */
+    public static Model buildModel(SalesOrder order, Customer customer, List<Row> rows,
+                                   BigDecimal linesTotal, IssuerSnapshot issuer, Labels labels, Locale locale,
+                                   AddresseeSnapshot addressee, BigDecimal taxRate, RoundingMode taxMode) {
+        Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
+        BigDecimal subtotal = order.getTotalAmountSnapshot() != null
                 ? order.getTotalAmountSnapshot()
                 : (linesTotal == null ? BigDecimal.ZERO : linesTotal);
+        BigDecimal taxAmount = SettlementCalculator.taxAmount(subtotal, taxRate, taxMode);
+        BigDecimal totalInclTax = subtotal.add(taxAmount);
+        LocalDate ackDate = order.getAcknowledgedDate() != null
+                ? order.getAcknowledgedDate() : order.getOrderDate();
         FormLayout.Header header = new FormLayout.Header(
-                labels.title(), order.getOrderNo(), order.getOrderDate(), addressee, issuer,
-                null, labels.amountLabel(), total,
-                null, null, "下書き".equals(order.getStatus()), null, locale);
+                labels.title(), order.getOrderNo(), ackDate, addressee, issuer,
+                null, labels.amountLabel(), totalInclTax,
+                null, null, "下書き".equals(order.getStatus()), null, targetLocale);
         List<String> info = new ArrayList<>();
-        if (StringUtils.hasText(order.getCustomerPoNo())) {
-            info.add(labels.poNo() + " " + order.getCustomerPoNo());
-        }
+        info.add(introText(order, labels, targetLocale));
         if (order.getStartDate() != null || order.getEndDate() != null) {
-            info.add(labels.period() + " " + FormFormats.date(order.getStartDate(), locale)
-                    + " 〜 " + FormFormats.date(order.getEndDate(), locale));
+            info.add(labels.period() + " " + FormFormats.date(order.getStartDate(), targetLocale)
+                    + " 〜 " + FormFormats.date(order.getEndDate(), targetLocale));
         }
-        return new Model(header, labels, rows, total, info);
+        return new Model(header, labels, rows, totalInclTax, info,
+                subtotal, taxAmount, totalInclTax, taxRate,
+                terms(order, labels, targetLocale), basicContractNote(customer, labels, targetLocale));
+    }
+
+    /** 本文書き出し（顧客PO番号・顧客注文書日との対応。#826）。 */
+    private static String introText(SalesOrder order, Labels labels, Locale locale) {
+        boolean hasPo = StringUtils.hasText(order.getCustomerPoNo());
+        boolean hasPoDate = order.getCustomerPoDate() != null;
+        if (hasPo && hasPoDate) {
+            return labels.poIntro()
+                    .replace("{0}", order.getCustomerPoNo().trim())
+                    .replace("{1}", FormFormats.date(order.getCustomerPoDate(), locale));
+        }
+        if (hasPo) {
+            return labels.poIntroNoDate().replace("{0}", order.getCustomerPoNo().trim());
+        }
+        if (hasPoDate) {
+            return labels.poIntroDateOnly()
+                    .replace("{0}", FormFormats.date(order.getCustomerPoDate(), locale));
+        }
+        return labels.intro();
+    }
+
+    /** 取引条件の行（作業場所／契約形態／精算単位／支払条件）。 */
+    private static List<String> terms(SalesOrder order, Labels labels, Locale locale) {
+        List<String> terms = new ArrayList<>();
+        if (StringUtils.hasText(order.getWorkLocation())) {
+            terms.add(labels.workLocation() + ": " + order.getWorkLocation().trim());
+        }
+        if (StringUtils.hasText(order.getContractType())) {
+            terms.add(labels.contractType() + ": " + order.getContractType().trim());
+        }
+        if (order.getSettlementUnitMinutes() != null) {
+            terms.add(labels.settlementUnit() + ": " + order.getSettlementUnitMinutes()
+                    + switch (locale.getLanguage()) { case "en" -> " min units, fractions truncated"; case "ko" -> "분 단위, 엔 미만 절사"; case "zh" -> "分钟单位，不足1日元舍去"; default -> "分単位・円未満切捨て"; });
+        }
+        if (StringUtils.hasText(order.getPaymentTermsSnapshot())) {
+            String label = labels.paymentTerms();
+            terms.add(label + (label.endsWith(":") || label.endsWith("：") ? " " : ": ")
+                    + order.getPaymentTermsSnapshot().trim());
+        }
+        return List.copyOf(terms);
+    }
+
+    /** 基本契約備考の既定文（顧客に基本契約名がある場合だけ。#826）。 */
+    private static String basicContractNote(Customer customer, Labels labels, Locale locale) {
+        if (customer == null || !StringUtils.hasText(customer.getBasicContractName())) {
+            return null;
+        }
+        String name = customer.getBasicContractName().trim();
+        if (customer.getBasicContractDate() != null) {
+            return labels.basicContractNote()
+                    .replace("{0}", name)
+                    .replace("{1}", FormFormats.date(customer.getBasicContractDate(), locale));
+        }
+        return labels.basicContractNoteNoDate().replace("{0}", name);
+    }
+
+    /** 案件・作業内容（両方あり異なる場合は2行）。 */
+    private static String projectAndWork(com.ses.entity.Project project, SalesOrderLine line) {
+        String projectName = project == null ? null : nz(project.getProjectName()).trim();
+        String work = StringUtils.hasText(line.getWorkDescription())
+                ? line.getWorkDescription().trim() : null;
+        if (StringUtils.hasText(projectName) && work != null && !work.equals(projectName)) {
+            return projectName + "\n" + work;
+        }
+        if (StringUtils.hasText(projectName)) {
+            return projectName;
+        }
+        return work != null ? work : "-";
+    }
+
+    /** 行の期間（行 period 優先、無ければ注文期間）。 */
+    private static String periodText(SalesOrderLine line, SalesOrder order) {
+        LocalDate from = line.getPeriodFrom() != null ? line.getPeriodFrom() : order.getStartDate();
+        LocalDate to = line.getPeriodTo() != null ? line.getPeriodTo() : order.getEndDate();
+        if (from == null && to == null) {
+            return "-";
+        }
+        return compactDate(from) + "〜" + compactDate(to);
+    }
+
+    private static String compactDate(LocalDate date) {
+        return date == null ? "-" : date.toString().replace('-', '/');
+    }
+
+    /** 精算条件（幅・上下割・超過/控除単価）。単価は保存値優先、無ければ上下割で算出する。 */
+    private static String settlementText(SalesOrderLine line, Locale locale) {
+        if (line.getSettlementMin() == null && line.getSettlementMax() == null) {
+            return "-";
+        }
+        String range = (line.getSettlementMin() == null
+                        ? "" : FormFormats.quantity(line.getSettlementMin()) + "h")
+                + "〜"
+                + (line.getSettlementMax() == null
+                        ? "" : FormFormats.quantity(line.getSettlementMax()) + "h");
+        StringBuilder text = new StringBuilder(range)
+                .append(switch (locale.getLanguage()) { case "en" -> " / up-down split"; case "ko" -> " / 상하할"; case "zh" -> " / 上下割"; default -> " / 上下割"; });
+        BigDecimal over = line.getOverUnitPrice() != null ? line.getOverUnitPrice()
+                : SettlementCalculator.overUnitPriceYen(line.getUnitPrice(), line.getSettlementMax());
+        BigDecimal under = line.getUnderUnitPrice() != null ? line.getUnderUnitPrice()
+                : SettlementCalculator.underUnitPriceYen(line.getUnitPrice(), line.getSettlementMin());
+        List<String> unitPrices = new ArrayList<>();
+        if (over != null) {
+            unitPrices.add(switch (locale.getLanguage()) { case "en" -> "Over "; case "ko" -> "초과 "; case "zh" -> "超过 "; default -> "超過 "; } + FormFormats.yenPlain(over)
+                    + switch (locale.getLanguage()) { case "en" -> " JPY/h"; case "ko" -> "엔/h"; case "zh" -> "日元/h"; default -> "円/h"; });
+        }
+        if (under != null) {
+            unitPrices.add(switch (locale.getLanguage()) { case "en" -> "Under "; case "ko" -> "공제 "; case "zh" -> "扣除 "; default -> "控除 "; } + FormFormats.yenPlain(under)
+                    + switch (locale.getLanguage()) { case "en" -> " JPY/h"; case "ko" -> "엔/h"; case "zh" -> "日元/h"; default -> "円/h"; });
+        }
+        if (!unitPrices.isEmpty()) {
+            text.append("\n").append(String.join("ja".equals(locale.getLanguage()) ? "・" : " / ", unitPrices));
+        }
+        return text.toString();
+    }
+
+    /** 宛名: 受領確認時点snapshot優先、無ければcontact、無ければ会社名+御中（#826）。 */
+    private AddresseeSnapshot resolveAddressee(SalesOrder order, Customer customer) {
+        AddresseeSnapshot snapshot = parseAddressee(order.getCustomerContactSnapshotJson());
+        if (snapshot != null) {
+            return snapshot;
+        }
+        if (customer == null) {
+            return null;
+        }
+        if (order.getContactId() != null && customerContactMapper != null) {
+            com.ses.entity.CustomerContact contact = customerContactMapper.selectById(order.getContactId());
+            if (contact != null && order.getCustomerId() != null
+                    && order.getCustomerId().equals(contact.getCustomerId())
+                    && StringUtils.hasText(contact.getName())) {
+                return new AddresseeSnapshot(customer.getCompanyName(), contact.getDepartment(),
+                        contact.getName(), null, customer.getAddress());
+            }
+        }
+        return new AddresseeSnapshot(customer.getCompanyName(), null, null, null, customer.getAddress());
+    }
+
+    private static AddresseeSnapshot parseAddressee(String json) {
+        if (!StringUtils.hasText(json)) {
+            return null;
+        }
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readValue(json, AddresseeSnapshot.class);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private PdfPTable buildItemsTable(Model model, BaseFont baseFont) throws DocumentException {
-        PdfPTable table = FormLayout.styledTable(new float[]{1, 3, 3, 2, 2},
+        PdfPTable table = FormLayout.styledTable(new float[]{0.6f, 1.4f, 3.2f, 1.8f, 1.5f, 2.5f},
                 new String[]{model.labels().colNo(), model.labels().colEngineer(),
-                        model.labels().colProject(), model.labels().colUnitPrice(),
-                        model.labels().colAmount()},
+                        model.labels().colProject(), model.labels().colPeriod(),
+                        model.labels().colUnitPrice(), model.labels().colSettlement()},
                 FormLayout.headerFont(baseFont), FormLayout.normalFont(baseFont));
         for (Row row : model.rows()) {
             table.addCell(FormLayout.centerCell(row.no(), FormLayout.normalFont(baseFont)));
             table.addCell(FormLayout.textCell(row.engineerInitial(), FormLayout.normalFont(baseFont)));
             table.addCell(FormLayout.textCell(row.projectName(), FormLayout.normalFont(baseFont)));
-            table.addCell(FormLayout.rightCell(row.unitPrice(), FormLayout.normalFont(baseFont)));
-            table.addCell(FormLayout.rightCell(row.amount(), FormLayout.boldFont(baseFont)));
+            table.addCell(FormLayout.centerCell(row.period(), FormLayout.normalFont(baseFont)));
+            table.addCell(FormLayout.rightCell(row.unitPrice(), FormLayout.boldFont(baseFont)));
+            table.addCell(FormLayout.textCell(row.settlementText(), FormLayout.normalFont(baseFont)));
         }
         return table;
+    }
+
+    /** 月額小計（税抜）・消費税・税込合計の表。 */
+    private PdfPTable buildTotalsTable(Model model, Locale locale, BaseFont baseFont)
+            throws DocumentException {
+        PdfPTable table = new PdfPTable(2);
+        table.setWidthPercentage(45);
+        table.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        table.setWidths(new float[]{1.6f, 1f});
+        addTotalRow(table, model.labels().subtotal(),
+                FormFormats.yen(model.subtotal(), locale), baseFont, false);
+        String taxLabel = model.labels().tax();
+        if (model.taxRate() != null) {
+            taxLabel += "（" + model.taxRate().multiply(new BigDecimal("100"))
+                    .stripTrailingZeros().toPlainString() + "%）";
+        }
+        addTotalRow(table, taxLabel, FormFormats.yen(model.taxAmount(), locale), baseFont, false);
+        String totalLabel = model.labels().total();
+        if (totalLabel.endsWith(":") || totalLabel.endsWith("：")) {
+            totalLabel = totalLabel.substring(0, totalLabel.length() - 1);
+        }
+        addTotalRow(table, totalLabel,
+                FormFormats.yen(model.totalInclTax(), locale), baseFont, true);
+        return table;
+    }
+
+    private void addTotalRow(PdfPTable table, String label, String amount, BaseFont baseFont,
+                             boolean bold) {
+        com.lowagie.text.Font font = bold
+                ? FormLayout.boldFont(baseFont) : FormLayout.normalFont(baseFont);
+        table.addCell(FormLayout.textCell(label, font));
+        table.addCell(FormLayout.rightCell(amount, font));
     }
 
     /**
@@ -235,8 +489,12 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                 null, null, null, null, null, null, null, null, null, null);
     }
 
-    /** 文書台帳へ登録し、登録したdocumentIdを返す（#239）。検索3項目を必ず入れる。 */
-    private Long registerToLedger(SalesOrder order, Customer customer, BigDecimal total, byte[] pdfBytes) {
+    /**
+     * 文書台帳へ登録し、登録したdocumentIdを返す（#239）。検索3項目を必ず入れる。
+     * 台帳金額は月額・税込合計、取引日は請書日（acknowledgedDate）優先・無ければ注文日（#826）。
+     * totalAmountSnapshot 自体は税抜のまま変えない。
+     */
+    private Long registerToLedger(SalesOrder order, Customer customer, BigDecimal totalInclTax, byte[] pdfBytes) {
         com.ses.service.DocumentService docService = documentServiceProvider.getIfAvailable();
         if (docService == null) {
             throw BusinessException.of(500, "error.order.documentServiceUnavailable");
@@ -253,8 +511,9 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                     .counterpartyId(order.getCustomerId())
                     .counterpartyNameSnapshot(customer == null ? null : customer.getCompanyName())
                     .legalEntityId(order.getLegalEntityId())
-                    .transactionDate(order.getOrderDate())
-                    .amount(order.getTotalAmountSnapshot() != null ? order.getTotalAmountSnapshot() : total)
+                    .transactionDate(order.getAcknowledgedDate() != null
+                            ? order.getAcknowledgedDate() : order.getOrderDate())
+                    .amount(totalInclTax)
                     .direction("OUTGOING")
                     .originalName("order_ack_" + (order.getOrderNo() != null ? order.getOrderNo() : order.getId()) + ".pdf")
                     .contentType("application/pdf")
@@ -283,18 +542,50 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
         boolean en = "en".equals(locale.getLanguage());
         return new Labels(
                 msg("salesOrder.pdf.title", locale, en ? "Order Acknowledgment" : "注文請書"),
-                msg("salesOrder.pdf.amountLabel", locale, en ? "Order Amount" : "ご注文金額"),
+                msg("salesOrder.pdf.amountLabel", locale,
+                        en ? "Order Amount (monthly, incl. tax)" : "ご注文金額（月額・税込）"),
                 msg("salesOrder.pdf.poNo", locale, en ? "Customer PO No:" : "顧客PO番号:"),
                 msg("salesOrder.pdf.period", locale, en ? "Period:" : "期間:"),
-                msg("salesOrder.pdf.total", locale, en ? "Total:" : "合計:"),
+                msg("salesOrder.pdf.total", locale, en ? "Total (incl. tax):" : "合計（税込）:"),
                 msg("salesOrder.pdf.paymentTerms", locale, en ? "Payment Terms:" : "支払条件:"),
                 msg("salesOrder.pdf.ackNote", locale,
                         en ? "We accept this order as described above." : "上記のとおり注文を請け負います。"),
                 msg("salesOrder.pdf.col.no", locale, "No"),
-                msg("salesOrder.pdf.col.engineer", locale, en ? "Engineer" : "要員"),
-                msg("salesOrder.pdf.col.project", locale, en ? "Project" : "案件"),
-                msg("salesOrder.pdf.col.unitPrice", locale, en ? "Unit Price" : "単価"),
-                msg("salesOrder.pdf.col.amount", locale, en ? "Amount" : "金額"));
+                msg("salesOrder.pdf.col.engineer", locale, en ? "Engineer" : "作業者"),
+                msg("salesOrder.pdf.col.project", locale,
+                        en ? "Project / Work Description" : "案件・作業内容"),
+                msg("salesOrder.pdf.col.unitPrice", locale,
+                        en ? "Monthly Unit Price (excl. tax)" : "月額単価（税抜）"),
+                msg("salesOrder.pdf.col.amount", locale, en ? "Amount" : "金額"),
+                msg("salesOrder.pdf.col.period", locale, en ? "Period" : "期間"),
+                msg("salesOrder.pdf.col.settlement", locale,
+                        en ? "Settlement Terms" : "精算条件"),
+                msg("salesOrder.pdf.subtotal", locale,
+                        en ? "Monthly Subtotal (excl. tax)" : "月額小計（税抜）"),
+                msg("salesOrder.pdf.tax", locale, en ? "Consumption Tax" : "消費税"),
+                msg("salesOrder.pdf.workLocation", locale, en ? "Work Location" : "作業場所"),
+                msg("salesOrder.pdf.contractType", locale, en ? "Contract Type" : "契約形態"),
+                msg("salesOrder.pdf.settlementUnit", locale,
+                        en ? "Settlement Unit" : "精算単位"),
+                msg("salesOrder.pdf.remarks", locale, en ? "Remarks" : "備考"),
+                msg("salesOrder.pdf.poIntro", locale, en
+                        ? "We accept the work below in accordance with your purchase order No. {0} dated {1}."
+                        : "貴社ご注文書 No. {0}（{1}付）のとおり、下記の業務をお請けいたします。"),
+                msg("salesOrder.pdf.poIntroNoDate", locale, en
+                        ? "We accept the work below in accordance with your purchase order No. {0}."
+                        : "貴社ご注文書 No. {0} のとおり、下記の業務をお請けいたします。"),
+                msg("salesOrder.pdf.poIntroDateOnly", locale, en
+                        ? "We accept the work below in accordance with your purchase order dated {0}."
+                        : "貴社ご注文書（{0}付）のとおり、下記の業務をお請けいたします。"),
+                msg("salesOrder.pdf.intro", locale, en
+                        ? "We accept the work described below."
+                        : "下記の業務をお請けいたします。"),
+                msg("salesOrder.pdf.basicContractNote", locale, en
+                        ? "This acknowledgment is based on the {0} with your company dated {1}."
+                        : "本請書は貴社との{0}（{1}付）に基づきます。"),
+                msg("salesOrder.pdf.basicContractNoteNoDate", locale, en
+                        ? "This acknowledgment is based on the {0} with your company."
+                        : "本請書は貴社との{0}に基づきます。"));
     }
 
     /** 客先提出物のため要員名はイニシャル表記にする（見積書・請求書と統一）。 */
