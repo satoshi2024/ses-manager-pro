@@ -20,9 +20,18 @@ import org.springframework.web.server.ResponseStatusException;
 public class ProjectIngestionPageController {
 
     private final ProjectIngestionService projectIngestionService;
+    private final com.ses.config.AiConfig aiConfig;
+
+    /** #724 AI-11: 外部AIの案件取込解析が許可されていない間は「自動解析なし（手入力）」を明示する。 */
+    private void addManualOnlyNotice(Model model) {
+        model.addAttribute("aiIngestManualOnly",
+                !com.ses.service.ai.AiOrdinaryExternalSendPolicy.permits(
+                        aiConfig, com.ses.service.ai.AiGatewayRequest.USE_INGEST_PROJECT));
+    }
 
     @GetMapping
-    public String list() {
+    public String list(Model model) {
+        addManualOnlyNotice(model);
         return "project-ingestion/list";
     }
 
@@ -33,6 +42,7 @@ public class ProjectIngestionPageController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "error.scope.notFound");
         }
         model.addAttribute("jobId", id);
+        addManualOnlyNotice(model);
         return "project-ingestion/review";
     }
 }

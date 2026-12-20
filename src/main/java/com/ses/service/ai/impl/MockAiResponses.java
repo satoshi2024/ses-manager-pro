@@ -27,21 +27,9 @@ public final class MockAiResponses {
                     }
                     """.formatted(claimKeysJson);
         }
-        // 提案ドラフトはtask markerでのみ判定する。チャット本文に「提案メール」と
-        // 書かれただけで架空のJSONドラフトを返さない（#442）。
-        if (prompt != null && prompt.contains("[TASK:PROPOSAL_DRAFT]")) {
-            return """
-                    {
-                      "emailText": "【モック応答】この度はお世話になります。株式会社SESの営業担当です。貴社の「Webシステム開発」案件につきまして、弊社の優秀なエンジニア（Y.T）をご提案させていただきます。",
-                      "matchReason": "JavaおよびSpring BootでのAPI開発経験が豊富であり、貴社案件の要件に合致しています。",
-                      "sellingPoints": "コミュニケーション能力が高く、チーム開発でのリーダー経験もあります。",
-                      "matchScore": 85,
-                      "reason": "必須スキルと単価が適合しています。",
-                      "sellingPoints": "即戦力として期待できます。",
-                      "score": 85
-                    }
-                    """;
-        }
+        // #724 AI-02: 提案ドラフトの架空JSONは返さない。local provider では
+        // ProposalDraftServiceImpl が 503 error.ai.mockUnavailable で止め、ここへ来ても
+        // 下のモック案内文（JSONでない）になるため、架空の本文・スコアは保存され得ない。
         // 取込タスク（[TASK:INGEST]）では架空要員データを返さず空の構造化JSONを返す（#442）。
         if (prompt != null && prompt.contains("[TASK:INGEST]")) {
             return """

@@ -77,7 +77,15 @@ public final class MatchScoreCalculator {
         // 単価は全て「円」で受け取る（t_project.unit_price_min/max・t_engineer.expected_unit_price の
         // 実際の格納単位。画面も円で入出力する）。減点は「1万円の乖離につき2点」で、乖離10万円で0点。
         int priceScore;
-        if (expectedPrice == null || (priceMin == null && priceMax == null)) {
+        // #724 AI-10: 理由表示（範囲内／範囲外／単価未登録）の判定材料を残す。
+        // 乖離が1万円未満だと減点0で priceScore=20 になるため、スコアだけでは範囲内か判別できない。
+        boolean priceRegistered = expectedPrice != null && (priceMin != null || priceMax != null);
+        boolean priceInRange = priceRegistered
+                && (priceMin == null || expectedPrice.compareTo(priceMin) >= 0)
+                && (priceMax == null || expectedPrice.compareTo(priceMax) <= 0);
+        result.setPriceRegistered(priceRegistered);
+        result.setPriceInRange(priceInRange);
+        if (!priceRegistered) {
             priceScore = 10;
         } else if (priceMin != null && expectedPrice.compareTo(priceMin) < 0) {
             priceScore = scoreFromGap(priceMin.subtract(expectedPrice));

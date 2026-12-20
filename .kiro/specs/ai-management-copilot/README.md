@@ -1,5 +1,7 @@
 # ai-management-copilot（NF-08）
 
+> **凍結。B2c-2 は未着手**（#724 AI-08、D-1=A: 残して凍結）。`management-copilot` メニューは全ロールで表示しない（`GlobalControllerAdvice` が除外する）。今後の改修はしない。再開する場合は本注記を外す前に B2c-2（permit-only送信・永続費用ledger接続）の着手可否を決めること。
+
 ## 状態
 
 | 項目 | 値 |

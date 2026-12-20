@@ -32,7 +32,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** NF08: Rule providerのBP queryがE1/E2/NULLを法人境界で分離する回帰テスト。 */
+/** NF08: 規則エンジンのBP queryがE1/E2/NULLを法人境界で分離する回帰テスト。 */
 class RuleMatchingServiceIsolationTest {
     @Test
     void E1プロジェクトのBP結果はE1だけでNULL法人もfailClosedする() {
@@ -69,7 +69,7 @@ class RuleMatchingServiceIsolationTest {
         when(bpMapper.selectList(any())).thenReturn(List.of(
                 bp(1L, 1001L), bp(2L, 1002L), bp(3L, null)));
 
-        RuleMatchingServiceImpl service = new RuleMatchingServiceImpl(engineerMapper, projectMapper,
+        RuleMatchingEngine service = new RuleMatchingEngine(engineerMapper, projectMapper,
                 engineerSkillMapper, projectSkillMapper, skillTagMapper, bpMapper,
                 new ObjectMapper(), guard);
         CopilotExecutionContext context = new CopilotExecutionContext("tenant-e1", 1001L,
@@ -82,7 +82,8 @@ class RuleMatchingServiceIsolationTest {
         context.bindSnapshot(snapshot);
         context.bind("legacy.ai", com.ses.service.ai.copilot.parameter.CopilotQueryParameters.ofQuery("legacy.ai"), snapshot.scope());
 
-        List<MatchResultDto> results = service.findMatchingEngineers(10L, context);
+        List<MatchResultDto> results = service.findMatchingEngineers(10L, context).stream()
+                .map(RuleMatchingEngine.ScoredCandidate::dto).toList();
 
         assertEquals(Set.of(1L), results.stream().filter(result -> Boolean.TRUE.equals(result.getIsExternalBp()))
                 .map(MatchResultDto::getBpAvailabilityId).collect(java.util.stream.Collectors.toSet()));

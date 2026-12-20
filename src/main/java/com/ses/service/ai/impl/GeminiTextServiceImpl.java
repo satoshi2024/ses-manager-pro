@@ -7,6 +7,7 @@ import com.ses.common.security.OutboundUrlException;
 import com.ses.common.security.OutboundUrlGuard;
 import com.ses.config.AiConfig;
 import com.ses.service.ai.AiExternalSendApproval;
+import com.ses.service.ai.AiGenerationResult;
 import com.ses.service.ai.AiTextService;
 import com.ses.service.ai.CopilotBoundedAiTextService;
 import com.ses.service.ai.CopilotProviderResponse;
@@ -43,7 +44,8 @@ import java.util.Set;
 @Slf4j
 @Service
 @ConditionalOnProperty(name = "ai.provider", havingValue = "gemini")
-public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
+public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
+        com.ses.service.ai.AiJsonModeTextService {
 
     @Override
     public String providerId() {
@@ -477,6 +479,22 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
 
     @Override
     public String generate(String prompt) {
+        return generateWithUsage(prompt, aiConfig.getMaxTokens(), false).text();
+    }
+
+    @Override
+    public String generate(String prompt, boolean requireJson) {
+        return generateWithUsage(prompt, aiConfig.getMaxTokens(), requireJson).text();
+    }
+
+    @Override
+    public AiGenerationResult generateWithUsage(String prompt, int maxOutputTokens) {
+        return generateWithUsage(prompt, maxOutputTokens, false);
+    }
+
+    /** JSONモード（AI-07）と用途別token上限・usage（AI-06）を1回のrequestで両立させる。 */
+    @Override
+    public AiGenerationResult generateWithUsage(String prompt, int maxOutputTokens, boolean requireJson) {
         String apiKey = aiConfig.getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
             throw BusinessException.of("error.ai.apiKeyNotSet");
@@ -501,10 +519,17 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
         Map<String, Object> requestBody = new HashMap<>();
         requestBody.put("contents", Collections.singletonList(content));
 
-        // maxTokens が設定されていれば generationConfig へ付加
-        if (aiConfig.getMaxTokens() > 0) {
+        // 用途別token上限（#724 AI-06。gatewayが ai.max-tokens-by-use-case から解決する）と
+        // JSONモード（#724 AI-07）があれば generationConfig へ付加する。
+        // requireJsonの用途ではCopilot経路と同じくresponseMimeTypeでJSON応答を指定する。
+        if (maxOutputTokens > 0 || requireJson) {
             Map<String, Object> genConfig = new HashMap<>();
-            genConfig.put("maxOutputTokens", aiConfig.getMaxTokens());
+            if (maxOutputTokens > 0) {
+                genConfig.put("maxOutputTokens", maxOutputTokens);
+            }
+            if (requireJson) {
+                genConfig.put("responseMimeType", "application/json");
+            }
             requestBody.put("generationConfig", genConfig);
         }
 
@@ -548,22 +573,56 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService {
         }
     }
 
-    private String parseGeminiResponse(String jsonResponse) {
+    private AiGenerationResult parseGeminiResponse(String jsonResponse) {
         try {
             JsonNode root = objectMapper.readTree(jsonResponse);
+            CopilotProviderUsage usage = parseUsageMetadata(root.path("usageMetadata"));
             JsonNode candidates = root.path("candidates");
             if (candidates.isArray() && candidates.size() > 0) {
                 JsonNode parts = candidates.get(0).path("content").path("parts");
                 if (parts.isArray() && parts.size() > 0) {
-                    return parts.get(0).path("text").asText();
+                    return new AiGenerationResult(parts.get(0).path("text").asText(), usage);
                 }
             }
             log.warn("Gemini APIから有効な応答テキストを取得できませんでした");
-            return "";
+            return new AiGenerationResult("", usage);
         } catch (Exception e) {
             log.error("Gemini APIレスポンスのパースに失敗しました: category={}", "PARSE_ERROR");
             throw BusinessException.of(500, "error.ai.parseError");
         }
+    }
+
+    /**
+     * 応答の {@code usageMetadata} をtoken usageへ変換する（#724 AI-06）。
+     * 欠落・型違い・負値は「計測なし」（null）とし、推定値で監査を埋めない。
+     * totalTokenCount が無ければ入力+出力+thinkingの合計を使う。
+     */
+    static CopilotProviderUsage parseUsageMetadata(JsonNode usage) {
+        if (usage == null || !usage.isObject()) {
+            return null;
+        }
+        Integer prompt = nonNegativeInt(usage.get("promptTokenCount"));
+        Integer candidates = nonNegativeInt(usage.get("candidatesTokenCount"));
+        if (prompt == null && candidates == null) {
+            return null;
+        }
+        Integer thoughts = nonNegativeInt(usage.get("thoughtsTokenCount"));
+        Integer cached = nonNegativeInt(usage.get("cachedContentTokenCount"));
+        Integer total = nonNegativeInt(usage.get("totalTokenCount"));
+        int promptTokens = prompt == null ? 0 : prompt;
+        int candidateTokens = candidates == null ? 0 : candidates;
+        int totalTokens = total == null
+                ? promptTokens + candidateTokens + (thoughts == null ? 0 : thoughts)
+                : total;
+        return new CopilotProviderUsage(promptTokens, candidateTokens, totalTokens, thoughts, cached);
+    }
+
+    private static Integer nonNegativeInt(JsonNode node) {
+        if (node == null || !node.isIntegralNumber()) {
+            return null;
+        }
+        long value = node.longValue();
+        return value < 0 || value > Integer.MAX_VALUE ? null : (int) value;
     }
 
     /**

@@ -19,9 +19,18 @@ import org.springframework.web.server.ResponseStatusException;
 public class BpAvailabilityIngestionPageController {
 
     private final BpAvailabilityIngestionService ingestionService;
+    private final com.ses.config.AiConfig aiConfig;
+
+    /** #724 AI-11: 外部AIのBP取込解析が許可されていない間は「自動解析なし（手入力）」を明示する。 */
+    private void addManualOnlyNotice(Model model) {
+        model.addAttribute("aiIngestManualOnly",
+                !com.ses.service.ai.AiOrdinaryExternalSendPolicy.permits(
+                        aiConfig, com.ses.service.ai.AiGatewayRequest.USE_INGEST_BP));
+    }
 
     @GetMapping
-    public String list() {
+    public String list(Model model) {
+        addManualOnlyNotice(model);
         return "bp-availability-ingestion/list";
     }
 
@@ -31,6 +40,7 @@ public class BpAvailabilityIngestionPageController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "取込ジョブが見つかりません");
         }
         model.addAttribute("jobId", jobId);
+        addManualOnlyNotice(model);
         return "bp-availability-ingestion/review";
     }
 }

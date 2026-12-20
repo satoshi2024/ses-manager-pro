@@ -245,9 +245,9 @@ Conventions used across every module JS file (`engineer.js`, `customer.js`, `pro
 
 ### AI features
 
-`ai.enabled`/`ai.provider` in `application.yml` currently disable real AI calls (`provider: mock`) — `AiTextService` and the AI endpoints (`AiApiController`, `AiRestController`, `ProposalDraftService` via `POST /api/ai/proposal-draft`) use mock implementations pending real API wiring via `config/AiConfig.java` (`ai.api-key`, `ai.api-url`, `ai.model`).
+`ai.provider` in `application.yml` defaults to `rule` (#724 AI-01: rule-based matching, no external send; `mock` is for tests only and warns at prod startup). External providers (`gemini` / `openai-compatible`) additionally need the per-use-case `ai.ordinary-external-send.*` permits (#657) before anything is sent; see `config/AiConfig.java` (`ai.api-key`, `ai.api-url`, `ai.model`).
 
-The system uses `AiTextService` as the main abstraction, with `GeminiTextServiceImpl` for actual AI calls and `MockAiTextServiceImpl` as a fallback. For mock AI routing, `MockAiTextServiceImpl` relies on markers like `[TASK:PROPOSAL_DRAFT]` injected into the prompt to return the appropriate deterministic JSON response.
+The system uses `AiTextService` as the main abstraction, with `GeminiTextServiceImpl` for actual AI calls and `MockAiTextServiceImpl` as a fallback. Proposal drafts are external-provider only (#724 AI-02): with a local provider the API returns 503 `error.ai.mockUnavailable` and the kanban hides the button; `MockAiResponses` must never return a fabricated proposal draft.
 
 **AI機能開発時の注意事項（A8-01/A8-02関連）**:
 1. **PII（個人を特定できる情報）の保護**: LLMへ送信するプロンプトへの生情報の直接注入（氏名、連絡先など）は原則禁止。必ずマスキング（イニシャル等）するか、AIサービスレイヤーでサニタイズすること（※ただし、取込パーサ等、生情報の抽出自体を目的とするAI機能はこの限りではない）。データの保存期間（`app.resume.retention-days`）超過時の論理削除・パージも確実に行うこと。

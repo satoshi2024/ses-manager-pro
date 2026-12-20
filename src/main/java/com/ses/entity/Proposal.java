@@ -56,7 +56,7 @@ public class Proposal extends BaseEntity {
     /** 提案メールテキスト */
     private String proposalEmailText;
 
-    /** AIマッチングスコア */
+    /** 規則マッチスコア（#724 AI-02。サーバーで再計算して保存し、画面・AI応答の値は使わない） */
     private BigDecimal aiMatchScore;
 
     /** マッチング理由 */

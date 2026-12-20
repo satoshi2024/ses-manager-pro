@@ -23,14 +23,8 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.ses.entity.ProjectSkill;
-import com.ses.mapper.ProjectSkillMapper;
 import com.ses.dto.ai.MatchScore;
-import com.ses.service.ai.MatchScoreCalculator;
 
 @Slf4j
 @Service
@@ -40,9 +34,10 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
     private final EngineerMapper engineerMapper;
     private final EngineerSkillMapper engineerSkillMapper;
     private final ProjectMapper projectMapper;
-    private final ProjectSkillMapper projectSkillMapper;
     private final AiExecutionGateway aiExecutionGateway;
     private final ObjectMapper objectMapper;
+    private final com.ses.config.AiConfig aiConfig;
+    private final com.ses.service.ai.ProposalRuleScoreCalculator ruleScoreCalculator;
 
     /** controller外からの直接呼出しも同じ法人・組織・営業scopeを必ず通す。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -64,6 +59,13 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
         }
         endpointBoundary.assertSameLegalEntity(engineerId, projectId, context);
 
+        // #724 AI-02: 提案の下書きは外部AI許可時だけ。local provider（mock/rule）や
+        // 用途許可が無い場合は架空の下書きを出さず 503 にする（画面のボタン表示と同じ判定）。
+        if (!com.ses.service.ai.AiOrdinaryExternalSendPolicy.permits(
+                aiConfig, AiGatewayRequest.USE_PROPOSAL_DRAFT)) {
+            throw BusinessException.of(503, "error.ai.mockUnavailable");
+        }
+
         Engineer engineer = engineerMapper.selectById(engineerId);
         if (engineer == null) {
             throw BusinessException.of(404, "error.engineer.notFound");
@@ -76,29 +78,7 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
 
         List<EngineerSkillDetailDto> engSkills = engineerSkillMapper.selectDetailByEngineerId(engineerId);
 
-        Set<Long> engSkillIds = engSkills.stream()
-                .map(EngineerSkillDetailDto::getSkillId)
-                .collect(Collectors.toSet());
-
-        List<ProjectSkill> pSkills = projectSkillMapper.selectList(
-                new LambdaQueryWrapper<ProjectSkill>().eq(ProjectSkill::getProjectId, projectId)
-        );
-        Set<Long> mustIds = pSkills.stream()
-                .filter(s -> Integer.valueOf(1).equals(s.getIsMust()))
-                .map(ProjectSkill::getSkillId)
-                .collect(Collectors.toSet());
-        Set<Long> niceIds = pSkills.stream()
-                .filter(s -> Integer.valueOf(0).equals(s.getIsMust()))
-                .map(ProjectSkill::getSkillId)
-                .collect(Collectors.toSet());
-
-        // 単価は円のまま渡す（MatchScoreCalculator は円で採点する）。万円へ丸めて渡すと
-        // 他のマッチング経路と採点が食い違い、同じ要員×案件で別のスコアが出てしまう。
-        MatchScore score = MatchScoreCalculator.calculate(
-                mustIds, niceIds, engSkillIds,
-                project.getUnitPriceMin(), project.getUnitPriceMax(),
-                engineer.getExpectedUnitPrice(), project.getStartDate(), engineer.getAvailableDate()
-        );
+        MatchScore score = ruleScoreCalculator.calculate(engineer, project);
 
         try {
             AiGatewayResult result = aiExecutionGateway.execute(AiGatewayRequest.legacyProposalDraft(context)
@@ -112,6 +92,8 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
                     .requireJson(true)
                     .build());
             ProposalDraftDto dto = parseAiResponse(result.getText());
+            // #724 AI-02: スコアはAI応答の値ではなく規則スコア。AIからは受け取らない。
+            dto.setMatchScore(BigDecimal.valueOf(score.getTotalScore()));
             dto.setTraceId(result.getTraceId());
             dto.setRunId(result.getRunId());
             return dto;
@@ -135,11 +117,12 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
                 : "要員名は提示されたイニシャルの値だけを使ってください。";
         return """
                 あなたは優秀なSES営業担当です。提示された要員・案件情報のみを根拠に、
-                提案メール本文・マッチ理由・セールスポイント・スコアをJSONで作成してください。
+                提案メール本文・マッチ理由・セールスポイントをJSONで作成してください。
+                スコアは出力しないでください（サーバーで規則計算します）。
                 実名や連絡先は出力しないでください。内部用語や項目名を出力に含めないでください。
                 """ + nameRule + """
                 HTMLは出力しないでください。
-                {"emailText":"...","matchReason":"...","sellingPoints":"...","matchScore":85}
+                {"emailText":"...","matchReason":"...","sellingPoints":"..."}
                 """;
     }
 
@@ -157,18 +140,9 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
 
     private ProposalDraftDto parseAiResponse(String aiResponse) {
         try {
-            // Remove markdown code blocks if present
-            if (aiResponse.startsWith("```json")) {
-                aiResponse = aiResponse.substring(7);
-            } else if (aiResponse.startsWith("```")) {
-                aiResponse = aiResponse.substring(3);
-            }
-            if (aiResponse.endsWith("```")) {
-                aiResponse = aiResponse.substring(0, aiResponse.length() - 3);
-            }
-            aiResponse = aiResponse.trim();
-            
-            JsonNode root = objectMapper.readTree(aiResponse);
+            // #724 AI-07 コードブロック・説明文の除去と用途schema検査は共通parserへ集約。
+            JsonNode root = com.ses.service.ai.AiResponseJsonParser.parse(
+                    objectMapper, aiResponse, AiGatewayRequest.USE_PROPOSAL_DRAFT);
             ProposalDraftDto dto = new ProposalDraftDto();
             
             if (root.has("emailText")) {
@@ -180,9 +154,7 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
             if (root.has("sellingPoints")) {
                 dto.setSellingPoints(stripFieldNames(root.get("sellingPoints").asText()));
             }
-            if (root.has("matchScore")) {
-                dto.setMatchScore(new BigDecimal(root.get("matchScore").asText()));
-            }
+            // matchScore はAI応答からは受け取らない（#724 AI-02。呼び出し側が規則スコアを設定する）。
             return dto;
         } catch (Exception e) {
             log.warn("AI response parse failed: category=PARSE_ERROR responseBytes={} safety=REDACTED",

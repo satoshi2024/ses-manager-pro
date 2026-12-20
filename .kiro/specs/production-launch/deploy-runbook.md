@@ -60,7 +60,7 @@
 
 ### 1.0 prod 必須設定（無い・形式が違うとアプリが起動しない。一覧の正本）
 
-`SPRING_PROFILES_ACTIVE=prod` で起動するとき、次の1〜26の26項目と43（ログインの方式）のどれかが無い・形式が違うと、アプリは起動を中止する（ログインの方式 LOCAL では、IdP の6〜12は**置かない**。置くと起動しない。表の「方式」の列）。緊急の入口の44・45は既定では置かず、置く時は2つをそろえる（§5.4）。機能スイッチには関係しない。freee連携を使う場合（`FREEE_ENABLED=true`）は、さらに27〜30の4項目が要る。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `mock`）は、さらに46〜48の3項目が要る。backup の書込み静止の31〜41の11項目は既定値を持つため無くても起動するが、値・組合せ・範囲が違うと起動しない（雛形は31を `true` で明示する）。42 は欠番である（緊急の総スイッチ `FEATURE_ENABLEMENT_ALLOWED` は画面「機能の開放」と共に撤去した）。
+`SPRING_PROFILES_ACTIVE=prod` で起動するとき、次の1〜26の26項目と43（ログインの方式）のどれかが無い・形式が違うと、アプリは起動を中止する（ログインの方式 LOCAL では、IdP の6〜12は**置かない**。置くと起動しない。表の「方式」の列）。緊急の入口の44・45は既定では置かず、置く時は2つをそろえる（§5.4）。機能スイッチには関係しない。freee連携を使う場合（`FREEE_ENABLED=true`）は、さらに27〜30の4項目が要る。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `rule`）は、さらに46〜48の3項目が要る。backup の書込み静止の31〜41の11項目は既定値を持つため無くても起動するが、値・組合せ・範囲が違うと起動しない（雛形は31を `true` で明示する）。42 は欠番である（緊急の総スイッチ `FEATURE_ENABLEMENT_ALLOWED` は画面「機能の開放」と共に撤去した）。
 
 - 一覧はコードを走査して作った（FINAL-FIX、2026-11-17）。走査した出処は3つ: prod profile の validator の必須項目、`@Value` のうち既定値が空・開発用で prod では拒否されるもの、`application-prod.yml` の `${...}` のうち既定値が空で prod では拒否されるもの。
 - 既定値を全く持たない `@Value` と、既定値の無い `application-prod.yml` の `${...}` は、どちらも0件だった。どの項目も空か開発用の既定値を持つため、Spring の解決では止まらない。止めるのは validator である。
@@ -169,10 +169,10 @@
 | 29 | `FREEE_REDIRECT_URI`（`freee.redirect-uri`） | OAuthのredirect URI | HTTPS | × | `application-prod.yml`、`FreeeIntegrationServiceImpl.java:199-221` |
 | 30 | `FREEE_TOKEN_ENCRYPTION_KEY`（`freee.token-encryption-key`） | freee tokenの暗号鍵。会計接続も、専用鍵 `freee.token.encryption-key` を設定しなければ同じ鍵を使う | `change-me` で始まらない十分な長さの乱数 | 〇 | `application.yml`、`FreeeIntegrationServiceImpl.java:199-221`、`IntegrationConnectionServiceImpl.java:46` |
 
-**OpenAI 互換の AI provider を使う場合だけ必須**（`AI_PROVIDER=openai-compatible`。#657。既定は `mock` で、その間は3項目とも空のままで起動する）
+**OpenAI 互換の AI provider を使う場合だけ必須**（`AI_PROVIDER=openai-compatible`。#657。既定は `rule`（規則マッチング・外部送信なし）で、その間は3項目とも空のままで起動する）
 
-- `AI_PROVIDER`（`ai.provider`）は雛形が `mock` で明示する（`application.yml` の既定も `mock`）。`openai-compatible` は既定の宛先を持たないため、prod の起動時検査（`ProductionSecurityConfigurationValidator.validateAiApiUrl`）は、次の3項目のどれかが空のときと、46 の URL が47 の host と合わないときに起動を中止する。送信の直前にも同じ検査を行う（`OpenAiCompatibleTextServiceImpl`）。
-- 3項目とも secret ではない（×）ので environment に置く。雛形（OIDC・LOCAL の両方）と `infra/aws/cloudformation/30-app.yaml` は名前だけを空で持つ。CloudFormation は `AI_PROVIDER=mock` 固定で parameter を持たないため、外部 provider を使う配備は parameter 化を別に行う。
+- `AI_PROVIDER`（`ai.provider`）は雛形が `rule` で明示する（`application.yml` の既定も `rule`。#724 AI-01。`mock` は試験用で、本番で指定すると起動時にWARNを出すが起動は止めない）。`openai-compatible` は既定の宛先を持たないため、prod の起動時検査（`ProductionSecurityConfigurationValidator.validateAiApiUrl`）は、次の3項目のどれかが空のときと、46 の URL が47 の host と合わないときに起動を中止する。送信の直前にも同じ検査を行う（`OpenAiCompatibleTextServiceImpl`）。
+- 3項目とも secret ではない（×）ので environment に置く。雛形（OIDC・LOCAL の両方）と `infra/aws/cloudformation/30-app.yaml` は名前だけを空で持つ。CloudFormation は `AI_PROVIDER=rule` 固定で parameter を持たないため、外部 provider を使う配備は parameter 化を別に行う。
 - provider の鍵 `AI_API_KEY`（`ai.api-key`）は起動の必須項目ではない（無くても起動し、送信の時に拒否する）ため、表にも雛形にも置かない。外部 provider を使う時だけ secret store（secrets）から注入する。environment に置くと照合（`validate-task-definition.ps1` の secret らしい名前の検査）が FAIL にする。
 - 3項目と鍵をそろえても、それだけでは外部へ送らない。通常の AI 機能の外部送信は `AI_ORDINARY_EXTERNAL_SEND_ENABLED` と用途ごとの許可（`AI_ORDINARY_EXTERNAL_SEND_CHAT` 等。`application.yml` の `ai.ordinary-external-send`。既定は全て `false`）が別に要る。NF08 経営Copilot の `AI_EXTERNAL_SEND_ENABLED=true` は従来どおり起動を拒否する（下の「設定してはいけない値」）。有効化の前に、送信先 provider の所在国・個人情報の国外提供・顧客契約上の制限を法務側で確認する（`application.yml` の同じ注意）。
 - 照合（`validate-task-definition.ps1`）は、`AI_PROVIDER`・46〜48を secrets に置くことと、`AI_PROVIDER=openai-compatible` なのに46〜48のどれかが無い・空であることを FAIL にする。URL の形式と host の一致は見ない（app の起動時検査が見る）。

@@ -17,7 +17,7 @@
 
 ## prod 必須設定（環境変数・secret）
 
-- prod が起動を拒否する設定の**正本は `.kiro/specs/production-launch/deploy-runbook.md` §1.0** である。常に必須なのは1〜26の26項目で、freee を使う場合はさらに27〜30の4項目が要る。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `mock`）はさらに46〜48の3項目が要る。各項目の用途・形式・secret かどうか・出処はそこに書く。
+- prod が起動を拒否する設定の**正本は `.kiro/specs/production-launch/deploy-runbook.md` §1.0** である。常に必須なのは1〜26の26項目で、freee を使う場合はさらに27〜30の4項目が要る。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `rule`）はさらに46〜48の3項目が要る。各項目の用途・形式・secret かどうか・出処はそこに書く。
 - `task-definition.prod.json` には、その名前を placeholder（`*_PLACEHOLDER`、`ACCOUNT_ID` の ARN）で載せるだけで、値は書かない。
 - 配備では全ての placeholder を置き換える。置き換え忘れがあると、アプリの起動時検査か ECS の secret 取得で止まる。
 - `validate-task-definition.ps1` は次を検査する。
@@ -48,7 +48,7 @@
   - 配備の設定による緊急の入口（runbook §5.4）: `EMERGENCY_ACCESS_EXPIRES_AT`・`EMERGENCY_ACCESS_TICKET` は既定では置かず、開く時だけ2つをそろえて environment に置く（照合は `-Phase Steady` だけで通す）。
   - `OIDC_ACCEPTED_MFA_AMR`・`OIDC_ACCEPTED_MFA_ACR`（IdP が返す `amr`／`acr` の許可値）は任意の設定で、雛形には入れていない。既定（`mfa,otp,fido,fido2`／空）から変える時だけ environment に足す（指定すると既定を置き換える。多要素を意味しない値と、両方を空にすることは、app の起動時検査と validator が拒否する。それ以外の強さは人が確かめる。runbook §1.0 の「IdP が返す多要素の保証の値」）。
   - 雛形は `FREEE_ENABLED=false` で、freee の4項目を載せていない。freee を使うときは `true` にし、4項目（§1.0 の27〜30）を足す。足さないと起動しない。
-  - 雛形は `AI_PROVIDER=mock` で、`AI_API_URL`・`AI_ALLOWED_HOST`・`AI_MODEL` は名前だけを空で持つ（§1.0 の46〜48）。OpenAI 互換 provider を使うときは `AI_PROVIDER=openai-compatible` にして3項目を入れ、鍵 `AI_API_KEY` は secret store から足す（environment に置かない。鍵は起動の必須項目ではない）。
+  - 雛形は `AI_PROVIDER=rule`（規則マッチング・外部送信なし。`mock` は試験用）で、`AI_API_URL`・`AI_ALLOWED_HOST`・`AI_MODEL` は名前だけを空で持つ（§1.0 の46〜48）。OpenAI 互換 provider を使うときは `AI_PROVIDER=openai-compatible` にして3項目を入れ、鍵 `AI_API_KEY` は secret store から足す（environment に置かない。鍵は起動の必須項目ではない）。
   - `TZ=Asia/Tokyo` は必須である（runbook §1.0・§4）。image も `TZ` と `-Duser.timezone=Asia/Tokyo` を持つ。`JAVA_TOOL_OPTIONS` を上書きするときは `-Duser.timezone=Asia/Tokyo` を残す。validator はどちらが欠けても Fail する。
   - `RESUME_LEDGER_COPY_ALIGNMENT_ENABLED=false` は、副本の保存年数と処分の方針（V197）を企業が決めるまでの値である。決めた後に `true` にする（runbook §4.3）。
   - 雛形は初回起動の値である（`APP_SCHEDULING_ENABLED=false`、`SECURITY_BOOTSTRAP_ENABLED=true`、期限は placeholder）。`SchedulingConfig` は `APP_SCHEDULING_ENABLED` が無いと scheduler を動かすため、消さない。runbook §5.5 で bootstrap の2項目を外して break-glass 2名を入れ、scheduler は runbook §4 の「schedulerは」の条件を満たした後に `true` にする（人の署名は条件ではない）。通常運用（Steady）の常態は `APP_SCHEDULING_ENABLED=true` であり（scheduler の有効化は 2026-12-17 に利用者が決定）、照合は `-Phase Steady -Scheduler Enabled` で行う。初回起動の雛形は `false` のままである。

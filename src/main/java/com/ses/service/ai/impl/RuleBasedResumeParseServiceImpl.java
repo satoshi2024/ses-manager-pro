@@ -8,8 +8,6 @@ import com.ses.service.resume.parse.SkillVocabularyProvider;
 import com.ses.service.resume.parse.TextGridBuilder;
 import com.ses.service.resume.parse.WorkbookGrid;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,7 +15,9 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * スキルシートの規則解析（AI を使わない取込）。ai.provider が gemini 以外のとき使う（@ConditionalOnExpression）。
+ * スキルシートの規則解析（AI を使わない取込）。provider によらず常に使う（#724 AI-05）。
+ * bean ではなく、唯一の {@link ResumeParseService} 実装である {@link GeminiResumeParseServiceImpl} が
+ * 内部で生成して使う。AI 解析は用途許可がある場合の追加に限る。
  *
  * <p>Excel（xlsx/xls）は表の構造のまま読み、凡例付きのスキル表・業務経歴の表・基本情報のラベルを解析する。
  * PDF は罫線からセルの格子を復元して（{@link com.ses.service.resume.parse.PdfGridReader}）同じ規則で読む。
@@ -26,8 +26,6 @@ import java.util.Optional;
  * 読み取れなかった項目は空にし、補正・推定・未読取の箇所は注記（FieldNote）に残して確認画面で直せるようにする。</p>
  */
 @Slf4j
-@Service
-@ConditionalOnExpression("!'gemini'.equalsIgnoreCase('${ai.provider:mock}') && !'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}')")
 public class RuleBasedResumeParseServiceImpl implements ResumeParseService {
 
     /** ai_provider に記録する値 */

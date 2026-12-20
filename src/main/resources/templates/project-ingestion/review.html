@@ -14,6 +14,9 @@
         <h1 class="h3 mb-0 text-light"><i class="bi bi-envelope-check me-2 text-primary"></i><span th:text="#{projectIngestion.review}">レビュー</span></h1>
     </div>
 
+    <!-- #724 AI-11: 外部AI解析が無効な間は自動解析なし（手入力）であることを明示する -->
+    <div class="alert alert-warning py-2 small" role="alert" th:if="${aiIngestManualOnly}" th:text="#{ai.ingest.manualOnlyNotice}">自動解析なし（手入力）</div>
+
     <!-- アラート -->
     <div id="pi-warnings" class="alert alert-warning d-none"></div>
 

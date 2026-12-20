@@ -739,7 +739,7 @@ if (((EnvValues 'CLOUDSIGN_ENABLED') | ForEach-Object { $_.ToLowerInvariant() })
 }
 # An OpenAI-compatible AI provider has no default destination: the app refuses to start in prod unless the
 # full Chat Completions URL, the host it must match exactly and the model are all given. Only the presence of a value is checked here; the app checks the URL and the host.
-# The default provider is mock and the three names stay empty then. The provider key AI_API_KEY is not a
+# The default provider is rule (rule-based matching, no external send) and the three names stay empty then. The provider key AI_API_KEY is not a
 # start setting and belongs in the secret store (the secret-like name check above keeps it out of environment).
 if ((@(EnvValues 'AI_PROVIDER' | ForEach-Object { $_.ToLowerInvariant() })) -contains 'openai-compatible') {
   $aiMissing = @(@('AI_API_URL', 'AI_ALLOWED_HOST', 'AI_MODEL') | Where-Object { @(EnvValues $_ | Where-Object { $_ -ne '' }).Count -eq 0 })

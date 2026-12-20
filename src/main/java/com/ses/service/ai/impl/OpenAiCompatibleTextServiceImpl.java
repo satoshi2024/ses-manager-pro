@@ -6,7 +6,9 @@ import com.ses.common.exception.BusinessException;
 import com.ses.common.security.OutboundUrlException;
 import com.ses.common.security.OutboundUrlGuard;
 import com.ses.config.AiConfig;
+import com.ses.service.ai.AiGenerationResult;
 import com.ses.service.ai.AiTextService;
+import com.ses.service.ai.CopilotProviderUsage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -41,7 +43,8 @@ import java.util.Set;
 @Slf4j
 @Service
 @ConditionalOnProperty(name = "ai.provider", havingValue = "openai-compatible")
-public class OpenAiCompatibleTextServiceImpl implements AiTextService {
+public class OpenAiCompatibleTextServiceImpl implements AiTextService,
+        com.ses.service.ai.AiJsonModeTextService {
 
     private final AiConfig aiConfig;
     private final RestTemplate aiRestTemplate;
@@ -81,6 +84,22 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService {
 
     @Override
     public String generate(String prompt) {
+        return generateWithUsage(prompt, aiConfig.getMaxTokens(), false).text();
+    }
+
+    @Override
+    public String generate(String prompt, boolean requireJson) {
+        return generateWithUsage(prompt, aiConfig.getMaxTokens(), requireJson).text();
+    }
+
+    @Override
+    public AiGenerationResult generateWithUsage(String prompt, int maxOutputTokens) {
+        return generateWithUsage(prompt, maxOutputTokens, false);
+    }
+
+    /** JSONモード（AI-07）と用途別token上限・usage（AI-06）を1回のrequestで両立させる。 */
+    @Override
+    public AiGenerationResult generateWithUsage(String prompt, int maxOutputTokens, boolean requireJson) {
         String apiKey = aiConfig.getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
             throw BusinessException.of("error.ai.apiKeyNotSet");
@@ -104,8 +123,13 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService {
         Map<String, Object> requestBody = new LinkedHashMap<>();
         requestBody.put("model", model.strip());
         requestBody.put("messages", List.of(Map.of("role", "user", "content", prompt == null ? "" : prompt)));
-        if (aiConfig.getMaxTokens() > 0) {
-            requestBody.put("max_tokens", aiConfig.getMaxTokens());
+        if (requireJson) {
+            // #724 AI-07 JSONモード。応答がobjectになるため、用途schemaもobject前提にそろえている。
+            requestBody.put("response_format", Map.of("type", "json_object"));
+        }
+        // 用途別の出力token上限（#724 AI-06。gatewayが ai.max-tokens-by-use-case から解決する）
+        if (maxOutputTokens > 0) {
+            requestBody.put("max_tokens", maxOutputTokens);
         }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -153,7 +177,7 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService {
      * 本文が取れない応答（非JSON・choices空・contentが文字列でない・空文字）は
      * 空文字の「成功」にしない（#657。呼出側が空の提案文・解析結果として進んでしまう）。
      */
-    private String parseResponse(String json) {
+    private AiGenerationResult parseResponse(String json) {
         JsonNode root;
         try {
             root = json == null || json.isBlank() ? null : objectMapper.readTree(json);
@@ -165,11 +189,42 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService {
         if (choices != null && choices.isArray() && !choices.isEmpty()) {
             JsonNode content = choices.get(0).path("message").path("content");
             if (content.isTextual() && !content.asText().isBlank()) {
-                return content.asText();
+                return new AiGenerationResult(content.asText(), parseUsage(root.path("usage")));
             }
         }
         log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR responseBytes={}",
                 GeminiTextServiceImpl.responseByteLength(json));
         throw BusinessException.of(500, "error.ai.parseError");
+    }
+
+    /**
+     * 応答の {@code usage} をtoken usageへ変換する（#724 AI-06）。
+     * 欠落・型違い・負値は「計測なし」（null）とし、推定値で監査を埋めない。
+     * reasoning tokenは {@code completion_tokens_details.reasoning_tokens} があれば拾う。
+     */
+    static CopilotProviderUsage parseUsage(JsonNode usage) {
+        if (usage == null || !usage.isObject()) {
+            return null;
+        }
+        Integer prompt = nonNegativeInt(usage.get("prompt_tokens"));
+        Integer completion = nonNegativeInt(usage.get("completion_tokens"));
+        if (prompt == null && completion == null) {
+            return null;
+        }
+        Integer total = nonNegativeInt(usage.get("total_tokens"));
+        Integer reasoning = nonNegativeInt(usage.path("completion_tokens_details").get("reasoning_tokens"));
+        Integer cached = nonNegativeInt(usage.path("prompt_tokens_details").get("cached_tokens"));
+        int promptTokens = prompt == null ? 0 : prompt;
+        int completionTokens = completion == null ? 0 : completion;
+        int totalTokens = total == null ? promptTokens + completionTokens : total;
+        return new CopilotProviderUsage(promptTokens, completionTokens, totalTokens, reasoning, cached);
+    }
+
+    private static Integer nonNegativeInt(JsonNode node) {
+        if (node == null || !node.isIntegralNumber()) {
+            return null;
+        }
+        long value = node.longValue();
+        return value < 0 || value > Integer.MAX_VALUE ? null : (int) value;
     }
 }

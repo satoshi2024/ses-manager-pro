@@ -1,0 +1,97 @@
+package com.ses.service.ai.impl;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.common.security.OutboundUrlGuard;
+import com.ses.config.AiConfig;
+import com.ses.service.ai.AiGenerationResult;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * #724 AI-06 provider応答のtoken usage取得と用途別出力上限のrequest反映。
+ * Geminiは {@code usageMetadata}、OpenAI互換は {@code usage} を読む。
+ */
+class AiProviderUsageParseTest {
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void geminiはusageMetadataを返し出力上限を付ける() {
+        AiConfig config = new AiConfig();
+        config.setProvider("gemini");
+        config.setApiKey("test-key");
+        config.setModel("some-model");
+        RestTemplate rest = mock(RestTemplate.class);
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> entity = ArgumentCaptor.forClass(HttpEntity.class);
+        when(rest.postForObject(anyString(), entity.capture(), eq(String.class))).thenReturn(
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}],"
+                        + "\"usageMetadata\":{\"promptTokenCount\":120,\"candidatesTokenCount\":30,"
+                        + "\"thoughtsTokenCount\":10,\"totalTokenCount\":160}}");
+        var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+
+        AiGenerationResult result = svc.generateWithUsage("prompt", 512);
+
+        assertThat(result.text()).isEqualTo("ok");
+        assertThat(result.usage().promptTokenCount()).isEqualTo(120);
+        assertThat(result.usage().candidateTokenCount()).isEqualTo(30);
+        assertThat(result.usage().thoughtsTokenCount()).isEqualTo(10);
+        assertThat(result.usage().totalTokenCount()).isEqualTo(160);
+        Map<String, Object> generationConfig =
+                (Map<String, Object>) entity.getValue().getBody().get("generationConfig");
+        assertThat(generationConfig).containsEntry("maxOutputTokens", 512);
+    }
+
+    @Test
+    void geminiはusage欠落時に計測なしを返す() {
+        AiConfig config = new AiConfig();
+        config.setProvider("gemini");
+        config.setApiKey("test-key");
+        config.setModel("some-model");
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForObject(anyString(), any(), eq(String.class))).thenReturn(
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}");
+        var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        assertThat(svc.generateWithUsage("prompt", 512).usage()).isNull();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void openAi互換はusageを返し出力上限を付ける() {
+        AiConfig config = new AiConfig();
+        config.setProvider("openai-compatible");
+        config.setApiKey("test-key");
+        config.setApiUrl("https://ai.example.com/v1/chat/completions");
+        config.setAllowedHost("ai.example.com");
+        config.setModel("some-model");
+        RestTemplate rest = mock(RestTemplate.class);
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> entity = ArgumentCaptor.forClass(HttpEntity.class);
+        when(rest.postForEntity(anyString(), entity.capture(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"choices\":[{\"message\":{\"content\":\"ok\"}}],"
+                        + "\"usage\":{\"prompt_tokens\":200,\"completion_tokens\":40,\"total_tokens\":240,"
+                        + "\"completion_tokens_details\":{\"reasoning_tokens\":5}}}"));
+        var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class));
+
+        AiGenerationResult result = svc.generateWithUsage("prompt", 1024);
+
+        assertThat(result.text()).isEqualTo("ok");
+        assertThat(result.usage().promptTokenCount()).isEqualTo(200);
+        assertThat(result.usage().candidateTokenCount()).isEqualTo(40);
+        assertThat(result.usage().thoughtsTokenCount()).isEqualTo(5);
+        assertThat(result.usage().totalTokenCount()).isEqualTo(240);
+        assertThat(entity.getValue().getBody()).containsEntry("max_tokens", 1024);
+    }
+}

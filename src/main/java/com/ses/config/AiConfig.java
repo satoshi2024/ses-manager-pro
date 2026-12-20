@@ -71,9 +71,107 @@ public class AiConfig {
     private String model;
 
     /**
-     * 最大トークン数
+     * 最大トークン数（全用途共通の上限。用途別上限 {@link #maxTokensByUseCase} と
+     * 小さい方を実際に使う。0以下は共通上限なし）
      */
     private int maxTokens = 4096;
+
+    /** 用途ごとの出力トークン上限（{@code ai.max-tokens-by-use-case.*}、#724 AI-06）。 */
+    private MaxTokensByUseCase maxTokensByUseCase = new MaxTokensByUseCase();
+
+    /** マッチングAI説明の締切り・件数・cache（{@code ai.matching-explanation.*}、#724 AI-06）。 */
+    private MatchingExplanation matchingExplanation = new MatchingExplanation();
+
+    /** 通常用途の外部送信の利用上限（{@code ai.usage-limit.*}、#724 AI-06）。 */
+    private UsageLimit usageLimit = new UsageLimit();
+
+    /**
+     * 用途の出力トークン上限。共通 {@link #maxTokens} と用途別上限の小さい方を返す。
+     * どちらも0以下なら0（providerへ上限を付けない）。経営Copilotは承認snapshot側の
+     * 上限（{@link #maxTokens}）で束縛されるため、ここでは共通値だけを返す。
+     */
+    public int maxOutputTokensFor(String useCase) {
+        int perUseCase = maxTokensByUseCase == null ? 0 : maxTokensByUseCase.forUseCase(useCase);
+        if (maxTokens <= 0) {
+            return Math.max(0, perUseCase);
+        }
+        if (perUseCase <= 0) {
+            return maxTokens;
+        }
+        return Math.min(maxTokens, perUseCase);
+    }
+
+    /**
+     * 用途ごとの出力トークン上限（#724 AI-06）。短いJSONで足りるマッチング説明に
+     * 取込解析と同じ4096を許すと、暴走・長文応答の費用上限が用途の必要量と無関係になる。
+     * 0以下はその用途の個別上限なし（共通 {@link #maxTokens} のみ）。
+     */
+    @Data
+    public static class MaxTokensByUseCase {
+        /** マッチング説明（短いJSON）。 */
+        private int matching = 512;
+        /** チャット。 */
+        private int chat = 1024;
+        /** 提案文の下書き。 */
+        private int proposalDraft = 1024;
+        /** スキルシート取込解析（構造化出力が大きい）。 */
+        private int ingestResume = 4096;
+        /** 案件メール取込解析。 */
+        private int ingestProject = 2048;
+        /** BP要員空き取込解析。 */
+        private int ingestBpAvailability = 2048;
+        /** 学習候補。 */
+        private int learningCandidate = 512;
+
+        int forUseCase(String useCase) {
+            if (useCase == null) {
+                return 0;
+            }
+            return switch (useCase) {
+                case "MATCHING" -> matching;
+                case "CHAT" -> chat;
+                case "PROPOSAL_DRAFT" -> proposalDraft;
+                case "INGEST_RESUME" -> ingestResume;
+                case "INGEST_PROJECT" -> ingestProject;
+                case "INGEST_BP_AVAILABILITY" -> ingestBpAvailability;
+                case "LEARNING_CANDIDATE" -> learningCandidate;
+                default -> 0;
+            };
+        }
+    }
+
+    /**
+     * マッチングAI説明の遅延・呼出回数の上限（#724 AI-06）。
+     * 全体締切りを過ぎた候補はAIを待たず規則の理由で返す。
+     */
+    @Data
+    public static class MatchingExplanation {
+        /** 説明全体の締切り（ms）。既定15秒。0以下は締切りなし（非推奨）。 */
+        private long deadlineMs = 15_000;
+        /** AI説明を付ける上位件数。既定5件。0以下はAI説明なし（全件規則の理由）。 */
+        private int maxExplanations = 5;
+        /** 説明cacheのTTL（秒）。既定1時間。0以下はcache無効。 */
+        private long cacheTtlSeconds = 3600;
+        /** 説明cacheの最大保持件数（プロセス内）。 */
+        private int cacheMaxEntries = 1000;
+    }
+
+    /**
+     * 通常用途（#657）の外部送信の利用上限（#724 AI-06）。
+     * <p>経営Copilotの費用ledgerは円建てだが、通常用途には承認済み単価が無いため
+     * token建てで数える（provider応答のusageを監査へ記録し、それを集計する）。
+     * 0以下はその上限なし。既定は暴走を止めるための有限値であり、
+     * 利用量が増えたら運用で引き上げる。</p>
+     */
+    @Data
+    public static class UsageLimit {
+        /** tenantごとのJST暦日あたり総token上限（入力+出力）。 */
+        private long tenantDailyTokens = 2_000_000;
+        /** tenantごとのJST暦月あたり総token上限（入力+出力）。 */
+        private long tenantMonthlyTokens = 20_000_000;
+        /** 利用者ごとのJST暦日あたり外部送信回数上限（全通常用途合計）。 */
+        private int userDailyRequests = 500;
+    }
 
     /**
      * 実providerへの外部送信。G10 既定は false。true は GATE-S17-G10-PROD 後のみ。

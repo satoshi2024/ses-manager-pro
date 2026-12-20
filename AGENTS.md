@@ -181,7 +181,7 @@ S-NF（NF01 二者確認・NF07 保全hold）の各モジュールの指針は C
 
 ### AI features
 
-`ai.enabled`/`ai.provider` in `application.yml` currently disable real AI calls (`provider: mock`) — `GeminiService` and the AI matching/skill-sheet endpoints (`AiApiController`, `AiRestController`) are placeholders pending real API wiring via `config/AiConfig.java` (`ai.api-key`, `ai.api-url`, `ai.model`).
+`ai.provider` in `application.yml` defaults to `rule` (#724 AI-01: rule-based matching, no external send; `mock` is for tests only and warns at prod startup). External providers (`gemini` / `openai-compatible`) additionally need the per-use-case `ai.ordinary-external-send.*` permits (#657) before anything is sent; see `config/AiConfig.java` (`ai.api-key`, `ai.api-url`, `ai.model`).
 
 ## Spec-driven task workflow (`.kiro/specs/`)
 

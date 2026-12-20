@@ -5,8 +5,15 @@ $(document).ready(function() {
     // Load contexts (engineers and projects)
     loadContextData();
 
-    // Welcome message typing animation
-    startWelcomeAnimation();
+    // #724 AI-09: チャット入口は外部AI許可時だけ描画される。無い画面では初期化しない。
+    if (document.getElementById('chatInput')) {
+        // Welcome message typing animation
+        startWelcomeAnimation();
+    }
+
+    $('#runMatchingBtn').click(function() {
+        runMatching();
+    });
 
     // Enter key to send
     $('#chatInput').on('keypress', function(e) {
@@ -144,17 +151,18 @@ function typeWriterHtml(element, htmlContent, speed, callback) {
 // --- End Typing Animation Functions ---
 
 function loadContextData() {
-    // Load Engineers
+    // Load Engineers（チャット用contextとマッチング欄の両方へ入れる）
     $.get('/api/engineers/options', function(res) {
         if (res.code === 200 && res.data) {
             const records = res.data.records || res.data;
-            const select = $('#contextEngineer');
+            const selects = [$('#contextEngineer'), $('#matchEngineer')];
             (records || []).forEach(eng => {
-                select.append(`<option value="${eng.id}">${SES.escapeHtml(eng.name || eng.fullName || '')}</option>`);
+                selects.forEach(select => select.append(
+                    `<option value="${eng.id}">${SES.escapeHtml(eng.name || eng.fullName || '')}</option>`));
             });
             const engId = new URLSearchParams(location.search).get('engineerId');
             if (engId) {
-                select.val(engId);
+                selects.forEach(select => select.val(engId));
             }
         }
     });
@@ -163,12 +171,75 @@ function loadContextData() {
     $.get('/api/projects/options', function(res) {
         if (res.code === 200 && res.data) {
             const records = res.data.records || res.data;
-            const select = $('#contextProject');
+            const selects = [$('#contextProject'), $('#matchProject')];
             (records || []).forEach(proj => {
-                select.append(`<option value="${proj.id}">${SES.escapeHtml(proj.name || proj.projectName || '')}</option>`);
+                selects.forEach(select => select.append(
+                    `<option value="${proj.id}">${SES.escapeHtml(proj.name || proj.projectName || '')}</option>`));
             });
+            const projId = new URLSearchParams(location.search).get('projectId');
+            if (projId) {
+                selects.forEach(select => select.val(projId));
+            }
         }
     });
+}
+
+// #724 AI-09: /ai/matching のマッチング欄。既定 rule では規則スコアが返る。
+// 要員を選べば要員→案件、案件だけ選べば案件→要員。両方選んだ場合は要員を優先する。
+function runMatching() {
+    const engineerId = $('#matchEngineer').val();
+    const projectId = $('#matchProject').val();
+    const box = $('#matchingResults');
+    if (!engineerId && !projectId) {
+        box.html('<p class="mb-0 text-muted small">' + SES.escapeHtml(SES.i18n.t('ai.matching.selectTarget')) + '</p>');
+        return;
+    }
+    const btn = $('#runMatchingBtn');
+    btn.prop('disabled', true);
+    const done = function() { btn.prop('disabled', false); };
+    const render = function(res) {
+        done();
+        if (!res || res.code !== 200) {
+            box.html('<p class="mb-0 text-danger small">'
+                + SES.escapeHtml((res && res.message) || SES.i18n.t('ai.msg.matchFailed')) + '</p>');
+            return;
+        }
+        const results = Array.isArray(res.data) ? res.data : [];
+        if (results.length === 0) {
+            box.html('<p class="mb-0 text-muted small">' + SES.escapeHtml(SES.i18n.t('ai.msg.matchEmpty')) + '</p>');
+            return;
+        }
+        let html = '<div class="table-responsive"><table class="table table-dark table-hover align-middle mb-0"><tbody>';
+        results.forEach(r => {
+            const name = r.projectName || r.engineerName || '';
+            html += '<tr><td>' + SES.escapeHtml(name) + '</td>'
+                + '<td class="text-end fw-bold">' + SES.escapeHtml(String(r.score == null ? '' : r.score)) + '</td>'
+                + '<td class="small text-muted">' + SES.escapeHtml(r.reason || '') + '</td></tr>';
+        });
+        box.html(html + '</tbody></table></div>');
+    };
+    const fail = function(xhr) {
+        done();
+        box.html('<p class="mb-0 text-danger small">'
+            + SES.escapeHtml((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('ai.msg.matchFailed')) + '</p>');
+    };
+    if (engineerId) {
+        $.ajax({
+            url: '/api/ai/match/engineer-to-projects',
+            method: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify({ engineerId: Number(engineerId) }),
+            success: render,
+            error: fail
+        });
+    } else {
+        $.ajax({
+            url: '/api/ai/matching/project/' + encodeURIComponent(projectId),
+            method: 'GET',
+            success: render,
+            error: fail
+        });
+    }
 }
 
 function sendMessage() {

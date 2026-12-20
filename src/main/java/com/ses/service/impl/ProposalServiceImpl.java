@@ -36,6 +36,7 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     private final com.ses.mapper.ProjectPositionMapper positionMapper;
     private final com.ses.service.skillsheet.SkillSheetGenerator skillSheetGenerator;
     private final com.ses.service.FileStorageService fileStorageService;
+    private final com.ses.service.ai.ProposalRuleScoreCalculator ruleScoreCalculator;
 
     @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.context.annotation.Lazy
@@ -57,7 +58,28 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     @Override
     public boolean updateById(Proposal entity) {
         validatePosition(entity);
+        applyRuleMatchScore(entity, true);
         return super.updateById(entity);
+    }
+
+    /**
+     * #724 AI-02: {@code ai_match_score} は規則スコアの保存列であり、画面から送られた値は使わない。
+     * 作成・更新のたびに要員×案件で再計算する。計算できない（要員・案件が無い）場合は
+     * 画面値を保存せず null にする（更新時は not_null 戦略で既存値を保ち、画面値では上書きしない）。
+     */
+    private void applyRuleMatchScore(Proposal proposal, boolean loadExistingIds) {
+        Long engineerId = proposal.getEngineerId();
+        Long projectId = proposal.getProjectId();
+        if (loadExistingIds && (engineerId == null || projectId == null) && proposal.getId() != null) {
+            Proposal existing = this.baseMapper.selectById(proposal.getId());
+            if (existing != null) {
+                if (engineerId == null) engineerId = existing.getEngineerId();
+                if (projectId == null) projectId = existing.getProjectId();
+            }
+        }
+        proposal.setAiMatchScore(ruleScoreCalculator.calculate(engineerId, projectId)
+                .map(score -> java.math.BigDecimal.valueOf(score.getTotalScore()))
+                .orElse(null));
     }
 
     private void validatePosition(Proposal proposal) {
@@ -101,6 +123,7 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     @Transactional(rollbackFor = Exception.class)
     public boolean save(Proposal proposal) {
         validatePosition(proposal);
+        applyRuleMatchScore(proposal, false);
         if (proposal.getStatus() == null || proposal.getStatus().isBlank()) {
             proposal.setStatus("書類選考中");
         } else if (!"書類選考中".equals(proposal.getStatus())) {

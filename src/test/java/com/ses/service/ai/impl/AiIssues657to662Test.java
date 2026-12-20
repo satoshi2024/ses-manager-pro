@@ -15,6 +15,7 @@ import com.ses.mapper.SkillTagMapper;
 import com.ses.service.ai.AiExecutionGateway;
 import com.ses.service.ai.AiGatewayRequest;
 import com.ses.service.ai.AiGatewayResult;
+import com.ses.service.ai.AiMatchingExplanationExecutor;
 import com.ses.service.ai.AiMatchingScopeGuard;
 import com.ses.service.ai.copilot.CopilotExecutionContext;
 import org.junit.jupiter.api.Test;
@@ -135,7 +136,7 @@ class AiIssues657to662Test {
     // ---- #658 呼び出し回数の上限 ----
 
     @Test
-    void マッチングは候補が多くてもAIを上位10件までしか呼ばない() {
+    void マッチングは候補が多くてもAI説明を既定上位5件までしか呼ばない() {
         EngineerMapper em = mock(EngineerMapper.class);
         ProjectMapper pm = mock(ProjectMapper.class);
         EngineerSkillMapper esm = mock(EngineerSkillMapper.class);
@@ -172,11 +173,25 @@ class AiIssues657to662Test {
             return new AiGatewayResult("{\"reason\":\"r\",\"sellingPoints\":\"s\",\"score\":80}",
                     "t", null, "");
         });
-        var svc = new GeminiMatchingServiceImpl(em, pm, esm, psm, stm, mock(BpAvailabilityMapper.class),
-                new ObjectMapper(), guard, gateway);
+        // #724 AI-05: 規則エンジンで候補を決め、matching許可がある場合だけAI説明を重ねる。
+        // AI-06: 説明はexecutor経由で既定上位5件・全体締切り・cache付き。
+        AiConfig config = new AiConfig();
+        config.setEnabled(true);
+        config.setProvider("gemini");
+        config.getOrdinaryExternalSend().setEnabled(true);
+        config.getOrdinaryExternalSend().setMatching(true);
+        var engine = new RuleMatchingEngine(em, pm, esm, psm, stm, mock(BpAvailabilityMapper.class),
+                new ObjectMapper(), guard);
+        var svc = new GeminiMatchingServiceImpl(engine, guard, gateway, config, new ObjectMapper(),
+                new AiMatchingExplanationExecutor(config));
         var results = svc.findMatchingProjects(1L, ctx);
+        // 候補は上位10件返し、AI説明は既定の上位5件だけ（#724 AI-06）。
+        // 説明が付かない候補（失敗1件＋6件目以降）は規則の理由＋「AI の説明なし」になる。
         assertThat(results).hasSize(10);
-        assertThat(calls.get()).isEqualTo(GeminiMatchingServiceImpl.MAX_AI_EXPLANATIONS);
+        assertThat(calls.get()).isEqualTo(5);
+        assertThat(results.stream().filter(r -> r.getReason() != null
+                && r.getReason().contains(AiMatchingExplanationExecutor.NO_AI_EXPLANATION_MARKER)).count())
+                .isEqualTo(6);
     }
 
     // ---- #659 イニシャル未登録 ----
@@ -206,7 +221,23 @@ class AiIssues657to662Test {
                  "clientIndustry":"金融","role":"PL","techStack":"Java, Spring Boot, AWS",
                  "description":"設計と開発","teamSize":8}]}
                 """, "t", null, ""));
-        var dto = new GeminiResumeParseServiceImpl(gateway, new ObjectMapper()
+        // #724 AI-05: 規則解析が読めなかった項目を、ingest-resume許可がある場合にAIが補う。
+        AiConfig config = new AiConfig();
+        config.setEnabled(true);
+        config.setProvider("gemini");
+        config.getOrdinaryExternalSend().setEnabled(true);
+        config.getOrdinaryExternalSend().setIngestResume(true);
+        var gridParser = mock(com.ses.service.resume.parse.ResumeGridParser.class);
+        var emptyRule = new com.ses.dto.resume.ParsedResumeDto();
+        emptyRule.setEngineer(new com.ses.dto.resume.ParsedResumeDto.EngineerPart());
+        emptyRule.setSkills(new ArrayList<>());
+        emptyRule.setCareers(new ArrayList<>());
+        emptyRule.setWarnings(new ArrayList<>());
+        when(gridParser.parse(any(), any())).thenReturn(emptyRule);
+        var vocabulary = mock(com.ses.service.resume.parse.SkillVocabularyProvider.class);
+        var dto = new GeminiResumeParseServiceImpl(
+                mock(com.ses.service.DocumentGridExtractor.class), gridParser, vocabulary,
+                gateway, config, new ObjectMapper()
                         .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule()))
                 .parse("2023/04〜2026/11 基幹刷新 Java Spring Boot AWS");
         String instruction = captor.getValue().getTrustedInstruction();

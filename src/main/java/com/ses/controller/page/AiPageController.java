@@ -27,6 +27,12 @@ public class AiPageController {
         boolean mockMode = !com.ses.service.ai.AiOrdinaryExternalSendPolicy.permits(
                 aiConfig, com.ses.service.ai.AiGatewayRequest.USE_MATCHING);
         model.addAttribute("aiMockMode", mockMode);
+        // #724 AI-09（D-2=B）: AIチャットの入口は外部AIのチャット許可時だけ出す。
+        // local provider（mock/rule）では画面はマッチングだけになる。許可時は
+        // 「氏名・会社名を書かない」注意を常時表示する（ai.chat.piiNotice）。
+        boolean chatAvailable = com.ses.service.ai.AiOrdinaryExternalSendPolicy.permits(
+                aiConfig, com.ses.service.ai.AiGatewayRequest.USE_CHAT);
+        model.addAttribute("aiChatAvailable", chatAvailable);
         return "ai/matching";
     }
 }

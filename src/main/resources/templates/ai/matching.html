@@ -104,13 +104,47 @@
     <div layout:fragment="content">
         <div class="d-flex justify-content-between align-items-center mb-4">
             <h2 class="h4 mb-0"><i class="bi bi-robot text-accent-purple me-2"></i><th:block th:text="#{ai.title}">AIマッチング・アシスタント</th:block></h2>
-            <button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#settingsPanel" aria-expanded="false" aria-controls="settingsPanel">
+            <button class="btn btn-outline-secondary" type="button" th:if="${aiChatAvailable}" data-bs-toggle="collapse" data-bs-target="#settingsPanel" aria-expanded="false" aria-controls="settingsPanel">
                 <i class="bi bi-gear-fill me-1"></i><th:block th:text="#{common.btn.settings}">設定</th:block>
             </button>
         </div>
 
-        <div class="alert alert-warning py-2 small" role="alert" th:if="${aiMockMode}" th:text="#{ai.mock.notice}">モックモード</div>
+        <div class="alert alert-warning py-2 small" role="alert" th:if="${aiMockMode}" th:text="#{ai.mock.notice}">外部AI連携は無効</div>
 
+        <!-- #724 AI-09: マッチングは常に出す（既定 rule では規則計算）。AIチャットは外部AI許可時だけ下に出す。 -->
+        <div class="card bg-card border-dark shadow-sm mb-4" id="matchingPanel">
+            <div class="card-header border-dark text-light fw-bold">
+                <i class="bi bi-diagram-3 me-2"></i><span th:text="#{ai.matching.title}">AIマッチング</span>
+            </div>
+            <div class="card-body">
+                <p class="text-muted small" th:text="#{ai.matching.selectTarget}">対象要員または対象案件のどちらか一方を選んでマッチングを実行してください。</p>
+                <div class="row g-3 align-items-end">
+                    <div class="col-md-5">
+                        <label for="matchEngineer" class="form-label"><i class="bi bi-person-badge text-info me-1"></i><th:block th:text="#{ai.label.contextEngineer}">対象要員</th:block></label>
+                        <select class="form-select form-select-dark bg-secondary text-white border-dark" id="matchEngineer">
+                            <option value="" th:text="#{common.label.unspecified}">-- 指定なし --</option>
+                        </select>
+                    </div>
+                    <div class="col-md-5">
+                        <label for="matchProject" class="form-label"><i class="bi bi-folder-fill text-success me-1"></i><th:block th:text="#{ai.label.contextProject}">対象案件</th:block></label>
+                        <select class="form-select form-select-dark bg-secondary text-white border-dark" id="matchProject">
+                            <option value="" th:text="#{common.label.unspecified}">-- 指定なし --</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <button class="btn btn-primary w-100" type="button" id="runMatchingBtn">
+                            <i class="bi bi-play-fill me-1"></i><th:block th:text="#{ai.matching.run}">マッチング実行</th:block>
+                        </button>
+                    </div>
+                </div>
+                <div id="matchingResults" class="mt-3"></div>
+            </div>
+        </div>
+
+        <!-- #724 AI-09: 外部AIチャット許可時だけ入口を出し、氏名・会社名を書かない注意を常時表示する。 -->
+        <div class="alert alert-warning py-2 small" role="alert" th:if="${aiChatAvailable}" th:text="#{ai.chat.piiNotice}">氏名・会社名を書かないでください</div>
+
+        <div th:if="${aiChatAvailable}">
         <div class="collapse mb-4" id="settingsPanel">
             <div class="ai-settings shadow-sm">
                 <!-- APIキーはサーバー側設定(ai.api-key)のみを使用する。ブラウザからのAPIキー入力・保存・送信は廃止（ACC-SEC-P1-004）。 -->
@@ -156,6 +190,7 @@
                     </button>
                 </div>
             </div>
+        </div>
         </div>
     </div>
 

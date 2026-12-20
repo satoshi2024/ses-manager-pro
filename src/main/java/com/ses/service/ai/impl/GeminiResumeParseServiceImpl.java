@@ -1,24 +1,60 @@
 package com.ses.service.ai.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ses.common.exception.BusinessException;
+import com.ses.config.AiConfig;
 import com.ses.dto.resume.ParsedResumeDto;
+import com.ses.service.DocumentGridExtractor;
 import com.ses.service.ai.AiExecutionGateway;
 import com.ses.service.ai.AiGatewayRequest;
+import com.ses.service.ai.AiOrdinaryExternalSendPolicy;
 import com.ses.service.ai.ResumeParseService;
-import lombok.RequiredArgsConstructor;
+import com.ses.service.resume.parse.ResumeGridParser;
+import com.ses.service.resume.parse.SkillVocabularyProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * スキルシート解析の唯一の実装（#724 AI-05）。クラス名は旧 provider 別実装の名残で、provider 非依存。
+ *
+ * <p>常に規則解析（{@link RuleBasedResumeParseServiceImpl}）を使い、推定・補正の注記（FieldNote）を付ける。
+ * 外部 AI 解析は用途許可 {@code ai.ordinary-external-send.ingest-resume} がある場合だけの追加で、
+ * 規則で読めなかった項目（空の基本情報・スキル・経歴）を補う。許可が無い場合・local provider の場合は
+ * 外部送信せず規則解析の結果をそのまま返すため、取込そのものは常に使える。
+ * AI 解析が失敗しても規則解析の結果を返し、取込を失敗させない。</p>
+ */
 @Slf4j
 @Service
-// #657 AiExecutionGateway経由でprovider非依存。外部provider（gemini / openai-compatible）で共用する。
-@org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("'gemini'.equalsIgnoreCase('${ai.provider:mock}') || 'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}')")
-@RequiredArgsConstructor
 public class GeminiResumeParseServiceImpl implements ResumeParseService {
 
+    private final RuleBasedResumeParseServiceImpl ruleParser;
     private final AiExecutionGateway aiExecutionGateway;
+    private final AiConfig aiConfig;
     private final ObjectMapper objectMapper;
+
+    /**
+     * 直近の解析で AI が実際に補ったか。providerLabel/modelLabel は呼出し側が解析直後に
+     * 同じ thread で読む前提（ResumeIngestionServiceImpl）で、記録する解析元を実態に合わせる。
+     */
+    private final ThreadLocal<Boolean> lastParseUsedAi = ThreadLocal.withInitial(() -> false);
+
+    public GeminiResumeParseServiceImpl(DocumentGridExtractor documentGridExtractor,
+                                        ResumeGridParser resumeGridParser,
+                                        SkillVocabularyProvider skillVocabularyProvider,
+                                        AiExecutionGateway aiExecutionGateway,
+                                        AiConfig aiConfig,
+                                        ObjectMapper objectMapper) {
+        this.ruleParser = new RuleBasedResumeParseServiceImpl(
+                documentGridExtractor, resumeGridParser, skillVocabularyProvider);
+        this.aiExecutionGateway = aiExecutionGateway;
+        this.aiConfig = aiConfig;
+        this.objectMapper = objectMapper;
+    }
 
     private static final String TRUSTED = """
             あなたは日本のスキルシート/職務経歴書を解析するアシスタントです。
@@ -42,20 +78,126 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
 
     @Override
     public ParsedResumeDto parse(String extractedText) {
+        lastParseUsedAi.set(false);
+        ParsedResumeDto ruleResult = ruleParser.parse(extractedText);
         if (extractedText == null || extractedText.isBlank()) {
-            throw BusinessException.of("error.resume.extractFailed");
+            return ruleResult;
         }
-        ParsedResumeDto result = tryParse(call(extractedText, TRUSTED));
-        if (result != null) {
-            return withAiWarning(result);
+        if (!AiOrdinaryExternalSendPolicy.permits(aiConfig, AiGatewayRequest.USE_INGEST_RESUME)) {
+            // 許可が無ければ外部送信せず規則解析に戻る（#724 AI-05）。取込は使えるまま。
+            return ruleResult;
         }
-        log.warn("AI応答が有効なJSONではないため再試行します");
-        result = tryParse(call(extractedText, TRUSTED + "\nJSONのみを再出力してください。前回のモデル出力は使わないでください。"));
-        if (result != null) {
-            return withAiWarning(result);
+        ParsedResumeDto aiResult = parseWithAi(extractedText);
+        if (aiResult == null) {
+            // AI が失敗しても規則解析の結果で取込を続けられるようにする。
+            ruleResult.getWarnings().add(0,
+                    "AI 解析に失敗したため、規則解析の結果のみを表示しています");
+            return ruleResult;
         }
-        log.error("リトライ後もJSON解析に失敗しました");
-        throw BusinessException.of("error.resume.aiFailed");
+        boolean supplemented = supplementMissing(ruleResult, aiResult);
+        lastParseUsedAi.set(supplemented);
+        if (supplemented) {
+            ruleResult.getWarnings().add(0,
+                    "規則で読めなかった項目を AI 解析で補いました。補った項目には推定・補正の印が付いていません。全ての項目を確認してください");
+        }
+        return ruleResult;
+    }
+
+    @Override
+    public Optional<DocumentParse> parseDocument(String storedFileName, String ext) {
+        // 表の構造から読める形式は常に規則解析（注記付き）。読めなければ呼出し側が
+        // テキスト抽出して parse(String) に戻り、そこで許可があれば AI が補う。
+        lastParseUsedAi.set(false);
+        return ruleParser.parseDocument(storedFileName, ext);
+    }
+
+    @Override
+    public String providerLabel() {
+        // AI が補った場合だけ設定 provider を記録させる（null = 設定値を使う）。
+        return Boolean.TRUE.equals(lastParseUsedAi.get()) ? null : RuleBasedResumeParseServiceImpl.PROVIDER;
+    }
+
+    @Override
+    public String modelLabel() {
+        return Boolean.TRUE.equals(lastParseUsedAi.get()) ? null : RuleBasedResumeParseServiceImpl.MODEL;
+    }
+
+    /** AI 解析を試みる。有効な JSON が得られなければ null（呼出し側は規則結果を使う）。 */
+    private ParsedResumeDto parseWithAi(String extractedText) {
+        try {
+            ParsedResumeDto result = tryParse(call(extractedText, TRUSTED));
+            if (result != null) {
+                return withAiWarning(result);
+            }
+            log.warn("AI応答が有効なJSONではないため再試行します");
+            result = tryParse(call(extractedText,
+                    TRUSTED + "\nJSONのみを再出力してください。前回のモデル出力は使わないでください。"));
+            if (result != null) {
+                return withAiWarning(result);
+            }
+            log.warn("リトライ後もJSON解析に失敗しました。規則解析の結果を使います");
+            return null;
+        } catch (RuntimeException e) {
+            log.warn("AI 解析に失敗しました。規則解析の結果を使います: category=PIPELINE_ERROR safety=REDACTED");
+            return null;
+        }
+    }
+
+    /**
+     * 規則で読めなかった項目だけを AI 結果で補う。規則が読めた値と注記は上書きしない。
+     *
+     * @return 1項目でも補ったら true
+     */
+    private boolean supplementMissing(ParsedResumeDto rule, ParsedResumeDto ai) {
+        boolean supplemented = false;
+        if (rule.getEngineer() == null) {
+            rule.setEngineer(new ParsedResumeDto.EngineerPart());
+        }
+        ParsedResumeDto.EngineerPart r = rule.getEngineer();
+        ParsedResumeDto.EngineerPart a = ai.getEngineer();
+        if (a != null) {
+            supplemented |= fillText(r::getFullName, r::setFullName, a.getFullName());
+            supplemented |= fillText(r::getFullNameKana, r::setFullNameKana, a.getFullNameKana());
+            supplemented |= fillText(r::getGender, r::setGender, a.getGender());
+            supplemented |= fill(r::getBirthDate, r::setBirthDate, a.getBirthDate());
+            supplemented |= fillText(r::getNationality, r::setNationality, a.getNationality());
+            supplemented |= fillText(r::getNearestStation, r::setNearestStation, a.getNearestStation());
+            supplemented |= fillText(r::getPrefecture, r::setPrefecture, a.getPrefecture());
+            supplemented |= fillText(r::getRailwayCompany, r::setRailwayCompany, a.getRailwayCompany());
+            supplemented |= fill(r::getExperienceYears, r::setExperienceYears, a.getExperienceYears());
+            supplemented |= fillText(r::getJapaneseLevel, r::setJapaneseLevel, a.getJapaneseLevel());
+            supplemented |= fill(r::getExpectedUnitPrice, r::setExpectedUnitPrice, a.getExpectedUnitPrice());
+            supplemented |= fill(r::getAvailableDate, r::setAvailableDate, a.getAvailableDate());
+            supplemented |= fillText(r::getResumeSummary, r::setResumeSummary, a.getResumeSummary());
+        }
+        if ((rule.getSkills() == null || rule.getSkills().isEmpty())
+                && ai.getSkills() != null && !ai.getSkills().isEmpty()) {
+            rule.setSkills(new ArrayList<>(ai.getSkills()));
+            supplemented = true;
+        }
+        if ((rule.getCareers() == null || rule.getCareers().isEmpty())
+                && ai.getCareers() != null && !ai.getCareers().isEmpty()) {
+            rule.setCareers(new ArrayList<>(ai.getCareers()));
+            supplemented = true;
+        }
+        return supplemented;
+    }
+
+    private boolean fillText(Supplier<String> getter, Consumer<String> setter, String aiValue) {
+        String current = getter.get();
+        if ((current == null || current.isBlank()) && aiValue != null && !aiValue.isBlank()) {
+            setter.accept(aiValue);
+            return true;
+        }
+        return false;
+    }
+
+    private <T> boolean fill(Supplier<T> getter, Consumer<T> setter, T aiValue) {
+        if (getter.get() == null && aiValue != null) {
+            setter.accept(aiValue);
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -64,10 +206,10 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
      */
     private static ParsedResumeDto withAiWarning(ParsedResumeDto result) {
         if (result.getWarnings() == null) {
-            result.setWarnings(new java.util.ArrayList<>());
+            result.setWarnings(new ArrayList<>());
         }
         result.getWarnings().add(0, "AI で解析したため、推定・補正した項目の印は付いていません。全ての項目を確認してください");
-        java.util.List<java.util.List<ParsedResumeDto.FieldNote>> all = new java.util.ArrayList<>();
+        List<List<ParsedResumeDto.FieldNote>> all = new ArrayList<>();
         if (result.getEngineer() != null) {
             all.add(result.getEngineer().getNotes());
         }

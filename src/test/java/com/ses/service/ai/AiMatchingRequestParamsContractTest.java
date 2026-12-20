@@ -25,8 +25,8 @@ class AiMatchingRequestParamsContractTest {
     }
 
     @Test
-    void ruleMatchingはAiLogへエンティティIDを書かない() throws Exception {
-        String src = readMainSource("com/ses/service/ai/impl/RuleMatchingServiceImpl.java");
+    void 規則エンジンはAiLogへエンティティIDを書かない() throws Exception {
+        String src = readMainSource("com/ses/service/ai/impl/RuleMatchingEngine.java");
         assertFalse(src.contains("AiLogMapper"), "AiLogMapper 依存を残してはいけない");
         assertFalse(src.contains("logAiMatch"), "logAiMatch を残してはいけない");
         assertFalse(src.contains("setRequestParams"), "request_params 書き込みを残してはいけない");

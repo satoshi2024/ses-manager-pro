@@ -71,8 +71,14 @@ class AiProviderBeanUniquenessTest {
             for (Class<?> contract : CONTRACTS) {
                 // #657 OpenAI互換はCopilot bounded送信を持たない。Copilot契約だけ0件（安全に無効）で、
                 // 通常のAI契約はすべて一意に解決しなければならない。
+                // #724 AI-07 JSONモード契約は外部provider（Gemini/OpenAI互換）だけが持ち、
+                // local providerでは0件（gatewayは従来呼出し＋共通parser検査に倒れる）。
+                boolean externalProvider = "gemini".equalsIgnoreCase(provider)
+                        || "openai-compatible".equalsIgnoreCase(provider);
                 int expected = "openai-compatible".equalsIgnoreCase(provider)
-                        && contract == com.ses.service.ai.CopilotBoundedAiTextService.class ? 0 : 1;
+                        && contract == com.ses.service.ai.CopilotBoundedAiTextService.class ? 0
+                        : !externalProvider
+                        && contract == com.ses.service.ai.AiJsonModeTextService.class ? 0 : 1;
                 assertThat(context.getBeansOfType(contract)).as(contract.getSimpleName()).hasSize(expected);
             }
             Class<?> textType = "gemini".equalsIgnoreCase(provider) ? GeminiTextServiceImpl.class
