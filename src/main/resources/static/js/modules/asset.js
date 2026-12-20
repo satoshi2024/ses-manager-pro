@@ -382,22 +382,34 @@ $(function () {
         // 発見・復帰ボタン（紛失資産が見つかった場合。貸与が残れば貸与中へ戻る）
         $('.btn-found-restore').on('click', function () {
             const id = $(this).data('id');
-            $.ajax({
-                url: `/api/assets/${id}/restore-stock`,
-                method: 'POST',
-                contentType: 'application/json',
-                data: JSON.stringify({ reason: '発見・復帰' }),
-                headers: SES.csrf.header(),
-                success: function (res) {
-                    if (res.code === 200) {
-                        loadAssets(currentPage);
-                    } else {
-                        SES.toast.error(res.message || SES.i18n.t('error.saveFailed'));
-                    }
-                },
-                error: function (xhr) {
-                    SES.toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.saveFailed'));
+            Swal.fire({
+                title: SES.i18n.t('asset.found.title', '発見・復帰しますか？'),
+                text: SES.i18n.t('asset.found.text', '紛失中の資産を復帰します。未返却の貸与が残っている場合は貸与中へ戻ります。'),
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: SES.i18n.t('asset.found.confirm', '復帰する'),
+                cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
+            }).then((result) => {
+                if (!result.isConfirmed) {
+                    return;
                 }
+                $.ajax({
+                    url: `/api/assets/${id}/restore-stock`,
+                    method: 'POST',
+                    contentType: 'application/json',
+                    data: JSON.stringify({ reason: SES.i18n.t('asset.action.found', '発見・復帰') }),
+                    headers: SES.csrf.header(),
+                    success: function (res) {
+                        if (res.code === 200) {
+                            loadAssets(currentPage);
+                        } else {
+                            SES.toast.error(res.message || SES.i18n.t('error.saveFailed'));
+                        }
+                    },
+                    error: function (xhr) {
+                        SES.toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.saveFailed'));
+                    }
+                });
             });
         });
 

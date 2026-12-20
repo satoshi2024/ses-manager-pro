@@ -726,7 +726,7 @@ class AssetServiceTest extends BaseIntegrationTest {
     }
     @Test
     @EnableDefaultTenantTestContext
-    @DisplayName("#789: 紛失資産の返却・発見復帰・廃棄・免除で貸与が終端状態になり現在貸与に残らない")
+    @DisplayName("#789: 紛失資産の返却・発見復帰・免除後の廃棄で貸与が終端状態になり現在貸与に残らない")
     void testLostAssetReturnRestoreDisposeWaive() {
         // 1. 紛失後に発見して返却できる
         Long engineerId = createEngineerId("紛失返却要員");
@@ -755,20 +755,36 @@ class AssetServiceTest extends BaseIntegrationTest {
         assetAssignmentService.returnAssignment(assignment2.getId(), LocalDate.now(), null, "返却", 1L);
         assertThat(assetService.getById(asset2.getId()).getStatus()).isEqualTo("IN_STOCK");
 
-        // 3. 紛失資産を廃棄すると貸与も終端状態になり現在貸与・退社ゲート対象に残らない
+        // 3. 未返却貸与が残る紛失資産は廃棄だけでは貸与を免除できない（承認済み例外申請が必須）。
+        //    免除後に廃棄でき、現在貸与・退社ゲート対象に残らない
         Asset asset3 = Asset.builder().assetTag("AST-LOST-DISP-" + System.nanoTime())
                 .assetName("Lost Dispose PC").category("PC").build();
         assetService.createAsset(asset3, 1L);
         AssetAssignment assignment3 = assetAssignmentService.createAssignment(
                 asset3.getId(), "ENGINEER", engineerId, LocalDate.now(), null, null, "貸与", 1L);
         assetService.reportLost(asset3.getId(), "紛失", 1L, null);
+        assertThatThrownBy(() -> assetService.disposeAsset(asset3.getId(), "紛失廃棄", 1L, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey())
+                        .isEqualTo("error.asset.disposeWithUnreturnedAssignment"));
+        assertThat(assetService.getById(asset3.getId()).getStatus()).isEqualTo("LOST");
+        assertThat(assetAssignmentMapper.selectById(assignment3.getId()).getStatus()).isEqualTo("ACTIVE");
+        ApprovalRequest approval3 = ApprovalRequest.builder()
+                .requestNo("AR-LOST-DISP-" + (System.nanoTime() % 1_000_000_000L))
+                .requestType("LIFECYCLE_EXCEPTION").targetType("ASSET_ASSIGNMENT")
+                .targetId(assignment3.getId()).applicantId(1L)
+                .payloadJson("{}").routeSnapshotJson("[]").status("APPROVED").version(1).build();
+        approvalRequestMapper.insert(approval3);
+        assetAssignmentService.waiveAssignment(assignment3.getId(), "紛失免除", approval3.getId(), 1L);
         assetService.disposeAsset(asset3.getId(), "紛失廃棄", 1L, null);
         AssetAssignment closed = assetAssignmentMapper.selectById(assignment3.getId());
         assertThat(closed.getStatus()).isEqualTo("WAIVED");
         assertThat(closed.getActualReturnDate()).isNotNull();
+        assertThat(assetService.getById(asset3.getId()).getStatus()).isEqualTo("DISPOSED");
         assertThat(assetAssignmentService.getActiveAssignmentsByAssignee("ENGINEER", engineerId)).isEmpty();
 
-        // 4. 旧データ救済: 既にDISPOSEDなのにACTIVE貸与が残る場合、廃棄の再実行で閉じる
+        // 4. 旧データ救済: 既にDISPOSEDなのにACTIVE貸与が残る場合も廃棄再実行では閉じず、
+        //    承認済み例外申請の免除で閉じる（その後の廃棄再実行は素通り）
         Asset asset4 = Asset.builder().assetTag("AST-LOST-LEGACY-" + System.nanoTime())
                 .assetName("Lost Legacy PC").category("PC").build();
         assetService.createAsset(asset4, 1L);
@@ -777,6 +793,17 @@ class AssetServiceTest extends BaseIntegrationTest {
         Asset legacy = assetMapper.selectById(asset4.getId());
         legacy.setStatus("DISPOSED");
         assetMapper.updateById(legacy);
+        assertThatThrownBy(() -> assetService.disposeAsset(asset4.getId(), "旧データ整理", 1L, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey())
+                        .isEqualTo("error.asset.disposeWithUnreturnedAssignment"));
+        ApprovalRequest approval4 = ApprovalRequest.builder()
+                .requestNo("AR-LOST-LEGACY-" + (System.nanoTime() % 1_000_000_000L))
+                .requestType("LIFECYCLE_EXCEPTION").targetType("ASSET_ASSIGNMENT")
+                .targetId(assignment4.getId()).applicantId(1L)
+                .payloadJson("{}").routeSnapshotJson("[]").status("APPROVED").version(1).build();
+        approvalRequestMapper.insert(approval4);
+        assetAssignmentService.waiveAssignment(assignment4.getId(), "旧データ免除", approval4.getId(), 1L);
         assetService.disposeAsset(asset4.getId(), "旧データ整理", 1L, null);
         assertThat(assetAssignmentMapper.selectById(assignment4.getId()).getStatus()).isEqualTo("WAIVED");
         assertThat(assetAssignmentService.getActiveAssignmentsByAssignee("ENGINEER", engineerId)).isEmpty();

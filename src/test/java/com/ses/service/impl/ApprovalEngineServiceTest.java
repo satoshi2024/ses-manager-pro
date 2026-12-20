@@ -440,9 +440,17 @@ class ApprovalEngineServiceTest {
         assertNull(completed.getIdempotencyKey());
 
         List<ApprovalAction> actions = approvalActionMapper.selectList(
-                new LambdaQueryWrapper<ApprovalAction>().eq(ApprovalAction::getRequestId, first.getId()));
-        assertEquals(2, actions.size());
-        assertEquals(List.of(1, 2), actions.stream().map(ApprovalAction::getRoundNo).sorted().toList());
+                new LambdaQueryWrapper<ApprovalAction>().eq(ApprovalAction::getRequestId, first.getId())
+                        .orderByAsc(ApprovalAction::getId));
+        // #793: RETURN（round1）・RESUBMIT（round1）・APPROVE（round2）の3件
+        assertEquals(3, actions.size());
+        assertEquals(List.of(1, 1, 2), actions.stream().map(ApprovalAction::getRoundNo).toList());
+        assertEquals("RETURN", actions.get(0).getAction());
+        ApprovalAction resubmitAction = actions.get(1);
+        assertEquals("RESUBMIT", resubmitAction.getAction());
+        assertEquals(1, resubmitAction.getRoundNo());
+        assertEquals(1, resubmitAction.getStepNo());
+        assertEquals("APPROVE", actions.get(2).getAction());
     }
 
     @Test

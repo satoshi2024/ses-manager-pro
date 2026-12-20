@@ -315,10 +315,15 @@ public class AssetServiceImpl implements AssetService {
         }
 
         String fromStatus = asset.getStatus();
+        // 未返却貸与が残る資産は廃棄で貸与を自動免除（WAIVED）しない（#789 レビュー対応）。
+        // 免除は承認済み例外申請（waiveAssignment）が必須であり、廃棄（管理者・HR）の
+        // 2操作で退社ゲートの未返却端末を消せる形にしない。紛失・廃棄済み資産でも
+        // waiveAssignment で閉じられるため、永久ブロックにはならない。既に廃棄済みで
+        // 未返却貸与が残る旧データも同じ案内で止める（貸与を閉じた後の再実行は素通り）。
+        if (hasActiveAssignment(assetId)) {
+            throw BusinessException.of(400, "error.asset.disposeWithUnreturnedAssignment");
+        }
         if (AssetStatusPolicy.DISPOSED.equals(fromStatus)) {
-            // 既に廃棄済みでも未返却貸与が残る旧データ（#789）は、廃棄の再実行で
-            // 貸与を終端状態へ閉じて救済する（/my/assets・退社ゲートの永久ブロック解消）。
-            closeActiveAssignmentsOnDispose(assetId, actorUserId, reason);
             return assetMapper.selectById(assetId);
         }
         if (!Set.of(AssetStatusPolicy.IN_STOCK, AssetStatusPolicy.LOST, AssetStatusPolicy.RESERVED)
@@ -329,9 +334,6 @@ public class AssetServiceImpl implements AssetService {
         if (updated == 0) {
             throw BusinessException.of(409, "error.asset.concurrentUpdate");
         }
-        // 紛失（LOST）等から廃棄する場合、紐づく未返却貸与も終端状態へ閉じる（#789）。
-        // 閉じないと貸与がACTIVEのまま残り、現在貸与一覧と退社ゲートを永久に塞ぐ。
-        closeActiveAssignmentsOnDispose(assetId, actorUserId, reason);
 
         assetEventService.recordEvent(
                 assetId,
@@ -431,31 +433,6 @@ public class AssetServiceImpl implements AssetService {
                 .in(AssetAssignment::getStatus, "ACTIVE", "OVERDUE")
                 .isNull(AssetAssignment::getActualReturnDate));
         return count != null && count > 0;
-    }
-
-    /** 廃棄に伴い未返却貸与を免除（WAIVED）として閉じる。資産行ロック下で呼ぶこと。 */
-    private void closeActiveAssignmentsOnDispose(Long assetId, Long actorUserId, String reason) {
-        List<AssetAssignment> active = assetAssignmentMapper.selectList(
-                new LambdaQueryWrapper<AssetAssignment>()
-                        .eq(AssetAssignment::getAssetId, assetId)
-                        .in(AssetAssignment::getStatus, "ACTIVE", "OVERDUE")
-                        .isNull(AssetAssignment::getActualReturnDate));
-        for (AssetAssignment assignment : active) {
-            String note = StringUtils.hasText(assignment.getNote())
-                    ? assignment.getNote() + " [資産廃棄により貸与終了"
-                            + (StringUtils.hasText(reason) ? ": " + reason : "") + "]"
-                    : "[資産廃棄により貸与終了" + (StringUtils.hasText(reason) ? ": " + reason : "") + "]";
-            int rows = assetAssignmentMapper.markWaivedWithCas(
-                    assignment.getId(), java.time.LocalDate.now(), note, assignment.getVersion());
-            if (rows != 1) {
-                throw BusinessException.of(409, "error.asset.concurrentUpdate");
-            }
-            assetEventService.recordEvent(
-                    assetId, "WAIVED", actorUserId,
-                    assignment.getAssigneeType(), assignment.getAssigneeId(),
-                    "LOST", "DISPOSED", null,
-                    "資産廃棄に伴い貸与を終了しました（貸与ID: " + assignment.getId() + "）", reason);
-        }
     }
 
     @Override

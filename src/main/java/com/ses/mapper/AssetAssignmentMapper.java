@@ -50,7 +50,7 @@ public interface AssetAssignmentMapper extends BaseMapper<AssetAssignment> {
 
     @Select("SELECT * FROM t_asset_assignment " +
             "WHERE assignee_type = #{assigneeType} AND assignee_id = #{assigneeId} " +
-            "  AND status IN ('ACTIVE', 'OVERDUE') AND actual_return_date IS NULL AND deleted_flag = 0")
+            "  AND (status IN ('ACTIVE', 'OVERDUE') OR actual_return_date IS NULL) AND deleted_flag = 0")
     List<AssetAssignment> selectActiveByAssignee(@Param("assigneeType") String assigneeType,
                                                 @Param("assigneeId") Long assigneeId);
 }

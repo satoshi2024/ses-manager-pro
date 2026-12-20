@@ -251,10 +251,6 @@ public class MailServiceImpl implements MailService {
         }
     }
 
-    /**
-     * 送信結果を配信履歴へ書く。非同期送信の複製は実送信のため原文（token入り）を持つので、
-     * {@code updateById} で原文がDBへ書き戻らないよう、保存直前に必ずtokenを伏せる（#651）。
-     */
     /** tenant内の有効な管理者ID（メール送信失敗通知の宛先）。 */
     private java.util.List<Long> activeAdminIds(String tenantId) {
         if (sysUserMapper == null || tenantId == null || tenantId.isBlank()) {
@@ -270,6 +266,10 @@ public class MailServiceImpl implements MailService {
                 .distinct().toList();
     }
 
+    /**
+     * 送信結果を配信履歴へ書く。非同期送信の複製は実送信のため原文（token入り）を持つので、
+     * {@code updateById} で原文がDBへ書き戻らないよう、保存直前に必ずtokenを伏せる（#651）。
+     */
     private void persistResult(MailDelivery delivery) {
         delivery.setBody(redactTokenParameters(delivery.getBody()));
         if (mailDeliveryMapper != null) {
