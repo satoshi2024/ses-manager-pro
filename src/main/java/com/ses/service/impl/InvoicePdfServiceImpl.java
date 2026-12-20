@@ -57,7 +57,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** 帳票ラベル（i18n解決済み）。キーが無い間はロケール既定文言を使う。 */
-    public record Labels(String title, String returnTitle, String amountLabel, String dueLabel,
+    public record Labels(String title, String returnTitle, String amountLabel, String returnAmountLabel, String dueLabel,
                          String intro, String returnIntro, String bankLabel, String remarksLabel,
                          String colNo, String colItem, String colQuantity, String colUnit,
                          String colUnitPrice, String colAmount, String colTax,
@@ -66,13 +66,13 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         static Labels defaults(Locale locale) {
             boolean en = locale != null && "en".equals(locale.getLanguage());
             return en
-                    ? new Labels("Invoice", "Return Invoice", "Total Amount (incl. tax)", "Due Date:",
+                    ? new Labels("Invoice", "Return Invoice", "Total Amount (incl. tax)", "Return Amount (incl. tax)", "Due Date:",
                             "Please remit payment as follows.", "We hereby return the following amount.",
                             "Bank Transfer: ", "Remarks: ",
                             "No", "Item / Description", "Qty", "Unit", "Unit Price", "Amount", "Tax",
                             "Description", "Total (incl. tax)",
                             "Original Invoice No.: ", "Original Transaction Date: ")
-                    : new Labels("請求書", "返還請求書", "ご請求金額（税込）", "お支払期限:",
+                    : new Labels("請求書", "返還請求書", "ご請求金額（税込）", "返還金額（税込）", "お支払期限:",
                             "下記のとおりご請求申し上げます。", "下記のとおり返還いたします。",
                             "振込先: ", "備考: ",
                             "No", "品目・内容", "数量", "単位", "単価", "金額", "税率",
@@ -156,8 +156,8 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         FormLayout.Header header = new FormLayout.Header(
                 isReturn ? labels.returnTitle() : labels.title(),
                 detail.getInvoiceNo(), detail.getIssuedDate(), addressee, issuer,
-                subject, labels.amountLabel(), detail.getTotal(),
-                labels.dueLabel(), detail.getDueDate(),
+                subject, isReturn ? labels.returnAmountLabel() : labels.amountLabel(), detail.getTotal(),
+                isReturn ? null : labels.dueLabel(), isReturn ? null : detail.getDueDate(),
                 false, null, locale);
 
         List<InvoiceItem> items = detail.getItems() == null ? List.of() : detail.getItems();
@@ -196,8 +196,9 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             }
             originalInfo = String.join("　", parts);
         }
+        // 返還請求書に振込先は出さない（返還先口座の案内ではないため）。
         return new Model(header, labels, legacy, rows, totalLines(detail, labels, locale),
-                bankLine, remarks, originalInfo);
+                isReturn ? null : bankLine, remarks, originalInfo);
     }
 
     private static String contentOf(InvoiceItem item, Locale locale) {
@@ -250,13 +251,13 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         boolean hasSummary = detail.getTaxable10() != null || detail.getTaxable8() != null
                 || detail.getExemptAmount() != null;
         if (hasSummary) {
-            if (detail.getTaxable10() != null) {
+            if (detail.getTaxable10() != null && detail.getTaxable10().signum() != 0) {
                 lines.add("10%" + (en ? " taxable: " : "対象 小計: ")
                         + FormFormats.yen(detail.getTaxable10(), locale)
                         + (en ? "  Tax: " : "  消費税: ")
                         + FormFormats.yen(detail.getTax10(), locale));
             }
-            if (detail.getTaxable8() != null) {
+            if (detail.getTaxable8() != null && detail.getTaxable8().signum() != 0) {
                 lines.add("8%" + (en ? " taxable: " : "対象 小計: ")
                         + FormFormats.yen(detail.getTaxable8(), locale)
                         + (en ? "  Tax: " : "  消費税: ")
@@ -472,6 +473,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                 msg("invoice.pdf.title", locale, d.title()),
                 msg("invoice.pdf.returnTitle", locale, d.returnTitle()),
                 msg("invoice.pdf.amountLabel", locale, d.amountLabel()),
+                msg("invoice.pdf.returnAmountLabel", locale, d.returnAmountLabel()),
                 msg("invoice.pdf.dueLabel", locale, d.dueLabel()),
                 msg("invoice.pdf.intro", locale, d.intro()),
                 msg("invoice.pdf.returnIntro", locale, d.returnIntro()),

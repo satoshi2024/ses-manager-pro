@@ -424,8 +424,31 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         boolean hasRange = dto.getSettlementHoursMin() != null && dto.getSettlementHoursMax() != null
                 && dto.getSettlementHoursMin().signum() > 0 && dto.getSettlementHoursMax().signum() > 0
                 && dto.getActualHours() != null;
+        // 基本行は実績保存時に固定した適用単価（sellingPriceはapplied優先で解決済み）。
+        // 適用単価が無い旧実績で現在の単価とbillingAmountが食い違う場合は、明細合計を
+        // billingAmountへ一致させるため基本行1行（=billingAmount）へ倒す（下の残差判定）。
         BigDecimal baseAmount = hasRange && dto.getSellingPrice() != null
                 ? dto.getSellingPrice() : billingAmount;
+        BigDecimal residual = billingAmount.subtract(baseAmount);
+        BigDecimal overHours = hasRange && dto.getOverHours() != null && dto.getOverHours().signum() > 0
+                ? dto.getOverHours()
+                : hasRange && dto.getActualHours().compareTo(dto.getSettlementHoursMax()) > 0
+                        ? dto.getActualHours().subtract(dto.getSettlementHoursMax()) : null;
+        BigDecimal underHours = hasRange && dto.getUnderHours() != null && dto.getUnderHours().signum() > 0
+                ? dto.getUnderHours()
+                : hasRange && dto.getActualHours().compareTo(dto.getSettlementHoursMin()) < 0
+                        ? dto.getSettlementHoursMin().subtract(dto.getActualHours()) : null;
+        boolean residualFits = (overHours != null && residual.signum() >= 0)
+                || (underHours != null && residual.signum() <= 0)
+                || (overHours == null && underHours == null && residual.signum() == 0);
+        if (!residualFits) {
+            // 精算幅の内側なのに残差がある／残差の符号が超過・控除と逆: 単価がずれている。
+            // 誤った内訳を印字せず、基本行=billingAmountの1行にする。
+            baseAmount = billingAmount;
+            residual = BigDecimal.ZERO;
+            overHours = null;
+            underHours = null;
+        }
 
         LocalDate periodFrom = ym.atDay(1);
         LocalDate periodTo = ym.atEndOfMonth();
@@ -460,15 +483,6 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (!hasRange) {
             return result;
         }
-        BigDecimal residual = billingAmount.subtract(baseAmount);
-        BigDecimal overHours = dto.getOverHours() != null && dto.getOverHours().signum() > 0
-                ? dto.getOverHours()
-                : dto.getActualHours().compareTo(dto.getSettlementHoursMax()) > 0
-                        ? dto.getActualHours().subtract(dto.getSettlementHoursMax()) : null;
-        BigDecimal underHours = dto.getUnderHours() != null && dto.getUnderHours().signum() > 0
-                ? dto.getUnderHours()
-                : dto.getActualHours().compareTo(dto.getSettlementHoursMin()) < 0
-                        ? dto.getSettlementHoursMin().subtract(dto.getActualHours()) : null;
         if (overHours != null) {
             BigDecimal unitPrice = dto.getOverUnitPrice() != null ? dto.getOverUnitPrice()
                     : baseAmount.divide(dto.getSettlementHoursMax(), 2, RoundingMode.HALF_UP);
@@ -554,21 +568,22 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService != null
                 ? issuerProfileService.resolve(invoice.getLegalEntityId(), "INVOICE") : null;
         if (issuer != null && customer != null && hasBankOverride(customer)) {
-            // 顧客側の口座上書きを実効口座としてsnapshotへ入れる（項目単位で上書き）。
+            // 顧客側の口座上書きを実効口座としてsnapshotへ入れる。上書きがある場合は
+            // 顧客側の5項目だけを使い、発行法人の既定口座と項目単位で混ぜない
+            // （実在しない組合せを印字しないため。空欄は空欄のまま）。
             issuer = new com.ses.dto.form.IssuerSnapshot(
                     issuer.legalEntityId(), issuer.legalName(), issuer.postalCode(),
                     issuer.addressLine1(), issuer.addressLine2(), issuer.phone(), issuer.fax(),
                     issuer.representativeTitle(), issuer.representativeName(),
                     issuer.registrationNumber(),
-                    firstNonBlank(customer.getBankNameOverride(), issuer.bankName()),
-                    firstNonBlank(customer.getBranchNameOverride(), issuer.branchName()),
-                    firstNonBlank(customer.getAccountTypeOverride(), issuer.accountType()),
-                    firstNonBlank(customer.getAccountNumberOverride(), issuer.accountNumber()),
-                    firstNonBlank(customer.getAccountHolderKanaOverride(),
-                            issuer.accountHolderKana()),
+                    trimToNull(customer.getBankNameOverride()),
+                    trimToNull(customer.getBranchNameOverride()),
+                    trimToNull(customer.getAccountTypeOverride()),
+                    trimToNull(customer.getAccountNumberOverride()),
+                    trimToNull(customer.getAccountHolderKanaOverride()),
                     null,
                     issuer.logoDocumentId(), issuer.sealDocumentId(), issuer.defaultRemarks(),
-                    issuer.staffName());
+                    issuer.staffName(), issuer.logoVersionNo(), issuer.sealVersionNo());
         }
         if (issuer != null) {
             String json = issuerProfileService.toJson(issuer);
@@ -591,6 +606,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     private static boolean isNonBlank(String value) {
         return value != null && !value.isBlank();
+    }
+
+    private static String trimToNull(String value) {
+        return isNonBlank(value) ? value.trim() : null;
     }
 
     private static String firstNonBlank(String first, String second) {
@@ -665,7 +684,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 bank.bankName(), bank.branchName(), bank.accountType(), bank.accountNumber(),
                 bank.accountHolderKana(), bank.bankInfoLegacy(),
                 issuer.logoDocumentId(), issuer.sealDocumentId(), issuer.defaultRemarks(),
-                issuer.staffName());
+                issuer.staffName(), issuer.logoVersionNo(), issuer.sealVersionNo());
     }
 
     @Override
@@ -692,6 +711,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         assertInvoiceLegalEntity(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
+        if ("返還済".equals(invoice.getStatus())) {
+            throw BusinessException.of(409, "error.invoice.returnedInvoiceLocked");
+        }
         checkClosing(invoice.getBillingMonth());
         // 完済（入金済）からの手動状態変更は拒否する（入金行由来の最終状態を保護）。
         if ("入金済".equals(invoice.getStatus())) {
@@ -747,6 +769,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         assertInvoiceLegalEntity(invoice);
         assertInvoiceWriteScope(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
+        if ("返還済".equals(invoice.getStatus())) {
+            throw BusinessException.of(409, "error.invoice.returnedInvoiceLocked");
+        }
         // 返還請求書（負の請求）への入金は概念が無いため拒否する（#824）。
         if ("RETURN".equals(invoice.getInvoiceType())
                 || (invoice.getTotal() != null && invoice.getTotal().signum() < 0)) {
@@ -797,6 +822,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         assertInvoiceLegalEntity(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
+        if ("返還済".equals(invoice.getStatus())) {
+            throw BusinessException.of(409, "error.invoice.returnedInvoiceLocked");
+        }
         if ("入金済".equals(invoice.getStatus()) && listPayments(invoiceId).isEmpty()) {
             throw BusinessException.of("error.invoice.legacyPaidData");
         }
@@ -1078,8 +1106,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         assertInvoiceLegalEntity(invoice);
         assertSalesDataScopeCustomer(invoice.getCustomerId());
         LocalDate today = legalEntityContextService.requireCurrentDate();
-        // 返還請求書は督促対象にしない（#824）。
-        if ("RETURN".equals(invoice.getInvoiceType())
+        // 返還請求書・返還済み原請求書は督促対象にしない（#824）。
+        if ("RETURN".equals(invoice.getInvoiceType()) || "返還済".equals(invoice.getStatus())
                 || !InvoiceService.isOverdue(invoice.getStatus(), invoice.getDueDate(), today)) {
             throw BusinessException.of("error.invoice.reminderNotAllowed");
         }
@@ -1195,6 +1223,20 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         invoiceItemMapper.delete(new QueryWrapper<InvoiceItem>().eq("invoice_id", id));
         this.removeById(id);
+        // 未送付の返還請求書を取り消したら、原請求書を返還前の状態へ戻す
+        // （入金状況から導出。返還済のまま実績だけ未請求に戻る状態を残さない）。
+        if ("RETURN".equals(invoice.getInvoiceType()) && invoice.getOriginalInvoiceId() != null) {
+            Invoice original = this.baseMapper.selectOne(new QueryWrapper<Invoice>()
+                    .eq("id", invoice.getOriginalInvoiceId()).last("FOR UPDATE"));
+            if (original != null && "返還済".equals(original.getStatus())) {
+                String restored = resolvePaymentStatus(sumPaid(original.getId()),
+                        original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO, "送付済");
+                this.update(new UpdateWrapper<Invoice>()
+                        .eq("id", original.getId())
+                        .set("status", restored)
+                        .setSql("version = version + 1"));
+            }
+        }
     }
 
 
@@ -1343,11 +1385,23 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         assertInvoiceLegalEntity(original);
         assertSalesDataScopeCustomer(original.getCustomerId());
-        checkClosing(original.getBillingMonth());
+        // 返還請求書の対象月は発行月。原請求書の月が締め済みでも返還は出せる
+        // （締め後に減額が分かる場面こそ返還が必要なため）。締め判定は発行月で行う。
+        LocalDate issuedDate = legalEntityContextService.requireCurrentDate();
+        String returnMonth = java.time.YearMonth.from(issuedDate).toString();
+        checkClosing(returnMonth);
         // 返還は送付済以降の原請求書に対してだけ。返還請求書への返還は作らない。
         if ("RETURN".equals(original.getInvoiceType())
-                || "未送付".equals(original.getStatus())) {
+                || "未送付".equals(original.getStatus())
+                || "返還済".equals(original.getStatus())) {
             throw BusinessException.of(409, "error.invoice.returnNotAllowed");
+        }
+        // 全額反転のみのため、同じ原請求書への返還は1枚だけ（原請求書の行ロック下で確認）。
+        long existingReturns = this.baseMapper.selectCount(new QueryWrapper<Invoice>()
+                .eq("original_invoice_id", original.getId())
+                .eq("invoice_type", "RETURN"));
+        if (existingReturns > 0) {
+            throw BusinessException.of(409, "error.invoice.returnAlreadyExists");
         }
         List<InvoiceItem> originalItems = itemsOf(invoiceId);
         if (originalItems.isEmpty()) {
@@ -1358,7 +1412,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         Invoice invoice = new Invoice();
         invoice.setCustomerId(original.getCustomerId());
         invoice.setLegalEntityId(original.getLegalEntityId());
-        invoice.setBillingMonth(original.getBillingMonth());
+        invoice.setBillingMonth(returnMonth);
         invoice.setTaxRate(original.getTaxRate());
         invoice.setTaxRoundingMode(original.getTaxRoundingMode());
         invoice.setInvoiceType("RETURN");
@@ -1371,8 +1425,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         invoice.setRemarks(request != null && isNonBlank(request.getRemarks())
                 ? request.getRemarks().trim() : original.getRemarks());
         invoice.setStatus("未送付");
-        invoice.setIssuedDate(legalEntityContextService.requireCurrentDate());
-        invoice.setDueDate(original.getDueDate());
+        invoice.setIssuedDate(issuedDate);
+        // 返還請求書に支払期限は無い（期限超過・督促の対象にしない）。
+        invoice.setDueDate(null);
         // 発行者・振込先・宛名は原請求書のsnapshotを引き継ぐ（発行時点を変えない）。
         invoice.setIssuerSnapshotJson(original.getIssuerSnapshotJson());
         invoice.setBankAccountSnapshotJson(original.getBankAccountSnapshotJson());
@@ -1410,11 +1465,17 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         applyTaxSummary(invoice, recalcTaxSummary(items, rate,
                 taxRoundingMode(original.getTaxRoundingMode())));
 
-        insertWithInvoiceNoRetry(invoice, original.getBillingMonth());
+        insertWithInvoiceNoRetry(invoice, returnMonth);
         for (InvoiceItem item : items) {
             item.setInvoiceId(invoice.getId());
             invoiceItemMapper.insert(item);
         }
+        // 原請求書は返還済へ閉じる。未回収・期限超過・督促・入金登録の対象から外れ、
+        // 実績は未請求へ戻るため、訂正後の請求書を実績から作り直せる。
+        this.update(new UpdateWrapper<Invoice>()
+                .eq("id", original.getId())
+                .set("status", "返還済")
+                .setSql("version = version + 1"));
         auditInvoiceChange("POST", invoice.getId(), "INVOICE_RETURN_CREATE");
         return invoice;
     }
@@ -1430,20 +1491,31 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         return registrationWarnings(invoice);
     }
 
-    /** 登録番号が無いと適格請求書にならない旨の警告（i18nキー）。発行・送付は止めない。 */
+    /**
+     * 送付プレビューの警告（i18nキー）。発行・送付は止めない。
+     * 登録番号・振込先は発行者snapshot／プロフィール解決結果だけで判定する
+     * （複数法人で他法人の company.* を見て警告が消える食い違いを防ぐ）。
+     * 顧客別振込先上書きがある請求書は、すり替え防止のため確認を促す。
+     */
     private List<String> registrationWarnings(Invoice invoice) {
-        String registrationNumber = null;
-        if (issuerProfileService != null) {
-            com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService.resolveForDocument(
-                    invoice.getIssuerSnapshotJson(), invoice.getLegalEntityId(), "INVOICE");
-            registrationNumber = issuer != null ? issuer.registrationNumber() : null;
+        com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService != null
+                ? issuerProfileService.resolveForDocument(
+                        invoice.getIssuerSnapshotJson(), invoice.getLegalEntityId(), "INVOICE")
+                : null;
+        issuer = applyBankSnapshot(issuer, invoice.getBankAccountSnapshotJson());
+        List<String> warnings = new java.util.ArrayList<>();
+        if (issuer == null || !isNonBlank(issuer.registrationNumber())) {
+            warnings.add("invoice.warning.registrationNumberMissing");
         }
-        if (!isNonBlank(registrationNumber)) {
-            registrationNumber = systemConfigService.getString(
-                    "company.invoice-registration-number", "");
+        if (issuer == null || !isNonBlank(issuer.bankLine())) {
+            warnings.add("invoice.warning.bankAccountMissing");
         }
-        return isNonBlank(registrationNumber)
-                ? List.of() : List.of("invoice.warning.registrationNumberMissing");
+        Customer customer = invoice.getCustomerId() != null
+                ? customerMapper.selectById(invoice.getCustomerId()) : null;
+        if (hasBankOverride(customer)) {
+            warnings.add("invoice.warning.customerBankOverride");
+        }
+        return warnings;
     }
 
     @Override
@@ -1460,9 +1532,25 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.invoice.InvoiceListDto> result =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(
                         source.getCurrent(), source.getSize(), source.getTotal());
+        java.util.Set<Long> pageIds = source.getRecords().stream()
+                .map(Invoice::getId).filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.List<Invoice> returnRows = pageIds.isEmpty() ? java.util.List.of()
+                : this.baseMapper.selectList(new QueryWrapper<Invoice>()
+                        .select("original_invoice_id")
+                        .eq("invoice_type", "RETURN")
+                        .in("original_invoice_id", pageIds));
+        java.util.Set<Long> returnedOriginalIds = (returnRows == null ? java.util.List.<Invoice>of() : returnRows).stream()
+                        .map(Invoice::getOriginalInvoiceId)
+                        .collect(java.util.stream.Collectors.toSet());
         result.setRecords(source.getRecords().stream()
-                .map(invoice -> com.ses.dto.invoice.InvoiceListDto.from(
-                        invoice, customerNames.get(invoice.getCustomerId())))
+                .map(invoice -> {
+                    com.ses.dto.invoice.InvoiceListDto dto = com.ses.dto.invoice.InvoiceListDto.from(
+                            invoice, customerNames.get(invoice.getCustomerId()));
+                    dto.setReturned(returnedOriginalIds.contains(invoice.getId())
+                            || "返還済".equals(invoice.getStatus()));
+                    return dto;
+                })
                 .toList());
         return result;
     }

@@ -79,6 +79,7 @@ public interface InvoiceService extends IService<Invoice> {
     static void applyOverdueFilter(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Invoice> query) {
         query.in("status", "送付済", "一部入金")
              .isNotNull("due_date")
-             .lt("due_date", java.time.LocalDate.now());
+             .lt("due_date", java.time.LocalDate.now())
+             .and(w -> w.isNull("invoice_type").or().ne("invoice_type", "RETURN"));
     }
 }

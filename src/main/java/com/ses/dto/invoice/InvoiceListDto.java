@@ -10,6 +10,8 @@ import org.springframework.beans.BeanUtils;
 @EqualsAndHashCode(callSuper = true)
 public class InvoiceListDto extends Invoice {
     private String customerName;
+    /** 返還請求書が発行済みか（一覧で返還ボタンを出さないため）。 */
+    private boolean returned;
 
     public static InvoiceListDto from(Invoice invoice, String customerName) {
         InvoiceListDto dto = new InvoiceListDto();

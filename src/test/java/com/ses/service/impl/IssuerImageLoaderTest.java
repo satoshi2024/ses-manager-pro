@@ -33,9 +33,9 @@ class IssuerImageLoaderTest {
     @Test
     void documentIdから画像バイト列を取得する() {
         DocumentService documentService = mock(DocumentService.class);
-        when(documentService.download(10L, null))
+        when(documentService.downloadForForm(10L, null))
                 .thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3}));
-        when(documentService.download(11L, null))
+        when(documentService.downloadForForm(11L, null))
                 .thenReturn(new ByteArrayInputStream(new byte[]{4, 5}));
 
         byte[][] images = IssuerImageLoader.load(provider(documentService), issuer(10L, 11L));
@@ -47,7 +47,7 @@ class IssuerImageLoaderTest {
     @Test
     void 取得失敗や未設定でもnullで生成を止めない() {
         DocumentService documentService = mock(DocumentService.class);
-        when(documentService.download(10L, null))
+        when(documentService.downloadForForm(10L, null))
                 .thenThrow(BusinessException.of(403, "error.file.scanNotReady"));
 
         byte[][] images = IssuerImageLoader.load(provider(documentService), issuer(10L, null));
@@ -62,9 +62,23 @@ class IssuerImageLoaderTest {
     @Test
     void 上限を超える画像は描画しない() {
         DocumentService documentService = mock(DocumentService.class);
-        when(documentService.download(10L, null)).thenReturn(new ByteArrayInputStream(
+        when(documentService.downloadForForm(10L, null)).thenReturn(new ByteArrayInputStream(
                 new byte[IssuerImageLoader.MAX_IMAGE_BYTES + 1]));
 
         assertNull(IssuerImageLoader.loadOne(provider(documentService), 10L));
+    }
+
+    @Test
+    void snapshotの版番号で取得する() {
+        DocumentService documentService = mock(DocumentService.class);
+        when(documentService.downloadForForm(10L, 3))
+                .thenReturn(new ByteArrayInputStream(new byte[]{9}));
+        IssuerSnapshot issuer = new IssuerSnapshot(1L, "株式会社自社", null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, 10L, null, null, null,
+                3, null);
+
+        byte[][] images = IssuerImageLoader.load(provider(documentService), issuer);
+
+        assertArrayEquals(new byte[]{9}, images[0]);
     }
 }

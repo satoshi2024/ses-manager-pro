@@ -77,7 +77,8 @@ ALTER TABLE t_invoice
 
 -- 請求書明細: 基本/超過/控除/立替/調整の行と税区分・精算内訳（#824）。
 -- 1実績から基本行+超過/控除行を作るため work_record_id 単列UNIQUEを外し、
--- (work_record_id, line_type) のUNIQUEへ替える。手入力行は work_record_id がNULL。
+-- (invoice_id, work_record_id, line_type) のUNIQUEへ替える。手入力行は work_record_id がNULL。
+-- 請求書を跨いだ重複は未請求抽出（返還済の元請求書は除く）で防ぎ、返還後の再請求を許す。
 -- 既存行は line_type がNULLのまま旧形（摘要・金額）で表示し、再計算しない。
 ALTER TABLE t_invoice_item
     ADD COLUMN line_type VARCHAR(10) NULL COMMENT 'BASE/OVER/UNDER/EXPENSE/ADJUST（既存行はNULL=旧形）',
@@ -103,10 +104,11 @@ ALTER TABLE t_invoice_item
 -- 上で代替索引を足してから外す。
 ALTER TABLE t_invoice_item
     DROP INDEX work_record_id,
-    ADD UNIQUE KEY uk_invoice_item_work_record_line (work_record_id, line_type);
+    ADD UNIQUE KEY uk_invoice_item_work_record_line (invoice_id, work_record_id, line_type);
 
 -- 実績: 超過/控除の内訳を確定時に固定する（#824。計算式は変えない）
 ALTER TABLE t_work_record
+    ADD COLUMN applied_selling_price DECIMAL(14,0) NULL COMMENT '適用月額単価（円。billing_amount計算時の単価。請求明細の基本行に使う）',
     ADD COLUMN over_hours DECIMAL(6,2) NULL COMMENT '超過時間（h。実績>上限のとき）',
     ADD COLUMN under_hours DECIMAL(6,2) NULL COMMENT '不足時間（h。実績<下限のとき）',
     ADD COLUMN over_unit_price DECIMAL(14,2) NULL COMMENT '超過単価（円/h）',
@@ -170,3 +172,18 @@ SELECT ou.legal_entity_id,
    AND EXISTS (SELECT 1 FROM m_system_config
                 WHERE config_key IN ('company.name', 'company.address', 'company.invoice-registration-number')
                   AND config_value IS NOT NULL AND config_value <> '');
+
+-- 移行seed 3: seed 1 で作ったプロフィールの空項目を、単一法人の場合だけ company.* で補う。
+-- （legal_entity.{id}.address だけ設定された環境で、これまで印字されていた
+--   company.name / company.invoice-registration-number が消えるのを防ぐ）
+UPDATE t_issuer_profile p
+   SET p.legal_name = CASE WHEN p.legal_name IS NULL OR p.legal_name = ''
+        THEN COALESCE(NULLIF((SELECT config_value FROM m_system_config WHERE config_key = 'company.name'), ''), p.legal_name)
+        ELSE p.legal_name END,
+       p.address_line1 = COALESCE(p.address_line1,
+        NULLIF((SELECT config_value FROM m_system_config WHERE config_key = 'company.address'), '')),
+       p.registration_number = COALESCE(p.registration_number,
+        NULLIF((SELECT config_value FROM m_system_config WHERE config_key = 'company.invoice-registration-number'), ''))
+ WHERE p.deleted_flag = 0
+   AND (SELECT COUNT(DISTINCT legal_entity_id) FROM m_organization_unit
+         WHERE deleted_flag = 0 AND legal_entity_id IS NOT NULL) = 1;

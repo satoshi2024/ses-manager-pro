@@ -16,6 +16,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -229,5 +230,27 @@ class InvoicePdfServiceImplTest {
 
         assertTrue(model.originalInfo().contains("元請求書番号: INV-202607-0001"), model.originalInfo());
         assertTrue(model.originalInfo().contains("元取引年月日: 2026年7月31日"), model.originalInfo());
+    }
+
+    @Test
+    void buildModel_税額0の区分は出さず返還は返還金額で期限と振込先を持たない() {
+        InvoiceDetailDto detail = sampleDetail();
+        detail.setInvoiceType("RETURN");
+        detail.setDueDate(LocalDate.of(2026, 8, 31));
+        detail.setTaxable10(new BigDecimal("-1000000"));
+        detail.setTax10(new BigDecimal("-100000"));
+        detail.setTaxable8(BigDecimal.ZERO);
+        detail.setTax8(BigDecimal.ZERO);
+        detail.setExemptAmount(BigDecimal.ZERO);
+
+        var model = InvoicePdfServiceImpl.buildModel(detail, null, null, "検証銀行 普通 1234567",
+                InvoicePdfServiceImpl.Labels.defaults(java.util.Locale.JAPANESE),
+                java.util.Locale.JAPANESE);
+
+        assertTrue(model.totalLines().stream().noneMatch(line -> line.contains("8%対象")),
+                model.totalLines().toString());
+        assertEquals("返還金額（税込）", model.header().amountLabel());
+        assertNull(model.header().dueDate());
+        assertNull(model.bankLine());
     }
 }

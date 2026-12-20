@@ -41,7 +41,7 @@
   - 初期履歴より前の月の勤怠帰属を回填する: `V227__backfill_initial_history_work_record_organization.sql`（要員の会計履歴の初期履歴が登録・投入日開始のため、登録日より前の月が組織NULLで凍結されていた勤怠を、初期履歴がKNOWN・組織ありの場合だけその組織へ回填し、月次snapshotも揃える。UNKNOWN・組織NULL・履歴の空白期間は未配賦のまま。表・列・triggerは作らない。#731/#732）。
   - 承認済み資格証憑を確定し保存期限を回填する: `V228__confirm_verified_certification_evidence.sql`（VERIFY event のある `CERTIFICATION_EVIDENCE` のうち DRAFT・保存期限NULLの文書を CONFIRMED にし、`transaction_date` から5年の `retention_until` を入れる。確定済みで保存期限だけ欠ける文書も補う。未承認の証憑と legal hold 中の文書は変えない。表・列・triggerは作らない。#759）。
   - 終了日より前に「終了」にした契約の終了日を回填する: `V229__truncate_early_ended_contract_end_date.sql`（`status='終了'` で `end_date` が `updated_at` の日付より後、かつ両者が別月の行の `end_date` をその日付へ寄せる。同月内に数日早く終了した行は、日次実績を期間外にしないため変えない。実終了日より後の月に確定・検収・請求済みの実績がある行や、新終了日より後の `work_date` の日次実績（`t_work_record_daily`）がある行は変えないため、適用後に残る該当行は実績の確定解除・請求書の取消の後に手で直す。表・列・triggerは作らない。#768）。
-  - 発行法人プロフィールと請求書明細の内訳: `V230__issuer_profile_and_invoice_form_columns.sql`（`t_issuer_profile`・`t_issuer_bank_account` の新表、請求書・見積書・注文請書の発行者snapshot列、請求書明細の基本／超過／控除・税区分列と `work_record_id` のNULL可化、実績の精算内訳列、顧客の支払サイト・既定件名・振込先上書き列。旧設定 `company.*`／`legal_entity.{id}.*` はプロフィールへ写し、移行後も旧請求書は従来表示のまま。#823/#824）。
+  - 発行法人プロフィールと請求書明細の内訳: `V230__issuer_profile_and_invoice_form_columns.sql`（`t_issuer_profile`・`t_issuer_bank_account` の新表、請求書・見積書・注文請書の発行者snapshot列、請求書明細の基本／超過／控除・税区分列と `work_record_id` のNULL可化、実績の精算内訳列、顧客の支払サイト・既定件名・振込先上書き列。旧設定 `company.*`／`legal_entity.{id}.*` はプロフィールへ写し、移行後も旧請求書は従来表示のまま。#823/#824）。**複数法人の環境では `company.*` を写さないため、V230 適用後・請求書を発行する前に、各法人の発行法人プロフィール（正式名称・登録番号）と振込先口座を管理画面で登録すること**（未登録の間は登録番号・振込先が空になり、送付プレビューで警告が出る）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 
 ## 0. 全体の流れ
@@ -961,7 +961,7 @@ SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;      
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
  ORDER BY installed_rank DESC LIMIT 1;                                                         -- '230'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 224
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 225
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql

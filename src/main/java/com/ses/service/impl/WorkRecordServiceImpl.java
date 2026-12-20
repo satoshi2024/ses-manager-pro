@@ -485,6 +485,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
 
         record.setActualHours(actualHours);
         record.setBillingAmount(billingAmount);
+        record.setAppliedSellingPrice(sellingPrice);
         record.setOverHours(breakdown.overHours());
         record.setUnderHours(breakdown.underHours());
         record.setOverUnitPrice(breakdown.overUnitPrice());

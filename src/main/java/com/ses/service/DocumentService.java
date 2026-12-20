@@ -177,6 +177,19 @@ public interface DocumentService {
     InputStream download(Long documentId, Integer versionNo);
 
     /**
+     * 帳票生成（ロゴ・角印）用の内部読み出し。利用者の閲覧ではないため
+     * DOWNLOADアクセスログを残さない。scan CLEAN必須は download と同じ。
+     */
+    default InputStream downloadForForm(Long documentId, Integer versionNo) {
+        return download(documentId, versionNo);
+    }
+
+    /** 最新版の版番号（無ければ null）。発行時点snapshotへ画像の版を固定するために使う。 */
+    default Integer latestVersionNo(Long documentId) {
+        return null;
+    }
+
+    /**
      * 指定版の storage_key を DB から返す（APIレスポンスでは null 化するが、
      * FileScope の assertDownloadAllowed には実キーが必要）。
      *

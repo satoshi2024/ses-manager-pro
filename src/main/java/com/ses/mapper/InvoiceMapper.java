@@ -201,6 +201,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         WHERE i.deleted_flag = 0
           AND c.tenant_id = #{tenantId}
           AND i.status &lt;&gt; '入金済'
+          AND i.status &lt;&gt; '返還済'
+          AND (i.invoice_type IS NULL OR i.invoice_type &lt;&gt; 'RETURN')
           AND i.total - COALESCE(p.paid_total, 0) &gt; 0
           <if test="invoiceIds != null">
             <choose>
@@ -228,7 +230,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             w.billing_amount AS billingAmount,
             e.full_name AS engineerName,
             p.project_name AS projectName,
-            COALESCE((SELECT ph.selling_price FROM t_contract_price_history ph
+            COALESCE(w.applied_selling_price,
+                     (SELECT ph.selling_price FROM t_contract_price_history ph
                       WHERE ph.contract_id = c.id AND ph.apply_from_month <= #{billingMonth}
                       ORDER BY ph.apply_from_month DESC, ph.id DESC LIMIT 1),
                      c.selling_price) AS sellingPrice,
@@ -259,6 +262,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
               WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
         ORDER BY w.id
     """)
@@ -291,7 +295,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             w.billing_amount AS billingAmount,
             e.full_name AS engineerName,
             p.project_name AS projectName,
-            COALESCE((SELECT ph.selling_price FROM t_contract_price_history ph
+            COALESCE(w.applied_selling_price,
+                     (SELECT ph.selling_price FROM t_contract_price_history ph
                       WHERE ph.contract_id = c.id AND ph.apply_from_month &lt;= #{billingMonth}
                       ORDER BY ph.apply_from_month DESC, ph.id DESC LIMIT 1),
                      c.selling_price) AS sellingPrice,
@@ -327,6 +332,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
               WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
@@ -370,6 +376,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
               WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
     """)
     long countConfirmedUnbilledWorkRecords(@Param("customerId") Long customerId,
@@ -397,6 +404,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
               WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
@@ -482,6 +490,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
               WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
           <if test="contractIds != null">
             <choose>
@@ -531,6 +540,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         WHERE i.deleted_flag = 0
           AND c.tenant_id = #{tenantId}
           AND i.status <> '入金済'
+          AND i.status <> '返還済'
+          AND (i.invoice_type IS NULL OR i.invoice_type <> 'RETURN')
           AND i.total - COALESCE(p.paid_total, 0) > 0
         ORDER BY i.customer_id, i.due_date
         """)

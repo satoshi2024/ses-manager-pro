@@ -54,6 +54,7 @@
             returnDocumentTitle: [[#{invoice.print.returnDocumentTitle}]],
             subject: [[#{invoice.print.subject}]],
             totalAmount: [[#{invoice.print.totalAmount}]],
+            returnTotalAmount: [[#{invoice.print.returnTotalAmount}]],
             itemName: [[#{invoice.edit.itemName}]],
             quantity: [[#{invoice.edit.quantity}]],
             unit: [[#{invoice.edit.unit}]],
@@ -204,7 +205,7 @@
                                         ${esc(labels.invoiceNumber)}: ${esc(data.invoiceNo)}<br>
                                         ${esc(labels.issueDate)}: ${esc(data.issuedDate || today)}<br>
                                         ${esc(labels.billingMonth)}: ${esc(data.billingMonth) || ''}<br>
-                                        ${data.dueDate ? esc(labels.dueDate) + ': ' + esc(data.dueDate) + '<br>' : ''}
+                                        ${!isReturn && data.dueDate ? esc(labels.dueDate) + ': ' + esc(data.dueDate) + '<br>' : ''}
                                     </td>
                                 </tr>
                             </table>
@@ -224,7 +225,7 @@
                 ${data.subject ? `<div style="margin-bottom: 10px;"><strong>${esc(labels.subject)}:</strong> ${esc(data.subject)}</div>` : ''}
                 ${isReturn && (data.originalInvoiceNo || data.originalTransactionDate) ? `<div style="margin-bottom: 10px;">${data.originalInvoiceNo ? esc(labels.originalInvoiceNo) + ': ' + esc(data.originalInvoiceNo) : ''}${data.originalInvoiceNo && data.originalTransactionDate ? '　' : ''}${data.originalTransactionDate ? esc(labels.originalTransactionDate) + ': ' + esc(data.originalTransactionDate) : ''}</div>` : ''}
                 <div style="border: 2px solid #555; padding: 10px 16px; margin-bottom: 16px; font-size: 20px;">
-                    <strong>${esc(labels.totalAmount)}</strong>
+                    <strong>${esc(isReturn ? labels.returnTotalAmount : labels.totalAmount)}</strong>
                     <span style="float: right;"><strong>${yen(data.total)}-</strong></span>
                 </div>
                 <table>
@@ -241,7 +242,7 @@
                     ${itemsHtml}
                     ${totalsHtml}
                 </table>
-                ${data.companyBankInfo ? `<div style="margin-top: 40px;"><strong>${esc(labels.bankInfo)}:</strong><br><span>${esc(data.companyBankInfo).replace(/\n/g, '<br>')}</span></div>` : ''}
+                ${!isReturn && data.companyBankInfo ? `<div style="margin-top: 40px;"><strong>${esc(labels.bankInfo)}:</strong><br><span>${esc(data.companyBankInfo).replace(/\n/g, '<br>')}</span></div>` : ''}
                 ${remarks ? `<div style="margin-top: 20px;"><strong>${esc(labels.remarks)}:</strong><br><span>${esc(remarks).replace(/\n/g, '<br>')}</span></div>` : ''}
             `;
             document.getElementById('invoiceContent').innerHTML = html;

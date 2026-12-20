@@ -355,6 +355,11 @@ class ComposedMessageKeyCoverageTest {
                 "TARGET_TYPE_LABELS[targetType] || targetType"));
         // ジョブ状態と照合種別は上の正本読み（JOB_STATUS_LABELS／照合サービスの category）の登録が正本。
 
+        // #823: 発行法人プロフィールの帳票種別ごとの既定備考ラベル（ISSUER_FORM_TYPES）
+        registry.put("issuer-profile.js|issuerProfile.remarks.", Entry.domain(
+                Set.of("INVOICE", "QUOTATION", "SALES_ORDER", "TIMESHEET"),
+                "issuer-profile.js の ISSUER_FORM_TYPES（#823）"));
+
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";
         registry.put("ai-evaluation.js|ai.evaluation.useCase.", Entry.fallback("use case のcodeへfallbackする"));

@@ -31,7 +31,23 @@ public record IssuerSnapshot(
         Long logoDocumentId,
         Long sealDocumentId,
         String defaultRemarks,
-        String staffName) {
+        String staffName,
+        Integer logoVersionNo,
+        Integer sealVersionNo) {
+
+    /** 版番号を持たない旧snapshot・legacy解決用（画像は最新版で描く）。 */
+    public IssuerSnapshot(Long legalEntityId, String legalName, String postalCode,
+                          String addressLine1, String addressLine2, String phone, String fax,
+                          String representativeTitle, String representativeName,
+                          String registrationNumber, String bankName, String branchName,
+                          String accountType, String accountNumber, String accountHolderKana,
+                          String bankInfoLegacy, Long logoDocumentId, Long sealDocumentId,
+                          String defaultRemarks, String staffName) {
+        this(legalEntityId, legalName, postalCode, addressLine1, addressLine2, phone, fax,
+                representativeTitle, representativeName, registrationNumber, bankName, branchName,
+                accountType, accountNumber, accountHolderKana, bankInfoLegacy, logoDocumentId,
+                sealDocumentId, defaultRemarks, staffName, null, null);
+    }
 
     /** 振込先1行。口座項目があれば組み立て、無ければ旧自由文を返す（どちらも無ければ空文字）。 */
     public String bankLine() {

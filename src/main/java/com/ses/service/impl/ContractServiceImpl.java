@@ -1346,7 +1346,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                         contract.getSettlementHoursMax(),
                         wr.getActualHours()) : null;
                 int updated = workRecordMapper.updateBillingAndPayment(
-                        wr.getId(), wr.getActualHours(), bAmt, pAmt,
+                        wr.getId(), wr.getActualHours(), bAmt, rp.getSellingPrice(), pAmt,
                         breakdown.overHours(), breakdown.underHours(),
                         breakdown.overUnitPrice(), breakdown.underUnitPrice(),
                         wr.getVersion(), tenantId);

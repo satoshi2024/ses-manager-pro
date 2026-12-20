@@ -1114,6 +1114,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         UPDATE t_work_record w
         SET actual_hours = #{record.actualHours},
             billing_amount = #{record.billingAmount},
+            applied_selling_price = #{record.appliedSellingPrice},
             over_hours = #{record.overHours},
             under_hours = #{record.underHours},
             over_unit_price = #{record.overUnitPrice},
@@ -1267,7 +1268,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
 
     @org.apache.ibatis.annotations.Update("""
         UPDATE t_work_record w
-        SET billing_amount = #{billingAmount}, payment_amount = #{paymentAmount},
+        SET billing_amount = #{billingAmount}, applied_selling_price = #{appliedSellingPrice}, payment_amount = #{paymentAmount},
             over_hours = #{overHours}, under_hours = #{underHours},
             over_unit_price = #{overUnitPrice}, under_unit_price = #{underUnitPrice},
             updated_at = NOW(), version = version + 1
@@ -1294,6 +1295,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
     int updateBillingAndPayment(@Param("id") Long id,
                                 @Param("actualHours") java.math.BigDecimal actualHours,
                                 @Param("billingAmount") java.math.BigDecimal billingAmount,
+                                @Param("appliedSellingPrice") java.math.BigDecimal appliedSellingPrice,
                                 @Param("paymentAmount") java.math.BigDecimal paymentAmount,
                                 @Param("overHours") java.math.BigDecimal overHours,
                                 @Param("underHours") java.math.BigDecimal underHours,

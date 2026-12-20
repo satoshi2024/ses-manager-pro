@@ -47,6 +47,25 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
     private final SystemConfigService systemConfigService;
     private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService>
+            documentServiceProvider;
+
+    /** ロゴ・角印の現在の版番号。発行時点snapshotへ固定し、再発行で画像が変わらないようにする。 */
+    private Integer imageVersionNo(Long documentId) {
+        if (documentId == null || documentServiceProvider == null) {
+            return null;
+        }
+        try {
+            com.ses.service.DocumentService documentService = documentServiceProvider.getIfAvailable();
+            return documentService == null ? null : documentService.latestVersionNo(documentId);
+        } catch (Exception e) {
+            log.warn("発行者画像の版番号を取得できませんでした（最新版で描画）: documentId={} error={}",
+                    documentId, e.getMessage());
+            return null;
+        }
+    }
+
     @Override
     public IssuerSnapshot resolve(Long legalEntityId, String formType) {
         IssuerProfile profile = legalEntityId == null ? null : findProfile(legalEntityId);
@@ -219,7 +238,9 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
                 profile.getLogoDocumentId(),
                 profile.getSealDocumentId(),
                 defaultRemarks(profile.getDefaultRemarksJson(), formType),
-                profile.getStaffName());
+                profile.getStaffName(),
+                imageVersionNo(profile.getLogoDocumentId()),
+                imageVersionNo(profile.getSealDocumentId()));
     }
 
     private IssuerSnapshot fromLegacy(Long legalEntityId) {

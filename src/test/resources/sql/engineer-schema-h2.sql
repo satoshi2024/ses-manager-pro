@@ -408,6 +408,7 @@ CREATE TABLE t_work_record (
   organization_id BIGINT,
   cost_center_id BIGINT,
   -- V230（#824）: 超過/控除の内訳
+  applied_selling_price DECIMAL(14,0),
   over_hours      DECIMAL(6,2),
   under_hours     DECIMAL(6,2),
   over_unit_price DECIMAL(14,2),
@@ -488,7 +489,7 @@ CREATE TABLE t_invoice_item (
   settlement_max        DECIMAL(6,2)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_invoice_item_work_record_line
-  ON t_invoice_item(work_record_id, line_type);
+  ON t_invoice_item(invoice_id, work_record_id, line_type);
 
 -- V230（#823）: 発行法人プロフィールと振込先口座
 DROP TABLE IF EXISTS t_issuer_bank_account CASCADE;

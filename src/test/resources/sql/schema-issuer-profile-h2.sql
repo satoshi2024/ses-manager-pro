@@ -58,7 +58,7 @@ ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS taxable_8 DECIMAL(14,0);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS tax_8 DECIMAL(14,0);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS exempt_amount DECIMAL(14,0);
 
--- t_invoice_item は work_record_id の単列UNIQUE（V5）を (work_record_id, line_type) へ替える必要があるが、
+-- t_invoice_item は work_record_id の単列UNIQUE（V5）を (invoice_id, work_record_id, line_type) へ替える必要があるが、
 -- H2ではインラインUNIQUEの制約名が固定できないため表を作り直す。
 -- schema-locations の再実行では V1/V5 が t_invoice 等を作り直す前提のため、明細の作り直しも同じ扱いにする。
 DROP TABLE IF EXISTS t_invoice_item;
@@ -83,9 +83,10 @@ CREATE TABLE t_invoice_item (
   settlement_min        DECIMAL(6,2),
   settlement_max        DECIMAL(6,2)
 );
-CREATE UNIQUE INDEX uk_invoice_item_work_record_line ON t_invoice_item(work_record_id, line_type);
+CREATE UNIQUE INDEX uk_invoice_item_work_record_line ON t_invoice_item(invoice_id, work_record_id, line_type);
 CREATE INDEX idx_invoice_item_work_record ON t_invoice_item(work_record_id);
 
+ALTER TABLE t_work_record ADD COLUMN IF NOT EXISTS applied_selling_price DECIMAL(14,0);
 ALTER TABLE t_work_record ADD COLUMN IF NOT EXISTS over_hours DECIMAL(6,2);
 ALTER TABLE t_work_record ADD COLUMN IF NOT EXISTS under_hours DECIMAL(6,2);
 ALTER TABLE t_work_record ADD COLUMN IF NOT EXISTS over_unit_price DECIMAL(14,2);

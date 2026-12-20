@@ -37,6 +37,9 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.AuditLogService auditLogService;
+
     /** すべての通常顧客作成を権威法人へ束縛する。payloadのlegalEntityIdは無視する。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -45,10 +48,13 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
         normalizeBillingTerms(entity);
+        assertBankOverrideChangeAllowed(null, entity);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         entity.setTenantId(tenantId);
         entity.setLegalEntityId(legalEntityContextService.requireCurrentLegalEntityId());
-        return super.save(entity);
+        boolean saved = super.save(entity);
+        auditBankOverrideChange(null, entity);
+        return saved;
     }
 
     @Override
@@ -67,7 +73,10 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         }
         entity.setLegalEntityId(current.getLegalEntityId());
         normalizeBillingTerms(entity);
-        return super.updateById(entity);
+        assertBankOverrideChangeAllowed(current, entity);
+        boolean updated = super.updateById(entity);
+        auditBankOverrideChange(current, entity);
+        return updated;
     }
 
     @Override
@@ -89,9 +98,11 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         legalEntityContextService.assertSame(current.getLegalEntityId(), customer.getLegalEntityId());
         customer.setLegalEntityId(current.getLegalEntityId());
         normalizeBillingTerms(customer);
+        assertBankOverrideChangeAllowed(current, customer);
         if (baseMapper.updateByIdForTenant(customer, tenantId, customer.getVersion()) != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        auditBankOverrideChange(current, customer);
         return true;
     }
 
@@ -111,12 +122,65 @@ public class CustomerServiceImpl extends ServiceImpl<CustomerMapper, Customer> i
         if (offset != null && (offset < 0 || offset > 12)) {
             throw BusinessException.of(400, "error.customer.validation.paymentMonthOffsetInvalid");
         }
+        // 支払月と支払日は対で設定する（片方だけでは全体ルールへ黙って戻さない）。
+        if ((offset == null) != (customer.getPaymentDay() == null)) {
+            throw BusinessException.of(400, "error.customer.validation.paymentSitePairInvalid");
+        }
         customer.setDefaultSubject(trimToNull(customer.getDefaultSubject()));
         customer.setBankNameOverride(trimToNull(customer.getBankNameOverride()));
         customer.setBranchNameOverride(trimToNull(customer.getBranchNameOverride()));
         customer.setAccountTypeOverride(trimToNull(customer.getAccountTypeOverride()));
         customer.setAccountNumberOverride(trimToNull(customer.getAccountNumberOverride()));
         customer.setAccountHolderKanaOverride(trimToNull(customer.getAccountHolderKanaOverride()));
+        // 上書きがある場合は銀行名・口座番号を必須とし、口座番号の形式も検査する
+        // （発行法人の既定口座と混ざった実在しない組合せを印字しないため）。
+        boolean hasOverride = customer.getBankNameOverride() != null
+                || customer.getBranchNameOverride() != null
+                || customer.getAccountTypeOverride() != null
+                || customer.getAccountNumberOverride() != null
+                || customer.getAccountHolderKanaOverride() != null;
+        if (hasOverride && (customer.getBankNameOverride() == null
+                || customer.getAccountNumberOverride() == null
+                || !customer.getAccountNumberOverride().matches("[0-9-]+"))) {
+            throw BusinessException.of(400, "error.customer.validation.bankOverrideInvalid");
+        }
+    }
+
+    /**
+     * 振込先上書きは請求書の入金先そのものなので、変更は管理者のみに限る
+     * （顧客編集権限だけでは変えられない。入金先すり替え防止）。
+     * 値が変わらない保存（通常の顧客編集で既存上書きをそのまま送る場合）は通す。
+     */
+    static void assertBankOverrideChangeAllowed(Customer current, Customer next) {
+        if (bankOverrideEquals(current, next)) {
+            return;
+        }
+        if (!com.ses.common.constant.StatusConstants.ROLE_ADMIN.equals(
+                com.ses.common.util.SecurityUtils.currentRole())) {
+            throw BusinessException.of(403, "error.customer.validation.bankOverrideAdminOnly");
+        }
+    }
+
+    private static boolean bankOverrideEquals(Customer a, Customer b) {
+        return java.util.Objects.equals(a == null ? null : a.getBankNameOverride(),
+                        b == null ? null : b.getBankNameOverride())
+                && java.util.Objects.equals(a == null ? null : a.getBranchNameOverride(),
+                        b == null ? null : b.getBranchNameOverride())
+                && java.util.Objects.equals(a == null ? null : a.getAccountTypeOverride(),
+                        b == null ? null : b.getAccountTypeOverride())
+                && java.util.Objects.equals(a == null ? null : a.getAccountNumberOverride(),
+                        b == null ? null : b.getAccountNumberOverride())
+                && java.util.Objects.equals(a == null ? null : a.getAccountHolderKanaOverride(),
+                        b == null ? null : b.getAccountHolderKanaOverride());
+    }
+
+    /** 振込先上書きの変更は専用監査イベントで残す（一般の顧客更新監査に埋もれさせない）。 */
+    private void auditBankOverrideChange(Customer current, Customer next) {
+        if (auditLogService == null || bankOverrideEquals(current, next)) {
+            return;
+        }
+        auditLogService.record(com.ses.common.util.SecurityUtils.currentUsername(), "PUT",
+                "/api/customers/" + next.getId(), 200, "CUSTOMER_BANK_OVERRIDE_CHANGE", true);
     }
 
     private static void assertPaymentDay(Integer day) {

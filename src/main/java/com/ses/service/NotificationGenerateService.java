@@ -227,7 +227,9 @@ public class NotificationGenerateService {
         QueryWrapper<Invoice> qw = new QueryWrapper<>();
         qw.in("status", "送付済", "一部入金")
           .isNotNull("due_date")
-          .lt("due_date", today);
+          .lt("due_date", today)
+          // 返還請求書は期限超過通知の対象にしない（旧行はinvoice_typeがNULL）。
+          .and(w -> w.isNull("invoice_type").or().ne("invoice_type", "RETURN"));
         List<Invoice> invoices = invoiceMapper.selectList(qw);
         for (Invoice inv : invoices) {
             String customerName = getCustomerName(inv.getCustomerId());

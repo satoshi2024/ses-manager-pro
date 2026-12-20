@@ -149,10 +149,7 @@
                         </div>
                         <!-- 支払サイト・既定件名・振込先上書き（#824。空欄は全体ルール／発行法人の既定口座） -->
                         <div class="row g-3 mb-3">
-                            <div class="col-md-4">
-                                <label class="form-label text-muted small" th:text="#{customer.paymentClosingDay}">支払サイト締め日</label>
-                                <input type="number" id="cust-paymentClosingDay" class="form-control form-control-dark bg-secondary text-white border-dark" min="1" max="99">
-                            </div>
+                            <!-- 締め日は月単位請求では期限計算に使わないため入力欄を出さない（列は互換のため残す） -->
                             <div class="col-md-4">
                                 <label class="form-label text-muted small" th:text="#{customer.paymentMonthOffset}">支払サイト支払月</label>
                                 <input type="number" id="cust-paymentMonthOffset" class="form-control form-control-dark bg-secondary text-white border-dark" min="0" max="12">

@@ -9,7 +9,8 @@ import java.io.InputStream;
 
 /**
  * 発行法人プロフィールのロゴ・角印画像（documentId）を帳票ヘッダ用の byte[] へ解決する（#823）。
- * 画像は既存の文書台帳（{@link DocumentService#download}、最新版・scan CLEAN 必須）に置き、
+ * 画像は既存の文書台帳（{@link DocumentService#downloadForForm}、snapshotの版・scan CLEAN 必須、
+ * DOWNLOADアクセスログなし）に置き、
  * プロフィール／snapshot は ID だけを持つ。取得できない場合（未登録・scan 未完了・削除済み・
  * サイズ超過・台帳未配線）は null を返し、帳票生成そのものは止めない。
  */
@@ -28,11 +29,16 @@ final class IssuerImageLoader {
             return new byte[][]{null, null};
         }
         return new byte[][]{
-                loadOne(documentServiceProvider, issuer.logoDocumentId()),
-                loadOne(documentServiceProvider, issuer.sealDocumentId())};
+                loadOne(documentServiceProvider, issuer.logoDocumentId(), issuer.logoVersionNo()),
+                loadOne(documentServiceProvider, issuer.sealDocumentId(), issuer.sealVersionNo())};
     }
 
     static byte[] loadOne(ObjectProvider<DocumentService> documentServiceProvider, Long documentId) {
+        return loadOne(documentServiceProvider, documentId, null);
+    }
+
+    static byte[] loadOne(ObjectProvider<DocumentService> documentServiceProvider, Long documentId,
+                          Integer versionNo) {
         if (documentId == null || documentServiceProvider == null) {
             return null;
         }
@@ -41,7 +47,7 @@ final class IssuerImageLoader {
             if (documentService == null) {
                 return null;
             }
-            try (InputStream in = documentService.download(documentId, null)) {
+            try (InputStream in = documentService.downloadForForm(documentId, versionNo)) {
                 if (in == null) {
                     return null;
                 }
