@@ -42,9 +42,12 @@ class SalesOrderLikeEscapeTest extends BaseIntegrationTest {
         insert("SO-NORMAL" + suffix, "PO-NORMAL" + suffix);
         insert("SO-PERCENT" + suffix, "PO%DISCOUNT" + suffix);
         insert("SO-UNDER" + suffix, "PO_UNDER" + suffix);
+        // エスケープが効かないと % / _ のワイルドカードで誤って当たる「似た」行
+        insert("SO-XDISCOUNT" + suffix, "POXDISCOUNT" + suffix);
+        insert("SO-AUNDER" + suffix, "POAUNDER" + suffix);
 
         // キーワード付き検索そのものが構文エラーにならない（#813 レビュー高1の回帰）
-        assertThat(searchTotal(suffix)).isEqualTo(3);
+        assertThat(searchTotal(suffix)).isEqualTo(5);
         assertThat(searchTotal("%DISCOUNT" + suffix)).isEqualTo(1);
         assertThat(searchTotal("_UNDER" + suffix)).isEqualTo(1);
         assertThat(searchTotal("PO-NORMAL" + suffix)).isEqualTo(1);

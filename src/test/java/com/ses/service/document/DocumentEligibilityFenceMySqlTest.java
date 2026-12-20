@@ -278,6 +278,9 @@ class DocumentEligibilityFenceMySqlTest {
     @Test
     void 同じtransactionで複数の変化があっても1だけ進む() {
         Fixture f = fixture();
+        // #791: 保存期限未経過は廃棄申請時点で拒否されるため、期限経過済みにする
+        jdbc.update("UPDATE t_document SET retention_until = ? WHERE id = ?",
+                Date.valueOf(LocalDate.of(2020, 1, 1)), f.documentId());
         inTransaction(() -> {
             linkCommand.link(f.tenant(), f.documentId(), "ENGINEER", 7L);
             eligibility.changeLegalHold(snapshot(f), true);
