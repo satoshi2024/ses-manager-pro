@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Data;
@@ -123,7 +124,8 @@ public class Contract extends BaseEntity {
      * NULL=丸めなし。updateStrategy=ALWAYS: 編集でクリア（丸めなしに戻す）できるようにする。
      */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    @Positive(message = "精算単位は1分以上を指定してください")
+    @Positive(message = "error.contract.settlementUnitInvalid")
+    @Max(value = 1440, message = "error.contract.settlementUnitInvalid")
     private Integer settlementUnitMinutes;
 
     /**

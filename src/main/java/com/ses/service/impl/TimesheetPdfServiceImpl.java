@@ -284,15 +284,17 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                     : FormFormats.date(acceptance.getAcceptedAt().toLocalDate(), locale);
         }
         boolean companyApproved = "確定".equals(record.getStatus());
-        String companyDate = companyApproved && record.getUpdatedAt() != null
-                ? FormFormats.date(record.getUpdatedAt().toLocalDate(), locale) : null;
+        // 確定日時の保存が無く updated_at は確定後の更新で動くため、当社欄に日付は出さない
+        // （「システム承認済」のみ印字する）。
+        String companyDate = null;
         return new Approval(customerApprover, customerDate, customerApproved,
                 companyDate, companyApproved);
     }
 
     private static boolean isHoliday(LocalDate date, WorkCalendarDay cal) {
-        if (cal != null && WorkCalendarDayTypes.isHoliday(cal.getDayType())) {
-            return true;
+        // カレンダー定義がある日はその区分だけで判定する（土曜を通常と定めたら網掛けしない）。
+        if (cal != null) {
+            return WorkCalendarDayTypes.isHoliday(cal.getDayType());
         }
         DayOfWeek dow = date.getDayOfWeek();
         return dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY;
@@ -394,6 +396,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
             LocalDate monthEnd = ym.atEndOfMonth();
             List<WorkCalendar> calendars = calendarMapper.selectList(
                     new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<WorkCalendar>()
+                            .eq("status", "有効")
                             .le("valid_from", monthEnd)
                             .and(w -> w.isNull("valid_to").or().ge("valid_to", monthStart)));
             Long engineerId = engineer == null ? null : engineer.getId();

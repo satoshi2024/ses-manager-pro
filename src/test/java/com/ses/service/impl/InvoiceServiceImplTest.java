@@ -1519,6 +1519,27 @@ public class InvoiceServiceImplTest {
     }
 
     @Test
+    void buildWorkRecordItems_精算単位の丸めで幅内なら超過行を作らない() {
+        // #828: 実績180.10h・上限180h・単位15分 → 丸め後180.00hで範囲内。
+        // 保存済み超過が無い旧実績でも0円の超過行を作らない。
+        var dto = unbilled("600000", "180.10", "600000");
+        dto.setSettlementUnitMinutes(15);
+        var items = InvoiceServiceImpl.buildWorkRecordItems(dto, java.time.YearMonth.of(2026, 7));
+        assertEquals(1, items.size());
+        assertEquals(0, new BigDecimal("180.00").compareTo(items.get(0).getActualHours()));
+    }
+
+    @Test
+    void buildWorkRecordItems_精算単位の丸め後の超過時間で明細を作る() {
+        var dto = unbilled("600000", "180.20", "601250");
+        dto.setSettlementUnitMinutes(15);
+        var items = InvoiceServiceImpl.buildWorkRecordItems(dto, java.time.YearMonth.of(2026, 7));
+        assertEquals(2, items.size());
+        assertEquals(0, new BigDecimal("0.25").compareTo(items.get(1).getQuantity()));
+        assertEquals(0, new BigDecimal("180.25").compareTo(items.get(1).getActualHours()));
+    }
+
+    @Test
     void createReturnInvoice_既に返還済みなら二重発行を拒否する() {
         Invoice original = editableInvoice();
         original.setStatus("送付済");

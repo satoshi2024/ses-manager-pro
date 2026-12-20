@@ -8,6 +8,7 @@ import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
@@ -125,6 +126,7 @@ public class ContractSaveDto {
     private BigDecimal settlementHoursMax;
     /** 精算単位（分。#828）。NULL=丸めなし。 */
     @Positive(message = "error.contract.settlementUnitInvalid")
+    @Max(value = 1440, message = "error.contract.settlementUnitInvalid")
     private Integer settlementUnitMinutes;
     private String fractionRule;
     private Integer autoRenew;

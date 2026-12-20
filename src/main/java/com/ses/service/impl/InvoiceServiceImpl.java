@@ -430,14 +430,18 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         BigDecimal baseAmount = hasRange && dto.getSellingPrice() != null
                 ? dto.getSellingPrice() : billingAmount;
         BigDecimal residual = billingAmount.subtract(baseAmount);
+        // #828: 超過・控除の導出と明細表示は精算単位で丸めた後の時間を使う
+        // （実績保存時の精算計算・作業報告書と一致させる。丸めで幅内に入れば行を作らない）。
+        BigDecimal settledHours = com.ses.service.billing.SettlementCalculator
+                .roundToUnit(dto.getActualHours(), dto.getSettlementUnitMinutes());
         BigDecimal overHours = hasRange && dto.getOverHours() != null && dto.getOverHours().signum() > 0
                 ? dto.getOverHours()
-                : hasRange && dto.getActualHours().compareTo(dto.getSettlementHoursMax()) > 0
-                        ? dto.getActualHours().subtract(dto.getSettlementHoursMax()) : null;
+                : hasRange && settledHours.compareTo(dto.getSettlementHoursMax()) > 0
+                        ? settledHours.subtract(dto.getSettlementHoursMax()) : null;
         BigDecimal underHours = hasRange && dto.getUnderHours() != null && dto.getUnderHours().signum() > 0
                 ? dto.getUnderHours()
-                : hasRange && dto.getActualHours().compareTo(dto.getSettlementHoursMin()) < 0
-                        ? dto.getSettlementHoursMin().subtract(dto.getActualHours()) : null;
+                : hasRange && settledHours.compareTo(dto.getSettlementHoursMin()) < 0
+                        ? dto.getSettlementHoursMin().subtract(settledHours) : null;
         boolean residualFits = (overHours != null && residual.signum() >= 0)
                 || (underHours != null && residual.signum() <= 0)
                 || (overHours == null && underHours == null && residual.signum() == 0);
@@ -464,7 +468,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         base.setWorkRecordId(dto.getWorkRecordId());
         base.setLineType("BASE");
         base.setItemName("SES業務委託料（基本） " + engineer + " 様");
-        base.setDetailText(workDetailText(dto, periodFrom, periodTo, hasRange));
+        base.setDetailText(workDetailText(dto, periodFrom, periodTo, hasRange, settledHours));
         base.setQuantity(BigDecimal.ONE);
         base.setUnit("式");
         base.setUnitPrice(baseAmount);
@@ -472,7 +476,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         base.setEngineerDisplayName(engineer);
         base.setWorkPeriodFrom(periodFrom);
         base.setWorkPeriodTo(periodTo);
-        base.setActualHours(dto.getActualHours());
+        base.setActualHours(settledHours);
         base.setSettlementMin(dto.getSettlementHoursMin());
         base.setSettlementMax(dto.getSettlementHoursMax());
         base.setAmount(baseAmount);
@@ -487,17 +491,17 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             BigDecimal unitPrice = dto.getOverUnitPrice() != null ? dto.getOverUnitPrice()
                     : baseAmount.divide(dto.getSettlementHoursMax(), 2, RoundingMode.HALF_UP);
             result.add(settlementItem(dto, engineer, "OVER", "超過精算 " + engineer + " 様",
-                    "実績 " + formatHours(dto.getActualHours()) + " − 上限 "
+                    "実績 " + formatHours(settledHours) + " − 上限 "
                             + formatHours(dto.getSettlementHoursMax()),
-                    overHours, unitPrice, residual, periodFrom, periodTo));
+                    overHours, unitPrice, residual, periodFrom, periodTo, settledHours));
         } else if (underHours != null) {
             BigDecimal unitPrice = dto.getUnderUnitPrice() != null ? dto.getUnderUnitPrice()
                     : baseAmount.divide(dto.getSettlementHoursMin(), 2, RoundingMode.HALF_UP);
             // 控除行の単価はマイナス、金額は残差（負）。
             result.add(settlementItem(dto, engineer, "UNDER", "控除精算 " + engineer + " 様",
                     "下限 " + formatHours(dto.getSettlementHoursMin()) + " − 実績 "
-                            + formatHours(dto.getActualHours()),
-                    underHours, unitPrice.negate(), residual, periodFrom, periodTo));
+                            + formatHours(settledHours),
+                    underHours, unitPrice.negate(), residual, periodFrom, periodTo, settledHours));
         }
         return result;
     }
@@ -505,7 +509,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     private static InvoiceItem settlementItem(UnbilledWorkRecordDto dto, String engineer, String lineType,
                                               String itemName, String detailText, BigDecimal hours,
                                               BigDecimal unitPrice, BigDecimal amount,
-                                              LocalDate periodFrom, LocalDate periodTo) {
+                                              LocalDate periodFrom, LocalDate periodTo,
+                                              BigDecimal settledHours) {
         InvoiceItem item = new InvoiceItem();
         item.setWorkRecordId(dto.getWorkRecordId());
         item.setLineType(lineType);
@@ -518,7 +523,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         item.setEngineerDisplayName(engineer);
         item.setWorkPeriodFrom(periodFrom);
         item.setWorkPeriodTo(periodTo);
-        item.setActualHours(dto.getActualHours());
+        item.setActualHours(settledHours);
         item.setSettlementMin(dto.getSettlementHoursMin());
         item.setSettlementMax(dto.getSettlementHoursMax());
         item.setAmount(amount);
@@ -528,14 +533,14 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     }
 
     private static String workDetailText(UnbilledWorkRecordDto dto, LocalDate from, LocalDate to,
-                                         boolean hasRange) {
+                                         boolean hasRange, BigDecimal settledHours) {
         StringBuilder sb = new StringBuilder();
         if (dto.getProjectName() != null && !dto.getProjectName().isBlank()) {
             sb.append("案件: ").append(dto.getProjectName()).append(" / ");
         }
         sb.append("期間 ").append(formatDate(from)).append("〜").append(formatDate(to));
-        if (dto.getActualHours() != null) {
-            sb.append(" / 実績 ").append(formatHours(dto.getActualHours()));
+        if (settledHours != null) {
+            sb.append(" / 実績 ").append(formatHours(settledHours));
             if (hasRange) {
                 sb.append("（精算幅 ").append(formatHours(dto.getSettlementHoursMin()))
                         .append("〜").append(formatHours(dto.getSettlementHoursMax())).append("）");

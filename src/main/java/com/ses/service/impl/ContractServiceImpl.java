@@ -495,6 +495,9 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (!present.contains("settlementHoursMax")) {
             incoming.setSettlementHoursMax(old.getSettlementHoursMax());
         }
+        if (!present.contains("settlementUnitMinutes")) {
+            incoming.setSettlementUnitMinutes(old.getSettlementUnitMinutes());
+        }
         if (!present.contains("fractionRule")) {
             incoming.setFractionRule(old.getFractionRule());
         }
