@@ -279,6 +279,14 @@
                             <label class="form-label text-muted small" th:text="#{engineer.resumeSummary}">経歴サマリ</label>
                             <textarea id="eng-resumeSummary" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" th:placeholder="#{engineer.placeholder.resumeSummary}"></textarea>
                         </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" th:text="#{skillSheet.careerSummary}">職務要約（スキルシート）</label>
+                            <textarea id="eng-careerSummary" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" maxlength="4000" th:placeholder="#{skillSheet.careerSummary.placeholder}"></textarea>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small" th:text="#{skillSheet.selfPr}">自己PR（スキルシート）</label>
+                            <textarea id="eng-selfPr" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" maxlength="4000" th:placeholder="#{skillSheet.selfPr.placeholder}"></textarea>
+                        </div>
                     </form>
                 </div>
                 <div class="modal-footer border-dark bg-dark">
@@ -301,6 +309,8 @@
             document.getElementById('eng-id').value = '';
             document.getElementById('eng-version').value = '';
             document.getElementById('eng-resumeSummary').value = '';
+            document.getElementById('eng-careerSummary').value = '';
+            document.getElementById('eng-selfPr').value = '';
             // 最寄り駅まわりの派生表示・hidden値もリセットする
             document.getElementById('eng-prefecture').value = '';
             document.getElementById('eng-railwayCompany').value = '';

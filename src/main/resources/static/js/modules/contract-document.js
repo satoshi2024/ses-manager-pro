@@ -61,6 +61,7 @@ function loadTemplates() {
                     <td>${t.id}</td>
                     <td>${SES.escapeHtml(t.name)}</td>
                     <td>${SES.escapeHtml(SES.i18n.e('contractType', t.contractType))}</td>
+                    <td>${SES.escapeHtml(templateAudienceLabel(t.audience))}</td>
                     <td>${SES.escapeHtml(String(t.version))}</td>
                 </tr>`;
             });
@@ -313,10 +314,55 @@ async function downloadArtifact(id, kind) {
     }
 }
 
+function templateAudienceLabel(audience) {
+    // 既存行の audience 未設定は顧客向け扱い（サーバ側の正規化と同じ）。
+    return audience === 'BP'
+        ? SES.i18n.t('contractTemplate.audienceBp')
+        : SES.i18n.t('contractTemplate.audienceCustomer');
+}
+
+/** 種別で使える差し込み項目一覧をサーバから取得して表示する（#829）。 */
+function loadTemplateFields() {
+    const audience = $('#newTplAudience').val() || 'CUSTOMER';
+    $.get('/api/contract-documents/templates/fields', { audience: audience }, function(res) {
+        if (res.code !== 200) {
+            return;
+        }
+        let html = '';
+        let currentCategory = '';
+        (res.data || []).forEach(f => {
+            if (f.category !== currentCategory) {
+                currentCategory = f.category;
+                html += `<span class="badge bg-secondary align-self-center">${SES.escapeHtml(f.categoryLabel)}</span>`;
+            }
+            html += `<button type="button" class="btn btn-sm btn-outline-secondary" data-placeholder="${SES.escapeHtml(f.placeholder)}" title="${SES.escapeHtml(f.placeholder)}">${SES.escapeHtml(f.label)}</button>`;
+        });
+        $('#templateFieldList').html(html);
+        $('#templateFieldList button').on('click', function() {
+            insertTemplatePlaceholder($(this).data('placeholder'));
+        });
+    });
+}
+
+/** 差し込み項目を本文のカーソル位置へ挿入する。 */
+function insertTemplatePlaceholder(placeholder) {
+    const textarea = document.getElementById('newTplHtml');
+    if (!textarea || !placeholder) {
+        return;
+    }
+    const start = textarea.selectionStart || 0;
+    const end = textarea.selectionEnd || 0;
+    textarea.value = textarea.value.substring(0, start) + placeholder + textarea.value.substring(end);
+    textarea.focus();
+    textarea.selectionStart = textarea.selectionEnd = start + placeholder.length;
+}
+
 function resetCreateTemplateForm() {
     $('#newTplName').val('');
     $('#newTplType').val('');
     $('#newTplHtml').val('');
+    $('#newTplAudience').val('CUSTOMER');
+    $('#newTplPaperSize').val('A4');
     $('#createTemplateFormArea').hide();
 }
 
@@ -330,6 +376,7 @@ function showCreateTemplateForm() {
     // 前回の入力を残さない（#418）
     resetCreateTemplateForm();
     $('#createTemplateFormArea').show();
+    loadTemplateFields();
 }
 function hideCreateTemplateForm() {
     // キャンセル・登録成功時も入力値を残さない
@@ -340,7 +387,9 @@ function createTemplate() {
     const data = {
         name: $('#newTplName').val(),
         contractType: $('#newTplType').val(),
-        htmlContent: $('#newTplHtml').val()
+        htmlContent: $('#newTplHtml').val(),
+        audience: $('#newTplAudience').val(),
+        paperSize: $('#newTplPaperSize').val()
     };
 
     if (!data.name.trim() || !data.contractType.trim() || !data.htmlContent.trim()) {

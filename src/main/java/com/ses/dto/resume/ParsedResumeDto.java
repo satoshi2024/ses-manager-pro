@@ -106,6 +106,14 @@ public class ParsedResumeDto {
         private String description;
         /** チーム人数 */
         private Integer teamSize;
+        /** 担当工程（正規コードのカンマ区切り。読めなければ null。#830） */
+        private String phases;
+        /** 環境 OS（読めなければ null） */
+        private String os;
+        /** 環境 DB（読めなければ null） */
+        private String db;
+        /** 環境 フレームワーク（読めなければ null） */
+        private String framework;
 
         /** 項目ごとの読み取りの確かさ（推定・補正した値と、読めずに空にした値）。確認画面で項目の横に出す。 */
         private List<FieldNote> notes;

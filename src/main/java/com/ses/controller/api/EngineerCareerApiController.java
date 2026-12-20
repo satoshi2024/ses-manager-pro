@@ -38,6 +38,7 @@ public class EngineerCareerApiController {
     public ApiResult<Boolean> save(@PathVariable Long engineerId, @Valid @RequestBody EngineerCareer career) {
         dataScopeService.assertAllowedEngineer(engineerId);
         validatePeriod(career);
+        normalizePhases(career);
         com.ses.common.util.EntityProtectUtil.protectForCreate(career);
         career.setEngineerId(engineerId);
         return ApiResult.success(engineerCareerService.save(career));
@@ -49,6 +50,7 @@ public class EngineerCareerApiController {
         // 更新対象が本当にこの要員に属する経歴かを確認する（他要員のIDを指定した書き換えを防止）
         findOwnedOrThrow(engineerId, id);
         validatePeriod(career);
+        normalizePhases(career);
         career.setId(id);
         career.setEngineerId(engineerId);
         boolean success = engineerCareerService.updateById(career);
@@ -77,6 +79,17 @@ public class EngineerCareerApiController {
             throw BusinessException.of(404, "error.engineerCareer.notFound");
         }
         return career;
+    }
+
+    /**
+     * 担当工程を正規コードのカンマ区切りへ寄せる（日本語表記・範囲表記も受ける。#830）。
+     * 空文字は「工程なし」の明示として残す（null では既存値を消せないため）。
+     */
+    private void normalizePhases(EngineerCareer career) {
+        if (career.getPhases() != null) {
+            String normalized = com.ses.dto.skillsheet.CareerPhases.normalize(career.getPhases());
+            career.setPhases(normalized != null ? normalized : "");
+        }
     }
 
     private void validatePeriod(EngineerCareer career) {

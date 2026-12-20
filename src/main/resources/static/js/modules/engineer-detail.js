@@ -269,6 +269,9 @@ function renderSkills(skills) {
 }
 
 let skillOptionsHtml = '';
+// スキルタグマスタ（id -> {skillName, category}）。カテゴリは技術サマリの分類に使う（#830）
+let skillTagById = {};
+const SKILL_CATEGORIES = ['言語', 'FW', 'DB', 'OS', 'クラウド', 'ツール', 'その他'];
 function fetchSkillOptions(callback) {
     if (skillOptionsHtml) {
         if (callback) callback();
@@ -280,7 +283,9 @@ function fetchSkillOptions(callback) {
         success: function(res) {
             if (res.code === 200 && res.data) {
                 const groups = {};
+                skillTagById = {};
                 res.data.forEach(s => {
+                    skillTagById[s.id] = s;
                     if (!groups[s.category]) groups[s.category] = [];
                     groups[s.category].push(s);
                 });
@@ -335,6 +340,17 @@ function addSkillRow(skill = null) {
     // Skill Select
     const select = $(`<select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark skill-id-select">`).html(skillOptionsHtml);
     if (skill && skill.skillId) select.val(skill.skillId);
+
+    // カテゴリ（スキルタグマスタの分類。変更するとマスタ側を更新する）
+    const categorySelect = $(`<select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark skill-category-select">`)
+        .html(SKILL_CATEGORIES.map(c => `<option value="${c}">${SES.escapeHtml(SES.i18n.t('skill.category.' + ({'言語':'language','FW':'framework','DB':'database','クラウド':'cloud','OS':'os','ツール':'tool','その他':'other'}[c] || 'other')) || c)}</option>`).join(''));
+    const initialCategory = (skill && skill.category)
+        || (skill && skill.skillId && skillTagById[skill.skillId] ? skillTagById[skill.skillId].category : null);
+    if (initialCategory) categorySelect.val(initialCategory);
+    select.on('change', function() {
+        const tag = skillTagById[$(this).val()];
+        if (tag && tag.category) categorySelect.val(tag.category);
+    });
     
     // Proficiency Select
     const profSelect = $(`
@@ -357,6 +373,7 @@ function addSkillRow(skill = null) {
     });
     
     tr.append($('<td>').append(select));
+    tr.append($('<td>').append(categorySelect));
     tr.append($('<td>').append(profSelect));
     tr.append($('<td>').append(expInput));
     tr.append($('<td class="text-center">').append(delBtn));
@@ -365,6 +382,33 @@ function addSkillRow(skill = null) {
 }
 
 function saveSkills() {
+    // カテゴリが変わったスキルタグは先にマスタを更新する（技術サマリの分類。#830）。
+    // 権限が無い場合はここで止め、スキル保存へ進まない。
+    const categoryUpdates = [];
+    $('#skill-edit-tbody tr').each(function() {
+        const skillId = $(this).find('.skill-id-select').val();
+        const category = $(this).find('.skill-category-select').val();
+        const tag = skillId ? skillTagById[skillId] : null;
+        if (tag && category && tag.category !== category) {
+            categoryUpdates.push($.ajax({
+                url: '/api/skill-tags/' + skillId,
+                method: 'PUT',
+                contentType: 'application/json',
+                data: JSON.stringify({ skillName: tag.skillName, category: category })
+            }).then(function() { tag.category = category; skillOptionsHtml = ''; }));
+        }
+    });
+    if (categoryUpdates.length > 0) {
+        $.when.apply($, categoryUpdates).done(function() { saveSkillsRows(); })
+            .fail(function(err) {
+                Toast.error((err && err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.saveFailed'));
+            });
+        return;
+    }
+    saveSkillsRows();
+}
+
+function saveSkillsRows() {
     const skills = [];
     $('#skill-edit-tbody tr').each(function() {
         const skillId = $(this).find('.skill-id-select').val();
@@ -481,6 +525,11 @@ function editCareer(id) {
                 $('#car-teamSize').val(car.teamSize || '');
                 $('#car-techStack').val(car.techStack || '');
                 $('#car-description').val(car.description || '');
+                const phases = (car.phases || '').split(',');
+                $('.car-phase').each(function() { $(this).prop('checked', phases.includes($(this).val())); });
+                $('#car-os').val(car.os || '');
+                $('#car-db').val(car.db || '');
+                $('#car-framework').val(car.framework || '');
                 
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('careerModal')).show();
             }
@@ -499,7 +548,12 @@ function saveCareer() {
         role: $('#car-role').val() || null,
         teamSize: $('#car-teamSize').val() ? parseInt($('#car-teamSize').val()) : null,
         techStack: $('#car-techStack').val() || null,
-        description: $('#car-description').val() || null
+        description: $('#car-description').val() || null,
+        // 工程なしへ変更できるよう、未選択でも空文字で送る（nullでは既存値を消せない）
+        phases: $('.car-phase:checked').map(function() { return $(this).val(); }).get().join(','),
+        os: $('#car-os').val() || '',
+        db: $('#car-db').val() || '',
+        framework: $('#car-framework').val() || ''
     };
     
     if (id) {

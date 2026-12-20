@@ -106,6 +106,8 @@ class ResumeGridParserTest {
         assertThat(first.getPeriodTo()).isNull();
         assertThat(first.getProjectName()).isEqualTo("証券会社向け取引システム更改");
         assertThat(first.getDescription()).startsWith("【担当工程】要件定義、基本設計");
+        // 工程列は構造化コードでも持つ（#830）
+        assertThat(first.getPhases()).isEqualTo("REQUIREMENT,BASIC_DESIGN");
         assertThat(first.getTechStack()).isEqualTo("Java, Spring Boot, Oracle");
         assertThat(first.getRole()).isEqualTo("PL");
         assertThat(first.getTeamSize()).isEqualTo(8);
@@ -115,6 +117,7 @@ class ResumeGridParserTest {
         assertThat(second.getPeriodTo()).isEqualTo(LocalDate.of(2021, 3, 31));
         assertThat(second.getProjectName()).isEqualTo("物流管理システム");
         assertThat(second.getDescription()).startsWith("【担当工程】製造、テスト");
+        assertThat(second.getPhases()).isEqualTo("DEVELOPMENT,TEST");
         assertThat(second.getTechStack()).isEqualTo("Java, VUE, MySQL");
         assertThat(second.getTeamSize()).isEqualTo(5);
     }
@@ -173,6 +176,9 @@ class ResumeGridParserTest {
         assertThat(careers.get(0).getProjectName()).isEqualTo("通販サイト構築");
         assertThat(careers.get(0).getTechStack()).isEqualTo("Java, Spring Boot, AWS");
         assertThat(careers.get(0).getDescription()).startsWith("【担当工程】詳細設計~テスト");
+        // 範囲表記は間の工程も含める
+        assertThat(careers.get(0).getPhases()).isEqualTo("DETAIL_DESIGN,DEVELOPMENT,TEST");
+        assertThat(careers.get(1).getPhases()).isEqualTo("OPERATION");
         assertThat(careers.get(1).getPeriodFrom()).isEqualTo(LocalDate.of(2024, 7, 1));
         assertThat(careers.get(1).getPeriodTo()).isNull();
         // IT 以外の経歴も残し、確認画面で判断できるよう注意を出す

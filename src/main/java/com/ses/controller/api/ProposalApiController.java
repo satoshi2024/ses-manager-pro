@@ -52,6 +52,10 @@ public class ProposalApiController {
         private boolean anonymize;
         private String template;
         private String format; // "PDF" or "EXCEL"
+        // 年齢・性別・最寄駅は出力時に選択された場合だけ出す（既定は出さない。#830）
+        private boolean includeAge;
+        private boolean includeGender;
+        private boolean includeNearestStation;
     }
 
     /**
@@ -185,8 +189,15 @@ public class ProposalApiController {
         }
         assertEngineerVisible(proposal.getEngineerId());
 
-        String storedName = proposalService.exportAndSaveSkillSheet(
-                id, req.isAnonymize(), req.getTemplate(), req.getFormat());
+        com.ses.dto.skillsheet.SkillSheetOptions options = new com.ses.dto.skillsheet.SkillSheetOptions();
+        options.setAnonymize(req.isAnonymize());
+        if (req.getTemplate() != null) {
+            options.setTemplate(req.getTemplate());
+        }
+        options.setIncludeAge(req.isIncludeAge());
+        options.setIncludeGender(req.isIncludeGender());
+        options.setIncludeNearestStation(req.isIncludeNearestStation());
+        String storedName = proposalService.exportAndSaveSkillSheet(id, options, req.getFormat());
         return ApiResult.success(storedName);
     }
 

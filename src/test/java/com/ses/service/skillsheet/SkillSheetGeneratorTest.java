@@ -37,6 +37,9 @@ class SkillSheetGeneratorTest {
     private EngineerCareerService engineerCareerService;
 
     @Mock
+    private com.ses.mapper.EngineerCertificationMapper engineerCertificationMapper;
+
+    @Mock
     private PdfFontUtils pdfFontUtils;
 
     @Mock
@@ -62,6 +65,9 @@ class SkillSheetGeneratorTest {
         org.springframework.test.util.ReflectionTestUtils.setField(skillSheetGenerator, "objectMapper", new com.fasterxml.jackson.databind.ObjectMapper());
         org.mockito.Mockito.lenient().when(systemConfigService.getString(org.mockito.ArgumentMatchers.eq("skillsheet.templates"), org.mockito.ArgumentMatchers.anyString()))
                  .thenReturn("[{\"id\":\"STANDARD\",\"name\":\"自社標準\"},{\"id\":\"SIMPLE\",\"name\":\"簡易\"},{\"id\":\"CLIENT_A\",\"name\":\"客先A\"}]");
+        org.mockito.Mockito.lenient().when(engineerCertificationMapper.selectValidForSkillSheet(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.any())).thenReturn(Collections.emptyList());
     }
 
     @Test
@@ -126,6 +132,7 @@ class SkillSheetGeneratorTest {
         // Arrange
         EngineerSkillDetailDto skill = new EngineerSkillDetailDto();
         skill.setSkillName("Spring Boot");
+        skill.setCategory("FW");
         skill.setProficiency("中級");
         skill.setExperienceYears(2);
 
@@ -149,14 +156,13 @@ class SkillSheetGeneratorTest {
             org.apache.poi.ss.usermodel.Sheet sheet = wb.getSheet("スキルシート");
             assertThat(sheet).isNotNull();
             
-            // 行数等の検証 (氏名行, タイトル行, などを経てスキル一覧行を探す)
+            // 技術サマリはカテゴリ行（FW | Spring Boot（2年・中級））で出る
             boolean foundSkill = false;
             for (org.apache.poi.ss.usermodel.Row row : sheet) {
                 org.apache.poi.ss.usermodel.Cell cell = row.getCell(0);
-                if (cell != null && "Spring Boot".equals(cell.getStringCellValue())) {
+                if (cell != null && "FW".equals(cell.getStringCellValue())) {
                     foundSkill = true;
-                    assertThat(row.getCell(1).getStringCellValue()).isEqualTo("中級");
-                    assertThat(row.getCell(2).getStringCellValue()).isEqualTo("2年");
+                    assertThat(row.getCell(1).getStringCellValue()).isEqualTo("Spring Boot（2年・中級）");
                     break;
                 }
             }
@@ -255,7 +261,9 @@ class SkillSheetGeneratorTest {
             }
             assertThat(headerRowIndex).isGreaterThan(0);
             org.apache.poi.ss.usermodel.Row headerRow = sheet.getRow(headerRowIndex);
-            assertThat(headerRow.getLastCellNum()).isEqualTo((short) 6); // 6 columns
+            // No/期間/業務内容/工程6列/役割・規模/OS/DB/FW/技術 = 14列
+            assertThat(headerRow.getLastCellNum()).isEqualTo((short) 14);
+            assertThat(headerRow.getCell(9).getStringCellValue()).isEqualTo("役割/規模");
         }
 
         try (java.io.ByteArrayInputStream bis = new java.io.ByteArrayInputStream(simpleBytes);
@@ -271,7 +279,9 @@ class SkillSheetGeneratorTest {
             }
             assertThat(headerRowIndex).isGreaterThan(0);
             org.apache.poi.ss.usermodel.Row headerRow = sheet.getRow(headerRowIndex);
-            assertThat(headerRow.getLastCellNum()).isEqualTo((short) 5); // 5 columns
+            // 簡易様式も同じ14列で、規模だけを省く（見出しは「役割」）
+            assertThat(headerRow.getLastCellNum()).isEqualTo((short) 14);
+            assertThat(headerRow.getCell(9).getStringCellValue()).isEqualTo("役割");
         }
     }
 
@@ -293,7 +303,7 @@ class SkillSheetGeneratorTest {
             assertThat(basicHeaderRow.getLastCellNum()).isEqualTo((short) 4);
             assertThat(basicHeaderRow.getCell(3).getStringCellValue()).isEqualTo("備考");
 
-            // 職務経歴: 自社標準と同じく「チーム規模」を含む(6列)
+            // 職務経歴: 自社標準と同じ横表(14列)
             int headerRowIndex = -1;
             for (int i = 0; i <= sheet.getLastRowNum(); i++) {
                 org.apache.poi.ss.usermodel.Row row = sheet.getRow(i);
@@ -303,7 +313,7 @@ class SkillSheetGeneratorTest {
                 }
             }
             assertThat(headerRowIndex).isGreaterThan(0);
-            assertThat(sheet.getRow(headerRowIndex).getLastCellNum()).isEqualTo((short) 6);
+            assertThat(sheet.getRow(headerRowIndex).getLastCellNum()).isEqualTo((short) 14);
         }
     }
 
@@ -325,11 +335,12 @@ class SkillSheetGeneratorTest {
              org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(bis)) {
             org.apache.poi.ss.usermodel.Row header = wb.getSheet("スキルシート").getRow(2);
 
-            // 氏名・稼働可能日・備考の3列（最寄駅は匿名化で出力しない）
-            assertThat(header.getLastCellNum()).isEqualTo((short) 3);
+            // 氏名・稼働可能日・所属・備考の4列（最寄駅は匿名化で出力しない）
+            assertThat(header.getLastCellNum()).isEqualTo((short) 4);
             assertThat(header.getCell(0).getStringCellValue()).isEqualTo("氏名");
             assertThat(header.getCell(1).getStringCellValue()).isEqualTo("稼働可能日");
-            assertThat(header.getCell(2).getStringCellValue()).isEqualTo("備考");
+            assertThat(header.getCell(2).getStringCellValue()).isEqualTo("所属");
+            assertThat(header.getCell(3).getStringCellValue()).isEqualTo("備考");
         }
     }
 
@@ -340,5 +351,146 @@ class SkillSheetGeneratorTest {
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> skillSheetGenerator.generateExcel(1L, options))
                 .isInstanceOf(com.ses.common.exception.BusinessException.class);
+    }
+
+    // ===== #830 受け入れ条件 =====
+
+    private void useRealFont() {
+        BaseFont font = new PdfFontUtils(new com.ses.config.PdfProperties()).resolveCjkFont();
+        when(pdfFontUtils.resolveCjkFont()).thenReturn(font);
+    }
+
+    private String pdfText(byte[] pdfBytes, int page) throws Exception {
+        try (com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdfBytes)) {
+            return new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(page);
+        }
+    }
+
+    private EngineerCareer career(int yearsAgo, String description) {
+        EngineerCareer career = new EngineerCareer();
+        career.setPeriodFrom(LocalDate.of(2026 - yearsAgo, 4, 1));
+        career.setPeriodTo(yearsAgo == 0 ? null : LocalDate.of(2027 - yearsAgo, 3, 31));
+        career.setProjectName("株式会社秘密顧客 基幹刷新" + yearsAgo);
+        career.setClientIndustry("金融");
+        career.setRole("PL");
+        career.setDescription(description);
+        career.setTechStack("Java, Spring Boot");
+        career.setTeamSize(10);
+        career.setPhases("BASIC_DESIGN,DETAIL_DESIGN,DEVELOPMENT,TEST");
+        career.setOs("Linux");
+        career.setDb("Oracle");
+        career.setFramework("Spring Boot");
+        return career;
+    }
+
+    @Test
+    void testGeneratePdf_案件10件でA4横2ページ_2ページ目にも表ヘッダ_工程と資格が出る() throws Exception {
+        useRealFont();
+        mockEngineer.setEmploymentType("正社員");
+        mockEngineer.setCareerSummary("Javaを中心に基幹システム開発へ従事。直近はPLとして基本設計から試験まで担当し、"
+                + "顧客折衝と後進育成も担っている。要件定義の経験もあり、上流から下流まで一貫して対応できる。");
+        mockEngineer.setSelfPr("顧客折衝と後進育成が得意です。");
+        EngineerSkillDetailDto java = new EngineerSkillDetailDto();
+        java.setSkillName("Java");
+        java.setCategory("言語");
+        java.setProficiency("上級");
+        java.setExperienceYears(8);
+        when(engineerSkillService.listDetail(1L)).thenReturn(List.of(java));
+        String description = "基幹システム刷新において顧客管理機能の基本設計・詳細設計・製造・試験を担当。"
+                + "既存バッチの移行方式を検討し、性能試験の計画策定と結果分析、障害対応の一次切り分けまで行った。";
+        java.util.List<EngineerCareer> careers = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            careers.add(career(i, description));
+        }
+        when(engineerCareerService.list(org.mockito.ArgumentMatchers.<Wrapper<EngineerCareer>>any()))
+                .thenReturn(careers);
+        when(engineerCertificationMapper.selectValidForSkillSheet(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of(
+                        new com.ses.dto.skillsheet.SkillSheetCertificationDto(
+                                "基本情報技術者", LocalDate.of(2015, 4, 1)),
+                        new com.ses.dto.skillsheet.SkillSheetCertificationDto(
+                                "AWS SAA", LocalDate.of(2023, 6, 1))));
+
+        byte[] pdfBytes = skillSheetGenerator.generatePdf(1L, new SkillSheetOptions());
+
+        try (com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdfBytes)) {
+            assertThat(reader.getNumberOfPages()).isEqualTo(2);
+            // A4横
+            assertThat(reader.getPageSizeWithRotation(1).getWidth())
+                    .isGreaterThan(reader.getPageSizeWithRotation(1).getHeight());
+        }
+        String page1 = pdfText(pdfBytes, 1);
+        String page2 = pdfText(pdfBytes, 2);
+        assertThat(page1).contains("職務要約").contains("技術サマリ").contains("Java（8年・上級）")
+                .contains("保有資格").contains("基本情報技術者（2015/04）").contains("AWS SAA（2023/06）")
+                .contains("当社正社員").contains("●").contains("Linux").contains("Oracle");
+        // 2ページ目にも職務経歴表のヘッダが繰り返される
+        assertThat(page2).contains("業務内容").contains("要件").contains("基本").contains("詳細")
+                .contains("製造").contains("試験").contains("運用").contains("自己PR");
+    }
+
+    @Test
+    void testGeneratePdfExcel_匿名化で氏名と顧客名が出ない() throws Exception {
+        useRealFont();
+        mockEngineer.setEmploymentType("BP");
+        mockEngineer.setCareerSummary("テスト 太郎は基幹刷新を担当");
+        when(engineerSkillService.listDetail(1L)).thenReturn(Collections.emptyList());
+        when(engineerCareerService.list(org.mockito.ArgumentMatchers.<Wrapper<EngineerCareer>>any()))
+                .thenReturn(List.of(career(0, "テスト太郎が詳細設計を担当")));
+
+        SkillSheetOptions options = new SkillSheetOptions();
+        options.setAnonymize(true);
+        options.setIncludeNearestStation(true);
+
+        String pdf = pdfText(skillSheetGenerator.generatePdf(1L, options), 1);
+        assertThat(pdf).doesNotContain("テスト 太郎").doesNotContain("テスト太郎")
+                .doesNotContain("秘密顧客").doesNotContain("品川");
+        assertThat(pdf).contains("T.T").contains("大手金融業").contains("協力会社");
+
+        byte[] excelBytes = skillSheetGenerator.generateExcel(1L, options);
+        try (java.io.ByteArrayInputStream bis = new java.io.ByteArrayInputStream(excelBytes);
+             org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(bis)) {
+            StringBuilder all = new StringBuilder();
+            boolean foundPhaseMark = false;
+            for (org.apache.poi.ss.usermodel.Row row : wb.getSheet("スキルシート")) {
+                for (org.apache.poi.ss.usermodel.Cell cell : row) {
+                    if (cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING) {
+                        all.append(cell.getStringCellValue()).append('\n');
+                        if ("●".equals(cell.getStringCellValue())) {
+                            foundPhaseMark = true;
+                        }
+                    }
+                }
+            }
+            assertThat(all.toString()).doesNotContain("テスト 太郎").doesNotContain("テスト太郎")
+                    .doesNotContain("秘密顧客").doesNotContain("品川");
+            assertThat(all.toString()).contains("T.T").contains("大手金融業").contains("協力会社")
+                    .contains("Linux").contains("Oracle").contains("Spring Boot");
+            assertThat(foundPhaseMark).isTrue();
+        }
+    }
+
+    @Test
+    void testGeneratePdf_年齢性別最寄駅は既定で出ず選択時だけ出る() throws Exception {
+        useRealFont();
+        mockEngineer.setGender("男性");
+        mockEngineer.setBirthDate(LocalDate.now().minusYears(32));
+        when(engineerSkillService.listDetail(1L)).thenReturn(Collections.emptyList());
+        when(engineerCareerService.list(org.mockito.ArgumentMatchers.<Wrapper<EngineerCareer>>any()))
+                .thenReturn(Collections.emptyList());
+
+        String defaults = pdfText(skillSheetGenerator.generatePdf(1L, new SkillSheetOptions()), 1);
+        assertThat(defaults).doesNotContain("年齢").doesNotContain("性別").doesNotContain("最寄駅")
+                .doesNotContain("32歳").doesNotContain("男性").doesNotContain("品川");
+
+        SkillSheetOptions options = new SkillSheetOptions();
+        options.setIncludeAge(true);
+        options.setIncludeGender(true);
+        options.setIncludeNearestStation(true);
+        String optedIn = pdfText(skillSheetGenerator.generatePdf(1L, options), 1);
+        assertThat(optedIn).contains("年齢").contains("32歳").contains("性別").contains("男性")
+                .contains("最寄駅").contains("品川");
     }
 }

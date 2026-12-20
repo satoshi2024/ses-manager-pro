@@ -1,5 +1,7 @@
 function openSkillSheetModal() {
     $('#skillsheet-anonymize').prop('checked', false);
+    // 年齢・性別・最寄駅は既定で出さない（出力時に選択した場合だけ出す。#830）
+    $('#skillsheet-includeAge, #skillsheet-includeGender, #skillsheet-includeNearestStation').prop('checked', false);
     
     const $template = $('#skillsheet-template');
     $template.html('<option value="">' + (SES.i18n.t('js.common.loading') || 'Loading...') + '</option>');
@@ -22,7 +24,11 @@ function exportSkillSheetDirect() {
     const formatRaw = $('#skillsheet-format').val().toLowerCase();
     const format = formatRaw === 'excel' ? 'xlsx' : formatRaw;
     
-    const url = `/api/engineers/${currentEngineerId}/skill-sheet.${format}?anonymize=${anonymize}&template=${template}`;
+    const includeAge = $('#skillsheet-includeAge').is(':checked');
+    const includeGender = $('#skillsheet-includeGender').is(':checked');
+    const includeNearestStation = $('#skillsheet-includeNearestStation').is(':checked');
+    const url = `/api/engineers/${currentEngineerId}/skill-sheet.${format}?anonymize=${anonymize}&template=${template}`
+        + `&includeAge=${includeAge}&includeGender=${includeGender}&includeNearestStation=${includeNearestStation}`;
     
     bootstrap.Modal.getInstance(document.getElementById('skillSheetModal')).hide();
     

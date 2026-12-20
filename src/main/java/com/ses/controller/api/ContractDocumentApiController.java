@@ -94,15 +94,63 @@ public class ContractDocumentApiController {
                 || html.matches("(?is).*javascript\\s*:.*")) {
             throw BusinessException.of("error.contract.document.templateHtmlNotAllowed");
         }
+        // 種別（顧客向け/BP向け）で使える金額項目を分ける（#829）。
+        // 顧客向けで支払単価、BP向けで売単価を使うと保存時にエラー。
+        String audience = com.ses.common.contract.ContractTemplateFields
+                .normalizeAudience(template.getAudience());
+        if (audience == null) {
+            throw BusinessException.of("error.contractTemplate.audienceInvalid");
+        }
+        String paperSize = com.ses.common.contract.ContractTemplateFields
+                .normalizePaperSize(template.getPaperSize());
+        if (paperSize == null) {
+            throw BusinessException.of("error.contractTemplate.paperSizeInvalid");
+        }
+        List<String> unknown = com.ses.common.contract.ContractTemplateFields.unknownDoubleBraceKeys(html);
+        if (!unknown.isEmpty()) {
+            throw BusinessException.of("error.contractTemplate.unknownField", String.join(",", unknown));
+        }
+        List<String> forbidden = com.ses.common.contract.ContractTemplateFields.forbiddenKeys(audience, html);
+        if (!forbidden.isEmpty()) {
+            throw BusinessException.of("error.contractTemplate.fieldNotAllowedForAudience",
+                    String.join(",", forbidden));
+        }
         // id・version・activeFlag等の内部状態をリクエストから受け付けない（新規は常にversion=1・有効）。
+        // allowedFieldsJson は本文からサーバが算出し、リクエスト値は受け付けない。
         ContractTemplate created = new ContractTemplate();
         created.setName(name);
         created.setContractType(contractType);
         created.setHtmlContent(html);
         created.setVersion(1);
         created.setActiveFlag(1);
+        created.setAudience(audience);
+        created.setPaperSize(paperSize);
+        created.setAllowedFieldsJson(
+                com.ses.common.contract.ContractTemplateFields.allowedFieldsJson(html));
         templates.insert(created);
         return ApiResult.success(created);
+    }
+
+    /** テンプレート編集画面の差し込み項目一覧（種別で使える項目だけ。#829）。 */
+    @GetMapping("/templates/fields")
+    @PreAuthorize("hasAnyRole('管理者','営業','HR','マネージャー')")
+    public ApiResult<List<com.ses.dto.contractdocument.ContractTemplateFieldDto>> templateFields(
+            @RequestParam(required = false) String audience) {
+        String normalized = com.ses.common.contract.ContractTemplateFields.normalizeAudience(audience);
+        if (normalized == null) {
+            throw BusinessException.of("error.contractTemplate.audienceInvalid");
+        }
+        List<com.ses.dto.contractdocument.ContractTemplateFieldDto> fields =
+                com.ses.common.contract.ContractTemplateFields.allowedFor(normalized).stream()
+                        .map(field -> new com.ses.dto.contractdocument.ContractTemplateFieldDto(
+                                field.key(),
+                                com.ses.common.util.MessageUtils.getMessage(field.labelKey()),
+                                field.category(),
+                                com.ses.common.util.MessageUtils.getMessage(
+                                        "contractTemplate.category." + field.category()),
+                                "{{" + field.key() + "}}"))
+                        .toList();
+        return ApiResult.success(fields);
     }
 
     /** detail DTOへ親契約の契約番号と宛先会社（顧客名）を解決して付与する。 */

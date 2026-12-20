@@ -1,8 +1,6 @@
 package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
-import com.lowagie.text.*;
-import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.TemplateRenderer;
 import com.ses.entity.*;
@@ -51,6 +49,40 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
         this.backupWriteGate = backupWriteGate;
     }
 
+    // 差し込み項目の解決先（#829）。既存の生成経路を壊さないよう任意注入にし、
+    // 無い context（単体テスト等）では該当項目を未入力として扱う。
+    private com.ses.mapper.CustomerMapper customerMapper;
+    private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+    private com.ses.mapper.EngineerMapper engineerMapper;
+    private com.ses.service.EngineerBpAffiliationService engineerBpAffiliationService;
+    private com.ses.service.IssuerProfileService issuerProfileService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCustomerMapper(com.ses.mapper.CustomerMapper customerMapper) {
+        this.customerMapper = customerMapper;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setBpCompanyMapper(com.ses.mapper.BpCompanyMapper bpCompanyMapper) {
+        this.bpCompanyMapper = bpCompanyMapper;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEngineerMapper(com.ses.mapper.EngineerMapper engineerMapper) {
+        this.engineerMapper = engineerMapper;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEngineerBpAffiliationService(
+            com.ses.service.EngineerBpAffiliationService engineerBpAffiliationService) {
+        this.engineerBpAffiliationService = engineerBpAffiliationService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setIssuerProfileService(com.ses.service.IssuerProfileService issuerProfileService) {
+        this.issuerProfileService = issuerProfileService;
+    }
+
     /** upload root の下の file を変える前に呼ぶ（静止中に permit が無ければ BackupWriteQuiescedException）。 */
     private void assertUploadsWritable(String operation) {
         com.ses.backup.quiesce.BackupWriteGate gate = backupWriteGate;
@@ -85,12 +117,40 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
             throw BusinessException.of("error.contract.notFound");
         }
         
+        // 差し込み項目は種別で分ける（#829）。顧客向けで支払単価、BP向けで売単価を
+        // 使うテンプレートは、保存時検証をすり抜けた既存行でも生成時に拒否する。
+        String audience = com.ses.common.contract.ContractTemplateFields.normalizeAudience(t.getAudience());
+        if (audience == null) {
+            throw BusinessException.of("error.contractTemplate.audienceInvalid");
+        }
+        List<String> forbidden = com.ses.common.contract.ContractTemplateFields
+                .forbiddenKeys(audience, t.getHtmlContent());
+        if (!forbidden.isEmpty()) {
+            throw BusinessException.of("error.contractTemplate.fieldNotAllowedForAudience",
+                    String.join(",", forbidden));
+        }
+        List<String> unknown = com.ses.common.contract.ContractTemplateFields
+                .unknownDoubleBraceKeys(t.getHtmlContent());
+        if (!unknown.isEmpty()) {
+            throw BusinessException.of("error.contractTemplate.unknownField", String.join(",", unknown));
+        }
+
+        ResolvedTemplateValues resolved = resolveTemplateValues(c, audience, tenantId);
+        // 未入力の項目を差し込むテンプレートは、PDFを作る前に項目名を列挙して止める。
+        List<String> missing = com.ses.common.contract.ContractTemplateFields.usedKeys(t.getHtmlContent())
+                .stream()
+                .filter(key -> {
+                    String value = resolved.values().get(key);
+                    return value == null || value.isBlank();
+                })
+                .toList();
+        if (!missing.isEmpty()) {
+            throw BusinessException.of("error.contractTemplate.missingFields", String.join(",", missing));
+        }
+
         Map<String, String> p = new HashMap<>();
-        p.put("contractNo", Objects.toString(c.getContractNo(), ""));
-        p.put("contractType", Objects.toString(c.getContractType(), ""));
-        p.put("startDate", Objects.toString(c.getStartDate(), ""));
-        p.put("endDate", Objects.toString(c.getEndDate(), ""));
-        
+        resolved.values().forEach((key, value) -> p.put(key, escapeHtml(value)));
+
         String html = sanitize(TemplateRenderer.render(t.getHtmlContent(), p));
         
         ContractDocument d = new ContractDocument();
@@ -108,17 +168,17 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
             Files.createDirectories(dir);
             Path pdf = dir.resolve("document-" + System.currentTimeMillis() + ".pdf");
             
-            com.lowagie.text.Document doc = new com.lowagie.text.Document();
-            PdfWriter.getInstance(doc, Files.newOutputStream(pdf));
-            doc.open();
-            
+            // 許可タグ（見出し・表・箇条書き・改ページ等）を保ったままPDF化し、
+            // フッタ（契約番号・n/全体）と末尾の甲乙署名欄を付ける（#829）。
+            // 生成時点は下書きのため電子署名表示は付けない（締結済みPDFはCloudSign artifact）。
             com.lowagie.text.pdf.BaseFont baseFont = pdfFontUtils.resolveCjkFont();
-            Font font = new Font(baseFont, 10, Font.NORMAL);
-            String plainText = html.replaceAll("(?i)<br\\s*/?>", "\n")
-                                   .replaceAll("(?i)</p>", "\n\n")
-                                   .replaceAll("<[^>]*>", "");
-            doc.add(new Paragraph(plainText, font));
-            doc.close();
+            ContractTemplatePdfRenderer renderer = new ContractTemplatePdfRenderer(
+                    baseFont, c.getContractNo(), signatureLabels());
+            ContractTemplatePdfRenderer.Signature signature = new ContractTemplatePdfRenderer.Signature(
+                    resolved.partyA(), resolved.partyB(), false, null);
+            try (java.io.OutputStream out = Files.newOutputStream(pdf)) {
+                renderer.renderTo(html, t.getPaperSize(), t.getName(), signature, out);
+            }
             
             d.setPdfPath(pdf.toString());
             d.setPdfSha256(hex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(pdf))));
@@ -133,6 +193,202 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
             registerToDocumentLedger(d, c, tenantId);
         }
         return d;
+    }
+
+    /** 差し込み値と署名欄の当事者（甲乙は種別で入れ替わる）。 */
+    private record ResolvedTemplateValues(Map<String, String> values,
+                                          ContractTemplatePdfRenderer.Party partyA,
+                                          ContractTemplatePdfRenderer.Party partyB) {
+    }
+
+    /**
+     * 差し込み項目の値を契約・顧客・BP・要員・発行法人プロフィールから解決する（#829）。
+     * 金額は種別で分離し、顧客向けには支払単価（原価）を値マップ自体へ入れない。
+     * 超過・控除単価は種別に応じた単価の上下割（円未満切捨て）。
+     */
+    private ResolvedTemplateValues resolveTemplateValues(Contract c, String audience, String tenantId) {
+        boolean customerAudience = com.ses.common.contract.ContractTemplateFields.AUDIENCE_CUSTOMER.equals(audience);
+        Customer customer = null;
+        if (customerMapper != null && c.getCustomerId() != null) {
+            customer = customerMapper.selectByIdForTenant(c.getCustomerId(), tenantId);
+        }
+        Engineer engineer = null;
+        if (engineerMapper != null && c.getEngineerId() != null) {
+            engineer = engineerMapper.selectByIdForTenant(c.getEngineerId(), tenantId);
+        }
+        BpCompany bp = resolveBpCompany(c, tenantId);
+        com.ses.dto.form.IssuerSnapshot issuer = issuerProfileService == null ? null
+                : issuerProfileService.resolve(c.getLegalEntityId(), "CONTRACT");
+
+        ContractTemplatePdfRenderer.Party issuerParty = issuer == null ? null
+                : new ContractTemplatePdfRenderer.Party(issuer.legalName(),
+                        joinLines(issuer.postalCode(), issuer.addressLine1(), issuer.addressLine2()),
+                        issuer.representativeTitle(), issuer.representativeName());
+        ContractTemplatePdfRenderer.Party customerParty = customer == null ? null
+                : new ContractTemplatePdfRenderer.Party(customer.getCompanyName(), customer.getAddress(),
+                        null, customer.getContactPerson());
+        ContractTemplatePdfRenderer.Party bpParty = bp == null ? null
+                : new ContractTemplatePdfRenderer.Party(bp.getLegalName(), bp.getAddress(),
+                        null, bp.getRepresentative());
+        // 甲: 顧客向け=顧客 / BP向け=当社、乙: 顧客向け=当社 / BP向け=BP
+        ContractTemplatePdfRenderer.Party partyA = customerAudience ? customerParty : issuerParty;
+        ContractTemplatePdfRenderer.Party partyB = customerAudience ? issuerParty : bpParty;
+        String partyARegistration = customerAudience ? null
+                : issuer == null ? null : issuer.registrationNumber();
+        String partyBRegistration = customerAudience
+                ? issuer == null ? null : issuer.registrationNumber()
+                : bp == null ? null : bp.getInvoiceRegistrationNumber();
+
+        Map<String, String> v = new HashMap<>();
+        v.put("contractNo", c.getContractNo());
+        v.put("contractType", c.getContractType());
+        v.put("contractDate", formatDate(c.getContractDate()));
+        v.put("startDate", formatDate(c.getStartDate()));
+        v.put("endDate", formatDate(c.getEndDate()));
+        v.put("workPeriod", c.getStartDate() == null || c.getEndDate() == null ? null
+                : formatDate(c.getStartDate()) + "〜" + formatDate(c.getEndDate()));
+        v.put("autoRenew", c.getAutoRenew() == null ? null
+                : Integer.valueOf(1).equals(c.getAutoRenew())
+                        ? com.ses.common.util.MessageUtils.getMessage("contractTemplate.value.autoRenewYes")
+                        : com.ses.common.util.MessageUtils.getMessage("contractTemplate.value.autoRenewNo"));
+        // 更新単位・基本契約名/締結日は main の契約・顧客に列が無い（基本契約列は
+        // 並行PR #825 の V233 で顧客へ追加予定）。項目定義と未入力検出は先に用意し、
+        // 値解決は列の統合後にここへ足す。使うテンプレートは未入力として止まる。
+        v.put("renewalUnit", null);
+        v.put("jobDescription", c.getJobDescription());
+        v.put("workLocation", c.getWorkLocation());
+        v.put("settlementRange", c.getSettlementHoursMin() == null || c.getSettlementHoursMax() == null ? null
+                : formatHours(c.getSettlementHoursMin()) + "〜" + formatHours(c.getSettlementHoursMax()));
+        v.put("settlementHoursMin", formatHours(c.getSettlementHoursMin()));
+        v.put("settlementHoursMax", formatHours(c.getSettlementHoursMax()));
+        // 精算単位の専用列は契約に無く、端数処理ルール欄の記載を精算単位として使う。
+        v.put("settlementUnit", c.getFractionRule());
+        java.math.BigDecimal unitPrice = customerAudience ? c.getSellingPrice() : c.getCostPrice();
+        v.put("overUnitPrice", formatMoney(divideFloor(unitPrice, c.getSettlementHoursMax())));
+        v.put("deductionUnitPrice", formatMoney(divideFloor(unitPrice, c.getSettlementHoursMin())));
+        v.put("paymentDueDate", formatDate(c.getPaymentDueDate()));
+        v.put("paymentMethod", c.getPaymentMethod());
+        v.put("inspectionDueDate", formatDate(c.getInspectionDueDate()));
+        if (customerAudience) {
+            v.put("sellingPrice", formatMoney(c.getSellingPrice()));
+        } else {
+            v.put("costPrice", formatMoney(c.getCostPrice()));
+        }
+        putParty(v, "partyA", partyA, partyARegistration);
+        putParty(v, "partyB", partyB, partyBRegistration);
+        v.put("engineerInitialName", engineer == null ? null : engineerInitialName(engineer));
+        v.put("engineerFullName", engineer == null ? null : engineer.getFullName());
+        v.put("issueDate", formatDate(java.time.LocalDate.now()));
+        v.put("basicContractName", null);
+        v.put("basicContractDate", null);
+        return new ResolvedTemplateValues(v, partyA, partyB);
+    }
+
+    private BpCompany resolveBpCompany(Contract c, String tenantId) {
+        if (bpCompanyMapper == null || engineerBpAffiliationService == null || c.getEngineerId() == null) {
+            return null;
+        }
+        java.time.LocalDate today = java.time.LocalDate.now();
+        java.time.LocalDate asOf = c.getStartDate() != null && c.getStartDate().isAfter(today)
+                ? c.getStartDate() : today;
+        EngineerBpAffiliation affiliation =
+                engineerBpAffiliationService.getActiveAffiliationAsOf(c.getEngineerId(), asOf);
+        if (affiliation == null || affiliation.getBpCompanyId() == null) {
+            return null;
+        }
+        Long legacyTenantId = legacyBpTenantId(tenantId);
+        return legacyTenantId == null ? null
+                : bpCompanyMapper.selectByIdForTenant(affiliation.getBpCompanyId(), legacyTenantId);
+    }
+
+    /** BP会社のtenant_idは数値（legacy）。BpAvailabilityServiceImpl と同じ対応付け。 */
+    private static Long legacyBpTenantId(String tenantId) {
+        if ("default".equals(tenantId)) {
+            return 1L;
+        }
+        try {
+            return Long.valueOf(tenantId);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static void putParty(Map<String, String> v, String prefix,
+                                 ContractTemplatePdfRenderer.Party party, String registrationNumber) {
+        v.put(prefix + "Name", party == null ? null : party.name());
+        v.put(prefix + "Address", party == null ? null : party.address());
+        v.put(prefix + "RepresentativeTitle", party == null ? null : party.representativeTitle());
+        v.put(prefix + "RepresentativeName", party == null ? null : party.representativeName());
+        v.put(prefix + "RegistrationNumber", registrationNumber);
+    }
+
+    /** 要員名イニシャル（未設定時は氏名の先頭1文字。スキルシート表示と同じ規則）。 */
+    private static String engineerInitialName(Engineer engineer) {
+        if (engineer.getInitialName() != null && !engineer.getInitialName().isBlank()) {
+            return engineer.getInitialName();
+        }
+        String fullName = engineer.getFullName();
+        return fullName == null || fullName.isBlank() ? null : fullName.substring(0, 1);
+    }
+
+    private ContractTemplatePdfRenderer.SignatureLabels signatureLabels() {
+        return new ContractTemplatePdfRenderer.SignatureLabels(
+                com.ses.common.util.MessageUtils.getMessage("contractTemplate.signature.heading"),
+                com.ses.common.util.MessageUtils.getMessage("contractTemplate.signature.partyA"),
+                com.ses.common.util.MessageUtils.getMessage("contractTemplate.signature.partyB"),
+                com.ses.common.util.MessageUtils.getMessage("contractTemplate.signature.line"),
+                com.ses.common.util.MessageUtils.getMessage("contractTemplate.signature.electronicSigned"),
+                com.ses.common.util.MessageUtils.getMessage("contractTemplate.signature.signedDate"));
+    }
+
+    private static String formatDate(java.time.LocalDate date) {
+        return date == null ? null
+                : date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy年M月d日"));
+    }
+
+    private static String formatMoney(java.math.BigDecimal amount) {
+        return amount == null ? null
+                : java.text.NumberFormat.getIntegerInstance(java.util.Locale.JAPAN)
+                        .format(amount.setScale(0, java.math.RoundingMode.DOWN)) + "円";
+    }
+
+    private static String formatHours(java.math.BigDecimal hours) {
+        return hours == null ? null : hours.stripTrailingZeros().toPlainString() + "時間";
+    }
+
+    /** 上下割の単価（円/h・円未満切捨て）。精算幅が無い固定契約では null。 */
+    private static java.math.BigDecimal divideFloor(java.math.BigDecimal unitPrice,
+                                                    java.math.BigDecimal hours) {
+        if (unitPrice == null || hours == null || hours.signum() <= 0) {
+            return null;
+        }
+        return unitPrice.divide(hours, 0, java.math.RoundingMode.DOWN);
+    }
+
+    private static String joinLines(String postalCode, String line1, String line2) {
+        StringBuilder out = new StringBuilder();
+        if (postalCode != null && !postalCode.isBlank()) {
+            out.append("〒").append(postalCode.trim()).append(' ');
+        }
+        if (line1 != null && !line1.isBlank()) {
+            out.append(line1.trim());
+        }
+        if (line2 != null && !line2.isBlank()) {
+            if (!out.isEmpty()) {
+                out.append(' ');
+            }
+            out.append(line2.trim());
+        }
+        return out.isEmpty() ? null : out.toString();
+    }
+
+    /** 差し込み値由来のHTML注入を防ぐ（業務内容・住所などの自由入力）。 */
+    private static String escapeHtml(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;");
     }
 
     /**

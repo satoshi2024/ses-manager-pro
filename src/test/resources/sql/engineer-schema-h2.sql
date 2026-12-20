@@ -77,6 +77,8 @@ CREATE TABLE t_engineer (
   experience_years    INT,
   japanese_level      VARCHAR(20),
   resume_summary      TEXT,
+  career_summary      TEXT,
+  self_pr             TEXT,
   photo_url           VARCHAR(500),
   remarks             TEXT,
   created_by          BIGINT,
@@ -149,7 +151,12 @@ CREATE TABLE t_engineer_career (
   role            VARCHAR(100),
   description     TEXT,
   tech_stack      VARCHAR(500),
-  team_size       INT
+  team_size       INT,
+  -- V235（#830）: 担当工程・環境
+  phases          VARCHAR(200),
+  os              VARCHAR(200),
+  db              VARCHAR(200),
+  framework       VARCHAR(200)
 );
 
 DROP TABLE IF EXISTS t_project_skill CASCADE;
