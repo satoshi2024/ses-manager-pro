@@ -131,6 +131,12 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
         if (maxOutputTokens > 0) {
             requestBody.put("max_tokens", maxOutputTokens);
         }
+        if (aiConfig.isThinkingDisabled() && isDeepSeek(model, allowedHost)) {
+            // #815/#818 thinking tokenは出力上限に含まれ、提案文（1024）では本文JSONが
+            // 切れて失敗した。通常用途は短いJSON・構造化解析のためthinkingを切る。
+            // DeepSeek系の指定なので、未知パラメータを拒否し得る他providerへは送らない。
+            requestBody.put("thinking", Map.of("type", "disabled"));
+        }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setBearerAuth(apiKey);
@@ -146,7 +152,7 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                         GeminiTextServiceImpl.responseByteLength(response.getBody()));
                 throw BusinessException.of(502, "error.ai.unexpected");
             }
-            return parseResponse(response.getBody());
+            return parseResponse(response.getBody(), requireJson);
         } catch (HttpClientErrorException e) {
             int status = e.getStatusCode().value();
             log.error("OpenAI互換AI クライアントエラー: status={} category=CLIENT_ERROR model={} responseBytes={}",
@@ -177,7 +183,7 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
      * 本文が取れない応答（非JSON・choices空・contentが文字列でない・空文字）は
      * 空文字の「成功」にしない（#657。呼出側が空の提案文・解析結果として進んでしまう）。
      */
-    private AiGenerationResult parseResponse(String json) {
+    private AiGenerationResult parseResponse(String json, boolean requireJson) {
         JsonNode root;
         try {
             root = json == null || json.isBlank() ? null : objectMapper.readTree(json);
@@ -187,10 +193,29 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
         }
         JsonNode choices = root == null ? null : root.path("choices");
         if (choices != null && choices.isArray() && !choices.isEmpty()) {
+            String finishReason = choices.get(0).path("finish_reason").asText("");
+            if ("length".equals(finishReason)) {
+                // #815 出力上限で切れたJSONを成功にしない（提案文等のJSON用途）。
+                // テキスト用途（チャット）は切れた本文でも表示できるため失敗にせず、
+                // 固定値のfinish_reasonだけをlogへ残す（本文は出さない）。
+                if (requireJson) {
+                    log.error("OpenAI互換AIの応答が出力上限で打ち切られました: category=OUTPUT_TRUNCATED"
+                            + " finishReason=length responseBytes={}",
+                            GeminiTextServiceImpl.responseByteLength(json));
+                    throw BusinessException.of(500, "error.ai.parseError");
+                }
+                log.warn("OpenAI互換AIの応答が出力上限で打ち切られました（テキスト用途は本文を返す）:"
+                        + " category=OUTPUT_TRUNCATED finishReason=length responseBytes={}",
+                        GeminiTextServiceImpl.responseByteLength(json));
+            }
             JsonNode content = choices.get(0).path("message").path("content");
             if (content.isTextual() && !content.asText().isBlank()) {
                 return new AiGenerationResult(content.asText(), parseUsage(root.path("usage")));
             }
+            log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR"
+                    + " finishReason={} responseBytes={}",
+                    safeFinishReason(finishReason), GeminiTextServiceImpl.responseByteLength(json));
+            throw BusinessException.of(500, "error.ai.parseError");
         }
         log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR responseBytes={}",
                 GeminiTextServiceImpl.responseByteLength(json));
@@ -214,10 +239,31 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
         Integer total = nonNegativeInt(usage.get("total_tokens"));
         Integer reasoning = nonNegativeInt(usage.path("completion_tokens_details").get("reasoning_tokens"));
         Integer cached = nonNegativeInt(usage.path("prompt_tokens_details").get("cached_tokens"));
+        if (cached == null) {
+            // #821 DeepSeekは prompt_cache_hit_tokens で返す。両形式を読む。
+            cached = nonNegativeInt(usage.get("prompt_cache_hit_tokens"));
+        }
         int promptTokens = prompt == null ? 0 : prompt;
         int completionTokens = completion == null ? 0 : completion;
         int totalTokens = total == null ? promptTokens + completionTokens : total;
         return new CopilotProviderUsage(promptTokens, completionTokens, totalTokens, reasoning, cached);
+    }
+
+    /** thinking無効化指定を送ってよいDeepSeek系か（model名または許可ホストで判定）。 */
+    static boolean isDeepSeek(String model, String allowedHost) {
+        return containsDeepSeek(model) || containsDeepSeek(allowedHost);
+    }
+
+    private static boolean containsDeepSeek(String value) {
+        return value != null && value.toLowerCase(java.util.Locale.ROOT).contains("deepseek");
+    }
+
+    /** logへ出してよいfinish_reasonは固定の既知値だけ。それ以外は伏せる。 */
+    private static String safeFinishReason(String finishReason) {
+        return switch (finishReason == null ? "" : finishReason) {
+            case "stop", "length", "content_filter", "tool_calls", "function_call" -> finishReason;
+            default -> "-";
+        };
     }
 
     private static Integer nonNegativeInt(JsonNode node) {

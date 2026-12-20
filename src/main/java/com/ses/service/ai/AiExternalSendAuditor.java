@@ -74,7 +74,11 @@ public class AiExternalSendAuditor {
         ActorAttribution actor = ExecutionActorContext.resolve();
         String username = SecurityUtils.currentUsername();
         AuditLog entry = new AuditLog();
-        entry.setUsername(clip(username == null || username.isBlank() ? actor.actorType().name() : username, 50));
+        // #819 非同期取込では認証が無くusernameが取れない。操作利用者のIDを残し
+        // SYSTEMと誤認させない（human_user_id列にも同じIDが入る）。
+        entry.setUsername(clip(username != null && !username.isBlank() ? username
+                : actor.humanUserId() != null ? "user:" + actor.humanUserId()
+                : actor.actorType().name(), 50));
         entry.setMethod(METHOD);
         entry.setUri(scopeUri(audit));
         entry.setStatus(status);
@@ -138,6 +142,8 @@ public class AiExternalSendAuditor {
                 + ";inTok=" + (usage == null ? "-" : usage.promptTokenCount())
                 + ";outTok=" + (usage == null ? "-" : usage.candidateTokenCount())
                 + ";thinkTok=" + (usage == null ? "-" : number(usage.thoughtsTokenCount()))
+                // #821 cacheヒット分。費用見積りが実費より高く出ないよう監査へ残す。
+                + ";cacheTok=" + (usage == null ? "-" : number(usage.cachedContentTokenCount()))
                 + ";totTok=" + (usage == null ? "-" : usage.totalTokenCount())
                 + ";yen=" + number(audit.costYen())
                 + ";yenState=" + code(audit.costState())

@@ -13,6 +13,7 @@ import org.springframework.web.client.RestTemplate;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -93,5 +94,106 @@ class AiProviderUsageParseTest {
         assertThat(result.usage().thoughtsTokenCount()).isEqualTo(5);
         assertThat(result.usage().totalTokenCount()).isEqualTo(240);
         assertThat(entity.getValue().getBody()).containsEntry("max_tokens", 1024);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void deepseekではthinkingを無効化しcacheHitTokenを読む() {
+        // #815/#818/#821
+        AiConfig config = new AiConfig();
+        config.setProvider("openai-compatible");
+        config.setApiKey("test-key");
+        config.setApiUrl("https://api.deepseek.com/chat/completions");
+        config.setAllowedHost("api.deepseek.com");
+        config.setModel("deepseek-v4-flash");
+        RestTemplate rest = mock(RestTemplate.class);
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> entity = ArgumentCaptor.forClass(HttpEntity.class);
+        when(rest.postForEntity(anyString(), entity.capture(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"choices\":[{\"finish_reason\":\"stop\","
+                        + "\"message\":{\"content\":\"{}\"}}],"
+                        + "\"usage\":{\"prompt_tokens\":239,\"completion_tokens\":40,"
+                        + "\"total_tokens\":279,\"prompt_cache_hit_tokens\":200,"
+                        + "\"prompt_cache_miss_tokens\":39}}"));
+        var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class));
+
+        AiGenerationResult result = svc.generateWithUsage("prompt", 1024, true);
+
+        assertThat(entity.getValue().getBody())
+                .containsEntry("thinking", Map.of("type", "disabled"));
+        assertThat(result.usage().cachedContentTokenCount()).isEqualTo(200);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void deepseek以外へthinking指定を送らない() {
+        AiConfig config = new AiConfig();
+        config.setProvider("openai-compatible");
+        config.setApiKey("test-key");
+        config.setApiUrl("https://ai.example.com/v1/chat/completions");
+        config.setAllowedHost("ai.example.com");
+        config.setModel("some-model");
+        RestTemplate rest = mock(RestTemplate.class);
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> entity = ArgumentCaptor.forClass(HttpEntity.class);
+        when(rest.postForEntity(anyString(), entity.capture(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}"));
+        var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class));
+
+        svc.generateWithUsage("prompt", 1024);
+
+        assertThat(entity.getValue().getBody()).doesNotContainKey("thinking");
+    }
+
+    @Test
+    void 出力上限で切れた応答は成功にしない() {
+        // #815 finish_reason=length（thinkingが出力上限を食った場合等）
+        AiConfig config = new AiConfig();
+        config.setProvider("openai-compatible");
+        config.setApiKey("test-key");
+        config.setApiUrl("https://api.deepseek.com/chat/completions");
+        config.setAllowedHost("api.deepseek.com");
+        config.setModel("deepseek-v4-flash");
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"choices\":[{\"finish_reason\":\"length\","
+                        + "\"message\":{\"content\":\"{\\\"proposalText\\\":\\\"途中\"}}],"
+                        + "\"usage\":{\"prompt_tokens\":405,\"completion_tokens\":1024,"
+                        + "\"total_tokens\":1429}}"));
+        var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class));
+
+        assertThatThrownBy(() -> svc.generateWithUsage("prompt", 1024, true))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class);
+    }
+
+    @Test
+    void テキスト用途で出力上限に当たっても本文を返す() {
+        // #815レビュー指摘: チャット（requireJson=false）は切れた本文を表示できる。
+        AiConfig config = new AiConfig();
+        config.setProvider("openai-compatible");
+        config.setApiKey("test-key");
+        config.setApiUrl("https://api.deepseek.com/chat/completions");
+        config.setAllowedHost("api.deepseek.com");
+        config.setModel("deepseek-v4-flash");
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"choices\":[{\"finish_reason\":\"length\","
+                        + "\"message\":{\"content\":\"長い回答の途中まで\"}}]}"));
+        var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class));
+
+        assertThat(svc.generateWithUsage("prompt", 1024, false).text())
+                .isEqualTo("長い回答の途中まで");
+    }
+
+    @Test
+    void 非同期取込の操作利用者が利用者上限判定に使われる() {
+        // #819レビュー指摘: 認証が無いthreadではExecutionActorContextの操作利用者で数える。
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        assertThat(AiExecutionGatewayImpl.currentUserIdOrActor()).isNull();
+        com.ses.common.audit.ExecutionActorContext.runAsOperator(42L,
+                () -> assertThat(AiExecutionGatewayImpl.currentUserIdOrActor()).isEqualTo(42L));
+        assertThat(AiExecutionGatewayImpl.currentUserIdOrActor()).isNull();
     }
 }

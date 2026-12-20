@@ -550,7 +550,8 @@ public class ResumeIngestionServiceImplTest {
         resumeIngestionService.reparse(22L);
 
         verify(baseMapper).casStatusForTenant(22L, "default", "抽出中", "失敗", 3);
-        verify(self).parseAsync(22L, "default", 1L);
+        // #819 再解析者（このテストでは認証なしのためnull）を引き継ぐ4引数版を呼ぶ
+        verify(self).parseAsync(22L, "default", 1L, null);
     }
 
     @Test

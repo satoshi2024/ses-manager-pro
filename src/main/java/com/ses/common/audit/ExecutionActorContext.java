@@ -60,6 +60,28 @@ public final class ExecutionActorContext {
         }
     }
 
+    /**
+     * 非同期処理へ操作利用者を引き継ぐ（#819 取込解析）。利用者IDがあれば人間主体として
+     * 実行し、AI外部送信の利用者上限・監査がSYSTEM扱いにならないようにする。
+     * IDが無い真のシステム実行は従来どおり（resolve()がSYSTEMへ倒す）。
+     */
+    public static void runAsOperator(Long userId, Runnable action) {
+        if (userId == null || userId <= 0) {
+            action.run();
+            return;
+        }
+        runAs(ActorAttribution.human(userId, null, null), action);
+    }
+
+    /** 既に操作主体が設定されていればそれを優先し、無ければ利用者IDで実行する（#819）。 */
+    public static void runAsOperatorIfAbsent(Long userId, Runnable action) {
+        if (current() != null) {
+            action.run();
+            return;
+        }
+        runAsOperator(userId, action);
+    }
+
     public static void runAs(ActorAttribution attribution, Runnable action) {
         runAs(attribution, () -> {
             action.run();

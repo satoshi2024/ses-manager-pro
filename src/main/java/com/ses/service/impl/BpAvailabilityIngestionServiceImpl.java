@@ -3,7 +3,9 @@ package com.ses.service.impl;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.common.audit.ExecutionActorContext;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.SecurityUtils;
 import com.ses.config.AiConfig;
 import com.ses.common.enums.FileKind;
 import com.ses.dto.file.StoredFile;
@@ -116,7 +118,7 @@ public class BpAvailabilityIngestionServiceImpl
         log.info("要員空き状況メール取込ジョブを作成しました (FILE): jobId={}", job.getId());
         BpAvailabilityIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {
-            self.parseAsync(job.getId(), tenantId, job.getLegalEntityId());
+            self.parseAsync(job.getId(), tenantId, job.getLegalEntityId(), SecurityUtils.currentUserId());
         }
         return job;
     }
@@ -135,7 +137,7 @@ public class BpAvailabilityIngestionServiceImpl
         log.info("要員空き状況メール取込ジョブを作成しました (PASTE): jobId={}", job.getId());
         BpAvailabilityIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {
-            self.parseAsync(job.getId(), tenantId, job.getLegalEntityId());
+            self.parseAsync(job.getId(), tenantId, job.getLegalEntityId(), SecurityUtils.currentUserId());
         }
         return job;
     }
@@ -143,7 +145,7 @@ public class BpAvailabilityIngestionServiceImpl
     @Override
     @Async("taskExecutor")
     public void parseAsync(Long id) {
-        parseAsyncInTenant(id, requireTenant(), null);
+        parseAsync(id, requireTenant(), null, SecurityUtils.currentUserId());
     }
 
     @Override
@@ -155,16 +157,31 @@ public class BpAvailabilityIngestionServiceImpl
     @Override
     @Async("taskExecutor")
     public void parseAsync(Long id, String tenantId, Long expectedLegalEntityId) {
+        parseAsync(id, tenantId, expectedLegalEntityId, null);
+    }
+
+    @Override
+    @Async("taskExecutor")
+    public void parseAsync(Long id, String tenantId, Long expectedLegalEntityId, Long operatorUserId) {
         if (tenantId == null || tenantId.isBlank()) {
             throw BusinessException.of(403, "error.tenant.contextRequired");
         }
-        AccountingTenantContextHolder.runWithTenant(tenantId,
-                () -> parseAsyncInTenant(id, tenantId, expectedLegalEntityId));
+        // #819 操作利用者を非同期threadへ引き継ぐ。渡されなければjob作成者へ倒す
+        // （parseAsyncInTenant側でjob取得後に設定する）。
+        AccountingTenantContextHolder.runWithTenant(tenantId, () ->
+                ExecutionActorContext.runAsOperator(operatorUserId,
+                        () -> parseAsyncInTenant(id, tenantId, expectedLegalEntityId)));
     }
 
     private void parseAsyncInTenant(Long id, String tenantId, Long expectedLegalEntityId) {
         BpAvailabilityIngestion job = baseMapper.selectByIdForTenant(id, tenantId);
         if (job == null) return;
+        // #819 操作利用者が渡されていない場合はjob作成者を操作者とする。
+        ExecutionActorContext.runAsOperatorIfAbsent(job.getCreatedBy(),
+                () -> parseAsyncInTenantJob(id, tenantId, expectedLegalEntityId, job));
+    }
+
+    private void parseAsyncInTenantJob(Long id, String tenantId, Long expectedLegalEntityId, BpAvailabilityIngestion job) {
         try {
             assertAsyncJobLegalEntity(job, expectedLegalEntityId);
         } catch (BusinessException e) {
@@ -225,7 +242,7 @@ public class BpAvailabilityIngestionServiceImpl
         }
         BpAvailabilityIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {
-            self.parseAsync(id, requireTenant(), job.getLegalEntityId());
+            self.parseAsync(id, requireTenant(), job.getLegalEntityId(), SecurityUtils.currentUserId());
         }
     }
 

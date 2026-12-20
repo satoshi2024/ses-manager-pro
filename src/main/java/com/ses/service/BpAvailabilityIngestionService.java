@@ -24,6 +24,14 @@ public interface BpAvailabilityIngestionService extends IService<BpAvailabilityI
     /** 非同期実行へtenantと法人IDを明示的に引き渡す。SecurityContextに依存しない。 */
     void parseAsync(Long id, String tenantId, Long expectedLegalEntityId);
 
+    /**
+     * 操作利用者（作成者・再解析者）を非同期解析へ引き継ぐ（#819）。
+     * AI外部送信の利用者上限と監査主体に使う。nullならjob作成者へ倒す。
+     */
+    default void parseAsync(Long id, String tenantId, Long expectedLegalEntityId, Long operatorUserId) {
+        parseAsync(id, tenantId, expectedLegalEntityId);
+    }
+
     void reparse(Long id);
 
     void saveReview(Long id, ReviewedBpAvailabilityDto dto);

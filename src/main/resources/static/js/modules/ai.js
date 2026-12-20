@@ -301,7 +301,11 @@ function sendMessage() {
             console.error(err);
             // Remove thinking dots
             $('#thinkingMessage').remove();
-            appendMessage('ai', SES.i18n.t('ai.chat.networkError'), false);
+            // #820 利用上限429はサーバーの文言（error.ai.usageLimitExceeded）を出す。
+            // それ以外のエラー本文は内部情報を含み得るため通信エラー文言に倒す。
+            var serverMessage = err && err.status === 429 && err.responseJSON
+                ? err.responseJSON.message : null;
+            appendMessage('ai', serverMessage || SES.i18n.t('ai.chat.networkError'), false);
             restoreSendUi();
         }
     });

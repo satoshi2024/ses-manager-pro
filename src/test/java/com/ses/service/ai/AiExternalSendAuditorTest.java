@@ -86,7 +86,7 @@ class AiExternalSendAuditorTest {
         List<AuditLog> entries = captor.getAllValues();
         AuditLog success = entries.get(0);
         assertEquals(AiExternalSendAuditor.APPLICATION_RESULT, success.getApplicationCode());
-        assertEquals("outcome=RESPONSE_RECEIVED;reason=SUCCEEDED;bytes=1234;inTok=120;outTok=30;thinkTok=0;"
+        assertEquals("outcome=RESPONSE_RECEIVED;reason=SUCCEEDED;bytes=1234;inTok=120;outTok=30;thinkTok=0;cacheTok=0;"
                 + "totTok=150;yen=1;yenState=ACTUAL;ms=42", success.getAfterState());
         assertTrue(success.getSuccessFlag());
         AuditLog failure = entries.get(1);
@@ -181,5 +181,21 @@ class AiExternalSendAuditorTest {
                 AiExternalSendApprovalFixtures.HOST, "tenant-a", 1L, "dashboard.summary", 7L, CONFIG_HASH,
                 1234, 6, 6L, 6L, "RESPONSE_RECEIVED", reason, usage,
                 usage == null ? null : 1, usage == null ? "UPPER_BOUND" : "ACTUAL", status, succeeded, 42L);
+    }
+
+    @Test
+    void 非同期取込の操作利用者はSYSTEMでなく利用者IDで記録される() {
+        // #819 認証の無い非同期threadでも、引き継いだ操作利用者が監査に残る。
+        AuditLogService service = mock(AuditLogService.class);
+        AiExternalSendAuditor auditor = new AiExternalSendAuditor(service);
+        com.ses.common.audit.ExecutionActorContext.runAsOperator(42L,
+                () -> auditor.recordAttempt(audit("ORDINARY_EXTERNAL_SEND_PERMITTED", null, true, 202)));
+
+        ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(service).recordDomainEventRequired(captor.capture());
+        AuditLog entry = captor.getValue();
+        assertEquals("user:42", entry.getUsername());
+        assertEquals(42L, entry.getHumanUserId());
+        assertEquals("HUMAN", entry.getActorType());
     }
 }
