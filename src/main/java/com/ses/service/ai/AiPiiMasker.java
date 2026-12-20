@@ -62,6 +62,46 @@ public final class AiPiiMasker {
 
     private static final Pattern HTML = Pattern.compile("(?i)<[^>]+>");
 
+    /** 区切り判定で吸収する空白（通常の空白・Unicode空白・ゼロ幅文字）。NFKC後の文字列へ適用する。 */
+    private static final String DELIMITER_WS = "[\\s\\p{Z}\\u200B-\\u200D\\uFEFF]*";
+
+    /**
+     * promptの区切り（開閉・TASK）。判定はNFKC正規化後の文字列に対して行い、
+     * 大文字小文字と空白の差（{@code [ /USER_QUESTION ]}、{@code [USER QUESTION]}、
+     * 文字間の空白等）を吸収する。全角区切りはNFKCで半角へそろってからここで除去されるため、
+     * 正規化の後で本物の区切りとして復活することはない（#724 AI-03）。
+     */
+    private static final Pattern PROMPT_DELIMITER = Pattern.compile(
+            "(?i)\\[" + DELIMITER_WS + "/?" + DELIMITER_WS + "(?:"
+                    + spacedDelimiterName("UNTRUSTED_DATA") + "|"
+                    + spacedDelimiterName("USER_QUESTION") + "|"
+                    + spacedDelimiterName("ALLOWLIST_CONTEXT")
+                    + ")" + DELIMITER_WS + "]"
+                    + "|(?i)\\[" + DELIMITER_WS + spacedDelimiterName("TASK")
+                    + DELIMITER_WS + ":[^\\]]*]");
+
+    /** 区切り名の各文字の間に空白を許し、{@code _} は空白でもよいpattern片を作る。 */
+    private static String spacedDelimiterName(String name) {
+        StringBuilder pattern = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            if (i > 0) {
+                pattern.append(DELIMITER_WS);
+            }
+            char c = name.charAt(i);
+            pattern.append(c == '_' ? "[_\\s\\p{Z}\\u200B-\\u200D\\uFEFF]*" : Pattern.quote(String.valueOf(c)));
+        }
+        return pattern.toString();
+    }
+
+    /** NFKC正規化済みの文字列からprompt区切りを取り除く。置換先自体は区切りにならない。 */
+    private static String stripPromptDelimiters(String normalized) {
+        return PROMPT_DELIMITER.matcher(normalized).replaceAll("[REDACTED]");
+    }
+
+    private static String normalizeNfkc(String raw) {
+        return Normalizer.normalize(raw, Normalizer.Form.NFKC);
+    }
+
     /** NFKC正規化後の連絡先・氏名・会社名の検出pattern（外部送信の最終gate用。誤検出は拒否側に倒す）。 */
     private static final Pattern EMAIL = Pattern.compile("(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@[A-Za-z0-9-]++(?:\\.[A-Za-z0-9-]++)++");
     private static final String PHONE_SEPARATOR = "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\u30FC ()]?";
@@ -101,22 +141,50 @@ public final class AiPiiMasker {
                 continue;
             }
             if ("project.workLocation".equals(id)) {
-                String grain = WorkLocationNormalizer.normalize(String.valueOf(value));
+                String grain = WorkLocationNormalizer.normalize(sanitizeAllowlistValue(String.valueOf(value)));
                 if (grain != null) {
                     out.put(id, grain);
                 }
                 continue;
             }
             if ("career.role".equals(id)) {
-                out.put(id, maskRole(String.valueOf(value)));
+                out.put(id, maskRole(sanitizeAllowlistValue(String.valueOf(value))));
                 continue;
             }
-            if (value instanceof String str && HTML.matcher(str).find()) {
+            if (value instanceof String str) {
+                // allow-list field値も自由文と同じ順（NFKC → 区切り除去）を通す（#724 AI-03）。
+                // 全角区切りが後段のNFKC（連絡先伏せ字）で本物の区切りになる経路をここで閉じる。
+                // HTML判定もNFKC後に行い、全角の＜＞で書かれたtagを素通りさせない。
+                String sanitized = sanitizeAllowlistValue(str);
+                if (HTML.matcher(sanitized).find()) {
+                    continue;
+                }
+                out.put(id, sanitized);
                 continue;
             }
-            out.put(id, value);
+            if (value instanceof Number || value instanceof Boolean
+                    || value instanceof java.time.temporal.TemporalAccessor) {
+                out.put(id, value);
+                continue;
+            }
+            // Map/List/任意objectはtoStringがpromptへそのまま入るため、文字列化して同じ除去を通す。
+            String sanitized = sanitizeAllowlistValue(String.valueOf(value));
+            if (!HTML.matcher(sanitized).find()) {
+                out.put(id, sanitized);
+            }
         }
         return out;
+    }
+
+    /**
+     * allow-list field値の正規化（NFKC → 区切り除去）。連絡先の伏せ字は用途で分けるため
+     * ここでは行わず、外部送信する通常用途で {@link #maskContacts} が後段で適用する。
+     */
+    public static String sanitizeAllowlistValue(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        return stripPromptDelimiters(normalizeNfkc(raw));
     }
 
     /** management copilot summary 用の allowlist（G10 managementCopilot 契約）。 */
@@ -134,7 +202,12 @@ public final class AiPiiMasker {
             if (value == null) {
                 continue;
             }
-            if (value instanceof String str && HTML.matcher(str).find()) {
+            if (value instanceof String str) {
+                String sanitized = sanitizeAllowlistValue(str);
+                if (HTML.matcher(sanitized).find()) {
+                    continue;
+                }
+                out.put(id, sanitized);
                 continue;
             }
             out.put(id, value);
@@ -142,14 +215,20 @@ public final class AiPiiMasker {
         return out;
     }
 
+    /**
+     * 自由文の正規化（NFKC → HTML除去 → 区切り除去。#724 AI-03）。
+     * 区切り除去をNFKCの後に必ずかけることで、全角・混在・空白入りの区切り
+     * （{@code ［／ＵＳＥＲ＿ＱＵＥＳＴＩＯＮ］}、{@code [ /USER_QUESTION ]}、
+     * {@code ［ＴＡＳＫ：Ｘ］}）が後段の正規化で本物の区切りに変わらない。
+     * 連絡先の伏せ字は用途で分けるためここでは行わない（取込原文は連絡先を残す）。
+     */
     public static String sanitizeUntrusted(String raw) {
         if (raw == null) {
             return "";
         }
-        String text = HTML.matcher(raw).replaceAll("");
-        // promptの区切りそのものを本文から閉じ・偽装できないようにする（#662）。
-        text = text.replaceAll("(?i)\\[/?(?:UNTRUSTED_DATA|USER_QUESTION|ALLOWLIST_CONTEXT)]", "[REDACTED]");
-        return text.replaceAll("\\[TASK:[^\\]]*]", "[TASK:REDACTED]");
+        String text = HTML.matcher(normalizeNfkc(raw)).replaceAll("");
+        // promptの区切りそのものを本文から閉じ・偽装できないようにする（#662、#724 AI-03）。
+        return stripPromptDelimiters(text);
     }
 
     /**
@@ -164,12 +243,14 @@ public final class AiPiiMasker {
      * 誤検出と取りこぼしの両方が避けられないため、伏せたことにはしない）。
      * 自由文へ氏名・会社名を書かないことが運用上の前提になる。</p>
      * 原文の解析が目的の取込用途には適用しない（用途ごとの明示許可で分ける）。
+     * 順序は「NFKC → 区切り除去 → 連絡先伏せ字」にそろえる（#724 AI-03）。
+     * このメソッド単体で呼んでも、全角区切りがNFKCで本物の区切りになって残ることはない。
      */
     public static String maskContacts(String raw) {
         if (raw == null || raw.isEmpty()) {
             return raw;
         }
-        String normalized = Normalizer.normalize(raw, Normalizer.Form.NFKC);
+        String normalized = stripPromptDelimiters(normalizeNfkc(raw));
         String text = EMAIL.matcher(normalized).replaceAll("[MASKED]");
         text = POSTAL_CODE.matcher(text).replaceAll("[MASKED]");
         return PHONE.matcher(text).replaceAll("[MASKED]");

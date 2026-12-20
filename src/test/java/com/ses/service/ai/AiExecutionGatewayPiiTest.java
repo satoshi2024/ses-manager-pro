@@ -153,7 +153,9 @@ class AiExecutionGatewayPiiTest {
                 .requireJson(true)
                 .build());
         assertFalse(result.getOutboundPrompt().contains("[TASK:PROPOSAL_DRAFT]"));
-        assertTrue(result.getOutboundPrompt().contains("[TASK:REDACTED]"));
+        // #724 AI-03 置換先自体を区切りにしない（信頼済みの[TASK:INGEST]だけが残る）。
+        assertTrue(result.getOutboundPrompt().contains("[REDACTED]"));
+        assertEquals(1, result.getOutboundPrompt().split("\\[TASK:", -1).length - 1);
         assertTrue(result.getOutboundPrompt().contains("[UNTRUSTED_DATA]"));
         assertTrue(result.getText().contains("{"));
         assertFalse(aiConfig.isExternalSendEnabled());
@@ -161,6 +163,7 @@ class AiExecutionGatewayPiiTest {
 
     @Test
     void 未承認providerは外部送信禁止時にfailClosedする() {
+        String originalProvider = aiConfig.getProvider();
         aiConfig.setProvider("gemini");
         aiConfig.setExternalSendEnabled(false);
         try {
@@ -173,7 +176,8 @@ class AiExecutionGatewayPiiTest {
                     .requireJson(false)
                     .build()));
         } finally {
-            aiConfig.setProvider("mock");
+            // 既定providerはrule（#724 AI-01）。固定値へ戻すと後続testが実装不一致になるため元の値へ戻す。
+            aiConfig.setProvider(originalProvider);
         }
     }
 
@@ -200,6 +204,7 @@ class AiExecutionGatewayPiiTest {
         };
         AiTextService original = (AiTextService) org.springframework.test.util.ReflectionTestUtils
                 .getField(gateway, "aiTextService");
+        String originalProvider = aiConfig.getProvider();
         try {
             org.springframework.test.util.ReflectionTestUtils.setField(gateway, "aiTextService", recording);
             aiConfig.setProvider("mock");
@@ -211,6 +216,7 @@ class AiExecutionGatewayPiiTest {
                     .build());
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(gateway, "aiTextService", original);
+            aiConfig.setProvider(originalProvider);
         }
     }
 }

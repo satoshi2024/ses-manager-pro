@@ -220,6 +220,43 @@ public class ProposalServiceImplTest {
         verify(engineerStatusService, times(1)).onProposalCreated(7L);
     }
 
+    /** #724 AI-02: 画面から aiMatchScore=99 を送っても保存値は規則スコアになる。更新も同じ。 */
+    @Test
+    public void testSaveAndUpdate_AiMatchScoreIsRuleScoreNotClientValue() {
+        Long engineerId = seedEngineer(724001L);
+        com.ses.entity.Engineer engineer = engineerMapper.selectById(engineerId);
+        engineer.setExpectedUnitPrice(new java.math.BigDecimal(800000));
+        engineerMapper.updateById(engineer);
+        Long projectId = seedProject(724002L);
+        Project project = projectMapper.selectById(projectId);
+        project.setUnitPriceMin(new java.math.BigDecimal(700000));
+        project.setUnitPriceMax(new java.math.BigDecimal(900000));
+        projectMapper.updateById(project);
+
+        Proposal p = new Proposal();
+        p.setProjectId(projectId);
+        p.setEngineerId(engineerId);
+        p.setAiMatchScore(new java.math.BigDecimal(99));
+        proposalService.save(p);
+
+        // 必須50 + 尚可20（スキル登録なし） + 単価20（範囲内） + 稼働日5（未登録） = 95
+        Proposal saved = proposalMapper.selectById(p.getId());
+        assertEquals(0, new java.math.BigDecimal(95).compareTo(saved.getAiMatchScore()));
+
+        saved.setAiMatchScore(new java.math.BigDecimal(99));
+        proposalService.updateById(saved);
+        Proposal updated = proposalMapper.selectById(p.getId());
+        assertEquals(0, new java.math.BigDecimal(95).compareTo(updated.getAiMatchScore()));
+
+        // 提案後に要員の希望単価が変わっても、組が同じ更新では提案時点のスコアを保つ
+        engineer.setExpectedUnitPrice(new java.math.BigDecimal(2000000));
+        engineerMapper.updateById(engineer);
+        updated.setAiMatchScore(new java.math.BigDecimal(99));
+        proposalService.updateById(updated);
+        assertEquals(0, new java.math.BigDecimal(95)
+                .compareTo(proposalMapper.selectById(p.getId()).getAiMatchScore()));
+    }
+
     @Test
     public void testSave_RejectsNonInitialStatus() {
         Proposal p = new Proposal();

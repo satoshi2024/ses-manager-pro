@@ -1,6 +1,5 @@
 package com.ses.service.ai.impl;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
@@ -17,6 +16,8 @@ import com.ses.service.ai.AiExternalSendPrivacyPolicyCheck;
 import com.ses.service.ai.CopilotExecutionFailure;
 import com.ses.service.ai.AiGatewayRequest;
 import com.ses.service.ai.AiGatewayResult;
+import com.ses.service.ai.AiGenerationResult;
+import com.ses.service.ai.AiOrdinaryUsageLimitGuard;
 import com.ses.service.ai.AiOrdinaryExternalSendPolicy;
 import com.ses.service.ai.AiOutboundProbe;
 import com.ses.service.ai.AiPiiMasker;
@@ -100,6 +101,16 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
     private final ApprovedExternalSendCostPolicy approvedExternalSendCostPolicy;
     /** 外部送信費用の日次/月次累計（プロセス内）。startupExternalSendApprovalがnullならnull。 */
     private final AiExternalSendBudgetLedger externalSendBudget;
+    /**
+     * 通常用途の利用上限（#724 AI-06）。Spring構成では必須beanが注入される。
+     * 手動構築（test等）では未注入のまま上限判定を行わないため、prod経路で外さないこと。
+     */
+    private AiOrdinaryUsageLimitGuard ordinaryUsageLimitGuard;
+
+    @Autowired(required = false)
+    public void setOrdinaryUsageLimitGuard(AiOrdinaryUsageLimitGuard ordinaryUsageLimitGuard) {
+        this.ordinaryUsageLimitGuard = ordinaryUsageLimitGuard;
+    }
 
     /** 監査先を持たない手動構築用。外部送信は送信前監査で必ず失敗し、local providerは従来通り動作する。 */
     public AiExecutionGatewayImpl(AiTextService aiTextService, AiConfig aiConfig,
@@ -203,22 +214,25 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
                 text = response.text();
                 providerUsage = response.usage();
             } else {
-                text = AiPiiMasker.stripHtml(callProvider(prompt));
+                AiGenerationResult generated = callProvider(
+                        prompt, request.getUseCase(), request.isRequireJson());
+                text = AiPiiMasker.stripHtml(generated.text());
+                providerUsage = generated.usage();
             }
             if (request.isRequireJson()) {
-                assertJson(text);
+                text = assertJson(text, request.getUseCase());
             }
         } catch (RuntimeException ex) {
             status = "FAILED";
             error = "PROVIDER_ERROR";
             RuntimeException failure = translateProviderFailure(ex, invocation, copilotDispatchAttempted);
             finishExternalSendFailure(externalSend, failure, started);
-            finishOrdinaryExternalSendFailure(ordinarySend, failure, started);
+            finishOrdinaryExternalSendFailure(ordinarySend, failure, providerUsage, started);
             persistIfNeeded(request, masked, status, error, started);
             throw failure;
         }
         finishExternalSendSuccess(externalSend, providerUsage, started);
-        finishOrdinaryExternalSendSuccess(ordinarySend, started);
+        finishOrdinaryExternalSendSuccess(ordinarySend, providerUsage, started);
         persistIfNeeded(request, masked, status, error, started);
         Long runId = null;
         if (request.isPersistRun()) {
@@ -316,6 +330,9 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
             }
             input = strings;
         }
+        // #724 AI-03 自由文・allow-list field値とも「NFKC → 区切り除去 → 連絡先伏せ字」の順にそろえる。
+        // mask/sanitizeUntrustedがNFKC後の区切り除去まで行い、下のmaskContactsが連絡先を伏せる
+        // （maskContacts自体も同じ順で区切りを除去するため、後段のNFKCで区切りは復活しない）。
         Map<String, Object> masked = AiPiiMasker.mask(input);
         if (AiPiiMasker.containsCanary(masked)) {
             throw new BusinessException(400, "PII canary を外部送信できません");
@@ -325,8 +342,9 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
                 && AiOrdinaryExternalSendPolicy.isExternalProvider(aiConfig)) {
             // #657 提案文・マッチング・チャットは構造化fieldのallow-list（上のmask）に加え、自由文と
             // 送信field値の連絡先を伏せ字にする。自由文中の氏名・会社名までは除去できない
-            // （AiPiiMasker#maskContacts の限界）。local providerの挙動は変えず、
-            // 原文解析が目的の取込用途には適用しない（用途ごとの明示許可で分ける）。
+            // （AiPiiMasker#maskContacts の限界）。連絡先伏せ字は外部送信時だけとし、
+            // 原文解析が目的の取込用途には適用しない（用途ごとの明示許可で分ける。
+            // 取込でもNFKCと区切り除去は上のsanitizeUntrusted/maskで適用済み）。
             masked.replaceAll((key, value) -> value instanceof String s ? AiPiiMasker.maskContacts(s) : value);
             untrusted = AiPiiMasker.maskContacts(untrusted);
         }
@@ -341,8 +359,19 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
     private record PromptPreparation(Map<String, Object> maskedFields, String sanitizedUntrusted, String prompt,
                                      String taskMarker, String trustedInstruction, boolean invalidFieldType) { }
 
-    private String callProvider(String prompt) {
-        return aiTextService.generate(prompt);
+    /**
+     * 用途別の出力token上限（#724 AI-06）を付け、providerのtoken usageも受け取る。
+     * requireJsonの用途ではJSONモード対応provider（Gemini/OpenAI互換）へその旨も渡す（#724 AI-07）。
+     * 対応していない実装（local・test double）は従来の呼出しのままで、応答は共通parserで検査する。
+     */
+    private AiGenerationResult callProvider(String prompt, String useCase, boolean requireJson) {
+        int maxOutputTokens = aiConfig.maxOutputTokensFor(useCase);
+        AiGenerationResult result = aiTextService instanceof com.ses.service.ai.AiJsonModeTextService jsonMode
+                ? jsonMode.generateWithUsage(prompt, maxOutputTokens, requireJson)
+                : aiTextService.generateWithUsage(prompt, maxOutputTokens);
+        // 契約上nullは返らない。mock等のtest doubleが既定methodを実装しない場合だけ
+        // 従来のgenerateへ倒し、usageなしとして扱う。
+        return result == null ? new AiGenerationResult(aiTextService.generate(prompt), null) : result;
     }
 
     private CopilotInvocation assertCopilotBoundedRequest(AiGatewayRequest request, PromptPreparation prepared) {
@@ -787,14 +816,36 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         if (model == null || model.isBlank()) {
             model = aiConfig.getModel();
         }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        int promptBytes = utf8Length(prompt);
+        // #724 AI-06 利用上限（tenant日/月token・利用者回数）。上限超過は外部へ送らず、
+        // 理由を拒否監査へ残して429で止める。予約は結果監査の記録後に解放する。
+        AiOrdinaryUsageLimitGuard.Reservation reservation = null;
+        if (ordinaryUsageLimitGuard != null) {
+            try {
+                reservation = ordinaryUsageLimitGuard.checkAndReserve(tenantId,
+                        SecurityUtils.currentUserId(), SecurityUtils.currentUsername(),
+                        request.getUseCase(), promptBytes,
+                        aiConfig.maxOutputTokensFor(request.getUseCase()));
+            } catch (AiOrdinaryUsageLimitGuard.AiUsageLimitExceededException ex) {
+                OrdinarySendTicket denied = new OrdinarySendTicket(UUID.randomUUID().toString(),
+                        ensureTraceId(request), provider.name(), model, request.getUseCase(), host,
+                        tenantId, context == null ? null : context.legalEntityId(), promptBytes, null);
+                externalSendAuditor.recordDenied(ordinaryAudit(denied,
+                        DispatchOutcome.State.NOT_STARTED.name(), ex.reasonCode(), null, 429, false, null));
+                throw BusinessException.of(429, "error.ai.usageLimitExceeded");
+            }
+        }
         OrdinarySendTicket ticket = new OrdinarySendTicket(UUID.randomUUID().toString(), ensureTraceId(request),
-                provider.name(), model, request.getUseCase(), host,
-                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(),
-                context == null ? null : context.legalEntityId(), utf8Length(prompt));
+                provider.name(), model, request.getUseCase(), host, tenantId,
+                context == null ? null : context.legalEntityId(), promptBytes, reservation);
         try {
             externalSendAuditor.recordAttempt(ordinaryAudit(ticket,
-                    DispatchOutcome.State.NOT_STARTED.name(), "ORDINARY_EXTERNAL_SEND_PERMITTED", 202, true, null));
+                    DispatchOutcome.State.NOT_STARTED.name(), "ORDINARY_EXTERNAL_SEND_PERMITTED", null, 202, true, null));
         } catch (RuntimeException ex) {
+            if (reservation != null) {
+                reservation.close();
+            }
             log.warn("通常AI機能の送信前監査を永続化できないため送信しません: attempt={} errorType={}",
                     ticket.attemptId(), ex.getClass().getSimpleName());
             throw BusinessException.of(503, "AI_EXTERNAL_SEND_AUDIT_UNAVAILABLE");
@@ -803,52 +854,67 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
     }
 
     /** 応答受領後の必須結果監査。永続化できない場合は応答を破棄する（NF08と同じ扱い）。 */
-    private void finishOrdinaryExternalSendSuccess(OrdinarySendTicket ticket, long startedNanos) {
+    private void finishOrdinaryExternalSendSuccess(OrdinarySendTicket ticket, CopilotProviderUsage usage,
+                                                   long startedNanos) {
         if (ticket == null) {
             return;
         }
         try {
             externalSendAuditor.recordResult(ordinaryAudit(ticket,
-                    DispatchOutcome.State.RESPONSE_RECEIVED.name(), "SUCCEEDED", 200, true,
+                    DispatchOutcome.State.RESPONSE_RECEIVED.name(), "SUCCEEDED", usage, 200, true,
                     elapsedMillis(startedNanos)));
         } catch (RuntimeException ex) {
             log.warn("通常AI機能の結果監査を永続化できないため応答を破棄します: attempt={} errorType={}",
                     ticket.attemptId(), ex.getClass().getSimpleName());
             throw BusinessException.of(503, "AI_EXTERNAL_SEND_AUDIT_UNAVAILABLE");
+        } finally {
+            ticket.releaseReservation();
         }
     }
 
     /** provider失敗時の結果監査。送信前監査は永続化済みのため、ここは固定コードだけを残す。 */
     private void finishOrdinaryExternalSendFailure(OrdinarySendTicket ticket, RuntimeException failure,
-                                                   long startedNanos) {
+                                                   CopilotProviderUsage usage, long startedNanos) {
         if (ticket == null) {
             return;
         }
         int status = failure instanceof BusinessException business ? business.getCode() : 502;
         try {
             externalSendAuditor.recordResult(ordinaryAudit(ticket,
-                    DispatchOutcome.State.MAY_HAVE_BEEN_SENT.name(), "PROVIDER_ERROR", status, false,
+                    DispatchOutcome.State.MAY_HAVE_BEEN_SENT.name(), "PROVIDER_ERROR", usage, status, false,
                     elapsedMillis(startedNanos)));
         } catch (RuntimeException ex) {
             log.warn("通常AI機能の結果監査を永続化できません: attempt={} errorType={}",
                     ticket.attemptId(), ex.getClass().getSimpleName());
+        } finally {
+            ticket.releaseReservation();
         }
     }
 
     private AiExternalSendAuditor.SendAudit ordinaryAudit(OrdinarySendTicket ticket, String outcome, String reason,
+                                                           CopilotProviderUsage usage,
                                                            int status, boolean succeeded, Long latencyMs) {
         // 決定IDの欄はNF08の署名済み決定ではなく通常機能の明示設定であることを示す固定値にする。
+        // #724 AI-06 providerのtoken usageを記録し、利用上限の集計に使う。
+        // 円換算の単価が無いため費用は未計測のままだが、tokenが取れた行は MEASURED と区別する。
         return new AiExternalSendAuditor.SendAudit(ticket.attemptId(), ticket.traceId(),
                 "ordinary-external-send", null, ticket.provider(), ticket.model(), ticket.purpose(),
                 ticket.destinationHost(), ticket.tenantId(), ticket.legalEntityId(), null, null, null,
-                ticket.promptBytes(), null, null, null, outcome, reason, null, null, "NOT_MEASURED",
+                ticket.promptBytes(), null, null, null, outcome, reason, usage, null,
+                usage == null ? "NOT_MEASURED" : "MEASURED",
                 status, succeeded, latencyMs);
     }
 
     /** 通常機能の外部送信1回の束縛値（秘密値・原文を保持しない）。 */
     private record OrdinarySendTicket(String attemptId, String traceId, String provider, String model,
                                       String purpose, String destinationHost, String tenantId,
-                                      Long legalEntityId, int promptBytes) {
+                                      Long legalEntityId, int promptBytes,
+                                      AiOrdinaryUsageLimitGuard.Reservation reservation) {
+        void releaseReservation() {
+            if (reservation != null) {
+                reservation.close();
+            }
+        }
     }
 
     private com.ses.service.ai.CopilotProviderResponse callCopilotProvider(String prompt, CopilotInvocation invocation) {
@@ -1070,23 +1136,18 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         }
     }
 
-    private void assertJson(String text) {
+    /**
+     * requireJson応答を共通parserで検査し、説明文・コードブロックを取り除いたJSON文字列を返す
+     * （#724 AI-07）。用途schema（必須key・型・長さ）に合わない応答はここで落とす。
+     */
+    private String assertJson(String text, String useCase) {
         if (MockAiResponses.isMockUnavailableMessage(text)) {
             throw BusinessException.of(503, "error.ai.mockUnavailable");
         }
         try {
-            String json = text == null ? "" : text.trim();
-            if (json.startsWith("```")) {
-                json = json.replaceAll("```[a-zA-Z]*\\s*", "").replace("```", "").trim();
-            }
-            JsonNode node = objectMapper.readTree(json);
-            if (node == null || node.isMissingNode()) {
-                throw new BusinessException(500, "AI応答がJSONではありません");
-            }
-        } catch (BusinessException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new BusinessException(500, "AI応答がJSONではありません");
+            return com.ses.service.ai.AiResponseJsonParser.normalize(objectMapper, text, useCase);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(500, com.ses.service.ai.AiResponseJsonParser.INVALID_MESSAGE);
         }
     }
 

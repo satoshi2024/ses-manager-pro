@@ -66,7 +66,7 @@ services:
       DB_USERNAME: ses
       DB_PASSWORD: sim-only-db-not-prod
       DB_POOL_SIZE: "10"
-      AI_PROVIDER: mock
+      AI_PROVIDER: rule
       AI_EXTERNAL_SEND_ENABLED: "false"
       CLOUDSIGN_ENABLED: "false"
       FREEE_CLIENT_ID: sim-offline-not-a-real-freee-client

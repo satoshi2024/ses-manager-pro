@@ -12,6 +12,12 @@ public class MatchResultDto {
     private Integer score;
     private String reason;
     private String sellingPoints;
+    /**
+     * 理由・アピールポイントが AI の説明か（#724 AI-04）。
+     * true=AI の説明、false=規則の理由（AI 未許可・AI 失敗時は理由末尾に「AI の説明なし」の印が付く場合がある）。
+     * スコアと順位は常に規則スコアであり、この値で変わらない。
+     */
+    private Boolean aiExplanationAvailable;
     
     // 逆方向マッチング（案件→要員）用
     private Long engineerId;

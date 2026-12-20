@@ -99,6 +99,12 @@ class SchedulingDisabledDrainTest {
             "@Async用taskExecutor。周期実行は持たない。shutdown時はwaitForTasksToCompleteOnShutdown=true・最大30秒",
             "com.ses.service.ai.impl.CopilotBoundedHttpTransport:CloseableHttpAsyncClient.start",
             "HttpClient5のI/O reactor（@Lazy bean、Copilot送信時に初期化）。周期実行は持たない",
+            "com.ses.service.ai.AiMatchingExplanationExecutor:Thread.<init>",
+            "マッチング説明のAI呼出用daemon thread（ai-matching-explanation-*）。request起点で周期実行は持たない。"
+                    + "drainでは新規requestを止めれば増えず、実行中分はprovider読取timeoutまで監査を書き得る。"
+                    + "停止時は@PreDestroyでshutdownNow（割込み）する",
+            "com.ses.service.ai.AiMatchingExplanationExecutor:ThreadPoolExecutor.<init>",
+            "上のpool（core0・最大32・60秒idle・SynchronousQueue・拒否時は規則の理由へ倒す）。周期実行は持たない",
             "com.ses.service.skillgap.AiLearningCandidateServiceImpl:CompletableFuture.supplyAsync",
             "request内のAI呼出をcommonPoolでtimeout付き実行する。timeout後もtaskは継続しうるがshutdown待ちは無い",
             "com.ses.privacy.production.retention.trust.KmsPrivacyTrustSource:Thread.<init>",

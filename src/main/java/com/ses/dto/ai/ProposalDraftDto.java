@@ -14,7 +14,7 @@ public class ProposalDraftDto {
     private String matchReason;
     /** アピールポイント */
     private String sellingPoints;
-    /** AIマッチスコア (0-100) */
+    /** 規則マッチスコア (0-100)。AI応答の値ではなくサーバーの規則計算値（#724 AI-02） */
     private BigDecimal matchScore;
     private String traceId;
     private Long itemId;

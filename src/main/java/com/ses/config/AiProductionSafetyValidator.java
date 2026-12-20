@@ -39,6 +39,9 @@ public class AiProductionSafetyValidator {
     /** 費用ledgerが永続方式でないことを示す起動拒否コード。 */
     public static final String GATE_COST_LEDGER_NOT_PERSISTENT = "costLedger.notPersistent";
 
+    /** 本番で試験用 provider {@code mock} が指定されたことを示す固定コード（監視のlog検索用。起動は止めない）。 */
+    public static final String LOG_CODE_MOCK_PROVIDER_IN_PROD = "AI_MOCK_PROVIDER_IN_PROD";
+
     /** {@code ai.provider} が登録済みの値に前後の空白（trim・stripで除かれる文字）を付けた値であることを示す起動拒否コード。 */
     public static final String CODE_PROVIDER_NOT_CANONICAL = "AI_PROVIDER_NOT_CANONICAL";
 
@@ -80,6 +83,13 @@ public class AiProductionSafetyValidator {
             // registryとsnapshotは前後の空白を除いて判定するが、Bean条件（havingValue・SpEL）は除かない。
             // 「 gemini」でBeanがMockへ倒れる等の解釈差を起動時に止める（G1r N-P3-1）。値は出さない。
             throw new IllegalStateException("本番のAI providerの設定値に前後の空白があります: " + CODE_PROVIDER_NOT_CANONICAL);
+        }
+        if ("mock".equalsIgnoreCase(aiConfig.getProvider())) {
+            // #724 AI-01: 既定は rule。mock は試験用であり、本番ではマッチング等が使えないため
+            // 起動時にWARNで知らせる（設定誤りで業務全体を止めないよう起動は止めない）。
+            log.warn("{}: 本番のAI providerがmockです。マッチングは利用できません。"
+                    + "既定のrule（規則マッチング）へ戻すか、外部providerと用途ごとの外部送信許可を設定してください。",
+                    LOG_CODE_MOCK_PROVIDER_IN_PROD);
         }
         if (aiConfig.isExternalSendEnabled()) {
             AiProductionApprovalGate.AiExternalSendGateStatus decision = productionApprovalGate.externalSendStatus();

@@ -165,8 +165,12 @@ public class AiExternalSendAuditor {
         auditLogService.recordDomainEventRequired(entry);
     }
 
-    /** uri・before_stateの識別子。固定文字集合へ正規化し64文字以内に切り詰める。 */
-    private static String part(String value) {
+    /**
+     * uri・before_stateの識別子。固定文字集合へ正規化し64文字以内に切り詰める。
+     * 利用上限の集計（{@link AiOrdinaryUsageLimitGuard}）もtenant照合にこの正規化を使うこと。
+     * 生のtenantIdと比べると、除去される文字や64文字超を含むtenantで一致しなくなる。
+     */
+    static String part(String value) {
         return clip(code(value), URI_PART_MAX);
     }
 

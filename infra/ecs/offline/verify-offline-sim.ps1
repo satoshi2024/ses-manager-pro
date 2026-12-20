@@ -312,7 +312,7 @@ try {
 network=ses-offline-internal internal=true
 curl https://example.com => $(($ping | Out-String).Trim())
 PASS zero successful external HTTP (allow-list FAIL|000|000FAIL)
-CloudSign=false Peppol=none AI=mock external-send=false
+CloudSign=false Peppol=none AI=rule external-send=false
 freee=sim placeholders only; no outbound credential use
 "@
 

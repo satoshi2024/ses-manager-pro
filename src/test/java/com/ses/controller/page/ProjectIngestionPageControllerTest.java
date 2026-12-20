@@ -33,6 +33,10 @@ class ProjectIngestionPageControllerTest {
     @MockitoBean
     private ProjectIngestionService projectIngestionService;
 
+    /** #724 AI-11: 手入力明示の判定に使う（mock既定では外部AI無効＝手入力明示）。 */
+    @MockitoBean
+    private com.ses.config.AiConfig aiConfig;
+
     private org.springframework.test.web.servlet.request.RequestPostProcessor adminAuthentication() {
         SysUser user = new SysUser();
         user.setId(1L);
@@ -56,6 +60,7 @@ class ProjectIngestionPageControllerTest {
         mockMvc.perform(get("/project-ingestion/review/99").with(adminAuthentication()))
                 .andExpect(status().isOk())
                 .andExpect(model().attribute("jobId", 99L))
+                .andExpect(model().attribute("aiIngestManualOnly", true))
                 .andExpect(content().string(containsString("const JOB_ID = 99;")))
                 .andExpect(content().string(not(containsString("#request"))));
     }

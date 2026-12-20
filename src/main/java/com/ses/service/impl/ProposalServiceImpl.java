@@ -36,6 +36,7 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     private final com.ses.mapper.ProjectPositionMapper positionMapper;
     private final com.ses.service.skillsheet.SkillSheetGenerator skillSheetGenerator;
     private final com.ses.service.FileStorageService fileStorageService;
+    private final com.ses.service.ai.ProposalRuleScoreCalculator ruleScoreCalculator;
 
     @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.context.annotation.Lazy
@@ -57,7 +58,38 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     @Override
     public boolean updateById(Proposal entity) {
         validatePosition(entity);
+        applyRuleMatchScore(entity, true);
         return super.updateById(entity);
+    }
+
+    /**
+     * #724 AI-02: {@code ai_match_score} は<b>提案時点</b>の規則スコアの保存列であり、
+     * 画面から送られた値は使わない。作成時に要員×案件で計算し、更新では要員・案件の
+     * 組が変わった時だけ再計算する。状態変更のたびに現在のスキル・単価で計算し直すと、
+     * 成約時点のスコアが提案時点の値から変わってしまうため、組が同じ更新では既存値を保つ
+     * （画面値では上書きしない）。既存値が無い行（旧データ等）は組が同じでも計算して埋める。
+     * 計算できない（要員・案件が無い）場合は画面値を保存せず null にする
+     * （更新時は not_null 戦略で既存値を保つ）。
+     */
+    private void applyRuleMatchScore(Proposal proposal, boolean loadExistingIds) {
+        Long engineerId = proposal.getEngineerId();
+        Long projectId = proposal.getProjectId();
+        if (loadExistingIds && proposal.getId() != null) {
+            Proposal existing = this.baseMapper.selectById(proposal.getId());
+            if (existing != null) {
+                if (engineerId == null) engineerId = existing.getEngineerId();
+                if (projectId == null) projectId = existing.getProjectId();
+                boolean samePair = java.util.Objects.equals(engineerId, existing.getEngineerId())
+                        && java.util.Objects.equals(projectId, existing.getProjectId());
+                if (samePair && existing.getAiMatchScore() != null) {
+                    proposal.setAiMatchScore(existing.getAiMatchScore());
+                    return;
+                }
+            }
+        }
+        proposal.setAiMatchScore(ruleScoreCalculator.calculate(engineerId, projectId)
+                .map(score -> java.math.BigDecimal.valueOf(score.getTotalScore()))
+                .orElse(null));
     }
 
     private void validatePosition(Proposal proposal) {
@@ -101,6 +133,7 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     @Transactional(rollbackFor = Exception.class)
     public boolean save(Proposal proposal) {
         validatePosition(proposal);
+        applyRuleMatchScore(proposal, false);
         if (proposal.getStatus() == null || proposal.getStatus().isBlank()) {
             proposal.setStatus("書類選考中");
         } else if (!"書類選考中".equals(proposal.getStatus())) {

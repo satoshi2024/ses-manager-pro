@@ -51,8 +51,9 @@ class LegacyAiResponseLogSafetyTest {
                 mock(com.ses.mapper.EngineerMapper.class),
                 mock(com.ses.mapper.EngineerSkillMapper.class),
                 mock(com.ses.mapper.ProjectMapper.class),
-                mock(com.ses.mapper.ProjectSkillMapper.class),
-                mock(AiExecutionGateway.class), new ObjectMapper());
+                mock(AiExecutionGateway.class), new ObjectMapper(),
+                new com.ses.config.AiConfig(),
+                mock(com.ses.service.ai.ProposalRuleScoreCalculator.class));
 
         assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(service, "parseAiResponse", response))
                 .hasMessage("error.ai.parseError");
@@ -64,18 +65,15 @@ class LegacyAiResponseLogSafetyTest {
     void matchingの不正JSONは長さと固定安全状態だけを記録する() {
         String response = "{invalid " + CANARY + " " + PII + "}";
         GeminiMatchingServiceImpl service = new GeminiMatchingServiceImpl(
-                mock(com.ses.mapper.EngineerMapper.class),
-                mock(com.ses.mapper.ProjectMapper.class),
-                mock(com.ses.mapper.EngineerSkillMapper.class),
-                mock(com.ses.mapper.ProjectSkillMapper.class),
-                mock(com.ses.mapper.SkillTagMapper.class),
-                mock(com.ses.mapper.BpAvailabilityMapper.class),
-                new ObjectMapper(),
+                mock(RuleMatchingEngine.class),
                 mock(com.ses.service.ai.AiMatchingScopeGuard.class),
-                mock(AiExecutionGateway.class));
+                mock(AiExecutionGateway.class),
+                new com.ses.config.AiConfig(),
+                new ObjectMapper(),
+                new com.ses.service.ai.AiMatchingExplanationExecutor(new com.ses.config.AiConfig()));
 
         ReflectionTestUtils.invokeMethod(service, "parseAiResponseIntoDto",
-                response, new MatchResultDto(), 1);
+                response, new MatchResultDto(), 0);
 
         assertSafeLogs(response);
     }

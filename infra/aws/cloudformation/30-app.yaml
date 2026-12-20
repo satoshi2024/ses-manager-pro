@@ -1698,8 +1698,8 @@ Resources:
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
             - Name: AI_PROVIDER
-              Value: mock
-            # OpenAI 互換 provider の設定（配備手順書 1.0 の 46〜48）。ここでは provider が mock 固定のため
+              Value: rule
+            # OpenAI 互換 provider の設定（配備手順書 1.0 の 46〜48）。ここでは provider が rule 固定のため
             # 3 つとも空で、雛形の task definition と名前をそろえるだけである。外部 provider を使う配備は
             # parameter 化を別に行う（鍵 AI_API_KEY は secret store から渡し、environment には置かない）
             - Name: AI_API_URL

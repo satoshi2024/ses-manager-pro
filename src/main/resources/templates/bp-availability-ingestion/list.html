@@ -19,6 +19,9 @@
         </div>
     </div>
 
+    <!-- #724 AI-11: 外部AI解析が無効な間は自動解析なし（手入力）であることを明示する -->
+    <div class="alert alert-warning py-2 small" role="alert" th:if="${aiIngestManualOnly}" th:text="#{ai.ingest.manualOnlyNotice}">自動解析なし（手入力）</div>
+
     <!-- フィルター -->
     <div class="card bg-card border-dark shadow-sm mb-4">
         <div class="card-body">

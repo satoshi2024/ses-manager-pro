@@ -20,8 +20,11 @@ class MockAiResponsesChatTest {
     }
 
     @Test
-    void 提案ドラフトtaskではモック明示付きJSONを返す() {
+    void 提案ドラフトtaskでも架空の本文とスコアを返さない() {
+        // #724 AI-02: local provider の提案下書きは 503 で止める。ここへ来ても
+        // 架空の提案メール・架空スコア（85）のJSONは返さない。
         String res = MockAiResponses.generate("[TASK:PROPOSAL_DRAFT] draft");
-        assertThat(res).contains("emailText", "【モック応答】");
+        assertThat(res).contains("モック")
+                .doesNotContain("emailText", "matchScore", "株式会社SES", "85");
     }
 }

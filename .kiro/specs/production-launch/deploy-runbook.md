@@ -60,7 +60,7 @@
 
 ### 1.0 prod 必須設定（無い・形式が違うとアプリが起動しない。一覧の正本）
 
-`SPRING_PROFILES_ACTIVE=prod` で起動するとき、次の1〜26の26項目と43（ログインの方式）のどれかが無い・形式が違うと、アプリは起動を中止する（ログインの方式 LOCAL では、IdP の6〜12は**置かない**。置くと起動しない。表の「方式」の列）。緊急の入口の44・45は既定では置かず、置く時は2つをそろえる（§5.4）。機能スイッチには関係しない。freee連携を使う場合（`FREEE_ENABLED=true`）は、さらに27〜30の4項目が要る。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `mock`）は、さらに46〜48の3項目が要る。backup の書込み静止の31〜41の11項目は既定値を持つため無くても起動するが、値・組合せ・範囲が違うと起動しない（雛形は31を `true` で明示する）。42 は欠番である（緊急の総スイッチ `FEATURE_ENABLEMENT_ALLOWED` は画面「機能の開放」と共に撤去した）。
+`SPRING_PROFILES_ACTIVE=prod` で起動するとき、次の1〜26の26項目と43（ログインの方式）のどれかが無い・形式が違うと、アプリは起動を中止する（ログインの方式 LOCAL では、IdP の6〜12は**置かない**。置くと起動しない。表の「方式」の列）。緊急の入口の44・45は既定では置かず、置く時は2つをそろえる（§5.4）。機能スイッチには関係しない。freee連携を使う場合（`FREEE_ENABLED=true`）は、さらに27〜30の4項目が要る。AI の provider を OpenAI 互換にする場合（`AI_PROVIDER=openai-compatible`。既定は `rule`）は、さらに46〜48の3項目が要る。backup の書込み静止の31〜41の11項目は既定値を持つため無くても起動するが、値・組合せ・範囲が違うと起動しない（雛形は31を `true` で明示する）。42 は欠番である（緊急の総スイッチ `FEATURE_ENABLEMENT_ALLOWED` は画面「機能の開放」と共に撤去した）。
 
 - 一覧はコードを走査して作った（FINAL-FIX、2026-11-17）。走査した出処は3つ: prod profile の validator の必須項目、`@Value` のうち既定値が空・開発用で prod では拒否されるもの、`application-prod.yml` の `${...}` のうち既定値が空で prod では拒否されるもの。
 - 既定値を全く持たない `@Value` と、既定値の無い `application-prod.yml` の `${...}` は、どちらも0件だった。どの項目も空か開発用の既定値を持つため、Spring の解決では止まらない。止めるのは validator である。
@@ -169,10 +169,10 @@
 | 29 | `FREEE_REDIRECT_URI`（`freee.redirect-uri`） | OAuthのredirect URI | HTTPS | × | `application-prod.yml`、`FreeeIntegrationServiceImpl.java:199-221` |
 | 30 | `FREEE_TOKEN_ENCRYPTION_KEY`（`freee.token-encryption-key`） | freee tokenの暗号鍵。会計接続も、専用鍵 `freee.token.encryption-key` を設定しなければ同じ鍵を使う | `change-me` で始まらない十分な長さの乱数 | 〇 | `application.yml`、`FreeeIntegrationServiceImpl.java:199-221`、`IntegrationConnectionServiceImpl.java:46` |
 
-**OpenAI 互換の AI provider を使う場合だけ必須**（`AI_PROVIDER=openai-compatible`。#657。既定は `mock` で、その間は3項目とも空のままで起動する）
+**OpenAI 互換の AI provider を使う場合だけ必須**（`AI_PROVIDER=openai-compatible`。#657。既定は `rule`（規則マッチング・外部送信なし）で、その間は3項目とも空のままで起動する）
 
-- `AI_PROVIDER`（`ai.provider`）は雛形が `mock` で明示する（`application.yml` の既定も `mock`）。`openai-compatible` は既定の宛先を持たないため、prod の起動時検査（`ProductionSecurityConfigurationValidator.validateAiApiUrl`）は、次の3項目のどれかが空のときと、46 の URL が47 の host と合わないときに起動を中止する。送信の直前にも同じ検査を行う（`OpenAiCompatibleTextServiceImpl`）。
-- 3項目とも secret ではない（×）ので environment に置く。雛形（OIDC・LOCAL の両方）と `infra/aws/cloudformation/30-app.yaml` は名前だけを空で持つ。CloudFormation は `AI_PROVIDER=mock` 固定で parameter を持たないため、外部 provider を使う配備は parameter 化を別に行う。
+- `AI_PROVIDER`（`ai.provider`）は雛形が `rule` で明示する（`application.yml` の既定も `rule`。#724 AI-01。`mock` は試験用で、本番で指定すると起動時にWARNを出すが起動は止めない）。`openai-compatible` は既定の宛先を持たないため、prod の起動時検査（`ProductionSecurityConfigurationValidator.validateAiApiUrl`）は、次の3項目のどれかが空のときと、46 の URL が47 の host と合わないときに起動を中止する。送信の直前にも同じ検査を行う（`OpenAiCompatibleTextServiceImpl`）。
+- 3項目とも secret ではない（×）ので environment に置く。雛形（OIDC・LOCAL の両方）と `infra/aws/cloudformation/30-app.yaml` は名前だけを空で持つ。CloudFormation は `AI_PROVIDER=rule` 固定で parameter を持たないため、外部 provider を使う配備は parameter 化を別に行う。
 - provider の鍵 `AI_API_KEY`（`ai.api-key`）は起動の必須項目ではない（無くても起動し、送信の時に拒否する）ため、表にも雛形にも置かない。外部 provider を使う時だけ secret store（secrets）から注入する。environment に置くと照合（`validate-task-definition.ps1` の secret らしい名前の検査）が FAIL にする。
 - 3項目と鍵をそろえても、それだけでは外部へ送らない。通常の AI 機能の外部送信は `AI_ORDINARY_EXTERNAL_SEND_ENABLED` と用途ごとの許可（`AI_ORDINARY_EXTERNAL_SEND_CHAT` 等。`application.yml` の `ai.ordinary-external-send`。既定は全て `false`）が別に要る。NF08 経営Copilot の `AI_EXTERNAL_SEND_ENABLED=true` は従来どおり起動を拒否する（下の「設定してはいけない値」）。有効化の前に、送信先 provider の所在国・個人情報の国外提供・顧客契約上の制限を法務側で確認する（`application.yml` の同じ注意）。
 - 照合（`validate-task-definition.ps1`）は、`AI_PROVIDER`・46〜48を secrets に置くことと、`AI_PROVIDER=openai-compatible` なのに46〜48のどれかが無い・空であることを FAIL にする。URL の形式と host の一致は見ない（app の起動時検査が見る）。
@@ -876,7 +876,7 @@ SELECT (SELECT COUNT(*) FROM affected) AS affected_count,
    - 理由: backup の静止と Flyway job（§3）の DDL を重ねない。Flyway job は backup の保持 process と同じ DDL 凍結の lock（`ses_backup_ddl_freeze`）を取るため、止め忘れても DDL と静止は重ならない（job が最長120秒待つか、取れずに1件も適用せずに失敗する。§3.5）が、止めてから進める。DBA の手作業の DDL も同じ lock を先に取る（§3.5）。
    - ONLINE の checkpoint・full の最中に app を止めると、その回は VALID にならない（必要な instance が0になる）。job の終わりを待ってから 1 へ進む。
 1. LB/ingressを保守表示にし、新しいrequestを止める。
-2. **scheduler drain**: 全instanceを `APP_SCHEDULING_ENABLED=false`（`app.scheduling.enabled=false`）で再起動し、`@Scheduled` を止める。定期管理レポートの実行中leaseが無いことを `scheduler-claim-fence-plan.md` §10.3 のQ1で確認する（0件、または全件がlease期限30分を超過）。手動でclearしない。drain 用の task definition は `-Phase Steady -Scheduler Disabled` で照合し（§4）、release の後に常態へ戻す revision は、scheduler を有効化した後（§4）なら `-Scheduler Enabled` で照合する（戻し忘れると中核jobが黙って止まる）。
+2. **scheduler drain**: 全instanceを `APP_SCHEDULING_ENABLED=false`（`app.scheduling.enabled=false`）で再起動し、`@Scheduled` を止める。定期管理レポートの実行中leaseが無いことを `scheduler-claim-fence-plan.md` §10.3 のQ1で確認する（0件、または全件がlease期限30分を超過）。手動でclearしない。drain 用の task definition は `-Phase Steady -Scheduler Disabled` で照合し（§4）、release の後に常態へ戻す revision は、scheduler を有効化した後（§4）なら `-Scheduler Enabled` で照合する（戻し忘れると中核jobが黙って止まる）。なお `app.scheduling.enabled` の外で動く非同期実行（`SchedulingDisabledDrainTest` の既知一覧）のうち、マッチング説明のAI呼出（`AiMatchingExplanationExecutor` の daemon thread、最大32）はrequest起点のため、1で新規requestを止めれば増えないが、実行中分はprovider読取timeoutまで監査を書き得る。3の停止時は `@PreDestroy` の `shutdownNow` で割り込まれる。
 3. 全instanceを停止する（SIGTERM。`server.shutdown: graceful` で処理中requestを排水してから終了する）。graceful の停止では、業務の接続 pool を閉じた後に信号表の instance の行が `STOPPED` になる（RB-QUIESCE。停止の時の排水が10秒で終わらなければ `STOPPED` を書かず WARN `errorCode=BACKUP_QUIESCE_STOP_UNCONFIRMED` を出す。`stopTimeout` の内に終わらず SIGKILL された場合も `STOPPED` にならない）。
 4. DBへのアプリ接続が0件であることを確認する。
    ```sql

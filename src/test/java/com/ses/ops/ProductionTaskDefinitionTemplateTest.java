@@ -278,7 +278,7 @@ class ProductionTaskDefinitionTemplateTest {
 
     /**
      * OpenAI 互換 provider の起動時必須項目（#657、deploy-runbook §1.0 の46〜48）: 雛形は既定の
-     * {@code mock} のまま3項目の名前だけを environment に空で持ち（空でも mock の起動は止まらない）、
+     * {@code rule}（#724 AI-01。規則マッチング・外部送信なし）のまま3項目の名前だけを environment に空で持ち、
      * 起動の必須項目でない鍵 {@code AI_API_KEY} は environment にも secrets にも置かない。
      * {@code application.yml} の3項目は comment のため、環境変数名が実際に {@code AiConfig} へ
      * 束縛されることもここで確かめる（名前を推測で文書へ書かない）。
@@ -286,9 +286,9 @@ class ProductionTaskDefinitionTemplateTest {
     @Test
     void 雛形はOpenAI互換providerの必須項目を空で持ち鍵を持たない() throws IOException {
         for (JsonNode app : List.of(appContainer(), container(LOCAL_TEMPLATE, "ses-manager"))) {
-            assertThat(environment(app, "AI_PROVIDER")).isEqualTo("mock");
+            assertThat(environment(app, "AI_PROVIDER")).isEqualTo("rule");
             for (String name : List.of("AI_API_URL", "AI_ALLOWED_HOST", "AI_MODEL")) {
-                assertThat(environment(app, name)).as("%s は mock の間は空", name).isEmpty();
+                assertThat(environment(app, name)).as("%s は rule の間は空", name).isEmpty();
                 assertThat(names(app.path("secrets"))).doesNotContain(name);
             }
             assertThat(names(app.path("environment"))).doesNotContain("AI_API_KEY");

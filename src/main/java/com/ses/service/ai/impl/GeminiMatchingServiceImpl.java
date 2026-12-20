@@ -1,61 +1,58 @@
 package com.ses.service.ai.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.config.AiConfig;
 import com.ses.dto.ai.MatchResultDto;
-import com.ses.dto.ai.MatchScore;
-import com.ses.dto.engineer.EngineerSkillDetailDto;
-import com.ses.entity.Engineer;
-import com.ses.entity.Project;
-import com.ses.entity.ProjectSkill;
-import com.ses.entity.EngineerSkill;
-import com.ses.entity.SkillTag;
-import com.ses.mapper.EngineerMapper;
-import com.ses.mapper.EngineerSkillMapper;
-import com.ses.mapper.ProjectMapper;
-import com.ses.mapper.ProjectSkillMapper;
-import com.ses.mapper.SkillTagMapper;
-import com.ses.mapper.BpAvailabilityMapper;
-import com.ses.entity.BpAvailability;
-import com.ses.service.ai.AiAllowlistFields;
 import com.ses.service.ai.AiExecutionGateway;
 import com.ses.service.ai.AiGatewayRequest;
+import com.ses.common.exception.BusinessException;
 import com.ses.service.ai.AiGatewayResult;
-import com.ses.service.ai.AiMatchingService;
+import com.ses.service.ai.AiMatchingExplanationExecutor;
 import com.ses.service.ai.AiMatchingScopeGuard;
-import com.ses.service.ai.MatchScoreCalculator;
+import com.ses.service.ai.AiMatchingService;
+import com.ses.service.ai.AiOrdinaryExternalSendPolicy;
 import com.ses.service.ai.copilot.CopilotExecutionContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
-import java.util.*;
-import java.util.stream.Collectors;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
+/**
+ * マッチングの唯一の実装（#724 AI-05）。クラス名は旧 provider 別実装の名残で、provider 非依存。
+ *
+ * <p>候補検索・採点・理由は常に {@link RuleMatchingEngine}（規則）で行い、スコアと並び順は
+ * 規則スコアで確定する。外部 AI の説明（理由・アピールポイントの文章）は、用途許可
+ * {@code ai.ordinary-external-send.matching} がある場合だけ上に重ねる。許可が無い場合・
+ * local provider の場合は外部送信せず、規則の結果をそのまま返す。</p>
+ *
+ * <p>AI がスコアを返しても採用しない（#724 AI-04）。AI 呼出し・解析に失敗した候補は
+ * 規則の理由・アピールポイントに「AI の説明なし」の印を付けて返す。</p>
+ *
+ * <p>AI 説明には全体締切り・説明cache・上位件数上限・利用上限429での停止を
+ * {@link AiMatchingExplanationExecutor} で重ねる（#724 AI-06）。締切り・件数上限・429で
+ * 説明が付かない候補も、規則エンジンの理由・アピールポイントに印を付けて返す。</p>
+ */
 @Slf4j
 @Service
-// #657 AiExecutionGateway経由でprovider非依存。外部provider（gemini / openai-compatible）で共用する。
-@org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("'gemini'.equalsIgnoreCase('${ai.provider:mock}') || 'openai-compatible'.equalsIgnoreCase('${ai.provider:mock}')")
 @RequiredArgsConstructor
 public class GeminiMatchingServiceImpl implements AiMatchingService {
 
     /** #658 AI説明を付ける上位件数の上限。候補全件へAIを呼ばないための呼び出し回数上限でもある。 */
-    static final int MAX_AI_EXPLANATIONS = 10;
+    static final int MAX_AI_EXPLANATIONS = RuleMatchingEngine.MAX_CANDIDATES;
 
-    /** ルール採点済み候補。AI呼び出しは上位へ絞った後でのみ行う。 */
-    private record ScoredCandidate(MatchResultDto dto, Map<String, Object> fields, int ruleScore) {
-    }
+    /** AI 説明が付けられなかった候補の理由末尾に付ける印（#724 AI-04）。 */
+    static final String NO_AI_EXPLANATION_MARK = "（AI の説明なし）";
 
-    private final EngineerMapper engineerMapper;
-    private final ProjectMapper projectMapper;
-    private final EngineerSkillMapper engineerSkillMapper;
-    private final ProjectSkillMapper projectSkillMapper;
-    private final SkillTagMapper skillTagMapper;
-    private final BpAvailabilityMapper bpAvailabilityMapper;
-    private final ObjectMapper objectMapper;
+    private final RuleMatchingEngine ruleMatchingEngine;
     private final AiMatchingScopeGuard matchingScopeGuard;
     private final AiExecutionGateway aiExecutionGateway;
+    private final AiConfig aiConfig;
+    private final ObjectMapper objectMapper;
+    /** #724 AI-06 説明全体の締切り・件数上限・cache。 */
+    private final AiMatchingExplanationExecutor explanationExecutor;
 
     @Override
     public List<MatchResultDto> findMatchingProjects(Long engineerId) {
@@ -64,76 +61,8 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
 
     @Override
     public List<MatchResultDto> findMatchingProjects(Long engineerId, CopilotExecutionContext context) {
-        if (!matchingScopeGuard.allowsEngineer(engineerId, context)) return Collections.emptyList();
-        Engineer engineer = engineerMapper.selectById(engineerId);
-        if (engineer == null || engineer.isResigned()
-                || !matchingScopeGuard.sameLegalEntity(engineer.getLegalEntityId(), context)) {
-            return Collections.emptyList();
-        }
-
-        List<EngineerSkillDetailDto> engSkills = engineerSkillMapper.selectDetailByEngineerId(engineerId);
-        Set<Long> engSkillIds = engSkills.stream()
-                .map(EngineerSkillDetailDto::getSkillId)
-                .collect(Collectors.toSet());
-
-        LambdaQueryWrapper<Project> pWrapper = new LambdaQueryWrapper<Project>()
-                .eq(Project::getStatus, "募集中")
-                .eq(Project::getLegalEntityId, engineer.getLegalEntityId());
-        Set<Long> allowedProjectIds = matchingScopeGuard.allowedProjectIds(context);
-        if (allowedProjectIds != null) {
-            if (allowedProjectIds.isEmpty()) return Collections.emptyList();
-            pWrapper.in(Project::getId, allowedProjectIds);
-        }
-        List<Project> activeProjects = projectMapper.selectList(pWrapper);
-        if (activeProjects.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<Long> projectIds = activeProjects.stream().map(Project::getId).collect(Collectors.toList());
-        List<ProjectSkill> allProjectSkills = projectSkillMapper.selectList(
-                new LambdaQueryWrapper<ProjectSkill>().in(ProjectSkill::getProjectId, projectIds)
-        );
-        Map<Long, List<ProjectSkill>> psMap = allProjectSkills.stream()
-                .collect(Collectors.groupingBy(ProjectSkill::getProjectId));
-
-        List<SkillTag> tags = skillTagMapper.selectList(null);
-        Map<Long, String> tagNameMap = tags.stream()
-                .collect(Collectors.toMap(SkillTag::getId, SkillTag::getSkillName));
-
-        List<ScoredCandidate> candidates = new ArrayList<>();
-        for (Project p : activeProjects) {
-            List<ProjectSkill> skills = psMap.getOrDefault(p.getId(), Collections.emptyList());
-            Set<Long> mustIds = skills.stream().filter(s -> Integer.valueOf(1).equals(s.getIsMust())).map(ProjectSkill::getSkillId).collect(Collectors.toSet());
-            Set<Long> niceIds = skills.stream().filter(s -> Integer.valueOf(0).equals(s.getIsMust())).map(ProjectSkill::getSkillId).collect(Collectors.toSet());
-
-            BigDecimal pMin = p.getUnitPriceMin() != null ? p.getUnitPriceMin() : null;
-            BigDecimal pMax = p.getUnitPriceMax() != null ? p.getUnitPriceMax() : null;
-
-            BigDecimal ePrice = engineer.getExpectedUnitPrice() != null ? engineer.getExpectedUnitPrice() : null;
-            MatchScore score = MatchScoreCalculator.calculate(
-                    mustIds, niceIds, engSkillIds, pMin, pMax,
-                    ePrice, p.getStartDate(), engineer.getAvailableDate()
-            );
-
-            if (score.isExcluded()) continue;
-
-            MatchResultDto dto = new MatchResultDto();
-            dto.setProjectId(p.getId());
-            dto.setProjectName(p.getProjectName());
-            dto.setProposedPrice(engineer.getExpectedUnitPrice() != null ? engineer.getExpectedUnitPrice().intValue() : null);
-            dto.setScore(score.getTotalScore());
-            candidates.add(new ScoredCandidate(dto, AiAllowlistFields.merge(
-                    AiAllowlistFields.engineer(engineer, null),
-                    AiAllowlistFields.project(p),
-                    Map.of("engineerSkill.skillName", engSkills.stream()
-                            .map(EngineerSkillDetailDto::getSkillName)
-                            .filter(n -> n != null && !n.isBlank())
-                            .collect(Collectors.joining(","))),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
-        }
-
-        // S17-P2-04: t_ai_log.request_params へのエンティティID書き込みを停止
-        return explainTopCandidates(candidates, context);
+        return withOptionalAiExplanation(
+                ruleMatchingEngine.findMatchingProjects(engineerId, context), context);
     }
 
     @Override
@@ -143,202 +72,127 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
 
     @Override
     public List<MatchResultDto> findMatchingEngineers(Long projectId, CopilotExecutionContext context) {
-        if (!matchingScopeGuard.allowsProject(projectId, context)) return Collections.emptyList();
-        Project project = projectMapper.selectById(projectId);
-        if (project == null || !matchingScopeGuard.sameLegalEntity(project.getLegalEntityId(), context)) {
-            return Collections.emptyList();
-        }
-
-        List<ProjectSkill> pSkills = projectSkillMapper.selectList(
-                new LambdaQueryWrapper<ProjectSkill>().eq(ProjectSkill::getProjectId, projectId)
-        );
-        Set<Long> mustIds = pSkills.stream().filter(s -> Integer.valueOf(1).equals(s.getIsMust())).map(ProjectSkill::getSkillId).collect(Collectors.toSet());
-        Set<Long> niceIds = pSkills.stream().filter(s -> Integer.valueOf(0).equals(s.getIsMust())).map(ProjectSkill::getSkillId).collect(Collectors.toSet());
-
-        LambdaQueryWrapper<Engineer> eWrapper = new LambdaQueryWrapper<Engineer>()
-                .in(Engineer::getStatus, Arrays.asList("Bench", "提案中"))
-                .isNull(Engineer::getResignedAt)
-                .eq(Engineer::getLegalEntityId, project.getLegalEntityId());
-        Set<Long> allowedEngineerIds = matchingScopeGuard.allowedEngineerIds(context);
-        if (allowedEngineerIds != null) {
-            if (allowedEngineerIds.isEmpty()) return Collections.emptyList();
-            eWrapper.in(Engineer::getId, allowedEngineerIds);
-        }
-        List<Engineer> candidates = engineerMapper.selectList(eWrapper);
-        if (candidates.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<Long> engineerIds = candidates.stream().map(Engineer::getId).collect(Collectors.toList());
-        List<EngineerSkill> allEngSkills = engineerSkillMapper.selectList(
-                new LambdaQueryWrapper<EngineerSkill>().in(EngineerSkill::getEngineerId, engineerIds)
-        );
-        Map<Long, Set<Long>> esMap = allEngSkills.stream()
-                .collect(Collectors.groupingBy(EngineerSkill::getEngineerId, Collectors.mapping(EngineerSkill::getSkillId, Collectors.toSet())));
-
-        List<SkillTag> tags = skillTagMapper.selectList(null);
-        Map<Long, String> tagNameMap = tags.stream()
-                .collect(Collectors.toMap(SkillTag::getId, SkillTag::getSkillName));
-
-        List<ScoredCandidate> scored = new ArrayList<>();
-
-        // 内部要員
-        for (Engineer e : candidates) {
-            Set<Long> eSkills = esMap.getOrDefault(e.getId(), Collections.emptySet());
-            BigDecimal pMin = project.getUnitPriceMin() != null ? project.getUnitPriceMin() : null;
-            BigDecimal pMax = project.getUnitPriceMax() != null ? project.getUnitPriceMax() : null;
-            BigDecimal ePrice = e.getExpectedUnitPrice() != null ? e.getExpectedUnitPrice() : null;
-            
-            MatchScore score = MatchScoreCalculator.calculate(
-                    mustIds, niceIds, eSkills, pMin, pMax,
-                    ePrice, project.getStartDate(), e.getAvailableDate()
-            );
-
-            if (score.isExcluded()) continue;
-
-            MatchResultDto dto = new MatchResultDto();
-            dto.setEngineerId(e.getId());
-            dto.setEngineerName(e.getFullName());
-            dto.setProposedPrice(e.getExpectedUnitPrice() != null ? e.getExpectedUnitPrice().intValue() : null);
-            dto.setScore(score.getTotalScore());
-            scored.add(new ScoredCandidate(dto, AiAllowlistFields.merge(
-                    AiAllowlistFields.engineer(e, null),
-                    AiAllowlistFields.project(project),
-                    Map.of("engineerSkill.skillName", eSkills.stream()
-                            .map(id -> tagNameMap.getOrDefault(id, ""))
-                            .filter(n -> n != null && !n.isBlank())
-                            .collect(Collectors.joining(","))),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
-        }
-
-        // BpAvailability (BP要員)
-        LambdaQueryWrapper<BpAvailability> bpWrapper = new LambdaQueryWrapper<BpAvailability>()
-                .eq(BpAvailability::getStatus, "提案可能")
-                .eq(BpAvailability::getLegalEntityId, project.getLegalEntityId());
-        List<BpAvailability> externalBps = bpAvailabilityMapper.selectList(bpWrapper);
-        
-        for (BpAvailability bp : externalBps) {
-            if (!matchingScopeGuard.allowsBp(bp, project, context)) continue;
-            Set<Long> bpSkills = new HashSet<>();
-            try {
-                if (bp.getSkillsJson() != null) {
-                    List<String> skillNames = objectMapper.readValue(bp.getSkillsJson(), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {});
-                    for (String name : skillNames) {
-                        for (Map.Entry<Long, String> entry : tagNameMap.entrySet()) {
-                            if (entry.getValue().equalsIgnoreCase(name)) {
-                                bpSkills.add(entry.getKey());
-                                break;
-                            }
-                        }
-                    }
-                }
-            } catch (Exception ex) {
-                log.warn("Failed to parse skills for BpAvailability: " + bp.getId(), ex);
-            }
-
-            BigDecimal pMin = project.getUnitPriceMin() != null ? project.getUnitPriceMin() : null;
-            BigDecimal pMax = project.getUnitPriceMax() != null ? project.getUnitPriceMax() : null;
-            BigDecimal bpPrice = bp.getUnitPrice() != null ? new BigDecimal(bp.getUnitPrice()) : null;
-            
-            MatchScore score = MatchScoreCalculator.calculate(
-                    mustIds, niceIds, bpSkills, pMin, pMax,
-                    bpPrice, project.getStartDate(), bp.getAvailableFrom()
-            );
-
-            if (score.isExcluded()) continue;
-
-            MatchResultDto dto = new MatchResultDto();
-            dto.setBpAvailabilityId(bp.getId());
-            dto.setIsExternalBp(true);
-            dto.setEngineerName("[BP] " + (bp.getInitialName() != null ? bp.getInitialName() : "不明"));
-            dto.setProposedPrice(bp.getUnitPrice() != null ? bp.getUnitPrice().intValue() : null);
-            dto.setScore(score.getTotalScore());
-            scored.add(new ScoredCandidate(dto, AiAllowlistFields.merge(
-                    AiAllowlistFields.bp(bp, bpSkills.stream()
-                            .map(id -> tagNameMap.getOrDefault(id, ""))
-                            .filter(n -> n != null && !n.isBlank())
-                            .collect(Collectors.joining(","))),
-                    AiAllowlistFields.project(project),
-                    AiAllowlistFields.ruleScore(score)), score.getTotalScore()));
-        }
-
-        // S17-P2-04: t_ai_log.request_params へのエンティティID書き込みを停止
-        return explainTopCandidates(scored, context);
+        return withOptionalAiExplanation(
+                ruleMatchingEngine.findMatchingEngineers(projectId, context), context);
     }
 
     /**
-     * #658 ルールスコア上位 {@link #MAX_AI_EXPLANATIONS} 件へ絞ってからAI説明を付ける。
-     * 候補全件（案件132件・要員308人）への逐次呼び出しが120秒で504になり、画面が諦めた後も
-     * 課金が続いたため、呼び出し回数をここで有界にする。並行化はしない: tenant/scope contextは
-     * thread束縛であり、別threadへ移すと認可境界を壊す。1件の失敗は fillMatchExplanation 内で
-     * その候補だけの失敗表示に閉じ、他の候補を落とさない。
+     * 規則結果へ AI 説明を重ねる唯一の入口。用途許可が無ければ外部送信せず規則結果をそのまま返す。
+     * 並び順は規則スコアのまま変えない（AI 説明の成否・内容で並べ直さない）。
+     *
+     * <p>説明は設定件数（{@code ai.matching-explanation.max-explanations}、既定5件）まで、
+     * 全体締切り（同 deadline-ms、既定15秒）の中で付ける（AI-06）。</p>
      */
-    private List<MatchResultDto> explainTopCandidates(List<ScoredCandidate> scored,
-                                                        CopilotExecutionContext context) {
-        List<ScoredCandidate> top = scored.stream()
-                .sorted((a, b) -> Integer.compare(b.ruleScore(), a.ruleScore()))
-                .limit(MAX_AI_EXPLANATIONS)
-                .toList();
-        List<MatchResultDto> results = new ArrayList<>();
-        for (ScoredCandidate candidate : top) {
-            MatchResultDto dto = candidate.dto();
-            fillMatchExplanation(dto, candidate.fields(), candidate.ruleScore(), context);
-            results.add(dto);
+    private List<MatchResultDto> withOptionalAiExplanation(
+            List<RuleMatchingEngine.ScoredCandidate> candidates, CopilotExecutionContext context) {
+        if (AiOrdinaryExternalSendPolicy.permits(aiConfig, AiGatewayRequest.USE_MATCHING)) {
+            applyAiExplanations(candidates, context);
         }
-        results.sort((a, b) -> Integer.compare(b.getScore(), a.getScore()));
-        return results;
+        return candidates.stream().map(RuleMatchingEngine.ScoredCandidate::dto).toList();
     }
 
-    private void fillMatchExplanation(MatchResultDto dto, Map<String, Object> fields, int defaultScore,
-                                      CopilotExecutionContext context) {
+    /**
+     * 上位候補へ順に AI 説明を付ける。件数上限（既定上位5件）・全体締切り・利用上限429の後は
+     * AIを呼ばず、規則の理由に「AI の説明なし」の印を付ける（AI-06）。
+     * 1件の失敗は fillMatchExplanation 内でその候補だけの印に閉じ、他の候補を落とさない。
+     * provider呼出しの別thread化と文脈引継ぎは {@link AiMatchingExplanationExecutor} が行う。
+     */
+    private void applyAiExplanations(List<RuleMatchingEngine.ScoredCandidate> candidates,
+                                     CopilotExecutionContext context) {
+        int maxExplanations = Math.min(explanationExecutor.maxExplanations(), MAX_AI_EXPLANATIONS);
+        AiMatchingExplanationExecutor.Deadline deadline = explanationExecutor.newDeadline();
+        boolean aiUnavailable = false;
+        for (int i = 0; i < candidates.size(); i++) {
+            RuleMatchingEngine.ScoredCandidate candidate = candidates.get(i);
+            MatchResultDto dto = candidate.dto();
+            if (aiUnavailable || i >= maxExplanations || deadline.expired()) {
+                markNoAiExplanation(dto);
+            } else {
+                aiUnavailable = !fillMatchExplanation(dto, candidate, context, deadline);
+            }
+            // #724 AI-04: 表示・記録されるスコアは常に規則スコア。AI 応答の score は採用しない。
+            dto.setScore(candidate.ruleScore());
+        }
+    }
+
+    /** @return 後続候補もAIを試してよいか（利用上限429の後は試さない） */
+    private boolean fillMatchExplanation(MatchResultDto dto, RuleMatchingEngine.ScoredCandidate candidate,
+                                         CopilotExecutionContext context,
+                                         AiMatchingExplanationExecutor.Deadline deadline) {
+        Map<String, Object> fields = candidate.fields();
+        String cacheKey = AiMatchingExplanationExecutor.cacheKey(
+                context == null ? null : context.tenantId(),
+                context == null ? null : context.legalEntityId(),
+                dto.getEngineerId(), dto.getProjectId(), dto.getBpAvailabilityId(), fields);
         try {
-            AiGatewayResult result = aiExecutionGateway.execute(AiGatewayRequest.legacyMatching(context)
-                    .trustedInstruction("""
-                            あなたはSES営業アシスタントです。提示された要員・案件情報のみを根拠に
-                            （内部用語や項目名を出力に含めないでください）
-                            マッチ理由とアピールポイントをJSONで返してください。HTMLは禁止です。
-                            {"reason":"...","sellingPoints":"...","score":0}
-                            """)
-                    .allowlistedFields(fields)
-                    .persistRun(false)
-                    .requireJson(true)
-                    .build());
-            parseAiResponseIntoDto(result.getText(), dto, defaultScore);
+            Optional<String> explanation = explanationExecutor.explain(cacheKey, deadline, () -> {
+                AiGatewayResult result = aiExecutionGateway.execute(AiGatewayRequest.legacyMatching(context)
+                        .trustedInstruction("""
+                                あなたはSES営業アシスタントです。提示された要員・案件情報のみを根拠に
+                                （内部用語や項目名を出力に含めないでください）
+                                マッチ理由とアピールポイントをJSONで返してください。HTMLは禁止です。
+                                スコアは出力しないでください（スコアは規則で確定済みです）。
+                                {"reason":"...","sellingPoints":"..."}
+                                """)
+                        .allowlistedFields(fields)
+                        .persistRun(false)
+                        .requireJson(true)
+                        .build());
+                return result.getText();
+            });
+            if (explanation.isEmpty()) {
+                // 締切り超過・executor飽和。規則エンジンの理由に印を付けて返す。
+                markNoAiExplanation(dto);
+                return true;
+            }
+            parseAiResponseIntoDto(explanation.get(), dto, candidate.ruleScore());
+            return true;
+        } catch (BusinessException e) {
+            log.warn("AI match explanation failed: category=PIPELINE_ERROR safety=REDACTED");
+            markNoAiExplanation(dto);
+            // 利用上限429は後続候補でも同じ結果になるため、拒否監査を量産せず規則の理由で返す。
+            return e.getCode() != 429;
         } catch (Exception e) {
             log.warn("AI match explanation failed: category=PIPELINE_ERROR safety=REDACTED");
-            dto.setReason("AI解析に失敗しました");
-            dto.setSellingPoints("アピールポイントの生成に失敗しました");
+            markNoAiExplanation(dto);
+            return true;
         }
     }
 
+    /**
+     * AI 応答から理由・アピールポイントだけを取り込む。score は読まない。
+     * 理由が取れない応答は失敗として扱い、規則の理由に「AI の説明なし」の印を付ける。
+     */
     private void parseAiResponseIntoDto(String aiResponse, MatchResultDto dto, int defaultScore) {
         try {
-            // Remove markdown code blocks if present
-            if (aiResponse.startsWith("```json")) {
-                aiResponse = aiResponse.substring(7);
-            } else if (aiResponse.startsWith("```")) {
-                aiResponse = aiResponse.substring(3);
+            // #724 AI-07 コードブロック・説明文の除去と用途schema検査は共通parserへ集約。
+            com.fasterxml.jackson.databind.JsonNode root = com.ses.service.ai.AiResponseJsonParser.parse(
+                    objectMapper, aiResponse, AiGatewayRequest.USE_MATCHING);
+            String reason = root.hasNonNull("reason") && root.get("reason").isTextual()
+                    ? root.get("reason").asText() : null;
+            if (reason == null || reason.isBlank()) {
+                markNoAiExplanation(dto);
+                return;
             }
-            if (aiResponse.endsWith("```")) {
-                aiResponse = aiResponse.substring(0, aiResponse.length() - 3);
-            }
-            aiResponse = aiResponse.trim();
-            
-            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(aiResponse);
-            if (root.has("reason")) {
-                dto.setReason(root.get("reason").asText());
-            }
-            if (root.has("sellingPoints")) {
+            dto.setReason(reason);
+            if (root.hasNonNull("sellingPoints") && root.get("sellingPoints").isTextual()
+                    && !root.get("sellingPoints").asText().isBlank()) {
                 dto.setSellingPoints(root.get("sellingPoints").asText());
             }
-            if (root.has("score")) {
-                dto.setScore(root.get("score").asInt());
-            }
+            dto.setAiExplanationAvailable(true);
         } catch (Exception e) {
             log.warn("AI response parse failed: category=PARSE_ERROR responseBytes={} safety=REDACTED",
                     responseByteLength(aiResponse));
-            dto.setReason("AIによる理由生成結果の解析に失敗しました");
-            dto.setSellingPoints("解析失敗");
+            markNoAiExplanation(dto);
+        }
+    }
+
+    /** 規則の理由・アピールポイントを残し、「AI の説明なし」の印だけを付ける（#724 AI-04）。 */
+    private void markNoAiExplanation(MatchResultDto dto) {
+        dto.setAiExplanationAvailable(false);
+        String reason = dto.getReason();
+        if (reason != null && !reason.endsWith(NO_AI_EXPLANATION_MARK)) {
+            dto.setReason(reason + NO_AI_EXPLANATION_MARK);
         }
     }
 
@@ -346,5 +200,4 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
         return response == null ? 0
                 : response.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
-
 }

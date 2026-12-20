@@ -315,12 +315,14 @@ public class GlobalControllerAdvice {
         if (menuKeys == null || menuKeys.isEmpty()) {
             return menuKeys;
         }
-        if (environment != null && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"))) {
-            return menuKeys.stream()
-                    .filter(key -> !"ai-evaluation".equals(key))
-                    .toList();
-        }
-        return menuKeys;
+        boolean prod = environment != null
+                && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"));
+        return menuKeys.stream()
+                // #724 AI-08（D-1=A）: 経営Copilotは凍結中。付与（t_role_menu）が残っていても
+                // 全ロールでメニューを出さない。再開は B2c-2 着手の決定とセットで行う。
+                .filter(key -> !"management-copilot".equals(key))
+                .filter(key -> !prod || !"ai-evaluation".equals(key))
+                .toList();
     }
 
     /**

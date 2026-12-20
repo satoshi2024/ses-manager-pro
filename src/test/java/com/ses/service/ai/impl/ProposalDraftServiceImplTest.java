@@ -51,7 +51,9 @@ class ProposalDraftServiceImplTest {
     @Mock
     private ProjectMapper projectMapper;
     @Mock
-    private com.ses.mapper.ProjectSkillMapper projectSkillMapper;
+    private com.ses.service.ai.ProposalRuleScoreCalculator ruleScoreCalculator;
+    @Spy
+    private com.ses.config.AiConfig aiConfig = new com.ses.config.AiConfig();
     @Mock
     private DataScopeService dataScopeService;
     @Mock
@@ -82,6 +84,11 @@ class ProposalDraftServiceImplTest {
     void setUp() {
         org.springframework.test.util.ReflectionTestUtils.setField(
                 proposalDraftService, "endpointBoundary", endpointBoundary);
+        // 既定は外部AIの提案下書き許可あり（local provider の 503 は別テストで確かめる）。
+        aiConfig.setEnabled(true);
+        aiConfig.setProvider("gemini");
+        aiConfig.getOrdinaryExternalSend().setEnabled(true);
+        aiConfig.getOrdinaryExternalSend().setProposalDraft(true);
         mockEngineer = new Engineer();
         mockEngineer.setId(1L);
         mockEngineer.setFullName("山田 太郎");
@@ -115,7 +122,9 @@ class ProposalDraftServiceImplTest {
         when(engineerMapper.selectById(1L)).thenReturn(mockEngineer);
         when(projectMapper.selectById(1L)).thenReturn(mockProject);
         when(engineerSkillMapper.selectDetailByEngineerId(1L)).thenReturn(mockSkills);
-        when(projectSkillMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        com.ses.dto.ai.MatchScore ruleScore = new com.ses.dto.ai.MatchScore();
+        ruleScore.setTotalScore(95);
+        when(ruleScoreCalculator.calculate(mockEngineer, mockProject)).thenReturn(ruleScore);
 
         String dummyJson = "{\"emailText\":\"この度はお世話になります。Y.Tをご提案いたします。\",\"matchReason\":\"Java経験豊富\",\"sellingPoints\":\"コミュニケーション\",\"matchScore\":85}";
         ArgumentCaptor<AiGatewayRequest> captor = ArgumentCaptor.forClass(AiGatewayRequest.class);
@@ -125,7 +134,8 @@ class ProposalDraftServiceImplTest {
         ProposalDraftDto result = proposalDraftService.generateDraft(1L, 1L);
 
         assertNotNull(result);
-        assertEquals(new BigDecimal("85"), result.getMatchScore());
+        // #724 AI-02: AI応答の matchScore=85 ではなく規則スコア（95）を返す。
+        assertEquals(new BigDecimal("95"), result.getMatchScore());
         assertEquals("Java経験豊富", result.getMatchReason());
         assertTrue(result.getEmailText().contains("Y.T"));
         assertFalse(result.getEmailText().contains("山田 太郎"));
@@ -137,12 +147,34 @@ class ProposalDraftServiceImplTest {
         assertEquals("Y.T", request.getAllowlistedFields().get("engineer.initialName"));
         assertFalse(request.getAllowlistedFields().containsKey("engineer.fullName"));
         assertFalse(String.valueOf(request.getAllowlistedFields()).contains("山田 太郎"));
+        // プロンプトのJSON例にスコアを含めない（AIからスコアを受け取らない）。
+        assertFalse(request.getTrustedInstruction().contains("matchScore"));
         assertEquals(context, request.getExecutionContext());
         assertEquals(context.scope(), request.getScopeContext());
         assertEquals(context.scopeHash(), request.getScopeHash());
         assertTrue(request.isResourceBearing());
         org.mockito.Mockito.verify(endpointBoundary)
                 .assertSameLegalEntity(1L, 1L, context);
+    }
+
+    @Test
+    void generateDraft_localProviderでは503で架空の下書きを出さない() {
+        // #724 AI-02: rule（既定）・mock では外部送信許可が無く 503。gateway は呼ばない。
+        aiConfig.setProvider("rule");
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> proposalDraftService.generateDraft(1L, 1L));
+        assertEquals(503, ex.getCode());
+        assertEquals("error.ai.mockUnavailable", ex.getMessage());
+        org.mockito.Mockito.verifyNoInteractions(aiExecutionGateway);
+    }
+
+    @Test
+    void generateDraft_外部providerでも用途許可が無ければ503() {
+        aiConfig.getOrdinaryExternalSend().setProposalDraft(false);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> proposalDraftService.generateDraft(1L, 1L));
+        assertEquals(503, ex.getCode());
+        org.mockito.Mockito.verifyNoInteractions(aiExecutionGateway);
     }
 
     @Test

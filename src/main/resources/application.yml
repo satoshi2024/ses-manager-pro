@@ -465,7 +465,9 @@ certification:
 # ===== AI設定（将来のAPI接続用） =====
 ai:
   enabled: true
-  provider: mock
+  # 既定は rule（外部送信なしの規則マッチング。#724 AI-01）。mock は試験用で、
+  # 本番で mock を指定すると起動時にWARNを出す（AiProductionSafetyValidator）。
+  provider: rule
   management-copilot-enabled: false
   # NF08 外部送信。既定false。trueにする場合は下記 external-send-approval が全て揃い、
   # production-gates（運用者確認チェックリスト）が全てtrueでなければprodは起動しない（fail-fast）。
@@ -542,6 +544,30 @@ ai:
   # allowed-host: ${AI_ALLOWED_HOST:}
   # model: ${AI_MODEL:}
   # max-tokens: 4096
+  # #724 AI-06 遅延・費用の上限と計測。provider応答のtoken数は監査（t_audit_log）に残り、
+  # 下記の上限はその集計で判定する。0以下はその上限なし。
+  # 用途ごとの出力token上限（共通 max-tokens と小さい方を使う）。
+  # Gemini 2.5系はthinking tokenも出力上限に含まれるため、説明・取込系はthinking分を見込む。
+  max-tokens-by-use-case:
+    matching: ${AI_MAX_TOKENS_MATCHING:2048}
+    chat: ${AI_MAX_TOKENS_CHAT:1024}
+    proposal-draft: ${AI_MAX_TOKENS_PROPOSAL_DRAFT:1024}
+    ingest-resume: ${AI_MAX_TOKENS_INGEST_RESUME:4096}
+    ingest-project: ${AI_MAX_TOKENS_INGEST_PROJECT:4096}
+    ingest-bp-availability: ${AI_MAX_TOKENS_INGEST_BP_AVAILABILITY:4096}
+    learning-candidate: ${AI_MAX_TOKENS_LEARNING_CANDIDATE:512}
+  # マッチングAI説明の全体締切り・説明件数・説明cache（tenant/法人境界をまたがない）。
+  matching-explanation:
+    deadline-ms: ${AI_MATCHING_EXPLANATION_DEADLINE_MS:15000}
+    max-explanations: ${AI_MATCHING_MAX_EXPLANATIONS:5}
+    cache-ttl-seconds: ${AI_MATCHING_EXPLANATION_CACHE_TTL_SECONDS:3600}
+    cache-max-entries: ${AI_MATCHING_EXPLANATION_CACHE_MAX_ENTRIES:1000}
+  # 通常用途の利用上限。tenantはJST日/月の総token、利用者はJST日の送信回数。
+  # 上限に達すると外部へ送らず429になり、理由が監査に残る。
+  usage-limit:
+    tenant-daily-tokens: ${AI_USAGE_LIMIT_TENANT_DAILY_TOKENS:2000000}
+    tenant-monthly-tokens: ${AI_USAGE_LIMIT_TENANT_MONTHLY_TOKENS:20000000}
+    user-daily-requests: ${AI_USAGE_LIMIT_USER_DAILY_REQUESTS:500}
 
 # ===== CloudSign（電子署名。本番enableはHFP-02総合gate PASS後） =====
 cloudsign:

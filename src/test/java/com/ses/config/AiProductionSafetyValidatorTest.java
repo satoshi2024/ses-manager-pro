@@ -85,6 +85,43 @@ class AiProductionSafetyValidatorTest {
     private static final Clock FIXED = Clock.fixed(Instant.parse("2026-11-13T01:00:00Z"), ZoneId.of("UTC"));
     private static final LocalDate TODAY = LocalDate.of(2026, 11, 13);
 
+    /** #724 AI-01: 本番で mock を指定しても起動は止めず、WARNで知らせる。rule では出さない。 */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"mock", "MOCK"})
+    void 本番のmock_providerは起動を止めずWARNを出す(String provider) {
+        AiConfig config = new AiConfig();
+        config.setProvider(provider);
+        Logger logger = (Logger) LoggerFactory.getLogger(AiProductionSafetyValidator.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertDoesNotThrow(() -> validator(config).validate());
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertTrue(appender.list.stream().anyMatch(event -> event.getLevel() == Level.WARN
+                && event.getFormattedMessage().contains(
+                        AiProductionSafetyValidator.LOG_CODE_MOCK_PROVIDER_IN_PROD)));
+    }
+
+    @Test
+    void 本番のrule_providerではmock警告を出さない() {
+        AiConfig config = new AiConfig();
+        config.setProvider("rule");
+        Logger logger = (Logger) LoggerFactory.getLogger(AiProductionSafetyValidator.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertDoesNotThrow(() -> validator(config).validate());
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertTrue(appender.list.stream().noneMatch(event -> event.getFormattedMessage()
+                .contains(AiProductionSafetyValidator.LOG_CODE_MOCK_PROVIDER_IN_PROD)));
+    }
+
     @Test
     void 未承認のmanagementCopilotは本番起動を拒否する() {
         AiConfig config = new AiConfig();
@@ -106,8 +143,8 @@ class AiProductionSafetyValidatorTest {
     @Test
     void 既定設定は外部送信もcopilotも無効のまま起動できる() {
         AiConfig config = new AiConfig();
-        // application.ymlの既定providerを明示し、未設定値のprod拒否と区別する。
-        config.setProvider("mock");
+        // application.ymlの既定provider（rule。#724 AI-01）を明示し、未設定値のprod拒否と区別する。
+        config.setProvider("rule");
         assertDoesNotThrow(() -> new AiProductionSafetyValidator(config).validate());
     }
 

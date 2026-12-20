@@ -201,7 +201,8 @@
                                 <input type="text" id="prop-status" class="form-control form-control-dark bg-secondary text-white border-dark" th:value="#{proposal.status.documentScreening}" value="書類選考中" readonly>
                             </div>
                         </div>
-                        <div class="mb-3 text-end">
+                        <!-- #724 AI-02: 提案の下書きは外部AI許可時だけ。local provider（mock/rule）では架空の下書きを出さないためボタン自体を出さない -->
+                        <div class="mb-3 text-end" th:if="${aiProposalDraftAvailable}">
                             <button type="button" class="btn btn-sm btn-outline-info" id="btn-ai-draft" onclick="generateAiDraft()">
                                 <i class="bi bi-robot me-1"></i><span class="spinner-border spinner-border-sm d-none me-1" id="spinner-ai-draft" role="status" aria-hidden="true"></span><th:block th:text="#{kanban.proposal.ai.generate}">AIで下書き生成</th:block>
                             </button>
