@@ -163,6 +163,7 @@ class AiExecutionGatewayPiiTest {
 
     @Test
     void 未承認providerは外部送信禁止時にfailClosedする() {
+        String originalProvider = aiConfig.getProvider();
         aiConfig.setProvider("gemini");
         aiConfig.setExternalSendEnabled(false);
         try {
@@ -175,7 +176,8 @@ class AiExecutionGatewayPiiTest {
                     .requireJson(false)
                     .build()));
         } finally {
-            aiConfig.setProvider("mock");
+            // 既定providerはrule（#724 AI-01）。固定値へ戻すと後続testが実装不一致になるため元の値へ戻す。
+            aiConfig.setProvider(originalProvider);
         }
     }
 
@@ -202,6 +204,7 @@ class AiExecutionGatewayPiiTest {
         };
         AiTextService original = (AiTextService) org.springframework.test.util.ReflectionTestUtils
                 .getField(gateway, "aiTextService");
+        String originalProvider = aiConfig.getProvider();
         try {
             org.springframework.test.util.ReflectionTestUtils.setField(gateway, "aiTextService", recording);
             aiConfig.setProvider("mock");
@@ -213,6 +216,7 @@ class AiExecutionGatewayPiiTest {
                     .build());
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(gateway, "aiTextService", original);
+            aiConfig.setProvider(originalProvider);
         }
     }
 }

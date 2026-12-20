@@ -34,8 +34,11 @@ import java.util.regex.Pattern;
  * <p>制約: 予約は単一プロセス内であり、複数instanceでは集計の読み取りと送信の間に
  * 他instanceの送信が割り込む余地がある（監査集計が正本のため、超過は次の送信から止まる）。
  * 厳密な原子的上限が必要になったら永続ledger（V194方式）へ移す。
- * 集計クエリは当該tenantのRESULT行と当該利用者の当日ATTEMPT行だけにSQLで絞るため、
- * {@code synchronized} の中で読んでも全tenant分を直列化しない。
+ * 集計クエリは返す行を当該tenantのRESULT行と当該利用者の当日ATTEMPT行だけにSQLで絞る。
+ * ただし読み取り自体は {@code synchronized} の中で行うため、全tenantの送信はこのクエリ1回分ずつ
+ * 待ち合う（行数は絞られるが直列化は残る）。索引は {@code created_at} 単独のため、MySQLでは
+ * 対象期間の監査行を走査したうえで絞る。将来 {@code (application_code, created_at)} の索引や
+ * ロック外での読み取りを検討する。
  * tenant照合は監査uriへの記録と同じ正規化（{@link AiExternalSendAuditor#part}）で行う。
  * 正規化で潰れるtenant同士（除去文字だけが違う・64文字目以降だけが違う）は監査上
  * 区別できないため合算される。これは上限を緩める方向ではなく、厳しくなる方向の誤差である。</p>
