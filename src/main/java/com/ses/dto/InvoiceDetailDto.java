@@ -1,5 +1,7 @@
 package com.ses.dto;
 
+import com.ses.dto.form.AddresseeSnapshot;
+import com.ses.dto.form.IssuerSnapshot;
 import com.ses.entity.Invoice;
 import com.ses.entity.InvoiceItem;
 import com.ses.entity.Customer;
@@ -18,8 +20,20 @@ public class InvoiceDetailDto extends Invoice {
     private String companyName;
     private String companyRegistrationNumber;
     private String companyAddress;
-    /** 振込先（システム設定 company.bank-info）。印刷画面とPDFで共通に使う。 */
+    /** 振込先（発行時点snapshot優先。旧請求書はシステム設定 company.bank-info）。印刷画面とPDFで共通に使う。 */
     private String companyBankInfo;
     /** 適用税率(パーセント表記の整数文字列。例: "10") */
     private String taxRatePercent;
+
+    // ===== #823/#824 発行時点snapshotと税率別集計 =====
+    /** 発行者snapshot（snapshot優先、無ければ法人プロフィール／legacy設定から解決）。 */
+    private IssuerSnapshot issuer;
+    /** 宛名snapshot（請求先担当者）。旧請求書・担当者なしは null で会社名＋御中。 */
+    private AddresseeSnapshot addressee;
+    /** 登録番号未設定などの発行前警告（i18nキー）。発行は止めない。 */
+    private List<String> warnings;
+    /** 返還請求書の元請求書番号（適格返還請求書の記載事項。NORMALは null）。 */
+    private String originalInvoiceNo;
+    /** 返還請求書の元取引年月日（元請求書の発行日、無ければ対象月末。NORMALは null）。 */
+    private java.time.LocalDate originalTransactionDate;
 }

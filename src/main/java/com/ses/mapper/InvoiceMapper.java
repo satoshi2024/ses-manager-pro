@@ -201,6 +201,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         WHERE i.deleted_flag = 0
           AND c.tenant_id = #{tenantId}
           AND i.status &lt;&gt; '入金済'
+          AND i.status &lt;&gt; '返還済'
+          AND (i.invoice_type IS NULL OR i.invoice_type &lt;&gt; 'RETURN')
           AND i.total - COALESCE(p.paid_total, 0) &gt; 0
           <if test="invoiceIds != null">
             <choose>
@@ -227,7 +229,22 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             w.id AS workRecordId,
             w.billing_amount AS billingAmount,
             e.full_name AS engineerName,
-            p.project_name AS projectName
+            p.project_name AS projectName,
+            COALESCE(w.applied_selling_price,
+                     (SELECT ph.selling_price FROM t_contract_price_history ph
+                      WHERE ph.contract_id = c.id AND ph.apply_from_month <= #{billingMonth}
+                      ORDER BY ph.apply_from_month DESC, ph.id DESC LIMIT 1),
+                     c.selling_price) AS sellingPrice,
+            c.settlement_hours_min AS settlementHoursMin,
+            c.settlement_hours_max AS settlementHoursMax,
+            c.start_date AS contractStartDate,
+            c.end_date AS contractEndDate,
+            e.initial_name AS engineerInitialName,
+            w.actual_hours AS actualHours,
+            w.over_hours AS overHours,
+            w.under_hours AS underHours,
+            w.over_unit_price AS overUnitPrice,
+            w.under_unit_price AS underUnitPrice
         FROM t_work_record w
         INNER JOIN t_contract c ON w.contract_id = c.id
         INNER JOIN t_engineer e ON c.engineer_id = e.id
@@ -244,7 +261,10 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
+        ORDER BY w.id
     """)
     List<UnbilledWorkRecordDto> selectUnbilledWorkRecords(@Param("customerId") Long customerId, @Param("billingMonth") String billingMonth);
 
@@ -274,7 +294,22 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             w.id AS workRecordId,
             w.billing_amount AS billingAmount,
             e.full_name AS engineerName,
-            p.project_name AS projectName
+            p.project_name AS projectName,
+            COALESCE(w.applied_selling_price,
+                     (SELECT ph.selling_price FROM t_contract_price_history ph
+                      WHERE ph.contract_id = c.id AND ph.apply_from_month &lt;= #{billingMonth}
+                      ORDER BY ph.apply_from_month DESC, ph.id DESC LIMIT 1),
+                     c.selling_price) AS sellingPrice,
+            c.settlement_hours_min AS settlementHoursMin,
+            c.settlement_hours_max AS settlementHoursMax,
+            c.start_date AS contractStartDate,
+            c.end_date AS contractEndDate,
+            e.initial_name AS engineerInitialName,
+            w.actual_hours AS actualHours,
+            w.over_hours AS overHours,
+            w.under_hours AS underHours,
+            w.over_unit_price AS overUnitPrice,
+            w.under_unit_price AS underUnitPrice
         FROM t_work_record w
         INNER JOIN t_contract c ON w.contract_id = c.id
         INNER JOIN t_engineer e ON c.engineer_id = e.id
@@ -296,6 +331,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
@@ -310,6 +347,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             </if>
             <if test="(organizationIds == null or organizationIds.size() == 0) and (directUserIds == null or directUserIds.size() == 0)">1 = 0</if>
           )
+        ORDER BY w.id
         </script>
         """)
     List<UnbilledWorkRecordDto> selectUnbilledWorkRecordsScoped(
@@ -337,6 +375,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
     """)
     long countConfirmedUnbilledWorkRecords(@Param("customerId") Long customerId,
@@ -363,6 +403,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
@@ -447,6 +489,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
           AND w.id NOT IN (
               SELECT it.work_record_id FROM t_invoice_item it
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
+              WHERE it.work_record_id IS NOT NULL
+                AND i.status != '返還済'
           )
           <if test="contractIds != null">
             <choose>
@@ -496,6 +540,8 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         WHERE i.deleted_flag = 0
           AND c.tenant_id = #{tenantId}
           AND i.status <> '入金済'
+          AND i.status <> '返還済'
+          AND (i.invoice_type IS NULL OR i.invoice_type <> 'RETURN')
           AND i.total - COALESCE(p.paid_total, 0) > 0
         ORDER BY i.customer_id, i.due_date
         """)
@@ -537,4 +583,37 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         </script>
         """)
     long countAcceptanceRequiredWorkRecords(@Param("workRecordIds") List<Long> workRecordIds);
+
+    /**
+     * 請求生成の対象実績行を id 順に FOR UPDATE でロックする（#824）。
+     * 同じ顧客・月の請求生成が同時に走っても、2本目はここで待ち、
+     * ロック取得後の請求権確認（{@link #selectActiveClaimWorkRecordIdsForUpdate}）で
+     * 1本目の請求済みを検出して409になる。id順は生成同士のデッドロック回避。
+     */
+    @Select("""
+        <script>
+        SELECT id FROM t_work_record
+        WHERE id IN <foreach collection="workRecordIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id
+        FOR UPDATE
+        </script>
+        """)
+    List<Long> lockWorkRecordsByIds(@Param("workRecordIds") List<Long> workRecordIds);
+
+    /**
+     * 対象実績のうち、既に有効な請求書の基本行が請求権を持つものを返す（#824）。
+     * FOR UPDATE のロック読みで最新コミットを見る（REPEATABLE READ の
+     * スナップショットでは同時生成した1本目の明細が見えないため）。
+     * 請求生成時の二重請求検出と、返還取消時の再請求済み検出で共用する。
+     */
+    @Select("""
+        <script>
+        SELECT active_work_record_id FROM t_invoice_item
+        WHERE active_work_record_id IN
+          <foreach collection="workRecordIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        FOR UPDATE
+        </script>
+        """)
+    List<Long> selectActiveClaimWorkRecordIdsForUpdate(
+            @Param("workRecordIds") List<Long> workRecordIds);
 }

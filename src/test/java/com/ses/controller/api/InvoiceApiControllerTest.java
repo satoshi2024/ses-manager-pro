@@ -237,4 +237,62 @@ class InvoiceApiControllerTest {
             // pass
         }
     }
+
+    // ===== #824 手入力行・件名・返還 =====
+
+    @Test
+    @WithMockUser
+    void addItem_手入力行をserviceへ渡す() throws Exception {
+        com.ses.entity.InvoiceItem item = new com.ses.entity.InvoiceItem();
+        item.setItemName("立替交通費");
+        when(invoiceService.addManualItem(eq(1L), any())).thenReturn(item);
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/invoices/1/items")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"itemName\":\"立替交通費\",\"quantity\":1,\"unitPrice\":12000}"))
+                .andExpect(status().isOk());
+        verify(invoiceService).addManualItem(eq(1L), any());
+    }
+
+    @Test
+    @WithMockUser
+    void deleteItem_手入力行削除をserviceへ渡す() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/invoices/1/items/5")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf()))
+                .andExpect(status().isOk());
+        verify(invoiceService).deleteManualItem(1L, 5L);
+    }
+
+    @Test
+    @WithMockUser
+    void updateSubject_件名備考更新をserviceへ渡す() throws Exception {
+        when(invoiceService.updateSubject(eq(1L), any())).thenReturn(new Invoice());
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/invoices/1/subject")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"2026年7月分 業務委託料\",\"remarks\":\"備考\"}"))
+                .andExpect(status().isOk());
+        verify(invoiceService).updateSubject(eq(1L), any());
+    }
+
+    @Test
+    @WithMockUser
+    void createReturn_返還発行をserviceへ渡す() throws Exception {
+        Invoice returned = new Invoice();
+        returned.setInvoiceType("RETURN");
+        when(invoiceService.createReturnInvoice(eq(1L), any())).thenReturn(returned);
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/invoices/1/return")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk());
+        verify(invoiceService).createReturnInvoice(eq(1L), any());
+    }
 }

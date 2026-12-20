@@ -36,6 +36,17 @@ public class WorkRecord {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
+    /** 適用月額単価（円。billingAmountの計算に使った単価。保存時に固定し、請求明細の基本行はこれを使う） */
+    private BigDecimal appliedSellingPrice;
+    /** 超過時間（h。実績>精算上限のとき。#824。保存時に精算内訳として固定する） */
+    private BigDecimal overHours;
+    /** 不足時間（h。実績<精算下限のとき。#824） */
+    private BigDecimal underHours;
+    /** 超過単価（円/h。上下割: 月額単価÷上限。#824） */
+    private BigDecimal overUnitPrice;
+    /** 控除単価（円/h。正の値。上下割: 月額単価÷下限。#824） */
+    private BigDecimal underUnitPrice;
+
     /** 楽観ロック用バージョン */
     @Version
     private Integer version;

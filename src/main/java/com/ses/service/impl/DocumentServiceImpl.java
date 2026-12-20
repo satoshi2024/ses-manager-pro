@@ -914,6 +914,29 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     @Override
+    public InputStream downloadForForm(Long documentId, Integer versionNo) {
+        DocumentVersion version = findVersion(documentId, versionNo);
+        if (version == null) {
+            throw BusinessException.of(404, "error.document.versionNotFound");
+        }
+        if (!"CLEAN".equals(version.getScanStatus())) {
+            throw BusinessException.of(403, "error.file.scanNotReady");
+        }
+        // 帳票生成のたびに利用者閲覧と同じDOWNLOADログを積まない。
+        return documentStorage.open(version.getStorageKey());
+    }
+
+    @Override
+    public Integer latestVersionNo(Long documentId) {
+        if (documentId == null) {
+            return null;
+        }
+        Document doc = getDocumentOrThrow(documentId);
+        DocumentVersion latest = findLatestVersion(doc.getTenantId(), documentId);
+        return latest == null ? null : latest.getVersionNo();
+    }
+
+    @Override
     public String getLatestOriginalName(Long documentId) {
         Document doc = getDocumentOrThrow(documentId);
         DocumentVersion latest = findLatestVersion(doc.getTenantId(), documentId);

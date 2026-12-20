@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{issuerProfile.title}">発行法人プロフィール</title>
+</head>
+<body>
+<div layout:fragment="content" class="container-fluid py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="h3 mb-0 text-light"><i class="bi bi-building me-2 text-info"></i><th:block th:text="#{issuerProfile.title}">発行法人プロフィール</th:block></h2>
+        <a th:href="@{/system-config}" class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-sliders me-1"></i><th:block th:text="#{menu.system.config}">システム設定</th:block>
+        </a>
+    </div>
+
+    <p class="text-muted small mb-3">
+        <i class="bi bi-info-circle me-1"></i><th:block th:text="#{issuerProfile.subtitle}">請求書・見積書・注文請書・作業報告書の発行者情報です。発行済み帳票は発行時点の値で再発行されます。</th:block>
+    </p>
+
+    <div id="issuerProfileList">
+        <div class="text-center text-muted py-4"><th:block th:text="#{common.msg.loading}">読み込み中...</th:block></div>
+    </div>
+</div>
+
+<th:block layout:fragment="page-js">
+    <script th:src="@{/js/modules/issuer-profile.js}"></script>
+</th:block>
+</body>
+</html>

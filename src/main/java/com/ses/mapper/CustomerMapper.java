@@ -117,6 +117,15 @@ public interface CustomerMapper extends BaseMapper<Customer> {
                trust_level = #{customer.trustLevel},
                delivery_preference = #{customer.deliveryPreference},
                remarks = #{customer.remarks},
+               payment_closing_day = #{customer.paymentClosingDay},
+               payment_month_offset = #{customer.paymentMonthOffset},
+               payment_day = #{customer.paymentDay},
+               default_subject = #{customer.defaultSubject},
+               bank_name_override = #{customer.bankNameOverride},
+               branch_name_override = #{customer.branchNameOverride},
+               account_type_override = #{customer.accountTypeOverride},
+               account_number_override = #{customer.accountNumberOverride},
+               account_holder_kana_override = #{customer.accountHolderKanaOverride},
                updated_at = CURRENT_TIMESTAMP,
                version = version + 1
          WHERE id = #{customer.id}

@@ -2,34 +2,38 @@ package com.ses.service.impl;
 
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
-import com.lowagie.text.Element;
-import com.lowagie.text.Font;
-import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
-import com.lowagie.text.Phrase;
 import com.lowagie.text.pdf.BaseFont;
-import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
-import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.form.FormFormats;
+import com.ses.common.form.FormLayout;
+import com.ses.dto.form.AddresseeSnapshot;
+import com.ses.dto.form.IssuerSnapshot;
 import com.ses.entity.Customer;
 import com.ses.entity.Engineer;
 import com.ses.entity.Quotation;
 import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
+import com.ses.service.IssuerProfileService;
 import com.ses.service.QuotationPdfService;
 import com.ses.service.SystemConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.awt.Color;
 import java.io.ByteArrayOutputStream;
-import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
- * OpenPDF による見積書PDF生成。請求書PDF(InvoicePdfServiceImpl)と同じフォント解決・レイアウト方針。
+ * 見積書PDF生成（#823 共通レイアウト）。発行者は issuer snapshot 優先
+ * （提出済遷移での凍結は QuotationService 側）・無ければ profile／legacy設定。
+ * 下書き（status=下書き）は DRAFT 透かし。要員名はイニシャルのみで、原価・BP名は出さない。
  */
 @Slf4j
 @Service
@@ -40,82 +44,68 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
     private final CustomerMapper customerMapper;
     private final EngineerMapper engineerMapper;
     private final com.ses.common.util.PdfFontUtils pdfFontUtils;
-    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+    private final ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<IssuerProfileService> issuerProfileServiceProvider;
 
-    private String msg(String key, java.util.Locale locale) {
-        if (messageSource == null) return key;
-        return messageSource.getMessage(key, null, key, locale == null ? java.util.Locale.JAPANESE : locale);
+    /** 帳票ラベル（既存 quotation.pdf.* キー優先、無いものはロケール既定）。 */
+    public record Labels(String title, String amountLabel, String dueLabel, String remarksLabel,
+                         String taxNote, String colEngineer, String colTitle,
+                         String colUnitPrice, String colSettlementRange) {
+    }
+
+    /** 見積書PDFの内容モデル。 */
+    public record Model(FormLayout.Header header, Labels labels, String engineerInitial,
+                        String itemTitle, String unitPrice, String settlementRange, String remarks) {
+    }
+
+    private String msg(String key, Locale locale, String defaultText) {
+        if (messageSource == null) {
+            return defaultText;
+        }
+        return messageSource.getMessage(key, null, defaultText,
+                locale == null ? Locale.JAPANESE : locale);
     }
 
     @Override
     public byte[] generate(Quotation q) {
-        return generate(q, java.util.Locale.JAPANESE);
+        return generate(q, Locale.JAPANESE);
     }
 
     @Override
-    public byte[] generate(Quotation q, java.util.Locale locale) {
+    public byte[] generate(Quotation q, Locale locale) {
         if (q == null) {
             throw BusinessException.of("error.quotation.notFound");
         }
-        java.util.Locale targetLocale = locale == null ? java.util.Locale.JAPANESE : locale;
+        Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
         Customer customer = q.getCustomerId() != null ? customerMapper.selectById(q.getCustomerId()) : null;
         Engineer engineer = q.getEngineerId() != null ? engineerMapper.selectById(q.getEngineerId()) : null;
+        IssuerSnapshot issuer = resolveIssuer(q, customer);
+        Model model = buildModel(q, customer, engineer, issuer, labels(targetLocale), targetLocale);
+        byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
+        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
 
         BaseFont baseFont = pdfFontUtils.resolveCjkFont();
-        Font titleFont = new Font(baseFont, 18, Font.BOLD);
-        Font normalFont = new Font(baseFont, 10, Font.NORMAL);
-        Font boldFont = new Font(baseFont, 12, Font.BOLD);
-        Font headerFont = new Font(baseFont, 10, Font.BOLD, Color.WHITE);
-
-        Document document = new Document(PageSize.A4, 40, 40, 50, 50);
+        Document document = FormLayout.newDocument();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try {
-            PdfWriter.getInstance(document, baos);
+            FormLayout.attach(document, baos, header, baseFont);
             document.open();
-
-            document.add(new Paragraph(msg("quotation.pdf.title", targetLocale), titleFont));
-            document.add(new Paragraph(" "));
-
-            Paragraph info = new Paragraph();
-            info.setFont(normalFont);
-            info.add(msg("quotation.pdf.no", targetLocale) + nz(q.getQuotationNo()) + "\n");
-            info.add(msg("quotation.pdf.issueDate", targetLocale) + (q.getCreatedAt() != null ? q.getCreatedAt().toLocalDate().toString() : "-") + "\n");
-            if (q.getValidUntil() != null) {
-                info.add(msg("quotation.pdf.validUntil", targetLocale) + q.getValidUntil() + "\n");
+            FormLayout.addHeader(document, header, baseFont);
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(buildItemsTable(model, baseFont));
+            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            if (StringUtils.hasText(model.remarks())) {
+                document.add(new Paragraph(model.labels().remarksLabel() + model.remarks(),
+                        FormLayout.normalFont(baseFont)));
             }
-            info.add("\n");
-            if (customer != null) {
-                info.add(nz(customer.getCompanyName()) + msg("quotation.pdf.honorific", targetLocale) + "\n\n");
-            }
-            document.add(info);
-
-            document.add(buildItemsTable(q, engineer, headerFont, normalFont, boldFont, targetLocale));
-            document.add(new Paragraph(" "));
-
-            if (StringUtils.hasText(q.getRemarks())) {
-                document.add(new Paragraph(msg("quotation.pdf.remarks", targetLocale) + q.getRemarks(), normalFont));
-            }
-            document.add(new Paragraph(" "));
-            document.add(new Paragraph(msg("quotation.pdf.taxNote", targetLocale), normalFont));
-
-            document.add(new Paragraph(" "));
-            String companyName = systemConfigService.getString("company.name", "SES Manager Pro");
-            document.add(new Paragraph(companyName, normalFont));
-            String companyAddress = systemConfigService.getString("company.address", "");
-            if (StringUtils.hasText(companyAddress)) {
-                document.add(new Paragraph(companyAddress, normalFont));
-            }
-            // 適格請求書発行事業者 登録番号(未設定なら省略)
-            String registrationNo = systemConfigService.getString("company.invoice-registration-number", "");
-            if (StringUtils.hasText(registrationNo)) {
-                document.add(new Paragraph(msg("quotation.pdf.registrationNo", targetLocale) + registrationNo, normalFont));
-            }
-
+            document.add(new Paragraph(model.labels().taxNote(), FormLayout.normalFont(baseFont)));
             document.close();
             byte[] pdfBytes = baos.toByteArray();
-            registerQuotationToLedger(q, pdfBytes);
+            registerQuotationToLedger(q, customer, pdfBytes);
             return pdfBytes;
         } catch (DocumentException e) {
             log.error("見積書PDF生成に失敗しました: quotationNo={}", q.getQuotationNo(), e);
@@ -123,7 +113,56 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         }
     }
 
-    private void registerQuotationToLedger(Quotation q, byte[] pdfBytes) {
+    /** 内容モデル組み立て（純粋関数）。 */
+    public static Model buildModel(Quotation q, Customer customer, Engineer engineer,
+                                   IssuerSnapshot issuer, Labels labels, Locale locale) {
+        AddresseeSnapshot addressee = customer == null ? null
+                : new AddresseeSnapshot(customer.getCompanyName(), null, null, null, customer.getAddress());
+        LocalDate issueDate = q.getCreatedAt() != null ? q.getCreatedAt().toLocalDate() : null;
+        FormLayout.Header header = new FormLayout.Header(
+                labels.title(), q.getQuotationNo(), issueDate, addressee, issuer,
+                q.getTitle(), labels.amountLabel(), q.getUnitPrice(),
+                labels.dueLabel(), q.getValidUntil(),
+                "下書き".equals(q.getStatus()), null, locale);
+        String remarks = joinRemarks(issuer == null ? null : issuer.defaultRemarks(), q.getRemarks());
+        return new Model(header, labels, initialOf(engineer), nz(q.getTitle()),
+                FormFormats.yenPlain(q.getUnitPrice()), settlementRange(q), remarks);
+    }
+
+    private PdfPTable buildItemsTable(Model model, BaseFont baseFont) throws DocumentException {
+        PdfPTable table = FormLayout.styledTable(new float[]{2, 3, 2, 2},
+                new String[]{model.labels().colEngineer(), model.labels().colTitle(),
+                        model.labels().colUnitPrice(), model.labels().colSettlementRange()},
+                FormLayout.headerFont(baseFont), FormLayout.normalFont(baseFont));
+        table.addCell(FormLayout.textCell(model.engineerInitial(), FormLayout.normalFont(baseFont)));
+        table.addCell(FormLayout.textCell(model.itemTitle(), FormLayout.normalFont(baseFont)));
+        table.addCell(FormLayout.rightCell(model.unitPrice(), FormLayout.boldFont(baseFont)));
+        table.addCell(FormLayout.textCell(model.settlementRange(), FormLayout.normalFont(baseFont)));
+        return table;
+    }
+
+    private IssuerSnapshot resolveIssuer(Quotation q, Customer customer) {
+        Long legalEntityId = customer == null ? null : customer.getLegalEntityId();
+        IssuerProfileService svc = issuerProfileServiceProvider == null
+                ? null : issuerProfileServiceProvider.getIfAvailable();
+        if (svc != null) {
+            IssuerSnapshot resolved = svc.resolveForDocument(
+                    q.getIssuerSnapshotJson(), legalEntityId, "QUOTATION");
+            if (resolved != null) {
+                return resolved;
+            }
+        }
+        return new IssuerSnapshot(legalEntityId,
+                systemConfigService.getString("company.name", "SES Manager Pro"), null,
+                systemConfigService.getString("company.address", ""), null,
+                null, null, null, null,
+                systemConfigService.getString("company.invoice-registration-number", ""),
+                null, null, null, null, null,
+                systemConfigService.getString("company.bank-info", ""), null, null, null, null);
+    }
+
+    /** 文書台帳（検索3項目: 取引年月日=発行日・取引金額=単価・取引先=顧客）。 */
+    private void registerQuotationToLedger(Quotation q, Customer customer, byte[] pdfBytes) {
         com.ses.service.DocumentService docService = documentServiceProvider.getIfAvailable();
         if (docService == null || q == null || pdfBytes == null || pdfBytes.length == 0) {
             return;
@@ -135,7 +174,9 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                     .documentNo(q.getQuotationNo())
                     .counterpartyType("CUSTOMER")
                     .counterpartyId(q.getCustomerId())
-                    .transactionDate(q.getValidUntil() != null ? q.getValidUntil() : (q.getCreatedAt() != null ? q.getCreatedAt().toLocalDate() : null))
+                    .counterpartyNameSnapshot(customer == null ? null : customer.getCompanyName())
+                    .legalEntityId(customer == null ? null : customer.getLegalEntityId())
+                    .transactionDate(q.getCreatedAt() != null ? q.getCreatedAt().toLocalDate() : LocalDate.now())
                     .amount(q.getUnitPrice())
                     .direction("OUTGOING")
                     .originalName("quotation_" + (q.getQuotationNo() != null ? q.getQuotationNo() : q.getId()) + ".pdf")
@@ -146,7 +187,6 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                     .targetType("QUOTATION")
                     .targetId(q.getId())
                     .build();
-
             try (java.io.InputStream is = new java.io.ByteArrayInputStream(pdfBytes)) {
                 docService.registerGenerated(req, is);
             }
@@ -155,36 +195,23 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         }
     }
 
-    private PdfPTable buildItemsTable(Quotation q, Engineer engineer, Font headerFont, Font normalFont, Font boldFont, java.util.Locale locale)
-            throws DocumentException {
-        PdfPTable table = new PdfPTable(4);
-        table.setWidthPercentage(100);
-        table.setWidths(new float[]{2, 3, 2, 2});
-
-        addHeaderCell(table, msg("quotation.pdf.col.engineer", locale), headerFont);
-        addHeaderCell(table, msg("quotation.pdf.col.title", locale), headerFont);
-        addHeaderCell(table, msg("quotation.pdf.col.unitPrice", locale), headerFont);
-        addHeaderCell(table, msg("quotation.pdf.col.settlementRange", locale), headerFont);
-
-        table.addCell(new Phrase(initialOf(engineer), normalFont));
-        table.addCell(new Phrase(nz(q.getTitle()), normalFont));
-        PdfPCell priceCell = new PdfPCell(new Phrase(formatYen(q.getUnitPrice()), boldFont));
-        priceCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        table.addCell(priceCell);
-        table.addCell(new Phrase(settlementRange(q), normalFont));
-        return table;
-    }
-
-    private void addHeaderCell(PdfPTable table, String text, Font headerFont) {
-        PdfPCell cell = new PdfPCell(new Phrase(text, headerFont));
-        cell.setBackgroundColor(new Color(52, 58, 64));
-        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
-        cell.setPadding(6);
-        table.addCell(cell);
+    private Labels labels(Locale locale) {
+        boolean en = "en".equals(locale.getLanguage());
+        return new Labels(
+                msg("quotation.pdf.title", locale, en ? "Quotation" : "見積書"),
+                msg("quotation.pdf.amountLabel", locale, en ? "Quoted Amount (excl. tax)" : "お見積金額（税抜）"),
+                msg("quotation.pdf.validUntil", locale, en ? "Valid Until:" : "有効期限:"),
+                msg("quotation.pdf.remarks", locale, en ? "Remarks: " : "備考: "),
+                msg("quotation.pdf.taxNote", locale,
+                        en ? "Prices exclude consumption tax." : "本見積は税抜表記です。消費税は請求時の税率を適用します。"),
+                msg("quotation.pdf.col.engineer", locale, en ? "Engineer" : "要員"),
+                msg("quotation.pdf.col.title", locale, en ? "Subject" : "件名"),
+                msg("quotation.pdf.col.unitPrice", locale, en ? "Unit Price (JPY/mo)" : "単価(円/月)"),
+                msg("quotation.pdf.col.settlementRange", locale, en ? "Hours Range (h)" : "精算幅(h)"));
     }
 
     /** 客先提出物のため要員名はイニシャル表記にする。 */
-    private String initialOf(Engineer engineer) {
+    static String initialOf(Engineer engineer) {
         if (engineer == null || !StringUtils.hasText(engineer.getInitialName())) {
             return "-";
         }
@@ -192,22 +219,26 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         return init.isEmpty() ? "-" : init;
     }
 
-    private String settlementRange(Quotation q) {
+    private static String settlementRange(Quotation q) {
         if (q.getSettlementHoursMin() == null && q.getSettlementHoursMax() == null) {
             return "-";
         }
-        String min = q.getSettlementHoursMin() != null ? q.getSettlementHoursMin().toPlainString() : "";
-        String max = q.getSettlementHoursMax() != null ? q.getSettlementHoursMax().toPlainString() : "";
-        return min + "〜" + max;
+        return FormFormats.quantity(q.getSettlementHoursMin())
+                + "〜" + FormFormats.quantity(q.getSettlementHoursMax());
     }
 
-    private String formatYen(BigDecimal amount) {
-        return amount == null ? "0" : String.format("%,d", amount.longValue());
+    private static String joinRemarks(String defaultRemarks, String remarks) {
+        List<String> parts = new ArrayList<>();
+        if (StringUtils.hasText(defaultRemarks)) {
+            parts.add(defaultRemarks.trim());
+        }
+        if (StringUtils.hasText(remarks)) {
+            parts.add(remarks.trim());
+        }
+        return parts.isEmpty() ? null : String.join("\n", parts);
     }
 
-    private String nz(String s) {
+    private static String nz(String s) {
         return s == null ? "" : s;
     }
-
-
 }

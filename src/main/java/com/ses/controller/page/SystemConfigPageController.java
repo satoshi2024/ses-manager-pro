@@ -16,4 +16,10 @@ public class SystemConfigPageController {
     public String index() {
         return "system-config/list";
     }
+
+    /** 発行法人プロフィール画面（#823。システム設定配下、管理者のみ）。 */
+    @GetMapping("/issuer-profile")
+    public String issuerProfile() {
+        return "system-config/issuer-profile";
+    }
 }

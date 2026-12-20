@@ -1332,18 +1332,24 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 java.time.YearMonth ym = java.time.YearMonth.parse(wr.getWorkMonth());
                 com.ses.service.billing.ContractPriceResolver.ResolvedPrice rp =
                         com.ses.service.billing.ContractPriceResolver.resolveFrom(contract, ym, fresh);
-                BigDecimal bAmt = com.ses.service.billing.SettlementCalculator.calc(
-                        rp.getSellingPrice(),
-                        contract.getSettlementHoursMin(),
-                        contract.getSettlementHoursMax(),
-                        wr.getActualHours());
+                // 単価改定で金額を再計算したら精算内訳も追随させる（#824）。
+                com.ses.service.billing.SettlementCalculator.Breakdown breakdown =
+                        com.ses.service.billing.SettlementCalculator.breakdown(
+                                rp.getSellingPrice(),
+                                contract.getSettlementHoursMin(),
+                                contract.getSettlementHoursMax(),
+                                wr.getActualHours());
+                BigDecimal bAmt = breakdown.amount();
                 BigDecimal pAmt = rp.getCostPrice() != null ? com.ses.service.billing.SettlementCalculator.calc(
                         rp.getCostPrice(),
                         contract.getSettlementHoursMin(),
                         contract.getSettlementHoursMax(),
                         wr.getActualHours()) : null;
                 int updated = workRecordMapper.updateBillingAndPayment(
-                        wr.getId(), wr.getActualHours(), bAmt, pAmt, wr.getVersion(), tenantId);
+                        wr.getId(), wr.getActualHours(), bAmt, rp.getSellingPrice(), pAmt,
+                        breakdown.overHours(), breakdown.underHours(),
+                        breakdown.overUnitPrice(), breakdown.underUnitPrice(),
+                        wr.getVersion(), tenantId);
                 if (updated != 1) {
                     throw BusinessException.of(409, "error.common.optimisticLock");
                 }

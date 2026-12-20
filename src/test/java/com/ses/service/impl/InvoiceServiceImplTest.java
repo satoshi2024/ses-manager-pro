@@ -89,12 +89,17 @@ public class InvoiceServiceImplTest {
     @Mock
     private com.ses.service.AuditLogService auditLogService;
 
+    @Mock
+    private com.ses.service.IssuerProfileService issuerProfileService;
+
     @InjectMocks
     private InvoiceServiceImpl invoiceService;
 
     @BeforeEach
     void setUp() {
         AccountingTenantContextHolder.setTenantId("default");
+        lenient().when(issuerProfileService.resolve(any(), any())).thenReturn(null);
+        lenient().when(issuerProfileService.resolveForDocument(any(), any(), any())).thenReturn(null);
         // ServiceImpl の baseMapper フィールドを手動で注入
         ReflectionTestUtils.setField(invoiceService, "baseMapper", invoiceMapper);
         lenient().when(organizationScopeService.hasFullAccess()).thenReturn(true);
@@ -1045,6 +1050,624 @@ public class InvoiceServiceImplTest {
                 InvoiceServiceImpl.reminderFailureReason(new RuntimeException("db password=secret")));
         assertEquals("error.invoice.notFound",
                 InvoiceServiceImpl.reminderFailureReason(BusinessException.of("error.invoice.notFound")));
+    }
+
+
+    // ===== #824 基本／超過／控除明細・税率別集計・手入力・返還 =====
+
+    private UnbilledWorkRecordDto unbilled(String selling, String actual, String billing) {
+        UnbilledWorkRecordDto dto = new UnbilledWorkRecordDto();
+        dto.setWorkRecordId(10L);
+        dto.setBillingAmount(new BigDecimal(billing));
+        dto.setEngineerName("山田太郎");
+        dto.setEngineerInitialName("Y.T");
+        dto.setProjectName("基幹刷新");
+        dto.setSellingPrice(new BigDecimal(selling));
+        dto.setSettlementHoursMin(new BigDecimal("140"));
+        dto.setSettlementHoursMax(new BigDecimal("180"));
+        dto.setActualHours(new BigDecimal(actual));
+        dto.setContractStartDate(LocalDate.of(2026, 7, 16));
+        dto.setContractEndDate(null);
+        return dto;
+    }
+
+    private java.util.List<InvoiceItem> capturedItems() {
+        org.mockito.ArgumentCaptor<InvoiceItem> captor =
+                org.mockito.ArgumentCaptor.forClass(InvoiceItem.class);
+        verify(invoiceItemMapper, atLeastOnce()).insert(captor.capture());
+        return captor.getAllValues();
+    }
+
+    @Test
+    void generate_超過は基本と超過行に分かれ合計が精算計算と一致する() {
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "190", "950000")));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-07");
+
+        java.util.List<InvoiceItem> items = capturedItems();
+        assertEquals(2, items.size());
+        assertEquals("BASE", items.get(0).getLineType());
+        assertEquals(0, new BigDecimal("900000").compareTo(items.get(0).getAmount()));
+        assertEquals("Y.T", items.get(0).getEngineerDisplayName());
+        assertEquals(LocalDate.of(2026, 7, 16), items.get(0).getWorkPeriodFrom());
+        assertEquals(LocalDate.of(2026, 7, 31), items.get(0).getWorkPeriodTo());
+        assertEquals("OVER", items.get(1).getLineType());
+        assertEquals(0, new BigDecimal("10").compareTo(items.get(1).getQuantity()));
+        assertEquals(0, new BigDecimal("5000").compareTo(items.get(1).getUnitPrice()));
+        assertEquals(0, new BigDecimal("50000").compareTo(items.get(1).getAmount()));
+        assertEquals(0, new BigDecimal("950000").compareTo(invoice.getTaxable10()));
+        assertEquals(0, new BigDecimal("95000").compareTo(invoice.getTax10()));
+        assertEquals(0, new BigDecimal("1045000").compareTo(invoice.getTotal()));
+        assertEquals("2026年7月分 業務委託料", invoice.getSubject());
+        assertEquals("NORMAL", invoice.getInvoiceType());
+    }
+
+    @Test
+    void generate_控除はマイナス単価で残差金額になる() {
+        // 900,000 - 10h × (900,000÷140) = 835,714（円未満切捨て）。控除額は残差 -64,286。
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "130", "835714")));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        invoiceService.generate(1L, "2026-07");
+
+        java.util.List<InvoiceItem> items = capturedItems();
+        assertEquals(2, items.size());
+        assertEquals("UNDER", items.get(1).getLineType());
+        assertEquals(0, new BigDecimal("-6428.57").compareTo(items.get(1).getUnitPrice()));
+        assertEquals(0, new BigDecimal("-64286").compareTo(items.get(1).getAmount()));
+        assertEquals(0, new BigDecimal("835714").compareTo(
+                items.get(0).getAmount().add(items.get(1).getAmount())));
+    }
+
+    @Test
+    void generate_超過単価が割り切れなくても残差で1円一致する() {
+        // 600,000÷180=3,333.33…、5h超過の精算額は616,666。超過行は残差16,666。
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("600000", "185", "616666")));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-07");
+
+        java.util.List<InvoiceItem> items = capturedItems();
+        assertEquals(0, new BigDecimal("3333.33").compareTo(items.get(1).getUnitPrice()));
+        assertEquals(0, new BigDecimal("16666").compareTo(items.get(1).getAmount()));
+        assertEquals(0, new BigDecimal("616666").compareTo(invoice.getSubtotal()));
+    }
+
+    @Test
+    void generate_顧客の支払サイトと既定件名を優先する() {
+        Customer customer = legalCustomer(1L);
+        customer.setDefaultSubject("システム開発支援業務");
+        customer.setPaymentClosingDay(31);
+        customer.setPaymentMonthOffset(2);
+        customer.setPaymentDay(99);
+        when(customerMapper.selectById(anyLong())).thenReturn(customer);
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "160", "900000")));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-07");
+
+        assertEquals("2026年7月分 システム開発支援業務", invoice.getSubject());
+        assertEquals(LocalDate.of(2026, 9, 30), invoice.getDueDate());
+    }
+
+    @Test
+    void generate_snapshotを凍結し顧客口座上書きと請求担当者を入れる() {
+        Customer customer = legalCustomer(1L);
+        customer.setCompanyName("株式会社顧客");
+        customer.setAddress("東京都千代田区1-1");
+        customer.setBankNameOverride("上書き銀行");
+        customer.setAccountNumberOverride("9999999");
+        when(customerMapper.selectById(anyLong())).thenReturn(customer);
+        com.ses.dto.form.IssuerSnapshot issuer = new com.ses.dto.form.IssuerSnapshot(
+                1L, "株式会社自社", "100-0001", "東京都千代田区2-2", null, "03-0000-0000", null,
+                "代表取締役", "代表 太郎", "T1234567890123",
+                "既定銀行", "本店", "普通", "1234567", "カ）ジシャ", null,
+                null, null, "振込手数料は貴社にてご負担ください。", "経理 花子");
+        when(issuerProfileService.resolve(1L, "INVOICE")).thenReturn(issuer);
+        when(issuerProfileService.toJson(any())).thenReturn("{\"snapshot\":true}");
+        com.ses.dto.customer.CustomerContactDto contact = new com.ses.dto.customer.CustomerContactDto();
+        contact.setName("請求 太郎");
+        contact.setDepartment("経理部");
+        contact.setPrimaryFlag(1);
+        when(customerContactService.recipientCandidates(eq(1L), any(), eq("請求")))
+                .thenReturn(List.of(contact));
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "160", "900000")));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-07");
+
+        org.mockito.ArgumentCaptor<com.ses.dto.form.IssuerSnapshot> captor =
+                org.mockito.ArgumentCaptor.forClass(com.ses.dto.form.IssuerSnapshot.class);
+        verify(issuerProfileService).toJson(captor.capture());
+        assertEquals("上書き銀行", captor.getValue().bankName());
+        assertEquals("9999999", captor.getValue().accountNumber());
+        // 上書きがある場合は顧客側の項目だけを使い、既定口座と混ぜない。
+        assertNull(captor.getValue().branchName());
+        assertNull(captor.getValue().accountType());
+        assertNull(captor.getValue().accountHolderKana());
+        assertEquals("{\"snapshot\":true}", invoice.getIssuerSnapshotJson());
+        assertEquals("{\"snapshot\":true}", invoice.getBankAccountSnapshotJson());
+        assertTrue(invoice.getBillingContactSnapshotJson().contains("請求 太郎"));
+        assertTrue(invoice.getBillingContactSnapshotJson().contains("経理部"));
+    }
+
+    @Test
+    void recalcTaxSummary_税率ごとに1回だけ端数処理する() {
+        InvoiceItem a = taxItem("5", "10");
+        InvoiceItem b = taxItem("5", "10");
+        InvoiceItem reduced = taxItem("10000", "8R");
+        InvoiceItem exempt = taxItem("12000", "EXEMPT");
+
+        var summary = InvoiceServiceImpl.recalcTaxSummary(
+                List.of(a, b, reduced, exempt), new BigDecimal("0.10"),
+                java.math.RoundingMode.DOWN);
+
+        // 明細ごと（5円×10%=0.5→0）ではなく税率別合計10円×10%=1円。
+        assertEquals(0, new BigDecimal("10").compareTo(summary.taxable10()));
+        assertEquals(0, new BigDecimal("1").compareTo(summary.tax10()));
+        assertEquals(0, new BigDecimal("800").compareTo(summary.tax8()));
+        assertEquals(0, new BigDecimal("12000").compareTo(summary.exemptAmount()));
+        assertEquals(0, new BigDecimal("22010").compareTo(summary.subtotal()));
+        assertEquals(0, new BigDecimal("22811").compareTo(summary.total()));
+    }
+
+    @Test
+    void recalcTaxSummary_端数処理モードを設定どおり適用する() {
+        InvoiceItem item = taxItem("100005", "10");
+        assertEquals(0, new BigDecimal("10000").compareTo(InvoiceServiceImpl.recalcTaxSummary(
+                List.of(item), new BigDecimal("0.10"), java.math.RoundingMode.DOWN).tax10()));
+        assertEquals(0, new BigDecimal("10001").compareTo(InvoiceServiceImpl.recalcTaxSummary(
+                List.of(item), new BigDecimal("0.10"), java.math.RoundingMode.HALF_UP).tax10()));
+        assertEquals(0, new BigDecimal("10001").compareTo(InvoiceServiceImpl.recalcTaxSummary(
+                List.of(taxItem("100001", "10")), new BigDecimal("0.10"),
+                java.math.RoundingMode.UP).tax10()));
+        // 返還（負）でも原請求書の税額の符号反転になる。
+        assertEquals(0, new BigDecimal("-10000").compareTo(InvoiceServiceImpl.recalcTaxSummary(
+                List.of(taxItem("-100005", "10")), new BigDecimal("0.10"),
+                java.math.RoundingMode.DOWN).tax10()));
+    }
+
+    private InvoiceItem taxItem(String amount, String category) {
+        InvoiceItem item = new InvoiceItem();
+        item.setAmount(new BigDecimal(amount));
+        item.setTaxCategory(category);
+        return item;
+    }
+
+    private Invoice editableInvoice() {
+        Invoice invoice = new Invoice();
+        invoice.setId(1L);
+        invoice.setCustomerId(1L);
+        invoice.setLegalEntityId(1L);
+        invoice.setBillingMonth("2026-07");
+        invoice.setStatus("未送付");
+        invoice.setTaxRate(new BigDecimal("0.10"));
+        invoice.setTaxRoundingMode("DOWN");
+        return invoice;
+    }
+
+    @Test
+    void addManualItem_立替は対象外既定で税率別集計を再計算する() {
+        Invoice invoice = editableInvoice();
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineNo(1);
+        InvoiceItem expense = taxItem("12000", "EXEMPT");
+        expense.setLineNo(2);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base), List.of(base, expense));
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        com.ses.dto.invoice.InvoiceItemCreateRequest request =
+                new com.ses.dto.invoice.InvoiceItemCreateRequest();
+        request.setItemName("立替交通費");
+        request.setQuantity(BigDecimal.ONE);
+        request.setUnitPrice(new BigDecimal("12000"));
+        InvoiceItem added = invoiceService.addManualItem(1L, request);
+
+        assertEquals("EXPENSE", added.getLineType());
+        assertEquals("EXEMPT", added.getTaxCategory());
+        assertEquals(2, added.getLineNo());
+        assertEquals(0, new BigDecimal("912000").compareTo(invoice.getSubtotal()));
+        assertEquals(0, new BigDecimal("90000").compareTo(invoice.getTax()));
+        assertEquals(0, new BigDecimal("1002000").compareTo(invoice.getTotal()));
+        verify(auditLogService).record(any(), eq("POST"), any(), eq(200),
+                eq("INVOICE_ITEM_ADD"), eq(true));
+    }
+
+    @Test
+    void addManualItem_送付済は拒否する() {
+        Invoice invoice = editableInvoice();
+        invoice.setStatus("送付済");
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+
+        com.ses.dto.invoice.InvoiceItemCreateRequest request =
+                new com.ses.dto.invoice.InvoiceItemCreateRequest();
+        request.setItemName("立替交通費");
+        request.setQuantity(BigDecimal.ONE);
+        request.setUnitPrice(new BigDecimal("12000"));
+        assertThrows(BusinessException.class, () -> invoiceService.addManualItem(1L, request));
+        verify(invoiceItemMapper, never()).insert(any(InvoiceItem.class));
+    }
+
+    @Test
+    void deleteManualItem_基本行は削除できない() {
+        Invoice invoice = editableInvoice();
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+        InvoiceItem base = taxItem("900000", "10");
+        base.setId(5L);
+        base.setInvoiceId(1L);
+        base.setWorkRecordId(10L);
+        base.setLineType("BASE");
+        when(invoiceItemMapper.selectById(5L)).thenReturn(base);
+
+        assertThrows(BusinessException.class, () -> invoiceService.deleteManualItem(1L, 5L));
+        verify(invoiceItemMapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void updateSubject_未送付なら件名と備考を更新できる() {
+        Invoice invoice = editableInvoice();
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+
+        com.ses.dto.invoice.InvoiceSubjectUpdateRequest request =
+                new com.ses.dto.invoice.InvoiceSubjectUpdateRequest();
+        request.setSubject("2026年7月分 システム開発支援業務");
+        request.setRemarks("振込手数料は貴社にてご負担ください。");
+        Invoice updated = invoiceService.updateSubject(1L, request);
+
+        assertEquals("2026年7月分 システム開発支援業務", updated.getSubject());
+        assertEquals("振込手数料は貴社にてご負担ください。", updated.getRemarks());
+    }
+
+    @Test
+    void createReturnInvoice_明細を符号反転して発行月の別番号で発行し原請求書は返還済になる() {
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        original.setSubject("2026年7月分 業務委託料");
+        original.setTotal(new BigDecimal("1045000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineType("BASE");
+        base.setLineNo(1);
+        base.setUnitPrice(new BigDecimal("900000"));
+        InvoiceItem over = taxItem("50000", "10");
+        over.setLineType("OVER");
+        over.setLineNo(2);
+        over.setUnitPrice(new BigDecimal("5000"));
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base, over));
+        // 原請求書の月（2026-07）が締め済みでも、返還は発行月で出せる。
+        when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.of(2026, 8, 5));
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString()))
+                .thenReturn("INV-202608-0001");
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        Invoice returned = invoiceService.createReturnInvoice(1L, null);
+
+        assertEquals("RETURN", returned.getInvoiceType());
+        assertEquals(1L, returned.getOriginalInvoiceId());
+        assertEquals("INV-202608-0002", returned.getInvoiceNo());
+        assertEquals("2026-08", returned.getBillingMonth());
+        assertNull(returned.getDueDate());
+        assertEquals(0, new BigDecimal("-950000").compareTo(returned.getSubtotal()));
+        assertEquals(0, new BigDecimal("-95000").compareTo(returned.getTax()));
+        assertEquals(0, new BigDecimal("-1045000").compareTo(returned.getTotal()));
+        java.util.List<InvoiceItem> items = capturedItems();
+        assertEquals(0, new BigDecimal("-900000").compareTo(items.get(0).getAmount()));
+        assertNull(items.get(0).getWorkRecordId());
+        // 原請求書は返還済へ閉じる（金額は不変）。状態更新はUpdateWrapper経由。
+        verify(invoiceMapper).update(isNull(), any());
+        assertEquals(0, new BigDecimal("1045000").compareTo(original.getTotal()));
+    }
+
+    @Test
+    void createReturnInvoice_未送付と返還請求書には発行できない() {
+        Invoice unsent = editableInvoice();
+        unsent.setInvoiceType("NORMAL");
+        when(invoiceMapper.selectOne(any())).thenReturn(unsent);
+        assertThrows(BusinessException.class, () -> invoiceService.createReturnInvoice(1L, null));
+
+        Invoice returned = editableInvoice();
+        returned.setStatus("送付済");
+        returned.setInvoiceType("RETURN");
+        when(invoiceMapper.selectOne(any())).thenReturn(returned);
+        assertThrows(BusinessException.class, () -> invoiceService.createReturnInvoice(1L, null));
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    @Test
+    void voidInvoice_送付済は取消できない() {
+        Invoice invoice = editableInvoice();
+        invoice.setStatus("送付済");
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+
+        assertThrows(BusinessException.class, () -> invoiceService.voidInvoice(1L));
+        verify(invoiceItemMapper, never()).delete(any());
+    }
+
+    @Test
+    void addPayment_返還請求書は拒否する() {
+        Invoice invoice = editableInvoice();
+        invoice.setStatus("送付済");
+        invoice.setInvoiceType("RETURN");
+        invoice.setTotal(new BigDecimal("-1045000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+
+        InvoicePaymentCreateRequest request = new InvoicePaymentCreateRequest();
+        request.setAmount(new BigDecimal("1000"));
+        request.setPaidDate(LocalDate.now());
+        assertThrows(BusinessException.class, () -> invoiceService.addPayment(1L, request));
+        verify(invoicePaymentMapper, never()).insert(any(InvoicePayment.class));
+    }
+
+    @Test
+    void detail_snapshot優先で発行者と宛名を返し登録番号があれば警告なし() {
+        Invoice invoice = editableInvoice();
+        invoice.setIssuerSnapshotJson("{}");
+        invoice.setBillingContactSnapshotJson(
+                "{\"companyName\":\"株式会社顧客\",\"department\":\"経理部\","
+                        + "\"contactName\":\"請求 太郎\",\"postalCode\":null,"
+                        + "\"address\":\"東京都千代田区1-1\"}");
+        when(invoiceMapper.selectById(1L)).thenReturn(invoice);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of());
+        com.ses.dto.form.IssuerSnapshot issuer = new com.ses.dto.form.IssuerSnapshot(
+                1L, "株式会社自社", "100-0001", "東京都千代田区2-2", null, "03-0000-0000", null,
+                null, null, "T1234567890123",
+                "検証銀行", "本店", "普通", "1234567", "カ）ジシャ", null,
+                null, null, null, null);
+        when(issuerProfileService.resolveForDocument(any(), any(), any())).thenReturn(issuer);
+
+        var detail = invoiceService.detail(1L);
+
+        assertEquals("株式会社自社", detail.getCompanyName());
+        assertEquals("T1234567890123", detail.getCompanyRegistrationNumber());
+        assertEquals("検証銀行 本店 普通 1234567 カ）ジシャ", detail.getCompanyBankInfo());
+        assertEquals("請求 太郎", detail.getAddressee().contactName());
+        assertTrue(detail.getWarnings().isEmpty());
+    }
+
+    @Test
+    void deliveryWarnings_登録番号と振込先が無ければ警告を返す() {
+        Invoice invoice = editableInvoice();
+        when(invoiceMapper.selectById(1L)).thenReturn(invoice);
+
+        assertEquals(List.of("invoice.warning.registrationNumberMissing",
+                        "invoice.warning.bankAccountMissing"),
+                invoiceService.deliveryWarnings(1L));
+    }
+
+    @Test
+    void detail_返還請求書は元請求書番号と元取引年月日を返す() {
+        Invoice returned = editableInvoice();
+        returned.setId(2L);
+        returned.setInvoiceType("RETURN");
+        returned.setOriginalInvoiceId(1L);
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setIssuedDate(LocalDate.of(2026, 7, 31));
+        when(invoiceMapper.selectById(2L)).thenReturn(returned);
+        when(invoiceMapper.selectById(1L)).thenReturn(original);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of());
+
+        var detail = invoiceService.detail(2L);
+
+        assertEquals("INV-202607-0001", detail.getOriginalInvoiceNo());
+        assertEquals(LocalDate.of(2026, 7, 31), detail.getOriginalTransactionDate());
+    }
+
+    @Test
+    void generate_請求担当者がscopeで拒否されても会社名宛名で生成できる() {
+        // recipientCandidates の CRM scope 拒否で請求生成全体を落とさない（宛名snapshotは補助情報）。
+        when(customerContactService.recipientCandidates(eq(1L), any(), eq("請求")))
+                .thenThrow(BusinessException.of(404, "error.crm.customerNotFound"));
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "160", "900000")));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        Invoice invoice = invoiceService.generate(1L, "2026-07");
+
+        assertNull(invoice.getBillingContactSnapshotJson());
+        assertEquals(0, new BigDecimal("990000").compareTo(invoice.getTotal()));
+    }
+
+    @Test
+    void buildWorkRecordItems_精算幅内で単価がずれても合計はbillingAmountに一致する() {
+        // 実績保存時の単価550,000・請求時点の単価600,000（適用単価が無い旧実績）。
+        var items = InvoiceServiceImpl.buildWorkRecordItems(
+                unbilled("600000", "160", "550000"), java.time.YearMonth.of(2026, 7));
+        assertEquals(1, items.size());
+        assertEquals(0, new BigDecimal("550000").compareTo(items.get(0).getAmount()));
+    }
+
+    @Test
+    void buildWorkRecordItems_超過なのに残差が負なら基本行1行へ倒す() {
+        var items = InvoiceServiceImpl.buildWorkRecordItems(
+                unbilled("600000", "190", "583333"), java.time.YearMonth.of(2026, 7));
+        assertEquals(1, items.size());
+        assertEquals(0, new BigDecimal("583333").compareTo(items.get(0).getAmount()));
+    }
+
+    @Test
+    void createReturnInvoice_既に返還済みなら二重発行を拒否する() {
+        Invoice original = editableInvoice();
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        when(invoiceMapper.selectCount(any())).thenReturn(1L);
+
+        assertThrows(BusinessException.class, () -> invoiceService.createReturnInvoice(1L, null));
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    @Test
+    void addPayment_返還済み原請求書は拒否する() {
+        Invoice invoice = editableInvoice();
+        invoice.setStatus("返還済");
+        invoice.setInvoiceType("NORMAL");
+        invoice.setTotal(new BigDecimal("1045000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(invoice);
+
+        InvoicePaymentCreateRequest request = new InvoicePaymentCreateRequest();
+        request.setAmount(new BigDecimal("1000"));
+        request.setPaidDate(LocalDate.now());
+        assertThrows(BusinessException.class, () -> invoiceService.addPayment(1L, request));
+        verify(invoicePaymentMapper, never()).insert(any(InvoicePayment.class));
+    }
+
+    @Test
+    void generate_基本行だけが二重請求防止の請求権を持つ() {
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "190", "950000")));
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+        when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.10"));
+
+        invoiceService.generate(1L, "2026-07");
+
+        java.util.List<InvoiceItem> items = capturedItems();
+        assertEquals(10L, items.get(0).getActiveWorkRecordId());
+        assertNull(items.get(1).getActiveWorkRecordId());
+    }
+
+    @Test
+    void generate_請求権が既にあれば二重請求として409になる() {
+        // 同時生成の2本目: 実績ロック取得後に1本目の請求権が見える状態。
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-07"))
+                .thenReturn(List.of(unbilled("900000", "160", "900000")));
+        when(invoiceMapper.selectActiveClaimWorkRecordIdsForUpdate(anyList()))
+                .thenReturn(List.of(10L));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> invoiceService.generate(1L, "2026-07"));
+        assertEquals(409, e.getCode());
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+        verify(invoiceItemMapper, never()).insert(any(InvoiceItem.class));
+    }
+
+    @Test
+    void buildWorkRecordItems_適用単価が無い旧実績は超過でも基本行1行で合計一致する() {
+        UnbilledWorkRecordDto dto = unbilled("600000", "190", "583333");
+        dto.setSellingPrice(null);
+        var items = InvoiceServiceImpl.buildWorkRecordItems(dto, java.time.YearMonth.of(2026, 7));
+        assertEquals(1, items.size());
+        assertEquals(0, new BigDecimal("583333").compareTo(items.get(0).getAmount()));
+        assertEquals(10L, items.get(0).getActiveWorkRecordId());
+    }
+
+    @Test
+    void createReturnInvoice_原請求書明細の請求権を解放する() {
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        original.setTotal(new BigDecimal("990000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineType("BASE");
+        base.setLineNo(1);
+        base.setWorkRecordId(10L);
+        base.setActiveWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base));
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        invoiceService.createReturnInvoice(1L, null);
+
+        // 請求権の解放（active_work_record_id=NULL）と返還済への更新の両方が行われる。
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<InvoiceItem>>
+                captor = org.mockito.ArgumentCaptor.captor();
+        verify(invoiceItemMapper).update(isNull(), captor.capture());
+        assertTrue(captor.getValue().getSqlSet().contains("active_work_record_id"),
+                captor.getValue().getSqlSet());
+        // 返還明細自体は請求権を持たない。
+        assertNull(capturedItems().get(0).getActiveWorkRecordId());
+    }
+
+    @Test
+    void voidInvoice_再請求済みの返還請求書は取消できない() {
+        Invoice returned = editableInvoice();
+        returned.setId(2L);
+        returned.setInvoiceType("RETURN");
+        returned.setOriginalInvoiceId(1L);
+        Invoice original = editableInvoice();
+        original.setStatus("返還済");
+        original.setInvoiceType("NORMAL");
+        when(invoiceMapper.selectOne(any())).thenReturn(returned, original);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineType("BASE");
+        base.setWorkRecordId(10L);
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base));
+        // 実績は訂正後の請求書に再請求済み（請求権がそちらにある）。
+        when(invoiceMapper.selectActiveClaimWorkRecordIdsForUpdate(anyList()))
+                .thenReturn(List.of(10L));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> invoiceService.voidInvoice(2L));
+        assertEquals(409, e.getCode());
+        verify(invoiceItemMapper, never()).delete(any());
+        verify(invoiceMapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void addManualItem_返還請求書には手入力行を追加できない() {
+        Invoice returned = editableInvoice();
+        returned.setInvoiceType("RETURN");
+        when(invoiceMapper.selectOne(any())).thenReturn(returned);
+        when(invoicePaymentMapper.selectList(any())).thenReturn(List.of());
+
+        com.ses.dto.invoice.InvoiceItemCreateRequest request =
+                new com.ses.dto.invoice.InvoiceItemCreateRequest();
+        request.setItemName("調整");
+        request.setQuantity(BigDecimal.ONE);
+        request.setUnitPrice(new BigDecimal("1000"));
+        assertThrows(BusinessException.class, () -> invoiceService.addManualItem(1L, request));
+        verify(invoiceItemMapper, never()).insert(any(InvoiceItem.class));
+    }
+
+    @Test
+    void deliveryWarnings_締め済み月の返還済みは再請求の案内を出す() {
+        Invoice original = editableInvoice();
+        original.setStatus("返還済");
+        when(invoiceMapper.selectById(1L)).thenReturn(original);
+        when(monthlyClosingService.isClosed("2026-07")).thenReturn(true);
+
+        assertTrue(invoiceService.deliveryWarnings(1L)
+                .contains("invoice.warning.rebillAfterReopen"));
     }
 
     private Customer legalCustomer(Long id) {

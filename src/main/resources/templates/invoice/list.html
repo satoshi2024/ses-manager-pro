@@ -44,6 +44,7 @@
                                         <option value="送付済" th:text="#{invoice.status.送付済}">送付済</option>
                                         <option value="一部入金" th:text="#{invoice.status.一部入金}">一部入金</option>
                                         <option value="入金済" th:text="#{invoice.status.入金済}">入金済</option>
+                                        <option value="返還済" th:text="#{invoice.status.返還済}">返還済</option>
                                     </select>
                                 </div>
                                 <div class="col-auto d-flex align-items-center">
@@ -309,6 +310,95 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">閉じる</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 請求書編集モーダル（#824: 未送付のみ。件名・備考・手入力行） -->
+    <div class="modal fade" id="invoiceEditModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">
+                        <span th:text="#{invoice.edit.title}">請求書編集</span>
+                        <small class="text-muted" id="invoiceEditNo"></small>
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="invoiceEditSubject" th:text="#{invoice.edit.subject}">件名</label>
+                        <input type="text" class="form-control" id="invoiceEditSubject" maxlength="200">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="invoiceEditRemarks" th:text="#{invoice.payment.remarks}">備考</label>
+                        <textarea class="form-control" id="invoiceEditRemarks" rows="2" maxlength="500"></textarea>
+                    </div>
+                    <div class="text-end mb-3">
+                        <button type="button" class="btn btn-primary" id="btnSaveInvoiceSubject" th:text="#{common.btn.save}">保存</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered" id="invoiceEditItemsTable">
+                            <thead>
+                                <tr>
+                                    <th th:text="#{invoice.edit.itemName}">品目・内容</th>
+                                    <th class="text-end" th:text="#{invoice.edit.quantity}">数量</th>
+                                    <th th:text="#{invoice.edit.unit}">単位</th>
+                                    <th class="text-end" th:text="#{invoice.edit.unitPrice}">単価</th>
+                                    <th th:text="#{invoice.edit.taxCategory}">税区分</th>
+                                    <th class="text-end" th:text="#{invoice.table.amount}">金額</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="text-end small" id="invoiceEditTotals"></div>
+                    <hr>
+                    <form id="invoiceItemForm" class="row g-2">
+                        <div class="col-md-2">
+                            <label class="form-label" th:text="#{invoice.edit.lineType}">種別</label>
+                            <select class="form-select" name="lineType">
+                                <option value="EXPENSE" th:text="#{invoice.edit.lineTypeExpense}">立替</option>
+                                <option value="ADJUST" th:text="#{invoice.edit.lineTypeAdjust}">値引き・調整</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" th:text="#{invoice.edit.itemName}">品目・内容</label>
+                            <input type="text" class="form-control" name="itemName" maxlength="200" required>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label" th:text="#{invoice.edit.quantity}">数量</label>
+                            <input type="number" class="form-control" name="quantity" step="0.01" value="1" required>
+                        </div>
+                        <div class="col-md-1">
+                            <label class="form-label" th:text="#{invoice.edit.unit}">単位</label>
+                            <input type="text" class="form-control" name="unit" value="式" maxlength="20">
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label" th:text="#{invoice.edit.unitPrice}">単価</label>
+                            <input type="number" class="form-control" name="unitPrice" step="1" required>
+                        </div>
+                        <div class="col-md-1">
+                            <label class="form-label" th:text="#{invoice.edit.taxCategory}">税区分</label>
+                            <select class="form-select" name="taxCategory">
+                                <option value="EXEMPT" th:text="#{invoice.edit.taxExempt}">対象外</option>
+                                <option value="10">10%</option>
+                                <option value="8R">8%</option>
+                            </select>
+                        </div>
+                        <div class="col-md-12">
+                            <label class="form-label" th:text="#{invoice.edit.detail}">内容</label>
+                            <input type="text" class="form-control" name="detailText" maxlength="500">
+                        </div>
+                    </form>
+                    <div class="text-end mt-2">
+                        <button type="button" class="btn btn-outline-primary" id="btnAddInvoiceItem" th:text="#{invoice.edit.addItem}">明細行を追加</button>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
                 </div>
             </div>
         </div>

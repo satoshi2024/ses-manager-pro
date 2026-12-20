@@ -84,4 +84,6 @@ public class SalesOrder extends BaseEntity {
     /** 作成者ID */
     @TableField(fill = FieldFill.INSERT)
     private Long createdBy;
+    /** 発行時点の発行者snapshot（IssuerSnapshot JSON。#823。再発行でも当時の値を使う） */
+    private String issuerSnapshotJson;
 }

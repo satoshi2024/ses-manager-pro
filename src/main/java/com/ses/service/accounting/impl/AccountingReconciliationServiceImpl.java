@@ -235,6 +235,11 @@ public class AccountingReconciliationServiceImpl implements AccountingReconcilia
                     .eq(Invoice::getBillingMonth, month));
         }
 
+        // 返還請求書はfreeeへ送らないため照合母集団から外す（INTERNAL_ONLYにしない）。
+        // 原請求書のfreee取引の取消・修正はfreee側で行う。
+        invoices = invoices.stream()
+                .filter(inv -> !"RETURN".equals(inv.getInvoiceType()))
+                .toList();
         for (Invoice inv : invoices) {
             Customer cust = inv.getCustomerId() != null ? customerMapper.selectById(inv.getCustomerId()) : null;
             String partnerName = cust != null ? cust.getCompanyName() : "顧客ID:" + inv.getCustomerId();

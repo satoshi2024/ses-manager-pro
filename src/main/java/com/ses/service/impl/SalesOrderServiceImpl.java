@@ -10,6 +10,7 @@ import com.ses.dto.order.SalesOrderDetailDto;
 import com.ses.dto.order.SalesOrderListDto;
 import com.ses.dto.order.SalesOrderSaveRequest;
 import com.ses.entity.Contract;
+import com.ses.entity.Customer;
 import com.ses.entity.Quotation;
 import com.ses.entity.SalesOrder;
 import com.ses.entity.SalesOrderLine;
@@ -79,6 +80,9 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
     private final DocumentService documentService;    private final DocumentMapper documentMapper;
     private final SalesOrderPdfService salesOrderPdfService;
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
+    /** 発行法人プロフィール（#823）。テストslice等で無い場合は凍結しない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.IssuerProfileService issuerProfileService;
     /** portal通知（R4.1）。portal未導入環境ではnull（Optional dependency） */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
             portalNotificationServiceProvider;
@@ -306,6 +310,19 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         if (StatusConstants.ORDER_RECEIVED.equals(newStatus)) {
             // 注文確定時点で金額・支払条件snapshotを固定する（design §5.1）。
             order.setTotalAmountSnapshot(calcTotal(order.getId()));
+            // 発行者snapshotも同じ時点で凍結する（#823）。注文請PDFはこれを優先する。
+            if (order.getIssuerSnapshotJson() == null && issuerProfileService != null) {
+                Long legalEntityId = order.getLegalEntityId();
+                if (legalEntityId == null && order.getCustomerId() != null) {
+                    Customer customer = customerMapper.selectById(order.getCustomerId());
+                    legalEntityId = customer != null ? customer.getLegalEntityId() : null;
+                }
+                com.ses.dto.form.IssuerSnapshot issuer =
+                        issuerProfileService.resolve(legalEntityId, "SALES_ORDER");
+                if (issuer != null) {
+                    order.setIssuerSnapshotJson(issuerProfileService.toJson(issuer));
+                }
+            }
         }
         order.setStatus(newStatus);
         this.baseMapper.updateById(order);

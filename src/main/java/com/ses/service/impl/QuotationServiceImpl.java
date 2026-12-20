@@ -45,6 +45,10 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     @Autowired
     private CustomerMapper customerMapper;
 
+    /** 発行法人プロフィール（#823）。テストslice等で無い場合は凍結しない。 */
+    @Autowired(required = false)
+    private com.ses.service.IssuerProfileService issuerProfileService;
+
     @Autowired
     private ProjectMapper projectMapper;
 
@@ -177,6 +181,17 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
             throw BusinessException.of("error.quotation.statusTransitionInvalid", q.getStatus(), newStatus);
         }
         QuotationService.assertNotExpired(q, newStatus);
+        // 提出時点で発行者snapshotを凍結する（#823）。下書きの間は最新プロフィールで出す。
+        if ("提出済".equals(newStatus) && q.getIssuerSnapshotJson() == null
+                && issuerProfileService != null) {
+            Customer customer = customerMapper.selectById(q.getCustomerId());
+            Long legalEntityId = customer != null ? customer.getLegalEntityId() : null;
+            com.ses.dto.form.IssuerSnapshot issuer =
+                    issuerProfileService.resolve(legalEntityId, "QUOTATION");
+            if (issuer != null) {
+                q.setIssuerSnapshotJson(issuerProfileService.toJson(issuer));
+            }
+        }
         if ("受注".equals(newStatus)) {
             if (q.getEngineerId() == null) {
                 throw BusinessException.of(409, "error.quotation.engineerRequired");
