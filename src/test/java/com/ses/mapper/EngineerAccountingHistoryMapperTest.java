@@ -160,10 +160,11 @@ class EngineerAccountingHistoryMapperTest {
         assertEquals(0, new BigDecimal("400000").compareTo(unknownAggregate.getWaitCost()),
                 "未配賦のclosed行も集計から消さない");
     }
-    /** PR #693 review: 一括取得は selectAt と同じ条件で、要員ごとの先頭が selectAt の1件に一致する。 */
+    /** PR #693 review: 一括取得は selectAtOrInitial と同じ条件で、要員ごとの先頭が単件取得の1件に一致する。 */
     @Test
     void 対象月の履歴の一括取得は要員ごとの先頭が単件取得と一致する() {
-        // 重なる版が2つある要員（valid_from の新しい方が先頭）と、対象月外だけの要員
+        // 重なる版が2つある要員（valid_from の新しい方が先頭）と、初期履歴が対象月より後に
+        // 始まる要員（#731/#732: 初期履歴を返す）と、対象月で終わる要員
         historyMapper.insert(EngineerAccountingHistory.builder()
                 .engineerId(910001L).organizationId(100L).costCenterId(10L)
                 .validFrom(LocalDate.of(2026, 1, 1)).validTo(null).build());
@@ -180,10 +181,53 @@ class EngineerAccountingHistoryMapperTest {
         List<EngineerAccountingHistory> rows = historyMapper.selectAtByEngineerIds(
                 List.of(910001L, 910002L, 910003L), LocalDate.of(2026, 6, 1));
 
-        assertEquals(List.of(910001L, 910001L, 910003L),
+        assertEquals(List.of(910001L, 910001L, 910002L, 910003L),
                 rows.stream().map(EngineerAccountingHistory::getEngineerId).toList());
-        assertEquals(historyMapper.selectAt(910001L, LocalDate.of(2026, 6, 1)).getId(), rows.get(0).getId());
+        assertEquals(historyMapper.selectAtOrInitial(910001L, LocalDate.of(2026, 6, 1)).getId(), rows.get(0).getId());
         assertEquals(200L, rows.get(0).getOrganizationId());
-        assertEquals(historyMapper.selectAt(910003L, LocalDate.of(2026, 6, 1)).getId(), rows.get(2).getId());
+        assertEquals(300L, rows.get(2).getOrganizationId(), "初期履歴より前の月は初期履歴の組織");
+        assertEquals(historyMapper.selectAtOrInitial(910003L, LocalDate.of(2026, 6, 1)).getId(), rows.get(3).getId());
+    }
+
+    /** #731/#732: 初期履歴より前の月は初期履歴、空白期間はnull、UNKNOWN初期履歴はその行を返す。 */
+    @Test
+    void 初期履歴より前の月だけ初期履歴へ遡る() {
+        // 登録日（2026-12-19）開始の初期履歴＋その後の異動。2026-11は初期履歴の組織。
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910011L).organizationId(100L)
+                .validFrom(LocalDate.of(2026, 12, 19)).validTo(LocalDate.of(2026, 12, 31)).build());
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910011L).organizationId(200L)
+                .validFrom(LocalDate.of(2027, 1, 1)).validTo(null).build());
+        assertEquals(100L, historyMapper.selectAtOrInitial(910011L, LocalDate.of(2026, 11, 1))
+                .getOrganizationId(), "異動後の組織ではなく初期履歴の組織");
+        org.junit.jupiter.api.Assertions.assertNull(
+                historyMapper.selectAt(910011L, LocalDate.of(2026, 11, 1)),
+                "selectAt自体は従来どおり対象月を覆う行だけ");
+
+        // 空白期間（2026-04〜05に覆う行が無い）は後の履歴へ遡らない。
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910012L).organizationId(100L)
+                .validFrom(LocalDate.of(2026, 1, 1)).validTo(LocalDate.of(2026, 3, 31)).build());
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910012L).organizationId(200L)
+                .validFrom(LocalDate.of(2026, 6, 1)).validTo(null).build());
+        org.junit.jupiter.api.Assertions.assertNull(
+                historyMapper.selectAtOrInitial(910012L, LocalDate.of(2026, 4, 1)),
+                "空白期間は未配賦のまま");
+
+        // UNKNOWNの初期履歴はその行を返し、呼出側で遮断させる（後のKNOWNで補完しない）。
+        jdbcTemplate.update("INSERT INTO t_engineer_accounting_history "
+                        + "(engineer_id, organization_id, organization_history_status, valid_from, valid_to) "
+                        + "VALUES (?, NULL, 'UNKNOWN', ?, ?)",
+                910013L, LocalDate.of(2026, 12, 19), LocalDate.of(2026, 12, 31));
+        historyMapper.insert(EngineerAccountingHistory.builder()
+                .engineerId(910013L).organizationId(200L)
+                .validFrom(LocalDate.of(2027, 1, 1)).validTo(null).build());
+        EngineerAccountingHistory unknown =
+                historyMapper.selectAtOrInitial(910013L, LocalDate.of(2026, 11, 1));
+        assertNotNull(unknown);
+        assertEquals("UNKNOWN", unknown.getOrganizationHistoryStatus());
+        org.junit.jupiter.api.Assertions.assertNull(unknown.getOrganizationId());
     }
 }

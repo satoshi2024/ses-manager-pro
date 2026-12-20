@@ -138,7 +138,8 @@ function renderKPIs(kpi) {
     }
     updateTrendBadge($('#kpi-profit-trend'), kpi.profitTrend);
     $('#kpi-unaccepted-sales').text('¥' + (kpi.unacceptedSales || 0).toLocaleString());
-    $('#kpi-avg-acceptance-days').text(kpi.avgAcceptanceDays != null ? kpi.avgAcceptanceDays + '日' : '--');
+    $('#kpi-avg-acceptance-days').text(kpi.avgAcceptanceDays != null
+        ? SES.i18n.t('dashboard.kpi.avg_acceptance_days_value', [kpi.avgAcceptanceDays]) : '--');
 }
 
 function updateTrendBadge($element, value) {
@@ -655,23 +656,23 @@ function renderRolloffList(list) {
             <tr>
                 <td class="px-3 py-2">
                     <div class="d-flex align-items-center">
-                        <div class="avatar bg-gradient-purple text-white rounded-circle d-flex justify-content-center align-items-center me-2" style="width: 28px; height: 28px; font-size: 0.75rem;">
+                        <div class="avatar bg-gradient-purple text-white rounded-circle d-flex justify-content-center align-items-center me-2 flex-shrink-0" style="width: 28px; height: 28px; font-size: 0.75rem;">
                             ${initial}
                         </div>
-                        <div>
-                            <a href="/engineer/detail?id=${Number(item.engineerId)}" class="fw-bold text-white text-decoration-none hover-text-blue small">${engineerName}</a>
+                        <div class="min-w-0">
+                            <a href="/engineer/detail?id=${Number(item.engineerId)}" class="fw-bold text-white text-decoration-none hover-text-blue small text-break">${engineerName}</a>
                         </div>
                     </div>
                 </td>
                 <td class="py-2">
-                    <div class="small fw-bold text-white">${projectName}</div>
+                    <div class="small fw-bold text-white text-break">${projectName}</div>
                     <div class="small text-accent-yellow"><i class="bi bi-clock me-1"></i>${endDate}</div>
                 </td>
                 <td class="py-2">
-                    <span class="small text-muted">${salesUserName}</span>
+                    <span class="small text-muted text-break">${salesUserName}</span>
                 </td>
                 <td class="px-3 py-2 text-end">
-                    <a href="/contract/renewal-calendar" class="btn btn-sm btn-outline-info text-nowrap rounded-pill px-2 py-1" title="${SES.i18n.t('dashboard.utilizationForecast.renewalCalendar', '更新カレンダー')}">
+                    <a href="/contract/renewal-calendar" class="btn btn-sm btn-outline-info text-wrap rounded-pill px-2 py-1" title="${SES.i18n.t('dashboard.utilizationForecast.renewalCalendar', '更新カレンダー')}">
                         <i class="bi bi-calendar-check me-1"></i><span class="small">${SES.i18n.t('contract.renewalCalendar.btn', '更新')}</span>
                     </a>
                 </td>

@@ -400,9 +400,9 @@ class ActionPermissionMatrixTest {
         for (String action : PRIVACY_ACTIONS) {
             assertFalse(authorizationService.isAllowed(both, action), action);
         }
-        // 管理者の業務actionと、短絡許可の対象外で group 評価される one-on-one.confidential は '*' で通る
+        // 管理者の業務actionは '*' で通るが、one-on-one.confidential は明示割当が無いため通らない（#750）
         assertTrue(authorizationService.isAllowed(both, "dashboard.view"));
-        assertTrue(authorizationService.isAllowed(both, "one-on-one.confidential"));
+        assertFalse(authorizationService.isAllowed(both, "one-on-one.confidential"));
     }
 
     @Test
@@ -410,7 +410,8 @@ class ActionPermissionMatrixTest {
         Authentication privacyAdmin = authenticate(9005L, "管理者");
         assertTrue(authorizationService.isAllowed(privacyAdmin, "dashboard.view"));
         assertTrue(authorizationService.isAllowed(privacyAdmin, "user.view"));
-        assertTrue(authorizationService.isAllowed(privacyAdmin, "one-on-one.confidential"));
+        // privacy-admin の '*' は one-on-one.confidential の明示割当ではない（#750）
+        assertFalse(authorizationService.isAllowed(privacyAdmin, "one-on-one.confidential"));
         for (String action : BUSINESS_ACTIONS) {
             assertTrue(authorizationService.isAllowed(privacyAdmin, action), action + " が拒否された");
         }
@@ -441,8 +442,52 @@ class ActionPermissionMatrixTest {
         for (String action : PRIVACY_ACTIONS) {
             assertFalse(authorizationService.isAllowed(copiedAdmin, action), "'*' だけで " + action + " が許可された");
         }
-        // privacy 以外では '*' は従来どおり baseline として働く
-        assertTrue(authorizationService.isAllowed(copiedAdmin, "one-on-one.confidential"));
+        // privacy 以外の業務actionでは '*' は従来どおり baseline として働くが、
+        // one-on-one.confidential は '*' だけでは開かない（#750）
+        assertTrue(authorizationService.isAllowed(copiedAdmin, "dashboard.view"));
+        assertFalse(authorizationService.isAllowed(copiedAdmin, "one-on-one.confidential"));
+    }
+
+    /**
+     * #750: 1on1機密メモは HR と {@code one-on-one.confidential} 明示割当の管理者だけ。
+     * role-admin（'*'）だけの一般管理者・privacy-admin・group未割当の管理者は読めない。
+     * {@code one-on-one.*}（営業・HR・マネージャー既定 group の resource wildcard）も許可根拠にしない。
+     */
+    @Test
+    void oneOnOneConfidentialはHRと明示割当の管理者だけに許可される() {
+        assertTrue(authorizationService.isAllowed(authenticate(9002L, "HR"), "one-on-one.confidential"),
+                "HRは機密メモを読める");
+        assertFalse(authorizationService.isAllowed(authenticate(9007L, "管理者"), "one-on-one.confidential"),
+                "role-adminだけの一般管理者に許可された");
+        assertFalse(authorizationService.isAllowed(authenticate(9005L, "管理者"), "one-on-one.confidential"),
+                "privacy-adminだけの管理者に許可された");
+        assertFalse(authorizationService.isAllowed(authenticate(9000L, "管理者"), "one-on-one.confidential"),
+                "group未割当の管理者に許可された");
+        assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), "one-on-one.confidential"));
+        assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), "one-on-one.confidential"));
+        assertFalse(authorizationService.isAllowed(authenticate(9004L, "要員"), "one-on-one.confidential"));
+
+        // 明示割当 group（one-on-one.confidential 本体）を role-admin と併せ持つ指定管理者は読める
+        jdbcTemplate.update("INSERT INTO m_permission_group (id, tenant_id, group_key, group_name, enabled, deleted_flag) "
+                + "VALUES (98, 'default', 'confidential-designated', '機密相談の指定管理者', 1, 0)");
+        jdbcTemplate.update("INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) "
+                + "VALUES ('default', 98, 'one-on-one.confidential', 0, 0)");
+        jdbcTemplate.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) "
+                + "VALUES ('default', 9011, 1, CURRENT_TIMESTAMP, 0)");
+        jdbcTemplate.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) "
+                + "VALUES ('default', 9011, 98, CURRENT_TIMESTAMP, 0)");
+        assertTrue(authorizationService.isAllowed(authenticate(9011L, "管理者"), "one-on-one.confidential"),
+                "明示割当の指定管理者に拒否された");
+
+        // resource wildcard だけの group を持つ管理者は読めない
+        jdbcTemplate.update("INSERT INTO m_permission_group (id, tenant_id, group_key, group_name, enabled, deleted_flag) "
+                + "VALUES (97, 'default', 'one-on-one-wildcard', '1on1全体', 1, 0)");
+        jdbcTemplate.update("INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) "
+                + "VALUES ('default', 97, 'one-on-one.*', 0, 0)");
+        jdbcTemplate.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) "
+                + "VALUES ('default', 9012, 97, CURRENT_TIMESTAMP, 0)");
+        assertFalse(authorizationService.isAllowed(authenticate(9012L, "管理者"), "one-on-one.confidential"),
+                "one-on-one.* だけで許可された");
     }
 
     @Test

@@ -33,6 +33,7 @@ import com.ses.service.certification.CertificationLifecycleStateResolver;
 import com.ses.service.security.AuthorizationService;
 import com.ses.service.security.DataScopeService;
 import com.ses.service.security.OrganizationScopeService;
+import com.ses.service.security.ResignedEngineerVisibility;
 import com.ses.service.security.TenantOwnershipResolver;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -209,8 +210,13 @@ public class CertificationLearningGapQueryServiceImpl implements CertificationLe
             return List.of();
         }
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        // 資格画面は退社者の記録も見せる経路（#697受入れ条件）。母集団で退社者を外すと
+        // 「退職」絞り込みが常に0件になる（#766）。ただし見せてよいのは管理者・HRだけで、
+        // 営業・マネージャーの範囲は広げない（組織/DataScopeのallowedIdsも従来どおり効く）。
+        boolean includeResigned = ResignedEngineerVisibility.canViewResigned(authentication);
         List<Engineer> engineers = tenantOwnershipResolver.selectEngineers(
-                tenantId, allowedIds, filter.engineerId(), filter.engineerName(), filter.engineerStatus());
+                tenantId, allowedIds, filter.engineerId(), filter.engineerName(), filter.engineerStatus(),
+                includeResigned);
         if (engineers.isEmpty()) {
             return List.of();
         }

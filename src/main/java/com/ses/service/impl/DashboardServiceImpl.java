@@ -162,8 +162,12 @@ public class DashboardServiceImpl implements DashboardService {
         List<Long> profitData = new ArrayList<>();
         List<Boolean> isActualData = new ArrayList<>();
 
+        // 月ラベルは表示言語に合わせる（#756: 英語表示でも「4月」のままだった）。
+        // 集計結果はキャッシュされるため、キー側（CacheConfig）にも locale を含める。
+        java.util.Locale labelLocale = supportedLabelLocale(
+                org.springframework.context.i18n.LocaleContextHolder.getLocale());
         for (YearMonth ym : targetMonths) {
-            monthLabels.add(ym.getMonthValue() + "月");
+            monthLabels.add(ym.getMonth().getDisplayName(java.time.format.TextStyle.SHORT, labelLocale));
             MonthlyRevenueCalcService.MonthlyAmount amount = monthlyRevenueCalcService.calc(
                     ym, chartContracts, confirmedByMonth.getOrDefault(ym.toString(), Collections.emptyMap()));
             salesData.add(amount.getSales());
@@ -528,6 +532,22 @@ public class DashboardServiceImpl implements DashboardService {
                     .longValue();
         }
         return sum;
+    }
+
+    /**
+     * 月ラベル用の locale。出荷する4言語（ja/en/zh-CN/ko）以外は基底の日本語へ落とし、
+     * MessageSource のフォールバック（基底バンドル＝日本語）と表示言語を揃える。
+     */
+    static java.util.Locale supportedLabelLocale(java.util.Locale locale) {
+        if (locale == null) {
+            return java.util.Locale.JAPANESE;
+        }
+        return switch (locale.getLanguage()) {
+            case "en" -> java.util.Locale.ENGLISH;
+            case "zh" -> java.util.Locale.SIMPLIFIED_CHINESE;
+            case "ko" -> java.util.Locale.KOREAN;
+            default -> java.util.Locale.JAPANESE;
+        };
     }
 
     private List<YearMonth> buildFiscalYearMonths(int fiscalYear) {

@@ -42,7 +42,9 @@ public interface ExpenseRequestService {
             Integer receiptVersionNo, Integer version,
             String status, Long approvalRequestId, String approvalStatus,
             LocalDateTime paidAt, LocalDateTime createdAt, Long engineerId, String engineerName,
-            String customerName, String projectName) {
+            String customerName, String projectName,
+            /** 却下・差戻しの理由（承認コメント）。承認statusがrejected/returnedのときだけ入る（#734）。 */
+            String approvalComment) {
 
         /** 関連顧客・案件名を持たない従来の組み立て（#395 で名前を追加する前の呼び出し互換）。 */
         public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
@@ -53,7 +55,19 @@ public interface ExpenseRequestService {
                                  String engineerName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, null, null);
+                    paidAt, createdAt, engineerId, engineerName, null, null, null);
+        }
+
+        /** 却下・差戻し理由を持たない従来の組み立て（#734で追加する前の呼び出し互換）。 */
+        public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
+                                 BigDecimal amount, Long customerId, Long projectId, String description,
+                                 Long receiptDocumentId, Integer receiptVersionNo, Integer version,
+                                 String status, Long approvalRequestId, String approvalStatus,
+                                 LocalDateTime paidAt, LocalDateTime createdAt, Long engineerId,
+                                 String engineerName, String customerName, String projectName) {
+            this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
+                    receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
+                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null);
         }
     }
 
@@ -84,6 +98,8 @@ public interface ExpenseRequestService {
     /**
      * 下書き→申請中。expense_noをEX-{id}で採番し（null時のみ）、
      * approval engineへ申請を作成して approval_request_id を記録する。同一transaction。
+     * 領収書は全科目必須（#735の仕様判断。科目による例外は設けない）。
+     * 学習計画の予定費用（{@link #submitPlanned}）は申請時点で領収書が存在し得ないため対象外。
      */
     ExpenseRequestDto submit(Long engineerId, Long id);
 

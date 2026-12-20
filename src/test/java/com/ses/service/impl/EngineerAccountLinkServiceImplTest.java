@@ -133,6 +133,22 @@ class EngineerAccountLinkServiceImplTest {
     }
 
     @Test
+    void link_退社済み要員は409で拒否し紐付けを作らない() {
+        // #767: 退社完了で紐付けは履歴へ移る。直接APIで再び紐付けられると退社者の
+        // アカウントが有効化されてしまうため、lockした要員行のresigned_atで拒否する。
+        when(actorShareLock.lockActive(3L, "default")).thenReturn(user("要員"));
+        com.ses.entity.Engineer resigned = engineer(1L);
+        resigned.setResignedAt(java.time.LocalDate.of(2026, 12, 20));
+        when(engineerMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(resigned);
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.link(1L, 3L, 9L));
+        assertEquals(409, ex.getCode());
+        assertTrue(ex.getMessage().contains("error.engineerAccount.engineerResigned"));
+        verify(linkMapper, never()).insert(any(EngineerAccountLink.class));
+        verify(authorizationEpochFence, never()).advance(any());
+        verify(scopeChangeInvalidator, never()).invalidate();
+    }
+
+    @Test
     void link_userAlreadyLinkedRejected() {
         when(actorShareLock.lockActive(3L, "default")).thenReturn(user("要員"));
         when(engineerMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(engineer(1L));

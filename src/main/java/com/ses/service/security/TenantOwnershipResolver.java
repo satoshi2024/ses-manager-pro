@@ -65,9 +65,22 @@ public class TenantOwnershipResolver {
 
     public List<Engineer> selectEngineers(String tenantId, Collection<Long> allowedIds,
                                           Long engineerId, String engineerName, String engineerStatus) {
+        return selectEngineers(tenantId, allowedIds, engineerId, engineerName, engineerStatus, false);
+    }
+
+    /**
+     * 退社済みを含めるかどうかを呼出側が明示する版。既定の {@link #selectEngineers} は
+     * 提案などの選択肢・入力候補でも使うため退社者を外したままにし、資格画面のように
+     * 退社者の記録を見せる経路だけが {@code includeResigned=true} を渡す（#766）。
+     * tenant・allowedIds（組織/DataScopeの積集合）の境界はどちらも同じく適用する。
+     */
+    public List<Engineer> selectEngineers(String tenantId, Collection<Long> allowedIds,
+                                          Long engineerId, String engineerName, String engineerStatus,
+                                          boolean includeResigned) {
         requireBoundTenant(tenantId);
         Set<Long> ids = allowedIds == null ? null : Set.copyOf(allowedIds);
-        return engineerMapper.selectPopulationForTenant(tenantId, ids, engineerId, engineerName, engineerStatus, false);
+        return engineerMapper.selectPopulationForTenant(tenantId, ids, engineerId, engineerName, engineerStatus,
+                includeResigned);
     }
 
     public Engineer selectEngineer(String tenantId, Long engineerId) {

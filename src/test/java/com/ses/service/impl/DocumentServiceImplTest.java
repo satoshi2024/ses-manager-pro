@@ -140,6 +140,7 @@ class DocumentServiceImplTest {
 
     @AfterEach
     void tearDown() {
+        org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
         SecurityContextHolder.clearContext();
         AccountingTenantContextHolder.clear();
     }
@@ -1292,6 +1293,61 @@ class DocumentServiceImplTest {
         assertEquals("IMPORT_JOB", detail.getLinks().get(0).getTargetType());
         assertEquals("#920331", detail.getLinks().get(0).getTargetName());
         assertNull(detail.getLinks().get(0).getTargetUrl());
+    }
+
+    /** #754: 一覧・詳細の文書種別名がマスタの日本語名ではなく表示言語で返ること。 */
+    @Test
+    void 文書種別名は表示言語で解決する() {
+        var source = new org.springframework.context.support.ResourceBundleMessageSource();
+        source.setBasename("messages");
+        source.setDefaultEncoding("UTF-8");
+        source.setFallbackToSystemLocale(false);
+        source.setUseCodeAsDefaultMessage(true);
+        var beans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        beans.addBean("messageSource", source);
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "messageSourceProvider",
+                beans.getBeanProvider(org.springframework.context.MessageSource.class));
+
+        // 詳細: 月次管理レポート → zh-CN / ko
+        Document doc = new Document();
+        doc.setId(1L);
+        doc.setTenantId("default");
+        doc.setDocumentType("MANAGEMENT_REPORT");
+        doc.setStatus("CONFIRMED");
+        when(documentMapper.selectOne(any())).thenReturn(doc);
+        DocumentType type = new DocumentType();
+        type.setCode("MANAGEMENT_REPORT");
+        type.setName("月次管理レポート");
+        when(documentTypeMapper.selectOne(any())).thenReturn(type);
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 1L)).thenReturn(List.of());
+        when(documentLinkMapper.selectList(any())).thenReturn(List.of());
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.SIMPLIFIED_CHINESE);
+        assertEquals("月度管理报告", sut.getDocumentDetail(1L).getDocumentTypeName());
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.KOREAN);
+        assertEquals("월간 관리 보고서", sut.getDocumentDetail(1L).getDocumentTypeName());
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+        assertEquals("月次管理レポート", sut.getDocumentDetail(1L).getDocumentTypeName());
+
+        // 一覧: 履歴・スキルシート取込原本 → en
+        Document listed = new Document();
+        listed.setId(2L);
+        listed.setTenantId("default");
+        listed.setDocumentType("RESUME_INGESTION");
+        listed.setStatus("CONFIRMED");
+        listed.setCounterpartyNameSnapshot("取引先");
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Document>(1, 20, 1);
+        page.setRecords(List.of(listed));
+        when(documentMapper.selectPage(any(), any())).thenReturn(page);
+        DocumentType resumeType = new DocumentType();
+        resumeType.setCode("RESUME_INGESTION");
+        resumeType.setName("履歴・スキルシート取込原本");
+        when(documentTypeMapper.selectList(any())).thenReturn(List.of(resumeType));
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+        var result = sut.searchDocuments(new DocumentSearchQuery());
+        assertEquals(1, result.getRecords().size());
+        assertEquals("Resume / Skill Sheet Ingestion Original",
+                result.getRecords().get(0).getDocumentTypeName());
     }
 
     @Test

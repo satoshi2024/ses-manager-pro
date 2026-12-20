@@ -3,6 +3,7 @@ package com.ses.service.leave;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.SecurityUtils;
 import com.ses.entity.ApprovalRequest;
 import com.ses.entity.AttendanceMonth;
 import com.ses.entity.Engineer;
@@ -12,6 +13,7 @@ import com.ses.mapper.AttendanceMonthMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.LeaveLedgerMapper;
 import com.ses.mapper.LeaveRequestMapper;
+import com.ses.service.MonthlyClosingService;
 import com.ses.service.NotificationService;
 import com.ses.service.EngineerSalesService;
 import com.ses.service.SystemConfigService;
@@ -62,6 +64,8 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
     private final NotificationService notificationService;
     private final SystemConfigService systemConfigService;
     private final AttendanceCalculator attendanceCalculator;
+    /** 全社の月次締め（t_monthly_closing）の承認時再判定（#741）。 */
+    private final MonthlyClosingService monthlyClosingService;
 
     @Override
     public String requestType() {
@@ -119,6 +123,8 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         if (!APPLIED.equals(leave.getStatus()) && !RETURNED.equals(leave.getStatus())) {
             throw BusinessException.of(400, "error.leave.invalidTransition", leave.getStatus(), APPROVED);
         }
+        // 申請後に全社の月次締めが済んだ月は承認しない（#741。締め行ロックで締め確定と直列化）。
+        assertCompanyMonthOpen(leave);
         assertBalanceAtApproval(leave);
         Map<LocalDate, Integer> byMonth = monthMinutes(leave);
         assertMinutesUnchanged(leave, byMonth);
@@ -133,11 +139,52 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         if (!APPROVED.equals(leave.getStatus())) {
             throw BusinessException.of(400, "error.leave.notApproved");
         }
+        // 締め済み月の休暇取消も承認しない（leave_minutesを締め後に変えない。#741）。
+        assertCompanyMonthOpen(leave);
         casStatus(leave, CANCELLED);
         leaveLedgerMapper.delete(new LambdaQueryWrapper<LeaveLedger>()
                 .eq(LeaveLedger::getLeaveRequestId, leave.getId()));
         Map<LocalDate, Integer> approved = approvedMonthMinutes(leave);
         applyMonths(leave, approved == null ? monthMinutes(leave) : approved, false);
+    }
+
+    /**
+     * 休暇期間の全月が全社の月次締め済みでないことを、締め行ロック付きで確認する（#741）。
+     * tenantは要員行を優先し、NULL（legacy行・論理削除で引けない場合）のときだけ
+     * 認証tenantへfallbackする（申請側・経費側と同じ解決順。#741 review）。
+     * 要員行のtenantが非空なら認証tenantと不一致でも要員行を正とし、跨tenantへは
+     * 広げない。どちらも無ければfail-closed（403）。
+     */
+    private void assertCompanyMonthOpen(LeaveRequest leave) {
+        Engineer engineer = engineerMapper.selectById(leave.getEngineerId());
+        String tenantId = resolveClosingTenantId(engineer);
+        YearMonth from = YearMonth.from(leave.getStartDate());
+        YearMonth to = YearMonth.from(leave.getEndDate());
+        for (YearMonth month = from; !month.isAfter(to); month = month.plusMonths(1)) {
+            try {
+                monthlyClosingService.assertOpenForUpdate(tenantId, month.toString());
+            } catch (BusinessException e) {
+                if ("error.closing.hardLocked".equals(e.getMessageKey())) {
+                    throw BusinessException.of(400, "error.leave.closedMonth");
+                }
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * 全社締め判定のtenant解決（#741 review）: 要員行のtenant優先、NULL・空・
+     * 要員行なしのときだけ認証tenant（明示context→認証principal）へfallback。
+     * どちらも無ければnullを返し、締め判定側でfail-closed（403）にする。
+     */
+    private String resolveClosingTenantId(Engineer engineer) {
+        String engineerTenantId = engineer == null ? null : engineer.getTenantId();
+        if (engineerTenantId != null && !engineerTenantId.isBlank()) {
+            return engineerTenantId.trim();
+        }
+        String explicit = com.ses.service.accounting.AccountingTenantContextHolder
+                .getExplicitTenantId();
+        return explicit != null ? explicit : SecurityUtils.currentTenantId();
     }
 
     /**

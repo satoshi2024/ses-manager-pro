@@ -175,7 +175,8 @@ function loadQuotations(page = 1) {
                     const btnCls = t === '失注' ? 'btn-outline-secondary' : 'btn-outline-success';
                     actions += `<button type="button" class="btn btn-sm ${btnCls} text-nowrap" onclick="changeQuotationStatus(${q.id}, '${t}')">${SES.escapeHtml(label)}</button>`;
                 });
-                if (q.status === '受注' && !approvalPending) {
+                // #762: 同じ見積の契約が既にある場合はドラフト生成を申請させない（冪等返却になるだけのため）。
+                if (q.status === '受注' && !approvalPending && !q.contractExists) {
                     actions += `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="createQuotationDraft(${q.id})">${SES.escapeHtml(SES.i18n.t('quotation.btn.createDraft', '契約ドラフト生成を申請'))}</button>`;
                 }
                 if (q.status === '下書き' && !approvalPending) {
@@ -351,11 +352,13 @@ function changeQuotationStatus(id, newStatus) {
             showCancelButton: true,
             confirmButtonText: SES.i18n.t('quotation.btn.win', '受注を申請'),
             cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+            // #761: SweetAlert2はpreConfirmがfalseを返すと確定を止めるため、
+            // チェック状態は真偽値でなくオブジェクトで返す（外した場合はcreateDraft=falseを送る）。
             preConfirm: () => {
                 const cb = document.getElementById('createDraftChecked');
-                return cb ? cb.checked : false;
+                return { createDraft: cb ? cb.checked : false };
             }
-        }).then(r => { if (r.isConfirmed) proceed(r.value); });
+        }).then(r => { if (r.isConfirmed) proceed(!!(r.value && r.value.createDraft)); });
     } else {
         proceed(false);
     }

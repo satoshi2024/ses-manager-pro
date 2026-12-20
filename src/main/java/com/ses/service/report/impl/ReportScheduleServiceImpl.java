@@ -175,11 +175,22 @@ public class ReportScheduleServiceImpl implements ReportScheduleService {
             throw BusinessException.of(403, "error.managementReport.adminRequired");
         }
         String tenantId = tenantId();
+        ReportSchedule current = scheduleMapper.selectOne(new QueryWrapper<ReportSchedule>()
+                .eq("tenant_id", tenantId).eq("id", scheduleId));
+        if (current == null) throw BusinessException.of(404, "error.managementReport.scheduleNotFound");
         // entity全体を書き戻すと、読取後にschedulerが更新したlease/next/retry/failure列を古い値へ戻してしまう。
-        // enabledと監査列・versionだけを専用SQLで更新し、応答は更新後の行を読み直して返す。
+        // enabledと監査列・versionと、条件を満たす場合のnext_run_atだけを専用SQLで更新し、
+        // 応答は更新後の行を読み直して返す。条件判定はSQL側がDBの現在値で行うため、
+        // 読取後にschedulerが進めた状態を巻き戻さない。
         // retry上限で自動停止した行の有効化は、同じSQLが連続失敗回数を0へ戻す（手動再開）。
+        // 手動有効化でnext_run_atが過ぎている場合は、有効化時点より後の次回へ
+        // 計算し直して渡す（#771。停止中に過ぎた回を直後に補って配布しない）。
+        // 保持中の論理run・自動停止からの再開は保持した位置を使うため計算しない。
+        ZoneId zone = zoneOf(current);
+        LocalDateTime now = LocalDateTime.now(zone);
+        LocalDateTime recomputedNextRunAt = enabled ? recomputeNextRunAt(current, zone, now) : null;
         int updated = scheduleMapper.updateEnabled(tenantId, scheduleId,
-                enabled ? 1 : 0, SecurityUtils.currentUserId());
+                enabled ? 1 : 0, SecurityUtils.currentUserId(), now, recomputedNextRunAt);
         if (updated == 0) throw BusinessException.of(404, "error.managementReport.scheduleNotFound");
         ReportSchedule refreshed = scheduleMapper.selectOne(new QueryWrapper<ReportSchedule>()
                 .eq("tenant_id", tenantId).eq("id", scheduleId));
@@ -191,6 +202,52 @@ public class ReportScheduleServiceImpl implements ReportScheduleService {
                     scheduleId, refreshed.getFailureCount(), refreshed.getRetryScheduledAt());
         }
         return refreshed;
+    }
+
+    /**
+     * 手動有効化で {@code next_run_at} を進める場合の次回時刻（#771）。
+     * 進める必要が無い場合（既に有効・未到来・保持中の論理run・自動停止からの再開）は
+     * {@code null} を返し、SQL側でも同じ条件で判定して保持位置を守る。
+     * cronが読めない・次回が無い場合は、有効化して過去時刻のまま即時実行させる
+     * のではなく、作成時と同じく不正なscheduleとして拒否する。
+     */
+    private LocalDateTime recomputeNextRunAt(ReportSchedule current, ZoneId zone, LocalDateTime now) {
+        boolean heldLogicalRun = current.getRetryScheduledAt() != null
+                || current.getProcessingLogicalRunAt() != null;
+        boolean autoStopped = ReportScheduleMapper.RETRY_EXHAUSTED_ERROR_CODE
+                .equals(current.getLastErrorCode());
+        if (Integer.valueOf(1).equals(current.getEnabled()) || heldLogicalRun || autoStopped) {
+            return null;
+        }
+        if (current.getNextRunAt() != null && current.getNextRunAt().isAfter(now)) {
+            return null;
+        }
+        String cron = current.getCronExpression();
+        if (cron == null || cron.isBlank()) {
+            // schedulerの次回計算と同じく、cronが無い旧行は1か月後を次回とする。
+            return now.plusMonths(1);
+        }
+        try {
+            var next = CronExpression.parse(cron.trim()).next(now.atZone(zone));
+            if (next == null) {
+                throw BusinessException.of(400, "error.managementReport.scheduleInvalid");
+            }
+            return next.toLocalDateTime();
+        } catch (IllegalArgumentException ex) {
+            throw BusinessException.of(400, "error.managementReport.scheduleInvalid");
+        }
+    }
+
+    private ZoneId zoneOf(ReportSchedule schedule) {
+        String timezoneId = schedule.getTimezoneId();
+        if (timezoneId == null || timezoneId.isBlank()) {
+            return ZoneId.of(TIMEZONE);
+        }
+        try {
+            return ZoneId.of(timezoneId);
+        } catch (RuntimeException ex) {
+            throw BusinessException.of(400, "error.managementReport.scheduleInvalid");
+        }
     }
 
     private String tenantId() {

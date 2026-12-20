@@ -64,9 +64,12 @@ class ApprovalEngineSelfReviewTest {
     private final List<ApprovalAction> actions = new ArrayList<>();
     private final List<String> notifications = new ArrayList<>();
     private final List<String> notificationTargets = new ArrayList<>();
+    private final List<String> notificationMessages = new ArrayList<>();
     private final AtomicLong ids = new AtomicLong();
     private List<RouteStepGroup> steps = List.of(new RouteStepGroup(1, null, List.of(20L)));
     private ApprovalEngineServiceImpl service;
+    private SysUserMapper userMapper;
+    private ApprovalDelegationMapper delegationMapper;
 
     @BeforeEach
     void setUp() {
@@ -75,7 +78,7 @@ class ApprovalEngineSelfReviewTest {
         applicant.setId(10L);
         applicant.setTenantId("default");
         applicant.setStatus(1);
-        SysUserMapper userMapper = mock(SysUserMapper.class);
+        userMapper = mock(SysUserMapper.class);
         when(userMapper.selectByIdAndTenant(10L, "default")).thenReturn(applicant);
         SysUser otherApplicant = new SysUser();
         otherApplicant.setId(11L);
@@ -125,11 +128,16 @@ class ApprovalEngineSelfReviewTest {
         doAnswer(inv -> {
             notifications.add(inv.getArgument(1));
             notificationTargets.add(inv.getArgument(0) + ":" + inv.getArgument(1));
+            notificationMessages.add(inv.getArgument(1) + "=" + inv.getArgument(3));
             return null;
         }).when(notificationService).publishToUser(any(), any(), any(), any(), any(), any(), any());
 
+        delegationMapper = mock(ApprovalDelegationMapper.class);
+        when(delegationMapper.selectList(any())).thenReturn(List.of());
+        ApprovalDelegationTypeMapper delegationTypeMapper = mock(ApprovalDelegationTypeMapper.class);
+        when(delegationTypeMapper.selectRequestTypes(any(), any())).thenReturn(List.of());
         service = new ApprovalEngineServiceImpl(requestMapper, actionMapper,
-                mock(ApprovalDelegationMapper.class), mock(ApprovalDelegationTypeMapper.class),
+                delegationMapper, delegationTypeMapper,
                 mock(ApprovalParticipantMapper.class), userMapper, routeResolver, notificationService,
                 mock(ApprovalNotificationService.class), objectMapper, List.of(adapter));
     }
@@ -148,6 +156,197 @@ class ApprovalEngineSelfReviewTest {
                                     Long applicantId, Map<String, Object> payload, String key) {
         return service.request(new ApprovalRequestCommand(type, targetType, targetId, targetVersion,
                 applicantId, null, null, payload, Map.of(), key));
+    }
+
+    private void addUser(Long id, String role) {
+        SysUser user = new SysUser();
+        user.setId(id);
+        user.setTenantId("default");
+        user.setStatus(1);
+        user.setRole(role);
+        when(userMapper.selectByIdAndTenant(id, "default")).thenReturn(user);
+    }
+
+    /** ROLE slot所有者ごとの許可組織で組織範囲を判定するscope mock（#743 review）。 */
+    private com.ses.service.security.OrganizationScopeService scopeByOwner(
+            Map<Long, Set<Long>> allowedOrganizationsByOwner) {
+        com.ses.service.security.OrganizationScopeService scope =
+                mock(com.ses.service.security.OrganizationScopeService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "organizationScopeService", scope);
+        when(scope.hasFullAccessFor(any())).thenAnswer(inv ->
+                !"マネージャー".equals(inv.getArgument(0)));
+        when(scope.allowedOrganizationIdsFor(any(), any(), any())).thenAnswer(inv ->
+                allowedOrganizationsByOwner.getOrDefault(inv.getArgument(0), Set.of()));
+        when(scope.allowedDirectUserIdsFor(any(), any(), any())).thenReturn(Set.of());
+        when(scope.isAllowedUserFor(any(), any(), any(), any())).thenReturn(false);
+        return scope;
+    }
+
+    private void addDelegation(Long fromUserId, Long toUserId) {
+        // wrapperの条件値を読むためlambda metadataを初期化する（単体テストにはMyBatisが無い）。
+        if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper
+                .getTableInfo(com.ses.entity.ApprovalDelegation.class) == null) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(
+                            new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                    com.ses.entity.ApprovalDelegation.class);
+        }
+        com.ses.entity.ApprovalDelegation delegation = new com.ses.entity.ApprovalDelegation();
+        delegation.setId(1L);
+        delegation.setTenantId("default");
+        delegation.setFromUserId(fromUserId);
+        delegation.setToUserId(toUserId);
+        delegation.setValidFrom(LocalDate.now().minusDays(1));
+        // wrapperの条件値で委任元・委任先を照合し、無関係な照会へは返さない。
+        when(delegationMapper.selectList(any())).thenAnswer(inv -> {
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                    com.ses.entity.ApprovalDelegation> wrapper = inv.getArgument(0);
+            wrapper.getSqlSegment();
+            java.util.Collection<Object> values = wrapper.getParamNameValuePairs().values();
+            return values.contains(fromUserId) && values.contains(toUserId)
+                    ? List.of(delegation) : List.of();
+        });
+    }
+
+    private ApprovalRequest requestInOrganization(Long organizationId, String key) {
+        return service.request(new ApprovalRequestCommand("quotation.submit", "QUOTATION", 42L, 1L,
+                10L, organizationId, null, Map.of("status", "提出済"), Map.of(), key));
+    }
+
+    @Test
+    void 別組織のROLE型マネージャーは承認も却下も差戻しもできない() {
+        // #743: snapshotにROLE slotが残る審査中申請でも組織範囲を掛ける。
+        steps = List.of(new RouteStepGroup(1, null, List.of(20L),
+                List.of(new com.ses.service.approval.RouteSlot(0, "ROLE", List.of(20L), 1))));
+        addUser(20L, "マネージャー");
+        Map<Long, Set<Long>> allowed = new java.util.HashMap<>();
+        allowed.put(20L, Set.of(99L));
+        scopeByOwner(allowed);
+
+        ApprovalRequest request = requestInOrganization(42L, "key-role-scope");
+        assertThatThrownBy(() -> service.approve(request.getId(), 20L, "承認"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThatThrownBy(() -> service.reject(request.getId(), 20L, "却下"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThatThrownBy(() -> service.returnForRevision(request.getId(), 20L, "差戻し"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThat(actions).isEmpty();
+
+        // 自組織のマネージャーは従来どおり承認できる。
+        allowed.put(20L, Set.of(42L));
+        assertThat(service.approve(request.getId(), 20L, "承認")).isEqualTo("approved");
+    }
+
+    @Test
+    void 範囲内のマネージャーが別組織の者へ委任すれば代理承認できる() {
+        // #743 review: 組織範囲は操作者（代理者）ではなく委任元で判定する。
+        steps = List.of(new RouteStepGroup(1, null, List.of(20L),
+                List.of(new com.ses.service.approval.RouteSlot(0, "ROLE", List.of(20L), 1))));
+        addUser(20L, "マネージャー");
+        addUser(30L, "マネージャー");
+        addUser(40L, "管理者");
+        // 委任元20は対象組織42の範囲内、代理者30は範囲外（組織99のみ）。
+        scopeByOwner(Map.of(20L, Set.of(42L), 30L, Set.of(99L)));
+        addDelegation(20L, 30L);
+
+        ApprovalRequest request = requestInOrganization(42L, "key-delegate-in-scope");
+        // 範囲内の候補がいる間は、管理者でも候補・代理でなければ承認できない。
+        assertThatThrownBy(() -> service.approve(request.getId(), 40L, "承認"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThat(service.approve(request.getId(), 30L, "代理承認")).isEqualTo("approved");
+        assertThat(actions).singleElement().satisfies(action -> {
+            assertThat(action.getApproverUserId()).isEqualTo(30L);
+            assertThat(action.getDelegatedFrom()).isEqualTo(20L);
+        });
+    }
+
+    @Test
+    void 範囲外のマネージャーが全社範囲者へ委任しても代理承認できない() {
+        // #743 review: 全社範囲者への委任で組織範囲を迂回できない。
+        // ただし委任を受けていない管理者は、候補全員が範囲外の審査中申請を回退で承認できる。
+        steps = List.of(new RouteStepGroup(1, null, List.of(20L),
+                List.of(new com.ses.service.approval.RouteSlot(0, "ROLE", List.of(20L), 1))));
+        addUser(20L, "マネージャー");
+        addUser(30L, "管理者");
+        addUser(40L, "管理者");
+        scopeByOwner(Map.of(20L, Set.of(99L)));
+        addDelegation(20L, 30L);
+
+        ApprovalRequest request = requestInOrganization(42L, "key-delegate-out-of-scope");
+        assertThatThrownBy(() -> service.approve(request.getId(), 30L, "代理承認"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        assertThat(actions).isEmpty();
+
+        // 管理者回退: slot所有者は管理者本人として記録され、存在しない委任は作らない。
+        assertThat(service.approve(request.getId(), 40L, "管理者回退")).isEqualTo("approved");
+        assertThat(actions).singleElement().satisfies(action -> {
+            assertThat(action.getApproverUserId()).isEqualTo(40L);
+            assertThat(action.getApproverSlotUserId()).isEqualTo(40L);
+            assertThat(action.getDelegatedFrom()).isNull();
+        });
+    }
+
+    @Test
+    void 経費と休暇の却下差戻しは理由入りの本人向け通知を発行する() {
+        // #734: approval menuを持たない要員向けに myExpenses / myLeave へ紐付けて出す。
+        ApprovalRequest expense = request("expense.request", "EXPENSE_REQUEST", 51L,
+                Map.of(), "key-expense-reject");
+        service.reject(expense.getId(), 20L, "経路を記入してください");
+        assertThat(notificationTargets).contains("10:EXPENSE_REJECTED");
+        verify(notificationService).publishToUser(
+                org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.eq("EXPENSE_REJECTED"),
+                any(), org.mockito.ArgumentMatchers.contains("経路を記入してください"),
+                org.mockito.ArgumentMatchers.eq("/my/expenses"), any(),
+                org.mockito.ArgumentMatchers.eq("myExpenses"));
+
+        ApprovalRequest leave = request("leave.request", "LEAVE_REQUEST", 52L,
+                Map.of(), "key-leave-return");
+        service.returnForRevision(leave.getId(), 20L, "日程を確認してください");
+        assertThat(notificationTargets).contains("10:LEAVE_RETURNED");
+        verify(notificationService).publishToUser(
+                org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.eq("LEAVE_RETURNED"),
+                any(), org.mockito.ArgumentMatchers.contains("日程を確認してください"),
+                org.mockito.ArgumentMatchers.eq("/my/leave"), any(),
+                org.mockito.ArgumentMatchers.eq("myLeave"));
+    }
+
+    @Test
+    void 長い却下差戻し理由でも通知は列幅内に収まり全文は履歴に残る() throws Exception {
+        // #734 review: 理由に長さ制限が無く、JSON全体が t_notification.message
+        // VARCHAR(500) を超えるとinsert失敗で却下・差戻し自体がrollbackしていた。
+        // 引号・改行（JSON escapeで膨らむ）と代理対を含む1000字超の理由で確かめる。
+        String longComment = "理由\"です\"\n😀".repeat(200);
+        assertThat(longComment.length()).isGreaterThan(1000);
+
+        ApprovalRequest expense = request("expense.request", "EXPENSE_REQUEST", 53L,
+                Map.of(), "key-expense-long-reject");
+        service.reject(expense.getId(), 20L, longComment);
+
+        ApprovalRequest leave = request("leave.request", "LEAVE_REQUEST", 54L,
+                Map.of(), "key-leave-long-return");
+        service.returnForRevision(leave.getId(), 20L, longComment);
+
+        for (String type : List.of("EXPENSE_REJECTED", "LEAVE_RETURNED")) {
+            String message = notificationMessages.stream()
+                    .filter(m -> m.startsWith(type + "="))
+                    .map(m -> m.substring(type.length() + 1))
+                    .findFirst().orElseThrow();
+            assertThat(message.length()).isLessThanOrEqualTo(500);
+            // JSONとして読め、理由の抜粋は省略記号で終わる（代理対も割れていない）。
+            var parsed = objectMapper.readTree(message);
+            assertThat(parsed.get(2).asText()).endsWith("…");
+            assertThat(parsed.get(2).asText()).doesNotContain("�");
+        }
+        // 全文は承認履歴のcomment（本人画面のapprovalCommentの出所）にそのまま残る。
+        assertThat(actions).extracting(ApprovalAction::getComment)
+                .containsExactly(longComment, longComment);
     }
 
     @Test

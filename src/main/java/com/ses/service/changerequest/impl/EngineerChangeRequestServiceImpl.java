@@ -32,6 +32,7 @@ import com.ses.mapper.SysUserMapper;
 import com.ses.service.DocumentService;
 import com.ses.service.EngineerSalesService;
 import com.ses.service.EngineerSkillService;
+import com.ses.service.changerequest.SkillChangeDiff;
 import com.ses.service.NotificationService;
 import com.ses.service.approval.ApprovalEngineService;
 import com.ses.service.approval.ApprovalTargetAdapterRegistry;
@@ -705,12 +706,54 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
                     }
                 }
             }
-            case TYPE_SKILL -> diff.put("skills", payload.get("skills"));
+            case TYPE_SKILL -> diff.put("skills", SkillChangeDiff.diffItem(
+                    currentSkillsText(engineerId), payloadSkillsText(payload)));
             case TYPE_CAREER -> diff.put("careers", payload.get("careers"));
             default -> {
             }
         }
         return writeJson(diff);
+    }
+
+    /** 現在のスキル一覧（変更前）をスキル名入りの可読表現にする（#736）。 */
+    private String currentSkillsText(Long engineerId) {
+        return SkillChangeDiff.join(engineerSkillService.listDetail(engineerId).stream()
+                .map(skill -> SkillChangeDiff.formatOne(skill.getSkillName(),
+                        skill.getProficiency(), skill.getExperienceYears()))
+                .toList());
+    }
+
+    /** 申請payloadのスキル一覧（変更後）をスキル名入りの可読表現にする（#736）。 */
+    private String payloadSkillsText(Map<String, Object> payload) {
+        if (!(payload.get("skills") instanceof List<?> list)) {
+            return "";
+        }
+        Map<Long, String> names = skillNamesOf(list);
+        List<String> rows = new java.util.ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> m) {
+                Long skillId = parsePositiveLong(m.get("skillId"));
+                rows.add(SkillChangeDiff.formatOne(
+                        skillId == null ? null : names.getOrDefault(skillId, "スキルID " + skillId),
+                        m.get("proficiency"), m.get("experienceYears")));
+            }
+        }
+        return SkillChangeDiff.join(rows);
+    }
+
+    private Map<Long, String> skillNamesOf(List<?> skills) {
+        List<Long> ids = skills.stream()
+                .filter(item -> item instanceof Map<?, ?>)
+                .map(item -> parsePositiveLong(((Map<?, ?>) item).get("skillId")))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        List<SkillTag> tags = skillTagMapper.selectBatchIds(ids);
+        return (tags == null ? List.<SkillTag>of() : tags).stream()
+                .collect(Collectors.toMap(SkillTag::getId, SkillTag::getSkillName, (a, b) -> a));
     }
 
     private Object fieldValue(Engineer engineer, String field) {

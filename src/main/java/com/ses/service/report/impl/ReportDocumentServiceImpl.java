@@ -202,7 +202,7 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
 
     /**
      * 値を生のJSONで出さず、画面と同じく「項目名: 値」の行へ展開する（#673）。
-     * 項目名は画面と共通の {@code managementReport.valueKey.*}、金額などの整数は桁区切り、
+     * 項目名は画面と共通の {@code managementReport.valueKey.*}、整数値の金額などは桁区切り、
      * 真偽は「はい／いいえ」、ISO日時は分まで。未知の項目名はデータを失わないよう項目名のまま出し
      * （画面と同じ）、JSONとして読めない値は従来どおりそのまま1行で出す。
      */
@@ -265,7 +265,14 @@ public class ReportDocumentServiceImpl implements ReportDocumentService {
             return java.text.NumberFormat.getIntegerInstance(locale).format(node.bigIntegerValue());
         }
         if (node.isNumber()) {
-            return node.decimalValue().stripTrailingZeros().toPlainString();
+            java.math.BigDecimal value = node.decimalValue().stripTrailingZeros();
+            // 管理会計の金額は 1.95E+6 のような小数表記で保存されるため、整数値の数値は
+            // 表記によらず桁区切りする（#747）。小数部を持つ稼働率などは従来どおり
+            // そのまま出し、桁区切りや丸めで値を変えない。
+            if (value.scale() <= 0) {
+                return java.text.NumberFormat.getIntegerInstance(locale).format(value.toBigIntegerExact());
+            }
+            return value.toPlainString();
         }
         String text = node.asText("");
         java.util.regex.Matcher matched = java.util.regex.Pattern

@@ -64,6 +64,8 @@ class DocumentEligibilityWriterFenceTest {
     private static final String EVIDENCE_READER = "com/ses/service/document/DocumentEvidenceEligibility.java";
     /** NF07 F2 の read-only provider（文書種別ごとの本人導出の宣言。書込みは ProductionPrivacyProviderReadOnlyStructureTest が禁止）。 */
     private static final String PRIVACY_DOCUMENT_PROVIDER = "com/ses/privacy/production/provider/DocumentFileProvider.java";
+    /** 文書一覧・詳細の種別名を表示言語で解決する対応表の key としてだけ持つ（#754。登録経路ではない）。 */
+    private static final String DOCUMENT_SERVICE = "com/ses/service/impl/DocumentServiceImpl.java";
 
     /** 守る書込み（mapper型、書込みとみなすメソッド名）。 */
     enum Guarded {
@@ -275,7 +277,9 @@ class DocumentEligibilityWriterFenceTest {
         }
         // 登録はconfirmSkillSheetの1箇所。判定reader（DocumentEvidenceEligibility）は許可種別の定数として1箇所だけ持つ。
         // NF07 F2 の DocumentFileProvider は種別ごとの導出規則の key として1箇所持つ（読取りだけで文書を登録しない）。
-        assertEquals(Map.of(CHANGE_REQUEST, 1, EVIDENCE_READER, 1, PRIVACY_DOCUMENT_PROVIDER, 1), occurrences,
+        // DocumentServiceImpl は種別名の表示言語解決（#754）の対応表の key として1箇所持つ（登録しない）。
+        assertEquals(Map.of(CHANGE_REQUEST, 1, EVIDENCE_READER, 1, PRIVACY_DOCUMENT_PROVIDER, 1,
+                        DOCUMENT_SERVICE, 1), occurrences,
                 "文書種別SKILL_SHEETの生成者を増やす場合は、証跡適格性（計画 §5.1）の前提を見直すこと");
         assertEquals(Map.of(), constantReferences, "許可種別の定数を登録経路で使い回してSKILL_SHEETを生成しない");
         assertEquals(new TreeMap<>(DYNAMIC_DOCUMENT_TYPE_REGISTRATIONS), dynamicRegistrations,

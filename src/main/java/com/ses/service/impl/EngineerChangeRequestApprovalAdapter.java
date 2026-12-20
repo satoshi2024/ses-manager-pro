@@ -62,6 +62,9 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
     private final com.ses.mapper.SysUserMapper sysUserMapper;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final java.time.Clock clock;
+    /** スキル名の解決（#736）。手動構築テスト互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SkillTagMapper skillTagMapper;
 
     @Override
     public String requestType() {
@@ -84,6 +87,13 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
         Map<String, Object> payload = readJson(request.getPayloadJson());
         Map<String, Object> diff = readJson(request.getDiffJson());
         Engineer engineer = engineerOf(request);
+        if (TYPE_SKILL.equals(request.getRequestType())) {
+            // #736: 修正前に作られた下書きの差分（skillId入りの生JSON・変更前なし）も、
+            // 申請時点の現在スキルとスキル名で組み直して承認者へ出す。
+            diff = new LinkedHashMap<>(diff);
+            diff.put("skills", com.ses.service.changerequest.SkillChangeDiff.diffItem(
+                    currentSkillsText(request.getEngineerId()), payloadSkillsText(payload)));
+        }
         return new ApprovalSnapshot(fingerprint(request, engineer), null,
                 engineer == null ? null : engineer.getOrganizationId(), payload, diff);
     }
@@ -142,6 +152,66 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
     }
 
     /** 本人へ反映通知（approval engineのAPPROVAL_*はmenuKey=approvalで要員不可視のため別途発行）。 */
+    private String currentSkillsText(Long engineerId) {
+        if (engineerId == null) {
+            return "";
+        }
+        List<EngineerSkill> rows = engineerSkillMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<EngineerSkill>()
+                        .eq(EngineerSkill::getEngineerId, engineerId)
+                        .orderByAsc(EngineerSkill::getSkillId));
+        if (rows == null) {
+            rows = List.of();
+        }
+        Map<Long, String> names = skillNamesOf(rows.stream().map(EngineerSkill::getSkillId).toList());
+        return com.ses.service.changerequest.SkillChangeDiff.join(rows.stream()
+                .map(skill -> com.ses.service.changerequest.SkillChangeDiff.formatOne(
+                        names.getOrDefault(skill.getSkillId(), "スキルID " + skill.getSkillId()),
+                        skill.getProficiency(), skill.getExperienceYears()))
+                .toList());
+    }
+
+    private String payloadSkillsText(Map<String, Object> payload) {
+        if (!(payload.get("skills") instanceof List<?> list)) {
+            return "";
+        }
+        List<Long> ids = list.stream()
+                .filter(item -> item instanceof Map<?, ?>)
+                .map(item -> parseSkillId(((Map<?, ?>) item).get("skillId")))
+                .filter(Objects::nonNull)
+                .toList();
+        Map<Long, String> names = skillNamesOf(ids);
+        List<String> rows = new java.util.ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> m) {
+                Long skillId = parseSkillId(m.get("skillId"));
+                rows.add(com.ses.service.changerequest.SkillChangeDiff.formatOne(
+                        skillId == null ? null : names.getOrDefault(skillId, "スキルID " + skillId),
+                        m.get("proficiency"), m.get("experienceYears")));
+            }
+        }
+        return com.ses.service.changerequest.SkillChangeDiff.join(rows);
+    }
+
+    private Map<Long, String> skillNamesOf(List<Long> skillIds) {
+        List<Long> ids = skillIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (skillTagMapper == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        List<com.ses.entity.SkillTag> tags = skillTagMapper.selectBatchIds(ids);
+        return (tags == null ? List.<com.ses.entity.SkillTag>of() : tags).stream()
+                .collect(Collectors.toMap(com.ses.entity.SkillTag::getId,
+                        com.ses.entity.SkillTag::getSkillName, (a, b) -> a));
+    }
+
+    private Long parseSkillId(Object value) {
+        try {
+            return value == null ? null : Long.valueOf(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private void notifyApplied(EngineerChangeRequest change) {
         Long sysUserId = linkedUserId(change.getEngineerId());
         if (sysUserId == null) {

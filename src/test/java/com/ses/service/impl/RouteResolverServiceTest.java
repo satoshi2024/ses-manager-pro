@@ -67,6 +67,8 @@ class RouteResolverServiceTest {
     private OrganizationUnitMapper organizationUnitMapper;
     @Autowired
     private UserOrganizationMapper userOrganizationMapper;
+    @Autowired
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     private Long approverId;
     private Long applicantId;
@@ -654,6 +656,78 @@ class RouteResolverServiceTest {
         List<Long> currentCandidates = resolveAt(type, org, today).steps().get(0).approverUserIds();
         assertTrue(!currentCandidates.contains(manager1), "現在asOfではmanager1は候補外");
         assertTrue(currentCandidates.contains(manager2), "現在asOfではmanager2が候補");
+    }
+
+    @Test
+    void ROLE型マネージャー承認者は組織範囲内の候補だけに絞られる() {
+        // #743: 別組織のマネージャーは休暇・経費等の承認候補に入らない。
+        LocalDate today = LocalDate.now();
+        Long orgA = insertOrganization("route-role-scope-org-a");
+        Long orgB = insertOrganization("route-role-scope-org-b");
+        Long managerA = insertUser("route-role-scope-manager-a", "マネージャー");
+        Long managerB = insertUser("route-role-scope-manager-b", "マネージャー");
+        insertUserOrganization(managerA, orgA, null, today.minusDays(1), today.plusDays(30));
+        insertUserOrganization(managerB, orgB, null, today.minusDays(1), today.plusDays(30));
+        insertUserOrganization(applicantId, orgA, managerA, today.minusDays(1), today.plusDays(30));
+
+        String type = "route.role-scope." + System.nanoTime();
+        insertSourceRoute(type, "ROLE", "マネージャー", null,
+                today.minusDays(1), today.plusDays(30));
+        List<Long> candidates = resolveAt(type, orgA, today).steps().get(0).approverUserIds();
+        assertTrue(candidates.contains(managerA), "自組織のマネージャーは候補に残る");
+        assertTrue(!candidates.contains(managerB), "別組織のマネージャーは候補から外れる");
+
+        // 全社範囲のROLE（管理者）は従来どおり組織で絞らない。
+        String adminType = "route.role-scope-admin." + System.nanoTime();
+        insertSourceRoute(adminType, "ROLE", "管理者", null,
+                today.minusDays(1), today.plusDays(30));
+        assertTrue(resolveAt(adminType, orgA, today).steps().get(0).approverUserIds()
+                .contains(approverId));
+
+        // 対象組織が無い申請は申請者の所属で絞る。明示actor版の直属・所属判定も同じ規則。
+        List<Long> applicantOrgCandidates = resolveAt(type, null, today).steps().get(0).approverUserIds();
+        assertTrue(applicantOrgCandidates.contains(managerA), "申請者の組織のマネージャーは候補に残る");
+        assertTrue(!applicantOrgCandidates.contains(managerB), "別組織のマネージャーは候補から外れる");
+        assertTrue(organizationScopeService.isAllowedUserFor(managerA, "マネージャー", applicantId, today));
+        assertTrue(!organizationScopeService.isAllowedUserFor(managerB, "マネージャー", applicantId, today));
+    }
+
+    @Test
+    void ROLE型マネージャーが対象組織にいない場合は管理者候補へ回退する() {
+        // #743 review: 絞り込み後0人で申請不能にせず、管理者へ回退する。
+        // 元の候補（別組織マネージャー）へは戻さない。
+        LocalDate today = LocalDate.now();
+        Long orgTarget = insertOrganization("route-role-fallback-target-org");
+        Long orgOther = insertOrganization("route-role-fallback-other-org");
+        Long managerOther = insertUser("route-role-fallback-manager-other", "マネージャー");
+        insertUserOrganization(managerOther, orgOther, null, today.minusDays(1), today.plusDays(30));
+        insertUserOrganization(applicantId, orgTarget, null, today.minusDays(1), today.plusDays(30));
+
+        String type = "route.role-fallback." + System.nanoTime();
+        insertSourceRoute(type, "ROLE", "マネージャー", null,
+                today.minusDays(1), today.plusDays(30));
+        List<Long> candidates = resolveAt(type, orgTarget, today).steps().get(0).approverUserIds();
+        assertTrue(candidates.contains(approverId), "管理者が候補へ回退する");
+        assertTrue(!candidates.contains(managerOther), "別組織マネージャーへは戻さない");
+        assertTrue(!candidates.contains(applicantId), "申請者本人は候補に入らない");
+    }
+
+    @Test
+    void 申請者が最上位組織の唯一のマネージャーでも管理者候補へ回退する() {
+        // #743 review: 本人しか範囲内候補がいない場合も職務分離で0人になるため回退する。
+        LocalDate today = LocalDate.now();
+        Long org = insertOrganization("route-role-sole-manager-org");
+        Long soleManager = insertUser("route-role-sole-manager", "マネージャー");
+        insertUserOrganization(soleManager, org, null, today.minusDays(1), today.plusDays(30));
+
+        String type = "route.role-sole-manager." + System.nanoTime();
+        insertSourceRoute(type, "ROLE", "マネージャー", null,
+                today.minusDays(1), today.plusDays(30));
+        List<Long> candidates = routeResolverService
+                .resolve(type, org, BigDecimal.ONE, soleManager, today)
+                .steps().get(0).approverUserIds();
+        assertTrue(candidates.contains(approverId), "管理者が候補へ回退する");
+        assertTrue(!candidates.contains(soleManager), "申請者本人は候補に入らない");
     }
 
     private void insertUserOrganization(Long userId, Long organizationId, Long managerUserId,

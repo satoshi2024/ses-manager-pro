@@ -186,6 +186,38 @@ class LifecycleResignationGateActionsUnitTest {
     }
 
     @Test
+    void 未精算経費は日本語の状態値で数え申請中が残れば退社ゲートを通さない() {
+        // #739: 状態は日本語で保存される。英語の値（REQUESTED等）で数えると常に0件だった。
+        when(expenseRequestMapper.selectCount(any())).thenReturn(1L);
+        when(assetOffboardingService.checkOffboardingClearanceForTenant(any(), any(), any(), any()))
+                .thenReturn(com.ses.dto.asset.OffboardingClearanceResultDto.builder().build());
+        var item = com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant(TENANT,
+                () -> checker.evaluate(resignationCase(), engineer())).getItems().stream()
+                .filter(result -> "UNSETTLED_EXPENSE".equals(result.getCode())).findFirst().orElseThrow();
+        assertFalse(item.isPassed());
+        assertTrue(item.getMessage().contains("未精算の経費申請が 1 件残存しています"));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.ExpenseRequest>>
+                captor = ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(expenseRequestMapper).selectCount(captor.capture());
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                com.ses.entity.ExpenseRequest.class);
+        captor.getValue().getSqlSegment();
+        java.util.Set<Object> params = new java.util.HashSet<>();
+        captor.getValue().getParamNameValuePairs().values().forEach(value -> {
+            if (value instanceof java.util.Collection<?> collection) {
+                params.addAll(collection);
+            } else {
+                params.add(value);
+            }
+        });
+        assertTrue(params.containsAll(List.of("下書き", "申請中", "承認済", "会計連携済")));
+        assertFalse(params.contains("REQUESTED"));
+    }
+
+    @Test
     void 連携ユーザー停止はtenant限定の行ロック後にstatus列だけを更新する() {
         linkedUser(activeUser(null));
         when(sysUserMapper.update(isNull(), any())).thenReturn(1);

@@ -99,7 +99,13 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
      * tenant 欠落は requireTenantContext で fail-closed。
      */
     private MonthlyClosing lockMonth(String month) {
-        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        return lockMonth(AccountingTenantContextHolder.requireTenantContext(), month);
+    }
+
+    private MonthlyClosing lockMonth(String tenantId, String month) {
+        if (tenantId == null || tenantId.isBlank()) {
+            throw BusinessException.of(403, "TENANT_CONTEXT_REQUIRED");
+        }
         monthlyClosingMapper.ensureRow(tenantId, month);
         MonthlyClosing row = monthlyClosingMapper.selectForUpdate(tenantId, month);
         if (row == null) {
@@ -367,9 +373,15 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
     @Transactional(rollbackFor = Exception.class)
     @Override
     public void assertOpenForUpdate(String month) {
+        assertOpenForUpdate(AccountingTenantContextHolder.requireTenantContext(), month);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public void assertOpenForUpdate(String tenantId, String month) {
         validateMonth(month);
         // 締め行を FOR UPDATE でロックし、confirm と直列化する。
-        MonthlyClosing locked = lockMonth(month);
+        MonthlyClosing locked = lockMonth(tenantId, month);
         if (isConfirmed(locked)) {
             throw BusinessException.of(400, "error.closing.hardLocked");
         }

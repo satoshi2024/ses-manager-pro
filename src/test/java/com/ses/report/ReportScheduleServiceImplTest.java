@@ -22,12 +22,13 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class ReportScheduleServiceImplTest {
@@ -115,40 +116,129 @@ class ReportScheduleServiceImplTest {
     }
 
     @Test
-    void setEnabledはenabledと監査列だけを専用SQLで更新しentityを書き戻さない() {
+    void setEnabledは専用SQLで更新しentityを書き戻さない() {
         AccountingTenantContextHolder.setTenantId("default");
         ReportScheduleMapper scheduleMapper = mock(ReportScheduleMapper.class);
         ReportScheduleServiceImpl service = new ReportScheduleServiceImpl(scheduleMapper,
                 mock(ReportTemplateVersionMapper.class), mock(OrganizationScopeService.class), new ObjectMapper());
         authenticate(1L, "管理者");
+        ReportSchedule current = schedule(11L, 1, "0 0 9 1 * ?", LocalDateTime.now().plusDays(1));
         ReportSchedule refreshed = new ReportSchedule();
         refreshed.setId(11L);
         refreshed.setEnabled(0);
         refreshed.setVersion(4);
-        when(scheduleMapper.updateEnabled("default", 11L, 0, 1L)).thenReturn(1);
-        when(scheduleMapper.selectOne(any())).thenReturn(refreshed);
+        when(scheduleMapper.selectOne(any())).thenReturn(current, refreshed);
+        when(scheduleMapper.updateEnabled(eq("default"), eq(11L), eq(0), eq(1L),
+                any(LocalDateTime.class), isNull())).thenReturn(1);
 
         ReportSchedule result = service.setEnabled(11L, false);
 
         // 読取済みentityのupdateById/update(entity, wrapper)はlease列を古い値へ戻すため使わない。
         assertThat(result).isSameAs(refreshed);
-        verify(scheduleMapper).updateEnabled("default", 11L, 0, 1L);
-        verify(scheduleMapper).selectOne(any());
-        verifyNoMoreInteractions(scheduleMapper);
+        verify(scheduleMapper).updateEnabled(eq("default"), eq(11L), eq(0), eq(1L),
+                any(LocalDateTime.class), isNull());
     }
 
     @Test
-    void setEnabledは更新対象がなければ404とし再読込しない() {
+    void setEnabledは対象がなければ404とし更新しない() {
         AccountingTenantContextHolder.setTenantId("default");
         ReportScheduleMapper scheduleMapper = mock(ReportScheduleMapper.class);
         ReportScheduleServiceImpl service = new ReportScheduleServiceImpl(scheduleMapper,
                 mock(ReportTemplateVersionMapper.class), mock(OrganizationScopeService.class), new ObjectMapper());
         authenticate(1L, "管理者");
-        when(scheduleMapper.updateEnabled("default", 12L, 1, 1L)).thenReturn(0);
+        when(scheduleMapper.selectOne(any())).thenReturn(null);
 
         assertThatThrownBy(() -> service.setEnabled(12L, true))
                 .hasMessageContaining("error.managementReport.scheduleNotFound");
-        verify(scheduleMapper, never()).selectOne(any());
+        verify(scheduleMapper, never()).updateEnabled(any(), any(), any(Integer.class), any(), any(), any());
+    }
+
+    @Test
+    void 手動有効化は過ぎたnextRunAtを有効化時点より後の次回へ計算し直す() {
+        // #771: 03:18の回を過ぎて有効化したら次回は次の偶数分で、直後に補って実行しない。
+        AccountingTenantContextHolder.setTenantId("default");
+        ReportScheduleMapper scheduleMapper = mock(ReportScheduleMapper.class);
+        ReportScheduleServiceImpl service = new ReportScheduleServiceImpl(scheduleMapper,
+                mock(ReportTemplateVersionMapper.class), mock(OrganizationScopeService.class), new ObjectMapper());
+        authenticate(1L, "管理者");
+        LocalDateTime before = LocalDateTime.now(java.time.ZoneId.of("Asia/Tokyo"));
+        ReportSchedule current = schedule(11L, 0, "0 */2 * * * ?", before.minusHours(1));
+        ReportSchedule refreshed = schedule(11L, 1, "0 */2 * * * ?", before.plusMinutes(2));
+        when(scheduleMapper.selectOne(any())).thenReturn(current, refreshed);
+        org.mockito.ArgumentCaptor<LocalDateTime> recomputed =
+                org.mockito.ArgumentCaptor.forClass(LocalDateTime.class);
+        when(scheduleMapper.updateEnabled(eq("default"), eq(11L), eq(1), eq(1L),
+                any(LocalDateTime.class), recomputed.capture())).thenReturn(1);
+
+        service.setEnabled(11L, true);
+
+        assertThat(recomputed.getValue()).isAfter(before);
+        assertThat(recomputed.getValue()).isBeforeOrEqualTo(before.plusMinutes(2).plusSeconds(1));
+        assertThat(recomputed.getValue().getMinute() % 2).isZero();
+        assertThat(recomputed.getValue().getSecond()).isZero();
+    }
+
+    @Test
+    void 手動有効化は未到来のnextRunAtを飛ばさない() {
+        AccountingTenantContextHolder.setTenantId("default");
+        ReportScheduleMapper scheduleMapper = mock(ReportScheduleMapper.class);
+        ReportScheduleServiceImpl service = new ReportScheduleServiceImpl(scheduleMapper,
+                mock(ReportTemplateVersionMapper.class), mock(OrganizationScopeService.class), new ObjectMapper());
+        authenticate(1L, "管理者");
+        LocalDateTime future = LocalDateTime.now(java.time.ZoneId.of("Asia/Tokyo")).plusDays(10);
+        ReportSchedule current = schedule(11L, 0, "0 0 9 1 * ?", future);
+        ReportSchedule refreshed = schedule(11L, 1, "0 0 9 1 * ?", future);
+        when(scheduleMapper.selectOne(any())).thenReturn(current, refreshed);
+        when(scheduleMapper.updateEnabled(eq("default"), eq(11L), eq(1), eq(1L),
+                any(LocalDateTime.class), isNull())).thenReturn(1);
+
+        ReportSchedule result = service.setEnabled(11L, true);
+
+        assertThat(result.getNextRunAt()).isEqualTo(future);
+        verify(scheduleMapper).updateEnabled(eq("default"), eq(11L), eq(1), eq(1L),
+                any(LocalDateTime.class), isNull());
+    }
+
+    @Test
+    void 自動停止からの再開と保持中の論理runはnextRunAtを計算し直さない() {
+        // §14.2: 自動停止再開・retry保持中は保持した位置から同一論理runを再開する。
+        AccountingTenantContextHolder.setTenantId("default");
+        ReportScheduleMapper scheduleMapper = mock(ReportScheduleMapper.class);
+        ReportScheduleServiceImpl service = new ReportScheduleServiceImpl(scheduleMapper,
+                mock(ReportTemplateVersionMapper.class), mock(OrganizationScopeService.class), new ObjectMapper());
+        authenticate(1L, "管理者");
+        LocalDateTime past = LocalDateTime.now(java.time.ZoneId.of("Asia/Tokyo")).minusMonths(2);
+
+        ReportSchedule autoStopped = schedule(11L, 0, "0 0 9 1 * ?", past);
+        autoStopped.setLastErrorCode(ReportScheduleMapper.RETRY_EXHAUSTED_ERROR_CODE);
+        autoStopped.setRetryScheduledAt(past.plusMinutes(60));
+        autoStopped.setProcessingLogicalRunAt(past);
+        ReportSchedule heldRetry = schedule(12L, 0, "0 0 9 1 * ?", past);
+        heldRetry.setLastErrorCode("SCHEDULE_GENERATION_FAILED");
+        heldRetry.setRetryScheduledAt(past.plusMinutes(5));
+        heldRetry.setProcessingLogicalRunAt(past);
+        when(scheduleMapper.selectOne(any())).thenReturn(autoStopped, autoStopped, heldRetry, heldRetry);
+        when(scheduleMapper.updateEnabled(eq("default"), any(), eq(1), eq(1L),
+                any(LocalDateTime.class), isNull())).thenReturn(1);
+
+        service.setEnabled(11L, true);
+        service.setEnabled(12L, true);
+
+        verify(scheduleMapper).updateEnabled(eq("default"), eq(11L), eq(1), eq(1L),
+                any(LocalDateTime.class), isNull());
+        verify(scheduleMapper).updateEnabled(eq("default"), eq(12L), eq(1), eq(1L),
+                any(LocalDateTime.class), isNull());
+    }
+
+    private ReportSchedule schedule(Long id, int enabled, String cron, LocalDateTime nextRunAt) {
+        ReportSchedule schedule = new ReportSchedule();
+        schedule.setId(id);
+        schedule.setEnabled(enabled);
+        schedule.setCronExpression(cron);
+        schedule.setTimezoneId("Asia/Tokyo");
+        schedule.setNextRunAt(nextRunAt);
+        schedule.setVersion(0);
+        return schedule;
     }
 
     @Test

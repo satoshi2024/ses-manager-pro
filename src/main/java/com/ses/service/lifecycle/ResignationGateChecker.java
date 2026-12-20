@@ -12,6 +12,7 @@ import com.ses.service.EngineerAccountLinkService;
 import com.ses.service.EngineerSalesService;
 import com.ses.service.AssetOffboardingService;
 import com.ses.service.OrganizationService;
+import com.ses.service.expense.ExpenseRequestService;
 import com.ses.service.portal.PortalSessionService;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.epoch.ActorEpochAnchors;
@@ -55,6 +56,33 @@ public class ResignationGateChecker {
      */
     private com.ses.service.security.AdministratorContinuityGuard administratorContinuityGuard;
 
+    /**
+     * 表示文言の解決（#728）。手動構築・mock注入のテストでは未配線で、その場合は基底bundleと同じ
+     * 日本語fallbackを返すため、既存の日本語表示・断言は変わらない。
+     */
+    private org.springframework.context.MessageSource messageSource;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMessageSource(org.springframework.context.MessageSource messageSource) {
+        this.messageSource = messageSource;
+    }
+
+    /** ゲート項目名・説明文を表示言語で解決する。未配線・キー欠落時は日本語fallback（{0}等は差し込む）。 */
+    private String msg(String key, String fallback, Object... args) {
+        if (messageSource != null) {
+            try {
+                String resolved = messageSource.getMessage(key, args, null,
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+                if (resolved != null && !resolved.isBlank()) {
+                    return resolved;
+                }
+            } catch (RuntimeException ignored) {
+                // 文言解決の失敗でゲート判定自体を止めない（fallbackへ倒す）。
+            }
+        }
+        return args.length == 0 ? fallback : java.text.MessageFormat.format(fallback, args);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setAdministratorContinuityGuard(
             com.ses.service.security.AdministratorContinuityGuard administratorContinuityGuard) {
@@ -80,18 +108,18 @@ public class ResignationGateChecker {
         if (linkedUser == null) {
             // アカウント未連携: 内部ログインアカウントが存在しないため無効化対象なし
             accountDeactivated = true;
-            accountMsg = "ログインアカウント未連携のため無効化対象なし";
+            accountMsg = msg("lifecycle.gate.account.noLink", "ログインアカウント未連携のため無効化対象なし");
         } else if (linkedUser.getStatus() != null && linkedUser.getStatus() == 0) {
             accountDeactivated = true;
-            accountMsg = "ログインアカウントは既に無効化済みです";
+            accountMsg = msg("lifecycle.gate.account.alreadyDisabled", "ログインアカウントは既に無効化済みです");
         } else {
             // まだ有効(status=1等) — executeAutomaticGateActions で自動実行される
             accountDeactivated = true;
-            accountMsg = "案件完了確定時にログインアカウントを自動的に無効化します（現在：有効）";
+            accountMsg = msg("lifecycle.gate.account.willDisable", "案件完了確定時にログインアカウントを自動的に無効化します（現在：有効）");
         }
         items.add(GateItemResult.builder()
                 .code("USER_DEACTIVATION")
-                .name("ログインアカウント無効化")
+                .name(msg("lifecycle.gate.item.userDeactivation", "ログインアカウント無効化"))
                 .passed(accountDeactivated)
                 .autoExecutable(true)
                 .message(accountMsg)
@@ -101,11 +129,11 @@ public class ResignationGateChecker {
         // executeAutomaticGateActions で必ず実行される。未連携の場合はセッションなし。
         // ポータルsessionの失効対象は紐付け済みのポータルユーザーだけ（PORTAL_ACCOUNT_LINK）。
         String sessionMsg = linkedUser != null
-                ? "案件完了確定時に内部の有効セッションを強制失効します（ポータルは紐付け済みユーザーのみ）"
-                : "ログインアカウント未連携のため内部セッション失効対象なし";
+                ? msg("lifecycle.gate.session.willRevoke", "案件完了確定時に内部の有効セッションを強制失効します（ポータルは紐付け済みユーザーのみ）")
+                : msg("lifecycle.gate.session.noLink", "ログインアカウント未連携のため内部セッション失効対象なし");
         items.add(GateItemResult.builder()
                 .code("SESSION_REVOCATION")
-                .name("全セッション強制失効")
+                .name(msg("lifecycle.gate.item.sessionRevocation", "全セッション強制失効"))
                 .passed(true)
                 .autoExecutable(true)
                 .message(sessionMsg)
@@ -114,11 +142,11 @@ public class ResignationGateChecker {
         // 3. 要員ポータル連携解除または無効化 (PORTAL_UNLINK - 自動実行)
         // アカウント連携が存在する場合は executeAutomaticGateActions で解除される。
         String portalMsg = link != null
-                ? "案件完了確定時に要員ポータル連携を解除します"
-                : "ポータル連携なし（連携解除対象外）";
+                ? msg("lifecycle.gate.portal.willUnlink", "案件完了確定時に要員ポータル連携を解除します")
+                : msg("lifecycle.gate.portal.none", "ポータル連携なし（連携解除対象外）");
         items.add(GateItemResult.builder()
                 .code("PORTAL_UNLINK")
-                .name("要員ポータル連携解除・無効化")
+                .name(msg("lifecycle.gate.item.portalUnlink", "要員ポータル連携解除・無効化"))
                 .passed(true)
                 .autoExecutable(true)
                 .message(portalMsg)
@@ -132,7 +160,7 @@ public class ResignationGateChecker {
         if (portalTargets.mismatchedLinks() > 0) allPassed = false;
         items.add(GateItemResult.builder()
                 .code("PORTAL_ACCOUNT_LINK")
-                .name("ポータルアカウントの紐付け確認")
+                .name(msg("lifecycle.gate.item.portalAccountLink", "ポータルアカウントの紐付け確認"))
                 .passed(portalTargets.mismatchedLinks() == 0)
                 .autoExecutable(true)
                 .pendingConfirmation(!portalTargets.pendingPortalUserIds().isEmpty())
@@ -147,11 +175,12 @@ public class ResignationGateChecker {
                         .eq(EngineerSales::getEngineerId, engineerId)
                         .isNull(EngineerSales::getReleasedAt));
         String salesMsg = activeSalesForCheck.isEmpty()
-                ? "有効な担当営業割当なし（解除対象外）"
-                : "案件完了確定時に " + activeSalesForCheck.size() + " 件の担当営業割当を自動的に解除します";
+                ? msg("lifecycle.gate.sales.none", "有効な担当営業割当なし（解除対象外）")
+                : msg("lifecycle.gate.sales.willRelease", "案件完了確定時に {0} 件の担当営業割当を自動的に解除します",
+                        activeSalesForCheck.size());
         items.add(GateItemResult.builder()
                 .code("SALES_RELEASE")
-                .name("担当営業の引継ぎ・割当解除")
+                .name(msg("lifecycle.gate.item.salesRelease", "担当営業の引継ぎ・割当解除"))
                 .passed(true)
                 .autoExecutable(true)
                 .message(salesMsg)
@@ -160,11 +189,11 @@ public class ResignationGateChecker {
         // 5. 組織所属の終了 (ORG_ASSIGNMENT_CLOSE - 自動実行)
         // executeAutomaticGateActions で closeAssignmentsForUser が実行される。
         String orgMsg = linkedUser != null
-                ? "案件完了確定時に有効な組織所属を自動的に閉鎖します"
-                : "ログインアカウント未連携のため組織所属閉鎖対象なし";
+                ? msg("lifecycle.gate.org.willClose", "案件完了確定時に有効な組織所属を自動的に閉鎖します")
+                : msg("lifecycle.gate.org.noLink", "ログインアカウント未連携のため組織所属閉鎖対象なし");
         items.add(GateItemResult.builder()
                 .code("ORG_ASSIGNMENT_CLOSE")
-                .name("組織所属の終了")
+                .name(msg("lifecycle.gate.item.orgAssignmentClose", "組織所属の終了"))
                 .passed(true)
                 .autoExecutable(true)
                 .message(orgMsg)
@@ -185,34 +214,38 @@ public class ResignationGateChecker {
             if ("COMPLETED".equals(assetTask.getStatus())) {
                 assetReturned = blockersClear;
                 assetMsg = blockersClear
-                        ? "貸与物返却確認済み（完了時に未失効アカウントの失効要求を登録します）"
-                        : "貸与物返却タスクは完了していますが、未返却・失効要求登録不能・未解放のblockerが残存しています";
+                        ? msg("lifecycle.gate.asset.completedClear", "貸与物返却確認済み（完了時に未失効アカウントの失効要求を登録します）")
+                        : msg("lifecycle.gate.asset.completedBlockers", "貸与物返却タスクは完了していますが、未返却・失効要求登録不能・未解放のblockerが残存しています");
             } else if ("WAIVED".equals(assetTask.getStatus()) && offboarding.isWaived()) {
                 // 資産・licenseの承認済み免除でも、法人不明の外部アカウントは要求を登録できない。
                 assetReturned = offboarding.getUnregisterableAccountCount() == 0;
                 assetWaived = assetReturned;
-                assetMsg = !assetReturned ? "所有法人不明・例外保留・空の既存keyを持つ外部アカウントの失効要求を登録できません" : blockersClear
-                        ? "例外承認により返却免除済み（3大blockerなし）"
-                        : "承認済み例外により資産・ライセンスの条件を免除済み。外部アカウントは完了時に失効要求を登録します";
+                assetMsg = !assetReturned
+                        ? msg("lifecycle.gate.asset.waivedUnregisterable", "所有法人不明・例外保留・空の既存keyを持つ外部アカウントの失効要求を登録できません")
+                        : blockersClear
+                        ? msg("lifecycle.gate.asset.waivedClear", "例外承認により返却免除済み（3大blockerなし）")
+                        : msg("lifecycle.gate.asset.waivedRegister", "承認済み例外により資産・ライセンスの条件を免除済み。外部アカウントは完了時に失効要求を登録します");
             } else {
                 assetReturned = false;
-                assetMsg = "貸与資産返却タスク（PC、スマートフォン、入館証等）が未完了、または3大blockerが残存しています";
+                assetMsg = msg("lifecycle.gate.asset.taskIncomplete", "貸与資産返却タスク（PC、スマートフォン、入館証等）が未完了、または3大blockerが残存しています");
             }
         } else if ("RESIGNATION".equals(lcCase.getLifecycleType())) {
             assetReturned = false;
-            assetMsg = "退社案件に必須の貸与資産返却タスク(RESIGN_ASSET_RETURN)が定義されていません";
+            assetMsg = msg("lifecycle.gate.asset.taskMissing", "退社案件に必須の貸与資産返却タスク(RESIGN_ASSET_RETURN)が定義されていません");
         } else {
             assetReturned = blockersClear;
-            assetMsg = blockersClear ? "貸与・アカウント・ライセンスのblockerなし" : "退社blockerが残存しています";
+            assetMsg = blockersClear ? msg("lifecycle.gate.asset.noBlockers", "貸与・アカウント・ライセンスのblockerなし")
+                    : msg("lifecycle.gate.asset.blockersRemain", "退社blockerが残存しています");
         }
-        assetMsg += "（完了時に失効要求を登録: "
-                + Math.max(0, offboarding.getUnrevokedAccountCount() - offboarding.getRegisteredAccountCount()
-                - offboarding.getUnregisterableAccountCount())
-                + "件、失効要求登録済み・確認待ち: " + offboarding.getRegisteredAccountCount() + "件）";
+        assetMsg += msg("lifecycle.gate.asset.revocationCounts",
+                "（完了時に失効要求を登録: {0}件、失効要求登録済み・確認待ち: {1}件）",
+                Math.max(0, offboarding.getUnrevokedAccountCount() - offboarding.getRegisteredAccountCount()
+                        - offboarding.getUnregisterableAccountCount()),
+                offboarding.getRegisteredAccountCount());
         if (!assetReturned) allPassed = false;
         items.add(GateItemResult.builder()
                 .code("ASSET_RETURN")
-                .name("貸与資産・セキュリティカード返却")
+                .name(msg("lifecycle.gate.item.assetReturn", "貸与資産・セキュリティカード返却"))
                 .passed(assetReturned)
                 .autoExecutable(false)
                 .waived(assetWaived)
@@ -221,26 +254,32 @@ public class ResignationGateChecker {
                 .build());
 
         // 7. 未精算経費の確認 (UNSETTLED_EXPENSE)
+        // #739: 経費の状態は日本語で保存される（V105のCHECK）。英語の値で数えると常に0件になり、
+        // 申請中の経費が残っていても退社ゲートを通過していた。状態定数を使い、支払済以外を未精算とする。
         boolean expenseClean = true;
-        String expenseMsg = "未精算経費なし";
+        String expenseMsg = msg("lifecycle.gate.expense.none", "未精算経費なし");
         Long unsettledCount = expenseRequestMapper.selectCount(new LambdaQueryWrapper<ExpenseRequest>()
                 .eq(ExpenseRequest::getEngineerId, engineerId)
-                .in(ExpenseRequest::getStatus, List.of("DRAFT", "REQUESTED", "APPROVED", "ACCOUNTING_SYNCED")));
+                .in(ExpenseRequest::getStatus, List.of(
+                        ExpenseRequestService.STATUS_DRAFT,
+                        ExpenseRequestService.STATUS_APPLIED,
+                        ExpenseRequestService.STATUS_APPROVED,
+                        ExpenseRequestService.STATUS_ACCOUNTING_SENT)));
         if (unsettledCount != null && unsettledCount > 0) {
             LifecycleTask expTask = findTaskByCode(lcCase.getId(), "RESIGN_EXPENSE_SETTLE");
             boolean expWaived = expTask != null && "WAIVED".equals(expTask.getStatus());
             if (!expWaived) {
                 expenseClean = false;
-                expenseMsg = "未精算の経費申請が " + unsettledCount + " 件残存しています。支払または取消を完了してください。";
+                expenseMsg = msg("lifecycle.gate.expense.remain", "未精算の経費申請が {0} 件残存しています。支払または取消を完了してください。", unsettledCount);
             } else {
                 expenseClean = true;
-                expenseMsg = "未精算経費について例外承認により免除済み";
+                expenseMsg = msg("lifecycle.gate.expense.waived", "未精算経費について例外承認により免除済み");
             }
         }
         if (!expenseClean) allPassed = false;
         items.add(GateItemResult.builder()
                 .code("UNSETTLED_EXPENSE")
-                .name("未精算経費・立替金の精算確認")
+                .name(msg("lifecycle.gate.item.unsettledExpense", "未精算経費・立替金の精算確認"))
                 .passed(expenseClean)
                 .autoExecutable(false)
                 .message(expenseMsg)
@@ -250,26 +289,26 @@ public class ResignationGateChecker {
         LifecycleTask docTask = findTaskByCode(lcCase.getId(), "RESIGN_DOC_RETENTION");
         boolean docSaved = true;
         boolean docWaived = false;
-        String docMsg = "退社関連文書（退職届・誓約書）保管確認済み";
+        String docMsg = msg("lifecycle.gate.doc.saved", "退社関連文書（退職届・誓約書）保管確認済み");
         if (docTask != null) {
             if ("COMPLETED".equals(docTask.getStatus())) {
                 docSaved = true;
             } else if ("WAIVED".equals(docTask.getStatus())) {
                 docSaved = true;
                 docWaived = true;
-                docMsg = "例外承認により文書確認免除済み";
+                docMsg = msg("lifecycle.gate.doc.waived", "例外承認により文書確認免除済み");
             } else {
                 docSaved = false;
-                docMsg = "退職届・秘密保持誓約書等の保管タスクが未完了です";
+                docMsg = msg("lifecycle.gate.doc.taskIncomplete", "退職届・秘密保持誓約書等の保管タスクが未完了です");
             }
         } else if ("RESIGNATION".equals(lcCase.getLifecycleType())) {
             docSaved = false;
-            docMsg = "退社案件に必須の文書保管タスク(RESIGN_DOC_RETENTION)が定義されていません";
+            docMsg = msg("lifecycle.gate.doc.taskMissing", "退社案件に必須の文書保管タスク(RESIGN_DOC_RETENTION)が定義されていません");
         }
         if (!docSaved) allPassed = false;
         items.add(GateItemResult.builder()
                 .code("DOCUMENT_RETENTION")
-                .name("退職関連文書・誓約書の保管確認")
+                .name(msg("lifecycle.gate.item.documentRetention", "退職関連文書・誓約書の保管確認"))
                 .passed(docSaved)
                 .autoExecutable(false)
                 .waived(docWaived)
@@ -284,12 +323,14 @@ public class ResignationGateChecker {
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
         boolean noActiveContracts = activeContractCount == 0;
         String contractMsg = noActiveContracts
-                ? "稼働中の契約なし"
-                : "稼働中の契約が " + activeContractCount + " 件残存しています。契約を終了または解約してから退社手続きを完了してください。";
+                ? msg("lifecycle.gate.contract.none", "稼働中の契約なし")
+                : msg("lifecycle.gate.contract.remain",
+                        "稼働中の契約が {0} 件残存しています。契約を終了または解約してから退社手続きを完了してください。",
+                        activeContractCount);
         if (!noActiveContracts) allPassed = false;
         items.add(GateItemResult.builder()
                 .code("ACTIVE_CONTRACT")
-                .name("稼働中契約の終了確認")
+                .name(msg("lifecycle.gate.item.activeContract", "稼働中契約の終了確認"))
                 .passed(noActiveContracts)
                 .autoExecutable(false)
                 .message(contractMsg)
@@ -297,7 +338,9 @@ public class ResignationGateChecker {
 
         return ResignationGateResultDto.builder()
                 .passed(allPassed)
-                .summary(allPassed ? "退社ゲート全項目PASS。案件を完了可能です。" : "退社ゲートに未充足の項目が存在します。")
+                .summary(allPassed
+                        ? msg("lifecycle.gate.summary.passed", "退社ゲート全項目PASS。案件を完了可能です。")
+                        : msg("lifecycle.gate.summary.blocked", "退社ゲートに未充足の項目が存在します。"))
                 .items(items)
                 .build();
     }
@@ -490,16 +533,18 @@ public class ResignationGateChecker {
 
     private String portalLinkMessage(PortalLinkTargets targets) {
         if (targets.mismatchedLinks() > 0) {
-            return "tenantが一致しないポータルユーザーの紐付けが " + targets.mismatchedLinks()
-                    + " 件あります。ポータル管理で紐付けを解除・再登録してから完了してください";
+            return msg("lifecycle.gate.portalLink.mismatch",
+                    "tenantが一致しないポータルユーザーの紐付けが {0} 件あります。ポータル管理で紐付けを解除・再登録してから完了してください",
+                    targets.mismatchedLinks());
         }
         StringBuilder message = new StringBuilder(targets.linkedCount() > 0
-                ? "案件完了確定時に紐付け済みポータルユーザー " + targets.linkedCount() + " 件のセッションを強制失効します"
-                : "紐付け済みのポータルユーザーなし");
+                ? msg("lifecycle.gate.portalLink.linked",
+                        "案件完了確定時に紐付け済みポータルユーザー {0} 件のセッションを強制失効します", targets.linkedCount())
+                : msg("lifecycle.gate.portalLink.none", "紐付け済みのポータルユーザーなし"));
         if (!targets.pendingPortalUserIds().isEmpty()) {
-            message.append("。要確認: emailが一致するが紐付けの無いポータルユーザー ")
-                    .append(targets.pendingPortalUserIds().size())
-                    .append(" 件は自動処理の対象外です（ポータル管理で紐付けを登録するか、個別に停止してください）");
+            message.append(msg("lifecycle.gate.portalLink.pending",
+                    "。要確認: emailが一致するが紐付けの無いポータルユーザー {0} 件は自動処理の対象外です（ポータル管理で紐付けを登録するか、個別に停止してください）",
+                    targets.pendingPortalUserIds().size()));
         }
         return message.toString();
     }

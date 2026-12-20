@@ -140,19 +140,24 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
     List<Engineer> selectByIdsForTenant(@org.apache.ibatis.annotations.Param("engineerIds") Collection<Long> engineerIds,
                                         @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
-    /** 経費のowner linkを正本とする表示名解決。legacy要員も、信頼できるlinkがあるtenantだけ返す。 */
+    /**
+     * 経費の表示名解決。所有権は要員行のtenantを正とし、account linkは任意にする
+     * （退社完了で紐付けが履歴へ移っても表示名が消えない。#765）。tenant列が無い
+     * legacy要員は、従来どおり信頼できるlinkがあるtenantだけ返す。
+     */
     @Select("""
         <script>
         SELECT DISTINCT e.*
           FROM t_engineer e
-          INNER JOIN t_engineer_account_link l
+          LEFT JOIN t_engineer_account_link l
                   ON l.engineer_id = e.id
                  AND l.tenant_id = #{tenantId}
-          INNER JOIN sys_user u
+          LEFT JOIN sys_user u
                   ON u.id = l.sys_user_id
                  AND u.tenant_id = #{tenantId}
                  AND u.deleted_flag = 0
          WHERE e.deleted_flag = 0
+           AND (e.tenant_id = #{tenantId} OR (l.id IS NOT NULL AND u.id IS NOT NULL))
            AND e.id IN
            <foreach collection="engineerIds" item="id" open="(" separator="," close=")">
              #{id}
@@ -162,11 +167,12 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
     List<Engineer> selectByIdsForOwnerTenant(@Param("engineerIds") Collection<Long> engineerIds,
                                              @Param("tenantId") String tenantId);
 
-    /** 経費の単一要員表示名解決。 */
+    /** 経費の単一要員表示名解決。所有権の判定は {@link #selectByIdsForOwnerTenant} と同じ（#765）。 */
     @Select("SELECT DISTINCT e.* FROM t_engineer e "
-            + "INNER JOIN t_engineer_account_link l ON l.engineer_id = e.id AND l.tenant_id = #{tenantId} "
-            + "INNER JOIN sys_user u ON u.id = l.sys_user_id AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0 "
-            + "WHERE e.id = #{id} AND e.deleted_flag = 0")
+            + "LEFT JOIN t_engineer_account_link l ON l.engineer_id = e.id AND l.tenant_id = #{tenantId} "
+            + "LEFT JOIN sys_user u ON u.id = l.sys_user_id AND u.tenant_id = #{tenantId} AND u.deleted_flag = 0 "
+            + "WHERE e.id = #{id} AND e.deleted_flag = 0 "
+            + "AND (e.tenant_id = #{tenantId} OR (l.id IS NOT NULL AND u.id IS NOT NULL))")
     Engineer selectByIdForOwnerTenant(@Param("id") Long id, @Param("tenantId") String tenantId);
 
     /** 月次snapshotのBench母集団を明示的な要員ownershipへ限定する。 */

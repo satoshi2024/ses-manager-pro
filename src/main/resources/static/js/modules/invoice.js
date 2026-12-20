@@ -6,6 +6,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (el) el.value = month;
     }
     window.invoicePrefillCustomerId = urlParams.get('customerId') || '';
+    // 承認詳細からの遷移（#746）: openId は対象請求書の行を強調する（督促モーダルは開かない）。
+    // bpPaymentId はBP支払タブの対象行を強調する。対象月が分からないため月は絞らない。
+    const openIdParam = urlParams.get('openId');
+    if (openIdParam && /^\d+$/.test(openIdParam)) window.invoiceHighlightId = openIdParam;
+    const bpPaymentIdParam = urlParams.get('bpPaymentId');
+    if (bpPaymentIdParam && /^\d+$/.test(bpPaymentIdParam)) window.bpPaymentHighlightId = bpPaymentIdParam;
     // 月次締め明細からの遷移（#225）: tab=bp-payment はBP支払タブ＋対象月、invoiceId は対象請求書の督促モーダルを開く
     const tabParam = urlParams.get('tab');
     const invoiceIdParam = urlParams.get('invoiceId');
@@ -28,7 +34,21 @@ document.addEventListener('DOMContentLoaded', () => {
             openReminderModal(data.data.id, data.data.invoiceNo);
         }).catch(() => SES.toast.error(SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。')));
     }
-    
+    if (window.invoiceHighlightId) {
+        // 対象の請求月で絞ってから一覧を出し直し、対象行を強調する（#746）。
+        fetch('/api/invoices/' + encodeURIComponent(window.invoiceHighlightId)).then(res => res.json()).then(data => {
+            if (data.code !== 200 || !data.data) {
+                SES.toast.error(data.message || SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。'));
+                return;
+            }
+            const billingMonthEl = document.getElementById('billingMonth');
+            if (billingMonthEl && data.data.billingMonth) billingMonthEl.value = data.data.billingMonth;
+            // 対象が1ページ目に無いと強調できないため、この遷移では表示件数を広げる。
+            window.invoicePageSize = 100;
+            loadInvoices(1);
+        }).catch(() => SES.toast.error(SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。')));
+    }
+
     // Pagination state
     window.invoiceCurrentPage = 1;
     window.invoicePageSize = 20;
@@ -173,6 +193,10 @@ function loadInvoices(page = window.invoiceCurrentPage) {
             const todayStr = getLocalDateString();
             data.data.records.forEach(inv => {
                 const tr = document.createElement('tr');
+                tr.dataset.invoiceId = String(inv.id);
+                if (window.invoiceHighlightId && String(inv.id) === window.invoiceHighlightId) {
+                    tr.classList.add('table-warning');
+                }
                 // 未入金かつ支払期限を過ぎている場合は期限を赤字で強調する
                 const overdue = inv.status !== '入金済' && inv.dueDate && inv.dueDate < todayStr;
                 const dueCell = inv.dueDate
@@ -222,6 +246,8 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                     ));
                 }
             });
+            const highlighted = tbody.querySelector('tr.table-warning');
+            if (highlighted) highlighted.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
     }).catch(error => {
         console.error(error);
@@ -314,6 +340,10 @@ function loadBpPayments() {
             }
             data.data.forEach(bp => {
                 const tr = document.createElement('tr');
+                tr.dataset.bpPaymentId = String(bp.id);
+                if (window.bpPaymentHighlightId && String(bp.id) === window.bpPaymentHighlightId) {
+                    tr.classList.add('table-warning');
+                }
                 let indentStyle = '';
                 let prefix = '';
                 if (bp.layerOrder && bp.layerOrder > 1) {
@@ -334,6 +364,8 @@ function loadBpPayments() {
                 `;
                 tbody.appendChild(tr);
             });
+            const highlighted = tbody.querySelector('tr.table-warning');
+            if (highlighted) highlighted.scrollIntoView({ behavior: 'smooth', block: 'center' });
         } else {
             SES.toast.error(data.message || SES.i18n.t('error.getDataFailed', 'BP支払一覧の取得に失敗しました。'));
         }

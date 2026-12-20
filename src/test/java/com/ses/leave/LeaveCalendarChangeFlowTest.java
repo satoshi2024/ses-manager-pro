@@ -241,6 +241,34 @@ class LeaveCalendarChangeFlowTest {
         assertThat(asked.getApprovedLeaves()).isZero();
     }
 
+    /** #734: 却下・差戻しの理由が本人画面のDTOと本人向け通知（myLeave）に出る。 */
+    @Test
+    void 却下と差戻しの理由が本人画面と通知に出る() {
+        LeaveApplicationResult rejected = apply("有給", TUESDAY, TUESDAY);
+        reject(rejected);
+        as(applicantId, "要員");
+        var rejectedRow = leaveService.mine().stream()
+                .filter(dto -> dto.getId().equals(rejected.leaveId())).findFirst().orElseThrow();
+        assertThat(rejectedRow.getApprovalStatus()).isEqualTo("rejected");
+        assertThat(rejectedRow.getApprovalComment()).isEqualTo("休日が変わったため");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'LEAVE_REJECTED' "
+                        + "AND recipient_user_id = ? AND menu_key = 'myLeave' AND message LIKE ?",
+                Integer.class, applicantId, "%休日が変わったため%")).isEqualTo(1);
+
+        LeaveApplicationResult returned = apply("有給", WEDNESDAY, WEDNESDAY);
+        sendBack(returned);
+        as(applicantId, "要員");
+        var returnedRow = leaveService.mine().stream()
+                .filter(dto -> dto.getId().equals(returned.leaveId())).findFirst().orElseThrow();
+        assertThat(returnedRow.getApprovalStatus()).isEqualTo("returned");
+        assertThat(returnedRow.getApprovalComment()).isEqualTo("差戻し");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_notification WHERE type = 'LEAVE_RETURNED' "
+                        + "AND recipient_user_id = ? AND menu_key = 'myLeave'",
+                Integer.class, applicantId)).isEqualTo(1);
+    }
+
     private LeaveApplicationResult apply(String type, LocalDate from, LocalDate to) {
         LeaveApplyRequest request = new LeaveApplyRequest();
         request.setLeaveType(type);

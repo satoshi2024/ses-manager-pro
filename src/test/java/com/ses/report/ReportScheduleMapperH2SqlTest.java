@@ -95,12 +95,12 @@ class ReportScheduleMapperH2SqlTest {
         assertThat(succeeded.getFailureCount()).isZero();
 
         Integer versionBefore = succeeded.getVersion();
-        assertThat(scheduleMapper.updateEnabled(TENANT, id, 0, null)).isEqualTo(1);
+        assertThat(scheduleMapper.updateEnabled(TENANT, id, 0, null, OCT, null)).isEqualTo(1);
         ReportSchedule disabled = scheduleMapper.selectById(id);
         assertThat(disabled.getEnabled()).isZero();
         assertThat(disabled.getVersion()).isEqualTo(versionBefore + 1);
         jdbcTemplate.update("UPDATE m_report_schedule SET deleted_flag = 1 WHERE id = ?", id);
-        assertThat(scheduleMapper.updateEnabled(TENANT, id, 1, 1L)).as("論理削除済み行").isZero();
+        assertThat(scheduleMapper.updateEnabled(TENANT, id, 1, 1L, OCT, null)).as("論理削除済み行").isZero();
     }
 
     @Test
@@ -141,9 +141,9 @@ class ReportScheduleMapperH2SqlTest {
                 .extracting(ReportSchedule::getId).as("停止中はdue候補にならない").doesNotContain(id);
 
         // 停止中のdisableは回数を変えず、管理者のenableだけが連続失敗回数を0へ戻す。
-        assertThat(scheduleMapper.updateEnabled(TENANT, id, 0, 1L)).isEqualTo(1);
+        assertThat(scheduleMapper.updateEnabled(TENANT, id, 0, 1L, OCT, null)).isEqualTo(1);
         assertThat(scheduleMapper.selectById(id).getFailureCount()).isEqualTo(12);
-        assertThat(scheduleMapper.updateEnabled(TENANT, id, 1, 1L)).isEqualTo(1);
+        assertThat(scheduleMapper.updateEnabled(TENANT, id, 1, 1L, OCT, null)).isEqualTo(1);
         ReportSchedule resumed = scheduleMapper.selectById(id);
         assertThat(resumed.getEnabled()).isEqualTo(1);
         assertThat(resumed.getFailureCount()).isZero();
@@ -158,8 +158,55 @@ class ReportScheduleMapperH2SqlTest {
         long manual = insertDue(SEPT);
         jdbcTemplate.update("UPDATE m_report_schedule SET enabled = 0, failure_count = 4, "
                 + "last_error_code = 'SCHEDULE_GENERATION_FAILED' WHERE id = ?", manual);
-        assertThat(scheduleMapper.updateEnabled(TENANT, manual, 1, 1L)).isEqualTo(1);
+        assertThat(scheduleMapper.updateEnabled(TENANT, manual, 1, 1L, OCT, null)).isEqualTo(1);
         assertThat(scheduleMapper.selectById(manual).getFailureCount()).isEqualTo(4);
+    }
+
+    @Test
+    void 手動有効化は過ぎたnext_run_atだけを再計算値へ進め保持中の論理runは変えない() {
+        // #771: 停止中に過ぎた回を直後に補って実行しない。条件はSQLがDBの現在値で判定する。
+        LocalDateTime now = LocalDateTime.of(2026, 12, 20, 3, 18, 40);
+        LocalDateTime recomputed = LocalDateTime.of(2026, 12, 20, 3, 20);
+
+        // 過ぎたnext_run_atの手動有効化は再計算値へ進む。
+        long past = insertDue(LocalDateTime.of(2026, 12, 20, 3, 18));
+        jdbcTemplate.update("UPDATE m_report_schedule SET enabled = 0 WHERE id = ?", past);
+        assertThat(scheduleMapper.updateEnabled(TENANT, past, 1, 1L, now, recomputed)).isEqualTo(1);
+        assertThat(scheduleMapper.selectById(past).getNextRunAt()).isEqualTo(recomputed);
+        assertThat(scheduleMapper.selectDue(TENANT, now, now.minusMinutes(30), 50))
+                .extracting(ReportSchedule::getId).as("有効化直後はdueにならない").doesNotContain(past);
+
+        // 未到来のnext_run_atは再計算値が渡されても飛ばさない。
+        LocalDateTime future = LocalDateTime.of(2027, 1, 1, 9, 0);
+        long upcoming = insertDue(future);
+        jdbcTemplate.update("UPDATE m_report_schedule SET enabled = 0 WHERE id = ?", upcoming);
+        assertThat(scheduleMapper.updateEnabled(TENANT, upcoming, 1, 1L, now, recomputed)).isEqualTo(1);
+        assertThat(scheduleMapper.selectById(upcoming).getNextRunAt()).isEqualTo(future);
+
+        // 自動停止からの再開（保持中のretry・論理run）は保持位置を変えない。
+        long autoStopped = insertDue(SEPT);
+        jdbcTemplate.update("UPDATE m_report_schedule SET enabled = 0, failure_count = 12, "
+                        + "last_error_code = ?, retry_scheduled_at = ?, processing_logical_run_at = ? "
+                        + "WHERE id = ?",
+                ReportScheduleMapper.RETRY_EXHAUSTED_ERROR_CODE, now.minusMinutes(5), SEPT, autoStopped);
+        assertThat(scheduleMapper.updateEnabled(TENANT, autoStopped, 1, 1L, now, recomputed)).isEqualTo(1);
+        ReportSchedule resumed = scheduleMapper.selectById(autoStopped);
+        assertThat(resumed.getNextRunAt()).isEqualTo(SEPT);
+        assertThat(resumed.getRetryScheduledAt()).isEqualTo(now.minusMinutes(5));
+        assertThat(resumed.getProcessingLogicalRunAt()).isEqualTo(SEPT);
+        assertThat(resumed.getFailureCount()).isZero();
+
+        // 手動停止は保持中の論理runが無い行のnext_run_atを未設定にする。
+        long plain = insertDue(future);
+        assertThat(scheduleMapper.updateEnabled(TENANT, plain, 0, 1L, now, null)).isEqualTo(1);
+        assertThat(scheduleMapper.selectById(plain).getNextRunAt()).isNull();
+
+        // 保持中の論理runがある行の手動停止は再開位置を残す。
+        long held = insertDue(SEPT);
+        jdbcTemplate.update("UPDATE m_report_schedule SET retry_scheduled_at = ?, "
+                + "processing_logical_run_at = ? WHERE id = ?", now.plusMinutes(5), SEPT, held);
+        assertThat(scheduleMapper.updateEnabled(TENANT, held, 0, 1L, now, null)).isEqualTo(1);
+        assertThat(scheduleMapper.selectById(held).getNextRunAt()).isEqualTo(SEPT);
     }
 
     @Test
@@ -251,7 +298,7 @@ class ReportScheduleMapperH2SqlTest {
                 .as("停止中は引き継ぎ候補にもdue候補にもならない").doesNotContain(id);
 
         // 管理者の有効化で回数だけ0へ戻り、retry時刻に同一論理runが通常のclaimで選ばれる（回数は加算しない）。
-        assertThat(scheduleMapper.updateEnabled(TENANT, id, 1, 1L)).isEqualTo(1);
+        assertThat(scheduleMapper.updateEnabled(TENANT, id, 1, 1L, OCT, null)).isEqualTo(1);
         ReportSchedule resumed = only(selectDue(retryAt.plusMinutes(1)), id);
         assertThat(resumed.getFailureCount()).isZero();
         assertThat(resumed.getProcessingClaimedAt()).isNull();

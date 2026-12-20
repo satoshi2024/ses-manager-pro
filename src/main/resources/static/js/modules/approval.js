@@ -77,7 +77,13 @@ function ensureApprovalUserMap() {
     return approvalUserMapPromise;
 }
 
-function approvalUserDisplay(userId) {
+/**
+ * 利用者の表示名（#769）。サーバーが申請DTOに付けた氏名を優先する。
+ * 割り当て可能な利用者の一覧は組織scope・有効な利用者だけのため、それで引くと
+ * 他組織・無効・退社した申請者が #ID になる。一覧はサーバー氏名が無い時のfallback。
+ */
+function approvalUserDisplay(userId, serverName) {
+    if (serverName != null && String(serverName).trim() !== '') return serverName;
     if (userId == null || userId === '') return '-';
     if (approvalUserNameMap && approvalUserNameMap[String(userId)]) {
         return approvalUserNameMap[String(userId)];
@@ -159,7 +165,7 @@ function renderApprovalList(data) {
         const amount = r.amountSnapshot == null ? '-' : SES.util.formatCurrency(r.amountSnapshot);
         const typeLabel = approvalRequestTypeLabel(r);
         const rawType = r.requestType || '';
-        const applicantDisplay = approvalUserDisplay(r.applicantId);
+        const applicantDisplay = approvalUserDisplay(r.applicantId, r.applicantName);
         body.append('<tr><td class="text-nowrap"><a href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(r.requestNo || ('#' + r.id)) + '</a></td>'
             + '<td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal text-nowrap" title="' + SES.escapeHtml(rawType) + '">' + SES.escapeHtml(typeLabel) + '</span></td>'
             + '<td>' + SES.escapeHtml(approvalTargetDisplay(r)) + '</td>'
@@ -202,7 +208,7 @@ function renderApprovalDetail(data) {
         + summaryItem(SES.i18n.t('approval.table.type', '対象'), SES.escapeHtml(approvalTargetDisplay(data)))
         + summaryItem(SES.i18n.t('approval.table.status', '状態'), approvalStatusBadge(data.status))
         + summaryItem(SES.i18n.t('approval.table.amount', '金額'), SES.escapeHtml(data.amountSnapshot == null ? '-' : SES.util.formatCurrency(data.amountSnapshot)))
-        + summaryItem(SES.i18n.t('approval.table.applicant', '申請者'), SES.escapeHtml(approvalUserDisplay(data.applicantId)))
+        + summaryItem(SES.i18n.t('approval.table.applicant', '申請者'), SES.escapeHtml(approvalUserDisplay(data.applicantId, data.applicantName)))
         + summaryItem(SES.i18n.t('approval.table.requestedAt', '申請日時'), SES.escapeHtml(approvalFormatDateTime(data.requestedAt))));
     if (data.targetUrl) $('#approvalTargetLink').attr('href', data.targetUrl).removeClass('d-none'); else $('#approvalTargetLink').addClass('d-none');
     $('#approvalExportLink').attr('href', '/api/approval/requests/' + encodeURIComponent(data.id) + '/export');
@@ -212,8 +218,8 @@ function renderApprovalDetail(data) {
     const history = $('#approvalHistory').empty();
     (data.actions || []).forEach(function (a) {
         const actLabel = approvalActionLabel(a.action);
-        const actorName = approvalUserDisplay(a.approverUserId);
-        const delegateName = a.delegated ? approvalUserDisplay(a.delegatedFrom) : '';
+        const actorName = approvalUserDisplay(a.approverUserId, a.approverName);
+        const delegateName = a.delegated ? approvalUserDisplay(a.delegatedFrom, a.delegatedFromName) : '';
         history.append('<div class="border-bottom border-dark py-2"><div class="d-flex justify-content-between flex-wrap gap-2"><strong>' + SES.escapeHtml(actLabel) + '</strong><span class="small text-muted text-nowrap">' + SES.escapeHtml(SES.i18n.t('approval.history.step', [a.stepNo], 'ステップ {0}')) + ' / ' + SES.escapeHtml(approvalFormatDateTime(a.actedAt)) + '</span></div><div class="small">' + SES.escapeHtml(SES.i18n.t('approval.history.actor', [actorName], '担当者: {0}')) + (a.delegated ? ' <span class="status-badge status-warning">' + SES.escapeHtml(SES.i18n.t('approval.history.delegate', '代理')) + '</span> (' + SES.escapeHtml(SES.i18n.t('approval.history.delegatedFrom', [delegateName], '委任元: {0}')) + ')' : '') + '</div><div class="mt-1 text-muted">' + SES.escapeHtml(a.comment || '') + '</div></div>');
     });
     if (!data.actions || data.actions.length === 0) history.append('<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('approval.history.empty', '履歴はありません')) + '</div>');

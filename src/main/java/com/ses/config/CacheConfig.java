@@ -107,7 +107,12 @@ public class CacheConfig {
                             .canViewCurrentAggregate(authorizationService) ? "1" : "0");
             com.ses.service.security.ScopeVersionRegistry scopeVersion = scopeVersionProvider.getIfAvailable();
             long generation = scopeVersion == null ? 0L : scopeVersion.current();
-            return method.getName() + ":" + scopeKey + ":v" + generation + ":" + Arrays.deepToString(params);
+            // 集計結果には表示言語で変わる月ラベルが含まれる（#756）。locale をキーへ入れないと
+            // 先に開いた利用者の言語のラベルがTTLの間、別言語の利用者へ配られる。
+            java.util.Locale locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+            String localeKey = locale == null ? "ja" : locale.toLanguageTag();
+            return method.getName() + ":" + scopeKey + ":v" + generation
+                    + ":L" + localeKey + ":" + Arrays.deepToString(params);
         };
     }
 }

@@ -386,7 +386,16 @@ class EngineerChangeRequestFlowIntegrationTest {
         EngineerChangeRequestService.ChangeRequestDto draft = changeRequestService.createDraft(engineerId,
                 "skill.change", Map.of("skills", List.of(
                         Map.of("skillId", tagId, "proficiency", "上級", "experienceYears", 4))));
+        // #736: 差分はskillId入りの生JSONでなく、スキル名入りの変更前/後で出る。
+        String skillName = skillTagMapper.selectById(tagId).getSkillName();
+        assertTrue(draft.diffJson().contains(skillName + " / 初級 / 1年"), draft.diffJson());
+        assertTrue(draft.diffJson().contains(skillName + " / 上級 / 4年"), draft.diffJson());
+        assertTrue(!draft.diffJson().contains("skillId"), draft.diffJson());
         EngineerChangeRequestService.ChangeRequestDto applied = changeRequestService.submit(engineerId, draft.id());
+        String approvalDiff = approvalRequestMapper.selectById(applied.approvalRequestId()).getDiffJson();
+        assertTrue(approvalDiff.contains(skillName + " / 初級 / 1年"), approvalDiff);
+        assertTrue(approvalDiff.contains(skillName + " / 上級 / 4年"), approvalDiff);
+        assertTrue(!approvalDiff.contains("skillId"), approvalDiff);
 
         authenticate(approver, "HR");
         approvalEngineService.approve(applied.approvalRequestId(), approver, "OK");

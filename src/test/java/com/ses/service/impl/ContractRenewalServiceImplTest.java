@@ -97,6 +97,13 @@ class ContractRenewalServiceImplTest {
     void generateRenewalDrafts_未生成なら新規ドラフトを作成する() {
         when(systemConfigService.getInt("notice.contract-end-days", 30)).thenReturn(30);
         Contract original = sourceContract(1L, LocalDate.now().plusDays(10));
+        // #723: 必須明示事項の継続項目は引き継ぎ、発注固有の日付は引き継がない
+        original.setJobDescription("システム開発");
+        original.setWorkLocation("顧客先（東京）");
+        original.setPaymentMethod("銀行振込");
+        original.setContractDate(LocalDate.now().minusMonths(6));
+        original.setInspectionDueDate(LocalDate.now().plusDays(20));
+        original.setPaymentDueDate(LocalDate.now().plusDays(40));
         when(contractMapper.selectList(any())).thenReturn(List.of(original));
         when(contractMapper.countRenewedDraftsIncludingDeleted(1L)).thenReturn(0);
 
@@ -111,6 +118,12 @@ class ContractRenewalServiceImplTest {
         assertEquals(original.getEndDate().plusDays(1), draft.getStartDate());
         assertEquals("準備中", draft.getStatus());
         assertEquals(original.getId(), draft.getRenewedFromContractId());
+        assertEquals("システム開発", draft.getJobDescription());
+        assertEquals("顧客先（東京）", draft.getWorkLocation());
+        assertEquals("銀行振込", draft.getPaymentMethod());
+        assertEquals(null, draft.getContractDate());
+        assertEquals(null, draft.getInspectionDueDate());
+        assertEquals(null, draft.getPaymentDueDate());
     }
 
     @Test

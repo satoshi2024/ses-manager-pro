@@ -430,6 +430,45 @@
 
             <!-- findings -->
             <div class="col-lg-5">
+                <!-- #723: BP発注コンプライアンス必須明示事項（契約本体の項目） -->
+                <div class="card bg-card border-dark shadow-sm mb-4 d-none" id="cd-bp-compliance-card">
+                    <div class="card-header border-dark bg-transparent d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+                        <h6 class="mb-0 text-white fw-bold"><i class="bi bi-clipboard2-check me-2 text-accent-green"></i><th:block th:text="#{contract.bpCompliance.section}">発注コンプライアンス必須明示事項（BP所属要員）</th:block></h6>
+                        <button type="button" class="btn btn-sm btn-primary py-1 px-3 text-nowrap" id="cd-bp-save-btn"
+                                onclick="ContractCompliance.saveBpCompliance()" disabled>
+                            <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.save}">保存</th:block>
+                        </button>
+                    </div>
+                    <div class="card-body p-4">
+                        <p class="text-muted small" th:text="#{contract.bpCompliance.note}">BP所属の要員は、稼働開始までに次の項目が必須です。</p>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="cd-bp-contractDate" th:text="#{contract.contractDate}">委託日</label>
+                                <input type="date" id="cd-bp-contractDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="cd-bp-inspectionDueDate" th:text="#{contract.inspectionDueDate}">検査完了期日</label>
+                                <input type="date" id="cd-bp-inspectionDueDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="cd-bp-jobDescription" th:text="#{contract.jobDescription}">役務内容</label>
+                                <textarea id="cd-bp-jobDescription" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="2000"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small" for="cd-bp-workLocation" th:text="#{contract.workLocation}">提供場所</label>
+                                <input type="text" id="cd-bp-workLocation" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="255">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="cd-bp-paymentMethod" th:text="#{contract.paymentMethod}">支払方法</label>
+                                <input type="text" id="cd-bp-paymentMethod" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" for="cd-bp-paymentDueDate" th:text="#{contract.paymentDueDate}">具体的支払期日</label>
+                                <input type="date" id="cd-bp-paymentDueDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 <div class="card bg-card border-dark shadow-sm">
                     <div class="card-header border-dark bg-transparent py-3">
                         <h6 class="mb-0 text-white fw-bold"><i class="bi bi-exclamation-triangle me-2 text-warning"></i><th:block th:text="#{cpp.findings}">コンプライアンス指摘</th:block></h6>

@@ -403,6 +403,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
 
         validateReferencesForTenant(contract, tenantId);
         validate(contract, old);
+        // #723: 稼動中の編集は、必須明示事項に関わる項目の変更で新たに生じる
+        // 発注コンプライアンス ERROR だけを止める。備考など無関係な項目の変更や、
+        // 既存の不足を少しずつ埋める編集は止めない（不足の全件拒否は稼働開始側で行う）。
+        assertNoNewBpComplianceErrorsOnActiveEdit(old, contract);
         int updated;
         try {
             updated = this.baseMapper.updateByIdForTenant(contract, tenantId, old.getVersion());
@@ -424,28 +428,6 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             engineerStatusService.releaseIfIdle(oldEngineerId);
         }
         if ("稼動中".equals(newStatus)) {
-            // エンジニアの所属BP会社を解決 (BP案件・発注の場合のみコンプライアンス評価を実行)
-            Long bpCompanyId = null;
-            if (newEngineerId != null && engineerBpAffiliationService != null) {
-                com.ses.entity.EngineerBpAffiliation affiliation =
-                        engineerBpAffiliationService.getActiveAffiliationAsOf(newEngineerId, LocalDate.now());
-                if (affiliation != null) {
-                    bpCompanyId = affiliation.getBpCompanyId();
-                }
-            }
-            // 発注コンプライアンス必須明示項目等の判定 (ERRORがあれば確定拒否)
-            if (bpComplianceService != null && bpCompanyId != null) {
-                List<com.ses.dto.compliance.ProcurementComplianceFinding> findings =
-                        bpComplianceService.evaluateContractCompliance(bpCompanyId, contract, null);
-                boolean hasError = findings.stream().anyMatch(f -> "ERROR".equalsIgnoreCase(f.getSeverity()));
-                if (hasError) {
-                    String errorMsg = findings.stream()
-                            .filter(f -> "ERROR".equalsIgnoreCase(f.getSeverity()))
-                            .map(com.ses.dto.compliance.ProcurementComplianceFinding::getMessage)
-                            .reduce((a, b) -> a + "; " + b).orElse("必須明示事項が不足しています");
-                    throw new BusinessException(400, "発注コンプライアンス不合格のため確定できません: " + errorMsg);
-                }
-            }
             if (newEngineerId != null) {
                 engineerStatusService.onContractActive(newEngineerId);
             }
@@ -484,12 +466,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (incoming.getCustomerId() == null) incoming.setCustomerId(old.getCustomerId());
         if (incoming.getContractType() == null) incoming.setContractType(old.getContractType());
         if (incoming.getStartDate() == null) incoming.setStartDate(old.getStartDate());
-        if (incoming.getContractDate() == null) incoming.setContractDate(old.getContractDate());
-        if (incoming.getJobDescription() == null) incoming.setJobDescription(old.getJobDescription());
-        if (incoming.getWorkLocation() == null) incoming.setWorkLocation(old.getWorkLocation());
-        if (incoming.getInspectionDueDate() == null) incoming.setInspectionDueDate(old.getInspectionDueDate());
-        if (incoming.getPaymentDueDate() == null) incoming.setPaymentDueDate(old.getPaymentDueDate());
-        if (incoming.getPaymentMethod() == null) incoming.setPaymentMethod(old.getPaymentMethod());
+        // 発注コンプライアンス必須明示事項の6項目は明示クリアを許可するため
+        // restoreAbsentAlwaysFields 側で未出現キーだけ旧値補完する（#723）。
         if (incoming.getSellingPrice() == null) incoming.setSellingPrice(old.getSellingPrice());
         if (incoming.getCostPrice() == null) incoming.setCostPrice(old.getCostPrice());
         if (incoming.getCostCenterId() == null) incoming.setCostCenterId(old.getCostCenterId());
@@ -535,6 +513,123 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (!present.contains("renewalDecision")) {
             incoming.setRenewalDecision(old.getRenewalDecision());
         }
+        // #723: 必須明示事項。画面が明示 null を送ればクリアでき、キー未出現なら旧値を保つ。
+        if (!present.contains("contractDate")) {
+            incoming.setContractDate(old.getContractDate());
+        }
+        if (!present.contains("jobDescription")) {
+            incoming.setJobDescription(old.getJobDescription());
+        }
+        if (!present.contains("workLocation")) {
+            incoming.setWorkLocation(old.getWorkLocation());
+        }
+        if (!present.contains("inspectionDueDate")) {
+            incoming.setInspectionDueDate(old.getInspectionDueDate());
+        }
+        if (!present.contains("paymentDueDate")) {
+            incoming.setPaymentDueDate(old.getPaymentDueDate());
+        }
+        if (!present.contains("paymentMethod")) {
+            incoming.setPaymentMethod(old.getPaymentMethod());
+        }
+    }
+
+    /**
+     * BP所属のある要員の契約について、発注コンプライアンスの ERROR だけを返す。
+     * BP所属が無い（正社員など）場合は空で、検査自体を実行しない（#723）。
+     */
+    private List<com.ses.dto.compliance.ProcurementComplianceFinding> bpComplianceErrors(Contract contract) {
+        if (bpComplianceService == null || engineerBpAffiliationService == null
+                || contract == null || contract.getEngineerId() == null) {
+            return List.of();
+        }
+        // 所属の判定日は現在と契約開始日の遅い方。開始日が未来で所属もその頃から
+        // 有効になる契約を、現在所属が無いという理由で素通りさせない。
+        LocalDate today = LocalDate.now();
+        LocalDate asOf = contract.getStartDate() != null && contract.getStartDate().isAfter(today)
+                ? contract.getStartDate() : today;
+        com.ses.entity.EngineerBpAffiliation affiliation =
+                engineerBpAffiliationService.getActiveAffiliationAsOf(contract.getEngineerId(), asOf);
+        if (affiliation == null || affiliation.getBpCompanyId() == null) {
+            return List.of();
+        }
+        List<com.ses.dto.compliance.ProcurementComplianceFinding> findings =
+                bpComplianceService.evaluateContractCompliance(affiliation.getBpCompanyId(), contract, null);
+        if (findings == null) {
+            return List.of();
+        }
+        return findings.stream()
+                .filter(f -> "ERROR".equalsIgnoreCase(f.getSeverity()))
+                .toList();
+    }
+
+    /**
+     * 拒否文言は messages のキーで返し、不足項目は finding code の列で渡す。
+     * 表示側（SafeErrorPolicy）が code を利用者の言語の項目名へ解決するため、
+     * ここに日本語の finding message を埋め込まない（#723）。
+     */
+    private BusinessException bpComplianceException(
+            String messageKey, List<com.ses.dto.compliance.ProcurementComplianceFinding> errors) {
+        String codes = errors.stream()
+                .map(com.ses.dto.compliance.ProcurementComplianceFinding::getCode)
+                .filter(Objects::nonNull)
+                .distinct()
+                .collect(java.util.stream.Collectors.joining(","));
+        return BusinessException.of(400, messageKey, codes);
+    }
+
+    /** 稼働開始（申請時・適用時共通）の発注コンプライアンス検査。ERROR があれば止める。 */
+    private void assertBpComplianceForActivation(Contract contract) {
+        List<com.ses.dto.compliance.ProcurementComplianceFinding> errors = bpComplianceErrors(contract);
+        if (!errors.isEmpty()) {
+            throw bpComplianceException("error.contract.bpComplianceFailed", errors);
+        }
+    }
+
+    /**
+     * 稼動中契約の編集（#723）。必須明示事項に関わる項目が変わった場合だけ、
+     * 変更前には無かった ERROR が新たに生じる編集を止める。無関係な項目の変更、
+     * 既存不足の解消・部分的な補完は通す。要員をBP所属の要員へ替える編集は
+     * 変更前の ERROR が空のため、不足があればここで止まる。
+     */
+    private void assertNoNewBpComplianceErrorsOnActiveEdit(Contract old, Contract contract) {
+        if (!"稼動中".equals(old.getStatus()) || !bpComplianceRelevantChanged(old, contract)) {
+            return;
+        }
+        List<com.ses.dto.compliance.ProcurementComplianceFinding> newErrors = bpComplianceErrors(contract);
+        if (newErrors.isEmpty()) {
+            return;
+        }
+        Set<String> oldCodes = bpComplianceErrors(old).stream()
+                .map(com.ses.dto.compliance.ProcurementComplianceFinding::getCode)
+                .collect(java.util.stream.Collectors.toSet());
+        List<com.ses.dto.compliance.ProcurementComplianceFinding> introduced = newErrors.stream()
+                .filter(f -> !oldCodes.contains(f.getCode()))
+                .toList();
+        if (!introduced.isEmpty()) {
+            throw bpComplianceException("error.contract.bpComplianceEditFailed", introduced);
+        }
+    }
+
+    /** 発注コンプライアンス判定の入力になる契約項目（BpComplianceServiceImpl の参照項目）。 */
+    private boolean bpComplianceRelevantChanged(Contract old, Contract contract) {
+        return !Objects.equals(old.getEngineerId(), contract.getEngineerId())
+                || !Objects.equals(old.getContractDate(), contract.getContractDate())
+                || !Objects.equals(old.getJobDescription(), contract.getJobDescription())
+                || !Objects.equals(old.getWorkLocation(), contract.getWorkLocation())
+                || !Objects.equals(old.getInspectionDueDate(), contract.getInspectionDueDate())
+                || !Objects.equals(old.getPaymentDueDate(), contract.getPaymentDueDate())
+                || !Objects.equals(old.getPaymentMethod(), contract.getPaymentMethod())
+                || !Objects.equals(old.getStartDate(), contract.getStartDate())
+                || !Objects.equals(old.getEndDate(), contract.getEndDate())
+                || !sameAmount(old.getCostPrice(), contract.getCostPrice());
+    }
+
+    private boolean sameAmount(BigDecimal a, BigDecimal b) {
+        if (a == null || b == null) {
+            return a == b;
+        }
+        return a.compareTo(b) == 0;
     }
 
     /**
@@ -603,12 +698,20 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         LocalDate originalEndDate = contract.getEndDate();
         // 解約遷移では解約日(実質終了日)で end_date を上書きする。
         // 解約日以降の月は集計対象から自然に外れる(R2/R3)。
+        // 終了遷移も同じく end_date を実終了日に寄せる（#768）。終了日より前に
+        // 「終了」にした契約が将来の end_date を残すと、稼働判定・Bench・売上見込みの
+        // どれもが終了後の月を数え続ける。判定側で終端状態だけを除外すると
+        // end_date を読む他の集計と口径が割れるため、解約と同じく源頭で揃える。
+        // 明示された日付（cancelDate）があればそれを実終了日とし、無ければ
+        // 承認日（業務日）と元の終了日の早い方にする。ただし業務日と元の
+        // 終了日が同月の間は元の終了日を残す（月末前に事務処理しただけで
+        // end_date が前倒しされ、残りの日の日次入力が期間外で拒否されるのを
+        // 防ぐ。画面は実終了日を明示入力させるが、未指定経路への防御）。
+        // 満了後に「終了」へ変える通常の流れでは元の終了日がそのまま残る。
         if (StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
             contract.setEndDate(cancelDate);
-        } else if (StatusConstants.CONTRACT_ENDED.equals(newStatus) || "終了".equals(newStatus)) {
-            if (contract.getEndDate() == null) {
-                contract.setEndDate(cancelDate != null ? cancelDate : requireBusinessDate());
-            }
+        } else if (StatusConstants.CONTRACT_ENDED.equals(newStatus)) {
+            contract.setEndDate(effectiveEndDate(contract, cancelDate));
         }
         contract.setStatus(newStatus);
         int updated = this.baseMapper.updateStatusForTenant(contractId, tenantId, versionOf(contract),
@@ -652,6 +755,33 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw BusinessException.of(409, "error.contract.statusTransitionInvalid",
                     contract.getStatus(), newStatus);
         }
+        if ("稼動中".equals(newStatus)) {
+            // #723: BP所属のある要員は必須明示事項が揃うまで稼働開始できない。
+            // 申請時（validateBeforeRequest）と承認適用時（changeStatus）の両方が
+            // この検査を通るため、承認待ちの間に項目が欠けても適用で止まる。
+            assertBpComplianceForActivation(contract);
+            return;
+        }
+        if (StatusConstants.CONTRACT_ENDED.equals(newStatus)) {
+            // 終了も end_date を実終了日へ短縮し得るため、解約と同じ検査を通す（#768）。
+            // 日付未指定の実終了日は申請時と承認時で業務日が変わり得るため、両方で
+            // その時点の実終了日で検査する（承認までの間に確定した実績は承認側で止まる）。
+            LocalDate effectiveEnd = effectiveEndDate(contract, cancelDate);
+            if (contract.getStartDate() != null && effectiveEnd.isBefore(contract.getStartDate())) {
+                throw BusinessException.of("error.contract.endEffectiveDateInvalid");
+            }
+            if (contract.getEndDate() != null && effectiveEnd.isAfter(contract.getEndDate())) {
+                throw BusinessException.of("error.contract.endEffectiveDateAfterEnd");
+            }
+            // 短縮（または終了日の新規設定）で新たに期間外になる月だけを止める。
+            // 満了どおりの終了（実終了日＝元の終了日）は既存の期間外実績を
+            // 新たに作らないため、従来どおり通す。
+            if (contract.getEndDate() == null || effectiveEnd.isBefore(contract.getEndDate())) {
+                assertNoSettledMonthsAfter(contract, effectiveEnd, tenantId,
+                        "error.contract.endHasSettledMonths");
+            }
+            return;
+        }
         if (!StatusConstants.CONTRACT_CANCELLED.equals(newStatus)) {
             return;
         }
@@ -666,14 +796,45 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (contract.getEndDate() != null && cancelDate.isAfter(contract.getEndDate())) {
             throw BusinessException.of("error.contract.cancelDateAfterEnd");
         }
-        // 解約日より後の月に確定・検収・請求済みの実績が残る解約は通さない（#630）。
-        // 通すと請求書だけが残り、契約期間外の請求を後から説明できなくなる。
-        // 解約日を含む月は解約日までの稼動があり得るため対象にしない。
+        assertNoSettledMonthsAfter(contract, cancelDate, tenantId,
+                "error.contract.cancelHasSettledMonths");
+    }
+
+    /**
+     * 「終了」遷移で {@code end_date} に書く実終了日（#768）。
+     * 明示された日付があればそれを尊重し、無ければ業務日と元の終了日の
+     * 早い方（終了日が無い契約は業務日）にする。ただし未指定で業務日と
+     * 元の終了日が同月の場合は元の終了日を残す。同月内の前倒し短縮は
+     * 集計月を変えない一方、その月の残りの日の日次実績入力を期間外にして
+     * しまうため（実終了日が月内の日なら画面で明示指定してもらう）。
+     */
+    private LocalDate effectiveEndDate(Contract contract, LocalDate cancelDate) {
+        if (cancelDate != null) {
+            return cancelDate;
+        }
+        LocalDate today = requireBusinessDate();
+        LocalDate endDate = contract.getEndDate();
+        if (endDate == null) {
+            return today;
+        }
+        if (today.isBefore(endDate)
+                && java.time.YearMonth.from(today).equals(java.time.YearMonth.from(endDate))) {
+            return endDate;
+        }
+        return today.isBefore(endDate) ? today : endDate;
+    }
+
+    /**
+     * 実終了日より後の月に確定・検収・請求済みの実績が残る短縮は通さない（#630）。
+     * 通すと請求書だけが残り、契約期間外の請求を後から説明できなくなる。
+     * 実終了日を含む月はその日までの稼動があり得るため対象にしない。
+     */
+    private void assertNoSettledMonthsAfter(Contract contract, LocalDate effectiveEnd,
+                                            String tenantId, String errorKey) {
         List<String> settledMonths = workRecordMapper.selectSettledMonthsAfterForTenant(
-                contract.getId(), java.time.YearMonth.from(cancelDate).toString(), tenantId);
+                contract.getId(), java.time.YearMonth.from(effectiveEnd).toString(), tenantId);
         if (settledMonths != null && !settledMonths.isEmpty()) {
-            throw BusinessException.of("error.contract.cancelHasSettledMonths",
-                    String.join(", ", settledMonths));
+            throw BusinessException.of(errorKey, String.join(", ", settledMonths));
         }
     }
 
@@ -798,6 +959,14 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (projectId == null) {
             throw BusinessException.of(400, "error.order.projectRequired");
         }
+        // #762: 見積受注時に作った未結付の契約ドラフトがあれば、新規作成せず注文明細へ
+        // 結び付けて再利用する（同じ見積の「準備中」が2件並ぶ重複を防ぐ）。
+        if (order.getQuotationId() != null) {
+            Contract reused = reuseUnlinkedQuotationContract(line, order, projectId, customerId, tenantId);
+            if (reused != null) {
+                return reused;
+            }
+        }
         DraftSource src = new DraftSource(
                 line.getEngineerId(),
                 projectId,
@@ -814,6 +983,126 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 order.getStartDate(),
                 order.getEndDate());
         return buildAndSaveDraft(src);
+    }
+
+    /**
+     * #762: 同じ見積由来で注文明細へ未結付の契約があれば、この明細の契約として再利用する。
+     *
+     * <p>再利用の条件と条件差異の扱い:
+     * <ul>
+     *   <li>候補は {@code quotation_id} が同じで {@code order_line_id} が未設定の契約。
+     *       要員・案件・顧客がこの明細と違う契約はこの明細のドラフトではないため触らず、
+     *       通常どおり新規作成する（複数明細の注文で他明細分のドラフトを奪わない）。</li>
+     *   <li>「準備中」は再利用し、注文を正として売単価・精算幅・期間を注文明細／注文へ同期する。
+     *       原価・契約形態・担当営業・備考などドラフト側で編集した項目は保持する。
+     *       ただし単価改定履歴がある契約の売単価は改定経由に一本化されているため、
+     *       注文単価と違う場合は上書きせず理由を示して拒否する。</li>
+     *   <li>「稼動中」は、売単価・精算幅・期間が注文条件と一致する場合だけ結び付けのみ行い、
+     *       条件は書き換えない。一致しない稼動中・終了・解約の契約は、同じ要員・案件の契約を
+     *       もう1件作ると重複稼働の恐れがあるため、新規作成もせず契約番号と状態を示して拒否する。
+     *       利用者はその契約の条件を注文に合わせるか、解約・削除してから再実行する。</li>
+     * </ul>
+     * 候補が無ければ {@code null} を返し、呼出元が通常のドラフト生成へ進む。
+     */
+    private Contract reuseUnlinkedQuotationContract(com.ses.entity.SalesOrderLine line,
+                                                    com.ses.entity.SalesOrder order,
+                                                    Long projectId, Long customerId, String tenantId) {
+        List<Contract> candidates = this.baseMapper.selectUnlinkedByQuotationForUpdateForTenant(
+                order.getQuotationId(), tenantId);
+        List<Contract> matching = candidates.stream()
+                .filter(c -> Objects.equals(c.getEngineerId(), line.getEngineerId())
+                        && Objects.equals(c.getProjectId(), projectId)
+                        && Objects.equals(c.getCustomerId(), customerId))
+                .toList();
+        if (matching.isEmpty()) {
+            return null;
+        }
+        for (Contract candidate : matching) {
+            boolean preparing = StatusConstants.CONTRACT_PREPARING.equals(candidate.getStatus());
+            boolean activeWithSameConditions = StatusConstants.CONTRACT_ACTIVE.equals(candidate.getStatus())
+                    && orderConditionsMatch(candidate, line, order);
+            if (preparing || activeWithSameConditions) {
+                return linkQuotationContractToOrderLine(candidate, line, order, tenantId, preparing);
+            }
+        }
+        Contract first = matching.get(0);
+        throw BusinessException.of(409, "error.contract.quotationDraftNotReusable",
+                first.getContractNo() == null ? String.valueOf(first.getId()) : first.getContractNo(),
+                first.getStatus() == null ? "" : first.getStatus());
+    }
+
+    /** 稼動中契約を書き換えずに結び付けてよいか（注文側で未設定の条件は比較しない）。 */
+    private boolean orderConditionsMatch(Contract contract, com.ses.entity.SalesOrderLine line,
+                                         com.ses.entity.SalesOrder order) {
+        return (line.getUnitPrice() == null || sameAmount(contract.getSellingPrice(), line.getUnitPrice()))
+                && (line.getSettlementMin() == null || sameAmount(contract.getSettlementHoursMin(), line.getSettlementMin()))
+                && (line.getSettlementMax() == null || sameAmount(contract.getSettlementHoursMax(), line.getSettlementMax()))
+                && (order.getStartDate() == null || Objects.equals(contract.getStartDate(), order.getStartDate()))
+                && (order.getEndDate() == null || Objects.equals(contract.getEndDate(), order.getEndDate()));
+    }
+
+    /**
+     * 既存契約を注文明細へ結び付ける。{@code syncOrderConditions} のとき（準備中）は
+     * 売単価・精算幅・期間を注文条件へ同期し、それ以外の編集済み項目は保持する。
+     */
+    private Contract linkQuotationContractToOrderLine(Contract candidate,
+                                                      com.ses.entity.SalesOrderLine line,
+                                                      com.ses.entity.SalesOrder order,
+                                                      String tenantId, boolean syncOrderConditions) {
+        Integer expectedVersion = candidate.getVersion();
+        if (syncOrderConditions) {
+            if (line.getUnitPrice() != null && !sameAmount(candidate.getSellingPrice(), line.getUnitPrice())
+                    && !priceHistoryMapper.selectByContractIdForTenant(candidate.getId(), tenantId).isEmpty()) {
+                throw BusinessException.of(409, "error.contract.quotationDraftPriceHistory",
+                        candidate.getContractNo() == null ? String.valueOf(candidate.getId()) : candidate.getContractNo());
+            }
+            if (line.getUnitPrice() != null) {
+                candidate.setSellingPrice(line.getUnitPrice());
+            }
+            if (line.getSettlementMin() != null) {
+                candidate.setSettlementHoursMin(line.getSettlementMin());
+            }
+            if (line.getSettlementMax() != null) {
+                candidate.setSettlementHoursMax(line.getSettlementMax());
+            }
+            if (order.getStartDate() != null) {
+                candidate.setStartDate(order.getStartDate());
+            }
+            if (order.getEndDate() != null) {
+                candidate.setEndDate(order.getEndDate());
+            } else if (candidate.getEndDate() != null && candidate.getStartDate() != null
+                    && candidate.getEndDate().isBefore(candidate.getStartDate())) {
+                // 注文に終了日が無く、開始日だけ後ろへずれて期間が逆転する場合は終了日を未設定へ戻す。
+                candidate.setEndDate(null);
+            }
+        }
+        candidate.setOrderLineId(line.getId());
+        String linkNote = "注文#" + order.getOrderNo() + "明細" + line.getLineNo() + "の契約化により紐付け";
+        if (candidate.getRemarks() == null || candidate.getRemarks().isBlank()) {
+            candidate.setRemarks(linkNote);
+        } else if (!candidate.getRemarks().contains(linkNote)) {
+            candidate.setRemarks(candidate.getRemarks() + "\n" + linkNote);
+        }
+        validateReferencesForTenant(candidate, tenantId);
+        validate(candidate, candidate);
+        int updated;
+        try {
+            updated = this.baseMapper.updateByIdForTenant(candidate, tenantId, expectedVersion);
+        } catch (DuplicateKeyException e) {
+            // 同じ明細を並行して契約化した勝者がいれば、その契約を返す（新規作成経路と同じ冪等化）。
+            Contract winner = this.baseMapper.selectByOrderLineForUpdateForTenant(line.getId(), tenantId);
+            if (winner != null) {
+                return winner;
+            }
+            throw e;
+        }
+        if (updated != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        candidate.setVersion(versionOf(candidate) + 1);
+        staffingSync.syncActual(candidate.getId());
+        checkComplianceAndRecord(candidate, "PUT");
+        return candidate;
     }
 
     /**

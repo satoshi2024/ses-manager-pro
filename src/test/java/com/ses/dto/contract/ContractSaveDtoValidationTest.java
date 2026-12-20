@@ -166,6 +166,47 @@ class ContractSaveDtoValidationTest {
     }
 
     @Test
+    void 発注コンプライアンス必須明示事項は保存でき明示nullでクリア対象になる() {
+        // #723: 画面（登録・編集モーダル／詳細）から6項目を送れること。
+        // キー出現を記録するため、空欄（明示 null）はクリアとして扱われる。
+        ContractSaveDto dto = valid();
+        dto.setContractDate(LocalDate.of(2027, 1, 20));
+        dto.setJobDescription("システム開発");
+        dto.setWorkLocation("顧客先（東京）");
+        dto.setInspectionDueDate(LocalDate.of(2027, 4, 10));
+        dto.setPaymentMethod("銀行振込");
+        dto.setPaymentDueDate(LocalDate.of(2027, 5, 31));
+        assertThat(messages(dto)).isEmpty();
+        assertThat(dto.getPresentAlwaysFields()).contains(
+                "contractDate", "jobDescription", "workLocation",
+                "inspectionDueDate", "paymentMethod", "paymentDueDate");
+
+        ContractSaveDto cleared = valid();
+        cleared.setPaymentDueDate(null);
+        assertThat(cleared.getPresentAlwaysFields()).contains("paymentDueDate");
+        assertThat(valid().getPresentAlwaysFields()).doesNotContain("paymentDueDate");
+    }
+
+    @Test
+    void 発注コンプライアンス項目の文字数超過は項目別keyになる() {
+        ContractSaveDto dto = valid();
+        dto.setJobDescription("あ".repeat(2001));
+        assertThat(messages(dto)).containsExactly("error.contract.validation.jobDescriptionTooLong");
+
+        dto = valid();
+        dto.setWorkLocation("あ".repeat(256));
+        assertThat(messages(dto)).containsExactly("error.contract.validation.workLocationTooLong");
+
+        dto = valid();
+        dto.setPaymentMethod("あ".repeat(101));
+        assertThat(messages(dto)).containsExactly("error.contract.validation.paymentMethodTooLong");
+
+        assertBundled(Set.of("error.contract.validation.jobDescriptionTooLong",
+                "error.contract.validation.workLocationTooLong",
+                "error.contract.validation.paymentMethodTooLong"));
+    }
+
+    @Test
     void インセンティブ率の桁超過は項目別keyになる() {
         ContractSaveDto dto = valid();
         dto.setCommissionRate(new BigDecimal("12.345"));

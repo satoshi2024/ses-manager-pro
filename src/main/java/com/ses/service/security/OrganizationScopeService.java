@@ -80,6 +80,40 @@ public interface OrganizationScopeService {
         return Set.of();
     }
 
+    /**
+     * {@link #isAllowedUser(Long, LocalDate)} の明示actor版。代理承認では操作者ではなく
+     * 委任元（slot所有者）の組織範囲で判定するため、SecurityContextの現在ユーザーに
+     * 依存しない版が必要になる（#743 review）。既定実装は直属判定だけに倒す
+     * （組織所属側は実装が上書きする。未上書きではfail-closed）。
+     */
+    default boolean isAllowedUserFor(Long userId, String role, Long targetUserId, LocalDate asOf) {
+        return hasFullAccessFor(role)
+                || (targetUserId != null
+                        && allowedDirectUserIdsFor(userId, role, asOf).contains(targetUserId));
+    }
+
+    /** {@link #allowedOrganizationIdsFor} の一括版。候補者ごとの照会（N+1）を避ける。 */
+    default java.util.Map<Long, Set<Long>> allowedOrganizationIdsForUsers(
+            Collection<Long> userIds, String role, LocalDate asOf) {
+        java.util.Map<Long, Set<Long>> result = new java.util.LinkedHashMap<>();
+        if (userIds != null) {
+            userIds.stream().filter(java.util.Objects::nonNull).distinct()
+                    .forEach(id -> result.put(id, allowedOrganizationIdsFor(id, role, asOf)));
+        }
+        return result;
+    }
+
+    /** {@link #allowedDirectUserIdsFor} の一括版。候補者ごとの照会（N+1）を避ける。 */
+    default java.util.Map<Long, Set<Long>> allowedDirectUserIdsForUsers(
+            Collection<Long> userIds, String role, LocalDate asOf) {
+        java.util.Map<Long, Set<Long>> result = new java.util.LinkedHashMap<>();
+        if (userIds != null) {
+            userIds.stream().filter(java.util.Objects::nonNull).distinct()
+                    .forEach(id -> result.put(id, allowedDirectUserIdsFor(id, role, asOf)));
+        }
+        return result;
+    }
+
     /** {@link #allowedEngineerIds(LocalDate)} の明示actor版。tenantはactorのDB上のtenantを渡す。 */
     default Set<Long> allowedEngineerIdsFor(String tenantId, Long userId, String role, LocalDate asOf) {
         return Set.of();

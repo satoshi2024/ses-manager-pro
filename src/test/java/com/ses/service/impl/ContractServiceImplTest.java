@@ -938,16 +938,129 @@ class ContractServiceImplTest {
     }
 
     @Test
-    void changeStatus_endDoesNotChangeEndDate() {
+    void changeStatus_終了で明示した実終了日へend_dateを寄せる() {
+        // #768: 終了日より前に終えた契約が将来の end_date を残すと、終了後の月が
+        // 稼働に数えられる。明示日があればそれを実終了日として書く。
         Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
         when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
-        when(contractMapper.updateById(any(Contract.class))).thenReturn(1);
 
-        // 終了遷移では cancelDate を渡しても end_date は不変(自然満了)
         contractService.changeStatus(1L, "終了", LocalDate.of(2026, 7, 15));
 
-        assertEquals(LocalDate.of(2026, 12, 31), c.getEndDate());
+        assertEquals(LocalDate.of(2026, 7, 15), c.getEndDate());
         assertEquals("終了", c.getStatus());
+        verify(contractMapper).updateStatusForTenant(1L, "tenant-a", 0, "終了",
+                LocalDate.of(2026, 7, 15));
+    }
+
+    @Test
+    void changeStatus_終了日より前の終了は承認日へend_dateを寄せる() {
+        // #768 の再現形: 終了日が将来の契約を日付未指定で「終了」にすると、
+        // end_date は承認日（業務日）になり、翌月以降は稼働に数えない。
+        LocalDate today = LocalDate.now();
+        Contract c = activeContract(1L, today.minusMonths(6), today.plusMonths(2));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "終了", null);
+
+        assertTrue(c.getEndDate().equals(today) || c.getEndDate().equals(LocalDate.now()),
+                "end_date は承認日であること: " + c.getEndDate());
+        assertEquals("終了", c.getStatus());
+    }
+
+    @Test
+    void changeStatus_同月内の終了は日付未指定なら元の終了日を残す() {
+        // #768 review: 月末前に事務処理しただけで end_date が業務日へ前倒し
+        // されると、その月の残りの日の日次入力が期間外で拒否される。
+        // 未指定かつ業務日と元の終了日が同月なら元の終了日を残す。
+        LocalDate today = LocalDate.now();
+        LocalDate endDate = java.time.YearMonth.from(today).atEndOfMonth();
+        Contract c = activeContract(1L, endDate.minusMonths(6), endDate);
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "終了", null);
+
+        assertEquals(endDate, c.getEndDate());
+        assertEquals("終了", c.getStatus());
+        // 短縮していないため確定済み月の検査は走らない。
+        verify(workRecordMapper, never()).selectSettledMonthsAfterForTenant(anyLong(), any(), any());
+    }
+
+    @Test
+    void changeStatus_跨月の終了は日付未指定なら業務日へ短縮する() {
+        // #768: 終了月より前の月に終えた契約は、未指定でも業務日へ寄せて
+        // 翌月以降を稼働・売上に数えない（同月防御で跨月まで止めない）。
+        LocalDate today = LocalDate.now();
+        Contract c = activeContract(1L, today.minusMonths(6),
+                today.plusMonths(2).withDayOfMonth(15));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "終了", null);
+
+        assertTrue(c.getEndDate().equals(today) || c.getEndDate().equals(LocalDate.now()),
+                "end_date は業務日であること: " + c.getEndDate());
+        assertEquals("終了", c.getStatus());
+    }
+
+    @Test
+    void changeStatus_同月内でも明示した実終了日は尊重する() {
+        // #768 review: 画面で実終了日を明示した場合は同月内でもその日へ
+        // 短縮する（防御は未指定経路だけに効かせる）。
+        LocalDate endDate = java.time.YearMonth.now().atEndOfMonth();
+        LocalDate explicit = endDate.minusDays(1);
+        Contract c = activeContract(1L, endDate.minusMonths(6), endDate);
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        contractService.changeStatus(1L, "終了", explicit);
+
+        assertEquals(explicit, c.getEndDate());
+        assertEquals("終了", c.getStatus());
+        verify(contractMapper).updateStatusForTenant(1L, "tenant-a", 0, "終了", explicit);
+    }
+
+    @Test
+    void changeStatus_満了後の終了は元の終了日を残す() {
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        // 承認日が終了日より後（満了後の後付け終了）でも終了日は延ばさない。
+        // 実行日が2026-12-31以前の間は明示日で同じ形を作る。
+        contractService.changeStatus(1L, "終了", LocalDate.of(2026, 12, 31));
+
+        assertEquals(LocalDate.of(2026, 12, 31), c.getEndDate());
+        // 短縮していないため確定済み月の検査は走らない。
+        verify(workRecordMapper, never()).selectSettledMonthsAfterForTenant(anyLong(), any(), any());
+    }
+
+    @Test
+    void changeStatus_実終了日より後に確定済みの月があれば終了できない() {
+        // #768: 短縮で請求書だけが契約期間外に残る形は解約（#630）と同じく止める。
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2027, 3, 31));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+        when(workRecordMapper.selectSettledMonthsAfterForTenant(1L, "2027-01", "tenant-a"))
+                .thenReturn(java.util.List.of("2027-02"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.changeStatus(1L, "終了", LocalDate.of(2027, 1, 31)));
+        assertEquals("error.contract.endHasSettledMonths", ex.getMessage());
+        assertEquals("2027-02", ex.getArgs()[0]);
+        verify(contractMapper, never()).updateStatusForTenant(anyLong(), any(), any(), any(), any());
+        assertEquals("稼動中", c.getStatus());
+        assertEquals(LocalDate.of(2027, 3, 31), c.getEndDate());
+    }
+
+    @Test
+    void validateStatusChange_終了の実終了日が期間外なら申請時に弾く() {
+        Contract c = activeContract(1L, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 12, 31));
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(c);
+
+        assertEquals("error.contract.endEffectiveDateInvalid",
+                assertThrows(BusinessException.class,
+                        () -> contractService.validateStatusChange(1L, "終了",
+                                LocalDate.of(2026, 3, 31))).getMessage());
+        assertEquals("error.contract.endEffectiveDateAfterEnd",
+                assertThrows(BusinessException.class,
+                        () -> contractService.validateStatusChange(1L, "終了",
+                                LocalDate.of(2027, 1, 31))).getMessage());
     }
 
     // ===== WS-G: 成約→契約ドラフト自動生成 =====
@@ -1628,29 +1741,183 @@ class ContractServiceImplTest {
         verifyNoInteractions(bpComplianceService);
     }
 
+    // ===== #723 BP発注コンプライアンス: 検査は稼働開始へ、稼働中編集は無関係項目を止めない =====
+
+    private com.ses.entity.EngineerBpAffiliation bpAffiliation(long bpCompanyId) {
+        com.ses.entity.EngineerBpAffiliation affiliation = new com.ses.entity.EngineerBpAffiliation();
+        affiliation.setBpCompanyId(bpCompanyId);
+        return affiliation;
+    }
+
+    private com.ses.dto.compliance.ProcurementComplianceFinding bpError(String code) {
+        return new com.ses.dto.compliance.ProcurementComplianceFinding(
+                code, "ERROR", code + " message", null, null);
+    }
+
     @Test
-    void updateWithBusinessRules_bpContract_rejectsWhenComplianceHasError() {
+    void validateStatusChange_bp所属で必須明示事項が欠けると申請時に止まり不足項目が分かる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenReturn(java.util.List.of(
+                        bpError("MISSING_CONTRACT_DATE"), bpError("MISSING_JOB_DESCRIPTION"),
+                        new com.ses.dto.compliance.ProcurementComplianceFinding(
+                                "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null)));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.validateStatusChange(2L, "稼動中", null));
+        assertEquals("error.contract.bpComplianceFailed", ex.getMessageKey());
+        // 不足項目は finding code で渡り、表示側が言語別の項目名へ解決する
+        assertEquals("MISSING_CONTRACT_DATE,MISSING_JOB_DESCRIPTION", ex.getArgs()[0]);
+    }
+
+    @Test
+    void changeStatus_bp所属で必須明示事項が欠けると適用時にも止まる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenReturn(java.util.List.of(bpError("MISSING_PAYMENT_METHOD")));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.changeStatus(2L, "稼動中", null));
+        assertEquals("error.contract.bpComplianceFailed", ex.getMessageKey());
+        assertEquals("準備中", old.getStatus());
+        verify(engineerStatusService, never()).onContractActive(anyLong());
+    }
+
+    @Test
+    void changeStatus_bp所属でも必須明示事項が揃えば稼働開始できる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        // WARNING（法適用区分未確認）だけでは止めない
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenReturn(java.util.List.of(new com.ses.dto.compliance.ProcurementComplianceFinding(
+                        "UNCHECKED_COMPLIANCE_APPLICABILITY", "WARNING", "warn", null, null)));
+
+        contractService.changeStatus(2L, "稼動中", null);
+
+        verify(engineerStatusService).onContractActive(20L);
+    }
+
+    @Test
+    void updateWithBusinessRules_稼働中のbp契約で備考だけの編集は不足があっても止まらない() {
         Contract old = contractFixture();
         old.setId(2L);
         old.setEngineerId(20L);
         old.setStatus("稼動中");
+        old.setRemarks("旧備考");
         when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
 
         Contract update = contractFixture();
         update.setVersion(0);
         update.setId(2L);
         update.setEngineerId(20L);
-        update.setStatus("稼動中");
+        update.setRemarks("新備考");
 
-        com.ses.entity.EngineerBpAffiliation affiliation = new com.ses.entity.EngineerBpAffiliation();
-        affiliation.setBpCompanyId(500L);
-        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class))).thenReturn(affiliation);
+        contractService.updateWithBusinessRules(update);
 
-        com.ses.dto.compliance.ProcurementComplianceFinding finding = new com.ses.dto.compliance.ProcurementComplianceFinding(
-                "MISSING_CONTRACT_DATE", "ERROR", "委託日未設定", "発注年月日がありません", "/api/contracts/2");
-        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any())).thenReturn(java.util.List.of(finding));
+        // 必須明示事項に関わる項目が変わっていないため検査自体を実行しない
+        verifyNoInteractions(bpComplianceService);
+        verify(contractMapper, times(1)).updateById(update);
+    }
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> contractService.updateWithBusinessRules(update));
-        assertTrue(ex.getMessage().contains("発注コンプライアンス不合格"));
+    @Test
+    void updateWithBusinessRules_稼働中のbp契約で不足を部分的に埋める編集は止まらない() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("稼動中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        // 役務内容が入ればその不足だけが解消し、委託日の不足は残る
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenAnswer(invocation -> {
+                    Contract target = invocation.getArgument(1);
+                    return target.getJobDescription() == null
+                            ? java.util.List.of(bpError("MISSING_CONTRACT_DATE"), bpError("MISSING_JOB_DESCRIPTION"))
+                            : java.util.List.of(bpError("MISSING_CONTRACT_DATE"));
+                });
+
+        Contract update = contractFixture();
+        update.setVersion(0);
+        update.setId(2L);
+        update.setEngineerId(20L);
+        update.setJobDescription("システム開発");
+
+        contractService.updateWithBusinessRules(update);
+
+        verify(contractMapper, times(1)).updateById(update);
+    }
+
+    @Test
+    void updateWithBusinessRules_稼働中のbp契約で必須項目を消す編集は止まる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("稼動中");
+        old.setJobDescription("システム開発");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenAnswer(invocation -> {
+                    Contract target = invocation.getArgument(1);
+                    return target.getJobDescription() == null || target.getJobDescription().isBlank()
+                            ? java.util.List.of(bpError("MISSING_JOB_DESCRIPTION"))
+                            : java.util.List.of();
+                });
+
+        Contract update = contractFixture();
+        update.setVersion(0);
+        update.setId(2L);
+        update.setEngineerId(20L);
+        update.setJobDescription("");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.updateWithBusinessRules(update));
+        assertEquals("error.contract.bpComplianceEditFailed", ex.getMessageKey());
+        assertEquals("MISSING_JOB_DESCRIPTION", ex.getArgs()[0]);
+        verify(contractMapper, never()).updateById(any(Contract.class));
+    }
+
+    @Test
+    void updateWithBusinessRules_稼働中契約の要員を不足のあるbp要員へ替える編集は止まる() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(10L);
+        old.setStatus("稼動中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(10L), any(LocalDate.class)))
+                .thenReturn(null);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class)))
+                .thenReturn(bpAffiliation(500L));
+        when(bpComplianceService.evaluateContractCompliance(eq(500L), any(Contract.class), any()))
+                .thenReturn(java.util.List.of(bpError("MISSING_CONTRACT_DATE")));
+
+        Contract update = contractFixture();
+        update.setVersion(0);
+        update.setId(2L);
+        update.setEngineerId(20L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.updateWithBusinessRules(update));
+        assertEquals("error.contract.bpComplianceEditFailed", ex.getMessageKey());
+        verify(contractMapper, never()).updateById(any(Contract.class));
     }
 }

@@ -3,6 +3,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('searchForm');
     if (form) form.addEventListener('submit', (e) => { e.preventDefault(); load(1); });
     load(1);
+    // 承認詳細からの遷移（#746）: openId の変更申請の詳細モーダルを開く。
+    const openId = new URLSearchParams(window.location.search).get('openId');
+    if (openId && /^\d+$/.test(openId)) {
+        loadDetail(openId);
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('detailModal')).show();
+    }
 });
 
 let crPage = { current: 1, size: 10, total: 0 };

@@ -121,7 +121,7 @@
             if (row.approvalStatus === 'returned' && row.status !== '承認済' && row.status !== '取消済') {
                 actions.push(`<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-action="resubmit" data-id="${esc(row.id)}">${esc(t('leave.resubmit','再提出'))}</button>`);
             }
-            return `<tr><td>${esc(leaveTypeLabel(row.leaveType))}</td><td>${esc(row.startDate)}</td><td>${esc(row.endDate || '')}</td><td>${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td>${esc(formatMinutes(row.requestedMinutes))}</td><td>${esc(row.reason || '')}</td><td>${esc(status)}</td><td class="text-nowrap">${actions.join(' ')}</td></tr>`;
+            return `<tr><td>${esc(leaveTypeLabel(row.leaveType))}</td><td>${esc(row.startDate)}</td><td>${esc(row.endDate || '')}</td><td>${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td>${esc(formatMinutes(row.requestedMinutes))}</td><td>${esc(row.reason || '')}</td><td>${esc(status)}${approvalCommentHtml(row)}</td><td class="text-nowrap">${actions.join(' ')}</td></tr>`;
         }).join('');
     }
 
@@ -130,13 +130,20 @@
         return ['requested', 'in_review', 'returned', 'conflict'].includes(row.cancelApprovalStatus);
     }
 
+    // #734: 却下・差戻しの理由を本人画面で読めるようにする（承認画面は要員が開けない）。
+    function approvalCommentHtml(row) {
+        const comment = row.approvalComment || row.cancelApprovalComment;
+        if (!comment) return '';
+        return `<div class="small text-muted mt-1">${esc(t('leave.approvalComment', '却下・差戻しの理由'))}: ${esc(comment)}</div>`;
+    }
+
     function approvalLabel(row) {
         if (row.status === '承認済' && cancelRequested(row)) return t('leave.status.cancelRequested', '取消申請中');
         if (row.status === '承認済') return t('leave.status.approved', '承認済');
         if (row.status === '取消済') return t('leave.status.cancelled', '取消済');
         if (row.approvalStatus === 'rejected') return t('leave.status.rejected', '却下');
         if (row.approvalStatus === 'withdrawn') return t('leave.status.withdrawn', '取下げ');
-        if (row.status === '差戻し') return t('leave.status.returned', '差戻し');
+        if (row.approvalStatus === 'returned' || row.status === '差戻し') return t('leave.status.returned', '差戻し');
         return t('leave.status.applied', '申請中');
     }
 

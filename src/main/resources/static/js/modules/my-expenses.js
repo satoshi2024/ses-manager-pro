@@ -66,7 +66,7 @@ function renderExpenses(rows) {
             <td>${SES.escapeHtml(categoryLabel(row.category))}</td>
             <td class="text-end">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
             <td>${receiptCell}</td>
-            <td><span class="badge ${expenseStatusBadgeClass(row)}">${SES.escapeHtml(statusText)}</span></td>
+            <td><span class="badge ${expenseStatusBadgeClass(row)}">${SES.escapeHtml(statusText)}</span>${approvalCommentHtml(row)}</td>
             <td class="text-end pe-4">${actionCellHtml(row)}</td>`;
         body.appendChild(tr);
     });
@@ -102,6 +102,12 @@ function displayStatus(row) {
         if (row.approvalStatus === 'withdrawn') return SES.i18n.t('my.expense.status.withdrawn', '取下げ');
     }
     return SES.i18n.t('my.expense.status.' + row.status, row.status);
+}
+
+// #734: 却下・差戻しの理由を一覧でも読めるようにする（承認画面は要員が開けない）。
+function approvalCommentHtml(row) {
+    if (!row.approvalComment) return '';
+    return `<div class="small text-muted mt-1">${SES.escapeHtml(SES.i18n.t('my.expense.approvalComment', '却下・差戻しの理由'))}: ${SES.escapeHtml(row.approvalComment)}</div>`;
 }
 
 function expenseStatusBadgeClass(row) {
@@ -176,6 +182,7 @@ function openDetailModal(id) {
     document.getElementById('detail-expense-amount').textContent = SES.util.formatCurrency(row.amount);
     document.getElementById('detail-expense-status').textContent = displayStatus(row);
     document.getElementById('detail-expense-description').textContent = row.description || '-';
+    document.getElementById('detail-expense-approval-comment').textContent = row.approvalComment || '-';
     document.getElementById('detail-expense-paid-at').textContent = row.paidAt
         ? String(row.paidAt).replace('T', ' ').slice(0, 16) : '-';
     new bootstrap.Modal(document.getElementById('expenseDetailModal')).show();

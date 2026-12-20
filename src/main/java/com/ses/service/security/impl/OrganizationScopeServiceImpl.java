@@ -261,6 +261,85 @@ public class OrganizationScopeServiceImpl implements OrganizationScopeService {
     }
 
     @Override
+    public boolean isAllowedUserFor(Long userId, String role, Long targetUserId, LocalDate asOf) {
+        if (hasFullAccessFor(role)) {
+            return true;
+        }
+        if (userId == null || targetUserId == null) {
+            return false;
+        }
+        LocalDate date = asOf == null ? LocalDate.now() : asOf;
+        if (allowedDirectUserIdsFor(userId, role, date).contains(targetUserId)) {
+            return true;
+        }
+        Set<Long> allowedOrganizationIds = allowedOrganizationIdsFor(userId, role, date);
+        return activeAssignments(targetUserId, date).stream()
+                .map(UserOrganization::getOrganizationId)
+                .filter(Objects::nonNull)
+                .anyMatch(allowedOrganizationIds::contains);
+    }
+
+    @Override
+    public java.util.Map<Long, Set<Long>> allowedOrganizationIdsForUsers(
+            Collection<Long> userIds, String role, LocalDate asOf) {
+        java.util.Map<Long, Set<Long>> result = new java.util.LinkedHashMap<>();
+        List<Long> ids = userIds == null ? List.of() : userIds.stream()
+                .filter(Objects::nonNull).distinct().toList();
+        ids.forEach(id -> result.put(id, new HashSet<>()));
+        LocalDate date = asOf == null ? LocalDate.now() : asOf;
+        if (ids.isEmpty() || hasFullAccessFor(role) || role == null) {
+            return result;
+        }
+        // 所属は1回の照会でまとめて取り、子孫展開は主所属組織ごとに1回だけ行う
+        // （候補者ごとに組織ツリー全体を読み直すN+1の回避。#743 review）。
+        java.util.Map<Long, Set<Long>> descendantsByOrganization = new java.util.HashMap<>();
+        userOrganizationMapper.selectList(new LambdaQueryWrapper<UserOrganization>()
+                        .in(UserOrganization::getUserId, ids)
+                        .le(UserOrganization::getValidFrom, date)
+                        .and(w -> w.isNull(UserOrganization::getValidTo)
+                                .or().ge(UserOrganization::getValidTo, date)))
+                .forEach(assignment -> {
+                    if (assignment.getOrganizationId() == null
+                            || !Integer.valueOf(1).equals(assignment.getPrimaryFlag())
+                            || !result.containsKey(assignment.getUserId())) {
+                        return;
+                    }
+                    result.get(assignment.getUserId()).addAll(descendantsByOrganization
+                            .computeIfAbsent(assignment.getOrganizationId(), organizationId ->
+                                    new HashSet<>(organizationServiceProvider.getObject()
+                                            .descendantIds(organizationId, date))));
+                });
+        result.replaceAll((id, organizations) -> Collections.unmodifiableSet(organizations));
+        return result;
+    }
+
+    @Override
+    public java.util.Map<Long, Set<Long>> allowedDirectUserIdsForUsers(
+            Collection<Long> userIds, String role, LocalDate asOf) {
+        java.util.Map<Long, Set<Long>> result = new java.util.LinkedHashMap<>();
+        List<Long> ids = userIds == null ? List.of() : userIds.stream()
+                .filter(Objects::nonNull).distinct().toList();
+        ids.forEach(id -> result.put(id, new HashSet<>()));
+        if (ids.isEmpty() || !ROLE_MANAGER.equals(role)) {
+            return result;
+        }
+        LocalDate date = asOf == null ? LocalDate.now() : asOf;
+        userOrganizationMapper.selectList(new LambdaQueryWrapper<UserOrganization>()
+                        .in(UserOrganization::getManagerUserId, ids)
+                        .le(UserOrganization::getValidFrom, date)
+                        .and(w -> w.isNull(UserOrganization::getValidTo)
+                                .or().ge(UserOrganization::getValidTo, date)))
+                .forEach(assignment -> {
+                    if (assignment.getUserId() != null
+                            && result.containsKey(assignment.getManagerUserId())) {
+                        result.get(assignment.getManagerUserId()).add(assignment.getUserId());
+                    }
+                });
+        result.replaceAll((id, users) -> Collections.unmodifiableSet(users));
+        return result;
+    }
+
+    @Override
     public Set<Long> allowedEngineerIdsFor(String tenantId, Long userId, String role, LocalDate asOf) {
         if (hasFullAccessFor(role)) {
             return Set.of();

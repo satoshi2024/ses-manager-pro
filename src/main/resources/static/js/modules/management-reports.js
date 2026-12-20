@@ -90,6 +90,7 @@ const REPORT_VALUE_KEYS = {
     kpiSales: 'managementReport.valueKey.kpiSales',
     invoicedSubtotal: 'managementReport.valueKey.invoicedSubtotal',
     difference: 'managementReport.valueKey.difference',
+    scoped: 'managementReport.valueKey.scoped',
     inflow: 'managementReport.valueKey.inflow',
     outflow: 'managementReport.valueKey.outflow',
     net: 'managementReport.valueKey.net',
@@ -485,7 +486,7 @@ function loadReportSchedules() {
                     <td>${SES.escapeHtml(SES.i18n.t('managementReport.scheduleVersionId', schedule.templateVersionId, '版ID {0}'))}</td>
                     <td>${SES.escapeHtml(scheduleCronLabel(schedule.cronExpression))}</td>
                     <td><span class="badge ${enabled ? 'bg-success' : 'bg-secondary'}">${enabled ? SES.i18n.t('managementReport.scheduleEnabled', '有効') : SES.i18n.t('managementReport.scheduleDisabled', '停止中')}</span></td>
-                    <td>${SES.escapeHtml(reportDateTimeLabel(schedule.nextRunAt))}</td>
+                    <td>${enabled ? SES.escapeHtml(reportDateTimeLabel(schedule.nextRunAt)) : '—'}</td>
                     <td>${SES.escapeHtml(schedule.lastRunAt ? reportDateTimeLabel(schedule.lastRunAt) : SES.i18n.t('managementReport.scheduleNotRun', '未実行'))}</td>
                     <td class="small">${failure}</td>
                     <td>${admin

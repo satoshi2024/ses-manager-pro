@@ -52,6 +52,19 @@ class UiReadabilityCssTest {
     }
 
     @Test
+    void ポータルはスマホ幅でheaderとタブが見切れない() throws IOException {
+        // #730: 英語表示・390pxで Sign out が右端へはみ出し、タブ名が途中切れしていた。
+        String css = read("static/portal/css/portal.css");
+        assertThat(rule(css, ".portal-header")).contains("flex-wrap: wrap");
+        assertThat(rule(css, ".portal-header-user")).contains("min-width: 0");
+        assertThat(rule(css, ".portal-header .portal-header-logout"))
+                .contains("flex-shrink: 0").contains("white-space: nowrap");
+        assertThat(rule(css, ".portal-tabs")).contains("overflow-x: auto");
+        assertThat(rule(css, ".portal-tab"))
+                .contains("flex: 1 0 auto").contains("white-space: nowrap");
+    }
+
+    @Test
     void toastは不透明な面でheaderより前面に出る() throws IOException {
         String css = read("static/css/common.css");
         String toast = rule(css, "#toast-container .toast");

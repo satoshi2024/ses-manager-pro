@@ -107,6 +107,17 @@ public class ApprovalTargetLabelResolver {
         return contract != null && contract.getEndDate() == null;
     }
 
+    /**
+     * 現在tenantの契約の終了日。旧い契約差分の読み替えで、終了申請が終了日を
+     * 短縮する場合（#768）に変更前として出す。契約が無い・終了日が無い場合は
+     * {@code null}（区別は {@link #contractEndDateMissing}）。
+     */
+    public java.time.LocalDate contractEndDate(Long contractId, String tenantId) {
+        Contract contract = contractId == null ? null
+                : contractMapper.selectByIdForTenant(contractId, tenantId);
+        return contract == null ? null : contract.getEndDate();
+    }
+
     /** 表示名。解決できない対象は {@code null}。 */
     public String label(ApprovalRequest request, Map<String, Object> payload, String tenantId) {
         if (request == null || request.getTargetType() == null) {

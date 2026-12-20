@@ -61,6 +61,12 @@ public class EngineerAccountLinkServiceImpl implements EngineerAccountLinkServic
         if (engineer == null) {
             throw BusinessException.of("error.engineerAccount.engineerNotFound");
         }
+        // 退社済み要員へは紐付けない（#767）。退社完了で紐付けは履歴へ移っており、
+        // 再び紐付けると退社者のアカウントが有効化されてしまう。復職（resigned_at解除）後にだけ許可する。
+        // 要員行をlockした後の現在値で判定するため、並行する退社完了とも競合しない。
+        if (engineer.getResignedAt() != null) {
+            throw BusinessException.of(409, "error.engineerAccount.engineerResigned");
+        }
         // 重複判定はanchor取得後に行う（紐付けのwriterはすべて同じ要員行のX lockで直列化される）。
         if (linkMapper.selectByUserIdAndTenant(sysUserId, tenantId) != null) {
             throw BusinessException.of("error.engineerAccount.userAlreadyLinked");

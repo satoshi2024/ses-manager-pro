@@ -116,8 +116,8 @@
                 <div class="col-md-2" sec:authorize="hasAnyRole('管理者','HR')">
                     <label for="searchIncludeResigned" class="form-label text-muted small" th:text="#{engineer.resigned.filter}">退社済み</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchIncludeResigned" name="includeResigned">
-                        <option value="" th:text="#{common.all}">すべて</option>
-                        <option value="true" th:text="#{engineer.resigned.filter.include}">退社済みを表示</option>
+                        <option value="" th:text="#{engineer.resigned.filter.exclude}">表示しない</option>
+                        <option value="true" th:text="#{engineer.resigned.filter.include}">すべて（退社済み含む）</option>
                     </select>
                 </div>
                 <div class="col-md-2">

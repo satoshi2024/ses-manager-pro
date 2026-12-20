@@ -138,8 +138,8 @@
     <div class="card bg-card border-dark shadow-sm mb-3">
         <div class="card-header bg-transparent text-light" th:text="#{privacyHold.release.heading}">hold を解除</div>
         <div class="card-body text-light">
-            <p class="small text-secondary mb-2" th:text="#{privacyHold.release.description}">説明</p>
-            <div class="alert alert-secondary small py-2 d-none" id="hold-release-closed" th:text="#{privacyHold.release.notOpen}">未開放</div>
+            <p class="small text-secondary mb-2" th:text="${privacyTwoPersonRuleEnabled} ? #{privacyHold.release.description} : #{privacyHold.release.description.single}">説明</p>
+            <div class="alert alert-secondary small py-2 d-none" id="hold-release-closed" th:text="${privacyTwoPersonRuleEnabled} ? #{privacyHold.release.notOpen} : #{privacyHold.release.notOpen.single}">未開放</div>
             <form id="privacy-hold-release-form" novalidate>
                 <div class="row g-2">
                     <div class="col-12 col-md-6">
@@ -165,7 +165,7 @@
                         <summary class="h6 mt-2" th:text="#{privacyHold.technical.heading}">技術的な詳細（署名の対象）</summary>
                         <p class="small text-secondary mb-1" th:text="#{privacyHold.technical.description}">説明</p>
                         <h3 class="h6 mt-2" th:text="#{privacyHold.release.binding}">署名の対象</h3>
-                        <p class="small text-secondary mb-1" th:text="#{privacyHold.release.bindingHint}">説明</p>
+                        <p class="small text-secondary mb-1" th:text="${privacyTwoPersonRuleEnabled} ? #{privacyHold.release.bindingHint} : #{privacyHold.release.bindingHint.single}">説明</p>
                         <dl class="row small mb-0 text-break" id="hold-release-binding">
                             <dt class="col-12 col-sm-4" th:text="#{privacyHold.release.tenant}">tenant</dt>
                             <dd class="col-12 col-sm-8"><code id="hold-release-binding-tenant"></code></dd>
@@ -191,7 +191,7 @@
                         </dl>
                         <label class="form-label small mt-2" for="hold-release-template" th:text="#{privacyHold.release.template}">署名依頼の JSON</label>
                         <textarea id="hold-release-template" class="form-control bg-dark border-secondary text-light font-monospace small" rows="8" readonly spellcheck="false"></textarea>
-                        <div class="form-text text-secondary" th:text="#{privacyHold.release.templateHint}">説明</div>
+                        <div class="form-text text-secondary" th:text="${privacyTwoPersonRuleEnabled} ? #{privacyHold.release.templateHint} : #{privacyHold.release.templateHint.single}">説明</div>
                         </details>
                     </div>
                     <div class="col-12">
@@ -216,7 +216,7 @@
             <ul class="mb-2 ps-3">
                 <li th:text="#{privacyHold.notes.batchWindow}">batch の窓</li>
                 <li th:text="#{privacyHold.notes.identity}">名寄せ</li>
-                <li th:text="#{privacyHold.notes.noRelease}">解除</li>
+                <li th:text="${privacyTwoPersonRuleEnabled} ? #{privacyHold.notes.noRelease} : #{privacyHold.notes.noRelease.single}">解除</li>
             </ul>
             <ul class="mb-2 ps-3" id="hold-related-list"></ul>
             <h3 class="h6 mt-3" th:text="#{privacyHold.unclassified.heading}">未分類の data element</h3>

@@ -557,7 +557,7 @@ class ReportScheduleClaimFenceMySqlTest {
                 OCT, SEPT)).isZero();
         assertThat(scheduleMapper.markFailure(TENANT, otherId, otherOwner.token(), otherOwner.claimedAt(),
                 claimedAt.plusMinutes(5), SEPT, ERROR_CODE, ERROR_MESSAGE)).isZero();
-        assertThat(scheduleMapper.updateEnabled(TENANT, otherId, 0, 1L)).isZero();
+        assertThat(scheduleMapper.updateEnabled(TENANT, otherId, 0, 1L, claimedAt, null)).isZero();
         assertThat(row(otherId)).isEqualTo(otherClaimed);
 
         assertThat(token(ownId)).as("自tenantの行は他tenantのclaimに影響されない").isNull();

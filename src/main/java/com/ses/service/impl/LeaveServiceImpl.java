@@ -21,6 +21,7 @@ import com.ses.mapper.LeaveLedgerMapper;
 import com.ses.mapper.LeaveRequestMapper;
 import com.ses.service.EngineerAccountLinkService;
 import com.ses.service.LeaveService;
+import com.ses.service.MonthlyClosingService;
 import com.ses.service.NotificationService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.approval.ApprovalEngineService;
@@ -83,6 +84,12 @@ public class LeaveServiceImpl implements LeaveService {
     private final OrganizationShareLock organizationShareLock;
     /** 申請者本人の利用者行（rank 3）を要員行より先に共有lockする（NF01 W3-16b review P3-1）。 */
     private final ActorShareLock actorShareLock;
+    /** 全社の月次締め（t_monthly_closing）の判定（#741）。 */
+    private final MonthlyClosingService monthlyClosingService;
+
+    /** 却下・差戻し理由の取得（#734）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ApprovalActionMapper approvalActionMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -204,6 +211,9 @@ public class LeaveServiceImpl implements LeaveService {
         if (cancelStatus != null && ACTIVE_CANCEL_APPROVAL.contains(cancelStatus)) {
             throw BusinessException.of(409, "error.leave.cancelAlreadyRequested");
         }
+        // 全社の月次締め済み月・勤怠月締め済み月の休暇は取消申請も受け付けない（#741。
+        // 承認されると締め済み月のleave_minutesが変わってしまうため）。
+        assertNoClosedMonth(leave.getEngineerId(), leave);
         approvalEngineService.request(new ApprovalRequestCommand(
                 LeaveApprovalAdapter.CANCEL_REQUEST_TYPE,
                 "LEAVE_REQUEST", leave.getId(), (long) value(leave.getVersion()),
@@ -229,6 +239,8 @@ public class LeaveServiceImpl implements LeaveService {
         if (approval == null || !"returned".equals(approval.getStatus())) {
             throw BusinessException.of(400, "error.leave.notReturned");
         }
+        // 差戻し後に月が締まった場合は再提出も拒否する（#741）。
+        assertNoClosedMonth(leave.getEngineerId(), leave);
         approvalEngineService.resubmit(approval.getId(), SecurityUtils.currentUserId(),
                 Map.of("leaveType", leave.getLeaveType(),
                         "startDate", leave.getStartDate().toString(),
@@ -427,7 +439,17 @@ public class LeaveServiceImpl implements LeaveService {
                 .mapToInt(Integer::intValue).sum();
     }
 
-    /** 休暇期間が締め済み月と重なる場合は拒否する（R1.4 / design §5.1）。 */
+    /**
+     * 休暇期間が締め済み月と重なる場合は拒否する（R1.4 / design §5.1）。
+     * 要員ごとの勤怠月（t_attendance_month）だけでなく、全社の月次締め
+     * （t_monthly_closing）が締め済みの月も拒否する（#741）。全社締めは
+     * 締め行をFOR UPDATEでロックして判定するため、締め確定と直列化される。
+     * tenantは対象要員の行を優先する（申請者にtenant contextが無い経路でも
+     * 判定できる）。要員行のtenantがNULL（legacy行・論理削除で引けない場合）
+     * のときだけ認証tenantへfallbackする（経費側の締め判定と同じ解決順。
+     * #741 review）。要員行のtenantが非空なら認証tenantと不一致でも要員行を
+     * 正とし、跨tenantへは広げない。どちらも無ければfail-closed（403）。
+     */
     private void assertNoClosedMonth(Long engineerId, LeaveRequest leave) {
         List<AttendanceMonth> months = attendanceMonthMapper.selectList(new LambdaQueryWrapper<AttendanceMonth>()
                 .eq(AttendanceMonth::getEngineerId, engineerId)
@@ -438,6 +460,33 @@ public class LeaveServiceImpl implements LeaveService {
                 throw BusinessException.of(400, "error.leave.closedMonth");
             }
         }
+        Engineer engineer = engineerMapper.selectById(engineerId);
+        String tenantId = resolveClosingTenantId(engineer);
+        YearMonth from = YearMonth.from(leave.getStartDate());
+        YearMonth to = YearMonth.from(leave.getEndDate());
+        for (YearMonth month = from; !month.isAfter(to); month = month.plusMonths(1)) {
+            try {
+                monthlyClosingService.assertOpenForUpdate(tenantId, month.toString());
+            } catch (BusinessException e) {
+                if ("error.closing.hardLocked".equals(e.getMessageKey())) {
+                    throw BusinessException.of(400, "error.leave.closedMonth");
+                }
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * 全社締め判定のtenant解決（#741 review）: 要員行のtenant優先、NULL・空・
+     * 要員行なしのときだけ認証tenant（明示context→認証principal）へfallback。
+     * どちらも無ければnullを返し、締め判定側でfail-closed（403）にする。
+     */
+    private String resolveClosingTenantId(Engineer engineer) {
+        String engineerTenantId = engineer == null ? null : engineer.getTenantId();
+        if (engineerTenantId != null && !engineerTenantId.isBlank()) {
+            return engineerTenantId.trim();
+        }
+        return tenantIdOrNull();
     }
 
     /**
@@ -577,6 +626,37 @@ public class LeaveServiceImpl implements LeaveService {
         return latest;
     }
 
+    /** 休暇ごとの最新の取消申請（leave.cancel）の承認申請そのもの（#734の理由表示用）。 */
+    private Map<Long, ApprovalRequest> latestCancelApprovals(List<Long> leaveIds) {
+        if (leaveIds == null || leaveIds.isEmpty()) {
+            return Map.of();
+        }
+        LambdaQueryWrapper<ApprovalRequest> query = new LambdaQueryWrapper<ApprovalRequest>()
+                .eq(ApprovalRequest::getRequestType, LeaveApprovalAdapter.CANCEL_REQUEST_TYPE)
+                .eq(ApprovalRequest::getTargetType, "LEAVE_REQUEST")
+                .in(ApprovalRequest::getTargetId, leaveIds)
+                .orderByAsc(ApprovalRequest::getId);
+        String tenantId = tenantIdOrNull();
+        if (tenantId != null) {
+            query.eq(ApprovalRequest::getTenantId, tenantId);
+        }
+        Map<Long, ApprovalRequest> latest = new java.util.HashMap<>();
+        for (ApprovalRequest approval : approvalRequestMapper.selectList(query)) {
+            latest.put(approval.getTargetId(), approval);
+        }
+        return latest;
+    }
+
+    /** 却下・差戻しの理由（#734）。再申請後に古い理由が残らないよう、その2状態のときだけ出す。 */
+    private Map<Long, String> approvalCommentsOf(java.util.Collection<ApprovalRequest> approvals) {
+        List<Long> ids = approvals.stream()
+                .filter(a -> "rejected".equals(a.getStatus()) || "returned".equals(a.getStatus()))
+                .map(ApprovalRequest::getId)
+                .toList();
+        return com.ses.service.approval.ApprovalActionComments.latestRejectOrReturnComments(
+                approvalActionMapper, tenantIdOrNull(), ids);
+    }
+
     /**
      * 明示tenantまたは認証tenant。どちらも無い呼び出し（tenant文脈を持たない単体・統合test等）では
      * nullを返し、対象IDで既に絞られた照会だけを許す。本番の画面・APIでは常にどちらかが入る。
@@ -637,8 +717,13 @@ public class LeaveServiceImpl implements LeaveService {
                 .map(LeaveRequest::getApprovalRequestId)
                 .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toSet()));
-        Map<Long, String> cancelStatuses = latestCancelApprovalStatuses(leaves.stream()
+        Map<Long, ApprovalRequest> cancelApprovals = latestCancelApprovals(leaves.stream()
                 .map(LeaveRequest::getId).filter(java.util.Objects::nonNull).toList());
+        Map<Long, String> cancelStatuses = cancelApprovals.entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().getStatus()));
+        // #734: 却下・差戻しの理由を本人画面へ出す（承認画面を開けない要員のため）。
+        Map<Long, String> approvalComments = approvalCommentsOf(approvals.values());
+        Map<Long, String> cancelApprovalComments = approvalCommentsOf(cancelApprovals.values());
         return leaves.stream().sorted(Comparator.comparing(LeaveRequest::getStartDate).reversed())
                 .map(leave -> {
                     LeaveDto dto = new LeaveDto();
@@ -659,6 +744,10 @@ public class LeaveServiceImpl implements LeaveService {
                             ? null : approvals.get(leave.getApprovalRequestId());
                     dto.setApprovalStatus(approval == null ? null : approval.getStatus());
                     dto.setCancelApprovalStatus(cancelStatuses.get(leave.getId()));
+                    dto.setApprovalComment(approval == null ? null : approvalComments.get(approval.getId()));
+                    ApprovalRequest cancelApproval = cancelApprovals.get(leave.getId());
+                    dto.setCancelApprovalComment(cancelApproval == null
+                            ? null : cancelApprovalComments.get(cancelApproval.getId()));
                     return dto;
                 }).toList();
     }
