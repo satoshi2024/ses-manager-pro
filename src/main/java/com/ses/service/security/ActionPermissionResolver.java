@@ -28,6 +28,10 @@ public final class ActionPermissionResolver {
             Map.entry("bp-affiliations", "bp-company"),
             // BP移行例外一覧(S03)。管理者専用APIだが、未登録だと管理者bypassより前にdenyされる。
             Map.entry("bp-migrations", "bp-migration"),
+            // BP注文書（#827）。発行・一覧は /api/contracts 配下だがPDF取得だけ /api/bp-orders root のため、
+            // 未登録だと管理者を含む全roleで403になる。契約の子resourceとして contract 権限で到達させ、
+            // 原価閲覧（contract.cost.view）の要否は controller 側で判定する。
+            Map.entry("bp-orders", "contract"),
             Map.entry("bp-availability-ingestions", "bp-availability-ingestion"),
             Map.entry("candidates", "candidate"),
             Map.entry("cashflow", "cashflow"),

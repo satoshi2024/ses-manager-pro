@@ -120,6 +120,12 @@ const ContractCompliance = (function () {
                 $('#cd-doc-preview-btn').prop('disabled', false);
             }
             loadDocuments();
+            // BP注文書（#827。月額=原価を含むため法定帳票と同じゲート）
+            $('#cd-bp-order-card').removeClass('d-none');
+            if (detail.canEdit) {
+                $('#cd-bp-order-issue-btn').prop('disabled', false);
+            }
+            loadBpOrders();
         }
     }
 
@@ -557,6 +563,237 @@ Toast.error((err.responseJSON && err.responseJSON.message)
 });
 }
 
+    // ===== BP注文書（#827） =====
+    // API: GET/POST /api/contracts/{id}/bp-orders、GET /api/bp-orders/{id}/pdf。
+    // 未定事項の field は BpComplianceServiceImpl の finding field と同値。
+    const BP_ORDER_UNDECIDED_FIELDS = [
+        { value: 'contractDate', fallback: '委託日' },
+        { value: 'period', fallback: '役務の提供期間' },
+        { value: 'jobDescription', fallback: '役務内容' },
+        { value: 'workLocation', fallback: '提供場所' },
+        { value: 'inspectionDueDate', fallback: '検査完了期日' },
+        { value: 'paymentMethod', fallback: '支払方法' },
+        { value: 'costPrice', fallback: '委託料（月額）' },
+        { value: 'paymentDay', fallback: '支払日' },
+        { value: 'terms', fallback: '支払条件' },
+        { value: 'paymentDueDate', fallback: '支払期日' }
+    ];
+
+    function bpOrderUndecidedFieldLabel(field) {
+        const entry = BP_ORDER_UNDECIDED_FIELDS.find(function (f) { return f.value === field; });
+        return SES.i18n.t('bpOrder.undecided.field.' + field, entry ? entry.fallback : field);
+    }
+
+    function bpOrderDateTime(value) {
+        return value ? String(value).replace('T', ' ').substring(0, 16) : null;
+    }
+
+    function loadBpOrders() {
+        $.ajax({
+            url: '/api/contracts/' + contractId + '/bp-orders',
+            method: 'GET',
+            success: function (res) {
+                if (res.code !== 200) {
+                    return;
+                }
+                renderBpOrders(res.data || []);
+            },
+            error: function () {
+                // 一覧取得失敗はカードを空のままにする（画面は継続）
+            }
+        });
+    }
+
+    function renderBpOrders(orders) {
+        const summary = $('#cd-bp-order-ack-summary');
+        if (!orders || orders.length === 0) {
+            $('#cd-bp-order-empty').removeClass('d-none');
+            $('#cd-bp-order-table-wrap').addClass('d-none');
+            summary.text('');
+            return;
+        }
+        $('#cd-bp-order-empty').addClass('d-none');
+        $('#cd-bp-order-table-wrap').removeClass('d-none');
+        // 一覧は版降順のため先頭が最新版。受領日時をカード見出しにも出す。
+        const latest = orders[0];
+        const latestLabel = (latest.orderNo || '') + ' '
+            + SES.i18n.t('bpOrder.versionLabel', [latest.versionNo], '第' + latest.versionNo + '版');
+        summary.text(latest.acknowledgedAt
+            ? SES.i18n.t('bpOrder.latestAcknowledgedAt',
+                [latestLabel, bpOrderDateTime(latest.acknowledgedAt)],
+                '最新版（' + latestLabel + '）受領日時: ' + bpOrderDateTime(latest.acknowledgedAt))
+            : SES.i18n.t('bpOrder.latestNotAcknowledged', [latestLabel],
+                '最新版（' + latestLabel + '）は未受領です'));
+        const body = $('#cd-bp-order-body');
+        body.empty();
+        orders.forEach(function (o) {
+            const statusLabel = SES.i18n.t('bpOrder.status.' + o.status, o.status || '');
+            const statusBadge = o.status === 'ISSUED'
+                ? '<span class="badge bg-success">' + SES.escapeHtml(statusLabel) + '</span>'
+                : '<span class="badge bg-secondary">' + SES.escapeHtml(statusLabel) + '</span>';
+            const deliveryLabel = o.deliveryMethod
+                ? SES.i18n.t('bpOrder.delivery.' + o.deliveryMethod, o.deliveryMethod) : '—';
+            const delivered = bpOrderDateTime(o.deliveredAt)
+                || SES.i18n.t('bpOrder.notDelivered', '未交付');
+            const acknowledged = o.acknowledgedAt
+                ? '<span class="text-success small"><i class="bi bi-check-circle"></i> '
+                    + SES.escapeHtml(bpOrderDateTime(o.acknowledgedAt)) + '</span>'
+                    + (o.ackMethod
+                        ? '<div class="small text-muted">'
+                            + SES.escapeHtml(SES.i18n.t('bpOrder.ack.' + o.ackMethod, o.ackMethod)) + '</div>'
+                        : '')
+                : '<span class="text-muted small">'
+                    + SES.escapeHtml(SES.i18n.t('bpOrder.notAcknowledged', '未受領')) + '</span>';
+            const amount = o.monthlyAmount != null
+                ? '¥' + Number(o.monthlyAmount).toLocaleString() : '—';
+            body.append(
+                '<tr>' +
+                '<td class="px-3 py-2 small">' + SES.escapeHtml(o.orderNo || '—') + '</td>' +
+                '<td class="py-2 small text-nowrap">'
+                    + SES.escapeHtml(SES.i18n.t('bpOrder.versionLabel', [o.versionNo],
+                        '第' + o.versionNo + '版'))
+                    + ' ' + statusBadge + '</td>' +
+                '<td class="py-2 small text-muted text-nowrap">' + SES.escapeHtml(o.orderDate || '—') + '</td>' +
+                '<td class="py-2 small">' + SES.escapeHtml(o.bpCompanyName || '—') + '</td>' +
+                '<td class="py-2 small text-end text-nowrap">' + SES.escapeHtml(amount) + '</td>' +
+                '<td class="py-2 small text-muted text-nowrap">' + SES.escapeHtml(deliveryLabel) + '</td>' +
+                '<td class="py-2 small text-muted text-nowrap">' + SES.escapeHtml(delivered) + '</td>' +
+                '<td class="py-2 small text-nowrap">' + acknowledged + '</td>' +
+                '<td class="px-3 py-2 text-end text-nowrap">' +
+                '<button type="button" class="btn btn-outline-info btn-sm" title="'
+                    + SES.escapeHtml(SES.i18n.t('bpOrder.downloadPdf', 'PDFダウンロード'))
+                    + '" onclick="ContractCompliance.downloadBpOrderPdf(' + o.id + ')">'
+                    + '<i class="bi bi-download"></i></button>' +
+                '</td>' +
+                '</tr>');
+            const undecided = o.undecidedItems || [];
+            if (undecided.length > 0) {
+                const items = undecided.map(function (u) {
+                    return SES.escapeHtml(SES.i18n.t('bpOrder.undecided.display',
+                        [bpOrderUndecidedFieldLabel(u.field), u.reason || '', u.decideBy || ''],
+                        '未定: ' + bpOrderUndecidedFieldLabel(u.field)
+                            + '（' + (u.reason || '') + '。' + (u.decideBy || '') + 'までに決定）'));
+                }).join('<br>');
+                body.append('<tr><td colspan="9" class="px-3 py-2 small text-warning">' + items + '</td></tr>');
+            }
+        });
+    }
+
+    function downloadBpOrderPdf(orderId) {
+        window.open('/api/bp-orders/' + orderId + '/pdf', '_blank');
+        // DOWNLOAD交付はdownload時に交付日時が記録されるため一覧を取り直す。
+        setTimeout(loadBpOrders, 1500);
+    }
+
+    function openBpOrderModal() {
+        $('#bp-order-modal-error').addClass('d-none').text('');
+        $('#bp-order-orderDate').val('');
+        $('#bp-order-deliveryMethod').val('PORTAL');
+        $('#bp-order-remarks').val('');
+        $('#bp-order-undecided-rows').empty();
+        $('#bp-order-issue-submit-btn').prop('disabled', false);
+        bootstrap.Modal.getOrCreateInstance('#bpOrderModal').show();
+    }
+
+    function addBpOrderUndecidedRow() {
+        const options = BP_ORDER_UNDECIDED_FIELDS.map(function (f) {
+            return '<option value="' + f.value + '">'
+                + SES.escapeHtml(bpOrderUndecidedFieldLabel(f.value)) + '</option>';
+        }).join('');
+        const row = $(
+            '<div class="row g-2 mb-2 bp-order-undecided-row">' +
+            '<div class="col-md-3">' +
+            '<label class="form-label text-muted small">'
+                + SES.escapeHtml(SES.i18n.t('bpOrder.undecided.field', '項目')) + '</label>' +
+            '<select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark bp-order-undecided-field">'
+                + options + '</select></div>' +
+            '<div class="col-md-5">' +
+            '<label class="form-label text-muted small">'
+                + SES.escapeHtml(SES.i18n.t('bpOrder.undecided.reason', '未定の理由')) + '</label>' +
+            '<input type="text" maxlength="500" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark bp-order-undecided-reason"></div>' +
+            '<div class="col-md-3">' +
+            '<label class="form-label text-muted small">'
+                + SES.escapeHtml(SES.i18n.t('bpOrder.undecided.decideBy', '決定予定日')) + '</label>' +
+            '<input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark bp-order-undecided-decideBy"></div>' +
+            '<div class="col-md-1 d-flex align-items-end">' +
+            '<button type="button" class="btn btn-sm btn-outline-danger bp-order-undecided-remove" title="'
+                + SES.escapeHtml(SES.i18n.t('bpOrder.undecided.remove', '削除'))
+                + '"><i class="bi bi-trash"></i></button></div>' +
+            '</div>');
+        row.find('.bp-order-undecided-remove').on('click', function () {
+            row.remove();
+        });
+        $('#bp-order-undecided-rows').append(row);
+    }
+
+    function issueBpOrder() {
+        const undecidedItems = [];
+        const seenFields = new Set();
+        let validationError = null;
+        $('.bp-order-undecided-row').each(function () {
+            const field = $(this).find('.bp-order-undecided-field').val();
+            const reason = $(this).find('.bp-order-undecided-reason').val().trim();
+            const decideBy = $(this).find('.bp-order-undecided-decideBy').val();
+            if (!field || !reason || !decideBy) {
+                validationError = SES.i18n.t('bpOrder.undecided.required',
+                    '未定事項は項目・理由・決定予定日をすべて入力してください');
+                return false;
+            }
+            if (seenFields.has(field)) {
+                validationError = SES.i18n.t('bpOrder.undecided.duplicate',
+                    '同じ項目の未定事項が重複しています');
+                return false;
+            }
+            seenFields.add(field);
+            undecidedItems.push({ field: field, reason: reason, decideBy: decideBy });
+        });
+        if (validationError) {
+            $('#bp-order-modal-error').text(validationError).removeClass('d-none');
+            return;
+        }
+        const orderDate = $('#bp-order-orderDate').val();
+        const remarks = $('#bp-order-remarks').val().trim();
+        const payload = {
+            orderDate: orderDate !== '' && orderDate != null ? orderDate : null,
+            deliveryMethod: $('#bp-order-deliveryMethod').val() || 'PORTAL',
+            undecidedItems: undecidedItems,
+            remarks: remarks !== '' ? remarks : null
+        };
+        $('#bp-order-modal-error').addClass('d-none').text('');
+        $('#bp-order-issue-submit-btn').prop('disabled', true);
+        $.ajax({
+            url: '/api/contracts/' + contractId + '/bp-orders',
+            method: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify(payload),
+            success: function (res) {
+                if (res.code === 200) {
+                    bootstrap.Modal.getInstance('#bpOrderModal').hide();
+                    Toast.success(SES.i18n.t('bpOrder.issued', '注文書を発行しました'));
+                    const warnings = (res.data && res.data.warnings) || [];
+                    warnings.forEach(function (code) {
+                        const label = SES.i18n.t('bpOrder.warning.' + code, code);
+                        Toast.warning(SES.i18n.t('bpOrder.warnings', [label], '警告: ' + label));
+                    });
+                    loadBpOrders();
+                } else {
+                    // compliance不足等は未定事項を追記して再発行できるようmodal内に表示する。
+                    $('#bp-order-modal-error')
+                        .text(res.message || SES.i18n.t('js.common.error_network', '通信エラー'))
+                        .removeClass('d-none');
+                    $('#bp-order-issue-submit-btn').prop('disabled', false);
+                }
+            },
+            error: function (err) {
+                $('#bp-order-modal-error')
+                    .text((err.responseJSON && err.responseJSON.message)
+                        || SES.i18n.t('js.common.error_network', '通信エラー'))
+                    .removeClass('d-none');
+                $('#bp-order-issue-submit-btn').prop('disabled', false);
+            }
+        });
+    }
+
     // ===== finding対応（T065 B2） =====
 
     function findingAction(url, body, successKey) {
@@ -683,6 +920,8 @@ return {
 init: init, save: save, saveBpCompliance: saveBpCompliance,
 generateDocument: generateDocument, previewDocument: previewDocument,
 confirmDelivery: confirmDelivery, downloadDelivery: downloadDelivery,
+openBpOrderModal: openBpOrderModal, addBpOrderUndecidedRow: addBpOrderUndecidedRow,
+issueBpOrder: issueBpOrder, downloadBpOrderPdf: downloadBpOrderPdf,
 ackFinding: ackFinding, resolveFinding: resolveFinding, exceptionFinding: exceptionFinding
 };
 })();

@@ -19,6 +19,8 @@
 <nav class="portal-tabs" aria-label="メニュー">
     <button type="button" class="portal-tab active" data-tab="payments"
             th:text="#{portal.bp.tab.payments}">発注・実績</button>
+    <button type="button" class="portal-tab" data-tab="orders"
+            th:text="#{bpOrder.tab}">注文書</button>
     <button type="button" class="portal-tab" data-tab="availabilities"
             th:text="#{portal.bp.tab.availabilities}">空き要員</button>
     <button type="button" class="portal-tab" data-tab="bank"
@@ -34,6 +36,13 @@
         <h2 th:text="#{portal.bp.payments.title}">発注・作業実績</h2>
         <p class="portal-muted" th:text="#{portal.bp.payments.guide}">発注内容の受領確認、請求書/作業報告書の提出、支払状況の確認ができます。</p>
         <div class="portal-list" id="paymentList"></div>
+    </section>
+
+    <!-- 注文書（受領確認・注文請書の提出） -->
+    <section id="tab-orders" class="portal-tab-panel d-none">
+        <h2 th:text="#{bpOrder.title}">BP注文書</h2>
+        <p class="portal-muted" th:text="#{bpOrder.portalGuide}">発行された注文書の確認、PDFの取得、受領確認、注文請書の提出ができます。</p>
+        <div class="portal-list" id="bpOrderList"></div>
     </section>
 
     <!-- 空き要員 -->
@@ -152,6 +161,32 @@
     </div>
 </div>
 
+<!-- 注文請書提出モーダル -->
+<div class="modal fade" id="bpOrderAckModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="bpOrderAckModalTitle"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-danger d-none" id="bpOrderAckModalError" role="alert" aria-live="polite"></div>
+                <p th:text="#{bpOrder.ackUploadGuide}">注文請書のPDFを選択してください。提出すると受領済みになります。</p>
+                <div class="mb-3">
+                    <input type="file" class="form-control" id="bpOrderAckFile" accept=".pdf,.PDF" required
+                           aria-required="true">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" id="bpOrderAckUploadButton"
+                        th:text="#{bpOrder.ackUpload}">注文請書を提出</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"
+                        th:text="#{portal.close}">閉じる</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script th:src="@{/lib/jquery/jquery.min.js}"></script>
 <script th:src="@{/lib/bootstrap/bootstrap.bundle.min.js}"></script>
 <script th:inline="javascript">
@@ -204,6 +239,42 @@
         'portal.bp.submission.loadFailed': [[#{portal.bp.submission.loadFailed}]],
         'portal.bp.submission.selectFile': [[#{portal.bp.submission.selectFile}]],
         'portal.bp.submission.title': [[#{portal.bp.submission.title}]],
+        'bpOrder.empty': [[#{bpOrder.empty}]],
+        'bpOrder.versionLabel': [[#{bpOrder.versionLabel}]],
+        'bpOrder.orderDate': [[#{bpOrder.orderDate}]],
+        'bpOrder.monthlyAmount': [[#{bpOrder.monthlyAmount}]],
+        'bpOrder.deliveredAt': [[#{bpOrder.deliveredAt}]],
+        'bpOrder.notDelivered': [[#{bpOrder.notDelivered}]],
+        'bpOrder.acknowledgedAt': [[#{bpOrder.acknowledgedAt}]],
+        'bpOrder.notAcknowledged': [[#{bpOrder.notAcknowledged}]],
+        'bpOrder.acknowledged': [[#{bpOrder.acknowledged}]],
+        'bpOrder.ack.PORTAL': [[#{bpOrder.ack.PORTAL}]],
+        'bpOrder.ack.UPLOAD': [[#{bpOrder.ack.UPLOAD}]],
+        'bpOrder.downloadPdf': [[#{bpOrder.downloadPdf}]],
+        'bpOrder.acknowledge': [[#{bpOrder.acknowledge}]],
+        'bpOrder.ackDone': [[#{bpOrder.ackDone}]],
+        'bpOrder.ackFailed': [[#{bpOrder.ackFailed}]],
+        'bpOrder.ackUpload': [[#{bpOrder.ackUpload}]],
+        'bpOrder.ackUploadTitle': [[#{bpOrder.ackUploadTitle}]],
+        'bpOrder.ackUploadDone': [[#{bpOrder.ackUploadDone}]],
+        'bpOrder.ackUploadFailed': [[#{bpOrder.ackUploadFailed}]],
+        'bpOrder.selectFile': [[#{bpOrder.selectFile}]],
+        'bpOrder.loadFailed': [[#{bpOrder.loadFailed}]],
+        'bpOrder.undecided.display': [[#{bpOrder.undecided.display}]],
+        'bpOrder.status.ISSUED': [[#{bpOrder.status.ISSUED}]],
+        'bpOrder.status.SUPERSEDED': [[#{bpOrder.status.SUPERSEDED}]],
+        'bpOrder.delivery.PORTAL': [[#{bpOrder.delivery.PORTAL}]],
+        'bpOrder.delivery.DOWNLOAD': [[#{bpOrder.delivery.DOWNLOAD}]],
+        'bpOrder.undecided.field.contractDate': [[#{bpOrder.undecided.field.contractDate}]],
+        'bpOrder.undecided.field.period': [[#{bpOrder.undecided.field.period}]],
+        'bpOrder.undecided.field.jobDescription': [[#{bpOrder.undecided.field.jobDescription}]],
+        'bpOrder.undecided.field.workLocation': [[#{bpOrder.undecided.field.workLocation}]],
+        'bpOrder.undecided.field.inspectionDueDate': [[#{bpOrder.undecided.field.inspectionDueDate}]],
+        'bpOrder.undecided.field.paymentMethod': [[#{bpOrder.undecided.field.paymentMethod}]],
+        'bpOrder.undecided.field.costPrice': [[#{bpOrder.undecided.field.costPrice}]],
+        'bpOrder.undecided.field.paymentDay': [[#{bpOrder.undecided.field.paymentDay}]],
+        'bpOrder.undecided.field.terms': [[#{bpOrder.undecided.field.terms}]],
+        'bpOrder.undecided.field.paymentDueDate': [[#{bpOrder.undecided.field.paymentDueDate}]],
         'portal.common.loadFailed': [[#{portal.common.loadFailed}]],
         'portal.currency.format': [[#{portal.currency.format}]],
         'portal.customer.acceptAction': [[#{portal.customer.acceptAction}]],

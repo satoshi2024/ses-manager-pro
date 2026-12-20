@@ -389,7 +389,8 @@ class ScopeAndCostLeakRegressionTest {
                 mock(com.ses.service.ContractRenewalService.class),
                 mock(com.ses.service.RenewalCalendarService.class), contractMapper, data, org, costDenied(),
                 mock(org.springframework.context.MessageSource.class),
-                mock(com.ses.service.approval.ApprovalTargetAdapterRegistry.class));
+                mock(com.ses.service.approval.ApprovalTargetAdapterRegistry.class),
+                mock(com.ses.service.BpOrderService.class));
         Contract existing = new Contract();
         existing.setId(5L);
         existing.setCostPrice(new BigDecimal("500000"));

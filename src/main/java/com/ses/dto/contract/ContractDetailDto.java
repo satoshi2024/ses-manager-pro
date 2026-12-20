@@ -4,6 +4,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 /** 契約詳細の公開項目。tenant・監査・内部生成元はエンティティから分離する。 */
 @Data
@@ -48,4 +49,8 @@ public class ContractDetailDto {
     private BigDecimal commissionRate;
     private String renewalDecision;
     private Integer version;
+    // #827: BP注文書（最新版）の注文番号と受領日時。未発行ならどちらも null。
+    // 金額を含まないため原価閲覧権限による伏せ対象にはしない。
+    private String bpOrderNo;
+    private LocalDateTime bpOrderAcknowledgedAt;
 }

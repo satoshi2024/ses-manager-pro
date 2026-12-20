@@ -70,6 +70,8 @@ class ContractApiControllerTest {
     private com.ses.service.security.PersistentSessionService persistentSessionService;
     @MockitoBean
     private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
+    @MockitoBean
+    private com.ses.service.BpOrderService bpOrderService;
 
     @BeforeEach
     void allowFullScopeForExistingControllerCases() {
@@ -332,6 +334,27 @@ class ContractApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.contractNo").value("C-202607-0001"));
+    }
+
+    // #827: 契約詳細にBP注文書（最新版）の番号・受領日時を含める。未発行なら出ない。
+    @Test
+    void getById_BP注文書の最新版番号と受領日時を返す() throws Exception {
+        Contract c = new Contract();
+        c.setId(10L);
+        when(contractMapper.selectByIdForTenant(10L, "tenant-a")).thenReturn(c);
+        com.ses.dto.bporder.BpOrderDto latest = new com.ses.dto.bporder.BpOrderDto();
+        latest.setOrderNo("PO-2026-0001");
+        latest.setVersionNo(2);
+        latest.setAcknowledgedAt(java.time.LocalDateTime.of(2026, 12, 20, 10, 30));
+        com.ses.dto.bporder.BpOrderDto superseded = new com.ses.dto.bporder.BpOrderDto();
+        superseded.setOrderNo("PO-2026-0001");
+        superseded.setVersionNo(1);
+        when(bpOrderService.listByContract(10L)).thenReturn(List.of(latest, superseded));
+
+        mockMvc.perform(get("/api/contracts/10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bpOrderNo").value("PO-2026-0001"))
+                .andExpect(jsonPath("$.data.bpOrderAcknowledgedAt").exists());
     }
 
     // #283: 編集モーダルが再表示する端数処理ルール・原価部門・見積IDを詳細応答に含める
