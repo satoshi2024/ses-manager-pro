@@ -109,4 +109,28 @@ class AiMatchingExplanationExecutorTest {
         assertEquals(15_000, config.getMatchingExplanation().getDeadlineMs());
         assertEquals(5, new AiMatchingExplanationExecutor(config).maxExplanations());
     }
+
+    @Test
+    void 締切り超過でも呼出しは割り込まれず完了してcacheに入る() throws Exception {
+        AiMatchingExplanationExecutor executor = new AiMatchingExplanationExecutor(config(100, 3600));
+        AtomicInteger calls = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean interrupted = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.function.Supplier<String> ai = () -> {
+            calls.incrementAndGet();
+            try {
+                Thread.sleep(600);
+            } catch (InterruptedException ex) {
+                interrupted.set(true);
+                Thread.currentThread().interrupt();
+            }
+            return "遅い説明";
+        };
+        assertTrue(executor.explain("key-late", executor.newDeadline(), ai).isEmpty());
+        // 呼出し（600ms）の完了を待つ。途中でexplainを呼ぶと別呼出しになるため待つだけにする
+        Thread.sleep(1_200);
+        Optional<String> cached = executor.explain("key-late", executor.newDeadline(), ai);
+        assertEquals(Optional.of("遅い説明"), cached);
+        assertEquals(1, calls.get());
+        assertEquals(false, interrupted.get());
+    }
 }

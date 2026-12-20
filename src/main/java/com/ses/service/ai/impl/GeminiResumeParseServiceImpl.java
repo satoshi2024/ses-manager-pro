@@ -3,6 +3,7 @@ package com.ses.service.ai.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.config.AiConfig;
 import com.ses.dto.resume.ParsedResumeDto;
+import com.ses.dto.resume.ParsedResumeDto.FieldNote;
 import com.ses.service.DocumentGridExtractor;
 import com.ses.service.ai.AiExecutionGateway;
 import com.ses.service.ai.AiGatewayRequest;
@@ -98,7 +99,7 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
         lastParseUsedAi.set(supplemented);
         if (supplemented) {
             ruleResult.getWarnings().add(0,
-                    "規則で読めなかった項目を AI 解析で補いました。補った項目には推定・補正の印が付いていません。全ての項目を確認してください");
+                    "規則で読めなかった項目を AI 解析で補いました。補った項目には推定の印が付いています。原文と照合して確認してください");
         }
         return ruleResult;
     }
@@ -156,48 +157,93 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
         ParsedResumeDto.EngineerPart r = rule.getEngineer();
         ParsedResumeDto.EngineerPart a = ai.getEngineer();
         if (a != null) {
-            supplemented |= fillText(r::getFullName, r::setFullName, a.getFullName());
-            supplemented |= fillText(r::getFullNameKana, r::setFullNameKana, a.getFullNameKana());
-            supplemented |= fillText(r::getGender, r::setGender, a.getGender());
-            supplemented |= fill(r::getBirthDate, r::setBirthDate, a.getBirthDate());
-            supplemented |= fillText(r::getNationality, r::setNationality, a.getNationality());
-            supplemented |= fillText(r::getNearestStation, r::setNearestStation, a.getNearestStation());
-            supplemented |= fillText(r::getPrefecture, r::setPrefecture, a.getPrefecture());
-            supplemented |= fillText(r::getRailwayCompany, r::setRailwayCompany, a.getRailwayCompany());
-            supplemented |= fill(r::getExperienceYears, r::setExperienceYears, a.getExperienceYears());
-            supplemented |= fillText(r::getJapaneseLevel, r::setJapaneseLevel, a.getJapaneseLevel());
-            supplemented |= fill(r::getExpectedUnitPrice, r::setExpectedUnitPrice, a.getExpectedUnitPrice());
-            supplemented |= fill(r::getAvailableDate, r::setAvailableDate, a.getAvailableDate());
-            supplemented |= fillText(r::getResumeSummary, r::setResumeSummary, a.getResumeSummary());
+            supplemented |= fillText(r, "fullName", r::getFullName, r::setFullName, a.getFullName());
+            supplemented |= fillText(r, "fullNameKana", r::getFullNameKana, r::setFullNameKana, a.getFullNameKana());
+            supplemented |= fillText(r, "gender", r::getGender, r::setGender, a.getGender());
+            supplemented |= fill(r, "birthDate", r::getBirthDate, r::setBirthDate, a.getBirthDate());
+            supplemented |= fillText(r, "nationality", r::getNationality, r::setNationality, a.getNationality());
+            supplemented |= fillText(r, "nearestStation", r::getNearestStation, r::setNearestStation, a.getNearestStation());
+            supplemented |= fillText(r, "prefecture", r::getPrefecture, r::setPrefecture, a.getPrefecture());
+            supplemented |= fillText(r, "railwayCompany", r::getRailwayCompany, r::setRailwayCompany, a.getRailwayCompany());
+            supplemented |= fill(r, "experienceYears", r::getExperienceYears, r::setExperienceYears, a.getExperienceYears());
+            supplemented |= fillText(r, "japaneseLevel", r::getJapaneseLevel, r::setJapaneseLevel, a.getJapaneseLevel());
+            supplemented |= fill(r, "expectedUnitPrice", r::getExpectedUnitPrice, r::setExpectedUnitPrice, a.getExpectedUnitPrice());
+            supplemented |= fill(r, "availableDate", r::getAvailableDate, r::setAvailableDate, a.getAvailableDate());
+            supplemented |= fillText(r, "resumeSummary", r::getResumeSummary, r::setResumeSummary, a.getResumeSummary());
         }
         if ((rule.getSkills() == null || rule.getSkills().isEmpty())
                 && ai.getSkills() != null && !ai.getSkills().isEmpty()) {
-            rule.setSkills(new ArrayList<>(ai.getSkills()));
-            supplemented = true;
+            List<ParsedResumeDto.SkillPart> skills = new ArrayList<>();
+            for (ParsedResumeDto.SkillPart skill : ai.getSkills()) {
+                if (skill == null) {
+                    continue;
+                }
+                // AI応答内の注記は信用せず、補完全体を確認必須の推定として付け直す。
+                skill.setNotes(new ArrayList<>(List.of(aiNote("name", "スキル一覧"))));
+                skills.add(skill);
+            }
+            if (!skills.isEmpty()) {
+                rule.setSkills(skills);
+                supplemented = true;
+            }
         }
         if ((rule.getCareers() == null || rule.getCareers().isEmpty())
                 && ai.getCareers() != null && !ai.getCareers().isEmpty()) {
-            rule.setCareers(new ArrayList<>(ai.getCareers()));
-            supplemented = true;
+            List<ParsedResumeDto.CareerPart> careers = new ArrayList<>();
+            for (ParsedResumeDto.CareerPart career : ai.getCareers()) {
+                if (career == null) {
+                    continue;
+                }
+                career.setNotes(new ArrayList<>(List.of(aiNote("projectName", "経歴"))));
+                careers.add(career);
+            }
+            if (!careers.isEmpty()) {
+                rule.setCareers(careers);
+                supplemented = true;
+            }
         }
         return supplemented;
     }
 
-    private boolean fillText(Supplier<String> getter, Consumer<String> setter, String aiValue) {
+    private boolean fillText(ParsedResumeDto.EngineerPart engineer, String field,
+                             Supplier<String> getter, Consumer<String> setter, String aiValue) {
         String current = getter.get();
         if ((current == null || current.isBlank()) && aiValue != null && !aiValue.isBlank()) {
             setter.accept(aiValue);
+            noteAiSupplement(engineer, field);
             return true;
         }
         return false;
     }
 
-    private <T> boolean fill(Supplier<T> getter, Consumer<T> setter, T aiValue) {
+    private <T> boolean fill(ParsedResumeDto.EngineerPart engineer, String field,
+                             Supplier<T> getter, Consumer<T> setter, T aiValue) {
         if (getter.get() == null && aiValue != null) {
             setter.accept(aiValue);
+            noteAiSupplement(engineer, field);
             return true;
         }
         return false;
+    }
+
+    /**
+     * AIが補った項目に確認必須の推定注記を付ける。注記が無いと確定時の
+     * 「推定・補正は確認必須」チェック（ResumeIngestionServiceImpl）が効かず、
+     * 警告文だけで未確認のまま確定できてしまう。同じ項目のUNREAD注記
+     * （読めなかった）は値が入った以上矛盾するため置き換える。
+     */
+    private static void noteAiSupplement(ParsedResumeDto.EngineerPart engineer, String field) {
+        if (engineer.getNotes() != null) {
+            engineer.getNotes().removeIf(note -> note != null
+                    && field.equals(note.getField()) && FieldNote.UNREAD.equals(note.getStatus()));
+        }
+        engineer.note(aiNote(field, null));
+    }
+
+    private static FieldNote aiNote(String field, String whole) {
+        return FieldNote.inferred(field, null, "AI解析",
+                (whole == null ? "規則で読めなかったため" : whole + "全体を規則で読めなかったため")
+                        + "AI解析で補いました。原文と照合して確認してください");
     }
 
     /**

@@ -108,8 +108,8 @@ public class AiConfig {
      */
     @Data
     public static class MaxTokensByUseCase {
-        /** マッチング説明（短いJSON）。 */
-        private int matching = 512;
+        /** マッチング説明（短いJSON＋thinking分）。 */
+        private int matching = 2048;
         /** チャット。 */
         private int chat = 1024;
         /** 提案文の下書き。 */
@@ -117,9 +117,9 @@ public class AiConfig {
         /** スキルシート取込解析（構造化出力が大きい）。 */
         private int ingestResume = 4096;
         /** 案件メール取込解析。 */
-        private int ingestProject = 2048;
+        private int ingestProject = 4096;
         /** BP要員空き取込解析。 */
-        private int ingestBpAvailability = 2048;
+        private int ingestBpAvailability = 4096;
         /** 学習候補。 */
         private int learningCandidate = 512;
 

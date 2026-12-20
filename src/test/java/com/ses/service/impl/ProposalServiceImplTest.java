@@ -247,6 +247,14 @@ public class ProposalServiceImplTest {
         proposalService.updateById(saved);
         Proposal updated = proposalMapper.selectById(p.getId());
         assertEquals(0, new java.math.BigDecimal(95).compareTo(updated.getAiMatchScore()));
+
+        // 提案後に要員の希望単価が変わっても、組が同じ更新では提案時点のスコアを保つ
+        engineer.setExpectedUnitPrice(new java.math.BigDecimal(2000000));
+        engineerMapper.updateById(engineer);
+        updated.setAiMatchScore(new java.math.BigDecimal(99));
+        proposalService.updateById(updated);
+        assertEquals(0, new java.math.BigDecimal(95)
+                .compareTo(proposalMapper.selectById(p.getId()).getAiMatchScore()));
     }
 
     @Test

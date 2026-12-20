@@ -547,13 +547,14 @@ ai:
   # #724 AI-06 遅延・費用の上限と計測。provider応答のtoken数は監査（t_audit_log）に残り、
   # 下記の上限はその集計で判定する。0以下はその上限なし。
   # 用途ごとの出力token上限（共通 max-tokens と小さい方を使う）。
+  # Gemini 2.5系はthinking tokenも出力上限に含まれるため、説明・取込系はthinking分を見込む。
   max-tokens-by-use-case:
-    matching: ${AI_MAX_TOKENS_MATCHING:512}
+    matching: ${AI_MAX_TOKENS_MATCHING:2048}
     chat: ${AI_MAX_TOKENS_CHAT:1024}
     proposal-draft: ${AI_MAX_TOKENS_PROPOSAL_DRAFT:1024}
     ingest-resume: ${AI_MAX_TOKENS_INGEST_RESUME:4096}
-    ingest-project: ${AI_MAX_TOKENS_INGEST_PROJECT:2048}
-    ingest-bp-availability: ${AI_MAX_TOKENS_INGEST_BP_AVAILABILITY:2048}
+    ingest-project: ${AI_MAX_TOKENS_INGEST_PROJECT:4096}
+    ingest-bp-availability: ${AI_MAX_TOKENS_INGEST_BP_AVAILABILITY:4096}
     learning-candidate: ${AI_MAX_TOKENS_LEARNING_CANDIDATE:512}
   # マッチングAI説明の全体締切り・説明件数・説明cache（tenant/法人境界をまたがない）。
   matching-explanation:

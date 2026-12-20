@@ -33,7 +33,12 @@ import java.util.regex.Pattern;
  *
  * <p>制約: 予約は単一プロセス内であり、複数instanceでは集計の読み取りと送信の間に
  * 他instanceの送信が割り込む余地がある（監査集計が正本のため、超過は次の送信から止まる）。
- * 厳密な原子的上限が必要になったら永続ledger（V194方式）へ移す。</p>
+ * 厳密な原子的上限が必要になったら永続ledger（V194方式）へ移す。
+ * 集計クエリは当該tenantのRESULT行と当該利用者の当日ATTEMPT行だけにSQLで絞るため、
+ * {@code synchronized} の中で読んでも全tenant分を直列化しない。
+ * tenant照合は監査uriへの記録と同じ正規化（{@link AiExternalSendAuditor#part}）で行う。
+ * 正規化で潰れるtenant同士（除去文字だけが違う・64文字目以降だけが違う）は監査上
+ * 区別できないため合算される。これは上限を緩める方向ではなく、厳しくなる方向の誤差である。</p>
  */
 @Slf4j
 @Component
@@ -79,7 +84,7 @@ public class AiOrdinaryUsageLimitGuard {
     /**
      * 送信前に上限を確認し、見積り分を予約する。
      *
-     * @param tenantId        送信tenant（監査uriのtenantと一致する値）
+     * @param tenantId        送信tenant（生の値。監査uriの正規化に合わせて照合する）
      * @param userId          利用者ID（不明ならnull。その場合はusernameで数える）
      * @param username        利用者名（userId不明時の集計キー）
      * @param useCase         用途（出力上限の見積りに使う）
@@ -95,14 +100,23 @@ public class AiOrdinaryUsageLimitGuard {
         int userDailyLimit = limit == null ? 0 : limit.getUserDailyRequests();
         LocalDate today = AiExternalSendApproval.businessDate(clock);
         long estimate = estimateTokens(promptBytes, maxOutputTokens, useCase);
-        Reservation reservation = new Reservation(this, tenantId, userId, username, today, estimate);
+        // 監査uriには正規化後のtenantが入るため、照合・予約とも正規化値でそろえる。
+        String normalizedTenant = normalizedTenant(tenantId);
+        Reservation reservation = new Reservation(this, normalizedTenant, userId, username, today, estimate);
         if (dailyLimit <= 0 && monthlyLimit <= 0 && userDailyLimit <= 0) {
             return reservation;
         }
-        LocalDate monthStart = YearMonth.from(today).atDay(1);
+        boolean tenantLimit = dailyLimit > 0 || monthlyLimit > 0;
+        // 月次上限が無ければRESULT行は当日分だけで足りる。利用者上限が無ければATTEMPT行は読まない。
+        LocalDate resultSince = monthlyLimit > 0 ? YearMonth.from(today).atDay(1) : today;
         List<AuditLog> rows;
         try {
-            rows = auditLogMapper.selectOrdinaryAiExternalSendSince(monthStart.atStartOfDay());
+            rows = auditLogMapper.selectOrdinaryAiExternalSendForLimits(
+                    tenantLimit ? resultSince.atStartOfDay() : null,
+                    tenantLimit ? "&tenant=" + AiExternalSendAuditor.part(tenantId) + "&" : null,
+                    userDailyLimit > 0 ? today.atStartOfDay() : null,
+                    userId,
+                    username == null || username.isBlank() ? null : username);
         } catch (RuntimeException ex) {
             // 上限を確認できないまま送らない。送信前監査も同じDBへ書くため、ここで止めるのが一貫する。
             log.warn("AI利用上限の集計に失敗したため送信しません: errorType={}", ex.getClass().getSimpleName());
@@ -117,7 +131,7 @@ public class AiOrdinaryUsageLimitGuard {
             }
             LocalDate rowDate = row.getCreatedAt().toLocalDate();
             if (AiExternalSendAuditor.APPLICATION_RESULT.equals(row.getApplicationCode())
-                    && Objects.equals(tenantId, tenantOf(row.getUri()))) {
+                    && Objects.equals(normalizedTenant, tenantOf(row.getUri()))) {
                 long tokens = resultTokens(row);
                 monthTokens += tokens;
                 if (rowDate.equals(today)) {
@@ -130,7 +144,7 @@ public class AiOrdinaryUsageLimitGuard {
             }
         }
         for (Reservation inFlight : reservations) {
-            if (Objects.equals(tenantId, inFlight.tenantId)) {
+            if (Objects.equals(normalizedTenant, inFlight.tenantId)) {
                 monthTokens += inFlight.estimatedTokens;
                 if (inFlight.day.equals(today)) {
                     dayTokens += inFlight.estimatedTokens;
@@ -180,6 +194,12 @@ public class AiOrdinaryUsageLimitGuard {
             return userId.equals(row.getHumanUserId());
         }
         return username != null && !username.isBlank() && username.equals(row.getUsername());
+    }
+
+    /** 監査uriに記録される形のtenant。記録なし（{@code -}）はnullとして扱う。 */
+    static String normalizedTenant(String tenantId) {
+        String normalized = AiExternalSendAuditor.part(tenantId);
+        return "-".equals(normalized) ? null : normalized;
     }
 
     static String tenantOf(String uri) {

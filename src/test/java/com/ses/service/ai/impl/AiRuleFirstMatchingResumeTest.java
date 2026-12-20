@@ -215,6 +215,20 @@ class AiRuleFirstMatchingResumeTest {
                 .containsExactly("AI案件");
         assertThat(result.getWarnings().get(0)).contains("AI 解析で補いました");
         assertThat(service.providerLabel()).isNull();
+        // AIが補った項目には確認必須の推定注記が付き、確定チェックが効く
+        assertThat(result.getEngineer().getNotes())
+                .anySatisfy(note -> {
+                    assertThat(note.getField()).isEqualTo("nearestStation");
+                    assertThat(note.needsConfirmation()).isTrue();
+                    assertThat(note.getConfirmed()).isNull();
+                });
+        assertThat(result.getSkills().get(0).getNotes())
+                .allSatisfy(note -> assertThat(note.needsConfirmation()).isTrue());
+        assertThat(result.getCareers().get(0).getNotes())
+                .allSatisfy(note -> assertThat(note.needsConfirmation()).isTrue());
+        // 規則が読めた氏名にはAI注記を付けない
+        assertThat(result.getEngineer().getNotes())
+                .noneSatisfy(note -> assertThat(note.getField()).isEqualTo("fullName"));
     }
 
     @Test

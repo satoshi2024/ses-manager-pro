@@ -72,7 +72,7 @@ class AiUsageLimitGatewayTest {
         AiGatewayResult result = execute(gateway, AiGatewayRequest.USE_MATCHING);
 
         assertEquals(150, result.getProviderUsage().totalTokenCount());
-        assertEquals(List.of(512), provider.maxOutputTokens, "マッチングは512");
+        assertEquals(List.of(2048), provider.maxOutputTokens, "マッチングは2048（thinking分込み）");
         assertEquals(2, audits.size());
         AuditLog resultAudit = audits.get(1);
         assertEquals(AiExternalSendAuditor.APPLICATION_RESULT, resultAudit.getApplicationCode());
@@ -138,7 +138,7 @@ class AiUsageLimitGatewayTest {
                 clock, new AiProductionApprovalGate(config), new CopilotFeatureGate(config),
                 new AiExternalSendAuditor(auditLogService));
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
-        when(auditLogMapper.selectOrdinaryAiExternalSendSince(any())).thenReturn(pastRows);
+        when(auditLogMapper.selectOrdinaryAiExternalSendForLimits(any(), any(), any(), any(), any())).thenReturn(pastRows);
         gateway.setOrdinaryUsageLimitGuard(new AiOrdinaryUsageLimitGuard(config, auditLogMapper, clock));
         return gateway;
     }

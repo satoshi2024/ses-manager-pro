@@ -178,13 +178,14 @@ public class AiMatchingExplanationExecutor {
                     : future.get(Math.max(0, remaining), TimeUnit.NANOSECONDS);
             return text == null || text.isBlank() ? Optional.empty() : Optional.of(text);
         } catch (TimeoutException ex) {
-            // 待ちだけを打ち切る。呼出しは完了し得て、成功すればcacheへ入る。
-            future.cancel(true);
+            // 待ちだけを打ち切る。呼出しは割り込まず完了させ、成功すればcacheへ入る
+            // （割込みだとHTTP送信や結果監査の書込み中に割り込む恐れがある）。
+            future.cancel(false);
             log.warn("AI説明が全体締切りを過ぎたため規則の理由で返します");
             return Optional.empty();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            future.cancel(true);
+            future.cancel(false);
             return Optional.empty();
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause();

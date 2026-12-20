@@ -56,7 +56,11 @@ public class Proposal extends BaseEntity {
     /** 提案メールテキスト */
     private String proposalEmailText;
 
-    /** 規則マッチスコア（#724 AI-02。サーバーで再計算して保存し、画面・AI応答の値は使わない） */
+    /**
+     * 規則マッチスコア（#724 AI-02）。提案時点の要員×案件でサーバーが計算して保存する値で、
+     * 画面・AI応答の値は使わない。要員・案件の組が変わらない更新（状態変更等）では
+     * 提案時点の値を保ち、組が変わった時だけ再計算する。
+     */
     private BigDecimal aiMatchScore;
 
     /** マッチング理由 */

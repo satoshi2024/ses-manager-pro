@@ -18,6 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import org.mockito.ArgumentCaptor;
 
 /**
  * #724 AI-06 通常用途の利用上限。計数は既存監査（ATTEMPT/RESULT行）の集計で判定する。
@@ -62,7 +63,7 @@ class AiOrdinaryUsageLimitGuardTest {
 
     private static AiOrdinaryUsageLimitGuard guard(AiConfig config, List<AuditLog> rows) {
         AuditLogMapper mapper = mock(AuditLogMapper.class);
-        when(mapper.selectOrdinaryAiExternalSendSince(any())).thenReturn(rows);
+        when(mapper.selectOrdinaryAiExternalSendForLimits(any(), any(), any(), any(), any())).thenReturn(rows);
         return new AiOrdinaryUsageLimitGuard(config, mapper, CLOCK);
     }
 
@@ -132,16 +133,54 @@ class AiOrdinaryUsageLimitGuardTest {
         AuditLogMapper mapper = mock(AuditLogMapper.class);
         AiOrdinaryUsageLimitGuard guard = new AiOrdinaryUsageLimitGuard(config(0, 0, 0), mapper, CLOCK);
         guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 100, 100).close();
-        verify(mapper, never()).selectOrdinaryAiExternalSendSince(any());
+        verify(mapper, never()).selectOrdinaryAiExternalSendForLimits(any(), any(), any(), any(), any());
     }
 
     @Test
     void 用途別出力上限は共通上限と小さい方を使う() {
         AiConfig config = new AiConfig();
-        assertEquals(512, config.maxOutputTokensFor(AiGatewayRequest.USE_MATCHING));
+        assertEquals(2048, config.maxOutputTokensFor(AiGatewayRequest.USE_MATCHING));
         assertEquals(1024, config.maxOutputTokensFor(AiGatewayRequest.USE_CHAT));
         assertEquals(4096, config.maxOutputTokensFor(AiGatewayRequest.USE_INGEST_RESUME));
         config.setMaxTokens(256);
         assertEquals(256, config.maxOutputTokensFor(AiGatewayRequest.USE_MATCHING));
+    }
+
+    @Test
+    void 正規化で除去される文字を含むtenantでも上限が効く() {
+        // 監査uriには tenant@a → tenanta と記録される。生のtenantIdで比べると一致せずfail-openになる。
+        AiOrdinaryUsageLimitGuard guard = guard(config(1_000, 0, 0), List.of(
+                result("tenanta", TODAY,
+                        "outcome=RESPONSE_RECEIVED;reason=SUCCEEDED;bytes=100;inTok=600;outTok=300;thinkTok=-;totTok=900;yen=-;yenState=MEASURED;ms=10")));
+        var ex = assertThrows(AiOrdinaryUsageLimitGuard.AiUsageLimitExceededException.class,
+                () -> guard.checkAndReserve("tenant@a", 1L, "user", "CHAT", 100, 100));
+        assertEquals(AiOrdinaryUsageLimitGuard.REASON_TENANT_DAILY, ex.reasonCode());
+    }
+
+    @Test
+    void 下線を含むtenantはそのまま記録され上限が効く() {
+        AiOrdinaryUsageLimitGuard guard = guard(config(1_000, 0, 0), List.of(
+                result("tenant_a", TODAY,
+                        "outcome=RESPONSE_RECEIVED;reason=SUCCEEDED;bytes=100;inTok=600;outTok=300;thinkTok=-;totTok=900;yen=-;yenState=MEASURED;ms=10")));
+        assertThrows(AiOrdinaryUsageLimitGuard.AiUsageLimitExceededException.class,
+                () -> guard.checkAndReserve("tenant_a", 1L, "user", "CHAT", 100, 100));
+    }
+
+    @Test
+    void 集計クエリはtenantと利用者で絞り不要な枝を読まない() {
+        AuditLogMapper mapper = mock(AuditLogMapper.class);
+        when(mapper.selectOrdinaryAiExternalSendForLimits(any(), any(), any(), any(), any()))
+                .thenReturn(List.of());
+        // 日次tenant上限のみ: RESULTは当日分だけ、ATTEMPT枝はnull
+        new AiOrdinaryUsageLimitGuard(config(1_000, 0, 0), mapper, CLOCK)
+                .checkAndReserve("tenant@a", 1L, "user", "CHAT", 10, 10).close();
+        ArgumentCaptor<java.time.LocalDateTime> resultSince = ArgumentCaptor.forClass(java.time.LocalDateTime.class);
+        ArgumentCaptor<String> fragment = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<java.time.LocalDateTime> attemptSince = ArgumentCaptor.forClass(java.time.LocalDateTime.class);
+        verify(mapper).selectOrdinaryAiExternalSendForLimits(
+                resultSince.capture(), fragment.capture(), attemptSince.capture(), any(), any());
+        assertEquals(java.time.LocalDateTime.of(2026, 3, 15, 0, 0), resultSince.getValue());
+        assertEquals("&tenant=tenanta&", fragment.getValue());
+        assertEquals(null, attemptSince.getValue());
     }
 }
