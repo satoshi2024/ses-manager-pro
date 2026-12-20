@@ -462,8 +462,14 @@ CREATE TABLE t_invoice (
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag  TINYINT DEFAULT 0,
-  version       INT NOT NULL DEFAULT 0
+  version       INT NOT NULL DEFAULT 0,
+  -- V230: 有効な返還請求書は原請求書ごとに1枚だけ（生成列+一意制約）
+  active_return_original_id BIGINT GENERATED ALWAYS AS
+    (CASE WHEN invoice_type = 'RETURN' AND COALESCE(deleted_flag, 0) = 0
+          THEN original_invoice_id ELSE NULL END)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uk_invoice_active_return_original
+  ON t_invoice(active_return_original_id);
 
 DROP TABLE IF EXISTS t_invoice_item CASCADE;
 -- V230（#824）: 1実績から基本+超過/控除行を作るため work_record_id はNULL可・単列UNIQUEなし
@@ -471,6 +477,8 @@ CREATE TABLE t_invoice_item (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
   invoice_id            BIGINT NOT NULL,
   work_record_id        BIGINT,
+  -- V230: 二重請求防止の請求権（有効な請求書の基本行のみ）
+  active_work_record_id BIGINT,
   description           VARCHAR(300),
   amount                DECIMAL(12,0) NOT NULL,
   line_type             VARCHAR(10),
@@ -490,6 +498,8 @@ CREATE TABLE t_invoice_item (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_invoice_item_work_record_line
   ON t_invoice_item(invoice_id, work_record_id, line_type);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_invoice_item_active_work_record
+  ON t_invoice_item(active_work_record_id);
 
 -- V230（#823）: 発行法人プロフィールと振込先口座
 DROP TABLE IF EXISTS t_issuer_bank_account CASCADE;
