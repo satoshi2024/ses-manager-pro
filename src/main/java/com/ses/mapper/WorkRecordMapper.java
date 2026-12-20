@@ -271,9 +271,9 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
              AND su.tenant_id IS NOT NULL AND su.tenant_id = #{tenantId} AND su.deleted_flag = 0))
            <if test="keyword != null and keyword != ''">
             AND (
-              LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')
-              OR LOWER(COALESCE(p.project_name, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')
-              OR LOWER(COALESCE(c.contract_no, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+              LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
+              OR LOWER(COALESCE(p.project_name, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
+              OR LOWER(COALESCE(c.contract_no, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
             )
           </if>
           <if test="status != null and status != ''">
@@ -453,9 +453,9 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
           </if>
           <if test="keyword != null and keyword != ''">
             AND (
-              LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')
-              OR LOWER(COALESCE(p.project_name, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')
-              OR LOWER(COALESCE(c.contract_no, '')) LIKE CONCAT('%', LOWER(#{keyword}), '%')
+              LOWER(COALESCE(e.full_name, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
+              OR LOWER(COALESCE(p.project_name, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
+              OR LOWER(COALESCE(c.contract_no, '')) LIKE CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%') ESCAPE '!'
             )
           </if>
           <if test="status != null and status != ''">

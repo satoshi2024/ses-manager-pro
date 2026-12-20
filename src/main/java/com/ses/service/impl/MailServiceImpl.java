@@ -46,6 +46,9 @@ public class MailServiceImpl implements MailService {
     private final String from;
     @Autowired(required = false)
     private EmailProviderAdapter emailProviderAdapter;
+    /** メール送信失敗通知の管理者フォールバック用（#797）。未配線sliceではnull。 */
+    @Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
 
     /**
      * 自分自身のproxy（{@code executeSend} の {@code @Async} を効かせるため）。Spring Framework 6.2 まで、または
@@ -229,10 +232,22 @@ public class MailServiceImpl implements MailService {
             // 宛先アドレス・件名・本文は残さない（ACC-SEC-P1-006）。
             log.error("メール送信に失敗しました: deliveryId={} recipientDomain={} status=FAILED errorType={}",
                     delivery.getId(), recipientDomain(delivery.getRecipient()), e.getClass().getName());
+            // #797: 宛先未指定のpublishはSYSTEM以外破棄されるため、tenantの管理者へ個別に送る。
             notificationServiceProvider.ifAvailable(ns ->
-                    AccountingTenantContextHolder.runWithTenant(tenantId, () ->
-                            ns.publish("MAIL_FAILED", "メール送信失敗", maskEmail(delivery.getRecipient()) + " 宛のメール送信に失敗しました",
-                                    null, "MAIL_FAILED:" + delivery.getId() + ":" + System.currentTimeMillis())));
+                    AccountingTenantContextHolder.runWithTenant(tenantId, () -> {
+                        String message = maskEmail(delivery.getRecipient())
+                                + " 宛のメール送信に失敗しました";
+                        String dedupeKey = "MAIL_FAILED:" + delivery.getId()
+                                + ":" + System.currentTimeMillis();
+                        java.util.List<Long> adminIds = activeAdminIds(tenantId);
+                        if (adminIds.isEmpty()) {
+                            log.warn("メール送信失敗通知の宛先（管理者）を解決できません: deliveryId={}",
+                                    delivery.getId());
+                            return;
+                        }
+                        adminIds.forEach(adminId -> ns.publishToUser(adminId, "MAIL_FAILED",
+                                "メール送信失敗", message, null, dedupeKey));
+                    }));
         }
     }
 
@@ -240,6 +255,21 @@ public class MailServiceImpl implements MailService {
      * 送信結果を配信履歴へ書く。非同期送信の複製は実送信のため原文（token入り）を持つので、
      * {@code updateById} で原文がDBへ書き戻らないよう、保存直前に必ずtokenを伏せる（#651）。
      */
+    /** tenant内の有効な管理者ID（メール送信失敗通知の宛先）。 */
+    private java.util.List<Long> activeAdminIds(String tenantId) {
+        if (sysUserMapper == null || tenantId == null || tenantId.isBlank()) {
+            return java.util.List.of();
+        }
+        java.util.List<com.ses.entity.SysUser> admins =
+                sysUserMapper.selectActiveByRoleAndTenant("管理者", tenantId);
+        if (admins == null) {
+            return java.util.List.of();
+        }
+        return admins.stream().filter(java.util.Objects::nonNull)
+                .map(com.ses.entity.SysUser::getId).filter(java.util.Objects::nonNull)
+                .distinct().toList();
+    }
+
     private void persistResult(MailDelivery delivery) {
         delivery.setBody(redactTokenParameters(delivery.getBody()));
         if (mailDeliveryMapper != null) {

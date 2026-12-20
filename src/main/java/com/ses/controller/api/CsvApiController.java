@@ -1,5 +1,7 @@
 package com.ses.controller.api;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.common.result.ApiResult;
 import com.ses.common.util.CsvUtils;
@@ -92,7 +94,7 @@ public class CsvApiController {
             if (!com.ses.service.security.ResignedEngineerVisibility.includeResigned(includeResigned)) {
                 qw.isNull(Engineer::getResignedAt);
             }
-            if (StringUtils.hasText(fullName)) qw.like(Engineer::getFullName, fullName);
+            if (StringUtils.hasText(fullName)) qw.like(Engineer::getFullName, LikeEscape.escape(fullName));
             if (StringUtils.hasText(status)) qw.eq(Engineer::getStatus, status);
             if (StringUtils.hasText(employmentType)) qw.eq(Engineer::getEmploymentType, employmentType);
             if (skillIds != null && !skillIds.isEmpty()) {
@@ -172,7 +174,7 @@ public class CsvApiController {
         ExportConcurrencyLimiter.acquire();
         try {
             LambdaQueryWrapper<Project> qw = new LambdaQueryWrapper<>();
-            if (StringUtils.hasText(projectName)) qw.like(Project::getProjectName, projectName);
+            if (StringUtils.hasText(projectName)) qw.like(Project::getProjectName, LikeEscape.escape(projectName));
             if (StringUtils.hasText(status)) qw.eq(Project::getStatus, status);
             if (dataScopeService.isScoped()) {
                 java.util.Set<Long> ids = dataScopeService.allowedProjectIds();

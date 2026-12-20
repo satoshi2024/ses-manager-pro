@@ -143,9 +143,9 @@ public class ApprovalApiController {
     @PostMapping("/{id}/resubmit")
     public ApiResult<ApprovalRequest> resubmit(@PathVariable Long id,
                                                 @RequestBody(required = false) ApprovalResubmitRequest body) {
-        ApprovalResubmitRequest req = body == null ? new ApprovalResubmitRequest(null, null, null) : body;
+        ApprovalResubmitRequest req = body == null ? new ApprovalResubmitRequest(null, null, null, null) : body;
         return ApiResult.success(approvalEngineService.resubmit(id, SecurityUtils.currentUserId(),
-                req.payload(), req.diff(), req.amountSnapshot()));
+                req.payload(), req.diff(), req.amountSnapshot(), req.comment()));
     }
 
     @PostMapping("/{id}/withdraw")

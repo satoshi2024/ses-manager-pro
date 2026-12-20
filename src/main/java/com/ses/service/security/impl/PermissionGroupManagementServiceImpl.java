@@ -1,5 +1,7 @@
 package com.ses.service.security.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -209,7 +211,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
                 .eq(StringUtils.hasText(role), SysUser::getRole, role);
         if (StringUtils.hasText(keyword)) {
             String value = keyword.trim();
-            query.and(w -> w.like(SysUser::getUsername, value).or().like(SysUser::getRealName, value));
+            query.and(w -> w.like(SysUser::getUsername, LikeEscape.escape(value)).or().like(SysUser::getRealName, LikeEscape.escape(value)));
         }
         query.orderByAsc(SysUser::getRole).orderByAsc(SysUser::getId);
         Page<SysUser> users = sysUserMapper.selectPage(PageUtils.safePage(current, size, 20L, MAX_PAGE_SIZE), query);

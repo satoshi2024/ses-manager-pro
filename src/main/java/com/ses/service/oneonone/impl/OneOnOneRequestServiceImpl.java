@@ -1,5 +1,7 @@
 package com.ses.service.oneonone.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -249,7 +251,7 @@ public class OneOnOneRequestServiceImpl implements OneOnOneRequestService {
         }
         if (engineerName != null && !engineerName.isBlank()) {
             Set<Long> nameIds = engineerMapper.selectList(new LambdaQueryWrapper<Engineer>()
-                            .like(Engineer::getFullName, engineerName.trim()))
+                            .like(Engineer::getFullName, LikeEscape.escape(engineerName.trim())))
                     .stream().map(Engineer::getId).collect(Collectors.toSet());
             if (nameIds.isEmpty()) {
                 return new Page<>(current <= 0 ? 1 : current, size <= 0 ? PageUtils.DEFAULT_PAGE_SIZE : size);

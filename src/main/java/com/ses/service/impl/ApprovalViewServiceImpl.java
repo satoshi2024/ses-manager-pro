@@ -97,9 +97,21 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         // 隠す可能性がある場合だけ可視行の軽量列（id・申請者・種別・snapshot）を全件引き、
         // 除外後にtotal/pagesを計算してから当該ページの行だけを取得する。
         // 管理者・組織範囲無効時は隠す行が存在しないため従来のSQLページングのまま。
-        boolean scopeFilteringNeeded = organizationScopeService != null
+        // #786: 隠れるのはROLE slot所有者（本人または委任元）がマネージャーの場合だけなので、
+        // 閲覧者がマネージャーでも有効な委任の代理でもない場合は全件取得に入らない。
+        // view=mineは申請者本人の行だけが返り、本人の行は決して隠れないため同様に不要。
+        // どちらも隠す行が無いので、SQLページングのtotal/pagesが除外後件数と一致する。
+        // ロール不明（null）はDB上の実ロールがマネージャーの可能性を排除できないため
+        // 全件取得側に倒す（fail-safe）。
+        LocalDate today = LocalDate.now();
+        boolean scopeMayHideRows = organizationScopeService != null
                 && !"管理者".equals(role)
+                && !"mine".equals(view)
                 && !organizationScopeService.hasFullAccessFor("マネージャー");
+        List<ApprovalDelegation> delegationsToViewer = scopeMayHideRows
+                ? validDelegationsToViewer(userId, today) : List.of();
+        boolean scopeFilteringNeeded = scopeMayHideRows
+                && (role == null || "マネージャー".equals(role) || !delegationsToViewer.isEmpty());
         if (!scopeFilteringNeeded) {
             requestMapper.selectVisiblePage(page, userId, "管理者".equals(role), tenant(),
                     LocalDate.now(), view, status);
@@ -110,7 +122,6 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
             return new ApprovalRequestListResponse(records, page.getTotal(),
                     page.getCurrent(), page.getPages());
         }
-        LocalDate today = LocalDate.now();
         List<ApprovalRequest> scopeRows = requestMapper.selectVisibleScopeRows(
                 userId, false, tenant(), today, view, status);
         ScopeCheckCache cache = new ScopeCheckCache();
@@ -121,13 +132,6 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         scopeRows.forEach(row -> snapshotsById.put(row.getId(),
                 read(row.getRouteSnapshotJson(), RouteSnapshot.class)));
         prefetchSlotOwnerRoles(snapshotsById.values(), cache);
-        List<ApprovalDelegation> delegationsToViewer = delegationMapper.selectList(
-                new LambdaQueryWrapper<ApprovalDelegation>()
-                        .eq(ApprovalDelegation::getTenantId, tenant())
-                        .eq(ApprovalDelegation::getToUserId, userId)
-                        .le(ApprovalDelegation::getValidFrom, today)
-                        .and(w -> w.isNull(ApprovalDelegation::getValidTo)
-                                .or().ge(ApprovalDelegation::getValidTo, today)));
         List<ApprovalRequest> visibleRows = scopeRows.stream()
                 .filter(row -> !isOrganizationScopeHidden(row, snapshotsById.get(row.getId()),
                         userId, role, delegationsToViewer, cache))
@@ -429,6 +433,19 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         return hasPath ? ApproverPath.HIDDEN : ApproverPath.NONE;
     }
 
+    /** 閲覧者への有効な委任すべて（#786: 全件取得経路に入るかの判定と一覧の除外判定で共用）。 */
+    private List<ApprovalDelegation> validDelegationsToViewer(Long userId, LocalDate today) {
+        if (userId == null) return List.of();
+        List<ApprovalDelegation> delegations = delegationMapper.selectList(
+                new LambdaQueryWrapper<ApprovalDelegation>()
+                        .eq(ApprovalDelegation::getTenantId, tenant())
+                        .eq(ApprovalDelegation::getToUserId, userId)
+                        .le(ApprovalDelegation::getValidFrom, today)
+                        .and(w -> w.isNull(ApprovalDelegation::getValidTo)
+                                .or().ge(ApprovalDelegation::getValidTo, today)));
+        return delegations == null ? List.of() : delegations;
+    }
+
     /** 対象step群の承認者から閲覧者への有効な委任（種別条件はapproverPath側で見る）。 */
     private List<ApprovalDelegation> delegationsToViewer(List<RouteStepGroup> steps, Long userId) {
         Set<Long> approvers = steps.stream()
@@ -449,7 +466,7 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
     /**
      * slot所有者（代理時は委任元）の組織範囲内か（#743 review）。
      * 経路解決時の絞り込みと同じ規則: 申請者が所有者の直属か、対象組織が所有者の
-     * 許可組織に入るか。対象組織がsnapshotに無い申請は申請者の所属で判定する。
+     * 許可組織に入るか。対象組織がsnapshotにも申請行にも無い申請は申請者の所属で判定する。
      * 所有者のロールがマネージャー以外は全社範囲。所有者が引けない場合は
      * マネージャーとして扱いfail-closedに倒す。
      */
@@ -458,7 +475,14 @@ public class ApprovalViewServiceImpl implements ApprovalViewService {
         if (organizationScopeService == null || slotOwnerId == null) {
             return organizationScopeService == null;
         }
-        Long targetOrganizationId = snapshot == null ? null : snapshot.targetOrganizationId();
+        // #787: targetOrganizationId導入前のsnapshotには対象組織が無く、申請者の所属だけで
+        // 判定すると対象組織のマネージャーから既存申請が全件消える。t_approval_request.
+        // organization_idは「対象組織(route解決に使用したもの)」として定義された列で、
+        // 組織限定routeは対象組織と一致する場合にだけ選ばれるため、非NULL値は申請時点の
+        // 対象組織を指す。snapshotに対象組織がある新規申請ではそちらを優先し、列は使わない。
+        Long snapshotTargetOrganizationId = snapshot == null ? null : snapshot.targetOrganizationId();
+        Long targetOrganizationId = snapshotTargetOrganizationId != null
+                ? snapshotTargetOrganizationId : request.getOrganizationId();
         String key = slotOwnerId + "|" + targetOrganizationId + "|" + request.getApplicantId();
         return cache.withinByKey.computeIfAbsent(key, ignored -> {
             String slotOwnerRole = slotOwnerRole(slotOwnerId, cache);

@@ -2,6 +2,8 @@ package com.ses.dto.skill;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
@@ -23,6 +25,8 @@ public class SkillReplaceRequest {
         @NotNull
         private Long skillId;
         private String proficiency;
+        @Min(value = 0, message = "error.skill.validation.experienceYearsRange")
+        @Max(value = 100, message = "error.skill.validation.experienceYearsRange")
         private Integer experienceYears;
         private String requiredLevel;
         private Integer isMust;

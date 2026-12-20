@@ -25,12 +25,22 @@ public interface ApprovalEngineService {
     /** 却下。1人の却下で即終端。 */
     void reject(Long requestId, Long actingUserId, String comment);
 
-    /** 差戻し。申請者による修正・再申請待ちの状態にする。 */
+    /** 差戻し。申請者による修正・再申請待ちの状態にする。差戻し理由（comment）は必須（#792）。 */
     void returnForRevision(Long requestId, Long actingUserId, String comment);
 
     /** 差戻し後の再申請。current_stepを先頭へ戻し、routeを再解決せずsnapshotのまま進める。 */
+    default ApprovalRequest resubmit(Long requestId, Long applicantId, Map<String, Object> updatedPayload,
+                              Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot) {
+        return resubmit(requestId, applicantId, updatedPayload, updatedDiff, updatedAmountSnapshot, null);
+    }
+
+    /**
+     * 差戻し後の再申請（#793）。再申請コメントは履歴（RESUBMIT行）へ残す。
+     * 専用画面（休暇・経費等）からの再申請はコメント入力が無いため従来入口を使う。
+     */
     ApprovalRequest resubmit(Long requestId, Long applicantId, Map<String, Object> updatedPayload,
-                              Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot);
+                              Map<String, Object> updatedDiff, BigDecimal updatedAmountSnapshot,
+                              String comment);
 
     /** 取下げ。申請者本人のみ、終端状態でなければ可能。履歴・コメントは承認/却下と同様に記録する（#326）。 */
     void withdraw(Long requestId, Long applicantId, String comment);

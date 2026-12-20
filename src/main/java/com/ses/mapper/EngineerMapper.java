@@ -30,7 +30,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
             </when>
             <when test="allowedIds != null">AND 1 = 0</when>
           </choose>
-          <if test="fullName != null and fullName != ''">AND LOWER(e.full_name) LIKE LOWER(CONCAT('%', #{fullName}, '%'))</if>
+          <if test="fullName != null and fullName != ''">AND LOWER(e.full_name) LIKE LOWER(CONCAT('%', REPLACE(REPLACE(REPLACE(#{fullName}, '!', '!!'), '%', '!%'), '_', '!_'), '%')) ESCAPE '!'</if>
           <if test="status != null and status != ''">AND e.status = #{status}</if>
           <if test="employmentType != null and employmentType != ''">AND e.employment_type = #{employmentType}</if>
           <if test="skillIds != null and skillIds.size() > 0">
@@ -102,7 +102,7 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
           </if>
           <if test="engineerId != null">AND e.id = #{engineerId}</if>
           <if test="engineerName != null and engineerName != ''">
-            AND LOWER(e.full_name) LIKE LOWER(CONCAT('%', #{engineerName}, '%'))
+            AND LOWER(e.full_name) LIKE LOWER(CONCAT('%', REPLACE(REPLACE(REPLACE(#{engineerName}, '!', '!!'), '%', '!%'), '_', '!_'), '%')) ESCAPE '!'
           </if>
           <if test="engineerStatus != null and engineerStatus != ''">
             AND e.status = #{engineerStatus}

@@ -1,5 +1,7 @@
 package com.ses.service.search.provider;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.dto.search.GlobalSearchResultDTO;
@@ -43,7 +45,7 @@ public class InvoiceSearchProvider implements GlobalSearchProvider {
         }
 
         LambdaQueryWrapper<Invoice> wrapper = new LambdaQueryWrapper<>();
-        wrapper.like(Invoice::getInvoiceNo, query);
+        wrapper.like(Invoice::getInvoiceNo, LikeEscape.escape(query));
 
         if (dataScopeService.isScoped()) {
             wrapper.in(Invoice::getCustomerId, dataScopeService.allowedCustomerIds());

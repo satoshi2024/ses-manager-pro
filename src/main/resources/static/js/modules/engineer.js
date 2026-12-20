@@ -480,7 +480,7 @@ function renderEngineers(records) {
             <tr>
                 <td class="ps-4">
                     <div class="d-flex align-items-center py-1">
-                        <div class="avatar bg-primary text-white rounded-circle me-3 d-flex align-items-center justify-content-center" style="width: 36px; height: 36px;">${initial}</div>
+                        <div class="avatar bg-primary text-white rounded-circle me-3 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 36px; height: 36px;">${initial}</div>
                         <div>
                             <div class="fw-bold">${SES.escapeHtml(eng.fullName || '-')}</div>
                             <div class="text-muted small">${kana}</div>
@@ -488,9 +488,9 @@ function renderEngineers(records) {
                     </div>
                 </td>
                 <td>${statusBadge}</td>
-                <td>${SES.escapeHtml(eng.employmentType ? SES.i18n.e('employmentType', eng.employmentType) : '-')}</td>
-                <td>${expStr}</td>
-                <td>${priceStr}</td>
+                <td class="text-nowrap">${SES.escapeHtml(eng.employmentType ? SES.i18n.e('employmentType', eng.employmentType) : '-')}</td>
+                <td class="text-nowrap">${expStr}</td>
+                <td class="text-nowrap">${priceStr}</td>
                 <td class="text-light">${SES.escapeHtml(eng.primarySalesUserName || '-')}</td>
                 <td>${eng.retentionHighRisk ? '<span class="badge bg-danger">' + SES.i18n.t('engineerFollowup.riskLevel.high') + ' (' + eng.retentionRiskScore + ')</span>' : '<span class="text-muted small">' + (eng.retentionRiskScore != null ? eng.retentionRiskScore : '-') + '</span>'}</td>
                 <td class="text-end pe-4">
@@ -641,20 +641,39 @@ function saveEngineer() {
 
                 // 候補者からの変換導線: 新規登録が完了したら、候補者側にconvertedEngineerIdを紐付ける
                 if (!id && prefillCandidateId && res.data && res.data.id) {
-                    // 候補者の最新versionを再取得してからtenant-aware CASで紐付ける。
-                    $.get('/api/candidates/' + prefillCandidateId, function(candidateResponse) {
-                        if (candidateResponse.code !== 200 || !candidateResponse.data) {
-                            Toast.error(candidateResponse.message || SES.i18n.t('error.saveFailed'));
-                            return;
-                        }
-                        $.ajax({
-                            url: '/api/candidates/' + prefillCandidateId + '/converted-engineer',
-                            method: 'PUT',
-                            contentType: 'application/json',
-                            data: JSON.stringify({ engineerId: res.data.id, expectedVersion: candidateResponse.data.version })
-                        });
-                    });
+                    // 非同期コールバックより先にnull化される競合を避けるため、
+                    // 候補者IDをローカル変数へ退避してからクリアする（#798）。
+                    const targetCandidateId = prefillCandidateId;
                     prefillCandidateId = null;
+                    const createdEngineerId = res.data.id;
+                    // 候補者の最新versionを再取得してからtenant-aware CASで紐付ける。
+                    $.ajax({
+                        url: '/api/candidates/' + encodeURIComponent(targetCandidateId),
+                        method: 'GET',
+                        success: function(candidateResponse) {
+                            if (candidateResponse.code !== 200 || !candidateResponse.data) {
+                                Toast.error(candidateResponse.message || SES.i18n.t('error.saveFailed'));
+                                return;
+                            }
+                            $.ajax({
+                                url: '/api/candidates/' + encodeURIComponent(targetCandidateId) + '/converted-engineer',
+                                method: 'PUT',
+                                contentType: 'application/json',
+                                data: JSON.stringify({ engineerId: createdEngineerId, expectedVersion: candidateResponse.data.version }),
+                                success: function(linkResponse) {
+                                    if (linkResponse.code !== 200) {
+                                        Toast.error(linkResponse.message || SES.i18n.t('error.saveFailed'));
+                                    }
+                                },
+                                error: function(xhr) {
+                                    Toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.saveFailed'));
+                                }
+                            });
+                        },
+                        error: function(xhr) {
+                            Toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.saveFailed'));
+                        }
+                    });
                 }
 
                 $('#engineer-form')[0].reset();

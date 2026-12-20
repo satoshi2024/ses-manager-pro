@@ -114,7 +114,7 @@ class DocumentEligibilityEpochH2Test {
     void 適格性readerはlink廃棄申請却下と削除に追従し同じtransactionの複数変化でepochは1() {
         String tenant = tenant();
         TenantTestSecurity.bindAs(tenant, "管理者");
-        long documentId = insertDocument(tenant, "SKILL_SHEET", "CONFIRMED", LocalDate.of(2030, 1, 1));
+        long documentId = insertDocument(tenant, "SKILL_SHEET", "CONFIRMED", LocalDate.of(2020, 1, 1));
         long versionId = insertVersion(tenant, documentId);
         Candidate candidate = new Candidate(tenant, documentId, versionId, 7L);
 
@@ -144,7 +144,7 @@ class DocumentEligibilityEpochH2Test {
     void 廃棄の承認と執行でDISPOSEDになり適格でなくなる() {
         String tenant = tenant();
         TenantTestSecurity.bindAs(tenant, "管理者");
-        long documentId = insertDocument(tenant, "SKILL_SHEET", "CONFIRMED", LocalDate.of(2030, 1, 1));
+        long documentId = insertDocument(tenant, "SKILL_SHEET", "CONFIRMED", LocalDate.of(2020, 1, 1));
         long requestId = insertPendingRequest(documentId, "期限");
 
         documentService.approveDisposal(requestId);

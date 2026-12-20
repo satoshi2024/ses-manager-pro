@@ -23,7 +23,7 @@ $(function () {
         TRANSFERRED: SES.i18n.t('asset.event.TRANSFERRED'), STATUS_CHANGED: SES.i18n.t('asset.event.STATUS_CHANGED'),
         REPAIRED: SES.i18n.t('asset.event.REPAIRED'), RESERVATION_CANCELLED: SES.i18n.t('asset.event.RESERVATION_CANCELLED'),
         REPORTED_LOST: SES.i18n.t('asset.event.REPORTED_LOST'), LOST_INCIDENT_UPDATED: SES.i18n.t('asset.event.LOST_INCIDENT_UPDATED'),
-        REMOTE_WIPED: SES.i18n.t('asset.event.REMOTE_WIPED'), DISPOSED: SES.i18n.t('asset.event.DISPOSED'),
+        REMOTE_WIPED: SES.i18n.t('asset.event.REMOTE_WIPED'), DISPOSED: SES.i18n.t('asset.event.DISPOSED'), FOUND: SES.i18n.t('asset.event.FOUND'),
         WAIVED: SES.i18n.t('asset.event.WAIVED'), INVENTORIED: SES.i18n.t('asset.event.INVENTORIED')
     };
     const ASSIGNMENT_STATUS_LABELS = {
@@ -263,9 +263,10 @@ $(function () {
                     <td class="text-end text-nowrap">
                         <div class="btn-group btn-group-sm text-nowrap">
                             ${a.status === 'IN_STOCK' ? `<button class="btn btn-outline-primary btn-sm text-nowrap btn-assign" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}" data-name="${escapeHtml(a.assetName)}">${escapeHtml(SES.i18n.t('asset.action.assign', '貸与'))}</button>` : ''}
-                            ${a.status === 'ASSIGNED' ? `<button class="btn btn-outline-success btn-sm text-nowrap btn-return-open" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.return', '返却'))}</button>` : ''}
+                            ${a.status === 'ASSIGNED' || a.status === 'LOST' ? `<button class="btn btn-outline-success btn-sm text-nowrap btn-return-open" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.return', '返却'))}</button>` : ''}
                             <button class="btn btn-outline-secondary btn-sm text-nowrap btn-edit" data-id="${a.id}">${escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>
                             <button class="btn btn-outline-info btn-sm text-nowrap btn-history" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">${escapeHtml(SES.i18n.t('asset.action.history', '履歴'))}</button>
+                            ${a.status === 'LOST' ? `<button class="btn btn-outline-warning btn-sm text-nowrap btn-found-restore" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.found', '発見・復帰'))}</button>` : ''}
                             ${a.status !== 'DISPOSED' && a.status !== 'ASSIGNED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-dispose" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.dispose', '廃棄'))}</button>` : ''}
                         </div>
                     </td>
@@ -293,7 +294,7 @@ $(function () {
                 method: 'GET',
                 success: function (res) {
                     if (res.code === 200 && res.data.length > 0) {
-                        const active = res.data.find(x => x.status === 'ACTIVE');
+                        const active = res.data.find(x => x.status === 'ACTIVE' || x.status === 'OVERDUE');
                         if (active) {
                             $('#returnAssignmentId').val(active.id);
                             $('#returnActualDate').val(SES.util.getLocalDateString());
@@ -376,6 +377,28 @@ $(function () {
             });
 
             historyModal.show();
+        });
+
+        // 発見・復帰ボタン（紛失資産が見つかった場合。貸与が残れば貸与中へ戻る）
+        $('.btn-found-restore').on('click', function () {
+            const id = $(this).data('id');
+            $.ajax({
+                url: `/api/assets/${id}/restore-stock`,
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({ reason: '発見・復帰' }),
+                headers: SES.csrf.header(),
+                success: function (res) {
+                    if (res.code === 200) {
+                        loadAssets(currentPage);
+                    } else {
+                        SES.toast.error(res.message || SES.i18n.t('error.saveFailed'));
+                    }
+                },
+                error: function (xhr) {
+                    SES.toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.saveFailed'));
+                }
+            });
         });
 
         // 廃棄ボタン

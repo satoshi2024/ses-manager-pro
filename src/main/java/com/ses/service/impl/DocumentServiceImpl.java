@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.audit.ActorAttribution;
@@ -624,6 +626,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         if (doc.getRetentionUntil() == null) {
             throw BusinessException.of(400, "error.document.retentionUndetermined");
         }
+        // 保存期限未経過の文書は廃棄申請できない（#791）。廃棄候補の定義
+        // （retention_until <= 当日）と揃え、期限日当日は申請可とする。
+        if (doc.getRetentionUntil().isAfter(LocalDate.now())) {
+            throw BusinessException.of(400, "error.document.retentionNotExpired");
+        }
         if (!List.of("CONFIRMED", "AMENDED", "CANCELLED").contains(doc.getStatus())) {
             throw BusinessException.of(400, "error.document.notDisposable");
         }
@@ -722,6 +729,13 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
         if ("DISPOSED".equals(doc.getStatus())) {
             return;
+        }
+        // 執行時点でも保存期限を再検証する（#791。申請後に期限が延びた・旧申請の救済）。
+        if (doc.getRetentionUntil() == null) {
+            throw BusinessException.of(400, "error.document.retentionUndetermined");
+        }
+        if (doc.getRetentionUntil().isAfter(LocalDate.now())) {
+            throw BusinessException.of(400, "error.document.retentionNotExpired");
         }
 
         // D1: NF07 保全hold は legal_hold_flag と独立に、同じ transaction の中・DISPOSED への更新の前に判定する（plan §3.4.2）。
@@ -1838,7 +1852,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         // なるため、tenant・論理削除を条件に含めたサブクエリで判定する。
         Long legacyTenantId = tenantId == null ? null : legacyBpTenantId(tenantId);
         wrapper.and(w -> {
-            w.like(Document::getCounterpartyNameSnapshot, name);
+            w.like(Document::getCounterpartyNameSnapshot, LikeEscape.escape(name));
             if (tenantId != null) {
                 w.or(w2 -> w2.eq(Document::getCounterpartyType, "CUSTOMER")
                         .and(snapshotBlank())

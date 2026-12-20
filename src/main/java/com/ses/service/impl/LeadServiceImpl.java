@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ses.common.exception.BusinessException;
@@ -58,7 +60,7 @@ public class LeadServiceImpl implements LeadService {
     public List<Lead> list(String status, String companyName) {
         QueryWrapper<Lead> query = new QueryWrapper<>();
         if (StringUtils.hasText(status)) query.eq("status", status);
-        if (StringUtils.hasText(companyName)) query.like("company_name", companyName.trim());
+        if (StringUtils.hasText(companyName)) query.like("company_name", LikeEscape.escape(companyName.trim()));
         applyCrmScope(query);
         return leadMapper.selectList(query.orderByDesc("id").last("LIMIT 200"));
     }
@@ -67,7 +69,7 @@ public class LeadServiceImpl implements LeadService {
     public com.baomidou.mybatisplus.extension.plugins.pagination.Page<Lead> page(String status, String companyName, long current, long size) {
         QueryWrapper<Lead> query = new QueryWrapper<>();
         if (StringUtils.hasText(status)) query.eq("status", status);
-        if (StringUtils.hasText(companyName)) query.like("company_name", companyName.trim());
+        if (StringUtils.hasText(companyName)) query.like("company_name", LikeEscape.escape(companyName.trim()));
         applyCrmScope(query);
         return leadMapper.selectPage(com.ses.common.util.PageUtils.safePage(current, size, 20L, 100L), query.orderByDesc("id"));
     }

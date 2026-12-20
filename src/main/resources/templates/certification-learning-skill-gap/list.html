@@ -8,12 +8,16 @@
     <style>
         .cert-gap-table th, .cert-gap-table td { white-space: nowrap; }
         .cert-gap-summary { min-width: 180px; }
+        .cert-gap-catalog-table { min-width: 680px; }
+        .cert-gap-catalog-table th { white-space: nowrap; }
+        .cert-gap-catalog-table td:first-child { min-width: 10rem; }
+        .cert-gap-catalog-table .btn { white-space: nowrap; }
         @media (max-width: 390px) {
             /* CSV出力はラベルを消さず、共通CSSのボタン全幅化も打ち消して意味の分かる幅に収める（#572） */
             .cert-gap-actions .btn { width: auto !important; white-space: nowrap; }
             .cert-gap-table .optional-column { display: none; }
-            .cert-gap-table th, .cert-gap-table td { font-size: .78rem; white-space: normal; word-break: break-word; }
-            .cert-gap-table .cert-gap-summary { min-width: 0; }
+            .cert-gap-table th, .cert-gap-table td { font-size: .78rem; }
+            .cert-gap-table .cert-gap-summary { min-width: 160px; white-space: normal; overflow-wrap: break-word; }
             .cert-gap-table .ps-4 { padding-left: .5rem !important; }
             .cert-gap-table .pe-4 { padding-right: .5rem !important; }
             .cert-gap-filter .col-6 { padding-left: .35rem; padding-right: .35rem; }
@@ -63,7 +67,7 @@
                     <label for="cert-gap-project" class="form-label text-muted small" th:text="#{certGap.filter.projectId}">案件ID（ギャップ・AI）</label>
                     <input id="cert-gap-project" class="form-control bg-dark border-secondary text-light" type="number" min="1">
                 </div>
-                <div class="col-6 col-md-2">
+                <div class="col-12 col-sm-6 col-md-3">
                     <label for="cert-gap-demand" class="form-label text-muted small" th:text="#{certGap.filter.demandSource}">需要の出所</label>
                     <select id="cert-gap-demand" class="form-select bg-dark border-secondary text-light">
                         <option value="COMBINED" th:text="#{certGap.demand.combined}">案件＋ポジション</option><option value="PROJECT" th:text="#{certGap.demand.project}">案件</option><option value="POSITION" th:text="#{certGap.demand.position}">ポジション</option>
@@ -107,13 +111,13 @@
         <div class="col-12 col-xl-6">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-header border-dark text-light d-flex justify-content-between align-items-center"><span th:text="#{certGap.master.title}">資格マスタ</span><button type="button" class="btn btn-sm btn-outline-primary" onclick="openCertificationMasterForm()" th:text="#{certGap.new}">新規登録</button></div>
-                <div class="table-responsive"><table class="table table-dark table-sm mb-0"><thead><tr><th th:text="#{certGap.master.name}">資格名</th><th th:text="#{certGap.master.issuer}">発行元</th><th th:text="#{certGap.master.expiry}">期限</th><th th:text="#{certGap.col.status}">状態</th><th></th></tr></thead><tbody id="cert-gap-master-body"></tbody></table></div>
+                <div class="table-responsive"><table class="table table-dark table-sm mb-0 cert-gap-catalog-table"><thead><tr><th th:text="#{certGap.master.name}">資格名</th><th th:text="#{certGap.master.issuer}">発行元</th><th th:text="#{certGap.master.expiry}">期限</th><th th:text="#{certGap.col.status}">状態</th><th></th></tr></thead><tbody id="cert-gap-master-body"></tbody></table></div>
             </div>
         </div>
         <div class="col-12 col-xl-6">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-header border-dark text-light d-flex justify-content-between align-items-center"><span th:text="#{certGap.course.title}">研修コースカタログ</span><button type="button" class="btn btn-sm btn-outline-primary" onclick="openTrainingCourseForm()" th:text="#{certGap.new}">新規登録</button></div>
-                <div class="table-responsive"><table class="table table-dark table-sm mb-0"><thead><tr><th th:text="#{certGap.col.course}">コース</th><th th:text="#{certGap.course.provider}">提供元</th><th th:text="#{certGap.course.cost}">費用</th><th th:text="#{certGap.course.skills}">対象スキル</th><th th:text="#{certGap.col.status}">状態</th><th></th></tr></thead><tbody id="cert-gap-course-body"></tbody></table></div>
+                <div class="table-responsive"><table class="table table-dark table-sm mb-0 cert-gap-catalog-table"><thead><tr><th th:text="#{certGap.col.course}">コース</th><th th:text="#{certGap.course.provider}">提供元</th><th th:text="#{certGap.course.cost}">費用</th><th th:text="#{certGap.course.skills}">対象スキル</th><th th:text="#{certGap.col.status}">状態</th><th></th></tr></thead><tbody id="cert-gap-course-body"></tbody></table></div>
             </div>
         </div>
     </div>

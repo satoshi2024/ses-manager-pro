@@ -210,11 +210,11 @@
                 : esc(hold.reasonCode);
             return '<tr>'
                 + '<td class="text-break"><code>' + esc(hold.holdId) + '</code></td>'
-                + '<td>' + esc(t('privacyHold.target.' + hold.targetType)) + '</td>'
+                + '<td class="text-nowrap">' + esc(t('privacyHold.target.' + hold.targetType)) + '</td>'
                 + '<td class="text-break">' + targetHtml(hold) + '</td>'
                 + '<td><span class="badge ' + (hold.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary') + '">'
                 + esc(t('privacyHold.status.' + hold.status)) + '</span></td>'
-                + '<td>' + reason + '</td>'
+                + '<td class="text-break">' + reason + '</td>'
                 + '<td class="text-break">' + esc(hold.reconciled ? '' : hold.ticketRef) + '</td>'
                 + '<td class="text-nowrap">' + esc(hold.requestedAt) + '</td>'
                 + '<td>' + esc(hold.journalRevision) + '</td>'

@@ -180,6 +180,45 @@ class ApprovalEngineReturnedResubmitTest {
         verify(adapter).applyApproved(any());
     }
 
+    @Test
+    void 再申請は履歴行とコメントを残しその後の取下げ履歴も落ちない() {
+        // #793: RESUBMIT行が無く、入力した再申請コメントも失われていた。
+        ApprovalRequest request = requestAndReturn();
+        when(adapter.currentVersion(42L)).thenReturn(1L);
+
+        service.resubmit(request.getId(), 10L, null, null, null, "金額を修正しました");
+
+        org.assertj.core.api.Assertions.assertThat(actions)
+                .extracting(ApprovalAction::getAction)
+                .containsExactly("RETURN", "RESUBMIT");
+        org.assertj.core.api.Assertions.assertThat(actions.get(1).getComment())
+                .isEqualTo("金額を修正しました");
+        org.assertj.core.api.Assertions.assertThat(actions.get(1).getApproverUserId())
+                .isEqualTo(10L);
+        // 差戻しを受けたroundに付ける（新roundの取下げ履歴と衝突させない）。
+        org.assertj.core.api.Assertions.assertThat(actions.get(1).getRoundNo()).isEqualTo(1);
+
+        request.setStatus("in_review");
+        request.setRoundNo(2);
+        service.withdraw(request.getId(), 10L, "やっぱり取り下げます");
+        org.assertj.core.api.Assertions.assertThat(actions)
+                .extracting(ApprovalAction::getAction)
+                .containsExactly("RETURN", "RESUBMIT", "WITHDRAW");
+    }
+
+    @Test
+    void コメントなしの再申請も履歴行だけは残る() {
+        ApprovalRequest request = requestAndReturn();
+        when(adapter.currentVersion(42L)).thenReturn(1L);
+
+        service.resubmit(request.getId(), 10L, null, null, null);
+
+        org.assertj.core.api.Assertions.assertThat(actions)
+                .extracting(ApprovalAction::getAction)
+                .containsExactly("RETURN", "RESUBMIT");
+        org.assertj.core.api.Assertions.assertThat(actions.get(1).getComment()).isNull();
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> readPayload(String json) {
         try {

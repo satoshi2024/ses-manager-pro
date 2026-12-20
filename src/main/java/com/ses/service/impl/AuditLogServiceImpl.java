@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.backup.quiesce.BackupQuiesceMetrics;
@@ -219,7 +221,7 @@ public class AuditLogServiceImpl implements AuditLogService {
     private static LambdaQueryWrapper<AuditLog> filter(String username, String method) {
         LambdaQueryWrapper<AuditLog> qw = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(username)) {
-            qw.like(AuditLog::getUsername, username);
+            qw.like(AuditLog::getUsername, LikeEscape.escape(username));
         }
         if (StringUtils.hasText(method)) {
             qw.eq(AuditLog::getMethod, method);

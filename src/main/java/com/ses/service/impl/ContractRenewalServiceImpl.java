@@ -36,6 +36,9 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
     private final ObjectProvider<NotificationService> notificationServiceProvider;
     private final com.ses.service.EngineerSalesService engineerSalesService;
     private final org.springframework.context.ApplicationContext applicationContext;
+    /** 担当営業が解決できない場合の管理者フォールバック用（#797）。未配線sliceではnull。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
 
     @Override
     public int generateRenewalDrafts() {
@@ -78,15 +81,45 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
         Contract draft = buildDraft(original);
         contractService.saveWithBusinessRules(draft);
 
-        notificationServiceProvider.ifAvailable(ns -> ns.publish(
-                "CONTRACT_RENEWAL_DRAFT",
-                "契約更新ドラフトを作成しました",
-                "契約 " + original.getContractNo() + " の自動更新ドラフトを作成しました（開始日: "
-                        + draft.getStartDate() + "）",
-                com.ses.common.constant.NotificationLinks.CONTRACT_LIST,
-                "CONTRACT_RENEWAL_DRAFT:" + original.getId()));
+        // #797: 宛先未指定のpublishはSYSTEM以外破棄されるため、担当営業（ドラフトへ
+        // 引き継いだ有効な営業）へ個別に送り、解決できなければtenantの管理者へ送る。
+        notificationServiceProvider.ifAvailable(ns -> {
+            String title = "契約更新ドラフトを作成しました";
+            String message = "契約 " + original.getContractNo()
+                    + " の自動更新ドラフトを作成しました（開始日: " + draft.getStartDate() + "）";
+            String dedupeKey = "CONTRACT_RENEWAL_DRAFT:" + original.getId();
+            if (draft.getSalesUserId() != null) {
+                ns.publishToUser(draft.getSalesUserId(), "CONTRACT_RENEWAL_DRAFT", title, message,
+                        com.ses.common.constant.NotificationLinks.CONTRACT_LIST, dedupeKey);
+                return;
+            }
+            java.util.List<Long> adminIds = activeAdminIds(draft.getTenantId());
+            if (adminIds.isEmpty()) {
+                log.warn("契約更新ドラフト通知の宛先を解決できません: contractNo={} tenantId={}",
+                        original.getContractNo(), draft.getTenantId());
+                return;
+            }
+            adminIds.forEach(adminId -> ns.publishToUser(adminId, "CONTRACT_RENEWAL_DRAFT",
+                    title, message, com.ses.common.constant.NotificationLinks.CONTRACT_LIST,
+                    dedupeKey));
+        });
         
         return true;
+    }
+
+    /** tenant内の有効な管理者ID（担当営業未設定・退職時のフォールバック宛先）。 */
+    private java.util.List<Long> activeAdminIds(String tenantId) {
+        if (sysUserMapper == null || tenantId == null || tenantId.isBlank()) {
+            return java.util.List.of();
+        }
+        java.util.List<com.ses.entity.SysUser> admins =
+                sysUserMapper.selectActiveByRoleAndTenant("管理者", tenantId);
+        if (admins == null) {
+            return java.util.List.of();
+        }
+        return admins.stream().filter(java.util.Objects::nonNull)
+                .map(com.ses.entity.SysUser::getId).filter(java.util.Objects::nonNull)
+                .distinct().toList();
     }
 
     private boolean hasExistingDraft(Long originalContractId) {

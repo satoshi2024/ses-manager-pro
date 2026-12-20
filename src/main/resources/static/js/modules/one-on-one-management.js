@@ -49,7 +49,7 @@ function render(rows) {
     body.innerHTML = rows.map(r => `<tr>
         <td class="text-nowrap">${SES.escapeHtml(r.engineerName || '')}</td>
         <td class="text-nowrap">${SES.escapeHtml(r.counterpartName || '')}</td>
-        <td>${SES.escapeHtml((r.candidateDates || []).join(', '))}</td>
+        <td style="min-width: 120px;">${(r.candidateDates || []).map(d => `<span class="text-nowrap">${SES.escapeHtml(d)}</span>`).join(', ')}</td>
         <td class="text-nowrap">${SES.escapeHtml(r.scheduledAt ? String(r.scheduledAt).replace('T', ' ').substring(0, 16) : '—')}</td>
         <td class="text-nowrap">${oneOnOneStatusBadge(r.status)}</td>
         <td class="text-nowrap">${r.privateNoteRef ? `<span class="status-badge status-danger">${SES.escapeHtml(SES.i18n.t('oneOnOne.hrOnly', 'HR限定'))}</span>` : '—'}</td>

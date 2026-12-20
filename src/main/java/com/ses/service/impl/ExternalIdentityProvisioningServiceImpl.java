@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -282,7 +284,7 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
                 .eq(SysUser::getStatus, 1);
         if (StringUtils.hasText(keyword)) {
             String value = keyword.trim();
-            query.and(w -> w.like(SysUser::getUsername, value).or().like(SysUser::getRealName, value));
+            query.and(w -> w.like(SysUser::getUsername, LikeEscape.escape(value)).or().like(SysUser::getRealName, LikeEscape.escape(value)));
         }
         query.orderByAsc(SysUser::getUsername).orderByAsc(SysUser::getId).last("LIMIT " + CANDIDATE_LIMIT);
         return sysUserMapper.selectList(query).stream()

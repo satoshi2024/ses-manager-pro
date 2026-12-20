@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -45,13 +47,13 @@ public class AssetServiceImpl implements AssetService {
     @Transactional(rollbackFor = Exception.class)
     public Asset createAsset(Asset asset, Long actorUserId) {
         if (!StringUtils.hasText(asset.getAssetTag())) {
-            throw new BusinessException("資産管理タグは必須です。");
+            throw BusinessException.of(400, "error.asset.assetTagRequired");
         }
         if (!StringUtils.hasText(asset.getAssetName())) {
-            throw new BusinessException("資産名称は必須です。");
+            throw BusinessException.of(400, "error.asset.assetNameRequired");
         }
         if (!StringUtils.hasText(asset.getCategory())) {
-            throw new BusinessException("資産区分は必須です。");
+            throw BusinessException.of(400, "error.asset.categoryRequired");
         }
 
         validateAssetFields(asset, true, true);
@@ -59,14 +61,14 @@ public class AssetServiceImpl implements AssetService {
         // タグの一意性確認
         Asset existing = getByAssetTag(asset.getAssetTag().trim());
         if (existing != null) {
-            throw new BusinessException("資産管理タグ「" + asset.getAssetTag() + "」は既に使用されています。");
+            throw BusinessException.of(400, "error.asset.assetTagDuplicate");
         }
 
         asset.setAssetTag(asset.getAssetTag().trim());
         String requestedStatus = StringUtils.hasText(asset.getStatus())
                 ? AssetStatusPolicy.normalize(asset.getStatus()) : AssetStatusPolicy.IN_STOCK;
         if (!AssetStatusPolicy.IN_STOCK.equals(requestedStatus)) {
-            throw new BusinessException(400, "新規資産はIN_STOCK状態でのみ登録できます。貸与・紛失・廃棄は専用処理を使用してください。");
+            throw BusinessException.of(400, "error.asset.createStatusInvalid");
         }
         asset.setStatus(AssetStatusPolicy.IN_STOCK);
         assetMapper.insert(asset);
@@ -91,18 +93,18 @@ public class AssetServiceImpl implements AssetService {
     @Transactional(rollbackFor = Exception.class)
     public Asset updateAsset(Asset asset, Long actorUserId) {
         if (asset.getId() == null) {
-            throw new BusinessException("資産IDが指定されていません。");
+            throw BusinessException.of(400, "error.asset.assetIdRequired");
         }
         Asset current = assetMapper.selectById(asset.getId());
         if (current == null) {
-            throw new BusinessException("指定された資産が見つかりません。");
+            throw BusinessException.of(404, "error.asset.notFound");
         }
 
         // タグ変更時の重複確認
         if (StringUtils.hasText(asset.getAssetTag()) && !asset.getAssetTag().trim().equals(current.getAssetTag())) {
             Asset tagHolder = getByAssetTag(asset.getAssetTag().trim());
             if (tagHolder != null && !tagHolder.getId().equals(asset.getId())) {
-                throw new BusinessException("資産管理タグ「" + asset.getAssetTag() + "」は既に使用されています。");
+                throw BusinessException.of(400, "error.asset.assetTagDuplicate");
             }
             current.setAssetTag(asset.getAssetTag().trim());
         }
@@ -253,18 +255,12 @@ public class AssetServiceImpl implements AssetService {
         String normalizedToStatus = AssetStatusPolicy.normalize(toStatus);
         assertAllowedStatus(normalizedToStatus);
         if (AssetStatusPolicy.DEDICATED_TRANSITION_TARGETS.contains(normalizedToStatus)) {
-            String operation = AssetStatusPolicy.ASSIGNED.equals(normalizedToStatus)
-                    || AssetStatusPolicy.IN_STOCK.equals(normalizedToStatus)
-                    ? "貸与・返却は専用の貸与サービス"
-                    : "紛失・廃棄は専用処理";
-            throw new BusinessException(400,
-                    normalizedToStatus + "への遷移は専用処理を使用してください（" + operation + "）。" +
-                            "副作用を迂回できません。");
+            throw BusinessException.of(400, "error.asset.dedicatedTransitionRequired");
         }
 
         Asset asset = assetMapper.selectByIdForUpdate(assetId);
         if (asset == null) {
-            throw new BusinessException("指定された資産が見つかりません。");
+            throw BusinessException.of(404, "error.asset.notFound");
         }
 
         String fromStatus = asset.getStatus();
@@ -276,7 +272,7 @@ public class AssetServiceImpl implements AssetService {
 
         int updated = assetMapper.updateStatusWithCas(assetId, fromStatus, normalizedToStatus, asset.getVersion());
         if (updated == 0) {
-            throw new BusinessException(409, "資産情報が他で更新されました。再読み込みしてください。");
+            throw BusinessException.of(409, "error.asset.concurrentUpdate");
         }
 
         assetEventService.recordEvent(
@@ -297,15 +293,13 @@ public class AssetServiceImpl implements AssetService {
 
     private void assertAllowedStatus(String status) {
         if (!AssetStatusPolicy.ALLOWED_VALUES.contains(status)) {
-            throw new BusinessException(400, "資産ステータスが不正です。許可値: " + AssetStatusPolicy.ALLOWED_VALUES);
+            throw BusinessException.of(400, "error.asset.statusInvalid");
         }
     }
 
     private void assertAllowedTransition(String fromStatus, String toStatus) {
         if (!AssetStatusPolicy.isAllowedGenericTransition(fromStatus, toStatus)) {
-            throw new BusinessException(400,
-                    "資産ステータス遷移が許可されていません: " + fromStatus + " -> " + toStatus
-                            + "。貸与・返却は専用の貸与サービスを使用してください。");
+            throw BusinessException.of(400, "error.asset.statusTransitionInvalid");
         }
     }
 
@@ -314,25 +308,30 @@ public class AssetServiceImpl implements AssetService {
     public Asset disposeAsset(Long assetId, String reason, Long actorUserId, Long evidenceDocId) {
         Asset asset = assetMapper.selectByIdForUpdate(assetId);
         if (asset == null) {
-            throw new BusinessException("指定された資産が見つかりません。");
+            throw BusinessException.of(404, "error.asset.notFound");
         }
         if ("ASSIGNED".equals(asset.getStatus())) {
-            throw new BusinessException("貸与中の資産は廃棄できません。先に返却処理を行ってください。");
+            throw BusinessException.of(400, "error.asset.disposeWhileAssigned");
         }
 
         String fromStatus = asset.getStatus();
         if (AssetStatusPolicy.DISPOSED.equals(fromStatus)) {
-            return asset;
+            // 既に廃棄済みでも未返却貸与が残る旧データ（#789）は、廃棄の再実行で
+            // 貸与を終端状態へ閉じて救済する（/my/assets・退社ゲートの永久ブロック解消）。
+            closeActiveAssignmentsOnDispose(assetId, actorUserId, reason);
+            return assetMapper.selectById(assetId);
         }
         if (!Set.of(AssetStatusPolicy.IN_STOCK, AssetStatusPolicy.LOST, AssetStatusPolicy.RESERVED)
                 .contains(fromStatus)) {
-            throw new BusinessException(400,
-                    "資産ステータス遷移が許可されていません: " + fromStatus + " -> DISPOSED");
+            throw BusinessException.of(400, "error.asset.statusTransitionInvalid");
         }
         int updated = assetMapper.updateStatusWithCas(assetId, fromStatus, "DISPOSED", asset.getVersion());
         if (updated == 0) {
-            throw new BusinessException(409, "資産情報が他で更新されました。再読み込みしてください。");
+            throw BusinessException.of(409, "error.asset.concurrentUpdate");
         }
+        // 紛失（LOST）等から廃棄する場合、紐づく未返却貸与も終端状態へ閉じる（#789）。
+        // 閉じないと貸与がACTIVEのまま残り、現在貸与一覧と退社ゲートを永久に塞ぐ。
+        closeActiveAssignmentsOnDispose(assetId, actorUserId, reason);
 
         assetEventService.recordEvent(
                 assetId,
@@ -355,7 +354,7 @@ public class AssetServiceImpl implements AssetService {
     public Asset reportLost(Long assetId, String incidentDetails, Long actorUserId, Long evidenceDocId) {
         Asset asset = assetMapper.selectByIdForUpdate(assetId);
         if (asset == null) {
-            throw new BusinessException("指定された資産が見つかりません。");
+            throw BusinessException.of(404, "error.asset.notFound");
         }
 
         String fromStatus = asset.getStatus();
@@ -366,7 +365,7 @@ public class AssetServiceImpl implements AssetService {
         assertAllowedStatus(fromStatus);
         int updated = assetMapper.updateStatusWithCas(assetId, fromStatus, AssetStatusPolicy.LOST, asset.getVersion());
         if (updated == 0) {
-            throw new BusinessException(409, "資産情報が他で更新されました。再読み込みしてください。");
+            throw BusinessException.of(409, "error.asset.concurrentUpdate");
         }
 
         assetEventService.recordEvent(
@@ -393,20 +392,25 @@ public class AssetServiceImpl implements AssetService {
     public Asset restoreToStock(Long assetId, String reason, Long actorUserId, Long evidenceDocId) {
         Asset asset = assetMapper.selectByIdForUpdate(assetId);
         if (asset == null) {
-            throw new BusinessException("指定された資産が見つかりません。");
+            throw BusinessException.of(404, "error.asset.notFound");
         }
         String fromStatus = asset.getStatus();
-        if (!Set.of(AssetStatusPolicy.UNDER_MAINTENANCE, AssetStatusPolicy.RESERVED).contains(fromStatus)) {
-            throw new BusinessException(400,
-                    "保守完了・予約取消で保管中へ戻せるのはUNDER_MAINTENANCEまたはRESERVEDだけです。");
+        if (!Set.of(AssetStatusPolicy.UNDER_MAINTENANCE, AssetStatusPolicy.RESERVED,
+                AssetStatusPolicy.LOST).contains(fromStatus)) {
+            throw BusinessException.of(400, "error.asset.restoreStatusInvalid");
         }
-        int updated = assetMapper.updateStatusWithCas(
-                assetId, fromStatus, AssetStatusPolicy.IN_STOCK, asset.getVersion());
+        // 紛失後に発見された資産（#789）: 未返却貸与が残っていれば貸与中へ戻し、
+        // 返却・免除の通常経路に乗せる。貸与が無ければ保管中へ戻す。
+        String toStatus = AssetStatusPolicy.IN_STOCK;
+        if (AssetStatusPolicy.LOST.equals(fromStatus) && hasActiveAssignment(assetId)) {
+            toStatus = AssetStatusPolicy.ASSIGNED;
+        }
+        int updated = assetMapper.updateStatusWithCas(assetId, fromStatus, toStatus, asset.getVersion());
         if (updated == 0) {
-            throw new BusinessException(409, "資産情報が他で更新されました。再読み込みしてください。");
+            throw BusinessException.of(409, "error.asset.concurrentUpdate");
         }
-        String eventType = AssetStatusPolicy.UNDER_MAINTENANCE.equals(fromStatus)
-                ? "REPAIRED" : "RESERVATION_CANCELLED";
+        String eventType = AssetStatusPolicy.UNDER_MAINTENANCE.equals(fromStatus) ? "REPAIRED"
+                : AssetStatusPolicy.LOST.equals(fromStatus) ? "FOUND" : "RESERVATION_CANCELLED";
         assetEventService.recordEvent(
                 assetId,
                 eventType,
@@ -414,11 +418,44 @@ public class AssetServiceImpl implements AssetService {
                 null,
                 null,
                 fromStatus,
-                AssetStatusPolicy.IN_STOCK,
+                toStatus,
                 evidenceDocId,
                 "資産を保管中へ戻しました: " + (StringUtils.hasText(reason) ? reason : "専用処理"),
                 null);
         return assetMapper.selectById(assetId);
+    }
+
+    private boolean hasActiveAssignment(Long assetId) {
+        Long count = assetAssignmentMapper.selectCount(new LambdaQueryWrapper<AssetAssignment>()
+                .eq(AssetAssignment::getAssetId, assetId)
+                .in(AssetAssignment::getStatus, "ACTIVE", "OVERDUE")
+                .isNull(AssetAssignment::getActualReturnDate));
+        return count != null && count > 0;
+    }
+
+    /** 廃棄に伴い未返却貸与を免除（WAIVED）として閉じる。資産行ロック下で呼ぶこと。 */
+    private void closeActiveAssignmentsOnDispose(Long assetId, Long actorUserId, String reason) {
+        List<AssetAssignment> active = assetAssignmentMapper.selectList(
+                new LambdaQueryWrapper<AssetAssignment>()
+                        .eq(AssetAssignment::getAssetId, assetId)
+                        .in(AssetAssignment::getStatus, "ACTIVE", "OVERDUE")
+                        .isNull(AssetAssignment::getActualReturnDate));
+        for (AssetAssignment assignment : active) {
+            String note = StringUtils.hasText(assignment.getNote())
+                    ? assignment.getNote() + " [資産廃棄により貸与終了"
+                            + (StringUtils.hasText(reason) ? ": " + reason : "") + "]"
+                    : "[資産廃棄により貸与終了" + (StringUtils.hasText(reason) ? ": " + reason : "") + "]";
+            int rows = assetAssignmentMapper.markWaivedWithCas(
+                    assignment.getId(), java.time.LocalDate.now(), note, assignment.getVersion());
+            if (rows != 1) {
+                throw BusinessException.of(409, "error.asset.concurrentUpdate");
+            }
+            assetEventService.recordEvent(
+                    assetId, "WAIVED", actorUserId,
+                    assignment.getAssigneeType(), assignment.getAssigneeId(),
+                    "LOST", "DISPOSED", null,
+                    "資産廃棄に伴い貸与を終了しました（貸与ID: " + assignment.getId() + "）", reason);
+        }
     }
 
     @Override
@@ -434,10 +471,10 @@ public class AssetServiceImpl implements AssetService {
 
         if (StringUtils.hasText(keyword)) {
             String kw = keyword.trim();
-            wrapper.and(w -> w.like(Asset::getAssetTag, kw)
-                    .or().like(Asset::getAssetName, kw)
-                    .or().like(Asset::getSerialNo, kw)
-                    .or().like(Asset::getLocation, kw));
+            wrapper.and(w -> w.like(Asset::getAssetTag, LikeEscape.escape(kw))
+                    .or().like(Asset::getAssetName, LikeEscape.escape(kw))
+                    .or().like(Asset::getSerialNo, LikeEscape.escape(kw))
+                    .or().like(Asset::getLocation, LikeEscape.escape(kw)));
         }
         if (StringUtils.hasText(category)) {
             wrapper.eq(Asset::getCategory, category);
@@ -486,11 +523,10 @@ public class AssetServiceImpl implements AssetService {
                 .in(AssetAssignment::getStatus, "ACTIVE", "OVERDUE")
                 .isNull(AssetAssignment::getActualReturnDate));
         if (activeCount != null && activeCount > 0) {
-            throw new BusinessException(
-                    "未返却貸与が存在する資産を論理削除することはできません（AS-R1.5(a)）。先に貸与を返却またはWAIVED処理してください。");
+            throw BusinessException.of(400, "error.asset.deleteWithActiveAssignment");
         }
         if (!"DISPOSED".equals(current.getStatus())) {
-            throw new BusinessException("資産の論理削除はDISPOSED状態でのみ実行できます。廃棄は削除ではなく状態遷移として記録してください。");
+            throw BusinessException.of(400, "error.asset.deleteOnlyDisposed");
         }
         assetMapper.deleteById(assetId);
         log.info("Asset soft-deleted: assetId={}", assetId);

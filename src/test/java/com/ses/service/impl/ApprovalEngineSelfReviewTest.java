@@ -241,6 +241,30 @@ class ApprovalEngineSelfReviewTest {
     }
 
     @Test
+    void snapshotに対象組織が無い既存申請は申請行の組織で承認可否を判定する() throws Exception {
+        // #787: 一覧・詳細で見えるようになっても、エンジン側が申請者の所属だけで
+        // 判定すると対象組織のマネージャーが承認・差戻しできないままになる。
+        steps = List.of(new RouteStepGroup(1, null, List.of(20L),
+                List.of(new com.ses.service.approval.RouteSlot(0, "ROLE", List.of(20L), 1))));
+        addUser(20L, "マネージャー");
+        Map<Long, Set<Long>> allowed = new java.util.HashMap<>();
+        allowed.put(20L, Set.of(99L));
+        scopeByOwner(allowed);
+
+        ApprovalRequest request = requestInOrganization(42L, "key-legacy-target-org");
+        // targetOrganizationId導入前の既存行を再現する（対象組織は申請行にだけある）。
+        request.setOrganizationId(42L);
+        request.setRouteSnapshotJson(objectMapper.writeValueAsString(
+                new com.ses.service.approval.RouteSnapshot(1L, 1, 42L, steps, null)));
+
+        assertThatThrownBy(() -> service.approve(request.getId(), 20L, "承認"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(403));
+        allowed.put(20L, Set.of(42L));
+        assertThat(service.approve(request.getId(), 20L, "承認")).isEqualTo("approved");
+    }
+
+    @Test
     void 範囲内のマネージャーが別組織の者へ委任すれば代理承認できる() {
         // #743 review: 組織範囲は操作者（代理者）ではなく委任元で判定する。
         steps = List.of(new RouteStepGroup(1, null, List.of(20L),
@@ -288,6 +312,29 @@ class ApprovalEngineSelfReviewTest {
             assertThat(action.getApproverUserId()).isEqualTo(40L);
             assertThat(action.getApproverSlotUserId()).isEqualTo(40L);
             assertThat(action.getDelegatedFrom()).isNull();
+        });
+    }
+
+    @Test
+    void 差戻しは理由が空や空白だけでは400で拒否され状態も履歴も変わらない() {
+        // #792: UIだけでなくAPI・エンジン入口でも差戻し理由を必須にする。
+        ApprovalRequest request = request("quotation.submit", "QUOTATION", 42L,
+                Map.of("status", "提出済"), "key-return-comment-required");
+        for (String blank : new String[] {null, "", "   ", "\u3000"}) {
+            assertThatThrownBy(() -> service.returnForRevision(request.getId(), 20L, blank))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(400);
+                        assertThat(e.getMessageKey())
+                                .isEqualTo("error.approval.returnCommentRequired");
+                    });
+        }
+        assertThat(actions).isEmpty();
+        assertThat(request.getStatus()).isEqualTo("in_review");
+
+        service.returnForRevision(request.getId(), 20L, "金額を見直してください");
+        assertThat(actions).singleElement().satisfies(action -> {
+            assertThat(action.getAction()).isEqualTo("RETURN");
+            assertThat(action.getComment()).isEqualTo("金額を見直してください");
         });
     }
 

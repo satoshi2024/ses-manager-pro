@@ -253,6 +253,13 @@ function renderApprovalActions(data) {
 function approvalActionButton(action, style, key) { return '<button type="button" class="btn ' + style + ' btn-sm text-nowrap" data-action="' + action + '">' + SES.escapeHtml(SES.i18n.t(key, approvalCodeLabel(APPROVAL_ACTION_KEYS, action))) + '</button>'; }
 
 async function submitApprovalAction(action, data) {
+    // #792: 差戻し理由は必須。確認ダイアログの前に止め、コメント欄へ誘導する
+    // （サーバー側でも400で拒否する）。
+    if (action === 'return' && !($('#approvalComment').val() || '').trim()) {
+        SES.toast.error(SES.i18n.t('error.approval.returnCommentRequired', '差戻し理由を入力してください。'));
+        $('#approvalComment').focus();
+        return;
+    }
     // 承認・却下・取下げは終端操作で取り消せないため、実行前に必ず確認する（#327）。
     // 差戻し・再申請も同じ入口で確認し、誤クリックで状態を進めない。
     const confirms = {

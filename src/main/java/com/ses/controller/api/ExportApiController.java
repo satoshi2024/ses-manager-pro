@@ -1,5 +1,7 @@
 package com.ses.controller.api;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.ses.common.exception.BusinessException;
@@ -130,7 +132,7 @@ public class ExportApiController {
             queryWrapper.isNull(Engineer::getResignedAt);
         }
         if (StringUtils.hasText(fullName)) {
-            queryWrapper.like(Engineer::getFullName, fullName);
+            queryWrapper.like(Engineer::getFullName, LikeEscape.escape(fullName));
         }
         if (StringUtils.hasText(status)) {
             queryWrapper.eq(Engineer::getStatus, status);
@@ -238,7 +240,7 @@ public class ExportApiController {
             queryWrapper.eq("sales_user_id", salesUserId);
         }
         if (StringUtils.hasText(contractNo)) {
-            queryWrapper.like("contract_no", contractNo);
+            queryWrapper.like("contract_no", LikeEscape.escape(contractNo));
         }
         if (endDateFrom != null) {
             queryWrapper.ge("end_date", endDateFrom);

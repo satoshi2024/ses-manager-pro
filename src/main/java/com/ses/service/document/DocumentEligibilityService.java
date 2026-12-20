@@ -119,6 +119,9 @@ public class DocumentEligibilityService {
         if (current.getRetentionUntil() == null) {
             throw BusinessException.of(400, "error.document.retentionUndetermined");
         }
+        if (current.getRetentionUntil().isAfter(LocalDate.now())) {
+            throw BusinessException.of(400, "error.document.retentionNotExpired");
+        }
         if (current.getStatus() == null || !DISPOSABLE_STATUSES.contains(current.getStatus())) {
             throw BusinessException.of(400, "error.document.notDisposable");
         }
@@ -197,6 +200,12 @@ public class DocumentEligibilityService {
         }
         if (STATUS_DISPOSED.equals(current.getStatus())) {
             return false;
+        }
+        if (current.getRetentionUntil() == null) {
+            throw BusinessException.of(400, "error.document.retentionUndetermined");
+        }
+        if (current.getRetentionUntil().isAfter(LocalDate.now())) {
+            throw BusinessException.of(400, "error.document.retentionNotExpired");
         }
         documentMapper.update(null, new LambdaUpdateWrapper<Document>()
                 .eq(Document::getId, anchor.documentId())

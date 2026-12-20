@@ -121,7 +121,7 @@
             if (row.approvalStatus === 'returned' && row.status !== '承認済' && row.status !== '取消済') {
                 actions.push(`<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-action="resubmit" data-id="${esc(row.id)}">${esc(t('leave.resubmit','再提出'))}</button>`);
             }
-            return `<tr><td>${esc(leaveTypeLabel(row.leaveType))}</td><td>${esc(row.startDate)}</td><td>${esc(row.endDate || '')}</td><td>${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td>${esc(formatMinutes(row.requestedMinutes))}</td><td>${esc(row.reason || '')}</td><td>${esc(status)}${approvalCommentHtml(row)}</td><td class="text-nowrap">${actions.join(' ')}</td></tr>`;
+            return `<tr><td class="text-nowrap">${esc(leaveTypeLabel(row.leaveType))}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '')}</td><td class="text-nowrap">${esc(row.startTime || '')}${row.startTime ? '〜' + esc(row.endTime || '') : ''}</td><td class="text-nowrap">${esc(formatMinutes(row.requestedMinutes))}</td><td style="min-width: 10rem;">${esc(row.reason || '')}</td><td><span class="text-nowrap">${esc(status)}</span>${approvalCommentHtml(row)}</td><td class="text-nowrap">${actions.join(' ')}</td></tr>`;
         }).join('');
     }
 

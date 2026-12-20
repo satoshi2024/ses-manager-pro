@@ -1242,7 +1242,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     /** 単価改定の業務検査の正本。申請時（#631）と承認時の両方から同じ内容で実行する。 */
     private java.time.YearMonth validatePriceRevision(Contract contract, String applyFromMonth,
                                                       BigDecimal selling, BigDecimal cost) {
-        if (selling == null || selling.signum() < 0 || cost == null || cost.signum() < 0) {
+        if (selling == null || selling.signum() <= 0 || cost == null || cost.signum() < 0) {
             throw BusinessException.of("error.contract.priceRevision.invalidAmount");
         }
         java.time.YearMonth applyFrom;

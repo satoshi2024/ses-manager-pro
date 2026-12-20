@@ -220,7 +220,7 @@ public interface ApprovalRequestMapper extends BaseMapper<ApprovalRequest> {
      */
     @Select("""
             <script>
-            SELECT r.id, r.applicant_id, r.request_type, r.route_snapshot_json
+            SELECT r.id, r.applicant_id, r.request_type, r.organization_id, r.route_snapshot_json
             FROM t_approval_request r
             WHERE r.tenant_id = #{tenantId}
               AND r.deleted_flag = 0

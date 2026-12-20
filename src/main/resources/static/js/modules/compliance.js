@@ -72,7 +72,7 @@ function renderCompliance(rows) {
     let html = '';
     rows.forEach(function(r) {
         const badges = (r.findings || []).map(f =>
-            `<span class="d-inline-flex align-items-center gap-1 me-1 mb-1">`
+            `<span class="d-flex flex-wrap align-items-center gap-1 mb-1">`
             + `<span class="status-badge status-warning text-wrap text-start d-inline-block" title="${SES.escapeHtml(f.message)}">${SES.escapeHtml(f.message)}</span>`
             + complianceStatusBadge(f.status)
             + `</span>`
@@ -81,10 +81,10 @@ function renderCompliance(rows) {
             ? `<a href="/contract/detail/${encodeURIComponent(r.contractId)}" title="${SES.escapeHtml(SES.i18n.t('contract.action.detail'))}">${SES.escapeHtml(r.contractNo || '')}</a>`
             : SES.escapeHtml(r.contractNo || '');
         html += `<tr>
-            <td>${contractCell}</td>
-            <td>${SES.escapeHtml(r.engineerName || '')}</td>
+            <td class="text-nowrap">${contractCell}</td>
+            <td class="text-nowrap">${SES.escapeHtml(r.engineerName || '')}</td>
             <td>${SES.escapeHtml(r.projectName || '')}</td>
-            <td>${SES.escapeHtml(r.contractType || '')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(r.contractType || '')}</td>
             <td>${badges}</td>
         </tr>`;
     });

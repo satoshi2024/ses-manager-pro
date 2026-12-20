@@ -33,7 +33,7 @@ public interface CustomerMapper extends BaseMapper<Customer> {
             <otherwise>AND 1 = 0</otherwise>
           </choose>
           <if test="companyName != null and companyName != ''">
-            AND LOWER(c.company_name) LIKE LOWER(CONCAT('%', #{companyName}, '%'))
+            AND LOWER(c.company_name) LIKE LOWER(CONCAT('%', REPLACE(REPLACE(REPLACE(#{companyName}, '!', '!!'), '%', '!%'), '_', '!_'), '%')) ESCAPE '!'
           </if>
           <if test="commercialFlow != null and commercialFlow != ''">AND c.commercial_flow = #{commercialFlow}</if>
           <if test="trustLevel != null and trustLevel != ''">AND c.trust_level = #{trustLevel}</if>
@@ -94,7 +94,7 @@ public interface CustomerMapper extends BaseMapper<Customer> {
             <otherwise>AND 1 = 0</otherwise>
           </choose>
           <if test="keyword != null and keyword != ''">
-            AND LOWER(c.company_name) LIKE LOWER(CONCAT('%', #{keyword}, '%'))
+            AND LOWER(c.company_name) LIKE LOWER(CONCAT('%', REPLACE(REPLACE(REPLACE(#{keyword}, '!', '!!'), '%', '!%'), '_', '!_'), '%')) ESCAPE '!'
           </if>
         ORDER BY c.id DESC
         </script>

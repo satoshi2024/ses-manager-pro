@@ -1,5 +1,7 @@
 package com.ses.service.search.provider;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.dto.search.GlobalSearchResultDTO;
@@ -45,8 +47,8 @@ public class BpAvailabilitySearchProvider implements GlobalSearchProvider {
 
         LambdaQueryWrapper<BpAvailability> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(BpAvailability::getTenantId, tenantId);
-        wrapper.and(w -> w.like(BpAvailability::getBpCompany, query)
-                .or().like(BpAvailability::getInitialName, query));
+        wrapper.and(w -> w.like(BpAvailability::getBpCompany, LikeEscape.escape(query))
+                .or().like(BpAvailability::getInitialName, LikeEscape.escape(query)));
 
         wrapper.orderByDesc(BpAvailability::getUpdatedAt);
 

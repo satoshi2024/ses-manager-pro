@@ -9,6 +9,9 @@ import com.ses.mapper.AssetEventMapper;
 import com.ses.mapper.AssetLostIncidentMapper;
 import com.ses.mapper.DocumentLinkMapper;
 import com.ses.mapper.DocumentMapper;
+import com.ses.mapper.ApprovalRequestMapper;
+import com.ses.mapper.AssetAssignmentMapper;
+import com.ses.mapper.AssetMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.NotificationMapper;
 import com.ses.test.EnableDefaultTenantTestContext;
@@ -66,6 +69,15 @@ class AssetServiceTest extends BaseIntegrationTest {
 
     @Autowired
     private EngineerMapper engineerMapper;
+
+    @Autowired
+    private AssetMapper assetMapper;
+
+    @Autowired
+    private AssetAssignmentMapper assetAssignmentMapper;
+
+    @Autowired
+    private ApprovalRequestMapper approvalRequestMapper;
 
     /** 貸与・割当先は実在確認される（#293）ため、実在する要員を作ってIDを返す。 */
     private Long createEngineerId(String name) {
@@ -151,7 +163,7 @@ class AssetServiceTest extends BaseIntegrationTest {
                 .isEqualTo("RESERVED");
         assertThatThrownBy(() -> assetService.changeStatus(reserved.getId(), "NOT_A_REAL_STATUS", "不正", 1L, null))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("資産ステータスが不正です");
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey()).isEqualTo("error.asset.statusInvalid"));
 
         // 廃棄後の再貸与は拒否されること
         assertThatThrownBy(() -> assetAssignmentService.createAssignment(
@@ -442,15 +454,15 @@ class AssetServiceTest extends BaseIntegrationTest {
         assertThatThrownBy(() -> assetService.changeStatus(
                 inStock.getId(), "ASSIGNED", "貸与行なしの直接変更", 1L, null))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("貸与・返却は専用の貸与サービス");
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey()).isEqualTo("error.asset.dedicatedTransitionRequired"));
         assertThatThrownBy(() -> assetService.changeStatus(
                 inStock.getId(), "LOST", "紛失専用処理の迂回", 1L, null))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("専用処理を使用してください");
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey()).isEqualTo("error.asset.dedicatedTransitionRequired"));
         assertThatThrownBy(() -> assetService.changeStatus(
                 inStock.getId(), "DISPOSED", "廃棄専用処理の迂回", 1L, null))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("専用処理を使用してください");
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey()).isEqualTo("error.asset.dedicatedTransitionRequired"));
         assertThat(assetService.getById(inStock.getId()).getStatus()).isEqualTo("IN_STOCK");
 
         assertThatThrownBy(() -> assetService.createAsset(Asset.builder()
@@ -460,7 +472,7 @@ class AssetServiceTest extends BaseIntegrationTest {
                 .status("LOST")
                 .build(), 1L))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("IN_STOCK状態でのみ登録");
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey()).isEqualTo("error.asset.createStatusInvalid"));
 
         Asset disposed = Asset.builder()
                 .assetTag("AST-TRANSITION-DISPOSED-" + System.nanoTime())
@@ -711,5 +723,109 @@ class AssetServiceTest extends BaseIntegrationTest {
                 .extracting(Notification::getDedupeKey)
                 .containsExactlyInAnyOrderElementsOf(
                         notificationsBeforeResend.stream().map(Notification::getDedupeKey).toList());
+    }
+    @Test
+    @EnableDefaultTenantTestContext
+    @DisplayName("#789: 紛失資産の返却・発見復帰・廃棄・免除で貸与が終端状態になり現在貸与に残らない")
+    void testLostAssetReturnRestoreDisposeWaive() {
+        // 1. 紛失後に発見して返却できる
+        Long engineerId = createEngineerId("紛失返却要員");
+        Asset asset = Asset.builder().assetTag("AST-LOST-RET-" + System.nanoTime())
+                .assetName("Lost Return PC").category("PC").build();
+        assetService.createAsset(asset, 1L);
+        AssetAssignment assignment = assetAssignmentService.createAssignment(
+                asset.getId(), "ENGINEER", engineerId, LocalDate.now(), null, null, "貸与", 1L);
+        assetService.reportLost(asset.getId(), "紛失", 1L, null);
+        assertThat(assetService.getById(asset.getId()).getStatus()).isEqualTo("LOST");
+        AssetAssignment returned = assetAssignmentService.returnAssignment(
+                assignment.getId(), LocalDate.now(), null, "発見して返却", 1L);
+        assertThat(returned.getStatus()).isEqualTo("RETURNED");
+        assertThat(assetService.getById(asset.getId()).getStatus()).isEqualTo("IN_STOCK");
+        assertThat(assetAssignmentService.getActiveAssignmentsByAssignee("ENGINEER", engineerId)).isEmpty();
+
+        // 2. 紛失後に発見・復帰すると貸与中へ戻り、通常返却できる
+        Asset asset2 = Asset.builder().assetTag("AST-LOST-FOUND-" + System.nanoTime())
+                .assetName("Lost Found PC").category("PC").build();
+        assetService.createAsset(asset2, 1L);
+        AssetAssignment assignment2 = assetAssignmentService.createAssignment(
+                asset2.getId(), "ENGINEER", engineerId, LocalDate.now(), null, null, "貸与", 1L);
+        assetService.reportLost(asset2.getId(), "紛失", 1L, null);
+        assertThat(assetService.restoreToStock(asset2.getId(), "発見", 1L, null).getStatus())
+                .isEqualTo("ASSIGNED");
+        assetAssignmentService.returnAssignment(assignment2.getId(), LocalDate.now(), null, "返却", 1L);
+        assertThat(assetService.getById(asset2.getId()).getStatus()).isEqualTo("IN_STOCK");
+
+        // 3. 紛失資産を廃棄すると貸与も終端状態になり現在貸与・退社ゲート対象に残らない
+        Asset asset3 = Asset.builder().assetTag("AST-LOST-DISP-" + System.nanoTime())
+                .assetName("Lost Dispose PC").category("PC").build();
+        assetService.createAsset(asset3, 1L);
+        AssetAssignment assignment3 = assetAssignmentService.createAssignment(
+                asset3.getId(), "ENGINEER", engineerId, LocalDate.now(), null, null, "貸与", 1L);
+        assetService.reportLost(asset3.getId(), "紛失", 1L, null);
+        assetService.disposeAsset(asset3.getId(), "紛失廃棄", 1L, null);
+        AssetAssignment closed = assetAssignmentMapper.selectById(assignment3.getId());
+        assertThat(closed.getStatus()).isEqualTo("WAIVED");
+        assertThat(closed.getActualReturnDate()).isNotNull();
+        assertThat(assetAssignmentService.getActiveAssignmentsByAssignee("ENGINEER", engineerId)).isEmpty();
+
+        // 4. 旧データ救済: 既にDISPOSEDなのにACTIVE貸与が残る場合、廃棄の再実行で閉じる
+        Asset asset4 = Asset.builder().assetTag("AST-LOST-LEGACY-" + System.nanoTime())
+                .assetName("Lost Legacy PC").category("PC").build();
+        assetService.createAsset(asset4, 1L);
+        AssetAssignment assignment4 = assetAssignmentService.createAssignment(
+                asset4.getId(), "ENGINEER", engineerId, LocalDate.now(), null, null, "貸与", 1L);
+        Asset legacy = assetMapper.selectById(asset4.getId());
+        legacy.setStatus("DISPOSED");
+        assetMapper.updateById(legacy);
+        assetService.disposeAsset(asset4.getId(), "旧データ整理", 1L, null);
+        assertThat(assetAssignmentMapper.selectById(assignment4.getId()).getStatus()).isEqualTo("WAIVED");
+        assertThat(assetAssignmentService.getActiveAssignmentsByAssignee("ENGINEER", engineerId)).isEmpty();
+
+        // 5. 紛失資産でも承認済み例外申請があれば免除でき、資産はLOSTのまま
+        Asset asset5 = Asset.builder().assetTag("AST-LOST-WAIVE-" + System.nanoTime())
+                .assetName("Lost Waive PC").category("PC").build();
+        assetService.createAsset(asset5, 1L);
+        AssetAssignment assignment5 = assetAssignmentService.createAssignment(
+                asset5.getId(), "ENGINEER", engineerId, LocalDate.now(), null, null, "貸与", 1L);
+        assetService.reportLost(asset5.getId(), "紛失", 1L, null);
+        ApprovalRequest approval = ApprovalRequest.builder()
+                .requestNo("AR-LOST-" + (System.nanoTime() % 1_000_000_000L))
+                .requestType("LIFECYCLE_EXCEPTION").targetType("ASSET_ASSIGNMENT")
+                .targetId(assignment5.getId()).applicantId(1L)
+                .payloadJson("{}").routeSnapshotJson("[]").status("APPROVED").version(1).build();
+        approvalRequestMapper.insert(approval);
+        AssetAssignment waived = assetAssignmentService.waiveAssignment(
+                assignment5.getId(), "紛失免除", approval.getId(), 1L);
+        assertThat(waived.getStatus()).isEqualTo("WAIVED");
+        assertThat(assetService.getById(asset5.getId()).getStatus()).isEqualTo("LOST");
+        assertThat(assetAssignmentService.getActiveAssignmentsByAssignee("ENGINEER", engineerId)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("#790: 資産系の業務エラーは汎用文言でなく項目別メッセージキーで返る")
+    void testAssetBusinessErrorsUseMessageKeys() {
+        String tag = "AST-ERRKEY-" + System.nanoTime();
+        Asset asset = Asset.builder().assetTag(tag).assetName("ErrKey PC").category("PC").build();
+        assetService.createAsset(asset, 1L);
+        // 重複タグ
+        assertThatThrownBy(() -> assetService.createAsset(
+                Asset.builder().assetTag(tag).assetName("Dup PC").category("PC").build(), 1L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey())
+                        .isEqualTo("error.asset.assetTagDuplicate"));
+        Long engineerId = createEngineerId("エラーキー要員");
+        assetAssignmentService.createAssignment(asset.getId(), "ENGINEER", engineerId,
+                LocalDate.now(), null, null, "貸与", 1L);
+        // 二重貸与
+        assertThatThrownBy(() -> assetAssignmentService.createAssignment(asset.getId(), "ENGINEER",
+                engineerId, LocalDate.now(), null, null, "二重", 1L))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey())
+                        .isEqualTo("error.asset.assignment.notLendable"));
+        // 貸与中廃棄
+        assertThatThrownBy(() -> assetService.disposeAsset(asset.getId(), "廃棄", 1L, null))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey())
+                        .isEqualTo("error.asset.disposeWhileAssigned"));
     }
 }

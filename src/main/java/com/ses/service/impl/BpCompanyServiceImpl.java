@@ -1,5 +1,7 @@
 package com.ses.service.impl;
 
+import com.ses.common.util.LikeEscape;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
@@ -92,10 +94,10 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         }
 
         if (StringUtils.hasText(keyword)) {
-            wrapper.and(w -> w.like(BpCompany::getLegalName, keyword)
-                    .or().like(BpCompany::getNameKana, keyword)
-                    .or().like(BpCompany::getCorporateNumber, keyword)
-                    .or().like(BpCompany::getInvoiceRegistrationNumber, keyword));
+            wrapper.and(w -> w.like(BpCompany::getLegalName, LikeEscape.escape(keyword))
+                    .or().like(BpCompany::getNameKana, LikeEscape.escape(keyword))
+                    .or().like(BpCompany::getCorporateNumber, LikeEscape.escape(keyword))
+                    .or().like(BpCompany::getInvoiceRegistrationNumber, LikeEscape.escape(keyword)));
         }
         if (StringUtils.hasText(entityType)) {
             wrapper.eq(BpCompany::getEntityType, entityType);
