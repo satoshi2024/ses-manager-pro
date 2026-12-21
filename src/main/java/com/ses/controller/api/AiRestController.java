@@ -57,7 +57,8 @@ public class AiRestController {
      * DTO 側で明示的に検出する必要がある。
      */
     public static class AiChatRequest {
-        @Size(max = MAX_PROMPT_LENGTH, message = "入力は2000文字以内にしてください。")
+        // messageはbundleのkeyにする（日本語直書きは項目別メッセージとして通らず汎用文言になる）。
+        @Size(max = MAX_PROMPT_LENGTH, message = "error.ai.validation.promptLength")
         private String prompt;
         private Long engineerId;
         private Long projectId;

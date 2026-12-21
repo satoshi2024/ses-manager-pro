@@ -442,6 +442,61 @@ class AiProviderUsageParseTest {
         }
     }
 
+    @Test
+    void geminiは複数partの本文を連結しthoughtを除く() {
+        AiConfig config = new AiConfig();
+        config.setProvider("gemini");
+        config.setApiKey("test-key");
+        config.setModel("some-model");
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"candidates\":[{\"content\":{\"parts\":["
+                        + "{\"text\":\"考え中\",\"thought\":true},"
+                        + "{\"text\":\"前半\"},{\"text\":\"後半\"}]}}]}"));
+        var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        assertThat(svc.generateWithUsage("prompt", 512).text()).isEqualTo("前半後半");
+    }
+
+    @Test
+    void geminiは出力上限で切れたJSONを成功にしない() {
+        // OpenAI互換のfinish_reason=lengthと同型。テキスト用途は本文を返す。
+        AiConfig config = new AiConfig();
+        config.setProvider("gemini");
+        config.setApiKey("test-key");
+        config.setModel("some-model");
+        String body = "{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\","
+                + "\"content\":{\"parts\":[{\"text\":\"{\\\"proposalText\\\":\\\"途中\"}]}}],"
+                + "\"usageMetadata\":{\"promptTokenCount\":10,\"totalTokenCount\":20}}";
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.ok(body));
+        var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        assertThatThrownBy(() -> svc.generateWithUsage("prompt", 512, true))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> {
+                    AiProviderFailureException failure = (AiProviderFailureException) ex;
+                    assertThat(failure.getMessageKey()).isEqualTo("error.ai.parseError");
+                    assertThat(failure.providerHttpStatus()).isEqualTo(200);
+                    assertThat(failure.usage().totalTokenCount()).isEqualTo(20);
+                });
+        assertThat(svc.generateWithUsage("prompt", 512, false).text())
+                .isEqualTo("{\"proposalText\":\"途中");
+    }
+
+    @Test
+    void openAi互換はcontent配列のtextpartを連結する() {
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"choices\":[{\"message\":{\"content\":["
+                        + "{\"type\":\"text\",\"text\":\"前半\"},"
+                        + "{\"type\":\"text\",\"text\":\"後半\"}]}}]}"));
+        var svc = new OpenAiCompatibleTextServiceImpl(openAiConfig(), rest,
+                new ObjectMapper(), mock(OutboundUrlGuard.class));
+        assertThat(svc.generateWithUsage("prompt", 512).text()).isEqualTo("前半後半");
+    }
+
     private static AiConfig openAiConfig() {
         AiConfig config = new AiConfig();
         config.setProvider("openai-compatible");

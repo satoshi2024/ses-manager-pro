@@ -239,8 +239,22 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                         GeminiTextServiceImpl.responseByteLength(json));
             }
             JsonNode content = choices.get(0).path("message").path("content");
-            if (content.isTextual() && !content.asText().isBlank()) {
-                return new AiGenerationResult(content.asText(), usage);
+            // contentは文字列のほか、text partの配列で返るproviderもある（Geminiのpartsと同型）。
+            String text = null;
+            if (content.isTextual()) {
+                text = content.asText();
+            } else if (content.isArray()) {
+                StringBuilder joined = new StringBuilder();
+                for (JsonNode part : content) {
+                    JsonNode partText = part.path("text");
+                    if (partText.isTextual()) {
+                        joined.append(partText.asText());
+                    }
+                }
+                text = joined.toString();
+            }
+            if (text != null && !text.isBlank()) {
+                return new AiGenerationResult(text, usage);
             }
             log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR"
                     + " finishReason={} responseBytes={}",

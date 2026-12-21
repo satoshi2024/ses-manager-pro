@@ -43,8 +43,8 @@ public class CopilotApiController {
     }
 
     public record CopilotQueryRequest(
-            @NotBlank(message = "質問を入力してください。")
-            @Size(max = MAX_QUESTION_LENGTH, message = "質問は2000文字以内で入力してください。")
+            @NotBlank(message = "error.ai.validation.questionRequired")
+            @Size(max = MAX_QUESTION_LENGTH, message = "error.ai.validation.promptLength")
             String question
     ) {
     }

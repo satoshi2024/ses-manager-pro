@@ -194,6 +194,33 @@ class AiPiiMaskerCustomerNameTest {
     }
 
     @Test
+    void 独立行政法人や英字の長い法人格でも裸の社名を漏らさない() {
+        // 法人格が核に残ると、法人格無しの案件名表記が一致せず顧客名が漏れる。
+        for (String registered : List.of(
+                "独立行政法人月見", "地方独立行政法人月見", "国立大学法人月見",
+                "特定目的会社月見", "(社)月見", "(財)月見", "㈳月見", "㈶月見")) {
+            assertEquals("[顧客]向け開発",
+                    AiPiiMasker.maskCustomerName("月見向け開発", List.of(registered)),
+                    "登録名: " + registered);
+        }
+        for (String registered : List.of(
+                "Tsukimi Limited", "Tsukimi Co.", "Tsukimi Company", "Tsukimi GmbH",
+                "Tsukimi LLP", "Tsukimi PLC", "Tsukimi Pte. Ltd.", "Tsukimi Pty Ltd",
+                "Tsukimi Sdn. Bhd.", "Tsukimi B.V.")) {
+            assertEquals("[顧客]向け開発",
+                    AiPiiMasker.maskCustomerName("Tsukimi向け開発", List.of(registered)),
+                    "登録名: " + registered);
+        }
+        // 法人格付き表記そのものも法人格ごと伏せる。
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("独立行政法人月見向け開発", List.of("月見")));
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("Tsukimi Limited向け開発", List.of("Tsukimi")));
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("Tsukimi GmbH様向け開発", List.of("Tsukimi")));
+    }
+
+    @Test
     void 法人格だけの顧客名は核にしない() {
         // 登録名が法人格そのものだけの場合、法人格を核として過剰に伏せない。
         assertEquals("株式会社向け案件",

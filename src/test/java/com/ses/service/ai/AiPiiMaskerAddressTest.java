@@ -167,6 +167,21 @@ class AiPiiMaskerAddressTest {
     }
 
     @Test
+    void 割倍位駅等の数量表現は伏せない() {
+        for (String safe : List.of(
+                "千代田区3割", "千代田区1-3割", "千代田区2倍", "千代田区2-3倍",
+                "千代田区1位", "千代田区3-4位", "千代田区3駅", "千代田区5-6駅",
+                "千代田区2路線", "千代田区3棟", "千代田区5戸", "千代田区3個",
+                "千代田区50パーセント", "千代田区3拠点", "千代田区3店舗")) {
+            assertEquals(safe, AiPiiMasker.maskContacts(safe), "誤検知しない: " + safe);
+            assertEquals(List.of(), AiPiiMasker.findUnmaskedPii(safe, Map.of()),
+                    "PII検出もしない: " + safe);
+        }
+        // 住所そのものは伏せ続ける。
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("千代田区丸の内1-1"));
+    }
+
+    @Test
     void 空白連続や市区町村文字の繰り返しで遅くならない() {
         // ReDoS回帰: 空白2000個・「市」5000個等が秒単位かからないこと。
         assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {

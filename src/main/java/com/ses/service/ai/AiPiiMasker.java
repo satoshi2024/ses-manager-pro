@@ -161,7 +161,8 @@ public final class AiPiiMasker {
     private static final String ADDRESS_DIGITS = "(?:[0-9]{1,4}|" + KANJI_NUMBER + ")";
     /** 件数・日付・金額等の助数詞・単位。直後に付く数字は番地とみなさない。 */
     private static final String ADDRESS_COUNTER =
-            "(?:件|年|月|日|時|分|秒|円|万|億|%|人|名|社|台|本|回|歳|才|時間|週|ヶ月|か月|カ月)";
+            "(?:件|年|月|日|時|分|秒|円|万|億|%|パーセント|人|名|社|台|本|回|歳|才|時間|週|ヶ月|か月|カ月"
+                    + "|割|倍|位|駅|路線|棟|戸|個|点|種|枠|つ|枚|冊|部|面|話|巻|杯|着|度|泊|拠点|店舗|校|園)";
     /**
      * 番地部分（ハイフン番地・丁目・番/号・条・単独数字）。これが無ければ住所とみなさない。
      * ハイフン番地・単独数字は、件数・期間・金額等の助数詞が直後に付く場合は番地とみなさない
@@ -353,16 +354,26 @@ public final class AiPiiMasker {
 
     /** 法人格（前株・後株の両方に現れる）。長い順に剥がす。 */
     private static final List<String> CORPORATE_FORMS = List.of(
-            "特定非営利活動法人", "公益社団法人", "公益財団法人", "一般社団法人", "一般財団法人",
+            "特定非営利活動法人", "地方独立行政法人", "独立行政法人", "国立大学法人", "公立大学法人",
+            "公益社団法人", "公益財団法人", "一般社団法人", "一般財団法人",
             "社会福祉法人", "医療法人社団", "医療法人財団", "株式会社", "有限会社", "合同会社",
-            "合資会社", "合名会社", "社団法人", "財団法人", "医療法人", "学校法人", "宗教法人",
-            "NPO法人", "(株)", "(有)", "(合)", "(資)", "(名)",
+            "合資会社", "合名会社", "特定目的会社", "投資法人", "農業協同組合", "生活協同組合",
+            "社団法人", "財団法人", "医療法人", "学校法人", "宗教法人", "信用金庫", "信用組合",
+            "協同組合", "相互会社",
+            "NPO法人", "(株)", "(有)", "(合)", "(資)", "(名)", "(社)", "(財)", "(医)", "(学)", "(宗)", "(特)",
             "カブシキガイシャ", "ユウゲンガイシャ", "ゴウドウガイシャ");
 
-    /** 英字法人格（前後どちらにも現れる）。 */
+    /**
+     * 英字法人格（前後どちらにも現れる）。長い形を先に置く（Pte. Ltd. を Ltd. より先に剥がす）。
+     * Limited・Company・Co.・GmbH 等が剥がれないと核に残り、裸の社名表記が漏れる。
+     */
+    private static final String CORPORATE_FORM_EN_BODY =
+            "Pte\\.? ?Ltd\\.?|Pty\\.? ?Ltd\\.?|Sdn\\.? ?Bhd\\.?|Co\\.,? ?Ltd\\.?"
+                    + "|Inc\\.?|Limited|Ltd\\.?|LLC|L\\.L\\.C\\.|LLP|L\\.L\\.P\\.|PLC|P\\.L\\.C\\."
+                    + "|Corp\\.?|Corporation|Company|Co\\.?|GmbH|B\\.V\\.|N\\.V\\.|S\\.A\\.|A\\.G\\.|AG"
+                    + "|K\\.K\\.|G\\.K\\.|KK|GK";
     private static final Pattern CORPORATE_FORM_EN = Pattern.compile(
-            "(?i)(?:^|[\\s,]+)(?:Inc\\.?|Ltd\\.?|LLC|L\\.L\\.C\\.|Corp\\.?|Corporation|Co\\.,? ?Ltd\\.?"
-                    + "|K\\.K\\.|G\\.K\\.|KK|GK)(?:$|[\\s,]+)");
+            "(?i)(?:^|[\\s,]+)(?:" + CORPORATE_FORM_EN_BODY + ")(?:$|[\\s,]+)");
 
     /**
      * 核の文字間・法人格との間に許す区切り（空白・中点・読点・カンマ・ハイフン類・スラッシュ・長音）。
@@ -520,8 +531,7 @@ public final class AiPiiMasker {
         // KK・GKの誤一致を防ぐ）。法人格の後に敬称が付く形（「株式会社様」「Inc.様」）も
         // まとめて伏せ、敬称だけを残さない。
         String forms = String.join("|", CORPORATE_FORMS.stream().map(Pattern::quote).toList())
-                + "|Inc\\.?|Ltd\\.?|LLC|L\\.L\\.C\\.|Corp\\.?|Corporation|Co\\.,? ?Ltd\\.?"
-                + "|K\\.K\\.|G\\.K\\.|KK|GK";
+                + "|" + CORPORATE_FORM_EN_BODY;
         boolean headAscii = isAsciiAlphanumeric(core.codePointAt(0));
         boolean tailAscii = isAsciiAlphanumeric(core.codePointBefore(core.length()));
         return Pattern.compile("(?i)"
