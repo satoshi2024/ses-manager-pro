@@ -309,6 +309,37 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public ExpenseRequestDto withdraw(Long engineerId, Long id, String comment) {
+        ExpenseRequest expense = requireOwned(engineerId, id);
+        // #852: 学習計画費用は計画が正本。経費だけ取り下げると計画と脱同期するため計画側へ誘導する。
+        assertNotLearningPlanExpense(expense);
+        if (comment != null && comment.trim().length() > 500) {
+            throw BusinessException.of(400, "error.expense.commentTooLong");
+        }
+        if (!STATUS_APPLIED.equals(expense.getStatus()) || expense.getApprovalRequestId() == null) {
+            throw BusinessException.of(400, "error.expense.notWithdrawable");
+        }
+        ApprovalRequest approval = approvalRequestMapper.selectByIdAndTenant(expense.getApprovalRequestId(),
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+        if (approval == null) {
+            throw BusinessException.of(400, "error.expense.notWithdrawable");
+        }
+        if ("withdrawn".equals(approval.getStatus())) {
+            // 二重取下げは競合として409（画面の再読込で取下げ済み表示へ収束させる）。
+            throw BusinessException.of(409, "error.expense.alreadyWithdrawn");
+        }
+        if (!"in_review".equals(approval.getStatus()) && !"returned".equals(approval.getStatus())) {
+            throw BusinessException.of(400, "error.expense.notWithdrawable");
+        }
+        // engine側でも申請者本人・終端状態を再検証し、履歴へWITHDRAWを記録する。
+        // 並行取下げはengineの行ロック＋CASで片方だけが通り、もう片方は終端状態で拒否される。
+        approvalEngineService.withdraw(approval.getId(), SecurityUtils.currentUserId(),
+                comment == null || comment.isBlank() ? null : comment.trim());
+        return toDto(requireOwned(engineerId, id), null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public ExpenseRequestDto attachReceipt(Long engineerId, Long id, String originalName, String contentType,
                                            InputStream content) {
         ExpenseRequest expense = requireOwned(engineerId, id);

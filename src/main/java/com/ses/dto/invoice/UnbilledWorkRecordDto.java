@@ -34,4 +34,6 @@ public class UnbilledWorkRecordDto {
     private BigDecimal underHours;
     private BigDecimal overUnitPrice;
     private BigDecimal underUnitPrice;
+    /** 精算単位（分。#828）。請求明細の超過・控除導出も丸め後時間を使う。 */
+    private Integer settlementUnitMinutes;
 }

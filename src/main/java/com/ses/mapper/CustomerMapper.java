@@ -126,6 +126,8 @@ public interface CustomerMapper extends BaseMapper<Customer> {
                account_type_override = #{customer.accountTypeOverride},
                account_number_override = #{customer.accountNumberOverride},
                account_holder_kana_override = #{customer.accountHolderKanaOverride},
+               basic_contract_name = #{customer.basicContractName},
+               basic_contract_date = #{customer.basicContractDate},
                updated_at = CURRENT_TIMESTAMP,
                version = version + 1
          WHERE id = #{customer.id}

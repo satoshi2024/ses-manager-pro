@@ -198,18 +198,19 @@ public class MyTimesheetApiController {
 
     /** 日次保存リクエスト。 */
     public static class DailyRequest {
-        @jakarta.validation.constraints.NotNull
+        // #855: 全項目にmessage keyを持たせ、汎用文言ではなく項目別400を返す。
+        @jakarta.validation.constraints.NotNull(message = "error.workRecord.dailyContractRequired")
         private Long contractId;
-        @jakarta.validation.constraints.NotNull
+        @jakarta.validation.constraints.NotBlank(message = "error.workRecord.dailyWorkMonthRequired")
         private String workMonth;
-        @jakarta.validation.constraints.NotNull
+        @jakarta.validation.constraints.NotNull(message = "error.workRecord.dailyWorkDateRequired")
         private LocalDate workDate;
-        @jakarta.validation.constraints.NotNull
+        @jakarta.validation.constraints.NotNull(message = "error.workRecord.dailyStartTimeRequired")
         private java.time.LocalTime startTime;
-        @jakarta.validation.constraints.NotNull
+        @jakarta.validation.constraints.NotNull(message = "error.workRecord.dailyEndTimeRequired")
         private java.time.LocalTime endTime;
-        @jakarta.validation.constraints.Min(0)
-        @jakarta.validation.constraints.Max(1440)
+        @jakarta.validation.constraints.Min(value = 0, message = "error.workRecord.dailyBreakMinutesRange")
+        @jakarta.validation.constraints.Max(value = 1440, message = "error.workRecord.dailyBreakMinutesRange")
         private Integer breakMinutes;
         @jakarta.validation.constraints.Size(max = 200, message = "error.workRecord.dailyRemarksTooLong")
         private String remarks;

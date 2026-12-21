@@ -1381,6 +1381,46 @@ class WorkRecordServiceImplTest {
     }
 
     @Test
+    void saveDaily_休憩時間の負数と上限超過は項目別400() {
+        WorkRecord existing = new WorkRecord();
+        existing.setId(10L);
+        existing.setStatus("入力中");
+        when(workRecordMapper.selectByContractIdAndMonthForUpdate(any(), anyString())).thenReturn(existing);
+        com.ses.entity.Contract mockContract = new com.ses.entity.Contract();
+        mockContract.setId(1L);
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(mockContract);
+
+        for (int breakMinutes : new int[]{-60, 1441}) {
+            com.ses.entity.WorkRecordDaily daily = new com.ses.entity.WorkRecordDaily();
+            daily.setWorkDate(LocalDate.of(2026, 7, 1));
+            daily.setStartTime(java.time.LocalTime.of(9, 0));
+            daily.setEndTime(java.time.LocalTime.of(18, 0));
+            daily.setBreakMinutes(breakMinutes);
+            assertThatThrownBy(() -> workRecordService.saveDaily(1L, "2026-07", daily))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("error.workRecord.dailyBreakMinutesRange")
+                    .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+        }
+    }
+
+    @Test
+    void saveDaily_必須欠落は500でなく項目別400() {
+        com.ses.entity.WorkRecordDaily daily = new com.ses.entity.WorkRecordDaily();
+        assertThatThrownBy(() -> workRecordService.saveDaily(null, "2026-07", daily))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.dailyContractRequired")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+        assertThatThrownBy(() -> workRecordService.saveDaily(1L, " ", daily))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.dailyWorkMonthRequired")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+        assertThatThrownBy(() -> workRecordService.saveDaily(1L, "2026-07", daily))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.dailyWorkDateRequired")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+    }
+
+    @Test
     void saveDaily_備考201文字は500でなく400の入力エラー() {
         com.ses.entity.WorkRecordDaily daily = new com.ses.entity.WorkRecordDaily();
         daily.setWorkDate(LocalDate.of(2026, 7, 1));

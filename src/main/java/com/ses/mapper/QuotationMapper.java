@@ -19,4 +19,14 @@ public interface QuotationMapper extends BaseMapper<Quotation> {
     /** 商機変換の冪等判定用。論理削除済みも含めてsourceを一意に解決する。 */
     @Select("SELECT * FROM t_quotation WHERE source_opportunity_id = #{opportunityId} LIMIT 1")
     Quotation selectBySourceOpportunityIdIncludingDeleted(@Param("opportunityId") Long opportunityId);
+
+    /**
+     * 発行日の固定（#825）。未設定のときだけ当日を入れる条件付き更新で、
+     * 並行するPDF生成・提出済遷移でも先に固定した日付を上書きしない。
+     * versionは進めない（発行日の固定は承認snapshotの金額・状態を変えないため）。
+     */
+    @org.apache.ibatis.annotations.Update("UPDATE t_quotation SET issued_date = #{issuedDate} "
+            + "WHERE id = #{id} AND issued_date IS NULL AND deleted_flag = 0")
+    int updateIssuedDateIfNull(@Param("id") Long id,
+                               @Param("issuedDate") java.time.LocalDate issuedDate);
 }

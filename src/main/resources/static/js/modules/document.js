@@ -36,8 +36,13 @@ function loadDocuments(page) {
                 SES.toast.error(res.message || SES.i18n.t('js.common.error_fetch', 'データの取得に失敗しました'));
             }
         },
-        error: function () {
-            SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+        error: function (xhr) {
+            // サーバーのエラーメッセージは common.js のグローバル処理が1件だけ表示する。
+            // HTTP応答がある失敗（403等）を「通信エラー」と重ねて誤表示しない（#850・#455）。
+            // 応答自体が無い通信失敗のときだけここで出す。
+            if (!xhr || !xhr.status) {
+                SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+            }
         }
     });
 }
@@ -170,13 +175,27 @@ function loadDocumentDetail(id) {
             if (res.code === 200) {
                 renderDetail(res.data);
             } else {
+                renderDetailLoadFailed();
                 SES.toast.error(res.message || SES.i18n.t('document.msg.detailFetchFailed', '詳細データの取得に失敗しました'));
             }
         },
-        error: function () {
-            SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+        error: function (xhr) {
+            renderDetailLoadFailed();
+            // サーバーのエラーメッセージは common.js のグローバル処理が1件だけ表示する。
+            // HTTP応答がある失敗（403等）を「通信エラー」と重ねて誤表示しない（#850・#455）。
+            // 応答自体が無い通信失敗のときだけここで出す。
+            if (!xhr || !xhr.status) {
+                SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+            }
         }
     });
+}
+
+// 詳細取得に失敗したら版履歴の「読み込み中...」を失敗表示へ切り替える（#850）。
+function renderDetailLoadFailed() {
+    $('#versionTableBody').html('<tr><td colspan="7" class="text-center py-4 text-muted">'
+        + escapeHtml(SES.i18n.t('document.msg.detailFetchFailed', '詳細データの取得に失敗しました'))
+        + '</td></tr>');
 }
 
 // 業務リンク種別の表示名（#312）。未知の種別はコードをそのまま表示する。
@@ -317,8 +336,11 @@ function toggleLegalHold() {
                         SES.toast.error(res.message || SES.i18n.t('document.msg.operationFailed', '操作に失敗しました'));
                     }
                 },
-                error: function () {
-                    SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+                error: function (xhr) {
+                    // #850: HTTP応答がある失敗は共通処理のサーバー文言だけにし、通信エラーと重ねない
+                    if (!xhr || !xhr.status) {
+                        SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+                    }
                 }
             });
         }
@@ -351,8 +373,13 @@ function submitDisposalRequest() {
                 SES.toast.error(res.message || SES.i18n.t('document.disposal.sendFailed', '申請送信に失敗しました'));
             }
         },
-        error: function () {
-            SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+        error: function (xhr) {
+            // サーバーのエラーメッセージは common.js のグローバル処理が1件だけ表示する。
+            // HTTP応答がある失敗（403等）を「通信エラー」と重ねて誤表示しない（#850・#455）。
+            // 応答自体が無い通信失敗のときだけここで出す。
+            if (!xhr || !xhr.status) {
+                SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+            }
         }
     });
 }

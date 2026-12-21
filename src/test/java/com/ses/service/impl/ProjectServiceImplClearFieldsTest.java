@@ -80,7 +80,7 @@ class ProjectServiceImplClearFieldsTest {
     @SuppressWarnings("unchecked")
     void update_空にした単価下限と募集人数はNULLで書き未送信の項目は触らない() throws Exception {
         ProjectSaveDto dto = new ObjectMapper().readValue(
-                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,"
+                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"version\":3,"
                         + "\"unitPriceMin\":null,\"unitPriceMax\":800000,\"requiredCount\":null}",
                 ProjectSaveDto.class);
 
@@ -95,13 +95,13 @@ class ProjectServiceImplClearFieldsTest {
         // 法人・読取時versionを条件にし、並行更新を上書きしない
         assertThat(captor.getValue().getSqlSegment()).contains("legal_entity_id").contains("version");
         assertThat(((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) captor.getValue())
-                .getParamNameValuePairs().values()).contains(7L, 3);
+                .getParamNameValuePairs().values()).contains(7L, 4);
     }
 
     @Test
     void update_値がある項目や未送信の項目ではNULL書き込みをしない() throws Exception {
         ProjectSaveDto dto = new ObjectMapper().readValue(
-                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,"
+                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"version\":3,"
                         + "\"unitPriceMin\":500000,\"requiredCount\":2}",
                 ProjectSaveDto.class);
 
@@ -112,13 +112,16 @@ class ProjectServiceImplClearFieldsTest {
     }
 
     @Test
-    void update_本体更新が失敗したらNULLクリアしない() throws Exception {
+    void update_本体更新が競合したら409でNULLクリアしない() throws Exception {
         when(projectMapper.updateById(any(Project.class))).thenReturn(0);
         ProjectSaveDto dto = new ObjectMapper().readValue(
-                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"unitPriceMin\":null}",
+                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"version\":3,\"unitPriceMin\":null}",
                 ProjectSaveDto.class);
 
-        assertThat(service.updateProjectWithSkills(dto)).isFalse();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.updateProjectWithSkills(dto))
+                .isInstanceOf(com.ses.common.exception.BusinessException.class)
+                .extracting(e -> ((com.ses.common.exception.BusinessException) e).getCode())
+                .isEqualTo(409);
         verify(projectMapper, never()).update(any(), any());
     }
 
@@ -126,7 +129,7 @@ class ProjectServiceImplClearFieldsTest {
     void update_NULLクリアが競合したら409になる() throws Exception {
         when(projectMapper.update(isNull(), any())).thenReturn(0);
         ProjectSaveDto dto = new ObjectMapper().readValue(
-                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"unitPriceMin\":null}",
+                "{\"id\":325,\"projectName\":\"QA11-案件A\",\"customerId\":1,\"version\":3,\"unitPriceMin\":null}",
                 ProjectSaveDto.class);
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.updateProjectWithSkills(dto))

@@ -97,6 +97,12 @@ public class QuotationApiController {
                     com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), "QUOTATION",
                     dtoList.stream().map(com.ses.dto.quotation.QuotationListDto::getId).toList()));
             dtoList.forEach(dto -> dto.setApprovalPending(pendingIds.contains(dto.getId())));
+            // 月額合計は明細合計を一覧分まとめて付ける（#825。明細なしは親単価）。
+            java.util.Map<Long, java.math.BigDecimal> totals = quotationService.monthlyTotals(
+                    dtoList.stream().map(com.ses.dto.quotation.QuotationListDto::getId).toList());
+            dtoList.forEach(dto -> dto.setMonthlyTotalExclTax(
+                    totals != null && totals.containsKey(dto.getId())
+                            ? totals.get(dto.getId()) : dto.getUnitPrice()));
             // #762: 契約が既にある見積には「契約ドラフト生成を申請」を出さないよう一覧分まとめて付ける。
             java.util.Set<Long> contractQuotationIds = quotationService.quotationIdsWithContract(
                     dtoList.stream().map(com.ses.dto.quotation.QuotationListDto::getId).toList());
@@ -131,6 +137,14 @@ public class QuotationApiController {
         org.springframework.beans.BeanUtils.copyProperties(q, dto);
         dto.setApprovalPending(approvalRequestMapper.countPendingByTarget(
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext(), "QUOTATION", id) > 0);
+        // 明細と取引条件（新項目は親DTOに含まれる）を詳細で返す（#825）。
+        java.util.List<com.ses.entity.QuotationLine> lines = quotationService.listLines(id);
+        dto.setLines(lines == null ? java.util.List.of() : lines);
+        dto.setMonthlyTotalExclTax(dto.getLines().isEmpty() ? q.getUnitPrice()
+                : dto.getLines().stream()
+                        .map(line -> line.getUnitPrice() == null
+                                ? java.math.BigDecimal.ZERO : line.getUnitPrice())
+                        .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add));
         java.util.Set<Long> contractQuotationIds = quotationService.quotationIdsWithContract(java.util.List.of(id));
         dto.setContractExists(contractQuotationIds != null && contractQuotationIds.contains(id));
         return ApiResult.success(dto);
@@ -142,11 +156,18 @@ public class QuotationApiController {
         if (request.getCustomerId() != null) dataScopeService.assertAllowedCustomer(request.getCustomerId());
         if (request.getEngineerId() != null) dataScopeService.assertAllowedEngineer(request.getEngineerId());
         if (request.getProjectId() != null) dataScopeService.assertAllowedProject(request.getProjectId());
+        // 明細の要員も同じスコープ検証を通す（#825）。
+        if (request.getLines() != null) {
+            for (com.ses.dto.quotation.QuotationSaveRequest.Line line : request.getLines()) {
+                if (line != null && line.getEngineerId() != null) {
+                    dataScopeService.assertAllowedEngineer(line.getEngineerId());
+                }
+            }
+        }
     }
 
-    @PostMapping
-    public ApiResult<?> create(@jakarta.validation.Valid @RequestBody com.ses.dto.quotation.QuotationSaveRequest request) {
-        assertReferencedAllowed(request);
+    /** 保存リクエストをエンティティへ写す（#825 取引条件・明細を含む）。 */
+    private Quotation toQuotation(com.ses.dto.quotation.QuotationSaveRequest request) {
         Quotation quotation = new Quotation();
         quotation.setCustomerId(request.getCustomerId());
         quotation.setProjectId(request.getProjectId());
@@ -158,7 +179,42 @@ public class QuotationApiController {
         quotation.setSettlementHoursMax(request.getSettlementHoursMax());
         quotation.setValidUntil(request.getValidUntil());
         quotation.setRemarks(request.getRemarks());
-        
+        quotation.setContactId(request.getContactId());
+        quotation.setContractType(request.getContractType());
+        quotation.setWorkPeriodFrom(request.getWorkPeriodFrom());
+        quotation.setWorkPeriodTo(request.getWorkPeriodTo());
+        quotation.setRenewalNote(request.getRenewalNote());
+        quotation.setWorkLocation(request.getWorkLocation());
+        quotation.setRemoteNote(request.getRemoteNote());
+        quotation.setPaymentTerms(request.getPaymentTerms());
+        quotation.setSettlementUnitMinutes(request.getSettlementUnitMinutes());
+        quotation.setSettlementMethod(request.getSettlementMethod());
+        quotation.setShowAgeGender(request.getShowAgeGender());
+        quotation.setShowPeriodTotal(request.getShowPeriodTotal());
+        quotation.setSalesUserId(request.getSalesUserId());
+        if (request.getLines() != null) {
+            java.util.List<com.ses.entity.QuotationLine> lines = new java.util.ArrayList<>();
+            for (com.ses.dto.quotation.QuotationSaveRequest.Line req : request.getLines()) {
+                com.ses.entity.QuotationLine line = new com.ses.entity.QuotationLine();
+                if (req != null) {
+                    line.setEngineerId(req.getEngineerId());
+                    line.setWorkDescription(req.getWorkDescription());
+                    line.setSkillSummary(req.getSkillSummary());
+                    line.setUnitPrice(req.getUnitPrice());
+                    line.setSettlementMin(req.getSettlementMin());
+                    line.setSettlementMax(req.getSettlementMax());
+                }
+                lines.add(line);
+            }
+            quotation.setLines(lines);
+        }
+        return quotation;
+    }
+
+    @PostMapping
+    public ApiResult<?> create(@jakarta.validation.Valid @RequestBody com.ses.dto.quotation.QuotationSaveRequest request) {
+        assertReferencedAllowed(request);
+        Quotation quotation = toQuotation(request);
         quotationService.saveWithBusinessRules(quotation);
         return ApiResult.success(quotation);
     }
@@ -168,18 +224,8 @@ public class QuotationApiController {
         getVisibleQuotationOr404(id);
         assertReferencedAllowed(request);
         // 終端状態の拒否はサービス側（行ロック内）でも実施する（R3R-24/25）。
-        Quotation quotation = new Quotation();
+        Quotation quotation = toQuotation(request);
         quotation.setId(id);
-        quotation.setCustomerId(request.getCustomerId());
-        quotation.setProjectId(request.getProjectId());
-        quotation.setEngineerId(request.getEngineerId());
-        quotation.setProposalId(request.getProposalId());
-        quotation.setTitle(request.getTitle());
-        quotation.setUnitPrice(request.getUnitPrice());
-        quotation.setSettlementHoursMin(request.getSettlementHoursMin());
-        quotation.setSettlementHoursMax(request.getSettlementHoursMax());
-        quotation.setValidUntil(request.getValidUntil());
-        quotation.setRemarks(request.getRemarks());
         // setter 経由で全項目が出現扱いになるため、DTO 側の出現記録で上書きする（部分送信の未送信項目を保持）。
         quotation.resetPresentAlwaysFields(request.getPresentAlwaysFields());
 

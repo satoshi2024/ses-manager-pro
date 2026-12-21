@@ -109,6 +109,14 @@ public interface ExpenseRequestService {
     /** 差戻し/競合（approval status=returned/conflict）からの再申請。 */
     ExpenseRequestDto resubmit(Long engineerId, Long id);
 
+    /**
+     * 本人の取下げ（#852）。申請中（approval status=in_review）・差戻し（returned）の
+     * 承認申請を approval engine の withdraw へ委譲する。経費本体のstatusは申請中のまま
+     * approvalStatus=withdrawn で表示され、編集で下書きへ戻して出し直せる（#645）。
+     * 二重取下げは409、承認済・却下・競合・下書きは400。
+     */
+    ExpenseRequestDto withdraw(Long engineerId, Long id, String comment);
+
     /** 領収書を文書台帳（documentType=RECEIPT）へ登録しreceipt_document_idへ記録する。承認済以降は拒否。 */
     ExpenseRequestDto attachReceipt(Long engineerId, Long id, String originalName, String contentType,
                                     InputStream content);

@@ -214,6 +214,11 @@
                                 <label class="form-label text-muted small" th:text="#{contract.settlementMax}">精算上限(h)</label>
                                 <input type="number" id="cont-settlementHoursMax" class="form-control form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" max="9999.9" placeholder="180">
                             </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" th:text="#{contract.settlementUnitMinutes}">精算単位(分)</label>
+                                <input type="number" id="cont-settlementUnitMinutes" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="1440" placeholder="15">
+                                <div class="form-text text-muted small mt-1" th:text="#{contract.settlementUnitMinutes.note}">空欄は丸めなし。合計実績をこの単位へ四捨五入して精算します。</div>
+                            </div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{contract.fractionRule}">端数処理ルール</label>

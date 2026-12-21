@@ -110,6 +110,20 @@ class CustomerBillingTermsTest {
         }
     }
 
+    @Test
+    void 基本契約名は前後空白を除き空文字は未設定へ倒す() {
+        Customer customer = new Customer();
+        customer.setBasicContractName("  業務委託基本契約  ");
+        customer.setBasicContractDate(java.time.LocalDate.of(2026, 4, 1));
+        CustomerServiceImpl.normalizeBillingTerms(customer);
+        assertEquals("業務委託基本契約", customer.getBasicContractName());
+        assertEquals(java.time.LocalDate.of(2026, 4, 1), customer.getBasicContractDate());
+
+        customer.setBasicContractName("   ");
+        CustomerServiceImpl.normalizeBillingTerms(customer);
+        assertNull(customer.getBasicContractName());
+    }
+
     private static void setRole(String role) {
         var authorities = java.util.List.of(
                 new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role));

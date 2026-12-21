@@ -53,6 +53,12 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         Project old = baseMapper.selectByIdForTenant(entity.getId(), tenantId);
         if (old == null) throw BusinessException.of(404, "error.scope.notFound");
+        // version未設定の汎用更新は楽観ロックを素通りし後勝ち上書きになる（#854）。
+        // 内部呼出（一括ステータス更新等）は読取済み行のversionを必ず持つ。
+        // tenant外の404を先に返すため、存在確認の後に判定する。
+        if (entity.getVersion() == null) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         Long customerId = entity.getCustomerId() == null ? old.getCustomerId() : entity.getCustomerId();
         bindLegalEntity(entity, customerId, old);
         return super.updateById(entity);
@@ -86,9 +92,12 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
     public void saveProjectWithSkills(com.ses.dto.project.ProjectSaveDto dto) {
         Project project = new Project();
         org.springframework.beans.BeanUtils.copyProperties(dto, project);
+        // 新規作成ではクライアント送信のversionを採番値として受け付けない（#854）。
+        project.setVersion(null);
         bindLegalEntity(project, dto.getCustomerId(), null);
         this.save(project);
         dto.setId(project.getId());
+        dto.setVersion(project.getVersion());
         if (dto.getSkills() != null) {
             replaceProjectSkills(dto.getId(), dto.getSkills(), "案件作成");
         }
@@ -101,6 +110,14 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         Project old = baseMapper.selectByIdForTenant(dto.getId(), tenantId);
         if (old == null) {
             throw BusinessException.of(404, "error.scope.notFound");
+        }
+        // #854: 同時編集の後勝ち消失を防ぐ。未送信（・負数）は400、版不一致は409。
+        // tenant外は上の404が先に返るため、存在有無を版エラーで漏らさない。
+        if (dto.getVersion() == null || dto.getVersion() < 0) {
+            throw BusinessException.of(400, "error.project.validation.versionRequired");
+        }
+        if (!dto.getVersion().equals(old.getVersion())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
         if (old.getCustomerId() != null && !old.getCustomerId().equals(dto.getCustomerId())) {
             long contracts = contractMapper.selectCountForTenant(
@@ -119,10 +136,13 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
         Project project = new Project();
         org.springframework.beans.BeanUtils.copyProperties(dto, project);
         bindLegalEntity(project, dto.getCustomerId(), old);
+        // OptimisticLockerInnerInterceptor が version を条件にCASし、成功時に+1する。
+        // 読取後に並行更新が入れば0件となり、後勝ちで上書きせず409で全体を戻す（#854）。
         boolean updated = this.updateById(project);
-        if (updated) {
-            clearEmptiedOptionalFields(dto, old);
+        if (!updated) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
         }
+        clearEmptiedOptionalFields(dto, old);
         if (dto.getSkills() != null) {
             replaceProjectSkills(dto.getId(), dto.getSkills(), "案件更新");
         }
@@ -136,17 +156,13 @@ public class ProjectServiceImpl extends ServiceImpl<ProjectMapper, Project> impl
      */
     private void clearEmptiedOptionalFields(com.ses.dto.project.ProjectSaveDto dto, Project old) {
         java.util.Set<String> present = dto.getPresentClearableFields();
-        // 本体更新は DTO に version が無く CAS しない既存挙動のまま。NULL クリアだけは
-        // 読取時の法人・version を条件にし、並行更新を上書きしない（0件は409で全体を戻す）。
+        // 本体更新は #854 でCAS済み（versionは読取時+1）。NULLクリアは本体更新後の
+        // 法人・versionを条件にし、その後の並行更新を上書きしない（0件は409で全体を戻す）。
         // t_project に tenant 列は無く、tenant 境界は顧客経由のため法人IDで代える。
         LambdaUpdateWrapper<Project> wrapper = new LambdaUpdateWrapper<Project>()
                 .eq(Project::getId, dto.getId())
-                .eq(Project::getLegalEntityId, old.getLegalEntityId());
-        if (old.getVersion() == null) {
-            wrapper.isNull(Project::getVersion);
-        } else {
-            wrapper.eq(Project::getVersion, old.getVersion());
-        }
+                .eq(Project::getLegalEntityId, old.getLegalEntityId())
+                .eq(Project::getVersion, dto.getVersion() + 1);
         boolean clear = false;
         if (present.contains("unitPriceMin") && dto.getUnitPriceMin() == null) {
             wrapper.set(Project::getUnitPriceMin, null);

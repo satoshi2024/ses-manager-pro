@@ -446,12 +446,17 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             costPrice = rp.getCostPrice();
         }
 
+        // 精算単位（#828）: 合計実績を単位へ丸めた時間を精算対象とする。
+        // actual_hours には丸める前の値を保存し、金額・超過控除内訳だけ丸め後で計算する
+        // （作業報告書の超過・不足時間と請求明細を一致させる）。
+        BigDecimal settlementHours = SettlementCalculator.roundToUnit(
+                actualHours, contract.getSettlementUnitMinutes());
         // 精算内訳（超過・控除の時間と単価）も請求明細用に落庫する（#824）。金額は calc と同一。
         SettlementCalculator.Breakdown breakdown = SettlementCalculator.breakdown(
                 sellingPrice,
                 contract.getSettlementHoursMin(),
                 contract.getSettlementHoursMax(),
-                actualHours
+                settlementHours
         );
         BigDecimal billingAmount = breakdown.amount();
 
@@ -461,7 +466,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                     costPrice,
                     contract.getSettlementHoursMin(),
                     contract.getSettlementHoursMax(),
-                    actualHours
+                    settlementHours
             );
         }
 
@@ -839,6 +844,16 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WorkRecord saveDaily(Long contractId, String workMonth, WorkRecordDaily daily) {
+        // DTO検証を通らない入口（PWA等）でも必須欠落を500（NPE）にせず項目別400にする（#855）。
+        if (contractId == null) {
+            throw BusinessException.of(400, "error.workRecord.dailyContractRequired");
+        }
+        if (workMonth == null || workMonth.isBlank()) {
+            throw BusinessException.of(400, "error.workRecord.dailyWorkMonthRequired");
+        }
+        if (daily == null || daily.getWorkDate() == null) {
+            throw BusinessException.of(400, "error.workRecord.dailyWorkDateRequired");
+        }
         // t_work_record_daily.remarks は VARCHAR(200)。超過をDB例外（500）にせず入力エラー（400）にする（#467）。
         if (daily != null && daily.getRemarks() != null && daily.getRemarks().length() > 200) {
             throw BusinessException.of(400, "error.workRecord.dailyRemarksTooLong");
@@ -874,7 +889,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             daily.setBreakMinutes(0);
         }
         if (daily.getBreakMinutes() < 0 || daily.getBreakMinutes() > 1440) {
-            throw BusinessException.of("error.workRecord.dailyInvalidTime");
+            // #855: PWA経由などDTO検証を通らない入口でも項目が分かる文言にする。
+            throw BusinessException.of(400, "error.workRecord.dailyBreakMinutesRange");
         }
 
 

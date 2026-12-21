@@ -23,6 +23,15 @@ import com.ses.entity.ProjectSkill;
 @Data
 public class ProjectSaveDto {
     private Long id;
+
+    /**
+     * 楽観ロック用バージョン（#854）。新規作成時は不要（サーバ側で無視する）、
+     * 更新時は編集画面を開いた時点で読み取った版を必須とする。未送信は400、
+     * 現在版との不一致は409（契約 ContractSaveDto と同じ規約）。tenant外案件への
+     * 404を先に返すため、必須チェックはDTO検証ではなくサービス側で行う。
+     */
+    @PositiveOrZero(message = "error.project.validation.versionRequired")
+    private Integer version;
     
     /** t_project.project_name は VARCHAR(200)。超過を500にせず400で返す（#523）。 */
     @NotBlank(message = "error.project.nameRequired")

@@ -128,6 +128,9 @@ spring:
         - classpath:sql/schema-nf01-resigned-h2.sql
         # V230（#823/#824）: 発行法人プロフィール・振込先口座と請求書明細/税区分等の列
         - classpath:sql/schema-issuer-profile-h2.sql
+        - classpath:sql/schema-quotation-order-terms-h2.sql
+        # V232（#828）: t_contract.settlement_unit_minutes（精算単位・分）
+        - classpath:sql/schema-settlement-unit-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

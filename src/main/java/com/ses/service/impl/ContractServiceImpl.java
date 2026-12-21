@@ -75,6 +75,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ScopeChangeInvalidator scopeChangeInvalidator;
 
+    /** 見積明細（#825 行ごとの契約生成）。無い場合は従来の単行経路で生成する。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.QuotationLineMapper quotationLineMapper;
+
     /** generic saveも通常の契約作成境界へ束縛する。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -477,6 +481,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (incoming.getRenewedFromContractId() == null) incoming.setRenewedFromContractId(old.getRenewedFromContractId());
         if (incoming.getQuotationId() == null) incoming.setQuotationId(old.getQuotationId());
         if (incoming.getOrderLineId() == null) incoming.setOrderLineId(old.getOrderLineId());
+        if (incoming.getQuotationLineId() == null) incoming.setQuotationLineId(old.getQuotationLineId());
         if (incoming.getAcceptanceRequired() == null) incoming.setAcceptanceRequired(old.getAcceptanceRequired());
         incoming.setStatus(old.getStatus());
     }
@@ -494,6 +499,9 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         }
         if (!present.contains("settlementHoursMax")) {
             incoming.setSettlementHoursMax(old.getSettlementHoursMax());
+        }
+        if (!present.contains("settlementUnitMinutes")) {
+            incoming.setSettlementUnitMinutes(old.getSettlementUnitMinutes());
         }
         if (!present.contains("fractionRule")) {
             incoming.setFractionRule(old.getFractionRule());
@@ -888,6 +896,22 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
     @Transactional(rollbackFor = Exception.class)
     public Contract createDraftFromQuotation(com.ses.entity.Quotation quotation) {
         String tenantId = requireTenant();
+        Long projectId = quotation.getProjectId();
+        Long customerId = quotation.getCustomerId();
+        if (projectId != null) {
+            Project project = projectMapper.selectByIdForTenant(projectId, tenantId);
+            if (project != null) {
+                customerId = project.getCustomerId();
+            }
+        }
+        // #825: 明細がある見積は行ごとに契約を作る（既存契約がある行は冪等に再利用し、
+        // 不足分だけ作る。戻り値は従来どおり先頭行の契約）。
+        java.util.List<com.ses.entity.QuotationLine> lines = quotationLineMapper == null
+                ? java.util.List.of() : quotationLineMapper.selectByQuotationId(quotation.getId());
+        if (lines != null && !lines.isEmpty()) {
+            return createDraftsFromQuotationLines(quotation, lines, projectId, customerId, tenantId);
+        }
+        // 明細が無い旧データ（商機変換等）は従来の単行経路。
         // 冪等性: 同一見積から生成済みの契約があればそれを返す
         Contract existing = this.baseMapper.selectByQuotationForTenant(quotation.getId(), tenantId);
         if (existing != null) {
@@ -903,15 +927,6 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (quotation.getEngineerId() == null) {
             throw BusinessException.of("error.quotation.engineerRequired");
         }
-        Long projectId = quotation.getProjectId();
-        Long customerId = quotation.getCustomerId();
-        if (projectId != null) {
-            Project project = projectMapper.selectByIdForTenant(projectId, tenantId);
-            if (project != null) {
-                customerId = project.getCustomerId();
-            }
-        }
-
         DraftSource src = new DraftSource(
                 quotation.getEngineerId(),
                 projectId,
@@ -924,8 +939,94 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 quotation.getId(),
                 null,
                 null,
-                null, null);
+                quotation.getWorkPeriodFrom(), quotation.getWorkPeriodTo(),
+                null, quotation.getSettlementUnitMinutes());
         return buildAndSaveDraft(src);
+    }
+
+    /**
+     * 見積明細ごと契約ドラフト生成（#825）。
+     * 既存契約がある行は再利用し、不足分だけ作る。見積明細IDを持たない旧契約
+     * （V233以前の生成・注文経由の再利用）は要員が一致する行の契約として再利用し、
+     * 2つ目を作らない。見えない契約（別tenant・関連削除・論理削除）が行を
+     * 占有している場合は UNIQUE に当たる前に原因を示して拒否する。
+     */
+    private Contract createDraftsFromQuotationLines(com.ses.entity.Quotation quotation,
+                                                    java.util.List<com.ses.entity.QuotationLine> lines,
+                                                    Long projectId, Long customerId, String tenantId) {
+        // 全行の要員必須を先に判定し、途中まで作ってから失敗しないようにする。
+        for (com.ses.entity.QuotationLine line : lines) {
+            if (line.getEngineerId() == null) {
+                throw BusinessException.of("error.quotation.engineerRequired");
+            }
+        }
+        // 明細IDなしの旧契約（注文経由で先に作られた契約を含む）は全件取り、
+        // 要員が一致する行へ1件ずつ割り当てて再利用する（使った契約は除外）。
+        java.util.List<Contract> legacyContracts = new java.util.ArrayList<>();
+        java.util.List<Contract> byQuotation =
+                this.baseMapper.selectListByQuotationForTenant(quotation.getId(), tenantId);
+        if (byQuotation != null) {
+            for (Contract c : byQuotation) {
+                if (c.getQuotationLineId() == null) {
+                    legacyContracts.add(c);
+                }
+            }
+        }
+        if (legacyContracts.isEmpty()
+                && this.baseMapper.countActiveByQuotationIncludingHidden(quotation.getId()) > 0
+                && lines.stream().noneMatch(line -> line.getId() != null
+                        && this.baseMapper.selectByQuotationLine(line.getId(), tenantId) != null)) {
+            // 見える契約が1件も無いのに契約が存在する（別tenant・関連削除等）。
+            // 冪等の範囲は提案と同じく全ての契約とし、2つ目を作らない。
+            throw BusinessException.of(409, "error.contract.quotationAlreadyContracted");
+        }
+        Contract first = null;
+        for (int i = 0; i < lines.size(); i++) {
+            com.ses.entity.QuotationLine line = lines.get(i);
+            Contract existing = line.getId() == null ? null
+                    : this.baseMapper.selectByQuotationLine(line.getId(), tenantId);
+            if (existing == null) {
+                for (java.util.Iterator<Contract> it = legacyContracts.iterator(); it.hasNext();) {
+                    Contract legacy = it.next();
+                    if (Objects.equals(legacy.getEngineerId(), line.getEngineerId())) {
+                        existing = legacy;
+                        it.remove();
+                        break;
+                    }
+                }
+            }
+            if (existing != null) {
+                validateLegalEntityRelations(existing, existing);
+                if (first == null) {
+                    first = existing;
+                }
+                continue;
+            }
+            if (line.getId() != null
+                    && this.baseMapper.countByQuotationLineIncludingHidden(line.getId()) > 0) {
+                throw BusinessException.of(409, "error.contract.quotationLineAlreadyContracted");
+            }
+            DraftSource src = new DraftSource(
+                    line.getEngineerId(),
+                    projectId,
+                    customerId,
+                    line.getUnitPrice(),
+                    line.getSettlementMin(),
+                    line.getSettlementMax(),
+                    "見積#" + quotation.getQuotationNo() + "明細" + line.getLineNo()
+                            + "の受注により自動生成",
+                    null,
+                    quotation.getId(),
+                    null,
+                    null,
+                    quotation.getWorkPeriodFrom(), quotation.getWorkPeriodTo(),
+                    line.getId(), quotation.getSettlementUnitMinutes());
+            Contract draft = buildAndSaveDraft(src);
+            if (first == null) {
+                first = draft;
+            }
+        }
+        return first;
     }
 
     @Override
@@ -1115,6 +1216,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         contract.setProposalId(src.proposalId());
         contract.setQuotationId(src.quotationId());
         contract.setOrderLineId(src.orderLineId());
+        contract.setQuotationLineId(src.quotationLineId());
         contract.setPositionId(src.positionId());
         contract.setEngineerId(src.engineerId());
         contract.setProjectId(src.projectId());
@@ -1126,6 +1228,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         contract.setCostPrice(BigDecimal.ZERO);
         contract.setSettlementHoursMin(src.settlementMin());
         contract.setSettlementHoursMax(src.settlementMax());
+        // 精算単位（#828）も見積から引き継ぐ（#825 の残留対応）。
+        contract.setSettlementUnitMinutes(src.settlementUnitMinutes());
         // 生成元に期間があれば引き継ぎ、無ければ従来どおり翌月1日開始・終了日未設定
         contract.setStartDate(src.startDate() != null
                 ? src.startDate()
@@ -1146,6 +1250,13 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             if (src.orderLineId() != null) {
                 Contract existing = baseMapper.selectByOrderLineForUpdateForTenant(
                         src.orderLineId(), requireTenant());
+                if (existing != null) {
+                    return existing;
+                }
+            }
+            if (src.quotationLineId() != null) {
+                Contract existing = baseMapper.selectByQuotationLineForUpdateForTenant(
+                        src.quotationLineId(), requireTenant());
                 if (existing != null) {
                     return existing;
                 }
@@ -1333,18 +1444,21 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 com.ses.service.billing.ContractPriceResolver.ResolvedPrice rp =
                         com.ses.service.billing.ContractPriceResolver.resolveFrom(contract, ym, fresh);
                 // 単価改定で金額を再計算したら精算内訳も追随させる（#824）。
+                // 精算単位の丸め（#828）も実績保存時と同じく適用する。
+                java.math.BigDecimal settlementHours = com.ses.service.billing.SettlementCalculator
+                        .roundToUnit(wr.getActualHours(), contract.getSettlementUnitMinutes());
                 com.ses.service.billing.SettlementCalculator.Breakdown breakdown =
                         com.ses.service.billing.SettlementCalculator.breakdown(
                                 rp.getSellingPrice(),
                                 contract.getSettlementHoursMin(),
                                 contract.getSettlementHoursMax(),
-                                wr.getActualHours());
+                                settlementHours);
                 BigDecimal bAmt = breakdown.amount();
                 BigDecimal pAmt = rp.getCostPrice() != null ? com.ses.service.billing.SettlementCalculator.calc(
                         rp.getCostPrice(),
                         contract.getSettlementHoursMin(),
                         contract.getSettlementHoursMax(),
-                        wr.getActualHours()) : null;
+                        settlementHours) : null;
                 int updated = workRecordMapper.updateBillingAndPayment(
                         wr.getId(), wr.getActualHours(), bAmt, rp.getSellingPrice(), pAmt,
                         breakdown.overHours(), breakdown.underHours(),
@@ -1444,6 +1558,18 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             Long orderLineId,
             Long positionId,
             java.time.LocalDate startDate,
-            java.time.LocalDate endDate) {
+            java.time.LocalDate endDate,
+            Long quotationLineId,
+            Integer settlementUnitMinutes) {
+
+        /** 見積明細結び付きが無い生成元（提案・注文・明細なし見積）用。 */
+        DraftSource(Long engineerId, Long projectId, Long customerId, BigDecimal sellingPrice,
+                    BigDecimal settlementMin, BigDecimal settlementMax, String remarks,
+                    Long proposalId, Long quotationId, Long orderLineId, Long positionId,
+                    java.time.LocalDate startDate, java.time.LocalDate endDate) {
+            this(engineerId, projectId, customerId, sellingPrice, settlementMin, settlementMax,
+                    remarks, proposalId, quotationId, orderLineId, positionId, startDate, endDate,
+                    null, null);
+        }
     }
 }

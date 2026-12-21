@@ -117,4 +117,163 @@ class TimesheetPdfServiceImplTest {
         assertEquals(1L, captor.getValue().getCounterpartyId());
         assertEquals("株式会社テスト商事", captor.getValue().getCounterpartyNameSnapshot());
     }
+
+    private static TimesheetPdfServiceImpl.Labels labels() {
+        return new TimesheetPdfServiceImpl.Labels("契約番号", "作業者", "案件名", "作業場所",
+                "作業期間", "精算幅", "当社社員", "協力会社",
+                "稼働日数 {0}日　合計 {1}　精算幅との差 {2}", "超過", "不足", "範囲内",
+                "丸める前 {0}", "特記事項");
+    }
+
+    @Test
+    void buildModel_全日表示と休日名と精算幅超過と承認者() {
+        WorkRecord record = new WorkRecord();
+        record.setId(5L);
+        record.setWorkMonth("2026-11");
+        record.setActualHours(new BigDecimal("190"));
+        record.setStatus("確定");
+        record.setRemarks("月末に一括レビュー");
+        record.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 1, 10, 0));
+
+        Contract contract = new Contract();
+        contract.setContractNo("C-2026-0102");
+        contract.setStartDate(LocalDate.of(2026, 11, 1));
+        contract.setEndDate(LocalDate.of(2026, 11, 30));
+        contract.setWorkLocation("東京都千代田区");
+        contract.setSettlementHoursMin(new BigDecimal("140"));
+        contract.setSettlementHoursMax(new BigDecimal("180"));
+
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田太郎");
+        engineer.setInitialName("Y.T");
+        engineer.setEmploymentType("BP");
+        Project project = new Project();
+        project.setProjectName("基幹刷新");
+        Customer customer = new Customer();
+        customer.setCompanyName("株式会社テスト商事");
+
+        com.ses.entity.WorkRecordDaily daily = new com.ses.entity.WorkRecordDaily();
+        daily.setWorkDate(LocalDate.of(2026, 11, 4));
+        daily.setStartTime(java.time.LocalTime.of(9, 0));
+        daily.setEndTime(java.time.LocalTime.of(18, 0));
+        daily.setBreakMinutes(60);
+        daily.setWorkedHours(new BigDecimal("8.00"));
+        daily.setRemarks("詳細設計レビュー");
+
+        com.ses.entity.WorkCalendarDay holiday = new com.ses.entity.WorkCalendarDay();
+        holiday.setCalendarDate(LocalDate.of(2026, 11, 3));
+        holiday.setDayType("法定休日");
+        holiday.setDayName("文化の日");
+
+        com.ses.entity.Acceptance acceptance = new com.ses.entity.Acceptance();
+        acceptance.setStatus("検収済");
+        acceptance.setCustomerContactNameSnapshot("佐藤花子");
+        acceptance.setAcceptedAt(java.time.LocalDateTime.of(2026, 12, 2, 9, 0));
+
+        TimesheetPdfServiceImpl.Model model = TimesheetPdfServiceImpl.buildModel(
+                record, contract, engineer, project, customer, List.of(daily), acceptance,
+                java.util.Map.of(LocalDate.of(2026, 11, 3), holiday), null,
+                LocalDate.of(2026, 12, 3), "作業報告書", labels(), java.util.Locale.JAPANESE);
+
+        assertEquals(30, model.rows().size());
+        assertEquals("日", model.rows().get(0).weekday());
+        assertTrue(model.rows().get(0).holiday());
+        assertEquals("文化の日", model.rows().get(2).workContent());
+        assertTrue(model.rows().get(2).holiday());
+        assertEquals("詳細設計レビュー", model.rows().get(3).workContent());
+        assertTrue(model.summaryLine().contains("+10.00h（超過）"), model.summaryLine());
+        assertTrue(model.infoLines().get(0).contains("Y.T（協力会社）"), model.infoLines().toString());
+        assertFalse(model.infoLines().toString().contains("山田太郎"));
+        assertEquals("佐藤花子", model.approval().customerApprover());
+        assertTrue(model.approval().customerSystemApproved());
+        assertTrue(model.approval().companySystemApproved());
+        assertTrue(model.specialNotes().contains("月末に一括レビュー"));
+    }
+
+    @Test
+    void buildModel_精算単位で丸めた合計と不足() {
+        WorkRecord record = new WorkRecord();
+        record.setId(6L);
+        record.setWorkMonth("2026-11");
+        record.setActualHours(new BigDecimal("139.90"));
+        Contract contract = new Contract();
+        contract.setSettlementHoursMin(new BigDecimal("140"));
+        contract.setSettlementHoursMax(new BigDecimal("180"));
+        contract.setSettlementUnitMinutes(15);
+        TimesheetPdfServiceImpl.Model model = TimesheetPdfServiceImpl.buildModel(
+                record, contract, null, null, null, List.of(), null, java.util.Map.of(), null,
+                LocalDate.of(2026, 12, 3), "作業報告書", labels(), java.util.Locale.JAPANESE);
+        // 139.90h は15分単位で140.00hへ丸まり、範囲内になる（請求の超過控除と一致）
+        assertTrue(model.summaryLine().contains("140.00h"), model.summaryLine());
+        assertTrue(model.summaryLine().contains("範囲内"), model.summaryLine());
+        assertTrue(model.summaryLine().contains("丸める前 139.90h"), model.summaryLine());
+    }
+
+    @Test
+    void generate_31日の月でもA4縦1枚に収まる() throws Exception {
+        WorkRecord record = new WorkRecord();
+        record.setId(7L);
+        record.setContractId(9L);
+        record.setWorkMonth("2026-10");
+        record.setActualHours(new BigDecimal("190"));
+        record.setBillingAmount(new BigDecimal("900000"));
+        record.setStatus("確定");
+        record.setUpdatedAt(java.time.LocalDateTime.of(2026, 11, 2, 10, 0));
+        Contract contract = new Contract();
+        contract.setId(9L);
+        contract.setEngineerId(2L);
+        contract.setProjectId(3L);
+        contract.setCustomerId(1L);
+        contract.setContractNo("C-2026-0102");
+        contract.setStartDate(LocalDate.of(2026, 10, 1));
+        contract.setSettlementHoursMin(new BigDecimal("140"));
+        contract.setSettlementHoursMax(new BigDecimal("180"));
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田太郎");
+        engineer.setInitialName("Y.T");
+        Project project = new Project();
+        project.setProjectName("基幹刷新");
+        Customer customer = new Customer();
+        customer.setCompanyName("株式会社テスト商事");
+        java.util.List<com.ses.entity.WorkRecordDaily> dailies = new java.util.ArrayList<>();
+        for (int day = 1; day <= 31; day++) {
+            com.ses.entity.WorkRecordDaily d = new com.ses.entity.WorkRecordDaily();
+            d.setWorkDate(LocalDate.of(2026, 10, day));
+            d.setStartTime(java.time.LocalTime.of(9, 0));
+            d.setEndTime(java.time.LocalTime.of(18, 0));
+            d.setBreakMinutes(60);
+            d.setWorkedHours(new BigDecimal("8.00"));
+            d.setRemarks("開発作業");
+            dailies.add(d);
+        }
+        WorkRecordMapper workRecordMapper = Mockito.mock(WorkRecordMapper.class);
+        when(workRecordMapper.selectByIdForTenant(eq(7L), any())).thenReturn(record);
+        ContractMapper contractMapper = Mockito.mock(ContractMapper.class);
+        when(contractMapper.selectByIdForTenant(eq(9L), any())).thenReturn(contract);
+        EngineerMapper engineerMapper = Mockito.mock(EngineerMapper.class);
+        when(engineerMapper.selectByIdForTenant(eq(2L), any())).thenReturn(engineer);
+        ProjectMapper projectMapper = Mockito.mock(ProjectMapper.class);
+        when(projectMapper.selectByIdForTenant(eq(3L), any())).thenReturn(project);
+        CustomerMapper customerMapper = Mockito.mock(CustomerMapper.class);
+        when(customerMapper.selectByIdForTenant(eq(1L), any())).thenReturn(customer);
+        WorkRecordDailyMapper dailyMapper = Mockito.mock(WorkRecordDailyMapper.class);
+        when(dailyMapper.selectList(any())).thenReturn(dailies);
+        ObjectProvider<com.ses.service.DocumentService> provider = Mockito.mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        TimesheetPdfServiceImpl service = new TimesheetPdfServiceImpl(
+                workRecordMapper, dailyMapper, contractMapper, engineerMapper, projectMapper,
+                customerMapper, new com.ses.common.util.PdfFontUtils(new PdfProperties()), provider);
+        byte[] bytes = service.generate(7L);
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            assertEquals(1, reader.getNumberOfPages());
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            assertTrue(text.contains("+10.00h"), text);
+            assertTrue(text.contains("Y.T"), text);
+            assertFalse(text.contains("900,000"), "金額が出ないこと: " + text);
+            assertFalse(text.contains("山田太郎"), text);
+        } finally {
+            reader.close();
+        }
+    }
 }
