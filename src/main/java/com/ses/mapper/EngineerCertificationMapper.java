@@ -13,6 +13,23 @@ import java.util.List;
 @Mapper
 public interface EngineerCertificationMapper extends BaseMapper<EngineerCertification> {
 
+    /**
+     * スキルシートへ出す保有資格（#830）。有効なものだけ:
+     * ACTIVE・現行（current_flag=1）・有効期限内（期限当日は有効）・
+     * 資格マスタも有効。資格番号は出さないため取得しない。
+     */
+    @Select("SELECT m.display_name AS name, c.acquired_on AS acquired_on "
+            + "FROM t_engineer_certification c "
+            + "JOIN m_certification m ON m.id = c.certification_id "
+            + "AND m.tenant_id = c.tenant_id AND m.deleted_flag = 0 AND m.active_flag = 1 "
+            + "WHERE c.tenant_id = #{tenantId} AND c.engineer_id = #{engineerId} "
+            + "AND c.deleted_flag = 0 AND c.record_state = 'ACTIVE' AND c.current_flag = 1 "
+            + "AND (c.expires_on IS NULL OR c.expires_on >= #{today}) "
+            + "ORDER BY c.acquired_on ASC, m.display_name ASC")
+    List<com.ses.dto.skillsheet.SkillSheetCertificationDto> selectValidForSkillSheet(
+            @Param("tenantId") String tenantId, @Param("engineerId") Long engineerId,
+            @Param("today") java.time.LocalDate today);
+
     @Select("SELECT * FROM t_engineer_certification WHERE id = #{id} AND tenant_id = #{tenantId} "
             + "AND deleted_flag = 0")
     EngineerCertification selectByIdForTenant(@Param("id") Long id, @Param("tenantId") String tenantId);

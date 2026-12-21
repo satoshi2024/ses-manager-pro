@@ -527,6 +527,8 @@ function editEngineer(id) {
                 setEngineerMasterSelectValue('#eng-organizationId', eng.organizationId);
                 setEngineerMasterSelectValue('#eng-costCenterId', eng.costCenterId);
                 $('#eng-resumeSummary').val(eng.resumeSummary || '');
+                $('#eng-careerSummary').val(eng.careerSummary || '');
+                $('#eng-selfPr').val(eng.selfPr || '');
                 
                 // 最寄り駅・都道府県・鉄道会社を復元
                 $('#eng-nearestStation').val(eng.nearestStation || '');
@@ -619,7 +621,9 @@ function saveEngineer() {
         nearestStation: nearestStation,
         prefecture: $('#eng-prefecture').val() || null,
         railwayCompany: $('#eng-railwayCompany').val() || null,
-        resumeSummary: $('#eng-resumeSummary').val() || null
+        resumeSummary: $('#eng-resumeSummary').val() || null,
+        careerSummary: $('#eng-careerSummary').val() || null,
+        selfPr: $('#eng-selfPr').val() || null
     };
 
     if (id) {

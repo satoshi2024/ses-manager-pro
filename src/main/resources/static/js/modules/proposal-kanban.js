@@ -381,6 +381,7 @@ function createKanbanCard(item) {
 function openSkillSheetModal(proposalId) {
     $('#skillsheet-proposalId').val(proposalId);
     $('#skillsheet-anonymize').prop('checked', false);
+    $('#skillsheet-includeAge, #skillsheet-includeGender, #skillsheet-includeNearestStation').prop('checked', false);
     
     const $template = $('#skillsheet-template');
     $template.html('<option value="">' + (SES.i18n.t('js.common.loading') || 'Loading...') + '</option>');
@@ -407,7 +408,12 @@ function exportSkillSheet() {
         url: `/api/proposals/${proposalId}/skill-sheet/export`,
         method: 'POST',
         contentType: 'application/json',
-        data: JSON.stringify({ anonymize: anonymize, template: template, format: format }),
+        data: JSON.stringify({
+            anonymize: anonymize, template: template, format: format,
+            includeAge: $('#skillsheet-includeAge').is(':checked'),
+            includeGender: $('#skillsheet-includeGender').is(':checked'),
+            includeNearestStation: $('#skillsheet-includeNearestStation').is(':checked')
+        }),
         success: function(res) {
             if (res.code === 200) {
                 Toast.success(SES.i18n.t('js.kanban.skillsheet.success') || 'スキルシートを出力しました');

@@ -35,9 +35,13 @@ public class SkillSheetApiController {
     @GetMapping("/skill-sheet.pdf")
     public ResponseEntity<byte[]> downloadPdf(@PathVariable Long id,
                                               @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean anonymize,
-                                              @org.springframework.web.bind.annotation.RequestParam(defaultValue = "STANDARD") String template) {
+                                              @org.springframework.web.bind.annotation.RequestParam(defaultValue = "STANDARD") String template,
+                                              @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean includeAge,
+                                              @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean includeGender,
+                                              @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean includeNearestStation) {
         assertEngineerVisible(id);
-        com.ses.dto.skillsheet.SkillSheetOptions options = new com.ses.dto.skillsheet.SkillSheetOptions(anonymize, template);
+        com.ses.dto.skillsheet.SkillSheetOptions options = options(anonymize, template,
+                includeAge, includeGender, includeNearestStation);
         byte[] pdfBytes = skillSheetGenerator.generatePdf(id, options);
         
         HttpHeaders headers = new HttpHeaders();
@@ -52,9 +56,13 @@ public class SkillSheetApiController {
     @GetMapping("/skill-sheet.xlsx")
     public ResponseEntity<byte[]> downloadExcel(@PathVariable Long id,
                                                 @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean anonymize,
-                                                @org.springframework.web.bind.annotation.RequestParam(defaultValue = "STANDARD") String template) {
+                                                @org.springframework.web.bind.annotation.RequestParam(defaultValue = "STANDARD") String template,
+                                                @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean includeAge,
+                                                @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean includeGender,
+                                                @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean includeNearestStation) {
         assertEngineerVisible(id);
-        com.ses.dto.skillsheet.SkillSheetOptions options = new com.ses.dto.skillsheet.SkillSheetOptions(anonymize, template);
+        com.ses.dto.skillsheet.SkillSheetOptions options = options(anonymize, template,
+                includeAge, includeGender, includeNearestStation);
         byte[] excelBytes = skillSheetGenerator.generateExcel(id, options);
         
         HttpHeaders headers = new HttpHeaders();
@@ -64,5 +72,17 @@ public class SkillSheetApiController {
         return ResponseEntity.ok()
                 .headers(headers)
                 .body(excelBytes);
+    }
+
+    /** 年齢・性別・最寄駅は出力時に選択された場合だけ出す（既定は出さない。#830）。 */
+    private com.ses.dto.skillsheet.SkillSheetOptions options(boolean anonymize, String template,
+                                                             boolean includeAge, boolean includeGender,
+                                                             boolean includeNearestStation) {
+        com.ses.dto.skillsheet.SkillSheetOptions options =
+                new com.ses.dto.skillsheet.SkillSheetOptions(anonymize, template);
+        options.setIncludeAge(includeAge);
+        options.setIncludeGender(includeGender);
+        options.setIncludeNearestStation(includeNearestStation);
+        return options;
     }
 }

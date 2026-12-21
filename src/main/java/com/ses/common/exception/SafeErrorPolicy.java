@@ -134,6 +134,17 @@ public final class SafeErrorPolicy {
             "MISSING_WORK_LOCATION", "MISSING_INSPECTION_DUE_DATE", "MISSING_PAYMENT_METHOD",
             "MISSING_REMUNERATION", "VAGUE_PAYMENT_DAY", "MISSING_TERMS",
             "MISSING_PAYMENT_DUE_DATE", "EXCEEDS_MAX_PAYMENT_DAYS", "FEE_BEARER_PAYEE_WARNING");
+    /**
+     * 契約書テンプレートの差し込み項目エラー（#829）。差し込み値は項目key列
+     * （サーバ固定のカタログ語彙）だけで、利用者入力は含まない。表示時に key を
+     * {@code contractTemplate.field.<key>} の項目名へ利用者の言語で解決する。
+     * 未知の key は項目名にせず落とす（生の文字列は通さない）。
+     * key の正本は ContractTemplateFields。
+     */
+    private static final Set<String> CONTRACT_TEMPLATE_FIELD_ARG_KEYS = Set.of(
+            "error.contractTemplate.missingFields",
+            "error.contractTemplate.fieldNotAllowedForAudience",
+            "error.contractTemplate.unknownField");
     private static final Pattern IMPORT_CSV_NUMBER = Pattern.compile("[0-9]{1,10}");
     private static final Pattern IMPORT_CSV_HEADER =
             Pattern.compile("[\\p{L}\\p{N}\\p{M}_.:\\-/()（）・ ]{1,64}");
@@ -323,6 +334,9 @@ public final class SafeErrorPolicy {
             try {
                 Object[] safeArgs = bpComplianceArgs(exception, source, locale);
                 if (safeArgs == null) {
+                    safeArgs = contractTemplateFieldArgs(exception, source, locale);
+                }
+                if (safeArgs == null) {
                     safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
                 }
                 String resolved = source.getMessage(exception.getMessageKey(), safeArgs,
@@ -408,6 +422,42 @@ public final class SafeErrorPolicy {
             }
             String label = source.getMessage(
                     "error.contract.bpCompliance.finding." + trimmed, null, null,
+                    locale == null ? java.util.Locale.getDefault() : locale);
+            if (label != null && !label.isBlank()) {
+                labels.add(label);
+            }
+        }
+        return new Object[]{labels.isEmpty() ? "入力値" : String.join("; ", labels)};
+    }
+
+    /**
+     * 契約書テンプレート項目エラーの差し込み値を、既知の項目keyの項目名列へ解決する。
+     * 対象 key でない場合は null（通常の safeArgs へ）。未知項目エラーでは未知key自体が
+     * 対象のため、カタログに無いkeyはそのまま出さず「入力値」に倒す。
+     */
+    private static Object[] contractTemplateFieldArgs(BusinessException exception,
+                                                      org.springframework.context.MessageSource source,
+                                                      java.util.Locale locale) {
+        if (!CONTRACT_TEMPLATE_FIELD_ARG_KEYS.contains(exception.getMessageKey())) {
+            return null;
+        }
+        Object[] args = exception.getArgs();
+        if (args == null || args.length == 0 || !(args[0] instanceof String keys)) {
+            return new Object[]{"入力値"};
+        }
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        for (String key : keys.split(",")) {
+            String trimmed = key.trim();
+            if (!com.ses.common.contract.ContractTemplateFields.isKnownKey(trimmed)) {
+                // 未知項目エラーでは typo の特定が目的のため、識別子の形をしたkey名だけ通す。
+                if ("error.contractTemplate.unknownField".equals(exception.getMessageKey())
+                        && trimmed.matches("[A-Za-z][A-Za-z0-9_]{0,63}")) {
+                    labels.add(trimmed);
+                }
+                continue;
+            }
+            String label = source.getMessage(
+                    "contractTemplate.field." + trimmed, null, null,
                     locale == null ? java.util.Locale.getDefault() : locale);
             if (label != null && !label.isBlank()) {
                 labels.add(label);

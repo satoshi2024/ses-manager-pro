@@ -55,4 +55,8 @@ public interface ProposalService extends IService<Proposal> {
      * @return 保存ファイル名
      */
     String exportAndSaveSkillSheet(Long proposalId, boolean anonymize, String template, String format);
+
+    /** 年齢・性別・最寄駅の出力選択を含むスキルシート出力（#830）。 */
+    String exportAndSaveSkillSheet(Long proposalId,
+                                   com.ses.dto.skillsheet.SkillSheetOptions options, String format);
 }

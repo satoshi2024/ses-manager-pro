@@ -361,6 +361,12 @@ class ComposedMessageKeyCoverageTest {
                 Set.of("INVOICE", "QUOTATION", "SALES_ORDER", "TIMESHEET"),
                 "issuer-profile.js の ISSUER_FORM_TYPES（#823）"));
 
+        // #830: スキルカテゴリ選択肢の表示名。値は engineer-detail.js の SKILL_CATEGORIES を
+        // 対応表で写したもの（表に無いカテゴリは other へ倒す）ため、対応表の値が値域の正本。
+        registry.put("engineer-detail.js|skill.category.", Entry.domain(
+                Set.of("language", "framework", "database", "cloud", "os", "tool", "other"),
+                "engineer-detail.js の SKILL_CATEGORIES 対応表（#830）"));
+
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";
         registry.put("ai-evaluation.js|ai.evaluation.useCase.", Entry.fallback("use case のcodeへfallbackする"));

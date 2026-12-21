@@ -69,6 +69,14 @@ public class EngineerSaveDto {
     private String japaneseLevel;
 
     private String resumeSummary;
+
+    /** 職務要約（スキルシート用） */
+    @Size(max = 4000, message = "skillSheet.validation.careerSummaryTooLong")
+    private String careerSummary;
+
+    /** 自己PR（スキルシート用） */
+    @Size(max = 4000, message = "skillSheet.validation.selfPrTooLong")
+    private String selfPr;
     @Size(max = 500, message = "error.engineer.validation.photoUrlTooLong")
     private String photoUrl;
     private String remarks;
@@ -122,5 +130,15 @@ public class EngineerSaveDto {
     public void setResumeSummary(String resumeSummary) {
         this.resumeSummary = resumeSummary;
         presentAlwaysFields.add("resumeSummary");
+    }
+
+    public void setCareerSummary(String careerSummary) {
+        this.careerSummary = careerSummary;
+        presentAlwaysFields.add("careerSummary");
+    }
+
+    public void setSelfPr(String selfPr) {
+        this.selfPr = selfPr;
+        presentAlwaysFields.add("selfPr");
     }
 }

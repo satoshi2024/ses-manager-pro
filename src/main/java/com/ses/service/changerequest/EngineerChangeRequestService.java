@@ -124,7 +124,8 @@ public interface EngineerChangeRequestService {
     }
 
     record SkillSheetCareerRow(java.time.LocalDate periodFrom, java.time.LocalDate periodTo, String projectName,
-                               String clientIndustry, String role, String description, String techStack, Integer teamSize) {
+                               String clientIndustry, String role, String description, String techStack, Integer teamSize,
+                               String phases, String os, String db, String framework) {
     }
 
     record SkillSheetConfirmResult(String fingerprint, java.time.LocalDateTime confirmedAt) {

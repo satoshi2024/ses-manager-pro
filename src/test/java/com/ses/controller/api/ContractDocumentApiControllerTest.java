@@ -334,4 +334,88 @@ class ContractDocumentApiControllerTest {
                 .andExpect(jsonPath("$.data.version").value(1))
                 .andExpect(jsonPath("$.data.activeFlag").value(1));
     }
+
+    // ===== ひな形の有効化/無効化: 一覧は既定で有効のみ、切替は管理者のみ =====
+    private com.ses.entity.ContractTemplate templateRow(long id, int activeFlag) {
+        com.ses.entity.ContractTemplate t = new com.ses.entity.ContractTemplate();
+        t.setId(id);
+        t.setName("テンプレート" + id);
+        t.setContractType("準委任");
+        t.setVersion(1);
+        t.setActiveFlag(activeFlag);
+        return t;
+    }
+
+    @Test
+    @WithMockUser(roles = {"営業"})
+    void テンプレート一覧は無効分を返さず営業はincludeInactiveでも見られない() throws Exception {
+        when(templates.selectList(null)).thenReturn(List.of(templateRow(1L, 1), templateRow(2L, 0)));
+
+        mockMvc.perform(get("/api/contract-documents/templates"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(1));
+        mockMvc.perform(get("/api/contract-documents/templates").param("includeInactive", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(1));
+    }
+
+    @Test
+    @WithMockUser(roles = {"管理者"})
+    void 管理者はincludeInactiveで無効分も一覧できる() throws Exception {
+        when(templates.selectList(null)).thenReturn(List.of(templateRow(1L, 1), templateRow(2L, 0)));
+
+        mockMvc.perform(get("/api/contract-documents/templates").param("includeInactive", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+        // 管理者でも既定は有効のみ（選択肢用）
+        mockMvc.perform(get("/api/contract-documents/templates"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+    }
+
+    @Test
+    @WithMockUser(roles = {"営業"})
+    void 営業はテンプレートを無効化も有効化もできない() throws Exception {
+        mockMvc.perform(post("/api/contract-documents/templates/2/deactivate").with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/contract-documents/templates/2/activate").with(csrf()))
+                .andExpect(status().isForbidden());
+        verify(templates, never()).updateById(any(com.ses.entity.ContractTemplate.class));
+    }
+
+    @Test
+    @WithMockUser(roles = {"管理者"})
+    void 管理者はテンプレートを無効化と有効化できる() throws Exception {
+        when(templates.selectById(2L)).thenReturn(templateRow(2L, 1));
+
+        mockMvc.perform(post("/api/contract-documents/templates/2/deactivate").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.activeFlag").value(0));
+
+        org.mockito.ArgumentCaptor<com.ses.entity.ContractTemplate> captor =
+                org.mockito.ArgumentCaptor.forClass(com.ses.entity.ContractTemplate.class);
+        verify(templates).updateById(captor.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(2L, captor.getValue().getId());
+        org.junit.jupiter.api.Assertions.assertEquals(0, captor.getValue().getActiveFlag());
+        // 本文・version等は更新対象に含めない
+        org.junit.jupiter.api.Assertions.assertNull(captor.getValue().getHtmlContent());
+        org.junit.jupiter.api.Assertions.assertNull(captor.getValue().getVersion());
+
+        when(templates.selectById(2L)).thenReturn(templateRow(2L, 0));
+        mockMvc.perform(post("/api/contract-documents/templates/2/activate").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.activeFlag").value(1));
+    }
+
+    @Test
+    @WithMockUser(roles = {"管理者"})
+    void 存在しないテンプレートの無効化は404になる() throws Exception {
+        when(templates.selectById(999L)).thenReturn(null);
+
+        mockMvc.perform(post("/api/contract-documents/templates/999/deactivate").with(csrf()))
+                .andExpect(status().isNotFound());
+        verify(templates, never()).updateById(any(com.ses.entity.ContractTemplate.class));
+    }
 }

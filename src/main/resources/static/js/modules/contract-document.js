@@ -6,6 +6,7 @@ const roleFlags = $('#roleFlags');
 const CAN_SEND = roleFlags.data('canSend') === true;
 const CAN_SYNC = roleFlags.data('canSync') === true;
 const CLOUDSIGN_ENABLED = roleFlags.data('cloudsignEnabled') === true;
+const CAN_MANAGE_TEMPLATES = roleFlags.data('canManageTemplates') === true;
 
 $(document).ready(function() {
     loadContracts();
@@ -50,18 +51,31 @@ function contractOptionLabel(c) {
 }
 
 function loadTemplates() {
-    $.get('/api/contract-documents/templates', function(res) {
+    // 管理者は無効分も取得して有効化/無効化できる。選択肢には有効なものだけ出す。
+    $.get('/api/contract-documents/templates', { includeInactive: CAN_MANAGE_TEMPLATES }, function(res) {
         if (res.code === 200) {
             allTemplates = res.data;
             let options = '<option value="">' + SES.escapeHtml(SES.i18n.t('common.select')) + '</option>';
             let trs = '';
             allTemplates.forEach(t => {
-                options += `<option value="${t.id}">${SES.escapeHtml(t.name)} (Ver ${SES.escapeHtml(String(t.version))})</option>`;
+                const active = t.activeFlag === 1;
+                if (active) {
+                    options += `<option value="${t.id}">${SES.escapeHtml(t.name)} (Ver ${SES.escapeHtml(String(t.version))})</option>`;
+                }
+                const status = active
+                    ? `<span class="badge bg-success">${SES.escapeHtml(SES.i18n.t('contractTemplate.statusActive'))}</span>`
+                    : `<span class="badge bg-secondary">${SES.escapeHtml(SES.i18n.t('contractTemplate.statusInactive'))}</span>`;
+                const action = CAN_MANAGE_TEMPLATES
+                    ? `<button type="button" class="btn btn-sm ${active ? 'btn-outline-warning' : 'btn-outline-success'}" onclick="toggleTemplateActive(${t.id}, ${active ? 'false' : 'true'})">${SES.escapeHtml(SES.i18n.t(active ? 'contractTemplate.deactivate' : 'contractTemplate.activate'))}</button>`
+                    : '';
                 trs += `<tr>
                     <td>${t.id}</td>
                     <td>${SES.escapeHtml(t.name)}</td>
                     <td>${SES.escapeHtml(SES.i18n.e('contractType', t.contractType))}</td>
+                    <td>${SES.escapeHtml(templateAudienceLabel(t.audience))}</td>
                     <td>${SES.escapeHtml(String(t.version))}</td>
+                    <td>${status}</td>
+                    <td class="text-end">${action}</td>
                 </tr>`;
             });
             $('#newDocTemplateId').html(options);
@@ -313,10 +327,55 @@ async function downloadArtifact(id, kind) {
     }
 }
 
+function templateAudienceLabel(audience) {
+    // 既存行の audience 未設定は顧客向け扱い（サーバ側の正規化と同じ）。
+    return audience === 'BP'
+        ? SES.i18n.t('contractTemplate.audienceBp')
+        : SES.i18n.t('contractTemplate.audienceCustomer');
+}
+
+/** 種別で使える差し込み項目一覧をサーバから取得して表示する（#829）。 */
+function loadTemplateFields() {
+    const audience = $('#newTplAudience').val() || 'CUSTOMER';
+    $.get('/api/contract-documents/templates/fields', { audience: audience }, function(res) {
+        if (res.code !== 200) {
+            return;
+        }
+        let html = '';
+        let currentCategory = '';
+        (res.data || []).forEach(f => {
+            if (f.category !== currentCategory) {
+                currentCategory = f.category;
+                html += `<span class="badge bg-secondary align-self-center">${SES.escapeHtml(f.categoryLabel)}</span>`;
+            }
+            html += `<button type="button" class="btn btn-sm btn-outline-secondary" data-placeholder="${SES.escapeHtml(f.placeholder)}" title="${SES.escapeHtml(f.placeholder)}">${SES.escapeHtml(f.label)}</button>`;
+        });
+        $('#templateFieldList').html(html);
+        $('#templateFieldList button').on('click', function() {
+            insertTemplatePlaceholder($(this).data('placeholder'));
+        });
+    });
+}
+
+/** 差し込み項目を本文のカーソル位置へ挿入する。 */
+function insertTemplatePlaceholder(placeholder) {
+    const textarea = document.getElementById('newTplHtml');
+    if (!textarea || !placeholder) {
+        return;
+    }
+    const start = textarea.selectionStart || 0;
+    const end = textarea.selectionEnd || 0;
+    textarea.value = textarea.value.substring(0, start) + placeholder + textarea.value.substring(end);
+    textarea.focus();
+    textarea.selectionStart = textarea.selectionEnd = start + placeholder.length;
+}
+
 function resetCreateTemplateForm() {
     $('#newTplName').val('');
     $('#newTplType').val('');
     $('#newTplHtml').val('');
+    $('#newTplAudience').val('CUSTOMER');
+    $('#newTplPaperSize').val('A4');
     $('#createTemplateFormArea').hide();
 }
 
@@ -330,6 +389,7 @@ function showCreateTemplateForm() {
     // 前回の入力を残さない（#418）
     resetCreateTemplateForm();
     $('#createTemplateFormArea').show();
+    loadTemplateFields();
 }
 function hideCreateTemplateForm() {
     // キャンセル・登録成功時も入力値を残さない
@@ -340,7 +400,9 @@ function createTemplate() {
     const data = {
         name: $('#newTplName').val(),
         contractType: $('#newTplType').val(),
-        htmlContent: $('#newTplHtml').val()
+        htmlContent: $('#newTplHtml').val(),
+        audience: $('#newTplAudience').val(),
+        paperSize: $('#newTplPaperSize').val()
     };
 
     if (!data.name.trim() || !data.contractType.trim() || !data.htmlContent.trim()) {
@@ -357,6 +419,25 @@ function createTemplate() {
             if (res.code === 200) {
                 SES.toast.success(SES.i18n.t('contractDocument.templateCreated'));
                 hideCreateTemplateForm();
+                loadTemplates();
+            }
+        }
+    });
+}
+
+/** テンプレートの有効化/無効化（管理者のみ。法務確認後のひな形有効化等）。 */
+function toggleTemplateActive(id, activate) {
+    const message = SES.i18n.t(activate
+        ? 'contractTemplate.activateConfirm' : 'contractTemplate.deactivateConfirm');
+    if (!window.confirm(message)) {
+        return;
+    }
+    $.ajax({
+        url: `/api/contract-documents/templates/${id}/${activate ? 'activate' : 'deactivate'}`,
+        type: 'POST',
+        success: function(res) {
+            if (res.code === 200) {
+                SES.toast.success(SES.i18n.t('contractTemplate.activeUpdated'));
                 loadTemplates();
             }
         }

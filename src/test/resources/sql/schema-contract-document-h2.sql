@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS m_contract_template (
   version INT NOT NULL DEFAULT 1,
   active_flag TINYINT NOT NULL DEFAULT 1,
   created_by BIGINT,
+  audience VARCHAR(20),
+  paper_size VARCHAR(10),
+  allowed_fields_json TEXT,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   deleted_flag TINYINT NOT NULL DEFAULT 0

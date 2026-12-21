@@ -218,7 +218,11 @@
         role: ['resumeIngestion.js.field.role', '役割'],
         techStack: ['resumeIngestion.js.field.techStack', '技術スタック'],
         teamSize: ['resumeIngestion.js.field.teamSize', '人数'],
-        description: ['resumeIngestion.js.field.description', '業務内容']
+        description: ['resumeIngestion.js.field.description', '業務内容'],
+        phases: ['skillSheet.phase', '担当工程'],
+        os: ['skillSheet.environment.os', '環境 OS'],
+        db: ['skillSheet.environment.db', '環境 DB'],
+        framework: ['skillSheet.environment.framework', '環境 FW']
     };
     function fieldLabel(field) {
         return Object.prototype.hasOwnProperty.call(FIELD_LABELS, field)
@@ -233,7 +237,8 @@
     const SKILL_INPUTS = { name: '.skill-name', proficiency: '.skill-prof', experienceYears: '.skill-years' };
     const CAREER_INPUTS = {
         periodFrom: '.career-from', periodTo: '.career-to', projectName: '.career-project', clientIndustry: '.career-industry',
-        role: '.career-role', teamSize: '.career-team', techStack: '.career-tech', description: '.career-desc'
+        role: '.career-role', teamSize: '.career-team', techStack: '.career-tech', description: '.career-desc',
+        phases: '.career-phases', os: '.career-os', db: '.career-db', framework: '.career-framework'
     };
 
     function needsCheck(note) {
@@ -581,6 +586,12 @@
                     </div>
                     <div class="mb-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('techStack'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" maxlength="500" value="${SES.escapeHtml(career.techStack || '')}"></div>
                     <div class="mb-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('description'))}</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(career.description || '')}</textarea></div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6"><label class="small text-muted">${SES.escapeHtml(fieldLabel('phases'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-phases" maxlength="200" value="${SES.escapeHtml(career.phases || '')}" placeholder="REQUIREMENT,BASIC_DESIGN,DETAIL_DESIGN,DEVELOPMENT,TEST,OPERATION"></div>
+                        <div class="col-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('os'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-os" maxlength="200" value="${SES.escapeHtml(career.os || '')}"></div>
+                        <div class="col-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('db'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-db" maxlength="200" value="${SES.escapeHtml(career.db || '')}"></div>
+                        <div class="col-2"><label class="small text-muted">${SES.escapeHtml(fieldLabel('framework'))}</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-framework" maxlength="200" value="${SES.escapeHtml(career.framework || '')}"></div>
+                    </div>
                     <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">${SES.escapeHtml(t('resumeIngestion.js.career.delete', '経歴削除'))}</button>
                 </div>
             </div>
@@ -621,6 +632,10 @@
                 teamSize: parseInt($(this).find('.career-team').val()) || null,
                 techStack: $(this).find('.career-tech').val().trim() || null,
                 description: $(this).find('.career-desc').val().trim() || null,
+                phases: $(this).find('.career-phases').val().trim() || null,
+                os: $(this).find('.career-os').val().trim() || null,
+                db: $(this).find('.career-db').val().trim() || null,
+                framework: $(this).find('.career-framework').val().trim() || null,
                 notes: collectNotes($(this))
             });
         });

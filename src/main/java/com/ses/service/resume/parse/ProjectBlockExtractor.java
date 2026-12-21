@@ -194,6 +194,7 @@ final class ProjectBlockExtractor {
                 rest.append('【').append(s.getKey()).append("】\n").append(s.getValue()).append('\n');
             }
         }
+        part.setPhases(com.ses.dto.skillsheet.CareerPhases.normalize(phases));
         StringBuilder description = new StringBuilder();
         if (phases != null && !phases.isEmpty()) {
             description.append("【担当工程】").append(phases).append('\n');
