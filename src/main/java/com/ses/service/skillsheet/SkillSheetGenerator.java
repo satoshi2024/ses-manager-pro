@@ -96,9 +96,7 @@ public class SkillSheetGenerator {
             writer.setPageEvent(new SkillSheetPageEvent(baseFont, dto.getFullName()));
             document.addTitle("スキルシート"
                     + (StringUtils.hasText(dto.getFullName()) ? "（" + dto.getFullName() + "）" : ""));
-            if (StringUtils.hasText(dto.getAffiliation())) {
-                document.addAuthor(dto.getAffiliation());
-            }
+            // Authorに所属区分（「自社」等）は入れない。発行元はCreatorのみで示す。
             document.addSubject("スキルシート");
             document.addCreator("SES Manager Pro");
             document.open();
@@ -289,15 +287,18 @@ public class SkillSheetGenerator {
             rowIndex = sectionRow(sheet, rowIndex, "■ 技術サマリ", headerStyle, lastCol);
             if (dto.getTechnicalSummary() != null && !dto.getTechnicalSummary().isEmpty()) {
                 for (SkillSheetSkillCategoryDto category : dto.getTechnicalSummary()) {
-                    org.apache.poi.ss.usermodel.Row row = sheet.createRow(rowIndex++);
-                    setCell(row, 0, sanitize(category.getCategory()), headerStyle);
                     String value = sanitize(skillText(category));
-                    mergedCells(sheet, row, 1, lastCol, value, wrapStyle);
-                    row.setHeightInPoints(Math.max(
-                            estimatedHeight(List.of(nz(category.getCategory())),
-                                    new int[]{EXCEL_COLUMN_WIDTHS[0]}),
-                            estimatedHeight(List.of(value),
-                                    new int[]{sumWidths(1, lastCol)})));
+                    // 行高上限（409pt）を超える長い技術サマリは複数行に分けて切れを防ぐ。
+                    for (String chunk : splitBodyText(value, sumWidths(1, lastCol))) {
+                        org.apache.poi.ss.usermodel.Row row = sheet.createRow(rowIndex++);
+                        setCell(row, 0, sanitize(category.getCategory()), headerStyle);
+                        mergedCells(sheet, row, 1, lastCol, chunk, wrapStyle);
+                        row.setHeightInPoints(Math.max(
+                                estimatedHeight(List.of(nz(category.getCategory())),
+                                        new int[]{EXCEL_COLUMN_WIDTHS[0]}),
+                                estimatedHeight(List.of(chunk),
+                                        new int[]{sumWidths(1, lastCol)})));
+                    }
                 }
             } else {
                 rowIndex = bodyRow(sheet, rowIndex, "登録されているスキルはありません。", wrapStyle, lastCol);
@@ -392,12 +393,14 @@ public class SkillSheetGenerator {
         return rowIndex + 1;
     }
 
-    /** 本文行（全列結合＋折返し行高の見積もり）。 */
+    /** 本文行（全列結合＋折返し行高の見積もり）。行高上限を超える長文は複数行に分ける。 */
     private int bodyRow(org.apache.poi.ss.usermodel.Sheet sheet, int rowIndex, String text,
                         org.apache.poi.ss.usermodel.CellStyle style, int lastCol) {
-        org.apache.poi.ss.usermodel.Row row = mergedRow(sheet, rowIndex, 0, lastCol, text, style);
-        row.setHeightInPoints(estimatedHeight(List.of(text), new int[]{sumWidths(0, lastCol)}));
-        return rowIndex + 1;
+        for (String chunk : splitBodyText(text, sumWidths(0, lastCol))) {
+            org.apache.poi.ss.usermodel.Row row = mergedRow(sheet, rowIndex++, 0, lastCol, chunk, style);
+            row.setHeightInPoints(estimatedHeight(List.of(chunk), new int[]{sumWidths(0, lastCol)}));
+        }
+        return rowIndex;
     }
 
     private static int sumWidths(int firstCol, int lastCol) {
@@ -408,25 +411,100 @@ public class SkillSheetGenerator {
         return sum;
     }
 
+    /** Excelの行高上限（409.5pt）を超えない範囲で許す最大行高。 */
+    static final float MAX_ROW_HEIGHT_PT = 409f;
+    private static final float LINE_HEIGHT_PT = 15f;
+    /** 1行（Excel行）に収める推定行数の上限。 */
+    static final int MAX_LINES_PER_ROW = (int) (MAX_ROW_HEIGHT_PT / LINE_HEIGHT_PT);
+
     /**
      * 折返し行高の見積もり（結合セルはExcelが自動調整しないため）。
      * 全角=2・半角=1として列幅（文字単位）で割り、1行15ptとする。
+     * 上限はExcelの行高上限409pt（旧180ptでは長い職務要約・自己PRが切れた）。
      */
     static float estimatedHeight(List<String> texts, int[] widths) {
         int maxLines = 1;
         for (int i = 0; i < texts.size() && i < widths.length; i++) {
-            String text = texts.get(i) == null ? "" : texts.get(i);
-            int lines = 0;
-            for (String segment : text.split("\n", -1)) {
-                int units = 0;
-                for (int j = 0; j < segment.length(); j++) {
-                    units += segment.charAt(j) > 0xFF ? 2 : 1;
-                }
-                lines += Math.max(1, (int) Math.ceil((double) units / Math.max(1, widths[i])));
-            }
-            maxLines = Math.max(maxLines, lines);
+            maxLines = Math.max(maxLines, estimatedLines(texts.get(i), widths[i]));
         }
-        return Math.min(180f, maxLines * 15f);
+        return Math.min(MAX_ROW_HEIGHT_PT, maxLines * LINE_HEIGHT_PT);
+    }
+
+    /** 折返し後の推定行数（改行・全角半角を考慮）。 */
+    static int estimatedLines(String text, int width) {
+        String value = text == null ? "" : text;
+        int lines = 0;
+        for (String segment : value.split("\n", -1)) {
+            lines += Math.max(1, (int) Math.ceil((double) displayUnits(segment) / Math.max(1, width)));
+        }
+        return Math.max(1, lines);
+    }
+
+    private static int displayUnits(String segment) {
+        int units = 0;
+        for (int j = 0; j < segment.length(); j++) {
+            units += segment.charAt(j) > 0xFF ? 2 : 1;
+        }
+        return units;
+    }
+
+    /**
+     * 本文を1Excel行の行高上限に収まる塊へ分ける（改行単位で詰め、
+     * 1段落だけで上限を超える場合は文字単位で割る）。短文はそのまま1塊。
+     */
+    static List<String> splitBodyText(String text, int width) {
+        String value = text == null ? "" : text;
+        if (estimatedLines(value, width) <= MAX_LINES_PER_ROW) {
+            return List.of(value);
+        }
+        List<String> chunks = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        int currentLines = 0;
+        for (String segment : value.split("\n", -1)) {
+            for (String piece : splitLongSegment(segment, width)) {
+                int pieceLines = estimatedLines(piece, width);
+                if (currentLines > 0 && currentLines + pieceLines > MAX_LINES_PER_ROW) {
+                    chunks.add(current.toString());
+                    current.setLength(0);
+                    currentLines = 0;
+                }
+                if (currentLines > 0) {
+                    current.append("\n");
+                }
+                current.append(piece);
+                currentLines += pieceLines;
+            }
+        }
+        if (currentLines > 0 || chunks.isEmpty()) {
+            chunks.add(current.toString());
+        }
+        return chunks;
+    }
+
+    /** 1段落が上限行数を超える場合に文字単位（表示幅）で割る。 */
+    private static List<String> splitLongSegment(String segment, int width) {
+        if (estimatedLines(segment, width) <= MAX_LINES_PER_ROW) {
+            return List.of(segment);
+        }
+        int maxUnits = Math.max(1, width) * MAX_LINES_PER_ROW;
+        List<String> pieces = new ArrayList<>();
+        StringBuilder piece = new StringBuilder();
+        int units = 0;
+        for (int i = 0; i < segment.length(); i++) {
+            char c = segment.charAt(i);
+            int charUnits = c > 0xFF ? 2 : 1;
+            if (units > 0 && units + charUnits > maxUnits) {
+                pieces.add(piece.toString());
+                piece.setLength(0);
+                units = 0;
+            }
+            piece.append(c);
+            units += charUnits;
+        }
+        if (piece.length() > 0 || pieces.isEmpty()) {
+            pieces.add(piece.toString());
+        }
+        return pieces;
     }
 
     /** No（0）・期間（1）・担当工程●（3〜8）は中央揃えにする列。 */

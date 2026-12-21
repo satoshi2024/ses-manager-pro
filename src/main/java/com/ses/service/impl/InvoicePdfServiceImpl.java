@@ -238,9 +238,9 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             sb.append("\n").append(detail);
         }
         List<String> meta = new ArrayList<>();
-        // detail_text に期間が埋込み済みなら専用列の期間は出さない。
+        // detail_text に旧形式で期間が埋込み済みなら専用列の期間は出さない。
         if ((item.getWorkPeriodFrom() != null || item.getWorkPeriodTo() != null)
-                && !detail.contains("期間")) {
+                && !hasEmbeddedPeriod(detail)) {
             meta.add(FormFormats.date(item.getWorkPeriodFrom(), locale)
                     + "〜" + FormFormats.date(item.getWorkPeriodTo(), locale));
         }
@@ -249,13 +249,13 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                 ? "精算幅 " + FormFormats.quantity(item.getSettlementMin())
                         + "h〜" + FormFormats.quantity(item.getSettlementMax()) + "h"
                 : null;
-        if (item.getActualHours() != null && !detail.contains("実績")) {
+        if (item.getActualHours() != null && !hasEmbeddedActual(detail)) {
             String hours = "実績 " + FormFormats.hours(item.getActualHours());
-            if (range != null && !detail.contains("精算幅")) {
+            if (range != null && !hasEmbeddedRange(detail)) {
                 hours += "（" + range + "）";
             }
             meta.add(hours);
-        } else if (range != null && !detail.contains("精算幅")) {
+        } else if (range != null && !hasEmbeddedRange(detail)) {
             // 超過／控除行の detail（実績−上限 等）に精算幅が無い場合は幅だけ補う。
             meta.add(range);
         }
@@ -263,6 +263,31 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             sb.append("\n").append(String.join(" / ", meta));
         }
         return sb.toString();
+    }
+
+    // #863旧形式の埋込み判定。部分一致だと新規detail「案件: {案件名}」に
+    // 「期間」「実績」「精算幅」を含む案件名で専用列が消えるため、旧生成形式
+    // （InvoiceServiceImpl 旧 workDetailText／超過・控除行）の書式に厳密に合わせる。
+    // 同じ判定が invoice/print.html と invoice.js にもある（正規表現を揃えること）。
+    private static final java.util.regex.Pattern EMBEDDED_PERIOD =
+            java.util.regex.Pattern.compile("(^| / )期間 \\d{4}/\\d{1,2}/\\d{1,2}〜");
+    private static final java.util.regex.Pattern EMBEDDED_ACTUAL =
+            java.util.regex.Pattern.compile(
+                    "(^| / )実績 \\d+(\\.\\d+)?h(（| − 上限 |$)"
+                            + "|^下限 \\d+(\\.\\d+)?h − 実績 \\d+(\\.\\d+)?h$");
+    private static final java.util.regex.Pattern EMBEDDED_RANGE =
+            java.util.regex.Pattern.compile("（精算幅 \\d+(\\.\\d+)?h〜\\d+(\\.\\d+)?h）");
+
+    static boolean hasEmbeddedPeriod(String detail) {
+        return detail != null && EMBEDDED_PERIOD.matcher(detail).find();
+    }
+
+    static boolean hasEmbeddedActual(String detail) {
+        return detail != null && EMBEDDED_ACTUAL.matcher(detail).find();
+    }
+
+    static boolean hasEmbeddedRange(String detail) {
+        return detail != null && EMBEDDED_RANGE.matcher(detail).find();
     }
 
     private static String taxLabel(String taxCategory, String taxRatePercent, Locale locale) {

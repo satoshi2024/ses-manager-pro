@@ -1387,6 +1387,38 @@ public class InvoiceServiceImplTest {
         assertEquals(0, new BigDecimal("1045000").compareTo(original.getTotal()));
     }
 
+    /** 低2: 返還明細は原明細の印字値（「- 様」）をそのまま保存し、現在の表示名で書き換えない。 */
+    @Test
+    void createReturnInvoice_原明細の表示名をそのまま引き継ぐ() {
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineType("BASE");
+        base.setLineNo(1);
+        base.setWorkRecordId(10L);
+        base.setItemName("SES業務委託料（基本） - 様");
+        base.setEngineerDisplayName("-");
+        base.setUnitPrice(new BigDecimal("900000"));
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base));
+        when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.of(2026, 8, 5));
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString()))
+                .thenReturn("INV-202608-0001");
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        invoiceService.createReturnInvoice(1L, null);
+
+        java.util.List<InvoiceItem> items = capturedItems();
+        assertEquals("-", items.get(0).getEngineerDisplayName());
+        assertEquals("SES業務委託料（基本） - 様", items.get(0).getItemName());
+        // 表示名解決（表示時補正）は返還作成では呼ばない
+        verify(invoiceMapper, never()).selectEngineerNamesByWorkRecordIds(anyList());
+    }
+
     @Test
     void createReturnInvoice_未送付と返還請求書には発行できない() {
         Invoice unsent = editableInvoice();

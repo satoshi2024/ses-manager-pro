@@ -1028,15 +1028,15 @@ function renderInvoiceEdit(data) {
         }
         const detail = item.detailText || '';
         const meta = [];
-        if ((item.workPeriodFrom || item.workPeriodTo) && !detail.includes('期間')) {
+        if ((item.workPeriodFrom || item.workPeriodTo) && !/(^| \/ )期間 \d{4}\/\d{1,2}\/\d{1,2}〜/.test(detail)) {
             meta.push(`${item.workPeriodFrom || ''}〜${item.workPeriodTo || ''}`);
         }
         const range = (item.settlementMin != null || item.settlementMax != null)
             ? `${SES.i18n.t('invoice.print.settlementRange', '精算幅')} ${Number(item.settlementMin || 0)}h〜${Number(item.settlementMax || 0)}h` : null;
-        if (item.actualHours != null && !detail.includes('実績')) {
+        if (item.actualHours != null && !/(^| \/ )実績 \d+(\.\d+)?h(（| − 上限 |$)|^下限 \d+(\.\d+)?h − 実績 \d+(\.\d+)?h$/.test(detail)) {
             meta.push(`${SES.i18n.t('invoice.print.actual', '実績')} ${Number(item.actualHours).toFixed(2)}h`
-                + (range && !detail.includes('精算幅') ? `（${range}）` : ''));
-        } else if (range && !detail.includes('精算幅')) {
+                + (range && !/（精算幅 \d+(\.\d+)?h〜\d+(\.\d+)?h）/.test(detail) ? `（${range}）` : ''));
+        } else if (range && !/（精算幅 \d+(\.\d+)?h〜\d+(\.\d+)?h）/.test(detail)) {
             meta.push(range);
         }
         tr.innerHTML = `

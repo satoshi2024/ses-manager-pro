@@ -267,6 +267,36 @@ class InvoicePdfServiceImplTest {
         assertEquals(1, occurrences(over, "2026年11月1日"), over);
     }
 
+    /** 中1: 新規detail「案件: {案件名}」に期間・実績・精算幅の語を含んでも専用列を消さない。 */
+    @Test
+    void buildModel_案件名に期間実績精算幅を含んでも専用列が出ること() {
+        InvoiceDetailDto detail = sampleDetail();
+        InvoiceItem base = newItem(1, "BASE", "SES業務委託料（基本）", "1", "式", "900000", "900000", "10");
+        base.setEngineerDisplayName("K.Y");
+        base.setDetailText("案件: 実績管理と期間限定の精算幅見直し");
+        base.setWorkPeriodFrom(LocalDate.of(2026, 11, 1));
+        base.setWorkPeriodTo(LocalDate.of(2026, 11, 30));
+        base.setActualHours(new BigDecimal("190.25"));
+        base.setSettlementMin(new BigDecimal("140"));
+        base.setSettlementMax(new BigDecimal("180"));
+        detail.setItems(List.of(base));
+
+        var model = InvoicePdfServiceImpl.buildModel(detail, null, null, null,
+                InvoicePdfServiceImpl.Labels.defaults(java.util.Locale.JAPANESE),
+                java.util.Locale.JAPANESE);
+
+        String content = model.rows().get(0).content();
+        assertTrue(content.contains("2026年11月1日"), content);
+        assertTrue(content.contains("実績 190.25h"), content);
+        assertTrue(content.contains("精算幅 140h〜180h"), content);
+        // 旧形式の厳密判定（超過・控除行の書式も埋込みとして扱う）
+        assertTrue(InvoicePdfServiceImpl.hasEmbeddedActual("実績 190.25h − 上限 180.00h"));
+        assertTrue(InvoicePdfServiceImpl.hasEmbeddedActual("下限 140.00h − 実績 130.00h"));
+        assertFalse(InvoicePdfServiceImpl.hasEmbeddedPeriod("案件: 期間限定キャンペーン"));
+        assertFalse(InvoicePdfServiceImpl.hasEmbeddedActual("案件: 実績管理システム刷新"));
+        assertFalse(InvoicePdfServiceImpl.hasEmbeddedRange("案件: 精算幅見直し対応"));
+    }
+
     @Test
     void generate_埋込み済み旧明細のPDFテキストでも重複しないこと() throws Exception {
         com.ses.common.util.PdfFontUtils pdfFontUtils = new com.ses.common.util.PdfFontUtils(new PdfProperties());

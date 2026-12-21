@@ -1372,6 +1372,44 @@ class ContractServiceImplTest {
         assertNull(candidate.getOrderLineId());
     }
 
+    // 低1: 稼動中契約の精算単位NULL（未設定）は拒否せず、注文の単位を引き継いで結び付ける
+    @Test
+    void createDraftFromSalesOrderLine_稼動中で精算単位NULLなら引き継いで結び付ける() {
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(706L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        line.setUnitPrice(new BigDecimal("650000"));
+        line.setLineNo(1);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(76L);
+        order.setOrderNo("O-76");
+        order.setCustomerId(4L);
+        order.setQuotationId(42L);
+        order.setSettlementUnitMinutes(15);
+        Contract candidate = new Contract();
+        candidate.setId(912L);
+        candidate.setContractNo("C-202701-0003");
+        candidate.setEngineerId(2L);
+        candidate.setProjectId(9L);
+        candidate.setCustomerId(4L);
+        candidate.setQuotationId(42L);
+        candidate.setStatus("稼動中");
+        candidate.setSellingPrice(new BigDecimal("650000"));
+        candidate.setSettlementUnitMinutes(null);
+        candidate.setVersion(0);
+        when(contractMapper.selectUnlinkedByQuotationForUpdateForTenant(42L, "tenant-a"))
+                .thenReturn(java.util.List.of(candidate));
+        when(contractMapper.updateByIdForTenant(any(Contract.class), eq("tenant-a"), eq(0)))
+                .thenReturn(1);
+
+        Contract result = contractService.createDraftFromSalesOrderLine(line, order);
+
+        assertEquals(912L, result.getId());
+        assertEquals(15, result.getSettlementUnitMinutes());
+        assertEquals(706L, result.getOrderLineId());
+    }
+
     // ===== 見積からのドラフト生成（quotation-management / P4） =====
 
     private com.ses.entity.Quotation quotation(Long id, Long engineerId, Long projectId, Long customerId,

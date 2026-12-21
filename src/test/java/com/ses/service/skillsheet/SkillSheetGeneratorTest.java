@@ -513,7 +513,8 @@ class SkillSheetGeneratorTest {
             int pages = reader.getNumberOfPages();
             assertThat(pages).isGreaterThanOrEqualTo(2);
             assertThat(reader.getInfo().get("Title")).contains("スキルシート");
-            assertThat(reader.getInfo().get("Author")).isEqualTo("当社正社員");
+            // 低3: Authorに所属区分（当社正社員等）は入れない
+            assertThat(reader.getInfo().get("Author")).isNullOrEmpty();
             assertThat(reader.getInfo().get("Creator")).isEqualTo("SES Manager Pro");
             // 総ページ数はテンプレート後埋めのため抽出時に改行が入ることがある
             String page1 = pdfText(pdfBytes, 1).replaceAll("\\s+", " ");
@@ -571,5 +572,51 @@ class SkillSheetGeneratorTest {
             assertThat(sheet.getRepeatingRows()).isNotNull();
             assertThat(sheet.getRepeatingRows().getFirstRow()).isEqualTo(0);
         }
+    }
+
+    /** 中2: 行高上限は409ptで、長い本文は複数行に分けて全文が残る。 */
+    @Test
+    void testExcel_長い職務要約と自己PRが切れずに全行へ出る() throws Exception {
+        String summary = "職務要約の長い本文です。".repeat(200);
+        String selfPr = "自己PRの長い本文です。\n".repeat(60);
+        mockEngineer.setCareerSummary(summary);
+        mockEngineer.setSelfPr(selfPr);
+        when(engineerSkillService.listDetail(1L)).thenReturn(Collections.emptyList());
+        when(engineerCareerService.list(org.mockito.ArgumentMatchers.<Wrapper<EngineerCareer>>any()))
+                .thenReturn(Collections.emptyList());
+
+        byte[] excelBytes = skillSheetGenerator.generateExcel(1L, new SkillSheetOptions());
+
+        try (java.io.ByteArrayInputStream bis = new java.io.ByteArrayInputStream(excelBytes);
+             org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(bis)) {
+            org.apache.poi.ss.usermodel.Sheet sheet = wb.getSheet("スキルシート");
+            StringBuilder all = new StringBuilder();
+            float maxHeight = 0;
+            for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+                org.apache.poi.ss.usermodel.Row row = sheet.getRow(r);
+                if (row == null) continue;
+                maxHeight = Math.max(maxHeight, row.getHeightInPoints());
+                org.apache.poi.ss.usermodel.Cell cell = row.getCell(0);
+                if (cell != null && cell.getCellType() == org.apache.poi.ss.usermodel.CellType.STRING) {
+                    all.append(cell.getStringCellValue());
+                }
+            }
+            // 全文が残る（旧180pt打ち切りでは後半が切れた）
+            assertThat(all.toString()).contains(summary);
+            assertThat(all.toString().replace("\n", "")).contains(selfPr.replace("\n", ""));
+            assertThat(maxHeight).isLessThanOrEqualTo(409f);
+            assertThat(maxHeight).isGreaterThan(180f);
+        }
+        // 推定・分割の単体確認
+        assertThat(SkillSheetGenerator.estimatedHeight(List.of(summary), new int[]{164}))
+                .isEqualTo(409f);
+        java.util.List<String> chunks = SkillSheetGenerator.splitBodyText(summary, 164);
+        assertThat(chunks.size()).isGreaterThan(1);
+        assertThat(String.join("", chunks)).isEqualTo(summary);
+        for (String chunk : chunks) {
+            assertThat(SkillSheetGenerator.estimatedLines(chunk, 164))
+                    .isLessThanOrEqualTo(SkillSheetGenerator.MAX_LINES_PER_ROW);
+        }
+        assertThat(SkillSheetGenerator.splitBodyText("短い本文", 164)).containsExactly("短い本文");
     }
 }

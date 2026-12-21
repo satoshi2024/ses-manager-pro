@@ -1535,8 +1535,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of(409, "error.invoice.returnAlreadyExists");
         }
         List<InvoiceItem> originalItems = itemsOf(invoiceId);
-        // #864: 返還明細へ「-」を引き継がない（原明細の表示名を解決してから複製する）。
-        resolveLegacyEngineerDisplayNames(originalItems, original);
+        // 返還明細は原明細の印字値をそのまま引き継ぐ（表示名の補正は表示時のみで保存しない。
+        // 原請求書「- 様」と返還側だけ現在の表示名になる食い違いを防ぐ）。
         if (originalItems.isEmpty()) {
             throw BusinessException.of(409, "error.invoice.returnNotAllowed");
         }

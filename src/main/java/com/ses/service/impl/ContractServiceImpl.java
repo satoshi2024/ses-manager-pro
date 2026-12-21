@@ -1101,6 +1101,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
      *       ただし単価改定履歴がある契約の売単価は改定経由に一本化されているため、
      *       注文単価と違う場合は上書きせず理由を示して拒否する。</li>
      *   <li>「稼動中」は、売単価・精算幅・精算単位・期間が注文条件と一致する場合だけ結び付けのみ行い、
+   *       精算単位が未設定（NULL）の契約は注文の単位を引き継いで結び付ける（明示設定が違う場合だけ不一致）。
      *       条件は書き換えない。一致しない稼動中・終了・解約の契約は、同じ要員・案件の契約を
      *       もう1件作ると重複稼働の恐れがあるため、新規作成もせず契約番号と状態を示して拒否する。
      *       利用者はその契約の条件を注文に合わせるか、解約・削除してから再実行する。</li>
@@ -1140,7 +1141,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         return (line.getUnitPrice() == null || sameAmount(contract.getSellingPrice(), line.getUnitPrice()))
                 && (line.getSettlementMin() == null || sameAmount(contract.getSettlementHoursMin(), line.getSettlementMin()))
                 && (line.getSettlementMax() == null || sameAmount(contract.getSettlementHoursMax(), line.getSettlementMax()))
+                // 契約側NULLは「未設定」として扱い従来どおり結付け可（結付け時に注文の単位を引き継ぐ）。
+                // 明示的に設定された単位が注文と違う場合だけ不一致にする。
                 && (order.getSettlementUnitMinutes() == null
+                        || contract.getSettlementUnitMinutes() == null
                         || Objects.equals(contract.getSettlementUnitMinutes(), order.getSettlementUnitMinutes()))
                 && (order.getStartDate() == null || Objects.equals(contract.getStartDate(), order.getStartDate()))
                 && (order.getEndDate() == null || Objects.equals(contract.getEndDate(), order.getEndDate()));
@@ -1184,6 +1188,11 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 // 注文に終了日が無く、開始日だけ後ろへずれて期間が逆転する場合は終了日を未設定へ戻す。
                 candidate.setEndDate(null);
             }
+        }
+        if (!syncOrderConditions && candidate.getSettlementUnitMinutes() == null
+                && order.getSettlementUnitMinutes() != null) {
+            // 稼動中契約の精算単位が未設定（NULL）なら注文の単位を引き継ぐ。
+            candidate.setSettlementUnitMinutes(order.getSettlementUnitMinutes());
         }
         candidate.setOrderLineId(line.getId());
         String linkNote = "注文#" + order.getOrderNo() + "明細" + line.getLineNo() + "の契約化により紐付け";
