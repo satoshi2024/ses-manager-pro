@@ -68,6 +68,11 @@ public class ReviewedResumeDto {
         private String techStack;
         private String description;
         private Integer teamSize;
+        /** 担当工程（正規コードまたは日本語表記のカンマ区切り。確定時に正規化する。#830） */
+        private String phases;
+        private String os;
+        private String db;
+        private String framework;
         private List<ParsedResumeDto.FieldNote> notes;
     }
 }

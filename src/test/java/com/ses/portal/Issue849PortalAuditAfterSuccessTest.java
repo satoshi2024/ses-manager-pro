@@ -8,6 +8,7 @@ import com.ses.dto.portal.PortalBpBankAccountRequest;
 import com.ses.portal.PortalLoginUser;
 import com.ses.service.portal.PortalAuditService;
 import com.ses.service.portal.PortalAuthorizationService;
+import com.ses.service.BpOrderService;
 import com.ses.service.portal.PortalBpService;
 import com.ses.service.portal.PortalCustomerService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.when;
 class Issue849PortalAuditAfterSuccessTest {
 
     @Mock private PortalBpService bpService;
+    @Mock private BpOrderService bpOrderService;
     @Mock private PortalCustomerService customerService;
     @Mock private PortalAuthorizationService authorizationService;
     @Mock private PortalAuditService auditService;
@@ -45,7 +47,7 @@ class Issue849PortalAuditAfterSuccessTest {
 
     @BeforeEach
     void setUp() {
-        bpController = new PortalBpApiController(bpService, authorizationService, auditService);
+        bpController = new PortalBpApiController(bpService, authorizationService, auditService, bpOrderService);
         customerController = new PortalCustomerApiController(
                 customerService, authorizationService, auditService);
         user = new PortalLoginUser();

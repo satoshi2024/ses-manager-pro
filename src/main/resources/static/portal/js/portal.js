@@ -758,6 +758,7 @@
                 $('#tab-' + currentTab).removeClass('d-none');
                 hideAlerts();
                 if (currentTab === 'payments') { loadPayments(); }
+                if (currentTab === 'orders') { loadBpOrders(); }
                 if (currentTab === 'availabilities') { loadAvailabilities(); }
                 if (currentTab === 'bank') { loadBankAccounts(); }
             });
@@ -865,6 +866,130 @@
                         message = xhr.responseJSON.message;
                     }
                     $('#submissionModalError').text(message).removeClass('d-none');
+                });
+            }
+
+            // ===== 注文書 =====
+            function bpOrderDateTime(value) {
+                return value ? String(value).replace('T', ' ').substring(0, 16) : '';
+            }
+
+            function loadBpOrders() {
+                $.get('/api/portal/bp/orders').done(function (res) {
+                    if (res.code !== 200) { showError(res.message); return; }
+                    const orders = Array.isArray(res.data) ? res.data : ((res.data && res.data.records) || []);
+                    const rows = orders.map(function (o) {
+                        const version = portalT('bpOrder.versionLabel', o.versionNo);
+                        const ackState = o.acknowledgedAt
+                            ? '<span class="portal-badge">' + escapeHtml(portalT('bpOrder.acknowledged',
+                                bpOrderDateTime(o.acknowledgedAt))) + '</span>'
+                            : '<span class="portal-badge">' + escapeHtml(portalT('bpOrder.notAcknowledged')) + '</span>';
+                        const delivered = o.deliveredAt
+                            ? portalT('bpOrder.deliveredAt') + ': ' + bpOrderDateTime(o.deliveredAt)
+                            : portalT('bpOrder.notDelivered');
+                        const ackMethod = o.ackMethod
+                            ? ' / ' + portalT('bpOrder.ack.' + o.ackMethod) : '';
+                        const undecided = (o.undecidedItems || []).map(function (u) {
+                            return '<div class="portal-muted">' + escapeHtml(portalT('bpOrder.undecided.display',
+                                portalT('bpOrder.undecided.field.' + u.field), u.reason || '', u.decideBy || ''))
+                                + '</div>';
+                        }).join('');
+                        const ackBtn = !o.acknowledgedAt
+                            ? '<button type="button" class="btn btn-sm btn-outline-success" data-bp-order-ack-id="'
+                                + o.id + '">' + escapeHtml(portalT('bpOrder.acknowledge')) + '</button>'
+                                + '<button type="button" class="btn btn-sm btn-outline-primary" data-bp-order-upload-id="'
+                                + o.id + '" data-title="' + escapeHtml((o.orderNo || '') + ' ' + version) + '">'
+                                + escapeHtml(portalT('bpOrder.ackUpload')) + '</button>' : '';
+                        return '<div class="portal-card portal-row">'
+                            + '<div class="portal-row-title">' + escapeHtml(o.orderNo || '')
+                            + ' ' + escapeHtml(version) + ' ' + ackState + '</div>'
+                            + '<div class="portal-muted">' + escapeHtml(portalT('bpOrder.orderDate'))
+                            + ': ' + escapeHtml(o.orderDate || '-')
+                            + ' / ' + escapeHtml(portalT('bpOrder.monthlyAmount')) + ': ' + money(o.monthlyAmount)
+                            + '</div>'
+                            + '<div class="portal-muted">' + escapeHtml(delivered + ackMethod) + '</div>'
+                            + undecided
+                            + '<div class="portal-row-actions">'
+                            + '<a class="btn btn-sm btn-outline-primary" href="/api/portal/bp/orders/'
+                            + o.id + '/pdf" target="_blank" rel="noopener">'
+                            + escapeHtml(portalT('bpOrder.downloadPdf')) + '</a>'
+                            + ackBtn + '</div></div>';
+                    }).join('');
+                    $('#bpOrderList').html(rows || '<p class="portal-muted">' + escapeHtml(portalT('bpOrder.empty')) + '</p>');
+                    $('[data-bp-order-ack-id]').on('click', function () {
+                        acknowledgeBpOrder($(this).data('bp-order-ack-id'));
+                    });
+                    $('[data-bp-order-upload-id]').on('click', function () {
+                        openBpOrderAckModal($(this).data('bp-order-upload-id'), $(this).data('title'));
+                    });
+                }).fail(function (xhr) {
+                    if (!self.handleTermsRequired(xhr)) {
+                        showError(xhr.responseJSON && xhr.responseJSON.message
+                            ? xhr.responseJSON.message : portalT('bpOrder.loadFailed'));
+                    }
+                });
+            }
+
+            function acknowledgeBpOrder(id) {
+                self.request({url: '/api/portal/bp/orders/' + id + '/acknowledge', method: 'POST'})
+                    .done(function (res) {
+                        if (res.code !== 200) { showError(res.message); return; }
+                        showSuccess(portalT('bpOrder.ackDone'));
+                        loadBpOrders();
+                    })
+                    .fail(function (xhr) {
+                        if (!self.handleTermsRequired(xhr)) {
+                            showError(xhr.responseJSON && xhr.responseJSON.message
+                                ? xhr.responseJSON.message : portalT('bpOrder.ackFailed'));
+                        }
+                    });
+            }
+
+            function openBpOrderAckModal(id, title) {
+                $('#bpOrderAckModalError').addClass('d-none').text('');
+                $('#bpOrderAckModalTitle').text(portalT('bpOrder.ackUploadTitle', title || ''));
+                $('#bpOrderAckFile').val('');
+                bootstrap.Modal.getOrCreateInstance('#bpOrderAckModal').show();
+                $('#bpOrderAckUploadButton').off('click').on('click', function () {
+                    uploadBpOrderAck(id);
+                });
+            }
+
+            function uploadBpOrderAck(id) {
+                const fileInput = $('#bpOrderAckFile')[0];
+                if (!fileInput.files || !fileInput.files[0]) {
+                    $('#bpOrderAckModalError').text(portalT('bpOrder.selectFile')).removeClass('d-none');
+                    return;
+                }
+                $('#bpOrderAckModalError').addClass('d-none').text('');
+                const formData = new FormData();
+                formData.append('file', fileInput.files[0]);
+                const csrf = readCookie('XSRF-TOKEN-PORTAL');
+                $('#bpOrderAckUploadButton').prop('disabled', true);
+                $.ajax({
+                    url: '/api/portal/bp/orders/' + id + '/acknowledge-upload',
+                    method: 'POST',
+                    headers: csrf ? {'X-XSRF-TOKEN-PORTAL': csrf} : {},
+                    data: formData,
+                    processData: false,
+                    contentType: false
+                }).done(function (res) {
+                    if (res.code !== 200) {
+                        $('#bpOrderAckModalError').text(res.message).removeClass('d-none');
+                        return;
+                    }
+                    bootstrap.Modal.getInstance('#bpOrderAckModal').hide();
+                    showSuccess(portalT('bpOrder.ackUploadDone'));
+                    loadBpOrders();
+                }).fail(function (xhr) {
+                    if (self.handleTermsRequired(xhr)) { return; }
+                    let message = portalT('bpOrder.ackUploadFailed');
+                    if (xhr.responseJSON && xhr.responseJSON.message) {
+                        message = xhr.responseJSON.message;
+                    }
+                    $('#bpOrderAckModalError').text(message).removeClass('d-none');
+                }).always(function () {
+                    $('#bpOrderAckUploadButton').prop('disabled', false);
                 });
             }
 

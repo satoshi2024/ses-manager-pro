@@ -472,6 +472,20 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                 career.setTechStack(cp.getTechStack());
                 career.setDescription(cp.getDescription());
                 career.setTeamSize(cp.getTeamSize());
+                // 担当工程は構造化列へ（#830）。確認画面で工程欄が空でも、説明文の
+                // 【担当工程】行（旧解析結果・AI解析分）から拾える場合は拾う。
+                String phases = com.ses.dto.skillsheet.CareerPhases.normalize(cp.getPhases());
+                if (phases == null && cp.getDescription() != null
+                        && cp.getDescription().startsWith("【担当工程】")) {
+                    int nl = cp.getDescription().indexOf('\n');
+                    phases = com.ses.dto.skillsheet.CareerPhases.normalize(nl >= 0
+                            ? cp.getDescription().substring("【担当工程】".length(), nl)
+                            : cp.getDescription().substring("【担当工程】".length()));
+                }
+                career.setPhases(phases);
+                career.setOs(blankToNull(cp.getOs()));
+                career.setDb(blankToNull(cp.getDb()));
+                career.setFramework(blankToNull(cp.getFramework()));
                 engineerCareerService.save(career);
             }
         }
@@ -914,6 +928,10 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                 assertMaxLength(cp.getTechStack(), 500, "error.resume.validation.careerTechStackTooLong");
                 assertMaxLength(cp.getDescription(), TEXT_MAX_LENGTH,
                         "error.resume.validation.careerDescriptionTooLong");
+                assertMaxLength(cp.getPhases(), 200, "skillSheet.validation.phasesTooLong");
+                assertMaxLength(cp.getOs(), 200, "skillSheet.validation.environmentTooLong");
+                assertMaxLength(cp.getDb(), 200, "skillSheet.validation.environmentTooLong");
+                assertMaxLength(cp.getFramework(), 200, "skillSheet.validation.environmentTooLong");
             }
         }
     }

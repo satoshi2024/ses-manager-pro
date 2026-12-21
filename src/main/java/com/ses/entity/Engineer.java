@@ -106,6 +106,14 @@ public class Engineer extends BaseEntity {
     private String japaneseLevel;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String resumeSummary;
+
+    /** 職務要約（スキルシート用。V235） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String careerSummary;
+
+    /** 自己PR（スキルシート用。V235） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String selfPr;
     private String photoUrl;
     private String remarks;
     @TableField(fill = FieldFill.INSERT)
@@ -193,5 +201,15 @@ public class Engineer extends BaseEntity {
     public void setResumeSummary(String resumeSummary) {
         this.resumeSummary = resumeSummary;
         markPresent("resumeSummary");
+    }
+
+    public void setCareerSummary(String careerSummary) {
+        this.careerSummary = careerSummary;
+        markPresent("careerSummary");
+    }
+
+    public void setSelfPr(String selfPr) {
+        this.selfPr = selfPr;
+        markPresent("selfPr");
     }
 }

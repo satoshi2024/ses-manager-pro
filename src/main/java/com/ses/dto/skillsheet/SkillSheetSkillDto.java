@@ -7,6 +7,8 @@ import lombok.Data;
 @Builder
 public class SkillSheetSkillDto {
     private String skillName;
+    /** スキルタグマスタのカテゴリ（言語・FW・DB・OS・クラウド・ツール・その他） */
+    private String category;
     private String proficiency;
     private Integer experienceYears;
 }

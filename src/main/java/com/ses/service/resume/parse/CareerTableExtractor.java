@@ -448,6 +448,9 @@ final class CareerTableExtractor {
         if (phaseText != null) {
             phases.add(phaseText);
         }
+        // 工程列（●）の材料として構造化して持つ（#830）。説明文の【担当工程】行は
+        // 確認画面で原文として見えるよう従来どおり残す（出力時に工程列へ移して外す）。
+        part.setPhases(com.ses.dto.skillsheet.CareerPhases.normalize(String.join("、", phases)));
         StringBuilder description = new StringBuilder();
         if (!phases.isEmpty()) {
             description.append("【担当工程】").append(String.join("、", phases)).append('\n');

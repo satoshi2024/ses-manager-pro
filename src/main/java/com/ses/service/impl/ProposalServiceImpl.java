@@ -257,6 +257,18 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String exportAndSaveSkillSheet(Long proposalId, boolean anonymize, String template, String format) {
+        com.ses.dto.skillsheet.SkillSheetOptions options = new com.ses.dto.skillsheet.SkillSheetOptions();
+        options.setAnonymize(anonymize);
+        if (template != null) {
+            options.setTemplate(template);
+        }
+        return exportAndSaveSkillSheet(proposalId, options, format);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public String exportAndSaveSkillSheet(Long proposalId,
+                                          com.ses.dto.skillsheet.SkillSheetOptions options, String format) {
         Proposal proposal = getById(proposalId);
         if (proposal == null) {
             throw BusinessException.of(404, "error.proposal.notFound");
@@ -265,10 +277,8 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
             throw BusinessException.of(400, "error.proposal.noEngineer");
         }
 
-        com.ses.dto.skillsheet.SkillSheetOptions options = new com.ses.dto.skillsheet.SkillSheetOptions();
-        options.setAnonymize(anonymize);
-        if (template != null) {
-            options.setTemplate(template);
+        if (options == null) {
+            options = new com.ses.dto.skillsheet.SkillSheetOptions();
         }
 
         byte[] data;

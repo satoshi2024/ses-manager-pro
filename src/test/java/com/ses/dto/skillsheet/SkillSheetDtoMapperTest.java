@@ -42,8 +42,10 @@ class SkillSheetDtoMapperTest {
         career.setTechStack("Java, Spring Boot");
         career.setTeamSize(10);
 
-        // Act
-        SkillSheetDto result = SkillSheetDtoMapper.toDto(engineer, List.of(skill), List.of(career));
+        // Act（最寄駅は出力時に選択した場合だけ出す）
+        SkillSheetOptions options = new SkillSheetOptions();
+        options.setIncludeNearestStation(true);
+        SkillSheetDto result = SkillSheetDtoMapper.toDto(engineer, List.of(skill), List.of(career), options);
 
         // Assert
         assertThat(result).isNotNull();
@@ -95,12 +97,13 @@ class SkillSheetDtoMapperTest {
 
         SkillSheetOptions options = new SkillSheetOptions();
         options.setAnonymize(true);
+        options.setIncludeNearestStation(true);
 
         SkillSheetDto result = SkillSheetDtoMapper.toDto(engineer, List.of(), List.of(), options);
 
         assertThat(result).isNotNull();
         assertThat(result.getFullName()).isEqualTo("S.I");
-        // 匿名化時は最寄駅（居住地の手がかり）も伏せる
+        // 匿名化時は最寄駅（居住地の手がかり）を選択しても伏せる
         assertThat(result.getNearestStation()).isNull();
     }
 
@@ -118,5 +121,110 @@ class SkillSheetDtoMapperTest {
 
         assertThat(result).isNotNull();
         assertThat(result.getFullName()).isEqualTo("タ.");
+    }
+
+    @Test
+    void testToDto_技術サマリはカテゴリ順にまとまる() {
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田 太郎");
+        EngineerSkillDetailDto java = skill("Java", "言語", "上級", 8);
+        EngineerSkillDetailDto spring = skill("Spring Boot", "FW", "上級", 6);
+        EngineerSkillDetailDto oracle = skill("Oracle", "DB", "中級", 5);
+        EngineerSkillDetailDto linux = skill("Linux", "OS", "中級", 7);
+        EngineerSkillDetailDto aws = skill("AWS", "クラウド", "中級", 3);
+        EngineerSkillDetailDto noCategory = skill("独自ツール", null, "初級", 1);
+
+        SkillSheetDto result = SkillSheetDtoMapper.toDto(engineer,
+                List.of(aws, oracle, noCategory, java, linux, spring), List.of());
+
+        assertThat(result.getTechnicalSummary())
+                .extracting(SkillSheetSkillCategoryDto::getCategory)
+                .containsExactly("言語", "FW", "DB", "OS", "クラウド", "その他");
+        assertThat(result.getTechnicalSummary().get(0).getSkills().get(0).getSkillName()).isEqualTo("Java");
+    }
+
+    @Test
+    void testToDto_年齢性別は選択時だけ_所属はBP会社名を出さない() {
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田 太郎");
+        engineer.setGender("男性");
+        engineer.setBirthDate(LocalDate.now().minusYears(32));
+        engineer.setEmploymentType("BP");
+        engineer.setCareerSummary("職務要約です");
+        engineer.setSelfPr("自己PRです");
+
+        SkillSheetDto defaults = SkillSheetDtoMapper.toDto(engineer, List.of(), List.of());
+        assertThat(defaults.getAge()).isNull();
+        assertThat(defaults.getGender()).isNull();
+        assertThat(defaults.getAffiliation()).isEqualTo("協力会社");
+        assertThat(defaults.getCareerSummary()).isEqualTo("職務要約です");
+        assertThat(defaults.getSelfPr()).isEqualTo("自己PRです");
+
+        SkillSheetOptions options = new SkillSheetOptions();
+        options.setIncludeAge(true);
+        options.setIncludeGender(true);
+        SkillSheetDto optedIn = SkillSheetDtoMapper.toDto(engineer, List.of(), List.of(), options);
+        assertThat(optedIn.getAge()).isEqualTo(32);
+        assertThat(optedIn.getGender()).isEqualTo("男性");
+
+        engineer.setEmploymentType("正社員");
+        assertThat(SkillSheetDtoMapper.toDto(engineer, List.of(), List.of()).getAffiliation())
+                .isEqualTo("当社正社員");
+    }
+
+    @Test
+    void testToDto_匿名化で業界が大手形になり氏名が自由文から消える() {
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田 太郎");
+        engineer.setFullNameKana("ヤマダ タロウ");
+        engineer.setInitialName("Y.T");
+        engineer.setCareerSummary("山田 太郎は基幹刷新を担当");
+        EngineerCareer career = new EngineerCareer();
+        career.setPeriodFrom(LocalDate.of(2024, 4, 1));
+        career.setProjectName("株式会社秘密顧客 基幹刷新");
+        career.setClientIndustry("金融");
+        career.setDescription("山田太郎が詳細設計を担当");
+        career.setPhases("BASIC_DESIGN,DETAIL_DESIGN");
+        career.setOs("Linux");
+        career.setDb("Oracle");
+        career.setFramework("Spring Boot");
+
+        SkillSheetOptions options = new SkillSheetOptions();
+        options.setAnonymize(true);
+        SkillSheetDto result = SkillSheetDtoMapper.toDto(engineer, List.of(), List.of(career), options);
+
+        assertThat(result.getFullName()).isEqualTo("Y.T");
+        assertThat(result.getCareerSummary()).doesNotContain("山田").contains("Y.T");
+        SkillSheetCareerDto dto = result.getCareers().get(0);
+        assertThat(dto.getClientIndustry()).isEqualTo("大手金融業");
+        assertThat(dto.getDescription()).doesNotContain("山田");
+        assertThat(dto.getPhases()).containsExactly("BASIC_DESIGN", "DETAIL_DESIGN");
+        assertThat(dto.getOs()).isEqualTo("Linux");
+        assertThat(dto.getDb()).isEqualTo("Oracle");
+        assertThat(dto.getFramework()).isEqualTo("Spring Boot");
+    }
+
+    @Test
+    void testToDto_説明文の担当工程行から工程を拾い本文から外す() {
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田 太郎");
+        EngineerCareer career = new EngineerCareer();
+        career.setPeriodFrom(LocalDate.of(2024, 4, 1));
+        career.setDescription("【担当工程】基本設計〜製造\n基幹刷新の開発");
+
+        SkillSheetDto result = SkillSheetDtoMapper.toDto(engineer, List.of(), List.of(career));
+
+        assertThat(result.getCareers().get(0).getPhases())
+                .containsExactly("BASIC_DESIGN", "DETAIL_DESIGN", "DEVELOPMENT");
+        assertThat(result.getCareers().get(0).getDescription()).isEqualTo("基幹刷新の開発");
+    }
+
+    private EngineerSkillDetailDto skill(String name, String category, String proficiency, int years) {
+        EngineerSkillDetailDto skill = new EngineerSkillDetailDto();
+        skill.setSkillName(name);
+        skill.setCategory(category);
+        skill.setProficiency(proficiency);
+        skill.setExperienceYears(years);
+        return skill;
     }
 }

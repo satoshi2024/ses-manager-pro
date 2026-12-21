@@ -333,9 +333,10 @@ class ComposedMessageKeyCoverageTest {
         registry.put("portal-admin.js|portalAdmin.logs.action.", Entry.domain(Set.of(
                 "DOWNLOAD_QUOTATION", "DOWNLOAD_SALES_ORDER", "DOWNLOAD_CONTRACT", "ACCEPT", "REJECT",
                 "DOWNLOAD_ACCEPTANCE", "DOWNLOAD_INVOICE", "INVOICE_REGISTER", "CONFIRM_RECEIPT", "SUBMIT",
-                "DOWNLOAD_SUBMISSION", "BANK_REQUEST"), "portal APIのaudit操作（#536）"));
+                "DOWNLOAD_SUBMISSION", "BANK_REQUEST", "DOWNLOAD_BP_ORDER",
+                "ACKNOWLEDGE_BP_ORDER", "UPLOAD_BP_ORDER_ACK"), "portal APIのaudit操作（#536）"));
         registry.put("portal-admin.js|portalAdmin.logs.targetType.", Entry.domain(Set.of(
-                "QUOTATION", "SALES_ORDER", "CONTRACT", "ACCEPTANCE", "INVOICE", "BP_PAYMENT", "BP_BANK_ACCOUNT"),
+                "QUOTATION", "SALES_ORDER", "CONTRACT", "ACCEPTANCE", "INVOICE", "BP_PAYMENT", "BP_BANK_ACCOUNT", "BP_ORDER"),
                 "portal APIのaudit対象種別（#536）"));
         registry.put("portal-admin.js|portalAdmin.logs.orgType.", Entry.domain(Set.of("CUSTOMER", "BP"),
                 "PortalAdminServiceImpl.ORG_TYPES（#536）"));
@@ -360,12 +361,33 @@ class ComposedMessageKeyCoverageTest {
                 Set.of("INVOICE", "QUOTATION", "SALES_ORDER", "TIMESHEET"),
                 "issuer-profile.js の ISSUER_FORM_TYPES（#823）"));
 
+        // #830: スキルカテゴリ選択肢の表示名。値は engineer-detail.js の SKILL_CATEGORIES を
+        // 対応表で写したもの（表に無いカテゴリは other へ倒す）ため、対応表の値が値域の正本。
+        registry.put("engineer-detail.js|skill.category.", Entry.domain(
+                Set.of("language", "framework", "database", "cloud", "os", "tool", "other"),
+                "engineer-detail.js の SKILL_CATEGORIES 対応表（#830）"));
+
         // ---- 値域を台帳で持たない箇所（第2引数で値そのものへfallbackする。keyが欠けると訳されない値が出るが、key名は出ない）
         String statusFallback = "DBの状態名（日本語の値）へfallbackする。状態名の訳の網羅は本testの範囲外";
         registry.put("ai-evaluation.js|ai.evaluation.useCase.", Entry.fallback("use case のcodeへfallbackする"));
         registry.put("ai-evaluation.js|ai.evaluation.field.", Entry.fallbackTo("metrics のkeyの末尾要素へfallbackする",
                 "key.split('.').pop()"));
         registry.put("contract-compliance.js|doc.title.", Entry.fallback("文書種別のcodeへfallbackする"));
+        // #827: BP注文書の状態・交付・受領・警告・未定事項field（値域は BpOrderServiceImpl / BP_ORDER_UNDECIDED_FIELDS）
+        registry.put("contract-compliance.js|bpOrder.status.", Entry.domainWith(
+                Set.of("ISSUED", "SUPERSEDED"), "t_bp_order.status（#827）", "o.status || ''"));
+        registry.put("contract-compliance.js|bpOrder.delivery.", Entry.domain(
+                Set.of("PORTAL", "DOWNLOAD"), "t_bp_order.delivery_method（#827）"));
+        registry.put("contract-compliance.js|bpOrder.ack.", Entry.domain(
+                Set.of("PORTAL", "UPLOAD"), "t_bp_order.ack_method（#827）"));
+        registry.put("contract-compliance.js|bpOrder.warning.", Entry.domain(
+                Set.of("UNCHECKED_COMPLIANCE_APPLICABILITY"),
+                "BpComplianceServiceImpl の WARNING finding code（#827）"));
+        registry.put("contract-compliance.js|bpOrder.undecided.field.", Entry.domainWith(
+                Set.of("contractDate", "period", "jobDescription", "workLocation", "inspectionDueDate",
+                        "paymentMethod", "costPrice", "paymentDay", "terms", "paymentDueDate"),
+                "contract-compliance.js の BP_ORDER_UNDECIDED_FIELDS（#827）",
+                "entry ? entry.fallback : field"));
         registry.put("engineer-change-requests.js|changeRequest.type.", Entry.fallback("申請種別のcodeへfallbackする"));
         registry.put("expense-management.js|expense.status.", Entry.fallback(statusFallback));
         registry.put("invoice.js|invoice.status.", Entry.fallback(statusFallback));

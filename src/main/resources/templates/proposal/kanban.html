@@ -145,6 +145,18 @@
                             <input class="form-check-input" type="checkbox" id="skillsheet-anonymize">
                             <label class="form-check-label text-light" for="skillsheet-anonymize" th:text="#{kanban.proposal.skillsheet.anonymize}">匿名化する（氏名や連絡先を伏せる）</label>
                         </div>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="skillsheet-includeAge">
+                            <label class="form-check-label text-light" for="skillsheet-includeAge" th:text="#{skillSheet.includeAge}">年齢を出す</label>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="skillsheet-includeGender">
+                            <label class="form-check-label text-light" for="skillsheet-includeGender" th:text="#{skillSheet.includeGender}">性別を出す</label>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="skillsheet-includeNearestStation">
+                            <label class="form-check-label text-light" for="skillsheet-includeNearestStation" th:text="#{skillSheet.includeNearestStation}">最寄駅を出す</label>
+                        </div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label text-muted small" th:text="#{kanban.proposal.skillsheet.template}">様式</label>

@@ -71,10 +71,14 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
             「現在」「至現在」等で終了が無ければ periodTo は null）、projectName（案件名）、
             clientIndustry（業界）、role（役割）、
             techStack（使用技術・環境の列の内容をカンマ区切りで）、description（業務内容）、
-            teamSize（チーム人数。整数）。原本にある期間・技術・内容を空にしないでください。
+            teamSize（チーム人数。整数）、phases（担当工程。工程の列に印がある工程だけを
+            REQUIREMENT/BASIC_DESIGN/DETAIL_DESIGN/DEVELOPMENT/TEST/OPERATION のコードで
+            カンマ区切り。読めなければ null）、os / db / framework（環境の列に分かれて
+            書かれている場合だけ。分かれていなければ null）。
+            原本にある期間・技術・内容を空にしないでください。
             原本に無い項目だけ null にしてください。
             希望単価は必ず円単位の整数で入力してください（70万円=700000）。
-            {"engineer":{"fullName":"氏名","fullNameKana":"フリガナ","gender":"男性 or 女性 or null","birthDate":"YYYY-MM-DD or null","nationality":"国籍 or null","nearestStation":"最寄り駅 or null","prefecture":"都道府県 or null","railwayCompany":"鉄道会社 or null","experienceYears":0,"japaneseLevel":null,"expectedUnitPrice":null,"resumeSummary":null},"skills":[{"name":"Java","proficiency":"上級","experienceYears":5}],"careers":[{"periodFrom":"2023-04-01","periodTo":"2026-11-30","projectName":"案件名","clientIndustry":null,"role":"役割","techStack":"Java, Spring Boot, AWS","description":"業務内容","teamSize":null}],"warnings":[]}
+            {"engineer":{"fullName":"氏名","fullNameKana":"フリガナ","gender":"男性 or 女性 or null","birthDate":"YYYY-MM-DD or null","nationality":"国籍 or null","nearestStation":"最寄り駅 or null","prefecture":"都道府県 or null","railwayCompany":"鉄道会社 or null","experienceYears":0,"japaneseLevel":null,"expectedUnitPrice":null,"resumeSummary":null},"skills":[{"name":"Java","proficiency":"上級","experienceYears":5}],"careers":[{"periodFrom":"2023-04-01","periodTo":"2026-11-30","projectName":"案件名","clientIndustry":null,"role":"役割","techStack":"Java, Spring Boot, AWS","description":"業務内容","teamSize":null,"phases":null,"os":null,"db":null,"framework":null}],"warnings":[]}
             """;
 
     @Override

@@ -6,6 +6,7 @@
   <!-- ロールフラグ（JSの操作ボタン制御用。API認可が正でありUIは表示制御のみ） -->
   <div id="roleFlags" th:attr="data-can-send=${#authorization.expression('hasAnyRole(''管理者'',''営業'',''マネージャー'')')},
        data-can-sync=${#authorization.expression('hasAnyRole(''管理者'',''営業'',''マネージャー'')')},
+       data-can-manage-templates=${#authorization.expression('hasRole(''管理者'')')},
        data-cloudsign-enabled=${cloudSignEnabled}"
        style="display:none"></div>
 
@@ -150,7 +151,7 @@
                   <div class="table-responsive">
                       <table class="table table-sm table-theme table-striped">
                           <thead>
-                              <tr><th class="text-muted small">ID</th><th class="text-muted small" th:text="#{contractDocument.name}">名前</th><th class="text-muted small" th:text="#{contractDocument.type}">タイプ</th><th class="text-muted small">Ver</th></tr>
+                              <tr><th class="text-muted small">ID</th><th class="text-muted small" th:text="#{contractDocument.name}">名前</th><th class="text-muted small" th:text="#{contractDocument.type}">タイプ</th><th class="text-muted small" th:text="#{contractTemplate.audience}">テンプレート種別</th><th class="text-muted small">Ver</th><th class="text-muted small" th:text="#{common.status}">ステータス</th><th class="text-muted small"></th></tr>
                           </thead>
                           <tbody id="template-table-body"></tbody>
                       </table>
@@ -166,9 +167,31 @@
                               <label class="form-label small text-muted" th:text="#{contractDocument.type}">タイプ</label>
                               <input type="text" id="newTplType" class="form-control form-control-sm border-theme" maxlength="30" required>
                           </div>
+                          <div class="row g-2 mb-2">
+                              <div class="col-md-6">
+                                  <label class="form-label small text-muted" th:text="#{contractTemplate.audience}">テンプレート種別</label>
+                                  <select id="newTplAudience" class="form-select form-select-sm border-theme" onchange="loadTemplateFields()">
+                                      <option value="CUSTOMER" th:text="#{contractTemplate.audienceCustomer}">顧客向け</option>
+                                      <option value="BP" th:text="#{contractTemplate.audienceBp}">BP向け</option>
+                                  </select>
+                              </div>
+                              <div class="col-md-6">
+                                  <label class="form-label small text-muted" th:text="#{contractTemplate.paperSize}">用紙サイズ</label>
+                                  <select id="newTplPaperSize" class="form-select form-select-sm border-theme">
+                                      <option value="A4">A4</option>
+                                      <option value="A5">A5</option>
+                                      <option value="B5">B5</option>
+                                  </select>
+                              </div>
+                          </div>
                           <div class="mb-2">
                               <label class="form-label small text-muted" th:text="#{contractDocument.htmlContent}">HTMLコンテンツ</label>
                               <textarea id="newTplHtml" class="form-control form-control-sm border-theme" rows="5" required></textarea>
+                          </div>
+                          <div class="mb-2">
+                              <label class="form-label small text-muted" th:text="#{contractTemplate.fields}">差し込み項目</label>
+                              <div class="form-text text-muted small mb-1" th:text="#{contractTemplate.fieldsHint}">項目をクリックすると本文へ挿入します。未入力の項目がある契約ではPDFを作成できません。</div>
+                              <div id="templateFieldList" class="d-flex flex-wrap gap-1"></div>
                           </div>
                           <div class="text-end mt-3">
                               <button type="button" class="btn btn-sm btn-outline-secondary" onclick="hideCreateTemplateForm()" th:text="#{common.cancel}">キャンセル</button>

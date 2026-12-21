@@ -362,6 +362,12 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         if (engineer.getResumeSummary() == null && !present.contains("resumeSummary")) {
             engineer.setResumeSummary(old.getResumeSummary());
         }
+        if (engineer.getCareerSummary() == null && !present.contains("careerSummary")) {
+            engineer.setCareerSummary(old.getCareerSummary());
+        }
+        if (engineer.getSelfPr() == null && !present.contains("selfPr")) {
+            engineer.setSelfPr(old.getSelfPr());
+        }
     }
 
     /**

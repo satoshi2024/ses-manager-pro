@@ -423,7 +423,8 @@ public class EngineerChangeRequestServiceImpl implements EngineerChangeRequestSe
                 .toList();
         List<SkillSheetCareerRow> careers = sortedCareers(engineerId).stream()
                 .map(c -> new SkillSheetCareerRow(c.getPeriodFrom(), c.getPeriodTo(), c.getProjectName(),
-                        c.getClientIndustry(), c.getRole(), c.getDescription(), c.getTechStack(), c.getTeamSize()))
+                        c.getClientIndustry(), c.getRole(), c.getDescription(), c.getTechStack(), c.getTeamSize(),
+                        c.getPhases(), c.getOs(), c.getDb(), c.getFramework()))
                 .toList();
         String fingerprint = fingerprint(engineer, skills, careers);
         DocumentLink confirmed = latestConfirmedLink(engineerId);
