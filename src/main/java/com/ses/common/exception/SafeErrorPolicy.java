@@ -126,7 +126,8 @@ public final class SafeErrorPolicy {
      * code の正本は BpComplianceServiceImpl。
      */
     private static final Set<String> BP_COMPLIANCE_ARG_KEYS = Set.of(
-            "error.contract.bpComplianceFailed", "error.contract.bpComplianceEditFailed");
+            "error.contract.bpComplianceFailed", "error.contract.bpComplianceEditFailed",
+            "error.bpOrder.complianceBlocked");
     private static final Set<String> KNOWN_BP_COMPLIANCE_FINDING_CODES = Set.of(
             "INVALID_BP_COMPANY", "UNCHECKED_COMPLIANCE_APPLICABILITY", "MISSING_CONTRACT",
             "MISSING_CONTRACT_DATE", "MISSING_SERVICE_PERIOD", "MISSING_JOB_DESCRIPTION",

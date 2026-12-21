@@ -44,6 +44,7 @@ public class PortalBpApiController {
     private final PortalBpService bpService;
     private final PortalAuthorizationService authorizationService;
     private final com.ses.service.portal.PortalAuditService auditService;
+    private final com.ses.service.BpOrderService bpOrderService;
 
     private void audit(String action, String targetType, Long targetId, jakarta.servlet.http.HttpServletRequest request) {
         try {
@@ -53,12 +54,16 @@ public class PortalBpApiController {
         }
     }
 
-    private Long bpCompanyId() {
+    private PortalLoginUser bpUser() {
         PortalLoginUser user = authorizationService.requireUser();
         if (!authorizationService.isBpOrg(user)) {
             throw com.ses.common.exception.BusinessException.of(403, "error.forbidden");
         }
-        return user.getBpCompanyId();
+        return user;
+    }
+
+    private Long bpCompanyId() {
+        return bpUser().getBpCompanyId();
     }
 
     // ===== 空き要員（R3.1） =====
@@ -145,6 +150,51 @@ public class PortalBpApiController {
                         "attachment; filename*=UTF-8''" + URLEncoder.encode(bpService.downloadSubmissionFileName(documentId, paymentId, bpCompanyId()),
                                 StandardCharsets.UTF_8).replace("+", "%20"))
                 .body(new InputStreamResource(stream));
+    }
+
+    // ===== BP注文書（#827。最新版のみ・自社宛てのみ、受領確認と注文請書upload可） =====
+
+    @GetMapping("/orders")
+    public ApiResult<List<com.ses.dto.bporder.BpOrderDto>> orders() {
+        return ApiResult.success(bpOrderService.portalList(bpCompanyId()));
+    }
+
+    /** 注文書PDFのdownload。他BP宛てのID直接指定は404秘匿（service側境界）。 */
+    @GetMapping("/orders/{id}/pdf")
+    public org.springframework.http.ResponseEntity<byte[]> orderPdf(
+            @PathVariable Long id, jakarta.servlet.http.HttpServletRequest request) {
+        audit("DOWNLOAD_BP_ORDER", "BP_ORDER", id, request);
+        byte[] pdf = bpOrderService.portalDownloadPdf(id, bpCompanyId());
+        return org.springframework.http.ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"bp_order_" + id + ".pdf\"")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(pdf);
+    }
+
+    /** 注文書の受領確認（最新版のみ。受領済みへの再確認は冪等）。 */
+    @PostMapping("/orders/{id}/acknowledge")
+    public ApiResult<com.ses.dto.bporder.BpOrderDto> acknowledgeOrder(
+            @PathVariable Long id, jakarta.servlet.http.HttpServletRequest request) {
+        audit("ACKNOWLEDGE_BP_ORDER", "BP_ORDER", id, request);
+        PortalLoginUser user = bpUser();
+        return ApiResult.success(bpOrderService.acknowledge(id, user.getBpCompanyId(),
+                user.getPortalUserId()));
+    }
+
+    /** 注文請書PDFのuploadによる受領（台帳INCOMINGへ登録。受領済み版は409）。 */
+    @PostMapping("/orders/{id}/acknowledge-upload")
+    public ApiResult<com.ses.dto.bporder.BpOrderDto> uploadOrderAcknowledgement(
+            @PathVariable Long id, jakarta.servlet.http.HttpServletRequest request,
+            @RequestParam("file") MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.portal.bp.documentRequired");
+        }
+        audit("UPLOAD_BP_ORDER_ACK", "BP_ORDER", id, request);
+        PortalLoginUser user = bpUser();
+        return ApiResult.success(bpOrderService.uploadAcknowledgement(id, user.getBpCompanyId(),
+                user.getPortalUserId(), file));
     }
 
     // ===== 支払状況（R3.3。参照のみ） =====

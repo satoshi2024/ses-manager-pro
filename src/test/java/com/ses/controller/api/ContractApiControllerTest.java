@@ -70,6 +70,8 @@ class ContractApiControllerTest {
     private com.ses.service.security.PersistentSessionService persistentSessionService;
     @MockitoBean
     private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
+    @MockitoBean
+    private com.ses.mapper.BpOrderMapper bpOrderMapper;
 
     @BeforeEach
     void allowFullScopeForExistingControllerCases() {
@@ -332,6 +334,24 @@ class ContractApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.contractNo").value("C-202607-0001"));
+    }
+
+    // #827: 契約詳細にBP注文書（最新版）の番号・受領日時を含める。未発行なら出ない。
+    @Test
+    void getById_BP注文書の最新版番号と受領日時を返す() throws Exception {
+        Contract c = new Contract();
+        c.setId(10L);
+        when(contractMapper.selectByIdForTenant(10L, "tenant-a")).thenReturn(c);
+        // 最新1件だけを必要列で読む（全版 snapshot parse をしない）
+        com.ses.entity.BpOrder latest = new com.ses.entity.BpOrder();
+        latest.setOrderNo("PO-2026-0001");
+        latest.setAcknowledgedAt(java.time.LocalDateTime.of(2026, 12, 20, 10, 30));
+        when(bpOrderMapper.selectOne(any())).thenReturn(latest);
+
+        mockMvc.perform(get("/api/contracts/10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bpOrderNo").value("PO-2026-0001"))
+                .andExpect(jsonPath("$.data.bpOrderAcknowledgedAt").exists());
     }
 
     // #283: 編集モーダルが再表示する端数処理ルール・原価部門・見積IDを詳細応答に含める

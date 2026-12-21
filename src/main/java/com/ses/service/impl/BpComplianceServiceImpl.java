@@ -6,6 +6,7 @@ import com.ses.entity.BpTerms;
 import com.ses.entity.Contract;
 import com.ses.mapper.BpCompanyMapper;
 import com.ses.service.BpComplianceService;
+import com.ses.service.BpPaymentDueDateResolver;
 import com.ses.service.BpTermsResolver;
 import com.ses.service.SystemConfigService;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,7 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -136,18 +138,15 @@ public class BpComplianceServiceImpl implements BpComplianceService {
         }
 
         // 3. 支払期日・受領日+法務設定上限（既定60日）超え判定
-        // terms が無くても contract.paymentDueDate があれば 60 日超過を必ず評価する。
+        // 期日の解決は注文書の印字と同一経路（BpPaymentDueDateResolver: BpTerms規則優先、
+        // 契約の具体的支払期日は有効な規則が無い場合のみ）。検査した期日と印字が
+        // 食い違って60日超の規則が素通りしないようにする。
         LocalDate refDate = receiptDate != null ? receiptDate : (contract.getStartDate() != null ? contract.getStartDate() : LocalDate.now());
         BpTerms terms = termsResolver.resolveTermsAsOf(bpCompanyId, refDate);
         int legalMaxDays = systemConfigService.getInt("procurement.payment-max-days", 60);
 
-        Integer day = null;
-        int offset = 1;
         if (terms != null) {
-            offset = terms.getPaymentMonthOffset() != null ? terms.getPaymentMonthOffset() : 1;
-            day = terms.getPaymentDay();
-
-            if (day == null || day <= 0 || day > 31) {
+            if (!BpPaymentDueDateResolver.hasValidPaymentDay(terms)) {
                 findings.add(ProcurementComplianceFinding.builder()
                         .code("VAGUE_PAYMENT_DAY")
                         .severity("ERROR")
@@ -166,11 +165,8 @@ public class BpComplianceServiceImpl implements BpComplianceService {
                     .build());
         }
 
-        LocalDate paymentDueDate = contract.getPaymentDueDate();
-        if (paymentDueDate == null && day != null && day > 0 && day <= 31) {
-            // 支払予定日の概算計算 (例: 5月受領、1ヶ月オフセット30日 -> 6月30日)
-            paymentDueDate = refDate.plusMonths(offset).withDayOfMonth(Math.min(day, refDate.plusMonths(offset).lengthOfMonth()));
-        }
+        LocalDate paymentDueDate = BpPaymentDueDateResolver
+                .resolve(contract, terms, YearMonth.from(refDate)).dueDate();
 
         if (terms != null && paymentDueDate == null) {
             findings.add(ProcurementComplianceFinding.builder()
