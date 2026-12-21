@@ -25,6 +25,8 @@
     
     <!-- Custom CSS -->
     <link th:href="@{/css/common.css}" rel="stylesheet">
+    <!-- 日付・月・時刻ピッカー（#929: 画面の言語に追随） -->
+    <link th:href="@{/css/date-picker.css}" rel="stylesheet">
     <!-- 管理の変更の直前の確認（step-up）の共通の modal の見た目（ENT-AUTH-F1） -->
     <link th:href="@{/css/account-security.css}" rel="stylesheet">
     
@@ -172,6 +174,7 @@
     <!-- Custom JS -->
     <script th:src="@{/js/i18n.js(lang=${#locale.toLanguageTag()},v=${#dates.createNow().getTime()})}"></script>
     <script th:src="@{/js/common.js}"></script>
+    <script th:src="@{/js/date-picker.js}"></script>
     <script th:src="@{/js/modules/security-common.js}"></script>
     <script sec:authorize="hasRole('要員')" th:src="@{/js/pwa-queue.js}"></script>
     <script th:src="@{/js/profile.js}"></script>

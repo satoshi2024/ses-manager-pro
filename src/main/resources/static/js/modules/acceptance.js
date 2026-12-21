@@ -75,8 +75,8 @@ function loadAcceptances(page, targetAcceptanceId) {
                 <td>${SES.escapeHtml(r.workMonth || '')}</td>
                 <td>${acceptanceBadge(r.status)}</td>
                 <td class="text-end">${r.hoursSnapshot != null ? Number(r.hoursSnapshot) : '-'}</td>
-                <td class="text-end">${r.amountSnapshot != null ? Number(r.amountSnapshot).toLocaleString() : '-'}</td>
-                <td>${r.submittedAt ? new Date(r.submittedAt).toLocaleString() : '-'}</td>
+                <td class="text-end">${r.amountSnapshot != null ? Number(r.amountSnapshot).toLocaleString(SES.i18n.lang) : '-'}</td>
+                <td>${r.submittedAt ? new Date(r.submittedAt).toLocaleString(SES.i18n.lang) : '-'}</td>
                 <td>${actionButtons(r)}</td>
             `;
             tbody.appendChild(tr);

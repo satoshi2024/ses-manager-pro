@@ -6,6 +6,7 @@
     <title th:text="#{portal.customer.title}">顧客ポータル</title>
     <link rel="stylesheet" th:href="@{/portal/css/portal.css}">
     <link rel="stylesheet" th:href="@{/lib/bootstrap/bootstrap.min.css}">
+    <link rel="stylesheet" th:href="@{/css/date-picker.css}">
 </head>
 <body class="portal-body">
 <header class="portal-header">
@@ -134,6 +135,17 @@
 <script th:src="@{/lib/bootstrap/bootstrap.bundle.min.js}"></script>
 <script th:inline="javascript">
     window.PORTAL_MESSAGES = {
+        'datePicker.today': [[#{datePicker.today}]],
+        'datePicker.clear': [[#{datePicker.clear}]],
+        'datePicker.prevMonth': [[#{datePicker.prevMonth}]],
+        'datePicker.nextMonth': [[#{datePicker.nextMonth}]],
+        'datePicker.prevYear': [[#{datePicker.prevYear}]],
+        'datePicker.nextYear': [[#{datePicker.nextYear}]],
+        'datePicker.open': [[#{datePicker.open}]],
+        'datePicker.hour': [[#{datePicker.hour}]],
+        'datePicker.minute': [[#{datePicker.minute}]],
+        'datePicker.invalid': [[#{datePicker.invalid}]],
+        'common.ok': [[#{common.ok}]],
         'portal.accept.allRequired': [[#{portal.accept.allRequired}]],
         'portal.accept.failed': [[#{portal.accept.failed}]],
         'portal.accept.invalidInviteUrl': [[#{portal.accept.invalidInviteUrl}]],
@@ -243,6 +255,7 @@
         'portal.status.won': [[#{portal.status.won}]]
     };
 </script>
+<script th:src="@{/js/date-picker.js}"></script>
 <script th:src="@{/portal/js/portal.js}"></script>
 <script>
     PortalAuth.initCustomerPage();

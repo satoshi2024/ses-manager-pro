@@ -209,8 +209,8 @@ document.addEventListener('DOMContentLoaded', function() {
                         callbacks: {
                             label: function(context) {
                                 const pt = context.raw;
-                                const start = new Date(pt.x[0]).toLocaleDateString();
-                                const end = pt.isIndefinite ? SES.i18n.t('availability.chart.ongoing') : new Date(pt.x[1]).toLocaleDateString();
+                                const start = new Date(pt.x[0]).toLocaleDateString(SES.i18n.lang);
+                                const end = pt.isIndefinite ? SES.i18n.t('availability.chart.ongoing') : new Date(pt.x[1]).toLocaleDateString(SES.i18n.lang);
                                 return `${context.dataset.label}: ${start} 〜 ${end}`;
                             }
                         }

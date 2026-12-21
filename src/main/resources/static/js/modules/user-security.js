@@ -13,7 +13,7 @@
 
     function time(value) {
         const parsed = value ? new Date(value) : null;
-        return parsed && !isNaN(parsed.getTime()) ? parsed.toLocaleString() : '';
+        return parsed && !isNaN(parsed.getTime()) ? parsed.toLocaleString(SES.i18n.lang) : '';
     }
 
     function reason() {
