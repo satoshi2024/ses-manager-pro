@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>en・ko・zh_CN の値が日本語の値をそのまま写していない。ko・zh_CN の契約状態・ロール・性別・提案状態等が日本語のまま
  *       残っており、{@code MessageBundleConsistencyTest} は値の言語を見ないため検出できなかった。</li>
  *   <li>同じ画面に並ぶenumと画面のkey（看板の列名と移動後のtoast、メールテンプレートの選択肢と一覧のbadge等）が、
- *       全言語で同じ訳語である（CLAUDE.md Internationalization の「同じ画面でserverとclientの文言が違う」の防止）。</li>
+ *       全言語で同じ訳語である（.claude/rules/i18n.md の「同じ画面でserverとclientの文言が違う」の防止）。</li>
  * </ul>
  *
  * <p>限界: 「ja と同じでない」だけでは、日本語を簡体字へ転写しただけの誤訳（例: 「要員」を簡体字に置き換えただけの値。漢語では「要人」の意になる）は
