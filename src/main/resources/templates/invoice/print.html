@@ -2,24 +2,49 @@
 <html th:lang="${#locale.toLanguageTag()}" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title th:text="#{invoice.print.title}">請求書印刷</title>
     <style>
-        body { font-family: sans-serif; padding: 20px; }
-        .invoice-box { max-width: 800px; margin: auto; padding: 30px; border: 1px solid #eee; box-shadow: 0 0 10px rgba(0, 0, 0, 0.15); font-size: 16px; line-height: 24px; color: #555; }
+        /* #871: ブラウザ印刷はA4・余白12mmを基準にし、画面用の余白と二重にしない。 */
+        @page { size: A4; margin: 12mm; }
+        * { box-sizing: border-box; }
+        body { font-family: sans-serif; margin: 0; padding: 20px; }
+        .invoice-box { max-width: 800px; margin: auto; padding: 30px; border: 1px solid #eee; box-shadow: 0 0 10px rgba(0, 0, 0, 0.15); font-size: 16px; line-height: 24px; color: #555; overflow-wrap: break-word; }
         .invoice-box table { width: 100%; line-height: inherit; text-align: left; border-collapse: collapse; }
-        .invoice-box table td { padding: 5px; vertical-align: top; }
+        .invoice-box table td, .invoice-box table th { padding: 5px; vertical-align: top; }
         .invoice-box table tr.top table td { padding-bottom: 20px; }
         .invoice-box table tr.information table td { padding-bottom: 40px; }
-        .invoice-box table tr.heading td { background: #eee; border-bottom: 1px solid #ddd; font-weight: bold; }
+        .invoice-box table thead th { background: #eee; border-bottom: 1px solid #ddd; font-weight: bold; white-space: nowrap; }
         .invoice-box table tr.item td { border-bottom: 1px solid #eee; }
-        .invoice-box table tr.item.last td { border-bottom: none; }
-        .invoice-box table tr.total td:nth-child(2) { border-top: 2px solid #eee; font-weight: bold; }
-        @media print {
-            .no-print { display: none; }
-            .invoice-box { box-shadow: none; border: none; }
-        }
+        .invoice-box table tr.total td { border-top: 2px solid #eee; font-weight: bold; white-space: nowrap; }
+        /* 金額強調枠: floatではなくflex。狭い画面では金額を次行右寄せへ折り返し、はみ出させない。 */
+        .amount-box { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; border: 2px solid #555; padding: 10px 16px; margin-bottom: 16px; font-size: 20px; }
+        .amount-box .amount-value { margin-left: auto; white-space: nowrap; }
+        /* 明細表はモバイルでは枠内横スクロール（ページ全体をはみ出させない）。列幅はPDF版の比率に合わせる。 */
+        .table-scroll { overflow-x: auto; }
+        .items-table { min-width: 640px; table-layout: fixed; }
+        .items-table.legacy { min-width: 0; }
+        .items-table td { overflow-wrap: break-word; }
+        .keep-together { break-inside: avoid; }
+        .item-detail { font-size: 13px; color: #777; }
         .text-right { text-align: right; }
         .text-center { text-align: center; }
+        @media (max-width: 480px) {
+            body { padding: 8px; }
+            .invoice-box { padding: 16px; font-size: 14px; line-height: 21px; }
+            .amount-box { font-size: 18px; padding: 8px 12px; }
+        }
+        @media print {
+            .no-print { display: none; }
+            body { padding: 0; }
+            .invoice-box { max-width: none; padding: 0; box-shadow: none; border: none; }
+            .table-scroll { overflow: visible; }
+            .items-table { min-width: 0; }
+            /* 複数ページでも明細ヘッダを繰り返し、行・合計・振込先・備考を途中切断しない。 */
+            .invoice-box table thead { display: table-header-group; }
+            .invoice-box table tr { break-inside: avoid; }
+            .keep-together { break-inside: avoid; }
+        }
     </style>
 </head>
 <body>
@@ -67,7 +92,10 @@
             staff: [[#{invoice.print.staff}]],
             honorific: [[#{invoice.print.honorific}]],
             originalInvoiceNo: [[#{invoice.print.originalInvoiceNo}]],
-            originalTransactionDate: [[#{invoice.print.originalTransactionDate}]]
+            originalTransactionDate: [[#{invoice.print.originalTransactionDate}]],
+            actual: [[#{invoice.print.actual}]],
+            settlementRange: [[#{invoice.print.settlementRange}]],
+            taxReduced: [[#{invoice.print.taxReduced}]]
         };
     </script>
     <script th:inline="javascript">
@@ -110,7 +138,21 @@
                 ? `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
                 : new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric' }).format(date);
             const taxPct = data.taxRatePercent || '10';
-            const yen = value => '￥' + Number(value || 0).toLocaleString();
+            const yen = value => {
+                const amount = Math.round(Number(value || 0));
+                const sign = amount < 0 ? '-' : '';
+                const digits = Math.abs(amount).toLocaleString('en-US');
+                return locale.startsWith('en') ? `${sign}JPY ${digits}` : `${sign}¥${digits}`;
+            };
+            // 日付はPDF版と同じ書式（ja: yyyy年M月d日 / その他: ロケール表記）。ISO文字列をそのまま出さない。
+            const fmtDate = value => {
+                if (!value) return '';
+                const [y, m, d] = String(value).split('-').map(Number);
+                if (!y || !m || !d) return String(value);
+                return locale.startsWith('ja') ? `${y}年${m}月${d}日`
+                    : new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' })
+                        .format(new Date(y, m - 1, d));
+            };
             const isReturn = data.invoiceType === 'RETURN';
             // 明細に税区分が無い旧請求書は従来の摘要・金額の形で出す（再計算しない。#824）。
             const legacy = !(data.items || []).some(item => item.lineType);
@@ -150,13 +192,37 @@
                         </tr>`;
                     return;
                 }
-                const taxLabel = item.taxCategory === '8R' ? '8%'
+                const taxLabel = item.taxCategory === '8R' ? labels.taxReduced
                     : item.taxCategory === 'EXEMPT' ? labels.taxExempt : taxPct + '%';
+                // #863: 要員名・期間・実績・精算幅は専用列から1回だけ描く。
+                // 旧データは itemName/detailText に埋込み済みのため重複分を出さない。
+                const display = (item.engineerDisplayName || '').trim();
+                let itemTitle = item.itemName || item.description || '';
+                if (display) {
+                    for (const suffix of [` ${display} 様`, `　${display} 様`, ` ${display}`, `　${display}`]) {
+                        if (itemTitle.endsWith(suffix)) { itemTitle = itemTitle.slice(0, -suffix.length).trim(); break; }
+                    }
+                    itemTitle += ' ' + display + (locale.startsWith('en') ? '' : ' ' + labels.honorific);
+                }
+                const detail = item.detailText || '';
+                const meta = [];
+                if ((item.workPeriodFrom || item.workPeriodTo) && !/(^| \/ )期間 \d{4}\/\d{1,2}\/\d{1,2}〜/.test(detail)) {
+                    meta.push(`${fmtDate(item.workPeriodFrom)}〜${fmtDate(item.workPeriodTo)}`);
+                }
+                const range = (item.settlementMin != null || item.settlementMax != null)
+                    ? `${labels.settlementRange} ${Number(item.settlementMin || 0)}h〜${Number(item.settlementMax || 0)}h` : null;
+                if (item.actualHours != null && !/(^| \/ )実績 \d+(\.\d+)?h(（| − 上限 |$)|^下限 \d+(\.\d+)?h − 実績 \d+(\.\d+)?h$/.test(detail)) {
+                    meta.push(`${labels.actual} ${Number(item.actualHours).toFixed(2)}h`
+                        + (range && !/（精算幅 \d+(\.\d+)?h〜\d+(\.\d+)?h）/.test(detail) ? `（${range}）` : ''));
+                } else if (range && !/（精算幅 \d+(\.\d+)?h〜\d+(\.\d+)?h）/.test(detail)) {
+                    meta.push(range);
+                }
                 itemsHtml += `
                     <tr class="item">
                         <td class="text-center">${index + 1}</td>
-                        <td>${esc(item.itemName || item.description || '')}
-                            ${item.detailText ? `<div style="font-size: 13px; color: #777;">${esc(item.detailText)}</div>` : ''}</td>
+                        <td>${esc(itemTitle)}
+                            ${detail ? `<div class="item-detail">${esc(detail)}</div>` : ''}
+                            ${meta.length ? `<div class="item-detail">${esc(meta.join(' / '))}</div>` : ''}</td>
                         <td class="text-right">${item.quantity != null ? esc(String(item.quantity)) : ''}</td>
                         <td class="text-center">${esc(item.unit || '')}</td>
                         <td class="text-right">${item.unitPrice != null ? yen(item.unitPrice) : ''}</td>
@@ -203,9 +269,9 @@
                                     </td>
                                     <td class="text-right">
                                         ${esc(labels.invoiceNumber)}: ${esc(data.invoiceNo)}<br>
-                                        ${esc(labels.issueDate)}: ${esc(data.issuedDate || today)}<br>
+                                        ${esc(labels.issueDate)}: ${esc(data.issuedDate ? fmtDate(data.issuedDate) : today)}<br>
                                         ${esc(labels.billingMonth)}: ${esc(data.billingMonth) || ''}<br>
-                                        ${!isReturn && data.dueDate ? esc(labels.dueDate) + ': ' + esc(data.dueDate) + '<br>' : ''}
+                                        ${!isReturn && data.dueDate ? esc(labels.dueDate) + ': ' + esc(fmtDate(data.dueDate)) + '<br>' : ''}
                                     </td>
                                 </tr>
                             </table>
@@ -223,27 +289,38 @@
                     </tr>
                 </table>
                 ${data.subject ? `<div style="margin-bottom: 10px;"><strong>${esc(labels.subject)}:</strong> ${esc(data.subject)}</div>` : ''}
-                ${isReturn && (data.originalInvoiceNo || data.originalTransactionDate) ? `<div style="margin-bottom: 10px;">${data.originalInvoiceNo ? esc(labels.originalInvoiceNo) + ': ' + esc(data.originalInvoiceNo) : ''}${data.originalInvoiceNo && data.originalTransactionDate ? '　' : ''}${data.originalTransactionDate ? esc(labels.originalTransactionDate) + ': ' + esc(data.originalTransactionDate) : ''}</div>` : ''}
-                <div style="border: 2px solid #555; padding: 10px 16px; margin-bottom: 16px; font-size: 20px;">
+                ${isReturn && (data.originalInvoiceNo || data.originalTransactionDate) ? `<div style="margin-bottom: 10px;">${data.originalInvoiceNo ? esc(labels.originalInvoiceNo) + ': ' + esc(data.originalInvoiceNo) : ''}${data.originalInvoiceNo && data.originalTransactionDate ? '　' : ''}${data.originalTransactionDate ? esc(labels.originalTransactionDate) + ': ' + esc(fmtDate(data.originalTransactionDate)) : ''}</div>` : ''}
+                <div class="amount-box keep-together">
                     <strong>${esc(isReturn ? labels.returnTotalAmount : labels.totalAmount)}</strong>
-                    <span style="float: right;"><strong>${yen(data.total)}-</strong></span>
+                    <span class="amount-value"><strong>${yen(data.total)}-</strong></span>
                 </div>
-                <table>
+                <div class="table-scroll">
+                <table class="items-table${legacy ? ' legacy' : '' }">
+                    ${legacy
+                        ? '<colgroup><col style="width: 75%"><col style="width: 25%"></colgroup>'
+                        : '<colgroup><col style="width: 6%"><col style="width: 39%"><col style="width: 9%">'
+                            + '<col style="width: 7%"><col style="width: 14%"><col style="width: 14%">'
+                            + '<col style="width: 11%"></colgroup>'}
+                    <thead>
                     <tr class="heading">
                         ${legacy
-                            ? `<td>${esc(labels.description)}</td><td class="text-right">${esc(labels.amount)}</td>`
-                            : `<td class="text-center">No</td><td>${esc(labels.itemName)}</td>
-                               <td class="text-right">${esc(labels.quantity)}</td>
-                               <td class="text-center">${esc(labels.unit)}</td>
-                               <td class="text-right">${esc(labels.unitPrice)}</td>
-                               <td class="text-right">${esc(labels.amount)}</td>
-                               <td class="text-center">${esc(labels.taxCategory)}</td>`}
+                            ? `<th scope="col">${esc(labels.description)}</th><th scope="col" class="text-right">${esc(labels.amount)}</th>`
+                            : `<th scope="col" class="text-center">No</th><th scope="col">${esc(labels.itemName)}</th>
+                               <th scope="col" class="text-right">${esc(labels.quantity)}</th>
+                               <th scope="col" class="text-center">${esc(labels.unit)}</th>
+                               <th scope="col" class="text-right">${esc(labels.unitPrice)}</th>
+                               <th scope="col" class="text-right">${esc(labels.amount)}</th>
+                               <th scope="col" class="text-center">${esc(labels.taxCategory)}</th>`}
                     </tr>
+                    </thead>
+                    <tbody>
                     ${itemsHtml}
                     ${totalsHtml}
+                    </tbody>
                 </table>
-                ${!isReturn && data.companyBankInfo ? `<div style="margin-top: 40px;"><strong>${esc(labels.bankInfo)}:</strong><br><span>${esc(data.companyBankInfo).replace(/\n/g, '<br>')}</span></div>` : ''}
-                ${remarks ? `<div style="margin-top: 20px;"><strong>${esc(labels.remarks)}:</strong><br><span>${esc(remarks).replace(/\n/g, '<br>')}</span></div>` : ''}
+                </div>
+                ${!isReturn && data.companyBankInfo ? `<div class="keep-together" style="margin-top: 40px;"><strong>${esc(labels.bankInfo)}:</strong><br><span>${esc(data.companyBankInfo).replace(/\n/g, '<br>')}</span></div>` : ''}
+                ${remarks ? `<div class="keep-together" style="margin-top: 20px;"><strong>${esc(labels.remarks)}:</strong><br><span>${esc(remarks).replace(/\n/g, '<br>')}</span></div>` : ''}
             `;
             document.getElementById('invoiceContent').innerHTML = html;
         }

@@ -107,6 +107,44 @@ class SalesOrderUiContractTest {
         assertTrue(customerJs.contains("basicContractDate"));
     }
 
+    @Test
+    void 注文詳細モーダルの明細表はtableResponsiveでラップされ横スクロールできる() throws Exception {
+        String js = resource("static/js/modules/sales-order.js");
+        // #866: ラッパーが無いとモバイル幅で右端列が切れ「作業内容」が1文字折返しになる。
+        // common.css の列数ティア（.table-responsive > table:has(...th:nth-child(9))）は
+        // 直接の子であることが前提のため、間に要素を挟まない形を固定する。
+        int wrap = js.indexOf("<div class=\"table-responsive\">\n            <table class=\"table table-sm table-bordered\">");
+        assertTrue(wrap >= 0, "明細表は .table-responsive の直接の子として描画すること");
+        String head = js.substring(wrap, js.indexOf("</thead>", wrap));
+        assertTrue(head.split("<th>").length - 1 == 9, "明細表は9列（最小幅ティア1080px対象）");
+        assertTrue(js.contains("html += `</tbody></table></div>`;"), "ラッパーを閉じること");
+    }
+
+    @Test
+    void 同型のJS生成表もtableResponsiveでラップされている() throws Exception {
+        // #866 横掃: モーダル/タブ内でJS生成される表は全てラップ済みであること。
+        // payroll の従業員・明細一覧はテンプレート側コンテナが .table-responsive のため対象外。
+        assertTrue(countOccurrences(resource("static/js/modules/compliance-gate.js"),
+                "<div class=\"table-responsive\"><table") >= 3);
+        assertTrue(countOccurrences(resource("static/js/modules/engineer-change-requests.js"),
+                "<div class=\"table-responsive\"><table") >= 2);
+        for (String module : java.util.List.of("invoice", "organization", "payroll")) {
+            assertTrue(resource("static/js/modules/" + module + ".js")
+                    .contains("<div class=\"table-responsive\"><table"), module);
+        }
+        String payrollHtml = resource("templates/payroll/index.html");
+        assertTrue(payrollHtml.contains("id=\"payrollEmployees\" class=\"table-responsive\""));
+        assertTrue(payrollHtml.contains("id=\"payrollStatements\" class=\"table-responsive"));
+    }
+
+    private int countOccurrences(String text, String needle) {
+        int count = 0;
+        for (int i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length())) {
+            count++;
+        }
+        return count;
+    }
+
     private String resource(String path) throws Exception {
         try (var input = Thread.currentThread().getContextClassLoader().getResourceAsStream(path)) {
             if (input == null) throw new IllegalStateException(path + " が見つかりません");

@@ -33,9 +33,10 @@ public interface AuditLogMapper extends BaseMapper<AuditLog> {
      * どちらか不要な上限は対応する引数をnullにしてその枝を落とす。
      * before_state先頭の固定値で通常用途だけに絞る（経営Copilotは決定IDが入り、別ledgerで数える）。
      * 返すのは集計に必要な列だけであり、prompt・応答は監査自体に含まれない。
+     * {@code idempotency_key}（attemptId）は送信中予約との重複排除に使う（#869）。
      * 最終判定（token換算・利用者一致）は呼出側がJava側で行うため、ここでは候補を広めに返してよい。
      */
-    @Select("<script>SELECT application_code, uri, before_state, after_state, human_user_id, username, created_at "
+    @Select("<script>SELECT application_code, uri, before_state, after_state, human_user_id, username, created_at, idempotency_key "
             + "FROM t_audit_log "
             + "WHERE before_state LIKE 'decision=ordinary-external-send;%' AND ("
             + "<if test='tenantFragment != null'>"

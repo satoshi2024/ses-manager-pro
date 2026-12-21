@@ -10,6 +10,7 @@ import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.form.EngineerDisplayNames;
 import com.ses.common.form.FormFormats;
 import com.ses.common.form.FormLayout;
 import com.ses.dto.form.AddresseeSnapshot;
@@ -80,6 +81,13 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     private final com.ses.common.util.PdfFontUtils pdfFontUtils;
     private final ObjectProvider<com.ses.service.DocumentService> documentServiceProvider;
 
+    /** 表ヘッダ前の余白（情報行・備考と黒色ヘッダの0pt接触防止 #872）。 */
+    static final float TABLE_SPACING_BEFORE = 6f;
+    /** 休日網掛け（モノクロ印刷でも平日と区別できる濃さ）。 */
+    static final Color HOLIDAY_BG = new Color(206, 212, 218);
+    /** 契約期間外の網掛け（休日より薄く区別する）。 */
+    static final Color OUTSIDE_BG = new Color(240, 242, 245);
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ObjectProvider<IssuerProfileService> issuerProfileServiceProvider;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -147,26 +155,32 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
 
         BaseFont baseFont = pdfFontUtils.resolveCjkFont();
-        Document document = FormLayout.newDocument();
+        // 31日分を1枚に収めるため上下余白だけ42ptに詰める（フッタ28ptとは干渉しない）
+        Document document = FormLayout.newDocument(42, 42);
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try {
             FormLayout.attach(document, baos, header, baseFont);
             document.open();
             FormLayout.addHeader(document, header, baseFont);
             for (String info : model.infoLines()) {
-                Paragraph p = new Paragraph(info, FormLayout.smallFont(baseFont));
+                Paragraph p = FormLayout.paragraph(info, FormLayout.smallFont(baseFont));
                 p.setLeading(11);
                 document.add(p);
             }
             document.add(buildDailyTable(model, baseFont, locale));
-            Paragraph summary = new Paragraph(model.summaryLine(), FormLayout.boldFont(baseFont));
+            Paragraph summary = FormLayout.paragraph(model.summaryLine(), FormLayout.boldFont(baseFont));
             summary.setLeading(13);
+            summary.setSpacingBefore(4);
             document.add(summary);
             if (StringUtils.hasText(model.specialNotes())) {
-                document.add(new Paragraph(model.specialNotes(), FormLayout.smallFont(baseFont)));
+                Paragraph notes = FormLayout.paragraph(model.specialNotes(), FormLayout.smallFont(baseFont));
+                notes.setSpacingBefore(2);
+                document.add(notes);
             }
             if (StringUtils.hasText(model.defaultRemarks())) {
-                document.add(new Paragraph(model.defaultRemarks(), FormLayout.smallFont(baseFont)));
+                Paragraph remarks = FormLayout.paragraph(model.defaultRemarks(), FormLayout.smallFont(baseFont));
+                remarks.setSpacingBefore(2);
+                document.add(remarks);
             }
             document.add(buildApprovalTable(model.approval(), baseFont, locale));
             document.close();
@@ -308,12 +322,11 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                 || (contract.getEndDate() != null && date.isAfter(contract.getEndDate()));
     }
 
-    /** 客先提出物のため要員名はイニシャル表記にする（請求書・見積書と同じ規則）。 */
+    /** 客先提出物のため要員名はイニシャル表記にする（未設定時はカナ／氏名1文字。#864）。 */
     static String initialOf(Engineer engineer) {
-        if (engineer == null || !StringUtils.hasText(engineer.getInitialName())) {
-            return "-";
-        }
-        return engineer.getInitialName().trim();
+        String display = engineer == null ? null : EngineerDisplayNames.of(
+                engineer.getInitialName(), engineer.getFullNameKana(), engineer.getFullName());
+        return display != null ? display : "-";
     }
 
     /** 所属は当社社員／協力会社のみ。BP 会社名は出さない。 */
@@ -518,6 +531,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         Font cellFont = new Font(baseFont, 8, Font.NORMAL);
         PdfPTable table = new PdfPTable(7);
         table.setWidthPercentage(100);
+        table.setSpacingBefore(TABLE_SPACING_BEFORE);
         table.setWidths(new float[]{0.7f, 0.7f, 1.1f, 1.1f, 0.9f, 1.1f, 4.4f});
         table.setHeaderRows(1);
         String[] headers = {
@@ -529,14 +543,14 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                 msg("timesheet.pdf.col.hours", locale, "稼働(h)"),
                 msg("timesheet.pdf.col.workContent", locale, "作業内容")};
         for (String h : headers) {
-            PdfPCell cell = new PdfPCell(new Phrase(h, headFont));
+            PdfPCell cell = new PdfPCell(new Phrase(FormLayout.chunk(h, headFont)));
             cell.setBackgroundColor(new Color(52, 58, 64));
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);
-            cell.setPadding(2);
+            cell.setPadding(1.5f);
             table.addCell(cell);
         }
-        Color holidayBg = new Color(233, 236, 239);
-        Color outsideBg = new Color(248, 249, 250);
+        Color holidayBg = HOLIDAY_BG;
+        Color outsideBg = OUTSIDE_BG;
         for (Row row : model.rows()) {
             Color bg = row.outsidePeriod() ? outsideBg : (row.holiday() ? holidayBg : null);
             table.addCell(compactCell(String.valueOf(row.day()), cellFont, Element.ALIGN_CENTER, bg));
@@ -551,10 +565,11 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     }
 
     private static PdfPCell compactCell(String text, Font font, int align, Color bg) {
-        Phrase phrase = new Phrase(nz(text), font);
-        phrase.setLeading(9.5f);
+        Phrase phrase = new Phrase(FormLayout.chunk(nz(text), font));
+        // 31日＋角印・備考折返しでも1枚に収まるよう行高を詰める（旧: leading9.5+padding3）
+        phrase.setLeading(9.2f);
         PdfPCell cell = new PdfPCell(phrase);
-        cell.setPadding(1.5f);
+        cell.setPadding(1.2f);
         cell.setHorizontalAlignment(align);
         if (bg != null) {
             cell.setBackgroundColor(bg);
@@ -564,12 +579,23 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
 
     private PdfPTable buildApprovalTable(Approval approval, BaseFont baseFont, Locale locale)
             throws DocumentException {
-        PdfPTable table = FormLayout.styledTable(new float[]{1, 1},
-                new String[]{msg("timesheet.pdf.customerSeal", locale, "客先確認印"),
-                        msg("timesheet.pdf.companySeal", locale, "自社確認印")},
-                FormLayout.headerFont(baseFont), FormLayout.normalFont(baseFont));
+        PdfPTable table = new PdfPTable(2);
+        table.setWidths(new float[]{1, 1});
+        table.setHeaderRows(1);
+        for (String h : new String[]{msg("timesheet.pdf.customerSeal", locale, "客先確認印"),
+                msg("timesheet.pdf.companySeal", locale, "自社確認印")}) {
+            PdfPCell cell = new PdfPCell(new Phrase(
+                    FormLayout.chunk(h, FormLayout.headerFont(baseFont))));
+            cell.setBackgroundColor(new Color(52, 58, 64));
+            cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+            cell.setPadding(3);
+            table.addCell(cell);
+        }
         table.setWidthPercentage(70);
         table.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        // 備考と黒色ヘッダの接触防止＋確認印欄の分断防止
+        table.setSpacingBefore(TABLE_SPACING_BEFORE);
+        table.setKeepTogether(true);
         table.addCell(approvalCell(approval.customerApprover(), approval.customerDate(),
                 approval.customerSystemApproved(), baseFont, locale));
         table.addCell(approvalCell(null, approval.companyDate(),
@@ -592,8 +618,9 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
             text.append("（").append(msg("timesheet.pdf.systemApproved", locale, "システム承認済"))
                     .append("）");
         }
-        PdfPCell cell = new PdfPCell(new Phrase(text.toString(), FormLayout.smallFont(baseFont)));
-        cell.setFixedHeight(42);
+        PdfPCell cell = new PdfPCell(new Phrase(
+                FormLayout.chunk(text.toString(), FormLayout.smallFont(baseFont))));
+        cell.setFixedHeight(36);
         cell.setPadding(4);
         return cell;
     }

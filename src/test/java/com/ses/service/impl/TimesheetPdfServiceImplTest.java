@@ -276,4 +276,126 @@ class TimesheetPdfServiceImplTest {
             reader.close();
         }
     }
+
+    @Test
+    void initialOf_イニシャル未設定はカナ1文字フォールバックになること() {
+        // #864: 「-」表示にせず全帳票共通規則へ統一する。
+        Engineer engineer = new Engineer();
+        engineer.setFullName("小林 七海");
+        engineer.setFullNameKana("コバヤシ ナナミ");
+        assertEquals("コ.", TimesheetPdfServiceImpl.initialOf(engineer));
+        assertEquals("-", TimesheetPdfServiceImpl.initialOf(null));
+    }
+
+    @Test
+    void generate_31日フル入力とロゴ角印と長文備考でも1枚に収まる() throws Exception {
+        WorkRecord record = new WorkRecord();
+        record.setId(11L);
+        record.setContractId(9L);
+        record.setWorkMonth("2026-12");
+        record.setActualHours(new BigDecimal("168.00"));
+        record.setRemarks("特記事項として月末に一括レビューを実施し、翌月への申し送り事項も含めて確認をお願いいたします。");
+        record.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 31, 10, 0));
+
+        Contract contract = new Contract();
+        contract.setId(9L);
+        contract.setContractNo("C-2026-0102");
+        contract.setEngineerId(2L);
+        contract.setProjectId(3L);
+        contract.setCustomerId(1L);
+        contract.setLegalEntityId(500L);
+        contract.setStartDate(LocalDate.of(2026, 12, 1));
+        contract.setEndDate(LocalDate.of(2026, 12, 31));
+        contract.setWorkLocation("東京都千代田区丸の内");
+        contract.setSettlementHoursMin(new BigDecimal("140"));
+        contract.setSettlementHoursMax(new BigDecimal("180"));
+        contract.setSettlementUnitMinutes(30);
+
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田太郎");
+        engineer.setInitialName("Y.T");
+        Project project = new Project();
+        project.setProjectName("基幹システム刷新プロジェクト");
+        Customer customer = new Customer();
+        customer.setCompanyName("株式会社テスト商事");
+        customer.setAddress("東京都港区芝公園1-2-3");
+
+        java.util.List<com.ses.entity.WorkRecordDaily> dailies = new java.util.ArrayList<>();
+        for (int day = 1; day <= 31; day++) {
+            com.ses.entity.WorkRecordDaily daily = new com.ses.entity.WorkRecordDaily();
+            daily.setWorkDate(LocalDate.of(2026, 12, day));
+            daily.setStartTime(java.time.LocalTime.of(9, 0));
+            daily.setEndTime(java.time.LocalTime.of(18, 0));
+            daily.setBreakMinutes(60);
+            daily.setWorkedHours(new BigDecimal("8.00"));
+            // 数日は2〜3行に折り返す長文の作業内容
+            daily.setRemarks(day % 5 == 0
+                    ? "詳細設計レビューと指摘対応、試験仕様の作成および関係者との調整を実施しました"
+                    : "詳細設計・製造");
+            dailies.add(daily);
+        }
+
+        WorkRecordMapper workRecordMapper = Mockito.mock(WorkRecordMapper.class);
+        when(workRecordMapper.selectByIdForTenant(eq(11L), any())).thenReturn(record);
+        ContractMapper contractMapper = Mockito.mock(ContractMapper.class);
+        when(contractMapper.selectByIdForTenant(eq(9L), any())).thenReturn(contract);
+        EngineerMapper engineerMapper = Mockito.mock(EngineerMapper.class);
+        when(engineerMapper.selectByIdForTenant(eq(2L), any())).thenReturn(engineer);
+        ProjectMapper projectMapper = Mockito.mock(ProjectMapper.class);
+        when(projectMapper.selectByIdForTenant(eq(3L), any())).thenReturn(project);
+        CustomerMapper customerMapper = Mockito.mock(CustomerMapper.class);
+        when(customerMapper.selectByIdForTenant(eq(1L), any())).thenReturn(customer);
+        WorkRecordDailyMapper dailyMapper = Mockito.mock(WorkRecordDailyMapper.class);
+        when(dailyMapper.selectList(any())).thenReturn(dailies);
+
+        ObjectProvider<com.ses.service.DocumentService> provider = Mockito.mock(ObjectProvider.class);
+        com.ses.service.DocumentService docService = Mockito.mock(com.ses.service.DocumentService.class);
+        when(provider.getIfAvailable()).thenReturn(docService);
+        byte[] png = pngBytes();
+        when(docService.downloadForForm(any(), any()))
+                .thenAnswer(inv -> new java.io.ByteArrayInputStream(png));
+
+        TimesheetPdfServiceImpl service = new TimesheetPdfServiceImpl(
+                workRecordMapper, dailyMapper, contractMapper, engineerMapper, projectMapper,
+                customerMapper, new com.ses.common.util.PdfFontUtils(new PdfProperties()), provider);
+
+        // ロゴ・角印・既定備考（2行折返し）を持つ発行法人プロフィール
+        com.ses.dto.form.IssuerSnapshot issuer = new com.ses.dto.form.IssuerSnapshot(
+                500L, "株式会社発行者", "100-0001", "東京都千代田区丸の内1-1", "丸の内ビル5F",
+                "03-0000-0000", null, null, null, "T1234567890123",
+                null, null, null, null, null, null, 101L, 102L,
+                "稼働実績の確認をお願いいたします。ご不明点がございましたら担当までご連絡ください。", "営業 太郎");
+        com.ses.service.IssuerProfileService profileService =
+                Mockito.mock(com.ses.service.IssuerProfileService.class);
+        when(profileService.resolveForDocument(any(), eq(500L), eq("TIMESHEET"))).thenReturn(issuer);
+        ObjectProvider<com.ses.service.IssuerProfileService> profileProvider =
+                Mockito.mock(ObjectProvider.class);
+        when(profileProvider.getIfAvailable()).thenReturn(profileService);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "issuerProfileServiceProvider", profileProvider);
+
+        byte[] bytes = service.generate(11L);
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            assertEquals(1, reader.getNumberOfPages(), "31日＋ロゴ・角印＋長文備考でもA4縦1枚");
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            assertTrue(text.contains("客先確認印"), text);
+            assertTrue(text.contains("自社確認印"), text);
+        } finally {
+            reader.close();
+        }
+        // 表ヘッダ前余白と休日網掛けの数値検証
+        assertTrue(TimesheetPdfServiceImpl.TABLE_SPACING_BEFORE >= 4f
+                && TimesheetPdfServiceImpl.TABLE_SPACING_BEFORE <= 8f);
+        assertTrue(TimesheetPdfServiceImpl.HOLIDAY_BG.getRed() < 220,
+                "休日網掛けは旧RGB(233,236,239)より濃いこと");
+    }
+
+    private static byte[] pngBytes() throws Exception {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
+                240, 120, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
 }

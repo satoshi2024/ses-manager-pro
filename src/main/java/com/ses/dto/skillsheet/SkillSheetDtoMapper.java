@@ -1,6 +1,7 @@
 package com.ses.dto.skillsheet;
 
 import com.ses.common.constant.SkillSheetConstants;
+import com.ses.common.form.EngineerDisplayNames;
 import com.ses.dto.engineer.EngineerSkillDetailDto;
 import com.ses.entity.Engineer;
 import com.ses.entity.EngineerCareer;
@@ -118,12 +119,9 @@ public class SkillSheetDtoMapper {
         if (!anonymize) {
             return engineer.getFullName();
         }
-        if (StringUtils.hasText(engineer.getInitialName())) {
-            return engineer.getInitialName();
-        }
-        String source = StringUtils.hasText(engineer.getFullNameKana())
-                ? engineer.getFullNameKana() : engineer.getFullName();
-        return StringUtils.hasText(source) ? source.substring(0, 1) + "." : "No Name";
+        String display = EngineerDisplayNames.of(engineer.getInitialName(),
+                engineer.getFullNameKana(), engineer.getFullName());
+        return display != null ? display : "No Name";
     }
 
     private static Integer age(LocalDate birthDate) {

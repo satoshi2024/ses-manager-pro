@@ -651,14 +651,14 @@ function loadAssignmentTab() {
             <button class="btn btn-sm btn-outline-primary" onclick="createAssignment()">${SES.escapeHtml(SES.i18n.t('compliance.gate.assignment.assign', '指名'))}</button>
         </div>`;
     }
-    html += `<table class="table table-dark table-hover table-sm"><thead><tr>
+    html += `<div class="table-responsive"><table class="table table-dark table-hover table-sm"><thead><tr>
         <th>${SES.i18n.t('compliance.gate.assignment.id')}</th>
         <th>${SES.i18n.t('compliance.gate.assignment.workplace')}</th>
         <th>${SES.i18n.t('compliance.gate.assignment.user')}</th>
         <th>${SES.i18n.t('compliance.gate.mapping.effectiveFrom')}</th>
         <th>${SES.i18n.t('compliance.gate.mapping.effectiveTo')}</th>
         <th>${SES.i18n.t('compliance.gate.assignment.status')}</th><th></th></tr></thead>
-        <tbody id="assignmentTableBody"><tr><td colspan="7" class="text-center text-muted py-3">${SES.i18n.t('js.common.loading')}</td></tr></tbody></table>
+        <tbody id="assignmentTableBody"><tr><td colspan="7" class="text-center text-muted py-3">${SES.i18n.t('js.common.loading')}</td></tr></tbody></table></div>
         </div>`;
     $('#assignmentContent').html(html);
     if (canManage) {
@@ -1163,9 +1163,9 @@ function loadHistory() {
                 if (!rows.length) {
                     html += '<p class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.none', 'なし')) + '</p>';
                 } else {
-                    html += `<table class="table table-dark table-sm"><thead><tr><th>ID</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.chain', '審査系統'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.type', '種別'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.name', '氏名'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.action', '操作'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.reviewedAt', '審査日時'))}</th></tr></thead><tbody>` +
+                    html += `<div class="table-responsive"><table class="table table-dark table-sm"><thead><tr><th>ID</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.chain', '審査系統'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.type', '種別'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.name', '氏名'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.action', '操作'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.reviewedAt', '審査日時'))}</th></tr></thead><tbody>` +
                         rows.map(r => `<tr><td>${r.id}</td><td><code>${SES.escapeHtml((r.reviewChainId || '').slice(0, 8))}…</code></td><td>${SES.escapeHtml(r.reviewerTypeCodeSnapshot || '')}</td><td>${SES.escapeHtml(r.reviewerNameSnapshot || '')}</td><td>${SES.escapeHtml(gateReviewActionLabel(r.action))}</td><td>${SES.escapeHtml(r.reviewedAt || '')}</td></tr>`).join('') +
-                        '</tbody></table>';
+                        '</tbody></table></div>';
                 }
                 $box.html(html);
             }
@@ -1184,9 +1184,9 @@ function loadHistory() {
                 if (!rows.length) {
                     html += '<p class="text-muted">' + SES.escapeHtml(SES.i18n.t('compliance.gate.common.none', 'なし')) + '</p>';
                 } else {
-                    html += `<table class="table table-dark table-sm"><thead><tr><th>ID</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.verificationKind', '確認種別'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.result', '結果'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.subjectId', '対象者ID'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.checkedBy', '確認者'))}</th></tr></thead><tbody>` +
+                    html += `<div class="table-responsive"><table class="table table-dark table-sm"><thead><tr><th>ID</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.verificationKind', '確認種別'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.result', '結果'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.subjectId', '対象者ID'))}</th><th>${SES.escapeHtml(SES.i18n.t('compliance.gate.history.checkedBy', '確認者'))}</th></tr></thead><tbody>` +
                         rows.map(r => `<tr><td>${r.id}</td><td>${SES.escapeHtml(gateVerificationKindLabel(r.verificationKind))}</td><td>${SES.escapeHtml(gateVerificationResultLabel(r.result))}</td><td>${r.reviewerSubjectId || ''}</td><td>${r.checkedBy || ''}</td></tr>`).join('') +
-                        '</tbody></table>';
+                        '</tbody></table></div>';
                 }
                 $box.html(html);
             }

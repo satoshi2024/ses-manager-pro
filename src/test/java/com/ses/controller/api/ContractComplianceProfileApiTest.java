@@ -120,6 +120,8 @@ class ContractComplianceProfileApiTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.maskLevel").value("FULL"))
                 .andExpect(jsonPath("$.data.canEdit").value(true))
+                // #868: BP注文書ボタンの表示判定用に原価閲覧可否を返す
+                .andExpect(jsonPath("$.data.canViewCost").value(true))
                 .andExpect(jsonPath("$.data.profile.workDescription").value("業務委託開発"))
                 .andExpect(jsonPath("$.data.profile.dispatchFeeAmount").value(10000))
                 .andExpect(jsonPath("$.data.profile.healthInsuranceStatus").value("加入済み"))
@@ -135,6 +137,8 @@ class ContractComplianceProfileApiTest {
         mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.maskLevel").value("FULL"))
+                // #868: HRは原価閲覧権限が無いためBP注文書の発行・PDFボタンは出さない
+                .andExpect(jsonPath("$.data.canViewCost").value(false))
                 .andExpect(jsonPath("$.data.profile.dispatchFeeAmount").value(10000));
     }
 

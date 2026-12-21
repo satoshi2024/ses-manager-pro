@@ -128,6 +128,92 @@ class AiOrdinaryUsageLimitGuardTest {
         guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 400, 400).close();
     }
 
+    /** 監査行が後から増える状況（送信中）を再現するguard。rowsは呼出のたびに複写して返す。 */
+    private static AiOrdinaryUsageLimitGuard dynamicGuard(AiConfig config, List<AuditLog> rows) {
+        AuditLogMapper mapper = mock(AuditLogMapper.class);
+        when(mapper.selectOrdinaryAiExternalSendForLimits(any(), any(), any(), any(), any()))
+                .thenAnswer(invocation -> {
+                    synchronized (rows) {
+                        return List.copyOf(rows);
+                    }
+                });
+        return new AiOrdinaryUsageLimitGuard(config, mapper, CLOCK);
+    }
+
+    private static AuditLog attemptWithId(String attemptId) {
+        AuditLog row = attempt(1L, "user", TODAY);
+        row.setIdempotencyKey(attemptId);
+        return row;
+    }
+
+    @Test
+    void ATTEMPT記録済みの送信中予約を利用者回数で二重に数えない() {
+        // #869 上限2。1件目が送信中（予約＋ATTEMPT行あり）でも2件目は通り、3件目だけ断る。
+        List<AuditLog> rows = new java.util.ArrayList<>();
+        AiOrdinaryUsageLimitGuard guard = dynamicGuard(config(0, 0, 2), rows);
+        var first = guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 100, 100, "attempt-1");
+        rows.add(attemptWithId("attempt-1"));
+        var second = guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 100, 100, "attempt-2");
+        rows.add(attemptWithId("attempt-2"));
+        var ex = assertThrows(AiOrdinaryUsageLimitGuard.AiUsageLimitExceededException.class,
+                () -> guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 100, 100, "attempt-3"));
+        assertEquals(AiOrdinaryUsageLimitGuard.REASON_USER_DAILY, ex.reasonCode());
+        first.close();
+        second.close();
+    }
+
+    @Test
+    void RESULT記録済みの送信中予約をtenantTokenで二重に数えない() {
+        // #869 日次上限1000。1件目はRESULT記録済み（実績900）だが予約解放前。
+        // 見積り100の2件目はちょうど上限で通り、101以上は断る。
+        List<AuditLog> rows = new java.util.ArrayList<>();
+        AiOrdinaryUsageLimitGuard guard = dynamicGuard(config(1_000, 1_000, 0), rows);
+        var first = guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 400, 400, "attempt-1");
+        AuditLog result = result("tenant-a", TODAY,
+                "outcome=RESPONSE_RECEIVED;reason=SUCCEEDED;bytes=400;inTok=600;outTok=300;thinkTok=-;totTok=900;yen=-;yenState=MEASURED;ms=10");
+        result.setIdempotencyKey("attempt-1");
+        rows.add(result);
+        var second = guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 50, 50, "attempt-2");
+        assertThrows(AiOrdinaryUsageLimitGuard.AiUsageLimitExceededException.class,
+                () -> guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 51, 50, "attempt-3"));
+        first.close();
+        second.close();
+    }
+
+    @Test
+    void 同時送信でも上限の枠までは全て通り超えた分だけ断る() throws Exception {
+        // #869 上限10へ10件同時送信（予約直後にATTEMPT行が書かれる実経路の再現）。
+        // 二重計数があると上限手前でも429になる。11件目だけが断られること。
+        List<AuditLog> rows = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        AiOrdinaryUsageLimitGuard guard = dynamicGuard(config(0, 0, 10), rows);
+        int concurrent = 10;
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(concurrent);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<AiOrdinaryUsageLimitGuard.Reservation>> futures =
+                new java.util.ArrayList<>();
+        for (int i = 0; i < concurrent; i++) {
+            String attemptId = "attempt-" + i;
+            futures.add(pool.submit(() -> {
+                start.await();
+                var reservation = guard.checkAndReserve(
+                        "tenant-a", 1L, "user", "CHAT", 100, 100, attemptId);
+                rows.add(attemptWithId(attemptId));
+                return reservation;
+            }));
+        }
+        start.countDown();
+        List<AiOrdinaryUsageLimitGuard.Reservation> held = new java.util.ArrayList<>();
+        for (var future : futures) {
+            held.add(future.get(30, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        pool.shutdown();
+        assertEquals(concurrent, held.size());
+        var ex = assertThrows(AiOrdinaryUsageLimitGuard.AiUsageLimitExceededException.class,
+                () -> guard.checkAndReserve("tenant-a", 1L, "user", "CHAT", 100, 100, "attempt-11"));
+        assertEquals(AiOrdinaryUsageLimitGuard.REASON_USER_DAILY, ex.reasonCode());
+        held.forEach(AiOrdinaryUsageLimitGuard.Reservation::close);
+    }
+
     @Test
     void 上限が全て無効なら集計クエリをしない() {
         AuditLogMapper mapper = mock(AuditLogMapper.class);

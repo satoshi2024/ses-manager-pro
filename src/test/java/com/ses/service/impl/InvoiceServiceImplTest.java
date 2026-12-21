@@ -1387,6 +1387,38 @@ public class InvoiceServiceImplTest {
         assertEquals(0, new BigDecimal("1045000").compareTo(original.getTotal()));
     }
 
+    /** 低2: 返還明細は原明細の印字値（「- 様」）をそのまま保存し、現在の表示名で書き換えない。 */
+    @Test
+    void createReturnInvoice_原明細の表示名をそのまま引き継ぐ() {
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        InvoiceItem base = taxItem("900000", "10");
+        base.setLineType("BASE");
+        base.setLineNo(1);
+        base.setWorkRecordId(10L);
+        base.setItemName("SES業務委託料（基本） - 様");
+        base.setEngineerDisplayName("-");
+        base.setUnitPrice(new BigDecimal("900000"));
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base));
+        when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.of(2026, 8, 5));
+        when(invoiceMapper.selectCount(any())).thenReturn(0L);
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString()))
+                .thenReturn("INV-202608-0001");
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        invoiceService.createReturnInvoice(1L, null);
+
+        java.util.List<InvoiceItem> items = capturedItems();
+        assertEquals("-", items.get(0).getEngineerDisplayName());
+        assertEquals("SES業務委託料（基本） - 様", items.get(0).getItemName());
+        // 表示名解決（表示時補正）は返還作成では呼ばない
+        verify(invoiceMapper, never()).selectEngineerNamesByWorkRecordIds(anyList());
+    }
+
     @Test
     void createReturnInvoice_未送付と返還請求書には発行できない() {
         Invoice unsent = editableInvoice();
@@ -1499,6 +1531,98 @@ public class InvoiceServiceImplTest {
 
         assertNull(invoice.getBillingContactSnapshotJson());
         assertEquals(0, new BigDecimal("990000").compareTo(invoice.getTotal()));
+    }
+
+    @Test
+    void buildWorkRecordItems_要員名と期間実績を品目名と詳細へ埋め込まないこと() {
+        // #863: 要員名・期間・実績・精算幅は専用列だけに持ち、描画側で1回だけ出す。
+        var items = InvoiceServiceImpl.buildWorkRecordItems(
+                unbilled("900000", "190", "950000"), java.time.YearMonth.of(2026, 7));
+        assertEquals(2, items.size());
+        assertEquals("SES業務委託料（基本）", items.get(0).getItemName());
+        assertEquals("案件: 基幹刷新", items.get(0).getDetailText());
+        assertEquals("Y.T", items.get(0).getEngineerDisplayName());
+        assertEquals(LocalDate.of(2026, 7, 16), items.get(0).getWorkPeriodFrom());
+        assertEquals(0, new BigDecimal("190").compareTo(items.get(0).getActualHours()));
+        assertEquals("超過精算", items.get(1).getItemName());
+        assertFalse(items.get(1).getItemName().contains("Y.T"));
+        assertEquals("Y.T", items.get(1).getEngineerDisplayName());
+    }
+
+    @Test
+    void buildWorkRecordItems_イニシャル未設定はカナ1文字フォールバックになること() {
+        // #864: 「- 様」にせずカナ先頭1文字＋「.」。フルネームは出さない。
+        var dto = unbilled("900000", "190", "950000");
+        dto.setEngineerInitialName(null);
+        dto.setEngineerName("小林 七海");
+        dto.setEngineerNameKana("コバヤシ ナナミ");
+        var items = InvoiceServiceImpl.buildWorkRecordItems(dto, java.time.YearMonth.of(2026, 7));
+        assertEquals("コ.", items.get(0).getEngineerDisplayName());
+        assertEquals("コ.", items.get(1).getEngineerDisplayName());
+        assertFalse(items.get(0).getDescription().contains("小林"));
+        assertFalse(items.get(0).getDescription().contains("- 様"));
+    }
+
+    @Test
+    void detail_既存明細のダッシュ表示は実績から辿ってフォールバック表示になること() {
+        // #864: 既存請求書（engineer_display_name="-"・品目名埋込み）も表示時に直す。
+        Invoice invoice = editableInvoice();
+        when(invoiceMapper.selectById(1L)).thenReturn(invoice);
+        InvoiceItem item = new InvoiceItem();
+        item.setLineType("BASE");
+        item.setLineNo(1);
+        item.setWorkRecordId(10L);
+        item.setItemName("SES業務委託料（基本） - 様");
+        item.setEngineerDisplayName("-");
+        item.setAmount(new BigDecimal("900000"));
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(item));
+        var name = new com.ses.dto.invoice.WorkRecordEngineerNameDto();
+        name.setWorkRecordId(10L);
+        name.setInitialName(null);
+        name.setFullNameKana("コバヤシ ナナミ");
+        name.setFullName("小林 七海");
+        when(invoiceMapper.selectEngineerNamesByWorkRecordIds(anyList())).thenReturn(List.of(name));
+
+        var detail = invoiceService.detail(1L);
+
+        assertEquals("コ.", detail.getItems().get(0).getEngineerDisplayName());
+        assertEquals("SES業務委託料（基本） コ. 様", detail.getItems().get(0).getItemName());
+    }
+
+    @Test
+    void detail_返還請求書の既存明細も元明細の実績からフォールバック表示になること() {
+        Invoice returned = editableInvoice();
+        returned.setId(2L);
+        returned.setInvoiceType("RETURN");
+        returned.setOriginalInvoiceId(1L);
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setIssuedDate(LocalDate.of(2026, 7, 31));
+        when(invoiceMapper.selectById(2L)).thenReturn(returned);
+        when(invoiceMapper.selectById(1L)).thenReturn(original);
+        InvoiceItem returnItem = new InvoiceItem();
+        returnItem.setLineType("BASE");
+        returnItem.setLineNo(1);
+        returnItem.setWorkRecordId(null);
+        returnItem.setItemName("SES業務委託料（基本） - 様");
+        returnItem.setEngineerDisplayName("-");
+        returnItem.setAmount(new BigDecimal("-900000"));
+        InvoiceItem originalItem = new InvoiceItem();
+        originalItem.setLineType("BASE");
+        originalItem.setLineNo(1);
+        originalItem.setWorkRecordId(10L);
+        originalItem.setEngineerDisplayName("-");
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(returnItem), List.of(originalItem));
+        var name = new com.ses.dto.invoice.WorkRecordEngineerNameDto();
+        name.setWorkRecordId(10L);
+        name.setFullNameKana("コバヤシ ナナミ");
+        name.setFullName("小林 七海");
+        when(invoiceMapper.selectEngineerNamesByWorkRecordIds(anyList())).thenReturn(List.of(name));
+
+        var detail = invoiceService.detail(2L);
+
+        assertEquals("コ.", detail.getItems().get(0).getEngineerDisplayName());
+        assertFalse(detail.getItems().get(0).getItemName().contains("- 様"));
     }
 
     @Test

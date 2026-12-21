@@ -167,8 +167,9 @@ public class PortalBpApiController {
     @GetMapping("/orders/{id}/pdf")
     public org.springframework.http.ResponseEntity<byte[]> orderPdf(
             @PathVariable Long id, jakarta.servlet.http.HttpServletRequest request) {
-        audit("DOWNLOAD_BP_ORDER", "BP_ORDER", id, request);
         byte[] pdf = bpOrderService.portalDownloadPdf(id, bpCompanyId());
+        // 監査は業務処理の成功後にだけ書く（#859。404拒否分を実行済みのように残さない）
+        audit("DOWNLOAD_BP_ORDER", "BP_ORDER", id, request);
         return org.springframework.http.ResponseEntity.ok()
                 .cacheControl(org.springframework.http.CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION,
@@ -181,10 +182,11 @@ public class PortalBpApiController {
     @PostMapping("/orders/{id}/acknowledge")
     public ApiResult<com.ses.dto.bporder.BpOrderDto> acknowledgeOrder(
             @PathVariable Long id, jakarta.servlet.http.HttpServletRequest request) {
-        audit("ACKNOWLEDGE_BP_ORDER", "BP_ORDER", id, request);
         PortalLoginUser user = bpUser();
-        return ApiResult.success(bpOrderService.acknowledge(id, user.getBpCompanyId(),
-                user.getPortalUserId()));
+        com.ses.dto.bporder.BpOrderDto acknowledged = bpOrderService.acknowledge(id, user.getBpCompanyId(),
+                user.getPortalUserId());
+        audit("ACKNOWLEDGE_BP_ORDER", "BP_ORDER", id, request);
+        return ApiResult.success(acknowledged);
     }
 
     /** 注文請書PDFのuploadによる受領（台帳INCOMINGへ登録。受領済み版は409）。 */
@@ -195,10 +197,11 @@ public class PortalBpApiController {
         if (file == null || file.isEmpty()) {
             throw com.ses.common.exception.BusinessException.of(400, "error.portal.bp.documentRequired");
         }
-        audit("UPLOAD_BP_ORDER_ACK", "BP_ORDER", id, request);
         PortalLoginUser user = bpUser();
-        return ApiResult.success(bpOrderService.uploadAcknowledgement(id, user.getBpCompanyId(),
-                user.getPortalUserId(), file));
+        com.ses.dto.bporder.BpOrderDto acknowledged = bpOrderService.uploadAcknowledgement(id, user.getBpCompanyId(),
+                user.getPortalUserId(), file);
+        audit("UPLOAD_BP_ORDER_ACK", "BP_ORDER", id, request);
+        return ApiResult.success(acknowledged);
     }
 
     // ===== 支払状況（R3.3。参照のみ） =====

@@ -126,6 +126,43 @@ class PortalBpOrderApiControllerTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
         verify(bpOrderService, never()).uploadAcknowledgement(any(), any(), any(), any());
+        verify(auditService, never()).record(any(), any(), any(), any(), any());
+    }
+
+    // #859: 監査は業務成功後にだけ書く。404/409拒否分は記録されない。
+    @Test
+    void PDF取得が404拒否されたら監査に残らない() {
+        when(bpOrderService.portalDownloadPdf(999999L, 20L))
+                .thenThrow(BusinessException.of(404, "error.scope.notFound"));
+
+        assertThatThrownBy(() -> controller.orderPdf(999999L, request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(404);
+        verify(auditService, never()).record(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 受領確認が404拒否されたら監査に残らない() {
+        when(bpOrderService.acknowledge(999999L, 20L, 7L))
+                .thenThrow(BusinessException.of(404, "error.scope.notFound"));
+
+        assertThatThrownBy(() -> controller.acknowledgeOrder(999999L, request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(404);
+        verify(auditService, never()).record(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 注文請書uploadが409拒否されたら監査に残らない() {
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "ack.pdf", "application/pdf", new byte[]{1});
+        when(bpOrderService.uploadAcknowledgement(5L, 20L, 7L, file))
+                .thenThrow(BusinessException.of(409, "error.bpOrder.alreadyAcknowledged"));
+
+        assertThatThrownBy(() -> controller.uploadOrderAcknowledgement(5L, request, file))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(409);
+        verify(auditService, never()).record(any(), any(), any(), any(), any());
     }
 
     @Test

@@ -124,4 +124,64 @@ class ContractTemplatePdfRendererTest {
         byte[] pdf = renderer().render("<p>本文</p>", "A4", "契約書", signature);
         assertThat(textOf(pdf, 1)).contains("記名・押印").doesNotContain("電子署名により締結");
     }
+
+    @Test
+    void 用紙幅に連動して余白が縮む() {
+        assertThat(ContractTemplatePdfRenderer.marginsFor("A4")).containsExactly(50f, 55f);
+        assertThat(ContractTemplatePdfRenderer.marginsFor("B5")).containsExactly(42f, 48f);
+        assertThat(ContractTemplatePdfRenderer.marginsFor("A5")).containsExactly(36f, 42f);
+    }
+
+    @Test
+    void A5でも署名下線が折り返さず甲乙欄が揃う() throws Exception {
+        ContractTemplatePdfRenderer.Signature signature = new ContractTemplatePdfRenderer.Signature(
+                new ContractTemplatePdfRenderer.Party("株式会社顧客",
+                        "東京都千代田区丸の内一丁目一番一号丸の内ビルディング五階", null, "顧客太郎"),
+                new ContractTemplatePdfRenderer.Party("株式会社当社", "東京都新宿区2-2",
+                        "代表取締役", "当社花子"),
+                false, null);
+        byte[] pdf = renderer().render("<p>本文</p>", "A5", "契約書", signature);
+        assertThat(pagesOf(pdf)).isEqualTo(1);
+        String text = textOf(pdf, 1);
+        // 下線はセル下罫線方式のため "_" の文字列は出ない
+        assertThat(text).doesNotContain("____");
+        assertThat(text.split("記名・押印", -1)).hasSize(3);
+        assertThat(text).contains("株式会社顧客").contains("株式会社当社");
+    }
+
+    @Test
+    void 句読点と閉じ括弧が行頭に落ちない() throws Exception {
+        // A4本文幅495pt・10pt全角で1行49文字。49文字目直後に句読点を置き、
+        // 禁則が無ければ句読点が行頭に落ちる配置にする
+        String html = "<p>" + "あ".repeat(49) + "。" + "い".repeat(49) + "、"
+                + "う".repeat(48) + "（返還）" + "え".repeat(60) + "</p>";
+        byte[] pdf = renderer().render(html, "A4", "契約書", null);
+        String text = textOf(pdf, 1);
+        assertThat(text).contains("。").contains("、").contains("（返還）");
+        for (String line : text.split("\n")) {
+            String trimmed = line.trim();
+            assertThat(trimmed).doesNotStartWith("。").doesNotStartWith("、")
+                    .doesNotStartWith("）");
+        }
+    }
+
+    @Test
+    void 署名ブロックは見出しと甲乙欄が同じページに残る() throws Exception {
+        String html = "<p>" + "あ".repeat(49 * 42) + "</p>";
+        ContractTemplatePdfRenderer.Signature signature = new ContractTemplatePdfRenderer.Signature(
+                new ContractTemplatePdfRenderer.Party("株式会社顧客", "東京都港区1-1", null, "顧客太郎"),
+                new ContractTemplatePdfRenderer.Party("株式会社当社", "東京都新宿区2-2", null, "当社花子"),
+                false, null);
+        byte[] pdf = renderer().render(html, "A4", "契約書", signature);
+        int pages = pagesOf(pdf);
+        boolean headingWithParties = false;
+        for (int page = 1; page <= pages; page++) {
+            String text = textOf(pdf, page);
+            if (text.contains("署名欄")) {
+                headingWithParties = text.contains("株式会社顧客")
+                        && text.contains("株式会社当社") && text.contains("記名・押印");
+            }
+        }
+        assertThat(headingWithParties).isTrue();
+    }
 }

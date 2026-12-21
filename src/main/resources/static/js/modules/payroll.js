@@ -224,13 +224,13 @@
         if (!items || items.length === 0) {
             return '<p class="text-muted mb-0">' + esc(t('payroll.detail.noItems', '明細項目がありません（計算中または未設定）')) + '</p>';
         }
-        return '<table class="table table-sm mb-0">'
+        return '<div class="table-responsive"><table class="table table-sm mb-0">'
             + '<thead><tr><th scope="col">' + esc(t('payroll.detail.category', '区分')) + '</th><th scope="col">' + esc(t('payroll.detail.itemName', '項目名')) + '</th><th scope="col" class="text-end">' + esc(t('payroll.detail.amount', '金額')) + '</th></tr></thead>'
             + '<tbody>' + items.map(it =>
                 '<tr><td>' + esc(categoryLabel(it.category)) + '</td>'
                 + '<td>' + esc(it.name) + '</td>'
                 + '<td class="text-end">' + amountCell(it.amount) + '</td></tr>').join('')
-            + '</tbody></table>';
+            + '</tbody></table></div>';
     }
 
     function openDetail(s) {

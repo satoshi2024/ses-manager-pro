@@ -680,7 +680,7 @@ function showAgingDetail(customerId, bucket) {
         if (data.code !== 200) { SES.toast.error(data.message); return; }
         const rows = data.data || [];
         const today = asOf ? new Date(asOf) : new Date();
-        let html = '<table class="table table-sm table-dark table-bordered"><thead><tr>'
+        let html = '<div class="table-responsive"><table class="table table-sm table-dark table-bordered"><thead><tr>'
             + '<th>請求番号</th><th class="text-end">残高</th><th>期限</th><th class="text-end">経過日数</th></tr></thead><tbody>';
         rows.forEach(r => {
             let days = '';
@@ -693,7 +693,7 @@ function showAgingDetail(customerId, bucket) {
                 + `<td>${SES.escapeHtml(r.dueDate || '')}</td>`
                 + `<td class="text-end">${days}</td></tr>`;
         });
-        html += '</tbody></table>';
+        html += '</tbody></table></div>';
         if (rows.length === 0) html = '<div class="text-muted">対象の請求書がありません</div>';
         Swal.fire({ title: '請求明細', html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
     }).catch(err => SES.toast.error(err.message));
@@ -997,9 +997,15 @@ function dispatchDigitalInvoice(invoiceId) {
 let invoiceEditId = null;
 
 function invoiceTaxCategoryLabel(category) {
-    if (category === '8R') return '8%';
+    if (category === '8R') return SES.i18n.t('invoice.print.taxReduced', '8%（軽減）');
     if (category === 'EXEMPT') return SES.i18n.t('invoice.edit.taxExempt', '対象外');
     return '10%';
+}
+
+// 負額はPDF版と同じ符号位置（-¥1,234）。#871
+function invoiceEditYen(value) {
+    const amount = Math.round(Number(value || 0));
+    return (amount < 0 ? '-' : '') + '¥' + Math.abs(amount).toLocaleString('en-US');
 }
 
 function renderInvoiceEdit(data) {
@@ -1011,28 +1017,51 @@ function renderInvoiceEdit(data) {
     (data.items || []).forEach(item => {
         const tr = document.createElement('tr');
         const manual = !item.workRecordId && ['EXPENSE', 'ADJUST'].includes(item.lineType);
+        // #863: 要員名・期間・実績・精算幅は専用列から1回だけ描く（旧データの埋込みと重複させない）。
+        const display = (item.engineerDisplayName || '').trim();
+        let itemTitle = item.itemName || item.description || '';
+        if (display) {
+            for (const suffix of [` ${display} 様`, `　${display} 様`, ` ${display}`, `　${display}`]) {
+                if (itemTitle.endsWith(suffix)) { itemTitle = itemTitle.slice(0, -suffix.length).trim(); break; }
+            }
+            itemTitle += ' ' + display + ' ' + SES.i18n.t('invoice.print.honorific', '様');
+        }
+        const detail = item.detailText || '';
+        const meta = [];
+        if ((item.workPeriodFrom || item.workPeriodTo) && !/(^| \/ )期間 \d{4}\/\d{1,2}\/\d{1,2}〜/.test(detail)) {
+            meta.push(`${item.workPeriodFrom || ''}〜${item.workPeriodTo || ''}`);
+        }
+        const range = (item.settlementMin != null || item.settlementMax != null)
+            ? `${SES.i18n.t('invoice.print.settlementRange', '精算幅')} ${Number(item.settlementMin || 0)}h〜${Number(item.settlementMax || 0)}h` : null;
+        if (item.actualHours != null && !/(^| \/ )実績 \d+(\.\d+)?h(（| − 上限 |$)|^下限 \d+(\.\d+)?h − 実績 \d+(\.\d+)?h$/.test(detail)) {
+            meta.push(`${SES.i18n.t('invoice.print.actual', '実績')} ${Number(item.actualHours).toFixed(2)}h`
+                + (range && !/（精算幅 \d+(\.\d+)?h〜\d+(\.\d+)?h）/.test(detail) ? `（${range}）` : ''));
+        } else if (range && !/（精算幅 \d+(\.\d+)?h〜\d+(\.\d+)?h）/.test(detail)) {
+            meta.push(range);
+        }
         tr.innerHTML = `
-            <td>${SES.escapeHtml(item.itemName || item.description || '')}
-                ${item.detailText ? `<div class="small text-muted">${SES.escapeHtml(item.detailText)}</div>` : ''}</td>
+            <td>${SES.escapeHtml(itemTitle)}
+                ${detail ? `<div class="small text-muted">${SES.escapeHtml(detail)}</div>` : ''}
+                ${meta.length ? `<div class="small text-muted">${SES.escapeHtml(meta.join(' / '))}</div>` : ''}</td>
             <td class="text-end">${item.quantity != null ? SES.escapeHtml(String(item.quantity)) : ''}</td>
             <td>${SES.escapeHtml(item.unit || '')}</td>
-            <td class="text-end">${item.unitPrice != null ? '￥' + Number(item.unitPrice).toLocaleString() : ''}</td>
+            <td class="text-end">${item.unitPrice != null ? invoiceEditYen(item.unitPrice) : ''}</td>
             <td>${SES.escapeHtml(invoiceTaxCategoryLabel(item.taxCategory))}</td>
-            <td class="text-end">￥${Number(item.amount || 0).toLocaleString()}</td>
+            <td class="text-end">${invoiceEditYen(item.amount)}</td>
             <td class="text-end">${manual ? `<button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteInvoiceItem(${item.id})">${SES.escapeHtml(SES.i18n.t('common.delete', '削除'))}</button>` : ''}</td>`;
         tbody.appendChild(tr);
     });
     const totals = [];
     if (data.taxable10 != null && Number(data.taxable10) !== 0) {
-        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', '{0}%対象 小計').replace('{0}', '10')}: ￥${Number(data.taxable10).toLocaleString()} / ${SES.i18n.t('invoice.print.taxWithRate', '消費税({0}%)').replace('{0}', '10')}: ￥${Number(data.tax10 || 0).toLocaleString()}`);
+        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', '{0}%対象 小計').replace('{0}', '10')}: ${invoiceEditYen(data.taxable10)} / ${SES.i18n.t('invoice.print.taxWithRate', '消費税({0}%)').replace('{0}', '10')}: ${invoiceEditYen(data.tax10)}`);
     }
     if (data.taxable8 != null && Number(data.taxable8) !== 0) {
-        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', '{0}%対象 小計').replace('{0}', '8')}: ￥${Number(data.taxable8).toLocaleString()} / ${SES.i18n.t('invoice.print.taxWithRate', '消費税({0}%)').replace('{0}', '8')}: ￥${Number(data.tax8 || 0).toLocaleString()}`);
+        totals.push(`${SES.i18n.t('invoice.print.taxableSubtotal', '{0}%対象 小計').replace('{0}', '8')}: ${invoiceEditYen(data.taxable8)} / ${SES.i18n.t('invoice.print.taxWithRate', '消費税({0}%)').replace('{0}', '8')}: ${invoiceEditYen(data.tax8)}`);
     }
     if (data.exemptAmount != null && Number(data.exemptAmount) !== 0) {
-        totals.push(`${SES.i18n.t('invoice.edit.taxExempt', '対象外')}: ￥${Number(data.exemptAmount).toLocaleString()}`);
+        totals.push(`${SES.i18n.t('invoice.edit.taxExempt', '対象外')}: ${invoiceEditYen(data.exemptAmount)}`);
     }
-    totals.push(`${SES.i18n.t('invoice.table.total', '合計')}: ￥${Number(data.total || 0).toLocaleString()}`);
+    totals.push(`${SES.i18n.t('invoice.table.total', '合計')}: ${invoiceEditYen(data.total)}`);
     document.getElementById('invoiceEditTotals').innerHTML =
         totals.map(line => `<div>${SES.escapeHtml(line)}</div>`).join('');
 }

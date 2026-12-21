@@ -1,0 +1,152 @@
+package com.ses.web;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * #871: 請求書印刷画面（invoice/print.html）の印刷CSS・金額枠・書式契約。
+ * ブラウザ実機／モバイル幅の目視確認は別途必要で、ここではCSS契約と
+ * Node実行による描画HTML（負額・日付・thead）を検証する。
+ */
+class InvoicePrintUiContractTest {
+
+    private static String printHtml() throws IOException {
+        return Files.readString(Path.of("src/main/resources/templates/invoice/print.html"),
+                StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void 印刷CSSはA4余白と改ページ制御を持つこと() throws IOException {
+        String html = printHtml();
+        assertTrue(html.contains("@page { size: A4; margin: 12mm; }"), html);
+        assertTrue(html.contains("@media print"), html);
+        // 印刷時は画面用余白を解除してブラウザ余白と二重にしない。
+        assertTrue(html.contains("body { padding: 0; }"), html);
+        assertTrue(html.contains(".invoice-box { max-width: none; padding: 0;"), html);
+        assertTrue(html.contains("thead { display: table-header-group; }"), html);
+        assertTrue(html.contains("tr { break-inside: avoid; }"), html);
+        assertTrue(html.contains(".keep-together { break-inside: avoid; }"), html);
+        // 金額枠はflex（float禁止）でモバイル幅でもはみ出さない。
+        assertTrue(html.contains(".amount-box { display: flex;"), html);
+        assertFalse(html.contains("float: right"), html);
+        assertTrue(html.contains("name=\"viewport\""), html);
+        assertTrue(html.contains(".table-scroll { overflow-x: auto; }"), html);
+        // 明細ヘッダは折り返さず、列幅はcolgroupで固定する。
+        assertTrue(html.contains("thead th {"), html);
+        assertTrue(html.contains("white-space: nowrap;"), html);
+        assertTrue(html.contains("<colgroup>"), html);
+    }
+
+    @Test
+    void 軽減税率ラベルが4言語に存在すること() throws IOException {
+        for (String file : new String[]{"messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties"}) {
+            String props = Files.readString(Path.of("src/main/resources").resolve(file),
+                    StandardCharsets.UTF_8);
+            assertTrue(props.contains("invoice.print.taxReduced="), file);
+            assertTrue(props.contains("invoice.print.actual="), file);
+            assertTrue(props.contains("invoice.print.settlementRange="), file);
+        }
+        String ja = Files.readString(Path.of("src/main/resources/messages.properties"),
+                StandardCharsets.UTF_8);
+        assertTrue(ja.contains("invoice.print.taxReduced=8%（軽減）"), ja);
+    }
+
+    @Test
+    void 描画HTMLは負額と日付がPDF版書式でtheadを持つこと() throws Exception {
+        boolean nodeAvail = false;
+        try {
+            Process check = new ProcessBuilder("node", "-v").start();
+            nodeAvail = check.waitFor(5, TimeUnit.SECONDS) && check.exitValue() == 0;
+        } catch (Exception ignored) {
+        }
+        if ("true".equals(System.getenv("CI"))) {
+            assertTrue(nodeAvail, "CI環境では Node.js が必須です");
+        } else {
+            assumeTrue(nodeAvail, "Node.js が利用できないため skip します");
+        }
+
+        String html = printHtml();
+        int scriptStart = html.lastIndexOf("<script th:inline=\"javascript\">");
+        int codeStart = html.indexOf('\n', scriptStart) + 1;
+        int codeEnd = html.indexOf("</script>", codeStart);
+        String code = html.substring(codeStart, codeEnd);
+
+        String harness = """
+                global.window = {
+                    INVOICE_PRINT_LOCALE: 'ja',
+                    INVOICE_PRINT_MESSAGES: {
+                        documentTitle: '請求書', invoiceNumber: '請求書番号', issueDate: '発行日',
+                        billingMonth: '請求月', dueDate: 'お支払期限', customerLine: '{0} 御中',
+                        registrationNumber: '登録番号', description: '摘要', amount: '金額',
+                        taxableSubtotal: '{0}%対象 小計', taxWithRate: '消費税({0}%)', total: '合計',
+                        bankInfo: '振込先', loadFailed: '失敗', returnDocumentTitle: '返還請求書',
+                        subject: '件名', totalAmount: 'ご請求金額（税込）', returnTotalAmount: '返還金額（税込）',
+                        itemName: '品目・内容', quantity: '数量', unit: '単位', unitPrice: '単価',
+                        taxCategory: '税区分', taxExempt: '対象外', exemptAmount: '対象外', remarks: '備考',
+                        tel: 'TEL', staff: '担当', honorific: '様', originalInvoiceNo: '元請求書番号',
+                        originalTransactionDate: '元取引年月日', actual: '実績', settlementRange: '精算幅',
+                        taxReduced: '8%（軽減）'
+                    }
+                };
+                global.__el = {};
+                global.document = {
+                    addEventListener: () => {},
+                    getElementById: () => global.__el
+                };
+                """ + code + """
+                renderInvoice({
+                    invoiceType: 'RETURN', invoiceNo: 'INV-202612-0001', issuedDate: '2026-12-21',
+                    billingMonth: '2026-12', dueDate: null, subject: '2026年11月分 業務委託料（返還）',
+                    originalInvoiceNo: 'INV-202611-0004', originalTransactionDate: '2026-11-30',
+                    taxRatePercent: '10', taxable10: -1612886, tax10: -161289,
+                    subtotal: -1612886, tax: -161289, total: -1774175,
+                    customer: { companyName: '株式会社顧客', address: '東京都' },
+                    issuer: { legalName: '株式会社自社' }, companyName: '株式会社自社',
+                    companyRegistrationNumber: 'T1234567890123', companyBankInfo: '',
+                    items: [{
+                        lineType: 'BASE', itemName: 'SES業務委託料（基本）', detailText: '案件: 基幹刷新',
+                        engineerDisplayName: 'コ.', workPeriodFrom: '2026-11-01', workPeriodTo: '2026-11-30',
+                        actualHours: 190.25, settlementMin: 140, settlementMax: 180,
+                        quantity: 1, unit: '式', unitPrice: -900000, amount: -900000, taxCategory: '8R'
+                    }]
+                });
+                console.log(global.__el.innerHTML);
+                """;
+
+        Path tmp = Files.createTempFile("invoice-print-test", ".js");
+        try {
+            Files.writeString(tmp, harness, StandardCharsets.UTF_8);
+            Process process = new ProcessBuilder("node", tmp.toString())
+                    .redirectErrorStream(true).start();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS), output);
+            assertTrue(process.exitValue() == 0, output);
+            // 負額はPDF版と同じ -¥…-（￥-… ではない）
+            assertTrue(output.contains("-¥1,774,175-"), output);
+            assertFalse(output.contains("￥-"), output);
+            assertTrue(output.contains("-¥900,000"), output);
+            // 日付は年月日表記（ISOをそのまま出さない）
+            assertTrue(output.contains("2026年12月21日"), output);
+            assertTrue(output.contains("2026年11月30日"), output);
+            assertFalse(output.contains("2026-12-21"), output);
+            // thead/tbody と軽減税率・金額枠flexクラス
+            assertTrue(output.contains("<thead>"), output);
+            assertTrue(output.contains("<tbody>"), output);
+            assertTrue(output.contains("8%（軽減）"), output);
+            assertTrue(output.contains("amount-box"), output);
+            assertFalse(output.contains("float:"), output);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+}

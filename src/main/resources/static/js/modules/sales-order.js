@@ -378,6 +378,7 @@ function openSalesOrderDetail(id) {
                 <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.settlementMethod', '精算方式')}:</strong> ${SES.escapeHtml(d.settlementMethod || '-')}</div>
             </div>
             <h6>${SES.i18n.t('salesOrder.modal.lines', '注文明細')}</h6>
+            <div class="table-responsive">
             <table class="table table-sm table-bordered">
                 <thead><tr><th>#</th><th>${SES.i18n.t('salesOrder.modal.line.engineer', '要員')}</th><th>${SES.i18n.t('salesOrder.modal.line.project', '案件')}</th><th>${SES.i18n.t('salesOrder.modal.line.workDescription', '作業内容')}</th><th>${SES.i18n.t('salesOrder.table.period', '期間')}</th><th>${SES.i18n.t('salesOrder.modal.line.unitPrice', '単価')}</th><th>${SES.i18n.t('salesOrder.modal.line.settlement', '精算条件')}</th><th>${SES.i18n.t('salesOrder.table.amount', '金額')}</th><th>${SES.i18n.t('contract.contractNo', '契約')}</th></tr></thead>
                 <tbody>`;
@@ -395,7 +396,7 @@ function openSalesOrderDetail(id) {
                 <td class="text-end">${l.amount ? Number(l.amount).toLocaleString() : '-'}</td>
                 <td>${l.contractNo ? `<a href="/contract/list?openId=${l.contractId}">${SES.escapeHtml(l.contractNo)}</a>` : '-'}</td></tr>`;
         });
-        html += `</tbody></table>`;
+        html += `</tbody></table></div>`;
         if (d.diffs && d.diffs.length > 0) {
             html += `<div class="alert alert-warning"><h6>${SES.i18n.t('salesOrder.detail.diffTitle', '見積/契約との条件差分')}</h6><ul>`;
             d.diffs.forEach(diff => {

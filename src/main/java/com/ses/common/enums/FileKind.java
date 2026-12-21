@@ -4,7 +4,6 @@ import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -15,8 +14,8 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
+import java.util.zip.CRC32;
+import java.util.zip.Inflater;
 
 /**
  * アップロード可能なファイル種別。
@@ -290,47 +289,32 @@ public enum FileKind {
         }
     }
 
+    /**
+     * OOXML（docx/xlsx）か。中央ディレクトリを正として読む（#862）。
+     *
+     * <p>POI の SXSSFWorkbook（スキルシートExcel出力）や XWPFDocument は、エントリの
+     * サイズ・CRC をローカルヘッダに書かず data descriptor（ZIP64 形式では24バイト）に
+     * 後置する。この形は {@code ZipInputStream} が「invalid entry size」で拒否してしまう
+     * ため、ストリーミング読みは使わず、中央ディレクトリの宣言（圧縮後/展開後サイズ・CRC・
+     * ローカルヘッダ位置）で各エントリを切り出して展開し、宣言と実体が一致するものだけを通す。
+     * 生成側を通常ZIPへ変える案では、他ツール（POI系）が作った正常な xlsx/docx の取込が
+     * 依然として失敗するため、検証側で受ける。
+     *
+     * <p>偽装・zip bomb 対策は従来以上に保つ: エントリ数上限、展開後合計上限（宣言時点で判定）、
+     * 必須エントリと Content_Types の種別一致、実行可能エントリ・外部リンクの拒否に加え、
+     * 重複エントリ名、暗号化、未対応圧縮方式、中央ディレクトリとローカルヘッダの名前不一致、
+     * CRC/サイズ不一致、エントリ同士の重なり、末尾の付加データをすべて拒否する。
+     */
     private static boolean isOoxml(String extension, byte[] data) {
-        if (!startsWith(data, new byte[]{0x50, 0x4B, 0x03, 0x04}) || !hasCleanZipEnd(data)) {
+        if (!startsWith(data, new byte[]{0x50, 0x4B, 0x03, 0x04})) {
             return false;
         }
-        Set<String> entries = new HashSet<>();
-        String contentTypes = null;
-        long total = 0;
-        int count = 0;
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
-            ZipEntry entry;
-            byte[] buffer = new byte[8192];
-            while ((entry = zip.getNextEntry()) != null) {
-                String name = entry.getName();
-                if (++count > 1000 || name == null || name.startsWith("/") || name.contains("\\")
-                        || name.contains("../") || name.contains("/../") || isExecutableArchiveEntry(name)) {
-                    return false;
-                }
-                entries.add(name);
-                ByteArrayOutputStream captured = "[Content_Types].xml".equals(name)
-                        ? new ByteArrayOutputStream() : null;
-                int read;
-                while ((read = zip.read(buffer)) != -1) {
-                    total += read;
-                    if (total > 40L * 1024 * 1024) {
-                        return false;
-                    }
-                    if (captured != null) {
-                        if (captured.size() + read > 1024 * 1024) {
-                            return false;
-                        }
-                        captured.write(buffer, 0, read);
-                    }
-                }
-                if (captured != null) {
-                    contentTypes = captured.toString(StandardCharsets.UTF_8);
-                }
-                zip.closeEntry();
-            }
-        } catch (IOException | RuntimeException e) {
+        OoxmlEntries parsed = readOoxmlEntries(data);
+        if (parsed == null) {
             return false;
         }
+        Set<String> entries = parsed.names();
+        String contentTypes = parsed.contentTypes();
         if (!entries.contains("[Content_Types].xml") || !entries.contains("_rels/.rels")
                 || contentTypes == null) {
             return false;
@@ -349,6 +333,305 @@ public enum FileKind {
         return "docx".equals(extension)
                 ? hasWord && contentTypes.contains("wordprocessingml.document.main+xml")
                 : hasExcel && contentTypes.contains("spreadsheetml.sheet.main+xml");
+    }
+
+    /** 中央ディレクトリから読めたエントリ名集合と [Content_Types].xml の本文。 */
+    private record OoxmlEntries(Set<String> names, String contentTypes) {
+    }
+
+    private static final int OOXML_MAX_ENTRIES = 1000;
+    private static final long OOXML_MAX_TOTAL_UNCOMPRESSED = 40L * 1024 * 1024;
+    private static final long OOXML_MAX_CONTENT_TYPES = 1024L * 1024;
+
+    /**
+     * 中央ディレクトリを辿って全エントリを展開検証する。不正・上限超過・宣言と実体の
+     * 不一致があれば {@code null}（＝許可しない）。
+     */
+    private static OoxmlEntries readOoxmlEntries(byte[] data) {
+        // 終端レコード（EOCD）を探す。コメントが末尾までちょうど届くものだけを終端とみなす
+        // （末尾に付加データのある polyglot を通さない）。
+        int eocd = -1;
+        int first = Math.max(0, data.length - 65557);
+        for (int i = data.length - 22; i >= first; i--) {
+            if (isSignature(data, i, 0x05, 0x06)
+                    && i + 22 + u16(data, i + 20) == data.length) {
+                eocd = i;
+                break;
+            }
+        }
+        if (eocd < 0 || u16(data, eocd + 4) != 0 || u16(data, eocd + 6) != 0) {
+            return null; // 終端が無い、または複数ディスク
+        }
+        long entryCount = u16(data, eocd + 10);
+        long centralSize = u32(data, eocd + 12);
+        long centralOffset = u32(data, eocd + 16);
+        long centralEnd = eocd;
+        if (entryCount == 0xFFFF || centralSize == 0xFFFFFFFFL || centralOffset == 0xFFFFFFFFL
+                || u16(data, eocd + 8) == 0xFFFF) {
+            // ZIP64: EOCD の直前に locator、その指す先に ZIP64 EOCD がある形だけを受ける
+            int locator = eocd - 20;
+            if (locator < 0 || !isSignature(data, locator, 0x06, 0x07)
+                    || u32(data, locator + 4) != 0 || u32(data, locator + 16) != 1) {
+                return null;
+            }
+            long zip64Eocd = u64(data, locator + 8);
+            if (zip64Eocd < 0 || zip64Eocd + 56 > locator
+                    || !isSignature(data, (int) zip64Eocd, 0x06, 0x06)
+                    || u32(data, (int) zip64Eocd + 16) != 0 || u32(data, (int) zip64Eocd + 20) != 0) {
+                return null;
+            }
+            long recordSize = u64(data, (int) zip64Eocd + 4);
+            if (recordSize < 44 || zip64Eocd + 12 + recordSize != locator) {
+                return null;
+            }
+            if (u64(data, (int) zip64Eocd + 24) != u64(data, (int) zip64Eocd + 32)) {
+                return null; // このディスクの件数と総件数が違う（複数ディスク）
+            }
+            entryCount = u64(data, (int) zip64Eocd + 32);
+            centralSize = u64(data, (int) zip64Eocd + 40);
+            centralOffset = u64(data, (int) zip64Eocd + 48);
+            centralEnd = zip64Eocd;
+        } else if (u16(data, eocd + 8) != entryCount) {
+            return null;
+        }
+        if (entryCount <= 0 || entryCount > OOXML_MAX_ENTRIES
+                || centralOffset < 0 || centralSize < 0
+                || centralOffset > centralEnd || centralSize > centralEnd
+                || centralOffset + centralSize != centralEnd) {
+            return null;
+        }
+
+        Set<String> names = new HashSet<>();
+        String contentTypes = null;
+        long totalUncompressed = 0;
+        List<long[]> ranges = new java.util.ArrayList<>();
+        long pos = centralOffset;
+        for (long index = 0; index < entryCount; index++) {
+            if (pos + 46 > centralEnd || !isSignature(data, (int) pos, 0x01, 0x02)) {
+                return null;
+            }
+            int header = (int) pos;
+            int flags = u16(data, header + 8);
+            int method = u16(data, header + 10);
+            long crc = u32(data, header + 16);
+            long compressedSize = u32(data, header + 20);
+            long uncompressedSize = u32(data, header + 24);
+            int nameLength = u16(data, header + 28);
+            int extraLength = u16(data, header + 30);
+            int commentLength = u16(data, header + 32);
+            long diskStart = u16(data, header + 34);
+            long localOffset = u32(data, header + 42);
+            long next = pos + 46L + nameLength + extraLength + commentLength;
+            if (next > centralEnd) {
+                return null;
+            }
+            // ZIP64 拡張（0x0001）: 飽和した項目だけが 展開後→圧縮後→位置→ディスク の順で並ぶ
+            int extra = header + 46 + nameLength;
+            int extraEnd = extra + extraLength;
+            while (extra + 4 <= extraEnd) {
+                int tag = u16(data, extra);
+                int size = u16(data, extra + 2);
+                if (extra + 4 + size > extraEnd) {
+                    return null;
+                }
+                if (tag == 0x0001) {
+                    int p = extra + 4;
+                    int limit = p + size;
+                    if (uncompressedSize == 0xFFFFFFFFL) {
+                        if (p + 8 > limit) {
+                            return null;
+                        }
+                        uncompressedSize = u64(data, p);
+                        p += 8;
+                    }
+                    if (compressedSize == 0xFFFFFFFFL) {
+                        if (p + 8 > limit) {
+                            return null;
+                        }
+                        compressedSize = u64(data, p);
+                        p += 8;
+                    }
+                    if (localOffset == 0xFFFFFFFFL) {
+                        if (p + 8 > limit) {
+                            return null;
+                        }
+                        localOffset = u64(data, p);
+                        p += 8;
+                    }
+                    if (diskStart == 0xFFFF) {
+                        if (p + 4 > limit) {
+                            return null;
+                        }
+                        diskStart = u32(data, p);
+                    }
+                }
+                extra += 4 + size;
+            }
+            String name = new String(data, header + 46, nameLength, StandardCharsets.UTF_8);
+            if ((flags & 0x0001) != 0 || (method != 0 && method != 8) || diskStart != 0
+                    || name.isEmpty() || name.startsWith("/") || name.contains("\\")
+                    || name.contains("../") || name.contains("/../")
+                    || isExecutableArchiveEntry(name) || !names.add(name)
+                    || uncompressedSize < 0 || compressedSize < 0
+                    || compressedSize > data.length
+                    || uncompressedSize > OOXML_MAX_TOTAL_UNCOMPRESSED
+                    || ("[Content_Types].xml".equals(name)
+                            && uncompressedSize > OOXML_MAX_CONTENT_TYPES)) {
+                return null;
+            }
+            totalUncompressed += uncompressedSize;
+            if (totalUncompressed > OOXML_MAX_TOTAL_UNCOMPRESSED) {
+                return null; // zip bomb: 展開する前に宣言合計で止める
+            }
+            // ローカルヘッダが中央ディレクトリの宣言と一致し、実体が中央ディレクトリより前に収まること
+            if (localOffset < 0 || localOffset > centralOffset || localOffset + 30 > centralOffset
+                    || !isSignature(data, (int) localOffset, 0x03, 0x04)) {
+                return null;
+            }
+            int local = (int) localOffset;
+            int localFlags = u16(data, local + 6);
+            int localMethod = u16(data, local + 8);
+            int localNameLength = u16(data, local + 26);
+            int localExtraLength = u16(data, local + 28);
+            long dataStart = localOffset + 30L + localNameLength + localExtraLength;
+            long dataEnd = dataStart + compressedSize;
+            if ((localFlags & 0x0001) != 0 || localMethod != method
+                    || localNameLength != nameLength
+                    || dataStart > centralOffset || dataEnd > centralOffset
+                    || !Arrays.equals(data, header + 46, header + 46 + nameLength,
+                            data, local + 30, local + 30 + localNameLength)) {
+                return null;
+            }
+            ranges.add(new long[]{localOffset, dataEnd});
+            if ("[Content_Types].xml".equals(name)) {
+                byte[] inflated = inflateEntry(data, (int) dataStart, (int) compressedSize,
+                        method, uncompressedSize, crc);
+                if (inflated == null) {
+                    return null;
+                }
+                contentTypes = new String(inflated, StandardCharsets.UTF_8);
+            } else if (!entryContentMatches(data, (int) dataStart, (int) compressedSize,
+                    method, uncompressedSize, crc)) {
+                return null;
+            }
+            pos = next;
+        }
+        if (pos != centralEnd) {
+            return null;
+        }
+        // エントリ実体同士・先頭の重なり（差し替え・polyglot）を拒否する
+        ranges.sort(java.util.Comparator.comparingLong(range -> range[0]));
+        if (ranges.get(0)[0] != 0) {
+            return null;
+        }
+        for (int i = 1; i < ranges.size(); i++) {
+            if (ranges.get(i)[0] < ranges.get(i - 1)[1]) {
+                return null;
+            }
+        }
+        return new OoxmlEntries(names, contentTypes);
+    }
+
+    /** [Content_Types].xml の本文を取り出す。宣言サイズ・CRC と一致しなければ {@code null}。 */
+    private static byte[] inflateEntry(byte[] data, int offset, int compressedSize, int method,
+                                       long uncompressedSize, long crc) {
+        if (method == 0) {
+            if (compressedSize != uncompressedSize) {
+                return null;
+            }
+            byte[] body = Arrays.copyOfRange(data, offset, offset + compressedSize);
+            return crcMatches(body, crc) ? body : null;
+        }
+        Inflater inflater = new Inflater(true);
+        try {
+            inflater.setInput(data, offset, compressedSize);
+            byte[] body = new byte[(int) uncompressedSize];
+            int produced = 0;
+            while (!inflater.finished()) {
+                if (produced == body.length) {
+                    // 宣言より多く展開される、または終端に届かない
+                    byte[] probe = new byte[1];
+                    if (inflater.inflate(probe) != 0 || !inflater.finished()) {
+                        return null;
+                    }
+                    break;
+                }
+                int read = inflater.inflate(body, produced, body.length - produced);
+                if (read == 0) {
+                    return null; // 入力不足・辞書要求など、最後まで展開できない
+                }
+                produced += read;
+            }
+            if (produced != body.length || !crcMatches(body, crc)) {
+                return null;
+            }
+            return body;
+        } catch (java.util.zip.DataFormatException e) {
+            return null;
+        } finally {
+            inflater.end();
+        }
+    }
+
+    /** 本文を保持せず、展開後サイズと CRC が宣言と一致することだけを確かめる。 */
+    private static boolean entryContentMatches(byte[] data, int offset, int compressedSize,
+                                               int method, long uncompressedSize, long crc) {
+        CRC32 actual = new CRC32();
+        if (method == 0) {
+            if (compressedSize != uncompressedSize) {
+                return false;
+            }
+            actual.update(data, offset, compressedSize);
+            return actual.getValue() == crc;
+        }
+        Inflater inflater = new Inflater(true);
+        try {
+            inflater.setInput(data, offset, compressedSize);
+            byte[] buffer = new byte[8192];
+            long produced = 0;
+            while (!inflater.finished()) {
+                int read = inflater.inflate(buffer);
+                if (read == 0) {
+                    return false;
+                }
+                produced += read;
+                if (produced > uncompressedSize) {
+                    return false;
+                }
+                actual.update(buffer, 0, read);
+            }
+            return produced == uncompressedSize && actual.getValue() == crc;
+        } catch (java.util.zip.DataFormatException e) {
+            return false;
+        } finally {
+            inflater.end();
+        }
+    }
+
+    private static boolean crcMatches(byte[] body, long crc) {
+        CRC32 actual = new CRC32();
+        actual.update(body);
+        return actual.getValue() == crc;
+    }
+
+    /** ZIP の署名 {@code PK} + 2 バイト（little endian の種別）が位置にあるか。 */
+    private static boolean isSignature(byte[] data, int offset, int third, int fourth) {
+        return offset >= 0 && offset + 4 <= data.length
+                && data[offset] == 0x50 && data[offset + 1] == 0x4B
+                && (data[offset + 2] & 0xFF) == third && (data[offset + 3] & 0xFF) == fourth;
+    }
+
+    private static int u16(byte[] data, int offset) {
+        return (data[offset] & 0xFF) | ((data[offset + 1] & 0xFF) << 8);
+    }
+
+    private static long u32(byte[] data, int offset) {
+        return (data[offset] & 0xFFL) | ((data[offset + 1] & 0xFFL) << 8)
+                | ((data[offset + 2] & 0xFFL) << 16) | ((data[offset + 3] & 0xFFL) << 24);
+    }
+
+    private static long u64(byte[] data, int offset) {
+        return u32(data, offset) | (u32(data, offset + 4) << 32);
     }
 
     /**
@@ -502,18 +785,6 @@ public enum FileKind {
         return lower.endsWith(".exe") || lower.endsWith(".dll") || lower.endsWith(".js")
                 || lower.endsWith(".vbs") || lower.endsWith("vbaproject.bin")
                 || lower.contains("/embeddings/") || lower.contains("/oleobjects/");
-    }
-
-    private static boolean hasCleanZipEnd(byte[] data) {
-        int first = Math.max(0, data.length - 65557);
-        for (int i = data.length - 22; i >= first; i--) {
-            if ((data[i] & 0xFF) == 0x50 && (data[i + 1] & 0xFF) == 0x4B
-                    && (data[i + 2] & 0xFF) == 0x05 && (data[i + 3] & 0xFF) == 0x06) {
-                int commentLength = (data[i + 20] & 0xFF) | ((data[i + 21] & 0xFF) << 8);
-                return i + 22 + commentLength == data.length;
-            }
-        }
-        return false;
     }
 
     private static boolean startsWith(byte[] data, byte[] signature) {

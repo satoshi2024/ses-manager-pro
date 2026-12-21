@@ -1272,6 +1272,144 @@ class ContractServiceImplTest {
         assertNull(draft.getEndDate());
     }
 
+    // #865: 注文書の精算単位（settlement_unit_minutes）を契約ドラフトへ引き継ぐ（見積経路と揃える）
+    @Test
+    void createDraftFromSalesOrderLine_精算単位を引き継ぐ() {
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(703L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        line.setUnitPrice(new BigDecimal("650000"));
+        line.setLineNo(1);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(73L);
+        order.setOrderNo("O-73");
+        order.setCustomerId(4L);
+        order.setSettlementUnitMinutes(15);
+        Project project = new Project();
+        project.setCustomerId(4L);
+        when(projectMapper.selectById(9L)).thenReturn(project);
+        when(engineerSalesService.findPrimarySalesUserId(2L)).thenReturn(null);
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn(null);
+        when(contractMapper.insert(any(Contract.class))).thenReturn(1);
+
+        Contract draft = contractService.createDraftFromSalesOrderLine(line, order);
+
+        assertEquals(15, draft.getSettlementUnitMinutes());
+    }
+
+    // #865 同型: 見積由来ドラフトの再利用（準備中）でも精算単位は注文を正として同期する
+    @Test
+    void createDraftFromSalesOrderLine_再利用時は精算単位を注文へ同期する() {
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(704L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        line.setUnitPrice(new BigDecimal("650000"));
+        line.setLineNo(1);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(74L);
+        order.setOrderNo("O-74");
+        order.setCustomerId(4L);
+        order.setQuotationId(40L);
+        order.setSettlementUnitMinutes(15);
+        Contract candidate = new Contract();
+        candidate.setId(910L);
+        candidate.setContractNo("C-202701-0001");
+        candidate.setEngineerId(2L);
+        candidate.setProjectId(9L);
+        candidate.setCustomerId(4L);
+        candidate.setQuotationId(40L);
+        candidate.setStatus("準備中");
+        candidate.setSellingPrice(new BigDecimal("650000"));
+        candidate.setSettlementUnitMinutes(30);
+        candidate.setVersion(0);
+        when(contractMapper.selectUnlinkedByQuotationForUpdateForTenant(40L, "tenant-a"))
+                .thenReturn(java.util.List.of(candidate));
+        when(contractMapper.updateByIdForTenant(any(Contract.class), eq("tenant-a"), eq(0)))
+                .thenReturn(1);
+
+        Contract result = contractService.createDraftFromSalesOrderLine(line, order);
+
+        assertEquals(910L, result.getId());
+        assertEquals(15, result.getSettlementUnitMinutes());
+        assertEquals(704L, result.getOrderLineId());
+    }
+
+    // #865 同型: 稼動中契約は精算単位が注文と違うだけでも書き換えずに結び付けを拒否する
+    @Test
+    void createDraftFromSalesOrderLine_稼動中で精算単位が違えば拒否する() {
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(705L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        line.setUnitPrice(new BigDecimal("650000"));
+        line.setLineNo(1);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(75L);
+        order.setOrderNo("O-75");
+        order.setCustomerId(4L);
+        order.setQuotationId(41L);
+        order.setSettlementUnitMinutes(15);
+        Contract candidate = new Contract();
+        candidate.setId(911L);
+        candidate.setContractNo("C-202701-0002");
+        candidate.setEngineerId(2L);
+        candidate.setProjectId(9L);
+        candidate.setCustomerId(4L);
+        candidate.setQuotationId(41L);
+        candidate.setStatus("稼動中");
+        candidate.setSellingPrice(new BigDecimal("650000"));
+        candidate.setSettlementUnitMinutes(30);
+        candidate.setVersion(0);
+        when(contractMapper.selectUnlinkedByQuotationForUpdateForTenant(41L, "tenant-a"))
+                .thenReturn(java.util.List.of(candidate));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.createDraftFromSalesOrderLine(line, order));
+        assertEquals(409, ex.getCode());
+        assertEquals(30, candidate.getSettlementUnitMinutes());
+        assertNull(candidate.getOrderLineId());
+    }
+
+    // 低1: 稼動中契約の精算単位NULL（未設定）は拒否せず、注文の単位を引き継いで結び付ける
+    @Test
+    void createDraftFromSalesOrderLine_稼動中で精算単位NULLなら引き継いで結び付ける() {
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(706L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        line.setUnitPrice(new BigDecimal("650000"));
+        line.setLineNo(1);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(76L);
+        order.setOrderNo("O-76");
+        order.setCustomerId(4L);
+        order.setQuotationId(42L);
+        order.setSettlementUnitMinutes(15);
+        Contract candidate = new Contract();
+        candidate.setId(912L);
+        candidate.setContractNo("C-202701-0003");
+        candidate.setEngineerId(2L);
+        candidate.setProjectId(9L);
+        candidate.setCustomerId(4L);
+        candidate.setQuotationId(42L);
+        candidate.setStatus("稼動中");
+        candidate.setSellingPrice(new BigDecimal("650000"));
+        candidate.setSettlementUnitMinutes(null);
+        candidate.setVersion(0);
+        when(contractMapper.selectUnlinkedByQuotationForUpdateForTenant(42L, "tenant-a"))
+                .thenReturn(java.util.List.of(candidate));
+        when(contractMapper.updateByIdForTenant(any(Contract.class), eq("tenant-a"), eq(0)))
+                .thenReturn(1);
+
+        Contract result = contractService.createDraftFromSalesOrderLine(line, order);
+
+        assertEquals(912L, result.getId());
+        assertEquals(15, result.getSettlementUnitMinutes());
+        assertEquals(706L, result.getOrderLineId());
+    }
+
     // ===== 見積からのドラフト生成（quotation-management / P4） =====
 
     private com.ses.entity.Quotation quotation(Long id, Long engineerId, Long projectId, Long customerId,

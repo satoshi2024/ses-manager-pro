@@ -28,6 +28,8 @@ public class UnbilledWorkRecordDto {
     private LocalDate contractEndDate;
     /** 客先提出物の要員名はイニシャル（見積書と統一）。 */
     private String engineerInitialName;
+    /** イニシャル未設定時のフォールバック用カナ（#864。表示は先頭1文字＋「.」のみ）。 */
+    private String engineerNameKana;
     private BigDecimal actualHours;
     /** 実績保存時に落庫した精算内訳。旧実績は null で、その場合は実績時間と精算幅から導く。 */
     private BigDecimal overHours;
