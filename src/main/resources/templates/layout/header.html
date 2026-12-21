@@ -101,17 +101,17 @@
                         <div class="dropdown-item-text py-2">
                             <div class="small text-muted mb-1" th:text="#{header.account.language}">言語</div>
                             <div class="d-flex gap-1 account-language-row">
-                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap" th:href="${langSwitchBase} + 'ja'" th:classappend="${#locale.toLanguageTag() == 'ja' ? 'active' : ''}">日本語</a>
-                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap" th:href="${langSwitchBase} + 'en'" th:classappend="${#locale.toLanguageTag() == 'en' ? 'active' : ''}">English</a>
-                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap" th:href="${langSwitchBase} + 'zh-CN'" th:classappend="${#locale.toLanguageTag() == 'zh-CN' ? 'active' : ''}">简体中文</a>
-                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap" th:href="${langSwitchBase} + 'ko'" th:classappend="${#locale.toLanguageTag() == 'ko' ? 'active' : ''}">한국어</a>
+                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap dropdown-item" th:href="${langSwitchBase} + 'ja'" th:classappend="${#locale.toLanguageTag() == 'ja' ? 'active' : ''}">日本語</a>
+                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap dropdown-item" th:href="${langSwitchBase} + 'en'" th:classappend="${#locale.toLanguageTag() == 'en' ? 'active' : ''}">English</a>
+                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap dropdown-item" th:href="${langSwitchBase} + 'zh-CN'" th:classappend="${#locale.toLanguageTag() == 'zh-CN' ? 'active' : ''}">简体中文</a>
+                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap dropdown-item" th:href="${langSwitchBase} + 'ko'" th:classappend="${#locale.toLanguageTag() == 'ko' ? 'active' : ''}">한국어</a>
                             </div>
                         </div>
                     </li>
                     <li>
                         <div class="dropdown-item-text py-2">
                             <div class="small text-muted mb-1" th:text="#{header.account.display}">表示</div>
-                            <button class="btn btn-sm btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-2" type="button" id="theme-toggle-btn" th:title="#{tooltip.themeToggle}">
+                            <button class="btn btn-sm btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-2 dropdown-item" type="button" id="theme-toggle-btn" th:title="#{tooltip.themeToggle}">
                                 <i class="bi bi-sun d-none" id="theme-icon-light"></i>
                                 <i class="bi bi-moon-stars" id="theme-icon-dark"></i>
                                 <span class="theme-label-light" th:text="#{header.account.themeLight}">ライト</span>

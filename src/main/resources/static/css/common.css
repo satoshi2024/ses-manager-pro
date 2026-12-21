@@ -2231,6 +2231,15 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     padding-right: 0.25rem;
     font-size: 0.8rem;
 }
+/* 矢印キー移動のため dropdown-item を併記するが、見た目はボタンのままにする */
+.top-header .account-language-row .btn.dropdown-item {
+    width: auto;
+    text-align: center;
+}
+.top-header .account-menu .btn.dropdown-item {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+}
 .top-header .account-language-row .btn.active {
     background-color: var(--accent-blue);
     border-color: var(--accent-blue);
