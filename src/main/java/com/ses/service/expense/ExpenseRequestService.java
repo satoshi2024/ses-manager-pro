@@ -44,7 +44,9 @@ public interface ExpenseRequestService {
             LocalDateTime paidAt, LocalDateTime createdAt, Long engineerId, String engineerName,
             String customerName, String projectName,
             /** 却下・差戻しの理由（承認コメント）。承認statusがrejected/returnedのときだけ入る（#734）。 */
-            String approvalComment) {
+            String approvalComment,
+            /** 学習計画が正本の費用か。本人画面の取下げ・編集ボタンを出さない判定に使う（#852）。 */
+            boolean learningPlanManaged) {
 
         /** 関連顧客・案件名を持たない従来の組み立て（#395 で名前を追加する前の呼び出し互換）。 */
         public ExpenseRequestDto(Long id, String expenseNo, LocalDate expenseDate, String category,
@@ -55,7 +57,7 @@ public interface ExpenseRequestService {
                                  String engineerName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, null, null, null);
+                    paidAt, createdAt, engineerId, engineerName, null, null, null, false);
         }
 
         /** 却下・差戻し理由を持たない従来の組み立て（#734で追加する前の呼び出し互換）。 */
@@ -67,7 +69,7 @@ public interface ExpenseRequestService {
                                  String engineerName, String customerName, String projectName) {
             this(id, expenseNo, expenseDate, category, amount, customerId, projectId, description,
                     receiptDocumentId, receiptVersionNo, version, status, approvalRequestId, approvalStatus,
-                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null);
+                    paidAt, createdAt, engineerId, engineerName, customerName, projectName, null, false);
         }
     }
 
@@ -108,6 +110,14 @@ public interface ExpenseRequestService {
 
     /** 差戻し/競合（approval status=returned/conflict）からの再申請。 */
     ExpenseRequestDto resubmit(Long engineerId, Long id);
+
+    /**
+     * 本人の取下げ（#852）。申請中（approval status=in_review）・差戻し（returned）の
+     * 承認申請を approval engine の withdraw へ委譲する。経費本体のstatusは申請中のまま
+     * approvalStatus=withdrawn で表示され、編集で下書きへ戻して出し直せる（#645）。
+     * 二重取下げは409、承認済・却下・競合・下書きは400。
+     */
+    ExpenseRequestDto withdraw(Long engineerId, Long id, String comment);
 
     /** 領収書を文書台帳（documentType=RECEIPT）へ登録しreceipt_document_idへ記録する。承認済以降は拒否。 */
     ExpenseRequestDto attachReceipt(Long engineerId, Long id, String originalName, String contentType,

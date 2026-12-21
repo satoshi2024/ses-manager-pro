@@ -8,6 +8,7 @@ import com.ses.common.security.OutboundUrlGuard;
 import com.ses.config.AiConfig;
 import com.ses.service.ai.AiExternalSendApproval;
 import com.ses.service.ai.AiGenerationResult;
+import com.ses.service.ai.AiProviderFailureException;
 import com.ses.service.ai.AiTextService;
 import com.ses.service.ai.CopilotBoundedAiTextService;
 import com.ses.service.ai.CopilotProviderResponse;
@@ -552,13 +553,16 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
             log.error("Gemini API クライアントエラー: status={} category={} model={} responseBytes={}",
                     providerStatus, "CLIENT_ERROR", safeModelId(effectiveModel),
                     responseByteLength(e.getResponseBodyAsString()));
-            throw BusinessException.of(clientErrorStatus(providerStatus),
-                    clientErrorMessageKey(providerStatus), safeModelId(effectiveModel));
+            // #833 エラー応答にもusageMetadataがあれば監査へ残す。
+            throw new AiProviderFailureException(clientErrorStatus(providerStatus),
+                    clientErrorMessageKey(providerStatus),
+                    extractUsage(e.getResponseBodyAsString()), safeModelId(effectiveModel));
         } catch (HttpServerErrorException e) {
             log.error("Gemini API サーバーエラー: status={} category={} responseBytes={}",
                     e.getStatusCode().value(), "SERVER_ERROR",
                     responseByteLength(e.getResponseBodyAsString()));
-            throw BusinessException.of(503, "error.ai.serverError");
+            throw new AiProviderFailureException(503, "error.ai.serverError",
+                    extractUsage(e.getResponseBodyAsString()));
         } catch (RestClientException e) {
             log.error("Gemini API 呼び出し失敗（ネットワーク）: category={} errorType={}",
                     "NETWORK_ERROR", e.getClass().getName());
@@ -574,11 +578,13 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
     }
 
     private AiGenerationResult parseGeminiResponse(String jsonResponse) {
+        // #833 解析途中で失敗しても、読み取れたusageは監査RESULTへ残す。
+        CopilotProviderUsage usage = null;
         try {
             JsonNode root = objectMapper.readTree(jsonResponse);
-            CopilotProviderUsage usage = parseUsageMetadata(root.path("usageMetadata"));
-            JsonNode candidates = root.path("candidates");
-            if (candidates.isArray() && candidates.size() > 0) {
+            usage = root == null ? null : parseUsageMetadata(root.path("usageMetadata"));
+            JsonNode candidates = root == null ? null : root.path("candidates");
+            if (candidates != null && candidates.isArray() && candidates.size() > 0) {
                 JsonNode parts = candidates.get(0).path("content").path("parts");
                 if (parts.isArray() && parts.size() > 0) {
                     return new AiGenerationResult(parts.get(0).path("text").asText(), usage);
@@ -586,9 +592,24 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
             }
             log.warn("Gemini APIから有効な応答テキストを取得できませんでした");
             return new AiGenerationResult("", usage);
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("Gemini APIレスポンスのパースに失敗しました: category={}", "PARSE_ERROR");
-            throw BusinessException.of(500, "error.ai.parseError");
+            throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+        }
+    }
+
+    /** エラー応答本文からusageMetadataだけを best-effort で読む（#833）。読めなければnull。 */
+    private CopilotProviderUsage extractUsage(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            return root == null ? null : parseUsageMetadata(root.path("usageMetadata"));
+        } catch (Exception e) {
+            return null;
         }
     }
 

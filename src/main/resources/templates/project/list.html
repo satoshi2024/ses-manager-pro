@@ -108,6 +108,8 @@
                 <div class="modal-body p-4">
                     <form id="project-form">
                         <input type="hidden" id="proj-id">
+                        <!-- #854: 編集開始時点の版。保存時に送り、同時編集を409で止める -->
+                        <input type="hidden" id="proj-version">
                         <div class="mb-3">
                             <label class="form-label text-muted small"><th:block th:text="#{project.modal.name}">案件名</th:block> <span class="text-danger">*</span></label>
                             <input type="text" id="proj-projectName" maxlength="200" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{project.modal.name.placeholder}" placeholder="例: 〇〇システム開発" required>
@@ -197,6 +199,7 @@
         document.getElementById('projectModal').addEventListener('hidden.bs.modal', function () {
             document.getElementById('project-form').reset();
             document.getElementById('proj-id').value = '';
+            document.getElementById('proj-version').value = '';
             document.getElementById('project-skills-container').innerHTML = '';
         });
     </script>

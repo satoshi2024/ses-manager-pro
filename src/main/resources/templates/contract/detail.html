@@ -339,12 +339,18 @@
                                     <label class="form-label text-muted small" th:text="#{cpp.treatmentScheme}">待遇方式</label>
                                     <input type="text" id="cpp-treatmentScheme" data-key="treatmentScheme" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="100">
                                 </div>
+                            </div>
+                            <!-- agreementTargetFlagは機微項目ではない（ComplianceFieldMaskのP2許可項目）。
+                                 cpp-sensitive内にあるとマネージャー保存時にpayloadから外れ必須キー不足で400になる（#842）。 -->
+                            <div class="row g-3 mb-3">
                                 <div class="col-md-6">
                                     <div class="form-check mt-3">
                                         <input type="checkbox" id="cpp-agreementTargetFlag" data-key="agreementTargetFlag" class="form-check-input">
                                         <label class="form-check-label text-muted small" for="cpp-agreementTargetFlag" th:text="#{cpp.agreementTargetFlag}">協定対象派遣労働者に限定</label>
                                     </div>
                                 </div>
+                            </div>
+                            <div class="row g-3 mb-3 cpp-sensitive">
                                 <div class="col-12">
                                     <label class="form-label text-muted small" th:text="#{cpp.employmentStabilityPreference}">希望する雇用安定措置</label>
                                     <textarea id="cpp-employmentStabilityPreference" data-key="employmentStabilityPreference" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="1000"></textarea>

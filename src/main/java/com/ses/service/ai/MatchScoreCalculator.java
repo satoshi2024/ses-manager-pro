@@ -85,6 +85,7 @@ public final class MatchScoreCalculator {
                 && (priceMax == null || expectedPrice.compareTo(priceMax) <= 0);
         result.setPriceRegistered(priceRegistered);
         result.setPriceInRange(priceInRange);
+        result.setPriceVerdict(priceVerdict(expectedPrice, priceMin, priceMax));
         if (!priceRegistered) {
             priceScore = 10;
         } else if (priceMin != null && expectedPrice.compareTo(priceMin) < 0) {
@@ -118,6 +119,53 @@ public final class MatchScoreCalculator {
         result.setTotalScore(mustScore + niceScore + priceScore + dateScore);
 
         return result;
+    }
+
+    /**
+     * 希望単価と案件単価レンジの規則判定（#834）。採点・理由表示・AI説明への事実提示で
+     * 同じ判定を使うため、ここを唯一の判定にする。片側だけ登録の場合はその制約だけで判定する。
+     */
+    public static MatchScore.PriceVerdict priceVerdict(BigDecimal expectedPrice,
+                                                       BigDecimal priceMin, BigDecimal priceMax) {
+        if (expectedPrice == null || (priceMin == null && priceMax == null)) {
+            return MatchScore.PriceVerdict.UNREGISTERED;
+        }
+        if (priceMax != null && expectedPrice.compareTo(priceMax) > 0) {
+            return MatchScore.PriceVerdict.ABOVE_MAX;
+        }
+        if (priceMin != null && expectedPrice.compareTo(priceMin) < 0) {
+            return MatchScore.PriceVerdict.BELOW_MIN;
+        }
+        return MatchScore.PriceVerdict.IN_RANGE;
+    }
+
+    /**
+     * AI説明へ渡す単価判定の事実文（#834）。数値の大小比較をAIに任せず、
+     * 規則判定と金額・差額を確定した文で提示する。
+     */
+    public static String priceVerdictFact(BigDecimal expectedPrice,
+                                          BigDecimal priceMin, BigDecimal priceMax) {
+        return switch (priceVerdict(expectedPrice, priceMin, priceMax)) {
+            case ABOVE_MAX -> "単価レンジ外（規則判定: 希望単価" + yen(expectedPrice)
+                    + "は案件単価上限" + yen(priceMax) + "を"
+                    + yen(expectedPrice.subtract(priceMax)) + "上回る）";
+            case BELOW_MIN -> "単価レンジ外（規則判定: 希望単価" + yen(expectedPrice)
+                    + "は案件単価下限" + yen(priceMin) + "を"
+                    + yen(priceMin.subtract(expectedPrice)) + "下回る）";
+            case IN_RANGE -> "単価レンジ内（規則判定: 希望単価" + yen(expectedPrice) + "は"
+                    + (priceMin != null && priceMax != null
+                            ? "案件単価" + yen(priceMin) + "から" + yen(priceMax) + "の範囲内"
+                            : priceMax != null
+                                    ? "案件単価上限" + yen(priceMax) + "以下"
+                                    : "案件単価下限" + yen(priceMin) + "以上")
+                    + "）";
+            case UNREGISTERED -> "単価未登録（規則判定: 希望単価または案件単価が未登録のため"
+                    + "範囲内か判定できない）";
+        };
+    }
+
+    private static String yen(BigDecimal value) {
+        return value == null ? "未登録" : value.stripTrailingZeros().toPlainString() + "円";
     }
 
     /** 希望単価が案件レンジから外れた額(円)を20点満点の単価スコアへ変換する（1万円につき2点減点）。 */

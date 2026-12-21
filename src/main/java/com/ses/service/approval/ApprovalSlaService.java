@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /** 承認中stepのSLA超過を検出し、上位責任者へ個別通知するサービス。 */
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class ApprovalSlaService {
@@ -48,6 +49,7 @@ public class ApprovalSlaService {
                         .eq(ApprovalRequest::getTenantId, tenantId)
                         .eq(ApprovalRequest::getStatus, "in_review")
                         .isNotNull(ApprovalRequest::getCurrentStepStartedAt));
+        List<Long> tenantAdminIds = tenantAdminIds(tenantId);
         int notified = 0;
         for (ApprovalRequest request : requests) {
             RouteStepGroup step = currentStep(request);
@@ -61,8 +63,9 @@ public class ApprovalSlaService {
             int round = request.getRoundNo() == null ? 1 : request.getRoundNo();
             String dedupeKey = ApprovalNotificationKeys.slaOverdue(request.getId(), round,
                     request.getCurrentStep());
-            for (Long managerId : resolveManagers(step.approverUserIds(), now.toLocalDate(), tenantId)) {
-                notificationService.publishToUser(managerId, "APPROVAL_SLA_ESCALATED",
+            for (Long recipientId : resolveRecipients(request, step.approverUserIds(),
+                    now.toLocalDate(), tenantId, tenantAdminIds)) {
+                notificationService.publishToUser(recipientId, "APPROVAL_SLA_ESCALATED",
                         "承認stepのSLA超過",
                         message(request, deadline), NotificationLinks.APPROVAL_INBOX, dedupeKey, "approval");
                 notified++;
@@ -82,31 +85,86 @@ public class ApprovalSlaService {
         }
     }
 
-    private Set<Long> resolveManagers(List<Long> approverIds, LocalDate asOf, String tenantId) {
-        if (approverIds == null || approverIds.isEmpty()) {
-            return Set.of();
-        }
-        List<UserOrganization> assignments = userOrganizationMapper.selectList(
-                new LambdaQueryWrapper<UserOrganization>()
-                        .eq(UserOrganization::getTenantId, tenantId)
-                        .in(UserOrganization::getUserId, approverIds)
-                        .eq(UserOrganization::getPrimaryFlag, 1)
-                        .le(UserOrganization::getValidFrom, asOf)
-                        .and(w -> w.isNull(UserOrganization::getValidTo).or().ge(UserOrganization::getValidTo, asOf)));
-        Set<Long> managers = new LinkedHashSet<>();
-        for (UserOrganization assignment : assignments) {
-            Long managerId = assignment.getManagerUserId();
-            if (managerId == null || approverIds.contains(managerId) || !isActive(managerId)) {
-                continue;
+    /**
+     * SLA超過の宛先解決（#853）。
+     * 承認者の上長（manager_user_id）が未設定・無効・承認者本人だと、その承認者分は
+     * 誰にも届かず滞留がサイレントに見逃されていた。組織トップ層は上長NULLが通常運用のため、
+     * 上長で覆えない承認者がいる場合は tenant管理者（申請者本人を除く）へフォールバックし、
+     * 管理者もいなければ承認者本人へリマインドする。宛先ゼロで静かに破棄せず warn を残す。
+     */
+    private Set<Long> resolveRecipients(ApprovalRequest request, List<Long> approverIds,
+                                        LocalDate asOf, String tenantId, List<Long> tenantAdminIds) {
+        List<Long> approvers = approverIds == null ? List.of()
+                : approverIds.stream().filter(Objects::nonNull).distinct().toList();
+        Set<Long> recipients = new LinkedHashSet<>();
+        List<Long> uncoveredApprovers = new java.util.ArrayList<>();
+        if (!approvers.isEmpty()) {
+            List<UserOrganization> assignments = userOrganizationMapper.selectList(
+                    new LambdaQueryWrapper<UserOrganization>()
+                            .eq(UserOrganization::getTenantId, tenantId)
+                            .in(UserOrganization::getUserId, approvers)
+                            .eq(UserOrganization::getPrimaryFlag, 1)
+                            .le(UserOrganization::getValidFrom, asOf)
+                            .and(w -> w.isNull(UserOrganization::getValidTo)
+                                    .or().ge(UserOrganization::getValidTo, asOf)));
+            java.util.Map<Long, Long> managerByApprover = new java.util.HashMap<>();
+            if (assignments != null) {
+                for (UserOrganization assignment : assignments) {
+                    managerByApprover.putIfAbsent(assignment.getUserId(), assignment.getManagerUserId());
+                }
             }
-            managers.add(managerId);
+            for (Long approverId : approvers) {
+                Long managerId = managerByApprover.get(approverId);
+                if (managerId == null || approvers.contains(managerId) || !isActive(managerId, tenantId)) {
+                    uncoveredApprovers.add(approverId);
+                } else {
+                    recipients.add(managerId);
+                }
+            }
         }
-        return managers;
+        if (approvers.isEmpty() || !uncoveredApprovers.isEmpty()) {
+            Set<Long> fallback = new LinkedHashSet<>();
+            for (Long adminId : tenantAdminIds) {
+                // 申請者本人に加え、滞留している承認者本人（管理者兼務）へも
+                // エスカレーションを送らない。他の管理者がいればそちらへ届く。
+                if (!Objects.equals(adminId, request.getApplicantId())
+                        && !approvers.contains(adminId)) {
+                    fallback.add(adminId);
+                }
+            }
+            if (fallback.isEmpty()) {
+                // 管理者で覆えない場合は承認者本人へリマインドし、少なくとも滞留を可視化する。
+                for (Long approverId : approvers) {
+                    if (isActive(approverId, tenantId)) {
+                        fallback.add(approverId);
+                    }
+                }
+            }
+            // トップ層の上長NULLは通常運用で、走査のたびに出るため warn ではなく info（#853）。
+            log.info("[承認SLA] 上長で覆えない承認者がいるためフォールバック宛先へ通知します: "
+                            + "requestId={} approverIds={} uncoveredApproverIds={} fallbackRecipientIds={}",
+                    request.getId(), approvers, uncoveredApprovers, fallback);
+            recipients.addAll(fallback);
+        }
+        if (recipients.isEmpty()) {
+            log.warn("[承認SLA] SLA超過通知の宛先を解決できませんでした: requestId={} approverIds={}",
+                    request.getId(), approvers);
+        }
+        return recipients;
     }
 
-    private boolean isActive(Long userId) {
-        SysUser user = sysUserMapper.selectByIdAndTenant(userId,
-                AccountingTenantContextHolder.requireTenantContext());
+    /** tenant内の有効な管理者（フォールバック宛先。ApprovalNotificationServiceと同一条件）。 */
+    private List<Long> tenantAdminIds(String tenantId) {
+        List<SysUser> admins = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getTenantId, tenantId)
+                .eq(SysUser::getRole, "管理者")
+                .eq(SysUser::getStatus, 1));
+        return admins == null ? List.of()
+                : admins.stream().map(SysUser::getId).filter(Objects::nonNull).toList();
+    }
+
+    private boolean isActive(Long userId, String tenantId) {
+        SysUser user = sysUserMapper.selectByIdAndTenant(userId, tenantId);
         return user != null && Objects.equals(user.getStatus(), 1);
     }
 

@@ -12,6 +12,8 @@ public class CandidateActivityResponse {
     private String stage;
     private String reason;
     private LocalDateTime changedAt;
+    /** 変更者の表示名（IDは返さない。他tenant・削除済みユーザーはnull。#838）。 */
+    private String changedByName;
     private String remarks;
 
     public static CandidateActivityResponse from(CandidateActivity source) {
@@ -20,6 +22,7 @@ public class CandidateActivityResponse {
         target.stage = source.getStage();
         target.reason = source.getReason();
         target.changedAt = source.getChangedAt();
+        target.changedByName = source.getChangedByName();
         target.remarks = source.getRemarks();
         return target;
     }

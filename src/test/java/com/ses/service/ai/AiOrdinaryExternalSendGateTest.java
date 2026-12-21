@@ -150,6 +150,38 @@ class AiOrdinaryExternalSendGateTest {
     }
 
     @Test
+    void 解析失敗でもusageが結果監査に残る() {
+        // #833 providerが解析失敗の例外にusageを載せたら、RESULTのtokenへ記録する。
+        AiTextService failing = new AiTextService() {
+            @Override
+            public String providerId() {
+                return "openai-compatible";
+            }
+
+            @Override
+            public String generate(String prompt) {
+                throw new AiProviderFailureException(500, "error.ai.parseError",
+                        new CopilotProviderUsage(405, 1024, 1429, null, null));
+            }
+        };
+        AiConfig config = config("openai-compatible");
+        permitAll(config);
+        AiExecutionGateway gateway = gateway(config, failing);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> execute(gateway, request(AiGatewayRequest.USE_PROPOSAL_DRAFT)));
+        assertEquals(500, ex.getCode());
+        assertEquals(2, audits.size());
+        AuditLog result = audits.get(1);
+        assertEquals(AiExternalSendAuditor.APPLICATION_RESULT, result.getApplicationCode());
+        assertTrue(result.getAfterState().contains("reason=PROVIDER_ERROR"), result.getAfterState());
+        assertTrue(result.getAfterState().contains("inTok=405"), result.getAfterState());
+        assertTrue(result.getAfterState().contains("outTok=1024"), result.getAfterState());
+        assertTrue(result.getAfterState().contains("totTok=1429"), result.getAfterState());
+        assertTrue(result.getAfterState().contains("yenState=MEASURED"), result.getAfterState());
+    }
+
+    @Test
     void 取込と通常の許可は互いに開かない() {
         StubProvider stub = new StubProvider("gemini");
         AiConfig config = config("gemini");

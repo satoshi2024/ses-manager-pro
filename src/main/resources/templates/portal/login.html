@@ -95,7 +95,7 @@
         'portal.terms.consentFailed': [[#{portal.terms.consentFailed}]]
     };
 </script>
-<script>
+<script th:inline="javascript">
     PortalAuth.initLoginPage({
         returnUrl: /*[[${returnUrl}]]*/ '/portal'
     });

@@ -86,6 +86,15 @@ public class MyExpenseApiController {
         return ApiResult.success(expenseRequestService.resubmit(currentEngineerId(), id));
     }
 
+    /** 本人の取下げ（#852）。承認画面へ到達できない要員向けにセルフサービス側へ置く。 */
+    @PostMapping("/{id}/withdraw")
+    public ApiResult<ExpenseRequestService.ExpenseRequestDto> withdraw(
+            @PathVariable Long id,
+            @RequestBody(required = false) WithdrawRequest request) {
+        return ApiResult.success(expenseRequestService.withdraw(currentEngineerId(), id,
+                request == null ? null : request.getComment()));
+    }
+
     @PostMapping("/{id}/receipt")
     public ApiResult<ExpenseRequestService.ExpenseRequestDto> uploadReceipt(
             @PathVariable Long id,
@@ -125,6 +134,14 @@ public class MyExpenseApiController {
         } catch (RuntimeException e) {
             return MediaType.APPLICATION_OCTET_STREAM;
         }
+    }
+
+    /** 取下げリクエスト（コメント任意）。 */
+    public static class WithdrawRequest {
+        private String comment;
+
+        public String getComment() { return comment; }
+        public void setComment(String comment) { this.comment = comment; }
     }
 
     /** 下書き作成/更新リクエスト。 */

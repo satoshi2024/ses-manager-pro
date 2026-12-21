@@ -20,7 +20,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Slf4j
@@ -32,6 +36,8 @@ public class AssetServiceImpl implements AssetService {
     private final AssetAssignmentMapper assetAssignmentMapper;
     private final AssetEventService assetEventService;
     private final AssetLostIncidentService assetLostIncidentService;
+    private final AssetAssigneeNameResolver assigneeNameResolver;
+    private final com.ses.service.AssetScopeService assetScopeService;
 
     /** 資産区分の許可値（m_asset.category VARCHAR(32) の定義・画面の選択肢と一致）。 */
     private static final Set<String> ALLOWED_CATEGORIES = Set.of(
@@ -472,6 +478,72 @@ public class AssetServiceImpl implements AssetService {
 
         wrapper.orderByDesc(Asset::getId);
         return assetMapper.selectPage(pageable, wrapper);
+    }
+
+    @Override
+    public void fillCurrentAssignees(List<Asset> assets) {
+        if (assets == null || assets.isEmpty()) {
+            return;
+        }
+        List<Long> assetIds = assets.stream().map(Asset::getId).filter(id -> id != null).distinct().toList();
+        if (assetIds.isEmpty()) {
+            return;
+        }
+        // 現在の貸与を一括取得する（ID集合は分割してIN句の肥大を防ぐ）。
+        Map<Long, AssetAssignment> activeByAssetId = new HashMap<>();
+        for (int from = 0; from < assetIds.size(); from += 500) {
+            List<Long> chunk = assetIds.subList(from, Math.min(from + 500, assetIds.size()));
+            for (AssetAssignment assignment : assetAssignmentMapper.selectActiveByAssetIds(chunk)) {
+                // ORDER BY id DESC のため、同一資産に複数あれば最新を採用する。
+                activeByAssetId.putIfAbsent(assignment.getAssetId(), assignment);
+            }
+        }
+        if (activeByAssetId.isEmpty()) {
+            return;
+        }
+        String role = com.ses.common.util.SecurityUtils.currentRole();
+        Long actorUserId = com.ses.common.util.SecurityUtils.currentUserId();
+        // 要員scopeは1回だけ解決する（null=全件）。scope外の要員名は解決自体を行わない。
+        List<Long> accessibleEngineerIds = assetScopeService == null
+                ? List.of() : assetScopeService.getAccessibleEngineerIds(role, actorUserId);
+        Set<Long> accessibleEngineerIdSet = accessibleEngineerIds == null
+                ? null : new HashSet<>(accessibleEngineerIds);
+        // USER側も1回だけ解決する。行ごとに isAccessibleAssignee を呼ぶと
+        // マネージャー配下（組織子孫展開含む）が USER 貸与先の行数分走る（#840）。
+        Set<Long> accessibleUserIdSet = assetScopeService == null
+                ? Set.of() : assetScopeService.getAccessibleUserIds(role, actorUserId);
+        Set<AssetAssigneeNameResolver.AssigneeKey> visibleKeys = new HashSet<>();
+        Map<Long, AssetAssignment> visibleByAssetId = new HashMap<>();
+        for (Map.Entry<Long, AssetAssignment> entry : activeByAssetId.entrySet()) {
+            AssetAssignment assignment = entry.getValue();
+            boolean visible;
+            if ("ENGINEER".equals(assignment.getAssigneeType())) {
+                visible = accessibleEngineerIdSet == null
+                        || accessibleEngineerIdSet.contains(assignment.getAssigneeId());
+            } else if ("USER".equals(assignment.getAssigneeType())) {
+                visible = assignment.getAssigneeId() != null
+                        && (accessibleUserIdSet == null
+                        || accessibleUserIdSet.contains(assignment.getAssigneeId()));
+            } else {
+                visible = false;
+            }
+            if (visible) {
+                visibleByAssetId.put(entry.getKey(), assignment);
+                visibleKeys.add(new AssetAssigneeNameResolver.AssigneeKey(
+                        assignment.getAssigneeType(), assignment.getAssigneeId()));
+            }
+        }
+        Map<AssetAssigneeNameResolver.AssigneeKey, String> names = assigneeNameResolver == null
+                ? Map.of() : assigneeNameResolver.resolveAll(new ArrayList<>(visibleKeys));
+        for (Asset asset : assets) {
+            AssetAssignment assignment = visibleByAssetId.get(asset.getId());
+            if (assignment == null) {
+                continue;
+            }
+            asset.setCurrentAssigneeType(assignment.getAssigneeType());
+            asset.setCurrentAssigneeName(names.get(new AssetAssigneeNameResolver.AssigneeKey(
+                    assignment.getAssigneeType(), assignment.getAssigneeId())));
+        }
     }
 
     @Override

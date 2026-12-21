@@ -214,6 +214,34 @@ class CandidateApiControllerTest {
     }
 
     @Test
+    @WithMockUser(username = "test", roles = {"HR"})
+    void activities_returnsChangedByNameOnlyForSameTenantUser() throws Exception {
+        // #838: 変更者は表示名で返し、他tenantユーザーの氏名は出さない（IDも返さない）。
+        Candidate candidate = seedCandidate("書類選考");
+        jdbcTemplate.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status) "
+                + "VALUES ('default', 'hr838', 'x', '人事 花', 'HR', 1)");
+        jdbcTemplate.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status) "
+                + "VALUES ('tenant-b', 'other838', 'x', '他法人 太郎', 'HR', 1)");
+        Long sameTenantUserId = jdbcTemplate.queryForObject(
+                "SELECT id FROM sys_user WHERE username = 'hr838'", Long.class);
+        Long otherTenantUserId = jdbcTemplate.queryForObject(
+                "SELECT id FROM sys_user WHERE username = 'other838'", Long.class);
+        jdbcTemplate.update("INSERT INTO t_candidate_activity (candidate_id, stage, changed_by, changed_at) "
+                + "VALUES (?, '書類選考', ?, CURRENT_TIMESTAMP)", candidate.getId(), sameTenantUserId);
+        jdbcTemplate.update("INSERT INTO t_candidate_activity (candidate_id, stage, changed_by, changed_at) "
+                + "VALUES (?, '一次面談', ?, CURRENT_TIMESTAMP)", candidate.getId(), otherTenantUserId);
+
+        mockMvc.perform(get("/api/candidates/" + candidate.getId() + "/activities")
+                        .with(authentication("HR")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(2)))
+                // 新しい順: 他tenant変更者は名前なし、同一tenant変更者は実名
+                .andExpect(jsonPath("$.data[0].changedByName").value(nullValue()))
+                .andExpect(jsonPath("$.data[1].changedByName", is("人事 花")))
+                .andExpect(jsonPath("$.data[1].changedBy").doesNotExist());
+    }
+
+    @Test
     @WithMockUser(username = "test", roles = {"管理者"})
     void testChangeStage_rejectedWithoutReason_returnsBusinessError() throws Exception {
         Candidate candidate = seedCandidate("一次面談");

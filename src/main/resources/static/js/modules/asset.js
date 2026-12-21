@@ -234,6 +234,21 @@ $(function () {
         });
     }
 
+    // 「保管場所 / 貸与先」列: 貸与中は貸与先名、そうでなければ保管場所を表示する（#840）。
+    // 氏名が解決できない貸与中（scope外・削除済み等）は内部コードを出さず汎用ラベルにする。
+    function locationOrAssigneeLabel(a) {
+        if (a.currentAssigneeName) {
+            return a.currentAssigneeName;
+        }
+        if (a.status === 'ASSIGNED' || a.currentAssigneeType) {
+            const typeLabel = ASSIGNEE_TYPE_LABELS[a.currentAssigneeType];
+            return typeLabel
+                ? SES.i18n.t('asset.assigneeUnknown', [typeLabel], typeLabel)
+                : SES.i18n.t('asset.history.assignee', '貸与先');
+        }
+        return a.location || '-';
+    }
+
     function renderTable(records) {
         const tbody = $('#assetTableBody');
         tbody.empty();
@@ -255,7 +270,7 @@ $(function () {
                     <td><span class="badge bg-dark border border-secondary">${escapeHtml(CATEGORY_LABELS[a.category] || a.category)}</span></td>
                     <td class="small">${escapeHtml(a.serialNo || '-')}</td>
                     <td>${statusBadge}</td>
-                    <td>${escapeHtml(a.location || '-')}</td>
+                    <td>${escapeHtml(locationOrAssigneeLabel(a))}</td>
                     <td class="small">
                         <div>${a.purchaseDate || '-'}</div>
                         <div class="text-muted">${a.purchasePrice ? escapeHtml(SES.i18n.t('asset.priceYen', [Number(a.purchasePrice).toLocaleString()])) : '-'}</div>

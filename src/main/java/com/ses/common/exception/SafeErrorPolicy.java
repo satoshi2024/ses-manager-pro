@@ -158,6 +158,16 @@ public final class SafeErrorPolicy {
     private static final Pattern YEAR_MONTH_LIST = Pattern.compile(
             "[0-9]{4}-(?:0[1-9]|1[0-2])(?:, [0-9]{4}-(?:0[1-9]|1[0-2])){0,119}");
 
+    /**
+     * ポータル利用規約の版番号（#846）。差し込み値はサーバ側の設定値
+     * （{@code portal.terms.current-version}）で、発行時に数字のみへ制限されている。
+     * これらのkeyに限り数字だけの文字列を通し、最新版番号が「入力値」に化けないようにする。
+     */
+    private static final Set<String> TERMS_VERSION_ARG_KEYS = Set.of(
+            "error.portal.terms.versionMismatch",
+            "error.portal.admin.termsVersionNotNewer");
+    private static final Pattern TERMS_VERSION = Pattern.compile("[0-9]{1,10}");
+
     private static Set<String> loadAllowedMessageKeys() {
         Set<String> keys = new HashSet<>(Set.of(
             "error.accessDenied", "error.invoice.acceptFailed", "error.invoice.cancelFailed",
@@ -495,6 +505,9 @@ public final class SafeErrorPolicy {
                     && !LONG_DIGIT_RUN.matcher(value).matches()) {
                 result[i] = value;
             } else if (arg instanceof String value && YEAR_MONTH_LIST.matcher(value).matches()) {
+                result[i] = value;
+            } else if (messageKey != null && TERMS_VERSION_ARG_KEYS.contains(messageKey)
+                    && arg instanceof String value && TERMS_VERSION.matcher(value).matches()) {
                 result[i] = value;
             } else {
                 result[i] = "入力値";

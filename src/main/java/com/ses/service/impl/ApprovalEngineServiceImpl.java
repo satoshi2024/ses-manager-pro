@@ -50,6 +50,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 承認engine core（design §3/§6.4）。
  * 対象5業務のadapterはrequest typeごとのaliasをregistryへ登録し、最終承認で既存serviceへ委譲する。
  */
+@lombok.extern.slf4j.Slf4j
 @Service
 public class ApprovalEngineServiceImpl implements ApprovalEngineService {
 
@@ -846,6 +847,12 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
     }
 
     private void notifyApprovers(ApprovalRequest request, RouteStepGroup step) {
+        if (step.approverUserIds() == null || step.approverUserIds().isEmpty()) {
+            // #853同型: 宛先未指定で静かに破棄しない（route解決の異常を検知できるようにする）。
+            log.warn("[承認通知] 承認者が解決できていないため申請通知を作成しません: requestId={} stepNo={}",
+                    request.getId(), step.stepNo());
+            return;
+        }
         String message = writeJson(List.of("notification.msg.APPROVAL_REQUESTED",
                 request.getRequestNo(), request.getRequestType()));
         String dedupeKey = ApprovalNotificationKeys.requested(request.getId(), roundNo(request), step.stepNo());

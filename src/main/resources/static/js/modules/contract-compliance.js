@@ -165,7 +165,8 @@ const ContractCompliance = (function () {
     function applyMask(maskLevel, canEdit) {
         if (maskLevel === 'MASK') {
             $('#cd-mask-note').removeClass('d-none');
-            $('#cpp-form .cpp-sensitive input').each(function () {
+            // textarea/selectも含めて編集不可にする（inputだけだと機微項目を入力できてしまい保存時に黙って捨てられる）。
+            $('#cpp-form .cpp-sensitive input, #cpp-form .cpp-sensitive select, #cpp-form .cpp-sensitive textarea').each(function () {
                 $(this).prop('disabled', true).attr('placeholder', '—');
             });
         }
@@ -264,11 +265,17 @@ const ContractCompliance = (function () {
             const codeLabel = findingCodeLabel(f);
             let actions = '';
             if (canAct) {
+                // 「確認済にする」（/ack → ACKNOWLEDGED）と「対応開始」（/in-progress → IN_PROGRESS）を
+                // 分け、ボタン名と遷移先を一致させる（#843）。表示条件はサーバ側の遷移許可と揃える。
                 const canAck = f.status === 'OPEN' || f.status === 'IN_PROGRESS';
+                const canStart = f.status === 'OPEN' || f.status === 'ACKNOWLEDGED';
                 const canResolve = f.status !== 'RESOLVED';
                 const canException = f.status === 'OPEN' || f.status === 'ACKNOWLEDGED' || f.status === 'IN_PROGRESS';
                 if (canAck) {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-warning py-0 px-2 me-1" title="' + SES.i18n.t('cpp.finding.ack', '対応開始') + '" onclick="ContractCompliance.ackFinding(' + f.id + ')"><i class="bi bi-check2-square"></i></button>';
+                    actions += '<button type="button" class="btn btn-sm btn-outline-warning py-0 px-2 me-1" title="' + SES.escapeHtml(SES.i18n.t('cpp.finding.ack', '確認済にする')) + '" onclick="ContractCompliance.ackFinding(' + f.id + ')"><i class="bi bi-check2-square"></i></button>';
+                }
+                if (canStart) {
+                    actions += '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1" title="' + SES.escapeHtml(SES.i18n.t('cpp.finding.start', '対応開始')) + '" onclick="ContractCompliance.startFinding(' + f.id + ')"><i class="bi bi-play-circle"></i></button>';
                 }
                 if (canResolve) {
                     actions += '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2 me-1" title="' + SES.i18n.t('cpp.finding.resolve', '解消') + '" onclick="ContractCompliance.resolveFinding(' + f.id + ')"><i class="bi bi-check-circle"></i></button>';
@@ -277,11 +284,20 @@ const ContractCompliance = (function () {
                     actions += '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2" title="' + SES.i18n.t('cpp.finding.exception', '例外承認') + '" onclick="ContractCompliance.exceptionFinding(' + f.id + ')"><i class="bi bi-shield-check"></i></button>';
                 }
             }
+            // 期限列: 対応期限に加え、例外承認中は有効期限も表示する（#844）。
+            const deadlineLines = [];
+            if (f.dueDate) {
+                deadlineLines.push(SES.escapeHtml(f.dueDate));
+            }
+            if (f.status === 'EXCEPTION_APPROVED' && f.exceptionExpiresAt) {
+                deadlineLines.push(SES.escapeHtml(SES.i18n.t('cpp.finding.expiresAt', '有効期限'))
+                    + ': ' + SES.escapeHtml(String(f.exceptionExpiresAt).replace('T', ' ').slice(0, 16)));
+            }
             body.append(
                 '<tr>' +
                 '<td class="px-3 py-2 text-nowrap">' + statusBadge + '</td>' +
                 '<td class="py-2 small"><div class="fw-medium">' + SES.escapeHtml(codeLabel) + '</div></td>' +
-                '<td class="px-3 py-2 small text-muted text-nowrap">' + SES.escapeHtml(f.dueDate || '—') + '</td>' +
+                '<td class="px-3 py-2 small text-muted text-nowrap">' + (deadlineLines.join('<br>') || '—') + '</td>' +
                 '<td class="px-3 py-2 text-end text-nowrap">' + actions + '</td>' +
                 '</tr>');
         });
@@ -822,6 +838,11 @@ Toast.error((err.responseJSON && err.responseJSON.message)
             null, 'cpp.finding.ackDone');
     }
 
+    function startFinding(findingId) {
+        findingAction('/api/contracts/' + contractId + '/compliance-findings/' + findingId + '/in-progress',
+            null, 'cpp.finding.startDone');
+    }
+
     function resolveFinding(findingId) {
         Swal.fire({
             title: SES.i18n.t('cpp.finding.resolve', '解消'),
@@ -918,6 +939,7 @@ Toast.error((err.responseJSON && err.responseJSON.message)
 
 return {
 init: init, save: save, saveBpCompliance: saveBpCompliance,
+startFinding: startFinding,
 generateDocument: generateDocument, previewDocument: previewDocument,
 confirmDelivery: confirmDelivery, downloadDelivery: downloadDelivery,
 openBpOrderModal: openBpOrderModal, addBpOrderUndecidedRow: addBpOrderUndecidedRow,

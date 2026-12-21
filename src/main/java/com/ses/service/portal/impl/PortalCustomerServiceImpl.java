@@ -419,7 +419,9 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
                 .status(a.getStatus())
                 .submittedAt(a.getSubmittedAt())
                 .acceptedAt(a.getAcceptedAt())
-                .rejectComment(a.getRejectComment())
+                // 差戻し理由は差戻し状態でのみ表示する（#847。旧データの残留値も出さない）
+                .rejectComment(StatusConstants.ACCEPTANCE_REJECTED.equals(a.getStatus())
+                        ? a.getRejectComment() : null)
                 .hoursSnapshot(a.getHoursSnapshot())
                 .amountSnapshot(a.getAmountSnapshot())
                 .customerContactNameSnapshot(a.getCustomerContactNameSnapshot())

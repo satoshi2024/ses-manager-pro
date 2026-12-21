@@ -337,6 +337,61 @@ class FileScopeValidationServiceTest {
         return version;
     }
 
+    /** #850: 台帳副本（RESUME_INGESTION）の版ファイルは詳細と同じ境界で開く。 */
+    private void resumeIngestionLedgerVersion(String role, List<String> menuKeys) {
+        noMatchOnEarlierTables();
+        DocumentVersion version = new DocumentVersion();
+        version.setId(51L);
+        version.setTenantId("default");
+        version.setDocumentId(8L);
+        version.setStorageKey("resume-ledger.xlsx");
+        version.setScanStatus("CLEAN");
+        when(documentVersionMapper.selectList(any())).thenReturn(List.of(version));
+        lenient().when(documentVersionMapper.selectOne(any())).thenReturn(version);
+        Document document = new Document();
+        document.setId(8L);
+        document.setTenantId("default");
+        document.setDocumentType("RESUME_INGESTION");
+        when(documentMapperProvider.getIfAvailable()).thenReturn(documentMapper);
+        lenient().when(documentMapper.selectOne(any())).thenReturn(document);
+        DocumentLink link = new DocumentLink();
+        link.setTenantId("default");
+        link.setDocumentId(8L);
+        link.setTargetType("RESUME_INGESTION");
+        link.setTargetId(1L);
+        // IMPORT_JOB遮断の照会には該当なし、文書link照会には取込linkを返す
+        when(documentLinkMapper.selectList(any())).thenAnswer(invocation -> {
+            Object wrapper = invocation.getArgument(0);
+            String segment = "";
+            if (wrapper instanceof com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?> qw) {
+                qw.getSqlSegment(); // paramNameValuePairsはSQL生成時に確定する
+                segment = String.valueOf(qw.getParamNameValuePairs().values());
+            }
+            return segment.contains("IMPORT_JOB") ? List.of() : List.of(link);
+        });
+        var ingestion = new com.ses.entity.ResumeIngestion();
+        ingestion.setId(1L);
+        ingestion.setTenantId("default");
+        lenient().when(resumeIngestionMapper.selectByIdForTenant(1L, "default")).thenReturn(ingestion);
+        loginAs(role);
+        when(menuCacheServiceProvider.getIfAvailable()).thenReturn(menuCacheService);
+        when(menuCacheService.getMenuKeysByRole(role)).thenReturn(menuKeys);
+    }
+
+    @Test
+    void 取込原本の台帳副本はresume_ingestionメニューを持つHRならdownloadできる() {
+        resumeIngestionLedgerVersion("HR", List.of("document-archive", "resume-ingestion"));
+        assertDoesNotThrow(() -> service.assertDownloadAllowed("resume-ledger.xlsx"));
+    }
+
+    @Test
+    void 取込原本の台帳副本はメニューを持たない営業に403() {
+        resumeIngestionLedgerVersion("営業", List.of("document-archive"));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.assertDownloadAllowed("resume-ledger.xlsx"));
+        assertEquals(403, ex.getCode());
+    }
+
     @Test
     void 未登録のstoredNameはdefaultDeny() {
         noMatchOnEarlierTables();

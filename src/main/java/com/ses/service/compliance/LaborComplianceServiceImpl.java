@@ -95,20 +95,26 @@ public class LaborComplianceServiceImpl implements LaborComplianceService {
         // #431: 契約詳細の「コンプライアンス指摘」欄（t_compliance_finding）と対応ステータスを一致させるため、
         // 永続化済みfindingのstatusを契約+code+fingerprintで突き合わせる。未同期（再実行前）はnullのまま。
         List<Long> contractIds = contracts.stream().map(Contract::getId).distinct().toList();
-        Map<String, String> statusByKey = complianceFindingMapper.selectList(
+        Map<String, com.ses.entity.ComplianceFinding> persistedByKey = complianceFindingMapper.selectList(
                         new LambdaQueryWrapper<com.ses.entity.ComplianceFinding>()
                                 .in(com.ses.entity.ComplianceFinding::getContractId, contractIds)).stream()
                 .collect(Collectors.toMap(
                         f -> f.getContractId() + "|" + f.getCode() + "|"
                                 + (f.getConditionFingerprint() == null ? "" : f.getConditionFingerprint()),
-                        com.ses.entity.ComplianceFinding::getStatus, (a, b) -> a));
+                        f -> f, (a, b) -> a));
 
         List<ContractComplianceDto> result = new ArrayList<>();
         for (Contract c : contracts) {
             List<ComplianceFinding> findings = evaluate(c, tierByContract.getOrDefault(c.getId(), 0));
             for (ComplianceFinding finding : findings) {
-                finding.setStatus(statusByKey.get(c.getId() + "|" + finding.getCode() + "|"
-                        + (finding.getConditionFingerprint() == null ? "" : finding.getConditionFingerprint())));
+                com.ses.entity.ComplianceFinding persisted = persistedByKey.get(
+                        c.getId() + "|" + finding.getCode() + "|"
+                                + (finding.getConditionFingerprint() == null ? "" : finding.getConditionFingerprint()));
+                if (persisted != null) {
+                    finding.setStatus(persisted.getStatus());
+                    // 例外承認の有効期限も一覧で確認できるよう補う（#844）。
+                    finding.setExceptionExpiresAt(persisted.getExceptionExpiresAt());
+                }
             }
             if (findings.isEmpty()) {
                 continue;

@@ -248,10 +248,24 @@ public class PortalBpServiceImpl implements PortalBpService {
     @Transactional(rollbackFor = Exception.class)
     public void confirmReceipt(Long paymentId, Long bpCompanyId) {
         // SQL境界で自社分のみ（他BPのIDは404秘匿。R4.3）
-        requirePayment(paymentId, bpCompanyId);
+        com.ses.entity.BpPayment payment = requirePayment(paymentId, bpCompanyId);
+        assertReceiptConfirmable(payment);
         int updated = paymentMapper.confirmReceipt(paymentId, bpCompanyId, LocalDateTime.now(clock));
         if (updated == 0) {
+            // CAS敗北時は競合相手の結果を再読して理由を区別する（#848）。
+            // 支払済（未確認）を「既に受領確認済み」と誤って返さない。
+            assertReceiptConfirmable(requirePayment(paymentId, bpCompanyId));
             throw BusinessException.of(409, "error.portal.bp.receiptAlreadyConfirmed");
+        }
+    }
+
+    /** 受領確認できるのは未払かつ未確認のみ。拒否理由は実態に合わせて区別する（#848）。 */
+    private void assertReceiptConfirmable(com.ses.entity.BpPayment payment) {
+        if (payment.getReceivedConfirmedAt() != null) {
+            throw BusinessException.of(409, "error.portal.bp.receiptAlreadyConfirmed");
+        }
+        if (!"未払".equals(payment.getStatus())) {
+            throw BusinessException.of(409, "error.portal.bp.receiptNotAllowedForStatus");
         }
     }
 
@@ -427,7 +441,7 @@ public class PortalBpServiceImpl implements PortalBpService {
 
     // ===== ヘルパー =====
 
-    private void requirePayment(Long paymentId, Long bpCompanyId) {
+    private com.ses.entity.BpPayment requirePayment(Long paymentId, Long bpCompanyId) {
         // 支払行の有無を調べる前にBP会社とtenantを確定し、別tenantの存在を観測できないようにする。
         requireBpTenant(bpCompanyId);
         com.ses.entity.BpPayment payment = paymentMapper.selectOne(new LambdaQueryWrapper<com.ses.entity.BpPayment>()
@@ -436,6 +450,7 @@ public class PortalBpServiceImpl implements PortalBpService {
         if (payment == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+        return payment;
     }
 
     private String tenantId() {

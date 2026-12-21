@@ -113,6 +113,34 @@ class AiRuleFirstMatchingResumeTest {
     }
 
     @Test
+    void 単価判定と矛盾するAI説明は採用せず規則理由へ倒す() {
+        // #834 要員3（希望900,000円・案件上限700,000円）を「範囲内」と言う説明は棄却する。
+        AiExecutionGateway gw = mock(AiExecutionGateway.class);
+        org.mockito.ArgumentCaptor<com.ses.service.ai.AiGatewayRequest> captor =
+                org.mockito.ArgumentCaptor.forClass(com.ses.service.ai.AiGatewayRequest.class);
+        when(gw.execute(captor.capture())).thenReturn(new AiGatewayResult(
+                "{\"reason\":\"希望単価は案件単価の範囲内に収まっています\","
+                        + "\"sellingPoints\":\"AIアピール\"}", "t", null, ""));
+        List<MatchResultDto> results = matchingService(config("gemini", true, false), gw)
+                .findMatchingEngineers(10L, context);
+
+        // 要員1・BP（レンジ内）はAI説明を採用し、要員3（レンジ外）は規則理由＋印になる。
+        assertThat(results.get(0).getReason()).contains("範囲内に収まっています");
+        assertThat(results.get(0).getAiExplanationAvailable()).isTrue();
+        assertThat(results.get(1).getEngineerName()).isEqualTo("要員3");
+        assertThat(results.get(1).getReason()).contains("単価レンジ外。")
+                .endsWith(GeminiMatchingServiceImpl.NO_AI_EXPLANATION_MARK);
+        assertThat(results.get(1).getAiExplanationAvailable()).isFalse();
+        // 送信項目に規則判定の事実文（方向・差額）が入っている。
+        assertThat(captor.getAllValues()).anySatisfy(request -> assertThat(
+                String.valueOf(request.getAllowlistedFields().get("ruleScore.priceVerdict")))
+                .contains("単価レンジ外").contains("900000円").contains("700000円")
+                .contains("200000円上回る"));
+        assertThat(captor.getAllValues()).allSatisfy(request -> assertThat(
+                request.getTrustedInstruction()).contains("規則判定"));
+    }
+
+    @Test
     void AIが全て失敗したら件数順位理由は規則と同じで説明なしの印が付く() {
         List<MatchResultDto> ruleOnly = matchingService(config("gemini", false, false), mock(AiExecutionGateway.class))
                 .findMatchingEngineers(10L, context);

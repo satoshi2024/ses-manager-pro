@@ -159,8 +159,26 @@ public class AssetScopeServiceImpl implements AssetScopeService {
             List<Long> allowed = getAccessibleEngineerIds(role, actorUserId);
             return allowed != null && allowed.contains(assigneeId);
         }
-        return "USER".equals(assigneeType) && ROLE_MANAGER.equals(role)
-                && managerUserIds(actorUserId, managerOrganizationIds(actorUserId)).contains(assigneeId);
+        if (!"USER".equals(assigneeType)) {
+            return false;
+        }
+        java.util.Set<Long> accessibleUserIds = getAccessibleUserIds(role, actorUserId);
+        return accessibleUserIds == null || accessibleUserIds.contains(assigneeId);
+    }
+
+    @Override
+    public java.util.Set<Long> getAccessibleUserIds(String role, Long actorUserId) {
+        if (isFullAccess(role)) {
+            return null;
+        }
+        if (!ROLE_MANAGER.equals(role)) {
+            return java.util.Set.of();
+        }
+        actorUserId = resolveActorUserId(actorUserId);
+        if (actorUserId == null) {
+            return java.util.Set.of();
+        }
+        return managerUserIds(actorUserId, managerOrganizationIds(actorUserId));
     }
 
     @Override

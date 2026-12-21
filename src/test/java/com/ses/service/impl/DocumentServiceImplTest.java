@@ -672,6 +672,104 @@ class DocumentServiceImplTest {
                 () -> "RECEIPT除外の document_type 条件が必要: " + segment);
     }
 
+    /** #850: 取込原本の認可材料（resume-ingestionメニュー＋取込ジョブ）を配線する。 */
+    private com.ses.mapper.ResumeIngestionMapper wireResumeIngestionAccess(
+            String role, List<String> menuKeys, Long convertedEngineerId) {
+        var menuCacheService = mock(com.ses.service.MenuCacheService.class);
+        when(menuCacheService.getMenuKeysByRole(role)).thenReturn(menuKeys);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<com.ses.service.MenuCacheService> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(menuCacheService);
+        org.springframework.test.util.ReflectionTestUtils.setField(sut, "menuCacheServiceProvider", provider);
+        var resumeIngestionMapper = mock(com.ses.mapper.ResumeIngestionMapper.class);
+        var ingestion = new com.ses.entity.ResumeIngestion();
+        ingestion.setId(1L);
+        ingestion.setTenantId("default");
+        ingestion.setConvertedEngineerId(convertedEngineerId);
+        lenient().when(resumeIngestionMapper.selectByIdForTenant(1L, "default")).thenReturn(ingestion);
+        lenient().when(resumeIngestionMapper.selectList(any())).thenReturn(List.of(ingestion));
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                sut, "resumeIngestionMapper", resumeIngestionMapper);
+        return resumeIngestionMapper;
+    }
+
+    private Document resumeIngestionDocument() {
+        Document doc = new Document();
+        doc.setId(8L);
+        doc.setDocumentType("RESUME_INGESTION");
+        doc.setTenantId("default");
+        DocumentLink link = new DocumentLink();
+        link.setDocumentId(8L);
+        link.setTargetType("RESUME_INGESTION");
+        link.setTargetId(1L);
+        link.setTenantId("default");
+        when(documentLinkMapper.selectList(any())).thenReturn(List.of(link));
+        return doc;
+    }
+
+    @Test
+    void assertDocumentAccessAllowed_resumeIngestionAllowedForHrWithMenu() {
+        loginAsRole("HR");
+        wireResumeIngestionAccess("HR", List.of("document-archive", "resume-ingestion"), null);
+        assertDoesNotThrow(() -> sut.assertDocumentAccessAllowed(resumeIngestionDocument()));
+    }
+
+    @Test
+    void assertDocumentAccessAllowed_resumeIngestionDeniedForSales() {
+        loginAsRole("営業");
+        wireResumeIngestionAccess("営業", List.of("document-archive"), null);
+        var ex = assertThrows(BusinessException.class,
+                () -> sut.assertDocumentAccessAllowed(resumeIngestionDocument()));
+        assertEquals(403, ex.getCode());
+    }
+
+    @Test
+    void assertDocumentAccessAllowed_resumeIngestionDeniedWhenConvertedEngineerOutOfScope() {
+        loginAsRole("HR");
+        wireResumeIngestionAccess("HR", List.of("resume-ingestion"), 55L);
+        doThrow(BusinessException.of(404, "error.scope.notFound"))
+                .when(dataScopeService).assertAllowedEngineer(55L);
+        var ex = assertThrows(BusinessException.class,
+                () -> sut.assertDocumentAccessAllowed(resumeIngestionDocument()));
+        assertEquals(403, ex.getCode());
+    }
+
+    @Test
+    void applyDataScopeFilter_excludesResumeIngestionForSalesEvenWhenUnscoped() {
+        loginAsRole("営業");
+        wireResumeIngestionAccess("営業", List.of("document-archive"), null);
+        when(dataScopeService.isScoped()).thenReturn(false);
+
+        LambdaQueryWrapper<Document> wrapper = new LambdaQueryWrapper<>();
+        sut.applyDataScopeFilter(wrapper);
+        wrapper.getSqlSegment(); // paramNameValuePairsはSQL生成時に確定する
+
+        assertTrue(wrapper.getParamNameValuePairs().values().toString().contains("RESUME_INGESTION"),
+                () -> "営業の一覧から取込原本を除く条件が必要: " + wrapper.getSqlSegment()
+                        + wrapper.getParamNameValuePairs());
+    }
+
+    @Test
+    void applyDataScopeFilter_keepsResumeIngestionForScopedHrWithMenu() {
+        loginAsRole("HR");
+        wireResumeIngestionAccess("HR", List.of("resume-ingestion"), null);
+        resumeIngestionDocument();
+        when(dataScopeService.isScoped()).thenReturn(true);
+        when(dataScopeService.allowedCustomerIds()).thenReturn(java.util.Set.of());
+        when(dataScopeService.allowedEngineerIds()).thenReturn(java.util.Set.of());
+        when(dataScopeService.allowedContractIds()).thenReturn(java.util.Set.of());
+        when(dataScopeService.allowedProjectIds()).thenReturn(java.util.Set.of());
+        when(dataScopeService.allowedProposalIds()).thenReturn(java.util.Set.of());
+
+        LambdaQueryWrapper<Document> wrapper = new LambdaQueryWrapper<>();
+        sut.applyDataScopeFilter(wrapper);
+        wrapper.getSqlSegment(); // paramNameValuePairsはSQL生成時に確定する
+
+        assertTrue(wrapper.getParamNameValuePairs().values().toString().contains("8"),
+                () -> "詳細を開ける取込原本はscope絞り込み中も一覧に残るべき: "
+                        + wrapper.getSqlSegment() + wrapper.getParamNameValuePairs());
+    }
+
     @Test
     void searchDocuments_digitalInvoiceListIsRestrictedToCurrentLegalEntityForAdmin() {
         var resultPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Document>(1, 20, 0);

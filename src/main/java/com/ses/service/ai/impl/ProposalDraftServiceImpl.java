@@ -87,7 +87,8 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
                     .allowlistedFields(AiAllowlistFields.merge(
                             AiAllowlistFields.engineer(engineer, engSkills),
                             AiAllowlistFields.project(project),
-                            AiAllowlistFields.ruleScore(score)))
+                            AiAllowlistFields.ruleScore(score, engineer.getExpectedUnitPrice(),
+                                    project.getUnitPriceMin(), project.getUnitPriceMax())))
                     .persistRun(true)
                     .requireJson(true)
                     .build());
@@ -119,6 +120,7 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
                 あなたは優秀なSES営業担当です。提示された要員・案件情報のみを根拠に、
                 提案メール本文・マッチ理由・セールスポイントをJSONで作成してください。
                 スコアは出力しないでください（サーバーで規則計算します）。
+                単価の判定は提示された規則判定のとおりに書き、判定と矛盾する表現は使わないでください。
                 実名や連絡先は出力しないでください。内部用語や項目名を出力に含めないでください。
                 """ + nameRule + """
                 HTMLは出力しないでください。

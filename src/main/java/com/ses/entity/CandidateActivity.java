@@ -1,5 +1,6 @@
 package com.ses.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -28,6 +29,10 @@ public class CandidateActivity {
 
     /** 変更者ID */
     private Long changedBy;
+
+    /** 変更者の表示名（同一tenantの有効ユーザーのみ解決する非永続項目。#838）。 */
+    @TableField(exist = false)
+    private String changedByName;
 
     /** 変更日時 */
     private LocalDateTime changedAt;

@@ -844,6 +844,16 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WorkRecord saveDaily(Long contractId, String workMonth, WorkRecordDaily daily) {
+        // DTO検証を通らない入口（PWA等）でも必須欠落を500（NPE）にせず項目別400にする（#855）。
+        if (contractId == null) {
+            throw BusinessException.of(400, "error.workRecord.dailyContractRequired");
+        }
+        if (workMonth == null || workMonth.isBlank()) {
+            throw BusinessException.of(400, "error.workRecord.dailyWorkMonthRequired");
+        }
+        if (daily == null || daily.getWorkDate() == null) {
+            throw BusinessException.of(400, "error.workRecord.dailyWorkDateRequired");
+        }
         // t_work_record_daily.remarks は VARCHAR(200)。超過をDB例外（500）にせず入力エラー（400）にする（#467）。
         if (daily != null && daily.getRemarks() != null && daily.getRemarks().length() > 200) {
             throw BusinessException.of(400, "error.workRecord.dailyRemarksTooLong");
@@ -879,7 +889,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             daily.setBreakMinutes(0);
         }
         if (daily.getBreakMinutes() < 0 || daily.getBreakMinutes() > 1440) {
-            throw BusinessException.of("error.workRecord.dailyInvalidTime");
+            // #855: PWA経由などDTO検証を通らない入口でも項目が分かる文言にする。
+            throw BusinessException.of(400, "error.workRecord.dailyBreakMinutesRange");
         }
 
 

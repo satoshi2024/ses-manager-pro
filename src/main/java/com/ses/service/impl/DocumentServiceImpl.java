@@ -94,6 +94,14 @@ public class DocumentServiceImpl implements DocumentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.ProjectMapper projectMapper;
 
+    /** スキルシート取込原本（RESUME_INGESTION）の詳細認可用（#850）。未配線ではfail-closed。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ResumeIngestionMapper resumeIngestionMapper;
+
+    /** 取込原本は resume-ingestion メニュー保持者だけに開く（FileScopeValidationServiceと同一境界。#850）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
+
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
     private final DocumentLinkMapper documentLinkMapper;
@@ -1557,8 +1565,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     var customer = customerMapper.selectByIdForTenant(targetId, tenantId);
                     return customer == null ? null : customer.getCompanyName();
                 }
-                case "IMPORT_JOB" -> {
-                    // 取込センターCSV原本の紐付け先（#533）。取込センターのジョブ番号と同じIDで示す（遷移先の画面は無い）
+                case "IMPORT_JOB", "RESUME_INGESTION" -> {
+                    // 取込ジョブの紐付け先（#533・#850）。ジョブ番号と同じIDで示し、氏名等は出さない
                     return "#" + targetId;
                 }
                 default -> {
@@ -1700,6 +1708,13 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                         anyAllowed = true;
                         break;
                     }
+                } else if ("RESUME_INGESTION".equals(type)) {
+                    // #850: 取込原本は一覧に出るのに詳細だけ403だった。原本ファイルの
+                    // FileScope規則（resume-ingestionメニュー保持者＋変換先要員のDataScope）と
+                    // 同じ境界で詳細も開き、営業等へは一覧・詳細とも出さない。
+                    assertResumeIngestionDocumentAllowed(doc, targetId);
+                    anyAllowed = true;
+                    break;
                 }
                 // 未対応・未定義のターゲットタイプはスキップ（fail-closed）
             } catch (BusinessException ignored) {
@@ -1709,6 +1724,89 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         if (!anyAllowed) {
             throw BusinessException.of(403, "error.forbidden");
         }
+    }
+
+    /**
+     * スキルシート取込原本（RESUME_INGESTION）の閲覧可否（#850）。
+     * 取込画面（resume-ingestionメニュー）は管理者・HRだけに配られているため、
+     * 管理者以外の詳細・一覧はメニュー保持者（実質HR）に限る。変換先要員が
+     * 決まっている原本は、その要員のDataScopeも満たすこと（原本ファイルの
+     * FileScopeValidationService の規則と同一）。判定材料が欠ければfail-closed。
+     */
+    private boolean canAccessResumeIngestionDocuments() {
+        String role = SecurityUtils.currentRole();
+        if (role == null || menuCacheServiceProvider == null) {
+            return false;
+        }
+        com.ses.service.MenuCacheService menuCacheService = menuCacheServiceProvider.getIfAvailable();
+        return menuCacheService != null
+                && menuCacheService.getMenuKeysByRole(role).contains("resume-ingestion");
+    }
+
+    private void assertResumeIngestionDocumentAllowed(Document doc, Long ingestionId) {
+        if (doc == null || !"RESUME_INGESTION".equals(doc.getDocumentType())
+                || !canAccessResumeIngestionDocuments() || resumeIngestionMapper == null
+                || ingestionId == null) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+        com.ses.entity.ResumeIngestion ingestion =
+                resumeIngestionMapper.selectByIdForTenant(ingestionId, currentTenant(null));
+        if (ingestion == null) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+        if (ingestion.getConvertedEngineerId() != null) {
+            dataScopeService.assertAllowedEngineer(ingestion.getConvertedEngineerId());
+        }
+    }
+
+    /**
+     * 一覧のDataScope絞り込み中でも、詳細を開ける取込原本だけを母集団へ残す（#850）。
+     * 変換先要員がscope外の原本は詳細403になるため一覧にも出さない。
+     */
+    private Set<Long> allowedResumeIngestionDocumentIds(Set<Long> allowedEngineers) {
+        if (!canAccessResumeIngestionDocuments() || resumeIngestionMapper == null) {
+            return Set.of();
+        }
+        // 一覧のたびに全件読まないよう、必要列だけ取得し変換先scopeはSQL側で絞る（#850）。
+        List<DocumentLink> resumeLinks = documentLinkMapper.selectList(
+                new LambdaQueryWrapper<DocumentLink>()
+                        .select(DocumentLink::getDocumentId, DocumentLink::getTargetId)
+                        .eq(DocumentLink::getTenantId, currentTenant(null))
+                        .eq(DocumentLink::getTargetType, "RESUME_INGESTION"));
+        if (resumeLinks == null || resumeLinks.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> ingestionIds = resumeLinks.stream().map(DocumentLink::getTargetId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        if (ingestionIds.isEmpty()) {
+            return Set.of();
+        }
+        LambdaQueryWrapper<com.ses.entity.ResumeIngestion> ingestionWrapper =
+                new LambdaQueryWrapper<com.ses.entity.ResumeIngestion>()
+                        .select(com.ses.entity.ResumeIngestion::getId)
+                        .eq(com.ses.entity.ResumeIngestion::getTenantId, currentTenant(null))
+                        .in(com.ses.entity.ResumeIngestion::getId, ingestionIds);
+        // 変換先未定（null）か、変換先がscope内のものだけが詳細を開ける。
+        if (allowedEngineers != null && !allowedEngineers.isEmpty()) {
+            ingestionWrapper.and(w -> w.isNull(com.ses.entity.ResumeIngestion::getConvertedEngineerId)
+                    .or().in(com.ses.entity.ResumeIngestion::getConvertedEngineerId, allowedEngineers));
+        } else {
+            ingestionWrapper.isNull(com.ses.entity.ResumeIngestion::getConvertedEngineerId);
+        }
+        List<com.ses.entity.ResumeIngestion> ingestions = resumeIngestionMapper.selectList(ingestionWrapper);
+        if (ingestions == null || ingestions.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> allowedIngestionIds = ingestions.stream()
+                .filter(ingestion -> ingestion.getConvertedEngineerId() == null
+                        || (allowedEngineers != null
+                        && allowedEngineers.contains(ingestion.getConvertedEngineerId())))
+                .map(com.ses.entity.ResumeIngestion::getId)
+                .collect(Collectors.toSet());
+        return resumeLinks.stream()
+                .filter(link -> allowedIngestionIds.contains(link.getTargetId()))
+                .map(DocumentLink::getDocumentId)
+                .collect(Collectors.toSet());
     }
 
     /**
@@ -1921,6 +2019,11 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         if ("営業".equals(role)) {
             wrapper.ne(Document::getDocumentType, "CHANGE_REQUEST_ATTACHMENT");
         }
+        // #850: 取込原本はresume-ingestionメニュー保持者（管理者・HR）だけ。
+        // DataScope無効でも一覧に出すと、詳細403の文書の題名・元ファイル名が漏れる。
+        if (!canAccessResumeIngestionDocuments()) {
+            wrapper.ne(Document::getDocumentType, "RESUME_INGESTION");
+        }
 
         // NF-09の資産証跡は、既存DataScopeが無効でもAssetScopeServiceを独立した同一境界として適用する。
         if (assetScopeService != null && Set.of("営業", "マネージャー", "要員").contains(role)) {
@@ -2016,7 +2119,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             }
         }
 
-        if (!hasCondition && allowedAcceptanceDocIds.isEmpty()) {
+        // #850: scope絞り込み中でも、詳細を開ける取込原本（メニュー保持＋変換先scope内）は残す。
+        Set<Long> allowedResumeDocIds = allowedResumeIngestionDocumentIds(allowedEngineers);
+
+        if (!hasCondition && allowedAcceptanceDocIds.isEmpty() && allowedResumeDocIds.isEmpty()) {
             wrapper.eq(Document::getId, -1L);
             return;
         }
@@ -2026,6 +2132,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         }
         List<DocumentLink> links = hasCondition ? documentLinkMapper.selectList(linkWrapper) : List.of();
         Set<Long> allowedDocIds = links.stream().map(DocumentLink::getDocumentId).collect(Collectors.toSet());
+        allowedDocIds.addAll(allowedResumeDocIds);
 
         if (allowedDocIds.isEmpty() && allowedAcceptanceDocIds.isEmpty()) {
             wrapper.eq(Document::getId, -1L);

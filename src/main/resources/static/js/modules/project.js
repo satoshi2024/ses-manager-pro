@@ -245,6 +245,9 @@ function setProjectModalMode(isEdit) {
 }
 
 function openNewProject() {
+    // 前回の編集対象・版を引き継がない（#854）。
+    $('#proj-id').val('');
+    $('#proj-version').val('');
     setProjectModalMode(false);
 }
 
@@ -257,6 +260,7 @@ function editProject(id) {
         if (res.code === 200 && res.data) {
             const proj = res.data;
             $('#proj-id').val(proj.id);
+            $('#proj-version').val(proj.version != null ? proj.version : '');
             $('#proj-projectName').val(proj.projectName);
             
             if (proj.customerId) {
@@ -331,6 +335,9 @@ function saveProject() {
 
     if (id) {
         data.id = parseInt(id);
+        // #854: 編集開始時点の版を送る。同時編集はサーバが409で止める。
+        const version = $('#proj-version').val();
+        data.version = version !== '' ? parseInt(version) : null;
     }
 
     // Collect skills data
@@ -383,6 +390,7 @@ function finishSave() {
     bootstrap.Modal.getOrCreateInstance(document.getElementById('projectModal')).hide();
     $('#project-form')[0].reset();
     $('#proj-id').val('');
+    $('#proj-version').val('');
     $('#project-skills-container').empty();
     loadProjects(1);
 }

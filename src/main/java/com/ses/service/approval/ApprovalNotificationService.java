@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /** 承認設定不足など、申請transactionがrollbackしても残す通知を扱う。 */
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class ApprovalNotificationService {
@@ -34,6 +35,11 @@ public class ApprovalNotificationService {
                         .eq(SysUser::getRole, "管理者")
                         .eq(SysUser::getStatus, 1))
                 .stream().map(SysUser::getId).toList();
+        if (adminIds.isEmpty()) {
+            // #853同型: 宛先未指定で静かに破棄しない（tenantに有効な管理者がいない設定異常）。
+            log.warn("[承認設定] route未設定通知の宛先管理者がtenant内にいません: requestType={} organizationId={}",
+                    command.requestType(), command.organizationId());
+        }
         String dedupeKey = "approval-config-gap-" + command.requestType() + "-" + command.organizationId();
         for (Long adminId : adminIds) {
             notificationService.publishToUser(adminId, "APPROVAL_CONFIG_GAP",

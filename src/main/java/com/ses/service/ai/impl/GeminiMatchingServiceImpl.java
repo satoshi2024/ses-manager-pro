@@ -11,6 +11,7 @@ import com.ses.service.ai.AiMatchingExplanationExecutor;
 import com.ses.service.ai.AiMatchingScopeGuard;
 import com.ses.service.ai.AiMatchingService;
 import com.ses.service.ai.AiOrdinaryExternalSendPolicy;
+import com.ses.service.ai.PriceVerdictGuard;
 import com.ses.service.ai.copilot.CopilotExecutionContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -143,6 +144,8 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
                             （内部用語や項目名を出力に含めないでください）
                             マッチ理由とアピールポイントをJSONで返してください。HTMLは禁止です。
                             スコアは出力しないでください（スコアは規則で確定済みです）。
+                            単価の判定は提示された規則判定のとおりに書いてください。
+                            規則判定と矛盾する表現（上限を超えるのに範囲内と言う等）は禁止です。
                             {"reason":"...","sellingPoints":"..."}
                             """)
                     .allowlistedFields(fields)
@@ -164,7 +167,7 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
                 markNoAiExplanation(dto);
                 return true;
             }
-            parseAiResponseIntoDto(explanation.get(), dto, candidate.ruleScore());
+            parseAiResponseIntoDto(explanation.get(), dto, candidate);
             return true;
         } catch (BusinessException e) {
             log.warn("AI match explanation failed: category=PIPELINE_ERROR safety=REDACTED");
@@ -184,7 +187,8 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
      * AI 応答から理由・アピールポイントだけを取り込む。score は読まない。
      * 理由が取れない応答は失敗として扱い、規則の理由に「AI の説明なし」の印を付ける。
      */
-    private void parseAiResponseIntoDto(String aiResponse, MatchResultDto dto, int defaultScore) {
+    private void parseAiResponseIntoDto(String aiResponse, MatchResultDto dto,
+                                        RuleMatchingEngine.ScoredCandidate candidate) {
         try {
             // #724 AI-07 コードブロック・説明文の除去と用途schema検査は共通parserへ集約。
             com.fasterxml.jackson.databind.JsonNode root = com.ses.service.ai.AiResponseJsonParser.parse(
@@ -195,10 +199,21 @@ public class GeminiMatchingServiceImpl implements AiMatchingService {
                 markNoAiExplanation(dto);
                 return;
             }
+            String sellingPoints = root.hasNonNull("sellingPoints")
+                    && root.get("sellingPoints").isTextual()
+                    && !root.get("sellingPoints").asText().isBlank()
+                    ? root.get("sellingPoints").asText() : null;
+            // #834 単価判定と矛盾する説明は採用せず、規則の理由へ倒す。
+            // 判定はAIの自由記述に委ねない（事実文を渡しても誤ることがあるため）。
+            if (PriceVerdictGuard.contradicts(candidate.priceVerdict(), reason, sellingPoints)) {
+                log.warn("AI match explanation contradicted the rule price verdict:"
+                        + " category=PRICE_VERDICT_MISMATCH safety=REDACTED");
+                markNoAiExplanation(dto);
+                return;
+            }
             dto.setReason(reason);
-            if (root.hasNonNull("sellingPoints") && root.get("sellingPoints").isTextual()
-                    && !root.get("sellingPoints").asText().isBlank()) {
-                dto.setSellingPoints(root.get("sellingPoints").asText());
+            if (sellingPoints != null) {
+                dto.setSellingPoints(sellingPoints);
             }
             dto.setAiExplanationAvailable(true);
         } catch (Exception e) {

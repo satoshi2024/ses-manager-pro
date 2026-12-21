@@ -338,6 +338,22 @@ public class FileScopeValidationService {
                                         anyAllowed = true;
                                         break;
                                     }
+                                } else if ("RESUME_INGESTION".equals(type)) {
+                                    // #850: 台帳副本の版ファイルも原本と同じ境界
+                                    // （resume-ingestionメニュー＋変換先要員のDataScope）。
+                                    // 詳細だけ開けてダウンロード403、の逆転を作らない。
+                                    assertMenuAllowed("resume-ingestion");
+                                    ResumeIngestion resumeIngestion = resumeIngestionMapper
+                                            .selectByIdForTenant(targetId, currentTenant());
+                                    if (resumeIngestion == null) {
+                                        throw BusinessException.of(403, "error.forbidden");
+                                    }
+                                    if (resumeIngestion.getConvertedEngineerId() != null) {
+                                        dataScopeService.assertAllowedEngineer(
+                                                resumeIngestion.getConvertedEngineerId());
+                                    }
+                                    anyAllowed = true;
+                                    break;
                                 }
                                 // 未対応・未定義のターゲットタイプは評価せず次のリンクへ（fail-closed）
                             } catch (BusinessException ignored) {

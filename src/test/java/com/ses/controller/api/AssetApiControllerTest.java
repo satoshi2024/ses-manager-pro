@@ -320,6 +320,44 @@ class AssetApiControllerTest extends BaseIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    @WithMockUser(username = "admin", roles = {"管理者"})
+    @DisplayName("#840: 資産一覧に現在の貸与先名が返り、scope外の営業には資産自体が見えない")
+    void testAssetListShowsCurrentAssigneeName() throws Exception {
+        String suffix = Long.toString(System.nanoTime());
+        Engineer engineer = createScopedEngineer("貸与先表示要員");
+        Asset asset = Asset.builder()
+                .assetTag("AST-API-ASSIGNEE-" + suffix)
+                .assetName("Assignee display device")
+                .category("PC")
+                .location("本社 倉庫")
+                .build();
+        assetService.createAsset(asset, 1L);
+        assetAssignmentService.createAssignment(
+                asset.getId(), "ENGINEER", engineer.getId(), LocalDate.now(), LocalDate.now().plusDays(30),
+                null, "貸与先表示確認", 1L);
+
+        mockMvc.perform(get("/api/assets").param("keyword", asset.getAssetTag()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].status").value("ASSIGNED"))
+                .andExpect(jsonPath("$.data.records[0].currentAssigneeType").value("ENGINEER"))
+                .andExpect(jsonPath("$.data.records[0].currentAssigneeName").value(engineer.getFullName()));
+
+        // 担当外の営業には貸与先名どころか資産自体が一覧に出ない。
+        SysUser otherSales = SysUser.builder()
+                .tenantId("default")
+                .username("asset-840-sales-" + suffix)
+                .password("pass")
+                .role("営業")
+                .status(1)
+                .build();
+        sysUserMapper.insert(otherSales);
+        mockMvc.perform(get("/api/assets").param("keyword", asset.getAssetTag())
+                        .with(tenantUser(otherSales, "営業")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records").isEmpty());
+    }
+
     private Engineer createScopedEngineer(String name) {
         Engineer engineer = Engineer.builder()
                 .tenantId("default")

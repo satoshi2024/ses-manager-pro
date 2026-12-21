@@ -113,7 +113,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         acceptance.setStatus(StatusConstants.ACCEPTANCE_SUBMITTED);
         acceptance.setSubmittedAt(LocalDateTime.now());
         acceptance.setRejectComment(null);
-        baseMapper.updateById(acceptance);
+        updateAcceptance(acceptance, true, false);
         notifyCustomerSubmitted(contract.getCustomerId(), workMonth);
         return acceptance;
     }
@@ -140,7 +140,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         acceptance.setCustomerContactNameSnapshot(contact == null ? null : contact.getName());
         acceptance.setAcceptedAt(LocalDateTime.now());
         acceptance.setRejectComment(null);
-        baseMapper.updateById(acceptance);
+        updateAcceptance(acceptance, true, false);
         return acceptance;
     }
 
@@ -156,7 +156,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         acceptance.setStatus(StatusConstants.ACCEPTANCE_REJECTED);
         acceptance.setRejectComment(validateRejectComment(comment));
         acceptance.setAcceptedAt(null);
-        baseMapper.updateById(acceptance);
+        updateAcceptance(acceptance, false, true);
         notifyCustomerRejected(acceptance.getContractId(), workMonth(acceptance));
         return acceptance;
     }
@@ -181,7 +181,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         acceptance.setStatus(StatusConstants.ACCEPTANCE_SUBMITTED);
         acceptance.setSubmittedAt(LocalDateTime.now());
         acceptance.setRejectComment(null);
-        baseMapper.updateById(acceptance);
+        updateAcceptance(acceptance, true, false);
         Contract contract = contractMapper.selectByIdForTenant(acceptance.getContractId(),
                 AccountingTenantContextHolder.requireTenantContext());
         notifyCustomerSubmitted(contract == null ? null : contract.getCustomerId(), acceptance.getWorkMonth());
@@ -206,7 +206,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         acceptance.setStatus(StatusConstants.ACCEPTANCE_REJECTED);
         acceptance.setRejectComment("検収取消（承認適用）");
         acceptance.setAcceptedAt(null);
-        baseMapper.updateById(acceptance);
+        updateAcceptance(acceptance, false, true);
     }
 
     @Override
@@ -398,7 +398,7 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         acceptance.setCustomerContactNameSnapshot(contact == null ? null : contact.getName());
         acceptance.setAcceptedAt(LocalDateTime.now());
         acceptance.setRejectComment(null);
-        baseMapper.updateById(acceptance);
+        updateAcceptance(acceptance, true, false);
         return acceptance;
     }
 
@@ -416,11 +416,46 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         acceptance.setStatus(StatusConstants.ACCEPTANCE_REJECTED);
         acceptance.setRejectComment(validateRejectComment(comment));
         acceptance.setAcceptedAt(null);
-        baseMapper.updateById(acceptance);
+        updateAcceptance(acceptance, false, true);
         return acceptance;
     }
 
     // ===== 内部ヘルパー =====
+
+    /**
+     * 状態遷移の永続化（#847）。MyBatis-Plus の updateById は null フィールドを更新しないため、
+     * setRejectComment(null) / setAcceptedAt(null) だけでは DB の旧値が残る。
+     * クリア対象列は UpdateWrapper で明示的に NULL へ更新する（行ロック取得済み・同一トランザクション内）。
+     */
+    private void updateAcceptance(Acceptance acceptance, boolean clearRejectComment, boolean clearAcceptedAt) {
+        // @Version の CAS が0件なら同時更新で負けている。戻り値を見ずに
+        // id だけの条件で列クリアまで進むと、他者の更新を上書きし得る（#847）。
+        // 新規insert直後は entity の version が null（DB既定0）のため正規化する。
+        int preVersion = acceptance.getVersion() == null ? 0 : acceptance.getVersion();
+        acceptance.setVersion(preVersion);
+        if (baseMapper.updateById(acceptance) == 0) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        acceptance.setVersion(preVersion + 1);
+        if (!clearRejectComment && !clearAcceptedAt) {
+            return;
+        }
+        // クリアも更新後の version を条件にし、間に他更新が入れば409で止める。
+        com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Acceptance> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Acceptance>()
+                        .eq("id", acceptance.getId())
+                        .eq("version", preVersion + 1);
+        if (clearRejectComment) {
+            wrapper.set("reject_comment", null);
+        }
+        if (clearAcceptedAt) {
+            wrapper.set("accepted_at", null);
+        }
+        if (baseMapper.update(null, wrapper) == 0) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+    }
+
 
     /** R4.1: 検収提出を顧客portal組織へ通知（送信失敗は業務を妨げない）。 */
     private void notifyCustomerSubmitted(Long customerId, String workMonth) {

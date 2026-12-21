@@ -1354,7 +1354,9 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 /* Status Badges
    バッジは短いラベル専用。nowrap が無いと日本語ラベルが1文字ずつ改行され、
    細長いピルに潰れる（#802・#803・#804・#811）。長い警告文を入れる箇所は
-   Bootstrap の text-wrap（!important）で明示的に上書きする（compliance.js）。 */
+   Bootstrap の text-wrap（!important）で明示的に上書きする（compliance.js）。
+   その場合 flex-shrink: 0 のままだと flex 行の中で縮小を拒否し、列幅を
+   超えて表の外へはみ出すため、text-wrap 付きだけ縮小と折り返しを許す（#841）。 */
 .status-badge {
     padding: 0.25em 0.6em;
     border-radius: 50rem;
@@ -1365,6 +1367,12 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     border: 1px solid transparent;
     white-space: nowrap;
     flex-shrink: 0;
+}
+.status-badge.text-wrap {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 /* 円形アバターは flex 行の中で潰れて楕円にならないようにする（#811） */
@@ -1771,6 +1779,12 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 
     /* Data tables: compact type + comfortable tap targets, still horizontally scrollable */
     .table-responsive {
+        /* 表内の絶対配置要素（.visually-hidden 等）の包含ブロックをこの
+           スクロールコンテナにする。position 指定が無いと、最小幅ティアで
+           広げた表の右端付近にある要素が overflow の切り取りを受けず、
+           ページ全体を横にはみ出させる（#835）。オフセットは付けないため
+           コンテナ自体の位置・PC幅の表示は変わらない。 */
+        position: relative;
         -webkit-overflow-scrolling: touch;
     }
     .table-responsive table {

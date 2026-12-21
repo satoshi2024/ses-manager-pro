@@ -75,6 +75,10 @@ function renderCompliance(rows) {
             `<span class="d-flex flex-wrap align-items-center gap-1 mb-1">`
             + `<span class="status-badge status-warning text-wrap text-start d-inline-block" title="${SES.escapeHtml(f.message)}">${SES.escapeHtml(f.message)}</span>`
             + complianceStatusBadge(f.status)
+            // 例外承認中は有効期限も一覧で確認できるようにする（#844）。
+            + (f.status === 'EXCEPTION_APPROVED' && f.exceptionExpiresAt
+                ? `<span class="small text-muted text-nowrap">${SES.escapeHtml(SES.i18n.t('cpp.finding.expiresAt', '有効期限'))}: ${SES.escapeHtml(String(f.exceptionExpiresAt).replace('T', ' ').slice(0, 16))}</span>`
+                : '')
             + `</span>`
         ).join('');
         const contractCell = r.contractId != null

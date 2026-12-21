@@ -139,11 +139,25 @@ function actionCellHtml(row) {
         buttons.push(`<button type="button" class="btn btn-sm btn-primary me-1" data-action="submit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.submit', '申請'))}</button>`);
         buttons.push(`<button type="button" class="btn btn-sm btn-outline-danger me-1" data-action="delete" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.delete', '削除'))}</button>`);
     } else if (isTerminalApproval(row)) {
-        buttons.push(`<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-action="edit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>`);
+        // 学習計画費用は計画が正本で本人編集も400になるため出さない（#852）
+        if (!row.learningPlanManaged) {
+            buttons.push(`<button type="button" class="btn btn-sm btn-outline-secondary me-1" data-action="edit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>`);
+        }
     } else if (row.approvalStatus === 'returned' || row.approvalStatus === 'conflict') {
-        buttons.push(`<button type="button" class="btn btn-sm btn-primary" data-action="resubmit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.resubmit', '再申請'))}</button>`);
+        buttons.push(`<button type="button" class="btn btn-sm btn-primary me-1" data-action="resubmit" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.resubmit', '再申請'))}</button>`);
+        if (row.approvalStatus === 'returned' && !row.learningPlanManaged) {
+            buttons.push(withdrawButtonHtml(row));
+        }
+    } else if (row.status === '申請中' && !row.learningPlanManaged) {
+        // #852: 申請中は本人が取り下げられる（承認待ちのまま滞留させない）。
+        // 学習計画費用はサーバーが400で拒否するためボタンを出さない。
+        buttons.push(withdrawButtonHtml(row));
     }
     return buttons.join('');
+}
+
+function withdrawButtonHtml(row) {
+    return `<button type="button" class="btn btn-sm btn-outline-warning" data-action="withdraw" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('my.expense.withdraw', '取下げ'))}</button>`;
 }
 
 function handleAction(action, id) {
@@ -153,6 +167,7 @@ function handleAction(action, id) {
     else if (action === 'submit') submitExpense(id);
     else if (action === 'resubmit') resubmitExpense(id);
     else if (action === 'delete') deleteExpense(id);
+    else if (action === 'withdraw') withdrawExpense(id);
 }
 
 function renderPagination() {
@@ -321,6 +336,24 @@ function resubmitExpense(id) {
         SES.api.post('/api/my/expenses/' + encodeURIComponent(id) + '/resubmit', {})
             .then(() => {
                 SES.toast.success(SES.i18n.t('my.expense.resubmitted', '再申請しました'));
+                loadExpenses(expensePage.current);
+            }).catch(() => { /* SES.apiが共通トーストを表示 */ });
+    });
+}
+
+function withdrawExpense(id) {
+    Swal.fire({
+        title: SES.i18n.t('my.expense.withdraw', '取下げ'),
+        text: SES.i18n.t('my.expense.withdraw.confirm', 'この経費申請を取り下げますか？'),
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        SES.api.post('/api/my/expenses/' + encodeURIComponent(id) + '/withdraw', {})
+            .then(() => {
+                SES.toast.success(SES.i18n.t('my.expense.withdraw.done', '取り下げました'));
                 loadExpenses(expensePage.current);
             }).catch(() => { /* SES.apiが共通トーストを表示 */ });
     });

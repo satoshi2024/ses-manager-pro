@@ -27,6 +27,7 @@ import com.ses.service.ai.AiTextService;
 import com.ses.service.ai.CopilotBoundedAiTextService;
 import com.ses.service.ai.CopilotProviderUsage;
 import com.ses.service.ai.AiProductionApprovalGate;
+import com.ses.service.ai.AiProviderFailureException;
 import com.ses.service.ai.AiProviderRegistry;
 import com.ses.service.ai.AiUseCasePolicy;
 import com.ses.service.ai.copilot.CopilotFeatureGate;
@@ -227,6 +228,11 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         } catch (RuntimeException ex) {
             status = "FAILED";
             error = "PROVIDER_ERROR";
+            // #833 解析失敗等でproviderが例外にusageを載せてきたら、監査RESULTへ残す。
+            if (providerUsage == null
+                    && ex instanceof AiProviderFailureException providerFailure) {
+                providerUsage = providerFailure.usage();
+            }
             RuntimeException failure = translateProviderFailure(ex, invocation, copilotDispatchAttempted);
             finishExternalSendFailure(externalSend, failure, started);
             finishOrdinaryExternalSendFailure(ordinarySend, failure, providerUsage, started);
@@ -893,9 +899,13 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
             return;
         }
         int status = failure instanceof BusinessException business ? business.getCode() : 502;
+        // #833 呼出側がusageを渡し忘れても、例外に載ったusageを監査から落とさない。
+        CopilotProviderUsage effectiveUsage = usage != null ? usage
+                : failure instanceof AiProviderFailureException providerFailure
+                        ? providerFailure.usage() : null;
         try {
             externalSendAuditor.recordResult(ordinaryAudit(ticket,
-                    DispatchOutcome.State.MAY_HAVE_BEEN_SENT.name(), "PROVIDER_ERROR", usage, status, false,
+                    DispatchOutcome.State.MAY_HAVE_BEEN_SENT.name(), "PROVIDER_ERROR", effectiveUsage, status, false,
                     elapsedMillis(startedNanos)));
         } catch (RuntimeException ex) {
             log.warn("通常AI機能の結果監査を永続化できません: attempt={} errorType={}",
