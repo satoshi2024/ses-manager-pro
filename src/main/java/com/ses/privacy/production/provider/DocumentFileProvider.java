@@ -27,6 +27,7 @@ import java.util.TreeSet;
  *   <li>{@code QUOTATION}: {@code t_quotation.engineer_id}（要員の無い見積は帰属できない）</li>
  *   <li>{@code INVOICE}: {@code t_invoice_item.work_record_id → t_work_record.contract_id → t_contract.engineer_id}</li>
  *   <li>{@code SALES_ORDER}: {@code t_sales_order_line.engineer_id}</li>
+ *   <li>{@code BP_ORDER}: {@code t_bp_order.contract_id → t_contract.engineer_id}（注文書・注文請書とも）</li>
  * </ul>
  * link を持たない文書は逆参照で導出する: 1on1 相談メモ（{@code t_one_on_one_request.private_note_ref} は文書IDの
  * 文字列。H2・MySQL とも数値との暗黙比較で一致する。書込みは常に {@code String.valueOf(documentId)}）と、電子請求書
@@ -70,6 +71,8 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
             mixed("INVOICE_IN", "CONTRACT / SALES_ORDER / ENGINEER（受領請求の link がそれ以外なら帰属不能）"),
             mixed("ORDER_RECEIVED", "SALES_ORDER → t_sales_order_line.engineer_id（複数要員は和集合）"),
             mixed("ORDER_ACKNOWLEDGEMENT", "SALES_ORDER → t_sales_order_line.engineer_id（複数要員は和集合）"),
+            mixed("BP_ORDER", "BP_ORDER → t_bp_order.contract_id → t_contract.engineer_id"),
+            mixed("BP_ORDER_ACK", "BP_ORDER → t_bp_order.contract_id → t_contract.engineer_id"),
             mixed("QUOTATION", "QUOTATION → t_quotation.engineer_id（要員の無い見積は帰属不能）"),
             mixed("BP_SUBMISSION", "BP_PAYMENT → t_bp_payment.work_record_id → 実績 → 契約 → 要員"),
             mixed("PRIVATE_NOTE", "t_one_on_one_request.private_note_ref → engineer_id（link なし。作成者の記録を含む）"),
@@ -114,7 +117,9 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
             + "WHERE q.engineer_id = :subjectId)) "
             + "OR (l.target_type = 'INVOICE' AND l.target_id IN (" + INVOICES_OF_ENGINEER + ")) "
             + "OR (l.target_type = 'SALES_ORDER' AND l.target_id IN (SELECT s.order_id FROM t_sales_order_line s "
-            + "WHERE s.engineer_id = :subjectId)))";
+            + "WHERE s.engineer_id = :subjectId)) "
+            + "OR (l.target_type = 'BP_ORDER' AND l.target_id IN (SELECT o.id FROM t_bp_order o "
+            + "WHERE o.contract_id IN (" + CONTRACTS_OF_ENGINEER + "))))";
 
     /** link を持たない 1on1 相談メモ（private_note_ref は文書IDの文字列）。 */
     private static final String ENGINEER_PRIVATE_NOTES =
@@ -146,6 +151,8 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
                     "t_document_link(target_type=INVOICE)→t_invoice_item.work_record_id→t_work_record→t_contract.engineer_id"),
             new SubjectLink(PrivacySubjectType.ENGINEER,
                     "t_document_link(target_type=SALES_ORDER)→t_sales_order_line.engineer_id"),
+            new SubjectLink(PrivacySubjectType.ENGINEER,
+                    "t_document_link(target_type=BP_ORDER)→t_bp_order.contract_id→t_contract.engineer_id"),
             new SubjectLink(PrivacySubjectType.ENGINEER,
                     "t_one_on_one_request.private_note_ref(=t_document.id)→engineer_id"),
             new SubjectLink(PrivacySubjectType.ENGINEER,
