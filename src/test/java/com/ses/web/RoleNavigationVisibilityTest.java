@@ -57,9 +57,9 @@ class RoleNavigationVisibilityTest {
     void emptySectionHeadingsAreHidden() throws IOException {
         String sidebarHtml = read("templates/layout/sidebar.html");
         int sales = sidebarHtml.indexOf("#{menu.section.sales}");
-        int advanced = sidebarHtml.indexOf("#{menu.section.advanced}");
-        assertTrue(sidebarHtml.substring(Math.max(0, sales - 900), sales).contains("th:if"));
-        assertTrue(sidebarHtml.substring(Math.max(0, advanced - 900), advanced).contains("th:if"));
+        int advanced = sidebarHtml.indexOf("#{menu.section.analytics}");
+        assertTrue(sidebarHtml.substring(Math.max(0, sales - 2500), sales).contains("th:if"));
+        assertTrue(sidebarHtml.substring(Math.max(0, advanced - 2500), advanced).contains("th:if"));
         assertTrue(sidebarHtml.contains("allowedMenus.contains('proposal')"));
         assertTrue(sidebarHtml.contains("allowedMenus.contains('analytics')"));
     }

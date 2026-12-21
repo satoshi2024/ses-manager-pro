@@ -153,8 +153,8 @@
     color: var(--text-primary) !important;
     border-color: var(--border-color) !important;
 }
-:root:not([data-bs-theme="light"]) .sidebar-footer .badge.bg-tertiary,
-[data-bs-theme="dark"] .sidebar-footer .badge.bg-tertiary {
+:root:not([data-bs-theme="light"]) .account-menu .badge.bg-tertiary,
+[data-bs-theme="dark"] .account-menu .badge.bg-tertiary {
     color: var(--text-secondary) !important;
     border-color: var(--border-color) !important;
 }
@@ -938,7 +938,6 @@ a:hover {
 .top-header .header-tools {
     flex-shrink: 0;
 }
-.top-header #header-datetime,
 .top-header #global-search-btn,
 .top-header #pwa-status,
 .top-header #quickAddDropdown {
@@ -952,18 +951,10 @@ a:hover {
     color: var(--heading-color) !important;
 }
 .top-header #profileDropdown {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.25rem 0.55rem !important;
-    border: 1px solid var(--border-color) !important;
-    border-radius: 999px;
-    background-color: var(--bg-tertiary);
     color: var(--text-primary) !important;
     text-decoration: none;
 }
 .top-header #profileDropdown:hover {
-    border-color: var(--accent-blue) !important;
     color: var(--heading-color) !important;
 }
 .modal-footer {
@@ -1039,7 +1030,7 @@ a:hover {
     right: 1rem;
     bottom: 1rem;
     /* #745: サイドバー(1030)より下に置く。スマホでドロワーを開いたとき、
-       未送信下書きのパネルが下端の「ログアウト」を覆って押せなくなるため。
+       未送信下書きのパネルが左ナビ下端の項目を覆って押せなくなるため。
        backdrop(1025)・ヘッダー(1020)よりは上なので、ドロワーを閉じれば
        下書き警告はそのまま見えて操作できる。 */
     z-index: 1029;
@@ -2116,13 +2107,138 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     }
 }
 
+
+/* ================== 左ナビ見出し・アカウントメニュー（#899） ================== */
+/* 見出しボタン（開閉） */
+.sidebar .sidebar-section-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 36px;
+    background: none;
+    border: 0;
+    text-align: left;
+    cursor: pointer;
+}
+.sidebar .sidebar-section-chevron {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    transition: transform 0.2s ease;
+}
+.sidebar .sidebar-section-toggle[aria-expanded="false"] .sidebar-section-chevron {
+    transform: rotate(-90deg);
+}
+
+/* ヘッダー右上: アイコン間 8px、検索と新規作成の間だけ 16px */
+.top-header .header-tools {
+    gap: 0.5rem;
+}
+.top-header .header-search-btn {
+    margin-right: 0.5rem;
+}
+.top-header .header-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+}
+/* 横断検索: 992px未満は虫めがねだけの丸いボタン、992px以上は幅240pxの検索欄の形 */
+.top-header .header-search-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0.25rem 0.55rem;
+}
+.top-header .header-search-btn .global-search-label,
+.top-header .header-search-btn .global-search-kbd {
+    display: none;
+}
+@media (min-width: 992px) {
+    .top-header .header-search-btn {
+        width: 240px;
+        justify-content: flex-start;
+        padding-left: 0.85rem;
+        padding-right: 0.85rem;
+    }
+    .top-header .header-search-btn .global-search-label {
+        display: inline;
+    }
+    .top-header .header-search-btn .global-search-kbd {
+        display: inline-block;
+        margin-left: auto;
+    }
+}
+/* 新規作成: 768px以上はラベル付き、それ未満は「＋」だけ */
+@media (min-width: 768px) {
+    #quickAddDropdown .quick-add-label {
+        display: inline;
+    }
+}
+@media (max-width: 767.98px) {
+    #quickAddDropdown .quick-add-label {
+        display: none;
+    }
+    #quickAddDropdown i {
+        margin-right: 0 !important;
+    }
+}
+
+/* 通信状態: オンラインのときは見えない（aria-live の読み上げは残す） */
+.pwa-status[data-state="online"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* アバターとアカウントメニュー */
+.top-header .account-avatar-btn {
+    gap: 0.15rem;
+}
+.top-header .account-avatar {
+    width: 32px;
+    height: 32px;
+    font-size: 0.85rem;
+}
+.top-header .account-avatar-chevron {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+}
+.top-header .account-menu {
+    width: 260px;
+    max-width: calc(100vw - 2rem);
+}
+.top-header .account-language-row .btn.active {
+    background-color: var(--accent-blue);
+    border-color: var(--accent-blue);
+    color: #fff;
+}
+/* 表示（ライト／ダーク）: 現在のテーマ側を強調する */
+[data-bs-theme="light"] .theme-label-light,
+:root:not([data-bs-theme="light"]) .theme-label-dark {
+    font-weight: 700;
+    color: var(--heading-color);
+}
+
 /* ================== PRINT STYLES ================== */
 @media print {
     body {
         background-color: #ffffff !important;
         color: #000000 !important;
     }
-    .sidebar, .top-header, .sidebar-footer, .no-print {
+    .sidebar, .top-header, .no-print {
         display: none !important;
     }
     .main-wrapper {

@@ -40,7 +40,7 @@ class QaFixesUiContractTest {
         String sidebar = read("templates/layout/sidebar.html");
 
         assertThat(sidebar).doesNotContain("承認route", "派遣コンプライアンスG2");
-        assertThat(sidebar).contains("menu.section.hr", "人事・労務");
+        assertThat(sidebar).contains("menu.section.hrDevelopment", "人事・育成");
 
         // 雇用勤怠管理・休暇管理・承認ルートにアイコンがあること
         int attendanceIdx = sidebar.indexOf("menu.attendanceManagement");
@@ -50,14 +50,19 @@ class QaFixesUiContractTest {
         assertThat(sidebar.substring(Math.max(0, attendanceIdx - 120), attendanceIdx)).contains("bi-");
         assertThat(sidebar.substring(Math.max(0, leaveIdx - 120), leaveIdx)).contains("bi-");
 
-        // 経費・1on1・サーベイ・給与は 人事・労務 セクション配下に配置すること
-        int hrIdx = sidebar.indexOf("menu.section.hr");
-        int advancedIdx = sidebar.indexOf("menu.section.advanced");
-        assertThat(hrIdx).isPositive().isLessThan(advancedIdx);
-        String hrBlock = sidebar.substring(hrIdx, advancedIdx);
-        assertThat(hrBlock).contains("/expenses", "/one-on-ones", "/surveys", "/payroll");
+        // #899: 経費・給与は 請求・精算、1on1・サーベイは 人事・育成 セクション配下に配置すること
+        int billingIdx = sidebar.indexOf("menu.section.billing");
+        int hrIdx = sidebar.indexOf("menu.section.hrDevelopment");
+        int analyticsIdx = sidebar.indexOf("menu.section.analytics");
+        assertThat(billingIdx).isPositive().isLessThan(hrIdx);
+        assertThat(hrIdx).isLessThan(analyticsIdx);
+        String billingBlock = sidebar.substring(billingIdx, hrIdx);
+        assertThat(billingBlock).contains("/expenses", "/payroll");
+        String hrBlock = sidebar.substring(hrIdx, analyticsIdx);
+        assertThat(hrBlock).contains("/one-on-ones", "/surveys");
 
-        String salesBlock = sidebar.substring(sidebar.indexOf("menu.section.sales"), hrIdx);
+        String salesBlock = sidebar.substring(sidebar.indexOf("menu.section.sales"),
+                sidebar.indexOf("menu.section.talent"));
         assertThat(salesBlock).doesNotContain("/expenses", "/one-on-ones", "/surveys", "/payroll");
     }
 
