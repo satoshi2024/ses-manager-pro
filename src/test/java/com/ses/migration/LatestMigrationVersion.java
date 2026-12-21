@@ -16,7 +16,7 @@ package com.ses.migration;
 final class LatestMigrationVersion {
 
     /**
-     * 現在の最新versioned migration（V233: 見積明細t_quotation_line新設と取引条件列、注文請書の請書日・行期間/精算条件列、顧客の基本契約列（#825/#826）。V232: 契約の精算単位 t_contract.settlement_unit_minutes（#828）。V231: BP注文書 t_bp_order と文書種別 BP_ORDER / BP_ORDER_ACK（#827）。V230: 発行法人プロフィール・振込先口座の新表と、請求書明細の内訳・税区分・snapshot列の追加（#823/#824）。V229: 終了日より前に「終了」にした契約の end_date を実終了日（updated_at の日付）へ回填（#768）。V228: 承認済み資格証憑の確定と保存期限（5年）の回填（#759）。V227: 初期履歴より前の月のNULL凍結勤怠を初期履歴の組織へ回填（#731/#732）。V226: 保存期間の規則の有効化の CHECK から登録者との分離を外す（privacy-admin 1名運用。#696）。V225: 資格番号・証憑の保存期間5年（#698）。V224: 退社日 t_engineer.resigned_at と紐付け解除の履歴表（#697）。V223: 画面「機能の開放」の撤去の後始末。V222: 本人請求（DSAR）の撤去の後始末（menu・role・privacy.dsar.* action の削除）。V221: カスタマーサクセス・サービスデスクと顧客ポータルのお問い合わせの撤去の後始末（menu・role・service-desk 系 action・portal の既定の権限の削除）。V220: 取込センターの撤去の後始末（menu・role・import.metadata.manage の削除）。V219: 電子インボイス（Peppol）と受信インボイスの撤去の後始末（顧客の送付方法 PEPPOL を PDF へ、受信インボイスの menu・権限の削除）。V218: 1on1管理側取消の理由 t_one_on_one_request.cancellation_reason の列追加（#519）。V217: NULLで凍結された勤怠の帰属を対象月の要員会計履歴から回填（#681）。V216: 配信履歴 t_mail_delivery.body に残った1回限りtokenの明文の伏せ字化（#651）。V215 は請求書の送付の事実を保持する t_invoice.sent_at の列追加と既存行の補完（#622）。V214 は報告書の確定前preview、V213 は system 設定の説明の文言。V212: local の口座の発行・再設定と節流の4表、TOTP の試行の2列・端末の版の1列。
+     * 現在の最新versioned migration（V235: スキルシートの職務要約・自己PR・担当工程・環境列の追加（#830）。V234: 契約書テンプレートの audience/paper_size/allowed_fields_json 追加とひな形3件投入（#829）。V233: 見積明細t_quotation_line新設と取引条件列、注文請書の請書日・行期間/精算条件列、顧客の基本契約列（#825/#826）。V232: 契約の精算単位 t_contract.settlement_unit_minutes（#828）。V231: BP注文書 t_bp_order と文書種別 BP_ORDER / BP_ORDER_ACK（#827）。V230: 発行法人プロフィール・振込先口座の新表と、請求書明細の内訳・税区分・snapshot列の追加（#823/#824）。V229: 終了日より前に「終了」にした契約の end_date を実終了日（updated_at の日付）へ回填（#768）。V228: 承認済み資格証憑の確定と保存期限（5年）の回填（#759）。V227: 初期履歴より前の月のNULL凍結勤怠を初期履歴の組織へ回填（#731/#732）。V226: 保存期間の規則の有効化の CHECK から登録者との分離を外す（privacy-admin 1名運用。#696）。V225: 資格番号・証憑の保存期間5年（#698）。V224: 退社日 t_engineer.resigned_at と紐付け解除の履歴表（#697）。V223: 画面「機能の開放」の撤去の後始末。V222: 本人請求（DSAR）の撤去の後始末（menu・role・privacy.dsar.* action の削除）。V221: カスタマーサクセス・サービスデスクと顧客ポータルのお問い合わせの撤去の後始末（menu・role・service-desk 系 action・portal の既定の権限の削除）。V220: 取込センターの撤去の後始末（menu・role・import.metadata.manage の削除）。V219: 電子インボイス（Peppol）と受信インボイスの撤去の後始末（顧客の送付方法 PEPPOL を PDF へ、受信インボイスの menu・権限の削除）。V218: 1on1管理側取消の理由 t_one_on_one_request.cancellation_reason の列追加（#519）。V217: NULLで凍結された勤怠の帰属を対象月の要員会計履歴から回填（#681）。V216: 配信履歴 t_mail_delivery.body に残った1回限りtokenの明文の伏せ字化（#651）。V215 は請求書の送付の事実を保持する t_invoice.sent_at の列追加と既存行の補完（#622）。V214 は報告書の確定前preview、V213 は system 設定の説明の文言。V212: local の口座の発行・再設定と節流の4表、TOTP の試行の2列・端末の版の1列。
      * V211 は機能の開放の署名の基盤（5表と trigger 4件）を撤去し、開いている NF05 の指紋の CHECK を足す。
      * V210 は企業の管理者の画面（休日の設定・隔離中のファイル）の menu・権限と、暦の日の名称・承認した休暇の分の列。V207〜V209 は欠番。
      * V206 は認証アプリ（TOTP）の登録し直し・回復コードの hash の鍵の version・第二要素の前の session の列（列の追加だけ）。V205 は欠番。
@@ -30,7 +30,7 @@ final class LatestMigrationVersion {
      * V193 は NF-06 取込センター画面の menuと import.metadata.manage の seed、V192 は外部API監査の保存期限、
      * V189 は NF01 細粒度認可epoch、V190/V191 は NF07 F1表と権限seed）。
      */
-    static final String LATEST = "233";
+    static final String LATEST = "235";
 
     private LatestMigrationVersion() {
     }

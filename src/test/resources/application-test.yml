@@ -130,6 +130,8 @@ spring:
         - classpath:sql/schema-issuer-profile-h2.sql
         # V231（#827）: BP注文書 t_bp_order と文書種別 BP_ORDER / BP_ORDER_ACK（catalog行含む）
         - classpath:sql/schema-bp-order-h2.sql
+        # V235（#830）: 職務要約・自己PRと担当工程・環境の列
+        - classpath:sql/schema-skillsheet-h2.sql
         - classpath:sql/schema-quotation-order-terms-h2.sql
         # V232（#828）: t_contract.settlement_unit_minutes（精算単位・分）
         - classpath:sql/schema-settlement-unit-h2.sql
