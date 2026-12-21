@@ -36,8 +36,9 @@ class AiJsonModeProviderTest {
         config.setModel("some-model");
         config.setApiUrl("https://generativelanguage.googleapis.com/v1beta/models");
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class)))
-                .thenReturn("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{}\"}]}}]}");
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.ok(
+                        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{}\"}]}}]}"));
         GeminiTextServiceImpl svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
                 mock(OutboundUrlGuard.class), null);
 
@@ -45,7 +46,7 @@ class AiJsonModeProviderTest {
         svc.generate("prompt");
 
         ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
-        verify(rest, times(2)).postForObject(anyString(), captor.capture(), eq(String.class));
+        verify(rest, times(2)).postForEntity(anyString(), captor.capture(), eq(String.class));
         Map<String, Object> jsonBody = (Map<String, Object>) captor.getAllValues().get(0).getBody();
         Map<String, Object> generation = (Map<String, Object>) jsonBody.get("generationConfig");
         assertEquals("application/json", generation.get("responseMimeType"));

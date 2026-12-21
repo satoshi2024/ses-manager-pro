@@ -38,7 +38,7 @@ class Issue466PwaInputErrorContractTest {
     @DisplayName("flushは1件の失敗で後続の別aggregateを止めない")
     void flushContinuesAfterRecordFailure() throws Exception {
         String js = read("static/js/pwa-queue.js");
-        int flushStart = js.indexOf("async function flush()");
+        int flushStart = js.indexOf("async function flush(countedIds = null)");
         String flush = js.substring(flushStart, js.indexOf("async function resume()", flushStart));
         assertTrue(flush.contains("catch (error)"), "record単位で失敗を受けること");
         assertTrue(flush.contains("blocked.add(record.resourceKey)"),

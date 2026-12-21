@@ -79,6 +79,7 @@ class WorkRecordInvoiceFutureGuardTest {
 
     private InvoiceMapper invoiceMapper;
     private InvoicePaymentMapper paymentMapper;
+    private BpPaymentMapper bpPaymentMapper;
     private InvoiceServiceImpl invoices;
 
     @BeforeEach
@@ -114,6 +115,9 @@ class WorkRecordInvoiceFutureGuardTest {
         lenient().when(customers.selectById(anyLong())).thenReturn(customer);
         ReflectionTestUtils.setField(invoices, "customerMapper", customers);
         ReflectionTestUtils.setField(invoices, "workRecordDailyMapper", dailyMapper);
+        bpPaymentMapper = mock(BpPaymentMapper.class);
+        ReflectionTestUtils.setField(invoices, "bpPaymentMapper", bpPaymentMapper);
+        ReflectionTestUtils.setField(invoices, "workRecordMapper", workRecordMapper);
     }
 
     @AfterEach
@@ -492,6 +496,49 @@ class WorkRecordInvoiceFutureGuardTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.acceptance.futureDate");
         verify(mapper, never()).updateById(any(Acceptance.class));
+    }
+
+    @Test
+    void 未来日行を含む既存確定実績のBP支払は支払済にできず申請時点でも拒否する() {
+        // #887: 請求生成を止めても、BP支払だけ先行して支払済にできてはならない。
+        com.ses.entity.BpPayment bp = new com.ses.entity.BpPayment();
+        bp.setId(1L);
+        bp.setWorkRecordId(5L);
+        bp.setStatus("未払");
+        when(bpPaymentMapper.selectByIdForUpdate(1L)).thenReturn(bp);
+        when(bpPaymentMapper.selectById(1L)).thenReturn(bp);
+        when(workRecordMapper.selectByIdForTenant(5L, "default"))
+                .thenReturn(recordIn("2026-12", "確定"));
+        when(dailyMapper.selectCount(any())).thenReturn(1L);
+
+        assertThatThrownBy(() -> invoices.changeBpPaymentStatus(1L, "支払済", TODAY))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.bpPayment.futureDate")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+        verify(bpPaymentMapper, never()).update(any(), any());
+
+        // 承認経路も申請（snapshot）時点で同じ判定で拒否する。
+        BpPaymentApprovalAdapter adapter = new BpPaymentApprovalAdapter(bpPaymentMapper,
+                mock(InvoiceService.class), new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(ApprovalOrganizationResolver.class));
+        ReflectionTestUtils.setField(adapter, "clock", CLOCK);
+        ReflectionTestUtils.setField(adapter, "workRecordDailyMapper", dailyMapper);
+        assertThatThrownBy(() -> adapter.snapshot(1L, Map.of("status", "支払済")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.bpPayment.futureDate")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+
+        // 未払へ戻す後始末は未来日行があっても妨げない。
+        bp.setStatus("支払済");
+        when(bpPaymentMapper.update(any(), any())).thenReturn(1);
+        assertThatCode(() -> invoices.changeBpPaymentStatus(1L, "未払", null))
+                .doesNotThrowAnyException();
+
+        // 未来日行が無ければ支払済にできる（境界）。
+        bp.setStatus("未払");
+        when(dailyMapper.selectCount(any())).thenReturn(0L);
+        assertThatCode(() -> invoices.changeBpPaymentStatus(1L, "支払済", TODAY))
+                .doesNotThrowAnyException();
     }
 
     @Test

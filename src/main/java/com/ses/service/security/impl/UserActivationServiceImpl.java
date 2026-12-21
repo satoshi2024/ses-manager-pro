@@ -304,9 +304,15 @@ public class UserActivationServiceImpl implements UserActivationService {
 
     /** 確認コードの誤りを本人の「最近のログイン」に残す監査（応答は変えない best-effort。#888）。 */
     private void recordConfirmationCodeFailure(Long userId) {
-        SysUser user = sysUserMapper.selectByIdAndTenant(userId, tenantId());
-        if (user != null) {
-            auditLogService.record(user.getUsername(), "AUTH", AUDIT_URI, 401, "MFA_CONFIRMATION_CODE_FAILED", false);
+        // 利用者検索も含めてbest-effortにする。検索の例外で401の応答を500に変えない。
+        try {
+            SysUser user = sysUserMapper.selectByIdAndTenant(userId, tenantId());
+            if (user != null) {
+                auditLogService.record(user.getUsername(), "AUTH", AUDIT_URI, 401, "MFA_CONFIRMATION_CODE_FAILED", false);
+            }
+        } catch (RuntimeException e) {
+            log.warn("[設定コード] 確認コードの誤りを履歴に残せません: exceptionClass={}",
+                    e.getClass().getSimpleName());
         }
     }
 

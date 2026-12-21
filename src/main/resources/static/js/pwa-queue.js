@@ -21,6 +21,7 @@
         scope: null,
         paused: false,
         flushing: false,
+        flushPromise: null,
         initialized: false,
         ready: null,
         inFlight: new Map(),
@@ -1466,49 +1467,64 @@
     /**
      * 未送信recordを送信し、送信完了（sent）と送信できずERRORとして残した（failed）件数を返す。
      * 競合（CONFLICT）・応答喪失等で端末に残る分はどちらにも数えない（#883: 復元後の成功表示に使う）。
+     * countedIdsを指定した場合はそのIDの分だけを数える（復元対象でない新規下書きの送信を
+     * 「復元N件」に混ぜないため。送信自体は従来どおり許可済み全件が対象）。
+     * 先行flushが走っている場合はその完了を待ってから自分のpassを回す（0件を返して
+     * 呼び出し側に「下書きがありません」と誤表示させないため）。
      */
-    async function flush() {
+    async function flush(countedIds = null) {
+        while (state.flushing && state.flushPromise) {
+            await state.flushPromise.catch(() => undefined);
+        }
         const summary = { sent: 0, failed: 0 };
-        if (state.flushing || state.paused || !navigator.onLine) return summary;
+        if (state.paused || !navigator.onLine) return summary;
+        const counted = record => !countedIds || countedIds.has(record.clientRequestId);
         state.flushing = true;
-        try {
-            await bootstrapScope();
-            let records = (await readAllowedRecords())
-                .filter(record => record.status === 'PENDING')
-                .sort((a, b) => a.createdAt - b.createdAt);
-            await render();
-            const blocked = new Set();
-            for (const record of records) {
-                if (state.paused || !navigator.onLine) break;
-                if (blocked.has(record.resourceKey)) continue;
-                // request()が送信中（応答待ち）のaggregateは、その送信の終了を待たずに飛ばす。
-                // 待つとflushが終わらず、flushingのまま後続のflushと表示が止まる（W3-09 R2-P3-5）。
-                if (state.sendingResourceKeys.has(record.resourceKey)) {
-                    blocked.add(record.resourceKey);
-                    continue;
+        const operation = (async () => {
+            try {
+                await bootstrapScope();
+                let records = (await readAllowedRecords())
+                    .filter(record => record.status === 'PENDING')
+                    .sort((a, b) => a.createdAt - b.createdAt);
+                await render();
+                const blocked = new Set();
+                for (const record of records) {
+                    if (state.paused || !navigator.onLine) break;
+                    if (blocked.has(record.resourceKey)) continue;
+                    // request()が送信中（応答待ち）のaggregateは、その送信の終了を待たずに飛ばす。
+                    // 待つとflushが終わらず、flushingのまま後続のflushと表示が止まる（W3-09 R2-P3-5）。
+                    if (state.sendingResourceKeys.has(record.resourceKey)) {
+                        blocked.add(record.resourceKey);
+                        continue;
+                    }
+                    let result;
+                    try {
+                        result = await sendRecord(record);
+                    } catch (error) {
+                        // 1件の入力エラー等で後続の別aggregateまで止めない（#466）。
+                        // 失敗したrecord自体はERRORとして残っており、同aggregateの後続だけを止める。
+                        if (counted(record)) summary.failed++;
+                        blocked.add(record.resourceKey);
+                        continue;
+                    }
+                    if (result && result.queued === false && counted(record)) summary.sent++;
+                    if (result && result.expired && counted(record)) summary.failed++;
+                    // 送信できなかった（応答喪失・5xx・offline）recordより後の同aggregateは送らない。
+                    // serverが先行commandをcommit済みでも応答を失った場合、後続を旧baseVersionで送ると
+                    // 自己生成の409になるため、次回flushで同じIDを再送しledger replayで版を進めてから送る（PRD-NF04-002）。
+                    if (result && (result.conflict || result.queued)) blocked.add(record.resourceKey);
+                    if (result && result.paused) break;
                 }
-                let result;
-                try {
-                    result = await sendRecord(record);
-                } catch (error) {
-                    // 1件の入力エラー等で後続の別aggregateまで止めない（#466）。
-                    // 失敗したrecord自体はERRORとして残っており、同aggregateの後続だけを止める。
-                    summary.failed++;
-                    blocked.add(record.resourceKey);
-                    continue;
-                }
-                if (result && result.queued === false) summary.sent++;
-                if (result && result.expired) summary.failed++;
-                // 送信できなかった（応答喪失・5xx・offline）recordより後の同aggregateは送らない。
-                // serverが先行commandをcommit済みでも応答を失った場合、後続を旧baseVersionで送ると
-                // 自己生成の409になるため、次回flushで同じIDを再送しledger replayで版を進めてから送る（PRD-NF04-002）。
-                if (result && (result.conflict || result.queued)) blocked.add(record.resourceKey);
-                if (result && result.paused) break;
+            } catch (error) {
+                console.warn('PWA queue sync paused', error);
             }
-        } catch (error) {
-            console.warn('PWA queue sync paused', error);
+        })();
+        state.flushPromise = operation;
+        try {
+            await operation;
         } finally {
             state.flushing = false;
+            if (state.flushPromise === operation) state.flushPromise = null;
             await render();
         }
         return summary;
@@ -1819,8 +1835,16 @@
             }
             // 自動同期で送信完了した分はIndexedDBから消えるため、件数を呼び出し側へ返して
             // 成功表示に使わせる（空読みで「復元できる下書きがありません。」と誤表示しない。#883）。
-            const summary = await flush();
-            return { restored: restorable.length, sent: summary.sent, failed: summary.failed };
+            // 集計は復元対象IDだけに絞り、競合flushが先に送信完了・失敗させた分は
+            // 端末に残った復元対象との突合で数える（送信完了分は端末から消え、
+            // ERRORで残った分が失敗。競合・応答喪失で残る分はどちらにも数えない）。
+            const restorableIds = new Set(restorable);
+            const summary = await flush(restorableIds);
+            const remaining = (await Promise.all(restorable.map(readById))).filter(Boolean);
+            const sent = Math.max(summary.sent, restorable.length - remaining.length);
+            const failed = Math.max(summary.failed,
+                    remaining.filter(record => record.status === 'ERROR').length);
+            return { restored: restorable.length, sent, failed };
         },
         canonicalHash: record => commandHash(record)
     };

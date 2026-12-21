@@ -510,9 +510,10 @@ class AiOrdinaryExternalSendGateTest {
         org.springframework.web.client.RestTemplate rest =
                 mock(org.springframework.web.client.RestTemplate.class);
         org.mockito.ArgumentCaptor<String> url = org.mockito.ArgumentCaptor.forClass(String.class);
-        org.mockito.Mockito.when(rest.postForObject(url.capture(), any(),
+        org.mockito.Mockito.when(rest.postForEntity(url.capture(), any(),
                         org.mockito.ArgumentMatchers.eq(String.class)))
-                .thenReturn("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}");
+                .thenReturn(org.springframework.http.ResponseEntity.ok(
+                        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}"));
         AiTextService gemini = new com.ses.service.ai.impl.GeminiTextServiceImpl(config, rest,
                 new ObjectMapper(), mock(com.ses.common.security.OutboundUrlGuard.class), null);
         execute(gateway(config, gemini), request(AiGatewayRequest.USE_CHAT));

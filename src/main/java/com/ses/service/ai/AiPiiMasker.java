@@ -126,20 +126,44 @@ public final class AiPiiMasker {
     private static final String TOWN = "(?:(?![のはをにへとがもで])"
             + "[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}0-9ー]"
             + "(?:(?![はをにへが])[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}0-9ー]){0,14}?)?";
-    /** 番地部分（ハイフン番地・丁目・番地・条）。これが無ければ住所とみなさない。 */
-    private static final String ADDRESS_NUMBER = "(?:[0-9]{1,4}(?:-[0-9]{1,4}){1,3}(?![0-9])"
-            + "|[0-9]{1,4}丁目(?:[0-9]{1,4}番地?)?(?:[0-9]{1,4}号)?"
-            + "|[0-9]{1,4}番地(?:[0-9]{1,4}号)?"
-            + "|[0-9]{1,4}条(?:[東西南北][0-9]{1,4}丁目?|[0-9]{1,4}丁目))";
+    /** 住所の構成要素間の空白（「東京都 千代田区 丸の内 1-1」のような空白入り表記。#880）。 */
+    private static final String ADDRESS_SPACE = "[\\s\\p{Z}]*";
+    /** 番地のハイフン類（U+2010等を含む。NFKCで半角化されないものも拾う）。 */
+    private static final String ADDRESS_HYPHEN = "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212]";
+    /** 漢数字（1〜99。「一丁目」「二十三番」等）。百以上・漢数字だけの単独番地は対象外。 */
+    private static final String KANJI_NUMBER = "(?:[一二三四五六七八九]十[一二三四五六七八九]?"
+            + "|十[一二三四五六七八九]?|[一二三四五六七八九])";
+    /** 番地の数（半角数字または漢数字）。 */
+    private static final String ADDRESS_DIGITS = "(?:[0-9]{1,4}|" + KANJI_NUMBER + ")";
+    /**
+     * 番地部分（ハイフン番地・丁目・番/号・条・単独数字）。これが無ければ住所とみなさない。
+     * 単独数字（「丸の内1」）は件数・日付・金額等の助数詞が直後に付く場合は番地とみなさない
+     * （「新宿区の案件3件」「千代田区2026年」は伏せない）。階（「丸の内13階」）は建物内の
+     * 位置のため伏せる側に倒す。
+     */
+    private static final String ADDRESS_NUMBER = "(?:[0-9]{1,4}(?:" + ADDRESS_SPACE + ADDRESS_HYPHEN
+            + ADDRESS_SPACE + "[0-9]{1,4}){1,3}(?![0-9])"
+            + "|" + ADDRESS_DIGITS + "丁目(?:[\\s\\p{Z}]?" + ADDRESS_DIGITS + "番地?)?"
+            + "(?:[\\s\\p{Z}]?" + ADDRESS_DIGITS + "号)?"
+            + "|" + ADDRESS_DIGITS + "番地?(?:[\\s\\p{Z}]?" + ADDRESS_DIGITS + "号)?"
+            + "|" + ADDRESS_DIGITS + "号"
+            + "|" + ADDRESS_DIGITS + "条(?:[東西南北]" + ADDRESS_DIGITS + "(?:丁目)?"
+            + "(?:" + ADDRESS_SPACE + ADDRESS_HYPHEN + ADDRESS_SPACE + "[0-9]{1,4})?"
+            + "|" + ADDRESS_DIGITS + "丁目)?"
+            + "|[0-9]{1,4}(?![0-9])"
+            + "(?!(?:件|年|月|日|時|分|秒|円|万|億|%|人|名|社|台|本|回|歳|才|時間)))";
     /**
      * 住所らしい文字列（#880）。「都道府県＋市区町村＋（町名）＋番地」または
      * 「市区町村＋（町名）＋番地」の形だけを対象とし、都道府県名だけ・市区町村名だけ・
      * 番地の無い地名は伏せない（勤務地の粒度の地名は業務上必要なため）。
+     * 札幌式の「北1条西2（丁目）」は市区町村が無くても住所として扱う。
      * 建物名・部屋番号までは判定できないため、入力欄の注意書きと併用する。
      */
     private static final Pattern ADDRESS = Pattern.compile(
-            PREFECTURE + MUNICIPALITY + TOWN + ADDRESS_NUMBER
-                    + "|" + MUNICIPALITY + TOWN + ADDRESS_NUMBER);
+            PREFECTURE + ADDRESS_SPACE + MUNICIPALITY + ADDRESS_SPACE + TOWN + ADDRESS_SPACE
+                    + ADDRESS_NUMBER
+                    + "|" + MUNICIPALITY + ADDRESS_SPACE + TOWN + ADDRESS_SPACE + ADDRESS_NUMBER
+                    + "|[東西南北]" + ADDRESS_DIGITS + "条[東西南北]" + ADDRESS_DIGITS + "(?:丁目)?");
 
     private static final Pattern HONORIFIC_JA = Pattern.compile(
             "[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\u3005\\u3006\\u30F6\\u30FC]{1,12}"
@@ -309,16 +333,30 @@ public final class AiPiiMasker {
             "(?i)(?:^|[\\s,]+)(?:Inc\\.?|Ltd\\.?|LLC|L\\.L\\.C\\.|Corp\\.?|Corporation|Co\\.,? ?Ltd\\.?"
                     + "|K\\.K\\.|G\\.K\\.|KK|GK)(?:$|[\\s,]+)");
 
+    /** 核の文字間・法人格との間に許す区切り（空白・中点・ハイフン類・スラッシュ・長音）。 */
+    private static final String CUSTOMER_SEPARATOR = "[\\s\\p{Z}・\\-\\u2010-\\u2015\\u2212/_ー]*";
+
     /**
      * 案件名に含まれる顧客（取引先）名を {@code [顧客]} へ伏せる（#879）。
      *
      * <p>案件名はallow-list送信項目だが、SESでは案件名に取引先名を書くことが多く、
      * そのままでは「どの取引先の案件か」が外部AIへ出る。要員側をイニシャルへ伏せるのと
      * 同じ方針で、案件に紐づく顧客名（会社名・フリガナ）が案件名に含まれていたら伏せる。
-     * 表記ゆれとして、法人格の前後（株式会社X／X株式会社／(株)X）、空白の有無、
-     * 敬称（様・御中）の付随、カタカナ／ひらがなの違い、英字の大文字小文字を吸収する。
+     * 表記ゆれとして、法人格の前後（株式会社X／X株式会社／(株)X／X Inc.）、
+     * 区切り文字（空白・「・」・「-」・「/」）の有無、敬称（様・御中）の付随、
+     * かな表記（カタカナ／ひらがなの混在・小書き／大書き・長音とハイフンの置換）、
+     * 英字の大文字小文字を吸収する。
      * 法人格を剥がした核が2文字未満の顧客名は一般語と区別できないため伏せない。
-     * 顧客名が解決できない（null・空）場合は案件名をそのまま返す。</p>
+     * 顧客名が解決できない（null・空。要素のnull・空文字を含む）場合は案件名をそのまま返す。</p>
+     *
+     * <p>過剰マスクとの取舍: 英字・数字で始まる／終わる核は、その側に英数字が
+     * 隣接しない場合だけ伏せる（「IT」が「GitHub」の内部で一致して壊さないため。
+     * 対価として「AIX案件」のような英字が続く表記は伏せられない）。
+     * 一方、核が2文字の一般語（「東京」「情報」等）は、日本語には単語境界が無く、
+     * 境界条件を付けると「東京向け開発」のような通常の表記が漏れるため、
+     * 過剰に伏せる側を維持する（案件名の意味が一部失われても顧客名は出ない）。
+     * 略称（「架空月見ソリューションズ」を「月見」とだけ書く等）は、登録名から
+     * 機械的に導けず一般語との区別も付かないため対象外として残る。</p>
      */
     public static String maskCustomerName(String projectName, Collection<String> customerNames) {
         if (projectName == null || projectName.isBlank()
@@ -327,6 +365,7 @@ public final class AiPiiMasker {
         }
         String text = normalizeNfkc(projectName);
         // 長い核から先に伏せ、短い核が長い顧客名の一部だけを先に置換しないようにする。
+        // フリガナ未登録等のnull・空文字要素は核を作らず読み飛ばす。
         List<String> cores = new ArrayList<>();
         for (String customerName : customerNames) {
             String core = customerNameCore(customerName);
@@ -336,14 +375,12 @@ public final class AiPiiMasker {
         }
         cores.sort((a, b) -> Integer.compare(b.length(), a.length()));
         for (String core : cores) {
-            for (String variant : kanaVariants(core)) {
-                text = customerNamePattern(variant).matcher(text).replaceAll(CUSTOMER_MASK);
-            }
+            text = customerNamePattern(core).matcher(text).replaceAll(CUSTOMER_MASK);
         }
         return text;
     }
 
-    /** 顧客名から法人格・空白を剥がした核を作る。核が2文字未満ならnull（伏せない）。 */
+    /** 顧客名から法人格・区切りを剥がした核を作る。核が2文字未満ならnull（伏せない）。 */
     private static String customerNameCore(String customerName) {
         if (customerName == null || customerName.isBlank()) {
             return null;
@@ -364,51 +401,103 @@ public final class AiPiiMasker {
                 }
             }
         }
-        core = core.replaceAll("[\\s\\p{Z}]+", "");
+        // 登録名側の区切り（「月見・ソリューションズ」「Tsukimi-Solutions」）も剥がし、
+        // 区切り無し・別の区切りの案件名表記と一致させる。長音「ー」は名前の一部として残す。
+        core = core.replaceAll("[\\s\\p{Z}・\\-\\u2010-\\u2015\\u2212/_]+", "");
         return core.codePointCount(0, core.length()) >= 2 ? core : null;
     }
 
-    /** 核そのものと、かな表記を入れ替えた変種（カタカナ⇔ひらがな）。 */
-    private static List<String> kanaVariants(String core) {
-        StringBuilder swapped = new StringBuilder(core.length());
-        boolean changed = false;
-        for (int i = 0; i < core.length(); i++) {
-            char c = core.charAt(i);
-            if (c >= '\u30A1' && c <= '\u30F6') {
-                swapped.append((char) (c - 0x60));
-                changed = true;
-            } else if (c >= '\u3041' && c <= '\u3096') {
-                swapped.append((char) (c + 0x60));
-                changed = true;
-            } else {
-                swapped.append(c);
+    /** 小書きかなと大書きかなの対応（同順）。 */
+    private static final String SMALL_KANA = "ァィゥェォッャュョヮヵヶぁぃぅぇぉっゃゅょゎゕゖ";
+    private static final String LARGE_KANA = "アイウエオツヤユヨワカケあいうえおつやゆよわかけ";
+    /** 同音で表記が揺れるかなの組。 */
+    private static final List<String> KANA_SOUND_GROUPS = List.of("づずヅズ", "ぢじヂジ", "をおヲオ");
+
+    /**
+     * 核の1文字分のpattern片。かなは文字単位でカタカナ／ひらがな・小書き／大書き・
+     * 同音表記のいずれでも一致させ、混在表記（「つきみソリューションズ」）の漏れを防ぐ。
+     * 長音「ー」はハイフン類・波線で書かれた表記にも一致させる。
+     */
+    private static String kanaCharPattern(char c) {
+        if (c == 'ー') {
+            return "[ー\\-\\u2010-\\u2015\\u2212~\\u301C]";
+        }
+        java.util.Set<Character> variants = new java.util.LinkedHashSet<>();
+        variants.add(c);
+        if (c >= '\u30A1' && c <= '\u30F6') {
+            variants.add((char) (c - 0x60));
+        } else if (c >= '\u3041' && c <= '\u3096') {
+            variants.add((char) (c + 0x60));
+        }
+        for (char variant : List.copyOf(variants)) {
+            int small = SMALL_KANA.indexOf(variant);
+            if (small >= 0) {
+                variants.add(LARGE_KANA.charAt(small));
+            }
+            int large = LARGE_KANA.indexOf(variant);
+            if (large >= 0) {
+                variants.add(SMALL_KANA.charAt(large));
             }
         }
-        return changed ? List.of(core, swapped.toString()) : List.of(core);
+        for (String group : KANA_SOUND_GROUPS) {
+            if (group.indexOf(c) >= 0) {
+                group.chars().forEach(cp -> variants.add((char) cp));
+            }
+        }
+        if (variants.size() == 1) {
+            return Pattern.quote(String.valueOf(c));
+        }
+        StringBuilder pattern = new StringBuilder("[");
+        variants.forEach(v -> pattern.append(Pattern.quote(String.valueOf(v))));
+        return pattern.append(']').toString();
     }
 
     /**
      * 核に法人格（前後）・敬称が付随した形もまとめて伏せるpattern。
-     * 核の文字間には空白を許す（「月見 ソリューションズ」のような表記ゆれ）。
+     * 核の文字間には区切り文字を許す（「月見・ソリューションズ」のような表記ゆれ）。
+     * 英字・数字で始まる／終わる核は、その側で英数字と隣接しないことを条件にする
+     * （短い英字核が英単語の内部で一致する過剰マスクの防止。法人格・敬称が付随する場合は
+     * その外側で判定し、条件を満たさなければ核だけの一致へ後退する）。
      */
     private static Pattern customerNamePattern(String core) {
         StringBuilder body = new StringBuilder();
-        core.codePoints().forEach(cp -> {
-            if (body.length() > 0) {
-                body.append("[\\s\\p{Z}]*");
+        for (int i = 0; i < core.length(); i++) {
+            if (i > 0) {
+                body.append(CUSTOMER_SEPARATOR);
             }
-            body.append(Pattern.quote(new String(Character.toChars(cp))));
-        });
-        String forms = String.join("|", CORPORATE_FORMS.stream().map(Pattern::quote).toList());
-        return Pattern.compile("(?i)(?:(?:" + forms + ")[\\s\\p{Z}]*)?"
+            char c = core.charAt(i);
+            // サロゲートペアは1文字として引用する（かな判定はBMP内だけ）。
+            if (Character.isHighSurrogate(c) && i + 1 < core.length()
+                    && Character.isLowSurrogate(core.charAt(i + 1))) {
+                body.append(Pattern.quote(core.substring(i, i + 2)));
+                i++;
+            } else {
+                body.append(kanaCharPattern(c));
+            }
+        }
+        String forms = String.join("|", CORPORATE_FORMS.stream().map(Pattern::quote).toList())
+                + "|Inc\\.?|Ltd\\.?|LLC|L\\.L\\.C\\.|Corp\\.?|Corporation|Co\\.,? ?Ltd\\.?"
+                + "|K\\.K\\.|G\\.K\\.";
+        boolean headAscii = isAsciiAlphanumeric(core.codePointAt(0));
+        boolean tailAscii = isAsciiAlphanumeric(core.codePointBefore(core.length()));
+        return Pattern.compile("(?i)"
+                + (headAscii ? "(?<![A-Za-z0-9])" : "")
+                + "(?:(?:" + forms + ")" + CUSTOMER_SEPARATOR + ")?"
                 + body
-                + "(?:[\\s\\p{Z}]*(?:(?:" + forms + ")|様|御中))?");
+                + "(?:" + CUSTOMER_SEPARATOR + "(?:(?:" + forms + ")|様|御中))?"
+                + (tailAscii ? "(?![A-Za-z0-9])" : ""));
     }
 
-    /** 住所patternの前段判定（市区町村郡のいずれも無ければ住所はあり得ない。長文走査の線形性を守る）。 */
+    private static boolean isAsciiAlphanumeric(int codePoint) {
+        return codePoint >= '0' && codePoint <= '9'
+                || codePoint >= 'A' && codePoint <= 'Z'
+                || codePoint >= 'a' && codePoint <= 'z';
+    }
+
+    /** 住所patternの前段判定（市区町村郡・条のいずれも無ければ住所はあり得ない。長文走査の線形性を守る）。 */
     private static boolean mayContainAddress(String text) {
         return text.indexOf('市') >= 0 || text.indexOf('区') >= 0 || text.indexOf('町') >= 0
-                || text.indexOf('村') >= 0 || text.indexOf('郡') >= 0;
+                || text.indexOf('村') >= 0 || text.indexOf('郡') >= 0 || text.indexOf('条') >= 0;
     }
 
     public static String stripHtml(String raw) {

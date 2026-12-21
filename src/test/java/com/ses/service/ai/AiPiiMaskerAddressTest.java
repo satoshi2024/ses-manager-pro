@@ -43,6 +43,38 @@ class AiPiiMaskerAddressTest {
     }
 
     @Test
+    void 空白入りや番号のみや単独数字の住所も伏せる() {
+        // 空白入り（半角・全角・ハイフン周りの空白）。
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("東京都 千代田区 丸の内 1-1"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("東京都　千代田区　丸の内　1 - 1"));
+        assertEquals("[MASKED]へ送る", AiPiiMasker.maskContacts("千代田区 丸の内 1-1へ送る"));
+        // 番・号のみ（丁目なし）。
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("千代田区丸の内1番"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("千代田区丸の内1号"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("大阪府大阪市北区梅田2番3号"));
+        // 単独数字の番地。
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("千代田区丸の内1"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("港区赤坂9"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("東京都千代田区123"));
+        // 漢数字の丁目・番・号（混在含む）。
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("千代田区丸の内一丁目"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("千代田区丸の内一丁目二番三号"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("新宿区西新宿二丁目8番1号"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("千代田区丸の内一丁目2番3号"));
+        // U+2010ハイフン。
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("東京都千代田区丸の内1\u20101"));
+        // 札幌式の条・東西表記（丁目なし・市区町村なし・漢数字含む）。
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("北海道札幌市中央区北1条西2"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("札幌市中央区北1条西2"));
+        assertEquals("[MASKED]へ送る", AiPiiMasker.maskContacts("北1条西2へ送る"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("札幌市中央区北一条西二丁目"));
+        assertEquals(List.of(AiPiiMasker.PII_ADDRESS),
+                AiPiiMasker.findUnmaskedPii("東京都 千代田区 丸の内 1-1", Map.of()));
+        assertEquals(List.of(AiPiiMasker.PII_ADDRESS),
+                AiPiiMasker.findUnmaskedPii("北1条西2", Map.of()));
+    }
+
+    @Test
     void 都道府県名だけや一般語は伏せない() {
         for (String safe : List.of(
                 "東京都の案件は3-5件あります",
@@ -54,7 +86,17 @@ class AiPiiMaskerAddressTest {
                 "大阪市内の案件、単価60-70万円",
                 "勤務地は東京都、リモート可",
                 "2026-09-08開始、稼働率80%",
-                "新宿駅から徒歩5分")) {
+                "新宿駅から徒歩5分",
+                // 単独数字でも件数・日付・金額は番地とみなさない。
+                "千代田区の案件は3件",
+                "新宿区の案件3件",
+                "大阪市内60万円",
+                "千代田区2026年開始",
+                "千代田区丸の内2026年開始",
+                "千代田区の案件は2026-09-08開始",
+                "案件は3件、単価60-70万円",
+                "2026年9月8日開始",
+                "北1条の案件")) {
             assertEquals(safe, AiPiiMasker.maskContacts(safe), "誤検知しない: " + safe);
             assertEquals(List.of(), AiPiiMasker.findUnmaskedPii(safe, Map.of()),
                     "PII検出もしない: " + safe);

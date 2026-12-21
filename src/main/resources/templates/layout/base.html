@@ -14,6 +14,7 @@
     <!-- iOSホーム画面追加用（#885）。theme-colorはoffline.html・manifestと同色。 -->
     <link th:unless="${disabledFeatures != null and disabledFeatures.contains('nf04')}" rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
     <meta th:unless="${disabledFeatures != null and disabledFeatures.contains('nf04')}" name="apple-mobile-web-app-title" content="SESポータル">
+    <meta th:unless="${disabledFeatures != null and disabledFeatures.contains('nf04')}" name="apple-mobile-web-app-capable" content="yes">
     <meta th:unless="${disabledFeatures != null and disabledFeatures.contains('nf04')}" name="theme-color" content="#0d1526">
     
     <!-- Bootstrap 5 CSS -->

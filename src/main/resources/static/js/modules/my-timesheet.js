@@ -1,8 +1,16 @@
 // 要員ポータル（マイ勤怠 / engineer-self-service-timesheet P1）
+// 「今日」はサーバーの業務日（Asia/Tokyo）に合わせる。端末ローカル日付だと、
+// 海外TZではJST当日の入力が未来日扱いで止まったり、逆に明日が上限になったりする。
+function myTodayJst() {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const value = type => parts.find(part => part.type === type).value;
+    return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
-    const now = new Date();
-    document.getElementById('myMonth').value =
-        now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    document.getElementById('myMonth').value = myTodayJst().slice(0, 7);
     document.getElementById('myMonth').addEventListener('change', loadMyTimesheet);
     loadMyTimesheet();
 });
@@ -52,7 +60,7 @@ function renderMySummary(rows) {
     if (!myMonthValue || rows.length === 0) { el.innerHTML = ''; return; }
 
     const deadline = myMonthEnd(myMonthValue);
-    const today = SES.util.getLocalDateString();
+    const today = myTodayJst();
     const hasUnfinished = rows.some(row => !['提出済', '確定'].includes(row.status));
     const overdue = hasUnfinished && today > deadline.iso;
 
@@ -201,7 +209,7 @@ function dailyForm(contractId) {
     const monthEnd = myMonthValue ? myMonthEnd(myMonthValue).iso : '';
     // 今日より後の日は実績として入力できない（#887）。日付欄の上限を月末と今日の早い方にする。
     // 最終判定はサーバー（Asia/Tokyoの今日）で、ここは入力時の案内。
-    const today = SES.util.getLocalDateString();
+    const today = myTodayJst();
     const maxDate = monthEnd && monthEnd < today ? monthEnd : today;
     const id = name => `daily-${name}-${contractId}`;
     const field = (colClass, name, labelKey, fallback, input) => `
@@ -245,7 +253,7 @@ function saveMyDaily(contractId) {
         return;
     }
     // 今日より後の日は送信前に止める（#887。サーバー側でも同じ判定で400になる）。
-    if (body.workDate > SES.util.getLocalDateString()) {
+    if (body.workDate > myTodayJst()) {
         SES.toast.error(SES.i18n.t('error.workRecord.futureDate', '今日より後の日の実績は入力・提出・確定できません'));
         return;
     }

@@ -54,8 +54,12 @@ public final class AiAllowlistFields {
         if (project == null) {
             return fields;
         }
+        // フリガナ未登録等で要素がnull/空文字になる（List.ofはnull要素でNPEになるため除去する）。
         put(fields, "project.projectName", AiPiiMasker.maskCustomerName(project.getProjectName(),
-                customerNames == null ? List.of() : List.of(customerNames)));
+                customerNames == null ? List.of()
+                        : java.util.Arrays.stream(customerNames)
+                                .filter(n -> n != null && !n.isBlank())
+                                .toList()));
         put(fields, "project.unitPriceMin", project.getUnitPriceMin());
         put(fields, "project.unitPriceMax", project.getUnitPriceMax());
         put(fields, "project.workLocation", project.getWorkLocation());

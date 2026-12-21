@@ -81,6 +81,97 @@ class AiPiiMaskerCustomerNameTest {
     }
 
     @Test
+    void フリガナ未登録のnull要素で落ちない() {
+        // 会社名＋フリガナの組でフリガナがnull（未登録）でもNPEにしない。
+        Project project = new Project();
+        project.setProjectName("架空月見ソリューションズ様向け基幹刷新");
+        Map<String, Object> fields = AiAllowlistFields.project(project,
+                "株式会社架空月見ソリューションズ", null);
+        assertEquals("[顧客]向け基幹刷新", fields.get("project.projectName"));
+        // 全てnull・空文字でも案件名をそのまま返す。
+        assertEquals("架空月見ソリューションズ様向け基幹刷新",
+                AiAllowlistFields.project(project, null, "").get("project.projectName"));
+        assertEquals("[顧客]向け基幹刷新",
+                AiPiiMasker.maskCustomerName("架空月見ソリューションズ様向け基幹刷新",
+                        java.util.Arrays.asList(null, "", "架空月見ソリューションズ")));
+    }
+
+    @Test
+    void 短い英字核は英単語の内部で一致しない() {
+        // 「IT」「AI」が一般的な英単語・略語の内部で一致して案件名を壊さない。
+        assertEquals("GitHub Actions移行案件",
+                AiPiiMasker.maskCustomerName("GitHub Actions移行案件", List.of("株式会社IT")));
+        assertEquals("AIX案件",
+                AiPiiMasker.maskCustomerName("AIX案件", List.of("株式会社AI")));
+        // 単語として現れる場合は伏せる（法人格・区切り・日本語が隣接する形を含む）。
+        assertEquals("[顧客]案件",
+                AiPiiMasker.maskCustomerName("IT案件", List.of("株式会社IT")));
+        assertEquals("[顧客]案件",
+                AiPiiMasker.maskCustomerName("株式会社IT案件", List.of("IT")));
+        assertEquals("[顧客]案件",
+                AiPiiMasker.maskCustomerName("IT株式会社案件", List.of("IT")));
+        assertEquals("[顧客]・ML案件",
+                AiPiiMasker.maskCustomerName("AI・ML案件", List.of("株式会社AI")));
+        assertEquals("基幹刷新([顧客])",
+                AiPiiMasker.maskCustomerName("基幹刷新(IT様)", List.of("株式会社IT")));
+    }
+
+    @Test
+    void 区切り文字入り表記も伏せる() {
+        for (String projectName : List.of(
+                "架空月見・ソリューションズ案件",
+                "架空月見-ソリューションズ案件",
+                "架空月見/ソリューションズ案件",
+                "架空月見 ソリューションズ案件")) {
+            assertEquals("[顧客]案件",
+                    AiPiiMasker.maskCustomerName(projectName, List.of("架空月見ソリューションズ")),
+                    projectName);
+        }
+        // 登録名側に区切りがある場合も、区切り無し・別の区切りの表記を伏せる。
+        assertEquals("[顧客]案件",
+                AiPiiMasker.maskCustomerName("架空月見ソリューションズ案件",
+                        List.of("架空月見・ソリューションズ")));
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("Tsukimi Solutions向け開発",
+                        List.of("Tsukimi-Solutions Inc.")));
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("Tsukimi-Solutions向け開発",
+                        List.of("Tsukimi Solutions Inc.")));
+    }
+
+    @Test
+    void かな混在と小書き大書きの表記ゆれも伏せる() {
+        // カタカナ／ひらがなが文字単位で混在する表記。
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("つきみソリューションズ向け開発",
+                        List.of("ツキミソリューションズ")));
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("ツキミそりゅーしょんず向け開発",
+                        List.of("ツキミソリューションズ")));
+        // 小書きを大書きで書いた表記（りゆ・しよ）。
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("つきみそりゆーしよんず向け開発",
+                        List.of("ツキミソリューションズ")));
+        // 長音をハイフンで書いた表記。
+        assertEquals("[顧客]案件",
+                AiPiiMasker.maskCustomerName("サ-バ-案件", List.of("株式会社サーバー")));
+    }
+
+    @Test
+    void 二文字の一般語核は漏れ防止を優先して伏せる() {
+        // 設計取舍: 日本語には単語境界が無く、境界条件を付けると「東京向け開発」が
+        // 漏れるため、一般語と重なる2文字核も過剰に伏せる側を維持する。
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("東京向け開発", List.of("株式会社東京")));
+        assertEquals("[顧客]都内勤務案件",
+                AiPiiMasker.maskCustomerName("東京都内勤務案件", List.of("株式会社東京")));
+        // 略称は登録名から導けないため残留する（対象外として明記）。
+        assertEquals("月見向け開発",
+                AiPiiMasker.maskCustomerName("月見向け開発",
+                        List.of("株式会社架空月見ソリューションズ")));
+    }
+
+    @Test
     void allowlistの案件名に顧客名が残らない() {
         Project project = new Project();
         project.setProjectName("会計システムPMO支援(架空月見ソリューションズ様)");

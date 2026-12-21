@@ -107,7 +107,7 @@ class GeminiCopilotInvocationBoundaryTest {
 
             org.junit.jupiter.api.Assertions.assertEquals("COPILOT_COST_UNKNOWN", rejection.getMessage());
             org.junit.jupiter.api.Assertions.assertEquals(0, submissions.get());
-            verify(legacy, never()).postForObject(org.mockito.ArgumentMatchers.anyString(),
+            verify(legacy, never()).postForEntity(org.mockito.ArgumentMatchers.anyString(),
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(String.class));
         } finally {
             transport.close();
@@ -153,7 +153,7 @@ class GeminiCopilotInvocationBoundaryTest {
                     () -> receiver.generateCopilotSummary("synthetic", matchingButLocalEvidence));
             org.junit.jupiter.api.Assertions.assertEquals("COPILOT_COST_UNKNOWN", costRejection.getMessage());
             org.junit.jupiter.api.Assertions.assertEquals(0, submissions.get());
-            verify(legacy, never()).postForObject(org.mockito.ArgumentMatchers.anyString(),
+            verify(legacy, never()).postForEntity(org.mockito.ArgumentMatchers.anyString(),
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(String.class));
             verify(guard, never()).validateExactHostHttpsUrl(org.mockito.ArgumentMatchers.anyString(),
                     org.mockito.ArgumentMatchers.any());
@@ -215,7 +215,7 @@ class GeminiCopilotInvocationBoundaryTest {
                     org.mockito.ArgumentMatchers.startsWith("https://generativelanguage.googleapis.com/v1beta/models/"),
                     org.mockito.ArgumentMatchers.any());
             org.junit.jupiter.api.Assertions.assertEquals(0, submissions.get());
-            verify(legacy, never()).postForObject(org.mockito.ArgumentMatchers.anyString(),
+            verify(legacy, never()).postForEntity(org.mockito.ArgumentMatchers.anyString(),
                     org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(String.class));
         } finally {
             transport.close();

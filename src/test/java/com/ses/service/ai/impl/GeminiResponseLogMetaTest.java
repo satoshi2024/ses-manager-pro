@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
@@ -60,7 +61,7 @@ class GeminiResponseLogMetaTest {
     void クライアントエラーログに本文と機微情報が含まれない() {
         String body = sensitiveBody();
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class)))
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
                 .thenThrow(HttpClientErrorException.create(
                         HttpStatus.UNAUTHORIZED, "Unauthorized", HttpHeaders.EMPTY,
                         body.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8));
@@ -84,7 +85,7 @@ class GeminiResponseLogMetaTest {
     @org.junit.jupiter.params.provider.ValueSource(ints = {400, 401, 403, 404, 408, 409, 413, 415, 422})
     void provider_の429以外の4xxは502で返しproviderのstatusはlogにだけ残す(int providerStatus) {
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class)))
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
                 .thenThrow(HttpClientErrorException.create(HttpStatus.valueOf(providerStatus), "client error",
                         HttpHeaders.EMPTY, sensitiveBody().getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8));
 
@@ -105,7 +106,7 @@ class GeminiResponseLogMetaTest {
     @Test
     void provider_の429は従来どおり429で返す() {
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class)))
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
                 .thenThrow(HttpClientErrorException.create(HttpStatus.TOO_MANY_REQUESTS, "Too Many Requests",
                         HttpHeaders.EMPTY, new byte[0], StandardCharsets.UTF_8));
 
@@ -124,7 +125,7 @@ class GeminiResponseLogMetaTest {
     void サーバーエラーログに本文と機微情報が含まれない() {
         String body = sensitiveBody();
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class)))
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
                 .thenThrow(HttpServerErrorException.create(
                         HttpStatus.BAD_GATEWAY, "Bad Gateway", HttpHeaders.EMPTY,
                         body.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8));
@@ -143,7 +144,7 @@ class GeminiResponseLogMetaTest {
     @Test
     void ネットワークエラーログに例外メッセージが出ない() {
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class)))
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
                 .thenThrow(new ResourceAccessException(
                         "I/O error on POST request for \"" + URL + "\": " + CANARY + " " + BEARER));
 
@@ -163,7 +164,7 @@ class GeminiResponseLogMetaTest {
     void パースエラーログに例外メッセージと本文断片が出ない() {
         String badJson = "{not-json " + CANARY + " " + EMAIL + " " + API_KEY + "}";
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class))).thenReturn(badJson);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(ResponseEntity.ok(badJson));
 
         assertThatThrownBy(() -> service(rest).generate("ping"))
                 .isInstanceOf(BusinessException.class)

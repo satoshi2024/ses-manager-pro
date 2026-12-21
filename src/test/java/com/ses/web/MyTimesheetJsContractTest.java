@@ -50,6 +50,20 @@ class MyTimesheetJsContractTest {
     }
 
     @Test
+    @DisplayName("「今日」は端末ローカルではなくAsia/Tokyo基準で判定する")
+    void todayIsAsiaTokyo() throws Exception {
+        String js = Files.readString(MY_TIMESHEET_JS, StandardCharsets.UTF_8);
+
+        // 海外TZでJST当日が入力不可になったり明日が上限になったりしないよう、
+        // 初期月・提出期限・日付上限・未来日検証はすべてJSTの今日を使う。
+        assertTrue(js.contains("timeZone: 'Asia/Tokyo'"), "Intl.DateTimeFormatでAsia/Tokyoを指定すること");
+        assertTrue(js.contains("function myTodayJst()"), "JSTの今日を返す関数があること");
+        assertFalse(js.contains("getLocalDateString"), "端末ローカル日付を使わないこと");
+        assertTrue(js.contains("myTodayJst().slice(0, 7)"), "初期月もJST基準であること");
+        assertTrue(js.contains("body.workDate > myTodayJst()"), "未来日検証もJST基準であること");
+    }
+
+    @Test
     @DisplayName("スマホ幅でもバッジが伸びず日次入力欄にラベルがある（#469）")
     void mobileBadgeAndDailyLabels() throws Exception {
         String js = Files.readString(MY_TIMESHEET_JS, StandardCharsets.UTF_8);

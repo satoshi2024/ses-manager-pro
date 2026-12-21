@@ -49,9 +49,11 @@ class PwaAssetContractTest {
         assertThat(layout).contains(
                 "rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/img/apple-touch-icon.png\"",
                 "name=\"apple-mobile-web-app-title\" content=\"SESポータル\"",
+                "name=\"apple-mobile-web-app-capable\" content=\"yes\"",
                 "name=\"theme-color\" content=\"#0d1526\"");
         assertThat(layout.lines().filter(line -> line.contains("rel=\"apple-touch-icon\"")
                 || line.contains("name=\"apple-mobile-web-app-title\"")
+                || line.contains("name=\"apple-mobile-web-app-capable\"")
                 || line.contains("name=\"theme-color\"")))
                 .allMatch(line -> line.contains("th:unless")
                         && line.contains("disabledFeatures.contains('nf04')"));
@@ -60,6 +62,7 @@ class PwaAssetContractTest {
         assertThat(read("offline.html")).contains(
                 "<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/img/apple-touch-icon.png\">",
                 "<meta name=\"apple-mobile-web-app-title\" content=\"SESポータル\">",
+                "<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">",
                 "<meta name=\"theme-color\" content=\"#0d1526\">");
     }
 
@@ -79,7 +82,7 @@ class PwaAssetContractTest {
 
         assertThat(worker).contains("const SHELL_ASSETS = [");
         // shell資産（common.css・pwa-queue.js・offline.html）を変えたためcache版を上げ、旧shellを入れ替える（W3-09、RB-I18N P3-N4-6）。
-        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v9'");
+        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v10'");
         assertThat(worker).doesNotContain("isDynamicOrSensitive");
         assertThat(worker).contains("path === '/js/i18n.js'");
         assertThat(worker).contains("request.method === 'GET'");
@@ -134,17 +137,27 @@ class PwaAssetContractTest {
         String offline = read("offline.html");
 
         // flushは送信完了（queued=false）とERRORとして残した分を数えて返す。
+        // 集計はcountedIds（復元対象ID）で絞り、新規下書きの送信を「復元N件」に混ぜない。
+        // 競合flushは先行分の完了を待ってから自分のpassを回し、0件を返さない。
         assertThat(queue).contains("const summary = { sent: 0, failed: 0 };",
-                "if (result && result.queued === false) summary.sent++;",
-                "if (result && result.expired) summary.failed++;",
-                "return { restored: restorable.length, sent: summary.sent, failed: summary.failed };");
+                "async function flush(countedIds = null)",
+                "const counted = record => !countedIds || countedIds.has(record.clientRequestId);",
+                "if (result && result.queued === false && counted(record)) summary.sent++;",
+                "if (result && result.expired && counted(record)) summary.failed++;",
+                "while (state.flushing && state.flushPromise)",
+                "await state.flushPromise.catch(() => undefined);",
+                "const summary = await flush(restorableIds);",
+                "const remaining = (await Promise.all(restorable.map(readById))).filter(Boolean);",
+                "const sent = Math.max(summary.sent, restorable.length - remaining.length);",
+                "return { restored: restorable.length, sent, failed };");
         int confirm = queue.indexOf("confirmRestore: async () =>");
-        assertThat(queue.indexOf("const summary = await flush();", confirm)).isGreaterThan(confirm);
+        assertThat(queue.indexOf("const summary = await flush(restorableIds);", confirm)).isGreaterThan(confirm);
         // offline.htmlは件数を受け取り、成功・失敗・残存（競合）の案内を組み立てる。
         assertThat(offline).contains("const result = await window.SES.pwaQueue.confirmRestore();",
                 "pwa.offline.restoredSent", "下書き {0} 件を復元し、送信を完了しました。",
                 "pwa.offline.restoredSendFailed",
                 "if (drafts.length) messages.push(T('pwa.offline.restored', '復元した下書きを確認してください。'));",
+                "else if (result && result.restored > 0 && !messages.length)",
                 "messages.length ? messages.join(' ')");
         // 新しい文言は4言語bundleすべてにあり、{0}の件数プレースホルダを持つ（日本語残留なし）。
         for (String bundle : new String[]{"messages.properties", "messages_en.properties",
@@ -301,7 +314,7 @@ class PwaAssetContractTest {
                 "'visibilitychange'", "'pagehide', flushBeforeLeaving");
         // 送信中（fetch未完了）の新規recordも、送信を始める前に未送信として数える（W3-09 P2-W309-1）。
         int requestStart = queue.indexOf("async function request(spec)");
-        String request = queue.substring(requestStart, queue.indexOf("async function flush()", requestStart));
+        String request = queue.substring(requestStart, queue.indexOf("async function flush(countedIds = null)", requestStart));
         assertThat(request.indexOf("markSending(record)"))
                 .isNotNegative()
                 .isLessThan(request.indexOf("return await sendRecord(record, { immediate: true })"));
