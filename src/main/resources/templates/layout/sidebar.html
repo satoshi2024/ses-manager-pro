@@ -5,7 +5,7 @@
 </head>
 <body>
     <aside th:fragment="sidebar" id="sidebar" class="sidebar d-flex flex-column transition-base no-print">
-        
+
         <!-- Logo Area -->
         <div class="sidebar-brand d-flex align-items-center px-4 py-3">
             <i class="bi bi-briefcase-fill text-accent-blue fs-4 me-2"></i>
@@ -14,238 +14,25 @@
                 <i class="bi bi-x-lg"></i>
             </button>
         </div>
-        
-        <!-- Navigation Menu -->
-        <div class="sidebar-menu flex-grow-1 overflow-auto mt-3 px-2">
+
+        <!-- Navigation Menu（#899: 見出しと並び順を仕事の流れに合わせて再編。項目・権限は不変） -->
+        <div class="sidebar-menu flex-grow-1 overflow-auto mt-3 px-2 pb-3">
             <ul class="nav flex-column gap-1">
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('management-copilot')}">
-                    <a th:href="@{/copilot/chat}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey != null and currentNavKey.startsWith('/copilot') ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-robot me-2"></i>
-                        <span th:text="#{menu.management.copilot}">経営コパイロット</span>
-                    </a>
-                </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('dashboard')}">
                     <a th:href="@{/dashboard}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/dashboard' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-speedometer2 me-2"></i>
                         <span th:text="#{menu.dashboard}">ダッシュボード</span>
                     </a>
                 </li>
-                
-                <li class="nav-item mt-3 mb-1 px-3">
-                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.business}">業務管理</span>
-                </li>
-                
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('my-timesheet')}">
-                    <a th:href="@{/my/timesheet}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/timesheet' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-person-workspace me-2"></i>
-                        <span th:text="#{menu.myTimesheet}">マイ勤怠</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('my-timesheet')}">
-                    <a th:href="@{/my/attendance}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/my/attendance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-calendar-check me-2"></i>
-                        <span th:text="#{menu.myAttendance}">雇用勤怠入力</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myLeave')}">
-                    <a th:href="@{/my/leave}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/my/leave' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-calendar2-minus me-2"></i>
-                        <span th:text="#{menu.myLeave}">休暇申請</span>
-                    </a>
-                </li>
-                <li class="nav-item mt-3 mb-1 px-3" sec:authorize="hasRole('要員')">
-                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.my}">マイポータル</span>
-                </li>
                 <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myDashboard')}">
                     <a th:href="@{/my/dashboard}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/dashboard' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-speedometer2 me-2"></i><span th:text="#{menu.myDashboard}">マイダッシュボード</span>
                     </a>
                 </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myProfile')}">
-                    <a th:href="@{/my/profile}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/profile' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-person-badge me-2"></i><span th:text="#{menu.myProfile}">プロフィール・スキル</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myPayroll')}">
-                    <a th:href="@{/my/payroll}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/payroll' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-cash-stack me-2"></i><span th:text="#{menu.myPayroll}">給与明細</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myExpenses')}">
-                    <a th:href="@{/my/expenses}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/expenses' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-receipt me-2"></i><span th:text="#{menu.myExpenses}">経費申請</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myCertificationLearningGap')}">
-                    <a th:href="@{/my/certification-learning-skill-gap}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/certification-learning-skill-gap' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-mortarboard me-2"></i><span th:text="#{myCertGap.title}">資格・学習計画</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myOneOnOnes')}">
-                    <a th:href="@{/my/one-on-ones}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/one-on-ones' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-chat-dots me-2"></i><span th:text="#{menu.myOneOnOnes}">1on1</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('mySurveys')}">
-                    <a th:href="@{/my/surveys}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/surveys' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-ui-checks me-2"></i><span th:text="#{menu.mySurveys}">サーベイ</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myLifecycle')}">
-                    <a th:href="@{/my/lifecycle}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/lifecycle' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-arrow-repeat me-2"></i><span th:text="#{menu.myLifecycle}">マイライフサイクル</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('my-assets')}">
-                    <a th:href="@{/my/assets}" class="nav-link px-3 py-2 rounded-md" th:classappend="${#strings.startsWith(currentUri, '/my/assets') ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-laptop me-2"></i><span th:text="#{menu.myAssetsAccounts}">貸与資産・アカウント</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('engineer')}">
-                    <a th:href="@{/engineer/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/engineer' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-people me-2"></i>
-                        <span th:text="#{menu.engineer}">要員管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('lifecycle')}">
-                    <a th:href="@{/lifecycle}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/lifecycle' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-arrow-repeat me-2"></i>
-                        <span th:text="#{menu.lifecycle}">ライフサイクル管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('asset-management')}">
-                    <a th:href="@{/asset/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${#strings.startsWith(currentUri, '/asset') ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-laptop me-2"></i>
-                        <span th:text="#{menu.asset.management}">資産・アカウント管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('certification-learning-skill-gap')}">
-                    <a th:href="@{/certification-learning-skill-gap}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/certification-learning-skill-gap' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-mortarboard me-2"></i>
-                        <span th:text="#{certGap.title}">資格・学習・スキルギャップ</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('customer')}">
-                    <a th:href="@{/customer/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/customer' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-building me-2"></i>
-                        <span th:text="#{menu.customer}">顧客管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('crm-lead')}">
-                    <a th:href="@{/crm/leads}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/crm/leads' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-person-vcard me-2"></i><span th:text="#{menu.crm.lead}">リード管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('crm-opportunity')}">
-                    <a th:href="@{/crm/opportunities}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/crm/opportunities' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-kanban me-2"></i><span th:text="#{menu.crm.opportunity}">商機管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('project')}">
-                    <a th:href="@{/project/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/project' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-briefcase me-2"></i>
-                        <span th:text="#{menu.project}">案件管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('project-ingestion')}">
-                    <a th:href="@{/project-ingestion}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/project-ingestion' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-envelope-open me-2"></i>
-                        <span th:text="#{menu.projectIngestion}">案件メール取込</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('candidate')}">
-                    <a th:href="@{/candidate/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/candidate' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-person-plus me-2"></i>
-                        <span th:text="#{menu.candidate}">候補者管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('resume-ingestion')}">
-                    <a th:href="@{/resume-ingestion}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/resume-ingestion' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-file-earmark-person me-2"></i>
-                        <span th:text="#{menu.resumeIngestion}">スキルシート取込</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('bp-availability')}">
-                    <a th:href="@{/bp-availability/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/bp-availability' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-person-lines-fill me-2"></i>
-                        <span th:text="#{menu.bpAvailability}">外部要員在庫</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('bp-availability-ingestion')}">
-                    <a th:href="@{/bp-availability-ingestion}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/bp-availability-ingestion' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-envelope-check me-2"></i>
-                        <span th:text="#{menu.bpAvailabilityIngestion}">要員空き状況取込</span>
-                    </a>
-                </li>
-
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('bp-company')}">
-                    <a th:href="@{/bp-company/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/bp-company' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-building-gear me-2"></i>
-                        <span th:text="#{menu.bpCompany}">BP会社管理</span>
-                    </a>
-                </li>
-
-                <li class="nav-item mt-3 mb-1 px-3" th:if="${allowedMenus != null and (allowedMenus.contains('proposal') or allowedMenus.contains('quotation') or allowedMenus.contains('sales-order') or allowedMenus.contains('acceptance') or allowedMenus.contains('contract') or allowedMenus.contains('contract-document') or allowedMenus.contains('document-archive') or allowedMenus.contains('work-record') or allowedMenus.contains('leaveManagement') or allowedMenus.contains('approval') or allowedMenus.contains('engineerChangeRequests') or allowedMenus.contains('invoice') or allowedMenus.contains('reconciliation'))}">
-                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.sales}">営業・契約</span>
-                </li>
-
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('proposal')}">
-                    <a th:href="@{/proposal/kanban}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/proposal' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-kanban me-2"></i>
-                        <span th:text="#{menu.proposal}">提案管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('quotation')}">
-                    <a th:href="@{/quotation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/quotation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-file-earmark-ruled me-2"></i>
-                        <span th:text="#{menu.quotation}">見積管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('sales-order')}">
-                    <a th:href="@{/sales-order}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/sales-order' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-bag-check me-2"></i>
-                        <span th:text="#{menu.salesOrder}">注文管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('acceptance')}">
-                    <a th:href="@{/acceptance}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/acceptance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-patch-check me-2"></i>
-                        <span th:text="#{menu.acceptance}">月次検収</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('contract')}">
-                    <a th:href="@{/contract/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/contract' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-file-earmark-text me-2"></i>
-                        <span th:text="#{menu.contract}">契約管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('contract-document')}">
-                    <a th:href="@{/contract-document}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/contract-document' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-file-earmark-check me-2"></i><span th:text="#{menu.contractDocument}">契約書・電子署名</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('document-archive')}">
-                    <a th:href="@{/document/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/document' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-archive me-2"></i>
-                        <span th:text="#{menu.documentArchive}">法定文書台帳</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
-                    <a th:href="@{/work-record}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-record' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-clock-history me-2"></i>
-                        <span th:text="#{menu.workRecord}">勤怠・実績</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasAnyRole('管理者','HR','マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
-                    <a th:href="@{/work-record/attendance}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/work-record/attendance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-calendar-check me-2"></i>
-                        <span th:text="#{menu.attendanceManagement}">雇用勤怠管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" sec:authorize="hasAnyRole('管理者','HR','マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('leaveManagement')}">
-                    <a th:href="@{/leave}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/leave' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-calendar2-minus me-2"></i>
-                        <span th:text="#{menu.leaveManagement}">休暇管理</span>
+                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('todo')}">
+                    <a th:href="@{/todo}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/todo' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                        <i class="bi bi-bell me-2"></i>
+                        <span th:text="#{menu.todo}">ToDo・通知</span>
                     </a>
                 </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('approval')}">
@@ -259,223 +46,600 @@
                         <i class="bi bi-diagram-3 me-2"></i><span th:text="#{approval.routes.title}">承認ルート・代理管理</span>
                     </a>
                 </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('engineerChangeRequests')}">
-                    <a th:href="@{/engineer-change-requests}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/engineer-change-requests' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-person-gear me-2"></i>
-                        <span th:text="#{menu.engineerChangeRequests}">変更申請管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('invoice')}">
-                    <a th:href="@{/invoice}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/invoice' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-receipt me-2"></i>
-                        <span th:text="#{menu.invoice}">請求・支払</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('reconciliation')}">
-                    <a th:href="@{/reconciliation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/reconciliation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-cash-coin me-2"></i>
-                        <span th:text="#{menu.reconciliation}">入金消込</span>
-                    </a>
-                </li>
-
-                <li class="nav-item mt-3 mb-1 px-3" th:if="${allowedMenus != null and (allowedMenus.contains('expenseManagement') or allowedMenus.contains('oneOnOneManagement') or allowedMenus.contains('surveyManagement') or allowedMenus.contains('payroll'))}">
-                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.hr}">人事・労務</span>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('expenseManagement')}">
-                    <a th:href="@{/expenses}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/expenses' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-receipt-cutoff me-2"></i>
-                        <span th:text="#{menu.expenseManagement}">経費管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('oneOnOneManagement')}">
-                    <a th:href="@{/one-on-ones}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/one-on-ones' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-chat-dots me-2"></i>
-                        <span th:text="#{menu.oneOnOneManagement}">1on1管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('surveyManagement')}">
-                    <a th:href="@{/surveys}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/surveys' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-ui-checks me-2"></i>
-                        <span th:text="#{menu.surveyManagement}">サーベイ管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('payroll')}">
-                    <a th:href="@{/payroll}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/payroll' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-cash-stack me-2"></i>
-                        <span th:text="#{menu.payroll}">給与</span>
-                    </a>
-                </li>
-
-                <li class="nav-item mt-3 mb-1 px-3" th:if="${allowedMenus != null and (allowedMenus.contains('analytics') or allowedMenus.contains('sales-performance') or allowedMenus.contains('management-report') or allowedMenus.contains('monthly-closing') or allowedMenus.contains('compliance') or allowedMenus.contains('todo') or allowedMenus.contains('ai') or allowedMenus.contains('ai-evaluation') or allowedMenus.contains('email'))}">
-                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.advanced}">高度な機能</span>
-                </li>
-
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('analytics')}">
-                    <a th:href="@{/analytics}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/analytics' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-graph-up me-2"></i>
-                        <span th:text="#{menu.analytics}">分析ダッシュボード</span>
-                    </a>
-                </li>
-                
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('sales-performance')}">
-                    <a th:href="@{/sales-performance}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/sales-performance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-award me-2"></i>
-                        <span th:text="#{menu.salesPerformance}">営業成績</span>
-                    </a>
-                </li>
-
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('management-report')}">
-                    <a th:href="@{/management-reports}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/management-reports' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-file-earmark-bar-graph me-2"></i>
-                        <span th:text="#{menu.managementReport}">定期管理レポート</span>
-                    </a>
-                </li>
-
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('monthly-closing')}">
-                    <a th:href="@{/monthly-closing}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/monthly-closing' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-calendar-check me-2"></i>
-                        <span th:text="#{menu.monthlyClosing}">月次締め</span>
-                    </a>
-                </li>
-
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('compliance')}">
-                    <a th:href="@{/compliance}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/compliance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-shield-exclamation me-2"></i>
-                        <span th:text="#{menu.compliance}">コンプライアンス</span>
-                    </a>
-                </li>
-
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('todo')}">
-                    <a th:href="@{/todo}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/todo' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-bell me-2"></i>
-                        <span th:text="#{menu.todo}">ToDo・通知</span>
-                    </a>
-                </li>
-
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('ai')}">
-                    <a th:href="@{/ai/matching}" class="nav-link px-3 py-2 rounded-md d-flex justify-content-between align-items-center" th:classappend="${currentNavKey == '/ai/matching' or currentNavKey == '/ai' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <div>
-                            <i class="bi bi-robot me-2 text-accent-purple"></i>
-                            <span th:text="#{menu.ai}">AI機能</span>
-                        </div>
-                        <span class="badge bg-purple rounded-pill shadow-sm">AI</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('ai-evaluation')}">
-                    <a th:href="@{/ai/evaluation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/ai/evaluation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-graph-up-arrow me-2 text-accent-purple"></i>
-                        <span th:text="#{menu.ai.evaluation}">AI評価</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('email')}">
-                    <a th:href="@{/email/template/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/email/template' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-envelope-paper me-2"></i>
-                        <span th:text="#{menu.email.template}">メールテンプレート</span>
-                    </a>
-                </li>
-
-                <li class="nav-item mt-3 mb-1 px-3" th:if="${allowedMenus != null and allowedMenus.contains('user')}">
-                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.system}">システム管理</span>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('organization')}">
-                    <a th:href="@{/organization}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/organization' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-diagram-3 me-2"></i>
-                        <span th:text="#{menu.organization}">組織管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('management-accounting')}">
-                    <a th:href="@{/management-accounting}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/management-accounting' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-bar-chart-line me-2"></i>
-                        <span th:text="#{menu.management.accounting}">管理会計</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('accounting-integration')}">
-                    <a th:href="@{/accounting/integration}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/accounting/integration' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-cloud-arrow-up me-2"></i>
-                        <span th:text="#{menu.accounting}">会計・支払連携</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('compliance-gate')}">
-                    <a th:href="@{/compliance-gate}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/compliance-gate' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-shield-check me-2"></i>
-                        <span th:text="#{compliance.gate.title}">派遣コンプライアンス管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('portal-admin')}">
-                    <a th:href="@{/portal-admin}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/portal-admin' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-window-sidebar me-2"></i>
-                        <span th:text="#{portalAdmin.title}">ポータル管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('user')}">
-                    <a th:href="@{/user/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/user' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-person-gear me-2"></i>
-                        <span th:text="#{menu.user}">ユーザー管理</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('work-calendar')}">
-                    <a th:href="@{/work-calendar}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-calendar' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-calendar2-week me-2"></i>
-                        <span th:text="#{menu.workCalendar}">休日の設定</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('system-config')}">
-                    <a th:href="@{/system-config}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/system-config' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-sliders me-2"></i>
-                        <span th:text="#{menu.system.config}">システム設定</span>
-                    </a>
-                </li>
-                <!-- 発行法人プロフィール（#823。システム設定配下・管理者のみ） -->
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('system-config')}">
-                    <a th:href="@{/system-config/issuer-profile}" class="nav-link px-3 py-2 rounded-md ps-4" th:classappend="${currentUri == '/system-config/issuer-profile' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-building me-2"></i>
-                        <span th:text="#{menu.issuerProfile}">発行法人プロフィール</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('file-quarantine')}">
-                    <a th:href="@{/file-quarantine}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/file-quarantine' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-file-earmark-lock me-2"></i>
-                        <span th:text="#{menu.fileQuarantine}">隔離中のファイル</span>
-                    </a>
-                </li>
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('audit-log')}">
-                    <a th:href="@{/audit-log}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/audit-log' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-shield-check me-2"></i>
-                        <span th:text="#{menu.auditLog}">監査ログ</span>
-                    </a>
-                </li>
-                <!-- NF07 保全 hold: 機能のmenu keyに加え、privacy action の判定結果（privacy-admin だけ）で表示する（§6.8） -->
-                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true}">
-                    <a th:href="@{/privacy/holds}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/privacy/holds' ? 'active bg-tertiary text-white' : 'text-secondary'}">
-                        <i class="bi bi-lock me-2"></i>
-                        <span th:text="#{menu.privacyHolds}">プライバシー保全</span>
-                    </a>
-                </li>
             </ul>
-        </div>
-        
-        <!-- User Footer Area -->
-        <div class="sidebar-footer p-3 border-top border-dark mt-auto">
-            <div class="d-flex align-items-center mb-2">
-                <div class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center me-3 shadow-sm" style="width: 40px; height: 40px;">
-                    <span sec:authentication="name" class="fw-bold fs-6 text-uppercase" th:text="${#strings.substring(#authentication.name,0,1)}">A</span>
+
+            <!-- よく使う（#899 決定1: 本来の場所にも残して重ねて出す） -->
+            <div sec:authorize="hasRole('営業') and !hasRole('管理者')" th:if="${allowedMenus != null and (allowedMenus.contains('project') or allowedMenus.contains('proposal') or allowedMenus.contains('ai') or allowedMenus.contains('bp-availability'))}">
+                <div class="mt-3 mb-1 px-3">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.favorites}">よく使う</span>
                 </div>
-                <div class="user-info flex-grow-1 overflow-hidden">
-                    <div class="fw-bold text-white text-truncate" sec:authentication="name">User Name</div>
-                    <div class="small text-muted text-truncate">
-                        <!-- principal.authorities をそのまま出すと内部表現(接頭辞つきの配列)が
-                             画面に見えるため、GlobalControllerAdvice が用意した表示用ロール名を使う -->
-                        <span class="badge bg-tertiary text-secondary border border-dark rounded-pill px-2"
-                              th:text="${currentRoleName}">Role</span>
-                    </div>
+                <ul class="nav flex-column gap-1">
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('営業') and !hasRole('管理者')" th:if="${allowedMenus != null and allowedMenus.contains('project')}">
+                        <a th:href="@{/project/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/project' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-briefcase me-2"></i>
+                            <span th:text="#{menu.project}">案件管理</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('営業') and !hasRole('管理者')" th:if="${allowedMenus != null and allowedMenus.contains('proposal')}">
+                        <a th:href="@{/proposal/kanban}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/proposal' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-kanban me-2"></i>
+                            <span th:text="#{menu.proposal}">提案管理</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('営業') and !hasRole('管理者')" th:if="${allowedMenus != null and allowedMenus.contains('ai')}">
+                        <a th:href="@{/ai/matching}" class="nav-link px-3 py-2 rounded-md d-flex justify-content-between align-items-center" th:classappend="${currentNavKey == '/ai/matching' or currentNavKey == '/ai' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <div>
+                                <i class="bi bi-robot me-2 text-accent-purple"></i>
+                                <span th:text="#{menu.ai}">AIマッチング</span>
+                            </div>
+                            <span class="badge bg-purple rounded-pill shadow-sm">AI</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('営業') and !hasRole('管理者')" th:if="${allowedMenus != null and allowedMenus.contains('bp-availability')}">
+                        <a th:href="@{/bp-availability/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/bp-availability' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-person-lines-fill me-2"></i>
+                            <span th:text="#{menu.bpAvailability}">外部要員在庫</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+
+            <!-- よく使う（#899 決定1: 本来の場所にも残して重ねて出す） -->
+            <div sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and (allowedMenus.contains('approval') or allowedMenus.contains('work-record') or allowedMenus.contains('acceptance') or allowedMenus.contains('monthly-closing'))}">
+                <div class="mt-3 mb-1 px-3">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.favorites}">よく使う</span>
+                </div>
+                <ul class="nav flex-column gap-1">
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and allowedMenus.contains('approval')}">
+                        <a th:href="@{/approval/inbox}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/approval' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-inbox me-2"></i>
+                            <span th:text="#{menu.approval}">承認ワークフロー</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
+                        <a th:href="@{/work-record}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-record' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-clock-history me-2"></i>
+                            <span th:text="#{menu.workRecord}">勤怠・実績</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and allowedMenus.contains('acceptance')}">
+                        <a th:href="@{/acceptance}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/acceptance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-patch-check me-2"></i>
+                            <span th:text="#{menu.acceptance}">月次検収</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')" th:if="${allowedMenus != null and allowedMenus.contains('monthly-closing')}">
+                        <a th:href="@{/monthly-closing}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/monthly-closing' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-calendar-check me-2"></i>
+                            <span th:text="#{menu.monthlyClosing}">月次締め</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+
+            <!-- よく使う（#899 決定1: 本来の場所にも残して重ねて出す） -->
+            <div sec:authorize="hasRole('HR') and !hasRole('管理者') and !hasRole('営業') and !hasRole('マネージャー')" th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('candidate') or allowedMenus.contains('work-record') or allowedMenus.contains('lifecycle'))}">
+                <div class="mt-3 mb-1 px-3">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.favorites}">よく使う</span>
+                </div>
+                <ul class="nav flex-column gap-1">
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('HR') and !hasRole('管理者') and !hasRole('営業') and !hasRole('マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('engineer')}">
+                        <a th:href="@{/engineer/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/engineer' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-people me-2"></i>
+                            <span th:text="#{menu.engineer}">要員管理</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('HR') and !hasRole('管理者') and !hasRole('営業') and !hasRole('マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('candidate')}">
+                        <a th:href="@{/candidate/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/candidate' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-person-plus me-2"></i>
+                            <span th:text="#{menu.candidate}">候補者管理</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('HR') and !hasRole('管理者') and !hasRole('営業') and !hasRole('マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
+                        <a th:href="@{/work-record}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-record' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-clock-history me-2"></i>
+                            <span th:text="#{menu.workRecord}">勤怠・実績</span>
+                        </a>
+                    </li>
+                    <li class="nav-item" data-nav-favorite="true" sec:authorize="hasRole('HR') and !hasRole('管理者') and !hasRole('営業') and !hasRole('マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('lifecycle')}">
+                        <a th:href="@{/lifecycle}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/lifecycle' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                            <i class="bi bi-arrow-repeat me-2"></i>
+                            <span th:text="#{menu.lifecycle}">ライフサイクル管理</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="nav-section" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and (allowedMenus.contains('my-timesheet') or allowedMenus.contains('myLeave') or allowedMenus.contains('myExpenses'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-my-daily" aria-controls="nav-section-my-daily" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/my/timesheet' or currentNavKey == '/my/attendance' or currentNavKey == '/my/leave' or currentNavKey == '/my/expenses'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.myDaily}">毎日・毎月の入力</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-my-daily" th:classappend="${(currentNavKey == '/my/timesheet' or currentNavKey == '/my/attendance' or currentNavKey == '/my/leave' or currentNavKey == '/my/expenses') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('my-timesheet')}">
+                            <a th:href="@{/my/timesheet}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/timesheet' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-person-workspace me-2"></i>
+                                <span th:text="#{menu.myTimesheet}">マイ勤怠</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('my-timesheet')}">
+                            <a th:href="@{/my/attendance}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/my/attendance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-calendar-check me-2"></i>
+                                <span th:text="#{menu.myAttendance}">雇用勤怠入力</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myLeave')}">
+                            <a th:href="@{/my/leave}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/my/leave' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-calendar2-minus me-2"></i>
+                                <span th:text="#{menu.myLeave}">休暇申請</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myExpenses')}">
+                            <a th:href="@{/my/expenses}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/expenses' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-receipt me-2"></i><span th:text="#{menu.myExpenses}">経費申請</span>
+                            </a>
+                        </li>
+                    </ul>
                 </div>
             </div>
-            <form th:action="@{/logout}" method="post" class="mt-2">
-                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                <button type="submit" class="btn btn-sm btn-outline-secondary w-100 border-0 text-start text-muted hover-text-white hover-bg-tertiary rounded-md">
-                    <i class="bi bi-box-arrow-right me-2"></i><span th:text="#{menu.logout}">ログアウト</span>
+
+            <div class="nav-section" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and (allowedMenus.contains('myPayroll') or allowedMenus.contains('myProfile') or allowedMenus.contains('myCertificationLearningGap') or allowedMenus.contains('my-assets'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-my-info" aria-controls="nav-section-my-info" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/my/payroll' or currentNavKey == '/my/profile' or currentNavKey == '/my/certification-learning-skill-gap' or #strings.startsWith(currentUri, '/my/assets')}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.myInfo}">自分の情報</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-            </form>
+                <div class="collapse" id="nav-section-my-info" th:classappend="${(currentNavKey == '/my/payroll' or currentNavKey == '/my/profile' or currentNavKey == '/my/certification-learning-skill-gap' or #strings.startsWith(currentUri, '/my/assets')) ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myPayroll')}">
+                            <a th:href="@{/my/payroll}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/payroll' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-cash-stack me-2"></i><span th:text="#{menu.myPayroll}">給与明細</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myProfile')}">
+                            <a th:href="@{/my/profile}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/profile' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-person-badge me-2"></i><span th:text="#{menu.myProfile}">プロフィール・スキル</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myCertificationLearningGap')}">
+                            <a th:href="@{/my/certification-learning-skill-gap}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/certification-learning-skill-gap' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-mortarboard me-2"></i><span th:text="#{myCertGap.title}">資格・学習計画</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('my-assets')}">
+                            <a th:href="@{/my/assets}" class="nav-link px-3 py-2 rounded-md" th:classappend="${#strings.startsWith(currentUri, '/my/assets') ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-laptop me-2"></i><span th:text="#{menu.myAssetsAccounts}">貸与資産・アカウント</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and (allowedMenus.contains('myOneOnOnes') or allowedMenus.contains('mySurveys') or allowedMenus.contains('myLifecycle'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-my-procedures" aria-controls="nav-section-my-procedures" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/my/one-on-ones' or currentNavKey == '/my/surveys' or currentNavKey == '/my/lifecycle'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.myProcedures}">面談・手続き</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-my-procedures" th:classappend="${(currentNavKey == '/my/one-on-ones' or currentNavKey == '/my/surveys' or currentNavKey == '/my/lifecycle') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myOneOnOnes')}">
+                            <a th:href="@{/my/one-on-ones}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/one-on-ones' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-chat-dots me-2"></i><span th:text="#{menu.myOneOnOnes}">1on1</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('mySurveys')}">
+                            <a th:href="@{/my/surveys}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/surveys' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-ui-checks me-2"></i><span th:text="#{menu.mySurveys}">サーベイ</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('要員')" th:if="${allowedMenus != null and allowedMenus.contains('myLifecycle')}">
+                            <a th:href="@{/my/lifecycle}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/my/lifecycle' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-arrow-repeat me-2"></i><span th:text="#{menu.myLifecycle}">マイライフサイクル</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('project') or allowedMenus.contains('proposal') or allowedMenus.contains('ai') or allowedMenus.contains('project-ingestion') or allowedMenus.contains('customer') or allowedMenus.contains('crm-opportunity') or allowedMenus.contains('crm-lead'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-sales" aria-controls="nav-section-sales" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/project' or currentNavKey == '/proposal' or currentNavKey == '/ai/matching' or currentNavKey == '/project-ingestion' or currentNavKey == '/customer' or currentNavKey == '/crm/opportunities' or currentNavKey == '/crm/leads'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.sales}">営業</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-sales" th:classappend="${(currentNavKey == '/project' or currentNavKey == '/proposal' or currentNavKey == '/ai/matching' or currentNavKey == '/project-ingestion' or currentNavKey == '/customer' or currentNavKey == '/crm/opportunities' or currentNavKey == '/crm/leads') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('project')}">
+                            <a th:href="@{/project/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/project' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-briefcase me-2"></i>
+                                <span th:text="#{menu.project}">案件管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('proposal')}">
+                            <a th:href="@{/proposal/kanban}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/proposal' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-kanban me-2"></i>
+                                <span th:text="#{menu.proposal}">提案管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('ai')}">
+                            <a th:href="@{/ai/matching}" class="nav-link px-3 py-2 rounded-md d-flex justify-content-between align-items-center" th:classappend="${currentNavKey == '/ai/matching' or currentNavKey == '/ai' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <div>
+                                    <i class="bi bi-robot me-2 text-accent-purple"></i>
+                                    <span th:text="#{menu.ai}">AIマッチング</span>
+                                </div>
+                                <span class="badge bg-purple rounded-pill shadow-sm">AI</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('project-ingestion')}">
+                            <a th:href="@{/project-ingestion}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/project-ingestion' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-envelope-open me-2"></i>
+                                <span th:text="#{menu.projectIngestion}">案件メール取込</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('customer')}">
+                            <a th:href="@{/customer/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/customer' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-building me-2"></i>
+                                <span th:text="#{menu.customer}">顧客管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('crm-opportunity')}">
+                            <a th:href="@{/crm/opportunities}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/crm/opportunities' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-kanban me-2"></i><span th:text="#{menu.crm.opportunity}">商機管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('crm-lead')}">
+                            <a th:href="@{/crm/leads}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/crm/leads' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-person-vcard me-2"></i><span th:text="#{menu.crm.lead}">リード管理</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('bp-availability') or allowedMenus.contains('bp-availability-ingestion') or allowedMenus.contains('bp-company') or allowedMenus.contains('candidate') or allowedMenus.contains('resume-ingestion'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-talent" aria-controls="nav-section-talent" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/engineer' or currentNavKey == '/bp-availability' or currentNavKey == '/bp-availability-ingestion' or currentNavKey == '/bp-company' or currentNavKey == '/candidate' or currentNavKey == '/resume-ingestion'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.talent}">要員・人材</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-talent" th:classappend="${(currentNavKey == '/engineer' or currentNavKey == '/bp-availability' or currentNavKey == '/bp-availability-ingestion' or currentNavKey == '/bp-company' or currentNavKey == '/candidate' or currentNavKey == '/resume-ingestion') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('engineer')}">
+                            <a th:href="@{/engineer/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/engineer' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-people me-2"></i>
+                                <span th:text="#{menu.engineer}">要員管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('bp-availability')}">
+                            <a th:href="@{/bp-availability/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/bp-availability' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-person-lines-fill me-2"></i>
+                                <span th:text="#{menu.bpAvailability}">外部要員在庫</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('bp-availability-ingestion')}">
+                            <a th:href="@{/bp-availability-ingestion}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/bp-availability-ingestion' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-envelope-check me-2"></i>
+                                <span th:text="#{menu.bpAvailabilityIngestion}">要員空き状況取込</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('bp-company')}">
+                            <a th:href="@{/bp-company/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/bp-company' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-building-gear me-2"></i>
+                                <span th:text="#{menu.bpCompany}">BP会社管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('candidate')}">
+                            <a th:href="@{/candidate/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/candidate' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-person-plus me-2"></i>
+                                <span th:text="#{menu.candidate}">候補者管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('resume-ingestion')}">
+                            <a th:href="@{/resume-ingestion}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/resume-ingestion' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-person me-2"></i>
+                                <span th:text="#{menu.resumeIngestion}">スキルシート取込</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('quotation') or allowedMenus.contains('sales-order') or allowedMenus.contains('contract') or allowedMenus.contains('contract-document') or allowedMenus.contains('compliance-gate') or allowedMenus.contains('document-archive'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-contract" aria-controls="nav-section-contract" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/document'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.contract}">契約</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-contract" th:classappend="${(currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/document') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('quotation')}">
+                            <a th:href="@{/quotation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/quotation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-ruled me-2"></i>
+                                <span th:text="#{menu.quotation}">見積管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('sales-order')}">
+                            <a th:href="@{/sales-order}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/sales-order' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-bag-check me-2"></i>
+                                <span th:text="#{menu.salesOrder}">注文管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('contract')}">
+                            <a th:href="@{/contract/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/contract' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-text me-2"></i>
+                                <span th:text="#{menu.contract}">契約管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('contract-document')}">
+                            <a th:href="@{/contract-document}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/contract-document' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-check me-2"></i><span th:text="#{menu.contractDocument}">契約書・電子署名</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('compliance-gate')}">
+                            <a th:href="@{/compliance-gate}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/compliance-gate' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-shield-check me-2"></i>
+                                <span th:text="#{compliance.gate.title}">派遣コンプライアンス管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('document-archive')}">
+                            <a th:href="@{/document/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/document' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-archive me-2"></i>
+                                <span th:text="#{menu.documentArchive}">法定文書台帳</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('work-record') or (allowedMenus.contains('leaveManagement') and #authorization.expression('hasAnyRole(''管理者'',''HR'',''マネージャー'')')) or allowedMenus.contains('acceptance') or allowedMenus.contains('engineerChangeRequests'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-work" aria-controls="nav-section-work" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/work-record' or currentNavKey == '/work-record/attendance' or currentNavKey == '/leave' or currentNavKey == '/acceptance' or currentNavKey == '/engineer-change-requests'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.workAttendance}">稼働・勤怠</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-work" th:classappend="${(currentNavKey == '/work-record' or currentNavKey == '/work-record/attendance' or currentNavKey == '/leave' or currentNavKey == '/acceptance' or currentNavKey == '/engineer-change-requests') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
+                            <a th:href="@{/work-record}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-record' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-clock-history me-2"></i>
+                                <span th:text="#{menu.workRecord}">勤怠・実績</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasAnyRole('管理者','HR','マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('work-record')}">
+                            <a th:href="@{/work-record/attendance}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/work-record/attendance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-calendar-check me-2"></i>
+                                <span th:text="#{menu.attendanceManagement}">雇用勤怠管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasAnyRole('管理者','HR','マネージャー')" th:if="${allowedMenus != null and allowedMenus.contains('leaveManagement')}">
+                            <a th:href="@{/leave}" class="nav-link sidebar-submenu-link ps-4 pe-3 py-1 small rounded-md" th:classappend="${currentNavKey == '/leave' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-calendar2-minus me-2"></i>
+                                <span th:text="#{menu.leaveManagement}">休暇管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('acceptance')}">
+                            <a th:href="@{/acceptance}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/acceptance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-patch-check me-2"></i>
+                                <span th:text="#{menu.acceptance}">月次検収</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('engineerChangeRequests')}">
+                            <a th:href="@{/engineer-change-requests}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/engineer-change-requests' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-person-gear me-2"></i>
+                                <span th:text="#{menu.engineerChangeRequests}">変更申請管理</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('invoice') or allowedMenus.contains('reconciliation') or allowedMenus.contains('expenseManagement') or allowedMenus.contains('monthly-closing') or allowedMenus.contains('payroll') or allowedMenus.contains('accounting-integration'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-billing" aria-controls="nav-section-billing" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/invoice' or currentNavKey == '/reconciliation' or currentNavKey == '/expenses' or currentNavKey == '/monthly-closing' or currentNavKey == '/payroll' or currentNavKey == '/accounting/integration'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.billing}">請求・精算</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-billing" th:classappend="${(currentNavKey == '/invoice' or currentNavKey == '/reconciliation' or currentNavKey == '/expenses' or currentNavKey == '/monthly-closing' or currentNavKey == '/payroll' or currentNavKey == '/accounting/integration') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('invoice')}">
+                            <a th:href="@{/invoice}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/invoice' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-receipt me-2"></i>
+                                <span th:text="#{menu.invoice}">請求・支払</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('reconciliation')}">
+                            <a th:href="@{/reconciliation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/reconciliation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-cash-coin me-2"></i>
+                                <span th:text="#{menu.reconciliation}">入金消込</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('expenseManagement')}">
+                            <a th:href="@{/expenses}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/expenses' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-receipt-cutoff me-2"></i>
+                                <span th:text="#{menu.expenseManagement}">経費管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('monthly-closing')}">
+                            <a th:href="@{/monthly-closing}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/monthly-closing' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-calendar-check me-2"></i>
+                                <span th:text="#{menu.monthlyClosing}">月次締め</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('payroll')}">
+                            <a th:href="@{/payroll}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/payroll' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-cash-stack me-2"></i>
+                                <span th:text="#{menu.payroll}">給与</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('accounting-integration')}">
+                            <a th:href="@{/accounting/integration}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/accounting/integration' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-cloud-arrow-up me-2"></i>
+                                <span th:text="#{menu.accounting}">会計・支払連携</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('lifecycle') or allowedMenus.contains('certification-learning-skill-gap') or allowedMenus.contains('oneOnOneManagement') or allowedMenus.contains('surveyManagement') or allowedMenus.contains('asset-management'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-hr" aria-controls="nav-section-hr" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/lifecycle' or currentNavKey == '/certification-learning-skill-gap' or currentNavKey == '/one-on-ones' or currentNavKey == '/surveys' or #strings.startsWith(currentUri, '/asset')}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.hrDevelopment}">人事・育成</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-hr" th:classappend="${(currentNavKey == '/lifecycle' or currentNavKey == '/certification-learning-skill-gap' or currentNavKey == '/one-on-ones' or currentNavKey == '/surveys' or #strings.startsWith(currentUri, '/asset')) ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('lifecycle')}">
+                            <a th:href="@{/lifecycle}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/lifecycle' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-arrow-repeat me-2"></i>
+                                <span th:text="#{menu.lifecycle}">ライフサイクル管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('certification-learning-skill-gap')}">
+                            <a th:href="@{/certification-learning-skill-gap}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/certification-learning-skill-gap' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-mortarboard me-2"></i>
+                                <span th:text="#{certGap.title}">資格・学習・スキルギャップ</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('oneOnOneManagement')}">
+                            <a th:href="@{/one-on-ones}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/one-on-ones' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-chat-dots me-2"></i>
+                                <span th:text="#{menu.oneOnOneManagement}">1on1管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('surveyManagement')}">
+                            <a th:href="@{/surveys}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/surveys' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-ui-checks me-2"></i>
+                                <span th:text="#{menu.surveyManagement}">サーベイ管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('asset-management')}">
+                            <a th:href="@{/asset/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${#strings.startsWith(currentUri, '/asset') ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-laptop me-2"></i>
+                                <span th:text="#{menu.asset.management}">資産・アカウント管理</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('analytics') or allowedMenus.contains('sales-performance') or allowedMenus.contains('management-accounting') or allowedMenus.contains('management-report') or allowedMenus.contains('compliance') or allowedMenus.contains('ai-evaluation') or allowedMenus.contains('management-copilot'))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-analytics" aria-controls="nav-section-analytics" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/analytics' or currentNavKey == '/sales-performance' or currentNavKey == '/management-accounting' or currentNavKey == '/management-reports' or currentNavKey == '/compliance' or currentNavKey == '/ai/evaluation' or currentNavKey == '/copilot'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.analytics}">分析・レポート</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-analytics" th:classappend="${(currentNavKey == '/analytics' or currentNavKey == '/sales-performance' or currentNavKey == '/management-accounting' or currentNavKey == '/management-reports' or currentNavKey == '/compliance' or currentNavKey == '/ai/evaluation' or currentNavKey == '/copilot') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('analytics')}">
+                            <a th:href="@{/analytics}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/analytics' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-graph-up me-2"></i>
+                                <span th:text="#{menu.analytics}">分析ダッシュボード</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('sales-performance')}">
+                            <a th:href="@{/sales-performance}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/sales-performance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-award me-2"></i>
+                                <span th:text="#{menu.salesPerformance}">営業成績</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('management-accounting')}">
+                            <a th:href="@{/management-accounting}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/management-accounting' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-bar-chart-line me-2"></i>
+                                <span th:text="#{menu.management.accounting}">管理会計</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('management-report')}">
+                            <a th:href="@{/management-reports}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/management-reports' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-bar-graph me-2"></i>
+                                <span th:text="#{menu.managementReport}">定期管理レポート</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('compliance')}">
+                            <a th:href="@{/compliance}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/compliance' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-shield-exclamation me-2"></i>
+                                <span th:text="#{menu.compliance}">コンプライアンス</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('ai-evaluation')}">
+                            <a th:href="@{/ai/evaluation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/ai/evaluation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-graph-up-arrow me-2 text-accent-purple"></i>
+                                <span th:text="#{menu.ai.evaluation}">AI評価</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('management-copilot')}">
+                            <a th:href="@{/copilot/chat}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey != null and currentNavKey.startsWith('/copilot') ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-robot me-2"></i>
+                                <span th:text="#{menu.management.copilot}">経営コパイロット</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('user') or allowedMenus.contains('organization') or allowedMenus.contains('portal-admin') or allowedMenus.contains('work-calendar') or allowedMenus.contains('email') or allowedMenus.contains('system-config') or allowedMenus.contains('file-quarantine') or allowedMenus.contains('audit-log') or (allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true))}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-admin" aria-controls="nav-section-admin" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentUri == '/system-config/issuer-profile'}">
+                    <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.adminSettings}">管理・設定</span>
+                    <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
+                </button>
+                <div class="collapse" id="nav-section-admin" th:classappend="${(currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentUri == '/system-config/issuer-profile') ? 'show' : ''}">
+                    <ul class="nav flex-column gap-1">
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('user')}">
+                            <a th:href="@{/user/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/user' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-person-gear me-2"></i>
+                                <span th:text="#{menu.user}">ユーザー管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('organization')}">
+                            <a th:href="@{/organization}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/organization' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-diagram-3 me-2"></i>
+                                <span th:text="#{menu.organization}">組織管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('portal-admin')}">
+                            <a th:href="@{/portal-admin}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/portal-admin' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-window-sidebar me-2"></i>
+                                <span th:text="#{portalAdmin.title}">ポータル管理</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('work-calendar')}">
+                            <a th:href="@{/work-calendar}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-calendar' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-calendar2-week me-2"></i>
+                                <span th:text="#{menu.workCalendar}">休日の設定</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('email')}">
+                            <a th:href="@{/email/template/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/email/template' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-envelope-paper me-2"></i>
+                                <span th:text="#{menu.email.template}">メールテンプレート</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('system-config')}">
+                            <a th:href="@{/system-config}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/system-config' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-sliders me-2"></i>
+                                <span th:text="#{menu.system.config}">システム設定</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('system-config')}">
+                            <a th:href="@{/system-config/issuer-profile}" class="nav-link px-3 py-2 rounded-md ps-4" th:classappend="${currentUri == '/system-config/issuer-profile' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-building me-2"></i>
+                                <span th:text="#{menu.issuerProfile}">発行法人プロフィール</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('file-quarantine')}">
+                            <a th:href="@{/file-quarantine}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/file-quarantine' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-lock me-2"></i>
+                                <span th:text="#{menu.fileQuarantine}">隔離中のファイル</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('audit-log')}">
+                            <a th:href="@{/audit-log}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/audit-log' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-shield-check me-2"></i>
+                                <span th:text="#{menu.auditLog}">監査ログ</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true}">
+                            <a th:href="@{/privacy/holds}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/privacy/holds' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-lock me-2"></i>
+                                <span th:text="#{menu.privacyHolds}">プライバシー保全</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
         </div>
     </aside>
 </body>

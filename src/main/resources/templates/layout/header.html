@@ -5,7 +5,7 @@
 </head>
 <body>
     <header th:fragment="header" class="top-header sticky-top bg-primary border-bottom border-dark d-flex align-items-center px-4 py-2 transition-base no-print">
-        
+
         <!-- Mobile Toggle Button -->
         <button class="btn btn-link text-secondary hover-text-white d-lg-none me-3 p-0 border-0" id="sidebar-toggle-btn" type="button" aria-label="メニューを開く" aria-controls="sidebar" aria-expanded="false">
             <i class="bi bi-list fs-3"></i>
@@ -18,56 +18,40 @@
             </h5>
         </div>
 
-        <!-- Right Side Tools -->
-        <div class="header-tools d-flex align-items-center ms-auto gap-3 flex-shrink-0">
+        <!-- Right Side Tools（#899: 通信状態・横断検索・新規作成・通知・アバターの順。
+             言語・テーマ・ログアウトはアバターのメニューへ、日時は廃止） -->
+        <div class="header-tools d-flex align-items-center ms-auto flex-shrink-0">
 
-            <!-- PWA通信・同期状態。下書き/queueの詳細は要員ポータル側で表示する。 -->
+            <!-- PWA通信・同期状態。オンラインのときは見えない（要素と aria-live は残す。#899）。
+                 下書き/queueの詳細は要員ポータル側で表示する。 -->
             <div id="pwa-status" class="pwa-status" role="status" aria-live="polite" data-state="online">
                 <span id="pwa-status-dot" class="pwa-status-dot" aria-hidden="true"></span>
                 <span id="pwa-status-label" th:text="#{pwa.status.online}">オンライン</span>
             </div>
-            
-            <!-- Current Date/Time -->
-            <div class="datetime-display d-none d-lg-block text-muted small me-2 text-nowrap" id="header-datetime">
-                <!-- Populated by JS -->
-                2026年07月10日 (金) 19:00
-            </div>
 
-            <!-- Global Search Button / Trigger -->
-            <button sec:authorize="!hasRole('要員')" class="btn btn-outline-secondary btn-sm text-light rounded-pill border-secondary px-3 py-1 me-2 no-print text-nowrap flex-shrink-0" type="button" id="global-search-btn" data-bs-toggle="modal" data-bs-target="#globalSearchModal" th:title="#{header.globalSearch.title}">
-                <i class="bi bi-search me-1"></i><span class="d-none d-md-inline" th:text="#{header.globalSearch.label}">横断検索...</span> <kbd class="bg-dark text-muted border-0 d-none d-lg-inline-block small" style="font-size: 0.7rem;">Ctrl+K</kbd>
+            <!-- Global Search Button / Trigger（992px以上は検索欄の形、それ未満は丸いボタン） -->
+            <button sec:authorize="!hasRole('要員')" class="btn btn-outline-secondary btn-sm text-light rounded-pill border-secondary no-print text-nowrap flex-shrink-0 header-search-btn" type="button" id="global-search-btn" data-bs-toggle="modal" data-bs-target="#globalSearchModal" th:title="#{header.globalSearch.title}">
+                <i class="bi bi-search"></i><span class="global-search-label" th:text="#{header.globalSearch.label}">横断検索...</span> <kbd class="bg-dark text-muted border-0 small global-search-kbd" style="font-size: 0.7rem;">Ctrl K</kbd>
             </button>
 
-            <!-- Language Switch -->
-            <div class="dropdown">
-                <button class="btn btn-link text-secondary hover-text-white p-1 border-0" type="button" id="languageDropdown" data-bs-toggle="dropdown" aria-expanded="false" th:title="#{common.language.switch}">
-                    <i class="bi bi-globe2 fs-5"></i>
+            <!-- Quick Add Dropdown（768px以上は「＋ 新規作成」、それ未満は「＋」だけ） -->
+            <div class="dropdown" th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('project') or allowedMenus.contains('customer') or allowedMenus.contains('proposal') or allowedMenus.contains('contract'))}">
+                <button class="btn btn-primary btn-sm rounded-pill shadow-sm bg-gradient-blue border-0 px-3 py-1 dropdown-toggle text-nowrap flex-shrink-0" type="button" id="quickAddDropdown" data-bs-toggle="dropdown" aria-expanded="false" th:aria-label="#{common.create}">
+                    <i class="bi bi-plus-lg me-1"></i><span class="quick-add-label" th:text="#{common.create}">新規作成</span>
                 </button>
-                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="languageDropdown">
-                    <li>
-                        <a class="dropdown-item py-2" th:href="${langSwitchBase} + 'ja'" th:classappend="${#locale.toLanguageTag() == 'ja' ? 'active' : ''}">日本語</a>
-                    </li>
-                    <li>
-                        <a class="dropdown-item py-2" th:href="${langSwitchBase} + 'en'" th:classappend="${#locale.toLanguageTag() == 'en' ? 'active' : ''}">English</a>
-                    </li>
-                    <li>
-                        <a class="dropdown-item py-2" th:href="${langSwitchBase} + 'zh-CN'" th:classappend="${#locale.toLanguageTag() == 'zh-CN' ? 'active' : ''}">简体中文</a>
-                    </li>
-                    <li>
-                        <a class="dropdown-item py-2" th:href="${langSwitchBase} + 'ko'" th:classappend="${#locale.toLanguageTag() == 'ko' ? 'active' : ''}">한국어</a>
-                    </li>
+                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="quickAddDropdown">
+                    <li th:if="${allowedMenus != null and allowedMenus.contains('engineer')}"><a class="dropdown-item py-2" href="/engineer/list?action=new"><i class="bi bi-person-plus me-2 text-accent-blue"></i><span th:text="#{quickAdd.engineer}">要員を登録</span></a></li>
+                    <li th:if="${allowedMenus != null and allowedMenus.contains('project')}"><a class="dropdown-item py-2" href="/project/list?action=new"><i class="bi bi-briefcase me-2 text-success"></i><span th:text="#{quickAdd.project}">案件を登録</span></a></li>
+                    <li th:if="${allowedMenus != null and allowedMenus.contains('customer')}"><a class="dropdown-item py-2" href="/customer/list?action=new"><i class="bi bi-building-add me-2 text-info"></i><span th:text="#{quickAdd.customer}">顧客を登録</span></a></li>
+                    <li th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('project') or allowedMenus.contains('customer')) and (allowedMenus.contains('proposal') or allowedMenus.contains('contract'))}"><hr class="dropdown-divider border-dark"></li>
+                    <li th:if="${allowedMenus != null and allowedMenus.contains('proposal')}"><a class="dropdown-item py-2" href="/proposal/kanban?action=new"><i class="bi bi-kanban me-2 text-accent-purple"></i><span th:text="#{quickAdd.proposal}">提案を作成</span></a></li>
+                    <li th:if="${allowedMenus != null and allowedMenus.contains('contract')}"><a class="dropdown-item py-2" href="/contract/list?action=new"><i class="bi bi-file-earmark-plus me-2 text-accent-green"></i><span th:text="#{quickAdd.contract}">契約を作成</span></a></li>
                 </ul>
             </div>
 
-            <!-- Theme Toggle -->
-            <button class="btn btn-link text-secondary hover-text-white p-1 border-0" type="button" id="theme-toggle-btn" data-bs-toggle="tooltip" data-bs-placement="bottom" th:title="#{tooltip.themeToggle}">
-                <i class="bi bi-sun fs-5 d-none" id="theme-icon-light"></i>
-                <i class="bi bi-moon-stars fs-5" id="theme-icon-dark"></i>
-            </button>
-
             <!-- Notifications: break-glass・本番初回bootstrap sessionではbackground APIを発行しない（scope外で403になるため） -->
             <div class="dropdown" th:if="${session.SES_BREAK_GLASS_INCIDENT_ID == null and session.SES_BOOTSTRAP_SESSION == null}">
-                <button class="btn btn-link text-secondary hover-text-white p-1 position-relative border-0" type="button" id="notificationDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                <button class="btn btn-link text-secondary hover-text-white position-relative border-0 header-icon-btn" type="button" id="notificationDropdown" data-bs-toggle="dropdown" aria-expanded="false">
                     <i class="bi bi-bell fs-5"></i>
                     <span id="notification-badge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-accent-red" style="display: none; font-size: 0.65rem; padding: 0.25em 0.4em;">
                         0
@@ -86,30 +70,65 @@
                 </ul>
             </div>
 
-            <!-- Quick Add Dropdown -->
-            <div class="dropdown" th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('project') or allowedMenus.contains('customer') or allowedMenus.contains('proposal') or allowedMenus.contains('contract'))}">
-                <button class="btn btn-primary btn-sm rounded-pill shadow-sm bg-gradient-blue border-0 px-3 py-1 dropdown-toggle text-nowrap flex-shrink-0" type="button" id="quickAddDropdown" data-bs-toggle="dropdown" aria-expanded="false">
-                    <i class="bi bi-plus-lg me-1"></i><span class="quick-add-label" th:text="#{common.create}">新規作成</span>
-                </button>
-                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="quickAddDropdown">
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('engineer')}"><a class="dropdown-item py-2" href="/engineer/list?action=new"><i class="bi bi-person-plus me-2 text-accent-blue"></i><span th:text="#{quickAdd.engineer}">要員を登録</span></a></li>
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('project')}"><a class="dropdown-item py-2" href="/project/list?action=new"><i class="bi bi-briefcase me-2 text-success"></i><span th:text="#{quickAdd.project}">案件を登録</span></a></li>
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('customer')}"><a class="dropdown-item py-2" href="/customer/list?action=new"><i class="bi bi-building-add me-2 text-info"></i><span th:text="#{quickAdd.customer}">顧客を登録</span></a></li>
-                    <li th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('project') or allowedMenus.contains('customer')) and (allowedMenus.contains('proposal') or allowedMenus.contains('contract'))}"><hr class="dropdown-divider border-dark"></li>
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('proposal')}"><a class="dropdown-item py-2" href="/proposal/kanban?action=new"><i class="bi bi-kanban me-2 text-accent-purple"></i><span th:text="#{quickAdd.proposal}">提案を作成</span></a></li>
-                    <li th:if="${allowedMenus != null and allowedMenus.contains('contract')}"><a class="dropdown-item py-2" href="/contract/list?action=new"><i class="bi bi-file-earmark-plus me-2 text-accent-green"></i><span th:text="#{quickAdd.contract}">契約を作成</span></a></li>
-                </ul>
-            </div>
-
-            <!-- Profile Menu -->
+            <!-- アカウントメニュー（#899: 名前・ロール・パスワード・言語・表示・ログアウトを右上の1か所に集約） -->
             <div class="dropdown">
-                <button class="btn btn-link text-secondary hover-text-white p-1 border-0 dropdown-toggle" type="button" id="profileDropdown" data-bs-toggle="dropdown" aria-expanded="false">
-                    <i class="bi bi-person-circle fs-5"></i>
+                <button class="btn btn-link text-secondary hover-text-white border-0 header-icon-btn account-avatar-btn" type="button" id="profileDropdown" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" th:aria-label="#{header.account.menu}">
+                    <span class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center shadow-sm account-avatar">
+                        <span sec:authentication="name" class="fw-bold text-uppercase" th:text="${#strings.substring(#authentication.name,0,1)}">A</span>
+                    </span>
+                    <i class="bi bi-chevron-down account-avatar-chevron" aria-hidden="true"></i>
                 </button>
-                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="profileDropdown">
+                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg account-menu" aria-labelledby="profileDropdown">
+                    <li>
+                        <div class="dropdown-item-text d-flex align-items-center gap-2 py-2">
+                            <span class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center shadow-sm account-avatar">
+                                <span sec:authentication="name" class="fw-bold text-uppercase" th:text="${#strings.substring(#authentication.name,0,1)}">A</span>
+                            </span>
+                            <span class="overflow-hidden">
+                                <span class="fw-bold d-block text-truncate" sec:authentication="name">User Name</span>
+                                <!-- principal.authorities をそのまま出すと内部表現が見えるため、表示用ロール名を使う -->
+                                <span class="badge bg-tertiary text-secondary border border-dark rounded-pill px-2"
+                                      th:text="${currentRoleName}">Role</span>
+                            </span>
+                        </div>
+                    </li>
+                    <li><hr class="dropdown-divider border-theme"></li>
                     <li><a class="dropdown-item py-2" href="#" id="open-password-modal"><i class="bi bi-key me-2 text-warning"></i><span th:text="#{common.password.change}">パスワード変更</span></a></li>
                     <!-- 自分の安全の設定: 認証アプリを使える人（緊急の口座・bootstrap等）だけに出す -->
                     <li th:if="${securitySettingsAvailable}"><a class="dropdown-item py-2" th:href="@{/security/settings}"><i class="bi bi-shield-check me-2 text-success"></i><span th:text="#{securitySettings.title}">自分の安全の設定</span></a></li>
+                    <li><hr class="dropdown-divider border-theme"></li>
+                    <li>
+                        <div class="dropdown-item-text py-2">
+                            <div class="small text-muted mb-1" th:text="#{header.account.language}">言語</div>
+                            <div class="d-flex gap-1 account-language-row">
+                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap dropdown-item" th:href="${langSwitchBase} + 'ja'" th:classappend="${#locale.toLanguageTag() == 'ja' ? 'active' : ''}">日本語</a>
+                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap dropdown-item" th:href="${langSwitchBase} + 'en'" th:classappend="${#locale.toLanguageTag() == 'en' ? 'active' : ''}">English</a>
+                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap dropdown-item" th:href="${langSwitchBase} + 'zh-CN'" th:classappend="${#locale.toLanguageTag() == 'zh-CN' ? 'active' : ''}">简体中文</a>
+                                <a class="btn btn-sm btn-outline-secondary flex-fill text-nowrap dropdown-item" th:href="${langSwitchBase} + 'ko'" th:classappend="${#locale.toLanguageTag() == 'ko' ? 'active' : ''}">한국어</a>
+                            </div>
+                        </div>
+                    </li>
+                    <li>
+                        <div class="dropdown-item-text py-2">
+                            <div class="small text-muted mb-1" th:text="#{header.account.display}">表示</div>
+                            <button class="btn btn-sm btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-2 dropdown-item" type="button" id="theme-toggle-btn" th:title="#{tooltip.themeToggle}">
+                                <i class="bi bi-sun d-none" id="theme-icon-light"></i>
+                                <i class="bi bi-moon-stars" id="theme-icon-dark"></i>
+                                <span class="theme-label-light" th:text="#{header.account.themeLight}">ライト</span>
+                                <span aria-hidden="true">/</span>
+                                <span class="theme-label-dark" th:text="#{header.account.themeDark}">ダーク</span>
+                            </button>
+                        </div>
+                    </li>
+                    <li><hr class="dropdown-divider border-theme"></li>
+                    <li>
+                        <form th:action="@{/logout}" method="post">
+                            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                            <button type="submit" class="dropdown-item py-2">
+                                <i class="bi bi-box-arrow-right me-2"></i><span th:text="#{menu.logout}">ログアウト</span>
+                            </button>
+                        </form>
+                    </li>
                 </ul>
             </div>
 

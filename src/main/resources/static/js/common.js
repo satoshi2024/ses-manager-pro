@@ -339,18 +339,6 @@ const SES = {
             return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         },
         
-        updateHeaderDatetime: function() {
-            const el = document.getElementById('header-datetime');
-            if (!el) return;
-            
-            const now = new Date();
-            const locale = document.documentElement.lang || 'ja-JP';
-            
-            const dateStr = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: '2-digit', weekday: 'short' }).format(now);
-            const timeStr = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
-            
-            el.innerHTML = `${dateStr} <span class="fw-bold ms-1 text-white">${timeStr}</span>`;
-        },
         
         /**
          * ヘッダー「新規作成」導線の ?action=new を消費する（#320）。
@@ -504,6 +492,16 @@ const SES = {
                     const savedScroll = sessionStorage.getItem(sidebarScrollKey);
                     if (savedScroll !== null && Number.isFinite(Number(savedScroll))) {
                         sidebarMenu.scrollTop = Number(savedScroll);
+                    }
+                    // 見出しの開閉で高さが変わり、今の項目が見えない位置に戻ることがあるため、
+                    // 復元の後に現在項目が見えていなければ最小限スクロールして見せる
+                    const activeLink = sidebarMenu.querySelector('.nav-link.active');
+                    if (activeLink) {
+                        const menuRect = sidebarMenu.getBoundingClientRect();
+                        const linkRect = activeLink.getBoundingClientRect();
+                        if (linkRect.top < menuRect.top || linkRect.bottom > menuRect.bottom) {
+                            activeLink.scrollIntoView({ block: 'nearest' });
+                        }
                     }
                     sidebarMenu.addEventListener('scroll', saveDesktopScroll, { passive: true });
                 }
@@ -1346,11 +1344,7 @@ SES.pwa = {
 
 // ================== 初期化処理 ==================
 document.addEventListener('DOMContentLoaded', function() {
-    // 1. 日時表示の更新（1分毎）
-    SES.util.updateHeaderDatetime();
-    setInterval(SES.util.updateHeaderDatetime, 60000);
-    
-    // 2. サイドバー初期化（モバイルトグル等）
+    // 1. サイドバー初期化（モバイルトグル等）
     SES.sidebar.init();
     
     // 3. 通知の初期化

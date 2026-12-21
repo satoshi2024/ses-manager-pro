@@ -414,7 +414,7 @@ function loadRoleMenus() {
 // 未知のメニューはDBの名称をそのまま出す（追加時にここへ1行足す）。
 const ROLE_MENU_LABEL_KEYS = {
     'acceptance': 'menu.acceptance', 'accounting-integration': 'menu.accounting',
-    'ai': 'menu.ai', 'ai-evaluation': 'menu.ai.evaluation',
+    'ai': 'menu.ai.permission', 'ai-evaluation': 'menu.ai.evaluation',
     'analytics': 'menu.analytics', 'approval': 'menu.approval',
     'asset-management': 'menu.asset.management', 'audit-log': 'menu.auditLog',
     'batch-operations': 'menu.batchOperations', 'bp-availability': 'menu.bpAvailability',
