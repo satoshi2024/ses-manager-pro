@@ -2,7 +2,6 @@ package com.ses.service.impl;
 
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
-import com.lowagie.text.Paragraph;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfPTable;
 import com.ses.common.exception.BusinessException;
@@ -59,13 +58,13 @@ public class BpOrderPdfServiceImpl {
             FormLayout.attach(document, baos, header, baseFont);
             document.open();
             FormLayout.addHeader(document, header, baseFont);
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(FormLayout.spacer(baseFont));
             if (StringUtils.hasText(model.supplementText())) {
-                document.add(new Paragraph(model.supplementText(), FormLayout.boldFont(baseFont)));
-                document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+                document.add(FormLayout.paragraph(model.supplementText(), FormLayout.boldFont(baseFont)));
+                document.add(FormLayout.spacer(baseFont));
             }
-            document.add(new Paragraph("下記のとおり発注いたします。", FormLayout.normalFont(baseFont)));
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(FormLayout.paragraph("下記のとおり発注いたします。", FormLayout.normalFont(baseFont)));
+            document.add(FormLayout.spacer(baseFont));
             document.add(buildItemsTable(model, baseFont));
             document.close();
             return baos.toByteArray();

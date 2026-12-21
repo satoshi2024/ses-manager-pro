@@ -41,6 +41,7 @@ class AiUsageLimitAuditQueryH2Test {
         row.setAfterState("outcome=RESPONSE_RECEIVED;totTok=100");
         row.setHumanUserId(userId);
         row.setUsername(username);
+        row.setIdempotencyKey("attempt-" + code + "-" + tenant + "-" + userId);
         row.setCreatedAt(AT);
         auditLogMapper.insert(row);
         return row;
@@ -62,6 +63,11 @@ class AiUsageLimitAuditQueryH2Test {
         assertThat(rows).extracting(AuditLog::getApplicationCode)
                 .containsExactlyInAnyOrder(AiExternalSendAuditor.APPLICATION_RESULT,
                         AiExternalSendAuditor.APPLICATION_ATTEMPT);
+        // #869 予約との重複排除に使うattemptId（idempotency_key）も返す
+        assertThat(rows).extracting(AuditLog::getIdempotencyKey)
+                .containsExactlyInAnyOrder(
+                        "attempt-AI_EXTERNAL_SEND_RESULT-tenanta-1",
+                        "attempt-AI_EXTERNAL_SEND_ATTEMPT-tenant-b-1");
 
         // tenant枝だけ（利用者上限なし）
         assertThat(auditLogMapper.selectOrdinaryAiExternalSendForLimits(

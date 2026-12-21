@@ -217,6 +217,74 @@ class InvoicePdfServiceImplTest {
         }
     }
 
+    private static int occurrences(String text, String needle) {
+        int count = 0;
+        for (int i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length())) {
+            count++;
+        }
+        return count;
+    }
+
+    /** #863: 埋込み済み旧データ（item_name/detail_text＋専用列）でも各要素1回だけ。 */
+    private InvoiceDetailDto embeddedDetail() {
+        InvoiceDetailDto detail = sampleDetail();
+        InvoiceItem base = newItem(1, "BASE", "SES業務委託料（基本） K.Y 様", "1", "式", "900000", "900000", "10");
+        base.setEngineerDisplayName("K.Y");
+        base.setDetailText("案件: 基幹刷新 / 期間 2026/11/1〜2026/11/30 / 実績 190.25h（精算幅 140.00h〜180.00h）");
+        base.setWorkPeriodFrom(LocalDate.of(2026, 11, 1));
+        base.setWorkPeriodTo(LocalDate.of(2026, 11, 30));
+        base.setActualHours(new BigDecimal("190.25"));
+        base.setSettlementMin(new BigDecimal("140"));
+        base.setSettlementMax(new BigDecimal("180"));
+        InvoiceItem over = newItem(2, "OVER", "超過精算 K.Y 様", "10.25", "h", "5000", "51250", "10");
+        over.setEngineerDisplayName("K.Y");
+        over.setDetailText("実績 190.25h − 上限 180.00h");
+        over.setWorkPeriodFrom(LocalDate.of(2026, 11, 1));
+        over.setWorkPeriodTo(LocalDate.of(2026, 11, 30));
+        over.setActualHours(new BigDecimal("190.25"));
+        over.setSettlementMin(new BigDecimal("140"));
+        over.setSettlementMax(new BigDecimal("180"));
+        detail.setItems(List.of(base, over));
+        return detail;
+    }
+
+    @Test
+    void buildModel_埋込み済み旧明細でも要員名と期間実績精算幅が重複しないこと() {
+        var model = InvoicePdfServiceImpl.buildModel(embeddedDetail(), null, null, null,
+                InvoicePdfServiceImpl.Labels.defaults(java.util.Locale.JAPANESE),
+                java.util.Locale.JAPANESE);
+
+        String base = model.rows().get(0).content();
+        assertEquals(1, occurrences(base, "K.Y 様"), base);
+        assertEquals(1, occurrences(base, "実績"), base);
+        assertEquals(1, occurrences(base, "精算幅"), base);
+        assertEquals(1, occurrences(base, "2026/11/1"), base);
+        assertFalse(base.contains("2026年11月1日"), base);
+        String over = model.rows().get(1).content();
+        assertEquals(1, occurrences(over, "K.Y 様"), over);
+        assertEquals(1, occurrences(over, "実績"), over);
+        assertEquals(1, occurrences(over, "精算幅"), over);
+        assertEquals(1, occurrences(over, "2026年11月1日"), over);
+    }
+
+    @Test
+    void generate_埋込み済み旧明細のPDFテキストでも重複しないこと() throws Exception {
+        com.ses.common.util.PdfFontUtils pdfFontUtils = new com.ses.common.util.PdfFontUtils(new PdfProperties());
+        org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> provider =
+                Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        byte[] bytes = new InvoicePdfServiceImpl(systemConfigService(), pdfFontUtils, provider)
+                .generate(embeddedDetail());
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            // 基本行＋超過行で要員名は2回（行ごと1回）。旧不具合では4回になる。
+            assertEquals(2, occurrences(text, "K.Y"), text);
+            assertEquals(2, occurrences(text, "実績"), text);
+        } finally {
+            reader.close();
+        }
+    }
+
     @Test
     void buildModel_返還請求書は元請求書番号と元取引年月日を持つ() {
         InvoiceDetailDto detail = sampleDetail();

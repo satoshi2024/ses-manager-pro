@@ -110,32 +110,37 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             FormLayout.attach(document, baos, header, baseFont);
             document.open();
             FormLayout.addHeader(document, header, baseFont);
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(FormLayout.spacer(baseFont));
             boolean isReturn = "RETURN".equals(detail.getInvoiceType());
-            document.add(new Paragraph(isReturn ? labels.returnIntro() : labels.intro(),
+            document.add(FormLayout.paragraph(isReturn ? labels.returnIntro() : labels.intro(),
                     FormLayout.normalFont(baseFont)));
             if (StringUtils.hasText(model.originalInfo())) {
-                document.add(new Paragraph(model.originalInfo(), FormLayout.normalFont(baseFont)));
+                document.add(FormLayout.paragraph(model.originalInfo(), FormLayout.normalFont(baseFont)));
             }
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(FormLayout.spacer(baseFont));
             document.add(buildItemsTable(model, baseFont));
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(FormLayout.spacer(baseFont));
+            // 合計・振込先・備考は改ページで分断させない（#873）
+            List<com.lowagie.text.Element> closing = new ArrayList<>();
             for (String line : model.totalLines()) {
-                Paragraph p = new Paragraph(line,
+                Paragraph p = FormLayout.paragraph(line,
                         line.startsWith(labels.totalLabel())
                                 ? FormLayout.boldFont(baseFont) : FormLayout.normalFont(baseFont));
                 p.setAlignment(Element.ALIGN_RIGHT);
-                document.add(p);
+                closing.add(p);
             }
             if (StringUtils.hasText(model.bankLine())) {
-                document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
-                document.add(new Paragraph(labels.bankLabel() + model.bankLine(),
+                closing.add(FormLayout.spacer(baseFont));
+                closing.add(FormLayout.paragraph(
+                        FormLayout.labelled(labels.bankLabel(), model.bankLine()),
                         FormLayout.normalFont(baseFont)));
             }
             if (StringUtils.hasText(model.remarks())) {
-                document.add(new Paragraph(labels.remarksLabel() + model.remarks(),
+                closing.add(FormLayout.paragraph(
+                        FormLayout.labelled(labels.remarksLabel(), model.remarks()),
                         FormLayout.normalFont(baseFont)));
             }
+            document.add(FormLayout.keepTogether(closing));
             document.close();
             byte[] pdfBytes = baos.toByteArray();
             registerInvoiceToLedger(detail, pdfBytes);
@@ -201,31 +206,58 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
                 isReturn ? null : bankLine, remarks, originalInfo);
     }
 
+    /**
+     * 明細内容。#863: 旧データは item_name / detail_text に要員名・期間・実績が
+     * 埋め込まれたまま専用列にも値を持つため、埋込み済みの要素は専用列から
+     * 再描画しない（各要素1回だけ）。新規データは専用列だけから描く。
+     */
     private static String contentOf(InvoiceItem item, Locale locale) {
         StringBuilder sb = new StringBuilder();
-        String name = StringUtils.hasText(item.getItemName()) ? item.getItemName() : nz(item.getDescription());
+        String name = StringUtils.hasText(item.getItemName()) ? item.getItemName().trim() : nz(item.getDescription());
+        String display = StringUtils.hasText(item.getEngineerDisplayName())
+                ? item.getEngineerDisplayName().trim() : null;
+        if (display != null) {
+            // 旧データの「品目名 要員名 様」埋込みを剥がし、下で1回だけ付け直す。
+            for (String suffix : List.of(" " + display + " 様", "　" + display + " 様",
+                    " " + display, "　" + display)) {
+                if (name.endsWith(suffix)) {
+                    name = name.substring(0, name.length() - suffix.length()).trim();
+                    break;
+                }
+            }
+        }
         sb.append(name);
-        if (StringUtils.hasText(item.getEngineerDisplayName())) {
-            sb.append(" ").append(item.getEngineerDisplayName().trim());
+        if (display != null) {
+            sb.append(" ").append(display);
             if (locale == null || !"en".equals(locale.getLanguage())) {
                 sb.append(" 様");
             }
         }
-        if (StringUtils.hasText(item.getDetailText())) {
-            sb.append("\n").append(item.getDetailText().trim());
+        String detail = StringUtils.hasText(item.getDetailText()) ? item.getDetailText().trim() : "";
+        if (!detail.isEmpty()) {
+            sb.append("\n").append(detail);
         }
         List<String> meta = new ArrayList<>();
-        if (item.getWorkPeriodFrom() != null || item.getWorkPeriodTo() != null) {
+        // detail_text に期間が埋込み済みなら専用列の期間は出さない。
+        if ((item.getWorkPeriodFrom() != null || item.getWorkPeriodTo() != null)
+                && !detail.contains("期間")) {
             meta.add(FormFormats.date(item.getWorkPeriodFrom(), locale)
                     + "〜" + FormFormats.date(item.getWorkPeriodTo(), locale));
         }
-        if (item.getActualHours() != null) {
+        boolean hasRange = item.getSettlementMin() != null || item.getSettlementMax() != null;
+        String range = hasRange
+                ? "精算幅 " + FormFormats.quantity(item.getSettlementMin())
+                        + "h〜" + FormFormats.quantity(item.getSettlementMax()) + "h"
+                : null;
+        if (item.getActualHours() != null && !detail.contains("実績")) {
             String hours = "実績 " + FormFormats.hours(item.getActualHours());
-            if (item.getSettlementMin() != null || item.getSettlementMax() != null) {
-                hours += "（精算幅 " + FormFormats.quantity(item.getSettlementMin())
-                        + "h〜" + FormFormats.quantity(item.getSettlementMax()) + "h）";
+            if (range != null && !detail.contains("精算幅")) {
+                hours += "（" + range + "）";
             }
             meta.add(hours);
+        } else if (range != null && !detail.contains("精算幅")) {
+            // 超過／控除行の detail（実績−上限 等）に精算幅が無い場合は幅だけ補う。
+            meta.add(range);
         }
         if (!meta.isEmpty()) {
             sb.append("\n").append(String.join(" / ", meta));
@@ -291,7 +323,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
             }
             return table;
         }
-        PdfPTable table = FormLayout.styledTable(new float[]{0.5f, 3.4f, 0.8f, 0.6f, 1.2f, 1.2f, 0.9f},
+        PdfPTable table = FormLayout.styledTable(new float[]{0.5f, 3.05f, 0.8f, 0.6f, 1.2f, 1.2f, 1.25f},
                 new String[]{labels.colNo(), labels.colItem(), labels.colQuantity(), labels.colUnit(),
                         labels.colUnitPrice(), labels.colAmount(), labels.colTax()},
                 headerFont, normal);

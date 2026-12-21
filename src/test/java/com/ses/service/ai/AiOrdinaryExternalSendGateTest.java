@@ -174,11 +174,59 @@ class AiOrdinaryExternalSendGateTest {
         assertEquals(2, audits.size());
         AuditLog result = audits.get(1);
         assertEquals(AiExternalSendAuditor.APPLICATION_RESULT, result.getApplicationCode());
-        assertTrue(result.getAfterState().contains("reason=PROVIDER_ERROR"), result.getAfterState());
+        // #860 usageがある＝応答受領済み。解析失敗はPARSE_FAILEDで区別する。
+        assertTrue(result.getAfterState().contains("outcome=RESPONSE_RECEIVED"), result.getAfterState());
+        assertTrue(result.getAfterState().contains("reason=PARSE_FAILED"), result.getAfterState());
+        assertEquals("PARSE_FAILED", result.getErrorCode());
         assertTrue(result.getAfterState().contains("inTok=405"), result.getAfterState());
         assertTrue(result.getAfterState().contains("outTok=1024"), result.getAfterState());
         assertTrue(result.getAfterState().contains("totTok=1429"), result.getAfterState());
         assertTrue(result.getAfterState().contains("yenState=MEASURED"), result.getAfterState());
+    }
+
+    @Test
+    void usage付きproviderエラーは応答受領として記録しusage無しは未確認のまま() {
+        // #860 エラー応答でもusageが読めれば応答受領（reasonはPROVIDER_ERRORのまま）。
+        AiTextService serverError = new AiTextService() {
+            @Override
+            public String providerId() {
+                return "openai-compatible";
+            }
+
+            @Override
+            public String generate(String prompt) {
+                throw new AiProviderFailureException(503, "error.ai.serverError",
+                        new CopilotProviderUsage(448, 40, 488, null, null));
+            }
+        };
+        AiConfig config = config("openai-compatible");
+        permitAll(config);
+        assertThrows(BusinessException.class,
+                () -> execute(gateway(config, serverError), request(AiGatewayRequest.USE_CHAT)));
+        AuditLog received = audits.get(1);
+        assertTrue(received.getAfterState().contains("outcome=RESPONSE_RECEIVED"), received.getAfterState());
+        assertTrue(received.getAfterState().contains("reason=PROVIDER_ERROR"), received.getAfterState());
+        assertTrue(received.getAfterState().contains("totTok=488"), received.getAfterState());
+
+        // usageが無い通信失敗は応答の有無が分からないためMAY_HAVE_BEEN_SENTを維持する。
+        audits.clear();
+        AiTextService networkError = new AiTextService() {
+            @Override
+            public String providerId() {
+                return "openai-compatible";
+            }
+
+            @Override
+            public String generate(String prompt) {
+                throw BusinessException.of(503, "error.ai.networkError");
+            }
+        };
+        assertThrows(BusinessException.class,
+                () -> execute(gateway(config, networkError), request(AiGatewayRequest.USE_CHAT)));
+        AuditLog unknown = audits.get(1);
+        assertTrue(unknown.getAfterState().contains("outcome=MAY_HAVE_BEEN_SENT"), unknown.getAfterState());
+        assertTrue(unknown.getAfterState().contains("reason=PROVIDER_ERROR"), unknown.getAfterState());
+        assertTrue(unknown.getAfterState().contains("totTok=-"), unknown.getAfterState());
     }
 
     @Test

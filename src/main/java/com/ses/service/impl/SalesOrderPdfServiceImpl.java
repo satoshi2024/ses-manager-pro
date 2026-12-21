@@ -3,10 +3,10 @@ package com.ses.service.impl;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
-import com.lowagie.text.Paragraph;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfPTable;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.form.EngineerDisplayNames;
 import com.ses.common.form.FormFormats;
 import com.ses.common.form.FormLayout;
 import com.ses.dto.form.AddresseeSnapshot;
@@ -185,23 +185,26 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
             document.open();
             FormLayout.addHeader(document, header, baseFont);
             for (String info : model.infoLines()) {
-                document.add(new Paragraph(info, FormLayout.normalFont(baseFont)));
+                document.add(FormLayout.paragraph(info, FormLayout.normalFont(baseFont)));
             }
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(FormLayout.spacer(baseFont));
             document.add(buildItemsTable(model, baseFont));
             document.add(buildTotalsTable(model, targetLocale, baseFont));
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            // 取引条件・備考・請負文は改ページで分断させない（#873）
+            List<com.lowagie.text.Element> closing = new ArrayList<>();
+            closing.add(FormLayout.spacer(baseFont));
             for (String term : model.terms()) {
-                document.add(new Paragraph(term, FormLayout.normalFont(baseFont)));
+                closing.add(FormLayout.paragraph(term, FormLayout.normalFont(baseFont)));
             }
             if (StringUtils.hasText(model.basicContractNote())) {
-                document.add(new Paragraph(model.labels().remarks() + ": "
+                closing.add(FormLayout.paragraph(model.labels().remarks() + ": "
                         + model.basicContractNote(), FormLayout.normalFont(baseFont)));
             }
             if (issuer != null && StringUtils.hasText(issuer.defaultRemarks())) {
-                document.add(new Paragraph(issuer.defaultRemarks(), FormLayout.normalFont(baseFont)));
+                closing.add(FormLayout.paragraph(issuer.defaultRemarks(), FormLayout.normalFont(baseFont)));
             }
-            document.add(new Paragraph(model.labels().ackNote(), FormLayout.normalFont(baseFont)));
+            closing.add(FormLayout.paragraph(model.labels().ackNote(), FormLayout.normalFont(baseFont)));
+            document.add(FormLayout.keepTogether(closing));
             document.close();
             byte[] pdfBytes = baos.toByteArray();
             Long documentId = registerToLedger(order, customer, model.totalInclTax(), pdfBytes);
@@ -399,7 +402,7 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
     }
 
     private PdfPTable buildItemsTable(Model model, BaseFont baseFont) throws DocumentException {
-        PdfPTable table = FormLayout.styledTable(new float[]{0.6f, 1.4f, 3.2f, 1.8f, 1.5f, 2.5f},
+        PdfPTable table = FormLayout.styledTable(new float[]{0.6f, 1.4f, 2.9f, 1.8f, 1.9f, 2.4f},
                 new String[]{model.labels().colNo(), model.labels().colEngineer(),
                         model.labels().colProject(), model.labels().colPeriod(),
                         model.labels().colUnitPrice(), model.labels().colSettlement()},
@@ -422,12 +425,14 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
         table.setWidthPercentage(45);
         table.setHorizontalAlignment(Element.ALIGN_RIGHT);
         table.setWidths(new float[]{1.6f, 1f});
+        table.setKeepTogether(true);
         addTotalRow(table, model.labels().subtotal(),
                 FormFormats.yen(model.subtotal(), locale), baseFont, false);
         String taxLabel = model.labels().tax();
         if (model.taxRate() != null) {
-            taxLabel += "（" + model.taxRate().multiply(new BigDecimal("100"))
-                    .stripTrailingZeros().toPlainString() + "%）";
+            boolean en = locale != null && "en".equals(locale.getLanguage());
+            taxLabel += (en ? " (" : "（") + model.taxRate().multiply(new BigDecimal("100"))
+                    .stripTrailingZeros().toPlainString() + (en ? "%)" : "%）");
         }
         addTotalRow(table, taxLabel, FormFormats.yen(model.taxAmount(), locale), baseFont, false);
         String totalLabel = model.labels().total();
@@ -588,12 +593,11 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                         : "本請書は貴社との{0}に基づきます。"));
     }
 
-    /** 客先提出物のため要員名はイニシャル表記にする（見積書・請求書と統一）。 */
+    /** 客先提出物のため要員名はイニシャル表記にする（未設定時はカナ／氏名1文字。#864）。 */
     static String initialOf(com.ses.entity.Engineer engineer) {
-        if (engineer == null || !StringUtils.hasText(engineer.getInitialName())) {
-            return "-";
-        }
-        return engineer.getInitialName().trim();
+        String display = engineer == null ? null : EngineerDisplayNames.of(
+                engineer.getInitialName(), engineer.getFullNameKana(), engineer.getFullName());
+        return display != null ? display : "-";
     }
 
     private static String nz(String s) {

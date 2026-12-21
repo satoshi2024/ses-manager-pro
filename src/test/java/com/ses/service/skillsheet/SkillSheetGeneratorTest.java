@@ -493,4 +493,83 @@ class SkillSheetGeneratorTest {
         assertThat(optedIn).contains("年齢").contains("32歳").contains("性別").contains("男性")
                 .contains("最寄駅").contains("品川");
     }
+
+    @Test
+    void testGeneratePdf_ページ番号フッタとメタデータが出る() throws Exception {
+        useRealFont();
+        mockEngineer.setEmploymentType("正社員");
+        mockEngineer.setCareerSummary("要約".repeat(60));
+        when(engineerSkillService.listDetail(1L)).thenReturn(Collections.emptyList());
+        java.util.List<EngineerCareer> careers = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            careers.add(career(i, "業務内容の説明文です。".repeat(6)));
+        }
+        when(engineerCareerService.list(org.mockito.ArgumentMatchers.<Wrapper<EngineerCareer>>any()))
+                .thenReturn(careers);
+
+        byte[] pdfBytes = skillSheetGenerator.generatePdf(1L, new SkillSheetOptions());
+
+        try (com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdfBytes)) {
+            int pages = reader.getNumberOfPages();
+            assertThat(pages).isGreaterThanOrEqualTo(2);
+            assertThat(reader.getInfo().get("Title")).contains("スキルシート");
+            assertThat(reader.getInfo().get("Author")).isEqualTo("当社正社員");
+            assertThat(reader.getInfo().get("Creator")).isEqualTo("SES Manager Pro");
+            // 総ページ数はテンプレート後埋めのため抽出時に改行が入ることがある
+            String page1 = pdfText(pdfBytes, 1).replaceAll("\\s+", " ");
+            String page2 = pdfText(pdfBytes, 2).replaceAll("\\s+", " ");
+            assertThat(page1).contains("1 / " + pages);
+            assertThat(page2).contains("2 / " + pages);
+            // 2ページ目以降もフッタの氏名で識別できる
+            assertThat(page2).contains("テスト 太郎");
+        }
+        assertThat(SkillSheetGenerator.PDF_MARGIN).isGreaterThanOrEqualTo(36f);
+        assertThat(SkillSheetGenerator.isCenterColumn(0)).isTrue();
+        assertThat(SkillSheetGenerator.isCenterColumn(3)).isTrue();
+        assertThat(SkillSheetGenerator.isCenterColumn(8)).isTrue();
+        assertThat(SkillSheetGenerator.isCenterColumn(2)).isFalse();
+    }
+
+    @Test
+    void testGenerateExcel_本文列結合と罫線と印刷設定() throws Exception {
+        mockEngineer.setCareerSummary("職務要約の本文です。".repeat(10));
+        mockEngineer.setSelfPr("自己PRの本文です。".repeat(10));
+        EngineerSkillDetailDto skill = new EngineerSkillDetailDto();
+        skill.setSkillName("Java");
+        skill.setCategory("言語");
+        skill.setProficiency("上級");
+        skill.setExperienceYears(8);
+        when(engineerSkillService.listDetail(1L)).thenReturn(List.of(skill));
+        when(engineerCareerService.list(org.mockito.ArgumentMatchers.<Wrapper<EngineerCareer>>any()))
+                .thenReturn(List.of(career(0, "業務内容")));
+
+        byte[] excelBytes = skillSheetGenerator.generateExcel(1L, new SkillSheetOptions());
+
+        try (java.io.ByteArrayInputStream bis = new java.io.ByteArrayInputStream(excelBytes);
+             org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook(bis)) {
+            org.apache.poi.ss.usermodel.Sheet sheet = wb.getSheet("スキルシート");
+            // A列幅が確保されている（旧: 3.1文字）
+            assertThat(sheet.getColumnWidth(0)).isGreaterThanOrEqualTo(6 * 256);
+            // 本文が全列（A〜N）結合されている
+            boolean summaryMerged = sheet.getMergedRegions().stream().anyMatch(r ->
+                    r.getFirstColumn() == 0 && r.getLastColumn() == 13
+                            && sheet.getRow(r.getFirstRow()) != null
+                            && sheet.getRow(r.getFirstRow()).getCell(0) != null
+                            && sheet.getRow(r.getFirstRow()).getCell(0).getStringCellValue()
+                                    .contains("職務要約の本文です。"));
+            assertThat(summaryMerged).isTrue();
+            // 技術サマリの値はB〜N結合
+            boolean skillMerged = sheet.getMergedRegions().stream().anyMatch(r ->
+                    r.getFirstColumn() == 1 && r.getLastColumn() == 13);
+            assertThat(skillMerged).isTrue();
+            // 罫線がある（基本情報ヘッダ行=2行目）
+            org.apache.poi.ss.usermodel.Cell headerCell = sheet.getRow(2).getCell(0);
+            assertThat(headerCell.getCellStyle().getBorderTop())
+                    .isEqualTo(org.apache.poi.ss.usermodel.BorderStyle.THIN);
+            // ページ番号フッタとタイトル行の繰り返し
+            assertThat(sheet.getFooter().getCenter()).contains("&P / &N");
+            assertThat(sheet.getRepeatingRows()).isNotNull();
+            assertThat(sheet.getRepeatingRows().getFirstRow()).isEqualTo(0);
+        }
+    }
 }

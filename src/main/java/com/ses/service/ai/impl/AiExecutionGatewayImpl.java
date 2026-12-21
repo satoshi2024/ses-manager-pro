@@ -839,6 +839,9 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         // #724 AI-06 利用上限（tenant日/月token・利用者回数）。上限超過は外部へ送らず、
         // 理由を拒否監査へ残して429で止める。予約は結果監査の記録後に解放する。
         AiOrdinaryUsageLimitGuard.Reservation reservation = null;
+        // #869 attemptIdは予約前に決め、予約と監査ATTEMPT／RESULT行で共有する。
+        // 上限集計が同じ送信を監査行と予約で二重に数えないための束縛である。
+        String attemptId = UUID.randomUUID().toString();
         if (ordinaryUsageLimitGuard != null) {
             try {
                 // #819 取込は非同期threadで認証が無い。操作利用者はExecutionActorContext
@@ -846,9 +849,9 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
                 reservation = ordinaryUsageLimitGuard.checkAndReserve(tenantId,
                         currentUserIdOrActor(), SecurityUtils.currentUsername(),
                         request.getUseCase(), promptBytes,
-                        aiConfig.maxOutputTokensFor(request.getUseCase()));
+                        aiConfig.maxOutputTokensFor(request.getUseCase()), attemptId);
             } catch (AiOrdinaryUsageLimitGuard.AiUsageLimitExceededException ex) {
-                OrdinarySendTicket denied = new OrdinarySendTicket(UUID.randomUUID().toString(),
+                OrdinarySendTicket denied = new OrdinarySendTicket(attemptId,
                         ensureTraceId(request), provider.name(), model, request.getUseCase(), host,
                         tenantId, context == null ? null : context.legalEntityId(), promptBytes, null);
                 externalSendAuditor.recordDenied(ordinaryAudit(denied,
@@ -856,7 +859,7 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
                 throw BusinessException.of(429, "error.ai.usageLimitExceeded");
             }
         }
-        OrdinarySendTicket ticket = new OrdinarySendTicket(UUID.randomUUID().toString(), ensureTraceId(request),
+        OrdinarySendTicket ticket = new OrdinarySendTicket(attemptId, ensureTraceId(request),
                 provider.name(), model, request.getUseCase(), host, tenantId,
                 context == null ? null : context.legalEntityId(), promptBytes, reservation);
         try {
@@ -903,9 +906,17 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         CopilotProviderUsage effectiveUsage = usage != null ? usage
                 : failure instanceof AiProviderFailureException providerFailure
                         ? providerFailure.usage() : null;
+        // #860 usageが読めている＝応答を受け取った証拠がある。解析失敗とprovider側の
+        // エラー応答を reason で分け、MAY_HAVE_BEEN_SENT は応答の有無が分からない
+        // 通信失敗・タイムアウト等（usage無し）だけに使う。
+        boolean responseReceived = effectiveUsage != null;
+        String outcome = responseReceived
+                ? DispatchOutcome.State.RESPONSE_RECEIVED.name()
+                : DispatchOutcome.State.MAY_HAVE_BEEN_SENT.name();
+        String reason = responseReceived && isParseFailure(failure) ? "PARSE_FAILED" : "PROVIDER_ERROR";
         try {
             externalSendAuditor.recordResult(ordinaryAudit(ticket,
-                    DispatchOutcome.State.MAY_HAVE_BEEN_SENT.name(), "PROVIDER_ERROR", effectiveUsage, status, false,
+                    outcome, reason, effectiveUsage, status, false,
                     elapsedMillis(startedNanos)));
         } catch (RuntimeException ex) {
             log.warn("通常AI機能の結果監査を永続化できません: attempt={} errorType={}",
@@ -913,6 +924,12 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         } finally {
             ticket.releaseReservation();
         }
+    }
+
+    /** 応答受領後の解析失敗か（provider側の本文解析・gatewayの用途schema検査 #875）。 */
+    private static boolean isParseFailure(RuntimeException failure) {
+        return failure instanceof BusinessException business
+                && "error.ai.parseError".equals(business.getMessageKey());
     }
 
     private AiExternalSendAuditor.SendAudit ordinaryAudit(OrdinarySendTicket ticket, String outcome, String reason,
@@ -1171,7 +1188,11 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         try {
             return com.ses.service.ai.AiResponseJsonParser.normalize(objectMapper, text, useCase);
         } catch (IllegalArgumentException ex) {
-            throw new BusinessException(500, com.ses.service.ai.AiResponseJsonParser.INVALID_MESSAGE);
+            // #875 項目構成不一致も他の解析失敗と同じ文言キーで返す。日本語固定文は
+            // SafeErrorPolicyを通らず取込の失敗理由が「システムエラー」になっていた。
+            // 応答本文は出さず、用途だけを運用ログへ残す。
+            log.warn("AI応答が用途の項目構成に合いません: useCase={} category=PARSE_ERROR", useCase);
+            throw BusinessException.of(500, "error.ai.parseError");
         }
     }
 

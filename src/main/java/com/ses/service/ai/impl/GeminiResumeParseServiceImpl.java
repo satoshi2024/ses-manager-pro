@@ -1,6 +1,7 @@
 package com.ses.service.ai.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.common.exception.BusinessException;
 import com.ses.config.AiConfig;
 import com.ses.dto.resume.ParsedResumeDto;
 import com.ses.dto.resume.ParsedResumeDto.FieldNote;
@@ -130,13 +131,13 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
     /** AI 解析を試みる。有効な JSON が得られなければ null（呼出し側は規則結果を使う）。 */
     private ParsedResumeDto parseWithAi(String extractedText) {
         try {
-            ParsedResumeDto result = tryParse(call(extractedText, TRUSTED));
+            ParsedResumeDto result = attempt(extractedText, TRUSTED);
             if (result != null) {
                 return withAiWarning(result);
             }
             log.warn("AI応答が有効なJSONではないため再試行します");
-            result = tryParse(call(extractedText,
-                    TRUSTED + "\nJSONのみを再出力してください。前回のモデル出力は使わないでください。"));
+            result = attempt(extractedText,
+                    TRUSTED + "\nJSONのみを再出力してください。前回のモデル出力は使わないでください。");
             if (result != null) {
                 return withAiWarning(result);
             }
@@ -279,6 +280,22 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
             }
         });
         return result;
+    }
+
+    /**
+     * 1回分の送信＋解析。解析失敗（項目構成不一致を含む #875）はnullにして
+     * 再試行経路へ回す。認証・上限等は再送せず外側の規則解析fallbackへ回す。
+     */
+    private ParsedResumeDto attempt(String source, String trusted) {
+        try {
+            return tryParse(call(source, trusted));
+        } catch (BusinessException ex) {
+            if (!"error.ai.parseError".equals(ex.getMessageKey())) {
+                throw ex;
+            }
+            log.warn("AI応答の解析に失敗しました。再試行可否を呼出側で判定します");
+            return null;
+        }
     }
 
     private String call(String source, String trusted) {

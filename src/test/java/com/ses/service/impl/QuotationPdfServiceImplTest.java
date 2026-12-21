@@ -222,4 +222,32 @@ class QuotationPdfServiceImplTest {
         service().generate(draft);
         assertEquals(java.time.LocalDate.now(), draft.getIssuedDate());
     }
+
+    @Test
+    void initialOf_イニシャル未設定はカナ1文字フォールバックになること() {
+        // #864: 「-」表示にせず全帳票共通規則へ統一する。
+        Engineer engineer = new Engineer();
+        engineer.setFullName("小林 七海");
+        engineer.setFullNameKana("コバヤシ ナナミ");
+        assertEquals("コ.", QuotationPdfServiceImpl.initialOf(engineer));
+        assertEquals("-", QuotationPdfServiceImpl.initialOf(null));
+    }
+
+    @Test
+    void 期間全体額の月数表記は4言語とも自言語で日本語が混入しない() {
+        java.util.Map<java.util.Locale, String> expected = java.util.Map.of(
+                java.util.Locale.JAPANESE, "（3か月）",
+                java.util.Locale.ENGLISH, " (3 months)",
+                java.util.Locale.KOREAN, " (3개월)",
+                java.util.Locale.SIMPLIFIED_CHINESE, "（3个月）");
+        expected.forEach((locale, text) -> {
+            java.util.ResourceBundle bundle = java.util.ResourceBundle.getBundle("messages", locale);
+            String pattern = bundle.getString("quotation.pdf.periodMonths");
+            assertEquals(text, java.text.MessageFormat.format(pattern, 3), locale.toString());
+            if (locale == java.util.Locale.ENGLISH) {
+                assertFalse(pattern.matches(".*[\\u3040-\\u30ff].*"), "ENに日本語混入: " + pattern);
+                assertFalse(pattern.contains("・"), "ENに中黒混入: " + pattern);
+            }
+        });
+    }
 }

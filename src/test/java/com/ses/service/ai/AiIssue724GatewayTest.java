@@ -149,7 +149,8 @@ class AiIssue724GatewayTest {
         matching.setRequireJson(true);
         BusinessException ex = assertThrows(BusinessException.class, () -> execute(gateway, matching));
         assertEquals(500, ex.getCode());
-        assertEquals(AiResponseJsonParser.INVALID_MESSAGE, ex.getMessage());
+        // #875 日本語固定文ではなく解析失敗の文言キーで返す（SafeErrorPolicy通過）
+        assertEquals("error.ai.parseError", ex.getMessageKey());
     }
 
     private static int count(String text, String needle) {

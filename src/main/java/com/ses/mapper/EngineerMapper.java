@@ -250,8 +250,9 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
                                   @org.apache.ibatis.annotations.Param("resignedAt") java.time.LocalDate resignedAt,
                                   @org.apache.ibatis.annotations.Param("expectedVersion") Integer expectedVersion);
 
-    // 希望単価・所属組織・原価部門・経験年数・都道府県・鉄道会社・経歴サマリは
-    // 編集で空にしたらNULLへ戻せるよう、nullでも常に書く（#268。Engineer側のALWAYSと揃える）。
+    // 希望単価・所属組織・原価部門・経験年数・都道府県・鉄道会社・経歴サマリ・職務要約・自己PRは
+    // 編集で空にしたらNULLへ戻せるよう、nullでも常に書く（#268・#861。Engineer側のALWAYSと揃える。
+    // 未送信の部分更新では呼出元が既存値で補完してから渡す）。
     // それ以外の項目は部分更新の呼出元を壊さないよう、nullなら書かない。
     @org.apache.ibatis.annotations.Update("""
         <script>
@@ -277,6 +278,8 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
           experience_years = #{engineer.experienceYears},
           <if test="engineer.japaneseLevel != null">japanese_level = #{engineer.japaneseLevel},</if>
           resume_summary = #{engineer.resumeSummary},
+          career_summary = #{engineer.careerSummary},
+          self_pr = #{engineer.selfPr},
           <if test="engineer.photoUrl != null">photo_url = #{engineer.photoUrl},</if>
           <if test="engineer.remarks != null">remarks = #{engineer.remarks},</if>
           version = version + 1

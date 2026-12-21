@@ -2,6 +2,7 @@ package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.form.EngineerDisplayNames;
 import com.ses.common.util.TemplateRenderer;
 import com.ses.entity.*;
 import com.ses.mapper.*;
@@ -328,13 +329,10 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
         v.put(prefix + "RegistrationNumber", registrationNumber);
     }
 
-    /** 要員名イニシャル（未設定時は氏名の先頭1文字。スキルシート表示と同じ規則）。 */
+    /** 要員名イニシャル（未設定時はカナ／氏名の先頭1文字＋「.」。全帳票共通規則 #864）。 */
     private static String engineerInitialName(Engineer engineer) {
-        if (engineer.getInitialName() != null && !engineer.getInitialName().isBlank()) {
-            return engineer.getInitialName();
-        }
-        String fullName = engineer.getFullName();
-        return fullName == null || fullName.isBlank() ? null : fullName.substring(0, 1);
+        return EngineerDisplayNames.of(engineer.getInitialName(),
+                engineer.getFullNameKana(), engineer.getFullName());
     }
 
     private ContractTemplatePdfRenderer.SignatureLabels signatureLabels() {

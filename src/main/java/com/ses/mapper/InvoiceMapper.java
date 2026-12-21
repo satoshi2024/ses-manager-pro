@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.ses.entity.Invoice;
 import com.ses.dto.invoice.InvoiceBalanceDto;
 import com.ses.dto.invoice.UnbilledWorkRecordDto;
+import com.ses.dto.invoice.WorkRecordEngineerNameDto;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -241,6 +242,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             c.start_date AS contractStartDate,
             c.end_date AS contractEndDate,
             e.initial_name AS engineerInitialName,
+            e.full_name_kana AS engineerNameKana,
             w.actual_hours AS actualHours,
             w.over_hours AS overHours,
             w.under_hours AS underHours,
@@ -268,6 +270,25 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
         ORDER BY w.id
     """)
     List<UnbilledWorkRecordDto> selectUnbilledWorkRecords(@Param("customerId") Long customerId, @Param("billingMonth") String billingMonth);
+
+    /**
+     * 実績IDから要員名情報を引く（#864: 既存明細の「- 様」表示フォールバック用）。
+     * 請求書自体の認可は呼び出し側で済んでいるため、ここでは表示名解決だけを行う。
+     */
+    @Select("""
+        <script>
+        SELECT w.id AS workRecordId,
+               e.initial_name AS initialName,
+               e.full_name_kana AS fullNameKana,
+               e.full_name AS fullName
+        FROM t_work_record w
+        INNER JOIN t_contract c ON w.contract_id = c.id
+        INNER JOIN t_engineer e ON c.engineer_id = e.id
+        WHERE w.id IN <foreach collection="workRecordIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    List<WorkRecordEngineerNameDto> selectEngineerNamesByWorkRecordIds(
+            @Param("workRecordIds") List<Long> workRecordIds);
 
     /** 請求生成前に、実績から辿る契約・要員・案件・顧客の法人を一括再認可する。 */
     @Select("""
@@ -307,6 +328,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             c.start_date AS contractStartDate,
             c.end_date AS contractEndDate,
             e.initial_name AS engineerInitialName,
+            e.full_name_kana AS engineerNameKana,
             w.actual_hours AS actualHours,
             w.over_hours AS overHours,
             w.under_hours AS underHours,

@@ -220,13 +220,13 @@
     }
 
     function renderLegalEntityPreview(preview) {
-        var html = '<table class="table table-dark table-sm mb-2"><tbody>'
+        var html = '<div class="table-responsive"><table class="table table-dark table-sm mb-2"><tbody>'
             + previewRow('organization.legalEntity.assign.count.organization', preview.organizationCount)
             + previewRow('organization.legalEntity.assign.count.change', preview.organizationChange)
             + previewRow('organization.legalEntity.assign.count.unset', preview.organizationUnset)
             + previewRow('organization.legalEntity.assign.count.different', preview.organizationDifferent)
             + previewRow('organization.legalEntity.assign.count.costCenter', preview.costCenterChange)
-            + '</tbody></table>';
+            + '</tbody></table></div>';
         if (preview.otherRecords && preview.otherRecords.length) {
             html += alertHtml('danger', message('organization.legalEntity.assign.blockedByRecords', '別の法人の番号が付いた記録があるため、割り当てられません'))
                 + '<div class="small text-danger mb-2">' + recordList(preview.otherRecords) + '</div>';

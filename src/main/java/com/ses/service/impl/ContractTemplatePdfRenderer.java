@@ -1,6 +1,5 @@
 package com.ses.service.impl;
 
-import com.lowagie.text.Chunk;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
@@ -18,6 +17,7 @@ import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.contract.ContractTemplateFields;
+import com.ses.common.form.FormLayout;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
@@ -85,9 +85,11 @@ final class ContractTemplatePdfRenderer {
 
     void renderTo(String html, String paperSize, String title, Signature signature, OutputStream out)
             throws DocumentException {
-        Document document = new Document(pageSize(paperSize), 50, 50, 55, 55);
+        float[] margins = marginsFor(paperSize);
+        Document document = new Document(pageSize(paperSize),
+                margins[0], margins[0], margins[1], margins[1]);
         PdfWriter writer = PdfWriter.getInstance(document, out);
-        writer.setPageEvent(new FooterEvent(baseFont, contractNo));
+        writer.setPageEvent(new FooterEvent(baseFont, contractNo, margins[0]));
         if (title != null && !title.isBlank()) {
             document.addTitle(title);
         }
@@ -103,6 +105,19 @@ final class ContractTemplatePdfRenderer {
         }
     }
 
+    /**
+     * 用紙幅に連動した余白 {左右, 上下}（#874）。A5/B5でA4と同じ50/55ptだと
+     * 本文幅が狭くなり署名欄などが折り返すため、用紙に合わせて縮める。
+     */
+    static float[] marginsFor(String paperSize) {
+        String normalized = ContractTemplateFields.normalizePaperSize(paperSize);
+        return switch (normalized == null ? ContractTemplateFields.DEFAULT_PAPER_SIZE : normalized) {
+            case "A5" -> new float[]{36, 42};
+            case "B5" -> new float[]{42, 48};
+            default -> new float[]{50, 55};
+        };
+    }
+
     static Rectangle pageSize(String paperSize) {
         String normalized = ContractTemplateFields.normalizePaperSize(paperSize);
         return switch (normalized == null ? ContractTemplateFields.DEFAULT_PAPER_SIZE : normalized) {
@@ -115,31 +130,37 @@ final class ContractTemplatePdfRenderer {
     // ---- 署名欄 ----
 
     private void addSignature(Document document, Signature signature) throws DocumentException {
-        Paragraph heading = new Paragraph(labels.heading(), font(12, Font.BOLD));
-        heading.setSpacingBefore(24);
-        heading.setSpacingAfter(10);
-        document.add(heading);
+        // 見出し・電子署名表示・甲乙欄を改ページで分断させない（#874）
+        List<Element> block = new ArrayList<>();
+        Paragraph heading = paragraph(labels.heading(), font(12, Font.BOLD), 24, 10);
+        block.add(heading);
         if (signature.electronicSigned()) {
             StringBuilder line = new StringBuilder(labels.electronicSigned());
             if (signature.signedDate() != null) {
                 line.append("（").append(labels.signedDate()).append(": ")
                         .append(signature.signedDate().format(DATE_FORMAT)).append("）");
             }
-            Paragraph signed = new Paragraph(line.toString(), font(10, Font.BOLD));
-            signed.setSpacingAfter(10);
-            document.add(signed);
+            block.add(paragraph(line.toString(), font(10, Font.BOLD), 0, 10));
         }
         PdfPTable table = new PdfPTable(2);
         table.setWidthPercentage(100);
-        table.addCell(signatureCell(labels.partyA(), signature.partyA(), signature.electronicSigned()));
-        table.addCell(signatureCell(labels.partyB(), signature.partyB(), signature.electronicSigned()));
-        document.add(table);
+        // 情報行と記名・押印行を分けることで、住所行数が違っても
+        // 甲乙の記名・押印欄の下端が揃う
+        table.addCell(signatureInfoCell(labels.partyA(), signature.partyA()));
+        table.addCell(signatureInfoCell(labels.partyB(), signature.partyB()));
+        if (!signature.electronicSigned()) {
+            table.addCell(signatureLineCell());
+            table.addCell(signatureLineCell());
+        }
+        block.add(table);
+        document.add(FormLayout.keepTogether(block));
     }
 
-    private PdfPCell signatureCell(String partyLabel, Party party, boolean electronicSigned) {
+    private PdfPCell signatureInfoCell(String partyLabel, Party party) {
         PdfPCell cell = new PdfPCell();
         cell.setBorder(Rectangle.NO_BORDER);
         cell.setPaddingRight(18);
+        cell.setVerticalAlignment(Element.ALIGN_TOP);
         cell.addElement(paragraph(partyLabel, font(10, Font.BOLD), 0, 6));
         if (party != null) {
             if (hasText(party.address())) {
@@ -153,11 +174,27 @@ final class ContractTemplatePdfRenderer {
                 cell.addElement(paragraph(representative, font(10, Font.NORMAL), 0, 2));
             }
         }
-        if (!electronicSigned) {
-            Paragraph line = paragraph(labels.signatureLine() + ": ______________________________",
-                    font(10, Font.NORMAL), 18, 0);
-            cell.addElement(line);
-        }
+        return cell;
+    }
+
+    /**
+     * 記名・押印欄。下線は固定文字数（"_"×30）ではなくセル下罫線で描くため、
+     * A5等の狭い用紙でも折り返さず列幅いっぱいに引かれる（#874）。
+     */
+    private PdfPCell signatureLineCell() {
+        PdfPCell cell = new PdfPCell();
+        cell.setBorder(Rectangle.NO_BORDER);
+        cell.setPaddingRight(18);
+        cell.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        cell.addElement(paragraph(labels.signatureLine() + ":", font(10, Font.NORMAL), 18, 0));
+        PdfPTable line = new PdfPTable(1);
+        line.setWidthPercentage(100);
+        PdfPCell lineCell = new PdfPCell(new Phrase(" "));
+        lineCell.setBorder(Rectangle.BOTTOM);
+        lineCell.setBorderWidth(0.75f);
+        lineCell.setFixedHeight(18);
+        line.addCell(lineCell);
+        cell.addElement(line);
         return cell;
     }
 
@@ -166,11 +203,13 @@ final class ContractTemplatePdfRenderer {
     private static final class FooterEvent extends PdfPageEventHelper {
         private final BaseFont base;
         private final String contractNo;
+        private final float margin;
         private PdfTemplate totalTemplate;
 
-        FooterEvent(BaseFont base, String contractNo) {
+        FooterEvent(BaseFont base, String contractNo, float margin) {
             this.base = base;
             this.contractNo = contractNo;
+            this.margin = margin;
         }
 
         @Override
@@ -187,11 +226,14 @@ final class ContractTemplatePdfRenderer {
             if (!contractNo.isBlank()) {
                 ColumnText.showTextAligned(cb, Element.ALIGN_LEFT,
                         new Phrase(contractNo, new Font(base, 9, Font.NORMAL, Color.DARK_GRAY)),
-                        50, 30, 0);
+                        margin, 30, 0);
             }
             String footer = writer.getPageNumber() + " / ";
             float footerWidth = base.getWidthPoint(footer, 9);
-            float x = page.getWidth() - 50 - footerWidth - 18;
+            // 総ページ数の桁数分を見込んで右端（余白位置）に揃える（固定-18のずれ防止）
+            float totalReserve = base.getWidthPoint("8", 9)
+                    * String.valueOf(writer.getPageNumber()).length();
+            float x = page.getWidth() - margin - footerWidth - totalReserve;
             cb.beginText();
             cb.setFontAndSize(base, 9);
             cb.setTextMatrix(x, 30);
@@ -222,7 +264,8 @@ final class ContractTemplatePdfRenderer {
     }
 
     private static Paragraph paragraph(String text, Font font, float before, float after) {
-        Paragraph paragraph = new Paragraph(text, font);
+        // 行頭禁則（。、閉じ括弧等）を効かせる（#874）
+        Paragraph paragraph = new Paragraph(FormLayout.chunk(text, font));
         paragraph.setLeading(font.getSize() * 1.5f);
         paragraph.setSpacingBefore(before);
         paragraph.setSpacingAfter(after);
@@ -340,7 +383,10 @@ final class ContractTemplatePdfRenderer {
                 case "br" -> appendText("\n");
                 case "hr" -> {
                     flushBlock();
-                    Paragraph rule = new Paragraph("─".repeat(48), font(8, Font.NORMAL));
+                    int ruleChars = Math.max(10, (int) ((document.getPageSize().getWidth()
+                            - document.leftMargin() - document.rightMargin()) / 8));
+                    Paragraph rule = new Paragraph(
+                            FormLayout.chunk("─".repeat(ruleChars), font(8, Font.NORMAL)));
                     rule.setAlignment(Element.ALIGN_CENTER);
                     rule.setSpacingAfter(8);
                     document.add(rule);
@@ -374,7 +420,7 @@ final class ContractTemplatePdfRenderer {
                             marker = next + ". ";
                         }
                         ensureCurrent();
-                        current.add(new Chunk(marker, font(currentSize, Font.NORMAL)));
+                        current.add(FormLayout.chunk(marker, font(currentSize, Font.NORMAL)));
                     } else {
                         flushBlock();
                         resetBlockStyle();
@@ -458,7 +504,7 @@ final class ContractTemplatePdfRenderer {
             if (cellPhrase != null && cellHeader) {
                 style |= Font.BOLD;
             }
-            target.add(new Chunk(normalized, font(currentSize, style)));
+            target.add(FormLayout.chunk(normalized, font(currentSize, style)));
         }
 
         private Phrase ensureCurrent() {

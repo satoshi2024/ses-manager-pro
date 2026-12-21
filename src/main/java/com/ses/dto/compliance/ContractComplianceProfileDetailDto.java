@@ -39,4 +39,11 @@ public class ContractComplianceProfileDetailDto {
     /** FULL / MASK / LIMITED。masked roleがsensitive fieldを保存できないことを画面へ渡す。 */
     private String maskLevel;
     private boolean canEdit;
+
+    /**
+     * 原価閲覧権限（contract.cost.view）の有無（#868）。BP注文書の発行・PDF取得は
+     * サーバが403で拒否するため、画面はこのフラグで発行/PDFボタンの表示を決める
+     * （契約詳細DTOの canViewCost と同じ意味）。controller が認証から設定する。
+     */
+    private boolean canViewCost;
 }

@@ -2,10 +2,10 @@ package com.ses.service.impl;
 
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
-import com.lowagie.text.Paragraph;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfPTable;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.form.EngineerDisplayNames;
 import com.ses.common.form.FormFormats;
 import com.ses.common.form.FormLayout;
 import com.ses.dto.form.AddresseeSnapshot;
@@ -82,7 +82,8 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                          String colNo, String subtotalLabel, String taxLabel, String totalLabel,
                          String periodTotalLabel, String termsTitle, String contractTypeLabel,
                          String workPeriodLabel, String workLocationLabel,
-                         String settlementUnitLabel, String paymentTermsLabel) {
+                         String settlementUnitLabel, String paymentTermsLabel,
+                         String periodMonthsLabel) {
 
         /** #825 以前の9項目コンストラクタ（既存テスト・呼出互換）。 */
         public Labels(String title, String amountLabel, String dueLabel, String remarksLabel,
@@ -91,7 +92,8 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
             this(title, amountLabel, dueLabel, remarksLabel, taxNote, colEngineer, colTitle,
                     colUnitPrice, colSettlementRange,
                     "No", "小計（税抜）", "消費税", "合計（税込）", "期間全体額（税込）",
-                    "取引条件", "契約形態", "作業期間", "作業場所", "精算単位", "支払条件");
+                    "取引条件", "契約形態", "作業期間", "作業場所", "精算単位", "支払条件",
+                    "（{0}か月）");
         }
     }
 
@@ -159,22 +161,26 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
             FormLayout.attach(document, baos, header, baseFont);
             document.open();
             FormLayout.addHeader(document, header, baseFont);
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            document.add(FormLayout.spacer(baseFont));
             document.add(buildItemsTable(model, baseFont));
             document.add(buildTotalsTable(model, targetLocale, baseFont));
+            // 取引条件・備考・税注記は改ページで分断させない（#873）
+            List<com.lowagie.text.Element> closing = new ArrayList<>();
             if (!model.terms().isEmpty()) {
-                document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
-                document.add(new Paragraph(model.labels().termsTitle(), FormLayout.boldFont(baseFont)));
+                closing.add(FormLayout.spacer(baseFont));
+                closing.add(FormLayout.paragraph(model.labels().termsTitle(), FormLayout.boldFont(baseFont)));
                 for (String term : model.terms()) {
-                    document.add(new Paragraph(term, FormLayout.normalFont(baseFont)));
+                    closing.add(FormLayout.paragraph(term, FormLayout.normalFont(baseFont)));
                 }
             }
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
+            closing.add(FormLayout.spacer(baseFont));
             if (StringUtils.hasText(model.remarks())) {
-                document.add(new Paragraph(model.labels().remarksLabel() + model.remarks(),
+                closing.add(FormLayout.paragraph(
+                        FormLayout.labelled(model.labels().remarksLabel(), model.remarks()),
                         FormLayout.normalFont(baseFont)));
             }
-            document.add(new Paragraph(model.labels().taxNote(), FormLayout.normalFont(baseFont)));
+            closing.add(FormLayout.paragraph(model.labels().taxNote(), FormLayout.normalFont(baseFont)));
+            document.add(FormLayout.keepTogether(closing));
             document.close();
             byte[] pdfBytes = baos.toByteArray();
             registerQuotationToLedger(q, customer, model, pdfBytes);
@@ -479,7 +485,7 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
     }
 
     private PdfPTable buildItemsTable(Model model, BaseFont baseFont) throws DocumentException {
-        PdfPTable table = FormLayout.styledTable(new float[]{0.6f, 1.6f, 3.4f, 1.6f, 2.4f},
+        PdfPTable table = FormLayout.styledTable(new float[]{0.6f, 1.6f, 3.2f, 1.8f, 2.4f},
                 new String[]{model.labels().colNo(), model.labels().colEngineer(),
                         model.labels().colTitle(), model.labels().colUnitPrice(),
                         model.labels().colSettlementRange()},
@@ -505,6 +511,7 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         table.setWidthPercentage(45);
         table.setHorizontalAlignment(com.lowagie.text.Element.ALIGN_RIGHT);
         table.setWidths(new float[]{1.6f, 1f});
+        table.setKeepTogether(true);
         addTotalRow(table, model.labels().subtotalLabel(),
                 FormFormats.yen(model.subtotal(), locale), baseFont, false);
         addTotalRow(table, model.labels().taxLabel(),
@@ -513,7 +520,9 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                 FormFormats.yen(model.totalInclTax(), locale), baseFont, true);
         if (model.periodTotal() != null) {
             String label = model.labels().periodTotalLabel()
-                    + (model.periodMonths() == null ? "" : "（" + model.periodMonths() + "か月）");
+                    + (model.periodMonths() == null ? ""
+                            : java.text.MessageFormat.format(
+                                    model.labels().periodMonthsLabel(), model.periodMonths()));
             addTotalRow(table, label, FormFormats.yen(model.periodTotal(), locale), baseFont, true);
         }
         return table;
@@ -610,16 +619,20 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                 msg("quotation.pdf.workPeriod", locale, en ? "Work Period" : "作業期間"),
                 msg("quotation.pdf.workLocation", locale, en ? "Work Location" : "作業場所"),
                 msg("quotation.pdf.settlementUnit", locale, en ? "Settlement Unit" : "精算単位"),
-                msg("quotation.pdf.paymentTerms", locale, en ? "Payment Terms" : "支払条件"));
+                msg("quotation.pdf.paymentTerms", locale, en ? "Payment Terms" : "支払条件"),
+                msg("quotation.pdf.periodMonths", locale, switch (locale.getLanguage()) {
+                    case "en" -> " ({0} months)";
+                    case "ko" -> " ({0}개월)";
+                    case "zh" -> "（{0}个月）";
+                    default -> "（{0}か月）";
+                }));
     }
 
-    /** 客先提出物のため要員名はイニシャル表記にする。 */
+    /** 客先提出物のため要員名はイニシャル表記にする（未設定時はカナ／氏名1文字。#864）。 */
     static String initialOf(Engineer engineer) {
-        if (engineer == null || !StringUtils.hasText(engineer.getInitialName())) {
-            return "-";
-        }
-        String init = engineer.getInitialName().trim();
-        return init.isEmpty() ? "-" : init;
+        String display = engineer == null ? null : EngineerDisplayNames.of(
+                engineer.getInitialName(), engineer.getFullNameKana(), engineer.getFullName());
+        return display != null ? display : "-";
     }
 
     private static String joinRemarks(String defaultRemarks, String remarks) {

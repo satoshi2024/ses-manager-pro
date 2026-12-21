@@ -162,7 +162,7 @@ function renderPayloadTable(payload, skillNames) {
     const keys = Object.keys(payload || {});
     if (!keys.length) return '<p class="text-muted small mb-0">—</p>';
     const rows = keys.map(k => `<tr><th class="text-nowrap" style="width:35%">${SES.escapeHtml(changeRequestFieldLabel(k))}</th><td>${formatChangeRequestValueHtml(payload[k], skillNames)}</td></tr>`).join('');
-    return `<table class="table table-sm table-bordered align-middle"><tbody>${rows}</tbody></table>`;
+    return `<div class="table-responsive"><table class="table table-sm table-bordered align-middle"><tbody>${rows}</tbody></table></div>`;
 }
 
 function renderDiffTable(diff, skillNames) {
@@ -178,7 +178,7 @@ function renderDiffTable(diff, skillNames) {
         return `<tr><th class="text-nowrap" style="width:25%">${SES.escapeHtml(label)}</th><td>${formatChangeRequestValueHtml(before, skillNames)}</td><td class="text-center" style="width:2rem">→</td><td>${formatChangeRequestValueHtml(after, skillNames)}</td></tr>`;
     }).join('');
     const head = `<thead><tr><th></th><th>${SES.escapeHtml(changeRequestFieldLabel('before'))}</th><th></th><th>${SES.escapeHtml(changeRequestFieldLabel('after'))}</th></tr></thead>`;
-    return `<table class="table table-sm table-bordered align-middle">${head}<tbody>${rows}</tbody></table>`;
+    return `<div class="table-responsive"><table class="table table-sm table-bordered align-middle">${head}<tbody>${rows}</tbody></table></div>`;
 }
 
 function approvalStatusLabel(status) {

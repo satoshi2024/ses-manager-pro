@@ -9,6 +9,12 @@
 const ContractCompliance = (function () {
     let contractId = null;
     let detail = null;
+
+    // 原価閲覧権限（contract.cost.view）。BP注文書の発行・PDF取得はサーバが403で
+    // 拒否するため、権限が無い利用者にはボタンを出さない（#868。単価改定 #684 と同型）。
+    function canViewCost() {
+        return !!(detail && detail.canViewCost === true);
+    }
     // #723: 必須明示事項カード用に保持する契約本体（GET /api/contracts/{id}）
     let bpContract = null;
 
@@ -122,7 +128,10 @@ const ContractCompliance = (function () {
             loadDocuments();
             // BP注文書（#827。月額=原価を含むため法定帳票と同じゲート）
             $('#cd-bp-order-card').removeClass('d-none');
-            if (detail.canEdit) {
+            if (!canViewCost()) {
+                // 発行は原価閲覧権限必須（#868）。押しても403になるボタンは出さない。
+                $('#cd-bp-order-issue-btn').addClass('d-none').prop('disabled', true);
+            } else if (detail.canEdit) {
                 $('#cd-bp-order-issue-btn').prop('disabled', false);
             }
             loadBpOrders();
@@ -676,10 +685,13 @@ Toast.error((err.responseJSON && err.responseJSON.message)
                 '<td class="py-2 small text-muted text-nowrap">' + SES.escapeHtml(delivered) + '</td>' +
                 '<td class="py-2 small text-nowrap">' + acknowledged + '</td>' +
                 '<td class="px-3 py-2 text-end text-nowrap">' +
-                '<button type="button" class="btn btn-outline-info btn-sm" title="'
-                    + SES.escapeHtml(SES.i18n.t('bpOrder.downloadPdf', 'PDFダウンロード'))
-                    + '" onclick="ContractCompliance.downloadBpOrderPdf(' + o.id + ')">'
-                    + '<i class="bi bi-download"></i></button>' +
+                // PDFは委託料（原価）を含む書面のため原価閲覧権限が無い利用者には出さない（#868）
+                (canViewCost()
+                    ? '<button type="button" class="btn btn-outline-info btn-sm" title="'
+                        + SES.escapeHtml(SES.i18n.t('bpOrder.downloadPdf', 'PDFダウンロード'))
+                        + '" onclick="ContractCompliance.downloadBpOrderPdf(' + o.id + ')">'
+                        + '<i class="bi bi-download"></i></button>'
+                    : '') +
                 '</td>' +
                 '</tr>');
             const undecided = o.undecidedItems || [];
@@ -696,12 +708,16 @@ Toast.error((err.responseJSON && err.responseJSON.message)
     }
 
     function downloadBpOrderPdf(orderId) {
+        // ボタンを隠すだけに頼らず、権限なしではPDF取得も開かない（#868）
+        if (!canViewCost()) return;
         window.open('/api/bp-orders/' + orderId + '/pdf', '_blank');
         // DOWNLOAD交付はdownload時に交付日時が記録されるため一覧を取り直す。
         setTimeout(loadBpOrders, 1500);
     }
 
     function openBpOrderModal() {
+        // ボタンを隠すだけに頼らず、権限なしでは発行モーダルも開かない（#868）
+        if (!canViewCost()) return;
         $('#bp-order-modal-error').addClass('d-none').text('');
         $('#bp-order-orderDate').val('');
         $('#bp-order-deliveryMethod').val('PORTAL');
@@ -743,6 +759,7 @@ Toast.error((err.responseJSON && err.responseJSON.message)
     }
 
     function issueBpOrder() {
+        if (!canViewCost()) return;
         const undecidedItems = [];
         const seenFields = new Set();
         let validationError = null;

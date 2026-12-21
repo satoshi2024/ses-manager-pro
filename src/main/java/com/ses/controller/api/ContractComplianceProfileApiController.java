@@ -3,7 +3,10 @@ package com.ses.controller.api;
 import com.ses.common.result.ApiResult;
 import com.ses.dto.compliance.ContractComplianceProfileDetailDto;
 import com.ses.service.ContractComplianceProfileService;
+import com.ses.service.security.AuthorizationService;
+import com.ses.service.security.ContractCostVisibility;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -23,15 +26,27 @@ import org.springframework.web.bind.annotation.RestController;
 public class ContractComplianceProfileApiController {
 
     private final ContractComplianceProfileService contractComplianceProfileService;
+    private final AuthorizationService authorizationService;
 
     @GetMapping("/{id}/compliance-profile")
-    public ApiResult<ContractComplianceProfileDetailDto> detail(@PathVariable Long id) {
-        return ApiResult.success(contractComplianceProfileService.detail(id));
+    public ApiResult<ContractComplianceProfileDetailDto> detail(@PathVariable Long id,
+                                                                Authentication authentication) {
+        return ApiResult.success(withCostVisibility(
+                contractComplianceProfileService.detail(id), authentication));
     }
 
     @PutMapping("/{id}/compliance-profile")
     public ApiResult<ContractComplianceProfileDetailDto> save(@PathVariable Long id,
-                                                              @RequestBody String rawBody) {
-        return ApiResult.success(contractComplianceProfileService.save(id, rawBody));
+                                                              @RequestBody String rawBody,
+                                                              Authentication authentication) {
+        return ApiResult.success(withCostVisibility(
+                contractComplianceProfileService.save(id, rawBody), authentication));
+    }
+
+    /** 原価閲覧可否は認可が正本のため service ではなく controller で付ける（#868）。 */
+    private ContractComplianceProfileDetailDto withCostVisibility(
+            ContractComplianceProfileDetailDto dto, Authentication authentication) {
+        dto.setCanViewCost(ContractCostVisibility.canView(authorizationService, authentication));
+        return dto;
     }
 }

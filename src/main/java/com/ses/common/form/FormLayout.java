@@ -1,5 +1,6 @@
 package com.ses.common.form;
 
+import com.lowagie.text.Chunk;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
@@ -9,8 +10,10 @@ import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
+import com.lowagie.text.SplitCharacter;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.ColumnText;
+import com.lowagie.text.pdf.DefaultSplitCharacter;
 import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
@@ -97,11 +100,95 @@ public final class FormLayout {
         return new Font(base, 10, Font.BOLD, Color.WHITE);
     }
 
+    // ---- 日本語行頭・行末禁則 ----
+
+    /** 行頭に置けない文字（句読点・閉じ括弧・小書き仮名・長音など）。 */
+    private static final String LINE_START_PROHIBITED =
+            "。、，．・：；？！ゝゞーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ"
+                    + "）〕］｝〉》」』】〙〗’”｠»)]}）］｝";
+    /** 行末に置けない文字（開き括弧）。 */
+    private static final String LINE_END_PROHIBITED = "（〔［｛〈《「『【〖〘‘“｟«([{";
+
+    /**
+     * 行頭禁則付きの分割判定（#873/#874）。次文字が行頭禁則ならその手前で
+     * 改行させず、開き括弧の直後でも改行させない。それ以外は既定判定に従う。
+     */
+    public static final SplitCharacter JAPANESE_KINSOKU = (start, current, end, cc, ck) -> {
+        // current は行末になりうる文字の位置（その直後で改行する）。
+        // 次文字が行頭禁則なら改行させず、current 自体が開き括弧（行末禁則）でも改行させない
+        if (current + 1 < end && LINE_START_PROHIBITED.indexOf(cc[current + 1]) >= 0) {
+            return false;
+        }
+        if (current >= start && current < end && LINE_END_PROHIBITED.indexOf(cc[current]) >= 0) {
+            return false;
+        }
+        return DefaultSplitCharacter.DEFAULT.isSplitCharacter(start, current, end, cc, ck);
+    };
+
+    /** 途中で改行させない分割判定（金額の通貨と数字を同一行に保つ用）。 */
+    public static final SplitCharacter NEVER_SPLIT = (start, current, end, cc, ck) -> false;
+
+    /** 禁則付き Chunk。帳票本文は原則これを通す。 */
+    public static Chunk chunk(String text, Font font) {
+        Chunk chunk = new Chunk(nz(text), font);
+        chunk.setSplitCharacter(JAPANESE_KINSOKU);
+        return chunk;
+    }
+
+    /** 禁則付き Paragraph。 */
+    public static Paragraph paragraph(String text, Font font) {
+        return new Paragraph(chunk(text, font));
+    }
+
+    /** 空行スペーサ（既定leading 13.5ptは大きすぎるため6ptに詰める）。 */
+    public static Paragraph spacer(BaseFont base) {
+        Paragraph spacer = new Paragraph(" ", smallFont(base));
+        spacer.setLeading(6);
+        return spacer;
+    }
+
+    /**
+     * 合計・振込先・備考などのブロックを改ページで分断させない1列テーブルに包む。
+     * ブロック自体が1ページを超える場合は OpenPDF が強制分割する。
+     */
+    public static PdfPTable keepTogether(List<Element> elements) {
+        PdfPTable table = new PdfPTable(1);
+        table.setWidthPercentage(100);
+        table.setKeepTogether(true);
+        PdfPCell cell = borderlessCell();
+        for (Element element : elements) {
+            cell.addElement(element);
+        }
+        table.addCell(cell);
+        return table;
+    }
+
+    /** ラベルと値の連結。ラベル末尾のコロン後に空白が無ければ補う（備考:Foo 防止）。 */
+    public static String labelled(String label, String value) {
+        String l = nz(label);
+        String separator = l.isEmpty() || l.endsWith(" ") || l.endsWith("　") ? "" : " ";
+        return l + separator + nz(value);
+    }
+
+    /**
+     * フッタ「n / 全体」の開始x。総ページ数は後埋めテンプレートのため、
+     * 現在ページと同じ桁数分の幅を見込んで中央に置く（固定-10の左偏り防止 #873）。
+     */
+    public static float footerX(float pageWidth, float footerWidth, float digitWidth, int pageNo) {
+        float totalReserve = digitWidth * String.valueOf(Math.max(1, pageNo)).length();
+        return pageWidth / 2 - (footerWidth + totalReserve) / 2;
+    }
+
     // ---- Document 生成 ----
 
     /** A4・共通余白の Document を作る。 */
     public static Document newDocument() {
         return new Document(PageSize.A4, 40, 40, 50, 50);
+    }
+
+    /** A4・上下余白だけ変えた Document（1枚収容が厳しい帳票用。左右は共通40pt）。 */
+    public static Document newDocument(float topMargin, float bottomMargin) {
+        return new Document(PageSize.A4, 40, 40, topMargin, bottomMargin);
     }
 
     /**
@@ -139,10 +226,10 @@ public final class FormLayout {
      */
     public static void addHeader(Document document, Header header, BaseFont base) throws DocumentException {
         Locale locale = header.localeOrDefault();
-        Paragraph title = new Paragraph(nz(header.title()), titleFont(base));
+        Paragraph title = paragraph(nz(header.title()), titleFont(base));
         title.setAlignment(Element.ALIGN_CENTER);
         document.add(title);
-        document.add(new Paragraph(" ", smallFont(base)));
+        document.add(spacer(base));
 
         PdfPTable top = new PdfPTable(2);
         top.setWidthPercentage(100);
@@ -150,11 +237,11 @@ public final class FormLayout {
 
         PdfPCell left = borderlessCell();
         for (String line : addresseeLines(header.addressee(), locale)) {
-            left.addElement(new Paragraph(line, normalFont(base)));
+            left.addElement(paragraph(line, normalFont(base)));
         }
         if (StringUtils.hasText(header.subject())) {
-            left.addElement(new Paragraph(" ", smallFont(base)));
-            left.addElement(new Paragraph(subjectLabel(locale) + header.subject(), boldFont(base)));
+            left.addElement(spacer(base));
+            left.addElement(paragraph(subjectLabel(locale) + header.subject(), boldFont(base)));
         }
         top.addCell(left);
 
@@ -185,20 +272,36 @@ public final class FormLayout {
             if (i > 0) {
                 issuerPara.add("\n");
             }
-            issuerPara.add(new Phrase(issuerLines.get(i),
+            issuerPara.add(chunk(issuerLines.get(i),
                     i == 0 ? boldFont(base) : normalFont(base)));
         }
-        right.addElement(issuerPara);
-        Image seal = imageOrNull(header.sealPng(), 56, 56);
-        if (seal != null) {
+        Image seal = imageOrNull(header.sealPng(), 48, 48);
+        if (seal == null) {
+            right.addElement(issuerPara);
+        } else {
+            // 角印は発行者ブロックの下に縦積みせず右横に並べ、縦空間を消費しない（#873）。
+            // 社名への重ね配置は文字が読めなくなる恐れがあるため横並びに留める。
+            PdfPTable issuerTable = new PdfPTable(2);
+            issuerTable.setWidthPercentage(100);
+            try {
+                issuerTable.setWidths(new float[]{3.6f, 1f});
+            } catch (DocumentException e) {
+                throw new IllegalStateException(e);
+            }
+            PdfPCell textCell = borderlessCell();
+            textCell.addElement(issuerPara);
+            issuerTable.addCell(textCell);
+            PdfPCell sealCell = borderlessCell();
             seal.setAlignment(Element.ALIGN_RIGHT);
-            right.addElement(seal);
+            sealCell.addElement(seal);
+            issuerTable.addCell(sealCell);
+            right.addElement(issuerTable);
         }
         top.addCell(right);
         document.add(top);
 
         if (header.amount() != null) {
-            document.add(new Paragraph(" ", smallFont(base)));
+            document.add(spacer(base));
             addAmountBox(document, header, base);
         }
     }
@@ -208,11 +311,27 @@ public final class FormLayout {
         Locale locale = header.localeOrDefault();
         PdfPTable table = new PdfPTable(2);
         table.setWidthPercentage(100);
-        table.setWidths(new float[]{1.4f, 1f});
+        // ENラベル（Order Amount (monthly, incl. tax) 等）でも通貨と金額が
+        // 分断されないよう枠を広げ、収まらない場合はフォントを段階的に縮める
+        table.setWidths(new float[]{1.75f, 1f});
 
-        PdfPCell box = new PdfPCell(new Phrase(
-                nz(header.amountLabel()) + "  " + FormFormats.yen(header.amount(), locale) + "-",
-                new Font(base, 14, Font.BOLD)));
+        String amountText = FormFormats.yen(header.amount(), locale) + "-";
+        float available = document.getPageSize().getWidth()
+                - document.leftMargin() - document.rightMargin();
+        float boxInnerWidth = available * 1.75f / 2.75f - 16;
+        float fontSize = 14;
+        while (fontSize > 11
+                && base.getWidthPoint(nz(header.amountLabel()) + "  " + amountText, fontSize)
+                        > boxInnerWidth) {
+            fontSize -= 1;
+        }
+        Font amountFont = new Font(base, fontSize, Font.BOLD);
+        Phrase amountPhrase = new Phrase();
+        amountPhrase.add(chunk(nz(header.amountLabel()) + "  ", amountFont));
+        Chunk amountChunk = new Chunk(amountText, amountFont);
+        amountChunk.setSplitCharacter(NEVER_SPLIT);
+        amountPhrase.add(amountChunk);
+        PdfPCell box = new PdfPCell(amountPhrase);
         box.setBorder(Rectangle.BOX);
         box.setBorderWidth(1.5f);
         box.setPadding(8);
@@ -220,7 +339,7 @@ public final class FormLayout {
 
         PdfPCell due = borderlessCell();
         if (header.dueDate() != null && StringUtils.hasText(header.dueLabel())) {
-            Paragraph p = new Paragraph(header.dueLabel() + " " + FormFormats.date(header.dueDate(), locale),
+            Paragraph p = paragraph(header.dueLabel() + " " + FormFormats.date(header.dueDate(), locale),
                     boldFont(base));
             p.setAlignment(Element.ALIGN_RIGHT);
             due.addElement(p);
@@ -242,7 +361,7 @@ public final class FormLayout {
         table.setWidths(widths);
         table.setHeaderRows(1);
         for (String h : headers) {
-            PdfPCell cell = new PdfPCell(new Phrase(nz(h), headerFont));
+            PdfPCell cell = new PdfPCell(new Phrase(chunk(nz(h), headerFont)));
             cell.setBackgroundColor(new Color(52, 58, 64));
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);
             cell.setPadding(6);
@@ -253,7 +372,7 @@ public final class FormLayout {
 
     /** 明細セル（左寄せ）。 */
     public static PdfPCell textCell(String text, Font font) {
-        PdfPCell cell = new PdfPCell(new Phrase(nz(text), font));
+        PdfPCell cell = new PdfPCell(new Phrase(chunk(nz(text), font)));
         cell.setPadding(4);
         return cell;
     }
@@ -314,13 +433,18 @@ public final class FormLayout {
         if (StringUtils.hasText(issuer.legalName())) {
             lines.add(issuer.legalName().trim());
         }
-        String address = issuer.addressLine();
-        if (StringUtils.hasText(address)) {
-            String postal = StringUtils.hasText(issuer.postalCode())
-                    ? "〒" + issuer.postalCode().trim() + " " : "";
-            lines.add(postal + address.trim());
-        } else if (StringUtils.hasText(issuer.postalCode())) {
-            lines.add("〒" + issuer.postalCode().trim());
+        // 住所1・2は別行にして語中折返しを減らす（建物名が2行目に来る想定）
+        String postal = StringUtils.hasText(issuer.postalCode())
+                ? "〒" + issuer.postalCode().trim() + " " : "";
+        if (StringUtils.hasText(issuer.addressLine1())) {
+            lines.add(postal + issuer.addressLine1().trim());
+            if (StringUtils.hasText(issuer.addressLine2())) {
+                lines.add(issuer.addressLine2().trim());
+            }
+        } else if (StringUtils.hasText(issuer.addressLine2())) {
+            lines.add(postal + issuer.addressLine2().trim());
+        } else if (StringUtils.hasText(postal)) {
+            lines.add(postal.trim());
         }
         if (StringUtils.hasText(issuer.phone())) {
             lines.add("TEL " + issuer.phone().trim());
@@ -424,7 +548,7 @@ public final class FormLayout {
             cb.setColorFill(Color.DARK_GRAY);
             String footer = pageNo + " / ";
             float footerWidth = base.getWidthPoint(footer, 9);
-            float x = page.getWidth() / 2 - footerWidth / 2 - 10;
+            float x = footerX(page.getWidth(), footerWidth, base.getWidthPoint("8", 9), pageNo);
             cb.beginText();
             cb.setTextMatrix(x, 28);
             cb.showText(footer);
@@ -434,7 +558,7 @@ public final class FormLayout {
             if (pageNo >= 2 && StringUtils.hasText(header.documentNo())) {
                 ColumnText.showTextAligned(cb, Element.ALIGN_RIGHT,
                         new Phrase(header.documentNo(), new Font(base, 9, Font.NORMAL, Color.DARK_GRAY)),
-                        page.getWidth() - 40, page.getHeight() - 32, 0);
+                        page.getWidth() - document.rightMargin(), page.getHeight() - 32, 0);
             }
             cb.restoreState();
         }

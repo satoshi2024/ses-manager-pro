@@ -431,8 +431,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
      */
     static List<InvoiceItem> buildWorkRecordItems(UnbilledWorkRecordDto dto, java.time.YearMonth ym) {
         BigDecimal billingAmount = dto.getBillingAmount() != null ? dto.getBillingAmount() : BigDecimal.ZERO;
-        String engineer = dto.getEngineerInitialName() != null && !dto.getEngineerInitialName().isBlank()
-                ? dto.getEngineerInitialName().trim() : "-";
+        // #864: イニシャル未設定でも「- 様」にせず、カナ／氏名の先頭1文字＋「.」へ倒す。
+        String resolvedEngineer = com.ses.common.form.EngineerDisplayNames.of(
+                dto.getEngineerInitialName(), dto.getEngineerNameKana(), dto.getEngineerName());
+        String engineer = resolvedEngineer != null ? resolvedEngineer : "-";
         // 内訳（基本+超過/控除）に分けるのは、精算幅と適用単価の両方がある場合だけ。
         // 適用単価が無い旧実績は内訳を推測せず基本行1行（=billingAmount）にする
         // （金額0の超過/控除行を印字しないため。合計は常時billingAmountに一致する）。
@@ -483,8 +485,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // 二重請求防止の請求権は基本行だけが持つ（超過/控除行はNULL。#824）。
         base.setActiveWorkRecordId(dto.getWorkRecordId());
         base.setLineType("BASE");
-        base.setItemName("SES業務委託料（基本） " + engineer + " 様");
-        base.setDetailText(workDetailText(dto, periodFrom, periodTo, hasRange, settledHours));
+        base.setItemName("SES業務委託料（基本）");
+        base.setDetailText(workDetailText(dto));
         base.setQuantity(BigDecimal.ONE);
         base.setUnit("式");
         base.setUnitPrice(baseAmount);
@@ -496,7 +498,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         base.setSettlementMin(dto.getSettlementHoursMin());
         base.setSettlementMax(dto.getSettlementHoursMax());
         base.setAmount(baseAmount);
-        base.setDescription(truncateDescription(base.getItemName()
+        // description（会計連携・互換用）には従来どおり要員名も残す。帳票描画は専用列を使う（#863）。
+        base.setDescription(truncateDescription(base.getItemName() + " " + engineer + " 様"
                 + (dto.getProjectName() != null ? " / " + dto.getProjectName() : "")));
         result.add(base);
 
@@ -506,7 +509,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (overHours != null) {
             BigDecimal unitPrice = dto.getOverUnitPrice() != null ? dto.getOverUnitPrice()
                     : baseAmount.divide(dto.getSettlementHoursMax(), 2, RoundingMode.HALF_UP);
-            result.add(settlementItem(dto, engineer, "OVER", "超過精算 " + engineer + " 様",
+            result.add(settlementItem(dto, engineer, "OVER", "超過精算",
                     "実績 " + formatHours(settledHours) + " − 上限 "
                             + formatHours(dto.getSettlementHoursMax()),
                     overHours, unitPrice, residual, periodFrom, periodTo, settledHours));
@@ -514,7 +517,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             BigDecimal unitPrice = dto.getUnderUnitPrice() != null ? dto.getUnderUnitPrice()
                     : baseAmount.divide(dto.getSettlementHoursMin(), 2, RoundingMode.HALF_UP);
             // 控除行の単価はマイナス、金額は残差（負）。
-            result.add(settlementItem(dto, engineer, "UNDER", "控除精算 " + engineer + " 様",
+            result.add(settlementItem(dto, engineer, "UNDER", "控除精算",
                     "下限 " + formatHours(dto.getSettlementHoursMin()) + " − 実績 "
                             + formatHours(settledHours),
                     underHours, unitPrice.negate(), residual, periodFrom, periodTo, settledHours));
@@ -543,30 +546,19 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         item.setSettlementMin(dto.getSettlementHoursMin());
         item.setSettlementMax(dto.getSettlementHoursMax());
         item.setAmount(amount);
-        item.setDescription(truncateDescription(itemName
+        item.setDescription(truncateDescription(itemName + " " + engineer + " 様"
                 + (dto.getProjectName() != null ? " / " + dto.getProjectName() : "")));
         return item;
     }
 
-    private static String workDetailText(UnbilledWorkRecordDto dto, LocalDate from, LocalDate to,
-                                         boolean hasRange, BigDecimal settledHours) {
-        StringBuilder sb = new StringBuilder();
-        if (dto.getProjectName() != null && !dto.getProjectName().isBlank()) {
-            sb.append("案件: ").append(dto.getProjectName()).append(" / ");
-        }
-        sb.append("期間 ").append(formatDate(from)).append("〜").append(formatDate(to));
-        if (settledHours != null) {
-            sb.append(" / 実績 ").append(formatHours(settledHours));
-            if (hasRange) {
-                sb.append("（精算幅 ").append(formatHours(dto.getSettlementHoursMin()))
-                        .append("〜").append(formatHours(dto.getSettlementHoursMax())).append("）");
-            }
-        }
-        return sb.toString();
-    }
-
-    private static String formatDate(LocalDate date) {
-        return date.getYear() + "/" + date.getMonthValue() + "/" + date.getDayOfMonth();
+    /**
+     * 基本行の detail_text。#863: 作業期間・実績時間・精算幅は専用列
+     * （work_period_from/to・actual_hours・settlement_min/max）から描画するため
+     * ここへ埋め込まない。案件名だけを補足として残す。
+     */
+    private static String workDetailText(UnbilledWorkRecordDto dto) {
+        return dto.getProjectName() != null && !dto.getProjectName().isBlank()
+                ? "案件: " + dto.getProjectName().trim() : null;
     }
 
     private static String formatHours(BigDecimal hours) {
@@ -1317,6 +1309,85 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         return items != null ? items : List.of();
     }
 
+    /**
+     * #864: engineer_display_name が未設定／「-」の既存明細を表示用に補正する（DBは変えない）。
+     * 実績→契約→要員を辿り、イニシャル→カナ1文字→氏名1文字の順で表示名を解決する。
+     * 返還請求書の明細は workRecordId を持たないため、元請求書明細の line_no で実績を引く。
+     * 品目名・摘要に埋め込まれた「- 様」も合わせて置き換える。
+     */
+    private void resolveLegacyEngineerDisplayNames(List<InvoiceItem> items, Invoice invoice) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        java.util.Map<InvoiceItem, Long> workRecordIdByItem = new java.util.IdentityHashMap<>();
+        for (InvoiceItem item : items) {
+            if (isLegacyDashDisplay(item) && item.getWorkRecordId() != null) {
+                workRecordIdByItem.put(item, item.getWorkRecordId());
+            }
+        }
+        boolean hasUnresolvedReturnItem = items.stream().anyMatch(item ->
+                isLegacyDashDisplay(item) && item.getWorkRecordId() == null);
+        if (hasUnresolvedReturnItem && invoice != null && "RETURN".equals(invoice.getInvoiceType())
+                && invoice.getOriginalInvoiceId() != null) {
+            java.util.Map<Integer, Long> byLineNo = new java.util.HashMap<>();
+            for (InvoiceItem originalItem : itemsOf(invoice.getOriginalInvoiceId())) {
+                if (originalItem.getLineNo() != null && originalItem.getWorkRecordId() != null) {
+                    byLineNo.put(originalItem.getLineNo(), originalItem.getWorkRecordId());
+                }
+            }
+            for (InvoiceItem item : items) {
+                if (isLegacyDashDisplay(item) && item.getWorkRecordId() == null
+                        && item.getLineNo() != null && byLineNo.containsKey(item.getLineNo())) {
+                    workRecordIdByItem.put(item, byLineNo.get(item.getLineNo()));
+                }
+            }
+        }
+        if (workRecordIdByItem.isEmpty()) {
+            return;
+        }
+        List<Long> ids = workRecordIdByItem.values().stream().distinct().toList();
+        List<com.ses.dto.invoice.WorkRecordEngineerNameDto> names;
+        try {
+            names = this.baseMapper.selectEngineerNamesByWorkRecordIds(ids);
+        } catch (RuntimeException e) {
+            // 表示補正は補助情報。引けなければ従来表示のまま請求書自体は出す。
+            log.warn("[請求書] 要員表示名のフォールバック解決に失敗しました: error={}", e.getMessage());
+            return;
+        }
+        if (names == null || names.isEmpty()) {
+            return;
+        }
+        java.util.Map<Long, String> displayByWorkRecordId = new java.util.HashMap<>();
+        for (com.ses.dto.invoice.WorkRecordEngineerNameDto name : names) {
+            String display = com.ses.common.form.EngineerDisplayNames.of(
+                    name.getInitialName(), name.getFullNameKana(), name.getFullName());
+            if (name.getWorkRecordId() != null && display != null) {
+                displayByWorkRecordId.put(name.getWorkRecordId(), display);
+            }
+        }
+        for (java.util.Map.Entry<InvoiceItem, Long> entry : workRecordIdByItem.entrySet()) {
+            String display = displayByWorkRecordId.get(entry.getValue());
+            if (display == null) {
+                continue;
+            }
+            InvoiceItem item = entry.getKey();
+            item.setEngineerDisplayName(display);
+            if (item.getItemName() != null) {
+                item.setItemName(item.getItemName().replace("- 様", display + " 様"));
+            }
+            if (item.getDescription() != null) {
+                item.setDescription(item.getDescription().replace("- 様", display + " 様"));
+            }
+        }
+    }
+
+    private static boolean isLegacyDashDisplay(InvoiceItem item) {
+        return item != null && (item.getEngineerDisplayName() == null
+                || item.getEngineerDisplayName().isBlank()
+                || "-".equals(item.getEngineerDisplayName().trim()))
+                && item.getLineType() != null;
+    }
+
     /** 明細から税率別集計を再計算して請求書へ反映する（保存済みの税率・端数処理を使う）。 */
     private void recalcAndSave(Invoice invoice) {
         BigDecimal rate = invoice.getTaxRate() != null ? invoice.getTaxRate()
@@ -1464,6 +1535,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of(409, "error.invoice.returnAlreadyExists");
         }
         List<InvoiceItem> originalItems = itemsOf(invoiceId);
+        // #864: 返還明細へ「-」を引き継がない（原明細の表示名を解決してから複製する）。
+        resolveLegacyEngineerDisplayNames(originalItems, original);
         if (originalItems.isEmpty()) {
             throw BusinessException.of(409, "error.invoice.returnNotAllowed");
         }
@@ -1654,6 +1727,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
         // 明細は line_no 順（旧明細は line_no が無いため id 順に落ちる）。既存請求書は再計算しない。
         List<InvoiceItem> items = itemsOf(id);
+        // #864: 既存明細の「- 様」は表示時に実績から要員を辿ってフォールバック表示へ直す。
+        resolveLegacyEngineerDisplayNames(items, invoice);
 
         InvoiceDetailDto dto = new InvoiceDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(invoice, dto);

@@ -37,17 +37,33 @@ public class GeminiBpAvailabilityParseServiceImpl implements BpAvailabilityParse
             throw BusinessException.of("error.projectIngestion.extractFailed");
         }
         log.info("Geminiによる要員空き状況解析を開始します（文字数: {}）", extractedText.length());
-        ParsedBpAvailabilityDto result = tryParse(call(extractedText, TRUSTED));
+        ParsedBpAvailabilityDto result = attempt(extractedText, TRUSTED);
         if (result != null) {
             return result;
         }
         log.warn("AI応答が有効なJSONではないため再試行します");
-        result = tryParse(call(extractedText, TRUSTED + "\nJSONのみを再出力してください。前回のモデル出力は使わないでください。"));
+        result = attempt(extractedText, TRUSTED + "\nJSONのみを再出力してください。前回のモデル出力は使わないでください。");
         if (result != null) {
             return result;
         }
         log.error("リトライ後もJSON解析に失敗しました");
         throw BusinessException.of("error.projectIngestion.aiFailed");
+    }
+
+    /**
+     * 1回分の送信＋解析。解析失敗（項目構成不一致を含む #875）はnullにして
+     * 再試行経路へ回す。認証・上限等の失敗は再送しても直らないためそのまま投げる。
+     */
+    private ParsedBpAvailabilityDto attempt(String source, String trusted) {
+        try {
+            return tryParse(call(source, trusted));
+        } catch (BusinessException ex) {
+            if (!"error.ai.parseError".equals(ex.getMessageKey())) {
+                throw ex;
+            }
+            log.warn("AI応答の解析に失敗しました。再試行可否を呼出側で判定します");
+            return null;
+        }
     }
 
     private String call(String source, String trusted) {

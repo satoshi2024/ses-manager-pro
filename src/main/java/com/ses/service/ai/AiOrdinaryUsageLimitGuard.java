@@ -25,7 +25,10 @@ import java.util.regex.Pattern;
  * 既存の外部送信監査（t_audit_log の ATTEMPT / RESULT 行）を集計する。
  * RESULT行の {@code totTok}（provider応答のusage）が実績であり、usageが取れなかった行は
  * prompt byte数＋その用途の出力上限で保守的に見積もる（計測できない送信で上限を回避させない）。
- * 送信中（監査のRESULTがまだ無い）分はプロセス内の予約で数え、結果監査の記録後に解放する。</p>
+ * 送信中（監査のRESULTがまだ無い）分はプロセス内の予約で数え、結果監査の記録後に解放する。
+ * 予約は送信の attemptId を持ち、ATTEMPT／RESULT行（{@code idempotency_key}=attemptId）が
+ * 記録済みの分は予約側では数えない（#869。同じ送信を監査行と予約で二重に数えると、
+ * 同時送信時に上限の手前でも拒否されてしまう）。</p>
  *
  * <p>上限に達した場合は送信前に {@link AiUsageLimitExceededException}（429）を投げる。
  * 呼出側（gateway）は外部へ送らず、拒否理由を監査へ残すこと。
@@ -97,6 +100,18 @@ public class AiOrdinaryUsageLimitGuard {
      */
     public synchronized Reservation checkAndReserve(String tenantId, Long userId, String username,
                                                     String useCase, int promptBytes, int maxOutputTokens) {
+        return checkAndReserve(tenantId, userId, username, useCase, promptBytes, maxOutputTokens, null);
+    }
+
+    /**
+     * {@link #checkAndReserve(String, Long, String, String, int, int)} に、この送信の
+     * attemptId（監査ATTEMPT／RESULT行の {@code idempotency_key}）を束縛する版（#869）。
+     * 呼出側は予約の前にattemptIdを決め、送信前・結果監査にも同じ値を使うこと。
+     * attemptIdがnullの予約は監査行と突き合わせられないため従来どおり予約として数える。
+     */
+    public synchronized Reservation checkAndReserve(String tenantId, Long userId, String username,
+                                                    String useCase, int promptBytes, int maxOutputTokens,
+                                                    String attemptId) {
         AiConfig.UsageLimit limit = aiConfig.getUsageLimit();
         long dailyLimit = limit == null ? 0 : limit.getTenantDailyTokens();
         long monthlyLimit = limit == null ? 0 : limit.getTenantMonthlyTokens();
@@ -105,7 +120,8 @@ public class AiOrdinaryUsageLimitGuard {
         long estimate = estimateTokens(promptBytes, maxOutputTokens, useCase);
         // 監査uriには正規化後のtenantが入るため、照合・予約とも正規化値でそろえる。
         String normalizedTenant = normalizedTenant(tenantId);
-        Reservation reservation = new Reservation(this, normalizedTenant, userId, username, today, estimate);
+        Reservation reservation = new Reservation(this, normalizedTenant, userId, username, today, estimate,
+                attemptId);
         if (dailyLimit <= 0 && monthlyLimit <= 0 && userDailyLimit <= 0) {
             return reservation;
         }
@@ -128,6 +144,11 @@ public class AiOrdinaryUsageLimitGuard {
         long dayTokens = 0;
         long monthTokens = 0;
         long userRequestsToday = 0;
+        // #869 監査行が記録済みの送信は、その行で数える。同じattemptIdの予約は
+        // 対応する次元では数え直さない（ATTEMPT記録後〜RESULT記録前は利用者回数だけ、
+        // RESULT記録後〜予約解放前はtenant tokenだけが監査行側に移っている）。
+        java.util.Set<String> attemptRecorded = new java.util.HashSet<>();
+        java.util.Set<String> resultRecorded = new java.util.HashSet<>();
         for (AuditLog row : rows == null ? List.<AuditLog>of() : rows) {
             if (row.getCreatedAt() == null) {
                 continue;
@@ -140,20 +161,28 @@ public class AiOrdinaryUsageLimitGuard {
                 if (rowDate.equals(today)) {
                     dayTokens += tokens;
                 }
+                if (row.getIdempotencyKey() != null) {
+                    resultRecorded.add(row.getIdempotencyKey());
+                }
             }
             if (AiExternalSendAuditor.APPLICATION_ATTEMPT.equals(row.getApplicationCode())
                     && rowDate.equals(today) && sameUser(row, userId, username)) {
                 userRequestsToday++;
+                if (row.getIdempotencyKey() != null) {
+                    attemptRecorded.add(row.getIdempotencyKey());
+                }
             }
         }
         for (Reservation inFlight : reservations) {
-            if (Objects.equals(normalizedTenant, inFlight.tenantId)) {
+            if (Objects.equals(normalizedTenant, inFlight.tenantId)
+                    && !resultRecorded.contains(inFlight.attemptId)) {
                 monthTokens += inFlight.estimatedTokens;
                 if (inFlight.day.equals(today)) {
                     dayTokens += inFlight.estimatedTokens;
                 }
             }
-            if (inFlight.day.equals(today) && inFlight.sameUser(userId, username)) {
+            if (inFlight.day.equals(today) && inFlight.sameUser(userId, username)
+                    && !attemptRecorded.contains(inFlight.attemptId)) {
                 userRequestsToday++;
             }
         }
@@ -238,16 +267,19 @@ public class AiOrdinaryUsageLimitGuard {
         private final String username;
         private final LocalDate day;
         private final long estimatedTokens;
+        /** 監査ATTEMPT／RESULT行の idempotency_key と同じ送信識別子（#869）。不明ならnull。 */
+        private final String attemptId;
         private final AtomicBoolean open = new AtomicBoolean(true);
 
         private Reservation(AiOrdinaryUsageLimitGuard guard, String tenantId, Long userId, String username,
-                            LocalDate day, long estimatedTokens) {
+                            LocalDate day, long estimatedTokens, String attemptId) {
             this.guard = guard;
             this.tenantId = tenantId;
             this.userId = userId;
             this.username = username;
             this.day = day;
             this.estimatedTokens = estimatedTokens;
+            this.attemptId = attemptId;
         }
 
         private boolean sameUser(Long otherUserId, String otherUsername) {
