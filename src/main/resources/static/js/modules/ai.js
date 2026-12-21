@@ -209,11 +209,22 @@ function runMatching() {
             box.html('<p class="mb-0 text-muted small">' + SES.escapeHtml(SES.i18n.t('ai.msg.matchEmpty')) + '</p>');
             return;
         }
-        let html = '<div class="table-responsive"><table class="table table-dark table-hover align-middle mb-0"><tbody>';
+        // #927: 見出し行（要員/案件・スコア・理由）を付け、名前列は1行で収まる幅を確保する。
+        // 狭い幅では名前を割らず、表の枠内（table-responsive）で横スクロールさせる。
+        const nameHeaderKey = engineerId ? 'ai.matching.col.project' : 'ai.matching.col.engineer';
+        let html = '<div class="table-responsive"><table class="table table-dark table-hover align-middle mb-0">'
+            + '<thead><tr>'
+            + '<th scope="col" class="text-nowrap" style="min-width: 12rem;">'
+            + SES.escapeHtml(SES.i18n.t(nameHeaderKey)) + '</th>'
+            + '<th scope="col" class="text-end text-nowrap" style="width: 6rem;">'
+            + SES.escapeHtml(SES.i18n.t('ai.matching.col.score')) + '</th>'
+            + '<th scope="col" style="min-width: 16rem;">'
+            + SES.escapeHtml(SES.i18n.t('ai.matching.col.reason')) + '</th>'
+            + '</tr></thead><tbody>';
         results.forEach(r => {
             const name = r.projectName || r.engineerName || '';
-            html += '<tr><td>' + SES.escapeHtml(name) + '</td>'
-                + '<td class="text-end fw-bold">' + SES.escapeHtml(String(r.score == null ? '' : r.score)) + '</td>'
+            html += '<tr><td class="text-nowrap">' + SES.escapeHtml(name) + '</td>'
+                + '<td class="text-end fw-bold text-nowrap">' + SES.escapeHtml(String(r.score == null ? '' : r.score)) + '</td>'
                 + '<td class="small text-muted">' + SES.escapeHtml(r.reason || '') + '</td></tr>';
         });
         box.html(html + '</tbody></table></div>');

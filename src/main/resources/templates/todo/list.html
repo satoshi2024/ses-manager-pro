@@ -21,7 +21,11 @@
                 content: attr(data-label); flex: 0 0 auto;
                 color: var(--bs-secondary-color); font-size: 0.8rem; text-align: left;
             }
-            .task-table td.task-title-cell { text-align: right; }
+            /* 件名・説明はラベルの下に全幅で積む。flex の行に並べると
+               区切りのない長文がカード幅を超えて横に伸びる（#918） */
+            .task-table td.task-title-cell { display: block; text-align: left; }
+            .task-table td.task-title-cell::before { display: block; margin-bottom: 0.15rem; }
+            .task-table td.task-title-cell > div { min-width: 0; }
             .task-table td .d-inline-flex { flex-wrap: wrap !important; justify-content: flex-end; }
         }
     </style>
@@ -29,12 +33,13 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-check2-square me-2 text-primary"></i><span th:text="#{todo.title}">ToDo・通知</span></h2>
+        <!-- O1: 補助ボタンが左、主ボタン（新規タスク）が一番右（#919） -->
         <div>
-            <button class="btn btn-primary me-2" data-bs-toggle="modal" data-bs-target="#taskModal" onclick="openNewTaskModal()">
-                <i class="bi bi-plus-lg me-1"></i><span th:text="#{todo.task.btn.new}">新規タスク</span>
-            </button>
-            <button class="btn btn-outline-secondary text-muted hover-text-white border-dark shadow-sm" onclick="markAllAsRead()">
+            <button class="btn btn-outline-secondary text-muted hover-text-white border-dark shadow-sm me-2" onclick="markAllAsRead()">
                 <i class="bi bi-check-all me-1"></i><span th:text="#{todo.btn.mark_all_read}">すべて既読にする</span>
+            </button>
+            <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#taskModal" onclick="openNewTaskModal()">
+                <i class="bi bi-plus-lg me-1"></i><span th:text="#{todo.task.btn.new}">新規タスク</span>
             </button>
         </div>
     </div>

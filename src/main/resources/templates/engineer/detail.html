@@ -245,7 +245,7 @@
 
     <!-- AI Match Chat Modal -->
     <div class="modal fade" id="aiMatchModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg" style="height: 80vh;">
                 <!-- Header -->
                 <div class="modal-header border-dark bg-dark align-items-center py-2">
@@ -287,18 +287,18 @@
                     <!-- Email Template Selector -->
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                         <span class="badge bg-secondary text-light border border-dark"><i class="bi bi-envelope-paper me-1"></i><th:block th:text="#{ai.assistant.proposalMode}">提案文作成モード</th:block></span>
-                        <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark flex-grow-1" id="chat-template-select" style="min-width: 0;">
+                        <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" id="chat-template-select" style="flex: 0 1 20rem; min-width: 0;">
                             <option value="" th:text="#{ai.assistant.selectTemplate}">(テンプレートを選択...)</option>
                             <!-- API (/api/email-templates) が実テンプレートを埋める。固定 value=1/2 は誤送信になる -->
                         </select>
-                        <button class="btn btn-sm btn-outline-secondary text-muted hover-text-white border-dark ms-auto flex-shrink-0" id="chat-generate-template-btn" type="button" onclick="generateEmailDraft()" disabled>
+                        <button class="btn btn-sm btn-outline-secondary text-muted hover-text-white border-dark flex-shrink-0" id="chat-generate-template-btn" type="button" onclick="generateEmailDraft()" disabled>
                             <i class="bi bi-magic me-1"></i><th:block th:text="#{ai.assistant.createWithTemplate}">選択した雛形で作成</th:block>
                         </button>
                     </div>
                     
                     <!-- Text Input -->
                     <div class="input-group">
-                        <textarea class="form-control form-control-dark bg-secondary text-white border-dark" id="chat-input" rows="1" th:placeholder="#{ai.assistant.placeholder.input}" style="resize: none;"></textarea>
+                        <textarea class="form-control form-control-dark bg-secondary text-white border-dark" id="chat-input" rows="2" th:placeholder="#{ai.assistant.placeholder.input}" style="resize: none;"></textarea>
                         <button class="btn btn-primary bg-gradient-purple border-0 px-4" type="button" id="chat-send-btn" onclick="sendChatMessage()">
                             <i class="bi bi-send-fill"></i>
                         </button>
@@ -310,7 +310,7 @@
 
     <!-- Skill Edit Modal -->
     <div class="modal fade" id="skillEditModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-tools me-2 text-info"></i><th:block th:text="#{engineer.skill.edit}">スキル編集</th:block></h5>
@@ -347,7 +347,7 @@
 
     <!-- Career CRUD Modal -->
     <div class="modal fade" id="careerModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-building me-2 text-primary"></i><th:block th:text="#{engineer.career.info}">経歴情報</th:block></h5>
@@ -462,7 +462,7 @@
     
     <!-- Followup CRUD Modal (FR-11) -->
     <div class="modal fade" id="followupModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-clipboard2-heart me-2 text-accent-green"></i><th:block th:text="#{engineerFollowup.modalTitle}">フォロー記録</th:block></h5>
@@ -522,7 +522,7 @@
 
     <!-- 配置計画モーダル（staffing-capacity-planning T077） -->
     <div class="modal fade" id="staffingAllocationModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-calendar-range me-2 text-accent-green"></i><span th:text="#{staffing.timeline.title}">配置計画</span></h5>

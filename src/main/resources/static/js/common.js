@@ -940,6 +940,24 @@ const SES = {
             // 初期状態は折りたたみ。広い画面ではCSS側でこの属性が無視される。
             card.setAttribute('data-filter-collapsed', 'true');
 
+            // 畳んだ状態を見出し1行＋件数バッジだけにするための分類（#924）。
+            // フォームより前の要素（「検索条件」見出し＋保存ビューの行）は
+            // 開いたときだけ出す。本体がフォームとその前置きだけの画面では
+            // 本体ごと隠して余白を残さないが、同じ本体に表・集計等のデータが
+            // 同居する画面（月次締め・請求等）ではデータを隠さないよう本体を残す。
+            const siblings = Array.from(body.children).filter(function(el) {
+                return el.tagName !== 'SCRIPT' && el.tagName !== 'TEMPLATE';
+            });
+            const formIndex = siblings.indexOf(form);
+            if (formIndex >= 0) {
+                siblings.slice(0, formIndex).forEach(function(el) {
+                    el.classList.add('filter-aux');
+                });
+                if (formIndex === siblings.length - 1) {
+                    body.classList.add('filter-card-body-form-only');
+                }
+            }
+
             const toggle = document.createElement('button');
             toggle.type = 'button';
             toggle.className = 'filter-toggle';
@@ -995,6 +1013,85 @@ const SES = {
             badge.textContent = count;
             badge.title = SES.i18n.t('common.filter.activeCount', count);
             badge.classList.toggle('d-none', count === 0);
+        }
+    },
+
+    /**
+     * 一覧表の横スクロールの手掛かり（#922）。
+     *
+     * D3（1024px）・T1（820px）では右端の「操作」列が .table-responsive の
+     * 外に出る画面が21画面あるが、横にスクロールできる手掛かりが無く、
+     * 編集・詳細ボタンの存在に気づけなかった。各 .table-responsive を
+     * .table-scroll-wrap で包み、実際にスクロールできる方向にだけ
+     * 端の影と矢印（CSSの疑似要素）を出す。スクロールし切った方向・
+     * 収まっている表では影を出さないため、常時表示で誤解を招かない。
+     * 操作列の sticky 固定は、最終列が操作列でない表や行の縞・hover の
+     * 背景と競合するため採らない。
+     *
+     * 表は非同期描画・モーダル内生成が多いため、ResizeObserver で
+     * コンテナと表の幅変化を、MutationObserver で後から追加された
+     * .table-responsive を拾う。タブで隠れた表は表示時に RO が発火する。
+     * スマホ幅で横スクロールする .nav-tabs も同型のため同じ手掛かりを付ける。
+     */
+    tableScrollHint: {
+        init: function() {
+            this.enhanceAll(document);
+            if (!window.MutationObserver || !document.body) return;
+            const self = this;
+            new MutationObserver(function(mutations) {
+                mutations.forEach(function(mutation) {
+                    mutation.addedNodes.forEach(function(node) {
+                        if (node.nodeType !== 1) return;
+                        self.enhanceAll(node);
+                        // 既存の枠の中で表だけ差し替わった場合は表示状態を更新する
+                        const host = node.closest
+                            ? node.closest('.table-responsive, .content-area .nav-tabs') : null;
+                        if (host && host._sesScrollHintUpdate) host._sesScrollHintUpdate();
+                    });
+                });
+            }).observe(document.body, { childList: true, subtree: true });
+        },
+
+        enhanceAll: function(root) {
+            if (root.classList && (root.classList.contains('table-responsive')
+                    || root.classList.contains('nav-tabs'))) {
+                this.enhance(root);
+            }
+            if (root.querySelectorAll) {
+                const self = this;
+                root.querySelectorAll('.table-responsive, .content-area .nav-tabs')
+                        .forEach(function(el) {
+                            self.enhance(el);
+                        });
+            }
+        },
+
+        enhance: function(el) {
+            if (!el || el.dataset.sesScrollHint || !el.parentNode) return;
+            el.dataset.sesScrollHint = 'true';
+            const wrap = document.createElement('div');
+            wrap.className = 'table-scroll-wrap';
+            el.parentNode.insertBefore(wrap, el);
+            wrap.appendChild(el);
+
+            const self = this;
+            const update = function() { self.update(el, wrap); };
+            el._sesScrollHintUpdate = update;
+            el.addEventListener('scroll', update, { passive: true });
+            if (window.ResizeObserver) {
+                const observer = new ResizeObserver(update);
+                observer.observe(el);
+                const table = el.querySelector('table');
+                if (table) observer.observe(table);
+            }
+            update();
+            if (window.requestAnimationFrame) requestAnimationFrame(update);
+        },
+
+        update: function(el, wrap) {
+            const maxScroll = el.scrollWidth - el.clientWidth;
+            wrap.classList.toggle('can-scroll-right', maxScroll > 1 && el.scrollLeft < maxScroll - 1);
+            wrap.classList.toggle('can-scroll-left', el.scrollLeft > 1);
         }
     },
 
@@ -1101,7 +1198,9 @@ const SES = {
 window.Toast = SES.toast;
 
 // SweetAlert2 の既定ボタン文言（英語の OK / Cancel）を全画面で i18n する（#247）。
-// 呼び出し側が confirmButtonText / cancelButtonText を明示した場合はそちらを優先する。
+// ボタンの並びも O2（キャンセルが左、主ボタンが右）に全画面でそろえる（#921）。
+// SweetAlert2 の既定は主ボタンが左・キャンセルが右のため reverseButtons を既定にする。
+// 呼び出し側が confirmButtonText / cancelButtonText / reverseButtons を明示した場合はそちらを優先する。
 // Swal 本体（close / showValidationMessage 等の静的メソッド）は差し替えず、fire だけを包む。
 if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 'function'
         && !window.Swal._sesI18nWrapped) {
@@ -1109,7 +1208,8 @@ if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 
     window.Swal.fire = function() {
         const defaults = {
             confirmButtonText: SES.i18n.t('common.ok', 'OK'),
-            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+            reverseButtons: true
         };
         let options;
         if (arguments.length === 1 && arguments[0] && typeof arguments[0] === 'object') {
@@ -1358,6 +1458,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 5. 絞り込みパネルの折りたたみ（スマホのみ有効。CSS側で制御）
     SES.filterPanel.init();
+
+    // 6. 一覧表の横スクロールの手掛かり（影・矢印はスクロール可能時のみ）
+    SES.tableScrollHint.init();
     
     // 5. ツールチップの初期化 (Bootstrap)
     const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');

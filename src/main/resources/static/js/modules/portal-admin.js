@@ -368,29 +368,25 @@
         loadLogs();
         loadTerms();
 
+        // #921: 組織を作成は他モーダルと同じ Bootstrap モーダルで開く（O2: キャンセル左・確定右）
         $('#orgCreateButton').on('click', function () {
-            Swal.fire({
-                title: t('portalAdmin.orgs.create'),
-                html: '<select id="swal-org-type" class="swal2-select"><option value="CUSTOMER">' + esc(t('portalAdmin.orgs.typeCustomer')) + '</option>'
-                    + '<option value="BP">' + esc(t('portalAdmin.orgs.typeBp')) + '</option></select>'
-                    + '<input id="swal-org-target" class="swal2-input" placeholder="' + esc(t('portalAdmin.orgs.targetPlaceholder')) + '">',
-                showCancelButton: true,
-                confirmButtonText: t('common.btn.confirm')
-            }).then(function (result) {
-                if (!result.isConfirmed) {
-                    return;
-                }
-                const type = $('#swal-org-type').val();
-                const target = $('#swal-org-target').val();
-                const body = type === 'BP'
-                    ? {type: type, bpCompanyId: Number(target)}
-                    : {type: type, customerId: Number(target)};
-                SES.api.post('/api/portal-admin/orgs', body).then(function () {
-                    Toast.success(t('common.msg.saved'));
-                    loadOrgs({ syncOptions: true });
-                }).catch(function (error) {
-                    reportError(error, t('common.msg.saveFail'));
-                });
+            $('#orgCreateType').val('CUSTOMER');
+            $('#orgCreateTarget').val('');
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('orgCreateModal')).show();
+        });
+
+        $('#orgCreateConfirmButton').on('click', function () {
+            const type = $('#orgCreateType').val();
+            const target = $('#orgCreateTarget').val();
+            const body = type === 'BP'
+                ? {type: type, bpCompanyId: Number(target)}
+                : {type: type, customerId: Number(target)};
+            SES.api.post('/api/portal-admin/orgs', body).then(function () {
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('orgCreateModal')).hide();
+                Toast.success(t('common.msg.saved'));
+                loadOrgs({ syncOptions: true });
+            }).catch(function (error) {
+                reportError(error, t('common.msg.saveFail'));
             });
         });
 

@@ -73,6 +73,34 @@
         return keys[value] ? portalT(keys[value]) : String(value || '');
     }
 
+    /**
+     * タブ列の横スクロールの手掛かり（#922）。
+     * M1（390px）ではタブが右で途中で切れ、残りのタブがあることが分からなかった。
+     * .portal-tabs をラッパーで包み、実際にスクロールできる方向にだけ
+     * 端の影と矢印（portal.css の疑似要素）を出す。内部画面の
+     * SES.tableScrollHint（common.js）と同じ方式。
+     */
+    function initPortalTabScrollHint() {
+        document.querySelectorAll('.portal-tabs').forEach(function (tabs) {
+            if (tabs.dataset.portalScrollHint || !tabs.parentNode) return;
+            tabs.dataset.portalScrollHint = 'true';
+            const wrap = document.createElement('div');
+            wrap.className = 'portal-tabs-wrap';
+            tabs.parentNode.insertBefore(wrap, tabs);
+            wrap.appendChild(tabs);
+            const update = function () {
+                const maxScroll = tabs.scrollWidth - tabs.clientWidth;
+                wrap.classList.toggle('can-scroll-right', maxScroll > 1 && tabs.scrollLeft < maxScroll - 1);
+                wrap.classList.toggle('can-scroll-left', tabs.scrollLeft > 1);
+            };
+            tabs.addEventListener('scroll', update, { passive: true });
+            if (window.ResizeObserver) new ResizeObserver(update).observe(tabs);
+            window.addEventListener('resize', update);
+            update();
+            if (window.requestAnimationFrame) requestAnimationFrame(update);
+        });
+    }
+
     /** スキルJSON配列文字列を表示用に整形する。JSONでない自由記述はそのまま出す（#472）。 */
     function formatPortalSkills(skillsJson) {
         if (!skillsJson) return '';
@@ -398,6 +426,7 @@
 
         /** 顧客ポータル画面（契約/検収/請求/見積/注文請） */
         initCustomerPage: function () {
+            initPortalTabScrollHint();
             const self = this;
             let currentTab = 'acceptances';
 
@@ -686,6 +715,7 @@
 
         /** BPポータル画面（発注・実績/空き要員/口座変更） */
         initBpPage: function () {
+            initPortalTabScrollHint();
             const self = this;
             let currentTab = 'payments';
 

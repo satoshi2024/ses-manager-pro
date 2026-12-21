@@ -8,10 +8,11 @@
       <h1 class="h3 mb-1"><i class="bi bi-diagram-3 me-2 text-primary"></i><span th:text="#{approval.routes.title}">承認ルート・代理管理</span></h1>
       <p class="text-muted small mb-0" th:text="#{approval.routes.subtitle}">バージョン付き承認ルートと代理期間を管理します。</p>
     </div>
+    <!-- O1: 補助ボタンが左、主ボタン（承認ルート登録）が一番右（#919） -->
     <div class="d-flex gap-2 flex-wrap">
-      <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="collapse" data-bs-target="#approvalRouteCreateCollapse" aria-expanded="false"><i class="bi bi-plus-lg me-1"></i><span th:text="#{approval.routes.routeSection}">承認ルート登録</span></button>
-      <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#approvalRouteToolsCollapse" aria-expanded="false"><i class="bi bi-sliders me-1"></i><span th:text="#{approval.routes.tools}">責任者・プレビュー・代理設定</span></button>
       <a class="btn btn-outline-secondary btn-sm" th:href="@{/approval/inbox}" th:text="#{approval.inbox.link}">承認受信箱へ戻る</a>
+      <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#approvalRouteToolsCollapse" aria-expanded="false"><i class="bi bi-sliders me-1"></i><span th:text="#{approval.routes.tools}">責任者・プレビュー・代理設定</span></button>
+      <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="collapse" data-bs-target="#approvalRouteCreateCollapse" aria-expanded="false"><i class="bi bi-plus-lg me-1"></i><span th:text="#{approval.routes.routeSection}">承認ルート登録</span></button>
     </div>
   </div>
 

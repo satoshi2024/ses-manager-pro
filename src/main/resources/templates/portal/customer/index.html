@@ -82,12 +82,12 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-success" id="acceptButton"
-                        th:text="#{portal.customer.accept}">検収する</button>
-                <button type="button" class="btn btn-warning" id="rejectButton"
-                        th:text="#{portal.customer.reject}">差戻す</button>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"
                         th:text="#{portal.close}">閉じる</button>
+                <button type="button" class="btn btn-warning" id="rejectButton"
+                        th:text="#{portal.customer.reject}">差戻す</button>
+                <button type="button" class="btn btn-success" id="acceptButton"
+                        th:text="#{portal.customer.accept}">検収する</button>
             </div>
         </div>
     </div>
@@ -121,10 +121,10 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-primary" id="invoiceSaveButton"
-                        th:text="#{portal.save}">登録</button>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"
                         th:text="#{portal.close}">閉じる</button>
+                <button type="button" class="btn btn-primary" id="invoiceSaveButton"
+                        th:text="#{portal.save}">登録</button>
             </div>
         </div>
     </div>

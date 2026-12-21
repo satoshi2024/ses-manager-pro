@@ -963,6 +963,16 @@ a:hover {
 .modal-footer {
     border-top: 1px solid var(--border-color) !important;
 }
+/* #923: modal-body と modal-footer を <form> で包むモーダル（資産登録・ライフサイクル起票など）でも、
+   modal-dialog-scrollable の本文だけスクロール・フッター常時表示を効かせる。
+   form が通常のブロックだと高さが中身なりに伸び、overflow:hidden の modal-content の外へ
+   フッターが押し出されて切れるため、form 自体を縦フレックスにして本文に縮小とスクロールを担わせる。
+   背が低いモーダルでは高さが中身なりで、見た目は変わらない。 */
+.modal-content > form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
 .gate-capability-details {
     position: relative;
     display: inline-block;
@@ -1139,6 +1149,60 @@ a:hover {
    オフセットは付けないためコンテナ自体の位置・表示は変わらない。全幅共通。 */
 .table-responsive {
     position: relative;
+}
+/* 横スクロールの手掛かり（#922）。SES.tableScrollHint が .table-responsive を
+   このラッパーで包み、実際にスクロールできる方向にだけ can-scroll-* を付ける。
+   影と矢印はラッパーの疑似要素で、クリックは透過する。表内のドロップダウン
+   （z-index: 1000）より下に置くため、操作メニューを覆わない。
+   影の色は文字色ベースの color-mix でライト／ダーク両テーマに追随する。 */
+.table-scroll-wrap {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+}
+.table-scroll-wrap::before,
+.table-scroll-wrap::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 28px;
+    display: flex;
+    align-items: flex-start;
+    padding-top: 0.3rem;
+    color: var(--text-secondary);
+    font-size: 1.1rem;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    z-index: 3;
+}
+.table-scroll-wrap::before {
+    content: "‹";
+    left: 0;
+    justify-content: flex-start;
+    padding-left: 0.35rem;
+    background: linear-gradient(to right, rgba(0, 0, 0, 0.18), transparent);
+    background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 22%, transparent), transparent);
+}
+.table-scroll-wrap::after {
+    content: "›";
+    right: 0;
+    justify-content: flex-end;
+    padding-right: 0.35rem;
+    background: linear-gradient(to left, rgba(0, 0, 0, 0.18), transparent);
+    background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 22%, transparent), transparent);
+}
+.table-scroll-wrap.can-scroll-left::before,
+.table-scroll-wrap.can-scroll-right::after {
+    opacity: 1;
+}
+/* タブ列では矢印を縦中央に置く（表では見出し行の高さに合わせる） */
+.table-scroll-wrap:has(> .nav-tabs)::before,
+.table-scroll-wrap:has(> .nav-tabs)::after {
+    align-items: center;
+    padding-top: 0;
 }
 .table-theme {
     --bs-table-bg: var(--bg-card);
@@ -1325,7 +1389,68 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     white-space: nowrap;
 }
 
-
+/*
+ * 月・日付・時刻入力の最小幅（#917）。
+ * 絞り込み欄は col-md-2 等の固定割合の列に入るため、サイドバーを引いた
+ * 実効幅が狭い D3（1024px）・T1（820px）では列が 82〜114px まで縮み、
+ * 月は「Decem」、日付は「mm/d」のように値が途中で切れていた。
+ * 入力欄自体に値が収まる最小幅を持たせ（英語表示の月名＋年＋ピッカー
+ * アイコンで月 150px、日付 130px、時刻 101px が目安）、列側にも
+ * 「入力欄＋左右ガター」分の最小幅を持たせることで、列が割合より
+ * 狭くなる幅では他の列が次の行へ回り込み、入力欄は切れない。
+ * 列の最小幅は 100% で頭打ちにするため、スマホ幅で画面外へは出ない。
+ * portal/css/portal.css に入力欄の最小幅の複製があるので、変更時は両方を同期すること。
+ * なお .input-group 内と .mobile-date-range 内の date 入力は、より詳細度の高い
+ * 既存規則（min-width: 0）で列・グループの中で縮める作りのままにし、
+ * 代わりに下の列側の規則でグループ全体の幅を確保する。
+ */
+input[type="month"] {
+    min-width: 150px;
+}
+input[type="date"] {
+    min-width: 130px;
+}
+input[type="time"] {
+    min-width: 101px;
+}
+input[type="datetime-local"] {
+    min-width: 190px;
+}
+/* 列に直接入る入力欄の種類ごとに、必要な入力幅を変数で持つ。
+   1列に複数種類が入る場合は広い方を優先するため、狭い順に書く。 */
+.row > [class*="col-"]:has(> input[type="time"]) {
+    --ses-date-input-min: 101px;
+}
+.row > [class*="col-"]:has(> input[type="date"]) {
+    --ses-date-input-min: 130px;
+}
+.row > [class*="col-"]:has(> input[type="month"]) {
+    --ses-date-input-min: 150px;
+}
+.row > [class*="col-"]:has(> input[type="datetime-local"]) {
+    --ses-date-input-min: 190px;
+}
+.row > [class*="col-"]:has(> input[type="month"], > input[type="date"], > input[type="time"], > input[type="datetime-local"]) {
+    min-width: min(calc(var(--ses-date-input-min) + var(--bs-gutter-x, 1.5rem)), 100%);
+}
+/* input-group（アイコン・ボタン付き、または開始日〜終了日の2入力）の列。
+   グループ内の入力は縮小可能（Bootstrap の min-width: 0）なため、
+   列側で「入力幅＋付属要素」分の最小幅を確保し、足りなければ列ごと折り返す。 */
+.row > [class*="col-"]:has(> .input-group > input[type="date"]) {
+    min-width: min(calc(130px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
+}
+.row > [class*="col-"]:has(> .input-group > input[type="month"]) {
+    min-width: min(calc(150px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
+}
+.row > [class*="col-"]:has(> .input-group > input[type="date"] ~ input[type="date"]) {
+    min-width: min(calc(130px * 2 + 2.5rem + var(--bs-gutter-x, 1.5rem)), 100%);
+}
+/* 列ではなく flex のツールバーに直接置かれた入力欄（勤怠の対象月等）は、
+   最小幅のまま次の行へ回り込めるようにする。flex-nowrap 明示の行は
+   Bootstrap の !important が勝つため従来どおり折り返さない。 */
+.content-area .d-flex:has(> input[type="month"], > input[type="date"], > input[type="time"], > input[type="datetime-local"]) {
+    flex-wrap: wrap;
+}
 
 /* Buttons */
 .btn {
@@ -1401,6 +1526,27 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 .content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) .btn:not(.text-break):not(.text-wrap) {
     white-space: nowrap;
     flex-shrink: 0;
+}
+
+/* 詳細見出しのバッジ＋見出し同行（#926）。ライフサイクル詳細（管理・マイ共通）は
+   種別バッジ（約180px）・案件名見出し・状態バッジが1行に並び、M1（390px）では
+   見出しが約100pxの列に押し込められて5行に割れていた。スマホ幅ではバッジ2つを
+   上の行に残し、見出しを次の行で幅いっぱいに使う。見出し側の器（detail-heading-main）は
+   右側ボタン群と並ぶ行の中で縮めるようにし、見出しの100%がカード幅基準になるようにする。
+   他の詳細見出し（BP会社・案件など）はバッジが見出しの下行にあり同型ではない。 */
+.detail-heading-main {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+@media (max-width: 576px) {
+    .detail-heading-with-badges {
+        flex-wrap: wrap;
+    }
+    .detail-heading-with-badges > :is(h2, h3, h4) {
+        order: 1;
+        flex: 1 1 100%;
+        min-width: 0;
+    }
 }
 
 /* 日付範囲（開始日〜終了日）の2入力（#905）。
@@ -1503,6 +1649,41 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 }
 .engineer-name-cell .d-flex > div {
     min-width: 0;
+}
+
+/* ToDo の件名・説明と通知本文の長文対策（#918）。
+   区切りのない長い文字列（URL・IDの連結等）があると、折り返し指定の無い
+   セルが表全体を数万pxまで横に伸ばし、期限・操作の列に届かなくなっていた。
+   他の一覧（経費の理由欄等）の省略表示に合わせ、列に最大幅を持たせて
+   どこでも折り返し、件名・説明は2行、通知本文は3行で省略する
+   （全文は title 属性と編集モーダルで確認できる）。 */
+.table-responsive td.task-title-cell {
+    max-width: 28rem;
+    overflow-wrap: anywhere;
+}
+.task-title-text,
+.task-description-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.table-responsive td.notification-message-cell {
+    max-width: 32rem;
+    overflow-wrap: anywhere;
+}
+.notification-message-cell .d-flex > span {
+    min-width: 0;
+}
+.notification-message-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
 }
 
 /* Status Badges
@@ -1889,10 +2070,22 @@ input[type="month"]::-webkit-datetime-edit-year-field {
        値に関わらず常に展開表示となり、JS側でリサイズを監視する必要がない。 */
     .filter-card .filter-toggle {
         display: flex;
+        min-height: 44px;
+        padding: 0.65rem 1rem;
     }
     /* 折りたたむのは検索フォームだけ。card-body ごと隠すと、同じカード内に
        一覧テーブルを同居させる画面（請求・支払／月次検収等）でデータまで消える（#404）。 */
     .filter-card[data-filter-collapsed="true"] #searchForm {
+        display: none;
+    }
+    /* 畳んだ状態は見出し1行＋件数バッジだけにする（#924）。
+       「検索条件」見出しと保存ビューの行（.filter-aux）は開いたときだけ出し、
+       本体がフォームだけの画面では本体の余白も残さない。データ同居画面は
+       JS側で form-only にならないため、本体とデータはそのまま見える。 */
+    .filter-card[data-filter-collapsed="true"] .filter-aux {
+        display: none;
+    }
+    .filter-card[data-filter-collapsed="true"] > .filter-card-body-form-only {
         display: none;
     }
     .filter-card[data-filter-collapsed="false"] .filter-toggle-chevron {
@@ -1900,6 +2093,45 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     }
     .filter-card {
         margin-bottom: 1rem !important;
+    }
+    /* 開いたときも一覧の先頭が画面内に出るよう圧縮する（#924）。
+       トグル見出しと重複する「検索条件」小見出しは消し（保存ビューは残す）、
+       欄は2列に並べる。日付範囲・テキストエリア・全幅前提の列
+       （col-md-5以上・col-12）は1列のまま、col-auto は中身の幅のままにする。
+       月・日付欄は #917 の列最小幅が効くため、収まらなければ自動で1列に回る。 */
+    .filter-card .card-subtitle {
+        display: none;
+    }
+    .filter-card .filter-aux {
+        margin-bottom: 0.5rem !important;
+    }
+    .filter-card > .card-body {
+        padding: 0.75rem 1rem;
+    }
+    .filter-card #searchForm,
+    .filter-card #searchForm .row {
+        --bs-gutter-x: 0.75rem;
+        --bs-gutter-y: 0.5rem;
+    }
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"] {
+        flex: 0 0 auto;
+        width: 50%;
+    }
+    .filter-card :is(#searchForm, #searchForm .row) > :is(.col-12, .col-md-5, .col-md-6, .col-md-9, .col-md-12),
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(textarea),
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(.mobile-date-range),
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(> .input-group > input[type="date"] ~ input[type="date"]) {
+        width: 100%;
+    }
+    .filter-card :is(#searchForm, #searchForm .row) > .col-auto {
+        width: auto;
+    }
+    .filter-card #searchForm > [class*="col-"].d-flex {
+        flex-wrap: wrap;
+    }
+    .filter-card #searchForm .form-label {
+        margin-bottom: 0.25rem;
+        font-size: 0.8rem !important;
     }
 
     /* 小画面のフォームは視認性とタップ領域を優先する（16pxはiOSの自動ズーム防止） */
@@ -2538,6 +2770,11 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     body {
         background-color: #ffffff !important;
         color: #000000 !important;
+    }
+    /* 横スクロールの手掛かり（#922）は画面専用。印刷物に影・矢印を出さない */
+    .table-scroll-wrap::before,
+    .table-scroll-wrap::after {
+        display: none !important;
     }
     .sidebar, .top-header, .no-print {
         display: none !important;

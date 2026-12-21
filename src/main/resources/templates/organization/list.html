@@ -14,7 +14,7 @@
                     onclick="openLegalEntityAssignModal()" th:if="${#authorization.expression('hasRole(''管理者'')')}">
                 <i class="bi bi-building-check me-1"></i><span th:text="#{organization.legalEntity.assignAll}">全ての組織に法人を割り当てる</span>
             </button>
-            <button id="newOrganizationButton" class="btn btn-info text-white shadow-sm" type="button" onclick="openOrganizationModal()">
+            <button id="newOrganizationButton" class="btn btn-primary shadow-sm" type="button" onclick="openOrganizationModal()">
                 <i class="bi bi-plus-lg me-1"></i><span th:text="#{organization.new}">組織登録</span>
             </button>
         </div>
@@ -140,7 +140,7 @@
     </div>
 
     <div class="modal fade" id="organizationModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg"><div class="modal-content bg-card text-light border-secondary">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content bg-card text-light border-secondary">
             <div class="modal-header border-secondary"><h5 class="modal-title" id="organizationModalTitle" th:text="#{organization.new}">組織登録</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.cancel}"></button></div>
             <div class="modal-body">
                 <input type="hidden" id="organizationId"><input type="hidden" id="organizationVersion">
@@ -198,7 +198,7 @@
     </div>
 
     <div class="modal fade" id="legalEntityAssignModal" tabindex="-1" aria-hidden="true" th:if="${#authorization.expression('hasRole(''管理者'')')}">
-        <div class="modal-dialog modal-lg"><div class="modal-content bg-card text-light border-secondary">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content bg-card text-light border-secondary">
             <div class="modal-header border-secondary"><h5 class="modal-title" th:text="#{organization.legalEntity.assignAll}">全ての組織に法人を割り当てる</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.cancel}"></button></div>
             <div class="modal-body">
                 <p class="small" th:text="#{organization.legalEntity.assign.lead}">全ての組織と原価部門に、同じ法人の番号を付けます。</p>

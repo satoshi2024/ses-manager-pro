@@ -165,6 +165,50 @@
     border-bottom: 1px solid #dde3ea;
 }
 
+/* タブ列の横スクロールの手掛かり（#922）。portal.js が .portal-tabs を
+ * このラッパーで包み、スクロールできる方向にだけ can-scroll-* を付ける。
+ * 収まっている幅・スクロールし切った方向では影・矢印を出さない。 */
+.portal-tabs-wrap {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+}
+.portal-tabs-wrap::before,
+.portal-tabs-wrap::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 28px;
+    display: flex;
+    align-items: center;
+    color: #33475c;
+    font-size: 1.1rem;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    z-index: 3;
+}
+.portal-tabs-wrap::before {
+    content: "‹";
+    left: 0;
+    justify-content: flex-start;
+    padding-left: 0.35rem;
+    background: linear-gradient(to right, rgba(26, 58, 92, 0.22), transparent);
+}
+.portal-tabs-wrap::after {
+    content: "›";
+    right: 0;
+    justify-content: flex-end;
+    padding-right: 0.35rem;
+    background: linear-gradient(to left, rgba(26, 58, 92, 0.22), transparent);
+}
+.portal-tabs-wrap.can-scroll-left::before,
+.portal-tabs-wrap.can-scroll-right::after {
+    opacity: 1;
+}
+
 /* #730: 長い英語タブ名を途中切れさせない。タブは内容幅を保ち、収まらない分は
  * .portal-tabs の横スクロールで読めるようにする。 */
 .portal-tab {
@@ -295,6 +339,22 @@ input[type="date"]::-webkit-datetime-edit-year-field,
 input[type="datetime-local"]::-webkit-datetime-edit-year-field,
 input[type="month"]::-webkit-datetime-edit-year-field {
     white-space: nowrap;
+}
+
+/* 月・日付・時刻入力の最小幅（#917）。css/common.css の同名規則の複製
+ * （ポータルは common.css を読まない）なので、変更時は両方を同期すること。
+ * 値が途中で切れない幅を確保する（月150px・日付130px・時刻101px）。 */
+input[type="month"] {
+    min-width: 150px;
+}
+input[type="date"] {
+    min-width: 130px;
+}
+input[type="time"] {
+    min-width: 101px;
+}
+input[type="datetime-local"] {
+    min-width: 190px;
 }
 
 @media (min-width: 768px) {

@@ -327,7 +327,7 @@
 
     <!-- ジョブ詳細モーダル -->
     <div class="modal fade" id="jobDetailModal" tabindex="-1">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold" th:text="#{accounting.modal.jobDetailTitle}">ジョブ詳細</h5>
@@ -350,9 +350,9 @@
                     </div>
                 </div>
                 <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{accounting.btn.close}">閉じる</button>
                     <button type="button" id="btnModalRetry" class="btn btn-warning btn-sm" style="display:none;" th:text="#{accounting.btn.retry}">再試行</button>
                     <button type="button" id="btnModalCancel" class="btn btn-danger btn-sm" style="display:none;" th:text="#{accounting.btn.cancelJob}">キャンセル</button>
-                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{accounting.btn.close}">閉じる</button>
                 </div>
             </div>
         </div>

@@ -208,6 +208,36 @@
         </div>
     </div>
 
+    <!-- 組織を作成モーダル（#921: 他モーダルと同じ見出し帯・×・入力枠、O2でキャンセル左・確定右） -->
+    <div class="modal fade" id="orgCreateModal" tabindex="-1" aria-labelledby="orgCreateModalTitle" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content bg-card">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="orgCreateModalTitle" th:text="#{portalAdmin.orgs.create}">組織を作成</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="orgCreateType" th:text="#{portalAdmin.orgs.type}">種別</label>
+                        <select class="form-select" id="orgCreateType">
+                            <option value="CUSTOMER" th:text="#{portalAdmin.orgs.typeCustomer}">顧客</option>
+                            <option value="BP" th:text="#{portalAdmin.orgs.typeBp}">BP</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label" for="orgCreateTarget" th:text="#{portalAdmin.orgs.targetPlaceholder}">顧客ID / BP会社ID</label>
+                        <input type="number" class="form-control" id="orgCreateTarget" min="1"
+                               th:placeholder="#{portalAdmin.orgs.targetPlaceholder}" placeholder="顧客ID / BP会社ID">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="orgCreateConfirmButton" th:text="#{common.btn.confirm}">確定する</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- 要員との紐付けモーダル（管理者のみ） -->
     <div class="modal fade" id="engineerLinkModal" tabindex="-1" aria-labelledby="engineerLinkModalTitle" aria-hidden="true">
         <div class="modal-dialog">
