@@ -939,11 +939,12 @@ Toast.error((err.responseJSON && err.responseJSON.message)
 
 return {
 init: init, save: save, saveBpCompliance: saveBpCompliance,
+startFinding: startFinding,
 generateDocument: generateDocument, previewDocument: previewDocument,
 confirmDelivery: confirmDelivery, downloadDelivery: downloadDelivery,
 openBpOrderModal: openBpOrderModal, addBpOrderUndecidedRow: addBpOrderUndecidedRow,
 issueBpOrder: issueBpOrder, downloadBpOrderPdf: downloadBpOrderPdf,
-ackFinding: ackFinding, startFinding: startFinding, resolveFinding: resolveFinding, exceptionFinding: exceptionFinding
+ackFinding: ackFinding, resolveFinding: resolveFinding, exceptionFinding: exceptionFinding
 };
 })();
 
