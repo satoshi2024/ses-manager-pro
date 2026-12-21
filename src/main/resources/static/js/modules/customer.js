@@ -196,6 +196,8 @@ function editCustomer(id) {
             $('#cust-accountTypeOverride').val(cust.accountTypeOverride || '');
             $('#cust-accountNumberOverride').val(cust.accountNumberOverride || '');
             $('#cust-accountHolderKanaOverride').val(cust.accountHolderKanaOverride || '');
+            $('#cust-basicContractName').val(cust.basicContractName || '');
+            $('#cust-basicContractDate').val(cust.basicContractDate || '');
             $('#customerModalTitleText').text(SES.i18n.t('customer.edit', '顧客編集'));
             $('#customerSaveButtonText').text(SES.i18n.t('common.update', '更新'));
             bootstrap.Modal.getOrCreateInstance(document.getElementById('customerModal')).show();
@@ -221,6 +223,8 @@ function editCustomer(id) {
         $('#cust-accountTypeOverride').val('');
         $('#cust-accountNumberOverride').val('');
         $('#cust-accountHolderKanaOverride').val('');
+        $('#cust-basicContractName').val('');
+        $('#cust-basicContractDate').val('');
         $('#customerModalTitleText').text(SES.i18n.t('customer.new', '顧客登録'));
         $('#customerSaveButtonText').text(SES.i18n.t('common.create', '新規作成'));
         bootstrap.Modal.getOrCreateInstance(document.getElementById('customerModal')).show();
@@ -248,7 +252,9 @@ function saveCustomer() {
         branchNameOverride: $('#cust-branchNameOverride').val() || null,
         accountTypeOverride: $('#cust-accountTypeOverride').val() || null,
         accountNumberOverride: $('#cust-accountNumberOverride').val() || null,
-        accountHolderKanaOverride: $('#cust-accountHolderKanaOverride').val() || null
+        accountHolderKanaOverride: $('#cust-accountHolderKanaOverride').val() || null,
+        basicContractName: $('#cust-basicContractName').val() || null,
+        basicContractDate: $('#cust-basicContractDate').val() || null
     };
 
     if (id) {

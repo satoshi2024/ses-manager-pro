@@ -334,6 +334,17 @@ function openSkillModal() {
     });
 }
 
+/** カテゴリ表示（表示専用）。想定外のマスタ値でも実値をそのまま出す。 */
+function showSkillCategory(categorySelect, category) {
+    if (!category) return;
+    let exists = false;
+    categorySelect.find('option').each(function() {
+        if ($(this).val() === category) exists = true;
+    });
+    if (!exists) categorySelect.append($('<option>').val(category).text(category));
+    categorySelect.val(category);
+}
+
 function addSkillRow(skill = null) {
     const tr = $('<tr>');
     
@@ -341,15 +352,19 @@ function addSkillRow(skill = null) {
     const select = $(`<select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark skill-id-select">`).html(skillOptionsHtml);
     if (skill && skill.skillId) select.val(skill.skillId);
 
-    // カテゴリ（スキルタグマスタの分類。変更するとマスタ側を更新する）
-    const categorySelect = $(`<select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark skill-category-select">`)
+    // カテゴリは共有マスタ（m_skill_tag）の分類で、全要員の技術サマリに効く。
+    // 要員単位のこの画面から書き換えると他要員にも波及し、更新権限の無いロール
+    // （営業等）ではスキル保存全体が止まるため、ここでは表示のみとする。
+    // 変更はスキルタグ管理側で行う（#830レビュー）。
+    const categorySelect = $(`<select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark skill-category-select" disabled>`)
         .html(SKILL_CATEGORIES.map(c => `<option value="${c}">${SES.escapeHtml(SES.i18n.t('skill.category.' + ({'言語':'language','FW':'framework','DB':'database','クラウド':'cloud','OS':'os','ツール':'tool','その他':'other'}[c] || 'other')) || c)}</option>`).join(''));
+    categorySelect.attr('title', SES.i18n.t('skill.title'));
     const initialCategory = (skill && skill.category)
         || (skill && skill.skillId && skillTagById[skill.skillId] ? skillTagById[skill.skillId].category : null);
-    if (initialCategory) categorySelect.val(initialCategory);
+    showSkillCategory(categorySelect, initialCategory);
     select.on('change', function() {
         const tag = skillTagById[$(this).val()];
-        if (tag && tag.category) categorySelect.val(tag.category);
+        if (tag && tag.category) showSkillCategory(categorySelect, tag.category);
     });
     
     // Proficiency Select
@@ -382,33 +397,10 @@ function addSkillRow(skill = null) {
 }
 
 function saveSkills() {
-    // カテゴリが変わったスキルタグは先にマスタを更新する（技術サマリの分類。#830）。
-    // 権限が無い場合はここで止め、スキル保存へ進まない。
-    const categoryUpdates = [];
-    $('#skill-edit-tbody tr').each(function() {
-        const skillId = $(this).find('.skill-id-select').val();
-        const category = $(this).find('.skill-category-select').val();
-        const tag = skillId ? skillTagById[skillId] : null;
-        if (tag && category && tag.category !== category) {
-            categoryUpdates.push($.ajax({
-                url: '/api/skill-tags/' + skillId,
-                method: 'PUT',
-                contentType: 'application/json',
-                data: JSON.stringify({ skillName: tag.skillName, category: category })
-            }).then(function() { tag.category = category; skillOptionsHtml = ''; }));
-        }
-    });
-    if (categoryUpdates.length > 0) {
-        $.when.apply($, categoryUpdates).done(function() { saveSkillsRows(); })
-            .fail(function(err) {
-                Toast.error((err && err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.saveFailed'));
-            });
-        return;
-    }
-    saveSkillsRows();
-}
+    // カテゴリは共有マスタの表示のみで、ここからは更新しない（addSkillRow参照）。
+    // マスタ更新を挟まないため、権限の無いロールでもスキル保存が止まらず、
+    // 一部だけマスタが変わってスキル未保存になる経路も無い。
 
-function saveSkillsRows() {
     const skills = [];
     $('#skill-edit-tbody tr').each(function() {
         const skillId = $(this).find('.skill-id-select').val();

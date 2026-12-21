@@ -32,8 +32,20 @@ class SkillSheet830UiContractTest {
         String js = read("src/main/resources/static/js/modules/engineer-detail.js");
         assertThat(js).contains("phases: $('.car-phase:checked')")
                 .contains("os: $('#car-os')").contains("framework: $('#car-framework')")
-                // スキルカテゴリの入力（マスタ更新）
-                .contains("skill-category-select").contains("/api/skill-tags/");
+                // スキルカテゴリの表示（共有マスタの分類。表示のみ）
+                .contains("skill-category-select");
+    }
+
+    @Test
+    void 要員詳細のカテゴリは表示のみで共有マスタを書き換えない() throws Exception {
+        String js = read("src/main/resources/static/js/modules/engineer-detail.js");
+        // カテゴリは disabled 表示専用で、理由（スキルタグ管理側で変更）を title に出す
+        assertThat(js).contains("skill-category-select\" disabled")
+                .contains("categorySelect.attr('title', SES.i18n.t('skill.title'))")
+                // 保存時にマスタ更新（PUT /api/skill-tags/{id}）を挟まない。
+                // 一覧取得の GET /api/skill-tags は残るが、個別更新の経路は無い。
+                .doesNotContain("/api/skill-tags/")
+                .doesNotContain("find('.skill-category-select')");
     }
 
     @Test

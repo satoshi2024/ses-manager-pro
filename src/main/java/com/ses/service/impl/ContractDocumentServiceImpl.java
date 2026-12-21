@@ -224,9 +224,12 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
                 : new ContractTemplatePdfRenderer.Party(issuer.legalName(),
                         joinLines(issuer.postalCode(), issuer.addressLine1(), issuer.addressLine2()),
                         issuer.representativeTitle(), issuer.representativeName());
+        // 顧客の contactPerson は連絡担当者であり代表者ではない。代表者氏名・署名欄へ
+        // 出すと担当者を代表者として表示してしまうため、顧客側の代表者は空にする
+        // （顧客マスタに代表者列が無い。署名欄は会社名＋記名押印欄のみになる）。
         ContractTemplatePdfRenderer.Party customerParty = customer == null ? null
                 : new ContractTemplatePdfRenderer.Party(customer.getCompanyName(), customer.getAddress(),
-                        null, customer.getContactPerson());
+                        null, null);
         ContractTemplatePdfRenderer.Party bpParty = bp == null ? null
                 : new ContractTemplatePdfRenderer.Party(bp.getLegalName(), bp.getAddress(),
                         null, bp.getRepresentative());
@@ -251,9 +254,8 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
                 : Integer.valueOf(1).equals(c.getAutoRenew())
                         ? com.ses.common.util.MessageUtils.getMessage("contractTemplate.value.autoRenewYes")
                         : com.ses.common.util.MessageUtils.getMessage("contractTemplate.value.autoRenewNo"));
-        // 更新単位・基本契約名/締結日は main の契約・顧客に列が無い（基本契約列は
-        // 並行PR #825 の V233 で顧客へ追加予定）。項目定義と未入力検出は先に用意し、
-        // 値解決は列の統合後にここへ足す。使うテンプレートは未入力として止まる。
+        // 更新単位は契約・顧客に列が無いため未入力のまま（使うテンプレートは
+        // 未入力検出で止まる。列が追加されたらここで解決する）。
         v.put("renewalUnit", null);
         v.put("jobDescription", c.getJobDescription());
         v.put("workLocation", c.getWorkLocation());
@@ -261,8 +263,11 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
                 : formatHours(c.getSettlementHoursMin()) + "〜" + formatHours(c.getSettlementHoursMax()));
         v.put("settlementHoursMin", formatHours(c.getSettlementHoursMin()));
         v.put("settlementHoursMax", formatHours(c.getSettlementHoursMax()));
-        // 精算単位の専用列は契約に無く、端数処理ルール欄の記載を精算単位として使う。
-        v.put("settlementUnit", c.getFractionRule());
+        // 精算単位は専用列 settlement_unit_minutes（#845）から「15分」形式で出す。
+        // 列が無い既存契約は従来どおり端数処理ルール欄の記載へ fallback する。
+        v.put("settlementUnit", c.getSettlementUnitMinutes() != null
+                ? c.getSettlementUnitMinutes() + "分"
+                : c.getFractionRule());
         java.math.BigDecimal unitPrice = customerAudience ? c.getSellingPrice() : c.getCostPrice();
         v.put("overUnitPrice", formatMoney(divideFloor(unitPrice, c.getSettlementHoursMax())));
         v.put("deductionUnitPrice", formatMoney(divideFloor(unitPrice, c.getSettlementHoursMin())));
@@ -279,8 +284,9 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
         v.put("engineerInitialName", engineer == null ? null : engineerInitialName(engineer));
         v.put("engineerFullName", engineer == null ? null : engineer.getFullName());
         v.put("issueDate", formatDate(java.time.LocalDate.now()));
-        v.put("basicContractName", null);
-        v.put("basicContractDate", null);
+        // 基本契約名・締結日は顧客マスタの列（#851）から解決する。
+        v.put("basicContractName", customer == null ? null : customer.getBasicContractName());
+        v.put("basicContractDate", customer == null ? null : formatDate(customer.getBasicContractDate()));
         return new ResolvedTemplateValues(v, partyA, partyB);
     }
 

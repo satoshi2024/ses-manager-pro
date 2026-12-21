@@ -410,6 +410,7 @@ function openEditContract(id) {
         window.contractCanViewCost = c.canViewCost === true;
         $('#cont-settlementHoursMin').val(c.settlementHoursMin != null ? c.settlementHoursMin : '');
         $('#cont-settlementHoursMax').val(c.settlementHoursMax != null ? c.settlementHoursMax : '');
+        $('#cont-settlementUnitMinutes').val(c.settlementUnitMinutes != null ? c.settlementUnitMinutes : '');
         $('#cont-fractionRule').val(c.fractionRule || '');
         $('#cont-autoRenew').val(c.autoRenew != null ? String(c.autoRenew) : '0');
         $('#cont-commissionBaseType').val(c.commissionBaseType || '');
@@ -454,6 +455,7 @@ function buildContractPayload() {
         costPrice: val('#cont-costPrice') ? parseInt(val('#cont-costPrice')) : null,
         settlementHoursMin: val('#cont-settlementHoursMin') ? parseFloat(val('#cont-settlementHoursMin')) : null,
         settlementHoursMax: val('#cont-settlementHoursMax') ? parseFloat(val('#cont-settlementHoursMax')) : null,
+        settlementUnitMinutes: val('#cont-settlementUnitMinutes') ? parseInt(val('#cont-settlementUnitMinutes')) : null,
         fractionRule: val('#cont-fractionRule'),
         directCommandFlag: $('#cont-directCommandFlag').is(':checked'),
         acceptanceRequired: $('#cont-acceptanceRequired').is(':checked'),

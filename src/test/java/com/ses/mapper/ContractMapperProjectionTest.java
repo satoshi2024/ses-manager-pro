@@ -1,6 +1,7 @@
 package com.ses.mapper;
 
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -56,5 +57,14 @@ class ContractMapperProjectionTest {
         assertTrue(sql.contains("mc.company_name"));
         assertTrue(sql.contains("e.full_name"));
         assertTrue(sql.contains("e.tenant_id = #{tenantId}"));
+    }
+
+    @Test
+    void 通常更新SQLは精算単位を含む() throws NoSuchMethodException {
+        Update update = ContractMapper.class
+                .getMethod("updateByIdForTenant", com.ses.entity.Contract.class, String.class, Integer.class)
+                .getAnnotation(Update.class);
+        String sql = String.join("\n", update.value());
+        assertTrue(sql.contains("settlement_unit_minutes = #{contract.settlementUnitMinutes}"));
     }
 }

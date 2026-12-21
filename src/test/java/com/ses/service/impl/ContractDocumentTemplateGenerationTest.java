@@ -46,6 +46,7 @@ class ContractDocumentTemplateGenerationTest {
     private ContractTemplateMapper templateMapper;
     private ContractMapper contractMapper;
     private ContractDocumentServiceImpl service;
+    private Customer customer;
 
     @TempDir
     Path tempDir;
@@ -73,10 +74,13 @@ class ContractDocumentTemplateGenerationTest {
                 .thenAnswer(invocation -> contractMapper.selectById(invocation.getArgument(0)));
 
         CustomerMapper customerMapper = mock(CustomerMapper.class);
-        Customer customer = new Customer();
+        customer = new Customer();
         customer.setId(5L);
         customer.setCompanyName("株式会社顧客");
         customer.setAddress("東京都港区1-1");
+        customer.setContactPerson("顧客担当者");
+        customer.setBasicContractName("業務委託基本契約");
+        customer.setBasicContractDate(LocalDate.of(2025, 4, 1));
         when(customerMapper.selectByIdForTenant(5L, "tenant-a")).thenReturn(customer);
         service.setCustomerMapper(customerMapper);
 
@@ -190,5 +194,68 @@ class ContractDocumentTemplateGenerationTest {
                 .contains("800,000円").contains("Y.T").contains("東京都港区（顧客先）")
                 .contains("C-202612-0001").contains("1 / 1")
                 .doesNotContain("600,000").doesNotContain("山田太郎");
+    }
+
+    @Test
+    void 基本契約名と締結日と精算単位は列から入り連絡担当者は代表者として出ない() throws Exception {
+        Contract contract = contract();
+        contract.setSettlementUnitMinutes(15);
+        contract.setFractionRule("端数処理ルール文");
+        when(contractMapper.selectById(1L)).thenReturn(contract);
+        template("CUSTOMER", "<h1>個別契約書</h1>"
+                + "<p>{{partyAName}}と{{partyBName}}は、{{basicContractName}}"
+                + "（{{basicContractDate}}締結）に基づき契約する。精算単位は{{settlementUnit}}とする。</p>");
+
+        ContractDocument doc = service.create(1L, 100L, "顧客太郎", "taro@example.com");
+        PdfReader reader = new PdfReader(Files.readAllBytes(Path.of(doc.getPdfPath())));
+        String text;
+        try {
+            text = new PdfTextExtractor(reader).getTextFromPage(1);
+        } finally {
+            reader.close();
+        }
+        assertThat(text).contains("業務委託基本契約").contains("2025年4月1日")
+                .contains("15分")
+                .doesNotContain("端数処理ルール文")
+                // 連絡担当者を甲代表者・署名欄に出さない
+                .doesNotContain("顧客担当者");
+    }
+
+    @Test
+    void 甲代表者氏名は連絡担当者で埋めず未入力として止まる() {
+        when(contractMapper.selectById(1L)).thenReturn(contract());
+        template("CUSTOMER", "<p>甲代表者 {{partyARepresentativeName}}</p>");
+
+        assertThatThrownBy(() -> service.create(1L, 100L, "顧客太郎", "taro@example.com"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    BusinessException be = (BusinessException) e;
+                    assertThat(be.getMessageKey()).isEqualTo("error.contractTemplate.missingFields");
+                    assertThat(be.getArgs()).containsExactly("partyARepresentativeName");
+                });
+    }
+
+    @Test
+    void 精算単位列が無い既存契約は端数処理ルールへfallbackする() throws Exception {
+        Contract contract = contract();
+        contract.setSettlementUnitMinutes(null);
+        contract.setFractionRule("15分単位で四捨五入");
+        when(contractMapper.selectById(1L)).thenReturn(contract);
+        template("CUSTOMER", "<p>精算単位は{{settlementUnit}}とする。</p>");
+
+        ContractDocument doc = service.create(1L, 100L, "顧客太郎", "taro@example.com");
+        assertThat(doc.getRenderedHtml()).contains("15分単位で四捨五入");
+    }
+
+    @Test
+    void 無効化されたテンプレートでは生成できない() {
+        when(contractMapper.selectById(1L)).thenReturn(contract());
+        ContractTemplate inactive = template("CUSTOMER", "<p>本文</p>");
+        inactive.setActiveFlag(0);
+
+        assertThatThrownBy(() -> service.create(1L, 100L, "顧客太郎", "taro@example.com"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getMessageKey())
+                        .isEqualTo("error.contract.document.templateNotFound"));
     }
 }

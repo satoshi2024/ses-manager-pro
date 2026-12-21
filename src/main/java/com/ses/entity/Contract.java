@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import com.ses.common.base.BaseEntity;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Data;
@@ -118,6 +120,15 @@ public class Contract extends BaseEntity {
     private BigDecimal settlementHoursMax;
 
     /**
+     * 精算単位（分。#828）。合計実績時間をこの単位へ四捨五入して精算対象とする。
+     * NULL=丸めなし。updateStrategy=ALWAYS: 編集でクリア（丸めなしに戻す）できるようにする。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    @Positive(message = "error.contract.settlementUnitInvalid")
+    @Max(value = 1440, message = "error.contract.settlementUnitInvalid")
+    private Integer settlementUnitMinutes;
+
+    /**
      * 端数処理ルール（自由記述メモ。精算計算には適用されない）
      * updateStrategy=ALWAYS: 編集でメモをクリア(NULL更新)できるようにする。
      */
@@ -170,6 +181,9 @@ public class Contract extends BaseEntity {
 
     /** 生成元注文明細ID（注文受注からのドラフトのみ設定。UNIQUEで1明細→1契約） */
     private Long orderLineId;
+
+    /** 生成元見積明細ID（見積受注からのドラフトのみ設定。UNIQUEで1明細→1契約 / #825） */
+    private Long quotationLineId;
 
     /**
      * 検収要否（true=要, false=不要）。NOT NULL DEFAULT TRUE。

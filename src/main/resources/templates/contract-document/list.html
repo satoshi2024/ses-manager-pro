@@ -6,6 +6,7 @@
   <!-- ロールフラグ（JSの操作ボタン制御用。API認可が正でありUIは表示制御のみ） -->
   <div id="roleFlags" th:attr="data-can-send=${#authorization.expression('hasAnyRole(''管理者'',''営業'',''マネージャー'')')},
        data-can-sync=${#authorization.expression('hasAnyRole(''管理者'',''営業'',''マネージャー'')')},
+       data-can-manage-templates=${#authorization.expression('hasRole(''管理者'')')},
        data-cloudsign-enabled=${cloudSignEnabled}"
        style="display:none"></div>
 
@@ -150,7 +151,7 @@
                   <div class="table-responsive">
                       <table class="table table-sm table-theme table-striped">
                           <thead>
-                              <tr><th class="text-muted small">ID</th><th class="text-muted small" th:text="#{contractDocument.name}">名前</th><th class="text-muted small" th:text="#{contractDocument.type}">タイプ</th><th class="text-muted small" th:text="#{contractTemplate.audience}">テンプレート種別</th><th class="text-muted small">Ver</th></tr>
+                              <tr><th class="text-muted small">ID</th><th class="text-muted small" th:text="#{contractDocument.name}">名前</th><th class="text-muted small" th:text="#{contractDocument.type}">タイプ</th><th class="text-muted small" th:text="#{contractTemplate.audience}">テンプレート種別</th><th class="text-muted small">Ver</th><th class="text-muted small" th:text="#{common.status}">ステータス</th><th class="text-muted small"></th></tr>
                           </thead>
                           <tbody id="template-table-body"></tbody>
                       </table>

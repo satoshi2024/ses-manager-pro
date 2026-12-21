@@ -1,5 +1,7 @@
 -- #829 契約書テンプレート: audience / paper_size / allowed_fields_json の追加とひな形3件の初期投入。
 -- ひな形の条文は社内で法務確認した文面に差し替える前提（テンプレート名に明記）。
+-- 法務未確認の文面が選択肢に出ないよう active_flag=0（無効）で投入し、
+-- 法務確認後に管理者がテンプレート管理画面から有効化する。
 -- 既存行は audience=NULL（顧客向け扱い）・paper_size=NULL（A4扱い）のまま残す。
 ALTER TABLE m_contract_template
     ADD COLUMN audience VARCHAR(20) NULL COMMENT 'CUSTOMER:顧客向け / BP:BP向け（NULLは顧客向け扱い）',
@@ -32,7 +34,7 @@ VALUES ('個別契約書（準委任・顧客向け）（ひな形・要法務�
 <p>甲または乙は、相手方が本契約に違反し、相当期間を定めた催告後も是正されない場合、本契約を解除できる。</p>
 <h2>第8条（協議）</h2>
 <p>本契約に定めのない事項または解釈に疑義が生じた事項は、甲乙誠意をもって協議し解決する。</p>
-<p>本契約の成立を証するため、本書を作成し、甲乙記名押印または電子署名のうえ各自保管する。</p>', 1, 1, 'CUSTOMER', 'A4', '["contractNo","contractType","contractDate","workPeriod","autoRenew","jobDescription","workLocation","settlementRange","overUnitPrice","deductionUnitPrice","paymentDueDate","paymentMethod","inspectionDueDate","sellingPrice","partyAName","partyBName","engineerInitialName"]');
+<p>本契約の成立を証するため、本書を作成し、甲乙記名押印または電子署名のうえ各自保管する。</p>', 1, 0, 'CUSTOMER', 'A4', '["contractNo","contractType","contractDate","workPeriod","autoRenew","jobDescription","workLocation","settlementRange","overUnitPrice","deductionUnitPrice","paymentDueDate","paymentMethod","inspectionDueDate","sellingPrice","partyAName","partyBName","engineerInitialName"]');
 
 INSERT INTO m_contract_template (name, contract_type, html_content, version, active_flag, audience, paper_size, allowed_fields_json)
 VALUES ('個別契約書（準委任・BP向け）（ひな形・要法務確認）', '準委任', '<h1>個別契約書（準委任）</h1>
@@ -66,7 +68,7 @@ VALUES ('個別契約書（準委任・BP向け）（ひな形・要法務確認
 <p>甲または乙は、相手方が本契約に違反し、相当期間を定めた催告後も是正されない場合、本契約を解除できる。継続的業務委託の中途解除に際しては、法令の定めに従い事前予告等を行う。</p>
 <h2>第7条（協議）</h2>
 <p>本契約に定めのない事項または解釈に疑義が生じた事項は、甲乙誠意をもって協議し解決する。</p>
-<p>本契約の成立を証するため、本書を作成し、甲乙記名押印または電子署名のうえ各自保管する。</p>', 1, 1, 'BP', 'A4', '["contractNo","contractDate","workPeriod","autoRenew","jobDescription","workLocation","settlementRange","overUnitPrice","deductionUnitPrice","paymentDueDate","paymentMethod","inspectionDueDate","costPrice","partyAName","partyBName","engineerFullName"]');
+<p>本契約の成立を証するため、本書を作成し、甲乙記名押印または電子署名のうえ各自保管する。</p>', 1, 0, 'BP', 'A4', '["contractNo","contractDate","workPeriod","autoRenew","jobDescription","workLocation","settlementRange","overUnitPrice","deductionUnitPrice","paymentDueDate","paymentMethod","inspectionDueDate","costPrice","partyAName","partyBName","engineerFullName"]');
 
 INSERT INTO m_contract_template (name, contract_type, html_content, version, active_flag, audience, paper_size, allowed_fields_json)
 VALUES ('業務委託基本契約書（準委任）（ひな形・要法務確認）', '基本契約', '<h1>業務委託基本契約書（準委任）</h1>
@@ -86,4 +88,4 @@ VALUES ('業務委託基本契約書（準委任）（ひな形・要法務確�
 <p>本契約の有効期間および解除条件は、法務確認のうえ本条に定める。</p>
 <h2>第7条（協議）</h2>
 <p>本契約に定めのない事項または解釈に疑義が生じた事項は、甲乙誠意をもって協議し解決する。</p>
-<p>本契約の成立を証するため、本書を作成し、甲乙記名押印または電子署名のうえ各自保管する。</p>', 1, 1, 'CUSTOMER', 'A4', '["contractDate","partyAName","partyBName"]');
+<p>本契約の成立を証するため、本書を作成し、甲乙記名押印または電子署名のうえ各自保管する。</p>', 1, 0, 'CUSTOMER', 'A4', '["contractDate","partyAName","partyBName"]');

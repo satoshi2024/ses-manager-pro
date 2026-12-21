@@ -75,6 +75,47 @@ class ContractTemplatePdfRendererTest {
     }
 
     @Test
+    void 数値文字参照はBMP外の文字もサロゲートペアで戻す() {
+        // 絵文字 U+1F600・異体字 U+20BB7（𠮷）・異体字セレクタ U+E0100 は (char) 切り捨てで壊れない
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("&#128512;"))
+                .isEqualTo("\uD83D\uDE00");
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("&#134071;野家"))
+                .isEqualTo("\uD842\uDFB7野家");
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("葛&#917760;"))
+                .isEqualTo("葛\uDB40\uDD00");
+    }
+
+    @Test
+    void 数値文字参照は16進も戻す() {
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("&#x1F600;"))
+                .isEqualTo("\uD83D\uDE00");
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("&#x20BB7;野家"))
+                .isEqualTo("\uD842\uDFB7野家");
+        // 大文字の X・BMP内の文字も同じ
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("&#X3042;&#x30A2;"))
+                .isEqualTo("あア");
+    }
+
+    @Test
+    void 範囲外の数値文字参照は落として周りを残し参照の形でないものはそのまま残す() {
+        // 既存仕様: 0・U+10FFFF超・桁あふれは落とす（描画を止めない）
+        assertThat(ContractTemplatePdfRenderer.decodeEntities(
+                "a&#0;b&#1114112;c&#x110000;d&#99999999999999999999;e&#xFFFFFFFFFFFFFFFF;f"))
+                .isEqualTo("abcdef");
+        // 参照の形をしていないものは素通しする
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("&#xZZ; &#; &#x; &unknown;"))
+                .isEqualTo("&#xZZ; &#; &#x; &unknown;");
+    }
+
+    @Test
+    void 基本の名前付き参照を戻し二重にはデコードしない() {
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("&lt;a&gt;&nbsp;&quot;b&quot;&#39;c&apos;&amp;d"))
+                .isEqualTo("<a> \"b\"'c'&d");
+        assertThat(ContractTemplatePdfRenderer.decodeEntities("&amp;#128512;"))
+                .isEqualTo("&#128512;");
+    }
+
+    @Test
     void 下書き署名欄には記名押印欄が出る() throws Exception {
         ContractTemplatePdfRenderer.Signature signature = new ContractTemplatePdfRenderer.Signature(
                 new ContractTemplatePdfRenderer.Party("株式会社顧客", null, null, null),

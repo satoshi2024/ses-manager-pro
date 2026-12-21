@@ -61,6 +61,22 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     @Autowired
     private com.ses.mapper.ContractMapper contractMapper;
 
+    /** 見積明細（#825）。テストslice等で無い場合は明細を永続化しない。 */
+    @Autowired(required = false)
+    private com.ses.mapper.QuotationLineMapper quotationLineMapper;
+
+    /** 宛名担当者（#825）。テストslice等で無い場合は存在・顧客一致の検証を省略する。 */
+    @Autowired(required = false)
+    private com.ses.mapper.CustomerContactMapper customerContactMapper;
+
+    /** 担当営業の在職・ロール判定（契約と同じ基準）。テストslice等で無い場合は省略する。 */
+    @Autowired(required = false)
+    private com.ses.service.EngineerSalesService engineerSalesService;
+
+    /** 自社担当者（#825）。テストslice等で無い場合は存在検証を省略する。 */
+    @Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
+
     @Autowired
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
             portalNotificationServiceProvider;
@@ -96,6 +112,45 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
                 throw BusinessException.of("error.quotation.projectCustomerMismatch");
             }
         }
+        // ===== #825 取引条件・宛名・担当の検証 =====
+        if (q.getContactId() != null && customerContactMapper != null) {
+            com.ses.entity.CustomerContact contact = customerContactMapper.selectById(q.getContactId());
+            if (contact == null) {
+                throw BusinessException.of("error.quotation.contactNotFound");
+            }
+            if (!q.getCustomerId().equals(contact.getCustomerId())) {
+                throw BusinessException.of("error.quotation.contactCustomerMismatch");
+            }
+        }
+        if (q.getSalesUserId() != null && sysUserMapper != null
+                && sysUserMapper.selectById(q.getSalesUserId()) == null) {
+            throw BusinessException.of("error.quotation.salesUserNotFound");
+        }
+        if (q.getWorkPeriodFrom() != null && q.getWorkPeriodTo() != null
+                && q.getWorkPeriodFrom().isAfter(q.getWorkPeriodTo())) {
+            throw BusinessException.of("error.quotation.workPeriodInvalid");
+        }
+        if (q.getSettlementUnitMinutes() != null
+                && (q.getSettlementUnitMinutes() < 1 || q.getSettlementUnitMinutes() > 1440)) {
+            throw BusinessException.of("error.quotation.settlementUnitMinutesInvalid");
+        }
+        // 精算方式は上下割のみ（#825 判断確定）。未設定は上下割で保存する。
+        if (q.getSettlementMethod() == null || q.getSettlementMethod().isBlank()) {
+            q.setSettlementMethod("上下割");
+        } else if (!"上下割".equals(q.getSettlementMethod().trim())) {
+            throw BusinessException.of("error.quotation.settlementMethodInvalid");
+        } else {
+            q.setSettlementMethod("上下割");
+        }
+        q.setShowAgeGender(Integer.valueOf(1).equals(q.getShowAgeGender()) ? 1 : 0);
+        q.setShowPeriodTotal(Integer.valueOf(1).equals(q.getShowPeriodTotal()) ? 1 : 0);
+        q.setContractType(trimToNull(q.getContractType()));
+        q.setRenewalNote(trimToNull(q.getRenewalNote()));
+        q.setWorkLocation(trimToNull(q.getWorkLocation()));
+        q.setRemoteNote(trimToNull(q.getRemoteNote()));
+        q.setPaymentTerms(trimToNull(q.getPaymentTerms()));
+        // 明細を正規化し、親項目を先頭行の写しにする（明細未送信は親から1行）。
+        normalizeLines(q);
         if (q.getUnitPrice() == null || q.getUnitPrice().signum() < 0) {
             throw BusinessException.of("error.quotation.unitPriceInvalid");
         }
@@ -105,24 +160,150 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         }
     }
 
+    private void assertSalesUserActive(Long salesUserId) {
+        if (salesUserId != null && engineerSalesService != null
+                && !engineerSalesService.isActiveSalesUser(salesUserId)) {
+            throw BusinessException.of("error.quotation.salesUserNotFound");
+        }
+    }
+
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    /**
+     * 明細の検証と正規化（#825）。
+     * lines 送信時は明細が正（1件以上・単価0以上・精算下限<=上限・要員存在）で、
+     * 親の engineerId/unitPrice/settlementHoursMin/Max は先頭行の写しにする。
+     * lines 未送信（null）の旧クライアントは親項目から1行を再生成する。
+     * 超過・控除単価は SettlementCalculator の上下割で自動算出して保存する。
+     */
+    private void normalizeLines(Quotation q) {
+        java.util.List<com.ses.entity.QuotationLine> lines = q.getLines();
+        if (lines == null) {
+            com.ses.entity.QuotationLine line = new com.ses.entity.QuotationLine();
+            line.setEngineerId(q.getEngineerId());
+            line.setWorkDescription(q.getTitle());
+            line.setUnitPrice(q.getUnitPrice());
+            line.setSettlementMin(q.getSettlementHoursMin());
+            line.setSettlementMax(q.getSettlementHoursMax());
+            lines = new java.util.ArrayList<>(java.util.List.of(line));
+            q.setLines(lines);
+        }
+        if (lines.isEmpty()) {
+            throw BusinessException.of("error.quotation.lineRequired");
+        }
+        int lineNo = 1;
+        for (com.ses.entity.QuotationLine line : lines) {
+            if (line == null || line.getUnitPrice() == null || line.getUnitPrice().signum() < 0) {
+                throw BusinessException.of("error.quotation.lineUnitPriceInvalid");
+            }
+            if ((line.getSettlementMin() != null && line.getSettlementMin().signum() < 0)
+                    || (line.getSettlementMax() != null && line.getSettlementMax().signum() < 0)
+                    || (line.getSettlementMin() != null && line.getSettlementMax() != null
+                        && line.getSettlementMin().compareTo(line.getSettlementMax()) > 0)) {
+                throw BusinessException.of("error.quotation.settlementRangeInvalid");
+            }
+            if (line.getEngineerId() != null && engineerMapper != null
+                    && engineerMapper.selectById(line.getEngineerId()) == null) {
+                throw BusinessException.of(404, "error.engineer.notFound");
+            }
+            line.setId(null);
+            line.setQuotationId(q.getId());
+            line.setLineNo(lineNo++);
+            line.setWorkDescription(trimToNull(line.getWorkDescription()));
+            line.setSkillSummary(trimToNull(line.getSkillSummary()));
+            line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
+                    line.getUnitPrice(), line.getSettlementMax()));
+            line.setUnderUnitPrice(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
+                    line.getUnitPrice(), line.getSettlementMin()));
+        }
+        com.ses.entity.QuotationLine first = lines.get(0);
+        q.setEngineerId(first.getEngineerId());
+        q.setUnitPrice(first.getUnitPrice());
+        q.setSettlementHoursMin(first.getSettlementMin());
+        q.setSettlementHoursMax(first.getSettlementMax());
+    }
+
+    /** 明細を物理削除→再作成で差し替える（注文明細と同じ方式 / #825）。 */
+    private void replaceLines(Quotation q) {
+        if (quotationLineMapper == null || q.getId() == null || q.getLines() == null) {
+            return;
+        }
+        quotationLineMapper.deletePhysicalByQuotationId(q.getId());
+        for (com.ses.entity.QuotationLine line : q.getLines()) {
+            line.setId(null);
+            line.setQuotationId(q.getId());
+            quotationLineMapper.insert(line);
+        }
+    }
+
+    @Override
+    public java.util.List<com.ses.entity.QuotationLine> listLines(Long quotationId) {
+        if (quotationLineMapper == null || quotationId == null) {
+            return java.util.List.of();
+        }
+        java.util.List<com.ses.entity.QuotationLine> lines =
+                quotationLineMapper.selectByQuotationId(quotationId);
+        return lines == null ? java.util.List.of() : lines;
+    }
+
+    @Override
+    public java.util.Map<Long, java.math.BigDecimal> monthlyTotals(
+            java.util.Collection<Long> quotationIds) {
+        if (quotationLineMapper == null || quotationIds == null || quotationIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<Long, java.math.BigDecimal> totals = new java.util.HashMap<>();
+        java.util.List<java.util.Map<String, Object>> rows =
+                quotationLineMapper.selectTotalsByQuotationIds(quotationIds);
+        if (rows != null) {
+            for (java.util.Map<String, Object> row : rows) {
+                // H2はaliasを大文字化するためキー名は大小を問わず読む。
+                Object id = null;
+                Object total = null;
+                for (java.util.Map.Entry<String, Object> entry : row.entrySet()) {
+                    if ("quotationId".equalsIgnoreCase(entry.getKey())) {
+                        id = entry.getValue();
+                    } else if ("total".equalsIgnoreCase(entry.getKey())) {
+                        total = entry.getValue();
+                    }
+                }
+                if (id instanceof Number number && total instanceof Number amount) {
+                    totals.put(number.longValue(),
+                            new java.math.BigDecimal(amount.toString()));
+                }
+            }
+        }
+        return totals;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void saveWithBusinessRules(Quotation q) {
+        assertSalesUserActive(q.getSalesUserId());
         validate(q);
         // 全登録経路を下書き開始に固定する（内部経路からの受注等の状態注入を防ぐ / R3R-26）。
         q.setStatus("下書き");
+        // 発行日・宛名snapshotは提出済遷移／PDF生成で固定する項目。作成時の注入は受け付けない（#825）。
+        q.setIssuedDate(null);
+        q.setCustomerContactSnapshotJson(null);
         LocalDate baseDate = LocalDate.now();
         final int maxAttempts = 3;
-        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+        boolean inserted = false;
+        for (int attempt = 0; attempt < maxAttempts && !inserted; attempt++) {
             q.setQuotationNo(generateQuotationNo(baseDate));
             try {
                 baseMapper.insert(q);
-                return;
+                inserted = true;
             } catch (DuplicateKeyException e) {
                 // 同時採番の衝突。次のループで最新の最大値から再採番する。
             }
         }
-        throw BusinessException.of("error.quotation.numberGenerateFailed");
+        if (!inserted) {
+            throw BusinessException.of("error.quotation.numberGenerateFailed");
+        }
+        replaceLines(q);
     }
 
     /**
@@ -158,15 +339,51 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         if (q.getSettlementHoursMax() == null && !present.contains("settlementHoursMax")) q.setSettlementHoursMax(current.getSettlementHoursMax());
         if (q.getValidUntil() == null && !present.contains("validUntil")) q.setValidUntil(current.getValidUntil());
         if (q.getRemarks() == null && !present.contains("remarks")) q.setRemarks(current.getRemarks());
+        // #825 任意項目も未送信は既存値を保持する（明示 null だけ NULL 保存）。
+        if (q.getContactId() == null && !present.contains("contactId")) q.setContactId(current.getContactId());
+        if (q.getContractType() == null && !present.contains("contractType")) q.setContractType(current.getContractType());
+        if (q.getWorkPeriodFrom() == null && !present.contains("workPeriodFrom")) q.setWorkPeriodFrom(current.getWorkPeriodFrom());
+        if (q.getWorkPeriodTo() == null && !present.contains("workPeriodTo")) q.setWorkPeriodTo(current.getWorkPeriodTo());
+        if (q.getRenewalNote() == null && !present.contains("renewalNote")) q.setRenewalNote(current.getRenewalNote());
+        if (q.getWorkLocation() == null && !present.contains("workLocation")) q.setWorkLocation(current.getWorkLocation());
+        if (q.getRemoteNote() == null && !present.contains("remoteNote")) q.setRemoteNote(current.getRemoteNote());
+        if (q.getPaymentTerms() == null && !present.contains("paymentTerms")) q.setPaymentTerms(current.getPaymentTerms());
+        if (q.getSettlementUnitMinutes() == null && !present.contains("settlementUnitMinutes")) q.setSettlementUnitMinutes(current.getSettlementUnitMinutes());
+        if (q.getSalesUserId() == null && !present.contains("salesUserId")) q.setSalesUserId(current.getSalesUserId());
+        // 明細未送信の更新では既存明細を保持する（親項目から1行へ潰さない）。
+        // 親の要員・単価・精算幅が送られていれば先頭行だけ同期する。
+        if (q.getLines() == null) {
+            java.util.List<com.ses.entity.QuotationLine> existing = listLines(q.getId());
+            if (!existing.isEmpty()) {
+                com.ses.entity.QuotationLine first = existing.get(0);
+                if (q.getEngineerId() != null) first.setEngineerId(q.getEngineerId());
+                if (q.getUnitPrice() != null) first.setUnitPrice(q.getUnitPrice());
+                if (present.contains("settlementHoursMin")) first.setSettlementMin(q.getSettlementHoursMin());
+                if (present.contains("settlementHoursMax")) first.setSettlementMax(q.getSettlementHoursMax());
+                q.setLines(existing);
+            }
+        }
+        if (!java.util.Objects.equals(current.getSalesUserId(), q.getSalesUserId())) {
+            assertSalesUserActive(q.getSalesUserId());
+        }
+        // 精算方式・印字フラグは未送信（null）なら既存値を保持する。
+        if (q.getSettlementMethod() == null) q.setSettlementMethod(current.getSettlementMethod());
+        if (q.getShowAgeGender() == null) q.setShowAgeGender(current.getShowAgeGender());
+        if (q.getShowPeriodTotal() == null) q.setShowPeriodTotal(current.getShowPeriodTotal());
         validate(q);
         // 採番・ステータスは更新経路では変更しない。
         q.setQuotationNo(null);
         q.setStatus(null);
+        // 発行日・宛名snapshotは固定後に編集しない（#825）。既存値をそのまま書き戻す。
+        q.setIssuedDate(current.getIssuedDate());
+        q.setCustomerContactSnapshotJson(current.getCustomerContactSnapshotJson());
         // 行ロックで読んだversionを渡し、楽観ロックでversionを進める（#325）。
         // version未設定のまま更新すると承認engineの対象version再検証が
         // 編集を検知できず、申請時snapshotと食い違う値のまま承認が通ってしまう。
         q.setVersion(current.getVersion());
         this.updateById(q);
+        // 明細は物理削除→再作成で差し替える（#825。未送信時は親項目から再生成した1行）。
+        replaceLines(q);
     }
 
     @Override
@@ -192,15 +409,42 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
                 q.setIssuerSnapshotJson(issuerProfileService.toJson(issuer));
             }
         }
+        if ("提出済".equals(newStatus)) {
+            // 発行日は提出時点で固定する（未設定なら当日。以後不変 / #825）。
+            if (q.getIssuedDate() == null) {
+                q.setIssuedDate(LocalDate.now());
+            }
+            // 宛名snapshotを凍結する（contact優先、無ければ会社名+御中 / #825）。
+            if (q.getCustomerContactSnapshotJson() == null && q.getCustomerId() != null) {
+                Customer customer = customerMapper.selectById(q.getCustomerId());
+                if (customer != null) {
+                    q.setCustomerContactSnapshotJson(toJson(resolveAddressee(q, customer)));
+                }
+            }
+        }
         if ("受注".equals(newStatus)) {
-            if (q.getEngineerId() == null) {
-                throw BusinessException.of(409, "error.quotation.engineerRequired");
+            // 要員必須は明細行単位（#825）。明細が無い旧データは親の要員で判定する。
+            java.util.List<com.ses.entity.QuotationLine> lines = listLines(q.getId());
+            if (lines.isEmpty()) {
+                if (q.getEngineerId() == null) {
+                    throw BusinessException.of(409, "error.quotation.engineerRequired");
+                }
+                if (engineerMapper != null && engineerMapper.selectById(q.getEngineerId()) == null) {
+                    throw BusinessException.of(404, "error.engineer.notFound");
+                }
+            } else {
+                for (com.ses.entity.QuotationLine line : lines) {
+                    if (line.getEngineerId() == null) {
+                        throw BusinessException.of(409, "error.quotation.engineerRequired");
+                    }
+                    if (engineerMapper != null
+                            && engineerMapper.selectById(line.getEngineerId()) == null) {
+                        throw BusinessException.of(404, "error.engineer.notFound");
+                    }
+                }
             }
             if (q.getProjectId() == null) {
                 throw BusinessException.of(409, "error.quotation.projectRequired");
-            }
-            if (engineerMapper.selectById(q.getEngineerId()) == null) {
-                throw BusinessException.of(404, "error.engineer.notFound");
             }
             if (projectMapper.selectById(q.getProjectId()) == null) {
                 throw BusinessException.of(404, "error.project.notFound");
@@ -222,6 +466,29 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
                     log.warn("portal通知失敗: type=DOCUMENT_PUBLISHED_QUOTATION id={} error={}", id, e.getMessage());
                 }
             }
+        }
+    }
+
+    /** 宛名snapshotの組み立て（#825。contact優先、無ければ会社名のみ＝御中）。 */
+    private com.ses.dto.form.AddresseeSnapshot resolveAddressee(Quotation q, Customer customer) {
+        if (q.getContactId() != null && customerContactMapper != null) {
+            com.ses.entity.CustomerContact contact = customerContactMapper.selectById(q.getContactId());
+            if (contact != null && q.getCustomerId() != null
+                    && q.getCustomerId().equals(contact.getCustomerId())
+                    && contact.getName() != null && !contact.getName().isBlank()) {
+                return new com.ses.dto.form.AddresseeSnapshot(customer.getCompanyName(),
+                        contact.getDepartment(), contact.getName(), null, customer.getAddress());
+            }
+        }
+        return new com.ses.dto.form.AddresseeSnapshot(customer.getCompanyName(),
+                null, null, null, customer.getAddress());
+    }
+
+    private static String toJson(Object value) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("snapshotのJSON化に失敗しました", e);
         }
     }
 
@@ -254,6 +521,10 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         }
         if (q != null) {
             assertNotApprovalPending(q.getId());
+            // 明細も一緒に消す（物理削除。見積自体は論理削除 / #825）。
+            if (quotationLineMapper != null) {
+                quotationLineMapper.deletePhysicalByQuotationId(q.getId());
+            }
         }
         return super.removeById(id);
     }

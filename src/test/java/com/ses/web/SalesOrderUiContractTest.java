@@ -87,6 +87,26 @@ class SalesOrderUiContractTest {
                 "ボタンが無い状態でもlistener登録で例外にならないこと");
     }
 
+    @Test
+    void 注文請書の新項目と明細作業内容期間の入力欄がある() throws Exception {
+        String html = resource("templates/sales-order/list.html");
+        String js = resource("static/js/modules/sales-order.js");
+        for (String name : java.util.List.of("customerPoDate", "acknowledgedDate", "workLocation",
+                "contractType", "settlementUnitMinutes", "settlementMethod")) {
+            assertTrue(html.contains("name=\"" + name + "\""), name);
+            assertTrue(js.contains(name), name);
+        }
+        for (String name : java.util.List.of("workDescription", "periodFrom", "periodTo")) {
+            assertTrue(js.contains("name=\"" + name + "\""), name);
+        }
+        String customerHtml = resource("templates/customer/list.html");
+        String customerJs = resource("static/js/modules/customer.js");
+        assertTrue(customerHtml.contains("cust-basicContractName"));
+        assertTrue(customerHtml.contains("cust-basicContractDate"));
+        assertTrue(customerJs.contains("basicContractName"));
+        assertTrue(customerJs.contains("basicContractDate"));
+    }
+
     private String resource(String path) throws Exception {
         try (var input = Thread.currentThread().getContextClassLoader().getResourceAsStream(path)) {
             if (input == null) throw new IllegalStateException(path + " が見つかりません");

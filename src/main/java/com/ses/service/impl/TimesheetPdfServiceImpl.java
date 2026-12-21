@@ -3,7 +3,9 @@ package com.ses.service.impl;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
+import com.lowagie.text.Font;
 import com.lowagie.text.Paragraph;
+import com.lowagie.text.Phrase;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
@@ -12,39 +14,57 @@ import com.ses.common.form.FormFormats;
 import com.ses.common.form.FormLayout;
 import com.ses.dto.form.AddresseeSnapshot;
 import com.ses.dto.form.IssuerSnapshot;
+import com.ses.entity.Acceptance;
 import com.ses.entity.Contract;
 import com.ses.entity.Customer;
 import com.ses.entity.Engineer;
 import com.ses.entity.Project;
+import com.ses.entity.WorkCalendar;
+import com.ses.entity.WorkCalendarDay;
 import com.ses.entity.WorkRecord;
 import com.ses.entity.WorkRecordDaily;
+import com.ses.mapper.AcceptanceMapper;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.ProjectMapper;
+import com.ses.mapper.WorkCalendarDayMapper;
+import com.ses.mapper.WorkCalendarMapper;
 import com.ses.mapper.WorkRecordDailyMapper;
 import com.ses.mapper.WorkRecordMapper;
 import com.ses.service.IssuerProfileService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.TimesheetPdfService;
+import com.ses.service.attendance.WorkCalendarDayTypes;
+import com.ses.service.billing.SettlementCalculator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.awt.Color;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * 作業報告書（月報）PDF生成（#823 共通レイアウト）。発行者は契約の法人から
- * {@link IssuerProfileService#resolveForDocument}（snapshot列は無いため profile／legacy）。
+ * 作業報告書（月報）PDF生成（#823 共通レイアウト、#828 全日表示）。
+ * 対象月の1日〜末日を全部並べ、曜日・勤務カレンダーの休日（網掛け＋休日名）、
+ * 精算幅との差（超過・不足・範囲内）、検収・確定の承認情報を印字する。
+ * 作業内容は日次備考と兼用（専用列は持たない）。要員名はイニシャル、
+ * 所属は当社社員／協力会社のみで BP 会社名・単価・金額は出さない。
+ * 合計は精算単位（契約）へ丸めた値を出し、請求明細の超過・控除時間と一致させる。
  * 文書台帳の検索3項目は amount=billingAmount・transactionDate=対象月末・counterparty=顧客。
- * 支払額（paymentAmount）・原価・BP名は出さない。
  */
 @Slf4j
 @Service
@@ -66,15 +86,36 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     private SystemConfigService systemConfigService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.MessageSource messageSource;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<AcceptanceMapper> acceptanceMapperProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<WorkCalendarMapper> workCalendarMapperProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<WorkCalendarDayMapper> workCalendarDayMapperProvider;
 
-    /** 日次1行の内容モデル。 */
-    public record Row(String date, String start, String end, String breakMinutes,
-                      String workedHours, String remarks) {
+    /** 日次1行の内容モデル（対象月の全日分）。 */
+    public record Row(int day, String weekday, String start, String end, String breakMinutes,
+                      String workedHours, String workContent,
+                      boolean holiday, boolean outsidePeriod) {
+    }
+
+    /** 承認欄の内容モデル。未承認は approver/date/systemApproved が空で押印枠になる。 */
+    public record Approval(String customerApprover, String customerDate, boolean customerSystemApproved,
+                           String companyDate, boolean companySystemApproved) {
     }
 
     /** 作業報告書PDFの内容モデル。 */
     public record Model(FormLayout.Header header, List<String> infoLines, List<Row> rows,
-                        String totalHoursLine, String defaultRemarks) {
+                        String summaryLine, String specialNotes, Approval approval,
+                        String defaultRemarks) {
+    }
+
+    /** ラベル群（i18n 済み文字列）。buildModel を純粋関数に保つため呼び出し側で解決する。 */
+    public record Labels(String contractNo, String worker, String project, String workLocation,
+                         String period, String settlementRange, String affiliationOwn,
+                         String affiliationPartner, String summaryTemplate, String over,
+                         String under, String within, String rawTotalTemplate,
+                         String specialNotes) {
     }
 
     @Override
@@ -94,11 +135,14 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         List<WorkRecordDaily> dailies = workRecordDailyMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<WorkRecordDaily>()
                         .eq("work_record_id", workRecordId).orderByAsc("work_date"));
+        Acceptance acceptance = resolveAcceptance(contract, record);
+        Map<LocalDate, WorkCalendarDay> calendarDays = resolveCalendarDays(record, contract, engineer);
 
         Locale locale = Locale.JAPANESE;
         IssuerSnapshot issuer = resolveIssuer(contract);
-        Model model = buildModel(record, engineer, project, customer, dailies, issuer,
-                LocalDate.now(), msg("timesheet.pdf.title", locale, "作業報告書"), locale);
+        Model model = buildModel(record, contract, engineer, project, customer, dailies,
+                acceptance, calendarDays, issuer, LocalDate.now(),
+                msg("timesheet.pdf.title", locale, "作業報告書"), labels(locale), locale);
         byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
         FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
 
@@ -109,21 +153,22 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
             FormLayout.attach(document, baos, header, baseFont);
             document.open();
             FormLayout.addHeader(document, header, baseFont);
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
             for (String info : model.infoLines()) {
-                document.add(new Paragraph(info, FormLayout.normalFont(baseFont)));
+                Paragraph p = new Paragraph(info, FormLayout.smallFont(baseFont));
+                p.setLeading(11);
+                document.add(p);
             }
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
-            if (!model.rows().isEmpty()) {
-                document.add(buildDailyTable(model, baseFont, locale));
+            document.add(buildDailyTable(model, baseFont, locale));
+            Paragraph summary = new Paragraph(model.summaryLine(), FormLayout.boldFont(baseFont));
+            summary.setLeading(13);
+            document.add(summary);
+            if (StringUtils.hasText(model.specialNotes())) {
+                document.add(new Paragraph(model.specialNotes(), FormLayout.smallFont(baseFont)));
             }
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
-            document.add(new Paragraph(model.totalHoursLine(), FormLayout.boldFont(baseFont)));
             if (StringUtils.hasText(model.defaultRemarks())) {
-                document.add(new Paragraph(model.defaultRemarks(), FormLayout.normalFont(baseFont)));
+                document.add(new Paragraph(model.defaultRemarks(), FormLayout.smallFont(baseFont)));
             }
-            document.add(new Paragraph(" ", FormLayout.smallFont(baseFont)));
-            document.add(buildApprovalTable(baseFont, locale));
+            document.add(buildApprovalTable(model.approval(), baseFont, locale));
             document.close();
             byte[] pdfBytes = baos.toByteArray();
             registerTimesheetToLedger(record, contract, customer, pdfBytes);
@@ -135,37 +180,263 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     }
 
     /** 内容モデル組み立て（純粋関数）。 */
-    public static Model buildModel(WorkRecord record, Engineer engineer, Project project,
-                                   Customer customer, List<WorkRecordDaily> dailies,
+    public static Model buildModel(WorkRecord record, Contract contract, Engineer engineer,
+                                   Project project, Customer customer,
+                                   List<WorkRecordDaily> dailies, Acceptance acceptance,
+                                   Map<LocalDate, WorkCalendarDay> calendarDays,
                                    IssuerSnapshot issuer, LocalDate issueDate,
-                                   String title, Locale locale) {
+                                   String title, Labels labels, Locale locale) {
         AddresseeSnapshot addressee = customer == null ? null
                 : new AddresseeSnapshot(customer.getCompanyName(), null, null, null, customer.getAddress());
         String subject = subjectOf(record.getWorkMonth(), locale);
         FormLayout.Header header = new FormLayout.Header(
                 title, "WR-" + record.getId(), issueDate, addressee, issuer,
                 subject, null, null, null, null, false, null, locale);
+
+        YearMonth ym = parseYearMonth(record.getWorkMonth());
         List<String> info = new ArrayList<>();
-        info.add("対象月: " + nz(record.getWorkMonth()));
-        info.add("要員名: " + (engineer != null ? nz(engineer.getFullName()) : "-"));
-        info.add("案件名: " + (project != null ? nz(project.getProjectName()) : "-"));
-        info.add("客先名: " + (customer != null ? nz(customer.getCompanyName()) : "-"));
-        List<Row> rows = new ArrayList<>();
+        info.add(labels.contractNo() + ": " + (contract != null ? nz(contract.getContractNo()) : "-")
+                + "　" + labels.worker() + ": " + initialOf(engineer)
+                + "（" + affiliationOf(engineer, labels) + "）");
+        info.add(labels.project() + ": " + (project != null ? nz(project.getProjectName()) : "-")
+                + "　" + labels.workLocation() + ": " + workLocationOf(contract, project));
+        info.add(labels.period() + ": " + periodOf(contract, ym, locale)
+                + "　" + labels.settlementRange() + ": " + settlementRangeOf(contract));
+
+        Map<LocalDate, WorkRecordDaily> byDate = new HashMap<>();
         if (dailies != null) {
             for (WorkRecordDaily d : dailies) {
-                rows.add(new Row(
-                        FormFormats.date(d.getWorkDate(), locale),
-                        d.getStartTime() != null ? d.getStartTime().toString() : "",
-                        d.getEndTime() != null ? d.getEndTime().toString() : "",
-                        d.getBreakMinutes() != null ? String.valueOf(d.getBreakMinutes()) : "0",
-                        d.getWorkedHours() != null ? FormFormats.hours(d.getWorkedHours()) : "",
-                        nz(d.getRemarks())));
+                if (d.getWorkDate() != null) {
+                    byDate.put(d.getWorkDate(), d);
+                }
             }
         }
-        String total = "合計稼働時間: " + FormFormats.hours(
-                record.getActualHours() == null ? java.math.BigDecimal.ZERO : record.getActualHours());
-        return new Model(header, info, rows, total,
+        List<Row> rows = new ArrayList<>();
+        int workDays = 0;
+        if (ym != null) {
+            for (int day = 1; day <= ym.lengthOfMonth(); day++) {
+                LocalDate date = ym.atDay(day);
+                WorkRecordDaily d = byDate.get(date);
+                WorkCalendarDay cal = calendarDays == null ? null : calendarDays.get(date);
+                boolean holiday = isHoliday(date, cal);
+                boolean outside = isOutsidePeriod(date, contract);
+                String content = d != null ? nz(d.getRemarks()) : "";
+                if (cal != null && StringUtils.hasText(cal.getDayName())
+                        && WorkCalendarDayTypes.isHoliday(cal.getDayType())) {
+                    content = StringUtils.hasText(content)
+                            ? cal.getDayName() + " " + content : cal.getDayName();
+                }
+                if (d != null && d.getWorkedHours() != null
+                        && d.getWorkedHours().signum() > 0) {
+                    workDays++;
+                }
+                rows.add(new Row(day,
+                        date.getDayOfWeek().getDisplayName(TextStyle.NARROW, locale),
+                        d != null && d.getStartTime() != null ? timeOf(d.getStartTime()) : "",
+                        d != null && d.getEndTime() != null ? timeOf(d.getEndTime()) : "",
+                        d != null && d.getBreakMinutes() != null ? String.valueOf(d.getBreakMinutes()) : "",
+                        d != null && d.getWorkedHours() != null ? FormFormats.hours(d.getWorkedHours()) : "",
+                        content, holiday, outside));
+            }
+        }
+
+        BigDecimal rawTotal = record.getActualHours() == null ? BigDecimal.ZERO : record.getActualHours();
+        BigDecimal settledTotal = SettlementCalculator.roundToUnit(rawTotal,
+                contract == null ? null : contract.getSettlementUnitMinutes());
+        String diff = diffLabel(settledTotal, contract, labels);
+        String summary = java.text.MessageFormat.format(labels.summaryTemplate(),
+                workDays, FormFormats.hours(settledTotal), diff);
+        if (settledTotal.compareTo(rawTotal) != 0) {
+            summary += "（" + java.text.MessageFormat.format(labels.rawTotalTemplate(),
+                    FormFormats.hours(rawTotal)) + "）";
+        }
+        String specialNotes = StringUtils.hasText(record.getRemarks())
+                ? labels.specialNotes() + ": " + record.getRemarks().trim() : null;
+        return new Model(header, info, rows, summary, specialNotes,
+                approvalOf(record, acceptance, locale),
                 issuer == null ? null : issuer.defaultRemarks());
+    }
+
+    /** 精算幅との差。幅が無い固定契約は範囲内として差を出さない。 */
+    static String diffLabel(BigDecimal settledTotal, Contract contract, Labels labels) {
+        if (contract == null || contract.getSettlementHoursMin() == null
+                || contract.getSettlementHoursMax() == null) {
+            return labels.within();
+        }
+        if (settledTotal.compareTo(contract.getSettlementHoursMax()) > 0) {
+            return "+" + FormFormats.hours(settledTotal.subtract(contract.getSettlementHoursMax()))
+                    + "（" + labels.over() + "）";
+        }
+        if (settledTotal.compareTo(contract.getSettlementHoursMin()) < 0) {
+            return "-" + FormFormats.hours(contract.getSettlementHoursMin().subtract(settledTotal))
+                    + "（" + labels.under() + "）";
+        }
+        return labels.within();
+    }
+
+    private static Approval approvalOf(WorkRecord record, Acceptance acceptance, Locale locale) {
+        String customerApprover = null;
+        String customerDate = null;
+        boolean customerApproved = acceptance != null && "検収済".equals(acceptance.getStatus());
+        if (customerApproved) {
+            customerApprover = nz(acceptance.getCustomerContactNameSnapshot());
+            customerDate = acceptance.getAcceptedAt() == null ? ""
+                    : FormFormats.date(acceptance.getAcceptedAt().toLocalDate(), locale);
+        }
+        boolean companyApproved = "確定".equals(record.getStatus());
+        // 確定日時の保存が無く updated_at は確定後の更新で動くため、当社欄に日付は出さない
+        // （「システム承認済」のみ印字する）。
+        String companyDate = null;
+        return new Approval(customerApprover, customerDate, customerApproved,
+                companyDate, companyApproved);
+    }
+
+    private static boolean isHoliday(LocalDate date, WorkCalendarDay cal) {
+        // カレンダー定義がある日はその区分だけで判定する（土曜を通常と定めたら網掛けしない）。
+        if (cal != null) {
+            return WorkCalendarDayTypes.isHoliday(cal.getDayType());
+        }
+        DayOfWeek dow = date.getDayOfWeek();
+        return dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY;
+    }
+
+    private static boolean isOutsidePeriod(LocalDate date, Contract contract) {
+        if (contract == null) {
+            return false;
+        }
+        return (contract.getStartDate() != null && date.isBefore(contract.getStartDate()))
+                || (contract.getEndDate() != null && date.isAfter(contract.getEndDate()));
+    }
+
+    /** 客先提出物のため要員名はイニシャル表記にする（請求書・見積書と同じ規則）。 */
+    static String initialOf(Engineer engineer) {
+        if (engineer == null || !StringUtils.hasText(engineer.getInitialName())) {
+            return "-";
+        }
+        return engineer.getInitialName().trim();
+    }
+
+    /** 所属は当社社員／協力会社のみ。BP 会社名は出さない。 */
+    private static String affiliationOf(Engineer engineer, Labels labels) {
+        return engineer != null && "BP".equals(engineer.getEmploymentType())
+                ? labels.affiliationPartner() : labels.affiliationOwn();
+    }
+
+    private static String workLocationOf(Contract contract, Project project) {
+        if (contract != null && StringUtils.hasText(contract.getWorkLocation())) {
+            return contract.getWorkLocation();
+        }
+        if (project != null && StringUtils.hasText(project.getWorkLocation())) {
+            return project.getWorkLocation();
+        }
+        return "-";
+    }
+
+    private static String periodOf(Contract contract, YearMonth ym, Locale locale) {
+        if (ym == null) {
+            return "-";
+        }
+        LocalDate from = ym.atDay(1);
+        LocalDate to = ym.atEndOfMonth();
+        if (contract != null && contract.getStartDate() != null && contract.getStartDate().isAfter(from)) {
+            from = contract.getStartDate();
+        }
+        if (contract != null && contract.getEndDate() != null && contract.getEndDate().isBefore(to)) {
+            to = contract.getEndDate();
+        }
+        return FormFormats.date(from, locale) + "〜" + FormFormats.date(to, locale);
+    }
+
+    private static String settlementRangeOf(Contract contract) {
+        if (contract == null || contract.getSettlementHoursMin() == null
+                || contract.getSettlementHoursMax() == null) {
+            return "-";
+        }
+        String range = FormFormats.hours(contract.getSettlementHoursMin())
+                + "〜" + FormFormats.hours(contract.getSettlementHoursMax());
+        if (contract.getSettlementUnitMinutes() != null) {
+            range += "（" + contract.getSettlementUnitMinutes() + "分単位）";
+        }
+        return range;
+    }
+
+    private Acceptance resolveAcceptance(Contract contract, WorkRecord record) {
+        if (contract == null || acceptanceMapperProvider == null) {
+            return null;
+        }
+        AcceptanceMapper mapper = acceptanceMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return null;
+        }
+        try {
+            return mapper.selectByContractAndMonth(contract.getId(), record.getWorkMonth());
+        } catch (Exception e) {
+            log.warn("[帳票連携] 検収情報の取得に失敗（承認欄は空欄で生成）: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 対象月の勤務カレンダー日別定義。解決優先は要員 &gt; 組織 &gt; 法人
+     * （AttendanceCalculator と同じ）。解決できない場合は空（土日のみ網掛けし生成は止めない）。
+     */
+    private Map<LocalDate, WorkCalendarDay> resolveCalendarDays(WorkRecord record,
+                                                                Contract contract, Engineer engineer) {
+        YearMonth ym = parseYearMonth(record.getWorkMonth());
+        if (ym == null || workCalendarMapperProvider == null || workCalendarDayMapperProvider == null) {
+            return Map.of();
+        }
+        WorkCalendarMapper calendarMapper = workCalendarMapperProvider.getIfAvailable();
+        WorkCalendarDayMapper dayMapper = workCalendarDayMapperProvider.getIfAvailable();
+        if (calendarMapper == null || dayMapper == null) {
+            return Map.of();
+        }
+        try {
+            LocalDate monthStart = ym.atDay(1);
+            LocalDate monthEnd = ym.atEndOfMonth();
+            List<WorkCalendar> calendars = calendarMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<WorkCalendar>()
+                            .eq("status", "有効")
+                            .le("valid_from", monthEnd)
+                            .and(w -> w.isNull("valid_to").or().ge("valid_to", monthStart)));
+            Long engineerId = engineer == null ? null : engineer.getId();
+            Long organizationId = record.getOrganizationId() != null ? record.getOrganizationId()
+                    : (engineer == null ? null : engineer.getOrganizationId());
+            Long legalEntityId = contract == null ? null : contract.getLegalEntityId();
+            WorkCalendar chosen = pickCalendar(calendars, c -> engineerId != null
+                    && engineerId.equals(c.getEngineerId()));
+            if (chosen == null) {
+                chosen = pickCalendar(calendars, c -> organizationId != null
+                        && organizationId.equals(c.getOrganizationId()) && c.getEngineerId() == null);
+            }
+            if (chosen == null) {
+                chosen = pickCalendar(calendars, c -> legalEntityId != null
+                        && legalEntityId.equals(c.getLegalEntityId())
+                        && c.getEngineerId() == null && c.getOrganizationId() == null);
+            }
+            if (chosen == null) {
+                return Map.of();
+            }
+            Map<LocalDate, WorkCalendarDay> days = new HashMap<>();
+            for (WorkCalendarDay d : dayMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<WorkCalendarDay>()
+                            .eq("calendar_id", chosen.getId())
+                            .ge("calendar_date", monthStart).le("calendar_date", monthEnd))) {
+                days.put(d.getCalendarDate(), d);
+            }
+            return days;
+        } catch (Exception e) {
+            log.warn("[帳票連携] 勤務カレンダーの取得に失敗（土日のみ網掛けで生成）: {}", e.getMessage());
+            return Map.of();
+        }
+    }
+
+    private static WorkCalendar pickCalendar(List<WorkCalendar> calendars,
+                                             java.util.function.Predicate<WorkCalendar> match) {
+        return calendars.stream().filter(match)
+                .max(Comparator.comparing(WorkCalendar::getValidFrom,
+                        Comparator.nullsFirst(Comparator.naturalOrder())))
+                .orElse(null);
     }
 
     private IssuerSnapshot resolveIssuer(Contract contract) {
@@ -192,6 +463,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     /**
      * 文書台帳登録。検索3項目（#823）: amount=billingAmount、
      * transactionDate=対象月末、counterparty=顧客（ID＋名称snapshot）。
+     * 金額は社内用台帳のみで、顧客向けPDFには出さない。
      */
     private void registerTimesheetToLedger(WorkRecord record, Contract contract,
                                            Customer customer, byte[] pdfBytes) {
@@ -229,12 +501,9 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
 
     /** 対象月（yyyy-MM）の月末。形式不正時は更新日時→当日に倒す。 */
     static LocalDate workMonthEnd(WorkRecord record) {
-        if (record != null && StringUtils.hasText(record.getWorkMonth())) {
-            try {
-                return YearMonth.parse(record.getWorkMonth().trim()).atEndOfMonth();
-            } catch (Exception ignored) {
-                // 下のフォールバックへ
-            }
+        YearMonth ym = record == null ? null : parseYearMonth(record.getWorkMonth());
+        if (ym != null) {
+            return ym.atEndOfMonth();
         }
         if (record != null && record.getUpdatedAt() != null) {
             return record.getUpdatedAt().toLocalDate();
@@ -242,41 +511,109 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         return LocalDate.now();
     }
 
+    /** 31日でもA4縦1枚に収めるため、日次表は8pt・padding詰めで組む。 */
     private PdfPTable buildDailyTable(Model model, BaseFont baseFont, Locale locale)
             throws DocumentException {
-        PdfPTable table = FormLayout.styledTable(new float[]{2, 2, 2, 1.5f, 1.5f, 3},
-                new String[]{msg("timesheet.pdf.col.date", locale, "日付"),
-                        msg("timesheet.pdf.col.start", locale, "開始"),
-                        msg("timesheet.pdf.col.end", locale, "終了"),
-                        msg("timesheet.pdf.col.break", locale, "休憩(分)"),
-                        msg("timesheet.pdf.col.hours", locale, "稼働(h)"),
-                        msg("timesheet.pdf.col.remarks", locale, "備考")},
-                FormLayout.headerFont(baseFont), FormLayout.normalFont(baseFont));
+        Font headFont = new Font(baseFont, 8, Font.BOLD, Color.WHITE);
+        Font cellFont = new Font(baseFont, 8, Font.NORMAL);
+        PdfPTable table = new PdfPTable(7);
+        table.setWidthPercentage(100);
+        table.setWidths(new float[]{0.7f, 0.7f, 1.1f, 1.1f, 0.9f, 1.1f, 4.4f});
+        table.setHeaderRows(1);
+        String[] headers = {
+                msg("timesheet.pdf.col.day", locale, "日"),
+                msg("timesheet.pdf.col.weekday", locale, "曜"),
+                msg("timesheet.pdf.col.start", locale, "開始"),
+                msg("timesheet.pdf.col.end", locale, "終了"),
+                msg("timesheet.pdf.col.break", locale, "休憩(分)"),
+                msg("timesheet.pdf.col.hours", locale, "稼働(h)"),
+                msg("timesheet.pdf.col.workContent", locale, "作業内容")};
+        for (String h : headers) {
+            PdfPCell cell = new PdfPCell(new Phrase(h, headFont));
+            cell.setBackgroundColor(new Color(52, 58, 64));
+            cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+            cell.setPadding(2);
+            table.addCell(cell);
+        }
+        Color holidayBg = new Color(233, 236, 239);
+        Color outsideBg = new Color(248, 249, 250);
         for (Row row : model.rows()) {
-            table.addCell(FormLayout.textCell(row.date(), FormLayout.normalFont(baseFont)));
-            table.addCell(FormLayout.textCell(row.start(), FormLayout.normalFont(baseFont)));
-            table.addCell(FormLayout.textCell(row.end(), FormLayout.normalFont(baseFont)));
-            table.addCell(FormLayout.rightCell(row.breakMinutes(), FormLayout.normalFont(baseFont)));
-            table.addCell(FormLayout.rightCell(row.workedHours(), FormLayout.normalFont(baseFont)));
-            table.addCell(FormLayout.textCell(row.remarks(), FormLayout.normalFont(baseFont)));
+            Color bg = row.outsidePeriod() ? outsideBg : (row.holiday() ? holidayBg : null);
+            table.addCell(compactCell(String.valueOf(row.day()), cellFont, Element.ALIGN_CENTER, bg));
+            table.addCell(compactCell(row.weekday(), cellFont, Element.ALIGN_CENTER, bg));
+            table.addCell(compactCell(row.start(), cellFont, Element.ALIGN_CENTER, bg));
+            table.addCell(compactCell(row.end(), cellFont, Element.ALIGN_CENTER, bg));
+            table.addCell(compactCell(row.breakMinutes(), cellFont, Element.ALIGN_RIGHT, bg));
+            table.addCell(compactCell(row.workedHours(), cellFont, Element.ALIGN_RIGHT, bg));
+            table.addCell(compactCell(row.workContent(), cellFont, Element.ALIGN_LEFT, bg));
         }
         return table;
     }
 
-    private PdfPTable buildApprovalTable(BaseFont baseFont, Locale locale) throws DocumentException {
+    private static PdfPCell compactCell(String text, Font font, int align, Color bg) {
+        Phrase phrase = new Phrase(nz(text), font);
+        phrase.setLeading(9.5f);
+        PdfPCell cell = new PdfPCell(phrase);
+        cell.setPadding(1.5f);
+        cell.setHorizontalAlignment(align);
+        if (bg != null) {
+            cell.setBackgroundColor(bg);
+        }
+        return cell;
+    }
+
+    private PdfPTable buildApprovalTable(Approval approval, BaseFont baseFont, Locale locale)
+            throws DocumentException {
         PdfPTable table = FormLayout.styledTable(new float[]{1, 1},
                 new String[]{msg("timesheet.pdf.customerSeal", locale, "客先確認印"),
                         msg("timesheet.pdf.companySeal", locale, "自社確認印")},
                 FormLayout.headerFont(baseFont), FormLayout.normalFont(baseFont));
-        table.setWidthPercentage(60);
+        table.setWidthPercentage(70);
         table.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        PdfPCell c1 = new PdfPCell(new com.lowagie.text.Phrase(" ", FormLayout.normalFont(baseFont)));
-        c1.setFixedHeight(50);
-        PdfPCell c2 = new PdfPCell(new com.lowagie.text.Phrase(" ", FormLayout.normalFont(baseFont)));
-        c2.setFixedHeight(50);
-        table.addCell(c1);
-        table.addCell(c2);
+        table.addCell(approvalCell(approval.customerApprover(), approval.customerDate(),
+                approval.customerSystemApproved(), baseFont, locale));
+        table.addCell(approvalCell(null, approval.companyDate(),
+                approval.companySystemApproved(), baseFont, locale));
         return table;
+    }
+
+    private PdfPCell approvalCell(String approver, String date, boolean systemApproved,
+                                  BaseFont baseFont, Locale locale) {
+        StringBuilder text = new StringBuilder();
+        if (StringUtils.hasText(approver)) {
+            text.append(msg("timesheet.pdf.approver", locale, "承認者")).append(": ")
+                    .append(approver).append("\n");
+        }
+        if (StringUtils.hasText(date)) {
+            text.append(msg("timesheet.pdf.approvalDate", locale, "承認日")).append(": ")
+                    .append(date).append("\n");
+        }
+        if (systemApproved) {
+            text.append("（").append(msg("timesheet.pdf.systemApproved", locale, "システム承認済"))
+                    .append("）");
+        }
+        PdfPCell cell = new PdfPCell(new Phrase(text.toString(), FormLayout.smallFont(baseFont)));
+        cell.setFixedHeight(42);
+        cell.setPadding(4);
+        return cell;
+    }
+
+    private Labels labels(Locale locale) {
+        return new Labels(
+                msg("timesheet.pdf.info.contractNo", locale, "契約番号"),
+                msg("timesheet.pdf.info.worker", locale, "作業者"),
+                msg("timesheet.pdf.info.project", locale, "案件名"),
+                msg("timesheet.pdf.info.workLocation", locale, "作業場所"),
+                msg("timesheet.pdf.info.period", locale, "作業期間"),
+                msg("timesheet.pdf.info.settlementRange", locale, "精算幅"),
+                msg("timesheet.pdf.info.affiliation.own", locale, "当社社員"),
+                msg("timesheet.pdf.info.affiliation.partner", locale, "協力会社"),
+                msg("timesheet.pdf.summary", locale, "稼働日数 {0}日　合計 {1}　精算幅との差 {2}"),
+                msg("timesheet.pdf.summary.over", locale, "超過"),
+                msg("timesheet.pdf.summary.under", locale, "不足"),
+                msg("timesheet.pdf.summary.within", locale, "範囲内"),
+                msg("timesheet.pdf.summary.rawTotal", locale, "丸める前 {0}"),
+                msg("timesheet.pdf.specialNotes", locale, "特記事項"));
     }
 
     private String msg(String key, Locale locale, String defaultText) {
@@ -287,17 +624,28 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     }
 
     private static String subjectOf(String workMonth, Locale locale) {
-        if (StringUtils.hasText(workMonth)) {
-            try {
-                YearMonth ym = YearMonth.parse(workMonth.trim());
-                boolean en = locale != null && "en".equals(locale.getLanguage());
-                return en ? ym + " Work Report"
-                        : ym.getYear() + "年" + ym.getMonthValue() + "月分 作業報告書";
-            } catch (Exception ignored) {
-                // 下の既定へ
-            }
+        YearMonth ym = parseYearMonth(workMonth);
+        if (ym == null) {
+            return null;
         }
-        return null;
+        boolean en = locale != null && "en".equals(locale.getLanguage());
+        return en ? ym + " Work Report"
+                : ym.getYear() + "年" + ym.getMonthValue() + "月分 作業報告書";
+    }
+
+    private static YearMonth parseYearMonth(String workMonth) {
+        if (!StringUtils.hasText(workMonth)) {
+            return null;
+        }
+        try {
+            return YearMonth.parse(workMonth.trim());
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String timeOf(java.time.LocalTime time) {
+        return String.format("%d:%02d", time.getHour(), time.getMinute());
     }
 
     private static String nz(String s) {

@@ -2,8 +2,11 @@ package com.ses.dto.order;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -27,6 +30,20 @@ public class SalesOrderSaveRequest {
     private LocalDate startDate;
     private LocalDate endDate;
     private String paymentTerms;
+    // ===== #826 注文請書の請書日・取引条件（任意項目は presentAlways 方式） =====
+    /** 請書日（任意。未設定なら受領確認遷移で当日を固定する） */
+    private LocalDate acknowledgedDate;
+    /** 顧客注文書の日付（任意） */
+    private LocalDate customerPoDate;
+    @Size(max = 200, message = "error.order.validation.workLocationTooLong")
+    private String workLocation;
+    @Size(max = 50, message = "error.order.validation.contractTypeTooLong")
+    private String contractType;
+    @Min(value = 1, message = "error.order.validation.settlementUnitMinutesInvalid")
+    @Max(value = 1440, message = "error.order.validation.settlementUnitMinutesInvalid")
+    private Integer settlementUnitMinutes;
+    /** 精算方式（上下割のみ。他値はサービス側で400） */
+    private String settlementMethod;
 
     @NotNull(message = "error.order.lineRequired")
     @Valid
@@ -66,6 +83,36 @@ public class SalesOrderSaveRequest {
         presentAlwaysFields.add("paymentTerms");
     }
 
+    public void setAcknowledgedDate(LocalDate acknowledgedDate) {
+        this.acknowledgedDate = acknowledgedDate;
+        presentAlwaysFields.add("acknowledgedDate");
+    }
+
+    public void setCustomerPoDate(LocalDate customerPoDate) {
+        this.customerPoDate = customerPoDate;
+        presentAlwaysFields.add("customerPoDate");
+    }
+
+    public void setWorkLocation(String workLocation) {
+        this.workLocation = workLocation;
+        presentAlwaysFields.add("workLocation");
+    }
+
+    public void setContractType(String contractType) {
+        this.contractType = contractType;
+        presentAlwaysFields.add("contractType");
+    }
+
+    public void setSettlementUnitMinutes(Integer settlementUnitMinutes) {
+        this.settlementUnitMinutes = settlementUnitMinutes;
+        presentAlwaysFields.add("settlementUnitMinutes");
+    }
+
+    public void setSettlementMethod(String settlementMethod) {
+        this.settlementMethod = settlementMethod;
+        presentAlwaysFields.add("settlementMethod");
+    }
+
     @Data
     public static class Line {
         private Long id;
@@ -85,5 +132,17 @@ public class SalesOrderSaveRequest {
         @PositiveOrZero(message = "error.order.validation.settlementMaxNegative")
         private BigDecimal settlementMax;
         private String remarks;
+        // ===== #826 明細の作業内容・期間・超過/控除単価 =====
+        @Size(max = 500, message = "error.order.validation.workDescriptionTooLong")
+        private String workDescription;
+        private LocalDate periodFrom;
+        private LocalDate periodTo;
+        /**
+         * 超過単価。手入力値は受け付けず、保存時に上下割
+         * （SettlementCalculator.overUnitPriceYen）で自動算出して上書きする。
+         */
+        private BigDecimal overUnitPrice;
+        /** 控除単価。overUnitPrice と同じく自動算出で上書きする。 */
+        private BigDecimal underUnitPrice;
     }
 }

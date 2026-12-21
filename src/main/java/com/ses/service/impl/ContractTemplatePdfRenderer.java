@@ -536,7 +536,12 @@ final class ContractTemplatePdfRenderer {
         }
     }
 
-    private static String decodeEntities(String text) {
+    /**
+     * 数値文字参照（10進 {@code &#128512;}・16進 {@code &#x1F600;}）と基本の名前付き参照を戻す。
+     * BMP外の文字はサロゲートペアで出す。範囲外・0・桁あふれの参照は落とし、
+     * 参照の形をしていないものはそのまま残す。
+     */
+    static String decodeEntities(String text) {
         String decoded = text
                 .replace("&nbsp;", " ")
                 .replace("&lt;", "<")
@@ -544,12 +549,18 @@ final class ContractTemplatePdfRenderer {
                 .replace("&quot;", "\"")
                 .replace("&#39;", "'")
                 .replace("&apos;", "'");
-        Matcher numeric = Pattern.compile("&#(\\d+);").matcher(decoded);
+        Matcher numeric = Pattern.compile("&#(?:[xX]([0-9a-fA-F]+)|(\\d+));").matcher(decoded);
         StringBuilder out = new StringBuilder();
         while (numeric.find()) {
-            int code = Integer.parseInt(numeric.group(1));
+            String hex = numeric.group(1);
+            int code;
+            try {
+                code = Integer.parseInt(hex != null ? hex : numeric.group(2), hex != null ? 16 : 10);
+            } catch (NumberFormatException e) {
+                code = -1; // 桁あふれは範囲外と同じく落とす（描画を止めない）
+            }
             numeric.appendReplacement(out, Matcher.quoteReplacement(
-                    code > 0 && code < 0x110000 ? String.valueOf((char) code) : ""));
+                    code > 0 && code < 0x110000 ? new String(Character.toChars(code)) : ""));
         }
         numeric.appendTail(out);
         return out.toString().replace("&amp;", "&");

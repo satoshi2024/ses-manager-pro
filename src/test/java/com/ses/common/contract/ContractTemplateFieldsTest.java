@@ -81,14 +81,15 @@ class ContractTemplateFieldsTest {
     void ひな形migrationのallowed_fields_jsonは本文の使用項目と一致する() throws Exception {
         String sql = Files.readString(Path.of(
                 "src/main/resources/db/migration/V234__contract_template_audience_and_forms.sql"));
-        // ひな形3件が法務確認の明記付きで入っていること
+        // ひな形3件が法務確認の明記付き・無効（active_flag=0）で入っていること。
+        // 法務確認後に管理者が有効化するまで選択肢に出ない。
         assertThat(sql).contains("個別契約書（準委任・顧客向け）（ひな形・要法務確認）")
                 .contains("個別契約書（準委任・BP向け）（ひな形・要法務確認）")
                 .contains("業務委託基本契約書（準委任）（ひな形・要法務確認）");
         int count = 0;
         for (String chunk : sql.split("INSERT INTO m_contract_template")) {
             Matcher tail = Pattern.compile(
-                    "', 1, 1, '(CUSTOMER|BP)', 'A4', '(\\[[^']*\\])'\\);").matcher(chunk);
+                    "', 1, 0, '(CUSTOMER|BP)', 'A4', '(\\[[^']*\\])'\\);").matcher(chunk);
             if (!tail.find()) {
                 continue;
             }

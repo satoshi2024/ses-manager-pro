@@ -66,10 +66,53 @@ public class ContractDocumentApiController {
         dataScopeService.assertAllowedContract(contractId);
     }
 
+    /**
+     * テンプレート一覧。既定は有効（active_flag=1）のみを返し、無効なひな形
+     * （法務未確認等）が契約書作成の選択肢に出ないようにする。
+     * 無効分を含む一覧は管理者のテンプレート管理（有効化/無効化）用に限る。
+     * テンプレートは tenant 列を持たない全社マスタのため scope 絞り込みは無い。
+     */
     @GetMapping("/templates")
     @PreAuthorize("hasAnyRole('管理者','営業','HR','マネージャー')")
-    public ApiResult<List<ContractTemplate>> templates() {
-        return ApiResult.success(templates.selectList(null));
+    public ApiResult<List<ContractTemplate>> templates(
+            @RequestParam(required = false, defaultValue = "false") boolean includeInactive) {
+        List<ContractTemplate> all = templates.selectList(null);
+        boolean admin = com.ses.common.constant.StatusConstants.ROLE_ADMIN
+                .equals(com.ses.common.util.SecurityUtils.currentRole());
+        if (includeInactive && admin) {
+            return ApiResult.success(all);
+        }
+        return ApiResult.success(all.stream()
+                .filter(t -> Integer.valueOf(1).equals(t.getActiveFlag()))
+                .toList());
+    }
+
+    /** テンプレート有効化（法務確認後のひな形等）。作成と同等の管理者のみ。監査は ApiAuditFilter が記録する。 */
+    @PostMapping("/templates/{id}/activate")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<ContractTemplate> activateTemplate(@PathVariable Long id) {
+        return ApiResult.success(setTemplateActive(id, 1));
+    }
+
+    /** テンプレート無効化。以後、選択肢に出ず生成も拒否される（既存書類は不変）。 */
+    @PostMapping("/templates/{id}/deactivate")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<ContractTemplate> deactivateTemplate(@PathVariable Long id) {
+        return ApiResult.success(setTemplateActive(id, 0));
+    }
+
+    private ContractTemplate setTemplateActive(Long id, int activeFlag) {
+        ContractTemplate existing = templates.selectById(id);
+        if (existing == null) {
+            throw BusinessException.of(404, "error.contract.document.templateNotFound");
+        }
+        // active_flag 以外（本文・version 等）は変更しない。
+        ContractTemplate update = new ContractTemplate();
+        update.setId(id);
+        update.setActiveFlag(activeFlag);
+        templates.updateById(update);
+        existing.setActiveFlag(activeFlag);
+        return existing;
     }
 
     @PostMapping("/templates")

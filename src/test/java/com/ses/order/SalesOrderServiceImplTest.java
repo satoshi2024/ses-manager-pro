@@ -223,7 +223,8 @@ class SalesOrderServiceImplTest {
     void clearableFieldsUseAlwaysUpdateStrategy() throws Exception {
         // グローバルのnot_null戦略ではnullがSET句から外れ旧値が残るため、任意項目はALWAYS必須。
         for (String field : List.of("contactId", "customerPoNo", "startDate", "endDate",
-                "paymentTermsSnapshot")) {
+                "paymentTermsSnapshot", "acknowledgedDate", "customerPoDate", "workLocation",
+                "contractType", "settlementUnitMinutes", "settlementMethod")) {
             com.baomidou.mybatisplus.annotation.TableField ann = SalesOrder.class.getDeclaredField(field)
                     .getAnnotation(com.baomidou.mybatisplus.annotation.TableField.class);
             assertThat(ann).as(field).isNotNull();
@@ -356,6 +357,236 @@ class SalesOrderServiceImplTest {
         SalesOrder result = service.createDraftFromQuotation(99L);
         assertThat(result.getId()).isEqualTo(7L);
         org.mockito.Mockito.verify(lineMapper, org.mockito.Mockito.never()).insert(any(SalesOrderLine.class));
+    }
+
+
+    @Test
+    @DisplayName("#826 受領確認で請書日が当日固定され宛名snapshotが凍結される（contact優先）")
+    void acknowledgedDateAndAddresseeSnapshotFixedOnReceipt() {
+        SalesOrder order = draft(40L, StatusConstants.ORDER_DRAFT);
+        order.setContactId(9L);
+        when(lineMapper.selectList(any(Wrapper.class))).thenReturn(List.of(line(1L, "900000")));
+        com.ses.entity.Customer customer = new com.ses.entity.Customer();
+        customer.setId(10L);
+        customer.setCompanyName("株式会社顧客");
+        customer.setAddress("東京都千代田区");
+        when(customerMapper.selectById(10L)).thenReturn(customer);
+        com.ses.entity.CustomerContact contact = new com.ses.entity.CustomerContact();
+        contact.setId(9L);
+        contact.setCustomerId(10L);
+        contact.setName("佐藤花子");
+        contact.setDepartment("情報システム部");
+        when(customerContactMapper.selectById(9L)).thenReturn(contact);
+
+        service.changeStatus(40L, StatusConstants.ORDER_RECEIVED);
+
+        assertThat(order.getAcknowledgedDate()).isEqualTo(LocalDate.now());
+        assertThat(order.getCustomerContactSnapshotJson()).contains("佐藤花子").contains("情報システム部");
+        assertThat(order.getTotalAmountSnapshot()).isEqualByComparingTo("900000"); // 税抜のまま
+    }
+
+    @Test
+    @DisplayName("#826 請書日の既存値は保持され、contact無しは会社名snapshotになる")
+    void acknowledgedDateKeptAndCompanySnapshot() {
+        SalesOrder order = draft(41L, StatusConstants.ORDER_DRAFT);
+        order.setAcknowledgedDate(LocalDate.of(2026, 12, 20));
+        when(lineMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+        com.ses.entity.Customer customer = new com.ses.entity.Customer();
+        customer.setId(10L);
+        customer.setCompanyName("株式会社顧客");
+        when(customerMapper.selectById(10L)).thenReturn(customer);
+
+        service.changeStatus(41L, StatusConstants.ORDER_RECEIVED);
+
+        assertThat(order.getAcknowledgedDate()).isEqualTo(LocalDate.of(2026, 12, 20));
+        assertThat(order.getCustomerContactSnapshotJson()).contains("株式会社顧客");
+        assertThat(order.getCustomerContactSnapshotJson()).doesNotContain("contactName\":\"");
+    }
+
+    @Test
+    @DisplayName("#826 見積明細行ごとに注文明細を生成し単価・精算・over/under・取引条件を引き継ぐ")
+    void createDraftFromQuotationMultiLine() {
+        com.ses.entity.Quotation quotation = new com.ses.entity.Quotation();
+        quotation.setId(99L);
+        quotation.setCustomerId(10L);
+        quotation.setContactId(9L);
+        quotation.setProjectId(30L);
+        quotation.setEngineerId(20L);
+        quotation.setTitle("基幹刷新");
+        quotation.setUnitPrice(new BigDecimal("900000"));
+        quotation.setStatus("受注");
+        quotation.setWorkPeriodFrom(LocalDate.of(2027, 1, 1));
+        quotation.setWorkPeriodTo(LocalDate.of(2027, 3, 31));
+        quotation.setWorkLocation("東京都千代田区");
+        quotation.setContractType("準委任契約");
+        quotation.setSettlementUnitMinutes(15);
+        quotation.setSettlementMethod("上下割");
+        quotation.setPaymentTerms("月末締め 翌月末払い");
+        when(quotationMapper.selectByIdForUpdate(99L)).thenReturn(quotation);
+        when(salesOrderMapper.selectOne(any())).thenReturn(null);
+        when(salesOrderMapper.selectMaxOrderNo(any())).thenReturn(null);
+        when(salesOrderMapper.insert(any(SalesOrder.class))).thenAnswer(inv -> {
+            ((SalesOrder) inv.getArgument(0)).setId(500L);
+            return 1;
+        });
+        com.ses.mapper.QuotationLineMapper quotationLineMapper =
+                org.mockito.Mockito.mock(com.ses.mapper.QuotationLineMapper.class);
+        ReflectionTestUtils.setField(service, "quotationLineMapper", quotationLineMapper);
+        com.ses.entity.QuotationLine q1 = new com.ses.entity.QuotationLine();
+        q1.setEngineerId(20L);
+        q1.setWorkDescription("詳細設計");
+        q1.setUnitPrice(new BigDecimal("900000"));
+        q1.setSettlementMin(new BigDecimal("140"));
+        q1.setSettlementMax(new BigDecimal("180"));
+        q1.setOverUnitPrice(new BigDecimal("5000"));
+        q1.setUnderUnitPrice(new BigDecimal("6428"));
+        com.ses.entity.QuotationLine q2 = new com.ses.entity.QuotationLine();
+        q2.setEngineerId(21L);
+        q2.setWorkDescription("テスト");
+        q2.setUnitPrice(new BigDecimal("700000"));
+        q2.setSettlementMin(new BigDecimal("140"));
+        q2.setSettlementMax(new BigDecimal("180"));
+        q2.setOverUnitPrice(new BigDecimal("3888"));
+        q2.setUnderUnitPrice(new BigDecimal("5000"));
+        when(quotationLineMapper.selectByQuotationId(99L)).thenReturn(List.of(q1, q2));
+
+        SalesOrder order = service.createDraftFromQuotation(99L);
+
+        assertThat(order.getContactId()).isEqualTo(9L);
+        assertThat(order.getStartDate()).isEqualTo(LocalDate.of(2027, 1, 1));
+        assertThat(order.getEndDate()).isEqualTo(LocalDate.of(2027, 3, 31));
+        assertThat(order.getWorkLocation()).isEqualTo("東京都千代田区");
+        assertThat(order.getContractType()).isEqualTo("準委任契約");
+        assertThat(order.getSettlementUnitMinutes()).isEqualTo(15);
+        assertThat(order.getSettlementMethod()).isEqualTo("上下割");
+        assertThat(order.getPaymentTermsSnapshot()).isEqualTo("月末締め 翌月末払い");
+        org.mockito.ArgumentCaptor<SalesOrderLine> cap =
+                org.mockito.ArgumentCaptor.forClass(SalesOrderLine.class);
+        org.mockito.Mockito.verify(lineMapper, org.mockito.Mockito.times(2)).insert(cap.capture());
+        List<SalesOrderLine> lines = cap.getAllValues();
+        assertThat(lines.get(0).getEngineerId()).isEqualTo(20L);
+        assertThat(lines.get(0).getWorkDescription()).isEqualTo("詳細設計");
+        assertThat(lines.get(0).getPeriodFrom()).isEqualTo(LocalDate.of(2027, 1, 1));
+        assertThat(lines.get(0).getPeriodTo()).isEqualTo(LocalDate.of(2027, 3, 31));
+        assertThat(lines.get(0).getUnitPrice()).isEqualByComparingTo("900000");
+        assertThat(lines.get(0).getOverUnitPrice()).isEqualByComparingTo("5000");
+        assertThat(lines.get(0).getUnderUnitPrice()).isEqualByComparingTo("6428");
+        assertThat(lines.get(1).getEngineerId()).isEqualTo(21L);
+        assertThat(lines.get(1).getUnitPrice()).isEqualByComparingTo("700000");
+        assertThat(lines.get(1).getOverUnitPrice()).isEqualByComparingTo("3888");
+        assertThat(lines.get(1).getUnderUnitPrice()).isEqualByComparingTo("5000");
+    }
+
+    @Test
+    @DisplayName("#826 computeDiffsは要員一致する見積行と比較し、無ければ親値と比較する")
+    void computeDiffsMatchesQuotationLineByEngineer() {
+        SalesOrder order = new SalesOrder();
+        order.setId(60L);
+        order.setQuotationId(99L);
+        com.ses.entity.Quotation quotation = new com.ses.entity.Quotation();
+        quotation.setId(99L);
+        quotation.setUnitPrice(new BigDecimal("900000")); // 親=先頭行の写し
+        quotation.setSettlementHoursMin(new BigDecimal("140"));
+        quotation.setSettlementHoursMax(new BigDecimal("180"));
+        when(quotationMapper.selectById(99L)).thenReturn(quotation);
+        com.ses.mapper.QuotationLineMapper quotationLineMapper =
+                org.mockito.Mockito.mock(com.ses.mapper.QuotationLineMapper.class);
+        ReflectionTestUtils.setField(service, "quotationLineMapper", quotationLineMapper);
+        com.ses.entity.QuotationLine q2 = new com.ses.entity.QuotationLine();
+        q2.setEngineerId(21L);
+        q2.setUnitPrice(new BigDecimal("700000"));
+        q2.setSettlementMin(new BigDecimal("140"));
+        q2.setSettlementMax(new BigDecimal("180"));
+        when(quotationLineMapper.selectByQuotationId(99L)).thenReturn(List.of(q2));
+        SalesOrderLine line = new SalesOrderLine();
+        line.setId(1L);
+        line.setEngineerId(21L);
+        line.setUnitPrice(new BigDecimal("700000")); // 親値900000とは違うが見積行とは一致
+        line.setSettlementMin(new BigDecimal("140"));
+        line.setSettlementMax(new BigDecimal("180"));
+        when(lineMapper.selectList(any(Wrapper.class))).thenReturn(List.of(line));
+        when(contractMapper.selectByOrderLineForTenant(any(), any())).thenReturn(null);
+        com.ses.entity.Engineer engineer = new com.ses.entity.Engineer();
+        engineer.setFullName("要員B");
+        when(engineerMapper.selectById(21L)).thenReturn(engineer);
+
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+        try {
+            assertThat(service.computeDiffs(order)).isEmpty();
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.setTenantId(null);
+        }
+    }
+
+    @Test
+    @DisplayName("#826 検証: 精算方式は上下割のみ・精算単位1..1440・行期間from<=to")
+    void validationOfSettlementTerms() {
+        com.ses.dto.order.SalesOrderSaveRequest request = validRequest();
+        request.setSettlementMethod("固定");
+        assertThatThrownBy(() -> service.createFromRequest(request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.order.settlementMethodInvalid");
+
+        com.ses.dto.order.SalesOrderSaveRequest request2 = validRequest();
+        request2.setSettlementUnitMinutes(1441);
+        assertThatThrownBy(() -> service.createFromRequest(request2))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.order.settlementUnitMinutesInvalid");
+
+        com.ses.dto.order.SalesOrderSaveRequest request3 = validRequest();
+        request3.getLines().get(0).setPeriodFrom(LocalDate.of(2027, 4, 1));
+        request3.getLines().get(0).setPeriodTo(LocalDate.of(2027, 3, 31));
+        assertThatThrownBy(() -> service.createFromRequest(request3))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.order.linePeriodInvalid");
+    }
+
+    @Test
+    @DisplayName("#826 明細保存でover/underは手入力を無視して上下割で自動算出される")
+    void lineOverUnderAutoCalculated() {
+        SalesOrder order = draft(70L, StatusConstants.ORDER_DRAFT);
+        order.setLegalEntityId(500L);
+        com.ses.entity.OrganizationUnit unit = new com.ses.entity.OrganizationUnit();
+        unit.setLegalEntityId(500L);
+        when(organizationScopeService.listVisibleOrganizations(eq(500L), any()))
+                .thenReturn(List.of(unit));
+        when(salesOrderMapper.updateById(any(SalesOrder.class))).thenReturn(1);
+        com.ses.dto.order.SalesOrderSaveRequest request = validRequest();
+        request.getLines().get(0).setUnitPrice(new BigDecimal("900000"));
+        request.getLines().get(0).setSettlementMin(new BigDecimal("140"));
+        request.getLines().get(0).setSettlementMax(new BigDecimal("180"));
+        request.getLines().get(0).setOverUnitPrice(new BigDecimal("1")); // 手入力は無視
+        request.getLines().get(0).setUnderUnitPrice(new BigDecimal("2"));
+        request.getLines().get(0).setWorkDescription("詳細設計");
+        request.getLines().get(0).setPeriodFrom(LocalDate.of(2027, 1, 1));
+        request.getLines().get(0).setPeriodTo(LocalDate.of(2027, 3, 31));
+
+        service.updateFromRequest(70L, request);
+
+        org.mockito.ArgumentCaptor<SalesOrderLine> cap =
+                org.mockito.ArgumentCaptor.forClass(SalesOrderLine.class);
+        org.mockito.Mockito.verify(lineMapper).insert(cap.capture());
+        assertThat(cap.getValue().getOverUnitPrice()).isEqualByComparingTo("5000");
+        assertThat(cap.getValue().getUnderUnitPrice()).isEqualByComparingTo("6428");
+        assertThat(cap.getValue().getWorkDescription()).isEqualTo("詳細設計");
+        assertThat(cap.getValue().getPeriodFrom()).isEqualTo(LocalDate.of(2027, 1, 1));
+    }
+
+    private com.ses.dto.order.SalesOrderSaveRequest validRequest() {
+        com.ses.dto.order.SalesOrderSaveRequest request = new com.ses.dto.order.SalesOrderSaveRequest();
+        request.setCustomerId(10L);
+        request.setLegalEntityId(500L);
+        request.setOrderDate(LocalDate.of(2026, 12, 20));
+        com.ses.entity.OrganizationUnit unit = new com.ses.entity.OrganizationUnit();
+        unit.setLegalEntityId(500L);
+        lenient().when(organizationScopeService.listVisibleOrganizations(eq(500L), any()))
+                .thenReturn(List.of(unit));
+        com.ses.dto.order.SalesOrderSaveRequest.Line line =
+                new com.ses.dto.order.SalesOrderSaveRequest.Line();
+        line.setEngineerId(1L);
+        line.setUnitPrice(new BigDecimal("500000"));
+        request.setLines(List.of(line));
+        return request;
     }
 
     private SalesOrderLine line(Long id, String amount) {
