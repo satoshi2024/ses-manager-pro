@@ -104,9 +104,32 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private java.time.Clock clock;
 
+    /** 業務日。共通Clock Bean（Asia/Tokyo）で決める。 */
+    private LocalDate today() {
+        return com.ses.common.util.DateUtils.currentDate(clock);
+    }
+
     private void assertMonthNotFuture(String workMonth) {
         com.ses.common.util.DateUtils.assertMonthNotFuture(workMonth,
-                com.ses.common.util.DateUtils.currentDate(clock), "error.workRecord.futureMonth");
+                today(), "error.workRecord.futureMonth");
+    }
+
+    /**
+     * 既存の日次行に今日より後の日が混ざっていないか（#887）。
+     * 入力ガード（saveDaily）導入前に保存された未来日行や取込分が、
+     * 提出・承認・月次確定を通って請求対象になるのを止める。当日の行は可。
+     * 後始末は未来日行の削除（deleteDaily は未来日でも許可する）。
+     */
+    private void assertNoFutureDaily(Long workRecordId) {
+        if (workRecordId == null) {
+            return;
+        }
+        long futureCount = workRecordDailyMapper.selectCount(new QueryWrapper<WorkRecordDaily>()
+                .eq("work_record_id", workRecordId)
+                .gt("work_date", today()));
+        if (futureCount > 0) {
+            throw BusinessException.of(400, "error.workRecord.futureDate");
+        }
     }
 
     @jakarta.annotation.PostConstruct
@@ -561,6 +584,12 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 .filter(r -> r != null && ("入力中".equals(r.getStatus()) || "提出済".equals(r.getStatus())))
                 .collect(Collectors.toList());
 
+        // 契約ロック後に判定する（並行する日次入力と競合しない）。未来日行を含む実績が
+        // 1件でもあれば月次確定全体を止め、未来日の分を請求対象にしない（#887）。
+        for (WorkRecord record : records) {
+            assertNoFutureDaily(record.getId());
+        }
+
         for (WorkRecord record : records) {
             // 勤怠を確定した瞬間に組織・原価部門を凍結する。月次締めが翌月に行われても、
             // その間の異動・契約単価/原価部門変更で過去月の帰属が変わらないようにする。
@@ -864,6 +893,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         if (!YearMonth.from(daily.getWorkDate()).equals(com.ses.common.util.DateUtils.parseYearMonth(workMonth))) {
             throw BusinessException.of("error.workRecord.invalidMonth");
         }
+        // 当月でも今日より後の日は実績として入力できない（#887。当日・過去日は可）。
+        // マイ勤怠・PWAのどちらの入口でもここで止める。月単位の未来月判定（#737）の次に置き、
+        // 翌月以降は従来どおり未来月エラーにする。
+        com.ses.common.util.DateUtils.assertDateNotFuture(daily.getWorkDate(), today(),
+                "error.workRecord.futureDate");
         
         Contract contract = contractMapper.selectByIdForUpdateForTenant(contractId,
                 AccountingTenantContextHolder.requireTenantContext());
@@ -1046,6 +1080,9 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         requireTransition(record, "提出済");
         // 未来月の実績は提出できない（#737。既存の未来月行の後始末は削除・差戻しで）。
         assertMonthNotFuture(record.getWorkMonth());
+        // 当月でも今日より後の日の行を含む実績は提出できない（#887）。
+        // 代理提出（submitOnBehalf）・月指定提出（submitByMonth）もここを通る。
+        assertNoFutureDaily(workRecordId);
         // 条件付きUPDATE（CAS）。再提出で差戻しコメントをクリアする（R3R-10/R3R-12）。
         int updated = baseMapper.updateToSubmittedForTenant(workRecordId, record.getVersion(), tenantId);
         if (updated != 1) {
@@ -1113,6 +1150,9 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         checkClosing(record.getWorkMonth());
         // 単件承認（＝確定）も月次確定と同じく未来月を拒否する（#621）。
         assertMonthNotFuture(record.getWorkMonth());
+        // 今日より後の日の行を含む実績は承認（確定）できない（#887）。
+        // 提出済の実績へ日次行は追加できないため、ここでの判定で競合しない。
+        assertNoFutureDaily(workRecordId);
 
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         Contract contract = contractMapper.selectByIdForUpdateForTenant(record.getContractId(), tenantId);

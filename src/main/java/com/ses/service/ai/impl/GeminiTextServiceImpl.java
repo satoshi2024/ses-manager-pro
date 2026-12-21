@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.Collections;
@@ -541,8 +542,19 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
         try {
-            String jsonResponse = aiRestTemplate.postForObject(apiUrl, entity, String.class);
-            return parseGeminiResponse(jsonResponse);
+            // postForObjectは3xx（リダイレクト非追跡）を例外にせず本文だけ返すため、
+            // statusを見て2xx以外を成功にしない（OpenAI互換実装と同型）。
+            org.springframework.http.ResponseEntity<String> response =
+                    aiRestTemplate.postForEntity(apiUrl, entity, String.class);
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                log.error("Gemini API 想定外のstatus: status={} category=UNEXPECTED_STATUS model={} responseBytes={}",
+                        response.getStatusCode().value(), safeModelId(effectiveModel()),
+                        responseByteLength(response.getBody()));
+                // エラー応答にもusageMetadataがあれば監査へ残す（課金済みの分を落とさない）。
+                throw new AiProviderFailureException(502, "error.ai.unexpected",
+                        extractUsage(response.getBody()), response.getStatusCode().value());
+            }
+            return parseGeminiResponse(response.getBody(), response.getStatusCode().value(), requireJson);
         } catch (HttpClientErrorException e) {
             // provider 応答本文・例外メッセージは一切出さない（REV-B2.2-P2-002）。
             // responseSha256 は機微応答の安定指紋になるため記録しない。
@@ -556,13 +568,34 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
             // #833 エラー応答にもusageMetadataがあれば監査へ残す。
             throw new AiProviderFailureException(clientErrorStatus(providerStatus),
                     clientErrorMessageKey(providerStatus),
-                    extractUsage(e.getResponseBodyAsString()), safeModelId(effectiveModel));
+                    extractUsage(e.getResponseBodyAsString()), providerStatus,
+                    safeModelId(effectiveModel));
         } catch (HttpServerErrorException e) {
             log.error("Gemini API サーバーエラー: status={} category={} responseBytes={}",
                     e.getStatusCode().value(), "SERVER_ERROR",
                     responseByteLength(e.getResponseBodyAsString()));
             throw new AiProviderFailureException(503, "error.ai.serverError",
-                    extractUsage(e.getResponseBodyAsString()));
+                    extractUsage(e.getResponseBodyAsString()), e.getStatusCode().value());
+        } catch (RestClientResponseException e) {
+            // 未知の状態コード（UnknownHttpStatusCodeException等。4xx/5xxの既知区分に
+            // 入らない応答）も応答を受け取っている。状態コードを運び、監査で
+            // MAY_HAVE_BEEN_SENT（応答有無不明）にしない。本文・keyは出さない。
+            int providerStatus = e.getStatusCode().value();
+            log.error("Gemini API 未知のstatus応答: status={} category={} model={} responseBytes={}",
+                    providerStatus, "UNKNOWN_STATUS", safeModelId(effectiveModel()),
+                    responseByteLength(e.getResponseBodyAsString()));
+            if (providerStatus >= 400 && providerStatus <= 499) {
+                throw new AiProviderFailureException(clientErrorStatus(providerStatus),
+                        clientErrorMessageKey(providerStatus),
+                        extractUsage(e.getResponseBodyAsString()), providerStatus,
+                        safeModelId(effectiveModel()));
+            }
+            if (providerStatus >= 500 && providerStatus <= 599) {
+                throw new AiProviderFailureException(503, "error.ai.serverError",
+                        extractUsage(e.getResponseBodyAsString()), providerStatus);
+            }
+            throw new AiProviderFailureException(502, "error.ai.unexpected",
+                    extractUsage(e.getResponseBodyAsString()), providerStatus);
         } catch (RestClientException e) {
             log.error("Gemini API 呼び出し失敗（ネットワーク）: category={} errorType={}",
                     "NETWORK_ERROR", e.getClass().getName());
@@ -577,26 +610,59 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
         }
     }
 
-    private AiGenerationResult parseGeminiResponse(String jsonResponse) {
+    /**
+     * 本文が取れない応答（非JSON・candidates空・parts空・textが空）は空文字の
+     * 「成功」にせず解析失敗にする（OpenAI互換実装と統一。呼出側が空の提案文・
+     * 解析結果・チャット回答として進んでしまうため）。usageと実HTTP状態コードは
+     * 例外に載せ、監査RESULTへ残す（状態コードを200と推定しない）。
+     */
+    private AiGenerationResult parseGeminiResponse(String jsonResponse, int providerHttpStatus,
+                                                   boolean requireJson) {
         // #833 解析途中で失敗しても、読み取れたusageは監査RESULTへ残す。
         CopilotProviderUsage usage = null;
         try {
-            JsonNode root = objectMapper.readTree(jsonResponse);
+            JsonNode root = jsonResponse == null || jsonResponse.isBlank()
+                    ? null : objectMapper.readTree(jsonResponse);
             usage = root == null ? null : parseUsageMetadata(root.path("usageMetadata"));
             JsonNode candidates = root == null ? null : root.path("candidates");
             if (candidates != null && candidates.isArray() && candidates.size() > 0) {
+                // 出力上限で切れたJSONを成功にしない（OpenAI互換のfinish_reason=lengthと同型）。
+                // テキスト用途は切れた本文でも表示できるため失敗にしない。
+                if (requireJson && "MAX_TOKENS".equals(
+                        candidates.get(0).path("finishReason").asText(""))) {
+                    log.error("Gemini APIの応答が出力上限で打ち切られました: category=OUTPUT_TRUNCATED"
+                            + " finishReason=MAX_TOKENS responseBytes={}",
+                            responseByteLength(jsonResponse));
+                    throw new AiProviderFailureException(500, "error.ai.parseError", usage,
+                            providerHttpStatus);
+                }
                 JsonNode parts = candidates.get(0).path("content").path("parts");
                 if (parts.isArray() && parts.size() > 0) {
-                    return new AiGenerationResult(parts.get(0).path("text").asText(), usage);
+                    // 本文は複数partに分かれて返ることがある。thought partは本文ではないため
+                    // 除き、残りのtext partを連結する（先頭partだけ見ると本文を取りこぼす）。
+                    StringBuilder text = new StringBuilder();
+                    for (JsonNode part : parts) {
+                        if (part.path("thought").asBoolean(false)) {
+                            continue;
+                        }
+                        JsonNode partText = part.path("text");
+                        if (partText.isTextual()) {
+                            text.append(partText.asText());
+                        }
+                    }
+                    if (!text.toString().isBlank()) {
+                        return new AiGenerationResult(text.toString(), usage);
+                    }
                 }
             }
-            log.warn("Gemini APIから有効な応答テキストを取得できませんでした");
-            return new AiGenerationResult("", usage);
-        } catch (BusinessException e) {
+            log.error("Gemini APIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR responseBytes={}",
+                    responseByteLength(jsonResponse));
+            throw new AiProviderFailureException(500, "error.ai.parseError", usage, providerHttpStatus);
+        } catch (AiProviderFailureException e) {
             throw e;
         } catch (Exception e) {
             log.error("Gemini APIレスポンスのパースに失敗しました: category={}", "PARSE_ERROR");
-            throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+            throw new AiProviderFailureException(500, "error.ai.parseError", usage, providerHttpStatus);
         }
     }
 

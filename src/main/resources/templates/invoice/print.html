@@ -20,11 +20,15 @@
         /* 金額強調枠: floatではなくflex。狭い画面では金額を次行右寄せへ折り返し、はみ出させない。 */
         .amount-box { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; border: 2px solid #555; padding: 10px 16px; margin-bottom: 16px; font-size: 20px; }
         .amount-box .amount-value { margin-left: auto; white-space: nowrap; }
-        /* 明細表はモバイルでは枠内横スクロール（ページ全体をはみ出させない）。列幅はPDF版の比率に合わせる。 */
+        /* 明細表はモバイルでは枠内横スクロール（ページ全体をはみ出させない）。税区分列はEN見出し「Tax Category」（実測105px）と
+           中文ラベル「8%（优惠税率）」（全角6文字×16px＋「8%」≒114px）が、セルpadding左右計10pxを差し引いても収まる18%とする（#881）。 */
         .table-scroll { overflow-x: auto; }
-        .items-table { min-width: 640px; table-layout: fixed; }
+        /* #881: 税区分18%×720px=129.6px、padding差し引き後の内容幅119.6pxが上記114pxを上回る最小幅。 */
+        .items-table { min-width: 720px; table-layout: fixed; }
         .items-table.legacy { min-width: 0; }
         .items-table td { overflow-wrap: break-word; }
+        /* #881: 税区分は「8%（軽減）」等の語中折返しを防ぐ（列幅は下記colgroupで確保）。 */
+        .items-table td.tax-category { white-space: nowrap; overflow-wrap: normal; }
         .keep-together { break-inside: avoid; }
         .item-detail { font-size: 13px; color: #777; }
         .text-right { text-align: right; }
@@ -227,7 +231,7 @@
                         <td class="text-center">${esc(item.unit || '')}</td>
                         <td class="text-right">${item.unitPrice != null ? yen(item.unitPrice) : ''}</td>
                         <td class="text-right">${yen(item.amount)}</td>
-                        <td class="text-center">${esc(taxLabel)}</td>
+                        <td class="text-center tax-category">${esc(taxLabel)}</td>
                     </tr>`;
             });
 
@@ -298,9 +302,9 @@
                 <table class="items-table${legacy ? ' legacy' : '' }">
                     ${legacy
                         ? '<colgroup><col style="width: 75%"><col style="width: 25%"></colgroup>'
-                        : '<colgroup><col style="width: 6%"><col style="width: 39%"><col style="width: 9%">'
+                        : '<colgroup><col style="width: 6%"><col style="width: 32%"><col style="width: 9%">'
                             + '<col style="width: 7%"><col style="width: 14%"><col style="width: 14%">'
-                            + '<col style="width: 11%"></colgroup>'}
+                            + '<col style="width: 18%"></colgroup>'}
                     <thead>
                     <tr class="heading">
                         ${legacy

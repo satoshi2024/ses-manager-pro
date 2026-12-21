@@ -2,7 +2,9 @@ package com.ses.controller.api;
 
 import com.ses.common.result.ApiResult;
 import com.ses.entity.Engineer;
+import com.ses.entity.Customer;
 import com.ses.entity.Project;
+import com.ses.mapper.CustomerMapper;
 import com.ses.service.EngineerService;
 import com.ses.service.ProjectService;
 import com.ses.service.ai.AiAllowlistFields;
@@ -12,6 +14,8 @@ import com.ses.service.ai.AiGatewayResult;
 import com.ses.service.security.DataScopeService;
 import com.ses.service.ai.LegacyAiEndpointBoundary;
 import com.ses.service.ai.copilot.CopilotExecutionContext;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -34,6 +38,13 @@ public class AiRestController {
     private final ProjectService projectService;
     private final DataScopeService dataScopeService;
     private final LegacyAiEndpointBoundary endpointBoundary;
+    private final CustomerMapper customerMapper;
+
+    /**
+     * promptの上限。既存のAI質問上限（CopilotApiControllerの2000文字）にそろえ、
+     * 巨大入力による伏せ字処理・外部送信のコスト増幅を入口で止める（ReDoS対策の多層防御）。
+     */
+    static final int MAX_PROMPT_LENGTH = 2000;
 
     /**
      * AI対話リクエスト。APIキーはサーバー側設定(ai.api-key)のみを使用するため、
@@ -46,6 +57,8 @@ public class AiRestController {
      * DTO 側で明示的に検出する必要がある。
      */
     public static class AiChatRequest {
+        // messageはbundleのkeyにする（日本語直書きは項目別メッセージとして通らず汎用文言になる）。
+        @Size(max = MAX_PROMPT_LENGTH, message = "error.ai.validation.promptLength")
         private String prompt;
         private Long engineerId;
         private Long projectId;
@@ -71,7 +84,7 @@ public class AiRestController {
     }
 
     @PostMapping("/chat")
-    public ApiResult<String> chat(@RequestBody AiChatRequest request) {
+    public ApiResult<String> chat(@Valid @RequestBody AiChatRequest request) {
         if (!request.getUnknownFields().isEmpty()) {
             // 旧 apiKey を含む未知フィールドはサイレントに無視せず拒否する（値はエコーしない）。
             return ApiResult.error(400, "許可されていないフィールドが含まれています。APIキーはサーバー側で管理されます。");
@@ -93,7 +106,7 @@ public class AiRestController {
         }
         if (request.getProjectId() != null) {
             proj = endpointBoundary.assertProject(request.getProjectId(), context);
-            fields.putAll(AiAllowlistFields.project(proj));
+            fields.putAll(AiAllowlistFields.project(proj, customerNamesOf(proj)));
         }
         if (eng != null && proj != null) {
             // #834 単価の大小比較をAIに任せず、規則判定の事実文を渡す。
@@ -109,6 +122,16 @@ public class AiRestController {
                 .requireJson(false)
                 .build());
         return ApiResult.success(stripInternalTerms(result.getText()));
+    }
+
+    /** 案件の顧客名（会社名・フリガナ）。案件名中の顧客名を伏せるために使う（#879）。 */
+    private String[] customerNamesOf(Project project) {
+        if (project == null || project.getCustomerId() == null) {
+            return new String[0];
+        }
+        Customer customer = customerMapper.selectById(project.getCustomerId());
+        return customer == null ? new String[0]
+                : new String[]{customer.getCompanyName(), customer.getCompanyNameKana()};
     }
 
     /**

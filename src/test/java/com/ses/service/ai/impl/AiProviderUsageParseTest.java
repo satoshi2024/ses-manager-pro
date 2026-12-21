@@ -36,10 +36,10 @@ class AiProviderUsageParseTest {
         config.setModel("some-model");
         RestTemplate rest = mock(RestTemplate.class);
         ArgumentCaptor<HttpEntity<Map<String, Object>>> entity = ArgumentCaptor.forClass(HttpEntity.class);
-        when(rest.postForObject(anyString(), entity.capture(), eq(String.class))).thenReturn(
-                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}],"
+        when(rest.postForEntity(anyString(), entity.capture(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}],"
                         + "\"usageMetadata\":{\"promptTokenCount\":120,\"candidatesTokenCount\":30,"
-                        + "\"thoughtsTokenCount\":10,\"totalTokenCount\":160}}");
+                        + "\"thoughtsTokenCount\":10,\"totalTokenCount\":160}}"));
         var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
                 mock(OutboundUrlGuard.class), null);
 
@@ -62,8 +62,8 @@ class AiProviderUsageParseTest {
         config.setApiKey("test-key");
         config.setModel("some-model");
         RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class))).thenReturn(
-                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}");
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}"));
         var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
                 mock(OutboundUrlGuard.class), null);
         assertThat(svc.generateWithUsage("prompt", 512).usage()).isNull();
@@ -206,21 +206,34 @@ class AiProviderUsageParseTest {
     }
 
     @Test
-    void geminiは候補が無い応答でもusageを返す() {
-        // #833 Geminiは空文字＋usageで返し、gatewayの失敗監査にもtokenが残る。
-        AiConfig config = new AiConfig();
-        config.setProvider("gemini");
-        config.setApiKey("test-key");
-        config.setModel("some-model");
-        RestTemplate rest = mock(RestTemplate.class);
-        when(rest.postForObject(anyString(), any(), eq(String.class))).thenReturn(
+    void geminiは候補が無い応答を解析失敗にしusageと状態コードを例外に載せる() {
+        // 空candidates・parts空・text空は空文字の成功にしない（OpenAI互換と統一）。
+        // #833 解析失敗でもusageは例外に載せ、gatewayの失敗監査にtokenが残る。
+        for (String body : java.util.List.of(
                 "{\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":90,"
-                        + "\"candidatesTokenCount\":0,\"totalTokenCount\":90}}");
-        var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
-                mock(OutboundUrlGuard.class), null);
-        AiGenerationResult result = svc.generateWithUsage("prompt", 512);
-        assertThat(result.text()).isEmpty();
-        assertThat(result.usage().totalTokenCount()).isEqualTo(90);
+                        + "\"candidatesTokenCount\":0,\"totalTokenCount\":90}}",
+                "{\"candidates\":[{\"content\":{\"parts\":[]}}],"
+                        + "\"usageMetadata\":{\"promptTokenCount\":90,\"totalTokenCount\":90}}",
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\"}]}}],"
+                        + "\"usageMetadata\":{\"promptTokenCount\":90,\"totalTokenCount\":90}}")) {
+            AiConfig config = new AiConfig();
+            config.setProvider("gemini");
+            config.setApiKey("test-key");
+            config.setModel("some-model");
+            RestTemplate rest = mock(RestTemplate.class);
+            when(rest.postForEntity(anyString(), any(), eq(String.class)))
+                    .thenReturn(ResponseEntity.ok(body));
+            var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
+                    mock(OutboundUrlGuard.class), null);
+            assertThatThrownBy(() -> svc.generateWithUsage("prompt", 512))
+                    .isInstanceOf(AiProviderFailureException.class)
+                    .satisfies(ex -> {
+                        AiProviderFailureException failure = (AiProviderFailureException) ex;
+                        assertThat(failure.getMessageKey()).isEqualTo("error.ai.parseError");
+                        assertThat(failure.providerHttpStatus()).isEqualTo(200);
+                        assertThat(failure.usage().totalTokenCount()).isEqualTo(90);
+                    });
+        }
     }
 
     @Test
@@ -241,6 +254,257 @@ class AiProviderUsageParseTest {
 
         assertThat(svc.generateWithUsage("prompt", 1024, false).text())
                 .isEqualTo("長い回答の途中まで");
+    }
+
+    @Test
+    void HTTPエラー応答と非JSON応答は状態コードを例外に載せる() {
+        // #878 usageが読めなくても「応答を受け取った」ことを監査へ運ぶ。
+        for (int status : java.util.List.of(401, 429)) {
+            AiConfig config = openAiConfig();
+            RestTemplate rest = mock(RestTemplate.class);
+            when(rest.postForEntity(anyString(), any(), eq(String.class))).thenThrow(
+                    org.springframework.web.client.HttpClientErrorException.create(
+                            org.springframework.http.HttpStatus.valueOf(status), "err",
+                            org.springframework.http.HttpHeaders.EMPTY, new byte[0],
+                            java.nio.charset.StandardCharsets.UTF_8));
+            var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                    mock(OutboundUrlGuard.class));
+            assertThatThrownBy(() -> svc.generateWithUsage("prompt", 512))
+                    .isInstanceOf(AiProviderFailureException.class)
+                    .satisfies(ex -> {
+                        AiProviderFailureException failure = (AiProviderFailureException) ex;
+                        assertThat(failure.providerHttpStatus()).isEqualTo(status);
+                        assertThat(failure.usage()).isNull();
+                    });
+        }
+        // 5xx（OpenAI互換・Gemini）と200だが本文がJSONでない応答（両provider）。
+        AiConfig config = openAiConfig();
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenThrow(
+                org.springframework.web.client.HttpServerErrorException.create(
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "err",
+                        org.springframework.http.HttpHeaders.EMPTY, new byte[0],
+                        java.nio.charset.StandardCharsets.UTF_8));
+        var openAi = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class));
+        assertThatThrownBy(() -> openAi.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> assertThat(((AiProviderFailureException) ex).providerHttpStatus())
+                        .isEqualTo(503));
+
+        RestTemplate nonJsonRest = mock(RestTemplate.class);
+        when(nonJsonRest.postForEntity(anyString(), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.ok("not-json"));
+        var openAiNonJson = new OpenAiCompatibleTextServiceImpl(openAiConfig(), nonJsonRest,
+                new ObjectMapper(), mock(OutboundUrlGuard.class));
+        assertThatThrownBy(() -> openAiNonJson.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> {
+                    AiProviderFailureException failure = (AiProviderFailureException) ex;
+                    assertThat(failure.getMessageKey()).isEqualTo("error.ai.parseError");
+                    assertThat(failure.providerHttpStatus()).isEqualTo(200);
+                    assertThat(failure.usage()).isNull();
+                });
+
+        AiConfig geminiConfig = new AiConfig();
+        geminiConfig.setProvider("gemini");
+        geminiConfig.setApiKey("test-key");
+        geminiConfig.setModel("some-model");
+        RestTemplate geminiRest = mock(RestTemplate.class);
+        when(geminiRest.postForEntity(anyString(), any(), eq(String.class))).thenThrow(
+                org.springframework.web.client.HttpServerErrorException.create(
+                        org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "err",
+                        org.springframework.http.HttpHeaders.EMPTY, new byte[0],
+                        java.nio.charset.StandardCharsets.UTF_8));
+        var gemini = new GeminiTextServiceImpl(geminiConfig, geminiRest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        assertThatThrownBy(() -> gemini.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> assertThat(((AiProviderFailureException) ex).providerHttpStatus())
+                        .isEqualTo(500));
+
+        RestTemplate geminiNonJsonRest = mock(RestTemplate.class);
+        when(geminiNonJsonRest.postForEntity(anyString(), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.ok("not-json"));
+        var geminiNonJson = new GeminiTextServiceImpl(geminiConfig, geminiNonJsonRest,
+                new ObjectMapper(), mock(OutboundUrlGuard.class), null);
+        assertThatThrownBy(() -> geminiNonJson.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> {
+                    AiProviderFailureException failure = (AiProviderFailureException) ex;
+                    assertThat(failure.getMessageKey()).isEqualTo("error.ai.parseError");
+                    assertThat(failure.providerHttpStatus()).isEqualTo(200);
+                });
+    }
+
+    @Test
+    void リダイレクト応答は本文がJSONでもHTMLでも成功や解析失敗にしない() {
+        // 3xxはリダイレクト非追跡のため本文だけが返る。302+JSONを成功にせず、
+        // 302+HTMLをPARSE_FAILED（解析失敗）に誤区分せず、状態コード付きで失敗にする。
+        for (String body : java.util.List.of(
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}",
+                "<html>redirect</html>")) {
+            AiConfig geminiConfig = new AiConfig();
+            geminiConfig.setProvider("gemini");
+            geminiConfig.setApiKey("test-key");
+            geminiConfig.setModel("some-model");
+            RestTemplate geminiRest = mock(RestTemplate.class);
+            when(geminiRest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                    ResponseEntity.status(302).body(body));
+            var gemini = new GeminiTextServiceImpl(geminiConfig, geminiRest, new ObjectMapper(),
+                    mock(OutboundUrlGuard.class), null);
+            assertThatThrownBy(() -> gemini.generateWithUsage("prompt", 512))
+                    .isInstanceOf(AiProviderFailureException.class)
+                    .satisfies(ex -> {
+                        AiProviderFailureException failure = (AiProviderFailureException) ex;
+                        assertThat(failure.getMessageKey()).isEqualTo("error.ai.unexpected");
+                        assertThat(failure.providerHttpStatus()).isEqualTo(302);
+                    });
+        }
+        for (String body : java.util.List.of(
+                "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}",
+                "<html>redirect</html>")) {
+            RestTemplate rest = mock(RestTemplate.class);
+            when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                    ResponseEntity.status(302).body(body));
+            var openAi = new OpenAiCompatibleTextServiceImpl(openAiConfig(), rest,
+                    new ObjectMapper(), mock(OutboundUrlGuard.class));
+            assertThatThrownBy(() -> openAi.generateWithUsage("prompt", 512))
+                    .isInstanceOf(AiProviderFailureException.class)
+                    .satisfies(ex -> {
+                        AiProviderFailureException failure = (AiProviderFailureException) ex;
+                        assertThat(failure.getMessageKey()).isEqualTo("error.ai.unexpected");
+                        assertThat(failure.providerHttpStatus()).isEqualTo(302);
+                    });
+        }
+    }
+
+    @Test
+    void 解析失敗の状態コードは200固定でなく実状態コードを運ぶ() {
+        // 2xxでも200以外（201等）ならその値を監査へ運ぶ（推定で埋めない）。
+        AiConfig geminiConfig = new AiConfig();
+        geminiConfig.setProvider("gemini");
+        geminiConfig.setApiKey("test-key");
+        geminiConfig.setModel("some-model");
+        RestTemplate geminiRest = mock(RestTemplate.class);
+        when(geminiRest.postForEntity(anyString(), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.status(201).body("not-json"));
+        var gemini = new GeminiTextServiceImpl(geminiConfig, geminiRest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        assertThatThrownBy(() -> gemini.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> assertThat(((AiProviderFailureException) ex).providerHttpStatus())
+                        .isEqualTo(201));
+
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.status(201).body("not-json"));
+        var openAi = new OpenAiCompatibleTextServiceImpl(openAiConfig(), rest,
+                new ObjectMapper(), mock(OutboundUrlGuard.class));
+        assertThatThrownBy(() -> openAi.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> assertThat(((AiProviderFailureException) ex).providerHttpStatus())
+                        .isEqualTo(201));
+    }
+
+    @Test
+    void 未知の状態コード応答も状態コードを例外に載せる() {
+        // UnknownHttpStatusCodeException（499/520等の未知コード）は通信失敗ではなく
+        // 応答受領として扱い、監査でMAY_HAVE_BEEN_SENTにしない。
+        for (int status : java.util.List.of(499, 520)) {
+            AiConfig geminiConfig = new AiConfig();
+            geminiConfig.setProvider("gemini");
+            geminiConfig.setApiKey("test-key");
+            geminiConfig.setModel("some-model");
+            RestTemplate geminiRest = mock(RestTemplate.class);
+            when(geminiRest.postForEntity(anyString(), any(), eq(String.class))).thenThrow(
+                    new org.springframework.web.client.UnknownHttpStatusCodeException(
+                            status, "unknown", org.springframework.http.HttpHeaders.EMPTY,
+                            new byte[0], java.nio.charset.StandardCharsets.UTF_8));
+            var gemini = new GeminiTextServiceImpl(geminiConfig, geminiRest, new ObjectMapper(),
+                    mock(OutboundUrlGuard.class), null);
+            assertThatThrownBy(() -> gemini.generateWithUsage("prompt", 512))
+                    .isInstanceOf(AiProviderFailureException.class)
+                    .satisfies(ex -> assertThat(((AiProviderFailureException) ex).providerHttpStatus())
+                            .isEqualTo(status));
+
+            RestTemplate rest = mock(RestTemplate.class);
+            when(rest.postForEntity(anyString(), any(), eq(String.class))).thenThrow(
+                    new org.springframework.web.client.UnknownHttpStatusCodeException(
+                            status, "unknown", org.springframework.http.HttpHeaders.EMPTY,
+                            new byte[0], java.nio.charset.StandardCharsets.UTF_8));
+            var openAi = new OpenAiCompatibleTextServiceImpl(openAiConfig(), rest,
+                    new ObjectMapper(), mock(OutboundUrlGuard.class));
+            assertThatThrownBy(() -> openAi.generateWithUsage("prompt", 512))
+                    .isInstanceOf(AiProviderFailureException.class)
+                    .satisfies(ex -> assertThat(((AiProviderFailureException) ex).providerHttpStatus())
+                            .isEqualTo(status));
+        }
+    }
+
+    @Test
+    void geminiは複数partの本文を連結しthoughtを除く() {
+        AiConfig config = new AiConfig();
+        config.setProvider("gemini");
+        config.setApiKey("test-key");
+        config.setModel("some-model");
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"candidates\":[{\"content\":{\"parts\":["
+                        + "{\"text\":\"考え中\",\"thought\":true},"
+                        + "{\"text\":\"前半\"},{\"text\":\"後半\"}]}}]}"));
+        var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        assertThat(svc.generateWithUsage("prompt", 512).text()).isEqualTo("前半後半");
+    }
+
+    @Test
+    void geminiは出力上限で切れたJSONを成功にしない() {
+        // OpenAI互換のfinish_reason=lengthと同型。テキスト用途は本文を返す。
+        AiConfig config = new AiConfig();
+        config.setProvider("gemini");
+        config.setApiKey("test-key");
+        config.setModel("some-model");
+        String body = "{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\","
+                + "\"content\":{\"parts\":[{\"text\":\"{\\\"proposalText\\\":\\\"途中\"}]}}],"
+                + "\"usageMetadata\":{\"promptTokenCount\":10,\"totalTokenCount\":20}}";
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.ok(body));
+        var svc = new GeminiTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        assertThatThrownBy(() -> svc.generateWithUsage("prompt", 512, true))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> {
+                    AiProviderFailureException failure = (AiProviderFailureException) ex;
+                    assertThat(failure.getMessageKey()).isEqualTo("error.ai.parseError");
+                    assertThat(failure.providerHttpStatus()).isEqualTo(200);
+                    assertThat(failure.usage().totalTokenCount()).isEqualTo(20);
+                });
+        assertThat(svc.generateWithUsage("prompt", 512, false).text())
+                .isEqualTo("{\"proposalText\":\"途中");
+    }
+
+    @Test
+    void openAi互換はcontent配列のtextpartを連結する() {
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenReturn(
+                ResponseEntity.ok("{\"choices\":[{\"message\":{\"content\":["
+                        + "{\"type\":\"text\",\"text\":\"前半\"},"
+                        + "{\"type\":\"text\",\"text\":\"後半\"}]}}]}"));
+        var svc = new OpenAiCompatibleTextServiceImpl(openAiConfig(), rest,
+                new ObjectMapper(), mock(OutboundUrlGuard.class));
+        assertThat(svc.generateWithUsage("prompt", 512).text()).isEqualTo("前半後半");
+    }
+
+    private static AiConfig openAiConfig() {
+        AiConfig config = new AiConfig();
+        config.setProvider("openai-compatible");
+        config.setApiKey("test-key");
+        config.setApiUrl("https://ai.example.com/v1/chat/completions");
+        config.setAllowedHost("ai.example.com");
+        config.setModel("some-model");
+        return config;
     }
 
     @Test

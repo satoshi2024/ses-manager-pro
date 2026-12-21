@@ -62,7 +62,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * #620（新規行のversion）・#621（未来月の確定/検収/請求）・#737（未来月の日次入力/提出）・#622（入金削除で送付状態へ戻す）・
- * #623（未来の入金日/支払日）・#624（検収未了の文言）の回帰テスト。
+ * #623（未来の入金日/支払日）・#624（検収未了の文言）・#887（当月内の未来日の入力/提出/確定/検収/請求）の回帰テスト。
  * 業務日は2026-12-14（Asia/Tokyo）に固定し、当月・当日が許可される境界も併せて確認する。
  */
 class WorkRecordInvoiceFutureGuardTest {
@@ -79,6 +79,7 @@ class WorkRecordInvoiceFutureGuardTest {
 
     private InvoiceMapper invoiceMapper;
     private InvoicePaymentMapper paymentMapper;
+    private BpPaymentMapper bpPaymentMapper;
     private InvoiceServiceImpl invoices;
 
     @BeforeEach
@@ -113,6 +114,10 @@ class WorkRecordInvoiceFutureGuardTest {
         customer.setLegalEntityId(1L);
         lenient().when(customers.selectById(anyLong())).thenReturn(customer);
         ReflectionTestUtils.setField(invoices, "customerMapper", customers);
+        ReflectionTestUtils.setField(invoices, "workRecordDailyMapper", dailyMapper);
+        bpPaymentMapper = mock(BpPaymentMapper.class);
+        ReflectionTestUtils.setField(invoices, "bpPaymentMapper", bpPaymentMapper);
+        ReflectionTestUtils.setField(invoices, "workRecordMapper", workRecordMapper);
     }
 
     @AfterEach
@@ -228,6 +233,7 @@ class WorkRecordInvoiceFutureGuardTest {
                 mock(ObjectProvider.class));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
         ReflectionTestUtils.setField(service, "clock", CLOCK);
+        ReflectionTestUtils.setField(service, "workRecordDailyMapper", dailyMapper);
         return service;
     }
 
@@ -362,5 +368,190 @@ class WorkRecordInvoiceFutureGuardTest {
         assertThatThrownBy(() -> invoices.changeBpPaymentStatus(1L, "支払済", LocalDate.of(2030, 1, 1)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("error.bpPayment.paidDateFuture");
+    }
+
+    private com.ses.entity.WorkRecordDaily dailyOn(LocalDate date) {
+        com.ses.entity.WorkRecordDaily daily = new com.ses.entity.WorkRecordDaily();
+        daily.setWorkDate(date);
+        daily.setStartTime(java.time.LocalTime.of(9, 0));
+        daily.setEndTime(java.time.LocalTime.of(18, 0));
+        daily.setBreakMinutes(60);
+        return daily;
+    }
+
+    private WorkRecord recordIn(String workMonth, String status) {
+        WorkRecord record = new WorkRecord();
+        record.setId(5L);
+        record.setContractId(10L);
+        record.setWorkMonth(workMonth);
+        record.setStatus(status);
+        record.setVersion(0);
+        return record;
+    }
+
+    @Test
+    void 当月でも今日より後の日の日次入力は項目別400で拒否し当日と過去日は保存できる() {
+        // #887: 今日は2026-12-14。翌日（当月内）は入力できない。
+        assertThatThrownBy(() -> workRecords.saveDaily(10L, "2026-12", dailyOn(LocalDate.of(2026, 12, 15))))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.futureDate")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+        verify(dailyMapper, never()).insert(any(com.ses.entity.WorkRecordDaily.class));
+
+        // 過去月・前日・当日は従来どおり保存できる（境界）。
+        activeContract();
+        for (String[] monthAndDate : new String[][]{
+                {"2026-11", "2026-11-30"}, {"2026-12", "2026-12-13"}, {"2026-12", "2026-12-14"}}) {
+            WorkRecord record = recordIn(monthAndDate[0], "入力中");
+            when(workRecordMapper.selectByContractIdAndMonthForUpdateForTenant(10L, monthAndDate[0], "default"))
+                    .thenReturn(record);
+            when(workRecordMapper.selectByIdForTenant(5L, "default")).thenReturn(record);
+            com.ses.entity.WorkRecordDaily daily = dailyOn(LocalDate.parse(monthAndDate[1]));
+            when(dailyMapper.selectOne(any())).thenReturn(null);
+            when(dailyMapper.insert(any(com.ses.entity.WorkRecordDaily.class))).thenReturn(1);
+            when(dailyMapper.selectList(any())).thenReturn(List.of(daily));
+            when(invoiceItemMapper.selectActiveInvoiceNosByWorkRecordIds(anyList())).thenReturn(List.of());
+            when(workRecordMapper.updateByIdForTenant(any(WorkRecord.class), eq(0), eq("default"))).thenReturn(1);
+
+            WorkRecord saved = workRecords.saveDaily(10L, monthAndDate[0], daily);
+
+            assertThat(saved.getActualHours()).isEqualByComparingTo("8.00");
+        }
+    }
+
+    @Test
+    void 未来日行を含む既存実績は提出も承認も月次確定もできない() {
+        // #887: 入力ガード導入前に保存された未来日行が残っていても先へ進めない。
+        activeContract();
+        WorkRecord record = recordIn("2026-12", "入力中");
+        when(workRecordMapper.selectByIdForTenant(5L, "default")).thenReturn(record);
+        when(dailyMapper.selectCount(any())).thenReturn(1L);
+
+        assertThatThrownBy(() -> workRecords.submit(5L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.futureDate");
+        verify(workRecordMapper, never()).updateToSubmittedForTenant(anyLong(), any(), anyString());
+
+        record.setStatus("提出済");
+        assertThatThrownBy(() -> workRecords.approve(5L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.futureDate");
+
+        record.setStatus("入力中");
+        when(workRecordMapper.selectByWorkMonthAndStatusesForTenant(eq("2026-12"), anyList(), eq("default")))
+                .thenReturn(List.of(record));
+        when(workRecordMapper.selectByIdForUpdateForTenant(5L, "default")).thenReturn(record);
+        assertThatThrownBy(() -> workRecords.confirmMonth("2026-12"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.workRecord.futureDate");
+        verify(workRecordMapper, never()).updateToConfirmedForTenant(anyLong(), any(), any(), any(), anyString());
+    }
+
+    @Test
+    void 未来日行がなければ提出と月次確定ができる() {
+        activeContract();
+        WorkRecord record = recordIn("2026-12", "入力中");
+        when(workRecordMapper.selectByIdForTenant(5L, "default")).thenReturn(record);
+        when(dailyMapper.selectCount(any())).thenReturn(0L);
+        when(workRecordMapper.updateToSubmittedForTenant(5L, 0, "default")).thenReturn(1);
+
+        assertThatCode(() -> workRecords.submit(5L)).doesNotThrowAnyException();
+        verify(workRecordMapper).updateToSubmittedForTenant(5L, 0, "default");
+
+        WorkRecord confirming = recordIn("2026-12", "入力中");
+        when(workRecordMapper.selectByWorkMonthAndStatusesForTenant(eq("2026-12"), anyList(), eq("default")))
+                .thenReturn(List.of(confirming));
+        when(workRecordMapper.selectByIdForUpdateForTenant(5L, "default")).thenReturn(confirming);
+        when(workRecordMapper.updateToConfirmedForTenant(eq(5L), eq(0), any(), any(), eq("default")))
+                .thenReturn(1);
+
+        assertThatCode(() -> workRecords.confirmMonth("2026-12")).doesNotThrowAnyException();
+        assertThat(confirming.getStatus()).isEqualTo("確定");
+    }
+
+    @Test
+    void 未来日行を含む確定実績は検収提出も検収もできない() {
+        AcceptanceMapper mapper = mock(AcceptanceMapper.class);
+        AcceptanceServiceImpl service = acceptanceService(mapper);
+        when(dailyMapper.selectCount(any())).thenReturn(1L);
+
+        Contract contract = activeContract();
+        contract.setAcceptanceRequired(true);
+        contract.setCustomerId(1L);
+        when(workRecordMapper.selectByContractIdAndMonthForUpdateForTenant(10L, "2026-12", "default"))
+                .thenReturn(recordIn("2026-12", "確定"));
+        assertThatThrownBy(() -> service.submit(10L, "2026-12"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.acceptance.futureDate");
+
+        Acceptance acceptance = new Acceptance();
+        acceptance.setId(7L);
+        acceptance.setContractId(10L);
+        acceptance.setWorkRecordId(5L);
+        acceptance.setWorkMonth("2026-12");
+        acceptance.setStatus("提出済");
+        when(mapper.selectByIdForUpdate(7L)).thenReturn(acceptance);
+        when(mapper.selectById(7L)).thenReturn(acceptance);
+        assertThatThrownBy(() -> service.accept(7L, null))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.acceptance.futureDate");
+        verify(mapper, never()).updateById(any(Acceptance.class));
+    }
+
+    @Test
+    void 未来日行を含む既存確定実績のBP支払は支払済にできず申請時点でも拒否する() {
+        // #887: 請求生成を止めても、BP支払だけ先行して支払済にできてはならない。
+        com.ses.entity.BpPayment bp = new com.ses.entity.BpPayment();
+        bp.setId(1L);
+        bp.setWorkRecordId(5L);
+        bp.setStatus("未払");
+        when(bpPaymentMapper.selectByIdForUpdate(1L)).thenReturn(bp);
+        when(bpPaymentMapper.selectById(1L)).thenReturn(bp);
+        when(workRecordMapper.selectByIdForTenant(5L, "default"))
+                .thenReturn(recordIn("2026-12", "確定"));
+        when(dailyMapper.selectCount(any())).thenReturn(1L);
+
+        assertThatThrownBy(() -> invoices.changeBpPaymentStatus(1L, "支払済", TODAY))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.bpPayment.futureDate")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+        verify(bpPaymentMapper, never()).update(any(), any());
+
+        // 承認経路も申請（snapshot）時点で同じ判定で拒否する。
+        BpPaymentApprovalAdapter adapter = new BpPaymentApprovalAdapter(bpPaymentMapper,
+                mock(InvoiceService.class), new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(ApprovalOrganizationResolver.class));
+        ReflectionTestUtils.setField(adapter, "clock", CLOCK);
+        ReflectionTestUtils.setField(adapter, "workRecordDailyMapper", dailyMapper);
+        assertThatThrownBy(() -> adapter.snapshot(1L, Map.of("status", "支払済")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.bpPayment.futureDate")
+                .extracting(e -> ((BusinessException) e).getCode()).isEqualTo(400);
+
+        // 未払へ戻す後始末は未来日行があっても妨げない。
+        bp.setStatus("支払済");
+        when(bpPaymentMapper.update(any(), any())).thenReturn(1);
+        assertThatCode(() -> invoices.changeBpPaymentStatus(1L, "未払", null))
+                .doesNotThrowAnyException();
+
+        // 未来日行が無ければ支払済にできる（境界）。
+        bp.setStatus("未払");
+        when(dailyMapper.selectCount(any())).thenReturn(0L);
+        assertThatCode(() -> invoices.changeBpPaymentStatus(1L, "支払済", TODAY))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void 未来日行を含む実績の請求書は生成できない() {
+        com.ses.dto.invoice.UnbilledWorkRecordDto dto = new com.ses.dto.invoice.UnbilledWorkRecordDto();
+        dto.setWorkRecordId(5L);
+        dto.setBillingAmount(new BigDecimal("800000"));
+        when(invoiceMapper.selectUnbilledWorkRecords(1L, "2026-12")).thenReturn(List.of(dto));
+        when(dailyMapper.selectCount(any())).thenReturn(1L);
+
+        assertThatThrownBy(() -> invoices.generate(1L, "2026-12"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.invoice.futureDate");
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
     }
 }

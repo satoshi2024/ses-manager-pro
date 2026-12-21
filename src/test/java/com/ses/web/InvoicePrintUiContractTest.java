@@ -47,6 +47,34 @@ class InvoicePrintUiContractTest {
     }
 
     @Test
+    void 税区分列は18パーセントで合計100パーセントかつ折り返さないこと() throws IOException {
+        // #881: 税区分11%ではEN見出し「Tax Category」が見切れ（実測105px）、
+        // JA「8%（軽減）」が語中折返しになった。品目列から移して18%とし、
+        // セル自体もnowrapで語中折返しを防ぐ。列幅はpadding込み（border-box）のため、
+        // 内容幅はセルpadding左右計10pxを差し引いて判定する。最長は中文ラベル
+        // 「8%（优惠税率）」で、全角6文字×16px＋「8%」≒114px。
+        String html = printHtml();
+        java.util.List<Integer> widths = new java.util.ArrayList<>();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("<col style=\"width: (\\d+)%\">").matcher(html);
+        while (matcher.find()) {
+            widths.add(Integer.parseInt(matcher.group(1)));
+        }
+        // 旧形式（摘要75%・金額25%）の後に新形式7列が続く並びを前提とする。
+        assertTrue(widths.size() == 9, widths.toString());
+        assertTrue(widths.subList(0, 2).equals(java.util.List.of(75, 25)), widths.toString());
+        java.util.List<Integer> columns = widths.subList(2, 9);
+        assertTrue(columns.stream().mapToInt(Integer::intValue).sum() == 100, columns.toString());
+        assertTrue(columns.get(6) == 18, columns.toString());
+        // 最小表幅でも、padding差し引き後の税区分列の内容幅が最長ラベル114pxを下回らないこと。
+        assertTrue(html.contains(".items-table { min-width: 720px;"), html);
+        assertTrue(html.contains("table td, .invoice-box table th { padding: 5px;"), html);
+        assertTrue(720.0 * columns.get(6) / 100 - 10 >= 114, columns.toString());
+        assertTrue(html.contains(".items-table td.tax-category { white-space: nowrap;"), html);
+        assertTrue(html.contains("class=\"text-center tax-category\""), html);
+    }
+
+    @Test
     void 軽減税率ラベルが4言語に存在すること() throws IOException {
         for (String file : new String[]{"messages.properties", "messages_en.properties",
                 "messages_ko.properties", "messages_zh_CN.properties"}) {
@@ -143,6 +171,8 @@ class InvoicePrintUiContractTest {
             assertTrue(output.contains("<thead>"), output);
             assertTrue(output.contains("<tbody>"), output);
             assertTrue(output.contains("8%（軽減）"), output);
+            assertTrue(output.contains("tax-category"), output);
+            assertTrue(output.contains("width: 18%"), output);
             assertTrue(output.contains("amount-box"), output);
             assertFalse(output.contains("float:"), output);
         } finally {

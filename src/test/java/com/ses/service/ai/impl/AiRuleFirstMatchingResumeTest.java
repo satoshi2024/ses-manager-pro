@@ -290,6 +290,8 @@ class AiRuleFirstMatchingResumeTest {
                     .withBean(ProjectSkillMapper.class, () -> mock(ProjectSkillMapper.class))
                     .withBean(SkillTagMapper.class, () -> mock(SkillTagMapper.class))
                     .withBean(BpAvailabilityMapper.class, () -> mock(BpAvailabilityMapper.class))
+                    .withBean(com.ses.mapper.CustomerMapper.class,
+                            () -> mock(com.ses.mapper.CustomerMapper.class))
                     .withBean(DocumentGridExtractor.class, () -> mock(DocumentGridExtractor.class))
                     .withBean(ResumeGridParser.class, () -> mock(ResumeGridParser.class))
                     .withBean(SkillVocabularyProvider.class, () -> mock(SkillVocabularyProvider.class))
@@ -379,7 +381,7 @@ class AiRuleFirstMatchingResumeTest {
 
         RuleMatchingEngine engine = new RuleMatchingEngine(engineerMapper, projectMapper,
                 engineerSkillMapper, projectSkillMapper, skillTagMapper, bpMapper,
-                new ObjectMapper(), guard);
+                new ObjectMapper(), guard, org.mockito.Mockito.mock(com.ses.mapper.CustomerMapper.class));
         return new GeminiMatchingServiceImpl(engine, guard, gw, config, new ObjectMapper(),
                 new AiMatchingExplanationExecutor(config));
     }

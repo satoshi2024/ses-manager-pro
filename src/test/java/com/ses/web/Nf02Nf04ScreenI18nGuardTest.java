@@ -113,6 +113,8 @@ class Nf02Nf04ScreenI18nGuardTest {
             violations.addAll(missingKeys(file, source, bundles));
             // 静的ページのtitleはJSが pwa.offline.title で置き換える（既定値はjaの値 + " | SES Manager Pro"）。
             rest = rest.replace("<title>" + ja.getProperty("pwa.offline.title") + " | SES Manager Pro</title>", "");
+            // apple-mobile-web-app-titleはアプリ名（固有名詞）で、layout/base.htmlと同値の固定値（#885）。
+            rest = rest.replace("<meta name=\"apple-mobile-web-app-title\" content=\"SESポータル\">", "");
             Matcher japanese = JAPANESE.matcher(rest);
             if (japanese.find()) {
                 violations.add(file + ": 既定文言以外の日本語 '" + around(rest, japanese.start()) + "'");

@@ -69,6 +69,20 @@ class AiChatApiKeyRejectionTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200));
     }
 
+    @Test
+    void promptが2000文字を超えると項目別メッセージで400になる() throws Exception {
+        // 上限超過は汎用文言ではなく、2000文字以内であることが分かる項目別メッセージを返す。
+        mockMvc.perform(post("/api/ai/chat")
+                        .with(tenantUser("default"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"prompt\":\"" + "あ".repeat(2001) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("2000文字以内")));
+    }
+
     private RequestPostProcessor tenantUser(String tenantId) {
         SysUser user = new SysUser();
         user.setId(1L);

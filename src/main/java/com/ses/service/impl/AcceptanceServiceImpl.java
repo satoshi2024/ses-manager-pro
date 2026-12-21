@@ -58,6 +58,27 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
                 com.ses.common.util.DateUtils.currentDate(clock), "error.acceptance.futureMonth");
     }
 
+    /** 日次行の未来日判定用（#887）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.WorkRecordDailyMapper workRecordDailyMapper;
+
+    /**
+     * 確定済みでも今日より後の日の行を含む実績は検収へ進めない（#887）。
+     * 入力・提出・確定のガード導入前に確定した既存データへの縦深防御（未来月の #621 と同じ考え方）。
+     */
+    private void assertNoFutureDaily(Long workRecordId) {
+        if (workRecordDailyMapper == null || workRecordId == null) {
+            return;
+        }
+        long futureCount = workRecordDailyMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.WorkRecordDaily>()
+                        .eq("work_record_id", workRecordId)
+                        .gt("work_date", com.ses.common.util.DateUtils.currentDate(clock)));
+        if (futureCount > 0) {
+            throw BusinessException.of(400, "error.acceptance.futureDate");
+        }
+    }
+
     @Override
     public Page<AcceptanceGridDto> pageGrid(long current, long size, String workMonth,
                                             String status, Long customerId, Long engineerId, Long acceptanceId) {
@@ -93,6 +114,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         if (workRecord == null || !StatusConstants.WORK_RECORD_CONFIRMED.equals(workRecord.getStatus())) {
             throw BusinessException.of(409, "error.acceptance.workRecordNotConfirmed");
         }
+        // 今日より後の日の行を含む確定実績は検収へ提出できない（#887）。
+        assertNoFutureDaily(workRecord.getId());
 
         // 契約×月はUNIQUEで1件。行ロック＋状態CASで二重提出を防ぐ。
         Acceptance acceptance = baseMapper.selectByContractAndMonthForUpdate(contractId, workMonth);
@@ -124,6 +147,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         Acceptance acceptance = requireForUpdate(acceptanceId);
         assertAllowedAcceptance(acceptanceId);
         assertMonthNotFuture(acceptance.getWorkMonth());
+        // 今日より後の日の行を含む実績は検収できない（#887。ポータル検収も同じ）。
+        assertNoFutureDaily(acceptance.getWorkRecordId());
         if (!StatusConstants.ACCEPTANCE_SUBMITTED.equals(acceptance.getStatus())) {
             throw BusinessException.of(409, "error.acceptance.statusTransitionInvalid",
                     acceptance.getStatus(), StatusConstants.ACCEPTANCE_ACCEPTED);
@@ -176,6 +201,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
         if (workRecord == null || !StatusConstants.WORK_RECORD_CONFIRMED.equals(workRecord.getStatus())) {
             throw BusinessException.of(409, "error.acceptance.workRecordNotConfirmed");
         }
+        // 今日より後の日の行を含む実績は検収へ再提出できない（#887）。
+        assertNoFutureDaily(workRecord.getId());
         // 再提出時点のsnapshotを取り直す（差戻し→再提出で最新値を反映）
         applySnapshot(acceptance, workRecord);
         acceptance.setStatus(StatusConstants.ACCEPTANCE_SUBMITTED);
@@ -383,6 +410,8 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
             throw BusinessException.of(404, "error.scope.notFound");
         }
         assertMonthNotFuture(acceptance.getWorkMonth());
+        // 今日より後の日の行を含む実績は検収できない（#887。ポータル検収も同じ）。
+        assertNoFutureDaily(acceptance.getWorkRecordId());
         if (!StatusConstants.ACCEPTANCE_SUBMITTED.equals(acceptance.getStatus())) {
             throw BusinessException.of(409, "error.acceptance.statusTransitionInvalid",
                     acceptance.getStatus(), StatusConstants.ACCEPTANCE_ACCEPTED);

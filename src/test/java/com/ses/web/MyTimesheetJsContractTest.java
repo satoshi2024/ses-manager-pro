@@ -50,6 +50,37 @@ class MyTimesheetJsContractTest {
     }
 
     @Test
+    @DisplayName("「今日」は端末ローカルではなくAsia/Tokyo基準で判定する")
+    void todayIsAsiaTokyo() throws Exception {
+        String js = Files.readString(MY_TIMESHEET_JS, StandardCharsets.UTF_8);
+
+        // 海外TZでJST当日が入力不可になったり明日が上限になったりしないよう、
+        // 初期月・提出期限・日付上限・未来日検証はすべてJSTの今日を使う。
+        assertTrue(js.contains("timeZone: 'Asia/Tokyo'"), "Intl.DateTimeFormatでAsia/Tokyoを指定すること");
+        assertTrue(js.contains("function myTodayJst()"), "JSTの今日を返す関数があること");
+        assertFalse(js.contains("getLocalDateString"), "端末ローカル日付を使わないこと");
+        assertTrue(js.contains("myTodayJst().slice(0, 7)"), "初期月もJST基準であること");
+        assertTrue(js.contains("body.workDate > myTodayJst()"), "未来日検証もJST基準であること");
+    }
+
+    @Test
+    @DisplayName("提出時の未入力平日警告は未来日を数えない")
+    void missingWeekdayWarningStopsAtToday() throws Exception {
+        String js = Files.readString(MY_TIMESHEET_JS, StandardCharsets.UTF_8);
+
+        // 未来日は入力できないため、月中提出で未来の平日が警告に並ばないよう
+        // 集計上限を min(月末, JSTの今日) にし、未来月は0日とする。
+        int submit = js.indexOf("function submitMyByMonth(");
+        String body = js.substring(submit, js.indexOf("function submitMy(", submit));
+        assertTrue(body.contains("Math.min(daysInMonth, Number(today.slice(8, 10)))"),
+                "当月は今日までを数えること");
+        assertTrue(body.contains("myMonthValue < today.slice(0, 7) ? daysInMonth"),
+                "過去月は月末まで数えること");
+        assertTrue(body.contains("for (let i = 1; i <= lastDay; i++)"),
+                "集計ループが上限日で止まること");
+    }
+
+    @Test
     @DisplayName("スマホ幅でもバッジが伸びず日次入力欄にラベルがある（#469）")
     void mobileBadgeAndDailyLabels() throws Exception {
         String js = Files.readString(MY_TIMESHEET_JS, StandardCharsets.UTF_8);

@@ -1048,7 +1048,8 @@ a:hover {
     overflow: auto;
     padding: 0.5rem 0.75rem;
     color: var(--text-primary);
-    background: var(--card-bg);
+    /* #882: 未定義の --card-bg では背景が透明になるため、定義済みのカード面を使う。 */
+    background: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: 0.5rem;
     box-shadow: 0 0.5rem 1.5rem rgba(15, 23, 42, 0.25);
@@ -1059,7 +1060,7 @@ a:hover {
     overflow: auto;
     padding: 0.35rem 0.5rem;
     color: var(--text-secondary);
-    background: var(--surface-bg);
+    background: var(--bg-tertiary);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-size: 0.75rem;

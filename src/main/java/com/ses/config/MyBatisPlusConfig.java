@@ -113,13 +113,39 @@ public class MyBatisPlusConfig {
 
         /**
          * UPDATE時の自動フィールド入力処理
-         * 更新日時に現在日時を設定する
+         * 更新日時に現在日時を設定する。
+         *
+         * <p>{@code strictUpdateFill} は対象フィールドが null のときだけ埋めるため、
+         * DB から読んだエンティティ（{@code updatedAt} に読んだ値が入っている）を
+         * そのまま {@code updateById} すると古い値が書き戻され、行が変わっても
+         * {@code updated_at} が進まなかった（#886: 契約の稼働開始・解約・夜間処理で
+         * 要員の状態が変わっても進まない）。そのため、永続化対象の
+         * {@code updatedAt}（LocalDateTime）は既存値の有無によらず現在時刻で上書きする。
+         * {@code @TableField(fill = INSERT_UPDATE)} の有無は問わない。基底クラスを
+         * 継承せず {@code updatedAt} に fill 指定が無いエンティティ（請求・勤怠等）も
+         * 読んだ値を書き戻すと DB の {@code ON UPDATE CURRENT_TIMESTAMP} が効かず
+         * 同じ問題になるためである。{@code exist = false} の {@code updatedAt}
+         * （列が無いテーブル）は対象にしない。
+         *
+         * <p>意図的に {@code updated_at} を保持する経路（認可 epoch の増分等）は
+         * {@code updated_at = updated_at} の個別 SQL で行っており、このハンドラーを
+         * 経由しないため影響しない。楽観ロックは {@code version} 列が担い、
+         * {@code updated_at} を競合条件に使う経路は無い。
          *
          * @param metaObject メタオブジェクト
          */
         @Override
         public void updateFill(MetaObject metaObject) {
-            this.strictUpdateFill(metaObject, "updatedAt", LocalDateTime.class, rowTimestamp(Clock.systemUTC()));
+            com.baomidou.mybatisplus.core.metadata.TableInfo tableInfo = findTableInfo(metaObject);
+            if (tableInfo == null) {
+                return;
+            }
+            boolean hasPersistentUpdatedAt = tableInfo.getFieldList().stream()
+                    .anyMatch(field -> "updatedAt".equals(field.getProperty())
+                            && LocalDateTime.class.equals(field.getPropertyType()));
+            if (hasPersistentUpdatedAt) {
+                setFieldValByName("updatedAt", rowTimestamp(Clock.systemUTC()), metaObject);
+            }
         }
     }
 }

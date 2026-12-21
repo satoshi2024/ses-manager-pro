@@ -120,6 +120,24 @@ class CopilotApiControllerTest {
     }
 
     @Test
+    void 質問が空や2000文字超は項目別メッセージで400になる() throws Exception {
+        mockMvc.perform(post("/api/copilot/query")
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"question\":\"\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("質問を入力")));
+        mockMvc.perform(post("/api/copilot/query")
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"question\":\"" + "あ".repeat(2001) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("2000文字以内")));
+    }
+
+    @Test
     void citation再認可失敗はavailableFalse() throws Exception {
         when(citationAuthorizationService.authorize("management-accounting.summary"))
                 .thenReturn(ResolvedCitationDto.unavailable("management-accounting.summary"));

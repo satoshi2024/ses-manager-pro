@@ -1,8 +1,16 @@
 // 要員ポータル（マイ勤怠 / engineer-self-service-timesheet P1）
+// 「今日」はサーバーの業務日（Asia/Tokyo）に合わせる。端末ローカル日付だと、
+// 海外TZではJST当日の入力が未来日扱いで止まったり、逆に明日が上限になったりする。
+function myTodayJst() {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const value = type => parts.find(part => part.type === type).value;
+    return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
-    const now = new Date();
-    document.getElementById('myMonth').value =
-        now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    document.getElementById('myMonth').value = myTodayJst().slice(0, 7);
     document.getElementById('myMonth').addEventListener('change', loadMyTimesheet);
     loadMyTimesheet();
 });
@@ -52,7 +60,7 @@ function renderMySummary(rows) {
     if (!myMonthValue || rows.length === 0) { el.innerHTML = ''; return; }
 
     const deadline = myMonthEnd(myMonthValue);
-    const today = SES.util.getLocalDateString();
+    const today = myTodayJst();
     const hasUnfinished = rows.some(row => !['提出済', '確定'].includes(row.status));
     const overdue = hasUnfinished && today > deadline.iso;
 
@@ -199,6 +207,10 @@ function dailyForm(contractId) {
     // 日付は対象月内に制限し（#468）、スマホ幅の折り返しでも何の欄か分かるよう
     // 各入力にラベルを付ける（#469）。
     const monthEnd = myMonthValue ? myMonthEnd(myMonthValue).iso : '';
+    // 今日より後の日は実績として入力できない（#887）。日付欄の上限を月末と今日の早い方にする。
+    // 最終判定はサーバー（Asia/Tokyoの今日）で、ここは入力時の案内。
+    const today = myTodayJst();
+    const maxDate = monthEnd && monthEnd < today ? monthEnd : today;
     const id = name => `daily-${name}-${contractId}`;
     const field = (colClass, name, labelKey, fallback, input) => `
             <div class="${colClass}">
@@ -208,7 +220,7 @@ function dailyForm(contractId) {
     return `
         <div class="row g-2 align-items-end" id="dailyForm-${contractId}">
             ${field('col-12 col-md', 'workDate', 'my.timesheet.date', '日付',
-                `<input type="date" class="form-control form-control-sm" id="${id('workDate')}" name="workDate" min="${myMonthValue ? myMonthValue + '-01' : ''}" max="${monthEnd}">`)}
+                `<input type="date" class="form-control form-control-sm" id="${id('workDate')}" name="workDate" min="${myMonthValue ? myMonthValue + '-01' : ''}" max="${maxDate}">`)}
             ${field('col-6 col-md', 'startTime', 'my.timesheet.start', '開始',
                 `<input type="time" class="form-control form-control-sm" id="${id('startTime')}" name="startTime">`)}
             ${field('col-6 col-md', 'endTime', 'my.timesheet.end', '終了',
@@ -238,6 +250,11 @@ function saveMyDaily(contractId) {
     }
     if (myMonthValue && !body.workDate.startsWith(myMonthValue + '-')) {
         SES.toast.error(SES.i18n.t('error.pwa.dateOutsideTargetMonth', '対象月内の日付を指定してください'));
+        return;
+    }
+    // 今日より後の日は送信前に止める（#887。サーバー側でも同じ判定で400になる）。
+    if (body.workDate > myTodayJst()) {
+        SES.toast.error(SES.i18n.t('error.workRecord.futureDate', '今日より後の日の実績は入力・提出・確定できません'));
         return;
     }
     // 開始・終了未入力や休憩の負値・超過は送信前に止め、入力を残したまま修正させる（#466）。
@@ -302,12 +319,18 @@ function submitMyByMonth(contractId) {
     if (myMonthValue) {
         let [y, m] = myMonthValue.split('-');
         let daysInMonth = new Date(y, m, 0).getDate();
+        // 未来日は入力できないため、未入力警告はJSTの今日までを数える（未来月は0日）。
+        // 全月を数えると月中提出で必ず未来日が警告に並んでしまう。
+        const today = myTodayJst();
+        const lastDay = myMonthValue < today.slice(0, 7) ? daysInMonth
+            : myMonthValue === today.slice(0, 7)
+                ? Math.min(daysInMonth, Number(today.slice(8, 10))) : 0;
         let enteredDates = new Set((row.dailies || []).map(d => d.workDate));
 
         let cStart = row.contractStartDate ? new Date(row.contractStartDate) : null;
         let cEnd = row.contractEndDate ? new Date(row.contractEndDate) : null;
 
-        for (let i = 1; i <= daysInMonth; i++) {
+        for (let i = 1; i <= lastDay; i++) {
             let d = new Date(y, m - 1, i);
             let dStr = y + '-' + m + '-' + String(i).padStart(2, '0');
 

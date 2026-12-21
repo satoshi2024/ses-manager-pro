@@ -103,6 +103,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired
     private com.ses.mapper.WorkRecordMapper workRecordMapper;
 
+    /** 日次行の未来日判定用（#887）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @Autowired(required = false)
+    private com.ses.mapper.WorkRecordDailyMapper workRecordDailyMapper;
+
     @Autowired
     private CustomerContactService customerContactService;
 
@@ -175,6 +179,27 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         return com.ses.common.util.DateUtils.currentDate(clock);
     }
 
+    /**
+     * 今日より後の日の日次行を含む実績のBP支払は支払済にできない（#887の縦深防御）。
+     * 入力・提出・確定・検収・請求生成のガード導入前に確定まで進んだ既存データが、
+     * 支払だけ先行しないよう、請求生成と同じ判定（work_date &gt; 今日）で拒否する。
+     * 承認申請時（BpPaymentApprovalAdapter）も同じ判定で早期に拒否する。
+     * mapper未配線の単体テストでは判定を省く（本番では配線される）。
+     */
+    static void assertNoFutureDailyRows(com.ses.mapper.WorkRecordDailyMapper mapper, Long workRecordId,
+                                        LocalDate today) {
+        if (mapper == null || workRecordId == null) {
+            return;
+        }
+        long futureCount = mapper.selectCount(
+                new QueryWrapper<com.ses.entity.WorkRecordDaily>()
+                        .eq("work_record_id", workRecordId)
+                        .gt("work_date", today));
+        if (futureCount > 0) {
+            throw BusinessException.of(400, "error.bpPayment.futureDate");
+        }
+    }
+
     private void checkClosing(String month) {
         // 締め設定行をロックし confirm と直列化する（締め成立後の請求差分commit防止 / R3R-05）。
         monthlyClosingService.assertOpenForUpdate(month);
@@ -224,6 +249,17 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         List<Long> workRecordIds = unbilledList.stream()
                 .map(UnbilledWorkRecordDto::getWorkRecordId)
                 .collect(java.util.stream.Collectors.toList());
+        // 今日より後の日の行を含む実績は請求できない（#887）。入力・提出・確定・検収の
+        // ガード導入前に検収まで進んだ既存データへの最後の縦深防御（未来月の #621 と同じ考え方）。
+        if (workRecordDailyMapper != null && !workRecordIds.isEmpty()) {
+            long futureCount = workRecordDailyMapper.selectCount(
+                    new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.WorkRecordDaily>()
+                            .in("work_record_id", workRecordIds)
+                            .gt("work_date", today()));
+            if (futureCount > 0) {
+                throw BusinessException.of(400, "error.invoice.futureDate");
+            }
+        }
         List<Long> rowLegalEntities = baseMapper.selectLegalEntityIdsByWorkRecordIds(workRecordIds);
         if (rowLegalEntities == null || rowLegalEntities.size() != workRecordIds.size()
                 || rowLegalEntities.stream().anyMatch(java.util.Objects::isNull)
@@ -1176,6 +1212,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
 
         if ("支払済".equals(status)) {
+            // 未来日行を含む既存確定実績は、請求生成と同じ判定で支払済化も拒否する（#887）。
+            // 未払へ戻す操作は後始末のため妨げない。
+            assertNoFutureDailyRows(workRecordDailyMapper, bpPayment.getWorkRecordId(), today());
             int updated = bpPaymentMapper.update(null, new UpdateWrapper<BpPayment>()
                     .eq("id", id)
                     .eq("status", oldStatus)

@@ -71,7 +71,7 @@ class RuleMatchingServiceIsolationTest {
 
         RuleMatchingEngine service = new RuleMatchingEngine(engineerMapper, projectMapper,
                 engineerSkillMapper, projectSkillMapper, skillTagMapper, bpMapper,
-                new ObjectMapper(), guard);
+                new ObjectMapper(), guard, org.mockito.Mockito.mock(com.ses.mapper.CustomerMapper.class));
         CopilotExecutionContext context = new CopilotExecutionContext("tenant-e1", 1001L,
                 Instant.parse("2026-01-01T00:00:00Z"), ZoneId.of("UTC"));
         EffectiveScopeSnapshot snapshot = new EffectiveScopeSnapshot(

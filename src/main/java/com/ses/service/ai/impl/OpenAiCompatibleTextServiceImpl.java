@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.LinkedHashMap;
@@ -153,9 +154,9 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                         GeminiTextServiceImpl.responseByteLength(response.getBody()));
                 // #833 エラー応答にもusageがあれば監査へ残す（課金済みの分を落とさない）。
                 throw new AiProviderFailureException(502, "error.ai.unexpected",
-                        extractUsage(response.getBody()));
+                        extractUsage(response.getBody()), response.getStatusCode().value());
             }
-            return parseResponse(response.getBody(), requireJson);
+            return parseResponse(response.getBody(), requireJson, response.getStatusCode().value());
         } catch (HttpClientErrorException e) {
             int status = e.getStatusCode().value();
             log.error("OpenAI互換AI クライアントエラー: status={} category=CLIENT_ERROR model={} responseBytes={}",
@@ -163,14 +164,34 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                     GeminiTextServiceImpl.responseByteLength(e.getResponseBodyAsString()));
             throw new AiProviderFailureException(GeminiTextServiceImpl.clientErrorStatus(status),
                     GeminiTextServiceImpl.clientErrorMessageKey(status),
-                    extractUsage(e.getResponseBodyAsString()),
+                    extractUsage(e.getResponseBodyAsString()), status,
                     GeminiTextServiceImpl.safeModelId(model));
         } catch (HttpServerErrorException e) {
             log.error("OpenAI互換AI サーバーエラー: status={} category=SERVER_ERROR responseBytes={}",
                     e.getStatusCode().value(),
                     GeminiTextServiceImpl.responseByteLength(e.getResponseBodyAsString()));
             throw new AiProviderFailureException(503, "error.ai.serverError",
-                    extractUsage(e.getResponseBodyAsString()));
+                    extractUsage(e.getResponseBodyAsString()), e.getStatusCode().value());
+        } catch (RestClientResponseException e) {
+            // 未知の状態コード（UnknownHttpStatusCodeException等。4xx/5xxの既知区分に
+            // 入らない応答）も応答を受け取っている。状態コードを運び、監査で
+            // MAY_HAVE_BEEN_SENT（応答有無不明）にしない。本文・keyは出さない。
+            int status = e.getStatusCode().value();
+            log.error("OpenAI互換AI 未知のstatus応答: status={} category=UNKNOWN_STATUS model={} responseBytes={}",
+                    status, GeminiTextServiceImpl.safeModelId(model),
+                    GeminiTextServiceImpl.responseByteLength(e.getResponseBodyAsString()));
+            if (status >= 400 && status <= 499) {
+                throw new AiProviderFailureException(GeminiTextServiceImpl.clientErrorStatus(status),
+                        GeminiTextServiceImpl.clientErrorMessageKey(status),
+                        extractUsage(e.getResponseBodyAsString()), status,
+                        GeminiTextServiceImpl.safeModelId(model));
+            }
+            if (status >= 500 && status <= 599) {
+                throw new AiProviderFailureException(503, "error.ai.serverError",
+                        extractUsage(e.getResponseBodyAsString()), status);
+            }
+            throw new AiProviderFailureException(502, "error.ai.unexpected",
+                    extractUsage(e.getResponseBodyAsString()), status);
         } catch (RestClientException e) {
             log.error("OpenAI互換AI 呼び出し失敗（ネットワーク）: category=NETWORK_ERROR errorType={}",
                     e.getClass().getName());
@@ -188,13 +209,15 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
      * 本文が取れない応答（非JSON・choices空・contentが文字列でない・空文字）は
      * 空文字の「成功」にしない（#657。呼出側が空の提案文・解析結果として進んでしまう）。
      */
-    private AiGenerationResult parseResponse(String json, boolean requireJson) {
+    private AiGenerationResult parseResponse(String json, boolean requireJson, int providerHttpStatus) {
         JsonNode root;
         try {
             root = json == null || json.isBlank() ? null : objectMapper.readTree(json);
         } catch (Exception e) {
             log.error("OpenAI互換AIレスポンスのパースに失敗しました: category=PARSE_ERROR");
-            throw BusinessException.of(500, "error.ai.parseError");
+            // #878 本文がJSONでなくてもHTTP応答は受け取っている。usageは読めないため
+            // 実状態コードだけを監査区分用に運ぶ（200と推定せず、MAY_HAVE_BEEN_SENTにしない）。
+            throw new AiProviderFailureException(500, "error.ai.parseError", null, providerHttpStatus);
         }
         // #833 解析に失敗しても、応答にusageがあれば監査RESULTへtokenを残す。
         CopilotProviderUsage usage = root == null ? null : parseUsage(root.path("usage"));
@@ -209,24 +232,38 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                     log.error("OpenAI互換AIの応答が出力上限で打ち切られました: category=OUTPUT_TRUNCATED"
                             + " finishReason=length responseBytes={}",
                             GeminiTextServiceImpl.responseByteLength(json));
-                    throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+                    throw new AiProviderFailureException(500, "error.ai.parseError", usage, providerHttpStatus);
                 }
                 log.warn("OpenAI互換AIの応答が出力上限で打ち切られました（テキスト用途は本文を返す）:"
                         + " category=OUTPUT_TRUNCATED finishReason=length responseBytes={}",
                         GeminiTextServiceImpl.responseByteLength(json));
             }
             JsonNode content = choices.get(0).path("message").path("content");
-            if (content.isTextual() && !content.asText().isBlank()) {
-                return new AiGenerationResult(content.asText(), usage);
+            // contentは文字列のほか、text partの配列で返るproviderもある（Geminiのpartsと同型）。
+            String text = null;
+            if (content.isTextual()) {
+                text = content.asText();
+            } else if (content.isArray()) {
+                StringBuilder joined = new StringBuilder();
+                for (JsonNode part : content) {
+                    JsonNode partText = part.path("text");
+                    if (partText.isTextual()) {
+                        joined.append(partText.asText());
+                    }
+                }
+                text = joined.toString();
+            }
+            if (text != null && !text.isBlank()) {
+                return new AiGenerationResult(text, usage);
             }
             log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR"
                     + " finishReason={} responseBytes={}",
                     safeFinishReason(finishReason), GeminiTextServiceImpl.responseByteLength(json));
-            throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+            throw new AiProviderFailureException(500, "error.ai.parseError", usage, providerHttpStatus);
         }
         log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR responseBytes={}",
                 GeminiTextServiceImpl.responseByteLength(json));
-        throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+        throw new AiProviderFailureException(500, "error.ai.parseError", usage, providerHttpStatus);
     }
 
     /** エラー応答本文からusageだけを best-effort で読む（#833）。読めなければnull。本文は保持しない。 */

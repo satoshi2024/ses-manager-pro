@@ -25,6 +25,9 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
     /** 共通Clock Bean（Asia/Tokyo）。未来の支払日を申請時点で拒否するため（#623）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private java.time.Clock clock;
+    /** 日次行の未来日判定用（#887）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.WorkRecordDailyMapper workRecordDailyMapper;
 
     public BpPaymentApprovalAdapter(BpPaymentMapper mapper, InvoiceService service, ObjectMapper objectMapper,
                                     ApprovalOrganizationResolver organizationResolver) {
@@ -39,6 +42,12 @@ public class BpPaymentApprovalAdapter implements ApprovalTargetAdapter {
         BpPayment p = require(targetId);
         String requested = ApprovalPayloads.displayText(command, "status");
         String nextStatus = requested.isEmpty() ? "支払済" : requested;
+        // 未来日行を含む既存確定実績の支払済化は、承認を待たず申請時点で拒否する（#887）。
+        // 適用時にもservice側で再検証する。既に支払済への再申請（無操作）と未払戻しは妨げない。
+        if ("支払済".equals(nextStatus) && !"支払済".equals(p.getStatus())) {
+            InvoiceServiceImpl.assertNoFutureDailyRows(workRecordDailyMapper, p.getWorkRecordId(),
+                    com.ses.common.util.DateUtils.currentDate(clock));
+        }
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("status", nextStatus); payload.put("paidDate", command.getOrDefault("paidDate", ""));
         Map<String, Object> diff = new java.util.LinkedHashMap<>();

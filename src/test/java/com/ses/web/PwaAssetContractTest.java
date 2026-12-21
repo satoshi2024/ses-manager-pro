@@ -22,19 +22,80 @@ class PwaAssetContractTest {
         assertThat(manifest).doesNotContain("push");
     }
 
+    /**
+     * #885: iOSホーム画面追加（apple-touch-icon 180・タイトル・theme-color）と
+     * Androidインストール用PNGアイコン（192/512、any/maskable分離）を備える。
+     * PNGはfavicon.svgと同じ図柄をPwaIconControllerが生成配信し、IHDRの実寸まで検証する。
+     */
+    @Test
+    void manifestとshellはiOSメタとPNGアイコンを持つ() throws Exception {
+        String manifest = read("manifest.webmanifest");
+        assertThat(manifest).contains(
+                "\"src\": \"/img/icon-192.png\"", "\"sizes\": \"192x192\"",
+                "\"src\": \"/img/icon-512.png\"", "\"sizes\": \"512x512\"",
+                "\"src\": \"/img/icon-maskable-192.png\"",
+                "\"src\": \"/img/icon-maskable-512.png\"",
+                "\"purpose\": \"any\"", "\"purpose\": \"maskable\"")
+                .doesNotContain("\"purpose\": \"any maskable\"");
+        assertPngSize("icon-192", com.ses.controller.PwaIconController.renderPng(192, false, false), 192);
+        assertPngSize("icon-512", com.ses.controller.PwaIconController.renderPng(512, false, false), 512);
+        assertPngSize("icon-maskable-192", com.ses.controller.PwaIconController.renderPng(192, true, true), 192);
+        assertPngSize("icon-maskable-512", com.ses.controller.PwaIconController.renderPng(512, true, true), 512);
+        assertPngSize("apple-touch-icon", com.ses.controller.PwaIconController.renderPng(180, true, false), 180);
+
+        String layout = Files.readString(
+                Path.of("src/main/resources/templates/layout/base.html"), StandardCharsets.UTF_8);
+        // nf04有効時だけ出す（manifest linkと同じ条件）。
+        assertThat(layout).contains(
+                "rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/img/apple-touch-icon.png\"",
+                "name=\"apple-mobile-web-app-title\" content=\"SESポータル\"",
+                "name=\"apple-mobile-web-app-capable\" content=\"yes\"",
+                "name=\"theme-color\" content=\"#0d1526\"");
+        assertThat(layout.lines().filter(line -> line.contains("rel=\"apple-touch-icon\"")
+                || line.contains("name=\"apple-mobile-web-app-title\"")
+                || line.contains("name=\"apple-mobile-web-app-capable\"")
+                || line.contains("name=\"theme-color\"")))
+                .allMatch(line -> line.contains("th:unless")
+                        && line.contains("disabledFeatures.contains('nf04')"));
+
+        // offline.htmlも同じアイコン・タイトル・theme-colorで整合させる。
+        assertThat(read("offline.html")).contains(
+                "<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/img/apple-touch-icon.png\">",
+                "<meta name=\"apple-mobile-web-app-title\" content=\"SESポータル\">",
+                "<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">",
+                "<meta name=\"theme-color\" content=\"#0d1526\">");
+    }
+
+    private void assertPngSize(String name, byte[] png, int expected) {
+        assertThat(png).as(name).hasSizeGreaterThan(24);
+        // PNG署名とIHDR（幅・高さは16バイト目からbig-endian各4バイト）。
+        assertThat(java.util.Arrays.copyOf(png, 8))
+                .isEqualTo(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A});
+        assertThat(new String(png, 12, 4, StandardCharsets.US_ASCII)).isEqualTo("IHDR");
+        assertThat(java.nio.ByteBuffer.wrap(png, 16, 4).getInt()).as(name + " width").isEqualTo(expected);
+        assertThat(java.nio.ByteBuffer.wrap(png, 20, 4).getInt()).as(name + " height").isEqualTo(expected);
+    }
+
     @Test
     void serviceWorkerはshellの明示allowlistだけをcacheする() throws Exception {
         String worker = read("service-worker.js");
 
         assertThat(worker).contains("const SHELL_ASSETS = [");
         // shell資産（common.css・pwa-queue.js・offline.html）を変えたためcache版を上げ、旧shellを入れ替える（W3-09、RB-I18N P3-N4-6）。
-        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v7'");
+        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v10'");
         assertThat(worker).doesNotContain("isDynamicOrSensitive");
         assertThat(worker).contains("path === '/js/i18n.js'");
         assertThat(worker).contains("request.method === 'GET'");
         assertThat(worker).contains("cache.put(request, response.clone())");
         assertThat(worker).contains("!response.redirected", "response.type !== 'opaque'", "redirect: 'error'");
         assertThat(worker).contains("event.respondWith(fetch(request).catch(() => caches.match('/offline.html'))");
+        // shell資産を1つでも取得できなければinstallを失敗させ、旧SW・旧cacheを残す。
+        // 失敗を握り潰すとactivateが旧cacheを全て消し、資産の欠けた新cacheだけが残る。
+        int install = worker.indexOf("self.addEventListener('install'");
+        int activate = worker.indexOf("self.addEventListener('activate'");
+        assertThat(worker.substring(install, activate))
+                .contains("throw new Error('shell asset fetch failed: ' + asset)")
+                .doesNotContain(".catch(");
         assertThat(worker).doesNotContain("caches.addAll([request])");
         assertThat(worker).doesNotContain("cache.put(request, await response");
         assertThat(worker).contains("'/js/pwa-queue.js'", "'/js/modules/my-timesheet.js'");
@@ -66,6 +127,51 @@ class PwaAssetContractTest {
         assertThat(offline.indexOf("confirmRestore.addEventListener('click'"))
                 .isLessThan(offline.indexOf("getOfflineDrafts();"));
         assertThat(offline).doesNotContain("JSON.stringify(draft.payload", "<pre>", "draft.screen} /", "draft.status}`");
+    }
+
+    /**
+     * #883: 非競合の復元は自動同期（flush）で送信完了して端末から消えるため、その後の空読みで
+     * 「復元できる下書きがありません。」と誤表示しない。confirmRestoreが送信完了・失敗件数を返し、
+     * offline.htmlは成功メッセージを出し、競合等で残った分は従来の一覧・確認案内を維持する。
+     */
+    @Test
+    void offline復元は送信完了件数を受け取り成功メッセージを表示する() throws Exception {
+        String queue = read("js/pwa-queue.js");
+        String offline = read("offline.html");
+
+        // flushは送信完了（queued=false）とERRORとして残した分を数えて返す。
+        // 集計はcountedIds（復元対象ID）で絞り、新規下書きの送信を「復元N件」に混ぜない。
+        // 競合flushは先行分の完了を待ってから自分のpassを回し、0件を返さない。
+        assertThat(queue).contains("const summary = { sent: 0, failed: 0 };",
+                "async function flush(countedIds = null)",
+                "const counted = record => !countedIds || countedIds.has(record.clientRequestId);",
+                "if (result && result.queued === false && counted(record)) summary.sent++;",
+                "if (result && result.expired && counted(record)) summary.failed++;",
+                "while (state.flushing && state.flushPromise)",
+                "await state.flushPromise.catch(() => undefined);",
+                "const summary = await flush(restorableIds);",
+                "const remaining = (await Promise.all(restorable.map(readById))).filter(Boolean);",
+                "const sent = Math.max(summary.sent, restorable.length - remaining.length);",
+                "return { restored: restorable.length, sent, failed };");
+        int confirm = queue.indexOf("confirmRestore: async () =>");
+        assertThat(queue.indexOf("const summary = await flush(restorableIds);", confirm)).isGreaterThan(confirm);
+        // offline.htmlは件数を受け取り、成功・失敗・残存（競合）の案内を組み立てる。
+        assertThat(offline).contains("const result = await window.SES.pwaQueue.confirmRestore();",
+                "pwa.offline.restoredSent", "下書き {0} 件を復元し、送信を完了しました。",
+                "pwa.offline.restoredSendFailed",
+                "if (drafts.length) messages.push(T('pwa.offline.restored', '復元した下書きを確認してください。'));",
+                "else if (result && result.restored > 0 && !messages.length)",
+                "messages.length ? messages.join(' ')");
+        // 新しい文言は4言語bundleすべてにあり、{0}の件数プレースホルダを持つ（日本語残留なし）。
+        for (String bundle : new String[]{"messages.properties", "messages_en.properties",
+                "messages_zh_CN.properties", "messages_ko.properties"}) {
+            String text = Files.readString(Path.of("src/main/resources", bundle), StandardCharsets.UTF_8);
+            assertThat(text).as(bundle).contains("pwa.offline.restoredSent=", "pwa.offline.restoredSendFailed=");
+            for (String key : new String[]{"pwa.offline.restoredSent=", "pwa.offline.restoredSendFailed="}) {
+                String line = text.lines().filter(l -> l.startsWith(key)).findFirst().orElseThrow();
+                assertThat(line).as(bundle + " " + key).contains("{0}");
+            }
+        }
     }
 
     /**
@@ -215,7 +321,7 @@ class PwaAssetContractTest {
                 "'visibilitychange'", "'pagehide', flushBeforeLeaving");
         // 送信中（fetch未完了）の新規recordも、送信を始める前に未送信として数える（W3-09 P2-W309-1）。
         int requestStart = queue.indexOf("async function request(spec)");
-        String request = queue.substring(requestStart, queue.indexOf("async function flush()", requestStart));
+        String request = queue.substring(requestStart, queue.indexOf("async function flush(countedIds = null)", requestStart));
         assertThat(request.indexOf("markSending(record)"))
                 .isNotNegative()
                 .isLessThan(request.indexOf("return await sendRecord(record, { immediate: true })"));

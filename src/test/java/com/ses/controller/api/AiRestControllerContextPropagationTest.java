@@ -47,7 +47,7 @@ class AiRestControllerContextPropagationTest {
         when(gateway.execute(any())).thenReturn(new AiGatewayResult("ok", "trace", null, "prompt"));
 
         AiRestController controller = new AiRestController(gateway, engineerService, projectService,
-                dataScopeService, boundary);
+                dataScopeService, boundary, org.mockito.Mockito.mock(com.ses.mapper.CustomerMapper.class));
         AiRestController.AiChatRequest request = new AiRestController.AiChatRequest();
         request.setEngineerId(1L);
         request.setPrompt("説明");
@@ -68,7 +68,7 @@ class AiRestControllerContextPropagationTest {
         when(gateway.execute(any())).thenReturn(new AiGatewayResult("ok", "trace", null, "prompt"));
 
         AiRestController controller = new AiRestController(gateway, engineerService, projectService,
-                dataScopeService, boundary);
+                dataScopeService, boundary, org.mockito.Mockito.mock(com.ses.mapper.CustomerMapper.class));
         AiRestController.AiChatRequest request = new AiRestController.AiChatRequest();
         request.setPrompt("こんにちは");
 

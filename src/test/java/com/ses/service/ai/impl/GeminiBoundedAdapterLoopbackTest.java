@@ -138,7 +138,7 @@ class GeminiBoundedAdapterLoopbackTest {
                 mapper.getTypeFactory().constructCollectionType(List.class, String.class));
         CopilotSummaryValidator.validateClaimKeys(claimKeys, List.of("sales"));
         assertTrue(!response.text().contains("synthetic-header-key"));
-        verify(legacy, never()).postForObject(org.mockito.ArgumentMatchers.anyString(),
+        verify(legacy, never()).postForEntity(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(String.class));
     }
 
@@ -184,7 +184,7 @@ class GeminiBoundedAdapterLoopbackTest {
         List<String> claims = mapper.convertValue(summary.path("claimKeys"),
                 mapper.getTypeFactory().constructCollectionType(List.class, String.class));
         CopilotSummaryValidator.validateClaimKeys(claims, List.of("sales"));
-        verify(legacy, never()).postForObject(org.mockito.ArgumentMatchers.anyString(),
+        verify(legacy, never()).postForEntity(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(String.class));
     }
 
@@ -229,7 +229,7 @@ class GeminiBoundedAdapterLoopbackTest {
         assertEquals(5, failure.usage().totalTokenCount());
         assertEquals(DispatchOutcome.State.RESPONSE_RECEIVED, failure.dispatchOutcome().state());
         assertEquals(snapshot.configHash(), failure.preflight().configIdentity());
-        verify(legacy, never()).postForObject(org.mockito.ArgumentMatchers.anyString(),
+        verify(legacy, never()).postForEntity(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(String.class));
     }
 

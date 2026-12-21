@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#0d1526">
+    <link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-title" content="SESポータル">
+    <meta name="apple-mobile-web-app-capable" content="yes">
     <title>オフライン | SES Manager Pro</title>
     <style>
         :root { color-scheme: dark; font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", sans-serif; }
@@ -196,11 +199,26 @@
         confirmRestore.addEventListener('click', async function() {
             confirmRestore.disabled = true;
             try {
-                await window.SES.pwaQueue.confirmRestore();
+                const result = await window.SES.pwaQueue.confirmRestore();
                 const drafts = await window.SES.pwaQueue.getOfflineDrafts();
                 showDrafts(drafts);
-                status.textContent = drafts.length
-                    ? T('pwa.offline.restored', '復元した下書きを確認してください。') : T('pwa.offline.noDrafts', '復元できる下書きがありません。');
+                // 送信完了した下書きは端末から消えているため、空読みで「ありません」と言わない（#883）。
+                // 競合等で端末に残った分は従来どおり一覧と確認案内を出す。
+                const messages = [];
+                if (result && result.sent > 0) {
+                    messages.push(T('pwa.offline.restoredSent', '下書き {0} 件を復元し、送信を完了しました。', result.sent));
+                }
+                if (result && result.failed > 0) {
+                    messages.push(T('pwa.offline.restoredSendFailed', '下書き {0} 件は送信できませんでした。通常の画面で同期キューを確認してください。', result.failed));
+                }
+                if (drafts.length) messages.push(T('pwa.offline.restored', '復元した下書きを確認してください。'));
+                // 復元できた分があるのに件数がどちらにも載らなかった場合も、成功表示を維持して
+                // 「復元できる下書きがありません。」へ落とさない（競合flush等。#883）。
+                else if (result && result.restored > 0 && !messages.length) {
+                    messages.push(T('pwa.offline.restored', '復元した下書きを確認してください。'));
+                }
+                status.textContent = messages.length ? messages.join(' ')
+                    : T('pwa.offline.noDrafts', '復元できる下書きがありません。');
             } catch (error) {
                 clearDrafts();
                 if (error && error.restoreUnavailable) {

@@ -274,8 +274,18 @@ public class UserActivationServiceImpl implements UserActivationService {
         } catch (InvalidProofException e) {
             mfaAttemptService.recordFailure(found.getUserId(), request);
             notifyLimit(found.getUserId(), limit);
+            if (expected.needsConfirmationCode()) {
+                // 設定コードを持つ者が確認コードを推測した場合も、本人の履歴で気づけるようにする（#888）
+                recordConfirmationCodeFailure(found.getUserId());
+            }
             throw expected.needsConfirmationCode() ? BusinessException.of(401, "error.mfa.invalidCode")
                     : BusinessException.of("error.password.currentInvalid");
+        } catch (BusinessException e) {
+            // 登録時の確認コードの誤り（enrollFromActivation）。試行回数の数え方は変えず、履歴の行だけ残す
+            if ("error.mfa.invalidCode".equals(e.getMessageKey())) {
+                recordConfirmationCodeFailure(found.getUserId());
+            }
+            throw e;
         } finally {
             if (guarded && proved.get()) {
                 afterwards(() -> mfaAttemptService.recordSuccess(found.getUserId(), request));
@@ -289,6 +299,20 @@ public class UserActivationServiceImpl implements UserActivationService {
             action.run();
         } catch (RuntimeException e) {
             log.warn("[設定コード] 確認の回数を戻せません: exceptionClass={}", e.getClass().getSimpleName());
+        }
+    }
+
+    /** 確認コードの誤りを本人の「最近のログイン」に残す監査（応答は変えない best-effort。#888）。 */
+    private void recordConfirmationCodeFailure(Long userId) {
+        // 利用者検索も含めてbest-effortにする。検索の例外で401の応答を500に変えない。
+        try {
+            SysUser user = sysUserMapper.selectByIdAndTenant(userId, tenantId());
+            if (user != null) {
+                auditLogService.record(user.getUsername(), "AUTH", AUDIT_URI, 401, "MFA_CONFIRMATION_CODE_FAILED", false);
+            }
+        } catch (RuntimeException e) {
+            log.warn("[設定コード] 確認コードの誤りを履歴に残せません: exceptionClass={}",
+                    e.getClass().getSimpleName());
         }
     }
 

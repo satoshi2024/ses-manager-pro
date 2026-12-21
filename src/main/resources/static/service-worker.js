@@ -3,7 +3,7 @@
 
 const CACHE_PREFIX = 'ses-pwa-shell-';
 // shell資産（pwa-queue.js・offline.html等）はcache優先で配るため、資産を変えたら版を上げて入れ替える。
-const CACHE_NAME = CACHE_PREFIX + 'v7';
+const CACHE_NAME = CACHE_PREFIX + 'v10';
 const SHELL_ASSETS = [
     '/manifest.webmanifest',
     '/offline.html',
@@ -39,14 +39,21 @@ function isSafeShellResponse(response) {
     return response && response.ok && !response.redirected && response.type !== 'opaque';
 }
 
+// shell資産を1つでも取得できなければinstall自体を失敗させる。失敗を握り潰して
+// activateへ進むと、activateが旧cacheを全て消し、資産の欠けた新cacheだけが残って
+// オフライン遷移・下書き復元が壊れる。install失敗なら旧SW・旧cacheがそのまま生き、
+// 初回installでも中途半端なSWは有効化されず、次回アクセスで再試行される。
 self.addEventListener('install', event => {
     event.waitUntil(
         caches.open(CACHE_NAME).then(cache =>
             Promise.all(SHELL_ASSETS.map(asset =>
                 fetch(asset, { credentials: 'same-origin', cache: 'reload', redirect: 'error' })
-                    .then(response => isSafeShellResponse(response)
-                        ? cache.put(asset, response.clone()) : undefined)
-                    .catch(() => undefined)
+                    .then(response => {
+                        if (!isSafeShellResponse(response)) {
+                            throw new Error('shell asset fetch failed: ' + asset);
+                        }
+                        return cache.put(asset, response.clone());
+                    })
             ))
         )
     );

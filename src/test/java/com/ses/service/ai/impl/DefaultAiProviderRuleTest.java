@@ -55,6 +55,8 @@ class DefaultAiProviderRuleTest {
                             mock(com.ses.mapper.SkillTagMapper.class));
                     beanFactory.registerSingleton("bpAvailabilityMapper",
                             mock(com.ses.mapper.BpAvailabilityMapper.class));
+                    beanFactory.registerSingleton("customerMapper",
+                            mock(com.ses.mapper.CustomerMapper.class));
                     beanFactory.registerSingleton("objectMapper", new ObjectMapper());
                     beanFactory.registerSingleton("matchingScopeGuard",
                             mock(com.ses.service.ai.AiMatchingScopeGuard.class));

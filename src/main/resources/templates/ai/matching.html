@@ -183,7 +183,7 @@
 
             <div class="chat-input-area mt-auto">
                 <div class="input-group">
-                    <textarea class="form-control form-control-dark bg-secondary text-white border-dark" id="chatInput" rows="2" th:placeholder="#{ai.placeholder.chat}" style="resize: none;"></textarea>
+                    <textarea class="form-control form-control-dark bg-secondary text-white border-dark" id="chatInput" rows="2" maxlength="2000" th:placeholder="#{ai.placeholder.chat}" style="resize: none;"></textarea>
                     <button class="btn btn-primary px-4 d-flex align-items-center justify-content-center" id="sendBtn" type="button" style="width: 100px;">
                         <span id="sendIcon"><i class="bi bi-send-fill fs-5"></i></span>
                         <span id="sendSpinner" class="spinner-border spinner-border-sm d-none" role="status" aria-hidden="true"></span>

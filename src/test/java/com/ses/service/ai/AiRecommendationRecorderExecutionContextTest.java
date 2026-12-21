@@ -231,7 +231,7 @@ class AiRecommendationRecorderExecutionContextTest {
     private AiRecommendationRecorder recorder() {
         return new AiRecommendationRecorderImpl(versionMapper, runMapper, itemMapper,
                 bpAvailabilityMapper, engineerMapper, projectMapper, engineerSkillMapper, objectMapper,
-                tenantOwnershipResolver);
+                tenantOwnershipResolver, org.mockito.Mockito.mock(com.ses.mapper.CustomerMapper.class));
     }
 
     private CopilotExecutionContext fullContext() {

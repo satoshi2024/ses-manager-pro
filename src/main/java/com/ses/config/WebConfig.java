@@ -2,7 +2,16 @@ package com.ses.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverters;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.web.servlet.HandlerMapping;
+import org.springframework.web.servlet.handler.SimpleUrlHandlerMapping;
+import org.springframework.web.servlet.resource.ResourceHttpRequestHandler;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.web.servlet.LocaleResolver;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -11,9 +20,12 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.i18n.CookieLocaleResolver;
 import org.springframework.web.servlet.i18n.LocaleChangeInterceptor;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Web MVC 設定クラス
@@ -33,6 +45,43 @@ public class WebConfig implements WebMvcConfigurer {
         // ライブラリリソースのマッピング（CDNフォールバック用）
         registry.addResourceHandler("/lib/**")
                 .addResourceLocations("classpath:/static/lib/");
+    }
+
+    /**
+     * Web App Manifest の配信（#884）。
+     *
+     * <p>{@code .webmanifest} 拡張子は Servlet コンテナの MIME 表にも Spring の
+     * {@code MediaTypeFactory}（mime.types）にも無く、通常の静的リソース配信では
+     * {@code application/octet-stream} になってしまう。コンテンツネゴシエーションの
+     * mediaType 設定は {@code ResourceHttpRequestHandler} へ伝播しないため、拡張子→
+     * {@code application/manifest+json} の対応を明示した専用ハンドラを
+     * {@code /manifest.webmanifest} だけに割り当てる（NF-04 OFF 時の遮断は
+     * FeatureSwitchFilter、no-store 対象外の扱いは PwaNoStoreFilter の従来どおり）。</p>
+     *
+     * @return manifest 専用のハンドラマッピング
+     */
+    @Bean
+    public SimpleUrlHandlerMapping manifestHandlerMapping() throws Exception {
+        // 完全一致パターンでは PATH_WITHIN_HANDLER_MAPPING 属性が設定されず、
+        // ResourceHttpRequestHandler が解決対象パスを得られないため、固定で与える。
+        ResourceHttpRequestHandler handler = new ResourceHttpRequestHandler() {
+            @Override
+            public void handleRequest(HttpServletRequest request, HttpServletResponse response)
+                    throws ServletException, IOException {
+                request.setAttribute(HandlerMapping.PATH_WITHIN_HANDLER_MAPPING_ATTRIBUTE,
+                        "manifest.webmanifest");
+                super.handleRequest(request, response);
+            }
+        };
+        handler.setLocations(List.of(new ClassPathResource("static/")));
+        handler.setMediaTypes(Map.of("webmanifest",
+                MediaType.parseMediaType("application/manifest+json")));
+        handler.afterPropertiesSet();
+        SimpleUrlHandlerMapping mapping = new SimpleUrlHandlerMapping();
+        mapping.setUrlMap(Map.of("/manifest.webmanifest", handler));
+        // Boot の静的リソース用マッピングより先に、この1パスだけを拾う。
+        mapping.setOrder(Ordered.HIGHEST_PRECEDENCE);
+        return mapping;
     }
 
     /**

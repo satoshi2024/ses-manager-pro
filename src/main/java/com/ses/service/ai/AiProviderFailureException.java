@@ -18,13 +18,31 @@ public class AiProviderFailureException extends BusinessException {
     /** providerが返したtoken usage。応答に無ければnull（推定で埋めない）。 */
     private final CopilotProviderUsage usage;
 
+    /**
+     * providerから受け取ったHTTP状態コード（#878）。応答を受け取った証拠として
+     * 外部送信監査のoutcome/reason区分にだけ使う。応答の有無が分からない失敗
+     * （通信失敗・タイムアウト）ではnullのままにし、推定で埋めない。
+     */
+    private final Integer providerHttpStatus;
+
     public AiProviderFailureException(int code, String messageKey, CopilotProviderUsage usage,
                                       Object... args) {
+        this(code, messageKey, usage, null, args);
+    }
+
+    public AiProviderFailureException(int code, String messageKey, CopilotProviderUsage usage,
+                                      Integer providerHttpStatus, Object... args) {
         super(code, messageKey, args);
         this.usage = usage;
+        this.providerHttpStatus = providerHttpStatus;
     }
 
     public CopilotProviderUsage usage() {
         return usage;
+    }
+
+    /** providerから受け取ったHTTP状態コード。未受領・不明ならnull。 */
+    public Integer providerHttpStatus() {
+        return providerHttpStatus;
     }
 }
