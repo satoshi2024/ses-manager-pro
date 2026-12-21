@@ -388,7 +388,7 @@
                 </div>
             </div>
 
-            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('work-record') or allowedMenus.contains('leaveManagement') or allowedMenus.contains('acceptance') or allowedMenus.contains('engineerChangeRequests'))}">
+            <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('work-record') or (allowedMenus.contains('leaveManagement') and #authorization.expression('hasAnyRole(''管理者'',''HR'',''マネージャー'')')) or allowedMenus.contains('acceptance') or allowedMenus.contains('engineerChangeRequests'))}">
                 <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-work" aria-controls="nav-section-work" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/work-record' or currentNavKey == '/work-record/attendance' or currentNavKey == '/leave' or currentNavKey == '/acceptance' or currentNavKey == '/engineer-change-requests'}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.workAttendance}">稼働・勤怠</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>

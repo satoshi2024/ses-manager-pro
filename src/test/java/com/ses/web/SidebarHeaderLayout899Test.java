@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -87,28 +89,28 @@ class SidebarHeaderLayout899Test {
     void navOrderFollowsWorkflow() throws IOException {
         String sidebar = read("templates/layout/sidebar.html");
         List<String> order = List.of(
-                "/dashboard", "/todo", "/approval/inbox",
+                "/dashboard", "/my/dashboard", "/todo", "/approval/inbox", "/approval/routes",
                 "menu.section.favorites",
-                "menu.section.myDaily", "/my/timesheet", "/my/leave", "/my/expenses",
-                "menu.section.myInfo", "/my/payroll", "/my/profile",
-                "menu.section.myProcedures", "/my/one-on-ones", "/my/lifecycle",
+                "menu.section.myDaily", "/my/timesheet", "/my/attendance", "/my/leave", "/my/expenses",
+                "menu.section.myInfo", "/my/payroll", "/my/profile", "/my/certification-learning-skill-gap", "/my/assets",
+                "menu.section.myProcedures", "/my/one-on-ones", "/my/surveys", "/my/lifecycle",
                 "menu.section.sales", "/project/list", "/proposal/kanban", "/ai/matching",
                 "/project-ingestion", "/customer/list", "/crm/opportunities", "/crm/leads",
                 "menu.section.talent", "/engineer/list", "/bp-availability/list",
-                "/bp-company/list", "/candidate/list", "/resume-ingestion",
+                "/bp-availability-ingestion", "/bp-company/list", "/candidate/list", "/resume-ingestion",
                 "menu.section.contract", "/quotation", "/sales-order", "/contract/list",
                 "/contract-document", "/compliance-gate", "/document/list",
-                "menu.section.workAttendance", "/work-record", "/acceptance",
+                "menu.section.workAttendance", "/work-record", "/work-record/attendance", "/leave", "/acceptance",
                 "/engineer-change-requests",
                 "menu.section.billing", "/invoice", "/reconciliation", "/expenses",
                 "/monthly-closing", "/payroll", "/accounting/integration",
-                "menu.section.hrDevelopment", "/lifecycle", "/one-on-ones", "/surveys",
+                "menu.section.hrDevelopment", "/lifecycle", "/certification-learning-skill-gap", "/one-on-ones", "/surveys",
                 "/asset/list",
                 "menu.section.analytics", "/analytics", "/sales-performance",
                 "/management-accounting", "/management-reports", "/compliance",
                 "/ai/evaluation", "/copilot/chat",
                 "menu.section.adminSettings", "/user/list", "/organization", "/portal-admin",
-                "/work-calendar", "/email/template/list", "/system-config",
+                "/work-calendar", "/email/template/list", "@{/system-config}", "/system-config/issuer-profile",
                 "/file-quarantine", "/audit-log", "/privacy/holds");
         int prev = -1;
         for (String token : order) {
@@ -161,6 +163,177 @@ class SidebarHeaderLayout899Test {
         // 通知・新規作成・検索の表示条件は今のまま
         assertThat(header).contains("sec:authorize=\"!hasRole('要員')\"")
                 .contains("allowedMenus.contains('engineer')");
+    }
+
+
+    /** 68項目の可視条件（sec:authorize|th:if）。#899 前後で不変であることの固定。 */
+    private static final Map<String, String> EXPECTED_CONDITIONS = Map.ofEntries(
+            Map.entry("/dashboard", "|${allowedMenus != null and allowedMenus.contains('dashboard')}"),
+            Map.entry("/my/dashboard", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myDashboard')}"),
+            Map.entry("/todo", "|${allowedMenus != null and allowedMenus.contains('todo')}"),
+            Map.entry("/approval/inbox", "|${allowedMenus != null and allowedMenus.contains('approval')}"),
+            Map.entry("/approval/routes", "hasRole('管理者')|${allowedMenus != null and allowedMenus.contains('approval')}"),
+            Map.entry("/my/timesheet", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('my-timesheet')}"),
+            Map.entry("/my/attendance", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('my-timesheet')}"),
+            Map.entry("/my/leave", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myLeave')}"),
+            Map.entry("/my/expenses", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myExpenses')}"),
+            Map.entry("/my/payroll", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myPayroll')}"),
+            Map.entry("/my/profile", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myProfile')}"),
+            Map.entry("/my/certification-learning-skill-gap", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myCertificationLearningGap')}"),
+            Map.entry("/my/assets", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('my-assets')}"),
+            Map.entry("/my/one-on-ones", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myOneOnOnes')}"),
+            Map.entry("/my/surveys", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('mySurveys')}"),
+            Map.entry("/my/lifecycle", "hasRole('要員')|${allowedMenus != null and allowedMenus.contains('myLifecycle')}"),
+            Map.entry("/project/list", "|${allowedMenus != null and allowedMenus.contains('project')}"),
+            Map.entry("/proposal/kanban", "|${allowedMenus != null and allowedMenus.contains('proposal')}"),
+            Map.entry("/ai/matching", "|${allowedMenus != null and allowedMenus.contains('ai')}"),
+            Map.entry("/project-ingestion", "|${allowedMenus != null and allowedMenus.contains('project-ingestion')}"),
+            Map.entry("/customer/list", "|${allowedMenus != null and allowedMenus.contains('customer')}"),
+            Map.entry("/crm/opportunities", "|${allowedMenus != null and allowedMenus.contains('crm-opportunity')}"),
+            Map.entry("/crm/leads", "|${allowedMenus != null and allowedMenus.contains('crm-lead')}"),
+            Map.entry("/engineer/list", "|${allowedMenus != null and allowedMenus.contains('engineer')}"),
+            Map.entry("/bp-availability/list", "|${allowedMenus != null and allowedMenus.contains('bp-availability')}"),
+            Map.entry("/bp-availability-ingestion", "|${allowedMenus != null and allowedMenus.contains('bp-availability-ingestion')}"),
+            Map.entry("/bp-company/list", "|${allowedMenus != null and allowedMenus.contains('bp-company')}"),
+            Map.entry("/candidate/list", "|${allowedMenus != null and allowedMenus.contains('candidate')}"),
+            Map.entry("/resume-ingestion", "|${allowedMenus != null and allowedMenus.contains('resume-ingestion')}"),
+            Map.entry("/quotation", "|${allowedMenus != null and allowedMenus.contains('quotation')}"),
+            Map.entry("/sales-order", "|${allowedMenus != null and allowedMenus.contains('sales-order')}"),
+            Map.entry("/contract/list", "|${allowedMenus != null and allowedMenus.contains('contract')}"),
+            Map.entry("/contract-document", "|${allowedMenus != null and allowedMenus.contains('contract-document')}"),
+            Map.entry("/compliance-gate", "|${allowedMenus != null and allowedMenus.contains('compliance-gate')}"),
+            Map.entry("/document/list", "|${allowedMenus != null and allowedMenus.contains('document-archive')}"),
+            Map.entry("/work-record", "|${allowedMenus != null and allowedMenus.contains('work-record')}"),
+            Map.entry("/work-record/attendance", "hasAnyRole('管理者','HR','マネージャー')|${allowedMenus != null and allowedMenus.contains('work-record')}"),
+            Map.entry("/leave", "hasAnyRole('管理者','HR','マネージャー')|${allowedMenus != null and allowedMenus.contains('leaveManagement')}"),
+            Map.entry("/acceptance", "|${allowedMenus != null and allowedMenus.contains('acceptance')}"),
+            Map.entry("/engineer-change-requests", "|${allowedMenus != null and allowedMenus.contains('engineerChangeRequests')}"),
+            Map.entry("/invoice", "|${allowedMenus != null and allowedMenus.contains('invoice')}"),
+            Map.entry("/reconciliation", "|${allowedMenus != null and allowedMenus.contains('reconciliation')}"),
+            Map.entry("/expenses", "|${allowedMenus != null and allowedMenus.contains('expenseManagement')}"),
+            Map.entry("/monthly-closing", "|${allowedMenus != null and allowedMenus.contains('monthly-closing')}"),
+            Map.entry("/payroll", "|${allowedMenus != null and allowedMenus.contains('payroll')}"),
+            Map.entry("/accounting/integration", "|${allowedMenus != null and allowedMenus.contains('accounting-integration')}"),
+            Map.entry("/lifecycle", "|${allowedMenus != null and allowedMenus.contains('lifecycle')}"),
+            Map.entry("/certification-learning-skill-gap", "|${allowedMenus != null and allowedMenus.contains('certification-learning-skill-gap')}"),
+            Map.entry("/one-on-ones", "|${allowedMenus != null and allowedMenus.contains('oneOnOneManagement')}"),
+            Map.entry("/surveys", "|${allowedMenus != null and allowedMenus.contains('surveyManagement')}"),
+            Map.entry("/asset/list", "|${allowedMenus != null and allowedMenus.contains('asset-management')}"),
+            Map.entry("/analytics", "|${allowedMenus != null and allowedMenus.contains('analytics')}"),
+            Map.entry("/sales-performance", "|${allowedMenus != null and allowedMenus.contains('sales-performance')}"),
+            Map.entry("/management-accounting", "|${allowedMenus != null and allowedMenus.contains('management-accounting')}"),
+            Map.entry("/management-reports", "|${allowedMenus != null and allowedMenus.contains('management-report')}"),
+            Map.entry("/compliance", "|${allowedMenus != null and allowedMenus.contains('compliance')}"),
+            Map.entry("/ai/evaluation", "|${allowedMenus != null and allowedMenus.contains('ai-evaluation')}"),
+            Map.entry("/copilot/chat", "|${allowedMenus != null and allowedMenus.contains('management-copilot')}"),
+            Map.entry("/user/list", "|${allowedMenus != null and allowedMenus.contains('user')}"),
+            Map.entry("/organization", "|${allowedMenus != null and allowedMenus.contains('organization')}"),
+            Map.entry("/portal-admin", "|${allowedMenus != null and allowedMenus.contains('portal-admin')}"),
+            Map.entry("/work-calendar", "|${allowedMenus != null and allowedMenus.contains('work-calendar')}"),
+            Map.entry("/email/template/list", "|${allowedMenus != null and allowedMenus.contains('email')}"),
+            Map.entry("/system-config", "|${allowedMenus != null and allowedMenus.contains('system-config')}"),
+            Map.entry("/system-config/issuer-profile", "|${allowedMenus != null and allowedMenus.contains('system-config')}"),
+            Map.entry("/file-quarantine", "|${allowedMenus != null and allowedMenus.contains('file-quarantine')}"),
+            Map.entry("/audit-log", "|${allowedMenus != null and allowedMenus.contains('audit-log')}"),
+            Map.entry("/privacy/holds", "|${allowedMenus != null and allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true}"));
+
+    @Test
+    @DisplayName("68項目の可視条件（ロール・menu key）が変わっていない")
+    void navItemConditionsAreUnchanged() throws IOException {
+        String sidebar = read("templates/layout/sidebar.html");
+        Map<String, String> actual = navItems(sidebar).stream()
+                .filter(i -> !i.attrs().contains("data-nav-favorite"))
+                .collect(Collectors.toMap(NavItem::href, i -> {
+                    Matcher sec = Pattern.compile("sec:authorize=\"([^\"]*)\"").matcher(i.attrs());
+                    Matcher th = Pattern.compile("th:if=\"([^\"]*)\"").matcher(i.attrs());
+                    return (sec.find() ? sec.group(1) : "") + "|" + (th.find() ? th.group(1) : "");
+                }));
+        assertThat(actual).isEqualTo(EXPECTED_CONDITIONS);
+    }
+
+    @Test
+    @DisplayName("よく使うはロール別4件・優先順位どおりで、本来項目と同じ menu key 条件")
+    void favoritesFollowRolePriority() throws IOException {
+        String sidebar = read("templates/layout/sidebar.html");
+        List<NavItem> favorites = navItems(sidebar).stream()
+                .filter(i -> i.attrs().contains("data-nav-favorite")).toList();
+        assertThat(favorites.stream().map(NavItem::href).toList()).containsExactly(
+                "/project/list", "/proposal/kanban", "/ai/matching", "/bp-availability/list",
+                "/approval/inbox", "/work-record", "/acceptance", "/monthly-closing",
+                "/engineer/list", "/candidate/list", "/work-record", "/lifecycle");
+        assertThat(favorites.subList(0, 4)).allSatisfy(i -> assertThat(i.attrs())
+                .contains("hasRole('営業') and !hasRole('管理者')"));
+        assertThat(favorites.subList(4, 8)).allSatisfy(i -> assertThat(i.attrs())
+                .contains("hasRole('マネージャー') and !hasRole('管理者') and !hasRole('営業')"));
+        assertThat(favorites.subList(8, 12)).allSatisfy(i -> assertThat(i.attrs())
+                .contains("hasRole('HR') and !hasRole('管理者') and !hasRole('営業') and !hasRole('マネージャー')"));
+        // 本来項目と同じ th:if（menu key 条件）
+        Map<String, String> baseThIf = navItems(sidebar).stream()
+                .filter(i -> !i.attrs().contains("data-nav-favorite"))
+                .collect(Collectors.toMap(NavItem::href, i -> {
+                    Matcher th = Pattern.compile("th:if=\"([^\"]*)\"").matcher(i.attrs());
+                    return th.find() ? th.group(1) : "";
+                }, (a, b) -> a));
+        assertThat(favorites).allSatisfy(i -> {
+            Matcher th = Pattern.compile("th:if=\"([^\"]*)\"").matcher(i.attrs());
+            assertThat(th.find() ? th.group(1) : "").isEqualTo(baseThIf.get(i.href()));
+        });
+        // 0件なら見出しも出ない: よく使う各ブロックの外側 th:if が中身キーOR
+        assertThat(sidebar).contains("menu.section.favorites");
+        assertThat(countOccurrences(sidebar, "#{menu.section.favorites}")).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("collapse の対象 id・aria・開閉条件が対応している")
+    void collapseTargetsCorrespond() throws IOException {
+        String sidebar = read("templates/layout/sidebar.html");
+        Matcher toggles = Pattern.compile(
+                "data-bs-target=\"#(nav-section-[a-z-]+)\" aria-controls=\"(nav-section-[a-z-]+)\""
+                        + " aria-expanded=\"false\" th:attr=\"aria-expanded=\\$\\{([^}]*)}\"").matcher(sidebar);
+        int count = 0;
+        while (toggles.find()) {
+            count++;
+            assertThat(toggles.group(2)).isEqualTo(toggles.group(1));
+            String condition = toggles.group(3);
+            // 対応する collapse 本体の show 条件が aria-expanded と同じ式
+            assertThat(sidebar).contains("id=\"" + toggles.group(1) + "\" th:classappend=\"${("
+                    + condition + ") ? 'show' : ''}\"");
+        }
+        assertThat(count).isEqualTo(11);
+    }
+
+    @Test
+    @DisplayName("アカウントメニュー内部の順序・言語・ログアウトと CSS 境界")
+    void accountMenuInternalsAndCss() throws IOException {
+        String header = read("templates/layout/header.html");
+        String menu = header.substring(header.indexOf("account-menu"));
+        List<String> order = List.of("currentRoleName", "id=\"open-password-modal\"",
+                "securitySettingsAvailable", "header.account.language",
+                "header.account.display", "id=\"theme-toggle-btn\"", "@{/logout}", "menu.logout");
+        int prev = -1;
+        for (String token : order) {
+            int idx = menu.indexOf(token);
+            assertThat(idx).as(token).isGreaterThan(prev);
+            prev = idx;
+        }
+        for (String lang : List.of("'ja'", "'en'", "'zh-CN'", "'ko'")) {
+            assertThat(header).contains("langSwitchBase} + " + lang);
+        }
+        assertThat(header).contains("th:action=\"@{/logout}\" method=\"post\"")
+                .contains("_csrf.parameterName")
+                .contains("data-bs-auto-close=\"outside\"");
+        String css = read("static/css/common.css");
+        assertThat(css).contains(".pwa-status[data-state=\"online\"]")
+                .contains("width: 240px")
+                .contains("@media (min-width: 992px)")
+                .contains("@media (max-width: 767.98px)")
+                .contains("width: 260px")
+                .contains("[data-bs-theme=\"light\"] .dropdown-menu-dark .dropdown-item-text");
+        // menu.ai はバンドル側も新名称（表示はバンドルが勝つ）
+        assertThat(read("messages.properties")).contains("menu.ai=AIマッチング");
+        assertThat(read("messages_en.properties")).contains("menu.ai=AI Matching");
+        assertThat(read("messages_ko.properties")).contains("menu.ai=AI 매칭");
+        assertThat(read("messages_zh_CN.properties")).contains("menu.ai=AI匹配");
     }
 
     private int countOccurrences(String text, String token) {

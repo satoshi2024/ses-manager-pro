@@ -36,7 +36,7 @@
 
             <!-- Quick Add Dropdown（768px以上は「＋ 新規作成」、それ未満は「＋」だけ） -->
             <div class="dropdown" th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('project') or allowedMenus.contains('customer') or allowedMenus.contains('proposal') or allowedMenus.contains('contract'))}">
-                <button class="btn btn-primary btn-sm rounded-pill shadow-sm bg-gradient-blue border-0 px-3 py-1 dropdown-toggle text-nowrap flex-shrink-0" type="button" id="quickAddDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                <button class="btn btn-primary btn-sm rounded-pill shadow-sm bg-gradient-blue border-0 px-3 py-1 dropdown-toggle text-nowrap flex-shrink-0" type="button" id="quickAddDropdown" data-bs-toggle="dropdown" aria-expanded="false" th:aria-label="#{common.create}">
                     <i class="bi bi-plus-lg me-1"></i><span class="quick-add-label" th:text="#{common.create}">新規作成</span>
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="quickAddDropdown">
@@ -72,7 +72,7 @@
 
             <!-- アカウントメニュー（#899: 名前・ロール・パスワード・言語・表示・ログアウトを右上の1か所に集約） -->
             <div class="dropdown">
-                <button class="btn btn-link text-secondary hover-text-white border-0 header-icon-btn account-avatar-btn" type="button" id="profileDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                <button class="btn btn-link text-secondary hover-text-white border-0 header-icon-btn account-avatar-btn" type="button" id="profileDropdown" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" th:aria-label="#{header.account.menu}">
                     <span class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center shadow-sm account-avatar">
                         <span sec:authentication="name" class="fw-bold text-uppercase" th:text="${#strings.substring(#authentication.name,0,1)}">A</span>
                     </span>

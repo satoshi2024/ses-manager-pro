@@ -56,12 +56,19 @@ class RoleNavigationVisibilityTest {
     @DisplayName("配下メニューの無いセクション見出しは表示しない（#457）")
     void emptySectionHeadingsAreHidden() throws IOException {
         String sidebarHtml = read("templates/layout/sidebar.html");
-        int sales = sidebarHtml.indexOf("#{menu.section.sales}");
-        int advanced = sidebarHtml.indexOf("#{menu.section.analytics}");
-        assertTrue(sidebarHtml.substring(Math.max(0, sales - 2500), sales).contains("th:if"));
-        assertTrue(sidebarHtml.substring(Math.max(0, advanced - 2500), advanced).contains("th:if"));
-        assertTrue(sidebarHtml.contains("allowedMenus.contains('proposal')"));
-        assertTrue(sidebarHtml.contains("allowedMenus.contains('analytics')"));
+        // 見出しコンテナ自体の th:if に、中身の menu key が含まれていること
+        // （前セクションの th:if を拾わないよう、直前の nav-section 開始タグだけを見る）
+        assertTrue(sectionContainerCondition(sidebarHtml, "menu.section.sales")
+                .contains("allowedMenus.contains('proposal')"));
+        assertTrue(sectionContainerCondition(sidebarHtml, "menu.section.analytics")
+                .contains("allowedMenus.contains('analytics')"));
+    }
+
+    private String sectionContainerCondition(String sidebarHtml, String sectionKey) {
+        int heading = sidebarHtml.indexOf("#{" + sectionKey + "}");
+        int container = sidebarHtml.lastIndexOf("<div class=\"nav-section\"", heading);
+        assertTrue(container >= 0 && container < heading, sectionKey);
+        return sidebarHtml.substring(container, sidebarHtml.indexOf('>', container));
     }
 
     private String read(String relative) throws IOException {
