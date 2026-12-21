@@ -44,12 +44,18 @@ public final class AiAllowlistFields {
         return fields;
     }
 
-    public static Map<String, Object> project(Project project) {
+    /**
+     * 案件のallow-list項目。案件名は、紐づく顧客名が含まれていたら
+     * {@code [顧客]} へ伏せてから入れる（#879）。customerNamesには
+     * customerIdから解決した会社名・フリガナを渡すこと（解決できない場合は空）。
+     */
+    public static Map<String, Object> project(Project project, String... customerNames) {
         Map<String, Object> fields = new LinkedHashMap<>();
         if (project == null) {
             return fields;
         }
-        put(fields, "project.projectName", project.getProjectName());
+        put(fields, "project.projectName", AiPiiMasker.maskCustomerName(project.getProjectName(),
+                customerNames == null ? List.of() : List.of(customerNames)));
         put(fields, "project.unitPriceMin", project.getUnitPriceMin());
         put(fields, "project.unitPriceMax", project.getUnitPriceMax());
         put(fields, "project.workLocation", project.getWorkLocation());

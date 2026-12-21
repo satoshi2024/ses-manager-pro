@@ -556,13 +556,14 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
             // #833 エラー応答にもusageMetadataがあれば監査へ残す。
             throw new AiProviderFailureException(clientErrorStatus(providerStatus),
                     clientErrorMessageKey(providerStatus),
-                    extractUsage(e.getResponseBodyAsString()), safeModelId(effectiveModel));
+                    extractUsage(e.getResponseBodyAsString()), providerStatus,
+                    safeModelId(effectiveModel));
         } catch (HttpServerErrorException e) {
             log.error("Gemini API サーバーエラー: status={} category={} responseBytes={}",
                     e.getStatusCode().value(), "SERVER_ERROR",
                     responseByteLength(e.getResponseBodyAsString()));
             throw new AiProviderFailureException(503, "error.ai.serverError",
-                    extractUsage(e.getResponseBodyAsString()));
+                    extractUsage(e.getResponseBodyAsString()), e.getStatusCode().value());
         } catch (RestClientException e) {
             log.error("Gemini API 呼び出し失敗（ネットワーク）: category={} errorType={}",
                     "NETWORK_ERROR", e.getClass().getName());
@@ -596,7 +597,7 @@ public class GeminiTextServiceImpl implements CopilotBoundedAiTextService,
             throw e;
         } catch (Exception e) {
             log.error("Gemini APIレスポンスのパースに失敗しました: category={}", "PARSE_ERROR");
-            throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+            throw new AiProviderFailureException(500, "error.ai.parseError", usage, 200);
         }
     }
 

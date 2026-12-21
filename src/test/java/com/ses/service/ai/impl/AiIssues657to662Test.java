@@ -181,7 +181,7 @@ class AiIssues657to662Test {
         config.getOrdinaryExternalSend().setEnabled(true);
         config.getOrdinaryExternalSend().setMatching(true);
         var engine = new RuleMatchingEngine(em, pm, esm, psm, stm, mock(BpAvailabilityMapper.class),
-                new ObjectMapper(), guard);
+                new ObjectMapper(), guard, mock(com.ses.mapper.CustomerMapper.class));
         var svc = new GeminiMatchingServiceImpl(engine, guard, gateway, config, new ObjectMapper(),
                 new AiMatchingExplanationExecutor(config));
         var results = svc.findMatchingProjects(1L, ctx);

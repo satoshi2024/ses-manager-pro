@@ -53,7 +53,8 @@ class LegacyAiResponseLogSafetyTest {
                 mock(com.ses.mapper.ProjectMapper.class),
                 mock(AiExecutionGateway.class), new ObjectMapper(),
                 new com.ses.config.AiConfig(),
-                mock(com.ses.service.ai.ProposalRuleScoreCalculator.class));
+                mock(com.ses.service.ai.ProposalRuleScoreCalculator.class),
+                mock(com.ses.mapper.CustomerMapper.class));
 
         assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(service, "parseAiResponse", response))
                 .hasMessage("error.ai.parseError");

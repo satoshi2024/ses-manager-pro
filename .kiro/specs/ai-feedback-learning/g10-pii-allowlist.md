@@ -107,7 +107,7 @@ segment軸は `segment=yes` の行だけ（R3.3: skill / 単価 / 勤務地）�
 | `engineer.japaneseLevel` | yes | 日本語能力は職務スキルであり国籍ではない。代理変数化を避けるため特徴量/segment禁止 |
 | `bp.initialName` | yes | BPはイニシャルのみ |
 | `bp.bpCompany` | yes | 会社名。個人PIIではない |
-| `project.projectName` | yes | 案件名。詳細文は送らない |
+| `project.projectName` | yes | 案件名。詳細文は送らない。案件名に紐づく顧客名（会社名・フリガナ、法人格・空白・敬称の表記ゆれ含む）が含まれる場合は `[顧客]` へ伏せて送る（#879） |
 | `ruleScore.total` | yes | ルール点の再現 |
 | `ruleScore.mustCoverage` | yes | 必須充足率 |
 | `ruleScore.priceScore` | yes | 単価点 |

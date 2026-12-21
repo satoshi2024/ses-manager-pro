@@ -1463,8 +1463,13 @@
         return operation;
     }
 
+    /**
+     * 未送信recordを送信し、送信完了（sent）と送信できずERRORとして残した（failed）件数を返す。
+     * 競合（CONFLICT）・応答喪失等で端末に残る分はどちらにも数えない（#883: 復元後の成功表示に使う）。
+     */
     async function flush() {
-        if (state.flushing || state.paused || !navigator.onLine) return;
+        const summary = { sent: 0, failed: 0 };
+        if (state.flushing || state.paused || !navigator.onLine) return summary;
         state.flushing = true;
         try {
             await bootstrapScope();
@@ -1488,9 +1493,12 @@
                 } catch (error) {
                     // 1件の入力エラー等で後続の別aggregateまで止めない（#466）。
                     // 失敗したrecord自体はERRORとして残っており、同aggregateの後続だけを止める。
+                    summary.failed++;
                     blocked.add(record.resourceKey);
                     continue;
                 }
+                if (result && result.queued === false) summary.sent++;
+                if (result && result.expired) summary.failed++;
                 // 送信できなかった（応答喪失・5xx・offline）recordより後の同aggregateは送らない。
                 // serverが先行commandをcommit済みでも応答を失った場合、後続を旧baseVersionで送ると
                 // 自己生成の409になるため、次回flushで同じIDを再送しledger replayで版を進めてから送る（PRD-NF04-002）。
@@ -1503,6 +1511,7 @@
             state.flushing = false;
             await render();
         }
+        return summary;
     }
 
     async function resume() {
@@ -1808,8 +1817,10 @@
                 clearDraftDom();
                 throw uiError('pwa.error.restoreCancelled', '復元が取り消されました。最初からやり直してください');
             }
-            await flush();
-            return true;
+            // 自動同期で送信完了した分はIndexedDBから消えるため、件数を呼び出し側へ返して
+            // 成功表示に使わせる（空読みで「復元できる下書きがありません。」と誤表示しない。#883）。
+            const summary = await flush();
+            return { restored: restorable.length, sent: summary.sent, failed: summary.failed };
         },
         canonicalHash: record => commandHash(record)
     };

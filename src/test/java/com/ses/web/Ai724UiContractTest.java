@@ -115,7 +115,7 @@ class Ai724UiContractTest {
         }
         // 氏名・会社名を書かない注意と、自動解析なし（手入力）の明示（日本語正本）。
         assertThat(read("messages.properties"))
-                .contains("氏名・会社名・連絡先を書かないでください")
+                .contains("氏名・会社名・住所・連絡先を書かないでください")
                 .contains("自動解析なし（手入力）")
                 .contains("proposal.aiMatchScore=規則マッチスコア");
     }

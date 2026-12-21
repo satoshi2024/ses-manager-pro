@@ -9,12 +9,14 @@ import com.ses.entity.AiArtifactVersion;
 import com.ses.entity.AiRecommendationItem;
 import com.ses.entity.AiRecommendationRun;
 import com.ses.entity.BpAvailability;
+import com.ses.entity.Customer;
 import com.ses.entity.Engineer;
 import com.ses.entity.Project;
 import com.ses.mapper.AiArtifactVersionMapper;
 import com.ses.mapper.AiRecommendationItemMapper;
 import com.ses.mapper.AiRecommendationRunMapper;
 import com.ses.mapper.BpAvailabilityMapper;
+import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.EngineerSkillMapper;
 import com.ses.mapper.ProjectMapper;
@@ -56,6 +58,7 @@ public class AiRecommendationRecorderImpl implements AiRecommendationRecorder {
     private final EngineerSkillMapper engineerSkillMapper;
     private final ObjectMapper objectMapper;
     private final TenantOwnershipResolver tenantOwnershipResolver;
+    private final CustomerMapper customerMapper;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -303,7 +306,11 @@ public class AiRecommendationRecorderImpl implements AiRecommendationRecorder {
         if (project == null) {
             return Map.of();
         }
-        return AiAllowlistFields.project(project);
+        // #879 redacted summaryにも顧客名を残さない。
+        Customer customer = project.getCustomerId() == null ? null
+                : customerMapper.selectByIdForTenant(project.getCustomerId(), tenantId);
+        return AiAllowlistFields.project(project, customer == null ? new String[0]
+                : new String[]{customer.getCompanyName(), customer.getCompanyNameKana()});
     }
 
     private String toJson(Map<String, Object> masked) {

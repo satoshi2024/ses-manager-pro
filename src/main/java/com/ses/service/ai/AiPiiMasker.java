@@ -53,6 +53,7 @@ public final class AiPiiMasker {
     public static final String PII_EMAIL = "EMAIL";
     public static final String PII_PHONE = "PHONE";
     public static final String PII_POSTAL_CODE = "POSTAL_CODE";
+    public static final String PII_ADDRESS = "ADDRESS";
     public static final String PII_PERSON_HONORIFIC = "PERSON_HONORIFIC";
     public static final String PII_CORPORATE_NAME = "CORPORATE_NAME";
     public static final String PII_WITHHELD_FIELD_VALUE = "WITHHELD_FIELD_VALUE";
@@ -108,7 +109,38 @@ public final class AiPiiMasker {
     private static final String PHONE_SEPARATOR = "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\u30FC ()]?";
     private static final Pattern PHONE = Pattern.compile("(?<![0-9])(?:\\+81" + PHONE_SEPARATOR + "|0)[0-9]{1,4}"
             + PHONE_SEPARATOR + "[0-9]{1,4}" + PHONE_SEPARATOR + "[0-9]{3,4}(?![0-9])");
-    private static final Pattern POSTAL_CODE = Pattern.compile("\\u3012 ?[0-9]{3}-?[0-9]{4}(?![0-9])");
+    /** 〒付き（ハイフン任意）と、〒無しの3桁-4桁（#880。日付2026-09-08等とは形が違う）。 */
+    private static final Pattern POSTAL_CODE = Pattern.compile(
+            "\\u3012 ?[0-9]{3}-?[0-9]{4}(?![0-9])|(?<![0-9-])[0-9]{3}-[0-9]{4}(?![0-9-])");
+    /** 都道府県名（47）。住所判定の起点。都道府県名だけでは住所とみなさない（#880）。 */
+    private static final String PREFECTURE = "(?:北海道|青森県|岩手県|宮城県|秋田県|山形県|福島県"
+            + "|茨城県|栃木県|群馬県|埼玉県|千葉県|東京都|神奈川県|新潟県|富山県|石川県|福井県"
+            + "|山梨県|長野県|岐阜県|静岡県|愛知県|三重県|滋賀県|京都府|大阪府|兵庫県|奈良県"
+            + "|和歌山県|鳥取県|島根県|岡山県|広島県|山口県|徳島県|香川県|愛媛県|高知県|福岡県"
+            + "|佐賀県|長崎県|熊本県|大分県|宮崎県|鹿児島県|沖縄県)";
+    /** 市区町村（郡含む）。「株式市場」「対象区域」等の一般語を住所と誤認しないよう後続語を除く。 */
+    private static final String MUNICIPALITY =
+            "(?:(?![はをにへが])[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}0-9ー]){1,10}?"
+                    + "(?:市(?![場況民内])|区(?![域間分別])|町|村|郡)";
+    /** 町名部分。文の助詞（は・を・に・へ・が）や読点は跨がない。先頭の助詞も町名にしない。 */
+    private static final String TOWN = "(?:(?![のはをにへとがもで])"
+            + "[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}0-9ー]"
+            + "(?:(?![はをにへが])[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}0-9ー]){0,14}?)?";
+    /** 番地部分（ハイフン番地・丁目・番地・条）。これが無ければ住所とみなさない。 */
+    private static final String ADDRESS_NUMBER = "(?:[0-9]{1,4}(?:-[0-9]{1,4}){1,3}(?![0-9])"
+            + "|[0-9]{1,4}丁目(?:[0-9]{1,4}番地?)?(?:[0-9]{1,4}号)?"
+            + "|[0-9]{1,4}番地(?:[0-9]{1,4}号)?"
+            + "|[0-9]{1,4}条(?:[東西南北][0-9]{1,4}丁目?|[0-9]{1,4}丁目))";
+    /**
+     * 住所らしい文字列（#880）。「都道府県＋市区町村＋（町名）＋番地」または
+     * 「市区町村＋（町名）＋番地」の形だけを対象とし、都道府県名だけ・市区町村名だけ・
+     * 番地の無い地名は伏せない（勤務地の粒度の地名は業務上必要なため）。
+     * 建物名・部屋番号までは判定できないため、入力欄の注意書きと併用する。
+     */
+    private static final Pattern ADDRESS = Pattern.compile(
+            PREFECTURE + MUNICIPALITY + TOWN + ADDRESS_NUMBER
+                    + "|" + MUNICIPALITY + TOWN + ADDRESS_NUMBER);
+
     private static final Pattern HONORIFIC_JA = Pattern.compile(
             "[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\u3005\\u3006\\u30F6\\u30FC]{1,12}"
                     + "(?:\\u69D8|\\u3055\\u3093|\\u6C0F(?!\\u540D)|\\u6BBF|\\u304F\\u3093|\\u3061\\u3083\\u3093)");
@@ -233,7 +265,7 @@ public final class AiPiiMasker {
     }
 
     /**
-     * 自由文中の連絡先（mail・電話・〒付き郵便番号）を伏せ字にする（#657）。
+     * 自由文中の連絡先（mail・電話・郵便番号）と住所らしい文字列を伏せ字にする（#657、#880）。
      * 検出は最終gateと同じpatternを使い、誤検出は伏せる側に倒す。
      * patternはNFKC正規化後を前提とするため、ここでも先にNFKCへそろえる
      * （全角数字・{@code ＠}・全角ハイフンの電話/mailがそのまま外部へ出ないようにする）。
@@ -253,8 +285,130 @@ public final class AiPiiMasker {
         }
         String normalized = stripPromptDelimiters(normalizeNfkc(raw));
         String text = EMAIL.matcher(normalized).replaceAll("[MASKED]");
-        text = POSTAL_CODE.matcher(text).replaceAll("[MASKED]");
-        return PHONE.matcher(text).replaceAll("[MASKED]");
+        if (mayContainAddress(text)) {
+            text = ADDRESS.matcher(text).replaceAll("[MASKED]");
+        }
+        // 電話番号（090-1111-2222）の前半を郵便番号と誤認しないよう電話を先に伏せる。
+        text = PHONE.matcher(text).replaceAll("[MASKED]");
+        return POSTAL_CODE.matcher(text).replaceAll("[MASKED]");
+    }
+
+    /** 顧客名マスクの置換先（#879）。 */
+    public static final String CUSTOMER_MASK = "[顧客]";
+
+    /** 法人格（前株・後株の両方に現れる）。長い順に剥がす。 */
+    private static final List<String> CORPORATE_FORMS = List.of(
+            "特定非営利活動法人", "公益社団法人", "公益財団法人", "一般社団法人", "一般財団法人",
+            "社会福祉法人", "医療法人社団", "医療法人財団", "株式会社", "有限会社", "合同会社",
+            "合資会社", "合名会社", "社団法人", "財団法人", "医療法人", "学校法人", "宗教法人",
+            "NPO法人", "(株)", "(有)", "(合)", "(資)", "(名)",
+            "カブシキガイシャ", "ユウゲンガイシャ", "ゴウドウガイシャ");
+
+    /** 英字法人格（前後どちらにも現れる）。 */
+    private static final Pattern CORPORATE_FORM_EN = Pattern.compile(
+            "(?i)(?:^|[\\s,]+)(?:Inc\\.?|Ltd\\.?|LLC|L\\.L\\.C\\.|Corp\\.?|Corporation|Co\\.,? ?Ltd\\.?"
+                    + "|K\\.K\\.|G\\.K\\.|KK|GK)(?:$|[\\s,]+)");
+
+    /**
+     * 案件名に含まれる顧客（取引先）名を {@code [顧客]} へ伏せる（#879）。
+     *
+     * <p>案件名はallow-list送信項目だが、SESでは案件名に取引先名を書くことが多く、
+     * そのままでは「どの取引先の案件か」が外部AIへ出る。要員側をイニシャルへ伏せるのと
+     * 同じ方針で、案件に紐づく顧客名（会社名・フリガナ）が案件名に含まれていたら伏せる。
+     * 表記ゆれとして、法人格の前後（株式会社X／X株式会社／(株)X）、空白の有無、
+     * 敬称（様・御中）の付随、カタカナ／ひらがなの違い、英字の大文字小文字を吸収する。
+     * 法人格を剥がした核が2文字未満の顧客名は一般語と区別できないため伏せない。
+     * 顧客名が解決できない（null・空）場合は案件名をそのまま返す。</p>
+     */
+    public static String maskCustomerName(String projectName, Collection<String> customerNames) {
+        if (projectName == null || projectName.isBlank()
+                || customerNames == null || customerNames.isEmpty()) {
+            return projectName;
+        }
+        String text = normalizeNfkc(projectName);
+        // 長い核から先に伏せ、短い核が長い顧客名の一部だけを先に置換しないようにする。
+        List<String> cores = new ArrayList<>();
+        for (String customerName : customerNames) {
+            String core = customerNameCore(customerName);
+            if (core != null && !cores.contains(core)) {
+                cores.add(core);
+            }
+        }
+        cores.sort((a, b) -> Integer.compare(b.length(), a.length()));
+        for (String core : cores) {
+            for (String variant : kanaVariants(core)) {
+                text = customerNamePattern(variant).matcher(text).replaceAll(CUSTOMER_MASK);
+            }
+        }
+        return text;
+    }
+
+    /** 顧客名から法人格・空白を剥がした核を作る。核が2文字未満ならnull（伏せない）。 */
+    private static String customerNameCore(String customerName) {
+        if (customerName == null || customerName.isBlank()) {
+            return null;
+        }
+        String core = normalizeNfkc(customerName).strip();
+        core = CORPORATE_FORM_EN.matcher(core).replaceAll(" ").strip();
+        boolean stripped = true;
+        while (stripped) {
+            stripped = false;
+            for (String form : CORPORATE_FORMS) {
+                if (core.startsWith(form) && core.length() > form.length()) {
+                    core = core.substring(form.length()).strip();
+                    stripped = true;
+                }
+                if (core.endsWith(form) && core.length() > form.length()) {
+                    core = core.substring(0, core.length() - form.length()).strip();
+                    stripped = true;
+                }
+            }
+        }
+        core = core.replaceAll("[\\s\\p{Z}]+", "");
+        return core.codePointCount(0, core.length()) >= 2 ? core : null;
+    }
+
+    /** 核そのものと、かな表記を入れ替えた変種（カタカナ⇔ひらがな）。 */
+    private static List<String> kanaVariants(String core) {
+        StringBuilder swapped = new StringBuilder(core.length());
+        boolean changed = false;
+        for (int i = 0; i < core.length(); i++) {
+            char c = core.charAt(i);
+            if (c >= '\u30A1' && c <= '\u30F6') {
+                swapped.append((char) (c - 0x60));
+                changed = true;
+            } else if (c >= '\u3041' && c <= '\u3096') {
+                swapped.append((char) (c + 0x60));
+                changed = true;
+            } else {
+                swapped.append(c);
+            }
+        }
+        return changed ? List.of(core, swapped.toString()) : List.of(core);
+    }
+
+    /**
+     * 核に法人格（前後）・敬称が付随した形もまとめて伏せるpattern。
+     * 核の文字間には空白を許す（「月見 ソリューションズ」のような表記ゆれ）。
+     */
+    private static Pattern customerNamePattern(String core) {
+        StringBuilder body = new StringBuilder();
+        core.codePoints().forEach(cp -> {
+            if (body.length() > 0) {
+                body.append("[\\s\\p{Z}]*");
+            }
+            body.append(Pattern.quote(new String(Character.toChars(cp))));
+        });
+        String forms = String.join("|", CORPORATE_FORMS.stream().map(Pattern::quote).toList());
+        return Pattern.compile("(?i)(?:(?:" + forms + ")[\\s\\p{Z}]*)?"
+                + body
+                + "(?:[\\s\\p{Z}]*(?:(?:" + forms + ")|様|御中))?");
+    }
+
+    /** 住所patternの前段判定（市区町村郡のいずれも無ければ住所はあり得ない。長文走査の線形性を守る）。 */
+    private static boolean mayContainAddress(String text) {
+        return text.indexOf('市') >= 0 || text.indexOf('区') >= 0 || text.indexOf('町') >= 0
+                || text.indexOf('村') >= 0 || text.indexOf('郡') >= 0;
     }
 
     public static String stripHtml(String raw) {
@@ -286,7 +440,7 @@ public final class AiPiiMasker {
 
     /**
      * 未maskのPIIを検出し、種別の固定コード（{@code PII_*}）だけを昇順で返す。値そのものは返さない。
-     * <p>対象はNFKC正規化後の文字列（Map/Listは要素を再帰的に検査）。検出するのは、連絡先（mail・電話・〒付き郵便番号）、
+     * <p>対象はNFKC正規化後の文字列（Map/Listは要素を再帰的に検査）。検出するのは、連絡先（mail・電話・郵便番号）、住所、
      * 敬称付きの人名、法人格付きの会社名、および送信対象から外したfield値（氏名・会社名・電話等）の再出現である。
      * 伏せ字（例: {@code ***}、イニシャル）は検出しない。外部送信の最終gate用であり、誤検出は拒否側に倒す。</p>
      */
@@ -324,6 +478,9 @@ public final class AiPiiMasker {
         }
         if (POSTAL_CODE.matcher(text).find()) {
             found.add(PII_POSTAL_CODE);
+        }
+        if (mayContainAddress(text) && ADDRESS.matcher(text).find()) {
+            found.add(PII_ADDRESS);
         }
         if (CORPORATE.matcher(text).find()) {
             found.add(PII_CORPORATE_NAME);

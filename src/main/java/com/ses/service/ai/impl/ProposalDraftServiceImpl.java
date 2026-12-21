@@ -7,6 +7,8 @@ import com.ses.dto.ai.ProposalDraftDto;
 import com.ses.dto.engineer.EngineerSkillDetailDto;
 import com.ses.entity.Engineer;
 import com.ses.entity.Project;
+import com.ses.entity.Customer;
+import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.EngineerSkillMapper;
 import com.ses.mapper.ProjectMapper;
@@ -38,6 +40,7 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
     private final ObjectMapper objectMapper;
     private final com.ses.config.AiConfig aiConfig;
     private final com.ses.service.ai.ProposalRuleScoreCalculator ruleScoreCalculator;
+    private final CustomerMapper customerMapper;
 
     /** controller外からの直接呼出しも同じ法人・組織・営業scopeを必ず通す。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -86,7 +89,7 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
                     .trustedInstruction(proposalInstruction(engineer))
                     .allowlistedFields(AiAllowlistFields.merge(
                             AiAllowlistFields.engineer(engineer, engSkills),
-                            AiAllowlistFields.project(project),
+                            AiAllowlistFields.project(project, customerNamesOf(project)),
                             AiAllowlistFields.ruleScore(score, engineer.getExpectedUnitPrice(),
                                     project.getUnitPriceMin(), project.getUnitPriceMax())))
                     .persistRun(true)
@@ -104,6 +107,16 @@ public class ProposalDraftServiceImpl implements ProposalDraftService {
             log.error("AI proposal draft failed: category=PIPELINE_ERROR safety=REDACTED");
             throw BusinessException.of(500, "error.ai.unexpected");
         }
+    }
+
+    /** 案件の顧客名（会社名・フリガナ）。案件名中の顧客名を伏せるために使う（#879）。 */
+    private String[] customerNamesOf(Project project) {
+        if (project == null || project.getCustomerId() == null) {
+            return new String[0];
+        }
+        Customer customer = customerMapper.selectById(project.getCustomerId());
+        return customer == null ? new String[0]
+                : new String[]{customer.getCompanyName(), customer.getCompanyNameKana()};
     }
 
     /**

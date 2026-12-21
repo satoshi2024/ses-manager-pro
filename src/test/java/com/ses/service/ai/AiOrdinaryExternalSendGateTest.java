@@ -230,6 +230,70 @@ class AiOrdinaryExternalSendGateTest {
     }
 
     @Test
+    void HTTPエラー応答と非JSON応答はusageが無くても応答受領として記録する() {
+        // #878 HTTP状態コードを受け取っていれば、usageが読めなくても
+        // MAY_HAVE_BEEN_SENTにせず、reasonでHTTP_401/HTTP_429/HTTP_5XX/PARSE_FAILEDを分ける。
+        Map<Integer, String> expectedReasons = new LinkedHashMap<>();
+        expectedReasons.put(401, "HTTP_401");
+        expectedReasons.put(403, "HTTP_403");
+        expectedReasons.put(404, "HTTP_404");
+        expectedReasons.put(429, "HTTP_429");
+        expectedReasons.put(500, "HTTP_5XX");
+        expectedReasons.put(503, "HTTP_5XX");
+        expectedReasons.put(400, "HTTP_4XX");
+        expectedReasons.put(302, "HTTP_3XX");
+        for (Map.Entry<Integer, String> entry : expectedReasons.entrySet()) {
+            audits.clear();
+            int providerStatus = entry.getKey();
+            AiTextService failing = new AiTextService() {
+                @Override
+                public String providerId() {
+                    return "openai-compatible";
+                }
+
+                @Override
+                public String generate(String prompt) {
+                    throw new AiProviderFailureException(502, "error.ai.unexpected", null, providerStatus);
+                }
+            };
+            AiConfig config = config("openai-compatible");
+            permitAll(config);
+            assertThrows(BusinessException.class,
+                    () -> execute(gateway(config, failing), request(AiGatewayRequest.USE_CHAT)),
+                    "providerStatus=" + providerStatus);
+            AuditLog result = audits.get(1);
+            assertTrue(result.getAfterState().contains("outcome=RESPONSE_RECEIVED"),
+                    providerStatus + ": " + result.getAfterState());
+            assertTrue(result.getAfterState().contains("reason=" + entry.getValue()),
+                    providerStatus + ": " + result.getAfterState());
+            assertEquals(entry.getValue(), result.getErrorCode());
+            assertTrue(result.getAfterState().contains("totTok=-"), result.getAfterState());
+        }
+
+        // 200だが本文がJSONでない（usageも読めない）応答はPARSE_FAILED。
+        audits.clear();
+        AiTextService nonJson = new AiTextService() {
+            @Override
+            public String providerId() {
+                return "openai-compatible";
+            }
+
+            @Override
+            public String generate(String prompt) {
+                throw new AiProviderFailureException(500, "error.ai.parseError", null, 200);
+            }
+        };
+        AiConfig config = config("openai-compatible");
+        permitAll(config);
+        assertThrows(BusinessException.class,
+                () -> execute(gateway(config, nonJson), request(AiGatewayRequest.USE_CHAT)));
+        AuditLog parseResult = audits.get(1);
+        assertTrue(parseResult.getAfterState().contains("outcome=RESPONSE_RECEIVED"), parseResult.getAfterState());
+        assertTrue(parseResult.getAfterState().contains("reason=PARSE_FAILED"), parseResult.getAfterState());
+        assertEquals("PARSE_FAILED", parseResult.getErrorCode());
+    }
+
+    @Test
     void 取込と通常の許可は互いに開かない() {
         StubProvider stub = new StubProvider("gemini");
         AiConfig config = config("gemini");

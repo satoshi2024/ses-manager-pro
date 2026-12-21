@@ -10,9 +10,11 @@ import com.ses.entity.BpAvailability;
 import com.ses.entity.Engineer;
 import com.ses.entity.EngineerSkill;
 import com.ses.entity.Project;
+import com.ses.entity.Customer;
 import com.ses.entity.ProjectSkill;
 import com.ses.entity.SkillTag;
 import com.ses.mapper.BpAvailabilityMapper;
+import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.EngineerSkillMapper;
 import com.ses.mapper.ProjectMapper;
@@ -78,6 +80,7 @@ public class RuleMatchingEngine {
     private final BpAvailabilityMapper bpAvailabilityMapper;
     private final ObjectMapper objectMapper;
     private final AiMatchingScopeGuard matchingScopeGuard;
+    private final CustomerMapper customerMapper;
 
     /** 要員→案件。規則スコア降順で上位 {@link #MAX_CANDIDATES} 件。 */
     List<ScoredCandidate> findMatchingProjects(Long engineerId, CopilotExecutionContext context) {
@@ -114,6 +117,8 @@ public class RuleMatchingEngine {
                 .collect(Collectors.groupingBy(ProjectSkill::getProjectId));
 
         Map<Long, String> tagNameMap = tagNameMap();
+        // #879 案件名に含まれる顧客名を伏せるため、候補案件の顧客名をまとめて解決する。
+        Map<Long, List<String>> customerNames = customerNamesByCustomerId(activeProjects);
 
         List<ScoredCandidate> candidates = new ArrayList<>();
         for (Project p : activeProjects) {
@@ -138,7 +143,9 @@ public class RuleMatchingEngine {
             dto.setAiExplanationAvailable(false);
             candidates.add(new ScoredCandidate(dto, AiAllowlistFields.merge(
                     AiAllowlistFields.engineer(engineer, null),
-                    AiAllowlistFields.project(p),
+                    AiAllowlistFields.project(p, (p.getCustomerId() == null ? List.<String>of()
+                            : customerNames.getOrDefault(p.getCustomerId(), List.of()))
+                            .toArray(String[]::new)),
                     Map.of("engineerSkill.skillName", engSkills.stream()
                             .map(EngineerSkillDetailDto::getSkillName)
                             .filter(n -> n != null && !n.isBlank())
@@ -192,6 +199,8 @@ public class RuleMatchingEngine {
                 .collect(Collectors.groupingBy(EngineerSkill::getEngineerId));
 
         Map<Long, String> tagNameMap = tagNameMap();
+        // #879 案件名に含まれる顧客名を伏せる。
+        String[] customerNames = customerNamesOf(project);
 
         List<ScoredCandidate> scored = new ArrayList<>();
         for (Engineer e : candidates) {
@@ -214,7 +223,7 @@ public class RuleMatchingEngine {
             dto.setAiExplanationAvailable(false);
             scored.add(new ScoredCandidate(dto, AiAllowlistFields.merge(
                     AiAllowlistFields.engineer(e, null),
-                    AiAllowlistFields.project(project),
+                    AiAllowlistFields.project(project, customerNames),
                     Map.of("engineerSkill.skillName", eSkills.stream()
                             .map(id -> tagNameMap.getOrDefault(id, ""))
                             .filter(n -> n != null && !n.isBlank())
@@ -261,12 +270,39 @@ public class RuleMatchingEngine {
                             .map(id -> tagNameMap.getOrDefault(id, ""))
                             .filter(n -> n != null && !n.isBlank())
                             .collect(Collectors.joining(","))),
-                    AiAllowlistFields.project(project),
+                    AiAllowlistFields.project(project, customerNames),
                     AiAllowlistFields.ruleScore(score, bpPrice,
                             project.getUnitPriceMin(), project.getUnitPriceMax())),
                     score.getTotalScore(), score.getPriceVerdict()));
         }
         return topCandidates(scored);
+    }
+
+    /** 案件の顧客名（会社名・フリガナ）。解決できなければ空（案件名はそのまま）。 */
+    private String[] customerNamesOf(Project project) {
+        if (project == null || project.getCustomerId() == null) {
+            return new String[0];
+        }
+        Customer customer = customerMapper.selectById(project.getCustomerId());
+        return customer == null ? new String[0]
+                : new String[]{customer.getCompanyName(), customer.getCompanyNameKana()};
+    }
+
+    /** 候補案件群の顧客名をcustomerIdごとにまとめて解決する（N+1回避）。 */
+    private Map<Long, List<String>> customerNamesByCustomerId(List<Project> projects) {
+        Set<Long> customerIds = projects.stream().map(Project::getCustomerId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+        if (customerIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<String>> names = new HashMap<>();
+        List<Customer> customers = customerMapper.selectBatchIds(customerIds);
+        for (Customer customer : customers == null ? List.<Customer>of() : customers) {
+            names.put(customer.getId(),
+                    List.of(customer.getCompanyName() == null ? "" : customer.getCompanyName(),
+                            customer.getCompanyNameKana() == null ? "" : customer.getCompanyNameKana()));
+        }
+        return names;
     }
 
     /** 規則スコア降順（同点は検索順を保つ安定ソート）で上位だけを返す。 */

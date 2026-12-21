@@ -153,7 +153,7 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                         GeminiTextServiceImpl.responseByteLength(response.getBody()));
                 // #833 エラー応答にもusageがあれば監査へ残す（課金済みの分を落とさない）。
                 throw new AiProviderFailureException(502, "error.ai.unexpected",
-                        extractUsage(response.getBody()));
+                        extractUsage(response.getBody()), response.getStatusCode().value());
             }
             return parseResponse(response.getBody(), requireJson);
         } catch (HttpClientErrorException e) {
@@ -163,14 +163,14 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                     GeminiTextServiceImpl.responseByteLength(e.getResponseBodyAsString()));
             throw new AiProviderFailureException(GeminiTextServiceImpl.clientErrorStatus(status),
                     GeminiTextServiceImpl.clientErrorMessageKey(status),
-                    extractUsage(e.getResponseBodyAsString()),
+                    extractUsage(e.getResponseBodyAsString()), status,
                     GeminiTextServiceImpl.safeModelId(model));
         } catch (HttpServerErrorException e) {
             log.error("OpenAI互換AI サーバーエラー: status={} category=SERVER_ERROR responseBytes={}",
                     e.getStatusCode().value(),
                     GeminiTextServiceImpl.responseByteLength(e.getResponseBodyAsString()));
             throw new AiProviderFailureException(503, "error.ai.serverError",
-                    extractUsage(e.getResponseBodyAsString()));
+                    extractUsage(e.getResponseBodyAsString()), e.getStatusCode().value());
         } catch (RestClientException e) {
             log.error("OpenAI互換AI 呼び出し失敗（ネットワーク）: category=NETWORK_ERROR errorType={}",
                     e.getClass().getName());
@@ -194,7 +194,9 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
             root = json == null || json.isBlank() ? null : objectMapper.readTree(json);
         } catch (Exception e) {
             log.error("OpenAI互換AIレスポンスのパースに失敗しました: category=PARSE_ERROR");
-            throw BusinessException.of(500, "error.ai.parseError");
+            // #878 本文がJSONでなくてもHTTP応答は受け取っている。usageは読めないため
+            // 状態コードだけを監査区分用に運ぶ（MAY_HAVE_BEEN_SENTにしない）。
+            throw new AiProviderFailureException(500, "error.ai.parseError", null, 200);
         }
         // #833 解析に失敗しても、応答にusageがあれば監査RESULTへtokenを残す。
         CopilotProviderUsage usage = root == null ? null : parseUsage(root.path("usage"));
@@ -209,7 +211,7 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
                     log.error("OpenAI互換AIの応答が出力上限で打ち切られました: category=OUTPUT_TRUNCATED"
                             + " finishReason=length responseBytes={}",
                             GeminiTextServiceImpl.responseByteLength(json));
-                    throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+                    throw new AiProviderFailureException(500, "error.ai.parseError", usage, 200);
                 }
                 log.warn("OpenAI互換AIの応答が出力上限で打ち切られました（テキスト用途は本文を返す）:"
                         + " category=OUTPUT_TRUNCATED finishReason=length responseBytes={}",
@@ -222,11 +224,11 @@ public class OpenAiCompatibleTextServiceImpl implements AiTextService,
             log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR"
                     + " finishReason={} responseBytes={}",
                     safeFinishReason(finishReason), GeminiTextServiceImpl.responseByteLength(json));
-            throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+            throw new AiProviderFailureException(500, "error.ai.parseError", usage, 200);
         }
         log.error("OpenAI互換AIから有効な応答テキストを取得できませんでした: category=PARSE_ERROR responseBytes={}",
                 GeminiTextServiceImpl.responseByteLength(json));
-        throw new AiProviderFailureException(500, "error.ai.parseError", usage);
+        throw new AiProviderFailureException(500, "error.ai.parseError", usage, 200);
     }
 
     /** エラー応答本文からusageだけを best-effort で読む（#833）。読めなければnull。本文は保持しない。 */

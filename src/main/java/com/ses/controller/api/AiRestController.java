@@ -2,7 +2,9 @@ package com.ses.controller.api;
 
 import com.ses.common.result.ApiResult;
 import com.ses.entity.Engineer;
+import com.ses.entity.Customer;
 import com.ses.entity.Project;
+import com.ses.mapper.CustomerMapper;
 import com.ses.service.EngineerService;
 import com.ses.service.ProjectService;
 import com.ses.service.ai.AiAllowlistFields;
@@ -34,6 +36,7 @@ public class AiRestController {
     private final ProjectService projectService;
     private final DataScopeService dataScopeService;
     private final LegacyAiEndpointBoundary endpointBoundary;
+    private final CustomerMapper customerMapper;
 
     /**
      * AI対話リクエスト。APIキーはサーバー側設定(ai.api-key)のみを使用するため、
@@ -93,7 +96,7 @@ public class AiRestController {
         }
         if (request.getProjectId() != null) {
             proj = endpointBoundary.assertProject(request.getProjectId(), context);
-            fields.putAll(AiAllowlistFields.project(proj));
+            fields.putAll(AiAllowlistFields.project(proj, customerNamesOf(proj)));
         }
         if (eng != null && proj != null) {
             // #834 単価の大小比較をAIに任せず、規則判定の事実文を渡す。
@@ -109,6 +112,16 @@ public class AiRestController {
                 .requireJson(false)
                 .build());
         return ApiResult.success(stripInternalTerms(result.getText()));
+    }
+
+    /** 案件の顧客名（会社名・フリガナ）。案件名中の顧客名を伏せるために使う（#879）。 */
+    private String[] customerNamesOf(Project project) {
+        if (project == null || project.getCustomerId() == null) {
+            return new String[0];
+        }
+        Customer customer = customerMapper.selectById(project.getCustomerId());
+        return customer == null ? new String[0]
+                : new String[]{customer.getCompanyName(), customer.getCompanyNameKana()};
     }
 
     /**

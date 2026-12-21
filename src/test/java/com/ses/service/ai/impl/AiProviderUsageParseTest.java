@@ -244,6 +244,97 @@ class AiProviderUsageParseTest {
     }
 
     @Test
+    void HTTPエラー応答と非JSON応答は状態コードを例外に載せる() {
+        // #878 usageが読めなくても「応答を受け取った」ことを監査へ運ぶ。
+        for (int status : java.util.List.of(401, 429)) {
+            AiConfig config = openAiConfig();
+            RestTemplate rest = mock(RestTemplate.class);
+            when(rest.postForEntity(anyString(), any(), eq(String.class))).thenThrow(
+                    org.springframework.web.client.HttpClientErrorException.create(
+                            org.springframework.http.HttpStatus.valueOf(status), "err",
+                            org.springframework.http.HttpHeaders.EMPTY, new byte[0],
+                            java.nio.charset.StandardCharsets.UTF_8));
+            var svc = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                    mock(OutboundUrlGuard.class));
+            assertThatThrownBy(() -> svc.generateWithUsage("prompt", 512))
+                    .isInstanceOf(AiProviderFailureException.class)
+                    .satisfies(ex -> {
+                        AiProviderFailureException failure = (AiProviderFailureException) ex;
+                        assertThat(failure.providerHttpStatus()).isEqualTo(status);
+                        assertThat(failure.usage()).isNull();
+                    });
+        }
+        // 5xx（OpenAI互換・Gemini）と200だが本文がJSONでない応答（両provider）。
+        AiConfig config = openAiConfig();
+        RestTemplate rest = mock(RestTemplate.class);
+        when(rest.postForEntity(anyString(), any(), eq(String.class))).thenThrow(
+                org.springframework.web.client.HttpServerErrorException.create(
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "err",
+                        org.springframework.http.HttpHeaders.EMPTY, new byte[0],
+                        java.nio.charset.StandardCharsets.UTF_8));
+        var openAi = new OpenAiCompatibleTextServiceImpl(config, rest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class));
+        assertThatThrownBy(() -> openAi.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> assertThat(((AiProviderFailureException) ex).providerHttpStatus())
+                        .isEqualTo(503));
+
+        RestTemplate nonJsonRest = mock(RestTemplate.class);
+        when(nonJsonRest.postForEntity(anyString(), any(), eq(String.class)))
+                .thenReturn(ResponseEntity.ok("not-json"));
+        var openAiNonJson = new OpenAiCompatibleTextServiceImpl(openAiConfig(), nonJsonRest,
+                new ObjectMapper(), mock(OutboundUrlGuard.class));
+        assertThatThrownBy(() -> openAiNonJson.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> {
+                    AiProviderFailureException failure = (AiProviderFailureException) ex;
+                    assertThat(failure.getMessageKey()).isEqualTo("error.ai.parseError");
+                    assertThat(failure.providerHttpStatus()).isEqualTo(200);
+                    assertThat(failure.usage()).isNull();
+                });
+
+        AiConfig geminiConfig = new AiConfig();
+        geminiConfig.setProvider("gemini");
+        geminiConfig.setApiKey("test-key");
+        geminiConfig.setModel("some-model");
+        RestTemplate geminiRest = mock(RestTemplate.class);
+        when(geminiRest.postForObject(anyString(), any(), eq(String.class))).thenThrow(
+                org.springframework.web.client.HttpServerErrorException.create(
+                        org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR, "err",
+                        org.springframework.http.HttpHeaders.EMPTY, new byte[0],
+                        java.nio.charset.StandardCharsets.UTF_8));
+        var gemini = new GeminiTextServiceImpl(geminiConfig, geminiRest, new ObjectMapper(),
+                mock(OutboundUrlGuard.class), null);
+        assertThatThrownBy(() -> gemini.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> assertThat(((AiProviderFailureException) ex).providerHttpStatus())
+                        .isEqualTo(500));
+
+        RestTemplate geminiNonJsonRest = mock(RestTemplate.class);
+        when(geminiNonJsonRest.postForObject(anyString(), any(), eq(String.class)))
+                .thenReturn("not-json");
+        var geminiNonJson = new GeminiTextServiceImpl(geminiConfig, geminiNonJsonRest,
+                new ObjectMapper(), mock(OutboundUrlGuard.class), null);
+        assertThatThrownBy(() -> geminiNonJson.generateWithUsage("prompt", 512))
+                .isInstanceOf(AiProviderFailureException.class)
+                .satisfies(ex -> {
+                    AiProviderFailureException failure = (AiProviderFailureException) ex;
+                    assertThat(failure.getMessageKey()).isEqualTo("error.ai.parseError");
+                    assertThat(failure.providerHttpStatus()).isEqualTo(200);
+                });
+    }
+
+    private static AiConfig openAiConfig() {
+        AiConfig config = new AiConfig();
+        config.setProvider("openai-compatible");
+        config.setApiKey("test-key");
+        config.setApiUrl("https://ai.example.com/v1/chat/completions");
+        config.setAllowedHost("ai.example.com");
+        config.setModel("some-model");
+        return config;
+    }
+
+    @Test
     void 非同期取込の操作利用者が利用者上限判定に使われる() {
         // #819レビュー指摘: 認証が無いthreadではExecutionActorContextの操作利用者で数える。
         org.springframework.security.core.context.SecurityContextHolder.clearContext();

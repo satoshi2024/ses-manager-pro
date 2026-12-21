@@ -51,6 +51,8 @@ class ProposalDraftServiceImplTest {
     @Mock
     private ProjectMapper projectMapper;
     @Mock
+    private com.ses.mapper.CustomerMapper customerMapper;
+    @Mock
     private com.ses.service.ai.ProposalRuleScoreCalculator ruleScoreCalculator;
     @Spy
     private com.ses.config.AiConfig aiConfig = new com.ses.config.AiConfig();

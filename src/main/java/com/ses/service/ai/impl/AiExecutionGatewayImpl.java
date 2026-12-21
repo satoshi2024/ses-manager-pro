@@ -906,14 +906,20 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         CopilotProviderUsage effectiveUsage = usage != null ? usage
                 : failure instanceof AiProviderFailureException providerFailure
                         ? providerFailure.usage() : null;
-        // #860 usageが読めている＝応答を受け取った証拠がある。解析失敗とprovider側の
-        // エラー応答を reason で分け、MAY_HAVE_BEEN_SENT は応答の有無が分からない
-        // 通信失敗・タイムアウト等（usage無し）だけに使う。
-        boolean responseReceived = effectiveUsage != null;
+        // #860/#878 応答を受け取った証拠は「usageが読めた」「HTTP状態コードを受け取った」
+        // 「応答本文の解析失敗」のいずれか。HTTPエラー応答（401/429/5xx等）や本文が
+        // JSONでない応答もRESPONSE_RECEIVEDとし、reasonで原因を分ける。
+        // MAY_HAVE_BEEN_SENTは応答の有無が分からない通信失敗・タイムアウト等だけに使う。
+        Integer providerHttpStatus = failure instanceof AiProviderFailureException providerFailure
+                ? providerFailure.providerHttpStatus() : null;
+        boolean parseFailure = isParseFailure(failure);
+        boolean responseReceived = effectiveUsage != null || providerHttpStatus != null || parseFailure;
         String outcome = responseReceived
                 ? DispatchOutcome.State.RESPONSE_RECEIVED.name()
                 : DispatchOutcome.State.MAY_HAVE_BEEN_SENT.name();
-        String reason = responseReceived && isParseFailure(failure) ? "PARSE_FAILED" : "PROVIDER_ERROR";
+        String reason = parseFailure ? "PARSE_FAILED"
+                : providerHttpStatus != null ? httpErrorReason(providerHttpStatus)
+                : "PROVIDER_ERROR";
         try {
             externalSendAuditor.recordResult(ordinaryAudit(ticket,
                     outcome, reason, effectiveUsage, status, false,
@@ -924,6 +930,21 @@ public class AiExecutionGatewayImpl implements AiExecutionGateway {
         } finally {
             ticket.releaseReservation();
         }
+    }
+
+    /**
+     * providerのHTTPエラー応答の監査reason（#878）。認証・上限・モデル不可など
+     * 運用者が直す場所が分かる4xxは状態コードそのもの、それ以外は区分で分ける。
+     * 2xxでここへ来るのは解析失敗以外（想定外応答）のためPROVIDER_ERRORへ倒す。
+     */
+    private static String httpErrorReason(int providerHttpStatus) {
+        return switch (providerHttpStatus) {
+            case 401, 403, 404, 429 -> "HTTP_" + providerHttpStatus;
+            default -> providerHttpStatus >= 500 && providerHttpStatus <= 599 ? "HTTP_5XX"
+                    : providerHttpStatus >= 400 && providerHttpStatus <= 499 ? "HTTP_4XX"
+                    : providerHttpStatus >= 300 && providerHttpStatus <= 399 ? "HTTP_3XX"
+                    : "PROVIDER_ERROR";
+        };
     }
 
     /** 応答受領後の解析失敗か（provider側の本文解析・gatewayの用途schema検査 #875）。 */
