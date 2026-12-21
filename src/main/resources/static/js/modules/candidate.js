@@ -127,7 +127,7 @@ function renderCandidates(records) {
 
         const tr = `
             <tr>
-                <td class="ps-4">
+                <td class="ps-4 candidate-name-cell">
                     <a href="/candidate/detail?id=${c.id}" class="text-light text-decoration-none fw-bold">${SES.escapeHtml(c.name || '-')}</a>
                 </td>
                 <td><span class="status-badge ${stageBadgeClass(c.currentStage)}">${SES.escapeHtml(stageLabel(c.currentStage))}</span></td>

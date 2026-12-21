@@ -43,8 +43,9 @@
 </head>
 <body>
     
-    <!-- Toast Notification Container -->
-    <div id="toast-container" class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1060; pointer-events: none;"></div>
+    <!-- Toast Notification Container（#903: ヘッダーの操作を隠さないよう、top は common.css で
+         ヘッダー高さ＋8px に置く。z-index 1060 はモーダル 1055 より上なので、モーダル表示中でも見える） -->
+    <div id="toast-container" class="toast-container position-fixed end-0 px-3 pb-3" style="z-index: 1060; pointer-events: none;"></div>
 
     <!-- 本番の管理者の人数の不足（管理者の画面だけ。ENT-AUTH-F1） -->
     <div th:if="${administratorReadiness != null}" id="administrator-readiness" class="alert alert-warning rounded-0 mb-0 small no-print" role="alert">
@@ -60,7 +61,7 @@
                 <span class="fw-bold small" id="pwa-queue-title">同期キュー</span>
             </div>
             <div class="d-flex align-items-center gap-1">
-                <a id="pwa-restore-link" href="/offline.html" class="btn btn-sm btn-outline-warning py-0 px-2" hidden>下書きを復元</a>
+                <a id="pwa-restore-link" href="/offline.html" class="btn btn-sm btn-outline-warning py-0 px-2" hidden th:text="#{pwa.restore.link}">下書きを復元</a>
                 <button type="button" id="pwa-sync-now" class="btn btn-sm btn-outline-primary py-0 px-2">同期</button>
                 <button type="button" id="pwa-panel-toggle" class="btn btn-sm btn-outline-secondary py-0 px-2" aria-expanded="true" aria-controls="pwa-panel-body" title="表示切替">
                     <span class="bi bi-chevron-down" id="pwa-panel-toggle-icon" aria-hidden="true"></span>

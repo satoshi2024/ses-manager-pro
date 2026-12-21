@@ -32,7 +32,7 @@
     <div class="card bg-card border-dark shadow-sm mb-4">
         <div class="card-body p-3">
             <form class="row g-3 align-items-end" id="searchForm">
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{common.status}">ステータス</label>
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="status">
                         <option value="" th:text="#{contract.status.all}">すべて</option>
@@ -42,23 +42,23 @@
                         <option value="解約" th:text="#{contract.status.cancelled}">解約</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.customer}">顧客</label>
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="customerId" id="search-customerId">
                         <option value="" th:text="#{contract.customer.filter}">顧客で絞り込み</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.salesUser}">担当営業</label>
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="salesUserId" id="search-salesUserId">
                         <option value="" th:text="#{contract.salesRep.filter}">営業で絞り込み</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.contractNo}">契約No</label>
                     <input type="text" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="contractNo" th:placeholder="#{contract.no.search}" placeholder="契約Noで検索">
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-6 col-xl-3">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.endDate}">終了日</label>
                     <div class="d-flex align-items-center mobile-date-range">
                         <input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="endDateFrom">
@@ -66,7 +66,7 @@
                         <input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="endDateTo">
                     </div>
                 </div>
-                <div class="col-md-1">
+                <div class="col-md-2 col-xl-1">
                     <button type="submit" class="btn btn-sm btn-outline-primary w-100 text-nowrap">
                         <i class="bi bi-search"></i>
                     </button>

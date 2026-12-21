@@ -18,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code .visually-hidden}（Bootstrap が {@code position: absolute} にする）が、
  * {@code .table-responsive} 内に包含ブロックを持たず、スクロールコンテナの
  * overflow 切り取りを受けないままページの横スクロール幅を広げていたこと。
- * 共通CSSがモバイル幅で {@code .table-responsive} 自体を包含ブロックにし、
+ * 共通CSSが全幅で {@code .table-responsive} 自体を包含ブロックにし（#913 で
+ * スマホ幅限定から拡大。D3 1024px・T1 820px でも同じはみ出しが起きていた）、
  * 絶対配置の子孫がコンテナ内に収まることを検証する。
  */
 class Issue835TableResponsiveContainingBlockTest {
@@ -33,16 +34,15 @@ class Issue835TableResponsiveContainingBlockTest {
     void スクロールコンテナが絶対配置要素の包含ブロックになる() throws IOException {
         String css = read("static/css/common.css");
 
-        // .table-responsive の position: relative は、表の最小幅ティアと同じ
-        // max-width: 768px の中だけに置く（PC幅の表示を変えない）
-        int mediaStart = css.indexOf("@media (max-width: 768px)");
-        int mediaEnd = css.indexOf("@media (max-width: 576px)");
+        // .table-responsive の position: relative はメディアクエリの外（全幅共通）に置く。
+        // max-width: 768px の中だけだと D3（1024px）・T1（820px）で効かず、
+        // ページ全体が横に広がる（#913）。
+        int mediaStart = css.indexOf("@media (max-width: 991.98px)");
         assertThat(mediaStart).isGreaterThanOrEqualTo(0);
-        assertThat(mediaEnd).isGreaterThan(mediaStart);
-        String mobileCss = css.substring(mediaStart, mediaEnd);
+        String globalCss = css.substring(0, mediaStart);
 
-        Matcher container = Pattern.compile("(?s)\\.table-responsive \\{(.*?)\\}").matcher(mobileCss);
-        assertThat(container.find()).as("モバイル用 .table-responsive ルール").isTrue();
+        Matcher container = Pattern.compile("(?sm)^\\.table-responsive \\{(.*?)\\}").matcher(globalCss);
+        assertThat(container.find()).as("全幅共通 .table-responsive ルール").isTrue();
         assertThat(container.group(1)).contains("position: relative;");
         // オフセットを付けるとコンテナ自体がずれるため、付けないこと
         assertThat(container.group(1)).doesNotContain("top:").doesNotContain("left:");

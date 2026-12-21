@@ -99,7 +99,7 @@ function renderAuditLogs(records) {
                 <td class="ps-4 py-2 text-muted small text-nowrap font-monospace">${SES.escapeHtml(formatAuditDateTime(log.createdAt))}</td>
                 <td class="py-2 text-nowrap">${SES.escapeHtml(log.username || '-')}</td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-secondary">${SES.escapeHtml(log.method)}</span></td>
-                <td class="py-2 font-monospace small">${SES.escapeHtml(log.uri)}</td>
+                <td class="py-2 font-monospace small audit-uri-cell">${SES.escapeHtml(log.uri)}</td>
                 <td class="py-2 ${statusClass} fw-bold text-nowrap">${log.status}</td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-secondary">${SES.escapeHtml(actorType)}</span></td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-info">${SES.escapeHtml(confirmationSource)}</span></td>

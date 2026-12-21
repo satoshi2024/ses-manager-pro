@@ -1132,6 +1132,14 @@ a:hover {
 }
 
 /* Tables */
+/* 表内の絶対配置要素（.visually-hidden 等）の包含ブロックをスクロールコンテナにする。
+   position 指定が無いと、枠より広い表の右端付近にある要素が overflow の切り取りを
+   受けず、ページ全体を横にはみ出させる（#835 スマホ幅・#913 D3/T1幅）。
+   以前は max-width: 768px の中だけにあったため 820〜1024px で効かなかった。
+   オフセットは付けないためコンテナ自体の位置・表示は変わらない。全幅共通。 */
+.table-responsive {
+    position: relative;
+}
 .table-theme {
     --bs-table-bg: var(--bg-card);
     --bs-table-color: var(--text-primary);
@@ -1346,6 +1354,157 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     border-color: var(--border-color);
 }
 
+/* ページ見出し行（タイトル＋右側の操作ボタン群）の折り返し（#902・#910）。
+   従来この行の折り返し規則は max-width: 768px の中だけにあり、1024〜1366px 帯では
+   長い氏名・会社名が見出しの幅を取り、右側ボタンの文字が2〜3行に潰れていた。
+   また資産台帳（mb-3）・ポータル管理の案内行（mb-2）はスマホ幅でも対象外で、
+   ボタン文字が字ごとに縦並びになっていた。
+   全幅で「ボタンは1行のまま縮まない／見出し側が縮んで折り返す／それでも足りなければ
+   ボタン群が見出しの下へ回り込む」順に譲らせる。見出し側に flex-basis の下限を
+   持たせることで、狭い幅では見出しが細い縦列になる前に行ごと折り返す。
+   ボタン群は margin-left: auto で、回り込んだ後も右端に揃う。
+   mb-2 の行はラベルと値の対にも使われるため、flex-basis の下限は付けず
+   縮小と折り返しだけを許す。長いラベルを意図的に折り返すボタン
+   （text-break / text-wrap 付き）は対象外にする。 */
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) {
+    flex-wrap: wrap;
+    column-gap: 0.75rem;
+    row-gap: 0.5rem;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) > :first-child {
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+.content-area .d-flex.justify-content-between.align-items-center.mb-2 > :first-child {
+    min-width: 0;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) h1,
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) h2,
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) h3,
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) h4,
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) p {
+    overflow-wrap: anywhere;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) > :last-child:not(:first-child) {
+    margin-left: auto;
+    min-width: 0;
+    max-width: 100%;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) > div:last-child:not(:first-child) {
+    text-align: right;
+}
+/* 要員一覧の操作群は専用規則（576px以下でドロップダウン化）が折り返しを制御するため除く */
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) > .d-flex:last-child:not(:first-child):not(.engineer-list-actions) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) .btn:not(.text-break):not(.text-wrap) {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* 日付範囲（開始日〜終了日）の2入力（#905）。
+   date 入力は min-width: auto のままだと固有の最小幅より縮まず、狭い列では
+   列の外へはみ出して隣の検索ボタンに重なっていた。列の中で等分に縮めるようにし、
+   列幅そのものは画面側のブレークポイント配分（契約一覧は xl 未満で2段組み）で確保する。
+   576px以下は従来どおり縦積み（下のモバイル用ブロック）。 */
+.mobile-date-range {
+    flex-wrap: wrap;
+    min-width: 0;
+}
+.mobile-date-range > input[type="date"] {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.mobile-date-range > span {
+    flex-shrink: 0;
+}
+
+/* 絞り込み欄などの「col-md-2 にボタンだけ」の列（#906）。
+   列幅が画面幅の2/12固定のため、サイドバーを引いた実効幅が狭い1024px帯では
+   「絞り込み」「リセット」の文字が2〜4行に潰れていた。md以上では列幅を
+   ボタンの中身に合わせ（col-md-auto 相当）、ボタン文字は1行に保つ。
+   英語など長いラベルでも列が広がるだけで、他の列は次の行へ回る。
+   BP会社の「リセット＋検索」のように1列に2ボタンある場合も、w-100 を外して
+   自然幅にすることで列が2ボタン分に広がる。md未満は従来どおり全幅／半幅。 */
+.content-area .row > .col-md-2 > .btn:not(.text-break):not(.text-wrap) {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+@media (min-width: 768px) {
+    .content-area .row > .col-md-2:has(> .btn) {
+        flex: 0 0 auto;
+        width: auto;
+    }
+    .content-area .row > .col-md-2 > .btn.w-100 {
+        width: auto !important;
+    }
+}
+
+/* 表の操作列・カード見出しのボタン（#907）。
+   従来 .table-responsive 内ボタンの nowrap は max-width: 768px の中だけにあり、
+   820〜1366px 帯では操作列が圧縮されて「照合ワークスペース」「削除」等が
+   2〜4行に潰れていた。全幅でボタンは1行に保ち、収まらない表は
+   .table-responsive の枠内で横スクロールさせる（ページ全体は広げない）。
+   最終列が操作列（直下にボタン）の場合は width: 1% で中身の幅まで縮め、
+   余った幅を他の列へ回す。長いラベルを折り返すボタンは対象外。 */
+.table-responsive .btn:not(.text-break):not(.text-wrap) {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.table-responsive td:last-child:has(> .btn) {
+    width: 1%;
+    white-space: nowrap;
+}
+.content-area .card-header.d-flex.justify-content-between {
+    flex-wrap: wrap;
+    column-gap: 0.75rem;
+    row-gap: 0.5rem;
+}
+.content-area .card-header h5,
+.content-area .card-header h6 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.content-area .card-header .btn:not(.text-break):not(.text-wrap) {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* 表の見出しの細切れ防止（#909）。
+   従来 th の nowrap は max-width: 768px の中だけにあり、820〜1024px 帯では
+   長い氏名・URI・アカウント識別子の列が広がる分だけ他の列が圧縮され、
+   「担当営業」「定着リスク」等の見出しが3〜4行の縦並びになっていた。
+   全幅で見出しは1行に保ち（収まらない表は枠内で横スクロール）、
+   長くなりがちなセル側に最大幅を付けて折り返させる。 */
+.table-responsive thead th {
+    white-space: nowrap;
+}
+.table-responsive .badge:not(.text-wrap) {
+    white-space: nowrap;
+}
+.table-responsive td.engineer-name-cell {
+    max-width: 16rem;
+}
+.table-responsive td.candidate-name-cell {
+    max-width: 14rem;
+}
+.table-responsive td.audit-uri-cell {
+    max-width: 20rem;
+}
+.table-responsive td.account-identifier-cell {
+    max-width: 12rem;
+}
+.table-responsive td.engineer-name-cell,
+.table-responsive td.candidate-name-cell,
+.table-responsive td.audit-uri-cell,
+.table-responsive td.account-identifier-cell {
+    overflow-wrap: anywhere;
+}
+.engineer-name-cell .d-flex > div {
+    min-width: 0;
+}
+
 /* Status Badges
    バッジは短いラベル専用。nowrap が無いと日本語ラベルが1文字ずつ改行され、
    細長いピルに潰れる（#802・#803・#804・#811）。長い警告文を入れる箇所は
@@ -1504,7 +1663,14 @@ input[type="month"]::-webkit-datetime-edit-year-field {
  * Toast（RB-POSTLAUNCH D-1）: SES.toast は bg-{type} bg-opacity-10（背景の不透明度10%）で描くため、右上の header
  * （「新規作成」ボタン・アイコン）が透けて文言と重なり読めなかった。重なり順（toast-container 1060 > header 1020）は
  * 正しく、原因は背景の透過。面の色で不透明にし、種別の色は同じ10%を面の上に重ねて見た目を保つ。
+ * #903: ただし画面最上部（top-0）に出すと表示中の約3秒間ヘッダーの検索・新規作成・通知・アバター
+ * （スマホではハンバーガーも）を覆って押せなくなるため、位置はヘッダーの下（高さ＋8px）へ移した。
+ * z-index 1060 はモーダル（1055）より上のままなので、モーダル表示中でもトーストは見える。
+ * pointer-events はコンテナ側 none・トースト本体 auto（common.js）のまま。
  */
+#toast-container {
+    top: calc(var(--header-height) + 8px);
+}
 #toast-container .toast {
     background-color: var(--bg-card) !important;
     color: var(--text-primary);
@@ -1773,12 +1939,8 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 
     /* Data tables: compact type + comfortable tap targets, still horizontally scrollable */
     .table-responsive {
-        /* 表内の絶対配置要素（.visually-hidden 等）の包含ブロックをこの
-           スクロールコンテナにする。position 指定が無いと、最小幅ティアで
-           広げた表の右端付近にある要素が overflow の切り取りを受けず、
-           ページ全体を横にはみ出させる（#835）。オフセットは付けないため
-           コンテナ自体の位置・PC幅の表示は変わらない。 */
-        position: relative;
+        /* 包含ブロック化（position: relative）は全幅共通ルールへ移した（#913）。
+           ここではスマホ幅の慣性スクロールだけを指定する。 */
         -webkit-overflow-scrolling: touch;
     }
     .table-responsive table {
@@ -1971,6 +2133,10 @@ input[type="month"]::-webkit-datetime-edit-year-field {
         align-items: stretch !important;
         gap: 0.35rem;
     }
+    .mobile-date-range > input[type="date"] {
+        flex: none;
+        width: 100%;
+    }
     .mobile-date-range > span {
         align-self: center;
     }
@@ -2130,6 +2296,107 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 }
 .sidebar .sidebar-section-toggle[aria-expanded="false"] .sidebar-section-chevron {
     transform: rotate(-90deg);
+}
+
+/* ハンバーガー・左ナビの閉じるボタン（#911）: アイコンの見た目は変えず、
+   押せる所だけ 44×44px に広げる（従来 23×35 / 18×26 で右上の
+   header-icon-btn 36px より細かった）。ヘッダー高さ 64px の内側に収まる。
+   d-lg-none が 992px 以上で display:none !important を付けるため、
+   ここで inline-flex にしても PC 幅では出ない。 */
+#sidebar-toggle-btn,
+#sidebar-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+}
+/* 閉じるボタンを 44px に広げた分、見出し行の右余白を詰めて
+   ブランド名が折り返さないようにし、× アイコンの中心位置も従来どおりに保つ
+   （px-4 の 24px + 旧ボタン半分 9px ≒ 右余白 12px + 44px の半分 22px）。 */
+.sidebar .sidebar-brand {
+    padding-right: 0.75rem !important;
+}
+.sidebar .sidebar-brand .brand-text {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* アイコンだけの小さいボタン（#912）: 見た目のアイコンは変えず、
+   押せる所だけ 32×32px 以上にする。提案かんばんのカード下アイコン
+   （16×23、PC幅でも同じ）・要員詳細の py-0 ボタン（32×23 / 16×23）・
+   契約詳細のコンプライアンス操作（30×21）に付ける。 */
+.tap-target-32 {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    min-height: 32px;
+}
+
+/* 押せる所が小さい操作の共通補正（#912）。スマホ幅だけに効かせ、
+   PC幅の表の密度は変えない（既存のモバイル規約と同じ 768px）。
+   - .btn-sm は高さ 32px 以上（py-0 / p-0 のものは幅も 32px 以上で中央寄せ）
+   - チェック／ラジオは 24×24px にし、ラベルの上下余白と合わせて
+     押せる高さを 32px 以上にする（入力自体を 32px にすると見た目が崩れる）
+   - スイッチは 44×24px にし、ラベルと合わせて高さ 32px 以上にする
+   - 表の中の素のチェック（請求書の一括選択など form-check-input でないもの）も 24px */
+@media (max-width: 768px) {
+    .content-area .btn-sm,
+    .modal .btn-sm,
+    .content-area .btn-group-sm > .btn {
+        min-height: 32px;
+    }
+    .content-area .btn-sm.py-0,
+    .content-area .btn-sm.p-0,
+    .modal .btn-sm.py-0,
+    .modal .btn-sm.p-0 {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 32px;
+    }
+    .content-area .form-check,
+    .modal .form-check {
+        min-height: 32px;
+        padding-left: 2.25rem;
+    }
+    .content-area .form-check .form-check-input,
+    .modal .form-check .form-check-input {
+        margin-left: -2.25rem;
+        margin-top: 0.25rem;
+    }
+    .content-area .form-check-input,
+    .modal .form-check-input,
+    .content-area .table input[type="checkbox"]:not(.form-check-input),
+    .content-area .table input[type="radio"]:not(.form-check-input) {
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+    .content-area .table input[type="checkbox"]:not(.form-check-input),
+    .content-area .table input[type="radio"]:not(.form-check-input) {
+        margin: 0;
+        vertical-align: middle;
+        cursor: pointer;
+    }
+    .content-area .form-check-label,
+    .modal .form-check-label {
+        padding-top: 0.25rem;
+        padding-bottom: 0.25rem;
+    }
+    .content-area .form-switch,
+    .modal .form-switch {
+        padding-left: 3.5rem;
+    }
+    .content-area .form-switch .form-check-input,
+    .modal .form-switch .form-check-input {
+        width: 2.75rem;
+        margin-left: -3.5rem;
+    }
 }
 
 /* ヘッダー右上: アイコン間 8px、検索と新規作成の間だけ 16px */

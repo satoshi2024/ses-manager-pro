@@ -161,16 +161,34 @@ function renderEngineerDetail(eng) {
 // ==========================================
 // Photo / Avatar
 // ==========================================
+// #914: 詳細アバター（100pxの丸）内のイニシャルは折り返さず、文字数で縮小して
+// 1行に収める（例: 「U.長.Y.花」は40px固定だと3行に割れて上下が切れた）。
+// 一覧の小さいアバター（engineer.js）は対象外。
+function avatarInitialFontSize(label) {
+    const length = Array.from(label || '').length;
+    if (length <= 3) return '2.5rem';
+    if (length === 4) return '1.875rem';
+    if (length === 5) return '1.625rem';
+    if (length === 6) return '1.375rem';
+    if (length === 7) return '1.25rem';
+    if (length === 8) return '1.125rem';
+    if (length === 9) return '1rem';
+    return '0.875rem';
+}
+
 function renderAvatar(eng) {
     const $avatar = $('#det-avatar');
     if (eng.photoUrl) {
+        $avatar.css('font-size', '').removeAttr('title');
         $avatar.html(`<img src="/api/files/${SES.escapeHtml(eng.photoUrl)}" alt="${SES.i18n.t('engineer.photo')}" style="width:100%;height:100%;object-fit:cover;">`);
     } else {
         // 写真が無い場合はイニシャル or 氏名先頭文字
         const label = (eng.initialName && eng.initialName.trim())
             ? eng.initialName
             : (eng.fullName ? eng.fullName.charAt(0) : '?');
-        $avatar.text(label);
+        $avatar.css({ 'white-space': 'nowrap', 'font-size': avatarInitialFontSize(label) })
+            .attr('title', label)
+            .text(label);
     }
 }
 
@@ -643,7 +661,7 @@ function renderSalesReps(reps) {
         if (isActive) {
             actionHtml = `
                 <div class="dropdown">
-                    <button class="btn btn-sm btn-link text-muted p-0" type="button" data-bs-toggle="dropdown">
+                    <button class="btn btn-sm btn-link text-muted p-0 tap-target-32" type="button" data-bs-toggle="dropdown">
                         <i class="bi bi-three-dots-vertical"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark shadow">

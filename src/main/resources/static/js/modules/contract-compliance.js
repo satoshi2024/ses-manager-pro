@@ -281,16 +281,16 @@ const ContractCompliance = (function () {
                 const canResolve = f.status !== 'RESOLVED';
                 const canException = f.status === 'OPEN' || f.status === 'ACKNOWLEDGED' || f.status === 'IN_PROGRESS';
                 if (canAck) {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-warning py-0 px-2 me-1" title="' + SES.escapeHtml(SES.i18n.t('cpp.finding.ack', '確認済にする')) + '" onclick="ContractCompliance.ackFinding(' + f.id + ')"><i class="bi bi-check2-square"></i></button>';
+                    actions += '<button type="button" class="btn btn-sm btn-outline-warning py-0 px-2 me-1 tap-target-32" title="' + SES.escapeHtml(SES.i18n.t('cpp.finding.ack', '確認済にする')) + '" onclick="ContractCompliance.ackFinding(' + f.id + ')"><i class="bi bi-check2-square"></i></button>';
                 }
                 if (canStart) {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1" title="' + SES.escapeHtml(SES.i18n.t('cpp.finding.start', '対応開始')) + '" onclick="ContractCompliance.startFinding(' + f.id + ')"><i class="bi bi-play-circle"></i></button>';
+                    actions += '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1 tap-target-32" title="' + SES.escapeHtml(SES.i18n.t('cpp.finding.start', '対応開始')) + '" onclick="ContractCompliance.startFinding(' + f.id + ')"><i class="bi bi-play-circle"></i></button>';
                 }
                 if (canResolve) {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2 me-1" title="' + SES.i18n.t('cpp.finding.resolve', '解消') + '" onclick="ContractCompliance.resolveFinding(' + f.id + ')"><i class="bi bi-check-circle"></i></button>';
+                    actions += '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2 me-1 tap-target-32" title="' + SES.i18n.t('cpp.finding.resolve', '解消') + '" onclick="ContractCompliance.resolveFinding(' + f.id + ')"><i class="bi bi-check-circle"></i></button>';
                 }
                 if (canException) {
-                    actions += '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2" title="' + SES.i18n.t('cpp.finding.exception', '例外承認') + '" onclick="ContractCompliance.exceptionFinding(' + f.id + ')"><i class="bi bi-shield-check"></i></button>';
+                    actions += '<button type="button" class="btn btn-sm btn-outline-info py-0 px-2 tap-target-32" title="' + SES.i18n.t('cpp.finding.exception', '例外承認') + '" onclick="ContractCompliance.exceptionFinding(' + f.id + ')"><i class="bi bi-shield-check"></i></button>';
                 }
             }
             // 期限列: 対応期限に加え、例外承認中は有効期限も表示する（#844）。

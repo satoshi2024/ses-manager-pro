@@ -478,7 +478,7 @@ function renderEngineers(records) {
 
         const tr = `
             <tr>
-                <td class="ps-4">
+                <td class="ps-4 engineer-name-cell">
                     <div class="d-flex align-items-center py-1">
                         <div class="avatar bg-primary text-white rounded-circle me-3 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 36px; height: 36px;">${initial}</div>
                         <div>
