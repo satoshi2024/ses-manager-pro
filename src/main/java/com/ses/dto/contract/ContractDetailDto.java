@@ -26,6 +26,7 @@ public class ContractDetailDto {
     private String paymentMethod;
     private BigDecimal settlementHoursMin;
     private BigDecimal settlementHoursMax;
+    private Integer settlementUnitMinutes;
     private Boolean acceptanceRequired;
     private String acceptanceExemptionReason;
     private BigDecimal sellingPrice;

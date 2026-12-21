@@ -61,7 +61,7 @@ class ContractPaginationTest {
     @MockitoBean private MfaService mfaService;
     @MockitoBean private PersistentSessionService persistentSessionService;
     @MockitoBean private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
-    @MockitoBean private com.ses.service.BpOrderService bpOrderService;
+    @MockitoBean private com.ses.mapper.BpOrderMapper bpOrderMapper;
 
     private long datasetTotal;
 

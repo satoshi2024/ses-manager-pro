@@ -30,7 +30,10 @@ public interface InvoiceService extends IService<Invoice> {
     Invoice updateSubject(Long invoiceId, com.ses.dto.invoice.InvoiceSubjectUpdateRequest request);
     /**
      * 送付済以降の請求書に対する返還請求書を別番号で発行する（明細は符号反転）。
-     * 原請求書は変更しない。返還請求書自体・未送付の原請求書には発行できない。
+     * 原請求書は金額を変えずに返還済へ閉じ、実績は未請求へ戻るため訂正後に再請求できる。
+     * 同じ原請求書への返還は1枚だけ。返還請求書自体・未送付の原請求書には発行できない。
+     * 未送付の返還請求書を取り消すと原請求書は返還前の状態へ戻るが、
+     * 再請求済みの実績がある場合は取消できない（二重請求防止）。
      */
     Invoice createReturnInvoice(Long invoiceId, com.ses.dto.invoice.InvoiceReturnRequest request);
     /** 送付プレビューの警告（i18nキー）。登録番号未設定など。送付は止めない。 */

@@ -231,6 +231,15 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 || !Objects.equals(rowLegalEntities.get(0), legalEntityId)) {
             throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
         }
+        // 対象実績行をロックして同時生成を直列化し、ロック後に請求権を再確認する（#824）。
+        // 未請求抽出は実績行をロックしないため、二度押し・2人同時では両方が同じ実績を
+        // 読んでしまう。2本目は実績ロックで待ち、1本目の請求権を見て409になる。
+        // 最後の防壁は明細の active_work_record_id 一意制約（挿入時のDuplicateKey→409）。
+        baseMapper.lockWorkRecordsByIds(workRecordIds);
+        List<Long> alreadyClaimed = baseMapper.selectActiveClaimWorkRecordIdsForUpdate(workRecordIds);
+        if (alreadyClaimed != null && !alreadyClaimed.isEmpty()) {
+            throw BusinessException.of(409, "error.invoice.alreadyGenerated");
+        }
         long lockedAccepted = baseMapper.lockAcceptedAcceptancesByWorkRecordIds(workRecordIds).size();
         long requiredAcceptance = baseMapper.countAcceptanceRequiredWorkRecords(workRecordIds);
         if (lockedAccepted != requiredAcceptance) {
@@ -398,9 +407,12 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     }
 
     /**
-     * 支払期限。顧客の支払サイト（締め日・支払月オフセット・支払日、月末=99）が
+     * 支払期限。顧客の支払サイト（支払月オフセット・支払日、月末=99）が
      * 設定されていればそちらを優先し、無ければ従来の billing.payment-due-rule を使う。
-     * 締め日より後の対象月は翌締め扱いになるが、請求は月単位のため対象月末を締めとして数える。
+     * 締め日（payment_closing_day）は月単位請求の期限計算には使わない仕様
+     * （画面にも入力欄を出さない。列は互換のため残し、既存値は編集で消さない）。
+     * 支払月と支払日は対で設定する検証を保存時に行うため、片方だけの値で
+     * 全体ルールへ黙って戻ることはない。
      */
     static LocalDate calcDueDate(Customer customer, String billingMonth, String rule) {
         if (customer != null && customer.getPaymentDay() != null
@@ -421,23 +433,29 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         BigDecimal billingAmount = dto.getBillingAmount() != null ? dto.getBillingAmount() : BigDecimal.ZERO;
         String engineer = dto.getEngineerInitialName() != null && !dto.getEngineerInitialName().isBlank()
                 ? dto.getEngineerInitialName().trim() : "-";
+        // 内訳（基本+超過/控除）に分けるのは、精算幅と適用単価の両方がある場合だけ。
+        // 適用単価が無い旧実績は内訳を推測せず基本行1行（=billingAmount）にする
+        // （金額0の超過/控除行を印字しないため。合計は常時billingAmountに一致する）。
         boolean hasRange = dto.getSettlementHoursMin() != null && dto.getSettlementHoursMax() != null
                 && dto.getSettlementHoursMin().signum() > 0 && dto.getSettlementHoursMax().signum() > 0
-                && dto.getActualHours() != null;
+                && dto.getActualHours() != null && dto.getSellingPrice() != null;
         // 基本行は実績保存時に固定した適用単価（sellingPriceはapplied優先で解決済み）。
         // 適用単価が無い旧実績で現在の単価とbillingAmountが食い違う場合は、明細合計を
         // billingAmountへ一致させるため基本行1行（=billingAmount）へ倒す（下の残差判定）。
-        BigDecimal baseAmount = hasRange && dto.getSellingPrice() != null
-                ? dto.getSellingPrice() : billingAmount;
+        BigDecimal baseAmount = hasRange ? dto.getSellingPrice() : billingAmount;
         BigDecimal residual = billingAmount.subtract(baseAmount);
+        // #828: 超過・控除の導出と明細表示は精算単位で丸めた後の時間を使う
+        // （実績保存時の精算計算・作業報告書と一致させる。丸めで幅内に入れば行を作らない）。
+        BigDecimal settledHours = com.ses.service.billing.SettlementCalculator
+                .roundToUnit(dto.getActualHours(), dto.getSettlementUnitMinutes());
         BigDecimal overHours = hasRange && dto.getOverHours() != null && dto.getOverHours().signum() > 0
                 ? dto.getOverHours()
-                : hasRange && dto.getActualHours().compareTo(dto.getSettlementHoursMax()) > 0
-                        ? dto.getActualHours().subtract(dto.getSettlementHoursMax()) : null;
+                : hasRange && settledHours.compareTo(dto.getSettlementHoursMax()) > 0
+                        ? settledHours.subtract(dto.getSettlementHoursMax()) : null;
         BigDecimal underHours = hasRange && dto.getUnderHours() != null && dto.getUnderHours().signum() > 0
                 ? dto.getUnderHours()
-                : hasRange && dto.getActualHours().compareTo(dto.getSettlementHoursMin()) < 0
-                        ? dto.getSettlementHoursMin().subtract(dto.getActualHours()) : null;
+                : hasRange && settledHours.compareTo(dto.getSettlementHoursMin()) < 0
+                        ? dto.getSettlementHoursMin().subtract(settledHours) : null;
         boolean residualFits = (overHours != null && residual.signum() >= 0)
                 || (underHours != null && residual.signum() <= 0)
                 || (overHours == null && underHours == null && residual.signum() == 0);
@@ -462,9 +480,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         List<InvoiceItem> result = new java.util.ArrayList<>();
         InvoiceItem base = new InvoiceItem();
         base.setWorkRecordId(dto.getWorkRecordId());
+        // 二重請求防止の請求権は基本行だけが持つ（超過/控除行はNULL。#824）。
+        base.setActiveWorkRecordId(dto.getWorkRecordId());
         base.setLineType("BASE");
         base.setItemName("SES業務委託料（基本） " + engineer + " 様");
-        base.setDetailText(workDetailText(dto, periodFrom, periodTo, hasRange));
+        base.setDetailText(workDetailText(dto, periodFrom, periodTo, hasRange, settledHours));
         base.setQuantity(BigDecimal.ONE);
         base.setUnit("式");
         base.setUnitPrice(baseAmount);
@@ -472,7 +492,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         base.setEngineerDisplayName(engineer);
         base.setWorkPeriodFrom(periodFrom);
         base.setWorkPeriodTo(periodTo);
-        base.setActualHours(dto.getActualHours());
+        base.setActualHours(settledHours);
         base.setSettlementMin(dto.getSettlementHoursMin());
         base.setSettlementMax(dto.getSettlementHoursMax());
         base.setAmount(baseAmount);
@@ -487,17 +507,17 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             BigDecimal unitPrice = dto.getOverUnitPrice() != null ? dto.getOverUnitPrice()
                     : baseAmount.divide(dto.getSettlementHoursMax(), 2, RoundingMode.HALF_UP);
             result.add(settlementItem(dto, engineer, "OVER", "超過精算 " + engineer + " 様",
-                    "実績 " + formatHours(dto.getActualHours()) + " − 上限 "
+                    "実績 " + formatHours(settledHours) + " − 上限 "
                             + formatHours(dto.getSettlementHoursMax()),
-                    overHours, unitPrice, residual, periodFrom, periodTo));
+                    overHours, unitPrice, residual, periodFrom, periodTo, settledHours));
         } else if (underHours != null) {
             BigDecimal unitPrice = dto.getUnderUnitPrice() != null ? dto.getUnderUnitPrice()
                     : baseAmount.divide(dto.getSettlementHoursMin(), 2, RoundingMode.HALF_UP);
             // 控除行の単価はマイナス、金額は残差（負）。
             result.add(settlementItem(dto, engineer, "UNDER", "控除精算 " + engineer + " 様",
                     "下限 " + formatHours(dto.getSettlementHoursMin()) + " − 実績 "
-                            + formatHours(dto.getActualHours()),
-                    underHours, unitPrice.negate(), residual, periodFrom, periodTo));
+                            + formatHours(settledHours),
+                    underHours, unitPrice.negate(), residual, periodFrom, periodTo, settledHours));
         }
         return result;
     }
@@ -505,7 +525,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     private static InvoiceItem settlementItem(UnbilledWorkRecordDto dto, String engineer, String lineType,
                                               String itemName, String detailText, BigDecimal hours,
                                               BigDecimal unitPrice, BigDecimal amount,
-                                              LocalDate periodFrom, LocalDate periodTo) {
+                                              LocalDate periodFrom, LocalDate periodTo,
+                                              BigDecimal settledHours) {
         InvoiceItem item = new InvoiceItem();
         item.setWorkRecordId(dto.getWorkRecordId());
         item.setLineType(lineType);
@@ -518,7 +539,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         item.setEngineerDisplayName(engineer);
         item.setWorkPeriodFrom(periodFrom);
         item.setWorkPeriodTo(periodTo);
-        item.setActualHours(dto.getActualHours());
+        item.setActualHours(settledHours);
         item.setSettlementMin(dto.getSettlementHoursMin());
         item.setSettlementMax(dto.getSettlementHoursMax());
         item.setAmount(amount);
@@ -528,14 +549,14 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     }
 
     private static String workDetailText(UnbilledWorkRecordDto dto, LocalDate from, LocalDate to,
-                                         boolean hasRange) {
+                                         boolean hasRange, BigDecimal settledHours) {
         StringBuilder sb = new StringBuilder();
         if (dto.getProjectName() != null && !dto.getProjectName().isBlank()) {
             sb.append("案件: ").append(dto.getProjectName()).append(" / ");
         }
         sb.append("期間 ").append(formatDate(from)).append("〜").append(formatDate(to));
-        if (dto.getActualHours() != null) {
-            sb.append(" / 実績 ").append(formatHours(dto.getActualHours()));
+        if (settledHours != null) {
+            sb.append(" / 実績 ").append(formatHours(settledHours));
             if (hasRange) {
                 sb.append("（精算幅 ").append(formatHours(dto.getSettlementHoursMin()))
                         .append("〜").append(formatHours(dto.getSettlementHoursMax())).append("）");
@@ -1221,21 +1242,52 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         if (!"未送付".equals(invoice.getStatus())) {
             throw BusinessException.of(409, "error.invoice.voidNotAllowed");
         }
-        invoiceItemMapper.delete(new QueryWrapper<InvoiceItem>().eq("invoice_id", id));
-        this.removeById(id);
-        // 未送付の返還請求書を取り消したら、原請求書を返還前の状態へ戻す
-        // （入金状況から導出。返還済のまま実績だけ未請求に戻る状態を残さない）。
+        // 未送付の返還請求書の取消は、原請求書を返還前の状態へ戻す前に
+        // 再請求済みでないことを確認する（#824）。返還で未請求へ戻った実績を
+        // 訂正後の請求書へ載せた後に返還を取り消すと、原請求書と新請求書が
+        // 同じ実績を二重に請求する。再請求済みなら取消を拒否し、
+        // 先に再請求した請求書を取り消すよう案内する。
+        Invoice original = null;
         if ("RETURN".equals(invoice.getInvoiceType()) && invoice.getOriginalInvoiceId() != null) {
-            Invoice original = this.baseMapper.selectOne(new QueryWrapper<Invoice>()
+            original = this.baseMapper.selectOne(new QueryWrapper<Invoice>()
                     .eq("id", invoice.getOriginalInvoiceId()).last("FOR UPDATE"));
             if (original != null && "返還済".equals(original.getStatus())) {
-                String restored = resolvePaymentStatus(sumPaid(original.getId()),
-                        original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO, "送付済");
-                this.update(new UpdateWrapper<Invoice>()
-                        .eq("id", original.getId())
-                        .set("status", restored)
-                        .setSql("version = version + 1"));
+                List<Long> originalWorkRecordIds = itemsOf(original.getId()).stream()
+                        .map(InvoiceItem::getWorkRecordId)
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .toList();
+                if (!originalWorkRecordIds.isEmpty()) {
+                    List<Long> rebilled = baseMapper
+                            .selectActiveClaimWorkRecordIdsForUpdate(originalWorkRecordIds);
+                    if (rebilled != null && !rebilled.isEmpty()) {
+                        throw BusinessException.of(409,
+                                "error.invoice.returnVoidBlockedByRebilling");
+                    }
+                }
             }
+        }
+        invoiceItemMapper.delete(new QueryWrapper<InvoiceItem>().eq("invoice_id", id));
+        this.removeById(id);
+        // 原請求書を返還前の状態へ戻す（入金状況から導出。返還済のまま実績だけ
+        // 未請求に戻る状態を残さない）。請求権も基本行へ戻す。再請求と競合した場合は
+        // 一意制約で失敗するため、同じ409へ倒して全体をロールバックする。
+        if (original != null && "返還済".equals(original.getStatus())) {
+            try {
+                invoiceItemMapper.update(null, new UpdateWrapper<InvoiceItem>()
+                        .eq("invoice_id", original.getId())
+                        .isNotNull("work_record_id")
+                        .and(w -> w.eq("line_type", "BASE").or().isNull("line_type"))
+                        .setSql("active_work_record_id = work_record_id"));
+            } catch (DuplicateKeyException e) {
+                throw BusinessException.of(409, "error.invoice.returnVoidBlockedByRebilling");
+            }
+            String restored = resolvePaymentStatus(sumPaid(original.getId()),
+                    original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO, "送付済");
+            this.update(new UpdateWrapper<Invoice>()
+                    .eq("id", original.getId())
+                    .set("status", restored)
+                    .setSql("version = version + 1"));
         }
     }
 
@@ -1286,6 +1338,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     public InvoiceItem addManualItem(Long invoiceId,
                                      com.ses.dto.invoice.InvoiceItemCreateRequest request) {
         Invoice invoice = requireEditableInvoice(invoiceId);
+        // 返還請求書の明細は原請求書の全額反転が不変条件のため、手入力行で崩さない（#824）。
+        if ("RETURN".equals(invoice.getInvoiceType())) {
+            throw BusinessException.of(409, "error.invoice.notEditable");
+        }
         if (request == null || !isNonBlank(request.getItemName())
                 || request.getQuantity() == null || request.getQuantity().signum() == 0
                 || request.getUnitPrice() == null) {
@@ -1334,6 +1390,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Transactional(rollbackFor = Exception.class)
     public void deleteManualItem(Long invoiceId, Long itemId) {
         Invoice invoice = requireEditableInvoice(invoiceId);
+        // 返還請求書の明細は原請求書の全額反転が不変条件のため削除させない（#824）。
+        if ("RETURN".equals(invoice.getInvoiceType())) {
+            throw BusinessException.of(409, "error.invoice.notEditable");
+        }
         InvoiceItem item = itemId != null ? invoiceItemMapper.selectById(itemId) : null;
         if (item == null || !invoiceId.equals(item.getInvoiceId())) {
             throw BusinessException.of(404, "error.invoice.itemNotFound");
@@ -1472,6 +1532,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         // 原請求書は返還済へ閉じる。未回収・期限超過・督促・入金登録の対象から外れ、
         // 実績は未請求へ戻るため、訂正後の請求書を実績から作り直せる。
+        // 明細の請求権も解放する（残すと再請求が一意制約で必ず失敗する。#824）。
+        invoiceItemMapper.update(null, new UpdateWrapper<InvoiceItem>()
+                .eq("invoice_id", original.getId())
+                .isNotNull("active_work_record_id")
+                .set("active_work_record_id", null));
         this.update(new UpdateWrapper<Invoice>()
                 .eq("id", original.getId())
                 .set("status", "返還済")
@@ -1514,6 +1579,27 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 ? customerMapper.selectById(invoice.getCustomerId()) : null;
         if (hasBankOverride(customer)) {
             warnings.add("invoice.warning.customerBankOverride");
+        }
+        // 締め済み月の返還では実績が未請求へ戻っても、締めを解除するまで再請求できない。
+        // 未請求一覧に残り続ける理由が分かるよう、返還請求書と返還済み原請求書で案内する（#824）。
+        String rebillMonth = null;
+        if ("返還済".equals(invoice.getStatus())) {
+            rebillMonth = invoice.getBillingMonth();
+        } else if ("RETURN".equals(invoice.getInvoiceType())
+                && invoice.getOriginalInvoiceId() != null) {
+            Invoice original = this.baseMapper.selectById(invoice.getOriginalInvoiceId());
+            rebillMonth = original != null ? original.getBillingMonth() : null;
+        }
+        if (isNonBlank(rebillMonth)) {
+            try {
+                if (monthlyClosingService.isClosed(rebillMonth)) {
+                    warnings.add("invoice.warning.rebillAfterReopen");
+                }
+            } catch (RuntimeException e) {
+                // 警告は補助情報。締め状態を確認できない場合は警告なしで続ける。
+                log.warn("[請求書] 締め状態を確認できませんでした: invoiceId={} month={} error={}",
+                        invoice.getId(), rebillMonth, e.getMessage());
+            }
         }
         return warnings;
     }

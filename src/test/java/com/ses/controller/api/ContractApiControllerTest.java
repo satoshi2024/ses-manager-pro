@@ -71,7 +71,7 @@ class ContractApiControllerTest {
     @MockitoBean
     private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
     @MockitoBean
-    private com.ses.service.BpOrderService bpOrderService;
+    private com.ses.mapper.BpOrderMapper bpOrderMapper;
 
     @BeforeEach
     void allowFullScopeForExistingControllerCases() {
@@ -342,14 +342,11 @@ class ContractApiControllerTest {
         Contract c = new Contract();
         c.setId(10L);
         when(contractMapper.selectByIdForTenant(10L, "tenant-a")).thenReturn(c);
-        com.ses.dto.bporder.BpOrderDto latest = new com.ses.dto.bporder.BpOrderDto();
+        // 最新1件だけを必要列で読む（全版 snapshot parse をしない）
+        com.ses.entity.BpOrder latest = new com.ses.entity.BpOrder();
         latest.setOrderNo("PO-2026-0001");
-        latest.setVersionNo(2);
         latest.setAcknowledgedAt(java.time.LocalDateTime.of(2026, 12, 20, 10, 30));
-        com.ses.dto.bporder.BpOrderDto superseded = new com.ses.dto.bporder.BpOrderDto();
-        superseded.setOrderNo("PO-2026-0001");
-        superseded.setVersionNo(1);
-        when(bpOrderService.listByContract(10L)).thenReturn(List.of(latest, superseded));
+        when(bpOrderMapper.selectOne(any())).thenReturn(latest);
 
         mockMvc.perform(get("/api/contracts/10"))
                 .andExpect(status().isOk())

@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS t_issuer_bank_account (
 CREATE INDEX IF NOT EXISTS idx_issuer_bank_account_legal_entity
   ON t_issuer_bank_account(legal_entity_id, deleted_flag, sort_order);
 
+-- V230: status ENUMへ返還済（一部入金も含む）を追加する相当。H2回放では
+-- V5のENUM（未送付/送付済/入金済）のままのため、VARCHARへ広げて全状態を扱えるようにする
+-- （実MySQL側のENUM定義はV230で検証する。engineer-schema-h2.sqlもVARCHAR）。
+ALTER TABLE t_invoice ALTER COLUMN status SET DATA TYPE VARCHAR(20);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS subject VARCHAR(200);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS invoice_type VARCHAR(10) NOT NULL DEFAULT 'NORMAL';
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS original_invoice_id BIGINT;
@@ -57,6 +61,12 @@ ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS tax_10 DECIMAL(14,0);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS taxable_8 DECIMAL(14,0);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS tax_8 DECIMAL(14,0);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS exempt_amount DECIMAL(14,0);
+-- V230: 有効な返還請求書は原請求書ごとに1枚だけ（生成列+一意制約）
+ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS active_return_original_id BIGINT
+  GENERATED ALWAYS AS (CASE WHEN invoice_type = 'RETURN' AND COALESCE(deleted_flag, 0) = 0
+                            THEN original_invoice_id ELSE NULL END);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_invoice_active_return_original
+  ON t_invoice(active_return_original_id);
 
 -- t_invoice_item は work_record_id の単列UNIQUE（V5）を (invoice_id, work_record_id, line_type) へ替える必要があるが、
 -- H2ではインラインUNIQUEの制約名が固定できないため表を作り直す。
@@ -66,6 +76,7 @@ CREATE TABLE t_invoice_item (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
   invoice_id            BIGINT NOT NULL,
   work_record_id        BIGINT,
+  active_work_record_id BIGINT,
   description           VARCHAR(300),
   amount                DECIMAL(12,0) NOT NULL,
   line_type             VARCHAR(10),
@@ -84,6 +95,7 @@ CREATE TABLE t_invoice_item (
   settlement_max        DECIMAL(6,2)
 );
 CREATE UNIQUE INDEX uk_invoice_item_work_record_line ON t_invoice_item(invoice_id, work_record_id, line_type);
+CREATE UNIQUE INDEX uk_invoice_item_active_work_record ON t_invoice_item(active_work_record_id);
 CREATE INDEX idx_invoice_item_work_record ON t_invoice_item(work_record_id);
 
 ALTER TABLE t_work_record ADD COLUMN IF NOT EXISTS applied_selling_price DECIMAL(14,0);

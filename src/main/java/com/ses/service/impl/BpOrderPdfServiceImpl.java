@@ -91,16 +91,19 @@ public class BpOrderPdfServiceImpl {
                 : null;
 
         List<Row> rows = new ArrayList<>();
-        rows.add(new Row("1", "業務内容", valueOrUndecided(s, s.jobDescription(), "jobDescription")));
-        rows.add(new Row("2", "作業者", nz(s.engineerName())));
-        rows.add(new Row("3", "作業期間", periodText(s)));
-        rows.add(new Row("4", "作業場所", valueOrUndecided(s, s.workLocation(), "workLocation")));
-        rows.add(new Row("5", "委託料・精算", feeText(s)));
-        rows.add(new Row("6", "検査完了期日", inspectionText(s)));
-        rows.add(new Row("7", "支払期日", paymentText(s)));
-        rows.add(new Row("8", "支払方法", paymentMethodText(s)));
-        rows.add(new Row("9", "契約形態", contractTypeText(s)));
-        rows.add(new Row("10", "備考・未定事項", remarksText(s)));
+        // 委託日は見出しの発行日と別に明示する。未定なら未定明示を出し、
+        // 発行日（注文日）が委託日に見える状態にしない。
+        rows.add(new Row("1", "委託日", contractDateText(s)));
+        rows.add(new Row("2", "業務内容", valueOrUndecided(s, s.jobDescription(), "jobDescription")));
+        rows.add(new Row("3", "作業者", nz(s.engineerName())));
+        rows.add(new Row("4", "作業期間", periodText(s)));
+        rows.add(new Row("5", "作業場所", valueOrUndecided(s, s.workLocation(), "workLocation")));
+        rows.add(new Row("6", "委託料・精算", feeText(s)));
+        rows.add(new Row("7", "検査完了期日", inspectionText(s)));
+        rows.add(new Row("8", "支払期日", paymentText(s)));
+        rows.add(new Row("9", "支払方法", paymentMethodText(s)));
+        rows.add(new Row("10", "契約形態", contractTypeText(s)));
+        rows.add(new Row("11", "備考・未定事項", remarksText(s)));
         return new Model(header, supplementText, rows);
     }
 
@@ -118,13 +121,26 @@ public class BpOrderPdfServiceImpl {
 
     // ---- 項目ごとの文組み立て ----
 
+    private static String contractDateText(BpOrderSnapshot s) {
+        if (s.contractDate() != null) {
+            return FormFormats.date(s.contractDate(), Locale.JAPANESE);
+        }
+        return undecidedOrDash(s, "contractDate", "MISSING_CONTRACT_DATE");
+    }
+
     private static String periodText(BpOrderSnapshot s) {
         if (s.startDate() == null) {
             return undecidedOrDash(s, "period", "MISSING_SERVICE_PERIOD");
         }
         String start = FormFormats.date(s.startDate(), Locale.JAPANESE);
         if (s.endDate() == null) {
-            return start + " 〜（期間の定めなし）";
+            // 期間が未定事項なら終了日側も未定と明示する（「期間の定めなし」と
+            // 備考の未定明示が矛盾しないように）。未定でなければ定めなし。
+            BpOrderIssueRequest.UndecidedItem undecided =
+                    findUndecided(s, "period", "MISSING_SERVICE_PERIOD");
+            return undecided != null
+                    ? start + " 〜 " + undecidedText(undecided)
+                    : start + " 〜（期間の定めなし）";
         }
         return start + " 〜 " + FormFormats.date(s.endDate(), Locale.JAPANESE);
     }
@@ -198,11 +214,35 @@ public class BpOrderPdfServiceImpl {
         if (s.undecidedItems() != null) {
             for (BpOrderIssueRequest.UndecidedItem item : s.undecidedItems()) {
                 if (item != null && StringUtils.hasText(item.getField())) {
-                    parts.add("未定事項（" + item.getField().trim() + "）: " + undecidedText(item));
+                    // 内部キー（inspectionDueDate等）は交付書面に印字せず、
+                    // 画面と同じ表示名（bpOrder.undecided.field.*）で出す。
+                    parts.add("未定事項（" + undecidedFieldLabel(item.getField().trim())
+                            + "）: " + undecidedText(item));
                 }
             }
         }
         return String.join("\n", parts);
+    }
+
+    /**
+     * 未定事項の表示名。画面の bpOrder.undecided.field.* と同値
+     * （本帳票は日本語固定のため messages.properties の値を写す）。
+     * 許可リスト外の旧snapshot値は内部キーを出さず「その他」とする。
+     */
+    private static String undecidedFieldLabel(String field) {
+        return switch (field) {
+            case "contractDate" -> "委託日";
+            case "period" -> "役務の提供期間";
+            case "jobDescription" -> "役務内容";
+            case "workLocation" -> "提供場所";
+            case "inspectionDueDate" -> "検査完了期日";
+            case "paymentMethod" -> "支払方法";
+            case "costPrice" -> "委託料（月額）";
+            case "paymentDay" -> "支払日";
+            case "terms" -> "支払条件";
+            case "paymentDueDate" -> "支払期日";
+            default -> "その他";
+        };
     }
 
     // ---- 未定事項 ----

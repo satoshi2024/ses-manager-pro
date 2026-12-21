@@ -226,9 +226,10 @@ class BpOrderServiceImplTest {
     void issue_60日超えは未定事項があっても拒否() {
         terms.setPaymentMonthOffset(2);
         terms.setPaymentDay(31);
+        contract.setInspectionDueDate(null);
         BpOrderIssueRequest req = new BpOrderIssueRequest();
         req.setUndecidedItems(List.of(new BpOrderIssueRequest.UndecidedItem(
-                "paymentDueDate", "支払サイト調整中", LocalDate.of(2026, 5, 15))));
+                "inspectionDueDate", "検査体制を調整中", LocalDate.of(2026, 5, 15))));
 
         BusinessException e = assertThrows(BusinessException.class, () -> service.issue(10L, req));
         assertEquals(400, e.getCode());
@@ -394,6 +395,122 @@ class BpOrderServiceImplTest {
         latest.setAcknowledgedAt(ackAt);
         when(bpOrderMapper.selectList(any())).thenReturn(List.of(latest));
         assertEquals(ackAt, service.latestAcknowledgedAt(10L).orElseThrow());
+    }
+
+    @Test
+    void issue_検査と印字の支払期日が一致し規則60日超は具体日で素通りしない() {
+        // 再現ケース: 規則は3か月後の31日（受領2026-05-31から92日）だが、
+        // 契約の具体日2026-06-15だけ見ると60日以内に見える。
+        terms.setPaymentMonthOffset(3);
+        terms.setPaymentDay(31);
+        contract.setPaymentDueDate(LocalDate.of(2026, 6, 15));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.issue(10L, new BpOrderIssueRequest()));
+        assertEquals(400, e.getCode());
+        assertTrue(String.valueOf(e.getArgs()[0]).contains("EXCEEDS_MAX_PAYMENT_DAYS"));
+        verify(bpOrderMapper, never()).insert(any(BpOrder.class));
+    }
+
+    @Test
+    void issue_規則が60日以内なら具体日が遠くても印字snapshotは規則の期日() {
+        contract.setPaymentDueDate(LocalDate.of(2026, 12, 31));
+
+        service.issue(10L, new BpOrderIssueRequest());
+
+        ArgumentCaptor<BpOrderSnapshot> snapshot = ArgumentCaptor.forClass(BpOrderSnapshot.class);
+        verify(pdfService).generate(snapshot.capture());
+        assertEquals(LocalDate.of(2026, 6, 30), snapshot.getValue().firstPaymentDueDate());
+        assertTrue(snapshot.getValue().paymentRuleText().contains("作業月の1か月後の30日"));
+    }
+
+    @Test
+    void issue_規則が無ければ契約の具体日を検査し印字する() {
+        when(termsResolver.resolveTermsAsOf(eq(20L), any())).thenReturn(null);
+        contract.setPaymentDueDate(LocalDate.of(2026, 6, 15));
+
+        service.issue(10L, new BpOrderIssueRequest());
+
+        ArgumentCaptor<BpOrderSnapshot> snapshot = ArgumentCaptor.forClass(BpOrderSnapshot.class);
+        verify(pdfService).generate(snapshot.capture());
+        assertEquals(LocalDate.of(2026, 6, 15), snapshot.getValue().firstPaymentDueDate());
+        assertTrue(snapshot.getValue().paymentRuleText().contains("2026年6月15日"));
+    }
+
+    @Test
+    void issue_未定事項の許可リスト外と重複と値ありは400() {
+        contract.setInspectionDueDate(null);
+        LocalDate decideBy = LocalDate.of(2026, 5, 15);
+        List<List<BpOrderIssueRequest.UndecidedItem>> invalid = List.of(
+                // 画面の選択肢に無い内部キー・finding code
+                List.of(new BpOrderIssueRequest.UndecidedItem("MISSING_INSPECTION_DUE_DATE", "理由", decideBy)),
+                List.of(new BpOrderIssueRequest.UndecidedItem("unknownField", "理由", decideBy)),
+                // 重複
+                List.of(new BpOrderIssueRequest.UndecidedItem("inspectionDueDate", "理由", decideBy),
+                        new BpOrderIssueRequest.UndecidedItem("inspectionDueDate", "理由2", decideBy)),
+                // 値があるのに未定（役務内容・支払期日は規則で解決済み・支払条件あり）
+                List.of(new BpOrderIssueRequest.UndecidedItem("jobDescription", "理由", decideBy)),
+                List.of(new BpOrderIssueRequest.UndecidedItem("paymentDueDate", "理由", decideBy)),
+                List.of(new BpOrderIssueRequest.UndecidedItem("terms", "理由", decideBy)),
+                List.of(new BpOrderIssueRequest.UndecidedItem("period", "理由", decideBy)));
+        for (List<BpOrderIssueRequest.UndecidedItem> items : invalid) {
+            BpOrderIssueRequest req = new BpOrderIssueRequest();
+            req.setUndecidedItems(items);
+            BusinessException e = assertThrows(BusinessException.class, () -> service.issue(10L, req),
+                    "items=" + items.stream().map(BpOrderIssueRequest.UndecidedItem::getField).toList());
+            assertEquals(400, e.getCode());
+            assertEquals("error.bpOrder.undecidedInvalid", e.getMessageKey());
+        }
+        verify(bpOrderMapper, never()).insert(any(BpOrder.class));
+    }
+
+    @Test
+    void issue_補充版は所属変更後も初版の宛先BPを引き継ぐ() {
+        BpOrder existing = issuedOrder(1L, 1);
+        when(bpOrderMapper.selectList(any())).thenReturn(List.of(existing));
+        nextId.set(2);
+        // 要員は現在別BP（99）へ移籍している。
+        EngineerBpAffiliation moved = new EngineerBpAffiliation();
+        moved.setEngineerId(5L);
+        moved.setBpCompanyId(99L);
+        when(affiliationService.getActiveAffiliationAsOf(eq(5L), any())).thenReturn(moved);
+
+        BpOrderDto dto = service.issue(10L, new BpOrderIssueRequest());
+
+        assertEquals(20L, dto.getBpCompanyId());
+        assertEquals("株式会社BPテスト", dto.getBpCompanyName());
+        assertEquals(2, dto.getVersionNo());
+        verify(affiliationService, never()).getActiveAffiliationAsOf(any(), any());
+        ArgumentCaptor<DocumentRegisterRequest> req = ArgumentCaptor.forClass(DocumentRegisterRequest.class);
+        verify(documentService).registerGenerated(req.capture(), any());
+        assertEquals(20L, req.getValue().getCounterpartyId());
+    }
+
+    @Test
+    void uploadAcknowledgement_scan拒否は500に化けずそのまま返る() {
+        BpOrder order = issuedOrder(1L, 1);
+        when(bpOrderMapper.selectOne(any())).thenReturn(order);
+        when(documentService.registerReceived(any(), any()))
+                .thenThrow(BusinessException.of(400, "error.file.scanRejected"));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.uploadAcknowledgement(1L, 20L, 50L, ackPdf()));
+        assertEquals(400, e.getCode());
+        assertEquals("error.file.scanRejected", e.getMessageKey());
+    }
+
+    @Test
+    void uploadAcknowledgement_条件付きupdate0件は409() {
+        BpOrder order = issuedOrder(1L, 1);
+        order.setContentSnapshotJson("{\"monthlyAmount\":600000}");
+        when(bpOrderMapper.selectOne(any())).thenReturn(order);
+        // 並行受領で acknowledged_at が先に付いた想定。
+        when(bpOrderMapper.update(any(), any())).thenReturn(0);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.uploadAcknowledgement(1L, 20L, 50L, ackPdf()));
+        assertEquals(409, e.getCode());
+        assertEquals("error.bpOrder.alreadyAcknowledged", e.getMessageKey());
     }
 
     private BpOrder issuedOrder(Long id, int versionNo) {

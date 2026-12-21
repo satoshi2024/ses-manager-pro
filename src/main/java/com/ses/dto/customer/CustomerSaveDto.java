@@ -42,7 +42,7 @@ public class CustomerSaveDto {
     @Size(max = 1000, message = "error.customer.validation.remarksTooLong")
     private String remarks;
 
-    /** 支払サイト締め日（1-31、99=月末。#824。NULLは全体の支払期限ルール） */
+    /** 支払サイト締め日（1-31、99=月末。#824。月単位請求の期限計算には使わず、互換のため保持するだけ） */
     @Min(value = 1, message = "error.customer.validation.paymentDayInvalid")
     @Max(value = 99, message = "error.customer.validation.paymentDayInvalid")
     private Integer paymentClosingDay;
@@ -77,6 +77,35 @@ public class CustomerSaveDto {
     @Size(max = 100, message = "error.customer.validation.bankOverrideTooLong")
     private String accountHolderKanaOverride;
 
+    /** 基本契約の名称（#826。注文請書の備考既定文用） */
+    @Size(max = 200, message = "error.customer.validation.basicContractNameTooLong")
+    private String basicContractName;
+
+    /** 基本契約の締結日（#826） */
+    private java.time.LocalDate basicContractDate;
+
     /** 楽観ロック用バージョン。新規作成時は不要、更新時は必須。 */
     private Integer version;
+
+    /**
+     * JSON に出現した基本契約項目名。未出現は既存値保持、明示 null は NULL 保存
+     * （旧クライアントの部分更新で基本契約情報が黙って消えないようにする）。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private final java.util.Set<String> presentBasicContractFields = new java.util.HashSet<>();
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public java.util.Set<String> getPresentBasicContractFields() {
+        return java.util.Collections.unmodifiableSet(presentBasicContractFields);
+    }
+
+    public void setBasicContractName(String basicContractName) {
+        this.basicContractName = basicContractName;
+        presentBasicContractFields.add("basicContractName");
+    }
+
+    public void setBasicContractDate(java.time.LocalDate basicContractDate) {
+        this.basicContractDate = basicContractDate;
+        presentBasicContractFields.add("basicContractDate");
+    }
 }

@@ -253,4 +253,38 @@ class InvoicePdfServiceImplTest {
         assertNull(model.header().dueDate());
         assertNull(model.bankLine());
     }
+
+    @Test
+    void generate_発行法人の口座が無ければ他法人のcompanyBankInfoを印字しない() throws Exception {
+        InvoiceDetailDto detail = sampleDetail();
+        detail.setCompanyBankInfo("");
+        com.ses.dto.form.IssuerSnapshot snapshot = new com.ses.dto.form.IssuerSnapshot(
+                1L, "株式会社発行法人", null, "東京都千代田区1-1", null,
+                null, null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null);
+        com.ses.service.IssuerProfileService issuerSvc = Mockito.mock(com.ses.service.IssuerProfileService.class);
+        when(issuerSvc.resolveForDocument(any(), any(), anyString())).thenReturn(snapshot);
+        org.springframework.beans.factory.ObjectProvider<com.ses.service.IssuerProfileService> issuerProvider =
+                Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(issuerProvider.getIfAvailable()).thenReturn(issuerSvc);
+
+        SystemConfigService cfg = Mockito.mock(SystemConfigService.class);
+        when(cfg.getString(anyString(), any())).thenAnswer(inv -> inv.getArgument(1));
+        when(cfg.getString("company.bank-info", "")).thenReturn("他法人銀行 普通 9999999");
+
+        com.ses.common.util.PdfFontUtils pdfFontUtils = new com.ses.common.util.PdfFontUtils(new PdfProperties());
+        org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> provider = Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        InvoicePdfServiceImpl service = new InvoicePdfServiceImpl(cfg, pdfFontUtils, provider);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "issuerProfileServiceProvider", issuerProvider);
+
+        byte[] bytes = service.generate(detail);
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            assertFalse(text.contains("他法人銀行"), text);
+        } finally {
+            reader.close();
+        }
+    }
 }

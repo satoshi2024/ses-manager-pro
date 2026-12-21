@@ -423,4 +423,53 @@ class SalesOrderQuotationContractIntegrationTest {
         // 冪等な見積→注文draftも既存注文を返す
         assertEquals(order.getId(), orderService.createDraftFromQuotation(ok.getId()).getId());
     }
+
+    @Test
+    @DisplayName("#826 複数行見積→注文: 行ごとの単価・精算・over/underと取引条件を引き継ぎ、受領確認で請書日固定")
+    void quotationLinesToOrderLinesAndAcknowledgement() {
+        Quotation q = newQuotation("F2複数行見積", new BigDecimal("900000"),
+                new BigDecimal("140.0"), new BigDecimal("180.0"));
+        jdbcTemplate.update("UPDATE t_quotation SET work_period_from = ?, work_period_to = ?, "
+                        + "work_location = ?, contract_type = ?, settlement_unit_minutes = 15, "
+                        + "settlement_method = '上下割', payment_terms = ? WHERE id = ?",
+                LocalDate.of(2027, 1, 1), LocalDate.of(2027, 3, 31),
+                "東京都千代田区", "準委任契約", "月末締め 翌月末払い", q.getId());
+        jdbcTemplate.update("INSERT INTO t_quotation_line (quotation_id, line_no, engineer_id, "
+                        + "work_description, unit_price, settlement_min, settlement_max, "
+                        + "over_unit_price, under_unit_price, deleted_flag) VALUES (?, 1, ?, ?, 900000, 140, 180, 5000, 6428, 0)",
+                q.getId(), engineerId, "詳細設計");
+        jdbcTemplate.update("INSERT INTO t_quotation_line (quotation_id, line_no, engineer_id, "
+                        + "work_description, unit_price, settlement_min, settlement_max, "
+                        + "over_unit_price, under_unit_price, deleted_flag) VALUES (?, 2, ?, ?, 700000, 140, 180, 3888, 5000, 0)",
+                q.getId(), engineerId2, "テスト");
+
+        SalesOrder order = orderService.createDraftFromQuotation(q.getId());
+        SalesOrderDetailDto detail = orderService.detail(order.getId());
+
+        assertEquals(LocalDate.of(2027, 1, 1), detail.getStartDate());
+        assertEquals(LocalDate.of(2027, 3, 31), detail.getEndDate());
+        assertEquals("東京都千代田区", detail.getWorkLocation());
+        assertEquals("準委任契約", detail.getContractType());
+        assertEquals(15, detail.getSettlementUnitMinutes());
+        assertEquals("上下割", detail.getSettlementMethod());
+        assertEquals("月末締め 翌月末払い", detail.getPaymentTermsSnapshot());
+        assertEquals(2, detail.getLines().size());
+        assertEquals("詳細設計", detail.getLines().get(0).getWorkDescription());
+        assertEquals(LocalDate.of(2027, 1, 1), detail.getLines().get(0).getPeriodFrom());
+        assertEquals(LocalDate.of(2027, 3, 31), detail.getLines().get(0).getPeriodTo());
+        assertEquals(0, new BigDecimal("900000").compareTo(detail.getLines().get(0).getUnitPrice()));
+        assertEquals(0, new BigDecimal("5000").compareTo(detail.getLines().get(0).getOverUnitPrice()));
+        assertEquals(0, new BigDecimal("6428").compareTo(detail.getLines().get(0).getUnderUnitPrice()));
+        assertEquals(engineerId2, detail.getLines().get(1).getEngineerId());
+        assertEquals(0, new BigDecimal("700000").compareTo(detail.getLines().get(1).getUnitPrice()));
+        assertEquals(0, new BigDecimal("3888").compareTo(detail.getLines().get(1).getOverUnitPrice()));
+        assertTrue(detail.getDiffs().isEmpty(), "見積行と一致するので差分なし: " + detail.getDiffs());
+
+        orderService.changeStatus(order.getId(), "受領確認");
+        SalesOrder after = orderService.getById(order.getId());
+        assertEquals(LocalDate.now(), after.getAcknowledgedDate(), "請書日は受領確認で当日固定");
+        assertNotNull(after.getCustomerContactSnapshotJson(), "宛名snapshotが凍結される");
+        assertEquals(0, new BigDecimal("1600000").compareTo(after.getTotalAmountSnapshot()),
+                "totalAmountSnapshotは税抜月額合計のまま");
+    }
 }

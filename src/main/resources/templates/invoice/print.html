@@ -115,7 +115,7 @@
             // 明細に税区分が無い旧請求書は従来の摘要・金額の形で出す（再計算しない。#824）。
             const legacy = !(data.items || []).some(item => item.lineType);
 
-            // 宛名: 担当者があれば会社名に御中を付けず部署・担当者様、無ければ会社名御中。
+            // 宛名: 担当者があれば会社名に敬称を付けず部署・担当者名＋敬称、無ければ会社名＋敬称（customerLine）。
             let addresseeHtml = '';
             if (data.addressee && data.addressee.contactName) {
                 addresseeHtml = `${esc(data.addressee.companyName || '')}<br>`

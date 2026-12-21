@@ -38,7 +38,7 @@ public class ContractApiController {
     private final com.ses.service.security.AuthorizationService authorizationService;
     private final org.springframework.context.MessageSource messageSource;
     private final com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
-    private final com.ses.service.BpOrderService bpOrderService;
+    private final com.ses.mapper.BpOrderMapper bpOrderMapper;
 
     /**
      * 契約一覧取得
@@ -144,12 +144,17 @@ public class ContractApiController {
         dto.setCanViewCost(canViewCost);
         if (!canViewCost) dto.setCostPrice(null);
         // #827: BP注文書（最新版）の番号・受領日時。呼出し元 getById で契約スコープは検証済み。
-        // listByContract は version 降順のため先頭が最新版。未発行なら null のまま。
-        java.util.List<com.ses.dto.bporder.BpOrderDto> bpOrders =
-                bpOrderService.listByContract(c.getId());
-        if (bpOrders != null && !bpOrders.isEmpty()) {
-            dto.setBpOrderNo(bpOrders.get(0).getOrderNo());
-            dto.setBpOrderAcknowledgedAt(bpOrders.get(0).getAcknowledgedAt());
+        // 番号と受領日時だけが要るため、全版の snapshot parse（listByContract）はせず最新1件の
+        // 必要列だけを読む（latestAcknowledgedAt と同じ entity 直読み。未発行なら null のまま）。
+        com.ses.entity.BpOrder latestBpOrder = bpOrderMapper.selectOne(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.BpOrder>()
+                        .select(com.ses.entity.BpOrder::getOrderNo, com.ses.entity.BpOrder::getAcknowledgedAt)
+                        .eq(com.ses.entity.BpOrder::getContractId, c.getId())
+                        .orderByDesc(com.ses.entity.BpOrder::getVersionNo)
+                        .last("LIMIT 1"));
+        if (latestBpOrder != null) {
+            dto.setBpOrderNo(latestBpOrder.getOrderNo());
+            dto.setBpOrderAcknowledgedAt(latestBpOrder.getAcknowledgedAt());
         }
         return dto;
     }

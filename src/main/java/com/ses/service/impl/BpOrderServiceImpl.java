@@ -25,6 +25,7 @@ import com.ses.mapper.ContractMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.service.BpComplianceService;
 import com.ses.service.BpOrderService;
+import com.ses.service.BpPaymentDueDateResolver;
 import com.ses.service.BpTermsResolver;
 import com.ses.service.DocumentService;
 import com.ses.service.EngineerBpAffiliationService;
@@ -46,6 +47,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -55,8 +57,9 @@ import java.util.stream.Collectors;
 /**
  * BP注文書の発行・交付・受領（#827）。
  *
- * <p>宛先BPは要員の有効所属（判定日は契約開始日と今日の遅い方、契約側の
- * コンプライアンス検査と同じ方式）から解決する。検査の受領日は契約開始月の月末
+ * <p>初版の宛先BPは要員の有効所属（判定日は契約開始日と今日の遅い方、契約側の
+ * コンプライアンス検査と同じ方式）から解決し、補充版は初版の宛先を引き継ぐ
+ * （所属変更後に引き直さない）。検査の受領日は契約開始月の月末
  * （作業月末）で、60日判定もその日を起算にする。台帳登録に失敗したら発行自体を
  * 500で失敗させる（握り潰さない）。顧客名・売単価・粗利は snapshot/PDF/DTO の
  * どこにも入れない（契約の remarks も内部メモの可能性があるため写さない）。</p>
@@ -80,6 +83,15 @@ public class BpOrderServiceImpl implements BpOrderService {
 
     private static final long ACK_FILE_MAX_BYTES = 10L * 1024 * 1024;
 
+    /**
+     * 未定事項に指定できる項目（画面の選択肢 BP_ORDER_UNDECIDED_FIELDS と同範囲。
+     * 表示名は messages の bpOrder.undecided.field.*）。
+     */
+    private static final Set<String> UNDECIDED_FIELDS = Set.of(
+            "contractDate", "period", "jobDescription", "workLocation",
+            "inspectionDueDate", "paymentMethod", "costPrice",
+            "paymentDay", "terms", "paymentDueDate");
+
     private final BpOrderMapper bpOrderMapper;
     private final ContractMapper contractMapper;
     private final BpCompanyMapper bpCompanyMapper;
@@ -102,9 +114,13 @@ public class BpOrderServiceImpl implements BpOrderService {
         if (contract == null) {
             throw BusinessException.of(404, "error.bpOrder.contractNotFound");
         }
-        Long bpCompanyId = resolveBpCompanyId(contract);
+        // 補充版の宛先BPは初版から引き継ぐ。要員の現在所属で引き直すと、所属変更後の
+        // 補充版が初版と別BP宛てになり、同一注文書の補充として成立しない。
+        List<BpOrder> existing = selectByContract(contractId);
+        Long bpCompanyId = existing.isEmpty()
+                ? resolveBpCompanyId(contract)
+                : existing.get(existing.size() - 1).getBpCompanyId();
         String deliveryMethod = resolveDeliveryMethod(req.getDeliveryMethod());
-        List<BpOrderIssueRequest.UndecidedItem> undecidedItems = validateUndecidedItems(req.getUndecidedItems());
         LocalDate orderDate = req.getOrderDate() != null ? req.getOrderDate()
                 : contract.getContractDate() != null ? contract.getContractDate() : LocalDate.now();
 
@@ -113,6 +129,9 @@ public class BpOrderServiceImpl implements BpOrderService {
         LocalDate receiptDate = contract.getStartDate() != null
                 ? YearMonth.from(contract.getStartDate()).atEndOfMonth()
                 : YearMonth.from(orderDate).atEndOfMonth();
+        BpTerms terms = bpTermsResolver.resolveTermsAsOf(bpCompanyId, receiptDate);
+        List<BpOrderIssueRequest.UndecidedItem> undecidedItems =
+                validateUndecidedItems(req.getUndecidedItems(), contract, terms, YearMonth.from(receiptDate));
         List<ProcurementComplianceFinding> findings =
                 bpComplianceService.evaluateContractCompliance(bpCompanyId, contract, receiptDate);
         List<String> warnings = assertIssuable(findings, undecidedItems);
@@ -122,10 +141,8 @@ public class BpOrderServiceImpl implements BpOrderService {
             // 検査の INVALID_BP_COMPANY で通常はここへ来ない（並行削除への備え）。
             throw BusinessException.of(400, "error.bpOrder.complianceBlocked", "INVALID_BP_COMPANY");
         }
-        BpTerms terms = bpTermsResolver.resolveTermsAsOf(bpCompanyId, receiptDate);
         IssuerSnapshot issuer = issuerProfileService.resolve(contract.getLegalEntityId(), "BP_ORDER");
 
-        List<BpOrder> existing = selectByContract(contractId);
         int versionNo = existing.isEmpty() ? 1 : existing.get(0).getVersionNo() + 1;
         String orderNo = existing.isEmpty() ? null : existing.get(0).getOrderNo();
 
@@ -199,18 +216,54 @@ public class BpOrderServiceImpl implements BpOrderService {
         return normalized;
     }
 
+    /**
+     * 未定事項の検証。項目は画面の選択肢と同じ許可リスト内のみ、重複不可、
+     * 既に値が決まっている項目を未定とはできない（書面の値と未定明示の矛盾防止）。
+     * 違反はすべて400。
+     */
     private List<BpOrderIssueRequest.UndecidedItem> validateUndecidedItems(
-            List<BpOrderIssueRequest.UndecidedItem> items) {
+            List<BpOrderIssueRequest.UndecidedItem> items, Contract contract, BpTerms terms,
+            YearMonth workMonth) {
         if (items == null || items.isEmpty()) {
             return List.of();
         }
+        Set<String> seen = new HashSet<>();
         for (BpOrderIssueRequest.UndecidedItem item : items) {
             if (item == null || !StringUtils.hasText(item.getField())
                     || !StringUtils.hasText(item.getReason()) || item.getDecideBy() == null) {
                 throw BusinessException.of(400, "error.bpOrder.undecidedInvalid");
             }
+            String field = item.getField().trim();
+            if (!UNDECIDED_FIELDS.contains(field) || !seen.add(field)
+                    || hasDecidedValue(field, contract, terms, workMonth)) {
+                throw BusinessException.of(400, "error.bpOrder.undecidedInvalid");
+            }
+            item.setField(field);
         }
         return items;
+    }
+
+    /** その項目に既に決まった値があるか（未定事項として指定できない状態か）。 */
+    private boolean hasDecidedValue(String field, Contract contract, BpTerms terms, YearMonth workMonth) {
+        return switch (field) {
+            case "contractDate" -> contract.getContractDate() != null;
+            // 開始・終了のどちらかが欠けていれば期間は未定として指定できる。
+            case "period" -> contract.getStartDate() != null && contract.getEndDate() != null;
+            case "jobDescription" -> StringUtils.hasText(contract.getJobDescription());
+            case "workLocation" -> StringUtils.hasText(contract.getWorkLocation());
+            case "inspectionDueDate" -> contract.getInspectionDueDate() != null;
+            // 印字は契約→取引条件の順で解決するため、どちらかにあれば決まっている。
+            case "paymentMethod" -> StringUtils.hasText(contract.getPaymentMethod())
+                    || (terms != null && StringUtils.hasText(terms.getPaymentMethod()));
+            case "costPrice" -> contract.getCostPrice() != null
+                    && contract.getCostPrice().compareTo(BigDecimal.ZERO) > 0;
+            case "paymentDay" -> BpPaymentDueDateResolver.hasValidPaymentDay(terms);
+            case "terms" -> terms != null;
+            // 検査・印字と同じ単一経路で期日が解決できれば決まっている。
+            case "paymentDueDate" -> BpPaymentDueDateResolver
+                    .resolve(contract, terms, workMonth).dueDate() != null;
+            default -> false;
+        };
     }
 
     /**
@@ -280,6 +333,7 @@ public class BpOrderServiceImpl implements BpOrderService {
                 orderNo,
                 versionNo,
                 orderDate,
+                contract.getContractDate(),
                 bpCompany.getLegalName(),
                 StringUtils.hasText(bpCompany.getRepresentative()) ? bpCompany.getRepresentative().trim() : null,
                 StringUtils.hasText(bpCompany.getAddress()) ? bpCompany.getAddress().trim() : null,
@@ -320,30 +374,29 @@ public class BpOrderServiceImpl implements BpOrderService {
     }
 
     /**
-     * 支払期日の文。取引条件があれば「作業月の{offset}か月後の{day}日
-     * （例: {最初の作業月}分 → {具体日}）」、無く具体的な支払期日があればその日。
-     * どちらも無ければ未定（NULL）。
+     * 支払期日の文。解決は検査と同じ単一経路（{@link BpPaymentDueDateResolver}:
+     * BpTerms規則優先、契約の具体的支払期日は有効な規則が無い場合のみ）。
+     * 規則由来なら「作業月の{offset}か月後の{day}日（例: {最初の作業月}分 →
+     * {具体日}）」、具体日由来ならその日、どちらも無ければ未定（NULL）。
      */
     private PaymentTermsText paymentTermsText(Contract contract, BpTerms terms, LocalDate orderDate) {
-        if (terms != null && terms.getPaymentDay() != null
-                && terms.getPaymentDay() > 0 && terms.getPaymentDay() <= 31) {
-            int offset = terms.getPaymentMonthOffset() != null ? terms.getPaymentMonthOffset() : 1;
-            int day = terms.getPaymentDay();
-            YearMonth firstMonth = YearMonth.from(
-                    contract.getStartDate() != null ? contract.getStartDate() : orderDate);
-            YearMonth dueMonth = firstMonth.plusMonths(offset);
-            LocalDate firstDue = dueMonth.atDay(Math.min(day, dueMonth.lengthOfMonth()));
+        YearMonth firstMonth = YearMonth.from(
+                contract.getStartDate() != null ? contract.getStartDate() : orderDate);
+        BpPaymentDueDateResolver.Resolved resolved =
+                BpPaymentDueDateResolver.resolve(contract, terms, firstMonth);
+        if (resolved.fromTermsRule()) {
+            int offset = resolved.monthOffset();
+            int day = resolved.paymentDay();
             String rule = offset == 0
                     ? "作業月の" + day + "日"
                     : "作業月の" + offset + "か月後の" + day + "日";
             String text = rule + "（例: " + firstMonth.getYear() + "年" + firstMonth.getMonthValue()
-                    + "月分 → " + FormFormats.date(firstDue, Locale.JAPANESE) + "）";
-            return new PaymentTermsText(text, firstDue);
+                    + "月分 → " + FormFormats.date(resolved.dueDate(), Locale.JAPANESE) + "）";
+            return new PaymentTermsText(text, resolved.dueDate());
         }
-        if (contract.getPaymentDueDate() != null) {
+        if (resolved.dueDate() != null) {
             return new PaymentTermsText(
-                    FormFormats.date(contract.getPaymentDueDate(), Locale.JAPANESE),
-                    contract.getPaymentDueDate());
+                    FormFormats.date(resolved.dueDate(), Locale.JAPANESE), resolved.dueDate());
         }
         return new PaymentTermsText(null, null);
     }
@@ -402,6 +455,9 @@ public class BpOrderServiceImpl implements BpOrderService {
             Document doc = documentService.registerGenerated(req, is);
             documentService.confirm(doc.getId());
             return doc.getId();
+        } catch (BusinessException e) {
+            // 台帳側の業務拒否（重複・scan拒否等）は500に化けさせずそのまま返す。
+            throw e;
         } catch (IOException | RuntimeException e) {
             log.error("[BP注文書] 台帳登録に失敗しました: orderId={} error={}", order.getId(), e.getMessage());
             throw BusinessException.of(500, "error.bpOrder.ledgerRegistrationFailed");
@@ -532,13 +588,16 @@ public class BpOrderServiceImpl implements BpOrderService {
             Document doc = documentService.registerReceived(req, is);
             documentService.confirm(doc.getId());
             ackDocumentId = doc.getId();
+        } catch (BusinessException e) {
+            // scan拒否等の業務拒否は500 ledgerRegistrationFailedに化けさせずそのまま返す。
+            throw e;
         } catch (IOException | RuntimeException e) {
             log.error("[BP注文書] 注文請書の台帳登録に失敗しました: orderId={} error={}",
                     order.getId(), e.getMessage());
             throw BusinessException.of(500, "error.bpOrder.ledgerRegistrationFailed");
         }
         LocalDateTime now = LocalDateTime.now();
-        bpOrderMapper.update(null, new UpdateWrapper<BpOrder>()
+        int updatedRows = bpOrderMapper.update(null, new UpdateWrapper<BpOrder>()
                 .eq("id", order.getId())
                 .isNull("acknowledged_at")
                 .set("acknowledged_at", now)
@@ -546,6 +605,11 @@ public class BpOrderServiceImpl implements BpOrderService {
                 .set("ack_method", "UPLOAD")
                 .set("ack_document_id", ackDocumentId)
                 .set(order.getDeliveredAt() == null, "delivered_at", now));
+        if (updatedRows == 0) {
+            // 台帳登録（別tx）は確定していても、受領記録が付かなかった以上
+            // 成功応答にはしない（並行受領との競合）。
+            throw BusinessException.of(409, "error.bpOrder.alreadyAcknowledged");
+        }
         BpOrder updated = bpOrderMapper.selectById(order.getId());
         return toDto(updated == null ? order : updated, snapshot, List.of());
     }

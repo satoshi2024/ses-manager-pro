@@ -142,6 +142,7 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
         draft.setCostPrice(original.getCostPrice());
         draft.setSettlementHoursMin(original.getSettlementHoursMin());
         draft.setSettlementHoursMax(original.getSettlementHoursMax());
+        draft.setSettlementUnitMinutes(original.getSettlementUnitMinutes());
         draft.setFractionRule(original.getFractionRule());
         draft.setAutoRenew(original.getAutoRenew());
         // #723: 必須明示事項のうち継続する内容（役務内容・提供場所・支払方法）は引き継ぐ。

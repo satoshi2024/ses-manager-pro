@@ -109,6 +109,9 @@ function addLineRow(line) {
         <td><input type="number" class="form-control form-control-sm" name="unitPrice" aria-label="${label('salesOrder.modal.line.unitPrice')}" value="${line.unitPrice || ''}" required></td>
         <td><input type="number" step="0.1" class="form-control form-control-sm" name="settlementMin" aria-label="${label('salesOrder.modal.line.settlementMin')}" value="${line.settlementMin || ''}"></td>
         <td><input type="number" step="0.1" class="form-control form-control-sm" name="settlementMax" aria-label="${label('salesOrder.modal.line.settlementMax')}" value="${line.settlementMax || ''}"></td>
+        <td><input type="text" class="form-control form-control-sm" name="workDescription" aria-label="${label('salesOrder.modal.line.workDescription')}" maxlength="500" value="${SES.escapeHtml(line.workDescription || '')}"></td>
+        <td><input type="date" class="form-control form-control-sm" name="periodFrom" aria-label="${label('salesOrder.modal.line.periodFrom')}" value="${line.periodFrom || ''}"></td>
+        <td><input type="date" class="form-control form-control-sm" name="periodTo" aria-label="${label('salesOrder.modal.line.periodTo')}" value="${line.periodTo || ''}"></td>
         <td><input type="text" class="form-control form-control-sm" name="remarks" aria-label="${label('salesOrder.modal.line.remarks')}" value="${SES.escapeHtml(line.remarks || '')}"></td>
         <td><button type="button" class="btn btn-sm btn-outline-danger btn-remove-line" aria-label="${SES.escapeHtml(SES.i18n.t('common.btn.delete', '削除'))} ${rowNo}">×</button></td>
     `;
@@ -125,21 +128,45 @@ async function presetFromQuotation(quotationId) {
     try {
         const quotation = await SES.api.get(`/api/quotations/${quotationId}`);
         const form = document.getElementById('salesOrderForm');
+        form.reset();
+        document.querySelector('#lineTable tbody').innerHTML = '';
         form.quotationId.value = quotationId;
         form.customerId.value = quotation.customerId;
         form.orderDate.value = SES.util.getLocalDateString();
-        form.startDate.value = quotation.validUntil || '';
+        form.startDate.value = quotation.workPeriodFrom || quotation.validUntil || '';
+        form.endDate.value = quotation.workPeriodTo || '';
+        form.workLocation.value = quotation.workLocation || '';
+        form.contractType.value = quotation.contractType || '';
+        form.settlementUnitMinutes.value = quotation.settlementUnitMinutes != null ? quotation.settlementUnitMinutes : '';
+        form.settlementMethod.value = quotation.settlementMethod || '上下割';
+        form.paymentTerms.value = quotation.paymentTerms || '';
         // 顧客選択の連動を再実行してから明細を埋める
         await loadSelect('/api/customers/options', form.customerId, 'id', r => r.name, quotation.customerId);
         await loadSelect('/api/autocomplete/legal-entities', form.legalEntityId, 'id', r => r.name);
-          await onCustomerChanged();
-          addLineRow({
-            engineerId: quotation.engineerId,
-            projectId: quotation.projectId,
-            unitPrice: quotation.unitPrice,
-            settlementMin: quotation.settlementHoursMin,
-            settlementMax: quotation.settlementHoursMax
-        });
+          await onCustomerChanged(quotation.contactId);
+          if (quotation.lines && quotation.lines.length > 0) {
+            quotation.lines.forEach(l => addLineRow({
+                engineerId: l.engineerId,
+                projectId: quotation.projectId,
+                unitPrice: l.unitPrice,
+                settlementMin: l.settlementMin,
+                settlementMax: l.settlementMax,
+                workDescription: l.workDescription,
+                periodFrom: quotation.workPeriodFrom,
+                periodTo: quotation.workPeriodTo
+            }));
+          } else {
+            addLineRow({
+              engineerId: quotation.engineerId,
+              projectId: quotation.projectId,
+              unitPrice: quotation.unitPrice,
+              settlementMin: quotation.settlementHoursMin,
+              settlementMax: quotation.settlementHoursMax,
+              workDescription: quotation.title,
+              periodFrom: quotation.workPeriodFrom,
+              periodTo: quotation.workPeriodTo
+            });
+          }
         const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('salesOrderModal'));
         modal.show();
     } catch (e) {
@@ -167,6 +194,12 @@ async function openSalesOrderModal(id) {
             form.startDate.value = detail.startDate || '';
             form.endDate.value = detail.endDate || '';
             form.paymentTerms.value = detail.paymentTermsSnapshot || '';
+            form.customerPoDate.value = detail.customerPoDate || '';
+            form.acknowledgedDate.value = detail.acknowledgedDate || '';
+            form.workLocation.value = detail.workLocation || '';
+            form.contractType.value = detail.contractType || '';
+            form.settlementUnitMinutes.value = detail.settlementUnitMinutes != null ? detail.settlementUnitMinutes : '';
+            form.settlementMethod.value = detail.settlementMethod || '上下割';
             await loadSelect('/api/customers/options', form.customerId, 'id', r => r.name, detail.customerId);
             await loadSelect('/api/autocomplete/legal-entities', form.legalEntityId, 'id', r => r.name, detail.legalEntityId);
             (detail.lines || []).forEach(l => addLineRow(l));
@@ -194,6 +227,9 @@ async function saveSalesOrder() {
             unitPrice: tr.querySelector('input[name="unitPrice"]').value,
             settlementMin: tr.querySelector('input[name="settlementMin"]').value || null,
             settlementMax: tr.querySelector('input[name="settlementMax"]').value || null,
+            workDescription: tr.querySelector('input[name="workDescription"]').value || null,
+            periodFrom: tr.querySelector('input[name="periodFrom"]').value || null,
+            periodTo: tr.querySelector('input[name="periodTo"]').value || null,
             remarks: tr.querySelector('input[name="remarks"]').value || null
         });
     });
@@ -207,6 +243,12 @@ async function saveSalesOrder() {
         startDate: form.startDate.value || null,
         endDate: form.endDate.value || null,
         paymentTerms: form.paymentTerms.value || null,
+        customerPoDate: form.customerPoDate.value || null,
+        acknowledgedDate: form.acknowledgedDate.value || null,
+        workLocation: form.workLocation.value || null,
+        contractType: form.contractType.value || null,
+        settlementUnitMinutes: form.settlementUnitMinutes.value === '' ? null : parseInt(form.settlementUnitMinutes.value, 10),
+        settlementMethod: form.settlementMethod.value || '上下割',
         lines: lines
     };
     const id = form.id.value;
@@ -328,14 +370,28 @@ function openSalesOrderDetail(id) {
                 <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.paymentTerms', '支払条件')}:</strong> ${SES.escapeHtml(d.paymentTermsSnapshot || '-')}</div>
                 <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.quotation', '生成元見積')}:</strong> ${SES.escapeHtml(d.quotationNo || '-')}</div>
                 <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.table.amount', '金額')}:</strong> ${d.totalAmountSnapshot ? Number(d.totalAmountSnapshot).toLocaleString() : '-'}</div>
+                <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.customerPoDate', '顧客注文書日')}:</strong> ${SES.escapeHtml(d.customerPoDate || '-')}</div>
+                <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.acknowledgedDate', '請書日')}:</strong> ${SES.escapeHtml(d.acknowledgedDate || '-')}</div>
+                <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.workLocation', '作業場所')}:</strong> ${SES.escapeHtml(d.workLocation || '-')}</div>
+                <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.contractType', '契約形態')}:</strong> ${SES.escapeHtml(d.contractType || '-')}</div>
+                <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.settlementUnitMinutes', '精算単位（分）')}:</strong> ${d.settlementUnitMinutes != null ? d.settlementUnitMinutes : '-'}</div>
+                <div class="col-md-3"><strong>${SES.i18n.t('salesOrder.modal.settlementMethod', '精算方式')}:</strong> ${SES.escapeHtml(d.settlementMethod || '-')}</div>
             </div>
             <h6>${SES.i18n.t('salesOrder.modal.lines', '注文明細')}</h6>
             <table class="table table-sm table-bordered">
-                <thead><tr><th>#</th><th>${SES.i18n.t('salesOrder.modal.line.engineer', '要員')}</th><th>${SES.i18n.t('salesOrder.modal.line.project', '案件')}</th><th>${SES.i18n.t('salesOrder.modal.line.unitPrice', '単価')}</th><th>${SES.i18n.t('salesOrder.table.amount', '金額')}</th><th>${SES.i18n.t('contract.contractNo', '契約')}</th></tr></thead>
+                <thead><tr><th>#</th><th>${SES.i18n.t('salesOrder.modal.line.engineer', '要員')}</th><th>${SES.i18n.t('salesOrder.modal.line.project', '案件')}</th><th>${SES.i18n.t('salesOrder.modal.line.workDescription', '作業内容')}</th><th>${SES.i18n.t('salesOrder.table.period', '期間')}</th><th>${SES.i18n.t('salesOrder.modal.line.unitPrice', '単価')}</th><th>${SES.i18n.t('salesOrder.modal.line.settlement', '精算条件')}</th><th>${SES.i18n.t('salesOrder.table.amount', '金額')}</th><th>${SES.i18n.t('contract.contractNo', '契約')}</th></tr></thead>
                 <tbody>`;
         (d.lines || []).forEach(l => {
+            const settlement = (l.settlementMin != null || l.settlementMax != null)
+                ? `${l.settlementMin != null ? l.settlementMin : ''}〜${l.settlementMax != null ? l.settlementMax : ''}h`
+                    + (l.overUnitPrice != null ? ` ${SES.i18n.t('salesOrder.modal.line.overUnitPrice', '超過')} ${Number(l.overUnitPrice).toLocaleString()}` : '')
+                    + (l.underUnitPrice != null ? ` ${SES.i18n.t('salesOrder.modal.line.underUnitPrice', '控除')} ${Number(l.underUnitPrice).toLocaleString()}` : '')
+                : '-';
             html += `<tr><td>${l.lineNo}</td><td>${SES.escapeHtml(l.engineerName || '')}</td><td>${SES.escapeHtml(l.projectName || '')}</td>
+                <td>${SES.escapeHtml(l.workDescription || '-')}</td>
+                <td class="text-nowrap">${SES.escapeHtml((l.periodFrom || d.startDate || '-') + ' 〜 ' + (l.periodTo || d.endDate || '-'))}</td>
                 <td class="text-end">${l.unitPrice ? Number(l.unitPrice).toLocaleString() : '-'}</td>
+                <td class="text-nowrap">${SES.escapeHtml(settlement)}</td>
                 <td class="text-end">${l.amount ? Number(l.amount).toLocaleString() : '-'}</td>
                 <td>${l.contractNo ? `<a href="/contract/list?openId=${l.contractId}">${SES.escapeHtml(l.contractNo)}</a>` : '-'}</td></tr>`;
         });

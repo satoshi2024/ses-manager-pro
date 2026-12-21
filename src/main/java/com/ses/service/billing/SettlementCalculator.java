@@ -74,4 +74,60 @@ public final class SettlementCalculator {
         }
         return new Breakdown(amount, null, null, null, null);
     }
+
+    /**
+     * 合計実績時間を精算単位（分）へ四捨五入する（#828）。
+     * 単位が null・0以下、または実績が null のときはそのまま返す（丸めなし）。
+     * 作業報告書の超過・不足と請求明細の超過・控除を一致させるため、
+     * 実績保存時の精算計算と報告書表示の両方がこの丸め後時間を使う。
+     */
+    public static BigDecimal roundToUnit(BigDecimal actualHours, Integer unitMinutes) {
+        if (actualHours == null || unitMinutes == null || unitMinutes <= 0) {
+            return actualHours;
+        }
+        BigDecimal unitHours = BigDecimal.valueOf(unitMinutes)
+                .divide(BigDecimal.valueOf(60), 10, RoundingMode.HALF_UP);
+        return actualHours.divide(unitHours, 0, RoundingMode.HALF_UP)
+                .multiply(unitHours).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 超過単価（円/h・上下割・円未満切捨て）。見積書・注文請書の表示と保存に使う（#825/#826）。
+     * 精算上限が無い・0以下の固定では null。請求明細の保存単価（小数2桁）とは表示粒度だけが違い、
+     * 計算式（単価÷上限）は同じ。
+     */
+    public static BigDecimal overUnitPriceYen(BigDecimal unitPriceYen, BigDecimal hoursMax) {
+        if (unitPriceYen == null || hoursMax == null || hoursMax.signum() <= 0) {
+            return null;
+        }
+        return unitPriceYen.divide(hoursMax, 0, RoundingMode.DOWN);
+    }
+
+    /** 控除単価（円/h・上下割・円未満切捨て）。精算下限が無い・0以下では null。 */
+    public static BigDecimal underUnitPriceYen(BigDecimal unitPriceYen, BigDecimal hoursMin) {
+        if (unitPriceYen == null || hoursMin == null || hoursMin.signum() <= 0) {
+            return null;
+        }
+        return unitPriceYen.divide(hoursMin, 0, RoundingMode.DOWN);
+    }
+
+    /** 消費税額（税抜合計へ税率を掛け1回だけ端数処理。請求書と同じ規則）。 */
+    public static BigDecimal taxAmount(BigDecimal taxableTotal, BigDecimal taxRate, RoundingMode mode) {
+        if (taxableTotal == null || taxRate == null) {
+            return BigDecimal.ZERO;
+        }
+        return taxableTotal.multiply(taxRate).setScale(0, mode != null ? mode : RoundingMode.DOWN);
+    }
+
+    /** billing.tax-rounding-mode（DOWN既定／HALF_UP／UP）。不正値は切捨てへ倒す。 */
+    public static RoundingMode taxRoundingMode(String value) {
+        if (value == null) {
+            return RoundingMode.DOWN;
+        }
+        return switch (value.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "HALF_UP" -> RoundingMode.HALF_UP;
+            case "UP" -> RoundingMode.UP;
+            default -> RoundingMode.DOWN;
+        };
+    }
 }

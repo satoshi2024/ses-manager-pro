@@ -186,6 +186,8 @@ function editCustomer(id) {
             $('#cust-deliveryPreference').val(cust.deliveryPreference || 'PDF');
             $('#cust-contactPerson').val(cust.contactPerson);
             $('#cust-contactPhone').val(cust.contactPhone);
+            // 締め日は入力欄を出さないが、既存値を編集で消さないよう保持して送り返す。
+            $('#cust-paymentClosingDay').val(cust.paymentClosingDay != null ? cust.paymentClosingDay : '');
             $('#cust-paymentMonthOffset').val(cust.paymentMonthOffset != null ? cust.paymentMonthOffset : '');
             $('#cust-paymentDay').val(cust.paymentDay != null ? cust.paymentDay : '');
             $('#cust-defaultSubject').val(cust.defaultSubject || '');
@@ -194,6 +196,8 @@ function editCustomer(id) {
             $('#cust-accountTypeOverride').val(cust.accountTypeOverride || '');
             $('#cust-accountNumberOverride').val(cust.accountNumberOverride || '');
             $('#cust-accountHolderKanaOverride').val(cust.accountHolderKanaOverride || '');
+            $('#cust-basicContractName').val(cust.basicContractName || '');
+            $('#cust-basicContractDate').val(cust.basicContractDate || '');
             $('#customerModalTitleText').text(SES.i18n.t('customer.edit', '顧客編集'));
             $('#customerSaveButtonText').text(SES.i18n.t('common.update', '更新'));
             bootstrap.Modal.getOrCreateInstance(document.getElementById('customerModal')).show();
@@ -210,6 +214,7 @@ function editCustomer(id) {
         $('#cust-deliveryPreference').val('PDF');
         $('#cust-contactPerson').val('');
         $('#cust-contactPhone').val('');
+        $('#cust-paymentClosingDay').val('');
         $('#cust-paymentMonthOffset').val('');
         $('#cust-paymentDay').val('');
         $('#cust-defaultSubject').val('');
@@ -218,6 +223,8 @@ function editCustomer(id) {
         $('#cust-accountTypeOverride').val('');
         $('#cust-accountNumberOverride').val('');
         $('#cust-accountHolderKanaOverride').val('');
+        $('#cust-basicContractName').val('');
+        $('#cust-basicContractDate').val('');
         $('#customerModalTitleText').text(SES.i18n.t('customer.new', '顧客登録'));
         $('#customerSaveButtonText').text(SES.i18n.t('common.create', '新規作成'));
         bootstrap.Modal.getOrCreateInstance(document.getElementById('customerModal')).show();
@@ -237,7 +244,7 @@ function saveCustomer() {
         commercialFlow: $('#cust-commercialFlow').val(),
         trustLevel: $('#cust-trustLevel').val(),
         deliveryPreference: $('#cust-deliveryPreference').val(),
-        paymentClosingDay: null,
+        paymentClosingDay: $('#cust-paymentClosingDay').val() === '' ? null : parseInt($('#cust-paymentClosingDay').val(), 10),
         paymentMonthOffset: $('#cust-paymentMonthOffset').val() === '' ? null : parseInt($('#cust-paymentMonthOffset').val(), 10),
         paymentDay: $('#cust-paymentDay').val() === '' ? null : parseInt($('#cust-paymentDay').val(), 10),
         defaultSubject: $('#cust-defaultSubject').val() || null,
@@ -245,7 +252,9 @@ function saveCustomer() {
         branchNameOverride: $('#cust-branchNameOverride').val() || null,
         accountTypeOverride: $('#cust-accountTypeOverride').val() || null,
         accountNumberOverride: $('#cust-accountNumberOverride').val() || null,
-        accountHolderKanaOverride: $('#cust-accountHolderKanaOverride').val() || null
+        accountHolderKanaOverride: $('#cust-accountHolderKanaOverride').val() || null,
+        basicContractName: $('#cust-basicContractName').val() || null,
+        basicContractDate: $('#cust-basicContractDate').val() || null
     };
 
     if (id) {

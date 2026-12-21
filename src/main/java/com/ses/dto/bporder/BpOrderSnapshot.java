@@ -10,6 +10,8 @@ import java.util.List;
  * BP注文書の発行時点snapshot（#827）。t_bp_order.content_snapshot_json にJSONで固定し、
  * PDFはこの内容だけから描く。顧客名・売単価・粗利は一切入れない。
  *
+ * @param contractDate       委託日（未定ならNULLで、未定事項として印字する。見出しの
+ *                           発行日（orderDate）とは別項目として書面に明示する）
  * @param paymentRuleText    支払期日の文（例: 作業月の1か月後の30日（例: 2026年5月分 → 2026年6月30日））。
  *                           支払条件が未定の場合はNULLで、未定事項として印字する
  * @param firstPaymentDueDate 最初の作業月に対する具体的な支払期日（支払条件が未定ならNULL）
@@ -22,6 +24,7 @@ public record BpOrderSnapshot(
         String orderNo,
         Integer versionNo,
         LocalDate orderDate,
+        LocalDate contractDate,
         String bpCompanyName,
         String bpRepresentative,
         String bpAddress,

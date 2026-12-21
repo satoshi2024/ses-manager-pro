@@ -353,8 +353,10 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         if (issuer != null && StringUtils.hasText(issuer.bankLine())) {
             return issuer.bankLine();
         }
-        return firstText(detail.getCompanyBankInfo(),
-                systemConfigService.getString("company.bank-info", ""));
+        // company.bank-info へ無条件に倒さない。複数法人で発行法人の口座が未登録のとき、
+        // 他法人の振込先を印字しながら送付警告だけ出る食い違いになるため。
+        // detail.companyBankInfo は snapshot／プロフィール解決結果由来の値だけを使う。
+        return firstText(detail.getCompanyBankInfo(), "");
     }
 
     static AddresseeSnapshot parseAddressee(String json) {

@@ -80,6 +80,9 @@ class ContractServiceImplTest {
     @Mock
     private com.ses.service.staffing.StaffingContractSyncService staffingSync;
 
+    @Mock
+    private com.ses.mapper.QuotationLineMapper quotationLineMapper;
+
     @InjectMocks
     private ContractServiceImpl contractService;
 
@@ -1919,5 +1922,55 @@ class ContractServiceImplTest {
                 () -> contractService.updateWithBusinessRules(update));
         assertEquals("error.contract.bpComplianceEditFailed", ex.getMessageKey());
         verify(contractMapper, never()).updateById(any(Contract.class));
+    }
+
+    @Test
+    void createDraftFromQuotation_明細行ごとに生成し再実行は冪等() {
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                contractService, "quotationLineMapper", quotationLineMapper);
+        com.ses.entity.Quotation q = quotation(30L, 2L, 9L, 4L, new BigDecimal("900000"));
+        q.setWorkPeriodFrom(LocalDate.of(2027, 1, 1));
+        q.setWorkPeriodTo(LocalDate.of(2027, 3, 31));
+        com.ses.entity.QuotationLine first = new com.ses.entity.QuotationLine();
+        first.setId(101L); first.setLineNo(1); first.setEngineerId(2L);
+        first.setUnitPrice(new BigDecimal("900000"));
+        first.setSettlementMin(new BigDecimal("140")); first.setSettlementMax(new BigDecimal("180"));
+        com.ses.entity.QuotationLine second = new com.ses.entity.QuotationLine();
+        second.setId(102L); second.setLineNo(2); second.setEngineerId(3L);
+        second.setUnitPrice(new BigDecimal("800000"));
+        second.setSettlementMin(new BigDecimal("140")); second.setSettlementMax(new BigDecimal("180"));
+        when(quotationLineMapper.selectByQuotationId(30L)).thenReturn(java.util.List.of(first, second));
+        when(contractMapper.selectByQuotationForTenant(30L, "tenant-a")).thenReturn(null);
+        Project prj = new Project();
+        prj.setCustomerId(4L);
+        when(projectMapper.selectById(9L)).thenReturn(prj);
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn(null);
+        java.util.List<Contract> inserted = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicLong ids = new java.util.concurrent.atomic.AtomicLong(500);
+        when(contractMapper.insert(any(Contract.class))).thenAnswer(inv -> {
+            Contract contract = inv.getArgument(0);
+            contract.setId(ids.getAndIncrement());
+            inserted.add(contract);
+            return 1;
+        });
+
+        Contract draft = contractService.createDraftFromQuotation(q);
+
+        assertEquals(2, inserted.size(), "明細2行で契約2件");
+        assertEquals(101L, inserted.get(0).getQuotationLineId());
+        assertEquals(102L, inserted.get(1).getQuotationLineId());
+        assertEquals(2L, inserted.get(0).getEngineerId());
+        assertEquals(3L, inserted.get(1).getEngineerId());
+        assertEquals(new BigDecimal("800000"), inserted.get(1).getSellingPrice());
+        assertEquals(LocalDate.of(2027, 1, 1), inserted.get(0).getStartDate());
+        assertEquals(LocalDate.of(2027, 3, 31), inserted.get(0).getEndDate());
+        assertEquals(inserted.get(0).getId(), draft.getId(), "戻り値は先頭行の契約");
+
+        // 再実行: 既存契約がある行は再利用し、新規作成しない。
+        when(contractMapper.selectByQuotationLine(101L, "tenant-a")).thenReturn(inserted.get(0));
+        when(contractMapper.selectByQuotationLine(102L, "tenant-a")).thenReturn(inserted.get(1));
+        Contract again = contractService.createDraftFromQuotation(q);
+        assertEquals(draft.getId(), again.getId());
+        verify(contractMapper, times(2)).insert(any(Contract.class));
     }
 }

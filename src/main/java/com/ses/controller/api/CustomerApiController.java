@@ -145,6 +145,13 @@ public class CustomerApiController {
         if (customer.getDeliveryPreference() == null || customer.getDeliveryPreference().isBlank()) {
             customer.setDeliveryPreference(existing.getDeliveryPreference());
         }
+        // 基本契約（#826）は未送信の部分更新で消さない（明示 null は NULL 保存）。
+        if (!customerDto.getPresentBasicContractFields().contains("basicContractName")) {
+            customer.setBasicContractName(existing.getBasicContractName());
+        }
+        if (!customerDto.getPresentBasicContractFields().contains("basicContractDate")) {
+            customer.setBasicContractDate(existing.getBasicContractDate());
+        }
         requireLegalEntityContext().ifPresent(ctx -> {
             ctx.assertCurrent(existing.getLegalEntityId());
             customer.setLegalEntityId(existing.getLegalEntityId());
