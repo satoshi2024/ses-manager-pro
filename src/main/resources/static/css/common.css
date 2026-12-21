@@ -2231,7 +2231,10 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     padding-right: 0.25rem;
     font-size: 0.8rem;
 }
-/* 矢印キー移動のため dropdown-item を併記するが、見た目はボタンのままにする */
+/* 矢印キー移動のため dropdown-item を併記するが、見た目はボタンのままにする。
+   Bootstrap の .dropdown-item（background-color:transparent / border:0）は .btn より
+   後に定義され同詳細度で勝つため、枠線・背景・文字色をボタンの変数で戻す。
+   ライトテーマの .dropdown-item 向け !important 上書きにも勝つよう !important を付ける */
 .top-header .account-language-row .btn.dropdown-item {
     width: auto;
     text-align: center;
@@ -2239,11 +2242,22 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 .top-header .account-menu .btn.dropdown-item {
     padding-top: 0.25rem;
     padding-bottom: 0.25rem;
+    border: var(--bs-btn-border-width) solid var(--bs-btn-border-color);
+    background-color: var(--bs-btn-bg) !important;
+    color: var(--bs-btn-color) !important;
 }
-.top-header .account-language-row .btn.active {
-    background-color: var(--accent-blue);
+.top-header .account-menu .btn.dropdown-item:hover,
+.top-header .account-menu .btn.dropdown-item:focus {
+    background-color: var(--bs-btn-hover-bg) !important;
+    border-color: var(--bs-btn-hover-border-color);
+    color: var(--bs-btn-hover-color) !important;
+}
+.top-header .account-language-row .btn.dropdown-item.active,
+.top-header .account-language-row .btn.dropdown-item.active:hover,
+.top-header .account-language-row .btn.dropdown-item.active:focus {
+    background-color: var(--accent-blue) !important;
     border-color: var(--accent-blue);
-    color: #fff;
+    color: #fff !important;
 }
 /* 表示（ライト／ダーク）: 現在のテーマ側を強調する */
 [data-bs-theme="light"] .theme-label-light,

@@ -328,7 +328,21 @@ class SidebarHeaderLayout899Test {
                 .contains("@media (min-width: 992px)")
                 .contains("@media (max-width: 767.98px)")
                 .contains("width: 260px")
-                .contains("[data-bs-theme=\"light\"] .dropdown-menu-dark .dropdown-item-text");
+                .contains("[data-bs-theme=\"light\"] .dropdown-menu-dark .dropdown-item-text")
+                // 矢印キー用の dropdown-item 併記でボタンの枠線・背景・文字色が消えないこと
+                // （Bootstrap の .dropdown-item が .btn より後で勝つため変数で戻す）
+                .contains(".top-header .account-menu .btn.dropdown-item {")
+                .contains("border: var(--bs-btn-border-width) solid var(--bs-btn-border-color);")
+                .contains("background-color: var(--bs-btn-bg) !important;")
+                .contains(".top-header .account-menu .btn.dropdown-item:hover")
+                .contains("background-color: var(--bs-btn-hover-bg) !important;")
+                .contains(".top-header .account-language-row .btn.dropdown-item.active")
+                .contains("background-color: var(--accent-blue) !important;")
+                .contains("color: #fff !important;");
+        // 言語4つ＋表示ボタンは矢印キー移動のため dropdown-item を併記する
+        assertThat(countOccurrences(header, "btn-outline-secondary flex-fill text-nowrap dropdown-item"))
+                .isEqualTo(4);
+        assertThat(header).contains("justify-content-center gap-2 dropdown-item\" type=\"button\" id=\"theme-toggle-btn\"");
         // menu.ai はバンドル側も新名称（表示はバンドルが勝つ）
         assertThat(read("messages.properties")).contains("menu.ai=AIマッチング");
         assertThat(read("messages_en.properties")).contains("menu.ai=AI Matching");
