@@ -14,6 +14,8 @@ import com.ses.service.ai.AiGatewayResult;
 import com.ses.service.security.DataScopeService;
 import com.ses.service.ai.LegacyAiEndpointBoundary;
 import com.ses.service.ai.copilot.CopilotExecutionContext;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -39,6 +41,12 @@ public class AiRestController {
     private final CustomerMapper customerMapper;
 
     /**
+     * promptの上限。既存のAI質問上限（CopilotApiControllerの2000文字）にそろえ、
+     * 巨大入力による伏せ字処理・外部送信のコスト増幅を入口で止める（ReDoS対策の多層防御）。
+     */
+    static final int MAX_PROMPT_LENGTH = 2000;
+
+    /**
      * AI対話リクエスト。APIキーはサーバー側設定(ai.api-key)のみを使用するため、
      * クライアントからのAPIキー等の未知フィールドは受け付けない
      * （ACC-SEC-P1-004: 旧 apiKey フィールドをサイレントに無視・使用しない）。
@@ -49,6 +57,7 @@ public class AiRestController {
      * DTO 側で明示的に検出する必要がある。
      */
     public static class AiChatRequest {
+        @Size(max = MAX_PROMPT_LENGTH, message = "入力は2000文字以内にしてください。")
         private String prompt;
         private Long engineerId;
         private Long projectId;
@@ -74,7 +83,7 @@ public class AiRestController {
     }
 
     @PostMapping("/chat")
-    public ApiResult<String> chat(@RequestBody AiChatRequest request) {
+    public ApiResult<String> chat(@Valid @RequestBody AiChatRequest request) {
         if (!request.getUnknownFields().isEmpty()) {
             // 旧 apiKey を含む未知フィールドはサイレントに無視せず拒否する（値はエコーしない）。
             return ApiResult.error(400, "許可されていないフィールドが含まれています。APIキーはサーバー側で管理されます。");

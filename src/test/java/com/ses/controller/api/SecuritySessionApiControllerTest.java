@@ -181,6 +181,44 @@ class SecuritySessionApiControllerTest {
                 "BREAK_GLASS_MFA_RECOVERY_CODE_FAILED", false);
     }
 
+    /** 済んだ session は6桁しか照合しないので、回復コードの形の誤入力も確認コードの誤りとして残す。 */
+    @Test
+    void 済んだsessionで回復コードの形を誤入力しても確認コードの誤りとして残す() {
+        when(mfaService.isRequired(any())).thenReturn(true);
+        putEvidence(1L, MfaEvidenceMethod.TOTP, NOW);
+        when(mfaService.verifyTotp(1L, "ABCD-EFGH-IJKL-MNOP")).thenReturn(false);
+
+        assertThrows(BusinessException.class,
+                () -> controller.verify(new MfaCodeRequest("ABCD-EFGH-IJKL-MNOP"), current(), request, response));
+
+        verify(mfaService, never()).authenticate(any(), any());
+        verify(auditLogService).record("admin", "AUTH", "/api/security/mfa/verify", 401,
+                "BREAK_GLASS_MFA_CONFIRMATION_CODE_FAILED", false);
+        verify(auditLogService, never()).record(any(), any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.contains("RECOVERY_CODE_FAILED"),
+                org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    /** 監査 code の判定が落ちても、試行の記録・上限通知・401応答は変えない（best-effort）。 */
+    @Test
+    void 監査codeの判定が落ちても試行記録と401応答を変えない() {
+        LocalDateTime lockedUntil = LocalDateTime.of(2026, 11, 29, 1, 15);
+        // 1回目は入口判定（mayUseTotp）、2回目が監査 code の判定
+        when(mfaService.isRequired(any())).thenReturn(true)
+                .thenThrow(new IllegalStateException("requirement unavailable"));
+        when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
+        when(mfaAttemptService.reserve(1L, request)).thenReturn(new MfaAttemptLimit(lockedUntil, false));
+
+        assertThatThrownBy(() -> controller.verify(new MfaCodeRequest("000000"), current(), request, response))
+                .isInstanceOf(BusinessException.class).hasMessage("error.mfa.invalidCode");
+
+        verify(mfaAttemptService).recordFailure(1L, request);
+        verify(securityNotifier).secondFactorLocked(1L, lockedUntil);
+        verify(auditLogService, never()).record(any(), any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
     /** #888: 登録時・step-up のコード誤りも残すが、設定の期限切れは誤りではないので残さない。 */
     @Test
     void 登録時とstepUpのコード誤りも履歴用監査に残し期限切れは残さない() {

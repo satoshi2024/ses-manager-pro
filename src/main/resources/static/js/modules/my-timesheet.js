@@ -319,12 +319,18 @@ function submitMyByMonth(contractId) {
     if (myMonthValue) {
         let [y, m] = myMonthValue.split('-');
         let daysInMonth = new Date(y, m, 0).getDate();
+        // 未来日は入力できないため、未入力警告はJSTの今日までを数える（未来月は0日）。
+        // 全月を数えると月中提出で必ず未来日が警告に並んでしまう。
+        const today = myTodayJst();
+        const lastDay = myMonthValue < today.slice(0, 7) ? daysInMonth
+            : myMonthValue === today.slice(0, 7)
+                ? Math.min(daysInMonth, Number(today.slice(8, 10))) : 0;
         let enteredDates = new Set((row.dailies || []).map(d => d.workDate));
 
         let cStart = row.contractStartDate ? new Date(row.contractStartDate) : null;
         let cEnd = row.contractEndDate ? new Date(row.contractEndDate) : null;
 
-        for (let i = 1; i <= daysInMonth; i++) {
+        for (let i = 1; i <= lastDay; i++) {
             let d = new Date(y, m - 1, i);
             let dStr = y + '-' + m + '-' + String(i).padStart(2, '0');
 

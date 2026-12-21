@@ -2,11 +2,13 @@ package com.ses.service.ai;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * #880 AIチャット自由入力の住所伏せ字と、既存3種（mail・電話・郵便番号）の漏れ補強。
@@ -110,6 +112,70 @@ class AiPiiMaskerAddressTest {
         // ハイフン無しの携帯番号・国番号付き。
         assertEquals("電話は[MASKED]です", AiPiiMasker.maskContacts("電話は09012345678です"));
         assertEquals("電話は[MASKED]です", AiPiiMasker.maskContacts("電話は+819012345678です"));
+    }
+
+    @Test
+    void 町名内部のがを含む住所も伏せる() {
+        // 霞が関・自由が丘・雑司が谷のように町名内部に「が」を含む住所。
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("東京都千代田区霞が関3-1-1"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("目黒区自由が丘1-1"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("豊島区雑司が谷1-1"));
+        assertEquals(List.of(AiPiiMasker.PII_ADDRESS),
+                AiPiiMasker.findUnmaskedPii("東京都千代田区霞が関3-1-1", Map.of()));
+        // 助詞の「が」は跨がない（一般文を住所と誤認しない）。
+        for (String safe : List.of(
+                "千代田区が3-5件の案件",
+                "新宿区が人気で1-2月は忙しい",
+                "千代田区丸の内が3件あります")) {
+            assertEquals(safe, AiPiiMasker.maskContacts(safe), "誤検知しない: " + safe);
+            assertEquals(List.of(), AiPiiMasker.findUnmaskedPii(safe, Map.of()),
+                    "PII検出もしない: " + safe);
+        }
+    }
+
+    @Test
+    void 郵便番号と住所の連写も残さない() {
+        // 住所が郵便番号の後半を飲み込んで「〒100-」を残さない。
+        assertEquals("[MASKED][MASKED]",
+                AiPiiMasker.maskContacts("〒100-0001東京都千代田区丸の内1-1"));
+        assertEquals("[MASKED][MASKED]",
+                AiPiiMasker.maskContacts("100-0001千代田区丸の内1-1"));
+        // U+2010ハイフンの郵便番号も伏せる（住所・電話とそろえる）。
+        assertEquals("郵便番号は[MASKED]です", AiPiiMasker.maskContacts("郵便番号は100\u20100001です"));
+        assertEquals("[MASKED]", AiPiiMasker.maskContacts("〒100\u20100001"));
+    }
+
+    @Test
+    void ハイフン範囲や日付や金額は伏せない() {
+        for (String safe : List.of(
+                "大阪市3-5件",
+                "新宿区1-2月",
+                "港区9-17時",
+                "大阪市北区60-70万円",
+                "中央区2026-09-08",
+                "千代田区丸の内2026-09-08",
+                "大阪市3-5名",
+                "新宿区3-5ヶ月")) {
+            assertEquals(safe, AiPiiMasker.maskContacts(safe), "誤検知しない: " + safe);
+            assertEquals(List.of(), AiPiiMasker.findUnmaskedPii(safe, Map.of()),
+                    "PII検出もしない: " + safe);
+        }
+        // 番地の後に一般文が続く通常の住所は伏せ続ける。
+        assertEquals("[MASKED]の案件は3件",
+                AiPiiMasker.maskContacts("千代田区丸の内1-1の案件は3件"));
+        assertEquals("[MASKED]へ送る", AiPiiMasker.maskContacts("千代田区丸の内1-1へ送る"));
+    }
+
+    @Test
+    void 空白連続や市区町村文字の繰り返しで遅くならない() {
+        // ReDoS回帰: 空白2000個・「市」5000個等が秒単位かからないこと。
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+            AiPiiMasker.maskContacts("千代田区" + " ".repeat(2000));
+            AiPiiMasker.maskContacts("千代田区" + " ".repeat(2000) + "1");
+            AiPiiMasker.maskContacts("市".repeat(5000));
+            AiPiiMasker.maskContacts("町".repeat(5000) + "1");
+            AiPiiMasker.findUnmaskedPii("千代田区" + " ".repeat(2000), Map.of());
+        });
     }
 
     @Test

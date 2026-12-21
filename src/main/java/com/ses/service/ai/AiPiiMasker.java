@@ -64,8 +64,12 @@ public final class AiPiiMasker {
 
     private static final Pattern HTML = Pattern.compile("(?i)<[^>]+>");
 
-    /** 区切り判定で吸収する空白（通常の空白・Unicode空白・ゼロ幅文字）。NFKC後の文字列へ適用する。 */
-    private static final String DELIMITER_WS = "[\\s\\p{Z}\\u200B-\\u200D\\uFEFF]*";
+    /**
+     * 区切り判定で吸収する空白（通常の空白・Unicode空白・ゼロ幅文字）。NFKC後の文字列へ適用する。
+     * 占有量詞にして、空白の連続を複数の空白groupで分け合うbacktrack（ReDoS）を防ぐ。
+     * 後続tokenは空白classに含まれないため、占有しても正規の区切りの一致は変わらない。
+     */
+    private static final String DELIMITER_WS = "[\\s\\p{Z}\\u200B-\\u200D\\uFEFF]*+";
 
     /**
      * promptの区切り（開閉・TASK）。判定はNFKC正規化後の文字列に対して行い、
@@ -90,7 +94,7 @@ public final class AiPiiMasker {
                 pattern.append(DELIMITER_WS);
             }
             char c = name.charAt(i);
-            pattern.append(c == '_' ? "[_\\s\\p{Z}\\u200B-\\u200D\\uFEFF]*" : Pattern.quote(String.valueOf(c)));
+            pattern.append(c == '_' ? "[_\\s\\p{Z}\\u200B-\\u200D\\uFEFF]*+" : Pattern.quote(String.valueOf(c)));
         }
         return pattern.toString();
     }
@@ -109,49 +113,76 @@ public final class AiPiiMasker {
     private static final String PHONE_SEPARATOR = "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\u30FC ()]?";
     private static final Pattern PHONE = Pattern.compile("(?<![0-9])(?:\\+81" + PHONE_SEPARATOR + "|0)[0-9]{1,4}"
             + PHONE_SEPARATOR + "[0-9]{1,4}" + PHONE_SEPARATOR + "[0-9]{3,4}(?![0-9])");
+    /** ハイフン類（U+2010等を含む。NFKCで半角化されないものも拾う。郵便番号・番地で共用）。 */
+    private static final String HYPHEN_CLASS = "[-\\u2010-\\u2015\\u2212]";
     /** 〒付き（ハイフン任意）と、〒無しの3桁-4桁（#880。日付2026-09-08等とは形が違う）。 */
     private static final Pattern POSTAL_CODE = Pattern.compile(
-            "\\u3012 ?[0-9]{3}-?[0-9]{4}(?![0-9])|(?<![0-9-])[0-9]{3}-[0-9]{4}(?![0-9-])");
+            "\\u3012 ?[0-9]{3}" + HYPHEN_CLASS + "?[0-9]{4}(?![0-9])"
+                    + "|(?<![0-9" + HYPHEN_CLASS.substring(1) + ")[0-9]{3}" + HYPHEN_CLASS
+                    + "[0-9]{4}(?![0-9" + HYPHEN_CLASS.substring(1) + ")");
     /** 都道府県名（47）。住所判定の起点。都道府県名だけでは住所とみなさない（#880）。 */
     private static final String PREFECTURE = "(?:北海道|青森県|岩手県|宮城県|秋田県|山形県|福島県"
             + "|茨城県|栃木県|群馬県|埼玉県|千葉県|東京都|神奈川県|新潟県|富山県|石川県|福井県"
             + "|山梨県|長野県|岐阜県|静岡県|愛知県|三重県|滋賀県|京都府|大阪府|兵庫県|奈良県"
             + "|和歌山県|鳥取県|島根県|岡山県|広島県|山口県|徳島県|香川県|愛媛県|高知県|福岡県"
             + "|佐賀県|長崎県|熊本県|大分県|宮崎県|鹿児島県|沖縄県)";
-    /** 市区町村（郡含む）。「株式市場」「対象区域」等の一般語を住所と誤認しないよう後続語を除く。 */
+    /**
+     * 市区町村（郡含む）。「株式市場」「対象区域」等の一般語を住所と誤認しないよう後続語を除く。
+     * 原子groupで最短の市区町村に確定させ、市区町村×町名の長さの組合せbacktrack（ReDoS）を断つ
+     * （「大阪市北区梅田」は大阪市＋町名「北区梅田」として同じ範囲が伏せられる）。
+     * 名前部分に数字を許さないことで、郵便番号と住所の連写（〒100-0001東京都…）で
+     * 郵便番号の後半を市区町村が飲み込む残留を防ぎ、区も名前部分には含めない。
+     */
     private static final String MUNICIPALITY =
-            "(?:(?![はをにへが])[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}0-9ー]){1,10}?"
-                    + "(?:市(?![場況民内])|区(?![域間分別])|町|村|郡)";
-    /** 町名部分。文の助詞（は・を・に・へ・が）や読点は跨がない。先頭の助詞も町名にしない。 */
+            "(?>(?:(?![はをにへが区])[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}ー]){1,10}?"
+                    + "(?:市(?![場況民内])|区(?![域間分別])|町|村|郡))";
+    /**
+     * 町名部分。文の助詞（は・を・に・へ）や読点は跨がない。先頭の助詞も町名にしない
+     * （「〜区が…」の一般文を住所と誤認しないため、先頭の「が」も町名にしない）。
+     * 町名内部の「が」は漢字・カタカナが続く場合だけ許す（霞が関・自由が丘・雑司が谷。
+     * 助詞の「が」の後に番地や一般文が続く形は跨がない）。
+     * 先頭の数字は「1番町」のような町名のため許すが、2文字目以降の数字は番地側に残す
+     * （日付・件数の数字を町名が飲み込んで番地判定をすり抜けないため）。
+     */
     private static final String TOWN = "(?:(?![のはをにへとがもで])"
             + "[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}0-9ー]"
-            + "(?:(?![はをにへが])[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}0-9ー]){0,14}?)?";
-    /** 住所の構成要素間の空白（「東京都 千代田区 丸の内 1-1」のような空白入り表記。#880）。 */
-    private static final String ADDRESS_SPACE = "[\\s\\p{Z}]*";
-    /** 番地のハイフン類（U+2010等を含む。NFKCで半角化されないものも拾う）。 */
-    private static final String ADDRESS_HYPHEN = "[-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212]";
+            + "(?:(?:(?![はをにへが])[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}ー])"
+            + "|が(?=[\\p{IsHan}\\p{IsKatakana}])){0,14}?)?";
+    /**
+     * 住所の構成要素間の空白（「東京都 千代田区 丸の内 1-1」のような空白入り表記。#880）。
+     * 占有量詞にして、空白の連続を複数の空白groupで分け合う立方backtrack（ReDoS）を防ぐ。
+     * 後続要素は空白で始まらないため、空白の個数によらず一致範囲は変わらない。
+     */
+    private static final String ADDRESS_SPACE = "[\\s\\p{Z}]*+";
     /** 漢数字（1〜99。「一丁目」「二十三番」等）。百以上・漢数字だけの単独番地は対象外。 */
     private static final String KANJI_NUMBER = "(?:[一二三四五六七八九]十[一二三四五六七八九]?"
             + "|十[一二三四五六七八九]?|[一二三四五六七八九])";
     /** 番地の数（半角数字または漢数字）。 */
     private static final String ADDRESS_DIGITS = "(?:[0-9]{1,4}|" + KANJI_NUMBER + ")";
+    /** 件数・日付・金額等の助数詞・単位。直後に付く数字は番地とみなさない。 */
+    private static final String ADDRESS_COUNTER =
+            "(?:件|年|月|日|時|分|秒|円|万|億|%|人|名|社|台|本|回|歳|才|時間|週|ヶ月|か月|カ月)";
     /**
      * 番地部分（ハイフン番地・丁目・番/号・条・単独数字）。これが無ければ住所とみなさない。
-     * 単独数字（「丸の内1」）は件数・日付・金額等の助数詞が直後に付く場合は番地とみなさない
-     * （「新宿区の案件3件」「千代田区2026年」は伏せない）。階（「丸の内13階」）は建物内の
-     * 位置のため伏せる側に倒す。
+     * ハイフン番地・単独数字は、件数・期間・金額等の助数詞が直後に付く場合は番地とみなさない
+     * （「大阪市3-5件」「新宿区1-2月」「大阪市北区60-70万円」「千代田区2026年」は伏せない）。
+     * YYYY-MM-DD形の日付もハイフン番地とみなさない。単独数字の直後にハイフン・スラッシュ＋数字が
+     * 続く形も、範囲・日付の一部として番地にしない（助数詞で弾かれたハイフン形への後退を防ぐ）。
+     * 階（「丸の内13階」）は建物内の位置のため伏せる側に倒す。
      */
-    private static final String ADDRESS_NUMBER = "(?:[0-9]{1,4}(?:" + ADDRESS_SPACE + ADDRESS_HYPHEN
-            + ADDRESS_SPACE + "[0-9]{1,4}){1,3}(?![0-9])"
-            + "|" + ADDRESS_DIGITS + "丁目(?:[\\s\\p{Z}]?" + ADDRESS_DIGITS + "番地?)?"
-            + "(?:[\\s\\p{Z}]?" + ADDRESS_DIGITS + "号)?"
-            + "|" + ADDRESS_DIGITS + "番地?(?:[\\s\\p{Z}]?" + ADDRESS_DIGITS + "号)?"
+    private static final String ADDRESS_NUMBER = "(?:(?<![0-9])"
+            + "(?![0-9]{4}" + HYPHEN_CLASS + "[0-9]{1,2}" + HYPHEN_CLASS + "[0-9]{1,2}(?![0-9]))"
+            + "[0-9]{1,4}(?:" + ADDRESS_SPACE + HYPHEN_CLASS
+            + ADDRESS_SPACE + "[0-9]{1,4}){1,3}(?![0-9])(?!" + ADDRESS_COUNTER + ")"
+            + "|" + ADDRESS_DIGITS + "丁目(?:[\\s\\p{Z}]?+" + ADDRESS_DIGITS + "番地?)?"
+            + "(?:[\\s\\p{Z}]?+" + ADDRESS_DIGITS + "号)?"
+            + "|" + ADDRESS_DIGITS + "番地?(?:[\\s\\p{Z}]?+" + ADDRESS_DIGITS + "号)?"
             + "|" + ADDRESS_DIGITS + "号"
             + "|" + ADDRESS_DIGITS + "条(?:[東西南北]" + ADDRESS_DIGITS + "(?:丁目)?"
-            + "(?:" + ADDRESS_SPACE + ADDRESS_HYPHEN + ADDRESS_SPACE + "[0-9]{1,4})?"
+            + "(?:" + ADDRESS_SPACE + HYPHEN_CLASS + ADDRESS_SPACE + "[0-9]{1,4})?"
             + "|" + ADDRESS_DIGITS + "丁目)?"
-            + "|[0-9]{1,4}(?![0-9])"
-            + "(?!(?:件|年|月|日|時|分|秒|円|万|億|%|人|名|社|台|本|回|歳|才|時間)))";
+            + "|[0-9]{1,4}(?![0-9])(?!" + HYPHEN_CLASS + "[0-9])(?!" + "/[0-9])"
+            + "(?!" + ADDRESS_COUNTER + "))";
     /**
      * 住所らしい文字列（#880）。「都道府県＋市区町村＋（町名）＋番地」または
      * 「市区町村＋（町名）＋番地」の形だけを対象とし、都道府県名だけ・市区町村名だけ・
@@ -333,8 +364,12 @@ public final class AiPiiMasker {
             "(?i)(?:^|[\\s,]+)(?:Inc\\.?|Ltd\\.?|LLC|L\\.L\\.C\\.|Corp\\.?|Corporation|Co\\.,? ?Ltd\\.?"
                     + "|K\\.K\\.|G\\.K\\.|KK|GK)(?:$|[\\s,]+)");
 
-    /** 核の文字間・法人格との間に許す区切り（空白・中点・ハイフン類・スラッシュ・長音）。 */
-    private static final String CUSTOMER_SEPARATOR = "[\\s\\p{Z}・\\-\\u2010-\\u2015\\u2212/_ー]*";
+    /**
+     * 核の文字間・法人格との間に許す区切り（空白・中点・読点・カンマ・ハイフン類・スラッシュ・長音）。
+     * 「Tsukimi, Inc.」のカンマ区切りも吸収する。個数を有界にして、区切りの連続を
+     * 核の文字間のgroupで分け合うbacktrack（ReDoS）を防ぐ。
+     */
+    private static final String CUSTOMER_SEPARATOR = "[\\s\\p{Z}・,、\\-\\u2010-\\u2015\\u2212/_ー]{0,3}";
 
     /**
      * 案件名に含まれる顧客（取引先）名を {@code [顧客]} へ伏せる（#879）。
@@ -391,11 +426,13 @@ public final class AiPiiMasker {
         while (stripped) {
             stripped = false;
             for (String form : CORPORATE_FORMS) {
-                if (core.startsWith(form) && core.length() > form.length()) {
+                // 法人格そのものだけの登録名（「株式会社」等）も剥がし切り、核を空にして
+                // 法人格自体を核として過剰に伏せない（下の長さ判定でnullになる）。
+                if (core.startsWith(form)) {
                     core = core.substring(form.length()).strip();
                     stripped = true;
                 }
-                if (core.endsWith(form) && core.length() > form.length()) {
+                if (!core.isEmpty() && core.endsWith(form)) {
                     core = core.substring(0, core.length() - form.length()).strip();
                     stripped = true;
                 }
@@ -403,7 +440,11 @@ public final class AiPiiMasker {
         }
         // 登録名側の区切り（「月見・ソリューションズ」「Tsukimi-Solutions」）も剥がし、
         // 区切り無し・別の区切りの案件名表記と一致させる。長音「ー」は名前の一部として残す。
-        core = core.replaceAll("[\\s\\p{Z}・\\-\\u2010-\\u2015\\u2212/_]+", "");
+        core = core.replaceAll("[\\s\\p{Z}・,、\\-\\u2010-\\u2015\\u2212/_]+", "");
+        // 区切り入りで書かれた法人格だけの登録名（「株 式 会 社」等）も核にしない。
+        if (CORPORATE_FORMS.contains(core)) {
+            return null;
+        }
         return core.codePointCount(0, core.length()) >= 2 ? core : null;
     }
 
@@ -475,16 +516,20 @@ public final class AiPiiMasker {
                 body.append(kanaCharPattern(c));
             }
         }
+        // 英字法人格は裸のKK・GKも含める（英字核では前後の英数字境界で、法人格の一部でない
+        // KK・GKの誤一致を防ぐ）。法人格の後に敬称が付く形（「株式会社様」「Inc.様」）も
+        // まとめて伏せ、敬称だけを残さない。
         String forms = String.join("|", CORPORATE_FORMS.stream().map(Pattern::quote).toList())
                 + "|Inc\\.?|Ltd\\.?|LLC|L\\.L\\.C\\.|Corp\\.?|Corporation|Co\\.,? ?Ltd\\.?"
-                + "|K\\.K\\.|G\\.K\\.";
+                + "|K\\.K\\.|G\\.K\\.|KK|GK";
         boolean headAscii = isAsciiAlphanumeric(core.codePointAt(0));
         boolean tailAscii = isAsciiAlphanumeric(core.codePointBefore(core.length()));
         return Pattern.compile("(?i)"
                 + (headAscii ? "(?<![A-Za-z0-9])" : "")
                 + "(?:(?:" + forms + ")" + CUSTOMER_SEPARATOR + ")?"
                 + body
-                + "(?:" + CUSTOMER_SEPARATOR + "(?:(?:" + forms + ")|様|御中))?"
+                + "(?:" + CUSTOMER_SEPARATOR
+                + "(?:(?:" + forms + ")" + CUSTOMER_SEPARATOR + "(?:様|御中)?|様|御中))?"
                 + (tailAscii ? "(?![A-Za-z0-9])" : ""));
     }
 
@@ -494,10 +539,25 @@ public final class AiPiiMasker {
                 || codePoint >= 'a' && codePoint <= 'z';
     }
 
-    /** 住所patternの前段判定（市区町村郡・条のいずれも無ければ住所はあり得ない。長文走査の線形性を守る）。 */
+    /**
+     * 住所patternの前段判定。市区町村郡・条のいずれかと、番地の数字（半角数字・漢数字）の
+     * 両方が無ければ住所はあり得ない（長文・空白連続の走査をpatternに渡さない。ReDoS対策）。
+     */
     private static boolean mayContainAddress(String text) {
-        return text.indexOf('市') >= 0 || text.indexOf('区') >= 0 || text.indexOf('町') >= 0
-                || text.indexOf('村') >= 0 || text.indexOf('郡') >= 0 || text.indexOf('条') >= 0;
+        boolean suffix = false;
+        boolean number = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '市' || c == '区' || c == '町' || c == '村' || c == '郡' || c == '条') {
+                suffix = true;
+            } else if (c >= '0' && c <= '9' || "一二三四五六七八九十".indexOf(c) >= 0) {
+                number = true;
+            }
+            if (suffix && number) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static String stripHtml(String raw) {

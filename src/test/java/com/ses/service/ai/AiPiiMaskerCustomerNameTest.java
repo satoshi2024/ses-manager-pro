@@ -172,6 +172,39 @@ class AiPiiMaskerCustomerNameTest {
     }
 
     @Test
+    void 英字法人格と法人格後の敬称も残さない() {
+        // カンマ区切りの法人格（Tsukimi, Inc.）を残さない。
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("Tsukimi, Inc.向け開発", List.of("Tsukimi")));
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("Tsukimi, Inc.様向け開発", List.of("Tsukimi")));
+        // 裸のKK・GK（前後どちらも）を残さない。
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("Tsukimi KK向け開発", List.of("Tsukimi KK")));
+        assertEquals("[顧客]向け開発",
+                AiPiiMasker.maskCustomerName("KK Tsukimi向け開発", List.of("Tsukimi")));
+        assertEquals("[顧客]案件",
+                AiPiiMasker.maskCustomerName("Tsukimi GK案件", List.of("Tsukimi")));
+        assertEquals("[顧客]案件",
+                AiPiiMasker.maskCustomerName("GK Tsukimi案件", List.of("GK Tsukimi")));
+        // 法人格の後に敬称が付く形も敬称だけ残さない。
+        assertEquals("[顧客]向け基幹刷新",
+                AiPiiMasker.maskCustomerName("架空月見株式会社様向け基幹刷新",
+                        List.of("架空月見")));
+    }
+
+    @Test
+    void 法人格だけの顧客名は核にしない() {
+        // 登録名が法人格そのものだけの場合、法人格を核として過剰に伏せない。
+        assertEquals("株式会社向け案件",
+                AiPiiMasker.maskCustomerName("株式会社向け案件", List.of("株式会社")));
+        assertEquals("有限会社向け案件",
+                AiPiiMasker.maskCustomerName("有限会社向け案件", List.of("有限会社")));
+        assertEquals("(株)向け案件",
+                AiPiiMasker.maskCustomerName("(株)向け案件", List.of("(株)")));
+    }
+
+    @Test
     void allowlistの案件名に顧客名が残らない() {
         Project project = new Project();
         project.setProjectName("会計システムPMO支援(架空月見ソリューションズ様)");

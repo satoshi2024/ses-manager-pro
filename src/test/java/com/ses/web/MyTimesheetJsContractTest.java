@@ -64,6 +64,23 @@ class MyTimesheetJsContractTest {
     }
 
     @Test
+    @DisplayName("提出時の未入力平日警告は未来日を数えない")
+    void missingWeekdayWarningStopsAtToday() throws Exception {
+        String js = Files.readString(MY_TIMESHEET_JS, StandardCharsets.UTF_8);
+
+        // 未来日は入力できないため、月中提出で未来の平日が警告に並ばないよう
+        // 集計上限を min(月末, JSTの今日) にし、未来月は0日とする。
+        int submit = js.indexOf("function submitMyByMonth(");
+        String body = js.substring(submit, js.indexOf("function submitMy(", submit));
+        assertTrue(body.contains("Math.min(daysInMonth, Number(today.slice(8, 10)))"),
+                "当月は今日までを数えること");
+        assertTrue(body.contains("myMonthValue < today.slice(0, 7) ? daysInMonth"),
+                "過去月は月末まで数えること");
+        assertTrue(body.contains("for (let i = 1; i <= lastDay; i++)"),
+                "集計ループが上限日で止まること");
+    }
+
+    @Test
     @DisplayName("スマホ幅でもバッジが伸びず日次入力欄にラベルがある（#469）")
     void mobileBadgeAndDailyLabels() throws Exception {
         String js = Files.readString(MY_TIMESHEET_JS, StandardCharsets.UTF_8);

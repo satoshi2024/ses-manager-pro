@@ -89,6 +89,13 @@ class PwaAssetContractTest {
         assertThat(worker).contains("cache.put(request, response.clone())");
         assertThat(worker).contains("!response.redirected", "response.type !== 'opaque'", "redirect: 'error'");
         assertThat(worker).contains("event.respondWith(fetch(request).catch(() => caches.match('/offline.html'))");
+        // shell資産を1つでも取得できなければinstallを失敗させ、旧SW・旧cacheを残す。
+        // 失敗を握り潰すとactivateが旧cacheを全て消し、資産の欠けた新cacheだけが残る。
+        int install = worker.indexOf("self.addEventListener('install'");
+        int activate = worker.indexOf("self.addEventListener('activate'");
+        assertThat(worker.substring(install, activate))
+                .contains("throw new Error('shell asset fetch failed: ' + asset)")
+                .doesNotContain(".catch(");
         assertThat(worker).doesNotContain("caches.addAll([request])");
         assertThat(worker).doesNotContain("cache.put(request, await response");
         assertThat(worker).contains("'/js/pwa-queue.js'", "'/js/modules/my-timesheet.js'");
@@ -122,10 +129,6 @@ class PwaAssetContractTest {
         assertThat(offline).doesNotContain("JSON.stringify(draft.payload", "<pre>", "draft.screen} /", "draft.status}`");
     }
 
-    /**
-     * RB-I18N P3-N4-6: offline.htmlは静的ページで /js/i18n.js（no-store・SW対象外）を読めないため、オンラインの画面で
-     * pwa-queue.jsが pwa.* の文言と言語だけを端末へ写し、offline.htmlはそれを引く。オンラインの画面ではSES_MESSAGESを優先する。
-     */
     /**
      * #883: 非競合の復元は自動同期（flush）で送信完了して端末から消えるため、その後の空読みで
      * 「復元できる下書きがありません。」と誤表示しない。confirmRestoreが送信完了・失敗件数を返し、
@@ -171,6 +174,10 @@ class PwaAssetContractTest {
         }
     }
 
+    /**
+     * RB-I18N P3-N4-6: offline.htmlは静的ページで /js/i18n.js（no-store・SW対象外）を読めないため、オンラインの画面で
+     * pwa-queue.jsが pwa.* の文言と言語だけを端末へ写し、offline.htmlはそれを引く。オンラインの画面ではSES_MESSAGESを優先する。
+     */
     @Test
     void offline用の画面文言はpwa接頭辞のkeyだけを端末へ写しSES_MESSAGESを優先する() throws Exception {
         String queue = read("js/pwa-queue.js");

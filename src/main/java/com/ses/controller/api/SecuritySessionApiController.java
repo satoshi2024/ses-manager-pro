@@ -54,6 +54,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.Supplier;
 
 /** MFA登録/検証と本人の永続session管理API。全更新系はCSRF・監査対象。secret・回復コードを返す応答は保存させない。 */
 @RestController
@@ -115,7 +116,7 @@ public class SecuritySessionApiController {
         } catch (BusinessException e) {
             // 設定の期限切れ・未開始はコードの誤りではないので履歴に残さない（試行回数の数え方は今まで通り）
             recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, limit, authentication,
-                    "error.mfa.invalidCode".equals(e.getMessageKey())
+                    () -> "error.mfa.invalidCode".equals(e.getMessageKey())
                             ? auditCode(authentication, httpRequest, "MFA_CONFIRMATION_CODE_FAILED") : null,
                     "/api/security/mfa/enable");
             throw e;
@@ -139,9 +140,12 @@ public class SecuritySessionApiController {
         MfaVerification verification = !completed ? mfaService.authenticate(userId, request.code())
                 : mfaService.verifyTotp(userId, request.code()) ? MfaVerification.TOTP : MfaVerification.REJECTED;
         if (!verification.accepted()) {
+            // 済んだ session は6桁しか照合していないので、回復コードの形の誤入力も確認コードの誤りとして残す。
+            // 形で分けるのは、回復コードも照合する未完了の session だけ。
             recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, limit, authentication,
-                    auditCode(authentication, httpRequest, isConfirmationCodeForm(request.code())
-                            ? "MFA_CONFIRMATION_CODE_FAILED" : "MFA_RECOVERY_CODE_FAILED"),
+                    () -> auditCode(authentication, httpRequest,
+                            completed || isConfirmationCodeForm(request.code())
+                                    ? "MFA_CONFIRMATION_CODE_FAILED" : "MFA_RECOVERY_CODE_FAILED"),
                     "/api/security/mfa/verify");
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
@@ -175,7 +179,8 @@ public class SecuritySessionApiController {
         MfaAttemptLimit limit = mfaAttemptService.reserve(userId, httpRequest);
         if (!mfaService.verifyTotp(userId, request.code())) {
             recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, limit, authentication,
-                    auditCode(authentication, httpRequest, "MFA_CONFIRMATION_CODE_FAILED"), "/api/security/step-up");
+                    () -> auditCode(authentication, httpRequest, "MFA_CONFIRMATION_CODE_FAILED"),
+                    "/api/security/step-up");
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/step-up", 200,
@@ -346,15 +351,23 @@ public class SecuritySessionApiController {
 
     /**
      * @param limit     先払いで上限に達した時の、本人の確認を止める期限（達していなければnull）
-     * @param auditCode 本人の「最近のログイン」に誤りの行を残す監査の code（残さない時はnull。#888）
+     * @param auditCode 本人の「最近のログイン」に誤りの行を残す監査の code の供給元（残さない時はnullを返す。#888）。
+     *                  評価はこの中の best-effort 区間で行う。呼び出し側で先に評価すると、判定部品の例外で
+     *                  試行の記録ごと落ちて、401のはずが500になる。
      */
     private void recordFailure(Long userId, HttpServletRequest request, SecondFactorOperation operation,
-                               MfaAttemptLimit limit, Authentication authentication, String auditCode, String uri) {
+                               MfaAttemptLimit limit, Authentication authentication, Supplier<String> auditCode,
+                               String uri) {
         metrics.secondFactorFailed(operation);
         mfaAttemptService.recordFailure(userId, request);
-        if (auditCode != null) {
-            // 応答文言は変えず、本人だけが見られる履歴に誤りを残す。書けなくても失敗の応答は変えない（LOGIN_FAILURE と同じ best-effort）
-            auditLogService.record(authentication.getName(), "AUTH", uri, 401, auditCode, false);
+        try {
+            String code = auditCode.get();
+            if (code != null) {
+                // 応答文言は変えず、本人だけが見られる履歴に誤りを残す。書けなくても失敗の応答は変えない（LOGIN_FAILURE と同じ best-effort）
+                auditLogService.record(authentication.getName(), "AUTH", uri, 401, code, false);
+            }
+        } catch (RuntimeException ignored) {
+            // 監査 code の判定・記録の失敗で、失敗応答（401）と後続の上限通知を変えない
         }
         if (limit == null) {
             return;
