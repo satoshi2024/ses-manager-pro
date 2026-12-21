@@ -221,7 +221,7 @@ class MigrationScriptIntegrityTest {
 
     /**
      * 空のスクリプトは {@code spring.sql.init}（テストのH2スキーマ投入）に拒否されるため、
-     * 意図的なno-opでも {@code SELECT 1;} を残す必要がある（CLAUDE.md の V3/V8 の経緯）。
+     * 意図的なno-opでも {@code SELECT 1;} を残す必要がある（.claude/rules/db-migrations.md の V3/V8 の経緯）。
      */
     @Test
     void マイグレーションが空ファイルでないこと() throws Exception {

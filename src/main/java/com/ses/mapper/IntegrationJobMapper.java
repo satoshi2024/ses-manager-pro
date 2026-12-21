@@ -151,7 +151,7 @@ public interface IntegrationJobMapper extends BaseMapper<IntegrationJob> {
     //
     // 以前は許可範囲の全請求書・全期間の実績→BP支払・全経費・全入金のIDをJavaへ読み込み、
     // target_id IN (...) へ展開していた。月や期間の条件が無いため、業務データが溜まるほど
-    // INリストとメモリが伸び続ける（CLAUDE.md の Capacity 節と同じ形）。帰属判定を
+    // INリストとメモリが伸び続ける（.claude/rules/capacity.md と同じ形）。帰属判定を
     // ジョブ行へ相関したEXISTSにし、渡すパラメータは許可組織・直属ユーザー・基準日・tenantだけにした。
     // 組織と直属は組織階層と配下の人数で有界で、業務の全期間件数では伸びない。
     //

@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * 汎用の upload（{@code POST /api/files}）が、server 生成の種別を保存の前に拒否し、それ以外の種別を受けることを固定する（FE-A02。
- * CLAUDE.md の server 生成の種別の (a)）。
+ * .claude/rules/file-storage.md の server 生成の種別の (a)）。
  */
 class FileApiControllerTest {
 
