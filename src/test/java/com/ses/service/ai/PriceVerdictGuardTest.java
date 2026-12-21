@@ -88,6 +88,20 @@ class PriceVerdictGuardTest {
                 "単価未登録のため範囲内かは判定できません")).isFalse();
     }
 
+    @Test
+    void 単価と無関係な超過と収まるは矛盾にしない() {
+        // 「超過」「収ま」は単価・金額語の近傍にあるときだけ判定する（#834 review）
+        assertThat(PriceVerdictGuard.contradicts(MatchScore.PriceVerdict.IN_RANGE,
+                "経験年数が要件を超過しており、稼働開始も期間内に収まる見込みです")).isFalse();
+        assertThat(PriceVerdictGuard.contradicts(MatchScore.PriceVerdict.ABOVE_MAX,
+                "参画期間は契約期間内に収まるため、単価調整のみが課題です")).isFalse();
+        // 単価文脈の超過・収まるは引き続き検出する
+        assertThat(PriceVerdictGuard.contradicts(MatchScore.PriceVerdict.IN_RANGE,
+                "希望単価が案件上限を超過しています")).isTrue();
+        assertThat(PriceVerdictGuard.contradicts(MatchScore.PriceVerdict.BELOW_MIN,
+                "金額は予算内に収まる水準です")).isTrue();
+    }
+
     private static BigDecimal yen(long value) {
         return BigDecimal.valueOf(value);
     }

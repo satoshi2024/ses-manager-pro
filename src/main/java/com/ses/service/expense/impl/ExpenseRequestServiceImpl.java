@@ -640,6 +640,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 : Map.of();
         RelatedNames related = relatedNamesOf(page.getRecords());
         Map<Long, String> approvalComments = approvalCommentsOf(approvals.values());
+        Set<Long> learningPlanExpenseIds = learningPlanExpenseIdsOf(page.getRecords());
         List<ExpenseRequestDto> dtos = page.getRecords().stream()
                 .map(expense -> {
                     ApprovalRequest approval = expense.getApprovalRequestId() == null
@@ -648,7 +649,8 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                             receiptVersions.get(expense.getReceiptDocumentId()),
                             related.customerNames().get(expense.getCustomerId()),
                             related.projectNames().get(expense.getProjectId()),
-                            approval == null ? null : approvalComments.get(approval.getId()));
+                            approval == null ? null : approvalComments.get(approval.getId()),
+                            learningPlanExpenseIds.contains(expense.getId()));
                 })
                 .toList();
         Page<ExpenseRequestDto> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
@@ -687,7 +689,29 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 latestReceiptVersionNo(expense.getReceiptDocumentId()),
                 related.customerNames().get(expense.getCustomerId()),
                 related.projectNames().get(expense.getProjectId()),
-                approval == null ? null : approvalComments.get(approval.getId()));
+                approval == null ? null : approvalComments.get(approval.getId()),
+                isLearningPlanExpense(expense));
+    }
+
+    /** ページ内の学習計画費用ID集合（行ごとの照会にしない。#852）。 */
+    private Set<Long> learningPlanExpenseIdsOf(List<ExpenseRequest> expenses) {
+        if (learningPlanMapper == null || expenses.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> expenseIds = expenses.stream().map(ExpenseRequest::getId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (expenseIds.isEmpty()) {
+            return Set.of();
+        }
+        List<com.ses.entity.LearningPlan> plans = learningPlanMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.LearningPlan>()
+                        .select(com.ses.entity.LearningPlan::getExpenseRequestId)
+                        .eq(com.ses.entity.LearningPlan::getTenantId,
+                                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext())
+                        .in(com.ses.entity.LearningPlan::getExpenseRequestId, expenseIds));
+        return plans == null ? Set.of() : plans.stream()
+                .map(com.ses.entity.LearningPlan::getExpenseRequestId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
     }
 
     /** 却下・差戻しの理由（#734）。再申請後に古い理由が残らないよう、その2状態のときだけ出す。 */
@@ -735,7 +759,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
 
     private ExpenseRequestDto toDto(ExpenseRequest expense, String engineerName, ApprovalRequest approval,
                                     Integer receiptVersionNo, String customerName, String projectName,
-                                    String approvalComment) {
+                                    String approvalComment, boolean learningPlanManaged) {
         return new ExpenseRequestDto(
                 expense.getId(), expense.getExpenseNo(), expense.getExpenseDate(), expense.getCategory(),
                 expense.getAmount(), expense.getCustomerId(), expense.getProjectId(), expense.getDescription(),
@@ -743,7 +767,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 expense.getApprovalRequestId(),
                 approval == null ? null : approval.getStatus(), expense.getPaidAt(),
                 expense.getCreatedAt(), expense.getEngineerId(), engineerName, customerName, projectName,
-                approvalComment);
+                approvalComment, learningPlanManaged);
     }
 
     private Integer latestReceiptVersionNo(Long documentId) {

@@ -508,6 +508,10 @@ public class AssetServiceImpl implements AssetService {
                 ? List.of() : assetScopeService.getAccessibleEngineerIds(role, actorUserId);
         Set<Long> accessibleEngineerIdSet = accessibleEngineerIds == null
                 ? null : new HashSet<>(accessibleEngineerIds);
+        // USER側も1回だけ解決する。行ごとに isAccessibleAssignee を呼ぶと
+        // マネージャー配下（組織子孫展開含む）が USER 貸与先の行数分走る（#840）。
+        Set<Long> accessibleUserIdSet = assetScopeService == null
+                ? Set.of() : assetScopeService.getAccessibleUserIds(role, actorUserId);
         Set<AssetAssigneeNameResolver.AssigneeKey> visibleKeys = new HashSet<>();
         Map<Long, AssetAssignment> visibleByAssetId = new HashMap<>();
         for (Map.Entry<Long, AssetAssignment> entry : activeByAssetId.entrySet()) {
@@ -517,8 +521,9 @@ public class AssetServiceImpl implements AssetService {
                 visible = accessibleEngineerIdSet == null
                         || accessibleEngineerIdSet.contains(assignment.getAssigneeId());
             } else if ("USER".equals(assignment.getAssigneeType())) {
-                visible = assetScopeService != null && assetScopeService.isAccessibleAssignee(
-                        assignment.getAssigneeType(), assignment.getAssigneeId(), role, actorUserId);
+                visible = assignment.getAssigneeId() != null
+                        && (accessibleUserIdSet == null
+                        || accessibleUserIdSet.contains(assignment.getAssigneeId()));
             } else {
                 visible = false;
             }

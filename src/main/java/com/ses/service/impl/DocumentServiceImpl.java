@@ -1767,8 +1767,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         if (!canAccessResumeIngestionDocuments() || resumeIngestionMapper == null) {
             return Set.of();
         }
+        // 一覧のたびに全件読まないよう、必要列だけ取得し変換先scopeはSQL側で絞る（#850）。
         List<DocumentLink> resumeLinks = documentLinkMapper.selectList(
                 new LambdaQueryWrapper<DocumentLink>()
+                        .select(DocumentLink::getDocumentId, DocumentLink::getTargetId)
                         .eq(DocumentLink::getTenantId, currentTenant(null))
                         .eq(DocumentLink::getTargetType, "RESUME_INGESTION"));
         if (resumeLinks == null || resumeLinks.isEmpty()) {
@@ -1779,10 +1781,19 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         if (ingestionIds.isEmpty()) {
             return Set.of();
         }
-        List<com.ses.entity.ResumeIngestion> ingestions = resumeIngestionMapper.selectList(
+        LambdaQueryWrapper<com.ses.entity.ResumeIngestion> ingestionWrapper =
                 new LambdaQueryWrapper<com.ses.entity.ResumeIngestion>()
+                        .select(com.ses.entity.ResumeIngestion::getId)
                         .eq(com.ses.entity.ResumeIngestion::getTenantId, currentTenant(null))
-                        .in(com.ses.entity.ResumeIngestion::getId, ingestionIds));
+                        .in(com.ses.entity.ResumeIngestion::getId, ingestionIds);
+        // 変換先未定（null）か、変換先がscope内のものだけが詳細を開ける。
+        if (allowedEngineers != null && !allowedEngineers.isEmpty()) {
+            ingestionWrapper.and(w -> w.isNull(com.ses.entity.ResumeIngestion::getConvertedEngineerId)
+                    .or().in(com.ses.entity.ResumeIngestion::getConvertedEngineerId, allowedEngineers));
+        } else {
+            ingestionWrapper.isNull(com.ses.entity.ResumeIngestion::getConvertedEngineerId);
+        }
+        List<com.ses.entity.ResumeIngestion> ingestions = resumeIngestionMapper.selectList(ingestionWrapper);
         if (ingestions == null || ingestions.isEmpty()) {
             return Set.of();
         }

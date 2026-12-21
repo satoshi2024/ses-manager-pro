@@ -75,10 +75,12 @@ public class AcceptanceApiController {
     /** 検収書原本をdownloadする（検収一覧と同じscope）。 */
     @GetMapping("/{id}/document/download")
     public ResponseEntity<org.springframework.core.io.InputStreamResource> downloadDocument(@PathVariable Long id) {
+        // ファイル名を先に解決する。ストリームを開いた後に例外になると閉じられない。
+        String fileName = acceptanceService.downloadDocumentFileName(id);
         java.io.InputStream stream = acceptanceService.downloadDocument(id);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=\"" + acceptanceService.downloadDocumentFileName(id) + "\"")
+                        "attachment; filename=\"" + fileName + "\"")
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .body(new org.springframework.core.io.InputStreamResource(stream));
     }

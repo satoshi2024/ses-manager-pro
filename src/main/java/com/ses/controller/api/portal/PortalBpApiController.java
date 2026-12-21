@@ -144,8 +144,9 @@ public class PortalBpApiController {
     public ResponseEntity<InputStreamResource> downloadSubmission(@PathVariable Long paymentId,
                                                                   @PathVariable Long documentId,
                                                                   jakarta.servlet.http.HttpServletRequest request) {
-        InputStream stream = bpService.downloadSubmission(documentId, paymentId, bpCompanyId());
+        // ファイル名を先に解決する。ストリームを開いた後に例外になると閉じられない。
         String fileName = bpService.downloadSubmissionFileName(documentId, paymentId, bpCompanyId());
+        InputStream stream = bpService.downloadSubmission(documentId, paymentId, bpCompanyId());
         audit("DOWNLOAD_SUBMISSION", "BP_PAYMENT", paymentId, request);
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)

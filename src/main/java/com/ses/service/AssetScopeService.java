@@ -30,6 +30,15 @@ public interface AssetScopeService {
     /** 外部アカウント/ライセンスassignmentの対象者認可。 */
     boolean isAccessibleAssignee(String assigneeType, Long assigneeId, String role, Long actorUserId);
 
+    /**
+     * 明示アクターが USER 貸与先として閲覧可能な内部ユーザーID集合。
+     * null=全件（管理者等）、空=0件。一覧表示で USER 行ごとに
+     * {@link #isAccessibleAssignee} を呼ぶとマネージャー配下解決が
+     * 行数分走るため、ループ外で1回だけ解決して contains 判定する（#840）。
+     * 判定結果は isAccessibleAssignee("USER", ...) と一致させる。
+     */
+    java.util.Set<Long> getAccessibleUserIds(String role, Long actorUserId);
+
     /** Document API一覧の資産証跡文書母集団。 */
     List<Long> getAccessibleAssetDocumentIds(String role, Long actorUserId);
 

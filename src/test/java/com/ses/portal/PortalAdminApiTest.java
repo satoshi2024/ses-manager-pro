@@ -372,13 +372,15 @@ class PortalAdminApiTest extends PortalTestSupport {
         String html = mockMvc.perform(get("/portal/login").param("returnUrl", "/portal/customer"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        assertTrue(html.contains("/portal/customer"), "相対return URLが保持されるはず");
+        // th:inline="javascript" のため JS 文字列として \/ エスケープされて出力される（#846）
+        assertTrue(html.contains("returnUrl: \"\\/portal\\/customer\""), "相対return URLが保持されるはず");
         // open redirectは既定/portalへ
         String evil = mockMvc.perform(get("/portal/login").param("returnUrl", "//evil.example.com"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        assertTrue(!evil.contains("//evil.example.com"), "外部URLは除去されるはず");
-        assertTrue(evil.contains("'/portal'"), "不正値は既定/portalへ");
+        // エスケープ後の形でも外部ホストが残らないことを確かめる（常時通過にしない）
+        assertTrue(!evil.contains("evil.example.com"), "外部URLは除去されるはず");
+        assertTrue(evil.contains("returnUrl: \"\\/portal\""), "不正値は既定/portalへ");
     }
 
     @Test

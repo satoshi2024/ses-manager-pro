@@ -303,6 +303,32 @@ class ApprovalNotificationSlaTest {
                 () -> "管理者へ届くべき: " + escalations);
     }
 
+    /** #853 review: 滞留承認者本人が管理者でも本人へは送らず、他の管理者へ届く。 */
+    @Test
+    void SLA超過フォールバックは滞留承認者本人である管理者を除外する() {
+        Long memberApplicant = insertUserWithRole("b1-sla3-applicant", "要員");
+        Long adminApprover = insertUserWithRole("b1-sla3-approver", "管理者");
+        Long otherAdmin = insertUserWithRole("b1-sla3-admin", "管理者");
+        String type = "b1.sla-fallback3." + System.nanoTime();
+        insertRoute(type, 1, adminApprover);
+        ApprovalRequest request = approvalEngineService.request(new ApprovalRequestCommand(
+                type, "TEST", 1L, 1L, memberApplicant, null, BigDecimal.valueOf(1000),
+                Map.of("k", "v"), null, null));
+        requestMapper.update(null, new UpdateWrapper<ApprovalRequest>()
+                .eq("id", request.getId())
+                .set("current_step_started_at", LocalDateTime.now().minusHours(2)));
+
+        approvalSlaService.escalateOverdue(LocalDateTime.now());
+
+        List<Notification> escalations = notifications("APPROVAL_SLA_ESCALATED").stream()
+                .filter(n -> n.getDedupeKey().contains("approval-sla-overdue:" + request.getId()))
+                .toList();
+        assertTrue(escalations.stream().anyMatch(n -> otherAdmin.equals(n.getRecipientUserId())),
+                () -> "他の管理者へ届くべき: " + escalations);
+        assertTrue(escalations.stream().noneMatch(n -> adminApprover.equals(n.getRecipientUserId())),
+                () -> "滞留承認者本人へは送らない: " + escalations);
+    }
+
     @Test
     void NULLのSLAは期限超過対象外() {
         String type = "b1.no-sla." + System.nanoTime();

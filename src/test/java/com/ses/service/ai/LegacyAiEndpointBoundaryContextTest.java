@@ -137,8 +137,9 @@ class LegacyAiEndpointBoundaryContextTest {
     @Test
     void 法人backfill未完了は404に隠蔽せず503で返す() {
         // #836 V2見本データ等の法人未設定が残ると全ロール404になっていた。
+        // factory が変換済みの503を投げる形を再現し、boundary が404に隠蔽しないことを固定する。
         when(contextFactory.create()).thenThrow(
-                BusinessException.of(503, "LEGAL_ENTITY_BACKFILL_INCOMPLETE"));
+                BusinessException.of(503, "error.legalEntity.backfillIncomplete"));
         BusinessException ex = assertThrows(BusinessException.class, boundary()::createContext);
         assertEquals(503, ex.getCode());
         assertEquals("error.legalEntity.backfillIncomplete", ex.getMessageKey());

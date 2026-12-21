@@ -125,7 +125,10 @@ public class ApprovalSlaService {
         if (approvers.isEmpty() || !uncoveredApprovers.isEmpty()) {
             Set<Long> fallback = new LinkedHashSet<>();
             for (Long adminId : tenantAdminIds) {
-                if (!Objects.equals(adminId, request.getApplicantId())) {
+                // 申請者本人に加え、滞留している承認者本人（管理者兼務）へも
+                // エスカレーションを送らない。他の管理者がいればそちらへ届く。
+                if (!Objects.equals(adminId, request.getApplicantId())
+                        && !approvers.contains(adminId)) {
                     fallback.add(adminId);
                 }
             }
@@ -137,7 +140,8 @@ public class ApprovalSlaService {
                     }
                 }
             }
-            log.warn("[承認SLA] 上長で覆えない承認者がいるためフォールバック宛先へ通知します: "
+            // トップ層の上長NULLは通常運用で、走査のたびに出るため warn ではなく info（#853）。
+            log.info("[承認SLA] 上長で覆えない承認者がいるためフォールバック宛先へ通知します: "
                             + "requestId={} approverIds={} uncoveredApproverIds={} fallbackRecipientIds={}",
                     request.getId(), approvers, uncoveredApprovers, fallback);
             recipients.addAll(fallback);

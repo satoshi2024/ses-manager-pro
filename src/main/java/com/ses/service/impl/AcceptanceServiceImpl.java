@@ -428,20 +428,32 @@ public class AcceptanceServiceImpl extends ServiceImpl<AcceptanceMapper, Accepta
      * クリア対象列は UpdateWrapper で明示的に NULL へ更新する（行ロック取得済み・同一トランザクション内）。
      */
     private void updateAcceptance(Acceptance acceptance, boolean clearRejectComment, boolean clearAcceptedAt) {
-        baseMapper.updateById(acceptance);
+        // @Version の CAS が0件なら同時更新で負けている。戻り値を見ずに
+        // id だけの条件で列クリアまで進むと、他者の更新を上書きし得る（#847）。
+        // 新規insert直後は entity の version が null（DB既定0）のため正規化する。
+        int preVersion = acceptance.getVersion() == null ? 0 : acceptance.getVersion();
+        acceptance.setVersion(preVersion);
+        if (baseMapper.updateById(acceptance) == 0) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        acceptance.setVersion(preVersion + 1);
         if (!clearRejectComment && !clearAcceptedAt) {
             return;
         }
+        // クリアも更新後の version を条件にし、間に他更新が入れば409で止める。
         com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Acceptance> wrapper =
                 new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Acceptance>()
-                        .eq("id", acceptance.getId());
+                        .eq("id", acceptance.getId())
+                        .eq("version", preVersion + 1);
         if (clearRejectComment) {
             wrapper.set("reject_comment", null);
         }
         if (clearAcceptedAt) {
             wrapper.set("accepted_at", null);
         }
-        baseMapper.update(null, wrapper);
+        if (baseMapper.update(null, wrapper) == 0) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
     }
 
 

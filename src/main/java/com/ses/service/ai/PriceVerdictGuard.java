@@ -15,15 +15,19 @@ import java.util.regex.Pattern;
  */
 public final class PriceVerdictGuard {
 
+    /** 単価・金額の文脈語。「収ま」「超過」単体は期間・経験年数等にも当たるため近傍必須（#834）。 */
+    private static final String PRICE_CONTEXT = "(?:単価|金額|予算|上限|下限|レンジ|範囲|円)";
     /** 範囲内である旨の表現。 */
     private static final Pattern IN_CLAIM = Pattern.compile(
-            "範囲内|レンジ内|収ま|想定範囲|単価帯[^。]{0,12}(?:整合|合致|一致)"
-                    + "|単価[^。]{0,12}(?:整合|合致)");
+            "範囲内|レンジ内|想定範囲|単価帯[^。]{0,12}(?:整合|合致|一致)"
+                    + "|単価[^。]{0,12}(?:整合|合致)"
+                    + "|" + PRICE_CONTEXT + "[^。]{0,16}収ま");
     /** 範囲外である旨の表現。 */
     private static final Pattern OUT_CLAIM = Pattern.compile("レンジ外|範囲外");
     /** 上限・予算を上回る旨の表現（単価と無関係な「経験が上回る」等は拾わない）。 */
     private static final Pattern ABOVE_CLAIM = Pattern.compile(
-            "上限を(?:上回|超え)|予算を(?:上回|超え)|単価を(?:上回|超え)|円を(?:上回|超え)|超過|やや上回");
+            "上限を(?:上回|超え)|予算を(?:上回|超え)|単価を(?:上回|超え)|円を(?:上回|超え)|やや上回"
+                    + "|" + PRICE_CONTEXT + "[^。]{0,16}超過");
     /** 下限を下回る旨の表現。 */
     private static final Pattern BELOW_CLAIM = Pattern.compile(
             "下限を(?:下回|割)|下限未満|円を下回|やや下回");
