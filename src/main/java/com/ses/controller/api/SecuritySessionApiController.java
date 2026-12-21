@@ -113,7 +113,11 @@ public class SecuritySessionApiController {
             response = mfaService.enable(userId, request.code(),
                     change(authentication, httpRequest, auditCode(authentication, httpRequest, "MFA_ENABLED")));
         } catch (BusinessException e) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, limit);
+            // 設定の期限切れ・未開始はコードの誤りではないので履歴に残さない（試行回数の数え方は今まで通り）
+            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, limit, authentication,
+                    "error.mfa.invalidCode".equals(e.getMessageKey())
+                            ? auditCode(authentication, httpRequest, "MFA_CONFIRMATION_CODE_FAILED") : null,
+                    "/api/security/mfa/enable");
             throw e;
         }
         mfaAttemptService.recordSuccess(userId, httpRequest);
@@ -135,7 +139,10 @@ public class SecuritySessionApiController {
         MfaVerification verification = !completed ? mfaService.authenticate(userId, request.code())
                 : mfaService.verifyTotp(userId, request.code()) ? MfaVerification.TOTP : MfaVerification.REJECTED;
         if (!verification.accepted()) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, limit);
+            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, limit, authentication,
+                    auditCode(authentication, httpRequest, isConfirmationCodeForm(request.code())
+                            ? "MFA_CONFIRMATION_CODE_FAILED" : "MFA_RECOVERY_CODE_FAILED"),
+                    "/api/security/mfa/verify");
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         if (verification == MfaVerification.RECOVERY_CODE) {
@@ -167,7 +174,8 @@ public class SecuritySessionApiController {
         Long userId = currentUserId();
         MfaAttemptLimit limit = mfaAttemptService.reserve(userId, httpRequest);
         if (!mfaService.verifyTotp(userId, request.code())) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, limit);
+            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, limit, authentication,
+                    auditCode(authentication, httpRequest, "MFA_CONFIRMATION_CODE_FAILED"), "/api/security/step-up");
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/step-up", 200,
@@ -336,11 +344,18 @@ public class SecuritySessionApiController {
         this.loginThrottle = loginThrottle;
     }
 
-    /** @param limit 先払いで上限に達した時の、本人の確認を止める期限（達していなければnull） */
+    /**
+     * @param limit     先払いで上限に達した時の、本人の確認を止める期限（達していなければnull）
+     * @param auditCode 本人の「最近のログイン」に誤りの行を残す監査の code（残さない時はnull。#888）
+     */
     private void recordFailure(Long userId, HttpServletRequest request, SecondFactorOperation operation,
-                               MfaAttemptLimit limit) {
+                               MfaAttemptLimit limit, Authentication authentication, String auditCode, String uri) {
         metrics.secondFactorFailed(operation);
         mfaAttemptService.recordFailure(userId, request);
+        if (auditCode != null) {
+            // 応答文言は変えず、本人だけが見られる履歴に誤りを残す。書けなくても失敗の応答は変えない（LOGIN_FAILURE と同じ best-effort）
+            auditLogService.record(authentication.getName(), "AUTH", uri, 401, auditCode, false);
+        }
         if (limit == null) {
             return;
         }
@@ -352,6 +367,12 @@ public class SecuritySessionApiController {
             // パスワードを知る他人が本人の確認を止め続けられるため、本人に知らせる（B4）
             securityNotifier.secondFactorLocked(userId, limit.until());
         }
+    }
+
+    /** 認証アプリの6桁の形か（空白を除く）。回復コードの形と分けて、履歴の行を分けるためだけに使う。 */
+    private static boolean isConfirmationCodeForm(String code) {
+        String stripped = code == null ? "" : code.replaceAll("[\\s\\u3000]", "");
+        return stripped.length() == 6 && stripped.chars().allMatch(Character::isDigit);
     }
 
     private Long currentUserId() {

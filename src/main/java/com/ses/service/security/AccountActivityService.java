@@ -21,7 +21,7 @@ import java.util.stream.Stream;
 
 /**
  * 本人の最近のログイン・失敗・停止と、管理者が本人の口座を変えた出来事（ENT-AUTH-E E3）。監査から、本人の口座の安全に関わる種類だけを読み、
- * code・URI・送信元は返さない。確認コードの誤りは監査に無い（停止した時の通知と、パスワードだけが済んだ login の行で分かる）。
+ * code・URI・送信元は返さない。確認コード・回復コードの誤りも監査（{@code MFA_CONFIRMATION_CODE_FAILED} 等）から専用の行として出す（#888）。
  */
 @Service
 @RequiredArgsConstructor
@@ -39,6 +39,12 @@ public class AccountActivityService {
             Map.entry("BOOTSTRAP_LOGIN_FAILURE", Kind.FAILED),
             Map.entry("LOGIN_LOCKED", Kind.STOPPED),
             Map.entry("BOOTSTRAP_LOGIN_LOCKED", Kind.STOPPED),
+            Map.entry("MFA_CONFIRMATION_CODE_FAILED", Kind.CONFIRMATION_CODE_FAILED),
+            Map.entry("BREAK_GLASS_MFA_CONFIRMATION_CODE_FAILED", Kind.CONFIRMATION_CODE_FAILED),
+            Map.entry("BOOTSTRAP_MFA_CONFIRMATION_CODE_FAILED", Kind.CONFIRMATION_CODE_FAILED),
+            Map.entry("MFA_RECOVERY_CODE_FAILED", Kind.RECOVERY_CODE_FAILED),
+            Map.entry("BREAK_GLASS_MFA_RECOVERY_CODE_FAILED", Kind.RECOVERY_CODE_FAILED),
+            Map.entry("BOOTSTRAP_MFA_RECOVERY_CODE_FAILED", Kind.RECOVERY_CODE_FAILED),
             Map.entry("MFA_RECOVERY_CODE_USED", Kind.RECOVERY_CODE_USED),
             Map.entry("MFA_RECOVERY_CODES_REISSUED", Kind.RECOVERY_CODES_REISSUED),
             Map.entry("MFA_ENABLED", Kind.AUTHENTICATOR_REGISTERED),

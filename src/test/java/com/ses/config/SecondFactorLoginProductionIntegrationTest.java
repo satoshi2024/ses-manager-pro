@@ -1212,6 +1212,23 @@ class SecondFactorLoginProductionIntegrationTest {
                 Integer.class)).isEqualTo(4);
     }
 
+    /** #888: 確認コード・回復コードを間違えると、本人の「最近のログイン」に誤りの行が出る。 */
+    @Test
+    void 確認コードと回復コードの誤りが最近のログインに出る() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String secret = enrolledSales();
+        MockHttpSession session = login(SALES, "/mfa/challenge");
+        assertThat(verify(session, wrongCode(secret)).getStatus()).isEqualTo(401);
+        assertThat(verify(session, "ABCD-EFGH-IJKL-MNOP").getStatus()).isEqualTo(401);
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+
+        JsonNode activity = json(response(get("/api/security/activity"), session)).get("data");
+        List<String> kinds = new ArrayList<>();
+        activity.get("events").forEach(event -> kinds.add(event.get("kind").asText()));
+        assertThat(kinds).contains("SIGNED_IN", "CONFIRMATION_CODE_FAILED", "RECOVERY_CODE_FAILED");
+        assertThat(page("/security/settings", session)).contains("確認コードが違っていました", "回復コードが違っていました");
+    }
+
     /** B9: パスワードだけの login を繰り返しても、節流の上限で止まる（第二要素が済んだ時だけ戻す）。 */
     @Test
     void パスワードだけのloginの繰返しは節流で止まり第二要素が済めば戻る() throws Exception {

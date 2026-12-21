@@ -164,6 +164,48 @@ class SecuritySessionApiControllerTest {
         assertThat(registry.counter("ses.auth.second.factor.failures", "operation", "verify").count()).isEqualTo(1);
     }
 
+    /** #888: 確認コード・回復コードの誤りは、本人の「最近のログイン」に出る監査として残す（応答は今まで通り）。 */
+    @Test
+    void 確認コードと回復コードの誤りを本人の履歴用監査に残す() {
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
+        when(mfaService.authenticate(1L, "ABCD-EFGH-IJKL-MNOP")).thenReturn(MfaVerification.REJECTED);
+
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
+        assertThrows(BusinessException.class,
+                () -> controller.verify(new MfaCodeRequest("ABCD-EFGH-IJKL-MNOP"), current(), request, response));
+
+        verify(auditLogService).record("admin", "AUTH", "/api/security/mfa/verify", 401,
+                "BREAK_GLASS_MFA_CONFIRMATION_CODE_FAILED", false);
+        verify(auditLogService).record("admin", "AUTH", "/api/security/mfa/verify", 401,
+                "BREAK_GLASS_MFA_RECOVERY_CODE_FAILED", false);
+    }
+
+    /** #888: 登録時・step-up のコード誤りも残すが、設定の期限切れは誤りではないので残さない。 */
+    @Test
+    void 登録時とstepUpのコード誤りも履歴用監査に残し期限切れは残さない() {
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.isConfigured(1L)).thenReturn(false);
+        when(mfaService.enable(org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq("000000"), any()))
+                .thenThrow(BusinessException.of("error.mfa.invalidCode"));
+        when(mfaService.enable(org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.eq("111111"), any()))
+                .thenThrow(BusinessException.of("error.mfa.setupExpired"));
+
+        assertThrows(BusinessException.class, () -> controller.enable(new MfaCodeRequest("000000"), current(), request, response));
+        assertThrows(BusinessException.class, () -> controller.enable(new MfaCodeRequest("111111"), current(), request, response));
+
+        verify(auditLogService).record("admin", "AUTH", "/api/security/mfa/enable", 401,
+                "BREAK_GLASS_MFA_CONFIRMATION_CODE_FAILED", false);
+        verify(auditLogService, org.mockito.Mockito.times(1)).record(any(), any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+
+        putEvidence(1L, MfaEvidenceMethod.TOTP, NOW);
+        when(mfaService.verifyTotp(1L, "000000")).thenReturn(false);
+        assertThrows(BusinessException.class, () -> controller.stepUp(new MfaCodeRequest("000000"), current(), request, response));
+        verify(auditLogService).record("admin", "AUTH", "/api/security/step-up", 401,
+                "BREAK_GLASS_MFA_CONFIRMATION_CODE_FAILED", false);
+    }
+
     /** B4: 誤りで確認が止まったら本人へ知らせる（パスワードを知る他人が止め続けられるため）。 */
     @Test
     void 確認が止まったら本人へ通知し計数する() {

@@ -103,6 +103,10 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     @Autowired
     private com.ses.mapper.WorkRecordMapper workRecordMapper;
 
+    /** 日次行の未来日判定用（#887）。未配線の単体テストでは判定を省く（本番では配線される）。 */
+    @Autowired(required = false)
+    private com.ses.mapper.WorkRecordDailyMapper workRecordDailyMapper;
+
     @Autowired
     private CustomerContactService customerContactService;
 
@@ -224,6 +228,17 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         List<Long> workRecordIds = unbilledList.stream()
                 .map(UnbilledWorkRecordDto::getWorkRecordId)
                 .collect(java.util.stream.Collectors.toList());
+        // 今日より後の日の行を含む実績は請求できない（#887）。入力・提出・確定・検収の
+        // ガード導入前に検収まで進んだ既存データへの最後の縦深防御（未来月の #621 と同じ考え方）。
+        if (workRecordDailyMapper != null && !workRecordIds.isEmpty()) {
+            long futureCount = workRecordDailyMapper.selectCount(
+                    new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.WorkRecordDaily>()
+                            .in("work_record_id", workRecordIds)
+                            .gt("work_date", today()));
+            if (futureCount > 0) {
+                throw BusinessException.of(400, "error.invoice.futureDate");
+            }
+        }
         List<Long> rowLegalEntities = baseMapper.selectLegalEntityIdsByWorkRecordIds(workRecordIds);
         if (rowLegalEntities == null || rowLegalEntities.size() != workRecordIds.size()
                 || rowLegalEntities.stream().anyMatch(java.util.Objects::isNull)
