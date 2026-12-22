@@ -35,7 +35,9 @@ import org.springframework.transaction.UnexpectedRollbackException;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -515,13 +517,21 @@ class OrganizationScopeFenceMySqlTest {
         }
     }
 
-    /** writerが排他lockしている各記録の上に、同じwriterの共有lockが無いこと（別の記録のFK検査のS lockは数えない）。 */
+    /**
+     * writerが排他lockしている各記録の上に、同じwriterの共有lockが無いこと（別の記録のFK検査のS lockは数えない）。
+     * 排他lockと共有lockは1回の問い合わせで読み、pageの分割・統合をまたがない同じ時点の位置どうしで比べる。
+     */
     private void assertNoSharedLockOnExclusiveRecords(long writerConnection, String table, String label) {
-        List<HeldLock> exclusive = InnoDbRecordLockWaits.grantedRecordLocks(jdbc, writerConnection, table, "PRIMARY",
-                InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES);
+        Set<String> modes = new HashSet<>(InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES);
+        modes.addAll(EpochFenceMySqlSupport.SHARED_RECORD_MODES);
+        List<HeldLock> held = InnoDbRecordLockWaits.grantedRowLocks(jdbc, writerConnection, table, "PRIMARY", modes);
+        List<HeldLock> exclusive = held.stream()
+                .filter(lock -> InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES.contains(lock.mode()))
+                .toList();
         assertTrue(!exclusive.isEmpty(), label + ": writerが" + table + "の主キーで排他lockを保持していること");
-        List<HeldLock> shared = InnoDbRecordLockWaits.grantedRecordLocks(jdbc, writerConnection, table, "PRIMARY",
-                EpochFenceMySqlSupport.SHARED_RECORD_MODES);
+        List<HeldLock> shared = held.stream()
+                .filter(lock -> EpochFenceMySqlSupport.SHARED_RECORD_MODES.contains(lock.mode()))
+                .toList();
         List<String> problems = new ArrayList<>();
         for (HeldLock lock : exclusive) {
             problems.addAll(EpochFenceMySqlSupport.sharedLocksOnAnchorRecord(lock, shared));

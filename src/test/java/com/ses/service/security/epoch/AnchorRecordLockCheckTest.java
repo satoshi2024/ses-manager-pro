@@ -21,6 +21,8 @@ class AnchorRecordLockCheckTest {
     @Test
     void record_lockのENGINE_LOCK_IDから記録の位置を取り出し形式外はnullにする() {
         assertEquals("2:4:7", EpochFenceMySqlSupport.recordPosition("140220216180608:2:4:7:140220218566608"));
+        assertEquals("6:5:1",
+                EpochFenceMySqlSupport.recordPosition("130071945928704:158:6:5:1:130071876657232"), "MySQL 8.4の形式");
         assertNull(EpochFenceMySqlSupport.recordPosition("140220216180608:1059:140220218566608"), "table lockの形式");
         assertNull(EpochFenceMySqlSupport.recordPosition("140220216180608:2:x:7:1"));
         assertNull(EpochFenceMySqlSupport.recordPosition(null));

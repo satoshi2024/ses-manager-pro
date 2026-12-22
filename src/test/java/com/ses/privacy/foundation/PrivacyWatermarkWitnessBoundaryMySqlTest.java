@@ -1835,14 +1835,9 @@ class PrivacyWatermarkWitnessBoundaryMySqlTest {
 
     /** holderが今も対象PRIMARYの排他record lockを1件だけ保持し、見えている鍵値が期待と一致すれば、そのlock IDを返す。 */
     private static String currentHolderLockId(JdbcTemplate observer, InnoDbRecordLockWaits.PointLock holderLock) {
-        List<InnoDbRecordLockWaits.HeldLock> held = InnoDbRecordLockWaits.grantedRecordLocks(observer,
-                holderLock.connectionId(), holderLock.table(), holderLock.index(),
-                InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES);
-        if (held.size() != 1
-                || !InnoDbRecordLockWaits.keyVisibleAndMatches(held.get(0).lockData(), holderLock.expectedKey())) {
-            return null;
-        }
-        return held.get(0).lockId();
+        return InnoDbRecordLockWaits.currentPointLock(observer, holderLock)
+                .map(InnoDbRecordLockWaits.HeldLock::lockId)
+                .orElse(null);
     }
 
     /** 待機辺の両端のLOCK_DATAのうち、見えている側がすべて期待鍵と一致するか（NULLは不可視）。 */
