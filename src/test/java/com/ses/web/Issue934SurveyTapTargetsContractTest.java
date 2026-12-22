@@ -122,6 +122,25 @@ class Issue934SurveyTapTargetsContractTest {
                 "consentLabel.classList.remove('survey-consent-missing');");
         // 旧来の「最初の1件だけ」の通知に戻さない
         assertThat(js).doesNotContain("let missingRow = null;");
+        // 全件列挙が読めるよう文量に応じてトースト表示を延ばし、説明文を
+        // aria-describedby で各未入力入力から参照できるようにする
+        assertThat(js).contains(
+                "const delay = Math.min(20000, Math.max(8000, message.length * 120));",
+                "SES.toast.error(message, { delay: delay });",
+                "summary.id = 'survey-missing-summary';",
+                "el.setAttribute('aria-describedby', 'survey-missing-summary')",
+                "r.removeAttribute('aria-describedby');");
+        // スクロールとフォーカスが競合せず、動きを減らす設定にも追随する
+        assertThat(js).contains(
+                "window.matchMedia('(prefers-reduced-motion: reduce)').matches",
+                "behavior: reduceMotion ? 'auto' : 'smooth'",
+                "first.focus({ preventScroll: true });");
+        // 共通トースト側が delay 引数を受け付ける
+        String common = read("static/js/common.js");
+        assertThat(common).contains(
+                "error: function(message, options)",
+                "const delay = typeof options === 'number' ? options",
+                "new bootstrap.Toast(toastElement, { delay: delay })");
 
         String css = read("static/css/common.css");
         assertThat(css).contains(

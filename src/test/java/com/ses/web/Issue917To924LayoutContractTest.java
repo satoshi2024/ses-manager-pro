@@ -43,45 +43,49 @@ class Issue917To924LayoutContractTest {
         String css = commonCss();
 
         // 入力欄自体の最小幅（英語表示の月名＋年＋アイコンで切れない目安）
-        assertThat(css).contains("input[type=\"month\"] {\n    min-width: 150px;");
-        assertThat(css).contains("input[type=\"date\"] {\n    min-width: 130px;");
-        assertThat(css).contains("input[type=\"time\"] {\n    min-width: 101px;");
-        assertThat(css).contains("input[type=\"datetime-local\"] {\n    min-width: 190px;");
+        assertThat(css).contains("input[type=\"month\"],\ninput[data-ses-picker-type=\"month\"] {\n    min-width: 150px;");
+        assertThat(css).contains("input[type=\"date\"],\ninput[data-ses-picker-type=\"date\"] {\n    min-width: 130px;");
+        assertThat(css).contains("input[type=\"time\"],\ninput[data-ses-picker-type=\"time\"] {\n    min-width: 101px;");
+        assertThat(css).contains("input[type=\"datetime-local\"],\ninput[data-ses-picker-type=\"datetime-local\"] {\n    min-width: 190px;");
 
         // 列側にも「入力幅＋ガター」の最小幅を持たせ、割合より狭い幅では
         // 列ごと次の行へ回り込む（入力欄だけが列からはみ出して重ならない）。
         // 100% で頭打ちにしてスマホ幅で画面外へ出さない。
-        assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"month\"])"))
+        assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"month\"], > input[data-ses-picker-type=\"month\"])"))
                 .contains("--ses-date-input-min: 150px;");
-        assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"date\"])"))
+        assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"date\"], > input[data-ses-picker-type=\"date\"])"))
                 .contains("--ses-date-input-min: 130px;");
-        assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"time\"])"))
+        assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"time\"], > input[data-ses-picker-type=\"time\"])"))
                 .contains("--ses-date-input-min: 101px;");
         assertThat(css).contains(
                 ".row > [class*=\"col-\"]:has(> input[type=\"month\"], > input[type=\"date\"], "
-                        + "> input[type=\"time\"], > input[type=\"datetime-local\"]) {\n"
+                        + "> input[type=\"time\"], > input[type=\"datetime-local\"], "
+                        + "> input[data-ses-picker-type=\"month\"], > input[data-ses-picker-type=\"date\"], "
+                        + "> input[data-ses-picker-type=\"time\"], > input[data-ses-picker-type=\"datetime-local\"]) {\n"
                         + "    min-width: min(calc(var(--ses-date-input-min) + var(--bs-gutter-x, 1.5rem)), 100%);");
 
         // input-group の2入力（ライフサイクルの基準日範囲）は列側で2入力分を確保する
         assertThat(block(css,
-                ".row > [class*=\"col-\"]:has(> .input-group > input[type=\"date\"] ~ input[type=\"date\"])"))
+                ".row > [class*=\"col-\"]:has(> .input-group > :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"]) ~ :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"]))"))
                 .contains("min-width: min(calc(130px * 2 + 2.5rem + var(--bs-gutter-x, 1.5rem)), 100%);");
 
         // flex ツールバー直置きの入力は折り返して回り込める
         assertThat(css).contains(
                 ".content-area .d-flex:has(> input[type=\"month\"], > input[type=\"date\"], "
-                        + "> input[type=\"time\"], > input[type=\"datetime-local\"]) {\n"
+                        + "> input[type=\"time\"], > input[type=\"datetime-local\"], "
+                        + "> input[data-ses-picker-type=\"month\"], > input[data-ses-picker-type=\"date\"], "
+                        + "> input[data-ses-picker-type=\"time\"], > input[data-ses-picker-type=\"datetime-local\"]) {\n"
                         + "    flex-wrap: wrap;");
 
         // 日付範囲（#905）の「列の中で縮める」規則は詳細度で勝ち、従来どおり効く
-        assertThat(block(css, ".mobile-date-range > input[type=\"date\"]"))
+        assertThat(block(css, ".mobile-date-range > :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"])"))
                 .contains("min-width: 0;");
 
         // ポータルは common.css を読まないため、最小幅の複製が同期されている
         String portalCss = read("static/portal/css/portal.css");
-        assertThat(portalCss).contains("input[type=\"month\"] {\n    min-width: 150px;");
-        assertThat(portalCss).contains("input[type=\"date\"] {\n    min-width: 130px;");
-        assertThat(portalCss).contains("input[type=\"time\"] {\n    min-width: 101px;");
+        assertThat(portalCss).contains("input[type=\"month\"],\ninput[data-ses-picker-type=\"month\"] {\n    min-width: 150px;");
+        assertThat(portalCss).contains("input[type=\"date\"],\ninput[data-ses-picker-type=\"date\"] {\n    min-width: 130px;");
+        assertThat(portalCss).contains("input[type=\"time\"],\ninput[data-ses-picker-type=\"time\"] {\n    min-width: 101px;");
 
         // 指摘画面の入力欄が列の直下（共通規則の対象）にあること
         assertThat(read("templates/acceptance/list.html"))
@@ -166,6 +170,13 @@ class Issue917To924LayoutContractTest {
         // 非同期描画・モーダル内生成の表にも付くよう幅変化とDOM追加を監視する
         assertThat(js).contains("new ResizeObserver(update)")
                 .contains("new MutationObserver(function(mutations)");
+        // 枠の中で表だけ差し替わったら新しい表を観測し直し、
+        // スクロール処理は rAF で1フレームに1回へまとめる
+        assertThat(js).contains("host._sesScrollHintObserve()")
+                .contains("el._sesScrollHintObserve = function()")
+                .contains("observer.disconnect();")
+                .contains("const table = el.querySelector('table');")
+                .contains("rafPending");
 
         // 影・矢印は疑似要素でクリック透過、ドロップダウンより下。
         // 色は文字色ベースでダークテーマにも追随し、印刷では出さない
@@ -223,6 +234,16 @@ class Issue917To924LayoutContractTest {
         assertThat(js).contains("el.classList.add('filter-aux');")
                 .contains("body.classList.add('filter-card-body-form-only');")
                 .contains("if (formIndex === siblings.length - 1)");
+        // フォームが本体の直接子でない画面（請求・支払のタブ内）でも
+        // 前置きと祖先の余白を畳み、空の帯を残さない
+        assertThat(js).contains("body.classList.add('filter-card-body-nested-form');")
+                .contains("parent.classList.add('filter-form-ancestor');");
+        assertThat(block(css,
+                ".filter-card[data-filter-collapsed=\"true\"] > .filter-card-body-nested-form"))
+                .contains("padding-top: 0.25rem;");
+        assertThat(block(css,
+                ".filter-card[data-filter-collapsed=\"true\"] .filter-form-ancestor"))
+                .contains("margin-bottom: 0 !important;");
 
         // 畳んだ状態: フォームと前置き行を隠し、フォームだけの本体は余白ごと消す。
         // 見出し1行＋件数バッジ（トグル）だけが残る
@@ -245,7 +266,7 @@ class Issue917To924LayoutContractTest {
                 ".filter-card :is(#searchForm, #searchForm .row) > [class*=\"col-\"] {\n"
                         + "        flex: 0 0 auto;\n        width: 50%;");
         assertThat(css).contains(":has(.mobile-date-range)")
-                .contains(":has(> .input-group > input[type=\"date\"] ~ input[type=\"date\"])");
+                .contains(":has(> .input-group > :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"]) ~ :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"]))");
         assertThat(block(css, ".filter-card :is(#searchForm, #searchForm .row) > .col-auto"))
                 .contains("width: auto;");
 

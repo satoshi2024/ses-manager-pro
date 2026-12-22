@@ -266,7 +266,14 @@ function updateInvoiceStatus(id, status, requireDate = false) {
             inputValue: getLocalDateString(),
             showCancelButton: true,
             confirmButtonText: SES.i18n.t('common.ok', 'OK'),
-            cancelButtonText: SES.i18n.t('common.btn.cancel')
+            cancelButtonText: SES.i18n.t('common.btn.cancel'),
+            inputValidator: (value) => {
+                const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
+                if (!normalized) return SES.i18n.t('datePicker.invalid', '日付・時刻の形式が正しくありません（例: 2026-12-22）');
+                const input = document.querySelector('.swal2-input');
+                if (input) input.value = normalized;
+                return undefined;
+            }
         })
         : Swal.fire({
             title: SES.i18n.t('common.title.confirm'),
@@ -479,9 +486,12 @@ async function updateBpPaymentStatus(id, status) {
             confirmButtonText: SES.i18n.t('common.ok', 'OK'),
             cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
             inputValidator: (value) => {
-                if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
+                if (!normalized || !/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
                     return SES.i18n.t('invoice.bpPayment.paymentDateInvalid', '支払日を正しい日付で入力してください');
                 }
+                const input = document.querySelector('.swal2-input');
+                if (input) input.value = normalized;
                 return undefined;
             },
             ...theme

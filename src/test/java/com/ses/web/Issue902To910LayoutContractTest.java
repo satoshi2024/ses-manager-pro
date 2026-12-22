@@ -80,7 +80,7 @@ class Issue902To910LayoutContractTest {
     void 契約一覧の絞り込みは狭い幅で2段組みになり日付入力がはみ出さない_905() throws IOException {
         String css = commonCss();
         // date 入力は列の中で縮める（固有の最小幅で列外へ出て検索ボタンに重ならない）
-        assertThat(block(css, ".mobile-date-range > input[type=\"date\"]"))
+        assertThat(block(css, ".mobile-date-range > :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"])"))
                 .contains("flex: 1 1 0;")
                 .contains("min-width: 0;");
         assertThat(block(css, ".mobile-date-range"))

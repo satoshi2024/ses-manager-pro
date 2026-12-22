@@ -81,7 +81,11 @@ class Issue936ApprovalRouteFormContractTest {
                 .contains("[data-collapse-scroll]")
                 .contains("scrollIntoView")
                 .contains("prefers-reduced-motion")
-                .contains("hidden.bs.collapse");
+                .contains("hidden.bs.collapse")
+                // 閉じたパネル内にフォーカスが残っていても開くボタンへ戻し、
+                // id の特殊文字でセレクタが壊れないよう escape する
+                .contains("!panel.contains(active)")
+                .contains("CSS.escape(panel.id)");
         String css = read("static/css/common.css");
         assertThat(css).contains("[data-collapse-scroll]")
                 .contains("scroll-margin-top");

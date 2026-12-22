@@ -1230,6 +1230,26 @@ a:hover {
 .table-sticky-first-col.table-hover > tbody > tr:hover > :first-child:not([colspan]) {
     background-color: var(--bg-tertiary);
 }
+/* 状態行（強調表示の table-warning・未帰属行の table-active 等）も先頭列だけ
+   強調が消えないよう、Bootstrap が行に設定する状態色へ追随する。
+   Bootstrap のセル強調は inset box-shadow だが、固定列の境目の影がそれを
+   上書きしてしまうため、背景色そのものを状態色にする（不透明のまま）。
+   縞・ホバー規則より後ろに置き、詳細度もそろえて状態色を優先する。 */
+.table.table-sticky-first-col > tbody > tr.table-primary > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-secondary > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-success > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-danger > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-warning > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-info > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-light > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-dark > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-active > :first-child:not([colspan]) {
+    /* Bootstrap のセル色は background(--bs-table-bg) の上に inset shadow で
+       状態色(--bs-table-bg-state)/縞色(--bs-table-bg-type) を重ねる形。
+       固定列は影が境目用に使われているため、同じ優先順で背景色に畳む。 */
+    background-color: var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-bg)));
+    color: var(--bs-table-color-state, var(--bs-table-color-type, var(--bs-table-color)));
+}
 /* AI評価（#937）: 数値列がスマホ幅で潰れて隠れないよう表に最小幅を持たせ、
    横スクロールは #922 の手掛かり（影と矢印）で示す。カードは高さをそろえず、
    サンプル等の長い一覧はカード内だけを縦スクロールさせる（大きな空白を作らない）。 */
@@ -1350,6 +1370,13 @@ textarea.form-control::placeholder {
 [data-bs-theme="light"] .table-dark .table-active a {
     color: var(--accent-blue) !important;
 }
+/* ライトテーマの table-dark 見出し・active 行の box-shadow: none（上記）が
+   先頭列固定（#931）の境目の影まで消してしまうため、固定列だけ影を戻す。
+   見出し左上角も本文の先頭セルと同じ影になり、固定列の境目が分かる。 */
+[data-bs-theme="light"] .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+    box-shadow: 6px 0 6px -4px rgba(0, 0, 0, 0.35) !important;
+    box-shadow: 6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent) !important;
+}
 
 .table-secondary {
     --bs-table-bg: var(--bg-secondary);
@@ -1385,7 +1412,10 @@ textarea.form-control::placeholder {
  */
 input[type="date"],
 input[type="datetime-local"],
-input[type="month"] {
+input[type="month"],
+input[data-ses-picker-type="date"],
+input[data-ses-picker-type="datetime-local"],
+input[data-ses-picker-type="month"] {
     font-family: var(--ses-font-sans) !important;
 }
 
@@ -1439,55 +1469,61 @@ input[type="month"]::-webkit-datetime-edit-year-field {
  * 狭くなる幅では他の列が次の行へ回り込み、入力欄は切れない。
  * 列の最小幅は 100% で頭打ちにするため、スマホ幅で画面外へは出ない。
  * portal/css/portal.css に入力欄の最小幅の複製があるので、変更時は両方を同期すること。
+ * #929 のピッカーが入力欄を type="text" 化するため、各セレクタには
+ * 元の種類を持つ [data-ses-picker-type="..."] も併記する（併記が無いと死ぬ）。
  * なお .input-group 内と .mobile-date-range 内の date 入力は、より詳細度の高い
  * 既存規則（min-width: 0）で列・グループの中で縮める作りのままにし、
  * 代わりに下の列側の規則でグループ全体の幅を確保する。
  */
-input[type="month"] {
+input[type="month"],
+input[data-ses-picker-type="month"] {
     min-width: 150px;
 }
-input[type="date"] {
+input[type="date"],
+input[data-ses-picker-type="date"] {
     min-width: 130px;
 }
-input[type="time"] {
+input[type="time"],
+input[data-ses-picker-type="time"] {
     min-width: 101px;
 }
-input[type="datetime-local"] {
+input[type="datetime-local"],
+input[data-ses-picker-type="datetime-local"] {
     min-width: 190px;
 }
 /* 列に直接入る入力欄の種類ごとに、必要な入力幅を変数で持つ。
    1列に複数種類が入る場合は広い方を優先するため、狭い順に書く。 */
-.row > [class*="col-"]:has(> input[type="time"]) {
+.row > [class*="col-"]:has(> input[type="time"], > input[data-ses-picker-type="time"]) {
     --ses-date-input-min: 101px;
 }
-.row > [class*="col-"]:has(> input[type="date"]) {
+.row > [class*="col-"]:has(> input[type="date"], > input[data-ses-picker-type="date"]) {
     --ses-date-input-min: 130px;
 }
-.row > [class*="col-"]:has(> input[type="month"]) {
+.row > [class*="col-"]:has(> input[type="month"], > input[data-ses-picker-type="month"]) {
     --ses-date-input-min: 150px;
 }
-.row > [class*="col-"]:has(> input[type="datetime-local"]) {
+.row > [class*="col-"]:has(> input[type="datetime-local"], > input[data-ses-picker-type="datetime-local"]) {
     --ses-date-input-min: 190px;
 }
-.row > [class*="col-"]:has(> input[type="month"], > input[type="date"], > input[type="time"], > input[type="datetime-local"]) {
+.row > [class*="col-"]:has(> input[type="month"], > input[type="date"], > input[type="time"], > input[type="datetime-local"], > input[data-ses-picker-type="month"], > input[data-ses-picker-type="date"], > input[data-ses-picker-type="time"], > input[data-ses-picker-type="datetime-local"]) {
     min-width: min(calc(var(--ses-date-input-min) + var(--bs-gutter-x, 1.5rem)), 100%);
 }
 /* input-group（アイコン・ボタン付き、または開始日〜終了日の2入力）の列。
    グループ内の入力は縮小可能（Bootstrap の min-width: 0）なため、
    列側で「入力幅＋付属要素」分の最小幅を確保し、足りなければ列ごと折り返す。 */
-.row > [class*="col-"]:has(> .input-group > input[type="date"]) {
+.row > [class*="col-"]:has(> .input-group > input[type="date"], > .input-group > input[data-ses-picker-type="date"]) {
     min-width: min(calc(130px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
 }
-.row > [class*="col-"]:has(> .input-group > input[type="month"]) {
+.row > [class*="col-"]:has(> .input-group > input[type="month"], > .input-group > input[data-ses-picker-type="month"]) {
     min-width: min(calc(150px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
 }
-.row > [class*="col-"]:has(> .input-group > input[type="date"] ~ input[type="date"]) {
+.row > [class*="col-"]:has(> .input-group > :is(input[type="date"], input[data-ses-picker-type="date"]) ~ :is(input[type="date"], input[data-ses-picker-type="date"])) {
     min-width: min(calc(130px * 2 + 2.5rem + var(--bs-gutter-x, 1.5rem)), 100%);
 }
 /* 列ではなく flex のツールバーに直接置かれた入力欄（勤怠の対象月等）は、
    最小幅のまま次の行へ回り込めるようにする。flex-nowrap 明示の行は
    Bootstrap の !important が勝つため従来どおり折り返さない。 */
-.content-area .d-flex:has(> input[type="month"], > input[type="date"], > input[type="time"], > input[type="datetime-local"]) {
+.content-area .d-flex:has(> input[type="month"], > input[type="date"], > input[type="time"], > input[type="datetime-local"], > input[data-ses-picker-type="month"], > input[data-ses-picker-type="date"], > input[data-ses-picker-type="time"], > input[data-ses-picker-type="datetime-local"]) {
     flex-wrap: wrap;
 }
 
@@ -1597,7 +1633,7 @@ input[type="datetime-local"] {
     flex-wrap: wrap;
     min-width: 0;
 }
-.mobile-date-range > input[type="date"] {
+.mobile-date-range > :is(input[type="date"], input[data-ses-picker-type="date"]) {
     flex: 1 1 0;
     min-width: 0;
 }
@@ -1947,7 +1983,15 @@ input[type="datetime-local"] {
  * pointer-events はコンテナ側 none・トースト本体 auto（common.js）のまま。
  */
 #toast-container {
-    top: calc(var(--header-height) + 8px);
+    top: calc(var(--header-height) + 8px + var(--administrator-alert-height, 0px));
+}
+/* 管理者不足アラート（#administrator-readiness）はヘッダーの上に通常配置で
+   出るため、その分だけヘッダーが下へずれ、固定位置のトーストがアラートと
+   ヘッダーに重なる。アラートがあるときはその高さ分を top に加算する。
+   実高さは common.js（SES.toast）が --administrator-alert-height に入れる
+   （折り返しで高さが変わるため）。未設定の間は1行分の概算で避ける。 */
+body:has(> #administrator-readiness) #toast-container {
+    top: calc(var(--header-height) + 8px + var(--administrator-alert-height, 3.5rem));
 }
 #toast-container .toast {
     background-color: var(--bg-card) !important;
@@ -2185,6 +2229,18 @@ input[type="datetime-local"] {
     .filter-card[data-filter-collapsed="true"] > .filter-card-body-form-only {
         display: none;
     }
+    /* フォームが本体の直接子でない画面（請求・支払のタブ内等）では、本体を
+       隠せない代わりに畳んだときの上余白を詰め、フォームを包む祖先
+       （タブペイン等）の余白も畳んで空の帯を残さない（SES.filterPanel が
+       祖先に .filter-form-ancestor を付ける）。データ自体は隠さない。 */
+    .filter-card[data-filter-collapsed="true"] > .filter-card-body-nested-form {
+        padding-top: 0.25rem;
+    }
+    .filter-card[data-filter-collapsed="true"] .filter-form-ancestor {
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding-top: 0 !important;
+    }
     .filter-card[data-filter-collapsed="false"] .filter-toggle-chevron {
         transform: rotate(180deg);
     }
@@ -2217,7 +2273,7 @@ input[type="datetime-local"] {
     .filter-card :is(#searchForm, #searchForm .row) > :is(.col-12, .col-md-5, .col-md-6, .col-md-9, .col-md-12),
     .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(textarea),
     .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(.mobile-date-range),
-    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(> .input-group > input[type="date"] ~ input[type="date"]) {
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(> .input-group > :is(input[type="date"], input[data-ses-picker-type="date"]) ~ :is(input[type="date"], input[data-ses-picker-type="date"])) {
         width: 100%;
     }
     .filter-card :is(#searchForm, #searchForm .row) > .col-auto {
@@ -2462,7 +2518,7 @@ input[type="datetime-local"] {
         align-items: stretch !important;
         gap: 0.35rem;
     }
-    .mobile-date-range > input[type="date"] {
+    .mobile-date-range > :is(input[type="date"], input[data-ses-picker-type="date"]) {
         flex: none;
         width: 100%;
     }
@@ -2990,9 +3046,19 @@ input[type="datetime-local"] {
     .table-scroll-wrap::after {
         display: none !important;
     }
-    /* 先頭列固定（#931）は画面専用。印刷では通常配置に戻す */
+    /* 先頭列固定（#931）は画面専用。印刷では通常配置に戻す。
+       ダークテーマの固定列背景（--bg-card）が残ると黒文字が濃い地に沈むため、
+       背景と文字色も印刷用に白地・黒字へ戻す（状態行の追随色も含む）。 */
     .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
         position: static !important;
+        background-color: #fff !important;
+        color: #000000 !important;
+        box-shadow: none !important;
+    }
+    /* ライトテーマで固定列の影を戻す規則（詳細度が高い）も印刷では打ち消す */
+    [data-bs-theme="light"] .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+        background-color: #fff !important;
+        color: #000000 !important;
         box-shadow: none !important;
     }
     .sidebar, .top-header, .no-print {

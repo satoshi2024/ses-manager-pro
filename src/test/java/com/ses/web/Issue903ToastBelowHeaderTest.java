@@ -43,6 +43,17 @@ class Issue903ToastBelowHeaderTest {
         assertThat(css).contains("--header-height: 64px;");
         Matcher rule = Pattern.compile("(?s)#toast-container \\{(.*?)\\}").matcher(css);
         assertThat(rule.find()).as("#toast-container の位置指定").isTrue();
-        assertThat(rule.group(1)).contains("top: calc(var(--header-height) + 8px);");
+        assertThat(rule.group(1)).contains(
+                "top: calc(var(--header-height) + 8px"
+                        + " + var(--administrator-alert-height, 0px));");
+
+        // 管理者不足アラートが出ている間は、その高さ分だけさらに下へずらし、
+        // アラートとヘッダーに重ならない（実高さは common.js が測って入れる）
+        assertThat(css).contains("body:has(> #administrator-readiness) #toast-container {");
+        String js = read("static/js/common.js");
+        assertThat(js).contains("_syncAlertOffset: function()")
+                .contains("document.getElementById('administrator-readiness')")
+                .contains("'--administrator-alert-height', alert.offsetHeight + 'px'")
+                .contains("SES.toast.init();");
     }
 }

@@ -1,13 +1,18 @@
 package com.ses.web;
 
+import com.ses.service.ai.AiGatewayRequest;
 import com.ses.service.ai.AiPiiMasker;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,24 +39,39 @@ class Issue937AiEvaluationDisplayContractTest {
     }
 
     @Test
-    void ユースケースと状態と理由とセグメント軸に4言語の表示名がある() throws IOException {
-        String[] keys = {
-                "ai.evaluation.useCase.MATCHING", "ai.evaluation.useCase.PROPOSAL_DRAFT",
-                "ai.evaluation.useCase.CHAT", "ai.evaluation.useCase.LEARNING_CANDIDATE",
-                "ai.evaluation.useCase.MANAGEMENT_COPILOT",
+    void ユースケースと状態と理由とセグメント軸に4言語の表示名がある() throws Exception {
+        // ユースケースは手書き一覧ではなく AiGatewayRequest の USE_* 定数を
+        // 走査する（取込系3種のような追加漏れを定数追加時に検出するため）
+        List<String> keys = new ArrayList<>();
+        for (Field field : AiGatewayRequest.class.getFields()) {
+            if (field.getName().startsWith("USE_")
+                    && Modifier.isStatic(field.getModifiers())
+                    && field.getType() == String.class) {
+                keys.add("ai.evaluation.useCase." + field.get(null));
+            }
+        }
+        assertThat(keys).as("USE_* 定数が走査できていること").hasSizeGreaterThanOrEqualTo(8);
+        keys.addAll(List.of(
                 "ai.evaluation.status.ACTIVE", "ai.evaluation.status.SHADOW",
                 "ai.evaluation.status.RETIRED",
                 "ai.evaluation.reason.TIMING", "ai.evaluation.reason.SKILL_MISMATCH",
                 "ai.evaluation.reason.PRICE_MISMATCH", "ai.evaluation.reason.SKILL_MATCH",
                 "ai.evaluation.reason.OTHER", "ai.evaluation.reason.OTHER_REDACTED",
                 "ai.evaluation.segment.skill", "ai.evaluation.segment.location",
-                "ai.evaluation.segment.price"};
+                "ai.evaluation.segment.price",
+                // JS が参照するのに未定義だったキー（#930 の趣旨で補完）
+                "approval.action.failed", "error.pwa.conflict"));
         for (String bundle : BUNDLES) {
             Properties props = load(bundle);
             for (String key : keys) {
                 assertThat(props.getProperty(key)).as(bundle + " " + key).isNotBlank();
             }
         }
+        // 訳の微修正: ボタン文言として自然な英語・状態として分かる韓国語
+        assertThat(load("messages_en.properties")
+                .getProperty("asset.inventory.checkInput")).isEqualTo("Record Check");
+        assertThat(load("messages_ko.properties")
+                .getProperty("ai.evaluation.status.RETIRED")).isEqualTo("사용 종료");
         // 日本語画面で内部コードや英語見出しがそのまま出ない
         Properties ja = load("messages.properties");
         assertThat(ja.getProperty("ai.evaluation.col.version")).isEqualTo("バージョン");

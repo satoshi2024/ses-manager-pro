@@ -265,24 +265,60 @@ const SES = {
      * トースト通知 (Bootstrap 5 Toast利用)
      */
     toast: {
-        success: function(message) { this._show(message, 'success', 'bi-check-circle-fill', 'text-success'); },
-        error: function(message) { this._show(message, 'danger', 'bi-exclamation-triangle-fill', 'text-danger'); },
-        warning: function(message) { this._show(message, 'warning', 'bi-exclamation-circle-fill', 'text-warning'); },
-        info: function(message) { this._show(message, 'info', 'bi-info-circle-fill', 'text-info'); },
-        
+        // options.delay（ms）で表示時間を延ばせる。全件列挙のような長い
+        // 通知（#934 の未入力一覧）は既定の3秒では読み切れないため、
+        // 呼び出し側が文量に応じた delay を渡す。数値だけでもよい。
+        success: function(message, options) { this._show(message, 'success', 'bi-check-circle-fill', 'text-success', options); },
+        error: function(message, options) { this._show(message, 'danger', 'bi-exclamation-triangle-fill', 'text-danger', options); },
+        warning: function(message, options) { this._show(message, 'warning', 'bi-exclamation-circle-fill', 'text-warning', options); },
+        info: function(message, options) { this._show(message, 'info', 'bi-info-circle-fill', 'text-info', options); },
+
         // 直近のエラートースト（画面側が通知済みか、同一文言の重複かの判定用。#177）
         _lastErrorMessage: null,
         _lastErrorAt: 0,
+        _lastErrorDelay: 3000,
 
-        _show: function(message, type, iconClass, textClass) {
+        /**
+         * 管理者不足アラート（#administrator-readiness）の実高さを CSS 変数へ
+         * 反映し、トーストがアラートとヘッダーに重ならないようにする。
+         * アラートは通常配置でヘッダーを押し下げるため、固定位置の
+         * トースト側でその分を top に加算する（common.css の :has() 規則）。
+         * 折り返しで高さが変わるので、表示のたびとリサイズで測り直す。
+         */
+        _syncAlertOffset: function() {
+            const alert = document.getElementById('administrator-readiness');
+            if (alert) {
+                document.documentElement.style.setProperty(
+                        '--administrator-alert-height', alert.offsetHeight + 'px');
+            } else {
+                document.documentElement.style.removeProperty('--administrator-alert-height');
+            }
+        },
+
+        init: function() {
+            this._syncAlertOffset();
+            const alert = document.getElementById('administrator-readiness');
+            if (alert && window.ResizeObserver) {
+                const self = this;
+                new ResizeObserver(function() { self._syncAlertOffset(); }).observe(alert);
+            }
+        },
+
+        _show: function(message, type, iconClass, textClass, options) {
+            const delay = typeof options === 'number' ? options
+                    : (options && options.delay) || 3000;
             if (type === 'danger') {
                 const now = Date.now();
-                // 同じ文言のエラーが表示中（delay 3000ms）に重なったら2つ目を出さない。
-                // 共通ハンドラと画面側、または呼び出し元の後段通知が同じ失敗を重ねて知らせるのを防ぐ。
-                if (message === this._lastErrorMessage && now - this._lastErrorAt < 3000) return;
+                // 同じ文言のエラーが表示中（そのトーストの delay の間）に重なったら
+                // 2つ目を出さない。共通ハンドラと画面側、または呼び出し元の後段通知が
+                // 同じ失敗を重ねて知らせるのを防ぐ。
+                if (message === this._lastErrorMessage
+                        && now - this._lastErrorAt < this._lastErrorDelay) return;
                 this._lastErrorMessage = message;
                 this._lastErrorAt = now;
+                this._lastErrorDelay = delay;
             }
+            this._syncAlertOffset();
 
             const container = document.getElementById('toast-container');
             if (!container) return;
@@ -305,7 +341,7 @@ const SES = {
             
             container.insertAdjacentHTML('beforeend', html);
             const toastElement = document.getElementById(toastId);
-            const bsToast = new bootstrap.Toast(toastElement, { delay: 3000 });
+            const bsToast = new bootstrap.Toast(toastElement, { delay: delay });
             bsToast.show();
             
             // クリーンアップ
@@ -956,6 +992,33 @@ const SES = {
                 if (formIndex === siblings.length - 1) {
                     body.classList.add('filter-card-body-form-only');
                 }
+            } else {
+                // フォームが本体の直接子でない画面（請求・支払のタブ内等）。
+                // 本体直下だけ見ると前置きも余白も畳めず、畳んだときに
+                // 空の帯が残る。フォームから本体までの各階層で、フォームを
+                // 包む要素より前の兄弟を前置き（filter-aux）として扱い、
+                // 祖先には畳んだとき余白を詰める印を付ける。同じ祖先内の
+                // 表等のデータは隠さない。
+                body.classList.add('filter-card-body-nested-form');
+                let node = form;
+                while (node && node !== body) {
+                    const parent = node.parentElement;
+                    if (!parent) break;
+                    if (parent !== body) parent.classList.add('filter-form-ancestor');
+                    Array.from(parent.children)
+                        .filter(function(el) {
+                            return el.tagName !== 'SCRIPT' && el.tagName !== 'TEMPLATE';
+                        })
+                        .forEach(function(el) {
+                            if (el === node) return;
+                            // 包む要素より前にあるものだけが前置き
+                            if (node.compareDocumentPosition(el)
+                                    & Node.DOCUMENT_POSITION_PRECEDING) {
+                                el.classList.add('filter-aux');
+                            }
+                        });
+                    node = parent;
+                }
             }
 
             const toggle = document.createElement('button');
@@ -1039,9 +1102,17 @@ const SES = {
             document.addEventListener('hidden.bs.collapse', function(e) {
                 const panel = e.target;
                 if (!panel || !panel.matches || !panel.matches('[data-collapse-scroll]') || !panel.id) return;
-                if (document.activeElement && document.activeElement !== document.body) return;
+                // フォーカスが行き場を失った場合（body）だけでなく、閉じた
+                // パネルの中（見えない要素）に残っている場合も開くボタンへ
+                // 戻す。パネル外の要素に移っている場合は奪わない。
+                const active = document.activeElement;
+                if (active && active !== document.body && !panel.contains(active)) return;
+                // id にセレクタの特殊文字が含まれても壊れないよう escape する
+                const escapedId = window.CSS && CSS.escape
+                        ? CSS.escape(panel.id)
+                        : panel.id.replace(/["\\]/g, '\\$&');
                 const trigger = Array.from(document.querySelectorAll(
-                    '[data-bs-toggle="collapse"][data-bs-target="#' + panel.id + '"]'))
+                    '[data-bs-toggle="collapse"][data-bs-target="#' + escapedId + '"]'))
                     .find(function(el) { return !panel.contains(el); });
                 if (trigger) trigger.focus({ preventScroll: true });
             });
@@ -1075,10 +1146,16 @@ const SES = {
                     mutation.addedNodes.forEach(function(node) {
                         if (node.nodeType !== 1) return;
                         self.enhanceAll(node);
-                        // 既存の枠の中で表だけ差し替わった場合は表示状態を更新する
+                        // 既存の枠の中で表だけ差し替わった場合は、差し替え後の
+                        // 表を ResizeObserver で観測し直してから表示状態を更新する
+                        // （古い表だけ見ていると幅変化に追随できない）。
                         const host = node.closest
                             ? node.closest('.table-responsive, .content-area .nav-tabs') : null;
-                        if (host && host._sesScrollHintUpdate) host._sesScrollHintUpdate();
+                        if (host && host._sesScrollHintObserve) {
+                            host._sesScrollHintObserve();
+                        } else if (host && host._sesScrollHintUpdate) {
+                            host._sesScrollHintUpdate();
+                        }
                     });
                 });
             }).observe(document.body, { childList: true, subtree: true });
@@ -1107,17 +1184,40 @@ const SES = {
             wrap.appendChild(el);
 
             const self = this;
-            const update = function() { self.update(el, wrap); };
+            // スクロール中は毎イベントでクラスを付け外しせず、rAF で
+            // 1フレームに1回へまとめる（レイアウト読み取りの連打を避ける）。
+            let rafPending = false;
+            const update = function() {
+                if (!window.requestAnimationFrame) {
+                    self.update(el, wrap);
+                    return;
+                }
+                if (rafPending) return;
+                rafPending = true;
+                requestAnimationFrame(function() {
+                    rafPending = false;
+                    self.update(el, wrap);
+                });
+            };
             el._sesScrollHintUpdate = update;
             el.addEventListener('scroll', update, { passive: true });
+            let observer = null;
+            // コンテナと現在の表を観測する。表が差し替わったら
+            // MutationObserver 側から呼ばれて新しい表を観測し直す。
+            el._sesScrollHintObserve = function() {
+                if (observer) {
+                    observer.disconnect();
+                    observer.observe(el);
+                    const table = el.querySelector('table');
+                    if (table) observer.observe(table);
+                }
+                update();
+            };
             if (window.ResizeObserver) {
-                const observer = new ResizeObserver(update);
-                observer.observe(el);
-                const table = el.querySelector('table');
-                if (table) observer.observe(table);
+                observer = new ResizeObserver(update);
             }
+            el._sesScrollHintObserve();
             update();
-            if (window.requestAnimationFrame) requestAnimationFrame(update);
         },
 
         update: function(el, wrap) {
@@ -1496,6 +1596,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 7. 離れた位置に開く折りたたみ欄を開いたら見える位置へスクロール（#936）
     SES.collapsePanel.init();
+
+    // 8. 管理者不足アラートの高さをトースト位置へ反映する
+    SES.toast.init();
     
     // 5. ツールチップの初期化 (Bootstrap)
     const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');

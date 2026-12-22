@@ -79,6 +79,40 @@ class Issue931StickyFirstColumnContractTest {
                 ".table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {");
         assertThat(printCss).contains("position: static !important;");
         assertThat(printCss).contains("box-shadow: none !important;");
+        // ダークテーマの固定列背景が残ると黒文字が沈むため白地・黒字へ戻す
+        assertThat(printCss).contains("background-color: #fff !important;");
+        assertThat(printCss).contains("color: #000000 !important;");
+    }
+
+    @Test
+    void 状態行の強調は先頭列も追随しライトでも境目の影が残る_931() throws IOException {
+        String css = read("static/css/common.css");
+
+        // table-warning / table-active 等の状態行は先頭列だけ強調が消えない
+        assertThat(css).contains(
+                ".table.table-sticky-first-col > tbody > tr.table-warning"
+                        + " > :first-child:not([colspan]),",
+                ".table.table-sticky-first-col > tbody > tr.table-active"
+                        + " > :first-child:not([colspan]) {",
+                "background-color: var(--bs-table-bg-state,"
+                        + " var(--bs-table-bg-type, var(--bs-table-bg)));",
+                "color: var(--bs-table-color-state,"
+                        + " var(--bs-table-color-type, var(--bs-table-color)));");
+        // 状態色は縞・ホバー規則より後ろ（ホバーで状態色が消えない）
+        assertThat(css.indexOf("tr.table-warning > :first-child"))
+                .isGreaterThan(css.indexOf("table-hover > tbody > tr:hover"));
+
+        // ライトテーマの見出し box-shadow: none が固定列の影を消さない
+        assertThat(css).contains(
+                "[data-bs-theme=\"light\"] .table-sticky-first-col"
+                        + " > :not(caption) > tr > :first-child:not([colspan]) {",
+                "box-shadow: 6px 0 6px -4px color-mix(in srgb,"
+                        + " var(--text-primary) 35%, transparent) !important;");
+        // その影も印刷では出さない
+        String printCss = css.substring(css.indexOf("@media print {"));
+        assertThat(printCss).contains(
+                "[data-bs-theme=\"light\"] .table-sticky-first-col"
+                        + " > :not(caption) > tr > :first-child:not([colspan]) {");
     }
 
     @Test

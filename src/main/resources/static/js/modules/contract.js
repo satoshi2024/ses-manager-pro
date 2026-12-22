@@ -573,7 +573,11 @@ function promptCancelDate(id) {
         confirmButtonText: SES.i18n.t('contract.action.cancel'),
         cancelButtonText: SES.i18n.t('js.project.delete.cancel'),
         inputValidator: (value) => {
-            if (!value) return SES.i18n.t('error.contract.cancelDateRequired') || '';
+            // #929 ピッカーで text 化された手入力（2026/12/22 等）を ISO へ正規化してから判定する
+            const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
+            if (!normalized) return SES.i18n.t('error.contract.cancelDateRequired') || '';
+            const input = document.querySelector('.swal2-input');
+            if (input) input.value = normalized;
         }
     }).then((result) => {
         if (!result.isConfirmed || !result.value) return;
@@ -598,7 +602,10 @@ function promptEndDate(id, currentEndDate) {
         confirmButtonText: SES.i18n.t('contract.action.setEnded'),
         cancelButtonText: SES.i18n.t('js.project.delete.cancel'),
         inputValidator: (value) => {
-            if (!value) return SES.i18n.t('error.contract.endDateRequired') || '';
+            const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
+            if (!normalized) return SES.i18n.t('error.contract.endDateRequired') || '';
+            const input = document.querySelector('.swal2-input');
+            if (input) input.value = normalized;
         }
     }).then((result) => {
         if (!result.isConfirmed || !result.value) return;

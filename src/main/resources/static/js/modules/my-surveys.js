@@ -80,12 +80,16 @@ function renderDetail(detail) {
         const row = event.target.closest('[data-qkey]');
         if (row && row.querySelector('input[type="radio"]:checked')) {
             row.classList.remove('survey-question-missing');
-            row.querySelectorAll('input[type="radio"]').forEach(r => r.removeAttribute('aria-invalid'));
+            row.querySelectorAll('input[type="radio"]').forEach(r => {
+                r.removeAttribute('aria-invalid');
+                r.removeAttribute('aria-describedby');
+            });
         }
         if (event.target.id === 'survey-consent' && event.target.checked) {
             const consentLabel = event.target.closest('.survey-consent');
             if (consentLabel) consentLabel.classList.remove('survey-consent-missing');
             event.target.removeAttribute('aria-invalid');
+            event.target.removeAttribute('aria-describedby');
         }
     };
     const submit = document.createElement('button');
@@ -122,13 +126,36 @@ async function submitAnswers() {
         consentEl.setAttribute('aria-invalid', 'true');
     }
     if (missingItems.length) {
-        SES.toast.error(SES.i18n.t('my.survey.missingRequiredItems', missingItems.join(' / ')));
+        const message = SES.i18n.t('my.survey.missingRequiredItems', missingItems.join(' / '));
+        // 全件列挙は既定の3秒では読み切れないため、文量に応じて表示を延ばす
+        // （最低8秒、1文字あたり約120ms、上限20秒）。
+        const delay = Math.min(20000, Math.max(8000, message.length * 120));
+        SES.toast.error(message, { delay: delay });
+        // トーストが消えた後も未入力の一覧を辿れるよう、説明文を置いて
+        // 未入力の各入力から aria-describedby で参照する。
+        let summary = document.getElementById('survey-missing-summary');
+        if (!summary) {
+            summary = document.createElement('div');
+            summary.id = 'survey-missing-summary';
+            summary.className = 'visually-hidden';
+            document.getElementById('answer-body').appendChild(summary);
+        }
+        summary.textContent = message;
+        document.querySelectorAll(
+                '#answer-body .survey-question-missing input[type="radio"], #survey-consent[aria-invalid="true"]')
+            .forEach(el => el.setAttribute('aria-describedby', 'survey-missing-summary'));
         const target = missingRows[0] || consentEl.closest('.survey-consent');
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (target) {
+            target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+        }
         const first = missingRows[0] ? missingRows[0].querySelector('input[type="radio"]') : consentEl;
-        if (first) first.focus();
+        // focus の既定スクロールが上の scrollIntoView と競合しないよう抑える
+        if (first) first.focus({ preventScroll: true });
         return;
     }
+    const summary = document.getElementById('survey-missing-summary');
+    if (summary) summary.textContent = '';
     const answers = [];
     document.querySelectorAll('#answer-body [data-qkey]').forEach(row => {
         const key = row.dataset.qkey;

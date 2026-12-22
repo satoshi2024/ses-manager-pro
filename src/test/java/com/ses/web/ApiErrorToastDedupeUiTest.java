@@ -25,7 +25,9 @@ class ApiErrorToastDedupeUiTest {
     void commonHandler_doesNotDuplicateScreenToast() throws Exception {
         String common = read("static/js/common.js");
         assertThat(common).contains("_lastErrorAt")
-                .contains("message === this._lastErrorMessage && now - this._lastErrorAt < 3000")
+                // 抑止期間はそのトーストの delay（既定3秒、延長指定時はその長さ）
+                .contains("message === this._lastErrorMessage")
+                .contains("now - this._lastErrorAt < this._lastErrorDelay")
                 .contains("Date.now() - (SES.toast._lastErrorAt || 0) < 500");
         // #383: 画面が dialog の中に理由を示す要求は、共通ハンドラのトーストを重ねない
         assertThat(common).contains("this.sesErrorHandledByScreen === true");

@@ -298,7 +298,10 @@
  * css/common.css の同名規則の複製（ポータルは common.css を読まない）なので、変更時は両方を同期すること。 */
 input[type="date"],
 input[type="datetime-local"],
-input[type="month"] {
+input[type="month"],
+input[data-ses-picker-type="date"],
+input[data-ses-picker-type="datetime-local"],
+input[data-ses-picker-type="month"] {
     font-family: inherit !important;
 }
 
@@ -344,16 +347,20 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 /* 月・日付・時刻入力の最小幅（#917）。css/common.css の同名規則の複製
  * （ポータルは common.css を読まない）なので、変更時は両方を同期すること。
  * 値が途中で切れない幅を確保する（月150px・日付130px・時刻101px）。 */
-input[type="month"] {
+input[type="month"],
+input[data-ses-picker-type="month"] {
     min-width: 150px;
 }
-input[type="date"] {
+input[type="date"],
+input[data-ses-picker-type="date"] {
     min-width: 130px;
 }
-input[type="time"] {
+input[type="time"],
+input[data-ses-picker-type="time"] {
     min-width: 101px;
 }
-input[type="datetime-local"] {
+input[type="datetime-local"],
+input[data-ses-picker-type="datetime-local"] {
     min-width: 190px;
 }
 

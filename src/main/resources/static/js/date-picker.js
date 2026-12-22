@@ -6,28 +6,55 @@
  * （?lang= / Cookie / SES_LANG）には従わない。そのため、画面の言語
  * （window.SES_LANG、ポータルでは <html lang>）に追随する自前のピッカーに
  * 差し替える。入力欄の値は従来どおり ISO 形式
- * （yyyy-MM-dd / yyyy-MM / HH:mm / yyyy-MM-ddTHH:mm）のまま保持し、
+ * （yyyy-MM-dd / yyyy-MM / HH:mm[:ss] / yyyy-MM-ddTHH:mm[:ss]）のまま保持し、
  * 送信値・JS からの読み書きは変えない。手入力も ISO 形式（区切りは - / 可）で受け付ける。
+ *
+ * 手入力の検証は blur だけでなく、Enter・フォーム送信・ボタン押下（JS 保存）・
+ * SweetAlert2 の確定（input: 'date' や html 内の datetime-local を含む）の
+ * いずれの経路でも、値を読む側より先にキャプチャ段階で正規化・検証する。
+ * 不正値・min/max 範囲外・step 不一致は custom validity と aria-invalid で示し、
+ * Enter・送信・Swal 確定は止める。
  */
 (function () {
     'use strict';
 
     var TYPES = ['date', 'month', 'time', 'datetime-local'];
     var SELECTOR = TYPES.map(function (t) { return 'input[type="' + t + '"]'; }).join(',');
+    var POPUP_ID = 'ses-date-picker-popup';
 
     var FALLBACK = {
         ja: { today: '今日', clear: 'クリア', prevMonth: '前の月', nextMonth: '次の月',
               prevYear: '前の年', nextYear: '次の年', open: 'カレンダーを開く',
-              hour: '時', minute: '分', invalid: '日付・時刻の形式が正しくありません' },
+              hour: '時', minute: '分', second: '秒',
+              invalid: '日付・時刻の形式が正しくありません（例: 2026-12-22）',
+              outOfRange: '入力できる範囲外の日付・時刻です',
+              stepMismatch: '入力できる間隔に合わない日付・時刻です',
+              dialogDate: '日付を選択', dialogMonth: '月を選択',
+              dialogTime: '時刻を選択', dialogDatetime: '日時を選択' },
         en: { today: 'Today', clear: 'Clear', prevMonth: 'Previous month', nextMonth: 'Next month',
               prevYear: 'Previous year', nextYear: 'Next year', open: 'Open calendar',
-              hour: 'Hour', minute: 'Minute', invalid: 'Invalid date/time format' },
+              hour: 'Hour', minute: 'Minute', second: 'Second',
+              invalid: 'Invalid date/time format (e.g. 2026-12-22)',
+              outOfRange: 'Date/time is outside the allowed range',
+              stepMismatch: 'Date/time does not match the allowed interval',
+              dialogDate: 'Select a date', dialogMonth: 'Select a month',
+              dialogTime: 'Select a time', dialogDatetime: 'Select a date and time' },
         ko: { today: '오늘', clear: '지우기', prevMonth: '이전 달', nextMonth: '다음 달',
               prevYear: '이전 해', nextYear: '다음 해', open: '달력 열기',
-              hour: '시', minute: '분', invalid: '날짜/시간 형식이 올바르지 않습니다' },
+              hour: '시', minute: '분', second: '초',
+              invalid: '날짜/시간 형식이 올바르지 않습니다 (예: 2026-12-22)',
+              outOfRange: '입력 가능한 범위를 벗어난 날짜/시간입니다',
+              stepMismatch: '입력 가능한 간격과 맞지 않는 날짜/시간입니다',
+              dialogDate: '날짜 선택', dialogMonth: '월 선택',
+              dialogTime: '시간 선택', dialogDatetime: '날짜/시간 선택' },
         zh: { today: '今天', clear: '清除', prevMonth: '上个月', nextMonth: '下个月',
               prevYear: '上一年', nextYear: '下一年', open: '打开日历',
-              hour: '时', minute: '分', invalid: '日期/时间格式不正确' }
+              hour: '时', minute: '分', second: '秒',
+              invalid: '日期/时间格式不正确（例如 2026-12-22）',
+              outOfRange: '日期/时间超出可输入范围',
+              stepMismatch: '日期/时间不符合可输入间隔',
+              dialogDate: '选择日期', dialogMonth: '选择月份',
+              dialogTime: '选择时间', dialogDatetime: '选择日期和时间' }
     };
 
     function lang() {
@@ -41,17 +68,32 @@
     }
 
     function pad(n) { return (n < 10 ? '0' : '') + n; }
-    function fmtDate(y, m, d) { return y + '-' + pad(m) + '-' + pad(d); }
-    function fmtMonth(y, m) { return y + '-' + pad(m); }
-    function fmtTime(h, min) { return pad(h) + ':' + pad(min); }
+    function padYear(y) {
+        // 0000・0999 年も 4 桁にそろえる（年をそのまま連結すると桁が崩れる）。
+        var abs = String(Math.abs(y));
+        while (abs.length < 4) abs = '0' + abs;
+        return (y < 0 ? '-' : '') + abs;
+    }
+    function fmtDate(y, m, d) { return padYear(y) + '-' + pad(m) + '-' + pad(d); }
+    function fmtMonth(y, m) { return padYear(y) + '-' + pad(m); }
+    function fmtTime(h, min, sec) {
+        return pad(h) + ':' + pad(min) + (sec != null ? ':' + pad(sec) : '');
+    }
+
+    /** 年 0〜99 を 1900 年代へ写像しない Date 生成（コンストラクタの 0-99 写像回避）。 */
+    function makeDate(y, m, d) {
+        var dt = new Date(2000, 0, 1, 12, 0, 0, 0);
+        dt.setFullYear(y, m - 1, d);
+        return dt;
+    }
 
     function validDate(y, m, d) {
         if (m < 1 || m > 12 || d < 1 || d > 31) return false;
-        var dt = new Date(y, m - 1, d);
+        var dt = makeDate(y, m, d);
         return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
     }
 
-    /** 手入力を ISO 形式へ正規化する。正規化できなければ null。空文字は ''。 */
+    /** 手入力を ISO 形式へ正規化する。正規化できなければ null。空文字は ''。秒は保持する。 */
     function normalize(type, raw) {
         var v = (raw || '').trim();
         if (!v) return '';
@@ -59,9 +101,9 @@
         if (type === 'date' || type === 'datetime-local') {
             var datePart = v, timePart = null;
             if (type === 'datetime-local') {
-                var split = v.split(/[T ]/);
-                if (split.length !== 2) return null;
-                datePart = split[0]; timePart = split[1];
+                var split = v.match(/^(\S+)[T ](\S+)$/);
+                if (!split) return null;
+                datePart = split[1]; timePart = split[2];
             }
             m = datePart.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/) || datePart.match(/^(\d{4})(\d{2})(\d{2})$/);
             if (!m || !validDate(+m[1], +m[2], +m[3])) return null;
@@ -78,7 +120,8 @@
         if (type === 'time') {
             m = v.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
             if (!m || +m[1] > 23 || +m[2] > 59 || (m[3] && +m[3] > 59)) return null;
-            return fmtTime(+m[1], +m[2]) + (m[3] && m[3] !== '00' ? ':' + m[3] : '');
+            // 秒が書かれていれば :00 でも落とさない（値が変わってしまうため）。
+            return fmtTime(+m[1], +m[2], m[3] ? +m[3] : null);
         }
         return null;
     }
@@ -88,24 +131,138 @@
         if (!v) return null;
         var m;
         if (type === 'month') {
-            m = v.match(/^(\d{4})-(\d{2})$/);
+            m = v.match(/^(-?\d{4,})-(\d{2})$/);
             return { year: +m[1], month: +m[2] };
         }
         if (type === 'time') {
-            m = v.match(/^(\d{2}):(\d{2})/);
-            return { hour: +m[1], minute: +m[2] };
+            m = v.match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/);
+            return { hour: +m[1], minute: +m[2], second: m[3] ? +m[3] : null };
         }
-        m = v.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/);
+        m = v.match(/^(-?\d{4,})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/);
         return { year: +m[1], month: +m[2], day: +m[3],
-                 hour: m[4] ? +m[4] : 0, minute: m[5] ? +m[5] : 0 };
+                 hour: m[4] ? +m[4] : 0, minute: m[5] ? +m[5] : 0,
+                 second: m[6] ? +m[6] : null };
+    }
+
+    /** 範囲比較用キー。時刻は秒までそろえ、10:00 と 10:00:00 を同値として比べる。 */
+    function compareKey(type, value) {
+        if (type === 'time') return value.length === 5 ? value + ':00' : value;
+        if (type === 'datetime-local') {
+            return value.length === 16 ? value + ':00' : value;
+        }
+        return value;
+    }
+
+    /** 1970-01-01 からの日数（Howard Hinnant の days_from_civil）。年 0〜99 でも正しい。 */
+    function daysFromCivil(y, m, d) {
+        var yy = m <= 2 ? y - 1 : y;
+        var era = Math.floor(yy / 400);
+        var yoe = yy - era * 400;
+        var mp = (m + 9) % 12;
+        var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+        var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+        return era * 146097 + doe - 719468;
+    }
+
+    /** step 計算用の数値化。date=日、month=月、time/datetime-local=秒。 */
+    function numericValue(type, value) {
+        var p = parseValue(type, value);
+        if (!p) return null;
+        if (type === 'month') return p.year * 12 + (p.month - 1);
+        if (type === 'time') return p.hour * 3600 + p.minute * 60 + (p.second || 0);
+        var days = daysFromCivil(p.year, p.month, p.day);
+        if (type === 'date') return days;
+        return days * 86400 + p.hour * 3600 + p.minute * 60 + (p.second || 0);
+    }
+
+    function stepOf(input) {
+        var raw = input.getAttribute('step');
+        if (raw == null || raw === '' || raw === 'any') return null;
+        var step = parseFloat(raw);
+        return isFinite(step) && step > 0 ? step : null;
+    }
+
+    /**
+     * 正規化済み値の min/max・step 検証。問題なければ ''、あればエラー文言。
+     * step は属性が明示された場合だけ見る（既定 step 60 秒で既存の秒付き値を
+     * 不正にしないため）。分単位・秒単位の step もここでそのまま尊重する。
+     */
+    function validateValue(input, type, value) {
+        if (!value) return '';
+        var min = normalize(type, input.getAttribute('min') || '');
+        var max = normalize(type, input.getAttribute('max') || '');
+        var key = compareKey(type, value);
+        if (min && key < compareKey(type, min)) return msg('outOfRange');
+        if (max && key > compareKey(type, max)) return msg('outOfRange');
+        var step = stepOf(input);
+        if (step != null) {
+            var base = min ? numericValue(type, min)
+                : numericValue(type, { date: '1970-01-01', month: '1970-01',
+                                       time: '00:00', 'datetime-local': '1970-01-01T00:00' }[type]);
+            var diff = numericValue(type, value) - base;
+            var quotient = diff / step;
+            if (Math.abs(quotient - Math.round(quotient)) > 1e-9) return msg('stepMismatch');
+        }
+        return '';
     }
 
     var popup = null;
     var current = null; // { input, type, viewYear, viewMonth, selected }
+    var lastInput = null;
+    var suppressOpen = false;
+    var applying = false; // 自分で発火した input イベントで validity を消さないための印
+
+    function setValidity(input, error) {
+        input.setCustomValidity(error || '');
+        if (error) input.setAttribute('aria-invalid', 'true');
+        else input.removeAttribute('aria-invalid');
+    }
+
+    function fireInputChange(input) {
+        applying = true;
+        try {
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        } finally {
+            applying = false;
+        }
+    }
+
+    /**
+     * 入力欄の現在値を正規化し、形式・範囲・step を検証して validity へ反映する。
+     * 値が変わった場合だけ input/change を両方発火する（不変なら発火しない）。
+     * 戻り値は送信・確定してよいか。
+     */
+    function applyNormalization(input) {
+        var type = input.dataset.sesPickerType;
+        if (!type) return true;
+        var normalized = normalize(type, input.value);
+        if (normalized === null) {
+            setValidity(input, msg('invalid'));
+            return false;
+        }
+        var error = validateValue(input, type, normalized);
+        if (input.value !== normalized) {
+            input.value = normalized;
+            setValidity(input, error);
+            fireInputChange(input);
+        } else {
+            setValidity(input, error);
+        }
+        return !error;
+    }
 
     function close() {
         if (popup) popup.remove();
         popup = null;
+        if (current) {
+            current.input.setAttribute('aria-expanded', 'false');
+            current.input.removeAttribute('aria-controls');
+        }
+        if (lastInput) {
+            lastInput.setAttribute('aria-expanded', 'false');
+            lastInput.removeAttribute('aria-controls');
+        }
         current = null;
         document.removeEventListener('mousedown', onOutside, true);
     }
@@ -114,23 +271,31 @@
         if (popup && !popup.contains(e.target) && current && e.target !== current.input) close();
     }
 
-    function commit(value) {
-        var input = current.input;
-        input.value = value;
-        input.setCustomValidity('');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+    function currentInputFocus() {
+        // close() 後は current が消えるため、保持した要素へ戻す。
+        // focus イベントで再オープンしないよう一度だけ抑止する。
+        if (!lastInput) return;
+        suppressOpen = true;
+        lastInput.focus();
+        suppressOpen = false;
     }
 
-    function inRange(type, value) {
-        if (!value) return true;
-        var min = current.input.getAttribute('min');
-        var max = current.input.getAttribute('max');
-        var cmp = value;
-        if (type === 'datetime-local') cmp = value.slice(0, 16);
-        if (min && cmp < min.slice(0, cmp.length)) return false;
-        if (max && cmp > max.slice(0, cmp.length)) return false;
+    /** ピッカーからの確定。範囲・step 検証をここに集約し、不正なら確定しない。 */
+    function commit(value) {
+        var input = current.input;
+        var error = value ? validateValue(input, current.type, value) : '';
+        if (error) {
+            setValidity(input, error);
+            return false;
+        }
+        input.value = value;
+        setValidity(input, '');
+        fireInputChange(input);
         return true;
+    }
+
+    function candidateValid(type, value) {
+        return !validateValue(current.input, type, value);
     }
 
     function el(tag, className, text) {
@@ -140,12 +305,26 @@
         return node;
     }
 
-    function navButton(label, text, onClick) {
+    function navButton(key, label, text, onClick) {
         var btn = el('button', 'ses-dp-nav', text);
         btn.type = 'button';
+        btn.dataset.dpKey = key;
         btn.setAttribute('aria-label', label);
         btn.addEventListener('click', onClick);
         return btn;
+    }
+
+    function todayValue() {
+        var now = new Date();
+        var type = current.type;
+        if (type === 'month') return fmtMonth(now.getFullYear(), now.getMonth() + 1);
+        var date = fmtDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
+        if (type === 'datetime-local') {
+            var sel = current.selected || {};
+            return date + 'T' + fmtTime(sel.hour || 0, sel.minute || 0,
+                                         sel.second != null ? sel.second : null);
+        }
+        return date;
     }
 
     function footer(withToday) {
@@ -153,24 +332,20 @@
         if (withToday) {
             var today = el('button', 'ses-dp-foot-btn', msg('today'));
             today.type = 'button';
+            today.dataset.dpKey = 'today';
+            // 今日が min/max・step の範囲外なら押せないようにする。
+            today.disabled = !candidateValid(current.type, todayValue());
             today.addEventListener('click', function () {
-                var now = new Date();
-                if (current.type === 'month') {
-                    commit(fmtMonth(now.getFullYear(), now.getMonth() + 1));
-                } else if (current.type === 'datetime-local') {
-                    var sel = current.selected || {};
-                    commit(fmtDate(now.getFullYear(), now.getMonth() + 1, now.getDate())
-                        + 'T' + fmtTime(sel.hour || 0, sel.minute || 0));
-                } else {
-                    commit(fmtDate(now.getFullYear(), now.getMonth() + 1, now.getDate()));
+                if (commit(todayValue())) {
+                    close();
+                    currentInputFocus();
                 }
-                close();
-                currentInputFocus();
             });
             foot.appendChild(today);
         }
         var clear = el('button', 'ses-dp-foot-btn', msg('clear'));
         clear.type = 'button';
+        clear.dataset.dpKey = 'clear';
         clear.addEventListener('click', function () {
             commit('');
             close();
@@ -178,18 +353,6 @@
         });
         foot.appendChild(clear);
         return foot;
-    }
-
-    var lastInput = null;
-    var suppressOpen = false;
-
-    function currentInputFocus() {
-        // close() 後は current が消えるため、保持した要素へ戻す。
-        // focus イベントで再オープンしないよう一度だけ抑止する。
-        if (!lastInput) return;
-        suppressOpen = true;
-        lastInput.focus();
-        suppressOpen = false;
     }
 
     function weekStart() {
@@ -202,25 +365,38 @@
         return 0;
     }
 
+    function selectedTime() {
+        var sel = current.selected || {};
+        return { hour: sel.hour || 0, minute: sel.minute || 0,
+                 second: sel.second != null ? sel.second : null };
+    }
+
+    /** 日セルの候補値。datetime-local は選択中の時刻込みで範囲・step を判定する。 */
+    function dayCandidate(dateValue) {
+        if (current.type !== 'datetime-local') return dateValue;
+        var t = selectedTime();
+        return dateValue + 'T' + fmtTime(t.hour, t.minute, t.second);
+    }
+
     function renderCalendar(container) {
         var type = current.type;
         var year = current.viewYear, month = current.viewMonth;
         var head = el('div', 'ses-dp-head');
-        head.appendChild(navButton(msg('prevYear'), '«', function () { current.viewYear--; render(); }));
-        head.appendChild(navButton(msg('prevMonth'), '‹', function () {
+        head.appendChild(navButton('prev-year', msg('prevYear'), '«', function () { current.viewYear--; render(); }));
+        head.appendChild(navButton('prev-month', msg('prevMonth'), '‹', function () {
             current.viewMonth--;
             if (current.viewMonth < 1) { current.viewMonth = 12; current.viewYear--; }
             render();
         }));
         var title = new Intl.DateTimeFormat(lang(), { year: 'numeric', month: 'long' })
-            .format(new Date(year, month - 1, 1));
+            .format(makeDate(year, month, 1));
         head.appendChild(el('span', 'ses-dp-title', title));
-        head.appendChild(navButton(msg('nextMonth'), '›', function () {
+        head.appendChild(navButton('next-month', msg('nextMonth'), '›', function () {
             current.viewMonth++;
             if (current.viewMonth > 12) { current.viewMonth = 1; current.viewYear++; }
             render();
         }));
-        head.appendChild(navButton(msg('nextYear'), '»', function () { current.viewYear++; render(); }));
+        head.appendChild(navButton('next-year', msg('nextYear'), '»', function () { current.viewYear++; render(); }));
         container.appendChild(head);
 
         var grid = el('div', 'ses-dp-grid');
@@ -233,124 +409,251 @@
                 weekdayFmt.format(new Date(2026, 11, 20 + ((start + i) % 7))));
             grid.appendChild(wd);
         }
-        var first = new Date(year, month - 1, 1);
+        var first = makeDate(year, month, 1);
         var offset = (first.getDay() - start + 7) % 7;
         var now = new Date();
         var sel = current.selected;
+
+        var cells = [];
         for (var cell = 0; cell < 42; cell++) {
-            var date = new Date(year, month - 1, 1 - offset + cell);
+            var date = makeDate(year, month, 1 - offset + cell);
             var value = fmtDate(date.getFullYear(), date.getMonth() + 1, date.getDate());
-            var btn = el('button', 'ses-dp-day', String(date.getDate()));
+            cells.push({
+                date: date,
+                value: value,
+                other: date.getMonth() !== month - 1,
+                today: date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()
+                    && date.getDate() === now.getDate(),
+                selected: !!(sel && sel.year === date.getFullYear() && sel.month === date.getMonth() + 1
+                    && sel.day === date.getDate()),
+                disabled: !candidateValid(type, dayCandidate(value))
+            });
+        }
+        // roving tabindex は有効なセル1つだけ（選択日 > 今日 > 表示月の最初の有効日）。
+        var roving = null;
+        ['selected', 'today'].forEach(function (flag) {
+            if (!roving) {
+                cells.forEach(function (c) { if (!roving && c[flag] && !c.disabled) roving = c.value; });
+            }
+        });
+        if (!roving) {
+            cells.forEach(function (c) { if (!roving && !c.other && !c.disabled) roving = c.value; });
+        }
+        if (!roving) {
+            cells.forEach(function (c) { if (!roving && !c.disabled) roving = c.value; });
+        }
+
+        cells.forEach(function (c) {
+            var btn = el('button', 'ses-dp-day', String(c.date.getDate()));
             btn.type = 'button';
-            btn.dataset.value = value;
-            if (date.getMonth() !== month - 1) btn.classList.add('ses-dp-other');
-            if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()
-                    && date.getDate() === now.getDate()) btn.classList.add('ses-dp-today');
-            if (sel && sel.year === date.getFullYear() && sel.month === date.getMonth() + 1
-                    && sel.day === date.getDate()) {
+            btn.dataset.value = c.value;
+            btn.dataset.dpKey = 'day-' + c.value;
+            if (c.other) btn.classList.add('ses-dp-other');
+            if (c.today) btn.classList.add('ses-dp-today');
+            if (c.selected) {
                 btn.classList.add('ses-dp-selected');
                 btn.setAttribute('aria-current', 'date');
             }
             btn.setAttribute('aria-label',
-                new Intl.DateTimeFormat(lang(), { dateStyle: 'full' }).format(date));
-            var checkValue = type === 'datetime-local' ? value + 'T00:00' : value;
-            if (!inRange(type, checkValue)) btn.disabled = true;
-            btn.tabIndex = btn.classList.contains('ses-dp-selected')
-                || btn.classList.contains('ses-dp-today') ? 0 : -1;
-            (function (v, d) {
-                btn.addEventListener('click', function () {
-                    if (type === 'datetime-local') {
-                        current.selected = { year: d.getFullYear(), month: d.getMonth() + 1,
-                            day: d.getDate(), hour: sel ? sel.hour : 0, minute: sel ? sel.minute : 0 };
-                        current.viewYear = d.getFullYear();
-                        current.viewMonth = d.getMonth() + 1;
-                        render();
-                    } else {
-                        commit(v);
-                        close();
-                        currentInputFocus();
-                    }
-                });
-            })(value, date);
+                new Intl.DateTimeFormat(lang(), { dateStyle: 'full' }).format(c.date));
+            btn.disabled = c.disabled;
+            btn.tabIndex = c.value === roving ? 0 : -1;
+            btn.addEventListener('click', function () {
+                if (type === 'datetime-local') {
+                    var t = selectedTime();
+                    current.selected = { year: c.date.getFullYear(), month: c.date.getMonth() + 1,
+                        day: c.date.getDate(), hour: t.hour, minute: t.minute, second: t.second };
+                    current.viewYear = c.date.getFullYear();
+                    current.viewMonth = c.date.getMonth() + 1;
+                    render();
+                } else if (commit(c.value)) {
+                    close();
+                    currentInputFocus();
+                }
+            });
             grid.appendChild(btn);
-        }
+        });
         grid.addEventListener('keydown', function (e) {
             var delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
             if (!delta) return;
+            var active = document.activeElement;
+            if (!active || !active.dataset || !active.dataset.value) return;
             e.preventDefault();
-            var days = Array.prototype.slice.call(grid.querySelectorAll('.ses-dp-day:not(:disabled)'));
-            var idx = days.indexOf(document.activeElement);
-            var next = days[Math.min(days.length - 1, Math.max(0, idx + delta))];
-            if (next) next.focus();
+            moveDayFocus(active.dataset.value, delta);
         });
         container.appendChild(grid);
     }
 
+    /** 矢印キーで日を移動する。無効日は飛ばし、表示範囲外なら月を跨いで再描画する。 */
+    function moveDayFocus(fromValue, delta) {
+        var p = parseValue('date', fromValue);
+        var stepSign = delta > 0 ? 1 : -1;
+        var magnitude = Math.abs(delta);
+        for (var i = 0; i < 366; i++) {
+            var date = makeDate(p.year, p.month, p.day + delta + stepSign * i * magnitude);
+            var value = fmtDate(date.getFullYear(), date.getMonth() + 1, date.getDate());
+            if (!candidateValid(current.type, dayCandidate(value))) continue;
+            var btn = popup.querySelector('[data-dp-key="day-' + value + '"]');
+            if (btn && !btn.disabled) {
+                setRoving(popup.querySelectorAll('.ses-dp-day'), btn);
+                btn.focus();
+                return;
+            }
+            // グリッドの外（月跨ぎ）: 表示月を移して再描画し、対象日へフォーカスする。
+            current.viewYear = date.getFullYear();
+            current.viewMonth = date.getMonth() + 1;
+            render();
+            var next = popup.querySelector('[data-dp-key="day-' + value + '"]');
+            if (next) {
+                setRoving(popup.querySelectorAll('.ses-dp-day'), next);
+                next.focus();
+            }
+            return;
+        }
+    }
+
+    function setRoving(buttons, active) {
+        Array.prototype.forEach.call(buttons, function (btn) {
+            btn.tabIndex = btn === active ? 0 : -1;
+        });
+    }
+
     function renderMonthPicker(container) {
         var head = el('div', 'ses-dp-head');
-        head.appendChild(navButton(msg('prevYear'), '‹', function () { current.viewYear--; render(); }));
+        head.appendChild(navButton('prev-year', msg('prevYear'), '‹', function () { current.viewYear--; render(); }));
         head.appendChild(el('span', 'ses-dp-title',
-            new Intl.DateTimeFormat(lang(), { year: 'numeric' }).format(new Date(current.viewYear, 0, 1))));
-        head.appendChild(navButton(msg('nextYear'), '›', function () { current.viewYear++; render(); }));
+            new Intl.DateTimeFormat(lang(), { year: 'numeric' }).format(makeDate(current.viewYear, 1, 1))));
+        head.appendChild(navButton('next-year', msg('nextYear'), '›', function () { current.viewYear++; render(); }));
         container.appendChild(head);
         var grid = el('div', 'ses-dp-months');
         var fmt = new Intl.DateTimeFormat(lang(), { month: 'short' });
         var sel = current.selected;
+        var now = new Date();
+        var cells = [];
         for (var m = 1; m <= 12; m++) {
             var value = fmtMonth(current.viewYear, m);
-            var btn = el('button', 'ses-dp-month', fmt.format(new Date(current.viewYear, m - 1, 1)));
+            cells.push({
+                month: m,
+                value: value,
+                selected: !!(sel && sel.year === current.viewYear && sel.month === m),
+                today: current.viewYear === now.getFullYear() && m === now.getMonth() + 1,
+                disabled: !candidateValid('month', value)
+            });
+        }
+        var roving = null;
+        ['selected', 'today'].forEach(function (flag) {
+            if (!roving) {
+                cells.forEach(function (c) { if (!roving && c[flag] && !c.disabled) roving = c.value; });
+            }
+        });
+        if (!roving) {
+            cells.forEach(function (c) { if (!roving && !c.disabled) roving = c.value; });
+        }
+        cells.forEach(function (c) {
+            var btn = el('button', 'ses-dp-month', fmt.format(makeDate(current.viewYear, c.month, 1)));
             btn.type = 'button';
-            if (sel && sel.year === current.viewYear && sel.month === m) btn.classList.add('ses-dp-selected');
-            if (!inRange('month', value)) btn.disabled = true;
-            (function (v) {
-                btn.addEventListener('click', function () {
-                    commit(v);
+            btn.dataset.value = c.value;
+            btn.dataset.dpKey = 'month-' + c.value;
+            if (c.selected) btn.classList.add('ses-dp-selected');
+            btn.disabled = c.disabled;
+            btn.tabIndex = c.value === roving ? 0 : -1;
+            btn.addEventListener('click', function () {
+                if (commit(c.value)) {
                     close();
                     currentInputFocus();
-                });
-            })(value);
+                }
+            });
             grid.appendChild(btn);
-        }
+        });
+        grid.addEventListener('keydown', function (e) {
+            var delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3 }[e.key];
+            if (!delta) return;
+            var active = document.activeElement;
+            if (!active || !active.dataset || !active.dataset.value) return;
+            e.preventDefault();
+            var p = parseValue('month', active.dataset.value);
+            for (var i = 0; i < 120; i++) {
+                var total = p.year * 12 + (p.month - 1) + delta + (delta > 0 ? 1 : -1) * i * Math.abs(delta);
+                var y = Math.floor(total / 12);
+                var value = fmtMonth(y, total - y * 12 + 1);
+                if (!candidateValid('month', value)) continue;
+                if (y !== current.viewYear) {
+                    current.viewYear = y;
+                    render();
+                }
+                var btn = popup.querySelector('[data-dp-key="month-' + value + '"]');
+                if (btn) {
+                    setRoving(popup.querySelectorAll('.ses-dp-month'), btn);
+                    btn.focus();
+                }
+                return;
+            }
+        });
         container.appendChild(grid);
     }
 
+    function optionValues(stepSize, max, selected) {
+        var values = [];
+        for (var v = 0; v <= max; v += stepSize) values.push(v);
+        if (values.indexOf(selected) < 0) {
+            values.push(selected);
+            values.sort(function (a, b) { return a - b; });
+        }
+        return values;
+    }
+
     function timeSelects(container) {
-        var sel = current.selected || { hour: 0, minute: 0 };
+        var sel = current.selected || { hour: 0, minute: 0, second: null };
         var wrap = el('div', 'ses-dp-time');
-        var hourSel = el('select', 'form-select form-select-sm ses-dp-hour');
-        hourSel.setAttribute('aria-label', msg('hour'));
-        for (var h = 0; h < 24; h++) {
-            var opt = el('option', null, pad(h));
-            opt.value = h;
-            if (h === sel.hour) opt.selected = true;
-            hourSel.appendChild(opt);
+        var step = stepOf(current.input); // 秒単位
+        var hourStep = step && step % 3600 === 0 ? step / 3600 : 1;
+        var minuteStep = 1;
+        if (step && step % 60 === 0 && step / 60 < 60) minuteStep = step / 60;
+        else if (step && step >= 3600) minuteStep = 60;
+        // 秒セレクトは、既存値に秒がある場合と step が秒単位の場合に出す。
+        var showSecond = sel.second != null || (step != null && step % 60 !== 0);
+        var secondStep = step && step < 60 ? step : (step && step % 60 !== 0 ? step % 60 : 1);
+
+        function buildSelect(className, key, label, values, selected) {
+            var select = el('select', 'form-select form-select-sm ' + className);
+            select.dataset.dpKey = key;
+            select.setAttribute('aria-label', label);
+            values.forEach(function (v) {
+                var opt = el('option', null, pad(v));
+                opt.value = v;
+                if (v === selected) opt.selected = true;
+                select.appendChild(opt);
+            });
+            select.value = String(selected);
+            return select;
         }
-        var stepMin = 1;
-        var step = parseInt(current.input.getAttribute('step') || '', 10);
-        if (step && step % 60 === 0 && step / 60 <= 30) stepMin = step / 60;
-        var minSel = el('select', 'form-select form-select-sm ses-dp-minute');
-        minSel.setAttribute('aria-label', msg('minute'));
-        for (var min = 0; min < 60; min += stepMin) {
-            var mopt = el('option', null, pad(min));
-            mopt.value = min;
-            if (min === sel.minute) mopt.selected = true;
-            minSel.appendChild(mopt);
-        }
-        if (sel.minute % stepMin !== 0) {
-            var extra = el('option', null, pad(sel.minute));
-            extra.value = sel.minute;
-            extra.selected = true;
-            minSel.appendChild(extra);
+
+        var hourSel = buildSelect('ses-dp-hour', 'hour', msg('hour'),
+            optionValues(hourStep, 23, sel.hour || 0), sel.hour || 0);
+        var minSel = buildSelect('ses-dp-minute', 'minute', msg('minute'),
+            optionValues(minuteStep, 59, sel.minute || 0), sel.minute || 0);
+        var secSel = null;
+        if (showSecond) {
+            secSel = buildSelect('ses-dp-second', 'second', msg('second'),
+                optionValues(secondStep, 59, sel.second || 0), sel.second || 0);
         }
         wrap.appendChild(hourSel);
         wrap.appendChild(el('span', 'ses-dp-time-sep', ':'));
         wrap.appendChild(minSel);
+        if (secSel) {
+            wrap.appendChild(el('span', 'ses-dp-time-sep', ':'));
+            wrap.appendChild(secSel);
+        }
         container.appendChild(wrap);
-        return { hourSel: hourSel, minSel: minSel };
+        return { hourSel: hourSel, minSel: minSel, secSel: secSel };
     }
 
     function render() {
         if (!popup || !current) return;
+        // 再描画でフォーカスを失わないよう、操作中の要素を控えて復元する。
+        var active = document.activeElement;
+        var activeKey = active && popup.contains(active) && active.dataset
+            ? active.dataset.dpKey : null;
         popup.innerHTML = '';
         var type = current.type;
         if (type === 'date' || type === 'datetime-local') renderCalendar(popup);
@@ -361,19 +664,50 @@
             var ok = el('button', 'ses-dp-foot-btn ses-dp-ok',
                 (window.SES_MESSAGES || window.PORTAL_MESSAGES || {})['common.ok'] || 'OK');
             ok.type = 'button';
-            ok.addEventListener('click', function () {
-                var time = fmtTime(+selects.hourSel.value, +selects.minSel.value);
-                if (type === 'time') {
-                    commit(time);
-                } else {
-                    var sel = current.selected;
-                    var now = new Date();
-                    var date = sel ? fmtDate(sel.year, sel.month, sel.day)
-                        : fmtDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
-                    commit(date + 'T' + time);
+            ok.dataset.dpKey = 'ok';
+            var candidate = function () {
+                var time = fmtTime(+selects.hourSel.value, +selects.minSel.value,
+                                   selects.secSel ? +selects.secSel.value : null);
+                if (type === 'time') return time;
+                var sel = current.selected;
+                var now = new Date();
+                var date = sel && sel.year != null ? fmtDate(sel.year, sel.month, sel.day)
+                    : fmtDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
+                return date + 'T' + time;
+            };
+            // 時刻変更で日セルの有効・無効（時刻込み判定）と OK 可否を追随させる。
+            var refresh = function () {
+                var t = { hour: +selects.hourSel.value, minute: +selects.minSel.value,
+                          second: selects.secSel ? +selects.secSel.value : null };
+                if (!current.selected) current.selected = {};
+                current.selected.hour = t.hour;
+                current.selected.minute = t.minute;
+                current.selected.second = t.second;
+                ok.disabled = !candidateValid(type, candidate());
+                Array.prototype.forEach.call(popup.querySelectorAll('.ses-dp-day'), function (btn) {
+                    btn.disabled = !candidateValid(type, dayCandidate(btn.dataset.value));
+                });
+                var days = popup.querySelectorAll('.ses-dp-day');
+                var rovingBtn = null;
+                Array.prototype.forEach.call(days, function (btn) {
+                    if (btn.tabIndex === 0 && !btn.disabled) rovingBtn = btn;
+                });
+                if (!rovingBtn) {
+                    Array.prototype.forEach.call(days, function (btn) {
+                        if (!rovingBtn && !btn.disabled) rovingBtn = btn;
+                    });
+                    if (rovingBtn) setRoving(days, rovingBtn);
                 }
-                close();
-                currentInputFocus();
+            };
+            [selects.hourSel, selects.minSel, selects.secSel].forEach(function (select) {
+                if (select) select.addEventListener('change', refresh);
+            });
+            ok.disabled = !candidateValid(type, candidate());
+            ok.addEventListener('click', function () {
+                if (commit(candidate())) {
+                    close();
+                    currentInputFocus();
+                }
             });
             foot.appendChild(ok);
             popup.appendChild(foot);
@@ -381,6 +715,17 @@
             popup.appendChild(footer(true));
         }
         position();
+        if (activeKey) {
+            var target = popup.querySelector('[data-dp-key="' + activeKey + '"]');
+            if (!target || target.disabled) {
+                target = popup.querySelector('.ses-dp-day[tabindex="0"]')
+                    || popup.querySelector('.ses-dp-month[tabindex="0"]')
+                    || popup.querySelector('[data-dp-key="ok"]')
+                    || popup.querySelector('[data-dp-key="today"]:not(:disabled)')
+                    || popup.querySelector('[data-dp-key="clear"]');
+            }
+            if (target) target.focus();
+        }
     }
 
     function position() {
@@ -398,8 +743,19 @@
         popup.style.top = Math.max(8, top) + 'px';
     }
 
+    function dialogLabel(input, type) {
+        var label = input.getAttribute('aria-label');
+        if (!label && input.labels && input.labels.length) {
+            label = input.labels[0].textContent.replace(/\s+/g, ' ').trim();
+        }
+        if (label) return label;
+        return msg({ date: 'dialogDate', month: 'dialogMonth',
+                     time: 'dialogTime', 'datetime-local': 'dialogDatetime' }[type]);
+    }
+
     function open(input) {
         if (input.disabled || input.readOnly) return;
+        if (popup && current && current.input === input) return;
         close();
         lastInput = input;
         var type = input.dataset.sesPickerType;
@@ -409,16 +765,19 @@
             input: input,
             type: type,
             selected: selected,
-            viewYear: selected && selected.year ? selected.year : now.getFullYear(),
-            viewMonth: selected && selected.month ? selected.month : now.getMonth() + 1
+            viewYear: selected && selected.year != null ? selected.year : now.getFullYear(),
+            viewMonth: selected && selected.month != null ? selected.month : now.getMonth() + 1
         };
         popup = el('div', 'ses-date-picker');
+        popup.id = POPUP_ID;
         popup.setAttribute('role', 'dialog');
-        popup.setAttribute('aria-label', msg('open'));
-        popup.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape') { close(); currentInputFocus(); }
-        });
-        document.body.appendChild(popup);
+        popup.setAttribute('aria-label', dialogLabel(input, type));
+        // モーダル・Swal の中ではその中へ入れる。フォーカストラップの内側で
+        // Tab 到達でき、モーダルより背面に隠れない。位置は fixed のまま。
+        var host = input.closest('.swal2-container') || input.closest('.modal') || document.body;
+        host.appendChild(popup);
+        input.setAttribute('aria-expanded', 'true');
+        input.setAttribute('aria-controls', POPUP_ID);
         render();
         document.addEventListener('mousedown', onOutside, true);
     }
@@ -432,6 +791,8 @@
         input.classList.add('ses-date-input');
         input.setAttribute('autocomplete', 'off');
         input.setAttribute('inputmode', 'numeric');
+        input.setAttribute('aria-haspopup', 'dialog');
+        input.setAttribute('aria-expanded', 'false');
         if (!input.getAttribute('placeholder')) {
             input.setAttribute('placeholder',
                 { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm',
@@ -442,21 +803,18 @@
             if (!popup || !current || current.input !== input) open(input);
         });
         input.addEventListener('keydown', function (e) {
-            if (e.key === 'Escape') close();
-            else if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') close();
+            // Escape の二重閉じ防止は document キャプチャ側で一括して行う。
+            if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') {
+                if (popup && current && current.input === input) close();
+            }
+        });
+        input.addEventListener('input', function () {
+            // 打ち直し始めたら古い不正表示を消す（確定時の検証で改めて判定する）。
+            if (!applying) setValidity(input, '');
         });
         input.addEventListener('blur', function () {
             // ポップアップ操作中は blur しても閉じない（mousedown 側で判定する）
-            var normalized = normalize(type, input.value);
-            if (normalized === null) {
-                input.setCustomValidity(msg('invalid'));
-            } else {
-                input.setCustomValidity('');
-                if (input.value !== normalized) {
-                    input.value = normalized;
-                    input.dispatchEvent(new Event('change', { bubbles: true }));
-                }
-            }
+            applyNormalization(input);
         });
     }
 
@@ -468,6 +826,111 @@
         }
     }
 
+    function enhancedInputs(root) {
+        return Array.prototype.slice.call(
+            (root || document).querySelectorAll('input[data-ses-picker-type]'));
+    }
+
+    /**
+     * Enter・Escape のキャプチャ処理。モーダル・Swal・フォーム送信の
+     * ハンドラより先に走らせ、不正値のまま確定・送信させない。
+     */
+    function onKeydownCapture(e) {
+        if (e.key === 'Escape' && popup) {
+            // ピッカーだけ閉じ、背後のモーダル・Swal まで閉じない。
+            e.preventDefault();
+            e.stopPropagation();
+            close();
+            currentInputFocus();
+            return;
+        }
+        if (e.key !== 'Enter' || e.isComposing) return;
+        var input = e.target;
+        if (!input || !input.dataset || !input.dataset.sesPickerType) return;
+        var valid = applyNormalization(input);
+        if (popup && current && current.input === input) close();
+        if (!valid) {
+            e.preventDefault();
+            e.stopPropagation();
+            input.reportValidity();
+        }
+        // 有効なら正規化済みの値で通常の送信・Swal 確定へ進む。
+    }
+
+    /**
+     * クリックのキャプチャ処理。JS 保存ボタンや Swal 確定が値を読む前に
+     * 全ピッカー入力を正規化する。Swal 確定だけは不正時に止める
+     * （validator が読む前に正規化済みになる）。同じモーダル・フォーム内の
+     * ボタン（JS 保存等）も不正時に止めるが、キャンセル・画面遷移は塞がない。
+     */
+    function onClickCapture(e) {
+        var target = e.target;
+        if (!target || !target.closest) return;
+        if (popup && popup.contains(target)) return;
+        var confirm = target.closest('.swal2-confirm');
+        if (confirm) {
+            var container = confirm.closest('.swal2-container');
+            var inputs = enhancedInputs(container || document);
+            var firstInvalid = null;
+            inputs.forEach(function (input) {
+                if (!applyNormalization(input) && !firstInvalid) firstInvalid = input;
+            });
+            if (firstInvalid) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (window.Swal && Swal.showValidationMessage) {
+                    Swal.showValidationMessage(firstInvalid.validationMessage);
+                }
+                firstInvalid.reportValidity();
+            }
+            return;
+        }
+        if (target.dataset && target.dataset.sesPickerType) return;
+        var invalid = [];
+        enhancedInputs(document).forEach(function (input) {
+            if (!applyNormalization(input)) invalid.push(input);
+        });
+        if (!invalid.length) return;
+        // JS 保存ボタンが不正値をそのまま API へ送らないよう、同じ
+        // モーダル・フォーム内のボタン押下は止める。キャンセル・閉じる・
+        // タブ切替などの離脱・切替操作は塞がない。
+        var button = target.closest('button, input[type="submit"], input[type="button"], [role="button"]');
+        if (!button || button.type === 'reset'
+                || button.hasAttribute('data-bs-dismiss')
+                || button.hasAttribute('data-bs-toggle')
+                || button.getAttribute('role') === 'tab'
+                || button.classList.contains('btn-close')
+                || button.classList.contains('swal2-cancel')
+                || button.classList.contains('swal2-deny')) return;
+        var label = (button.getAttribute('aria-label') || button.textContent || '')
+            .replace(/\s+/g, '');
+        if (/^(キャンセル|閉じる|戻る|Cancel|Close|Back|취소|닫기|取消|关闭|返回)/i.test(label)) return;
+        var scope = button.closest('.modal, form, .swal2-container');
+        var blocking = invalid.filter(function (input) {
+            return scope ? scope.contains(input) : button.type === 'submit';
+        });
+        if (blocking.length) {
+            e.preventDefault();
+            e.stopPropagation();
+            blocking[0].reportValidity();
+        }
+    }
+
+    /** フォーム送信（Enter 送信・submit ボタン）のキャプチャ処理。 */
+    function onSubmitCapture(e) {
+        var form = e.target;
+        if (!form || !form.querySelectorAll) return;
+        var firstInvalid = null;
+        enhancedInputs(form).forEach(function (input) {
+            if (!applyNormalization(input) && !firstInvalid) firstInvalid = input;
+        });
+        if (firstInvalid) {
+            e.preventDefault();
+            e.stopPropagation();
+            firstInvalid.reportValidity();
+        }
+    }
+
     function init() {
         enhanceAll(document.body);
         new MutationObserver(function (mutations) {
@@ -475,6 +938,9 @@
                 Array.prototype.forEach.call(mutation.addedNodes, enhanceAll);
             });
         }).observe(document.body, { childList: true, subtree: true });
+        document.addEventListener('keydown', onKeydownCapture, true);
+        document.addEventListener('click', onClickCapture, true);
+        document.addEventListener('submit', onSubmitCapture, true);
         window.addEventListener('resize', close);
         window.addEventListener('scroll', function () { position(); }, true);
     }
@@ -485,6 +951,19 @@
         init();
     }
 
-    // テスト・他モジュール向けの最小公開
-    window.SesDatePicker = { normalize: normalize, enhance: enhance, close: close };
+    // テスト・他モジュール向けの最小公開。Swal の inputValidator / preConfirm から
+    // normalize で正規化してから判定できる（キャプチャ正規化の二重の守り）。
+    window.SesDatePicker = {
+        normalize: normalize,
+        enhance: enhance,
+        close: close,
+        normalizeInput: applyNormalization,
+        validate: function (input) {
+            var type = input.dataset.sesPickerType;
+            var normalized = normalize(type, input.value);
+            if (normalized === null) return msg('invalid');
+            return validateValue(input, type, normalized);
+        }
+    };
 })();
+

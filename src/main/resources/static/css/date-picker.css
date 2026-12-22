@@ -146,3 +146,13 @@
 .ses-dp-ok {
     font-weight: 600;
 }
+
+/* 今日・OK が min/max・step の範囲外で押せない場合 */
+.ses-dp-foot-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.ses-dp-foot-btn:disabled:hover {
+    background: transparent;
+}

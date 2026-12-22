@@ -896,13 +896,20 @@ Toast.error((err.responseJSON && err.responseJSON.message)
             cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル'),
             preConfirm: function () {
                 const note = document.getElementById('cpp-exception-note').value.trim();
-                const expiresAt = document.getElementById('cpp-exception-expires').value;
+                const expiresInput = document.getElementById('cpp-exception-expires');
+                // #929 ピッカーで text 化された手入力を ISO へ正規化してから判定する
+                const expiresAt = window.SesDatePicker
+                    ? SesDatePicker.normalize('datetime-local', expiresInput.value)
+                    : expiresInput.value;
+                if (expiresAt) expiresInput.value = expiresAt;
                 if (!note) {
                     Swal.showValidationMessage(SES.i18n.t('cpp.finding.noteRequired', '対応内容・根拠を入力してください'));
                     return false;
                 }
                 if (!expiresAt) {
-                    Swal.showValidationMessage(SES.i18n.t('cpp.finding.expiresRequired', '有効期限を入力してください'));
+                    Swal.showValidationMessage(expiresInput.value
+                        ? SES.i18n.t('datePicker.invalid', '日付・時刻の形式が正しくありません（例: 2026-12-22）')
+                        : SES.i18n.t('cpp.finding.expiresRequired', '有効期限を入力してください'));
                     return false;
                 }
                 return { note: note, expiresAt: expiresAt };
