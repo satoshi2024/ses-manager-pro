@@ -35,13 +35,13 @@
                         <option value="取消" th:text="#{salesOrder.status.取消}">取消</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <input type="date" id="salesOrderDateFrom" name="dateFrom" class="form-control form-control-sm" th:placeholder="#{salesOrder.search.dateFrom}" placeholder="注文日(From)">
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <input type="date" id="salesOrderDateTo" name="dateTo" class="form-control form-control-sm" th:placeholder="#{salesOrder.search.dateTo}" placeholder="注文日(To)">
                 </div>
-                <div class="col-md-3 d-flex gap-2 flex-nowrap">
+                <div class="col-md-auto d-flex gap-2 flex-nowrap">
                     <button type="button" id="btnSearchSalesOrder" class="btn btn-outline-secondary btn-sm text-nowrap" th:text="#{common.btn.search}">検索</button>
                 </div>
             </form>
