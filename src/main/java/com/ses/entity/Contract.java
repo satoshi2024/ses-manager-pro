@@ -129,6 +129,35 @@ public class Contract extends BaseEntity {
     private Integer settlementUnitMinutes;
 
     /**
+     * 精算方式（上下割／中間割／直接指定。#858 項目2）。未設定は上下割として保存する。
+     * 売単価・原価の両方に同じ方式を適用し、直接指定の単価だけ売／原価で分けて持つ。
+     */
+    private String settlementMethod;
+
+    /**
+     * 超過単価（円/h。直接指定時の売単価側。#858）。
+     * updateStrategy=ALWAYS: 方式を直接指定から戻した時に NULL クリアを反映させるため。
+     * 未送信キーの旧値補完はサービス側（restoreAbsentAlwaysFields）で行う。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal overUnitPrice;
+
+    /** 控除単価（円/h。直接指定時の売単価側。#858） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal underUnitPrice;
+
+    /**
+     * 超過単価（円/h。直接指定時の原価側。#858）。未設定（両方NULL）の原価精算は
+     * 上下割で算出する（見積由来の契約は売単価側だけ直接指定を持つため）。
+     */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal costOverUnitPrice;
+
+    /** 控除単価（円/h。直接指定時の原価側。#858） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal costUnderUnitPrice;
+
+    /**
      * 端数処理ルール（自由記述メモ。精算計算には適用されない）
      * updateStrategy=ALWAYS: 編集でメモをクリア(NULL更新)できるようにする。
      */

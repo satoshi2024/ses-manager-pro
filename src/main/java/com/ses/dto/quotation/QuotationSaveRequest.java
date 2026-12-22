@@ -80,7 +80,7 @@ public class QuotationSaveRequest {
     @Max(value = 1440, message = "error.quotation.validation.settlementUnitMinutesRange")
     private Integer settlementUnitMinutes;
 
-    /** 精算方式（上下割のみ。他値はサービス側で400） */
+    /** 精算方式（上下割／中間割／直接指定。他値はサービス側で400。#858） */
     @Size(max = 20, message = "error.quotation.validation.settlementMethodTooLong")
     private String settlementMethod;
 
@@ -186,7 +186,7 @@ public class QuotationSaveRequest {
         presentAlwaysFields.add("salesUserId");
     }
 
-    /** 見積明細1行（#825）。超過・控除単価は受け付けず上下割で自動算出する。 */
+    /** 見積明細1行（#825）。超過・控除単価は直接指定の時だけ手入力を受け付け、他方式は自動算出する（#858）。 */
     @Data
     public static class Line {
         private Long engineerId;
@@ -209,5 +209,13 @@ public class QuotationSaveRequest {
         @PositiveOrZero(message = "error.quotation.validation.settlementMaxNegative")
         @Digits(integer = 4, fraction = 1, message = "error.quotation.validation.settlementMaxDigits")
         private BigDecimal settlementMax;
+
+        /** 超過単価（円/h。直接指定時は必須・正値。他方式では自動算出で上書き。#858） */
+        @Digits(integer = 10, fraction = 0, message = "error.quotation.validation.directUnitPriceDigits")
+        private BigDecimal overUnitPrice;
+
+        /** 控除単価（円/h。直接指定時は必須・正値。他方式では自動算出で上書き。#858） */
+        @Digits(integer = 10, fraction = 0, message = "error.quotation.validation.directUnitPriceDigits")
+        private BigDecimal underUnitPrice;
     }
 }

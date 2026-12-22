@@ -142,9 +142,14 @@ public class WorkRecordApiController {
     }
 
     @GetMapping("/{id}/report.pdf")
-    public ResponseEntity<byte[]> report(@PathVariable Long id) {
+    public ResponseEntity<byte[]> report(@PathVariable Long id,
+                                         @org.springframework.web.bind.annotation.RequestParam(required = false) String lang,
+                                         java.util.Locale locale) {
         workRecordService.assertAllowed(id);
-        byte[] bytes = timesheetPdfService.generate(id);
+        java.util.Locale target = (lang != null && !lang.isBlank())
+                ? java.util.Locale.forLanguageTag(lang)
+                : (locale != null ? locale : java.util.Locale.JAPANESE);
+        byte[] bytes = timesheetPdfService.generate(id, target);
         String fileName = "作業報告書_" + id + ".pdf";
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()

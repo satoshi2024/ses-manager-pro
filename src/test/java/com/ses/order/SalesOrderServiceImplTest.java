@@ -519,7 +519,7 @@ class SalesOrderServiceImplTest {
     }
 
     @Test
-    @DisplayName("#826 検証: 精算方式は上下割のみ・精算単位1..1440・行期間from<=to")
+    @DisplayName("#826/#858 検証: 精算方式は3方式のみ・精算単位1..1440・行期間from<=to")
     void validationOfSettlementTerms() {
         com.ses.dto.order.SalesOrderSaveRequest request = validRequest();
         request.setSettlementMethod("固定");
@@ -570,6 +570,47 @@ class SalesOrderServiceImplTest {
         assertThat(cap.getValue().getUnderUnitPrice()).isEqualByComparingTo("6428");
         assertThat(cap.getValue().getWorkDescription()).isEqualTo("詳細設計");
         assertThat(cap.getValue().getPeriodFrom()).isEqualTo(LocalDate.of(2027, 1, 1));
+    }
+
+    @Test
+    @DisplayName("#858 直接指定は手入力単価を保持し中間割は中間時間で算出し直接指定の欠落は400")
+    void settlementMethodsDirectAndMidpoint() {
+        SalesOrder order = draft(71L, StatusConstants.ORDER_DRAFT);
+        order.setLegalEntityId(500L);
+        when(salesOrderMapper.updateById(any(SalesOrder.class))).thenReturn(1);
+
+        com.ses.dto.order.SalesOrderSaveRequest direct = validRequest();
+        direct.setSettlementMethod("直接指定");
+        direct.getLines().get(0).setUnitPrice(new BigDecimal("800000"));
+        direct.getLines().get(0).setSettlementMin(new BigDecimal("140"));
+        direct.getLines().get(0).setSettlementMax(new BigDecimal("180"));
+        direct.getLines().get(0).setOverUnitPrice(new BigDecimal("6000"));
+        direct.getLines().get(0).setUnderUnitPrice(new BigDecimal("4000"));
+        service.updateFromRequest(71L, direct);
+        org.mockito.ArgumentCaptor<SalesOrderLine> cap =
+                org.mockito.ArgumentCaptor.forClass(SalesOrderLine.class);
+        org.mockito.Mockito.verify(lineMapper).insert(cap.capture());
+        assertThat(cap.getValue().getOverUnitPrice()).isEqualByComparingTo("6000");
+        assertThat(cap.getValue().getUnderUnitPrice()).isEqualByComparingTo("4000");
+
+        com.ses.dto.order.SalesOrderSaveRequest midpoint = validRequest();
+        midpoint.setSettlementMethod("中間割");
+        midpoint.getLines().get(0).setUnitPrice(new BigDecimal("800000"));
+        midpoint.getLines().get(0).setSettlementMin(new BigDecimal("140"));
+        midpoint.getLines().get(0).setSettlementMax(new BigDecimal("180"));
+        service.updateFromRequest(71L, midpoint);
+        org.mockito.ArgumentCaptor<SalesOrderLine> cap2 =
+                org.mockito.ArgumentCaptor.forClass(SalesOrderLine.class);
+        org.mockito.Mockito.verify(lineMapper, org.mockito.Mockito.times(2)).insert(cap2.capture());
+        assertThat(cap2.getAllValues().get(1).getOverUnitPrice()).isEqualByComparingTo("5000");
+        assertThat(cap2.getAllValues().get(1).getUnderUnitPrice()).isEqualByComparingTo("5000");
+
+        com.ses.dto.order.SalesOrderSaveRequest missing = validRequest();
+        missing.setSettlementMethod("直接指定");
+        missing.getLines().get(0).setOverUnitPrice(new BigDecimal("6000"));
+        assertThatThrownBy(() -> service.updateFromRequest(71L, missing))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.order.directUnitPriceRequired");
     }
 
     private com.ses.dto.order.SalesOrderSaveRequest validRequest() {

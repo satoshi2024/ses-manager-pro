@@ -188,7 +188,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             i.status        AS status,
             i.total         AS total,
             COALESCE(p.paid_total, 0)                 AS paidTotal,
-            i.total - COALESCE(p.paid_total, 0)       AS balance,
+            i.total + COALESCE(r.returned_total, 0) - COALESCE(p.paid_total, 0) AS balance,
             i.due_date      AS dueDate
         FROM t_invoice i
         INNER JOIN m_customer c ON i.customer_id = c.id
@@ -199,12 +199,19 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             FROM t_invoice_payment
             GROUP BY invoice_id
         ) p ON p.invoice_id = i.id
+        LEFT JOIN (
+            SELECT original_invoice_id, SUM(total) AS returned_total
+            FROM t_invoice
+            WHERE invoice_type = 'RETURN' AND deleted_flag = 0
+              AND original_invoice_id IS NOT NULL
+            GROUP BY original_invoice_id
+        ) r ON r.original_invoice_id = i.id
         WHERE i.deleted_flag = 0
           AND c.tenant_id = #{tenantId}
           AND i.status &lt;&gt; '入金済'
           AND i.status &lt;&gt; '返還済'
           AND (i.invoice_type IS NULL OR i.invoice_type &lt;&gt; 'RETURN')
-          AND i.total - COALESCE(p.paid_total, 0) &gt; 0
+          AND i.total + COALESCE(r.returned_total, 0) - COALESCE(p.paid_total, 0) &gt; 0
           <if test="invoiceIds != null">
             <choose>
               <when test="invoiceIds.size() == 0">AND 1 = 0</when>
@@ -239,6 +246,9 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             c.settlement_hours_min AS settlementHoursMin,
             c.settlement_hours_max AS settlementHoursMax,
             c.settlement_unit_minutes AS settlementUnitMinutes,
+            c.settlement_method AS contractSettlementMethod,
+            c.over_unit_price AS contractOverUnitPrice,
+            c.under_unit_price AS contractUnderUnitPrice,
             c.start_date AS contractStartDate,
             c.end_date AS contractEndDate,
             e.initial_name AS engineerInitialName,
@@ -266,6 +276,15 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
               WHERE it.work_record_id IS NOT NULL
                 AND i.status != '返還済'
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM t_invoice_item rit
+              JOIN t_invoice ri ON ri.id = rit.invoice_id AND ri.deleted_flag = 0
+                   AND ri.status = '返還済'
+              JOIN t_invoice ret ON ret.original_invoice_id = ri.id
+                   AND ret.invoice_type = 'RETURN' AND ret.deleted_flag = 0
+                   AND ret.rebill_excluded_flag = 1
+              WHERE rit.work_record_id = w.id
           )
         ORDER BY w.id
     """)
@@ -325,6 +344,9 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             c.settlement_hours_min AS settlementHoursMin,
             c.settlement_hours_max AS settlementHoursMax,
             c.settlement_unit_minutes AS settlementUnitMinutes,
+            c.settlement_method AS contractSettlementMethod,
+            c.over_unit_price AS contractOverUnitPrice,
+            c.under_unit_price AS contractUnderUnitPrice,
             c.start_date AS contractStartDate,
             c.end_date AS contractEndDate,
             e.initial_name AS engineerInitialName,
@@ -357,6 +379,15 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
               WHERE it.work_record_id IS NOT NULL
                 AND i.status != '返還済'
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM t_invoice_item rit
+              JOIN t_invoice ri ON ri.id = rit.invoice_id AND ri.deleted_flag = 0
+                   AND ri.status = '返還済'
+              JOIN t_invoice ret ON ret.original_invoice_id = ri.id
+                   AND ret.invoice_type = 'RETURN' AND ret.deleted_flag = 0
+                   AND ret.rebill_excluded_flag = 1
+              WHERE rit.work_record_id = w.id
           )
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
@@ -402,6 +433,15 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               WHERE it.work_record_id IS NOT NULL
                 AND i.status != '返還済'
           )
+          AND NOT EXISTS (
+              SELECT 1 FROM t_invoice_item rit
+              JOIN t_invoice ri ON ri.id = rit.invoice_id AND ri.deleted_flag = 0
+                   AND ri.status = '返還済'
+              JOIN t_invoice ret ON ret.original_invoice_id = ri.id
+                   AND ret.invoice_type = 'RETURN' AND ret.deleted_flag = 0
+                   AND ret.rebill_excluded_flag = 1
+              WHERE rit.work_record_id = w.id
+          )
     """)
     long countConfirmedUnbilledWorkRecords(@Param("customerId") Long customerId,
                                            @Param("billingMonth") String billingMonth);
@@ -429,6 +469,15 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               JOIN t_invoice i ON it.invoice_id = i.id AND i.deleted_flag = 0
               WHERE it.work_record_id IS NOT NULL
                 AND i.status != '返還済'
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM t_invoice_item rit
+              JOIN t_invoice ri ON ri.id = rit.invoice_id AND ri.deleted_flag = 0
+                   AND ri.status = '返還済'
+              JOIN t_invoice ret ON ret.original_invoice_id = ri.id
+                   AND ret.invoice_type = 'RETURN' AND ret.deleted_flag = 0
+                   AND ret.rebill_excluded_flag = 1
+              WHERE rit.work_record_id = w.id
           )
           AND (
             <if test="organizationIds != null and organizationIds.size() > 0">
@@ -516,6 +565,15 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
               WHERE it.work_record_id IS NOT NULL
                 AND i.status != '返還済'
           )
+          AND NOT EXISTS (
+              SELECT 1 FROM t_invoice_item rit
+              JOIN t_invoice ri ON ri.id = rit.invoice_id AND ri.deleted_flag = 0
+                   AND ri.status = '返還済'
+              JOIN t_invoice ret ON ret.original_invoice_id = ri.id
+                   AND ret.invoice_type = 'RETURN' AND ret.deleted_flag = 0
+                   AND ret.rebill_excluded_flag = 1
+              WHERE rit.work_record_id = w.id
+          )
           <if test="contractIds != null">
             <choose>
               <when test="contractIds.size() > 0">AND c.id IN <foreach collection="contractIds" item="id" open="(" separator="," close=")">#{id}</foreach></when>
@@ -550,7 +608,7 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             i.status AS status,
             i.total AS total,
             COALESCE(p.paid_total, 0) AS paidTotal,
-            i.total - COALESCE(p.paid_total, 0) AS balance,
+            i.total + COALESCE(r.returned_total, 0) - COALESCE(p.paid_total, 0) AS balance,
             i.due_date AS dueDate
         FROM t_invoice i
         INNER JOIN m_customer c ON c.id = i.customer_id
@@ -561,12 +619,19 @@ public interface InvoiceMapper extends BaseMapper<Invoice> {
             FROM t_invoice_payment
             GROUP BY invoice_id
         ) p ON p.invoice_id = i.id
+        LEFT JOIN (
+            SELECT original_invoice_id, SUM(total) AS returned_total
+            FROM t_invoice
+            WHERE invoice_type = 'RETURN' AND deleted_flag = 0
+              AND original_invoice_id IS NOT NULL
+            GROUP BY original_invoice_id
+        ) r ON r.original_invoice_id = i.id
         WHERE i.deleted_flag = 0
           AND c.tenant_id = #{tenantId}
           AND i.status <> '入金済'
           AND i.status <> '返還済'
           AND (i.invoice_type IS NULL OR i.invoice_type <> 'RETURN')
-          AND i.total - COALESCE(p.paid_total, 0) > 0
+          AND i.total + COALESCE(r.returned_total, 0) - COALESCE(p.paid_total, 0) > 0
         ORDER BY i.customer_id, i.due_date
         """)
     List<InvoiceBalanceDto> selectOutstandingBalancesForTenant(@Param("tenantId") String tenantId);

@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Data
@@ -32,6 +33,8 @@ public class BpCompanyDto {
     private String applicabilityCheckedByName;
     private LocalDateTime applicabilityCheckedAt;
     private String applicabilityNote;
+    private String basicContractName;
+    private LocalDate basicContractDate;
     private Integer version;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

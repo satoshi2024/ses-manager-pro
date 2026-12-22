@@ -108,7 +108,9 @@ class BpComplianceServiceImplTest {
         // 履歴検索
         List<BpPriceNegotiation> list = negotiationService.getNegotiationsByBpCompany(company.getId());
         assertEquals(1, list.size());
-        assertEquals("72万円で合意", list.get(0).getSummary());
+        // #858: 協議内容（summary）は回答で上書きせず、結果は resultSummary に残る。
+        assertEquals("単価増額改定要求", list.get(0).getSummary());
+        assertEquals("72万円で合意", list.get(0).getResultSummary());
     }
 
     @Test

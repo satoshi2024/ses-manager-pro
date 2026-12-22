@@ -205,13 +205,64 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         monthlyClosingService.assertOpenForUpdate(month);
     }
 
+    /**
+     * 対象月の翌月以降で最初に開いている月（#858-11 振替先）。
+     * 未来月へは振り替えない（まだ来ていない月は請求できない #621 と同じ考え方。
+     * 当月まで全て締め済みなら、翌月が来るまで再請求できない）。
+     */
+    private String nextOpenMonth(String billingMonth) {
+        java.time.YearMonth ym = com.ses.common.util.DateUtils.parseYearMonth(billingMonth);
+        java.time.YearMonth current = java.time.YearMonth.from(today());
+        for (java.time.YearMonth candidate = ym.plusMonths(1);
+             !candidate.isAfter(current); candidate = candidate.plusMonths(1)) {
+            if (!monthlyClosingService.isClosed(candidate.toString())) {
+                return candidate.toString();
+            }
+        }
+        throw BusinessException.of(400, "error.invoice.rebillNoOpenMonth");
+    }
+
+    /**
+     * 全額返還（返還済）で未請求へ戻った実績ID（#858-11）。
+     * 純粋取消（rebill_excluded_flag）の返還は再請求対象にしない。
+     */
+    private java.util.Set<Long> returnCausedWorkRecordIds(Long customerId, String billingMonth) {
+        List<Invoice> returnedOriginals = this.baseMapper.selectList(new QueryWrapper<Invoice>()
+                .eq("customer_id", customerId)
+                .eq("billing_month", billingMonth)
+                .eq("status", "返還済"));
+        java.util.Set<Long> ids = new java.util.HashSet<>();
+        if (returnedOriginals == null) {
+            return ids;
+        }
+        for (Invoice original : returnedOriginals) {
+            boolean excluded = this.baseMapper.selectCount(new QueryWrapper<Invoice>()
+                    .eq("original_invoice_id", original.getId())
+                    .eq("invoice_type", "RETURN")
+                    .eq("rebill_excluded_flag", 1)) > 0;
+            if (excluded) {
+                continue;
+            }
+            for (InvoiceItem item : itemsOf(original.getId())) {
+                if (item.getWorkRecordId() != null) {
+                    ids.add(item.getWorkRecordId());
+                }
+            }
+        }
+        return ids;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Invoice generate(Long customerId, String billingMonth) {
         // まだ来ていない月は請求できない。当月は可（#621）。締めロックや採番より前に拒否する。
         com.ses.common.util.DateUtils.assertMonthNotFuture(billingMonth, today(), "error.invoice.futureMonth");
         assertSalesDataScopeCustomer(customerId);
-        checkClosing(billingMonth);
+        // 締め済み月は原則請求できない。ただし全額返還で未請求へ戻った実績（返還起因）の
+        // 再請求だけは、締め済み月を書き換えず翌開月へ振り替えて請求する（#858-11）。
+        // 締め行はロックしたうえで判定し、confirm と直列化する。
+        boolean billingMonthClosed = monthlyClosingService.lockAndIsClosed(billingMonth);
+        String effectiveBillingMonth = billingMonth;
         Customer customer = customerMapper.selectById(customerId);
         Long legalEntityId = customer == null ? null : customer.getLegalEntityId();
         if (legalEntityContextService == null || customer == null || legalEntityId == null) {
@@ -230,6 +281,20 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                     scopedOrganizationIds, scopedDirectUserIds);
         } else {
             unbilledList = baseMapper.selectUnbilledWorkRecords(customerId, billingMonth);
+        }
+        if (billingMonthClosed) {
+            // 振替対象は返還起因の未請求実績だけ。返還と無関係な未請求実績は
+            // 締め済み月へも翌開月へも載せず、未請求のまま残す。
+            java.util.Set<Long> returnCaused = returnCausedWorkRecordIds(customerId, billingMonth);
+            unbilledList = unbilledList == null ? List.of() : unbilledList.stream()
+                    .filter(dto -> returnCaused.contains(dto.getWorkRecordId()))
+                    .toList();
+            if (unbilledList.isEmpty()) {
+                throw BusinessException.of(400, "error.closing.hardLocked");
+            }
+            effectiveBillingMonth = nextOpenMonth(billingMonth);
+            // 振替先の月も締め行をロックして未締めを確認する（締め成立との競合防止）。
+            checkClosing(effectiveBillingMonth);
         }
         if (unbilledList == null || unbilledList.isEmpty()) {
             // 確定実績はあるが検収（または検収不要の理由）が足りないだけの場合は、次にすることが
@@ -306,21 +371,22 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // 法人境界は請求生成時に解決済みの顧客法人をそのまま保存する。
         // request/customer payload由来の値は使わず、後続の公開readでも再利用できる不変の境界とする。
         invoice.setLegalEntityId(legalEntityId);
-        invoice.setBillingMonth(billingMonth);
+        invoice.setBillingMonth(effectiveBillingMonth);
         // 生成時点の適用税率・端数処理を保存する(改定後も過去請求書の表示・保存税額が矛盾しないように)。
         invoice.setTaxRate(taxRate);
         invoice.setTaxRoundingMode(roundingMode.name());
         invoice.setInvoiceType("NORMAL");
+        // 振替再請求の件名は実績の対象月を出す（請求月は翌開月でも何月分か分かるように）。
         invoice.setSubject(defaultSubject(customer, billingMonth));
         applyTaxSummary(invoice, recalcTaxSummary(items, taxRate, roundingMode));
         invoice.setStatus("未送付");
         invoice.setIssuedDate(legalEntityContextService.requireCurrentDate());
-        invoice.setDueDate(calcDueDate(customer, billingMonth,
+        invoice.setDueDate(calcDueDate(customer, effectiveBillingMonth,
                 systemConfigService.getString("billing.payment-due-rule", "next-month-end")));
         // 発行時点の発行者・振込先・宛名を凍結する（#823/#824）。顧客側の口座上書きが優先。
         freezeSnapshots(invoice, customer);
 
-        insertWithInvoiceNoRetry(invoice, billingMonth);
+        insertWithInvoiceNoRetry(invoice, effectiveBillingMonth);
 
         for (InvoiceItem item : items) {
             item.setInvoiceId(invoice.getId());
@@ -544,14 +610,14 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         }
         if (overHours != null) {
             BigDecimal unitPrice = dto.getOverUnitPrice() != null ? dto.getOverUnitPrice()
-                    : baseAmount.divide(dto.getSettlementHoursMax(), 2, RoundingMode.HALF_UP);
+                    : fallbackUnitPrice(dto, baseAmount, settledHours, true);
             result.add(settlementItem(dto, engineer, "OVER", "超過精算",
                     "実績 " + formatHours(settledHours) + " − 上限 "
                             + formatHours(dto.getSettlementHoursMax()),
                     overHours, unitPrice, residual, periodFrom, periodTo, settledHours));
         } else if (underHours != null) {
             BigDecimal unitPrice = dto.getUnderUnitPrice() != null ? dto.getUnderUnitPrice()
-                    : baseAmount.divide(dto.getSettlementHoursMin(), 2, RoundingMode.HALF_UP);
+                    : fallbackUnitPrice(dto, baseAmount, settledHours, false);
             // 控除行の単価はマイナス、金額は残差（負）。
             result.add(settlementItem(dto, engineer, "UNDER", "控除精算",
                     "下限 " + formatHours(dto.getSettlementHoursMin()) + " − 実績 "
@@ -559,6 +625,28 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                     underHours, unitPrice.negate(), residual, periodFrom, periodTo, settledHours));
         }
         return result;
+    }
+
+    /**
+     * 実績に内訳単価が無い旧実績の単価 fallback（#858）。
+     * 契約の精算方式（中間割・直接指定を含む）で実績保存時と同じ内訳単価を算出する。
+     */
+    private static BigDecimal fallbackUnitPrice(UnbilledWorkRecordDto dto, BigDecimal baseAmount,
+                                                BigDecimal settledHours, boolean over) {
+        com.ses.service.billing.SettlementCalculator.Breakdown breakdown =
+                com.ses.service.billing.SettlementCalculator.breakdown(
+                        baseAmount, dto.getSettlementHoursMin(), dto.getSettlementHoursMax(),
+                        settledHours,
+                        com.ses.service.billing.SettlementMethod.parseOrUpDown(
+                                dto.getContractSettlementMethod()),
+                        dto.getContractOverUnitPrice(), dto.getContractUnderUnitPrice());
+        BigDecimal unitPrice = over ? breakdown.overUnitPrice() : breakdown.underUnitPrice();
+        if (unitPrice != null) {
+            return unitPrice;
+        }
+        // 方式で算出できない場合（直接指定単価の欠落等）は従来の上下割表示へ倒す。
+        BigDecimal divisor = over ? dto.getSettlementHoursMax() : dto.getSettlementHoursMin();
+        return baseAmount.divide(divisor, 2, RoundingMode.HALF_UP);
     }
 
     private static InvoiceItem settlementItem(UnbilledWorkRecordDto dto, String engineer, String lineType,
@@ -845,8 +933,9 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
         BigDecimal existingPaid = sumPaid(invoiceId);
         BigDecimal newTotal = existingPaid.add(request.getAmount()).add(fee);
-        // 過入金拒否: 既存合計 + 新規(amount+fee) > total。
-        if (newTotal.compareTo(invoice.getTotal()) > 0) {
+        // 過入金拒否: 既存合計 + 新規(amount+fee) > 実効請求額（原請求額＋返還額。#858-10）。
+        // 部分返還後は返還分を差し引いた残額までしか入金できない。
+        if (newTotal.compareTo(effectiveTotal(invoice)) > 0) {
             throw BusinessException.of("error.invoice.overPayment");
         }
 
@@ -982,11 +1071,12 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
     /**
      * 入金合計に応じて請求ステータス・paid_date を再計算する（判定の一元化）。
-     * paidTotal = Σ(amount+fee):
-     *   >= total  → 入金済 + paid_date=最終入金日
-     *   > 0       → 一部入金 + paid_date=null
-     *   == 0      → 送付済/未送付（sent_atの有無） + paid_date=null
-     * addPayment / deletePayment の双方から呼ぶ。
+     * paidTotal = Σ(amount+fee)、実効請求額 = 原請求額＋返還額（#858-10）:
+     *   >= 実効請求額（>0） → 入金済 + paid_date=最終入金日
+     *   返還ありで未完済     → 一部返還 + paid_date=null
+     *   > 0                  → 一部入金 + paid_date=null
+     *   == 0                 → 送付済/未送付（sent_atの有無） + paid_date=null
+     * addPayment / deletePayment の双方から呼ぶ。返還済（全額返還）は対象外。
      */
     private void recalcPaymentStatus(Invoice invoice) {
         List<InvoicePaymentResponse> payments = listPayments(invoice.getId());
@@ -998,11 +1088,15 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
 
         // 入金0件へ戻るときの行き先は現在のstatus（一部入金等）ではなく送付の事実で決める（#622）。
         // sent_at導入前の送付済行はここで送付済として刻み直し、以後も事実を失わない。
-        boolean sent = invoice.getSentAt() != null || "送付済".equals(invoice.getStatus());
+        boolean sent = invoice.getSentAt() != null || "送付済".equals(invoice.getStatus())
+                || "一部返還".equals(invoice.getStatus());
         java.time.LocalDateTime sentAt = invoice.getSentAt() != null ? invoice.getSentAt()
                 : sent ? java.time.LocalDateTime.now(clock != null ? clock
                         : java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo"))) : null;
-        String status = resolvePaymentStatus(paidTotal, invoice.getTotal(), sent ? "送付済" : "未送付");
+        BigDecimal returnedTotal = returnedTotal(invoice.getId());
+        String status = resolvePaymentStatus(paidTotal,
+                (invoice.getTotal() != null ? invoice.getTotal() : BigDecimal.ZERO).add(returnedTotal),
+                sent ? "送付済" : "未送付", returnedTotal.signum() != 0);
         LocalDate paidDate = null;
         if ("入金済".equals(status)) {
             paidDate = payments.stream()
@@ -1026,8 +1120,20 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
      * paidTotal >= total → 入金済 / paidTotal > 0 → 一部入金 / それ以外 → 送付済（未送付の場合は未送付を維持）。
      */
     static String resolvePaymentStatus(BigDecimal paidTotal, BigDecimal total, String currentStatus) {
-        if (paidTotal.compareTo(total) >= 0) {
+        return resolvePaymentStatus(paidTotal, total, currentStatus, false);
+    }
+
+    /**
+     * 部分返還を含む状態判定（#858-10）。total は実効請求額（返還差引後）。
+     * 実効請求額まで入金済みなら入金済、返還があって未完済なら一部返還を優先する
+     * （一部入金と重なっても返還の事実を状態から消さない）。
+     */
+    static String resolvePaymentStatus(BigDecimal paidTotal, BigDecimal total, String currentStatus,
+                                       boolean partiallyReturned) {
+        if ((total.signum() > 0 || !partiallyReturned) && paidTotal.compareTo(total) >= 0) {
             return "入金済";
+        } else if (partiallyReturned) {
+            return "一部返還";
         } else if (paidTotal.signum() > 0) {
             return "一部入金";
         } else {
@@ -1169,7 +1275,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             throw BusinessException.of("error.invoice.customerEmailMissing");
         }
 
-        BigDecimal balance = invoice.getTotal().subtract(sumPaid(invoiceId));
+        // 督促残高は部分返還を差し引いた実効請求額から入金を引く（#858-10）。
+        BigDecimal balance = effectiveTotal(invoice).subtract(sumPaid(invoiceId));
+        if (balance.signum() <= 0) {
+            throw BusinessException.of("error.invoice.reminderNotAllowed");
+        }
         long overdueDays = ChronoUnit.DAYS.between(invoice.getDueDate(), today);
 
         Map<String, String> params = new java.util.HashMap<>();
@@ -1278,32 +1388,41 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // 訂正後の請求書へ載せた後に返還を取り消すと、原請求書と新請求書が
         // 同じ実績を二重に請求する。再請求済みなら取消を拒否し、
         // 先に再請求した請求書を取り消すよう案内する。
+        // 部分返還（#858-10）では実績を解放していないため、この確認は
+        // 全額返還（返還済）を取り消して未全額へ戻る場合だけ要る。
         Invoice original = null;
+        boolean unfullReturn = false;
         if ("RETURN".equals(invoice.getInvoiceType()) && invoice.getOriginalInvoiceId() != null) {
             original = this.baseMapper.selectOne(new QueryWrapper<Invoice>()
                     .eq("id", invoice.getOriginalInvoiceId()).last("FOR UPDATE"));
             if (original != null && "返還済".equals(original.getStatus())) {
-                List<Long> originalWorkRecordIds = itemsOf(original.getId()).stream()
-                        .map(InvoiceItem::getWorkRecordId)
-                        .filter(java.util.Objects::nonNull)
-                        .distinct()
-                        .toList();
-                if (!originalWorkRecordIds.isEmpty()) {
-                    List<Long> rebilled = baseMapper
-                            .selectActiveClaimWorkRecordIdsForUpdate(originalWorkRecordIds);
-                    if (rebilled != null && !rebilled.isEmpty()) {
-                        throw BusinessException.of(409,
-                                "error.invoice.returnVoidBlockedByRebilling");
+                // この返還を除いた残りの返還でなお全額なら、原請求書は返還済のまま。
+                unfullReturn = !isFullyReturned(original, id);
+                if (unfullReturn) {
+                    List<Long> originalWorkRecordIds = itemsOf(original.getId()).stream()
+                            .map(InvoiceItem::getWorkRecordId)
+                            .filter(java.util.Objects::nonNull)
+                            .distinct()
+                            .toList();
+                    if (!originalWorkRecordIds.isEmpty()) {
+                        List<Long> rebilled = baseMapper
+                                .selectActiveClaimWorkRecordIdsForUpdate(originalWorkRecordIds);
+                        if (rebilled != null && !rebilled.isEmpty()) {
+                            throw BusinessException.of(409,
+                                    "error.invoice.returnVoidBlockedByRebilling");
+                        }
                     }
                 }
             }
         }
+        boolean originalHadReturns = original != null
+                && returnedTotal(original.getId()).signum() != 0;
         invoiceItemMapper.delete(new QueryWrapper<InvoiceItem>().eq("invoice_id", id));
         this.removeById(id);
-        // 原請求書を返還前の状態へ戻す（入金状況から導出。返還済のまま実績だけ
-        // 未請求に戻る状態を残さない）。請求権も基本行へ戻す。再請求と競合した場合は
-        // 一意制約で失敗するため、同じ409へ倒して全体をロールバックする。
-        if (original != null && "返還済".equals(original.getStatus())) {
+        if (original != null && "返還済".equals(original.getStatus()) && unfullReturn) {
+            // 原請求書を返還前の状態へ戻す（入金状況と残り返還から導出。返還済のまま
+            // 実績だけ未請求に戻る状態を残さない）。請求権も基本行へ戻す。再請求と
+            // 競合した場合は一意制約で失敗するため、同じ409へ倒して全体をロールバックする。
             try {
                 invoiceItemMapper.update(null, new UpdateWrapper<InvoiceItem>()
                         .eq("invoice_id", original.getId())
@@ -1313,15 +1432,15 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             } catch (DuplicateKeyException e) {
                 throw BusinessException.of(409, "error.invoice.returnVoidBlockedByRebilling");
             }
-            String restored = resolvePaymentStatus(sumPaid(original.getId()),
-                    original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO, "送付済");
-            this.update(new UpdateWrapper<Invoice>()
-                    .eq("id", original.getId())
-                    .set("status", restored)
-                    .setSql("version = version + 1"));
+            restoreOriginalStatusAfterReturnChange(original);
+        } else if (original != null && originalHadReturns
+                && !"返還済".equals(original.getStatus())) {
+            // 部分返還の取消は請求権に触れず、残り返還と入金状況から状態だけ戻す。
+            // 部分返還後に実効請求額まで入金済みだった原請求書も、返還取消で
+            // 未完済へ戻ることがあるため同じ経路で引き直す。
+            restoreOriginalStatusAfterReturnChange(original);
         }
     }
-
 
     // ===== #824 手入力行・件名・返還 =====
 
@@ -1544,10 +1663,103 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         return invoice;
     }
 
+    // ===== #858-10 部分返還の累計・実効請求額 =====
+
+    /** 原請求書に対する有効な返還請求書（取消済みは論理削除で除かれる）。 */
+    private List<Invoice> returnInvoicesOf(Long originalInvoiceId) {
+        List<Invoice> returns = this.baseMapper.selectList(new QueryWrapper<Invoice>()
+                .eq("original_invoice_id", originalInvoiceId)
+                .eq("invoice_type", "RETURN")
+                .orderByAsc("id"));
+        return returns != null ? returns : List.of();
+    }
+
+    /** 返還合計（税込・負額）。返還が無ければ0。 */
+    private BigDecimal returnedTotal(Long originalInvoiceId) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (Invoice returned : returnInvoicesOf(originalInvoiceId)) {
+            total = total.add(returned.getTotal() != null ? returned.getTotal() : BigDecimal.ZERO);
+        }
+        return total;
+    }
+
+    /** 実効請求額（原請求額＋返還額）。入金上限・残高の正本。 */
+    private BigDecimal effectiveTotal(Invoice invoice) {
+        BigDecimal total = invoice.getTotal() != null ? invoice.getTotal() : BigDecimal.ZERO;
+        if ("RETURN".equals(invoice.getInvoiceType())) {
+            return total;
+        }
+        return total.add(returnedTotal(invoice.getId()));
+    }
+
+    /**
+     * 原明細ごとの累計返還額（原明細の符号方向・税抜）。
+     * 返還明細は負額で保存されるため符号を戻して集計する。
+     * {@code excludeReturnInvoiceId} は返還取消時の「この返還を除いた残り」計算用。
+     */
+    private Map<Long, BigDecimal> returnedByOriginalItem(Long originalInvoiceId,
+                                                         Long excludeReturnInvoiceId) {
+        Map<Long, BigDecimal> byItem = new java.util.HashMap<>();
+        for (Invoice returned : returnInvoicesOf(originalInvoiceId)) {
+            if (excludeReturnInvoiceId != null && excludeReturnInvoiceId.equals(returned.getId())) {
+                continue;
+            }
+            for (InvoiceItem item : itemsOf(returned.getId())) {
+                if (item.getOriginalInvoiceItemId() != null && item.getAmount() != null) {
+                    byItem.merge(item.getOriginalInvoiceItemId(), item.getAmount().negate(),
+                            BigDecimal::add);
+                }
+            }
+        }
+        return byItem;
+    }
+
+    /**
+     * 全明細が累計で全額返還済みか。紐付けの無い旧全額返還（#824）は
+     * 返還請求書の存在自体が全額反転を意味するため、紐付け明細が1件も無く
+     * 返還請求書がある場合は全額とみなす（原請求書は返還済で閉じている）。
+     */
+    private boolean isFullyReturned(Invoice original, Long excludeReturnInvoiceId) {
+        List<Invoice> returns = returnInvoicesOf(original.getId()).stream()
+                .filter(r -> excludeReturnInvoiceId == null
+                        || !excludeReturnInvoiceId.equals(r.getId()))
+                .toList();
+        if (returns.isEmpty()) {
+            return false;
+        }
+        Map<Long, BigDecimal> returned = returnedByOriginalItem(original.getId(),
+                excludeReturnInvoiceId);
+        if (returned.isEmpty()) {
+            return true;
+        }
+        for (InvoiceItem item : itemsOf(original.getId())) {
+            BigDecimal amount = item.getAmount() != null ? item.getAmount() : BigDecimal.ZERO;
+            if (returned.getOrDefault(item.getId(), BigDecimal.ZERO).compareTo(amount) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 返還の作成・取消後に原請求書の状態を入金状況と残り返還から引き直す。 */
+    private void restoreOriginalStatusAfterReturnChange(Invoice original) {
+        BigDecimal returned = returnedTotal(original.getId());
+        BigDecimal effective = (original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO)
+                .add(returned);
+        String status = resolvePaymentStatus(sumPaid(original.getId()), effective, "送付済",
+                returned.signum() != 0);
+        this.update(new UpdateWrapper<Invoice>()
+                .eq("id", original.getId())
+                .set("status", status)
+                .setSql("version = version + 1"));
+        original.setStatus(status);
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Invoice createReturnInvoice(Long invoiceId,
                                        com.ses.dto.invoice.InvoiceReturnRequest request) {
+        // 原請求書行のロック下で累計を検証するため、同時の部分返還は直列化される（#858-10）。
         Invoice original = this.baseMapper.selectOne(
                 new QueryWrapper<Invoice>().eq("id", invoiceId).last("FOR UPDATE"));
         if (original == null) {
@@ -1561,23 +1773,83 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         String returnMonth = java.time.YearMonth.from(issuedDate).toString();
         checkClosing(returnMonth);
         // 返還は送付済以降の原請求書に対してだけ。返還請求書への返還は作らない。
+        // 一部返還の原請求書へは残額の追加返還ができる。
         if ("RETURN".equals(original.getInvoiceType())
                 || "未送付".equals(original.getStatus())
                 || "返還済".equals(original.getStatus())) {
             throw BusinessException.of(409, "error.invoice.returnNotAllowed");
-        }
-        // 全額反転のみのため、同じ原請求書への返還は1枚だけ（原請求書の行ロック下で確認）。
-        long existingReturns = this.baseMapper.selectCount(new QueryWrapper<Invoice>()
-                .eq("original_invoice_id", original.getId())
-                .eq("invoice_type", "RETURN"));
-        if (existingReturns > 0) {
-            throw BusinessException.of(409, "error.invoice.returnAlreadyExists");
         }
         List<InvoiceItem> originalItems = itemsOf(invoiceId);
         // 返還明細は原明細の印字値をそのまま引き継ぐ（表示名の補正は表示時のみで保存しない。
         // 原請求書「- 様」と返還側だけ現在の表示名になる食い違いを防ぐ）。
         if (originalItems.isEmpty()) {
             throw BusinessException.of(409, "error.invoice.returnNotAllowed");
+        }
+        Map<Long, InvoiceItem> originalById = new java.util.HashMap<>();
+        for (InvoiceItem item : originalItems) {
+            originalById.put(item.getId(), item);
+        }
+        Map<Long, BigDecimal> alreadyReturned = returnedByOriginalItem(invoiceId, null);
+
+        // 返還する明細と金額（原明細の符号方向・税抜）を決める。
+        // lines省略時は残額全額（従来の全額反転。既返還分は差し引く）。
+        Map<Long, BigDecimal> returnAmounts = new java.util.LinkedHashMap<>();
+        if (request == null || request.getLines() == null || request.getLines().isEmpty()) {
+            for (InvoiceItem source : originalItems) {
+                BigDecimal amount = source.getAmount() != null ? source.getAmount() : BigDecimal.ZERO;
+                BigDecimal remaining = amount.subtract(
+                        alreadyReturned.getOrDefault(source.getId(), BigDecimal.ZERO));
+                if (remaining.signum() != 0) {
+                    returnAmounts.put(source.getId(), remaining);
+                }
+            }
+        } else {
+            for (com.ses.dto.invoice.InvoiceReturnRequest.Line line : request.getLines()) {
+                if (line == null || line.getOriginalItemId() == null || line.getAmount() == null
+                        || !originalById.containsKey(line.getOriginalItemId())) {
+                    throw BusinessException.of(400, "error.invoice.returnLineInvalid");
+                }
+                if (returnAmounts.containsKey(line.getOriginalItemId())) {
+                    throw BusinessException.of(400, "error.invoice.returnLineInvalid");
+                }
+                BigDecimal amount = line.getAmount();
+                // 円単位・0円不可。符号は原明細と同じ方向だけ（逆符号は増額になる）。
+                InvoiceItem source = originalById.get(line.getOriginalItemId());
+                BigDecimal sourceAmount = source.getAmount() != null
+                        ? source.getAmount() : BigDecimal.ZERO;
+                if (amount.signum() == 0 || amount.stripTrailingZeros().scale() > 0
+                        || amount.signum() != sourceAmount.signum()) {
+                    throw BusinessException.of(400, "error.invoice.returnLineInvalid");
+                }
+                returnAmounts.put(line.getOriginalItemId(), amount);
+            }
+        }
+        if (returnAmounts.isEmpty()) {
+            throw BusinessException.of(409, "error.invoice.returnAlreadyExists");
+        }
+        // 累計返還が原明細を超えないこと（明細単位。ロック下のため競合でも崩れない）。
+        for (Map.Entry<Long, BigDecimal> entry : returnAmounts.entrySet()) {
+            InvoiceItem source = originalById.get(entry.getKey());
+            BigDecimal sourceAmount = source.getAmount() != null
+                    ? source.getAmount() : BigDecimal.ZERO;
+            BigDecimal cumulative = alreadyReturned.getOrDefault(entry.getKey(), BigDecimal.ZERO)
+                    .add(entry.getValue());
+            if (cumulative.abs().compareTo(sourceAmount.abs()) > 0
+                    || cumulative.signum() != sourceAmount.signum()) {
+                throw BusinessException.of(409, "error.invoice.returnExceedsOriginal");
+            }
+        }
+        // この返還で全明細が全額になるか（全額なら返還済へ閉じて実績を解放する）。
+        boolean fullyReturned = originalItems.stream().allMatch(source -> {
+            BigDecimal amount = source.getAmount() != null ? source.getAmount() : BigDecimal.ZERO;
+            BigDecimal cumulative = alreadyReturned.getOrDefault(source.getId(), BigDecimal.ZERO)
+                    .add(returnAmounts.getOrDefault(source.getId(), BigDecimal.ZERO));
+            return cumulative.compareTo(amount) == 0;
+        });
+        boolean rebillExcluded = request != null && Boolean.TRUE.equals(request.getRebillExcluded());
+        if (rebillExcluded && !fullyReturned) {
+            // 純粋取消は実績解放と対のため、全額返還でないと意味を持たない。
+            throw BusinessException.of(400, "error.invoice.rebillExcludedRequiresFullReturn");
         }
         Customer customer = customerMapper.selectById(original.getCustomerId());
 
@@ -1589,6 +1861,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         invoice.setTaxRoundingMode(original.getTaxRoundingMode());
         invoice.setInvoiceType("RETURN");
         invoice.setOriginalInvoiceId(original.getId());
+        invoice.setRebillExcludedFlag(rebillExcluded ? 1 : 0);
         invoice.setSubject(request != null && isNonBlank(request.getSubject())
                 ? request.getSubject().trim()
                 : isNonBlank(original.getSubject())
@@ -1608,19 +1881,30 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             freezeSnapshots(invoice, customer);
         }
 
-        // 明細は符号反転して複製する。実績との対応は原請求書側に残すため workRecordId は持たせない。
+        // 明細は符号反転して複製する。実績との対応は原請求書側に残すため workRecordId は
+        // 持たせない。金額指定の部分返還では数量・単価の比例配分を推測せず、
+        // 数量1式・単価=返還額として金額の正本を amount に置く。
         List<InvoiceItem> items = new java.util.ArrayList<>();
         int lineNo = 1;
         for (InvoiceItem source : originalItems) {
+            BigDecimal returnAmount = returnAmounts.get(source.getId());
+            if (returnAmount == null) {
+                continue;
+            }
+            boolean wholeLine = returnAmount.compareTo(
+                    source.getAmount() != null ? source.getAmount() : BigDecimal.ZERO) == 0;
             InvoiceItem item = new InvoiceItem();
             item.setWorkRecordId(null);
+            item.setOriginalInvoiceItemId(source.getId());
             item.setLineType(source.getLineType() != null ? source.getLineType() : "ADJUST");
             item.setLineNo(lineNo++);
             item.setItemName(source.getItemName());
             item.setDetailText(source.getDetailText());
-            item.setQuantity(source.getQuantity());
-            item.setUnit(source.getUnit());
-            item.setUnitPrice(source.getUnitPrice() != null ? source.getUnitPrice().negate() : null);
+            item.setQuantity(wholeLine ? source.getQuantity() : BigDecimal.ONE);
+            item.setUnit(wholeLine ? source.getUnit() : "式");
+            item.setUnitPrice(wholeLine
+                    ? (source.getUnitPrice() != null ? source.getUnitPrice().negate() : null)
+                    : returnAmount.negate());
             item.setTaxCategory(source.getTaxCategory() != null ? source.getTaxCategory() : "10");
             item.setEngineerDisplayName(source.getEngineerDisplayName());
             item.setWorkPeriodFrom(source.getWorkPeriodFrom());
@@ -1628,33 +1912,96 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             item.setActualHours(source.getActualHours());
             item.setSettlementMin(source.getSettlementMin());
             item.setSettlementMax(source.getSettlementMax());
-            item.setAmount(source.getAmount() != null ? source.getAmount().negate() : BigDecimal.ZERO);
+            item.setAmount(returnAmount.negate());
             item.setDescription(source.getDescription());
             items.add(item);
         }
         BigDecimal rate = original.getTaxRate() != null ? original.getTaxRate()
                 : systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
-        applyTaxSummary(invoice, recalcTaxSummary(items, rate,
-                taxRoundingMode(original.getTaxRoundingMode())));
+        TaxSummary summary = recalcTaxSummary(items, rate,
+                taxRoundingMode(original.getTaxRoundingMode()));
+        summary = adjustReturnTaxResidual(original, originalItems, alreadyReturned,
+                returnAmounts, summary);
+        applyTaxSummary(invoice, summary);
 
         insertWithInvoiceNoRetry(invoice, returnMonth);
         for (InvoiceItem item : items) {
             item.setInvoiceId(invoice.getId());
             invoiceItemMapper.insert(item);
         }
-        // 原請求書は返還済へ閉じる。未回収・期限超過・督促・入金登録の対象から外れ、
-        // 実績は未請求へ戻るため、訂正後の請求書を実績から作り直せる。
-        // 明細の請求権も解放する（残すと再請求が一意制約で必ず失敗する。#824）。
-        invoiceItemMapper.update(null, new UpdateWrapper<InvoiceItem>()
-                .eq("invoice_id", original.getId())
-                .isNotNull("active_work_record_id")
-                .set("active_work_record_id", null));
-        this.update(new UpdateWrapper<Invoice>()
-                .eq("id", original.getId())
-                .set("status", "返還済")
-                .setSql("version = version + 1"));
-        auditInvoiceChange("POST", invoice.getId(), "INVOICE_RETURN_CREATE");
+        if (fullyReturned) {
+            // 原請求書は返還済へ閉じる。未回収・期限超過・督促・入金登録の対象から外れ、
+            // 実績は未請求へ戻るため、訂正後の請求書を実績から作り直せる。
+            // 明細の請求権も解放する（残すと再請求が一意制約で必ず失敗する。#824）。
+            invoiceItemMapper.update(null, new UpdateWrapper<InvoiceItem>()
+                    .eq("invoice_id", original.getId())
+                    .isNotNull("active_work_record_id")
+                    .set("active_work_record_id", null));
+            this.update(new UpdateWrapper<Invoice>()
+                    .eq("id", original.getId())
+                    .set("status", "返還済")
+                    .setSql("version = version + 1"));
+        } else {
+            // 部分返還では実績・請求権は原請求書に残し、状態だけ一部返還へ
+            // （実効請求額まで入金済みなら入金済）。残額の追加返還・入金は続けられる。
+            restoreOriginalStatusAfterReturnChange(original);
+        }
+        auditInvoiceChange("POST", invoice.getId(),
+                fullyReturned ? "INVOICE_RETURN_CREATE" : "INVOICE_PARTIAL_RETURN_CREATE");
         return invoice;
+    }
+
+    /**
+     * 税率区分がこの返還で全額返還に達したら、その区分の税額を
+     * 「原税額 − 既返還税額」の残差で確定する（#858-10）。
+     * 部分返還を複数枚に分けると税率ごとの端数処理が枚数分走り、合計が原税額と
+     * 数円ずれるため、最後の1枚で残差を吸収して累計を原請求書と一致させる。
+     * 区分が全額に達しない間は通常どおり税率ごとに1回の端数処理。
+     */
+    private TaxSummary adjustReturnTaxResidual(Invoice original, List<InvoiceItem> originalItems,
+                                               Map<Long, BigDecimal> alreadyReturned,
+                                               Map<Long, BigDecimal> returnAmounts,
+                                               TaxSummary summary) {
+        BigDecimal tax10 = summary.tax10();
+        BigDecimal tax8 = summary.tax8();
+        for (String category : List.of("10", "8R")) {
+            BigDecimal originalTaxable = BigDecimal.ZERO;
+            BigDecimal cumulativeReturned = BigDecimal.ZERO;
+            for (InvoiceItem source : originalItems) {
+                String sourceCategory = source.getTaxCategory() != null
+                        ? source.getTaxCategory() : "10";
+                if (!category.equals(sourceCategory)) {
+                    continue;
+                }
+                originalTaxable = originalTaxable.add(
+                        source.getAmount() != null ? source.getAmount() : BigDecimal.ZERO);
+                cumulativeReturned = cumulativeReturned
+                        .add(alreadyReturned.getOrDefault(source.getId(), BigDecimal.ZERO))
+                        .add(returnAmounts.getOrDefault(source.getId(), BigDecimal.ZERO));
+            }
+            if (originalTaxable.signum() == 0
+                    || cumulativeReturned.compareTo(originalTaxable) != 0) {
+                continue;
+            }
+            BigDecimal originalTax = "10".equals(category) ? original.getTax10() : original.getTax8();
+            if (originalTax == null) {
+                continue;
+            }
+            BigDecimal priorReturnTax = BigDecimal.ZERO;
+            for (Invoice returned : returnInvoicesOf(original.getId())) {
+                BigDecimal prior = "10".equals(category) ? returned.getTax10() : returned.getTax8();
+                priorReturnTax = priorReturnTax.add(prior != null ? prior : BigDecimal.ZERO);
+            }
+            BigDecimal residualTax = originalTax.negate().subtract(priorReturnTax);
+            if ("10".equals(category)) {
+                tax10 = residualTax;
+            } else {
+                tax8 = residualTax;
+            }
+        }
+        BigDecimal tax = tax10.add(tax8);
+        return new TaxSummary(summary.subtotal(), tax, summary.subtotal().add(tax),
+                summary.taxable10(), tax10, summary.taxable8(), tax8, summary.exemptAmount());
     }
 
     @Override
@@ -1769,8 +2116,21 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         // #864: 既存明細の「- 様」は表示時に実績から要員を辿ってフォールバック表示へ直す。
         resolveLegacyEngineerDisplayNames(items, invoice);
 
+        // 明細ごとの累計返還・残り返還可能額（部分返還UIの上限表示。#858-10）。
+        if (!"RETURN".equals(invoice.getInvoiceType())) {
+            Map<Long, BigDecimal> returnedByItem = returnedByOriginalItem(id, null);
+            for (InvoiceItem item : items) {
+                BigDecimal returned = returnedByItem.getOrDefault(item.getId(), BigDecimal.ZERO);
+                item.setReturnedAmount(returned);
+                item.setReturnableAmount((item.getAmount() != null ? item.getAmount()
+                        : BigDecimal.ZERO).subtract(returned));
+            }
+        }
         InvoiceDetailDto dto = new InvoiceDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(invoice, dto);
+        dto.setReturnedTotal("RETURN".equals(invoice.getInvoiceType())
+                ? BigDecimal.ZERO : returnedTotal(id));
+        dto.setEffectiveTotal(effectiveTotal(invoice));
         dto.setCustomer(customer);
         dto.setItems(items);
         dto.setAddressee(parseAddressee(invoice.getBillingContactSnapshotJson()));
@@ -1959,7 +2319,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 paidTotal = paidTotal.add(p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO)
                         .add(p.getFee() != null ? p.getFee() : BigDecimal.ZERO);
             }
-            BigDecimal balance = invoice.getTotal().subtract(paidTotal);
+            BigDecimal balance = effectiveTotal(invoice).subtract(paidTotal);
 
             long overdueDays = ChronoUnit.DAYS.between(invoice.getDueDate(), targetDate);
             java.util.Map<String, String> params = new java.util.HashMap<>();

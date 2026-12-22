@@ -18,7 +18,8 @@ import java.util.List;
  * @param inspectionRuleText 検査完了期日の文（具体日。未定ならNULL）
  * @param overUnitPrice      超過単価（委託料÷精算上限、円未満切捨て。精算幅が無ければNULL）
  * @param underUnitPrice     控除単価（委託料÷精算下限、円未満切捨て。精算幅が無ければNULL）
- * @param basicContractText  基本契約の明示（出典が無い間はNULL）
+ * @param basicContractText  基本契約の明示（BP会社の基本契約名・締結日から発行時点で
+ *                           組み立てて固定する「○年○月○日付 ○○に基づく」。未登録はNULL）
  */
 public record BpOrderSnapshot(
         String orderNo,

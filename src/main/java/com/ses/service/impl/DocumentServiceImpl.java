@@ -907,6 +907,20 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     @Override
+    // 補償取消は呼出元の業務transactionのrollbackに巻き込まれてはならないため
+    // 独立transactionで確定させる（#858 項目12）。呼出元は業務transactionの
+    // rollback完了後（afterCompletion）に呼ぶこと。rollback前に呼ぶと、確定
+    // （confirm）が業務transaction内で取った文書行lockと競合する。
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void cancelRegistration(Long documentId) {
+        Document doc = getDocumentForUpdateOrThrow(documentId);
+        if (documentEligibilityService.cancel(doc.getTenantId(), doc.getId())) {
+            recordAccessLog(documentId, null, "CANCEL");
+            log.info("[文書台帳] 取消: documentId={}", documentId);
+        }
+    }
+
+    @Override
     public InputStream download(Long documentId, Integer versionNo) {
         DocumentVersion version = findVersion(documentId, versionNo);
         if (version == null) {
@@ -1247,7 +1261,9 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             // 契約書PDFはSKILL_SHEET(10MB)を代用しない（HFP-02-BUG-04）
             com.ses.common.enums.FileKind kind = isContractPdfDocumentType(documentType)
                     ? com.ses.common.enums.FileKind.CONTRACT_PDF
-                    : com.ses.common.enums.FileKind.SKILL_SHEET;
+                    : "ISSUER_IMAGE".equals(documentType)
+                            ? com.ses.common.enums.FileKind.PHOTO
+                            : com.ses.common.enums.FileKind.SKILL_SHEET;
             return scanner.scan(path, kind);
         } catch (Exception e) {
             log.warn("[文書台帳] スキャン実行中例外: exceptionClass={} detail={}",
@@ -1489,7 +1505,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
             Map.entry("CHANGE_REQUEST_ATTACHMENT", "changeRequestAttachment"),
             Map.entry("SERVICE_REQUEST_ATTACHMENT", "serviceRequestAttachment"),
             Map.entry("MANAGEMENT_REPORT", "managementReport"),
-            Map.entry("PRIVATE_NOTE", "privateNote"));
+            Map.entry("PRIVATE_NOTE", "privateNote"),
+            Map.entry("BP_ORDER", "bpOrder"),
+            Map.entry("BP_ORDER_ACK", "bpOrderAck"),
+            Map.entry("ISSUER_IMAGE", "issuerImage"));
 
     /**
      * 一覧・詳細の文書種別バッジ名を表示言語で解決する（#754）。

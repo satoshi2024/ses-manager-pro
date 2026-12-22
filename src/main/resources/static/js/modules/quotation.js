@@ -105,12 +105,16 @@ function addQuotationLineRow(line) {
         <td><input type="number" class="form-control form-control-sm" name="lineUnitPrice" required min="0"></td>
         <td><input type="number" step="0.1" min="0" class="form-control form-control-sm" name="lineSettlementMin"></td>
         <td><input type="number" step="0.1" min="0" class="form-control form-control-sm" name="lineSettlementMax"></td>
+        <td><input type="number" step="1" min="1" class="form-control form-control-sm" name="lineOverUnitPrice"></td>
+        <td><input type="number" step="1" min="1" class="form-control form-control-sm" name="lineUnderUnitPrice"></td>
         <td class="text-nowrap"><button type="button" class="btn btn-sm btn-outline-danger quotation-line-remove">${SES.escapeHtml(SES.i18n.t('quotation.btn.removeLine', '削除'))}</button></td>`;
     tr.querySelector('[name="lineWorkDescription"]').value = line.workDescription || '';
     tr.querySelector('[name="lineSkillSummary"]').value = line.skillSummary || '';
     tr.querySelector('[name="lineUnitPrice"]').value = line.unitPrice != null ? line.unitPrice : '';
     tr.querySelector('[name="lineSettlementMin"]').value = line.settlementMin != null ? line.settlementMin : '';
     tr.querySelector('[name="lineSettlementMax"]').value = line.settlementMax != null ? line.settlementMax : '';
+    tr.querySelector('[name="lineOverUnitPrice"]').value = line.overUnitPrice != null ? line.overUnitPrice : '';
+    tr.querySelector('[name="lineUnderUnitPrice"]').value = line.underUnitPrice != null ? line.underUnitPrice : '';
     tr.querySelector('.quotation-line-remove').addEventListener('click', () => {
         // 明細は1件以上必須（サーバー側でも検証する）。
         if (tbody.querySelectorAll('.quotation-line-row').length <= 1) return;
@@ -149,7 +153,11 @@ function collectQuotationLines() {
         settlementMin: tr.querySelector('[name="lineSettlementMin"]').value
             ? Number(tr.querySelector('[name="lineSettlementMin"]').value) : null,
         settlementMax: tr.querySelector('[name="lineSettlementMax"]').value
-            ? Number(tr.querySelector('[name="lineSettlementMax"]').value) : null
+            ? Number(tr.querySelector('[name="lineSettlementMax"]').value) : null,
+        overUnitPrice: tr.querySelector('[name="lineOverUnitPrice"]').value
+            ? Number(tr.querySelector('[name="lineOverUnitPrice"]').value) : null,
+        underUnitPrice: tr.querySelector('[name="lineUnderUnitPrice"]').value
+            ? Number(tr.querySelector('[name="lineUnderUnitPrice"]').value) : null
     }));
 }
 

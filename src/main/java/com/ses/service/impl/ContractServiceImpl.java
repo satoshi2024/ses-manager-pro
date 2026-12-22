@@ -209,6 +209,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 || (c.getSettlementHoursMax() != null && c.getSettlementHoursMax().compareTo(BigDecimal.ZERO) < 0)) {
             throw BusinessException.of(400, "error.contract.settlementHoursInvalid");
         }
+        validateSettlementMethod(c, old);
         if (c.getCommissionRate() != null && (c.getCommissionRate().compareTo(BigDecimal.ZERO) < 0 || c.getCommissionRate().compareTo(new BigDecimal("100")) > 0)) {
             throw BusinessException.of(400, "error.contract.commissionRateInvalid");
         }
@@ -240,6 +241,54 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             if (c.getAcceptanceExemptionReason() == null || c.getAcceptanceExemptionReason().isBlank()) {
                 throw BusinessException.of(400, "error.contract.exemptionReasonRequired");
             }
+        }
+    }
+
+    /**
+     * 精算方式の検証と正規化（#858 項目2）。
+     * 未設定は更新時は旧値、新規は上下割。未知の方式は400。
+     * 直接指定は売単価側の超過・控除単価が両方必須・正値（未送信の更新は旧値を引き継ぐ）。
+     * 原価側は両方指定か両方未設定（未設定の原価精算は上下割）。直接指定以外では
+     * 直接指定単価を保持しない（方式を戻したら古い単価が残らないようにクリアする）。
+     */
+    private void validateSettlementMethod(Contract c, Contract old) {
+        com.ses.service.billing.SettlementMethod method =
+                com.ses.service.billing.SettlementMethod.parse(c.getSettlementMethod());
+        if (method == null) {
+            throw BusinessException.of(400, "error.contract.settlementMethodInvalid");
+        }
+        if ((c.getSettlementMethod() == null || c.getSettlementMethod().isBlank()) && old != null) {
+            method = com.ses.service.billing.SettlementMethod.parseOrUpDown(old.getSettlementMethod());
+        }
+        c.setSettlementMethod(method.value());
+        // 送られた直接指定単価は方式によらず正値だけ受ける（負値・0を黙って捨てない）。
+        for (BigDecimal price : new BigDecimal[]{c.getOverUnitPrice(), c.getUnderUnitPrice(),
+                c.getCostOverUnitPrice(), c.getCostUnderUnitPrice()}) {
+            if (price != null && price.signum() <= 0) {
+                throw BusinessException.of(400, "error.contract.directUnitPriceInvalid");
+            }
+        }
+        if (method != com.ses.service.billing.SettlementMethod.DIRECT) {
+            c.setOverUnitPrice(null);
+            c.setUnderUnitPrice(null);
+            c.setCostOverUnitPrice(null);
+            c.setCostUnderUnitPrice(null);
+            return;
+        }
+        if (c.getOverUnitPrice() == null && old != null) {
+            c.setOverUnitPrice(old.getOverUnitPrice());
+        }
+        if (c.getUnderUnitPrice() == null && old != null) {
+            c.setUnderUnitPrice(old.getUnderUnitPrice());
+        }
+        if (!com.ses.service.billing.SettlementCalculator.isValidDirectUnitPrice(c.getOverUnitPrice())
+                || !com.ses.service.billing.SettlementCalculator.isValidDirectUnitPrice(c.getUnderUnitPrice())) {
+            throw BusinessException.of(400, "error.contract.directUnitPriceRequired");
+        }
+        boolean costOverSet = c.getCostOverUnitPrice() != null;
+        boolean costUnderSet = c.getCostUnderUnitPrice() != null;
+        if (costOverSet != costUnderSet) {
+            throw BusinessException.of(400, "error.contract.costDirectUnitPricePair");
         }
     }
 
@@ -483,6 +532,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (incoming.getOrderLineId() == null) incoming.setOrderLineId(old.getOrderLineId());
         if (incoming.getQuotationLineId() == null) incoming.setQuotationLineId(old.getQuotationLineId());
         if (incoming.getAcceptanceRequired() == null) incoming.setAcceptanceRequired(old.getAcceptanceRequired());
+        if (incoming.getSettlementMethod() == null) incoming.setSettlementMethod(old.getSettlementMethod());
         incoming.setStatus(old.getStatus());
     }
 
@@ -502,6 +552,19 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         }
         if (!present.contains("settlementUnitMinutes")) {
             incoming.setSettlementUnitMinutes(old.getSettlementUnitMinutes());
+        }
+        // #858: 直接指定単価は未出現キーなら旧値を保つ（明示 null のクリアは方式検証側で判定）。
+        if (!present.contains("overUnitPrice")) {
+            incoming.setOverUnitPrice(old.getOverUnitPrice());
+        }
+        if (!present.contains("underUnitPrice")) {
+            incoming.setUnderUnitPrice(old.getUnderUnitPrice());
+        }
+        if (!present.contains("costOverUnitPrice")) {
+            incoming.setCostOverUnitPrice(old.getCostOverUnitPrice());
+        }
+        if (!present.contains("costUnderUnitPrice")) {
+            incoming.setCostUnderUnitPrice(old.getCostUnderUnitPrice());
         }
         if (!present.contains("fractionRule")) {
             incoming.setFractionRule(old.getFractionRule());
@@ -940,7 +1003,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 null,
                 null,
                 quotation.getWorkPeriodFrom(), quotation.getWorkPeriodTo(),
-                null, quotation.getSettlementUnitMinutes());
+                null, quotation.getSettlementUnitMinutes(),
+                quotation.getSettlementMethod(), null, null);
         return buildAndSaveDraft(src);
     }
 
@@ -1020,7 +1084,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                     null,
                     null,
                     quotation.getWorkPeriodFrom(), quotation.getWorkPeriodTo(),
-                    line.getId(), quotation.getSettlementUnitMinutes());
+                    line.getId(), quotation.getSettlementUnitMinutes(),
+                    quotation.getSettlementMethod(), line.getOverUnitPrice(), line.getUnderUnitPrice());
             Contract draft = buildAndSaveDraft(src);
             if (first == null) {
                 first = draft;
@@ -1084,7 +1149,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 order.getStartDate(),
                 order.getEndDate(),
                 // #865: 精算単位も注文から引き継ぐ（見積経路と揃える。13引数版はnull固定だった）
-                null, order.getSettlementUnitMinutes());
+                null, order.getSettlementUnitMinutes(),
+                order.getSettlementMethod(), line.getOverUnitPrice(), line.getUnderUnitPrice());
         return buildAndSaveDraft(src);
     }
 
@@ -1146,6 +1212,22 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 && (order.getSettlementUnitMinutes() == null
                         || contract.getSettlementUnitMinutes() == null
                         || Objects.equals(contract.getSettlementUnitMinutes(), order.getSettlementUnitMinutes()))
+                // #858: 精算方式・直接指定単価も注文条件と一致する場合だけ書き換えずに結び付ける。
+                && (order.getSettlementMethod() == null
+                        || Objects.equals(com.ses.service.billing.SettlementMethod
+                                .parseOrUpDown(contract.getSettlementMethod()).value(),
+                                com.ses.service.billing.SettlementMethod
+                                        .parseOrUpDown(order.getSettlementMethod()).value()))
+                && (line.getOverUnitPrice() == null
+                        || com.ses.service.billing.SettlementMethod.DIRECT
+                                != com.ses.service.billing.SettlementMethod
+                                        .parseOrUpDown(order.getSettlementMethod())
+                        || sameAmount(contract.getOverUnitPrice(), line.getOverUnitPrice()))
+                && (line.getUnderUnitPrice() == null
+                        || com.ses.service.billing.SettlementMethod.DIRECT
+                                != com.ses.service.billing.SettlementMethod
+                                        .parseOrUpDown(order.getSettlementMethod())
+                        || sameAmount(contract.getUnderUnitPrice(), line.getUnderUnitPrice()))
                 && (order.getStartDate() == null || Objects.equals(contract.getStartDate(), order.getStartDate()))
                 && (order.getEndDate() == null || Objects.equals(contract.getEndDate(), order.getEndDate()));
     }
@@ -1177,6 +1259,12 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             // #865: 精算単位も注文を正として同期する（見積由来の値のまま丸めがずれないように）
             if (order.getSettlementUnitMinutes() != null) {
                 candidate.setSettlementUnitMinutes(order.getSettlementUnitMinutes());
+            }
+            // #858: 精算方式・直接指定単価も注文を正として同期する。
+            if (order.getSettlementMethod() != null) {
+                candidate.setSettlementMethod(order.getSettlementMethod());
+                candidate.setOverUnitPrice(line.getOverUnitPrice());
+                candidate.setUnderUnitPrice(line.getUnderUnitPrice());
             }
             if (order.getStartDate() != null) {
                 candidate.setStartDate(order.getStartDate());
@@ -1247,6 +1335,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         contract.setSettlementHoursMax(src.settlementMax());
         // 精算単位（#828）も見積から引き継ぐ（#825 の残留対応）。
         contract.setSettlementUnitMinutes(src.settlementUnitMinutes());
+        // 精算方式と直接指定単価（#858）も生成元から引き継ぐ。直接指定以外は検証側で単価を落とす。
+        contract.setSettlementMethod(src.settlementMethod());
+        contract.setOverUnitPrice(src.overUnitPrice());
+        contract.setUnderUnitPrice(src.underUnitPrice());
         // 生成元に期間があれば引き継ぎ、無ければ従来どおり翌月1日開始・終了日未設定
         contract.setStartDate(src.startDate() != null
                 ? src.startDate()
@@ -1464,18 +1556,24 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 // 精算単位の丸め（#828）も実績保存時と同じく適用する。
                 java.math.BigDecimal settlementHours = com.ses.service.billing.SettlementCalculator
                         .roundToUnit(wr.getActualHours(), contract.getSettlementUnitMinutes());
+                com.ses.service.billing.SettlementMethod method =
+                        com.ses.service.billing.SettlementMethod.parseOrUpDown(contract.getSettlementMethod());
                 com.ses.service.billing.SettlementCalculator.Breakdown breakdown =
                         com.ses.service.billing.SettlementCalculator.breakdown(
                                 rp.getSellingPrice(),
                                 contract.getSettlementHoursMin(),
                                 contract.getSettlementHoursMax(),
-                                settlementHours);
+                                settlementHours, method,
+                                contract.getOverUnitPrice(), contract.getUnderUnitPrice());
                 BigDecimal bAmt = breakdown.amount();
                 BigDecimal pAmt = rp.getCostPrice() != null ? com.ses.service.billing.SettlementCalculator.calc(
                         rp.getCostPrice(),
                         contract.getSettlementHoursMin(),
                         contract.getSettlementHoursMax(),
-                        settlementHours) : null;
+                        settlementHours,
+                        com.ses.service.billing.SettlementCalculator.costMethod(method,
+                                contract.getCostOverUnitPrice(), contract.getCostUnderUnitPrice()),
+                        contract.getCostOverUnitPrice(), contract.getCostUnderUnitPrice()) : null;
                 int updated = workRecordMapper.updateBillingAndPayment(
                         wr.getId(), wr.getActualHours(), bAmt, rp.getSellingPrice(), pAmt,
                         breakdown.overHours(), breakdown.underHours(),
@@ -1577,7 +1675,10 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             java.time.LocalDate startDate,
             java.time.LocalDate endDate,
             Long quotationLineId,
-            Integer settlementUnitMinutes) {
+            Integer settlementUnitMinutes,
+            String settlementMethod,
+            BigDecimal overUnitPrice,
+            BigDecimal underUnitPrice) {
 
         /** 見積明細結び付きが無い生成元（提案・注文・明細なし見積）用。 */
         DraftSource(Long engineerId, Long projectId, Long customerId, BigDecimal sellingPrice,
@@ -1586,7 +1687,7 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                     java.time.LocalDate startDate, java.time.LocalDate endDate) {
             this(engineerId, projectId, customerId, sellingPrice, settlementMin, settlementMax,
                     remarks, proposalId, quotationId, orderLineId, positionId, startDate, endDate,
-                    null, null);
+                    null, null, null, null, null);
         }
     }
 }

@@ -140,7 +140,10 @@
                             <label for="soSettlementMethod" class="form-label" th:text="#{salesOrder.modal.settlementMethod}">精算方式</label>
                             <select id="soSettlementMethod" class="form-select" name="settlementMethod">
                                 <option value="上下割" th:text="#{salesOrder.settlementMethod.upDown}">上下割</option>
+                                <option value="中間割" th:text="#{salesOrder.settlementMethod.midpoint}">中間割</option>
+                                <option value="直接指定" th:text="#{salesOrder.settlementMethod.direct}">直接指定</option>
                             </select>
+                            <div class="form-text" th:text="#{salesOrder.modal.settlementMethod.note}">直接指定の場合は各明細に超過単価と控除単価を入力してください</div>
                         </div>
                         <div class="col-12 mt-2">
                             <div class="d-flex justify-content-between align-items-center mb-1">
@@ -156,6 +159,8 @@
                                             <th th:text="#{salesOrder.modal.line.unitPrice}">単価(円/月)</th>
                                             <th th:text="#{salesOrder.modal.line.settlementMin}">精算下限</th>
                                             <th th:text="#{salesOrder.modal.line.settlementMax}">精算上限</th>
+                                            <th th:text="#{salesOrder.modal.line.overUnitPrice}">超過単価</th>
+                                            <th th:text="#{salesOrder.modal.line.underUnitPrice}">控除単価</th>
                                             <th th:text="#{salesOrder.modal.line.workDescription}">作業内容</th>
                                             <th th:text="#{salesOrder.modal.line.periodFrom}">期間開始</th>
                                             <th th:text="#{salesOrder.modal.line.periodTo}">期間終了</th>

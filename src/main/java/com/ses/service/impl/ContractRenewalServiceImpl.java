@@ -143,6 +143,12 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
         draft.setSettlementHoursMin(original.getSettlementHoursMin());
         draft.setSettlementHoursMax(original.getSettlementHoursMax());
         draft.setSettlementUnitMinutes(original.getSettlementUnitMinutes());
+        // 精算方式・直接指定単価（#858）も更新ドラフトへ引き継ぐ。
+        draft.setSettlementMethod(original.getSettlementMethod());
+        draft.setOverUnitPrice(original.getOverUnitPrice());
+        draft.setUnderUnitPrice(original.getUnderUnitPrice());
+        draft.setCostOverUnitPrice(original.getCostOverUnitPrice());
+        draft.setCostUnderUnitPrice(original.getCostUnderUnitPrice());
         draft.setFractionRule(original.getFractionRule());
         draft.setAutoRenew(original.getAutoRenew());
         // #723: 必須明示事項のうち継続する内容（役務内容・提供場所・支払方法）は引き継ぐ。

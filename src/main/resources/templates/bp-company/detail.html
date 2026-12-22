@@ -38,6 +38,9 @@
         <li class="nav-item">
             <button class="nav-link text-light" id="compliance-tab" data-bs-toggle="tab" data-bs-target="#compliance" type="button" th:text="#{bpCompany.tab.compliance}">コンプライアンス法適用</button>
         </li>
+        <li class="nav-item">
+            <button class="nav-link text-light" id="negotiation-tab" data-bs-toggle="tab" data-bs-target="#negotiation" type="button" onclick="loadPriceNegotiations()" th:text="#{bpCompany.tab.priceNegotiation}">価格協議記録</button>
+        </li>
     </ul>
 
     <!-- Tab Contents -->
@@ -74,6 +77,14 @@
                         <div class="col-md-6">
                             <label class="text-muted small" th:text="#{bpCompany.field.address}">住所</label>
                             <p class="fw-bold text-white mb-0" id="detailAddress">-</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="text-muted small" th:text="#{bpCompany.field.basicContractName}">基本契約の名称</label>
+                            <p class="fw-bold text-white mb-0" id="detailBasicContractName">-</p>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="text-muted small" th:text="#{bpCompany.field.basicContractDate}">基本契約締結日</label>
+                            <p class="fw-bold text-white mb-0" id="detailBasicContractDate">-</p>
                         </div>
                     </div>
                 </div>
@@ -159,6 +170,120 @@
                 </div>
             </div>
         </div>
+        <!-- 価格協議記録（#858 項目14。取適法観点で日時・相手・内容・結果を残す） -->
+        <div class="tab-pane fade" id="negotiation">
+            <div class="card bg-dark border-secondary">
+                <div class="card-header bg-dark border-secondary d-flex justify-content-between align-items-center">
+                    <h6 class="mb-0 text-white"><i class="bi bi-chat-left-text me-2"></i><span th:text="#{bpCompany.negotiation.title}">価格協議記録（取適法）</span></h6>
+                    <button class="btn btn-primary btn-sm" onclick="openAddNegotiationModal()"><i class="bi bi-plus-lg me-1"></i><span th:text="#{bpCompany.negotiation.btn.add}">協議を記録</span></button>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-dark mb-0 align-middle">
+                            <thead>
+                            <tr class="text-muted small border-secondary">
+                                <th th:text="#{bpCompany.negotiation.col.negotiatedAt}">協議日時</th>
+                                <th th:text="#{bpCompany.negotiation.col.counterpart}">相手担当者</th>
+                                <th th:text="#{bpCompany.negotiation.col.currentAmount}">協議前単価</th>
+                                <th th:text="#{bpCompany.negotiation.col.requestedAmount}">希望単価</th>
+                                <th th:text="#{bpCompany.negotiation.col.agreedAmount}">合意単価</th>
+                                <th th:text="#{bpCompany.negotiation.col.status}">状態</th>
+                                <th th:text="#{bpCompany.negotiation.col.summary}">協議内容</th>
+                                <th th:text="#{bpCompany.negotiation.col.result}">結果</th>
+                                <th th:text="#{bpCompany.negotiation.col.recordedBy}">記録者</th>
+                                <th></th>
+                            </tr>
+                            </thead>
+                            <tbody id="negotiationTableBody">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: 価格協議の記録（#858） -->
+    <div class="modal fade" id="negotiationModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content bg-dark text-light border-secondary">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title" th:text="#{bpCompany.negotiation.addTitle}">価格協議を記録</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="negotiationForm">
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.negotiatedAt}">協議日時</label>
+                                <input type="datetime-local" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiatedAt">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small"><span th:text="#{bpCompany.negotiation.field.counterpartName}">相手担当者名</span> <span class="text-danger">*</span></label>
+                                <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationCounterpartName" maxlength="200" required>
+                            </div>
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.currentAmount}">協議前単価(円)</label>
+                                <input type="number" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationCurrentAmount" min="1" step="1">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small"><span th:text="#{bpCompany.negotiation.field.requestedAmount}">希望単価(円)</span> <span class="text-danger">*</span></label>
+                                <input type="number" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationRequestedAmount" min="1" step="1" required>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small"><span th:text="#{bpCompany.negotiation.field.summary}">協議内容</span> <span class="text-danger">*</span></label>
+                            <textarea class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationSummary" rows="4" maxlength="2000" required></textarea>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="savePriceNegotiation()" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: 価格協議の回答・結果（#858） -->
+    <div class="modal fade" id="negotiationRespondModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content bg-dark text-light border-secondary">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title" th:text="#{bpCompany.negotiation.respondTitle}">回答・結果を記録</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="negotiationRespondForm">
+                        <input type="hidden" id="negotiationRespondId">
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.status}">回答状態</label>
+                                <select class="form-select form-select-sm form-bg-dark text-light border-secondary" id="negotiationRespondStatus">
+                                    <option value="RESPONDED" th:text="#{bpCompany.negotiation.status.RESPONDED}">回答あり</option>
+                                    <option value="AGREED" th:text="#{bpCompany.negotiation.status.AGREED}">合意</option>
+                                    <option value="REJECTED" th:text="#{bpCompany.negotiation.status.REJECTED}">不合意</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.negotiation.field.agreedAmount}">合意単価(円)</label>
+                                <input type="number" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationAgreedAmount" min="1" step="1">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small" th:text="#{bpCompany.negotiation.field.resultSummary}">結果の内容</label>
+                            <textarea class="form-control form-control-sm form-bg-dark text-light border-secondary" id="negotiationResultSummary" rows="4" maxlength="2000"></textarea>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="saveNegotiationResponse()" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Modal: 基本情報編集（#315。一覧の新規・編集モーダルと同項目） -->
@@ -210,6 +335,17 @@
                             <div class="col-md-6">
                                 <label class="form-label small" th:text="#{bpCompany.field.address}">住所</label>
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formAddress">
+                            </div>
+                        </div>
+                        <!-- 基本契約（#858 項目7。BP注文書の基本契約行に印字する） -->
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.field.basicContractName}">基本契約の名称</label>
+                                <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formBasicContractName" maxlength="200">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.field.basicContractDate}">基本契約締結日</label>
+                                <input type="date" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formBasicContractDate">
                             </div>
                         </div>
                     </form>

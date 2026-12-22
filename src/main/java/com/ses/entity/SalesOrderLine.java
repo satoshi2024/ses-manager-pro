@@ -61,9 +61,9 @@ public class SalesOrderLine extends BaseEntity {
     /** 行の期間終了日（NULLは注文期間を使う） */
     private LocalDate periodTo;
 
-    /** 超過単価（円/h。保存時に上下割で自動算出・円未満切捨て） */
+    /** 超過単価（円/h。保存時に精算方式で算出・円未満切捨て。直接指定は手入力値。#858） */
     private BigDecimal overUnitPrice;
 
-    /** 控除単価（円/h。保存時に上下割で自動算出・円未満切捨て） */
+    /** 控除単価（円/h。保存時に精算方式で算出・円未満切捨て。直接指定は手入力値。#858） */
     private BigDecimal underUnitPrice;
 }

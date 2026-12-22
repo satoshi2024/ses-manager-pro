@@ -140,7 +140,10 @@
                             <label class="form-label" th:text="#{quotation.modal.settlementMethod}">精算方式</label>
                             <select class="form-select" name="settlementMethod">
                                 <option value="上下割" th:text="#{quotation.settlementMethod.上下割}">上下割</option>
+                                <option value="中間割" th:text="#{quotation.settlementMethod.中間割}">中間割</option>
+                                <option value="直接指定" th:text="#{quotation.settlementMethod.直接指定}">直接指定</option>
                             </select>
+                            <div class="form-text" th:text="#{quotation.modal.settlementMethod.note}">直接指定の場合は各明細に超過単価と控除単価を入力してください</div>
                         </div>
                         <div class="col-md-6 d-flex align-items-end gap-4 pb-2">
                             <div class="form-check">
@@ -170,6 +173,8 @@
                                             <th class="text-nowrap" th:text="#{quotation.modal.unitPrice}">単価(円/月)</th>
                                             <th class="text-nowrap" th:text="#{quotation.modal.settlementMin}">精算下限(h)</th>
                                             <th class="text-nowrap" th:text="#{quotation.modal.settlementMax}">精算上限(h)</th>
+                                            <th class="text-nowrap" th:text="#{quotation.modal.line.overUnitPrice}">超過単価(円/h)</th>
+                                            <th class="text-nowrap" th:text="#{quotation.modal.line.underUnitPrice}">控除単価(円/h)</th>
                                             <th></th>
                                         </tr>
                                     </thead>
