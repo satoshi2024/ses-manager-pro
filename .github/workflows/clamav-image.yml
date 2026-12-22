@@ -28,7 +28,7 @@ on:
 
 # 配備の証拠にする手動の実行を、後から来た push で止めない（止めるのは同じ PR の古い実行だけ）
 concurrency:
-  group: clamav-image-${{ github.event_name }}-${{ github.ref }}
+  group: clamav-image-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

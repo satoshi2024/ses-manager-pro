@@ -8,7 +8,7 @@ on:
 
 # 同じ PR へ新しい push が来たら古い CI 実行をキャンセルして runner 枠の詰まりを防ぐ（main は履歴を残すため止めない）
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
