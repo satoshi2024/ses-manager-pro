@@ -220,13 +220,13 @@ window.SES_staffing = (function () {
             method: 'GET',
             success: function (res) {
                 if (res.code !== 200) {
-                    $('#position-board-body').html('<div class="text-danger py-3">' + (res.message || 'エラー') + '</div>');
+                    $('#position-board-body').html('<div class="text-danger py-3">' + (res.message || SES.i18n.t('common.error')) + '</div>');
                     return;
                 }
                 renderBoard(res.data || { columns: [], benchAllocations: [] });
             },
             error: function (xhr) {
-                $('#position-board-body').html('<div class="text-danger py-3">' + (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error) || 'エラー') + '</div>');
+                $('#position-board-body').html('<div class="text-danger py-3">' + (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error) || SES.i18n.t('common.error')) + '</div>');
             }
         });
     }
@@ -543,13 +543,13 @@ window.SES_staffing = (function () {
             method: 'GET',
             success: function (res) {
                 if (res.code !== 200) {
-                    $('#staffing-timeline-body').html('<div class="text-danger py-2">' + (res.message || 'エラー') + '</div>');
+                    $('#staffing-timeline-body').html('<div class="text-danger py-2">' + (res.message || SES.i18n.t('common.error')) + '</div>');
                     return;
                 }
                 renderTimeline(res.data || []);
             },
             error: function (xhr) {
-                $('#staffing-timeline-body').html('<div class="text-danger py-2">' + (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error) || 'エラー') + '</div>');
+                $('#staffing-timeline-body').html('<div class="text-danger py-2">' + (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error) || SES.i18n.t('common.error')) + '</div>');
             }
         });
     }

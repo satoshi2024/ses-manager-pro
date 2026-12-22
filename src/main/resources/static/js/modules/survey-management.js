@@ -122,15 +122,17 @@ function loadAggregate(campaignId) {
 
 function questionRow(q) {
     q = q || {};
+    // スマホ幅ではキー・質問文を1行ずつに折り返す（#938）。幅の確保は
+    // common.css の .survey-question-fields が担い、送信値（key/text/type/confidential）は不変。
     return `<div class="question-row border-bottom py-2">
-        <div class="d-flex gap-2 mb-1">
-            <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-key" value="${SES.escapeHtml(q.key || '')}" placeholder="key">
-            <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-text" value="${SES.escapeHtml(q.text || '')}" placeholder="${SES.escapeHtml(SES.i18n.t('survey.questionText', '質問文'))}">
-            <select class="form-select form-select-sm bg-dark border-secondary text-light q-type" style="width:180px">
+        <div class="survey-question-fields mb-1">
+            <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-key" value="${SES.escapeHtml(q.key || '')}" placeholder="${SES.escapeHtml(SES.i18n.t('survey.questionKey', '質問キー'))}" aria-label="${SES.escapeHtml(SES.i18n.t('survey.questionKey', '質問キー'))}">
+            <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-text" value="${SES.escapeHtml(q.text || '')}" placeholder="${SES.escapeHtml(SES.i18n.t('survey.questionText', '質問文'))}" aria-label="${SES.escapeHtml(SES.i18n.t('survey.questionText', '質問文'))}">
+            <select class="form-select form-select-sm bg-dark border-secondary text-light q-type" aria-label="${SES.escapeHtml(SES.i18n.t('survey.questionType', '種類'))}">
                 ${['SCALE1_5','COMMENT','SCALE1_5_COMMENT'].map(t => `<option value="${t}" ${q.type === t ? 'selected' : ''}>${SES.escapeHtml(surveyQuestionTypeLabel(t))}</option>`).join('')}
             </select>
-            <label class="form-check-label ms-2"><input type="checkbox" class="form-check-input q-conf" ${q.confidential ? 'checked' : ''}> ${SES.escapeHtml(SES.i18n.t('survey.hrOnly', 'HR限定'))}</label>
-            <button type="button" class="btn btn-sm btn-outline-danger q-remove">-</button>
+            <label class="form-check-label q-conf-label"><input type="checkbox" class="form-check-input q-conf" ${q.confidential ? 'checked' : ''}> ${SES.escapeHtml(SES.i18n.t('survey.hrOnly', 'HR限定'))}</label>
+            <button type="button" class="btn btn-sm btn-outline-danger q-remove" aria-label="${SES.escapeHtml(SES.i18n.t('common.delete', '削除'))}">-</button>
         </div></div>`;
 }
 

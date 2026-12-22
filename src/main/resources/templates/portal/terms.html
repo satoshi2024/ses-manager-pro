@@ -10,7 +10,7 @@
 <body class="portal-body">
 <main class="portal-card-container" role="main">
     <h1 class="portal-brand" th:text="#{app.title}">SES管理プロ</h1>
-    <section class="portal-card portal-terms" aria-label="利用規約">
+    <section class="portal-card portal-terms" th:aria-label="#{portal.terms.title}" aria-label="利用規約">
         <h2 th:text="#{portal.terms.title}">利用規約</h2>
         <p class="portal-version" th:text="#{portal.terms.versionLabel(${termsVersion})}">Version 1</p>
         <div class="portal-terms-body">

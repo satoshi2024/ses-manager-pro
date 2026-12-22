@@ -234,9 +234,9 @@ function renderCharts(chartsData) {
                             if (chartsData.revenue.forecast && context.dataset.type === 'line') {
                                 const base = chartsData.revenue.sales[context.dataIndex] || 0;
                                 const pipeline = (context.parsed.y || 0) - base;
-                                return label + ' (確定 ¥' + base.toLocaleString()
-                                    + ' + パイプライン ¥' + pipeline.toLocaleString()
-                                    + '／' + (chartsData.revenue.forecastPipelineCount || 0) + '件加重)';
+                                return label + ' ' + SES.i18n.t('dashboard.chart.forecastBreakdown',
+                                    [base.toLocaleString(), pipeline.toLocaleString(),
+                                     chartsData.revenue.forecastPipelineCount || 0]);
                             }
                             const isActual = chartsData.revenue.isActual && chartsData.revenue.isActual[context.dataIndex];
                             label += isActual ? ' (' + SES.i18n.t('dashboard.chart.actual') + ')' : ' (' + SES.i18n.t('dashboard.chart.estimate') + ')';

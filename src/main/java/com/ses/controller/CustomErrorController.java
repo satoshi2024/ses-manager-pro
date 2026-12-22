@@ -3,6 +3,7 @@ package com.ses.controller;
 import com.ses.backup.quiesce.BackupQuiesceRejections;
 import com.ses.backup.quiesce.BackupWriteGate;
 import com.ses.common.result.ApiResult;
+import com.ses.config.GlobalControllerAdvice;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.ObjectProvider;
@@ -11,6 +12,9 @@ import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.ResponseEntity;
 import org.springframework.boot.webmvc.error.ErrorController;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,22 +25,40 @@ import org.springframework.web.bind.annotation.RequestMapping;
  *
  * - API / AJAX リクエスト（/api/** もしくは X-Requested-With ヘッダー付き）には
  *   ApiResult(JSON) を返し、フロント側の既存ハンドリングと整合させる。
- * - ブラウザによる画面遷移には、深色テーマの統一エラーページを描画する。
+ * - ブラウザによる画面遷移には、統一エラーページを描画する（#935）。
+ *   ログイン中の社内利用者には普段のレイアウト（ヘッダー・左ナビ付きの
+ *   {@code templates/error-layout.html}）で出し、未ログイン・ポータル・
+ *   制限セッション・レイアウト情報が取れないときだけ、サイドバー・DB・
+ *   認証が壊れていても出せる単独カード（{@code templates/error.html}）にする。
+ *   CsrfFilter より前のフィルタ段（機能スイッチOFFの404等）で止まった要求は
+ *   {@code _csrf} 属性が無く、ヘッダーのログアウト欄が描画できないため、
+ *   その場合も単独カードへ落としてエラー画面自体は必ず出し切る。
  *   これにより顧客に生のスタックトレースやWhitelabelページを見せない。
  */
 @Controller
 public class CustomErrorController implements ErrorController {
 
+    /** 社内画面のレイアウトを出してよいロール（ポータル等の外部主体へ左ナビを漏らさない）。 */
+    private static final java.util.Set<String> INTERNAL_ROLES =
+            java.util.Set.of("ROLE_管理者", "ROLE_営業", "ROLE_HR", "ROLE_マネージャー", "ROLE_要員");
+
     private final ObjectProvider<MessageSource> messageSource;
+    private final ObjectProvider<GlobalControllerAdvice> globalControllerAdvice;
 
     /** 単体試験用（静止中の文言は日本語の固定文言になる）。 */
     public CustomErrorController() {
-        this(null);
+        this(null, null);
+    }
+
+    public CustomErrorController(ObjectProvider<MessageSource> messageSource) {
+        this(messageSource, null);
     }
 
     @Autowired
-    public CustomErrorController(ObjectProvider<MessageSource> messageSource) {
+    public CustomErrorController(ObjectProvider<MessageSource> messageSource,
+                                 ObjectProvider<GlobalControllerAdvice> globalControllerAdvice) {
         this.messageSource = messageSource;
+        this.globalControllerAdvice = globalControllerAdvice;
     }
 
     @RequestMapping("/error")
@@ -69,7 +91,96 @@ public class CustomErrorController implements ErrorController {
         model.addAttribute("errorLabel", localized(source, "errorPage.label", "エラー", locale));
         model.addAttribute("htmlLang", locale == null ? "ja" : locale.toLanguageTag());
         model.addAttribute("icon", quiesced ? BackupQuiesceRejections.PAGE_ICON : iconFor(status));
-        return "error";
+        // #935: 単独カードでも導線を出し分ける（ポータルはポータル内へ、制限
+        // セッションは範囲外になり得るダッシュボード導線を出さない）
+        boolean portalError = requestUri != null
+                && (requestUri.equals("/portal") || requestUri.startsWith("/portal/"));
+        model.addAttribute("portalError", portalError);
+        model.addAttribute("restrictedSessionError", isRestrictedSession(request));
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        model.addAttribute("errorAuthenticated", authentication != null
+                && authentication.isAuthenticated()
+                && !(authentication instanceof AnonymousAuthenticationToken));
+        return populateLayoutIfPossible(request, requestUri, portalError, model) ? "error-layout" : "error";
+    }
+
+    /**
+     * ログイン中の社内利用者に普段のレイアウトで出すための情報を model へ入れる（#935）。
+     * GlobalControllerAdvice は page パッケージ限定のため、エラー画面ではここで同じ値を供給する。
+     * 認証が無い・社内ロールでない・ポータル・制限セッション（break-glass／bootstrap）の
+     * とき、CsrfFilter より前のフィルタ段で止まって {@code _csrf} 属性が無いときや、
+     * メニュー等が取れない（空・例外）ときは単独カードへ落とす。権限の無い
+     * メニューは allowedMenus の判定（通常画面と同じ）で隠れるため、403 の画面名や
+     * 権限の詳細をここで新たに漏らすことはない。
+     *
+     * @return レイアウトで描画してよいとき true
+     */
+    private boolean populateLayoutIfPossible(HttpServletRequest request, String requestUri,
+                                             boolean portalError, Model model) {
+        if (portalError || isRestrictedSession(request)) {
+            return false;
+        }
+        // CsrfFilter より前のフィルタ段（機能スイッチOFFの404・403等）で止まった
+        // 要求は _csrf 属性が無く、レイアウトのヘッダー（ログアウト欄）が描画途中で
+        // 落ちて応答が途中で切れる。レイアウト描画の前提が揃わないときは単独カードへ
+        // 落とし、エラー画面自体は必ず出し切る（安全網）。
+        if (request.getAttribute("_csrf") == null) {
+            return false;
+        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken
+                || authentication.getAuthorities().stream()
+                        .noneMatch(authority -> INTERNAL_ROLES.contains(authority.getAuthority()))) {
+            return false;
+        }
+        GlobalControllerAdvice advice =
+                globalControllerAdvice == null ? null : globalControllerAdvice.getIfAvailable();
+        if (advice == null) {
+            return false;
+        }
+        try {
+            // 先に全部取ってから model へ入れる（途中で失敗したら単独カードのままにする）
+            java.util.List<String> allowedMenus = advice.allowedMenus(authentication);
+            if (allowedMenus == null || allowedMenus.isEmpty()) {
+                return false;
+            }
+            java.util.Set<String> disabledFeatures = advice.disabledFeatures();
+            boolean privacyHoldMenuAllowed = advice.privacyHoldMenuAllowed(authentication);
+            Object administratorReadiness = advice.administratorReadiness(authentication);
+            boolean securitySettingsAvailable = advice.securitySettingsAvailable(authentication, request);
+            String currentRoleName = advice.currentRoleName(authentication);
+            String originalUri = requestUri == null || requestUri.isBlank() ? "/" : requestUri;
+            model.addAttribute("allowedMenus", allowedMenus);
+            model.addAttribute("disabledFeatures", disabledFeatures);
+            model.addAttribute("privacyHoldMenuAllowed", privacyHoldMenuAllowed);
+            model.addAttribute("administratorReadiness", administratorReadiness);
+            model.addAttribute("securitySettingsAvailable", securitySettingsAvailable);
+            model.addAttribute("currentRoleName", currentRoleName);
+            model.addAttribute("currentUri", originalUri);
+            model.addAttribute("currentNavKey", advice.currentNavKeyForUri(originalUri));
+            // 言語切替は /error ではなく元の画面へ戻す（403・404 は切替先で再び出る）。
+            // 元のクエリは lang 以外を保持する（通常画面の langSwitchBase と同じ組み立て）。
+            // エラーディスパッチでは getQueryString() が元の値を返さないことがあるため、
+            // まず ERROR_QUERY_STRING 属性を見る。
+            String originalQuery = attr(request, RequestDispatcher.ERROR_QUERY_STRING);
+            if (originalQuery == null) {
+                originalQuery = request.getQueryString();
+            }
+            model.addAttribute("langSwitchBase",
+                    GlobalControllerAdvice.langSwitchBaseFor(originalUri, originalQuery));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** break-glass・本番初回 bootstrap の制限セッションか（通常の左ナビを出さない）。 */
+    private boolean isRestrictedSession(HttpServletRequest request) {
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        return session != null
+                && (session.getAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE) != null
+                        || session.getAttribute(com.ses.config.ProductionBootstrapMode.SESSION_ATTRIBUTE) != null);
     }
 
     private int resolveStatus(HttpServletRequest request) {

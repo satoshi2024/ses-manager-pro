@@ -23,7 +23,12 @@ function makeSandbox() {
     Toast: { success() {}, error() {} },
     SES: {
       escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
-      i18n: { t: (k, ...args) => (typeof args[args.length - 1] === 'string' ? args[args.length - 1] : k) },
+      i18n: { t: (k, ...args) => {
+        if (k === 'leave.balance.pending') {
+          return '申請中' + args[0][0] + '・利用可能' + args[0][1];
+        }
+        return typeof args[args.length - 1] === 'string' ? args[args.length - 1] : k;
+      } },
       api: { get: () => Promise.resolve({ records: [], pages: 1, total: 0 }), post: () => Promise.resolve({}) },
       util: { formatCurrency: v => '¥' + Number(v).toLocaleString('ja-JP') }
     }

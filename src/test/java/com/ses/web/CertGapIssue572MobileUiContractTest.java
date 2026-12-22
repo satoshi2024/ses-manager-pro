@@ -29,7 +29,14 @@ class CertGapIssue572MobileUiContractTest {
         assertThat(html).doesNotContain("word-break: break-word")
                 .contains(".cert-gap-table .cert-gap-summary { min-width: 160px; white-space: normal;");
         // ヘッダー2列（ライフサイクル・学習計画）と本文セル2列に optional-column が付くこと（列数一致）
-        assertThat(html.split("class=\"optional-column\"", -1)).hasSize(3);
-        assertThat(js.split("class=\"optional-column\"", -1)).hasSize(3);
+        // #941 で学習計画列に右寄せクラスが追加され、class="optional-column" ちょうどの
+        // 出現は各1件（split 件数3→2）になったが、列自体は2列のままであることを
+        // 前方一致の件数でも固定する
+        assertThat(html.split("class=\"optional-column\"", -1)).hasSize(2);
+        assertThat(js.split("class=\"optional-column\"", -1)).hasSize(2);
+        assertThat(html.split("class=\"optional-column", -1)).hasSize(3);
+        assertThat(js.split("class=\"optional-column", -1)).hasSize(3);
+        assertThat(html).contains("class=\"optional-column text-end tabular-nums\"");
+        assertThat(js).contains("class=\"optional-column text-end tabular-nums\"");
     }
 }

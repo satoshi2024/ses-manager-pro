@@ -12,7 +12,7 @@
             <a href="/customer/list" class="text-decoration-none text-muted me-2 hover-text-info"><i class="bi bi-arrow-left"></i></a>
             <i class="bi bi-building me-2 text-info"></i><span id="header-company-name" th:text="#{customer.detail}">顧客詳細</span>
         </h2>
-        <button class="btn btn-info text-white shadow-sm" data-bs-toggle="modal" data-bs-target="#activityModal">
+        <button class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#activityModal">
             <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{customer.activity.add}">活動記録を追加</th:block>
         </button>
     </div>
@@ -102,7 +102,7 @@
     </div>
 
     <div class="modal fade" id="contactModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered"><div class="modal-content bg-card text-light border-dark">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content bg-card text-light border-dark">
             <div class="modal-header border-dark"><h5 class="modal-title" th:text="#{customer.contacts.form.title}">担当者</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
             <div class="modal-body"><form id="contact-form"><input type="hidden" id="contact-id"><input type="hidden" id="contact-version">
                 <div class="row g-3"><div class="col-md-6"><label class="form-label" th:text="#{customer.contacts.name}">氏名</label><input id="contact-name" maxlength="100" class="form-control bg-dark text-light border-secondary" required></div><div class="col-md-6"><label class="form-label" th:text="#{customer.contacts.nameKana}">氏名カナ</label><input id="contact-name-kana" maxlength="100" class="form-control bg-dark text-light border-secondary"></div><div class="col-md-6"><label class="form-label" th:text="#{customer.contacts.department}">部署</label><input id="contact-department" maxlength="100" class="form-control bg-dark text-light border-secondary"></div><div class="col-md-6"><label class="form-label" th:text="#{customer.contacts.position}">役職</label><input id="contact-position" maxlength="100" class="form-control bg-dark text-light border-secondary"></div><div class="col-md-8"><label class="form-label" th:text="#{customer.contacts.roles}">役割</label><div id="contact-roles" class="d-flex flex-wrap gap-3 pt-2"><label class="form-check"><input class="form-check-input" type="checkbox" value="決裁者"><span class="form-check-label" th:text="#{customer.contacts.role.decisionMaker}">決裁者</span></label><label class="form-check"><input class="form-check-input" type="checkbox" value="現場"><span class="form-check-label" th:text="#{customer.contacts.role.field}">現場</span></label><label class="form-check"><input class="form-check-input" type="checkbox" value="調達"><span class="form-check-label" th:text="#{customer.contacts.role.procurement}">調達</span></label><label class="form-check"><input class="form-check-input" type="checkbox" value="請求"><span class="form-check-label" th:text="#{customer.contacts.role.billing}">請求</span></label><label class="form-check"><input class="form-check-input" type="checkbox" value="契約"><span class="form-check-label" th:text="#{customer.contacts.role.contract}">契約</span></label></div></div><div class="col-md-4"><label class="form-label" th:text="#{customer.contacts.email}">メール</label><input id="contact-email" type="email" maxlength="255" class="form-control bg-dark text-light border-secondary"></div><div class="col-md-6"><label class="form-label" th:text="#{customer.contacts.phone}">電話</label><input id="contact-phone" type="tel" maxlength="50" inputmode="tel" class="form-control bg-dark text-light border-secondary"></div><div class="col-md-4"><label class="form-label" th:text="#{customer.contacts.validFrom}">有効開始日</label><input id="contact-valid-from" type="date" class="form-control bg-dark text-light border-secondary" required></div><div class="col-md-4"><label class="form-label" th:text="#{customer.contacts.validTo}">有効終了日</label><input id="contact-valid-to" type="date" class="form-control bg-dark text-light border-secondary"></div><div class="col-md-4 form-check mt-5 ms-2"><input id="contact-primary" type="checkbox" class="form-check-input"><label class="form-check-label" for="contact-primary" th:text="#{customer.contacts.primary}">主担当</label></div></div>
@@ -125,11 +125,11 @@
 
     <!-- Activity Modal -->
     <div class="modal fade" id="activityModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-pencil-square me-2 text-info"></i><th:block th:text="#{customer.activity.record}">活動記録</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="activity-form">

@@ -129,8 +129,8 @@ async function updateInvoiceSentStatus(invoiceId) {
         body: JSON.stringify({ status: '送付済', paidDate: null })
     });
     const result = await response.json();
-    if (!response.ok) throw new Error('請求書ステータスの更新に失敗しました。');
-    if (result.code !== 200) throw new Error(result.message || '請求書ステータスの更新に失敗しました。');
+    if (!response.ok) throw new Error(SES.i18n.t('invoice.msg.statusUpdateFailed'));
+    if (result.code !== 200) throw new Error(result.message || SES.i18n.t('invoice.msg.statusUpdateFailed'));
 }
 
 // 顧客ポータルで登録された受領確認・支払予定日・問い合わせを社内でも見えるようにする（#652）。
@@ -172,7 +172,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
     if (overdueEl && overdueEl.checked) url += '&overdue=true';
 
     fetch(url).then(res => {
-        if (!res.ok) throw new Error('請求書一覧の取得に失敗しました。');
+        if (!res.ok) throw new Error(SES.i18n.t('invoice.msg.listFetchFailed'));
         return res.json();
     }).then(data => {
         if (data.code === 200) {
@@ -205,7 +205,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                 tr.innerHTML = `
                     <td class="text-center"><input type="checkbox" class="invoice-select" value="${inv.id}"></td>
                     <td class="text-nowrap font-monospace">${SES.escapeHtml(inv.invoiceNo)}${inv.invoiceType === 'RETURN' ? ` <span class="badge bg-warning text-dark">${SES.escapeHtml(SES.i18n.t('invoice.type.return', '返還'))}</span>` : ''}</td>
-                    <td>${SES.escapeHtml(inv.customerName || '-')}</td>
+                    <td class="name-cell">${SES.escapeHtml(inv.customerName || '-')}</td>
                     <td class="text-nowrap">${SES.escapeHtml(inv.billingMonth)}</td>
                     <td class="text-end text-nowrap">￥${inv.subtotal.toLocaleString()}</td>
                     <td class="text-end text-nowrap">￥${inv.tax.toLocaleString()}</td>
@@ -253,7 +253,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
         }
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || '請求書一覧の取得に失敗しました。');
+        SES.toast.error(error.message || SES.i18n.t('invoice.msg.listFetchFailed'));
     });
 }
 
@@ -266,7 +266,14 @@ function updateInvoiceStatus(id, status, requireDate = false) {
             inputValue: getLocalDateString(),
             showCancelButton: true,
             confirmButtonText: SES.i18n.t('common.ok', 'OK'),
-            cancelButtonText: SES.i18n.t('common.btn.cancel')
+            cancelButtonText: SES.i18n.t('common.btn.cancel'),
+            inputValidator: (value) => {
+                const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
+                if (!normalized) return SES.i18n.t('datePicker.invalid');
+                const input = document.querySelector('.swal2-input');
+                if (input) input.value = normalized;
+                return undefined;
+            }
         })
         : Swal.fire({
             title: SES.i18n.t('common.title.confirm'),
@@ -354,8 +361,8 @@ function loadBpPayments() {
                 }
                 tr.innerHTML = `
                     <td class="text-nowrap" style="${indentStyle}">${prefix}${bp.workMonth}</td>
-                    <td>${SES.escapeHtml(bp.engineerName)}<br><small class="text-muted">${bp.payeeCompanyName ? SES.escapeHtml(bp.payeeCompanyName) : ''}</small></td>
-                    <td>${SES.escapeHtml(bp.projectName)}</td>
+                    <td class="name-cell">${SES.escapeHtml(bp.engineerName)}<br><small class="text-muted">${bp.payeeCompanyName ? SES.escapeHtml(bp.payeeCompanyName) : ''}</small></td>
+                    <td class="name-cell">${SES.escapeHtml(bp.projectName)}</td>
                     <td class="text-end text-nowrap">￥${Number(bp.amount || 0).toLocaleString()}</td>
                     <td class="text-nowrap">${invoiceStatusBadge(bp.status)}</td>
                     <td class="text-nowrap">${bp.paidDate || ''}</td>
@@ -479,9 +486,12 @@ async function updateBpPaymentStatus(id, status) {
             confirmButtonText: SES.i18n.t('common.ok', 'OK'),
             cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
             inputValidator: (value) => {
-                if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
+                if (!normalized || !/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
                     return SES.i18n.t('invoice.bpPayment.paymentDateInvalid', '支払日を正しい日付で入力してください');
                 }
+                const input = document.querySelector('.swal2-input');
+                if (input) input.value = normalized;
                 return undefined;
             },
             ...theme
@@ -643,7 +653,7 @@ function loadAging() {
         const cols = ['unsent', 'notDue', 'd1to30', 'd31to60', 'd61to90', 'd91plus', 'noDueDate', 'balance'];
         (data.data.rows || []).forEach(r => {
             const tr = document.createElement('tr');
-            let cells = `<td>${SES.escapeHtml(r.customerName || '')}</td>`;
+            let cells = `<td class="name-cell">${SES.escapeHtml(r.customerName || '')}</td>`;
             cols.forEach(c => {
                 const val = Number(r[c] || 0);
                 const str = `￥${val.toLocaleString()}`;
@@ -694,7 +704,7 @@ function showAgingDetail(customerId, bucket) {
                 + `<td class="text-end">${days}</td></tr>`;
         });
         html += '</tbody></table></div>';
-        if (rows.length === 0) html = '<div class="text-muted">対象の請求書がありません</div>';
+        if (rows.length === 0) html = '<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('invoice.empty')) + '</div>';
         Swal.fire({ title: '請求明細', html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
     }).catch(err => SES.toast.error(err.message));
 }
@@ -945,7 +955,7 @@ function loadGenerateCustomerOptions() {
         })
         .catch(error => {
             console.error(error);
-            SES.toast.error(error.message || '顧客一覧の取得に失敗しました。');
+            SES.toast.error(error.message || SES.i18n.t('invoice.msg.customerListFetchFailed'));
         });
 }
 

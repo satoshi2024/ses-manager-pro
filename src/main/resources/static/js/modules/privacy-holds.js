@@ -241,7 +241,7 @@
             var held = element.dataElementHoldActive ? t('privacyHold.elementHeld') : t('privacyHold.elementNotHeld');
             return '<tr data-element="' + esc(element.dataElementId) + '" data-held="' + (element.dataElementHoldActive ? '1' : '0') + '">'
                 + '<td class="text-break">' + elementHtml(element.dataElementId) + '</td>'
-                + '<td>' + esc(count) + '</td>'
+                + '<td class="text-end tabular-nums">' + esc(count) + '</td>'
                 + '<td>' + esc(held) + '</td>'
                 + '<td>'
                 + '<div class="form-check"><input class="form-check-input" type="radio" name="' + name + '" id="' + name + '-add" value="' + CHOICE_ADD + '">'

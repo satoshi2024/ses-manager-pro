@@ -96,7 +96,7 @@
                         <tr>
                             <th class="text-muted small text-uppercase" th:text="#{workRecord.table.engineerProject}">要員・案件</th>
                             <th class="text-muted small text-uppercase" th:text="#{workRecord.table.contractNo}">契約番号</th>
-                            <th class="text-muted small text-uppercase" th:text="#{workRecord.pending.daysPending}">滞留日数</th>
+                            <th class="text-end tabular-nums text-muted small text-uppercase" th:text="#{workRecord.pending.daysPending}">滞留日数</th>
                         </tr>
                     </thead>
                     <tbody id="pending-approval-table-body"></tbody>
@@ -109,7 +109,7 @@
     <div class="card bg-card border-dark shadow-sm mb-3">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0 align-middle work-record-grid">
+                <table class="table table-dark table-hover table-striped mb-0 align-middle work-record-grid table-sticky-first-col">
                     <colgroup>
                         <col style="width: 200px;">
                         <col style="width: 126px;">
@@ -125,10 +125,10 @@
                         <tr>
                             <th class="px-4 py-3 text-muted small text-uppercase" style="min-width: 200px;" th:text="#{workRecord.table.engineerProject}">要員・案件</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.contractNo}">契約番号</th>
-                            <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.settlementRange}">精算幅</th>
-                            <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.actualHours}">実績(h)</th>
-                            <th class="py-3 text-end text-muted small text-uppercase" th:text="#{workRecord.table.billingAmount}">請求額(円)</th>
-                            <th class="py-3 text-end text-muted small text-uppercase" th:text="#{workRecord.table.paymentAmount}">支払額(円)</th>
+                            <th class="py-3 text-end tabular-nums text-muted small text-uppercase" th:text="#{workRecord.table.settlementRange}">精算幅</th>
+                            <th class="py-3 text-end tabular-nums text-muted small text-uppercase" th:text="#{workRecord.table.actualHours}">実績(h)</th>
+                            <th class="py-3 text-end tabular-nums text-muted small text-uppercase" th:text="#{workRecord.table.billingAmount}">請求額(円)</th>
+                            <th class="py-3 text-end tabular-nums text-muted small text-uppercase" th:text="#{workRecord.table.paymentAmount}">支払額(円)</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.status}">ステータス</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.remarks}">備考</th>
                             <th class="py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>

@@ -9,6 +9,85 @@ const SAMPLE_YEN_FIELDS = {
     'bp.unitPrice': true
 };
 
+// 内部コードは表示名で出し、コード自体は補助表示に回す（#937）。
+// キーを字面で列挙し、未知コードはコードそのものへ倒す（キー名は出さない）。
+const STATUS_LABEL_KEYS = {
+    ACTIVE: 'ai.evaluation.status.ACTIVE',
+    SHADOW: 'ai.evaluation.status.SHADOW',
+    RETIRED: 'ai.evaluation.status.RETIRED'
+};
+const REASON_LABEL_KEYS = {
+    TIMING: 'ai.evaluation.reason.TIMING',
+    SKILL_MISMATCH: 'ai.evaluation.reason.SKILL_MISMATCH',
+    PRICE_MISMATCH: 'ai.evaluation.reason.PRICE_MISMATCH',
+    SKILL_MATCH: 'ai.evaluation.reason.SKILL_MATCH',
+    OTHER: 'ai.evaluation.reason.OTHER',
+    OTHER_REDACTED: 'ai.evaluation.reason.OTHER_REDACTED'
+};
+const SEGMENT_LABEL_KEYS = {
+    skill: 'ai.evaluation.segment.skill',
+    location: 'ai.evaluation.segment.location',
+    price: 'ai.evaluation.segment.price'
+};
+// サンプル項目の表示順（AiPiiMasker.ALLOWED_SEND の全項目。未知項目は末尾）。
+const SAMPLE_FIELD_ORDER = [
+    'project.projectName', 'project.workLocation', 'project.remoteType',
+    'project.startDate', 'project.endDate', 'project.requiredCount',
+    'project.unitPriceMin', 'project.unitPriceMax',
+    'projectSkill.skillName', 'projectSkill.isMust', 'projectSkill.skillId',
+    'engineer.initialName', 'engineer.status', 'engineer.employmentType',
+    'engineer.experienceYears', 'engineer.expectedUnitPrice', 'engineer.availableDate',
+    'engineer.prefecture', 'engineer.nearestStation', 'engineer.railwayCompany',
+    'engineer.japaneseLevel',
+    'engineerSkill.skillName', 'engineerSkill.proficiency',
+    'engineerSkill.experienceYears', 'engineerSkill.skillId',
+    'career.techStack', 'career.role', 'career.clientIndustry', 'career.periodMonths',
+    'bp.initialName', 'bp.bpCompany', 'bp.experienceYears', 'bp.unitPrice',
+    'bp.availableFrom', 'bp.skillNames',
+    'ruleScore.total', 'ruleScore.mustCoverage', 'ruleScore.priceScore',
+    'ruleScore.dateScore', 'ruleScore.priceVerdict',
+    'catalog.queryId', 'catalog.catalogVersion', 'summary.claimKeys'
+];
+
+function codeLabel(keys, code) {
+    if (!code) {
+        return '';
+    }
+    const key = keys[code];
+    return key ? SES.i18n.t(key, code) : code;
+}
+
+// 表示名 + 補助の内部コード。未知コードはコードだけを出す。
+function codeLabelHtml(keys, code) {
+    const label = codeLabel(keys, code);
+    if (!label || label === code) {
+        return SES.escapeHtml(label);
+    }
+    return SES.escapeHtml(label)
+        + ' <span class="text-muted small">(' + SES.escapeHtml(code) + ')</span>';
+}
+
+// セグメントは内部書式 skill:Java,SQL / location:東京 / price:700000 で来る。
+function formatSegment(segment) {
+    const raw = String(segment || '');
+    const sep = raw.indexOf(':');
+    if (sep < 0) {
+        return SES.escapeHtml(raw);
+    }
+    const axis = raw.slice(0, sep);
+    let value = raw.slice(sep + 1);
+    if (axis === 'price') {
+        const n = Number(value);
+        if (!isNaN(n)) {
+            value = '¥' + n.toLocaleString('ja-JP');
+        }
+    } else if (axis === 'skill') {
+        value = value.split(',').map(function(v) { return v.trim(); })
+            .filter(Boolean).join(', ');
+    }
+    return codeLabelHtml(SEGMENT_LABEL_KEYS, axis) + ': ' + SES.escapeHtml(value);
+}
+
 function loadDashboard() {
     $.ajax({
         url: '/api/ai/evaluations/dashboard',
@@ -35,18 +114,18 @@ function renderDashboard(data) {
     (data.versions || []).forEach(function(row) {
         const runCount = Number(row.runCount || 0);
         const costCell = data.costVisible
-            ? '<td>' + formatCost(row.costJpy, runCount) + '</td>'
+            ? '<td class="text-end tabular-nums text-nowrap">' + formatCost(row.costJpy, runCount) + '</td>'
             : '';
         tbody.append(
             '<tr>'
             + '<td>' + SES.escapeHtml(formatUseCase(row.useCase) + ' / ' + (row.promptVersion || '')) + '</td>'
-            + '<td>' + SES.escapeHtml(row.status || '') + '</td>'
-            + '<td>' + formatRate(row.adoptionRate, runCount) + '</td>'
-            + '<td>' + formatRate(row.interviewRate, runCount) + '</td>'
-            + '<td>' + formatRate(row.winRate, runCount) + '</td>'
-            + '<td>' + formatRate(row.precisionAt5, runCount) + '</td>'
-            + '<td>' + formatRate(row.precisionAt10, runCount) + '</td>'
-            + '<td>' + SES.escapeHtml(row.latencyP95 == null || runCount === 0 ? '—' : String(row.latencyP95)) + '</td>'
+            + '<td class="text-nowrap">' + codeLabelHtml(STATUS_LABEL_KEYS, row.status || '') + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.adoptionRate, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.interviewRate, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.winRate, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.precisionAt5, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.precisionAt10, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + SES.escapeHtml(row.latencyP95 == null || runCount === 0 ? '—' : String(row.latencyP95)) + '</td>'
             + costCell
             + '</tr>'
         );
@@ -57,8 +136,9 @@ function renderDashboard(data) {
         reasons.text(SES.i18n.t('ai.evaluation.empty'));
     } else {
         data.reasonDistribution.forEach(function(r) {
-            reasons.append('<div class="mb-1">' + SES.escapeHtml(r.reasonCode)
-                + ' : ' + SES.escapeHtml(String(r.count)) + '</div>');
+            reasons.append('<div class="mb-1 d-flex justify-content-between gap-2"><span>'
+                + codeLabelHtml(REASON_LABEL_KEYS, r.reasonCode || '')
+                + '</span><span class="text-nowrap">' + SES.escapeHtml(String(r.count)) + '</span></div>');
         });
     }
     const segments = $('#aiEvalSegments');
@@ -67,8 +147,9 @@ function renderDashboard(data) {
         segments.text(SES.i18n.t('ai.evaluation.empty'));
     } else {
         data.segments.forEach(function(s) {
-            segments.append('<div class="mb-1">' + SES.escapeHtml(s.segment || '')
-                + ' : ' + SES.escapeHtml(String(s.count)) + '</div>');
+            segments.append('<div class="mb-1 d-flex justify-content-between gap-2"><span class="text-break">'
+                + formatSegment(s.segment)
+                + '</span><span class="text-nowrap">' + SES.escapeHtml(String(s.count)) + '</span></div>');
         });
     }
     renderSamples(data.samples);
@@ -83,7 +164,12 @@ function renderSamples(list) {
     }
     list.forEach(function(s) {
         const summary = s.summary || {};
-        const keys = Object.keys(summary);
+        const keys = Object.keys(summary).sort(function(a, b) {
+            const ia = SAMPLE_FIELD_ORDER.indexOf(a);
+            const ib = SAMPLE_FIELD_ORDER.indexOf(b);
+            return (ia < 0 ? SAMPLE_FIELD_ORDER.length : ia)
+                - (ib < 0 ? SAMPLE_FIELD_ORDER.length : ib);
+        });
         let rows = '';
         if (keys.length === 0) {
             rows = '<div class="text-muted small">' + SES.escapeHtml(SES.i18n.t('ai.evaluation.empty')) + '</div>';
@@ -133,6 +219,15 @@ function sampleFieldLabel(key) {
 function formatSampleValue(key, value) {
     if (value == null || value === '') {
         return '—';
+    }
+    if (typeof value === 'boolean') {
+        return SES.i18n.t(value ? 'common.yes' : 'common.no');
+    }
+    if (key === 'ruleScore.mustCoverage') {
+        const ratio = Number(value);
+        if (!isNaN(ratio)) {
+            return (ratio <= 1 ? Math.round(ratio * 100) : Math.round(ratio)) + '%';
+        }
     }
     if (SAMPLE_YEN_FIELDS[key]) {
         const n = Number(value);

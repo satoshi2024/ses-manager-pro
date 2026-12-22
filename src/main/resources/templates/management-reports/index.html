@@ -140,9 +140,9 @@
                 <label class="form-label text-muted small" for="report-template-key" th:text="#{managementReport.templateKey}">テンプレートキー</label>
                 <input class="form-control bg-secondary text-white border-dark mb-3" id="report-template-key" placeholder="monthly-management" maxlength="100" required>
                 <label class="form-label text-muted small" for="report-template-name" th:text="#{managementReport.name}">名称</label>
-                <input class="form-control bg-secondary text-white border-dark" id="report-template-name" placeholder="月次管理レポート" maxlength="200" required>
+                <input class="form-control bg-secondary text-white border-dark" id="report-template-name" th:placeholder="#{managementReport.namePlaceholder}" placeholder="月次管理レポート" maxlength="200" required>
             </form></div>
-            <div class="modal-footer border-dark"><button class="btn btn-primary" type="button" id="save-report-template" th:text="#{managementReport.save}">保存</button></div>
+            <div class="modal-footer border-dark"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" type="button" id="save-report-template" th:text="#{managementReport.save}">保存</button></div>
         </div></div>
     </div>
     <div class="modal fade" id="report-version-modal" tabindex="-1" aria-hidden="true">
@@ -153,10 +153,11 @@
                 <label class="form-label text-muted small" for="report-version-sections" th:text="#{managementReport.sectionConfig}">項目の設定（JSON、下書きのみ編集可）</label>
                 <textarea class="form-control bg-secondary text-white border-dark mb-3" id="report-version-sections" rows="4" placeholder='{"sections":["sales", "gross-profit", "revenue-forecast", "utilization", "bench", "management-accounting", "cash-flow", "ar-aging", "bp-payment-plan", "contract-renewal-outlook"]}'></textarea>
                 <label class="form-label text-muted small" for="report-version-recipients" th:text="#{managementReport.recipientConfig}">受信者の設定（JSON、下書きのみ編集可）</label>
+                <!-- 例示のロール名はDBの実値（管理者/マネージャーのみ受理）のため翻訳しない (#930) -->
                 <textarea class="form-control bg-secondary text-white border-dark" id="report-version-recipients" rows="2" placeholder='{"roles":["管理者","マネージャー"]}'></textarea>
                 <div class="form-text text-muted" th:text="#{managementReport.formatHint}">出力形式はPDF・Excel・CSV、タイムゾーンはAsia/Tokyo、保持期間は7年に固定されます。</div>
             </div>
-            <div class="modal-footer border-dark"><button class="btn btn-primary" type="button" id="save-report-version" th:text="#{managementReport.createVersion}">版を作成</button></div>
+            <div class="modal-footer border-dark"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" type="button" id="save-report-version" th:text="#{managementReport.createVersion}">版を作成</button></div>
         </div></div>
     </div>
 </div>

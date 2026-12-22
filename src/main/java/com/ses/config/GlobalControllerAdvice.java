@@ -120,7 +120,14 @@ public class GlobalControllerAdvice {
 
     @ModelAttribute("currentNavKey")
     public String currentNavKey(HttpServletRequest request) {
-        String uri = request.getRequestURI();
+        return currentNavKeyForUri(request.getRequestURI());
+    }
+
+    /**
+     * URI から左ナビの現在位置キーを引く（#935: エラー画面は /error へ
+     * ディスパッチされるため、元の画面の URI で引けるように切り出した）。
+     */
+    public String currentNavKeyForUri(String uri) {
         if (uri == null || uri.isBlank() || "/".equals(uri)) {
             return "/";
         }
@@ -145,8 +152,17 @@ public class GlobalControllerAdvice {
      */
     @ModelAttribute("langSwitchBase")
     public String langSwitchBase(HttpServletRequest request) {
-        StringBuilder sb = new StringBuilder(request.getRequestURI());
-        String queryString = request.getQueryString();
+        return langSwitchBaseFor(request.getRequestURI(), request.getQueryString());
+    }
+
+    /**
+     * URI とクエリ文字列から言語切替リンクのベースURLを組み立てる（既存の
+     * lang パラメータだけ除去し、他のパラメータは保持して末尾を "lang=" にする）。
+     * エラー画面（CustomErrorController）は元の画面の URI と
+     * ERROR_QUERY_STRING で同じ組み立てを使うため切り出した。
+     */
+    public static String langSwitchBaseFor(String uri, String queryString) {
+        StringBuilder sb = new StringBuilder(uri);
         sb.append('?');
         boolean hasParam = false;
         if (queryString != null && !queryString.isEmpty()) {

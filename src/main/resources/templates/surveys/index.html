@@ -59,7 +59,7 @@
             <div class="modal-body">
                 <select id="campaign-template" class="form-select bg-dark border-secondary text-light mb-2"></select>
                 <input type="text" id="campaign-title" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.title}">
-                <div class="d-flex gap-2">
+                <div class="survey-campaign-period">
                     <input type="date" id="campaign-from" class="form-control bg-dark border-secondary text-light">
                     <input type="date" id="campaign-to" class="form-control bg-dark border-secondary text-light">
                 </div>
@@ -74,7 +74,7 @@
 
 <!-- テンプレートモーダル -->
 <div class="modal fade" id="templateModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content bg-dark text-light border-secondary">
             <div class="modal-header"><h5 class="modal-title" th:text="#{survey.newTemplate}">テンプレート作成</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
@@ -82,7 +82,7 @@
                 <input type="text" id="template-key" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.templateKey}">
                 <input type="text" id="template-title" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.title}">
                 <div id="question-rows"></div>
-                <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="question-add" th:text="#{survey.addQuestion}">+ 質問を追加</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary mt-2 survey-question-add" id="question-add" th:text="#{survey.addQuestion}">+ 質問を追加</button>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>

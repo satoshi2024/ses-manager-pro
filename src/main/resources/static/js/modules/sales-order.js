@@ -18,7 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
     loadSalesOrders(1);
     document.getElementById('btnSearchSalesOrder').addEventListener('click', () => loadSalesOrders(1));
     document.getElementById('btnNewSalesOrder').addEventListener('click', () => openSalesOrderModal());
-    document.getElementById('btnSaveSalesOrder').addEventListener('click', () => saveSalesOrder().catch(error => showSalesOrderError(error, '注文の保存に失敗しました')));
+    document.getElementById('btnSaveSalesOrder').addEventListener('click', () => saveSalesOrder().catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.saveFailed'))));
     document.getElementById('btnAddLine').addEventListener('click', addLineRow);
     document.getElementById('salesOrderForm').customerId.addEventListener('change', onCustomerChanged);
     document.getElementById('salesOrderForm').customerPoNo.addEventListener('blur', async () => {
@@ -38,7 +38,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 warn.style.display = 'none';
                 }
             } catch (error) {
-                showSalesOrderError(error, 'PO重複の確認に失敗しました');
+                showSalesOrderError(error, SES.i18n.t('salesOrder.msg.duplicateCheckFailed'));
             }
         }
     });
@@ -69,8 +69,8 @@ function loadSelect(url, sel, valueField, labelFn, selected) {
             sel.appendChild(opt);
         });
     }).catch(error => {
-        showSalesOrderError(error, '選択肢の取得に失敗しました');
-        sel.innerHTML = '<option value="">読み込み失敗</option>';
+        showSalesOrderError(error, SES.i18n.t('salesOrder.msg.optionsFetchFailed'));
+        sel.innerHTML = '<option value="">' + SES.escapeHtml(SES.i18n.t('salesOrder.msg.loadFailed')) + '</option>';
     });
 }
 
@@ -170,7 +170,7 @@ async function presetFromQuotation(quotationId) {
         const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('salesOrderModal'));
         modal.show();
     } catch (e) {
-        showSalesOrderError(e, '見積情報の取得に失敗しました');
+        showSalesOrderError(e, SES.i18n.t('salesOrder.msg.quotationFetchFailed'));
     }
 }
 
@@ -205,7 +205,7 @@ async function openSalesOrderModal(id) {
             (detail.lines || []).forEach(l => addLineRow(l));
             await onCustomerChanged(detail.contactId);
         } catch(error) {
-            showSalesOrderError(error, '注文詳細の取得に失敗しました');
+            showSalesOrderError(error, SES.i18n.t('salesOrder.msg.detailFetchFailed'));
         }
     } else {
         title.textContent = SES.i18n.t('salesOrder.btn.new', '注文作成');
@@ -290,7 +290,7 @@ function loadSalesOrders(page) {
             tr.innerHTML = `
                 <td class="text-nowrap font-monospace small">${SES.escapeHtml(r.orderNo || '')}</td>
                 <td class="text-nowrap font-monospace small">${SES.escapeHtml(r.customerPoNo || '')}</td>
-                <td>${SES.escapeHtml(r.customerName || '')}</td>
+                <td class="name-cell">${SES.escapeHtml(r.customerName || '')}</td>
                 <td class="text-nowrap">${SES.escapeHtml(r.orderDate || '')}</td>
                 <td class="text-nowrap">${SES.escapeHtml((r.startDate || '') + ' 〜 ' + (r.endDate || ''))}</td>
                 <td class="text-end text-nowrap">${r.totalAmountSnapshot ? Number(r.totalAmountSnapshot).toLocaleString() : '-'}</td>
@@ -303,7 +303,7 @@ function loadSalesOrders(page) {
             tbody.appendChild(tr);
         });
         renderSalesOrderPagination(data, 'loadSalesOrders');
-    }).catch(error => showSalesOrderError(error, '注文一覧の取得に失敗しました'));
+    }).catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.listFetchFailed')));
 }
 
 function renderSalesOrderPagination(pageData, loadFuncName) {
@@ -388,7 +388,7 @@ function openSalesOrderDetail(id) {
                     + (l.overUnitPrice != null ? ` ${SES.i18n.t('salesOrder.modal.line.overUnitPrice', '超過')} ${Number(l.overUnitPrice).toLocaleString()}` : '')
                     + (l.underUnitPrice != null ? ` ${SES.i18n.t('salesOrder.modal.line.underUnitPrice', '控除')} ${Number(l.underUnitPrice).toLocaleString()}` : '')
                 : '-';
-            html += `<tr><td>${l.lineNo}</td><td>${SES.escapeHtml(l.engineerName || '')}</td><td>${SES.escapeHtml(l.projectName || '')}</td>
+            html += `<tr><td>${l.lineNo}</td><td class="name-cell">${SES.escapeHtml(l.engineerName || '')}</td><td class="name-cell">${SES.escapeHtml(l.projectName || '')}</td>
                 <td>${SES.escapeHtml(l.workDescription || '-')}</td>
                 <td class="text-nowrap">${SES.escapeHtml((l.periodFrom || d.startDate || '-') + ' 〜 ' + (l.periodTo || d.endDate || '-'))}</td>
                 <td class="text-end">${l.unitPrice ? Number(l.unitPrice).toLocaleString() : '-'}</td>
@@ -457,7 +457,7 @@ function openSalesOrderDetail(id) {
         if (cancelApprovalBtn) cancelApprovalBtn.addEventListener('click', () => requestCancelApproval(d.id));
         const diffApprovalBtn = body.querySelector('#btnConditionDiffApproval');
         if (diffApprovalBtn) diffApprovalBtn.addEventListener('click', () => requestConditionDiffApproval(d.id));
-    }).catch(error => showSalesOrderError(error, '注文詳細の取得に失敗しました'));
+    }).catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.detailFetchFailed')));
 }
 
 async function changeOrderStatus(id, status) {
@@ -477,7 +477,7 @@ async function changeOrderStatus(id, status) {
         SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
         openSalesOrderDetail(id);
         loadSalesOrders(1);
-    }).catch(error => showSalesOrderError(error, '注文状態の更新に失敗しました'));
+    }).catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.statusUpdateFailed')));
 }
 
 function uploadSourceDocument(id) {
@@ -495,7 +495,7 @@ function uploadSourceDocument(id) {
             body: formData
         }).then(res => res.json()).then(result => {
             if (result.code !== 200) {
-                SES.toast.error(result.message || '処理に失敗しました。');
+                SES.toast.error(result.message || SES.i18n.t('error.processFailed'));
                 return;
             }
             SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
@@ -530,17 +530,17 @@ function createOrderContracts(id) {
         SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
         openSalesOrderDetail(id);
         loadSalesOrders(1);
-    }).catch(error => showSalesOrderError(error, '契約ドラフトの作成に失敗しました'));
+    }).catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.contractDraftFailed')));
 }
 
 function requestCancelApproval(id) {
     SES.api.post(`/api/sales-orders/${id}/cancel-approval`, { reason: '' }).then(() => {
         SES.toast.success(SES.i18n.t('salesOrder.approvalRequested', '承認申請しました'));
-    }).catch(error => showSalesOrderError(error, '取消承認申請に失敗しました'));
+    }).catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.cancelApprovalFailed')));
 }
 
 function requestConditionDiffApproval(id) {
     SES.api.post(`/api/sales-orders/${id}/condition-diff-approval`, { reason: '' }).then(() => {
         SES.toast.success(SES.i18n.t('salesOrder.approvalRequested', '承認申請しました'));
-    }).catch(error => showSalesOrderError(error, '条件差分の承認申請に失敗しました'));
+    }).catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.conditionDiffApprovalFailed')));
 }

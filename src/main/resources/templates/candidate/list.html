@@ -59,7 +59,7 @@
                             <th scope="col" class="ps-4" th:text="#{candidate.name}">氏名</th>
                             <th scope="col" th:text="#{candidate.currentStage}">ステージ</th>
                             <th scope="col" th:text="#{candidate.skillSummary}">スキル概要</th>
-                            <th scope="col" th:text="#{candidate.desiredRate}">希望単価</th>
+                            <th scope="col" class="text-end tabular-nums text-nowrap" th:text="#{candidate.desiredRate}">希望単価</th>
                             <th scope="col" th:text="#{candidate.source}">情報源</th>
                             <th scope="col" th:text="#{candidate.nextActionDate}">次アクション予定日</th>
                             <th scope="col" class="text-end pe-4" th:text="#{common.actions}">アクション</th>
@@ -77,11 +77,11 @@
 
     <!-- Candidate Registration Modal -->
     <div class="modal fade" id="candidateModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-primary"></i><span id="candidateModalTitle" th:text="#{candidate.new}">候補者登録</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="candidate-form">

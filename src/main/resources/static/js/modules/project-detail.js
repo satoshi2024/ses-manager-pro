@@ -2,7 +2,7 @@
 $(function () {
     const projectId = new URLSearchParams(window.location.search).get('id');
     if (!projectId) {
-        showError('案件IDが指定されていません');
+        showError(SES.i18n.t('projectDetail.msg.idMissing'));
         return;
     }
 
@@ -16,13 +16,13 @@ $(function () {
         method: 'GET',
         success: function (res) {
             if (res.code !== 200 || !res.data) {
-                showError('案件が見つかりません');
+                showError(SES.i18n.t('projectDetail.msg.notFound'));
                 return;
             }
             render(res.data);
         },
         error: function (xhr) {
-            showError(xhr.status === 404 || xhr.status === 403 ? '案件が見つかりません' : '案件情報の取得に失敗しました');
+            showError(xhr.status === 404 || xhr.status === 403 ? SES.i18n.t('projectDetail.msg.notFound') : SES.i18n.t('projectDetail.msg.fetchFailed'));
         }
     });
 
@@ -31,7 +31,7 @@ $(function () {
         $('#project-detail-error').addClass('d-none');
         $('#pd-name').text(p.projectName || '—');
         $('#pd-status').text(SES.i18n.e('projectStatus', p.status) || '—');
-        $('#pd-priority').text(p.priority || '—');
+        $('#pd-priority').text(SES.i18n.e('priority', p.priority) || '—');
         // #281: 顧客は番号でなく顧客名を表示し、顧客詳細へリンクする（textContent で XSS 回避）
         const customerEl = document.getElementById('pd-customerId');
         customerEl.textContent = '';

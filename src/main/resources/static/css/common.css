@@ -963,6 +963,16 @@ a:hover {
 .modal-footer {
     border-top: 1px solid var(--border-color) !important;
 }
+/* #923: modal-body と modal-footer を <form> で包むモーダル（資産登録・ライフサイクル起票など）でも、
+   modal-dialog-scrollable の本文だけスクロール・フッター常時表示を効かせる。
+   form が通常のブロックだと高さが中身なりに伸び、overflow:hidden の modal-content の外へ
+   フッターが押し出されて切れるため、form 自体を縦フレックスにして本文に縮小とスクロールを担わせる。
+   背が低いモーダルでは高さが中身なりで、見た目は変わらない。 */
+.modal-content > form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
 .gate-capability-details {
     position: relative;
     display: inline-block;
@@ -1132,6 +1142,138 @@ a:hover {
 }
 
 /* Tables */
+/* 表内の絶対配置要素（.visually-hidden 等）の包含ブロックをスクロールコンテナにする。
+   position 指定が無いと、枠より広い表の右端付近にある要素が overflow の切り取りを
+   受けず、ページ全体を横にはみ出させる（#835 スマホ幅・#913 D3/T1幅）。
+   以前は max-width: 768px の中だけにあったため 820〜1024px で効かなかった。
+   オフセットは付けないためコンテナ自体の位置・表示は変わらない。全幅共通。 */
+.table-responsive {
+    position: relative;
+}
+/* 数値列（単価・金額・日数・件数・率など）は見出し・セルとも右寄せで桁をそろえる（#941）。
+   付け方は既存の右寄せ画面（見積・請求など）と同じ text-end に tabular-nums を添える。
+   ID・番号・バージョン・ステータスコードの列は左寄せのままにする。
+   既に text-end の数値セル（請求・給与など）も等幅数字になるよう表内では自動で効かせる。 */
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+.table th.text-end,
+.table td.text-end {
+    font-variant-numeric: tabular-nums;
+}
+/* 横スクロールの手掛かり（#922）。SES.tableScrollHint が .table-responsive を
+   このラッパーで包み、実際にスクロールできる方向にだけ can-scroll-* を付ける。
+   影と矢印はラッパーの疑似要素で、クリックは透過する。表内のドロップダウン
+   （z-index: 1000）より下に置くため、操作メニューを覆わない。
+   影の色は文字色ベースの color-mix でライト／ダーク両テーマに追随する。 */
+.table-scroll-wrap {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+}
+.table-scroll-wrap::before,
+.table-scroll-wrap::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 28px;
+    display: flex;
+    align-items: flex-start;
+    padding-top: 0.3rem;
+    color: var(--text-secondary);
+    font-size: 1.1rem;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    z-index: 3;
+}
+.table-scroll-wrap::before {
+    content: "‹";
+    left: 0;
+    justify-content: flex-start;
+    padding-left: 0.35rem;
+    background: linear-gradient(to right, rgba(0, 0, 0, 0.18), transparent);
+    background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 22%, transparent), transparent);
+}
+.table-scroll-wrap::after {
+    content: "›";
+    right: 0;
+    justify-content: flex-end;
+    padding-right: 0.35rem;
+    background: linear-gradient(to left, rgba(0, 0, 0, 0.18), transparent);
+    background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 22%, transparent), transparent);
+}
+.table-scroll-wrap.can-scroll-left::before,
+.table-scroll-wrap.can-scroll-right::after {
+    opacity: 1;
+}
+/* タブ列では矢印を縦中央に置く（表では見出し行の高さに合わせる） */
+.table-scroll-wrap:has(> .nav-tabs)::before,
+.table-scroll-wrap:has(> .nav-tabs)::after {
+    align-items: center;
+    padding-top: 0;
+}
+/* 横に長い表の先頭列固定（#931）。
+   対象表に .table-sticky-first-col を付けるだけ。先頭列（要員名・名称など
+   行の見出し）を position: sticky で左端に残し、右の列を見ても行が分かる。
+   背景はテーマ変数（--bg-card / --bg-tertiary）で両テーマとも不透明にし、
+   下を流れるセルが透けない。縞・ホバー行は先頭列だけ色がずれないよう追随。
+   z-index は横スクロールの手掛かり（#922、z-index: 3）と表内ドロップダウン
+   （z-index: 1000）より下に置き、どちらも覆わない。見出しの左上角は
+   本文セル（1）より上（2）。右側の影で固定列の境目を示す。
+   空状態などの colspan セルは固定しない（中央寄せの文言が左に張り付くため）。
+   見出しの nowrap（#909）とは競合しない（位置指定のみ追加）。 */
+.table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: var(--bg-card);
+    box-shadow: 6px 0 6px -4px rgba(0, 0, 0, 0.35);
+    box-shadow: 6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent);
+}
+.table-sticky-first-col > thead > tr > :first-child:not([colspan]) {
+    z-index: 2;
+    background-color: var(--bg-tertiary);
+}
+.table-sticky-first-col.table-striped > tbody > tr:nth-of-type(odd) > :first-child:not([colspan]),
+.table-sticky-first-col.table-hover > tbody > tr:hover > :first-child:not([colspan]) {
+    background-color: var(--bg-tertiary);
+}
+/* 状態行（強調表示の table-warning・未帰属行の table-active 等）も先頭列だけ
+   強調が消えないよう、Bootstrap が行に設定する状態色へ追随する。
+   Bootstrap のセル強調は inset box-shadow だが、固定列の境目の影がそれを
+   上書きしてしまうため、背景色そのものを状態色にする（不透明のまま）。
+   縞・ホバー規則より後ろに置き、詳細度もそろえて状態色を優先する。 */
+.table.table-sticky-first-col > tbody > tr.table-primary > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-secondary > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-success > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-danger > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-warning > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-info > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-light > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-dark > :first-child:not([colspan]),
+.table.table-sticky-first-col > tbody > tr.table-active > :first-child:not([colspan]) {
+    /* Bootstrap のセル色は background(--bs-table-bg) の上に inset shadow で
+       状態色(--bs-table-bg-state)/縞色(--bs-table-bg-type) を重ねる形。
+       固定列は影が境目用に使われているため、同じ優先順で背景色に畳む。 */
+    background-color: var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-bg)));
+    color: var(--bs-table-color-state, var(--bs-table-color-type, var(--bs-table-color)));
+}
+/* AI評価（#937）: 数値列がスマホ幅で潰れて隠れないよう表に最小幅を持たせ、
+   横スクロールは #922 の手掛かり（影と矢印）で示す。カードは高さをそろえず、
+   サンプル等の長い一覧はカード内だけを縦スクロールさせる（大きな空白を作らない）。 */
+.ai-eval-table {
+    min-width: 44rem;
+}
+.ai-eval-table th {
+    white-space: nowrap;
+}
+.ai-eval-card-body {
+    max-height: 32rem;
+    overflow-y: auto;
+}
 .table-theme {
     --bs-table-bg: var(--bg-card);
     --bs-table-color: var(--text-primary);
@@ -1239,6 +1381,13 @@ textarea.form-control::placeholder {
 [data-bs-theme="light"] .table-dark .table-active a {
     color: var(--accent-blue) !important;
 }
+/* ライトテーマの table-dark 見出し・active 行の box-shadow: none（上記）が
+   先頭列固定（#931）の境目の影まで消してしまうため、固定列だけ影を戻す。
+   見出し左上角も本文の先頭セルと同じ影になり、固定列の境目が分かる。 */
+[data-bs-theme="light"] .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+    box-shadow: 6px 0 6px -4px rgba(0, 0, 0, 0.35) !important;
+    box-shadow: 6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent) !important;
+}
 
 .table-secondary {
     --bs-table-bg: var(--bg-secondary);
@@ -1274,7 +1423,10 @@ textarea.form-control::placeholder {
  */
 input[type="date"],
 input[type="datetime-local"],
-input[type="month"] {
+input[type="month"],
+input[data-ses-picker-type="date"],
+input[data-ses-picker-type="datetime-local"],
+input[data-ses-picker-type="month"] {
     font-family: var(--ses-font-sans) !important;
 }
 
@@ -1317,7 +1469,74 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     white-space: nowrap;
 }
 
-
+/*
+ * 月・日付・時刻入力の最小幅（#917）。
+ * 絞り込み欄は col-md-2 等の固定割合の列に入るため、サイドバーを引いた
+ * 実効幅が狭い D3（1024px）・T1（820px）では列が 82〜114px まで縮み、
+ * 月は「Decem」、日付は「mm/d」のように値が途中で切れていた。
+ * 入力欄自体に値が収まる最小幅を持たせ（英語表示の月名＋年＋ピッカー
+ * アイコンで月 150px、日付 130px、時刻 101px が目安）、列側にも
+ * 「入力欄＋左右ガター」分の最小幅を持たせることで、列が割合より
+ * 狭くなる幅では他の列が次の行へ回り込み、入力欄は切れない。
+ * 列の最小幅は 100% で頭打ちにするため、スマホ幅で画面外へは出ない。
+ * portal/css/portal.css に入力欄の最小幅の複製があるので、変更時は両方を同期すること。
+ * #929 のピッカーが入力欄を type="text" 化するため、各セレクタには
+ * 元の種類を持つ [data-ses-picker-type="..."] も併記する（併記が無いと死ぬ）。
+ * なお .input-group 内と .mobile-date-range 内の date 入力は、より詳細度の高い
+ * 既存規則（min-width: 0）で列・グループの中で縮める作りのままにし、
+ * 代わりに下の列側の規則でグループ全体の幅を確保する。
+ */
+input[type="month"],
+input[data-ses-picker-type="month"] {
+    min-width: 150px;
+}
+input[type="date"],
+input[data-ses-picker-type="date"] {
+    min-width: 130px;
+}
+input[type="time"],
+input[data-ses-picker-type="time"] {
+    min-width: 101px;
+}
+input[type="datetime-local"],
+input[data-ses-picker-type="datetime-local"] {
+    min-width: 190px;
+}
+/* 列に直接入る入力欄の種類ごとに、必要な入力幅を変数で持つ。
+   1列に複数種類が入る場合は広い方を優先するため、狭い順に書く。 */
+.row > [class*="col-"]:has(> input[type="time"], > input[data-ses-picker-type="time"]) {
+    --ses-date-input-min: 101px;
+}
+.row > [class*="col-"]:has(> input[type="date"], > input[data-ses-picker-type="date"]) {
+    --ses-date-input-min: 130px;
+}
+.row > [class*="col-"]:has(> input[type="month"], > input[data-ses-picker-type="month"]) {
+    --ses-date-input-min: 150px;
+}
+.row > [class*="col-"]:has(> input[type="datetime-local"], > input[data-ses-picker-type="datetime-local"]) {
+    --ses-date-input-min: 190px;
+}
+.row > [class*="col-"]:has(> input[type="month"], > input[type="date"], > input[type="time"], > input[type="datetime-local"], > input[data-ses-picker-type="month"], > input[data-ses-picker-type="date"], > input[data-ses-picker-type="time"], > input[data-ses-picker-type="datetime-local"]) {
+    min-width: min(calc(var(--ses-date-input-min) + var(--bs-gutter-x, 1.5rem)), 100%);
+}
+/* input-group（アイコン・ボタン付き、または開始日〜終了日の2入力）の列。
+   グループ内の入力は縮小可能（Bootstrap の min-width: 0）なため、
+   列側で「入力幅＋付属要素」分の最小幅を確保し、足りなければ列ごと折り返す。 */
+.row > [class*="col-"]:has(> .input-group > input[type="date"], > .input-group > input[data-ses-picker-type="date"]) {
+    min-width: min(calc(130px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
+}
+.row > [class*="col-"]:has(> .input-group > input[type="month"], > .input-group > input[data-ses-picker-type="month"]) {
+    min-width: min(calc(150px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
+}
+.row > [class*="col-"]:has(> .input-group > :is(input[type="date"], input[data-ses-picker-type="date"]) ~ :is(input[type="date"], input[data-ses-picker-type="date"])) {
+    min-width: min(calc(130px * 2 + 2.5rem + var(--bs-gutter-x, 1.5rem)), 100%);
+}
+/* 列ではなく flex のツールバーに直接置かれた入力欄（勤怠の対象月等）は、
+   最小幅のまま次の行へ回り込めるようにする。flex-nowrap 明示の行は
+   Bootstrap の !important が勝つため従来どおり折り返さない。 */
+.content-area .d-flex:has(> input[type="month"], > input[type="date"], > input[type="time"], > input[type="datetime-local"], > input[data-ses-picker-type="month"], > input[data-ses-picker-type="date"], > input[data-ses-picker-type="time"], > input[data-ses-picker-type="datetime-local"]) {
+    flex-wrap: wrap;
+}
 
 /* Buttons */
 .btn {
@@ -1344,6 +1563,259 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     background-color: var(--bg-tertiary);
     color: var(--text-primary);
     border-color: var(--border-color);
+}
+
+/* ページ見出し行（タイトル＋右側の操作ボタン群）の折り返し（#902・#910）。
+   従来この行の折り返し規則は max-width: 768px の中だけにあり、1024〜1366px 帯では
+   長い氏名・会社名が見出しの幅を取り、右側ボタンの文字が2〜3行に潰れていた。
+   また資産台帳（mb-3）・ポータル管理の案内行（mb-2）はスマホ幅でも対象外で、
+   ボタン文字が字ごとに縦並びになっていた。
+   全幅で「ボタンは1行のまま縮まない／見出し側が縮んで折り返す／それでも足りなければ
+   ボタン群が見出しの下へ回り込む」順に譲らせる。見出し側に flex-basis の下限を
+   持たせることで、狭い幅では見出しが細い縦列になる前に行ごと折り返す。
+   ボタン群は margin-left: auto で、回り込んだ後も右端に揃う。
+   mb-2 の行はラベルと値の対にも使われるため、flex-basis の下限は付けず
+   縮小と折り返しだけを許す。長いラベルを意図的に折り返すボタン
+   （text-break / text-wrap 付き）は対象外にする。 */
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) {
+    flex-wrap: wrap;
+    column-gap: 0.75rem;
+    row-gap: 0.5rem;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) > :first-child {
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+.content-area .d-flex.justify-content-between.align-items-center.mb-2 > :first-child {
+    min-width: 0;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) h1,
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) h2,
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) h3,
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) h4,
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-3, .mb-4) p {
+    overflow-wrap: anywhere;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) > :last-child:not(:first-child) {
+    margin-left: auto;
+    min-width: 0;
+    max-width: 100%;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) > div:last-child:not(:first-child) {
+    text-align: right;
+}
+/* 要員一覧の操作群は専用規則（576px以下でドロップダウン化）が折り返しを制御するため除く */
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) > .d-flex:last-child:not(:first-child):not(.engineer-list-actions) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.content-area .d-flex.justify-content-between.align-items-center:is(.mb-2, .mb-3, .mb-4) .btn:not(.text-break):not(.text-wrap) {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* 詳細見出しのバッジ＋見出し同行（#926）。ライフサイクル詳細（管理・マイ共通）は
+   種別バッジ（約180px）・案件名見出し・状態バッジが1行に並び、M1（390px）では
+   見出しが約100pxの列に押し込められて5行に割れていた。スマホ幅ではバッジ2つを
+   上の行に残し、見出しを次の行で幅いっぱいに使う。見出し側の器（detail-heading-main）は
+   右側ボタン群と並ぶ行の中で縮めるようにし、見出しの100%がカード幅基準になるようにする。
+   他の詳細見出し（BP会社・案件など）はバッジが見出しの下行にあり同型ではない。 */
+.detail-heading-main {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+@media (max-width: 576px) {
+    .detail-heading-with-badges {
+        flex-wrap: wrap;
+    }
+    .detail-heading-with-badges > :is(h2, h3, h4) {
+        order: 1;
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+}
+
+/* 日付範囲（開始日〜終了日）の2入力（#905）。
+   date 入力は min-width: auto のままだと固有の最小幅より縮まず、狭い列では
+   列の外へはみ出して隣の検索ボタンに重なっていた。列の中で等分に縮めるようにし、
+   列幅そのものは画面側のブレークポイント配分（契約一覧は xl 未満で2段組み）で確保する。
+   576px以下は従来どおり縦積み（下のモバイル用ブロック）。 */
+.mobile-date-range {
+    flex-wrap: wrap;
+    min-width: 0;
+}
+.mobile-date-range > :is(input[type="date"], input[data-ses-picker-type="date"]) {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.mobile-date-range > span {
+    flex-shrink: 0;
+}
+
+/* 絞り込み欄などの「col-md-2 にボタンだけ」の列（#906）。
+   列幅が画面幅の2/12固定のため、サイドバーを引いた実効幅が狭い1024px帯では
+   「絞り込み」「リセット」の文字が2〜4行に潰れていた。md以上では列幅を
+   ボタンの中身に合わせ（col-md-auto 相当）、ボタン文字は1行に保つ。
+   英語など長いラベルでも列が広がるだけで、他の列は次の行へ回る。
+   BP会社の「リセット＋検索」のように1列に2ボタンある場合も、w-100 を外して
+   自然幅にすることで列が2ボタン分に広がる。md未満は従来どおり全幅／半幅。 */
+.content-area .row > .col-md-2 > .btn:not(.text-break):not(.text-wrap) {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+@media (min-width: 768px) {
+    .content-area .row > .col-md-2:has(> .btn) {
+        flex: 0 0 auto;
+        width: auto;
+    }
+    .content-area .row > .col-md-2 > .btn.w-100 {
+        width: auto !important;
+    }
+}
+
+/* 表の操作列・カード見出しのボタン（#907）。
+   従来 .table-responsive 内ボタンの nowrap は max-width: 768px の中だけにあり、
+   820〜1366px 帯では操作列が圧縮されて「照合ワークスペース」「削除」等が
+   2〜4行に潰れていた。全幅でボタンは1行に保ち、収まらない表は
+   .table-responsive の枠内で横スクロールさせる（ページ全体は広げない）。
+   最終列が操作列（直下にボタン）の場合は width: 1% で中身の幅まで縮め、
+   余った幅を他の列へ回す。長いラベルを折り返すボタンは対象外。 */
+.table-responsive .btn:not(.text-break):not(.text-wrap) {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.table-responsive td:last-child:has(> .btn) {
+    width: 1%;
+    white-space: nowrap;
+}
+.content-area .card-header.d-flex.justify-content-between {
+    flex-wrap: wrap;
+    column-gap: 0.75rem;
+    row-gap: 0.5rem;
+}
+.content-area .card-header h5,
+.content-area .card-header h6 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.content-area .card-header .btn:not(.text-break):not(.text-wrap) {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* 表の見出しの細切れ防止（#909）。
+   従来 th の nowrap は max-width: 768px の中だけにあり、820〜1024px 帯では
+   長い氏名・URI・アカウント識別子の列が広がる分だけ他の列が圧縮され、
+   「担当営業」「定着リスク」等の見出しが3〜4行の縦並びになっていた。
+   全幅で見出しは1行に保ち（収まらない表は枠内で横スクロール）、
+   長くなりがちなセル側に最大幅を付けて折り返させる。 */
+.table-responsive thead th {
+    white-space: nowrap;
+}
+.table-responsive .badge:not(.text-wrap) {
+    white-space: nowrap;
+}
+.table-responsive td.engineer-name-cell {
+    min-width: 10em;
+    max-width: 16rem;
+}
+.table-responsive td.candidate-name-cell {
+    min-width: 10em;
+    max-width: 14rem;
+}
+/* 長い顧客名・案件名・要員名などの名前列（#939）。
+   日本語は文字ごとに折り返せるため、自動レイアウトの表では名前列の
+   min-content が1文字分しかなく、nowrap の見出し・バッジ・操作列に
+   押しつぶされて1文字ずつ縦に並び、行が300〜500pxになっていた
+   （D3・T1。スマホ幅は列数ティアの表最小幅で守られていた）。
+   名前列には下限（10em）と上限（20rem）の両方を持たせ、下限を割る分は
+   表全体が .table-responsive の中で横スクロールして吸収する。
+   名前は識別子として全文読める必要があるため、説明文（#918）のような
+   2行省略はせず、下限幅で折り返して全て表示する。 */
+.table-responsive td.name-cell {
+    min-width: 10em;
+    max-width: 20rem;
+}
+.table-responsive td.audit-uri-cell {
+    max-width: 20rem;
+}
+.table-responsive td.account-identifier-cell {
+    max-width: 12rem;
+}
+.table-responsive td.engineer-name-cell,
+.table-responsive td.candidate-name-cell,
+.table-responsive td.name-cell,
+.table-responsive td.audit-uri-cell,
+.table-responsive td.account-identifier-cell {
+    overflow-wrap: anywhere;
+}
+.engineer-name-cell .d-flex > div {
+    min-width: 0;
+}
+
+/* ToDo の件名・説明と通知本文の長文対策（#918）。
+   区切りのない長い文字列（URL・IDの連結等）があると、折り返し指定の無い
+   セルが表全体を数万pxまで横に伸ばし、期限・操作の列に届かなくなっていた。
+   他の一覧（経費の理由欄等）の省略表示に合わせ、列に最大幅を持たせて
+   どこでも折り返し、件名・説明は2行、通知本文は3行で省略する
+   （全文は title 属性と編集モーダルで確認できる）。 */
+.table-responsive td.task-title-cell {
+    max-width: 28rem;
+    overflow-wrap: anywhere;
+}
+.task-title-text,
+.task-description-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.table-responsive td.notification-message-cell {
+    max-width: 32rem;
+    overflow-wrap: anywhere;
+}
+.notification-message-cell .d-flex > span {
+    min-width: 0;
+}
+.notification-message-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+/* 列数に応じた表の最小幅（#811・#788・#800、対象帯は #939 で拡張）。
+   列数の多い一覧表は、短い日本語見出しの min-content だけでは表全体が
+   枠幅に圧縮され、折り返せる列（顧客名・案件名など）が42〜68pxの
+   縦長セルになる。従来この規則は max-width: 768px の中だけにあり、
+   スマホ幅（M1・M2）は横スクロールで守られていた一方、サイドバーを
+   引いた実効幅が狭い D3（1024px）・T1（820px）では効かず、名前列が
+   1文字ずつ折り返して行が300〜500pxになっていた（#939）。
+   Bootstrap の xl（1200px）未満まで対象を広げ、収まらない分は
+   .table-responsive 内の横スクロール（#922 の手掛かり付き）で吸収する。
+   1200px以上は従来どおり枠幅に収める（名前列の下限は .name-cell が
+   全幅で守る）。印刷では最小幅を外す（下の @media print）。 */
+@media (max-width: 1199.98px) {
+    .table-responsive > table:has(> thead > tr > th:nth-child(5)) {
+        min-width: 640px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(7)) {
+        min-width: 840px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(9)) {
+        min-width: 1080px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(11)) {
+        min-width: 1320px;
+    }
+    /* 見出し行が無い・列数が少ない表でも、セルが極端に細く潰れない下限 */
+    .table-responsive td {
+        min-width: 4rem;
+    }
 }
 
 /* Status Badges
@@ -1408,6 +1880,64 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 .dropdown-menu-dark .dropdown-item:hover {
     background-color: var(--bg-tertiary);
     color: var(--heading-color);
+}
+/* サーベイテンプレート作成の質問行（#938）: 横並びのまま潰れず折り返す。
+   スマホ幅ではキー・質問文が1行ずつになり、種類・HR限定・削除は次の行へ回る。
+   HR限定はラベルごと、削除ボタンは44pxの押せる範囲にする。 */
+.survey-question-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+.survey-question-fields .q-key {
+    flex: 1 1 12rem;
+    min-width: 0;
+    min-height: 2.75rem;
+}
+.survey-question-fields .q-text {
+    flex: 2 1 16rem;
+    min-width: 0;
+    min-height: 2.75rem;
+}
+.survey-question-fields .q-type {
+    flex: 0 1 11.25rem;
+    width: auto;
+    min-width: 9rem;
+    min-height: 2.75rem;
+}
+.survey-question-fields .q-conf-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.25rem;
+    margin: 0;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.survey-question-fields .q-conf {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+    margin: 0;
+}
+.survey-question-fields .q-remove {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+}
+.survey-question-add {
+    min-height: 2.75rem;
+}
+/* キャンペーン作成の期間（開始・終了）も同じく潰れず折り返す（#938 同型の横展開） */
+.survey-campaign-period {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+.survey-campaign-period > input {
+    flex: 1 1 10rem;
+    min-width: 0;
 }
 .survey-state-btn {
     min-width: 5.75rem;
@@ -1504,7 +2034,22 @@ input[type="month"]::-webkit-datetime-edit-year-field {
  * Toast（RB-POSTLAUNCH D-1）: SES.toast は bg-{type} bg-opacity-10（背景の不透明度10%）で描くため、右上の header
  * （「新規作成」ボタン・アイコン）が透けて文言と重なり読めなかった。重なり順（toast-container 1060 > header 1020）は
  * 正しく、原因は背景の透過。面の色で不透明にし、種別の色は同じ10%を面の上に重ねて見た目を保つ。
+ * #903: ただし画面最上部（top-0）に出すと表示中の約3秒間ヘッダーの検索・新規作成・通知・アバター
+ * （スマホではハンバーガーも）を覆って押せなくなるため、位置はヘッダーの下（高さ＋8px）へ移した。
+ * z-index 1060 はモーダル（1055）より上のままなので、モーダル表示中でもトーストは見える。
+ * pointer-events はコンテナ側 none・トースト本体 auto（common.js）のまま。
  */
+#toast-container {
+    top: calc(var(--header-height) + 8px + var(--administrator-alert-height, 0px));
+}
+/* 管理者不足アラート（#administrator-readiness）はヘッダーの上に通常配置で
+   出るため、その分だけヘッダーが下へずれ、固定位置のトーストがアラートと
+   ヘッダーに重なる。アラートがあるときはその高さ分を top に加算する。
+   実高さは common.js（SES.toast）が --administrator-alert-height に入れる
+   （折り返しで高さが変わるため）。未設定の間は1行分の概算で避ける。 */
+body:has(> #administrator-readiness) #toast-container {
+    top: calc(var(--header-height) + 8px + var(--administrator-alert-height, 3.5rem));
+}
 #toast-container .toast {
     background-color: var(--bg-card) !important;
     color: var(--text-primary);
@@ -1723,17 +2268,80 @@ input[type="month"]::-webkit-datetime-edit-year-field {
        値に関わらず常に展開表示となり、JS側でリサイズを監視する必要がない。 */
     .filter-card .filter-toggle {
         display: flex;
+        min-height: 44px;
+        padding: 0.65rem 1rem;
     }
     /* 折りたたむのは検索フォームだけ。card-body ごと隠すと、同じカード内に
        一覧テーブルを同居させる画面（請求・支払／月次検収等）でデータまで消える（#404）。 */
     .filter-card[data-filter-collapsed="true"] #searchForm {
         display: none;
     }
+    /* 畳んだ状態は見出し1行＋件数バッジだけにする（#924）。
+       「検索条件」見出しと保存ビューの行（.filter-aux）は開いたときだけ出し、
+       本体がフォームだけの画面では本体の余白も残さない。データ同居画面は
+       JS側で form-only にならないため、本体とデータはそのまま見える。 */
+    .filter-card[data-filter-collapsed="true"] .filter-aux {
+        display: none;
+    }
+    .filter-card[data-filter-collapsed="true"] > .filter-card-body-form-only {
+        display: none;
+    }
+    /* フォームが本体の直接子でない画面（請求・支払のタブ内等）では、本体を
+       隠せない代わりに畳んだときの上余白を詰め、フォームを包む祖先
+       （タブペイン等）の余白も畳んで空の帯を残さない（SES.filterPanel が
+       祖先に .filter-form-ancestor を付ける）。データ自体は隠さない。 */
+    .filter-card[data-filter-collapsed="true"] > .filter-card-body-nested-form {
+        padding-top: 0.25rem;
+    }
+    .filter-card[data-filter-collapsed="true"] .filter-form-ancestor {
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding-top: 0 !important;
+    }
     .filter-card[data-filter-collapsed="false"] .filter-toggle-chevron {
         transform: rotate(180deg);
     }
     .filter-card {
         margin-bottom: 1rem !important;
+    }
+    /* 開いたときも一覧の先頭が画面内に出るよう圧縮する（#924）。
+       トグル見出しと重複する「検索条件」小見出しは消し（保存ビューは残す）、
+       欄は2列に並べる。日付範囲・テキストエリア・全幅前提の列
+       （col-md-5以上・col-12）は1列のまま、col-auto は中身の幅のままにする。
+       月・日付欄は #917 の列最小幅が効くため、収まらなければ自動で1列に回る。 */
+    .filter-card .card-subtitle {
+        display: none;
+    }
+    .filter-card .filter-aux {
+        margin-bottom: 0.5rem !important;
+    }
+    .filter-card > .card-body {
+        padding: 0.75rem 1rem;
+    }
+    .filter-card #searchForm,
+    .filter-card #searchForm .row {
+        --bs-gutter-x: 0.75rem;
+        --bs-gutter-y: 0.5rem;
+    }
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"] {
+        flex: 0 0 auto;
+        width: 50%;
+    }
+    .filter-card :is(#searchForm, #searchForm .row) > :is(.col-12, .col-md-5, .col-md-6, .col-md-9, .col-md-12),
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(textarea),
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(.mobile-date-range),
+    .filter-card :is(#searchForm, #searchForm .row) > [class*="col-"]:has(> .input-group > :is(input[type="date"], input[data-ses-picker-type="date"]) ~ :is(input[type="date"], input[data-ses-picker-type="date"])) {
+        width: 100%;
+    }
+    .filter-card :is(#searchForm, #searchForm .row) > .col-auto {
+        width: auto;
+    }
+    .filter-card #searchForm > [class*="col-"].d-flex {
+        flex-wrap: wrap;
+    }
+    .filter-card #searchForm .form-label {
+        margin-bottom: 0.25rem;
+        font-size: 0.8rem !important;
     }
 
     /* 小画面のフォームは視認性とタップ領域を優先する（16pxはiOSの自動ズーム防止） */
@@ -1773,12 +2381,8 @@ input[type="month"]::-webkit-datetime-edit-year-field {
 
     /* Data tables: compact type + comfortable tap targets, still horizontally scrollable */
     .table-responsive {
-        /* 表内の絶対配置要素（.visually-hidden 等）の包含ブロックをこの
-           スクロールコンテナにする。position 指定が無いと、最小幅ティアで
-           広げた表の右端付近にある要素が overflow の切り取りを受けず、
-           ページ全体を横にはみ出させる（#835）。オフセットは付けないため
-           コンテナ自体の位置・PC幅の表示は変わらない。 */
-        position: relative;
+        /* 包含ブロック化（position: relative）は全幅共通ルールへ移した（#913）。
+           ここではスマホ幅の慣性スクロールだけを指定する。 */
         -webkit-overflow-scrolling: touch;
     }
     .table-responsive table {
@@ -1795,26 +2399,9 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     .table-responsive th {
         white-space: nowrap;
     }
-    /* 列数の多い一覧表は、短い日本語見出しの min-content だけでは表全体が
-       画面幅に圧縮され、列が42〜68pxの縦長セルになる（#811・#788・#800 等）。
-       列数に応じて表の最小幅を確保し、.table-responsive 内の横スクロールで
-       読める列幅を保つ。5列未満の小さな表は従来どおり画面幅に収める。 */
-    .table-responsive > table:has(> thead > tr > th:nth-child(5)) {
-        min-width: 640px;
-    }
-    .table-responsive > table:has(> thead > tr > th:nth-child(7)) {
-        min-width: 840px;
-    }
-    .table-responsive > table:has(> thead > tr > th:nth-child(9)) {
-        min-width: 1080px;
-    }
-    .table-responsive > table:has(> thead > tr > th:nth-child(11)) {
-        min-width: 1320px;
-    }
-    /* 見出し行が無い・列数が少ない表でも、セルが極端に細く潰れない下限 */
-    .table-responsive td {
-        min-width: 4rem;
-    }
+    /* 列数に応じた表の最小幅とセルの下限は、D3・T1 帯でも効くよう
+       max-width: 1199.98px の共通規則へ移した（#939）。スマホ幅の
+       挙動（枠内横スクロール）は従来どおり。 */
 
     /* カード見出し・ページネーションも狭い幅で押し合わないようにする */
     .content-area .card-header.d-flex.justify-content-between.align-items-center,
@@ -1970,6 +2557,10 @@ input[type="month"]::-webkit-datetime-edit-year-field {
         flex-direction: column;
         align-items: stretch !important;
         gap: 0.35rem;
+    }
+    .mobile-date-range > :is(input[type="date"], input[data-ses-picker-type="date"]) {
+        flex: none;
+        width: 100%;
     }
     .mobile-date-range > span {
         align-self: center;
@@ -2132,6 +2723,215 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     transform: rotate(-90deg);
 }
 
+/* ハンバーガー・左ナビの閉じるボタン（#911）: アイコンの見た目は変えず、
+   押せる所だけ 44×44px に広げる（従来 23×35 / 18×26 で右上の
+   header-icon-btn 36px より細かった）。ヘッダー高さ 64px の内側に収まる。
+   d-lg-none が 992px 以上で display:none !important を付けるため、
+   ここで inline-flex にしても PC 幅では出ない。 */
+#sidebar-toggle-btn,
+#sidebar-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+}
+/* 閉じるボタンを 44px に広げた分、見出し行の右余白を詰めて
+   ブランド名が折り返さないようにし、× アイコンの中心位置も従来どおりに保つ
+   （px-4 の 24px + 旧ボタン半分 9px ≒ 右余白 12px + 44px の半分 22px）。 */
+.sidebar .sidebar-brand {
+    padding-right: 0.75rem !important;
+}
+.sidebar .sidebar-brand .brand-text {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* アイコンだけの小さいボタン（#912）: 見た目のアイコンは変えず、
+   押せる所だけ 32×32px 以上にする。提案かんばんのカード下アイコン
+   （16×23、PC幅でも同じ）・要員詳細の py-0 ボタン（32×23 / 16×23）・
+   契約詳細のコンプライアンス操作（30×21）に付ける。 */
+.tap-target-32 {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    min-height: 32px;
+}
+
+/* 押せる所が小さい操作の共通補正（#912）。スマホ幅だけに効かせ、
+   PC幅の表の密度は変えない（既存のモバイル規約と同じ 768px）。
+   - .btn-sm は高さ 32px 以上（py-0 / p-0 のものは幅も 32px 以上で中央寄せ）
+   - チェック／ラジオは 24×24px にし、ラベルの上下余白と合わせて
+     押せる高さを 32px 以上にする（入力自体を 32px にすると見た目が崩れる）
+   - スイッチは 44×24px にし、ラベルと合わせて高さ 32px 以上にする
+   - 表の中の素のチェック（請求書の一括選択など form-check-input でないもの）も 24px */
+@media (max-width: 768px) {
+    .content-area .btn-sm,
+    .modal .btn-sm,
+    .content-area .btn-group-sm > .btn {
+        min-height: 32px;
+    }
+    .content-area .btn-sm.py-0,
+    .content-area .btn-sm.p-0,
+    .modal .btn-sm.py-0,
+    .modal .btn-sm.p-0 {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 32px;
+    }
+    .content-area .form-check,
+    .modal .form-check {
+        min-height: 32px;
+        padding-left: 2.25rem;
+    }
+    .content-area .form-check .form-check-input,
+    .modal .form-check .form-check-input {
+        margin-left: -2.25rem;
+        margin-top: 0.25rem;
+    }
+    .content-area .form-check-input,
+    .modal .form-check-input,
+    .content-area .table input[type="checkbox"]:not(.form-check-input),
+    .content-area .table input[type="radio"]:not(.form-check-input) {
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+    .content-area .table input[type="checkbox"]:not(.form-check-input),
+    .content-area .table input[type="radio"]:not(.form-check-input) {
+        margin: 0;
+        vertical-align: middle;
+        cursor: pointer;
+    }
+    .content-area .form-check-label,
+    .modal .form-check-label {
+        padding-top: 0.25rem;
+        padding-bottom: 0.25rem;
+    }
+    .content-area .form-switch,
+    .modal .form-switch {
+        padding-left: 3.5rem;
+    }
+    .content-area .form-switch .form-check-input,
+    .modal .form-switch .form-check-input {
+        width: 2.75rem;
+        margin-left: -3.5rem;
+    }
+}
+
+/* 承認申請詳細の操作ボタン（#933）。コメント欄の下に置き（テンプレート側）、
+   PC幅は並び規約 O1 どおり補助（却下・差戻し・取下げ）が左、主操作の承認が
+   margin-left:auto で一番右に離れる。スマホ幅は1つずつ縦に並べ、高さ44px以上・
+   全幅にし、承認を先頭、却下を末尾＋上余白で承認から離す（誤タップ防止）。 */
+@media (min-width: 769px) {
+    .approval-actions [data-action="approve"],
+    .approval-actions [data-action="resubmit"] {
+        margin-left: auto;
+    }
+    /* 承認と再申請が両方あるときは主操作同士を隣り合わせに保つ */
+    .approval-actions [data-action="resubmit"] + [data-action="approve"] {
+        margin-left: 0;
+    }
+}
+@media (max-width: 768px) {
+    .approval-actions {
+        flex-direction: column;
+        flex-wrap: nowrap;
+    }
+    .approval-actions .btn {
+        width: 100%;
+        min-height: 44px;
+    }
+    .approval-actions [data-action="approve"] {
+        order: -2;
+    }
+    .approval-actions [data-action="resubmit"] {
+        order: -1;
+    }
+    .approval-actions [data-action="reject"] {
+        order: 2;
+        margin-top: 1rem;
+    }
+}
+
+/* サーベイ回答（#934）。1〜5の選択肢はボタン状ラベル全体を押せる範囲にし
+   （各44px以上・間隔8px、選択中は枠と背景で示す）、同意チェックも
+   ラベル全体で高さ44px以上にする。送信ボタンも同じ高さに揃える。
+   一覧の1件はタイトル・状態・期間の行分け（JS側のマークアップ）が前提。 */
+.survey-scale-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+.survey-scale-option {
+    flex: 1 1 44px;
+    min-width: 44px;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.5rem 0.25rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+}
+.survey-scale-option .form-check-input {
+    flex: 0 0 auto;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0;
+    cursor: pointer;
+}
+.survey-scale-option:has(.form-check-input:checked) {
+    border-color: var(--accent-blue);
+    background-color: var(--bg-tertiary);
+    font-weight: 700;
+}
+.survey-scale-option:focus-within {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+.survey-consent {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.5rem 0.25rem;
+    cursor: pointer;
+}
+.survey-consent .form-check-input {
+    flex: 0 0 auto;
+    width: 1.75rem;
+    height: 1.75rem;
+    margin: 0;
+    cursor: pointer;
+}
+.survey-consent:focus-within {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+.survey-submit-btn {
+    min-height: 44px;
+}
+/* #934追記: 未入力の必須設問・同意チェックは赤枠で示す（通知だけでは
+   どの設問が未入力か分からない）。入力されると JS がクラスを外す。 */
+.survey-question-missing,
+.survey-consent-missing {
+    outline: 2px solid var(--accent-red);
+    outline-offset: -2px;
+    border-radius: var(--radius-md);
+}
+.survey-campaign-item .survey-campaign-title {
+    overflow-wrap: anywhere;
+}
+
 /* ヘッダー右上: アイコン間 8px、検索と新規作成の間だけ 16px */
 .top-header .header-tools {
     gap: 0.5rem;
@@ -2266,11 +3066,49 @@ input[type="month"]::-webkit-datetime-edit-year-field {
     color: var(--heading-color);
 }
 
+/* 離れた位置に開く折りたたみ欄（#936）: スクロール先が固定ヘッダーに隠れないようにする。
+   欄自体（tabindex="-1"）へのフォーカスは位置の目印なので枠は出さない。 */
+[data-collapse-scroll] {
+    scroll-margin-top: 5.5rem;
+}
+[data-collapse-scroll]:focus {
+    outline: none;
+}
+
 /* ================== PRINT STYLES ================== */
 @media print {
     body {
         background-color: #ffffff !important;
         color: #000000 !important;
+    }
+    /* 横スクロールの手掛かり（#922）は画面専用。印刷物に影・矢印を出さない */
+    .table-scroll-wrap::before,
+    .table-scroll-wrap::after {
+        display: none !important;
+    }
+    /* 列数ティアの表最小幅（#939）は画面の横スクロール前提。用紙幅
+       （1199.98px 未満に当たる）で表がはみ出さないよう印刷では外す。
+       名前列の下限（.name-cell の 10em）は詳細度で勝ち、印刷でも残る。 */
+    .table-responsive > table {
+        min-width: 0 !important;
+    }
+    .table-responsive td {
+        min-width: 0;
+    }
+    /* 先頭列固定（#931）は画面専用。印刷では通常配置に戻す。
+       ダークテーマの固定列背景（--bg-card）が残ると黒文字が濃い地に沈むため、
+       背景と文字色も印刷用に白地・黒字へ戻す（状態行の追随色も含む）。 */
+    .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+        position: static !important;
+        background-color: #fff !important;
+        color: #000000 !important;
+        box-shadow: none !important;
+    }
+    /* ライトテーマで固定列の影を戻す規則（詳細度が高い）も印刷では打ち消す */
+    [data-bs-theme="light"] .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+        background-color: #fff !important;
+        color: #000000 !important;
+        box-shadow: none !important;
     }
     .sidebar, .top-header, .no-print {
         display: none !important;

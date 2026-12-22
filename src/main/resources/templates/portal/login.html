@@ -12,7 +12,7 @@
     <h1 class="portal-brand" th:text="#{app.title}">SES管理プロ</h1>
 
     <!-- ログインフォーム -->
-    <section class="portal-card" id="loginSection" aria-label="ログイン">
+    <section class="portal-card" id="loginSection" th:aria-label="#{portal.login.ariaLabel}" aria-label="ログイン">
         <h2 th:text="#{portal.login.title}">ログイン</h2>
         <div class="alert alert-success" id="acceptedNotice" role="status" th:if="${param.accepted != null}"
              th:text="#{portal.login.accepted}">登録が完了しました。メールアドレスとパスワードでログインしてください。</div>
@@ -43,7 +43,7 @@
     </section>
 
     <!-- MFA初期設定 -->
-    <section class="portal-card d-none" id="mfaSetupSection" aria-label="MFA設定">
+    <section class="portal-card d-none" id="mfaSetupSection" th:aria-label="#{portal.mfa.setupTitle}" aria-label="MFA設定">
         <h2 th:text="#{portal.mfa.setupTitle}">認証アプリの設定</h2>
         <div class="alert alert-danger d-none" id="mfaSetupError" role="alert" aria-live="polite"></div>
         <p th:text="#{portal.mfa.setupGuide}">認証アプリ（Google Authenticator等）で下のQRコードまたは秘密鍵を登録してください。</p>

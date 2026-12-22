@@ -127,12 +127,12 @@ function renderCandidates(records) {
 
         const tr = `
             <tr>
-                <td class="ps-4">
+                <td class="ps-4 candidate-name-cell">
                     <a href="/candidate/detail?id=${c.id}" class="text-light text-decoration-none fw-bold">${SES.escapeHtml(c.name || '-')}</a>
                 </td>
                 <td><span class="status-badge ${stageBadgeClass(c.currentStage)}">${SES.escapeHtml(stageLabel(c.currentStage))}</span></td>
                 <td class="text-truncate" style="max-width: 260px;">${SES.escapeHtml(c.skillSummary || '-')}</td>
-                <td>${c.desiredRate ? Number(c.desiredRate).toLocaleString() : '-'}</td>
+                <td class="text-end tabular-nums text-nowrap">${c.desiredRate ? Number(c.desiredRate).toLocaleString() : '-'}</td>
                 <td>${SES.escapeHtml(c.source || '-')}</td>
                 <td>${nextActionHtml}</td>
                 <td class="text-end pe-4">

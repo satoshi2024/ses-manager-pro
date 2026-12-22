@@ -9,7 +9,7 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-briefcase me-2 text-success"></i><th:block th:text="#{project.list.header}">案件管理</th:block></h2>
-        <button class="btn btn-success shadow-sm" id="project-new-button" data-bs-toggle="modal" data-bs-target="#projectModal" onclick="openNewProject()">
+        <button class="btn btn-primary shadow-sm" id="project-new-button" data-bs-toggle="modal" data-bs-target="#projectModal" onclick="openNewProject()">
             <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{common.register_new}">新規登録</th:block>
         </button>
     </div>
@@ -57,8 +57,8 @@
                         <tr class="text-nowrap">
                             <th scope="col" class="ps-4" th:text="#{project.table.name}">案件名</th>
                             <th scope="col" th:text="#{project.table.customer}">顧客</th>
-                            <th scope="col" th:text="#{project.table.price}">単価(下限-上限)</th>
-                            <th scope="col" class="text-center" th:text="#{project.table.required_count}">募集人数</th>
+                            <th scope="col" class="text-end tabular-nums text-nowrap" th:text="#{project.table.price}">単価(下限-上限)</th>
+                            <th scope="col" class="text-end tabular-nums text-nowrap" th:text="#{project.table.required_count}">募集人数</th>
                             <th scope="col" class="text-center" th:text="#{project.table.remote}">リモート</th>
                             <th scope="col" th:text="#{project.table.required_skills}">要求スキル</th>
                             <th scope="col" th:text="#{project.table.status}">ステータス</th>
@@ -73,9 +73,7 @@
             
             <!-- ページネーション -->
             <div class="card-footer border-dark bg-transparent py-3 d-flex justify-content-between align-items-center">
-                <div class="text-muted small ps-2">
-                    全 24 件中 1-4 件を表示
-                </div>
+                <div class="text-muted small ps-2"><span th:text="#{common.loading}">読み込み中...</span></div>
                 <nav aria-label="Page navigation">
                     <ul class="pagination pagination-sm mb-0 pe-2">
                         <li class="page-item disabled">
@@ -99,11 +97,11 @@
 
     <!-- Project Registration Modal -->
     <div class="modal fade" id="projectModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-briefcase me-2 text-success"></i><span id="project-modal-title-text" th:text="#{project.modal.title}">案件登録</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="project-form">
@@ -183,7 +181,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-robot me-2 text-accent-purple"></i><th:block th:text="#{project.matching.title}">候補要員 (AIマッチング)</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4 bg-tertiary" id="matchingResultModalBody">
                     <div class="text-center text-muted py-5"><div class="spinner-border text-primary" role="status"></div><div class="mt-2" th:text="#{project.matching.loading}">AIマッチング実行中...</div></div>

@@ -13,6 +13,9 @@
             <h4 class="text-white fw-bold mb-1"><i class="bi bi-cart-check me-2 text-accent-blue"></i><span th:text="#{salesOrder.title}">注文管理</span></h4>
             <p class="text-muted small mb-0" th:text="#{salesOrder.subtitle}">顧客からの注文・注文請書・契約化までのステータスを一元管理します</p>
         </div>
+        <!-- #940: 主ボタンは絞り込み form の外（見出し右）に置く。form 内だとスマホ幅で
+             絞り込みパネルが折りたたまれ（#searchForm が display:none）、開くまで見えない。 -->
+        <button type="button" id="btnNewSalesOrder" class="btn btn-primary btn-sm text-nowrap" th:text="#{salesOrder.btn.new}">注文作成</button>
     </div>
 
     <div class="card mb-3">
@@ -40,7 +43,6 @@
                 </div>
                 <div class="col-md-3 d-flex gap-2 flex-nowrap">
                     <button type="button" id="btnSearchSalesOrder" class="btn btn-outline-secondary btn-sm text-nowrap" th:text="#{common.btn.search}">検索</button>
-                    <button type="button" id="btnNewSalesOrder" class="btn btn-primary btn-sm text-nowrap" th:text="#{salesOrder.btn.new}">注文作成</button>
                 </div>
             </form>
         </div>
@@ -71,11 +73,11 @@
 
     <!-- 注文作成/編集モーダル -->
     <div class="modal fade" id="salesOrderModal" tabindex="-1" aria-labelledby="salesOrderModalTitle" aria-hidden="true">
-        <div class="modal-dialog modal-xl">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="salesOrderModalTitle" th:text="#{salesOrder.btn.new}">注文作成</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="salesOrderForm" class="row g-2">
@@ -177,11 +179,11 @@
 
     <!-- 注文詳細モーダル -->
     <div class="modal fade" id="salesOrderDetailModal" tabindex="-1" aria-labelledby="salesOrderDetailModalTitle" aria-hidden="true">
-        <div class="modal-dialog modal-xl">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="salesOrderDetailModalTitle" th:text="#{salesOrder.detail.title}">注文詳細</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body" id="salesOrderDetailBody">
                     <div class="text-muted" th:text="#{common.loading}">読み込み中...</div>

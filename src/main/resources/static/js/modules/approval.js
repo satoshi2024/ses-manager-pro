@@ -170,7 +170,7 @@ function renderApprovalList(data) {
             + '<td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal text-nowrap" title="' + SES.escapeHtml(rawType) + '">' + SES.escapeHtml(typeLabel) + '</span></td>'
             + '<td>' + SES.escapeHtml(approvalTargetDisplay(r)) + '</td>'
             + (approvalView() === 'mine' ? '' : '<td class="text-nowrap">' + SES.escapeHtml(applicantDisplay) + '</td>')
-            + '<td class="text-end text-nowrap">' + SES.escapeHtml(amount) + '</td><td class="text-nowrap">' + approvalStatusBadge(r.status) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + SES.escapeHtml(amount) + '</td><td class="text-nowrap">' + approvalStatusBadge(r.status) + '</td>'
             + '<td class="text-nowrap">' + SES.escapeHtml(approvalFormatDateTime(r.requestedAt)) + '</td><td class="text-end text-nowrap"><a class="btn btn-outline-primary btn-sm text-nowrap" href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(SES.i18n.t('common.detail', '詳細')) + '</a></td></tr>');
     });
     $('#approvalPaginationInfo').text(SES.i18n.t('approval.pagination', { total: data.total, current: data.current, pages: data.pages }, '全 {total} 件 ({current}/{pages}ページ)'));
@@ -242,15 +242,18 @@ function approvalValue(value, masked, field) {
 
 function renderApprovalActions(data) {
     const actions = $('#approvalActions').empty();
-    if (data.canApprove) actions.append(approvalActionButton('approve', 'btn-outline-success', 'approval.action.approve'));
+    // #933: 並び規約 O1（補助が左・主操作が一番右）に合わせ、却下・差戻し・取下げを左、
+    // 主操作の承認（塗りつぶし）／再申請を右に置く。スマホでは common.css が縦並びにし、
+    // 承認を先頭・却下を末尾へ回して離す。処理・必須コメント検証は従来どおり。
     if (data.canReject) actions.append(approvalActionButton('reject', 'btn-outline-danger', 'approval.action.reject'));
     if (data.canReturn) actions.append(approvalActionButton('return', 'btn-outline-warning', 'approval.action.return'));
     if (data.canWithdraw) actions.append(approvalActionButton('withdraw', 'btn-outline-secondary', 'approval.action.withdraw'));
-    if (data.canResubmit) actions.append(approvalActionButton('resubmit', 'btn-outline-primary', 'approval.action.resubmit'));
+    if (data.canResubmit) actions.append(approvalActionButton('resubmit', 'btn-primary', 'approval.action.resubmit'));
+    if (data.canApprove) actions.append(approvalActionButton('approve', 'btn-success', 'approval.action.approve'));
     if (actions.children().length) actions.find('button').on('click', function () { submitApprovalAction($(this).data('action'), data); });
 }
 
-function approvalActionButton(action, style, key) { return '<button type="button" class="btn ' + style + ' btn-sm text-nowrap" data-action="' + action + '">' + SES.escapeHtml(SES.i18n.t(key, approvalCodeLabel(APPROVAL_ACTION_KEYS, action))) + '</button>'; }
+function approvalActionButton(action, style, key) { return '<button type="button" class="btn ' + style + ' text-nowrap" data-action="' + action + '">' + SES.escapeHtml(SES.i18n.t(key, approvalCodeLabel(APPROVAL_ACTION_KEYS, action))) + '</button>'; }
 
 async function submitApprovalAction(action, data) {
     // #792: 差戻し理由は必須。確認ダイアログの前に止め、コメント欄へ誘導する

@@ -464,7 +464,7 @@ window.AccountingIntegration = (function () {
                     <td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal">${escapeHtml(jobTypeLabel(j.jobType))}</span></td>
                     <td class="text-nowrap">${escapeHtml(targetLabel(j.targetType, j.targetId))}</td>
                     <td class="text-nowrap">${statusBadge}</td>
-                    <td class="text-nowrap">${j.attemptCount || 0}</td>
+                    <td class="text-end tabular-nums text-nowrap">${j.attemptCount || 0}</td>
                     <td class="font-monospace small text-nowrap">${escapeHtml(j.externalId || '-')}</td>
                     <td class="small text-muted text-nowrap">${escapeHtml(formatTimestamp(j.createdAt))}</td>
                     <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${actionBtns}</div></td>
@@ -664,7 +664,7 @@ window.AccountingIntegration = (function () {
         let linesHtml = summary.lines.map(function (d) {
             return `<tr>
                 <td>${escapeHtml(d.description || '-')}</td>
-                <td class="text-end font-monospace">${escapeHtml(formatYen(d.amount))}</td>
+                <td class="text-end tabular-nums font-monospace">${escapeHtml(formatYen(d.amount))}</td>
                 <td class="font-monospace">${escapeHtml(d.account || '-')}</td>
                 <td class="font-monospace">${escapeHtml(d.tax || '-')}</td>
             </tr>`;
@@ -713,7 +713,7 @@ window.AccountingIntegration = (function () {
                             <thead class="table-light">
                                 <tr>
                                     <th>${escapeHtml(t('description'))}</th>
-                                    <th class="text-end">${escapeHtml(t('amount'))}</th>
+                                    <th class="text-end tabular-nums">${escapeHtml(t('amount'))}</th>
                                     <th>${escapeHtml(t('accountCode'))}</th>
                                     <th>${escapeHtml(t('taxCode'))}</th>
                                 </tr>
@@ -914,9 +914,9 @@ window.AccountingIntegration = (function () {
                 <tr>
                     <td><span class="badge bg-light text-dark border">${escapeHtml(reconcileCategoryLabel(it.category))}</span></td>
                     <td><strong>${escapeHtml(it.internalNo || '-')}</strong><br><span class="small text-muted">${escapeHtml(reconcilePartnerLabel(it))}</span></td>
-                    <td class="text-end">${it.internalAmount != null ? '&yen;' + escapeHtml(Number(it.internalAmount).toLocaleString()) : '-'}</td>
+                    <td class="text-end tabular-nums text-nowrap">${it.internalAmount != null ? '&yen;' + escapeHtml(Number(it.internalAmount).toLocaleString()) : '-'}</td>
                     <td><code>${escapeHtml(it.externalDealId || '-')}</code><br><span class="small text-muted">${escapeHtml(it.externalRefNo || '-')}</span></td>
-                    <td class="text-end">${it.externalAmount != null ? '&yen;' + escapeHtml(Number(it.externalAmount).toLocaleString()) : '-'}</td>
+                    <td class="text-end tabular-nums text-nowrap">${it.externalAmount != null ? '&yen;' + escapeHtml(Number(it.externalAmount).toLocaleString()) : '-'}</td>
                     <td>${statusBadge}</td>
                     <td class="small text-danger">${escapeHtml(reconcileReasonLabel(it))}</td>
                     <td>${actionBtn}</td>

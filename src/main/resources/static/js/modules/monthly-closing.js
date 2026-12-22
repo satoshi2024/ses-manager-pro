@@ -100,12 +100,15 @@ function showClosingDetail(key) {
     const month = encodeURIComponent(s.month);
     let rows = [];
     let headers = [];
+    // 数値列（金額・残高・実績時間）の列番号。見出し・セルとも右寄せにする（#941）。
+    let numericCols = [];
     const h = (k) => SES.i18n.t(k);
     if (key === 'closing.item.unentered') {
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.action')];
         rows = s.unenteredWork.map(r => [r.contractNo, r.engineerName, r.projectName, `<a href="/work-record?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openWorkRecord'))}</a>`]);
     } else if (key === 'closing.item.unconfirmed') {
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.status'), h('closing.detail.hours'), h('closing.detail.action')];
+        numericCols = [4];
         rows = s.unconfirmedRecords.map(r => [r.contractNo, r.engineerName, r.projectName, workRecordStatusLabel(r.status), r.actualHours, `<a href="/work-record?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openWorkRecord'))}</a>`]);
     } else if (key === 'closing.item.unbilled') {
         headers = [h('closing.detail.customerEngineer'), h('closing.detail.project'), h('closing.detail.amount'), h('closing.detail.action')];
@@ -116,13 +119,13 @@ function showClosingDetail(key) {
         (s.unbilledConfirmed || []).forEach(g => {
             html += `<h6>${SES.escapeHtml(g.customerName)} (${SES.escapeHtml(h('closing.detail.subtotal'))}: ¥${Number(g.subtotal || 0).toLocaleString()})</h6>`;
             html += `<div class="table-responsive"><table class="table table-sm table-bordered"><thead><tr>`;
-            headers.forEach(hdr => html += `<th>${SES.escapeHtml(hdr)}</th>`);
+            headers.forEach((hdr, i) => html += `<th${i === 2 ? ' class="text-end tabular-nums text-nowrap"' : ''}>${SES.escapeHtml(hdr)}</th>`);
             html += `</tr></thead><tbody>`;
             g.items.forEach(r => {
                 html += `<tr>
                     <td>${SES.escapeHtml(r.engineerName)}</td>
                     <td>${SES.escapeHtml(r.projectName)}</td>
-                    <td>¥${Number(r.billingAmount || 0).toLocaleString()}</td>
+                    <td class="text-end tabular-nums text-nowrap">¥${Number(r.billingAmount || 0).toLocaleString()}</td>
                     <td><a href="/invoice?month=${month}&customerId=${encodeURIComponent(g.customerId)}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.createInvoice'))}</a></td>
                 </tr>`;
             });
@@ -132,9 +135,11 @@ function showClosingDetail(key) {
         return;
     } else if (key === 'closing.item.unpaidBp') {
         headers = [h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.amount'), h('closing.detail.action')];
+        numericCols = [2];
         rows = s.unpaidBp.map(r => [r.engineerName, r.projectName, r.amount == null ? '-' : '¥' + Number(r.amount).toLocaleString(), `<a href="/invoice?tab=bp-payment&month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openPayment'))}</a>`]);
     } else if (key === 'closing.item.overdue') {
         headers = [h('closing.detail.invoiceNo'), h('closing.detail.customer'), h('closing.detail.balance'), h('closing.detail.dueDate'), h('closing.detail.action')];
+        numericCols = [2];
         rows = s.overdueInvoices.map(r => [r.invoiceNo, r.customerName, '¥' + Number(r.balance || 0).toLocaleString(), r.dueDate, `<a href="/invoice?invoiceId=${encodeURIComponent(r.invoiceId)}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.remind'))}</a>`]);
     } else if (key === 'closing.item.unaccepted') {
         headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.workMonth'), h('closing.detail.status'), h('closing.detail.action')];
@@ -148,7 +153,7 @@ function showClosingDetail(key) {
             `<a href="/compliance" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openDetail'))}</a>`]);
     }
     let html = `<h5>${SES.escapeHtml(SES.i18n.t(key))}</h5><div class="table-responsive"><table class="table table-sm table-bordered"><thead><tr>`;
-    headers.forEach(hdr => html += `<th>${SES.escapeHtml(hdr)}</th>`);
+    headers.forEach((hdr, i) => html += `<th${numericCols.includes(i) ? ' class="text-end tabular-nums text-nowrap"' : ''}>${SES.escapeHtml(hdr)}</th>`);
     html += '</tr></thead><tbody>';
     if (rows.length === 0) {
         html += `<tr><td colspan="${headers.length}" class="text-center text-muted">${SES.escapeHtml(h('closing.detail.empty'))}</td></tr>`;
@@ -156,7 +161,7 @@ function showClosingDetail(key) {
     rows.forEach(r => {
         html += '<tr>';
         for (let i = 0; i < r.length - 1; i++) {
-            html += `<td>${SES.escapeHtml(String(r[i] == null ? '' : r[i]))}</td>`;
+            html += `<td${numericCols.includes(i) ? ' class="text-end tabular-nums text-nowrap"' : ''}>${SES.escapeHtml(String(r[i] == null ? '' : r[i]))}</td>`;
         }
         html += `<td>${r[r.length - 1]}</td></tr>`;
     });

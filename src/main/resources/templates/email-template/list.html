@@ -42,11 +42,11 @@
 
     <!-- Modal for Create/Edit -->
     <div class="modal fade" id="templateModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-card border-theme shadow-lg">
                 <div class="modal-header border-theme bg-tertiary">
                     <h5 class="modal-title fw-bold" id="modal-title" th:text="#{emailTemplate.modal.title.edit}">テンプレート編集</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="template-form">

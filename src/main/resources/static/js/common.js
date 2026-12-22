@@ -156,7 +156,7 @@ const SES = {
                     const payrollApi = typeof url === 'string'
                         && (url.indexOf('/api/payroll') === 0 || url.indexOf('/api/my/payroll') === 0);
                     if (payrollApi) {
-                        let message = '給与連携で認証エラーが発生しました。';
+                        let message = SES.i18n.t('error.payrollAuth');
                         try {
                             const errBody = await response.json();
                             if (errBody && errBody.message) {
@@ -191,18 +191,18 @@ const SES = {
                         forbidden.serverMessage = serverMessage;
                         throw forbidden;
                     }
-                    SES.toast.error('アクセス権限がありません。');
+                    SES.toast.error(SES.i18n.t('error.http.403'));
                     throw new Error('Forbidden');
                 }
                 if (response.status >= 500) {
-                    SES.toast.error('サーバーエラーが発生しました。');
+                    SES.toast.error(SES.i18n.t('error.server'));
                     throw new Error('Server Error');
                 }
                 
                 // ApiResult形式のパース
                 const result = await response.json();
                 if (result.code !== 200) {
-                    SES.toast.error(result.message || '処理に失敗しました。');
+                    SES.toast.error(result.message || SES.i18n.t('error.processFailed'));
                     throw new Error(result.message);
                 }
                 
@@ -211,7 +211,7 @@ const SES = {
             } catch (error) {
                 console.error('API Error:', error);
                 if (error instanceof TypeError) {
-                    SES.toast.error('通信エラーが発生しました。ネットワーク接続を確認してください。');
+                    SES.toast.error(SES.i18n.t('error.networkCheck'));
                 }
                 throw error;
             }
@@ -265,24 +265,62 @@ const SES = {
      * トースト通知 (Bootstrap 5 Toast利用)
      */
     toast: {
-        success: function(message) { this._show(message, 'success', 'bi-check-circle-fill', 'text-success'); },
-        error: function(message) { this._show(message, 'danger', 'bi-exclamation-triangle-fill', 'text-danger'); },
-        warning: function(message) { this._show(message, 'warning', 'bi-exclamation-circle-fill', 'text-warning'); },
-        info: function(message) { this._show(message, 'info', 'bi-info-circle-fill', 'text-info'); },
-        
+        // options.delay（ms）で表示時間を延ばせる。全件列挙のような長い
+        // 通知（#934 の未入力一覧）は既定の3秒では読み切れないため、
+        // 呼び出し側が文量に応じた delay を渡す。数値だけでもよい。
+        success: function(message, options) { this._show(message, 'success', 'bi-check-circle-fill', 'text-success', options); },
+        error: function(message, options) { this._show(message, 'danger', 'bi-exclamation-triangle-fill', 'text-danger', options); },
+        warning: function(message, options) { this._show(message, 'warning', 'bi-exclamation-circle-fill', 'text-warning', options); },
+        info: function(message, options) { this._show(message, 'info', 'bi-info-circle-fill', 'text-info', options); },
+
         // 直近のエラートースト（画面側が通知済みか、同一文言の重複かの判定用。#177）
         _lastErrorMessage: null,
         _lastErrorAt: 0,
+        _lastErrorDelay: 3000,
 
-        _show: function(message, type, iconClass, textClass) {
+        /**
+         * 管理者不足アラート（#administrator-readiness）の実高さを CSS 変数へ
+         * 反映し、トーストがアラートとヘッダーに重ならないようにする。
+         * アラートは通常配置でヘッダーを押し下げるため、固定位置の
+         * トースト側でその分を top に加算する（common.css の :has() 規則）。
+         * 折り返しで高さが変わるので、表示のたびとリサイズで測り直す。
+         */
+        _syncAlertOffset: function() {
+            const root = document.documentElement;
+            if (!root || !root.style) return;
+            const alert = document.getElementById('administrator-readiness');
+            if (alert) {
+                root.style.setProperty(
+                        '--administrator-alert-height', alert.offsetHeight + 'px');
+            } else {
+                root.style.removeProperty('--administrator-alert-height');
+            }
+        },
+
+        init: function() {
+            this._syncAlertOffset();
+            const alert = document.getElementById('administrator-readiness');
+            if (alert && window.ResizeObserver) {
+                const self = this;
+                new ResizeObserver(function() { self._syncAlertOffset(); }).observe(alert);
+            }
+        },
+
+        _show: function(message, type, iconClass, textClass, options) {
+            const delay = typeof options === 'number' ? options
+                    : (options && options.delay) || 3000;
             if (type === 'danger') {
                 const now = Date.now();
-                // 同じ文言のエラーが表示中（delay 3000ms）に重なったら2つ目を出さない。
-                // 共通ハンドラと画面側、または呼び出し元の後段通知が同じ失敗を重ねて知らせるのを防ぐ。
-                if (message === this._lastErrorMessage && now - this._lastErrorAt < 3000) return;
+                // 同じ文言のエラーが表示中（そのトーストの delay の間）に重なったら
+                // 2つ目を出さない。共通ハンドラと画面側、または呼び出し元の後段通知が
+                // 同じ失敗を重ねて知らせるのを防ぐ。
+                if (message === this._lastErrorMessage
+                        && now - this._lastErrorAt < this._lastErrorDelay) return;
                 this._lastErrorMessage = message;
                 this._lastErrorAt = now;
+                this._lastErrorDelay = delay;
             }
+            this._syncAlertOffset();
 
             const container = document.getElementById('toast-container');
             if (!container) return;
@@ -305,7 +343,7 @@ const SES = {
             
             container.insertAdjacentHTML('beforeend', html);
             const toastElement = document.getElementById(toastId);
-            const bsToast = new bootstrap.Toast(toastElement, { delay: 3000 });
+            const bsToast = new bootstrap.Toast(toastElement, { delay: delay });
             bsToast.show();
             
             // クリーンアップ
@@ -906,7 +944,7 @@ const SES = {
 
         renderError: function() {
             $('#notification-list').html(
-                '<span class="dropdown-item-text text-danger small py-2">通知を読み込めませんでした</span>'
+                '<span class="dropdown-item-text text-danger small py-2">' + SES.escapeHtml(SES.i18n.t('notification.loadFailed')) + '</span>'
             );
         }
     },
@@ -939,6 +977,51 @@ const SES = {
             card.classList.add('filter-card');
             // 初期状態は折りたたみ。広い画面ではCSS側でこの属性が無視される。
             card.setAttribute('data-filter-collapsed', 'true');
+
+            // 畳んだ状態を見出し1行＋件数バッジだけにするための分類（#924）。
+            // フォームより前の要素（「検索条件」見出し＋保存ビューの行）は
+            // 開いたときだけ出す。本体がフォームとその前置きだけの画面では
+            // 本体ごと隠して余白を残さないが、同じ本体に表・集計等のデータが
+            // 同居する画面（月次締め・請求等）ではデータを隠さないよう本体を残す。
+            const siblings = Array.from(body.children).filter(function(el) {
+                return el.tagName !== 'SCRIPT' && el.tagName !== 'TEMPLATE';
+            });
+            const formIndex = siblings.indexOf(form);
+            if (formIndex >= 0) {
+                siblings.slice(0, formIndex).forEach(function(el) {
+                    el.classList.add('filter-aux');
+                });
+                if (formIndex === siblings.length - 1) {
+                    body.classList.add('filter-card-body-form-only');
+                }
+            } else {
+                // フォームが本体の直接子でない画面（請求・支払のタブ内等）。
+                // 本体直下だけ見ると前置きも余白も畳めず、畳んだときに
+                // 空の帯が残る。フォームから本体までの各階層で、フォームを
+                // 包む要素より前の兄弟を前置き（filter-aux）として扱い、
+                // 祖先には畳んだとき余白を詰める印を付ける。同じ祖先内の
+                // 表等のデータは隠さない。
+                body.classList.add('filter-card-body-nested-form');
+                let node = form;
+                while (node && node !== body) {
+                    const parent = node.parentElement;
+                    if (!parent) break;
+                    if (parent !== body) parent.classList.add('filter-form-ancestor');
+                    Array.from(parent.children)
+                        .filter(function(el) {
+                            return el.tagName !== 'SCRIPT' && el.tagName !== 'TEMPLATE';
+                        })
+                        .forEach(function(el) {
+                            if (el === node) return;
+                            // 包む要素より前にあるものだけが前置き
+                            if (node.compareDocumentPosition(el)
+                                    & Node.DOCUMENT_POSITION_PRECEDING) {
+                                el.classList.add('filter-aux');
+                            }
+                        });
+                    node = parent;
+                }
+            }
 
             const toggle = document.createElement('button');
             toggle.type = 'button';
@@ -995,6 +1078,154 @@ const SES = {
             badge.textContent = count;
             badge.title = SES.i18n.t('common.filter.activeCount', count);
             badge.classList.toggle('d-none', count === 0);
+        }
+    },
+
+    /**
+     * 一覧の下など、開くボタンから離れた位置に開く折りたたみ欄（#936）。
+     *
+     * 承認ルート登録のように一覧（30行）の下に開く欄は、押しても画面が
+     * 動かず「何も起きない」ように見えた。data-collapse-scroll を付けた欄は
+     * 開き終わったら欄の位置までスクロールして見せ、フォーカスも欄へ移す。
+     * 閉じたときは、フォーカスが行き場を失っていたら開くボタンへ戻す。
+     * 左ナビのセクション等の隣接する折りたたみには付けない。
+     */
+    collapsePanel: {
+        init: function() {
+            if (this.initialized) return;
+            this.initialized = true;
+            document.addEventListener('shown.bs.collapse', function(e) {
+                const panel = e.target;
+                if (!panel || !panel.matches || !panel.matches('[data-collapse-scroll]')) return;
+                const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                panel.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+                panel.focus({ preventScroll: true });
+            });
+            document.addEventListener('hidden.bs.collapse', function(e) {
+                const panel = e.target;
+                if (!panel || !panel.matches || !panel.matches('[data-collapse-scroll]') || !panel.id) return;
+                // フォーカスが行き場を失った場合（body）だけでなく、閉じた
+                // パネルの中（見えない要素）に残っている場合も開くボタンへ
+                // 戻す。パネル外の要素に移っている場合は奪わない。
+                const active = document.activeElement;
+                if (active && active !== document.body && !panel.contains(active)) return;
+                // id にセレクタの特殊文字が含まれても壊れないよう escape する
+                const escapedId = window.CSS && CSS.escape
+                        ? CSS.escape(panel.id)
+                        : panel.id.replace(/["\\]/g, '\\$&');
+                const trigger = Array.from(document.querySelectorAll(
+                    '[data-bs-toggle="collapse"][data-bs-target="#' + escapedId + '"]'))
+                    .find(function(el) { return !panel.contains(el); });
+                if (trigger) trigger.focus({ preventScroll: true });
+            });
+        }
+    },
+
+    /**
+     * 一覧表の横スクロールの手掛かり（#922）。
+     *
+     * D3（1024px）・T1（820px）では右端の「操作」列が .table-responsive の
+     * 外に出る画面が21画面あるが、横にスクロールできる手掛かりが無く、
+     * 編集・詳細ボタンの存在に気づけなかった。各 .table-responsive を
+     * .table-scroll-wrap で包み、実際にスクロールできる方向にだけ
+     * 端の影と矢印（CSSの疑似要素）を出す。スクロールし切った方向・
+     * 収まっている表では影を出さないため、常時表示で誤解を招かない。
+     * 操作列の sticky 固定は、最終列が操作列でない表や行の縞・hover の
+     * 背景と競合するため採らない。
+     *
+     * 表は非同期描画・モーダル内生成が多いため、ResizeObserver で
+     * コンテナと表の幅変化を、MutationObserver で後から追加された
+     * .table-responsive を拾う。タブで隠れた表は表示時に RO が発火する。
+     * スマホ幅で横スクロールする .nav-tabs も同型のため同じ手掛かりを付ける。
+     */
+    tableScrollHint: {
+        init: function() {
+            this.enhanceAll(document);
+            if (!window.MutationObserver || !document.body) return;
+            const self = this;
+            new MutationObserver(function(mutations) {
+                mutations.forEach(function(mutation) {
+                    mutation.addedNodes.forEach(function(node) {
+                        if (node.nodeType !== 1) return;
+                        self.enhanceAll(node);
+                        // 既存の枠の中で表だけ差し替わった場合は、差し替え後の
+                        // 表を ResizeObserver で観測し直してから表示状態を更新する
+                        // （古い表だけ見ていると幅変化に追随できない）。
+                        const host = node.closest
+                            ? node.closest('.table-responsive, .content-area .nav-tabs') : null;
+                        if (host && host._sesScrollHintObserve) {
+                            host._sesScrollHintObserve();
+                        } else if (host && host._sesScrollHintUpdate) {
+                            host._sesScrollHintUpdate();
+                        }
+                    });
+                });
+            }).observe(document.body, { childList: true, subtree: true });
+        },
+
+        enhanceAll: function(root) {
+            if (root.classList && (root.classList.contains('table-responsive')
+                    || root.classList.contains('nav-tabs'))) {
+                this.enhance(root);
+            }
+            if (root.querySelectorAll) {
+                const self = this;
+                root.querySelectorAll('.table-responsive, .content-area .nav-tabs')
+                        .forEach(function(el) {
+                            self.enhance(el);
+                        });
+            }
+        },
+
+        enhance: function(el) {
+            if (!el || el.dataset.sesScrollHint || !el.parentNode) return;
+            el.dataset.sesScrollHint = 'true';
+            const wrap = document.createElement('div');
+            wrap.className = 'table-scroll-wrap';
+            el.parentNode.insertBefore(wrap, el);
+            wrap.appendChild(el);
+
+            const self = this;
+            // スクロール中は毎イベントでクラスを付け外しせず、rAF で
+            // 1フレームに1回へまとめる（レイアウト読み取りの連打を避ける）。
+            let rafPending = false;
+            const update = function() {
+                if (!window.requestAnimationFrame) {
+                    self.update(el, wrap);
+                    return;
+                }
+                if (rafPending) return;
+                rafPending = true;
+                requestAnimationFrame(function() {
+                    rafPending = false;
+                    self.update(el, wrap);
+                });
+            };
+            el._sesScrollHintUpdate = update;
+            el.addEventListener('scroll', update, { passive: true });
+            let observer = null;
+            // コンテナと現在の表を観測する。表が差し替わったら
+            // MutationObserver 側から呼ばれて新しい表を観測し直す。
+            el._sesScrollHintObserve = function() {
+                if (observer) {
+                    observer.disconnect();
+                    observer.observe(el);
+                    const table = el.querySelector('table');
+                    if (table) observer.observe(table);
+                }
+                update();
+            };
+            if (window.ResizeObserver) {
+                observer = new ResizeObserver(update);
+            }
+            el._sesScrollHintObserve();
+            update();
+        },
+
+        update: function(el, wrap) {
+            const maxScroll = el.scrollWidth - el.clientWidth;
+            wrap.classList.toggle('can-scroll-right', maxScroll > 1 && el.scrollLeft < maxScroll - 1);
+            wrap.classList.toggle('can-scroll-left', el.scrollLeft > 1);
         }
     },
 
@@ -1101,7 +1332,9 @@ const SES = {
 window.Toast = SES.toast;
 
 // SweetAlert2 の既定ボタン文言（英語の OK / Cancel）を全画面で i18n する（#247）。
-// 呼び出し側が confirmButtonText / cancelButtonText を明示した場合はそちらを優先する。
+// ボタンの並びも O2（キャンセルが左、主ボタンが右）に全画面でそろえる（#921）。
+// SweetAlert2 の既定は主ボタンが左・キャンセルが右のため reverseButtons を既定にする。
+// 呼び出し側が confirmButtonText / cancelButtonText / reverseButtons を明示した場合はそちらを優先する。
 // Swal 本体（close / showValidationMessage 等の静的メソッド）は差し替えず、fire だけを包む。
 if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 'function'
         && !window.Swal._sesI18nWrapped) {
@@ -1109,7 +1342,8 @@ if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 
     window.Swal.fire = function() {
         const defaults = {
             confirmButtonText: SES.i18n.t('common.ok', 'OK'),
-            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+            reverseButtons: true
         };
         let options;
         if (arguments.length === 1 && arguments[0] && typeof arguments[0] === 'object') {
@@ -1358,6 +1592,15 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 5. 絞り込みパネルの折りたたみ（スマホのみ有効。CSS側で制御）
     SES.filterPanel.init();
+
+    // 6. 一覧表の横スクロールの手掛かり（影・矢印はスクロール可能時のみ）
+    SES.tableScrollHint.init();
+
+    // 7. 離れた位置に開く折りたたみ欄を開いたら見える位置へスクロール（#936）
+    SES.collapsePanel.init();
+
+    // 8. 管理者不足アラートの高さをトースト位置へ反映する
+    SES.toast.init();
     
     // 5. ツールチップの初期化 (Bootstrap)
     const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');
@@ -1447,7 +1690,7 @@ $(function() {
                 //   (OR条件の第2項は「/loginを含まないURL全般」を誤判定するため削除)
                 const url = this.url || '';
                 if (url.indexOf('/api/') !== -1) {
-                    Toast.error('セッションが切れました。再ログインしてください。');
+                    Toast.error(SES.i18n.t('error.sessionExpiredRelogin'));
                     if (SES.pwa) SES.pwa.sessionExpired();
                     setTimeout(function() {
                         window.location.href = '/login';
@@ -1456,7 +1699,7 @@ $(function() {
             }
             // 401 Unauthorized
             if (xhr.status === 401) {
-                Toast.error('セッションが切れました。再ログインしてください。');
+                Toast.error(SES.i18n.t('error.sessionExpiredRelogin'));
                 if (SES.pwa) SES.pwa.sessionExpired();
                 setTimeout(function() {
                     window.location.href = '/login';
@@ -1496,12 +1739,12 @@ $(function() {
                     }
                 } catch (e) { /* non-JSON error pages are handled by CustomErrorController */ }
                 const fallback = {
-                    400: '入力内容に誤りがあります。',
-                    403: 'アクセス権限がありません。',
-                    404: '対象データが見つかりません。',
-                    409: '他の処理と競合しました。',
-                    500: 'サーバーエラーが発生しました。'
-                }[xhr.status] || '処理に失敗しました。';
+                    400: SES.i18n.t('error.httpFallback.400'),
+                    403: SES.i18n.t('error.http.403'),
+                    404: SES.i18n.t('error.httpFallback.404'),
+                    409: SES.i18n.t('error.httpFallback.409'),
+                    500: SES.i18n.t('error.server')
+                }[xhr.status] || SES.i18n.t('error.processFailed');
                 // 抑止は「直前に画面側が出した文言と一致する」ときだけにする。
                 // 別要求のエラートースト直後でも、この要求のエラーは表示する（#247）。
                 const errorMessage = message || fallback;
@@ -1609,7 +1852,7 @@ SES.globalSearch = {
         }
 
         if (totalCount === 0) {
-            html = '<div class="text-center text-muted py-5"><i class="bi bi-emoji-neutral fs-2 mb-2 d-block opacity-50"></i>該当するデータが見つかりませんでした</div>';
+            html = '<div class="text-center text-muted py-5"><i class="bi bi-emoji-neutral fs-2 mb-2 d-block opacity-50"></i>' + SES.escapeHtml(SES.i18n.t('common.noMatchingData')) + '</div>';
         }
         $results.html(html);
     }

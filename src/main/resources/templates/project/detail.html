@@ -30,17 +30,17 @@
                 </div>
                 <div class="row g-3">
                     <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{project.customer}">顧客</label><div class="text-white" id="pd-customerId"></div></div>
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">商流</label><div class="text-white" id="pd-flow"></div></div>
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">商機ID</label><div class="text-white" id="pd-opportunity"></div></div>
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">単価（下限）</label><div class="text-white" id="pd-unitMin"></div></div>
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">単価（上限）</label><div class="text-white" id="pd-unitMax"></div></div>
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">必要人数</label><div class="text-white" id="pd-count"></div></div>
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">勤務地</label><div class="text-white" id="pd-location"></div></div>
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">リモート</label><div class="text-white" id="pd-remote"></div></div>
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">期間</label><div class="text-white" id="pd-period"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{project.commercialFlow}">商流</label><div class="text-white" id="pd-flow"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{projectDetail.opportunityId}">商機ID</label><div class="text-white" id="pd-opportunity"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{projectDetail.unitPriceMin}">単価（下限）</label><div class="text-white" id="pd-unitMin"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{projectDetail.unitPriceMax}">単価（上限）</label><div class="text-white" id="pd-unitMax"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{projectDetail.requiredCount}">必要人数</label><div class="text-white" id="pd-count"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{project.workLocation}">勤務地</label><div class="text-white" id="pd-location"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{project.table.remote}">リモート</label><div class="text-white" id="pd-remote"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{projectDetail.period}">期間</label><div class="text-white" id="pd-period"></div></div>
                     <div class="col-12"><label class="form-label text-muted small mb-1" th:text="#{project.table.required_skills}">要求スキル</label><div class="text-white" id="pd-skills"></div></div>
-                    <div class="col-12"><label class="form-label text-muted small mb-1">案件概要</label><div class="text-white" id="pd-description"></div></div>
-                    <div class="col-12"><label class="form-label text-muted small mb-1">備考</label><div class="text-white" id="pd-remarks"></div></div>
+                    <div class="col-12"><label class="form-label text-muted small mb-1" th:text="#{projectDetail.description}">案件概要</label><div class="text-white" id="pd-description"></div></div>
+                    <div class="col-12"><label class="form-label text-muted small mb-1" th:text="#{project.remarks}">備考</label><div class="text-white" id="pd-remarks"></div></div>
                 </div>
             </div>
             <div id="project-detail-error" class="text-center text-danger py-5 d-none"></div>
@@ -68,11 +68,11 @@
 
     <!-- ポジションモーダル -->
     <div class="modal fade" id="staffingPositionModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-kanban me-2 text-accent-green"></i><span th:text="#{staffing.board.positionEdit}">ポジション</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="staffing-position-form">

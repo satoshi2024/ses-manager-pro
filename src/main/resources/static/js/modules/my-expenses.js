@@ -60,14 +60,16 @@ function renderExpenses(rows) {
         const tr = document.createElement('tr');
         const statusText = displayStatus(row);
         const receiptCell = receiptCellHtml(row);
+        // data-label はスマホ幅のカード化（#942）で見出しの代わりに出すラベル。
+        // ボタンの生成条件・data-action は従来どおり（表示だけの追加）。
         tr.innerHTML = `
-            <td class="ps-4">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
-            <td>${SES.escapeHtml(row.expenseDate || '-')}</td>
-            <td>${SES.escapeHtml(categoryLabel(row.category))}</td>
-            <td class="text-end">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
-            <td>${receiptCell}</td>
-            <td><span class="badge ${expenseStatusBadgeClass(row)}">${SES.escapeHtml(statusText)}</span>${approvalCommentHtml(row)}</td>
-            <td class="text-end pe-4">${actionCellHtml(row)}</td>`;
+            <td class="ps-4" data-label="${SES.escapeHtml(SES.i18n.t('my.expense.no', '経費番号'))}">${SES.escapeHtml(row.expenseNo || ('EX-' + row.id))}</td>
+            <td data-label="${SES.escapeHtml(SES.i18n.t('my.expense.date', '発生日'))}">${SES.escapeHtml(row.expenseDate || '-')}</td>
+            <td data-label="${SES.escapeHtml(SES.i18n.t('my.expense.category', '科目'))}">${SES.escapeHtml(categoryLabel(row.category))}</td>
+            <td class="text-end" data-label="${SES.escapeHtml(SES.i18n.t('my.expense.amount', '金額(円)'))}">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
+            <td data-label="${SES.escapeHtml(SES.i18n.t('my.expense.receipt', '領収書'))}"><div class="my-expense-receipt">${receiptCell}</div></td>
+            <td data-label="${SES.escapeHtml(SES.i18n.t('common.status', '状態'))}"><div class="my-expense-status"><span class="badge ${expenseStatusBadgeClass(row)}">${SES.escapeHtml(statusText)}</span>${approvalCommentHtml(row)}</div></td>
+            <td class="text-end pe-4" data-label="${SES.escapeHtml(SES.i18n.t('common.actions', '操作'))}"><div class="my-expense-actions">${actionCellHtml(row)}</div></td>`;
         body.appendChild(tr);
     });
     body.querySelectorAll('[data-action]').forEach(btn => {

@@ -61,7 +61,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{my.payroll.reauth.title}">再認証</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="text-muted small mb-2" th:text="#{my.payroll.reauth.guide}">給与明細の表示にはログインパスワードの再入力が必要です（10分間有効）。</div>
@@ -79,11 +79,11 @@
 
     <!-- 明細モーダル（再認証後のみ金額を表示） -->
     <div class="modal fade" id="statementModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{my.payroll.detail.title}">給与明細</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3" id="statementSummary"></div>

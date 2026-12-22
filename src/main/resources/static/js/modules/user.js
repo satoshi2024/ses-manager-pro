@@ -374,7 +374,7 @@ function deleteUser(id) {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(err.responseJSON && err.responseJSON.message ? err.responseJSON.message : '通信エラーが発生しました');
+                    Toast.error(err.responseJSON && err.responseJSON.message ? err.responseJSON.message : SES.i18n.t('error.networkError'));
                 }
             });
         }

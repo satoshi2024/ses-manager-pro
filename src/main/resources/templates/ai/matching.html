@@ -145,7 +145,8 @@
         <div class="alert alert-warning py-2 small" role="alert" th:if="${aiChatAvailable}" th:text="#{ai.chat.piiNotice}">氏名・会社名を書かないでください</div>
 
         <div th:if="${aiChatAvailable}">
-        <div class="collapse mb-4" id="settingsPanel">
+        <!-- #936: 開くボタンから離れた位置に開くため、開いたら欄までスクロールする -->
+        <div class="collapse mb-4" id="settingsPanel" data-collapse-scroll tabindex="-1">
             <div class="ai-settings shadow-sm">
                 <!-- APIキーはサーバー側設定(ai.api-key)のみを使用する。ブラウザからのAPIキー入力・保存・送信は廃止（ACC-SEC-P1-004）。 -->
                 <div class="row g-3">
@@ -163,6 +164,10 @@
                             <!-- Dynamically loaded -->
                         </select>
                     </div>
+                </div>
+                <!-- #936: 欄の中から閉じられるようにする -->
+                <div class="d-flex justify-content-end mt-3">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#settingsPanel" aria-expanded="false" aria-controls="settingsPanel" th:text="#{common.close}">閉じる</button>
                 </div>
             </div>
         </div>

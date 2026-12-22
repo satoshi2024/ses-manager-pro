@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>資産棚卸し管理</title>
+    <title th:text="#{asset.inventory.pageTitle}">資産棚卸し管理</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid p-4">
@@ -11,11 +11,11 @@
     <!-- Header -->
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
-            <h4 class="fw-bold mb-0 text-white"><i class="bi bi-clipboard-check me-2"></i>資産棚卸し管理</h4>
-            <p class="text-muted small mb-0">現物確認・理論在庫差異照合・棚卸しスナップショット固定</p>
+            <h4 class="fw-bold mb-0 text-white"><i class="bi bi-clipboard-check me-2"></i><th:block th:text="#{asset.inventory.pageTitle}">資産棚卸し管理</th:block></h4>
+            <p class="text-muted small mb-0" th:text="#{asset.inventory.subtitle}">現物確認・理論在庫差異照合・棚卸しスナップショット固定</p>
         </div>
         <button class="btn btn-primary btn-sm" id="btnOpenStartModal">
-            <i class="bi bi-plus-lg me-1"></i>新規棚卸し計画開始
+            <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{asset.inventory.startNew}">新規棚卸し計画開始</th:block>
         </button>
     </div>
 
@@ -23,17 +23,17 @@
     <ul class="nav nav-tabs mb-4 border-secondary">
         <li class="nav-item">
             <a class="nav-link text-secondary" href="/asset/list">
-                <i class="bi bi-pc-display me-1"></i>資産台帳
+                <i class="bi bi-pc-display me-1"></i><th:block th:text="#{asset.tab.ledger}">資産台帳</th:block>
             </a>
         </li>
         <li class="nav-item">
             <a class="nav-link active fw-bold text-white bg-tertiary" href="/asset/inventory">
-                <i class="bi bi-clipboard-check me-1"></i>棚卸し管理
+                <i class="bi bi-clipboard-check me-1"></i><th:block th:text="#{asset.tab.inventory}">棚卸し管理</th:block>
             </a>
         </li>
         <li class="nav-item">
             <a class="nav-link text-secondary" href="/asset/accounts">
-                <i class="bi bi-shield-lock me-1"></i>外部アカウント・ライセンス
+                <i class="bi bi-shield-lock me-1"></i><th:block th:text="#{asset.tab.accounts}">外部アカウント・ライセンス</th:block>
             </a>
         </li>
     </ul>
@@ -41,27 +41,27 @@
     <!-- 棚卸し実施履歴カード -->
     <div class="card bg-secondary border-secondary mb-4">
         <div class="card-header border-secondary d-flex justify-content-between align-items-center">
-            <span class="fw-bold">棚卸し実施履歴</span>
+            <span class="fw-bold" th:text="#{asset.inventory.history}">棚卸し実施履歴</span>
         </div>
         <div class="card-body p-0">
             <div class="table-responsive">
                 <table class="table table-dark table-hover mb-0 align-middle">
                     <thead class="table-dark text-secondary small">
                         <tr>
-                            <th>棚卸しコード</th>
-                            <th>名称</th>
-                            <th>基準日</th>
-                            <th>ステータス</th>
-                            <th>総資産数</th>
-                            <th>一致</th>
-                            <th>差異</th>
-                            <th>所在不明</th>
-                            <th>完了日時</th>
-                            <th class="text-end">操作</th>
+                            <th th:text="#{asset.inventory.col.code}">棚卸しコード</th>
+                            <th th:text="#{asset.inventory.col.name}">名称</th>
+                            <th th:text="#{asset.inventory.col.targetDate}">基準日</th>
+                            <th th:text="#{common.status}">ステータス</th>
+                            <th class="text-end tabular-nums text-nowrap" th:text="#{asset.inventory.col.totalAssets}">総資産数</th>
+                            <th class="text-end tabular-nums text-nowrap" th:text="#{asset.inventory.col.matched}">一致</th>
+                            <th class="text-end tabular-nums text-nowrap" th:text="#{asset.inventory.col.discrepancy}">差異</th>
+                            <th class="text-end tabular-nums text-nowrap" th:text="#{asset.inventory.col.missing}">所在不明</th>
+                            <th th:text="#{asset.inventory.col.completedAt}">完了日時</th>
+                            <th class="text-end" th:text="#{common.actions}">操作</th>
                         </tr>
                     </thead>
                     <tbody id="inventoryRunTableBody">
-                        <tr><td colspan="10" class="text-center py-4 text-muted">読み込み中...</td></tr>
+                        <tr><td colspan="10" class="text-center py-4 text-muted" th:text="#{common.loading}">読み込み中...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -72,13 +72,13 @@
     <div class="card bg-secondary border-secondary d-none" id="detailCard">
         <div class="card-header border-secondary d-flex justify-content-between align-items-center">
             <div>
-                <span class="fw-bold fs-6" id="detailTitle">棚卸し実地照合</span>
-                <span class="badge bg-primary ms-2" id="detailStatus">実施中</span>
+                <span class="fw-bold fs-6" id="detailTitle" th:text="#{asset.inventory.detailTitle}">棚卸し実地照合</span>
+                <span class="badge bg-primary ms-2" id="detailStatus" th:text="#{asset.inventory.runStatus.IN_PROGRESS}">実施中</span>
             </div>
             <div class="d-flex gap-2">
-                <button class="btn btn-outline-secondary btn-sm" id="btnCloseDetail">閉じる</button>
+                <button class="btn btn-outline-secondary btn-sm" id="btnCloseDetail" th:text="#{common.close}">閉じる</button>
                 <button class="btn btn-success btn-sm" id="btnCompleteRun">
-                    <i class="bi bi-check-all me-1"></i>棚卸し完了・確定
+                    <i class="bi bi-check-all me-1"></i><th:block th:text="#{asset.inventory.completeButton}">棚卸し完了・確定</th:block>
                 </button>
             </div>
         </div>
@@ -87,15 +87,15 @@
                 <table class="table table-dark table-hover mb-0 align-middle small">
                     <thead class="table-dark text-secondary">
                         <tr>
-                            <th>資産ID</th>
-                            <th>台帳ステータス</th>
-                            <th>台帳保管場所</th>
-                            <th>実地確認ステータス</th>
-                            <th>実地保管場所</th>
-                            <th>差異区分</th>
-                            <th>差異理由 / 是正措置</th>
-                            <th>確認者 / 日時</th>
-                            <th class="text-end">照合操作</th>
+                            <th th:text="#{asset.inventory.col.assetId}">資産ID</th>
+                            <th th:text="#{asset.inventory.col.expectedStatus}">台帳ステータス</th>
+                            <th th:text="#{asset.inventory.col.expectedLocation}">台帳保管場所</th>
+                            <th th:text="#{asset.inventory.col.observedStatus}">実地確認ステータス</th>
+                            <th th:text="#{asset.inventory.col.observedLocation}">実地保管場所</th>
+                            <th th:text="#{asset.inventory.col.discrepancyType}">差異区分</th>
+                            <th th:text="#{asset.inventory.col.discrepancyReasonAction}">差異理由 / 是正措置</th>
+                            <th th:text="#{asset.inventory.col.checkedByAt}">確認者 / 日時</th>
+                            <th class="text-end" th:text="#{asset.inventory.col.checkAction}">照合操作</th>
                         </tr>
                     </thead>
                     <tbody id="inventoryItemTableBody"></tbody>
@@ -109,30 +109,30 @@
         <div class="modal-dialog">
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
-                    <h5 class="modal-title">新規棚卸し計画開始</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <h5 class="modal-title" th:text="#{asset.inventory.startNew}">新規棚卸し計画開始</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="startForm">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted">棚卸しコード <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted"><th:block th:text="#{asset.inventory.modal.code}">棚卸しコード</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="startCode" required placeholder="例: INV-2026-H1">
+                                   id="startCode" required th:placeholder="#{asset.inventory.modal.codePlaceholder}" placeholder="例: INV-2026-H1">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted">棚卸し名称 <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted"><th:block th:text="#{asset.inventory.modal.name}">棚卸し名称</th:block> <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="startTitle" required placeholder="例: 2026年度上期 定期棚卸し">
+                                   id="startTitle" required th:placeholder="#{asset.inventory.modal.namePlaceholder}" placeholder="例: 2026年度上期 定期棚卸し">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted">基準日 <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted"><th:block th:text="#{asset.inventory.modal.targetDate}">基準日</th:block> <span class="text-danger">*</span></label>
                             <input type="date" class="form-control form-control-sm bg-dark text-white border-secondary"
                                    id="startDate" required>
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">
-                        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">キャンセル</button>
-                        <button type="submit" class="btn btn-primary btn-sm">棚卸し開始</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                        <button type="submit" class="btn btn-primary btn-sm" th:text="#{asset.inventory.modal.startButton}">棚卸し開始</button>
                     </div>
                 </form>
             </div>
@@ -144,51 +144,51 @@
         <div class="modal-dialog">
             <div class="modal-content bg-secondary text-white border-secondary">
                 <div class="modal-header border-secondary">
-                    <h5 class="modal-title">実地確認入力</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <h5 class="modal-title" th:text="#{asset.inventory.checkModal.title}">実地確認入力</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <form id="checkForm">
                     <input type="hidden" id="checkItemId">
                     <div class="modal-body">
                         <div class="mb-3">
-                            <label class="form-label small text-muted">実地確認ステータス</label>
+                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.observedStatus}">実地確認ステータス</label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="checkObservedStatus">
-                                <option value="IN_STOCK">保管中</option>
-                                <option value="ASSIGNED">貸与中</option>
-                                <option value="UNDER_MAINTENANCE">修理中</option>
-                                <option value="LOST">所在不明・紛失</option>
-                                <option value="DISPOSED">廃棄済</option>
-                                <option value="RESERVED">予約済</option>
+                                <option value="IN_STOCK" th:text="#{asset.inventory.observedStatus.IN_STOCK}">保管中</option>
+                                <option value="ASSIGNED" th:text="#{asset.inventory.observedStatus.ASSIGNED}">貸与中</option>
+                                <option value="UNDER_MAINTENANCE" th:text="#{asset.inventory.observedStatus.UNDER_MAINTENANCE}">修理中</option>
+                                <option value="LOST" th:text="#{asset.inventory.observedStatus.LOST}">所在不明・紛失</option>
+                                <option value="DISPOSED" th:text="#{asset.inventory.observedStatus.DISPOSED}">廃棄済</option>
+                                <option value="RESERVED" th:text="#{asset.inventory.observedStatus.RESERVED}">予約済</option>
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted">実地確認場所</label>
+                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.observedLocation}">実地確認場所</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkObservedLocation" placeholder="確認した場所を入力">
+                                   id="checkObservedLocation" th:placeholder="#{asset.inventory.checkModal.observedLocationPlaceholder}" placeholder="確認した場所を入力">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted">差異区分 <span class="text-danger">*</span></label>
+                            <label class="form-label small text-muted"><th:block th:text="#{asset.inventory.checkModal.discrepancyType}">差異区分</th:block> <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="checkDiscrepancyType" required>
-                                <option value="MATCH">一致（問題なし）</option>
-                                <option value="DISCREPANCY">差異あり（場所・状態相違）</option>
-                                <option value="MISSING">所在不明・紛失疑い</option>
-                                <option value="UNREGISTERED">未登録資産</option>
+                                <option value="MATCH" th:text="#{asset.inventory.discrepancyOption.MATCH}">一致（問題なし）</option>
+                                <option value="DISCREPANCY" th:text="#{asset.inventory.discrepancyOption.DISCREPANCY}">差異あり（場所・状態相違）</option>
+                                <option value="MISSING" th:text="#{asset.inventory.discrepancyOption.MISSING}">所在不明・紛失疑い</option>
+                                <option value="UNREGISTERED" th:text="#{asset.inventory.discrepancyOption.UNREGISTERED}">未登録資産</option>
                             </select>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted">差異理由</label>
+                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.discrepancyReason}">差異理由</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkDiscrepancyReason" placeholder="例: 拠点間移管の未申請">
+                                   id="checkDiscrepancyReason" th:placeholder="#{asset.inventory.checkModal.discrepancyReasonPlaceholder}" placeholder="例: 拠点間移管の未申請">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label small text-muted">是正措置</label>
+                            <label class="form-label small text-muted" th:text="#{asset.inventory.checkModal.resolutionAction}">是正措置</label>
                             <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                                   id="checkResolutionAction" placeholder="例: 台帳場所更新、返却手続き">
+                                   id="checkResolutionAction" th:placeholder="#{asset.inventory.checkModal.resolutionActionPlaceholder}" placeholder="例: 台帳場所更新、返却手続き">
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">
-                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">キャンセル</button>
-                        <button type="submit" class="btn btn-primary btn-sm">照合結果保存</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                        <button type="submit" class="btn btn-primary btn-sm" th:text="#{asset.inventory.checkModal.save}">照合結果保存</button>
                     </div>
                 </form>
             </div>

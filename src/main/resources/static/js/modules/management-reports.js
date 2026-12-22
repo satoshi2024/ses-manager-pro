@@ -168,7 +168,13 @@ function loadReportTemplates() {
         reportTemplates = res.data || [];
         const html = reportTemplates.length === 0
             ? '<div class="text-muted small">' + SES.i18n.t('managementReport.noTemplates', 'テンプレートがありません。作成してください。') + '</div>'
-            : reportTemplates.map(t => `<div class="d-flex align-items-start gap-2 mb-2"><button class="btn btn-outline-light btn-sm flex-grow-1 text-start text-break" style="min-width: 0;" onclick="loadReportVersions(${t.id})">${SES.escapeHtml(t.templateName)} <span class="text-muted">(${SES.escapeHtml(reportStatusLabel(t.status))})</span></button><button class="btn btn-outline-info btn-sm flex-shrink-0 text-nowrap" onclick="openReportVersionModal(${t.id})">${SES.i18n.t('managementReport.createVersion', '版を作成')}</button></div>`).join('');
+            // #908: 区切りのない長いテンプレート名が1文字ずつ折り返して縦長にならないよう、
+            // 名前は1行で省略（…）し、全文は title で見せる。状態表示は省略対象から外して
+            // 常に見えるようにし、ボタンの高さは隣の「版を作成」と同じ1行分に揃える。
+            : reportTemplates.map(t => {
+                const fullLabel = `${t.templateName} (${reportStatusLabel(t.status)})`;
+                return `<div class="d-flex align-items-start gap-2 mb-2"><button class="btn btn-outline-light btn-sm flex-grow-1 text-start d-flex align-items-center gap-1" style="min-width: 0;" title="${SES.escapeHtml(fullLabel)}" onclick="loadReportVersions(${t.id})"><span class="text-truncate" style="min-width: 0;">${SES.escapeHtml(t.templateName)}</span><span class="text-muted flex-shrink-0 text-nowrap">(${SES.escapeHtml(reportStatusLabel(t.status))})</span></button><button class="btn btn-outline-info btn-sm flex-shrink-0 text-nowrap" onclick="openReportVersionModal(${t.id})">${SES.i18n.t('managementReport.createVersion', '版を作成')}</button></div>`;
+            }).join('');
         $('#report-template-list').html(html);
         if (reportTemplates.length > 0) loadReportVersions(reportTemplates[0].id);
     });

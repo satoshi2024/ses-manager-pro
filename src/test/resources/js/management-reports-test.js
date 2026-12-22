@@ -115,6 +115,17 @@ for (const selector of renderedTargets) {
 }
 
 assert(el('#report-template-list').htmlValue.includes('版を作成'), '版を作成ボタンが表示されること');
+
+// #908: 区切りのない長いテンプレート名は1行省略（text-truncate）＋title全文で出し、
+// 1文字ずつ折り返す text-break は使わない。状態表示は省略対象の外に残る。
+const longTemplateName = 'あ'.repeat(40);
+getResponses['/api/management-reports/templates'].data = [{ id: 1, templateName: longTemplateName, status: 'ACTIVE' }];
+sandbox.loadReportTemplates();
+const templateListHtml = el('#report-template-list').htmlValue;
+assert(templateListHtml.includes('class="text-truncate"'), 'テンプレート名が1行省略されること: ' + templateListHtml);
+assert(!templateListHtml.includes('text-break'), 'text-break で折り返さないこと: ' + templateListHtml);
+assert(templateListHtml.includes('title="' + longTemplateName + ' ('), 'title に全文が入ること: ' + templateListHtml);
+assert(templateListHtml.includes('flex-shrink-0 text-nowrap'), '状態表示が省略されずに残ること: ' + templateListHtml);
 assert(el('#report-version-list').htmlValue.includes('編集'), '編集ボタンが表示されること');
 assert(el('#report-version-list').htmlValue.includes('公開'), '公開ボタンが表示されること');
 assert(el('#report-run-history').htmlValue.includes('表示'), '表示ボタンが表示されること');

@@ -12,7 +12,7 @@
             <i class="bi bi-building me-2 text-info"></i><th:block th:text="#{customer.title}">顧客管理</th:block>
             <span id="total-followup-badge" class="badge bg-danger rounded-pill fs-6 ms-3 d-none">0<th:block th:text="#{customer.followUp}">件の要フォロー</th:block></span>
         </h2>
-        <button type="button" id="btn-new-customer" class="btn btn-info text-white shadow-sm" onclick="editCustomer()">
+        <button type="button" id="btn-new-customer" class="btn btn-primary shadow-sm" onclick="editCustomer()">
             <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{customer.new}">新規登録</th:block>
         </button>
     </div>
@@ -61,7 +61,7 @@
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0 align-middle">
+                <table class="table table-dark table-hover table-striped mb-0 align-middle table-sticky-first-col">
                     <thead class="table-dark-header border-bottom border-dark">
                         <tr>
                             <th scope="col" class="ps-4" th:text="#{customer.companyName}">会社名</th>
@@ -80,9 +80,7 @@
             
             <!-- ページネーション -->
             <div class="card-footer border-dark bg-transparent py-3 d-flex justify-content-between align-items-center">
-                <div class="text-muted small ps-2">
-                    全 128 件中 1-4 件を表示
-                </div>
+                <div class="text-muted small ps-2"><span th:text="#{common.loading}">読み込み中...</span></div>
                 <nav aria-label="Page navigation">
                     <ul class="pagination pagination-sm mb-0 pe-2">
                         <li class="page-item disabled">
@@ -106,11 +104,11 @@
 
     <!-- Customer Registration Modal -->
     <div class="modal fade" id="customerModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold" id="customerModalTitle"><i class="bi bi-building-add me-2 text-info"></i><span id="customerModalTitleText" th:text="#{customer.new}">顧客登録</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="customer-form">

@@ -61,8 +61,8 @@ function loadPriceRevisions(contractId) {
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td>${SES.escapeHtml(h.applyFromMonth)}</td>
-                    <td class="text-end">￥${Number(h.sellingPrice).toLocaleString()}</td>
-                    <td class="text-end">${h.costPrice != null ? '￥' + Number(h.costPrice).toLocaleString() : '---'}</td>
+                    <td class="text-end tabular-nums">￥${Number(h.sellingPrice).toLocaleString()}</td>
+                    <td class="text-end tabular-nums">${h.costPrice != null ? '￥' + Number(h.costPrice).toLocaleString() : '---'}</td>
                     <td>${h.reason ? SES.escapeHtml(h.reason) : ''}</td>
                     <td>${future ? `<button class="btn btn-sm btn-outline-danger" onclick="deletePriceRevision(${contractId}, '${h.applyFromMonth}')">×</button>` : ''}</td>`;
                 tbody.appendChild(tr);

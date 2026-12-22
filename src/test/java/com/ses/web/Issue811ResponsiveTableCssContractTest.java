@@ -76,14 +76,17 @@ class Issue811ResponsiveTableCssContractTest {
             assertThat(tier.getValue()).isGreaterThanOrEqualTo(tier.getKey() * 100);
             previous = tier.getValue();
         }
-        // PC幅の見た目を変えないよう、ティアは max-width: 768px の中だけに置く
-        int mediaStart = css.indexOf("@media (max-width: 768px)");
+        // ティアは max-width: 1199.98px の中だけに置く。従来は 768px までで、
+        // D3（1024px）・T1（820px）では名前列が1文字ずつ折り返していたため
+        // #939 で xl 未満まで広げた。1200px以上の見た目は変えない
+        int mediaStart = css.indexOf("@media (max-width: 1199.98px)");
         int tierStart = css.indexOf(".table-responsive > table:has(");
-        int mediaEnd = css.indexOf("@media (max-width: 576px)");
+        int mediaEnd = css.indexOf("@media (max-width: 768px)");
         assertThat(mediaStart).isGreaterThanOrEqualTo(0);
         assertThat(tierStart).isBetween(mediaStart, mediaEnd);
         // セルの下限も同じメディアクエリ内にある
-        assertThat(css).containsPattern("(?s)@media \\(max-width: 768px\\).*?\\.table-responsive td \\{\\s*min-width: 4rem;");
+        assertThat(css).containsPattern(
+                "(?s)@media \\(max-width: 1199\\.98px\\).*?\\.table-responsive td \\{\\s*min-width: 4rem;");
     }
 
     @Test

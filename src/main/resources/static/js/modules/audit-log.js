@@ -62,23 +62,23 @@ function formatAuditDateTime(value) {
 }
 
 function actorTypeLabel(value) {
-    const map = {
-        HUMAN: 'ユーザー',
-        SYSTEM: 'システム',
-        SCHEDULER: '定期処理',
-        LEGACY_UNRESOLVED: '未記録'
+    const keys = {
+        HUMAN: 'auditLog.actorType.HUMAN',
+        SYSTEM: 'auditLog.actorType.SYSTEM',
+        SCHEDULER: 'auditLog.actorType.SCHEDULER',
+        LEGACY_UNRESOLVED: 'auditLog.actorType.LEGACY_UNRESOLVED'
     };
-    return map[value] || value || '未記録';
+    return keys[value] ? SES.i18n.t(keys[value]) : (value || SES.i18n.t('auditLog.actorType.LEGACY_UNRESOLVED'));
 }
 
 function confirmationSourceLabel(value) {
-    const map = {
-        MANUAL_API: '画面・API',
-        BATCH: 'バッチ',
-        WEBHOOK: '外部連携',
-        LEGACY_UNRESOLVED: '未記録'
+    const keys = {
+        MANUAL_API: 'auditLog.confirmationSource.MANUAL_API',
+        BATCH: 'auditLog.confirmationSource.BATCH',
+        WEBHOOK: 'auditLog.confirmationSource.WEBHOOK',
+        LEGACY_UNRESOLVED: 'auditLog.confirmationSource.LEGACY_UNRESOLVED'
     };
-    return map[value] || value || '未記録';
+    return keys[value] ? SES.i18n.t(keys[value]) : (value || SES.i18n.t('auditLog.confirmationSource.LEGACY_UNRESOLVED'));
 }
 
 function renderAuditLogs(records) {
@@ -99,7 +99,7 @@ function renderAuditLogs(records) {
                 <td class="ps-4 py-2 text-muted small text-nowrap font-monospace">${SES.escapeHtml(formatAuditDateTime(log.createdAt))}</td>
                 <td class="py-2 text-nowrap">${SES.escapeHtml(log.username || '-')}</td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-secondary">${SES.escapeHtml(log.method)}</span></td>
-                <td class="py-2 font-monospace small">${SES.escapeHtml(log.uri)}</td>
+                <td class="py-2 font-monospace small audit-uri-cell">${SES.escapeHtml(log.uri)}</td>
                 <td class="py-2 ${statusClass} fw-bold text-nowrap">${log.status}</td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-secondary">${SES.escapeHtml(actorType)}</span></td>
                 <td class="py-2 text-nowrap"><span class="status-badge status-info">${SES.escapeHtml(confirmationSource)}</span></td>

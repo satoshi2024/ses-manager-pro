@@ -23,6 +23,11 @@ $(document).ready(function() {
         return meta.labelKey ? SES.i18n.t(meta.labelKey) : meta.label;
     }
 
+    // 1日に出す帯の上限（#932）。超えた分は「+N件」ボタンからその日の
+    // 全件モーダルで開く。月表示は週行の高さをそろえるため3件、
+    // 週表示はマスが縦に大きい分4件まで出す。
+    const DAY_PILL_LIMIT = { Month: 3, Week: 4 };
+
     // ---- モジュール状態 ----
     let viewMode = 'Month';   // 'Month' | 'Week'
     let anchorDate = new Date();
@@ -139,11 +144,11 @@ $(document).ready(function() {
         const meta = stateMeta(item.renewalState);
         let healthBadge = '';
         if (item.healthStatus === 'CRITICAL') {
-            healthBadge = ' <span class="badge bg-danger p-1" title="顧客ヘルス: 危険 (' + (item.healthScore || 0) + '点)">⚠</span>';
+            healthBadge = ' <span class="badge bg-danger p-1" title="' + SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.healthDanger', [item.healthScore || 0])) + '">⚠</span>';
         } else if (item.healthStatus === 'WARNING') {
-            healthBadge = ' <span class="badge bg-warning text-dark p-1" title="顧客ヘルス: 注意 (' + (item.healthScore || 0) + '点)">●</span>';
+            healthBadge = ' <span class="badge bg-warning text-dark p-1" title="' + SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.healthWarning', [item.healthScore || 0])) + '">●</span>';
         } else if (item.healthStatus === 'HEALTHY') {
-            healthBadge = ' <span class="badge bg-success p-1" title="顧客ヘルス: 健全 (' + (item.healthScore || 0) + '点)">✓</span>';
+            healthBadge = ' <span class="badge bg-success p-1" title="' + SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.healthGood', [item.healthScore || 0])) + '">✓</span>';
         }
 
         const label = SES.escapeHtml((item.engineerName || '-') + ' / ' + (item.customerName || '-'));
@@ -155,12 +160,47 @@ $(document).ready(function() {
         let html = `<div class="renewal-day-num text-muted">${dayNum}</div>`;
         if (items.length === 0) {
             html += `<div class="renewal-day-empty text-muted">&nbsp;</div>`;
-        } else {
+            return html;
+        }
+        // #932: 上限を超えたら畳む。ただし「上限+1件」なら「+1件」ボタンと
+        // 同じ高さで全件出せるため、そのまま全件表示する。
+        const limit = DAY_PILL_LIMIT[viewMode] || DAY_PILL_LIMIT.Month;
+        if (items.length <= limit + 1) {
             items.forEach(function(item) {
                 html += buildPillHtml(item);
             });
+            return html;
         }
+        items.slice(0, limit).forEach(function(item) {
+            html += buildPillHtml(item);
+        });
+        const remaining = items.length - limit;
+        const moreLabel = SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.more', remaining));
+        const moreAria = SES.escapeHtml(SES.i18n.t('contract.renewalCalendar.more.aria', dateStr, remaining));
+        html += `<button type="button" class="renewal-more-btn" data-date="${dateStr}" aria-label="${moreAria}">${moreLabel}</button>`;
         return html;
+    }
+
+    // 「+N件」からその日の全件をモーダルで開く（#932）。帯を押すと
+    // 一覧モーダルを閉じて従来の詳細モーダルへ進む。
+    function openDayList(dateStr) {
+        const items = currentItemsByDate[dateStr] || [];
+        const parts = dateStr.split('-').map(Number);
+        const locale = (window.SES_LANG || document.documentElement.lang || 'ja-JP');
+        const dateLabel = new Intl.DateTimeFormat(locale,
+            { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
+            .format(new Date(parts[0], parts[1] - 1, parts[2]));
+        $('#renewalDayListTitle').text(
+            SES.i18n.t('contract.renewalCalendar.dayList.title', dateLabel, items.length));
+        $('#renewalDayListBody').html(items.map(buildPillHtml).join(''));
+        $('#renewalDayListBody .renewal-pill').on('click', function() {
+            const contractId = $(this).data('contract-id');
+            const dayModalEl = document.getElementById('renewalDayModal');
+            // 閉じ終わってから詳細を開く（フェード中に重ねると背景幕が残る）
+            $(dayModalEl).one('hidden.bs.modal', function() { openDetail(contractId); });
+            bootstrap.Modal.getOrCreateInstance(dayModalEl).hide();
+        });
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('renewalDayModal')).show();
     }
 
     function renderMonth(gridStart, gridEnd) {
@@ -206,7 +246,7 @@ $(document).ready(function() {
             const dateStr = fmtDate(d);
             const classes = ['renewal-day-cell'];
             if (isSameDate(d, today)) classes.push('is-today');
-            gridHtml += `<div class="${classes.join(' ')}" data-date="${dateStr}" style="min-height:220px;max-height:400px;">${renderDayCellInner(dateStr, d.getDate())}</div>`;
+            gridHtml += `<div class="${classes.join(' ')}" data-date="${dateStr}">${renderDayCellInner(dateStr, d.getDate())}</div>`;
         }
         gridHtml += '</div>';
 
@@ -215,9 +255,12 @@ $(document).ready(function() {
     }
 
     function bindPillClicks() {
-        $('.renewal-pill').on('click', function() {
+        $('#renewal-calendar-target .renewal-pill').on('click', function() {
             const contractId = $(this).data('contract-id');
             openDetail(contractId);
+        });
+        $('#renewal-calendar-target .renewal-more-btn').on('click', function() {
+            openDayList($(this).data('date'));
         });
     }
 

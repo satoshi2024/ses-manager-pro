@@ -87,8 +87,8 @@ function renderTaskTable(tasks) {
                 <td class="text-nowrap" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.priority', '優先度'))}">${priorityBadge[t.priority] || t.priority}</td>
                 <td class="text-nowrap" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.assignee', '担当者'))}"><span class="badge bg-body-secondary text-body border fw-normal">${SES.escapeHtml(assigneeName)}</span></td>
                 <td class="task-title-cell" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.title', 'タスク件名 / 詳細'))}">
-                    <div class="fw-bold text-light">${SES.escapeHtml(t.title)}</div>
-                    ${t.description ? `<div class="small text-muted">${SES.escapeHtml(t.description)}</div>` : ''}
+                    <div class="fw-bold text-light task-title-text" title="${SES.escapeHtml(t.title || '')}">${SES.escapeHtml(t.title)}</div>
+                    ${t.description ? `<div class="small text-muted task-description-text" title="${SES.escapeHtml(t.description)}">${SES.escapeHtml(t.description)}</div>` : ''}
                 </td>
                 <td class="text-nowrap" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.due', '期限'))}">${dueText}</td>
                 <td class="text-end pe-4 text-nowrap" data-label="${SES.escapeHtml(SES.i18n.t('todo.task.col.action', '操作'))}">
@@ -390,10 +390,10 @@ function renderTable(records) {
             <tr class="${rowClass} cursor-pointer" onclick="handleRowClick(event, ${item.id}, this.dataset.url)" data-url="${safeUrl}">
                 <td class="ps-4">${badgeHtml}</td>
                 <td class="small text-muted">${SES.escapeHtml(item.date || '')}</td>
-                <td>
+                <td class="notification-message-cell">
                     <div class="d-flex align-items-center">
                         <i class="bi ${SES.escapeHtml(item.icon)} ${colorClass} me-2 fs-5"></i>
-                        <span>${item.title ? `<span class="fw-semibold d-block">${SES.escapeHtml(item.title)}</span>` : ''}${SES.escapeHtml(item.message)}</span>
+                        <span class="notification-message-text" title="${SES.escapeHtml(item.message || '')}">${item.title ? `<span class="fw-semibold d-block">${SES.escapeHtml(item.title)}</span>` : ''}${SES.escapeHtml(item.message)}</span>
                     </div>
                 </td>
                 <td class="text-end pe-4">

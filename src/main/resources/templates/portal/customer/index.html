@@ -6,6 +6,7 @@
     <title th:text="#{portal.customer.title}">顧客ポータル</title>
     <link rel="stylesheet" th:href="@{/portal/css/portal.css}">
     <link rel="stylesheet" th:href="@{/lib/bootstrap/bootstrap.min.css}">
+    <link rel="stylesheet" th:href="@{/css/date-picker.css}">
 </head>
 <body class="portal-body">
 <header class="portal-header">
@@ -16,7 +17,7 @@
             th:text="#{portal.logout}">ログアウト</button>
 </header>
 
-<nav class="portal-tabs" aria-label="メニュー">
+<nav class="portal-tabs" th:aria-label="#{portal.menu.ariaLabel}" aria-label="メニュー">
     <button type="button" class="portal-tab active" data-tab="acceptances"
             th:text="#{portal.customer.tab.acceptances}">検収</button>
     <button type="button" class="portal-tab" data-tab="contracts"
@@ -71,7 +72,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="acceptanceModalTitle"></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <dl class="portal-detail" id="acceptanceModalBody"></dl>
@@ -82,12 +83,12 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-success" id="acceptButton"
-                        th:text="#{portal.customer.accept}">検収する</button>
-                <button type="button" class="btn btn-warning" id="rejectButton"
-                        th:text="#{portal.customer.reject}">差戻す</button>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"
                         th:text="#{portal.close}">閉じる</button>
+                <button type="button" class="btn btn-warning" id="rejectButton"
+                        th:text="#{portal.customer.reject}">差戻す</button>
+                <button type="button" class="btn btn-success" id="acceptButton"
+                        th:text="#{portal.customer.accept}">検収する</button>
             </div>
         </div>
     </div>
@@ -99,7 +100,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="invoiceModalTitle"></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <dl class="portal-detail" id="invoiceModalBody"></dl>
@@ -121,10 +122,10 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-primary" id="invoiceSaveButton"
-                        th:text="#{portal.save}">登録</button>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"
                         th:text="#{portal.close}">閉じる</button>
+                <button type="button" class="btn btn-primary" id="invoiceSaveButton"
+                        th:text="#{portal.save}">登録</button>
             </div>
         </div>
     </div>
@@ -134,6 +135,24 @@
 <script th:src="@{/lib/bootstrap/bootstrap.bundle.min.js}"></script>
 <script th:inline="javascript">
     window.PORTAL_MESSAGES = {
+        'datePicker.today': [[#{datePicker.today}]],
+        'datePicker.clear': [[#{datePicker.clear}]],
+        'datePicker.prevMonth': [[#{datePicker.prevMonth}]],
+        'datePicker.nextMonth': [[#{datePicker.nextMonth}]],
+        'datePicker.prevYear': [[#{datePicker.prevYear}]],
+        'datePicker.nextYear': [[#{datePicker.nextYear}]],
+        'datePicker.open': [[#{datePicker.open}]],
+        'datePicker.hour': [[#{datePicker.hour}]],
+        'datePicker.minute': [[#{datePicker.minute}]],
+        'datePicker.invalid': [[#{datePicker.invalid}]],
+        'datePicker.second': [[#{datePicker.second}]],
+        'datePicker.outOfRange': [[#{datePicker.outOfRange}]],
+        'datePicker.stepMismatch': [[#{datePicker.stepMismatch}]],
+        'datePicker.dialogDate': [[#{datePicker.dialogDate}]],
+        'datePicker.dialogMonth': [[#{datePicker.dialogMonth}]],
+        'datePicker.dialogTime': [[#{datePicker.dialogTime}]],
+        'datePicker.dialogDatetime': [[#{datePicker.dialogDatetime}]],
+        'common.ok': [[#{common.ok}]],
         'portal.accept.allRequired': [[#{portal.accept.allRequired}]],
         'portal.accept.failed': [[#{portal.accept.failed}]],
         'portal.accept.invalidInviteUrl': [[#{portal.accept.invalidInviteUrl}]],
@@ -243,6 +262,7 @@
         'portal.status.won': [[#{portal.status.won}]]
     };
 </script>
+<script th:src="@{/js/date-picker.js}"></script>
 <script th:src="@{/portal/js/portal.js}"></script>
 <script>
     PortalAuth.initCustomerPage();

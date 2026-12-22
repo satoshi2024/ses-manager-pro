@@ -19,7 +19,7 @@
             </div>
             <div id="managementError" class="alert alert-danger d-none" role="alert"></div>
             <div class="table-responsive">
-                <table class="table table-sm align-middle" id="attendanceManagementTable">
+                <table class="table table-sm align-middle table-sticky-first-col" id="attendanceManagementTable">
                     <thead><tr><th class="text-nowrap" th:text="#{attendance.engineer}">要員</th><th class="text-nowrap" th:text="#{attendance.status}">状態</th><th class="text-end text-nowrap" th:text="#{attendance.totalMinutes}">実働(分)</th><th class="text-end text-nowrap" th:text="#{attendance.actions}">操作</th></tr></thead>
                     <tbody id="attendanceManagementBody"></tbody>
                 </table>
@@ -63,7 +63,7 @@
             </div>
             <div id="attendanceDiscrepancyError" class="alert alert-danger d-none" role="alert"></div>
             <div class="table-responsive">
-                <table class="table table-sm align-middle" id="attendanceDiscrepancyTable">
+                <table class="table table-sm align-middle table-sticky-first-col" id="attendanceDiscrepancyTable">
                     <thead><tr>
                         <th th:text="#{attendance.engineer}">要員</th>
                         <th class="text-end" th:text="#{attendance.discrepancy.attendanceMinutes}">雇用勤怠(分)</th>

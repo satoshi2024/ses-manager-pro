@@ -13,22 +13,22 @@
             <span th:text="#{ai.evaluation.title}">AI評価</span>
         </h2>
     </div>
-    <p class="text-muted" th:text="#{ai.evaluation.lead}">version別の採用率・面談率・成約率を表示します。少数segmentは非表示です。</p>
+    <p class="text-muted" th:text="#{ai.evaluation.lead}">バージョン別の採用率、面談率、成約率を表示します。件数の少ないセグメントは非表示です。</p>
     <div class="card bg-card border-dark shadow-sm mb-4">
         <div class="card-body">
-            <div class="table-responsive">
-                <table class="table table-dark table-hover mb-0" id="aiEvalVersionTable">
+            <div class="table-responsive" tabindex="0">
+                <table class="table table-dark table-hover mb-0 ai-eval-table" id="aiEvalVersionTable">
                     <thead>
                     <tr>
-                        <th th:text="#{ai.evaluation.col.version}">version</th>
+                        <th th:text="#{ai.evaluation.col.version}">バージョン</th>
                         <th th:text="#{ai.evaluation.col.status}">状態</th>
-                        <th th:text="#{ai.evaluation.col.adoption}">採用率</th>
-                        <th th:text="#{ai.evaluation.col.interview}">面談率</th>
-                        <th th:text="#{ai.evaluation.col.win}">成約率</th>
-                        <th th:text="#{ai.evaluation.col.precision5}">precision@5</th>
-                        <th th:text="#{ai.evaluation.col.precision10}">precision@10</th>
-                        <th th:text="#{ai.evaluation.col.latency}">latency p95</th>
-                        <th class="js-cost-col" th:text="#{ai.evaluation.col.cost}">cost</th>
+                        <th class="text-end tabular-nums text-nowrap" th:text="#{ai.evaluation.col.adoption}">採用率</th>
+                        <th class="text-end tabular-nums text-nowrap" th:text="#{ai.evaluation.col.interview}">面談率</th>
+                        <th class="text-end tabular-nums text-nowrap" th:text="#{ai.evaluation.col.win}">成約率</th>
+                        <th class="text-end tabular-nums text-nowrap" th:text="#{ai.evaluation.col.precision5}">上位5件適合率</th>
+                        <th class="text-end tabular-nums text-nowrap" th:text="#{ai.evaluation.col.precision10}">上位10件適合率</th>
+                        <th class="text-end tabular-nums text-nowrap" th:text="#{ai.evaluation.col.latency}">応答時間 p95</th>
+                        <th class="js-cost-col text-end tabular-nums text-nowrap" th:text="#{ai.evaluation.col.cost}">費用（円）</th>
                     </tr>
                     </thead>
                     <tbody></tbody>
@@ -36,23 +36,23 @@
             </div>
         </div>
     </div>
-    <div class="row g-3">
+    <div class="row g-3 align-items-start">
         <div class="col-lg-4">
-            <div class="card bg-card border-dark shadow-sm h-100">
+            <div class="card bg-card border-dark shadow-sm">
                 <div class="card-header border-dark" th:text="#{ai.evaluation.reason}">理由分布</div>
-                <div class="card-body" id="aiEvalReasons"></div>
+                <div class="card-body ai-eval-card-body" id="aiEvalReasons"></div>
             </div>
         </div>
         <div class="col-lg-4">
-            <div class="card bg-card border-dark shadow-sm h-100">
+            <div class="card bg-card border-dark shadow-sm">
                 <div class="card-header border-dark" th:text="#{ai.evaluation.segments}">セグメント</div>
-                <div class="card-body" id="aiEvalSegments"></div>
+                <div class="card-body ai-eval-card-body" id="aiEvalSegments"></div>
             </div>
         </div>
         <div class="col-lg-4">
-            <div class="card bg-card border-dark shadow-sm h-100">
+            <div class="card bg-card border-dark shadow-sm">
                 <div class="card-header border-dark" th:text="#{ai.evaluation.samples}">サンプル確認</div>
-                <div class="card-body" id="aiEvalSamples"></div>
+                <div class="card-body ai-eval-card-body" id="aiEvalSamples"></div>
             </div>
         </div>
     </div>

@@ -150,7 +150,7 @@ $(function () {
             const tr = $(`
                 <tr>
                     <td>${escapeHtml(acc.systemName || t('my.assets.unknownSystem', 'システム（名称不明）'))}</td>
-                    <td><strong class="text-info">${escapeHtml(acc.accountIdentifier)}</strong></td>
+                    <td class="account-identifier-cell"><strong class="text-info">${escapeHtml(acc.accountIdentifier)}</strong></td>
                     <td><span class="badge bg-dark">${escapeHtml(permissionLabels[acc.permissionLevel] || t('my.assets.permission.MEMBER', 'メンバー'))}</span></td>
                     <td>${statusBadge}</td>
                 </tr>

@@ -153,7 +153,7 @@ async function changeRequestAction(action, id) {
         loadRequests();
     } catch (e) {
         console.error(e);
-        SES.toast.error(e.message || '変更申請の処理に失敗しました');
+        SES.toast.error(e.message || SES.i18n.t('myProfile.msg.changeRequestFailed'));
     }
 }
 
@@ -421,6 +421,6 @@ async function confirmSkillSheet(fingerprint) {
         Toast.success(SES.i18n.t('my.skillSheet.confirmed', '確認を記録しました'));
     } catch (e) {
         console.error(e);
-        SES.toast.error(e.message || 'スキルシート確認の保存に失敗しました');
+        SES.toast.error(e.message || SES.i18n.t('myProfile.msg.skillSheetConfirmSaveFailed'));
     }
 }

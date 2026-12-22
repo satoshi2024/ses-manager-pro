@@ -83,17 +83,17 @@
         }
         rows.forEach(function (row) {
             const badgeClass = statusBadge(row.status);
+            // O3: 行操作は要員詳細 → 編集 → 要員化の順（#920。要員詳細と要員化は排他表示）
             tbody.append(`
                 <tr>
                     <td class="ps-4 fw-bold text-light">${SES.escapeHtml(row.initialName || '-')}</td>
                     <td>${SES.escapeHtml(row.bpCompany || '-')}</td>
-                    <td>${row.unitPrice ? row.unitPrice.toLocaleString() : '-'}</td>
+                    <td class="text-end tabular-nums text-nowrap">${row.unitPrice ? row.unitPrice.toLocaleString() : '-'}</td>
                     <td>${row.availableFrom || '-'}</td>
                     <td><span class="badge ${badgeClass}">${SES.escapeHtml(statusLabel(row.status))}</span></td>
                     <td class="text-end pe-4">
-<div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><button class="btn btn-sm btn-outline-info" onclick="editBpa(${row.id})">${SES.escapeHtml(t('common.edit', '編集'))}</button>
+<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${row.status === '要員化済' && row.promotedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.promotedEngineerId)}" class="btn btn-sm btn-outline-secondary">${SES.escapeHtml(t('bpAvailability.action.engineerDetail', '要員詳細'))}</a>` : ''}<button class="btn btn-sm btn-outline-info" onclick="editBpa(${row.id})">${SES.escapeHtml(t('common.edit', '編集'))}</button>
                         ${row.status === '提案可能' ? `<button class="btn btn-sm btn-outline-success" onclick="promoteBpa(${row.id})">${SES.escapeHtml(t('bpAvailability.action.promote', '要員化'))}</button>` : ''}
-                        ${row.status === '要員化済' && row.promotedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.promotedEngineerId)}" class="btn btn-sm btn-outline-secondary">${SES.escapeHtml(t('bpAvailability.action.engineerDetail', '要員詳細'))}</a>` : ''}
                     </div>
 </td>
                 </tr>

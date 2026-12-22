@@ -82,7 +82,7 @@ class PwaAssetContractTest {
 
         assertThat(worker).contains("const SHELL_ASSETS = [");
         // shell資産（common.css・pwa-queue.js・offline.html）を変えたためcache版を上げ、旧shellを入れ替える（W3-09、RB-I18N P3-N4-6）。
-        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v10'");
+        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v11'");
         assertThat(worker).doesNotContain("isDynamicOrSensitive");
         assertThat(worker).contains("path === '/js/i18n.js'");
         assertThat(worker).contains("request.method === 'GET'");
@@ -205,7 +205,9 @@ class PwaAssetContractTest {
         String css = Files.readString(STATIC_ROOT.resolve("css/common.css"), StandardCharsets.UTF_8);
 
         assertThat(header).contains("id=\"pwa-status\"", "aria-live=\"polite\"", "aria-expanded=\"false\"");
-        assertThat(sidebar).contains("id=\"sidebar-close-btn\"", "aria-label=\"メニューを閉じる\"");
+        // #915: aria-label はメッセージキーで言語ごとに切り替わる（静的文言はフォールバック）
+        assertThat(sidebar).contains("id=\"sidebar-close-btn\"",
+                "th:attr=\"aria-label=#{header.menu.close}\"");
         assertThat(css).contains("min-height: 44px", ":focus-visible", ".pwa-status[data-state=\"offline\"]");
     }
 

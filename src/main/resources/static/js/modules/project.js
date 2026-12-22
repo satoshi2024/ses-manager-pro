@@ -125,7 +125,7 @@ function loadCustomersForSelect() {
                         const customers = res.data;
                         const select = $('#proj-customerId');
                         select.empty();
-                        select.append(`<option value="">${SES.i18n.t('project.modal.customer.placeholder') || '顧客を選択してください...'}</option>`);
+                        select.append(`<option value="">${SES.escapeHtml(SES.i18n.t('project.modal.customer.placeholder'))}</option>`);
                         customers.forEach(c => {
                             select.append(`<option value="${c.id}">${SES.escapeHtml(c.name)}</option>`);
                         });
@@ -150,7 +150,7 @@ function renderProjects(records) {
     tbody.empty();
     
     if (!records || records.length === 0) {
-        tbody.append(`<tr><td colspan="7" class="text-center text-muted py-4">${SES.i18n.t('common.msg.noData') || 'データがありません'}</td></tr>`);
+        tbody.append(`<tr><td colspan="7" class="text-center text-muted py-4">${SES.escapeHtml(SES.i18n.t('common.noData'))}</td></tr>`);
         return;
     }
     
@@ -177,13 +177,13 @@ function renderProjects(records) {
 
         const tr = `
             <tr>
-                <td class="ps-4 py-3">
+                <td class="ps-4 py-3 name-cell">
                     <a href="/project/detail?id=${proj.id}" class="fw-bold text-light text-decoration-none hover-text-white">${SES.escapeHtml(proj.projectName)}</a>
                     <div class="text-muted small"><i class="bi bi-code-slash me-1"></i>${SES.escapeHtml(proj.description || '')}</div>
                 </td>
-                <td>${SES.escapeHtml(proj.customerName || '')}</td>
-                <td class="font-monospace">${priceStr}</td>
-                <td class="text-center">${proj.requiredCount != null ? proj.requiredCount + (SES.i18n.t('project.requiredCount.unit') || '名') : (SES.i18n.t('common.label.notSet') || '未設定')}</td>
+                <td class="name-cell">${SES.escapeHtml(proj.customerName || '')}</td>
+                <td class="font-monospace text-end tabular-nums text-nowrap">${priceStr}</td>
+                <td class="text-end tabular-nums text-nowrap">${proj.requiredCount != null ? proj.requiredCount + (SES.i18n.t('project.requiredCount.unit') || '名') : (SES.i18n.t('common.label.notSet') || '未設定')}</td>
                 <td class="text-center">${remoteIcon}</td>
                 <td id="list-skills-${proj.id}">${Array.isArray(proj.skills) ? buildProjectSkillBadgesHtml(proj.skills) : '<div class="spinner-border spinner-border-sm text-secondary" role="status"></div>'}</td>
                 <td>${statusBadge}</td>
@@ -304,7 +304,7 @@ function saveProject() {
     }
     
     if (!$('#proj-customerId').val()) {
-        Toast.error(SES.i18n.t('project.modal.customer.required') || '顧客は必須です');
+        Toast.error(SES.i18n.t('error.project.validation.customerRequired'));
         return;
     }
     
@@ -398,7 +398,7 @@ function finishSave() {
 function addProjectSkillRow(skill = null) {
     const container = $('#project-skills-container');
     
-    let optionsHtml = `<option value="">${SES.i18n.t('common.label.select') || '選択してください'}</option>`;
+    let optionsHtml = `<option value="">${SES.escapeHtml(SES.i18n.t('common.select'))}</option>`;
     
     // Group skills by category
     const categories = [...new Set(allSkillTags.map(t => t.category))];
@@ -519,7 +519,7 @@ function findMatchingEngineers(projectId) {
                                 <div class="text-end">
                                     ${match.isExternalBp ? 
                                         `<button class="btn btn-sm btn-outline-info rounded-pill px-3 shadow-sm" onclick="promoteAndProposeBp(this, ${match.bpAvailabilityId}, ${projectId}, ${match.score}, ${proposalPriceYen})">
-                                            <i class="bi bi-person-plus-fill me-1"></i>要員化して提案
+                                            <i class="bi bi-person-plus-fill me-1"></i>${SES.escapeHtml(SES.i18n.t('project.convertToEngineerPropose'))}
                                         </button>` :
                                         `<button class="btn btn-sm btn-primary bg-gradient-blue border-0 rounded-pill px-3 shadow-sm" onclick="proposeEngineerToProject(this, ${match.engineerId}, ${projectId}, ${match.score}, ${proposalPriceYen})">
                                             <i class="bi bi-send-fill me-1"></i>${SES.i18n.t('js.project.match.propose_btn')}
@@ -532,11 +532,11 @@ function findMatchingEngineers(projectId) {
                 });
                 body.html(html);
             } else {
-                body.html('<div class="text-center text-danger py-5">取得に失敗しました: ' + (res.message || '') + '</div>');
+                body.html('<div class="text-center text-danger py-5">' + SES.escapeHtml(SES.i18n.t('project.msg.fetchFailedWithDetail', [res.message || ''])) + '</div>');
             }
         },
         error: function() {
-            body.html('<div class="text-center text-danger py-5">通信エラーが発生しました</div>');
+            body.html('<div class="text-center text-danger py-5">' + SES.escapeHtml(SES.i18n.t('error.networkError')) + '</div>');
         }
     });
 }
@@ -614,22 +614,22 @@ function promoteAndProposeBp(btnElement, bpAvailabilityId, projectId, score, pri
                             Toast.success(SES.i18n.t('js.project.propose.success'));
                             setTimeout(() => window.location.href = '/proposal/kanban', 1500);
                         } else {
-                            Toast.error('要員化は完了していますが、提案に失敗しました: ' + (resProp.message || ''));
+                            Toast.error(SES.i18n.t('project.msg.convertedProposeFailedWithDetail', [resProp.message || '']));
                             btn.html(originalHtml).prop('disabled', false);
                         }
                     },
                     error: function() {
-                        Toast.error('要員化は完了していますが、提案に失敗しました');
+                        Toast.error(SES.i18n.t('project.msg.convertedProposeFailed'));
                         btn.html(originalHtml).prop('disabled', false);
                     }
                 });
             } else {
-                Toast.error('要員化に失敗しました: ' + (res.message || ''));
+                Toast.error(SES.i18n.t('project.msg.convertFailedWithDetail', [res.message || '']));
                 btn.html(originalHtml).prop('disabled', false);
             }
         },
         error: function(xhr) {
-            let msg = '要員化処理でエラーが発生しました';
+            let msg = SES.i18n.t('project.msg.convertError');
             if (xhr.responseJSON && xhr.responseJSON.message) {
                 msg = xhr.responseJSON.message;
             }

@@ -162,7 +162,7 @@ function renderPendingApprovalSummary(summary) {
                     <div class="small text-muted">${SES.escapeHtml(item.projectName || '-')}</div>
                 </td>
                 <td class="font-monospace text-muted">${SES.escapeHtml(item.contractNo || '-')}</td>
-                <td>${SES.i18n.t('workRecord.pending.daysValue', { days: item.daysPending })}</td>
+                <td class="text-end tabular-nums text-nowrap">${SES.i18n.t('workRecord.pending.daysValue', { days: item.daysPending })}</td>
             </tr>
         `;
         body.append(tr);
@@ -207,7 +207,7 @@ function renderWorkRecords(list, month) {
         // 読み取り専用の欄（提出済・確定）には保存handler自体を付けない（#764）。
         // クリックして離れるだけで保存が送られ、確定済みエラーになるのを防ぐ。
         const blurHandler = editable ? 'onblur="saveHours(this)"' : '';
-        const hoursInput = `<input type="number" step="0.01" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark actual-hours-input"
+        const hoursInput = `<input type="number" step="0.01" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark text-end tabular-nums actual-hours-input"
                                 data-contract-id="${item.contractId}"
                                 data-work-month="${SES.escapeHtml(month || '')}"
                                 data-version="${item.version != null ? item.version : ''}"
@@ -233,16 +233,16 @@ function renderWorkRecords(list, month) {
                     <div class="small text-muted" style="overflow-wrap: anywhere;">${SES.escapeHtml(item.projectName || '-')}</div>
                 </td>
                 <td class="py-3 text-nowrap"><span class="font-monospace text-muted">${SES.escapeHtml(item.contractNo || '-')}</span></td>
-                <td class="py-3 text-muted small">
+                <td class="py-3 text-end tabular-nums text-muted small text-nowrap">
                     ${item.settlementHoursMin ? item.settlementHoursMin + 'h' : SES.i18n.t('workRecord.table.fixed')} ~ ${item.settlementHoursMax ? item.settlementHoursMax + 'h' : SES.i18n.t('workRecord.table.fixed')}
                 </td>
-                <td class="py-3">
+                <td class="py-3 text-end tabular-nums">
                     ${hoursInput}
                 </td>
-                <td class="py-3 text-end text-nowrap text-accent-green fw-bold billing-amount-${item.contractId}">
+                <td class="py-3 text-end tabular-nums text-nowrap text-accent-green fw-bold billing-amount-${item.contractId}">
                     ${item.billingAmount != null ? '¥' + item.billingAmount.toLocaleString() : '-'}
                 </td>
-                <td class="py-3 text-end text-nowrap text-white payment-amount-${item.contractId}">
+                <td class="py-3 text-end tabular-nums text-nowrap text-white payment-amount-${item.contractId}">
                     ${item.paymentAmount != null ? '¥' + item.paymentAmount.toLocaleString() : '-'}
                 </td>
                 <td class="py-3 status-cell-${item.contractId}">

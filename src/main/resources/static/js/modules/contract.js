@@ -305,11 +305,11 @@ function renderContracts(list) {
         const tr = `
             <tr>
                 <td class="px-4 py-3"><span class="font-monospace text-muted">${SES.escapeHtml(contractNo)}</span></td>
-                <td class="py-3">
+                <td class="py-3 name-cell">
                     <div class="fw-bold text-white">${SES.escapeHtml(engineerName)}</div>
                     <div class="small text-muted">${SES.escapeHtml(contractTypeLabel(c.contractType))}</div>
                 </td>
-                <td class="py-3">
+                <td class="py-3 name-cell">
                     <div class="text-white">${SES.escapeHtml(customerName)}</div>
                     <div class="small text-muted text-truncate" style="max-width:200px;">${SES.escapeHtml(projectName)}</div>
                 </td>
@@ -320,7 +320,7 @@ function renderContracts(list) {
                     <div><i class="bi bi-play-circle text-success me-1"></i>${c.startDate || '-'}</div>
                     <div><i class="bi bi-stop-circle text-danger me-1"></i>${c.endDate || '-'}</div>
                 </td>
-                <td class="py-3">
+                <td class="py-3 text-end tabular-nums text-nowrap">
                     <div class="text-accent-green fw-bold">¥${c.sellingPrice != null ? c.sellingPrice.toLocaleString() : '---'}</div>
                     <div class="small text-muted">¥${c.costPrice != null ? c.costPrice.toLocaleString() : '---'}</div>
                 </td>
@@ -573,7 +573,11 @@ function promptCancelDate(id) {
         confirmButtonText: SES.i18n.t('contract.action.cancel'),
         cancelButtonText: SES.i18n.t('js.project.delete.cancel'),
         inputValidator: (value) => {
-            if (!value) return SES.i18n.t('error.contract.cancelDateRequired') || '';
+            // #929 ピッカーで text 化された手入力（2026/12/22 等）を ISO へ正規化してから判定する
+            const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
+            if (!normalized) return SES.i18n.t('error.contract.cancelDateRequired') || '';
+            const input = document.querySelector('.swal2-input');
+            if (input) input.value = normalized;
         }
     }).then((result) => {
         if (!result.isConfirmed || !result.value) return;
@@ -598,7 +602,10 @@ function promptEndDate(id, currentEndDate) {
         confirmButtonText: SES.i18n.t('contract.action.setEnded'),
         cancelButtonText: SES.i18n.t('js.project.delete.cancel'),
         inputValidator: (value) => {
-            if (!value) return SES.i18n.t('error.contract.endDateRequired') || '';
+            const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
+            if (!normalized) return SES.i18n.t('error.contract.endDateRequired') || '';
+            const input = document.querySelector('.swal2-input');
+            if (input) input.value = normalized;
         }
     }).then((result) => {
         if (!result.isConfirmed || !result.value) return;

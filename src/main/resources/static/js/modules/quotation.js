@@ -272,8 +272,8 @@ function loadQuotations(page = 1) {
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td class="text-nowrap font-monospace">${SES.escapeHtml(q.quotationNo)}</td>
-                    <td>${SES.escapeHtml(q.customerName || q.customerId || '')}</td>
-                    <td>${SES.escapeHtml(q.title)}</td>
+                    <td class="name-cell">${SES.escapeHtml(q.customerName || q.customerId || '')}</td>
+                    <td class="name-cell">${SES.escapeHtml(q.title)}</td>
                     <td class="text-end text-nowrap">￥${Number(q.monthlyTotalExclTax != null ? q.monthlyTotalExclTax : q.unitPrice).toLocaleString()}</td>
                     <td class="text-nowrap">${quotationStatusBadge(q.status, expiredBadge)}${pendingBadge}</td>
                     <td class="text-nowrap">${SES.escapeHtml(q.validUntil || '-')}</td>
@@ -363,8 +363,8 @@ function openQuotationModal(q) {
                 appendBtn.onclick = () => {
                     const txt = appendText.value.trim();
                     if(!txt) {
-                        if(window.SES && SES.toast) SES.toast.error('追記内容を入力してください');
-                        else alert('追記内容を入力してください');
+                        if(window.SES && SES.toast) SES.toast.error(SES.i18n.t('quotation.msg.appendRequired'));
+                        else alert(SES.i18n.t('quotation.msg.appendRequired'));
                         return;
                     }
                     fetch(`/api/quotations/${q.id}/remarks`, {
@@ -373,7 +373,7 @@ function openQuotationModal(q) {
                         body: JSON.stringify({ additionalRemark: txt })
                     }).then(res => res.json()).then(resData => {
                         if (resData.code === 200) {
-                            if(window.SES && SES.toast) SES.toast.success('備考を追記しました');
+                            if(window.SES && SES.toast) SES.toast.success(SES.i18n.t('quotation.msg.appended'));
                             bootstrap.Modal.getInstance(document.getElementById('quotationModal')).hide();
                             loadQuotations(1);
                         } else {

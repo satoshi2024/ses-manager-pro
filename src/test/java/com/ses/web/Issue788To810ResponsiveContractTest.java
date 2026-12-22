@@ -46,9 +46,12 @@ class Issue788To810ResponsiveContractTest {
     @Test
     void 版を作成ボタンは長いテンプレート名でも圧縮されない() throws IOException {
         // #799: 左ボタンは min-width:0 で縮み、右ボタンは flex-shrink:0 + nowrap
+        // #908: 長いテンプレート名は折り返さず text-truncate で1行省略し、全文は title に出す
         String js = read("static/js/modules/management-reports.js");
         assertThat(js).contains("d-flex align-items-start gap-2 mb-2")
-                .contains("flex-grow-1 text-start text-break\" style=\"min-width: 0;\"")
+                .contains("btn btn-outline-light btn-sm flex-grow-1 text-start d-flex align-items-center gap-1\" style=\"min-width: 0;\"")
+                .contains("title=\"${SES.escapeHtml(fullLabel)}\"")
+                .contains("<span class=\"text-truncate\" style=\"min-width: 0;\">${SES.escapeHtml(t.templateName)}</span>")
                 .contains("btn btn-outline-info btn-sm flex-shrink-0 text-nowrap");
     }
 
@@ -73,8 +76,9 @@ class Issue788To810ResponsiveContractTest {
         // 下部2表とも catalog クラスを持つ（列数は従来どおり5列・6列）
         assertThat(html.split("cert-gap-catalog-table", -1)).hasSizeGreaterThanOrEqualTo(3);
         String js = read("static/js/modules/certification-learning-skill-gap.js");
+        // #941: 金額列は見出し含め右寄せ＋等幅数字（途中改行しない点は従来どおり）
         assertThat(js).contains("<td class=\"text-nowrap\">' + esc(expiryLabel(item))")
-                .contains("<td class=\"text-nowrap\">' + esc(item.costJpy");
+                .contains("<td class=\"text-end tabular-nums text-nowrap\">' + esc(item.costJpy == null");
     }
 
     @Test
@@ -133,7 +137,8 @@ class Issue788To810ResponsiveContractTest {
         assertThat(html).contains("d-flex flex-wrap justify-content-center gap-2")
                 .contains("@media (max-width: 576px)")
                 .contains(".error-card { padding: 2rem 1.25rem; }");
-        // ダッシュボードへ（要員/非要員）＋ログイン画面への3ボタンすべて nowrap
-        assertThat(html.split("text-nowrap", -1)).hasSize(4);
+        // #935: ポータル／社内×ログイン中／未ログインの導線すべて nowrap
+        // （ポータル2＋社内ダッシュボード2＋戻る1＋ログイン2＝7ボタン）
+        assertThat(html.split("text-nowrap", -1)).hasSize(8);
     }
 }

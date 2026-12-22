@@ -32,7 +32,7 @@
     <div class="card bg-card border-dark shadow-sm mb-4">
         <div class="card-body p-3">
             <form class="row g-3 align-items-end" id="searchForm">
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{common.status}">ステータス</label>
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="status">
                         <option value="" th:text="#{contract.status.all}">すべて</option>
@@ -42,23 +42,23 @@
                         <option value="解約" th:text="#{contract.status.cancelled}">解約</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.customer}">顧客</label>
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="customerId" id="search-customerId">
                         <option value="" th:text="#{contract.customer.filter}">顧客で絞り込み</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.salesUser}">担当営業</label>
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="salesUserId" id="search-salesUserId">
                         <option value="" th:text="#{contract.salesRep.filter}">営業で絞り込み</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-3 col-xl-2">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.contractNo}">契約No</label>
                     <input type="text" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="contractNo" th:placeholder="#{contract.no.search}" placeholder="契約Noで検索">
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-6 col-xl-3">
                     <label class="form-label text-muted small mb-1" th:text="#{contract.endDate}">終了日</label>
                     <div class="d-flex align-items-center mobile-date-range">
                         <input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="endDateFrom">
@@ -66,7 +66,7 @@
                         <input type="date" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" name="endDateTo">
                     </div>
                 </div>
-                <div class="col-md-1">
+                <div class="col-md-2 col-xl-1">
                     <button type="submit" class="btn btn-sm btn-outline-primary w-100 text-nowrap">
                         <i class="bi bi-search"></i>
                     </button>
@@ -79,7 +79,7 @@
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0 align-middle">
+                <table class="table table-dark table-hover table-striped mb-0 align-middle table-sticky-first-col">
                     <thead class="table-secondary border-dark">
                         <tr class="text-nowrap">
                             <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{contract.table.no}">契約番号</th>
@@ -87,7 +87,7 @@
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.customer_project}">顧客・案件</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.salesUser}">担当営業</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.period}">期間</th>
-                            <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.price}">単価(売/原)</th>
+                            <th class="py-3 text-end tabular-nums text-muted small text-uppercase" th:text="#{contract.table.price}">単価(売/原)</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{common.status}">ステータス</th>
                             <th class="px-4 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
                         </tr>
@@ -117,11 +117,11 @@
     </div>
     <!-- Contract Registration Modal -->
     <div class="modal fade" id="contractModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-file-earmark-plus me-2 text-accent-green"></i><span id="contractModalTitle" th:text="#{contract.new}">契約登録</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="contract-form">
@@ -257,9 +257,9 @@
                             </div>
                         </div>
                         <div class="mb-3" id="cont-quotationLinkWrapper" style="display:none">
-                            <label class="form-label text-muted small">参照見積</label>
-                            <div><a href="#" id="cont-quotationDetailLink" class="text-info text-decoration-none me-3"><i class="bi bi-file-text"></i> 元見積を開く</a>
-                                 <a href="#" id="cont-quotationLink" target="_blank" class="text-info text-decoration-none"><i class="bi bi-file-pdf"></i> 見積書PDFを表示</a></div>
+                            <label class="form-label text-muted small" th:text="#{contract.quotation.reference}">参照見積</label>
+                            <div><a href="#" id="cont-quotationDetailLink" class="text-info text-decoration-none me-3"><i class="bi bi-file-text"></i> <th:block th:text="#{contract.quotation.openSource}">元見積を開く</th:block></a>
+                                 <a href="#" id="cont-quotationLink" target="_blank" class="text-info text-decoration-none"><i class="bi bi-file-pdf"></i> <th:block th:text="#{contract.quotation.viewPdf}">見積書PDFを表示</th:block></a></div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{contract.autoRenew}">自動更新</label>
@@ -305,7 +305,7 @@
 
     <!-- 単価改定モーダル -->
     <div class="modal fade" id="priceRevisionModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold" th:text="#{contract.priceRevision.title}">単価改定</h5>
@@ -318,8 +318,8 @@
                         <table class="table table-sm table-dark table-bordered" id="priceRevTable">
                             <thead><tr>
                                 <th th:text="#{contract.priceRevision.applyFrom}">適用開始月</th>
-                                <th th:text="#{contract.priceRevision.selling}">売上単価</th>
-                                <th th:text="#{contract.priceRevision.cost}">原価</th>
+                                <th class="text-end tabular-nums text-nowrap" th:text="#{contract.priceRevision.selling}">売上単価</th>
+                                <th class="text-end tabular-nums text-nowrap" th:text="#{contract.priceRevision.cost}">原価</th>
                                 <th th:text="#{contract.priceRevision.reason}">改定理由</th>
                                 <th></th>
                             </tr></thead>

@@ -478,7 +478,7 @@ function renderEngineers(records) {
 
         const tr = `
             <tr>
-                <td class="ps-4">
+                <td class="ps-4 engineer-name-cell">
                     <div class="d-flex align-items-center py-1">
                         <div class="avatar bg-primary text-white rounded-circle me-3 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 36px; height: 36px;">${initial}</div>
                         <div>
@@ -489,10 +489,10 @@ function renderEngineers(records) {
                 </td>
                 <td>${statusBadge}</td>
                 <td class="text-nowrap">${SES.escapeHtml(eng.employmentType ? SES.i18n.e('employmentType', eng.employmentType) : '-')}</td>
-                <td class="text-nowrap">${expStr}</td>
-                <td class="text-nowrap">${priceStr}</td>
+                <td class="text-end tabular-nums text-nowrap">${expStr}</td>
+                <td class="text-end tabular-nums text-nowrap">${priceStr}</td>
                 <td class="text-light">${SES.escapeHtml(eng.primarySalesUserName || '-')}</td>
-                <td>${eng.retentionHighRisk ? '<span class="badge bg-danger">' + SES.i18n.t('engineerFollowup.riskLevel.high') + ' (' + eng.retentionRiskScore + ')</span>' : '<span class="text-muted small">' + (eng.retentionRiskScore != null ? eng.retentionRiskScore : '-') + '</span>'}</td>
+                <td class="text-end tabular-nums text-nowrap">${eng.retentionHighRisk ? '<span class="badge bg-danger">' + SES.i18n.t('engineerFollowup.riskLevel.high') + ' (' + eng.retentionRiskScore + ')</span>' : '<span class="text-muted small">' + (eng.retentionRiskScore != null ? eng.retentionRiskScore : '-') + '</span>'}</td>
                 <td class="text-end pe-4">
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <a href="/engineer/detail?id=${eng.id}" class="btn btn-outline-secondary text-light border-secondary"><i class="bi bi-eye"></i></a>
@@ -747,7 +747,7 @@ function importEngineersCsv(input) {
             }
         },
         error: function(xhr) {
-            const msg = (xhr.responseJSON && xhr.responseJSON.message) || 'インポートに失敗しました';
+            const msg = (xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.importFailed');
             Toast.error(msg || SES.i18n.t('error.importFailed'));
         },
         complete: function() { input.value = ''; }

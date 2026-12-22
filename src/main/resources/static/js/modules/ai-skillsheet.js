@@ -34,7 +34,7 @@ function exportSkillSheetDirect() {
     
     Swal.fire({
         title: SES.i18n.t('ai.skillsheet.generatingTitle') || '生成中...',
-        html: (SES.i18n.t('ai.skillsheet.generatingMessage') || 'スキルシートを生成しています') + '<br><br><div class="spinner-border text-accent-purple" role="status"></div>',
+        html: SES.i18n.t('ai.skillsheet.generatingMessage') + '<br><br><div class="spinner-border text-accent-purple" role="status"></div>',
         allowOutsideClick: false,
         showConfirmButton: false
     });
@@ -49,6 +49,6 @@ function exportSkillSheetDirect() {
     
     setTimeout(() => {
         Swal.close();
-        Toast.success(SES.i18n.t('ai.skillsheet.downloadStarted') || 'ダウンロードを開始しました');
+        Toast.success(SES.i18n.t('ai.skillsheet.downloadStarted'));
     }, 1000);
 }

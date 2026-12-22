@@ -71,11 +71,11 @@
 
         <!-- drilldown modal -->
         <div class="modal fade" id="heatmapDrilldownModal" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-xl modal-dialog-centered">
+            <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
                 <div class="modal-content bg-card border-dark shadow-lg">
                     <div class="modal-header border-dark bg-dark">
                         <h5 class="modal-title text-white fw-bold"><i class="bi bi-search me-2 text-accent-green"></i><span id="hd-title"></span></h5>
-                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                     </div>
                     <div class="modal-body p-3">
                         <h6 class="text-muted small fw-bold mb-2" th:text="#{staffing.heatmap.drilldown.positions}">需要（ポジション）</h6>
@@ -85,9 +85,9 @@
                                     <th th:text="#{staffing.board.positionNo}">番号</th>
                                     <th th:text="#{staffing.board.roleName}">役割</th>
                                     <th th:text="#{staffing.heatmap.project}">案件</th>
-                                    <th th:text="#{staffing.board.requiredCount}">人数</th>
+                                    <th class="text-end tabular-nums text-nowrap" th:text="#{staffing.board.requiredCount}">人数</th>
                                     <th th:text="#{staffing.board.filledCount}">状態</th>
-                                    <th th:text="#{staffing.heatmap.unitPrice}">単価帯</th>
+                                    <th class="text-end tabular-nums text-nowrap" th:text="#{staffing.heatmap.unitPrice}">単価帯</th>
                                 </tr></thead>
                                 <tbody id="hd-positions"></tbody>
                             </table>
@@ -98,8 +98,8 @@
                                 <thead><tr>
                                     <th th:text="#{staffing.timeline.engineer}">要員</th>
                                     <th th:text="#{staffing.heatmap.drilldown.skill}">主要スキル</th>
-                                    <th th:text="#{staffing.heatmap.drilldown.supplyFte}">供給FTE</th>
-                                    <th th:text="#{staffing.heatmap.unitPrice}">単価</th>
+                                    <th class="text-end tabular-nums text-nowrap" th:text="#{staffing.heatmap.drilldown.supplyFte}">供給FTE</th>
+                                    <th class="text-end tabular-nums text-nowrap" th:text="#{staffing.heatmap.unitPrice}">単価</th>
                                 </tr></thead>
                                 <tbody id="hd-engineers"></tbody>
                             </table>

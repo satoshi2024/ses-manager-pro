@@ -74,8 +74,7 @@
         const pending = Number(balance.pendingMinutes || 0);
         if (pending <= 0) return '';
         return ' ' + t('leave.balance.pending',
-            [formatBalance(pending), formatBalance(Number(balance.balanceMinutes || 0) - pending)],
-            `申請中${formatBalance(pending)}・利用可能${formatBalance(Number(balance.balanceMinutes || 0) - pending)}`);
+            [formatBalance(pending), formatBalance(Number(balance.balanceMinutes || 0) - pending)]);
     }
 
     function formatMinutes(minutes) {

@@ -60,7 +60,7 @@
                             <thead><tr>
                                 <th th:text="#{staffing.timeline.engineer}">要員</th>
                                 <th th:text="#{staffing.timeline.position}">ポジション</th>
-                                <th th:text="#{staffing.timeline.percent}">配賦率(%)</th>
+                                <th class="text-end tabular-nums text-nowrap" th:text="#{staffing.timeline.percent}">配賦率(%)</th>
                                 <th th:text="#{staffing.scenario.allocDates}">対象日</th>
                                 <th class="text-end" th:text="#{common.actions}">操作</th>
                             </tr></thead>
@@ -81,11 +81,11 @@
 
         <!-- 仮配置編集モーダル（T079 B2・S12-R1-P1-05） -->
         <div class="modal fade" id="scenarioAllocationModal" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
                 <div class="modal-content bg-card border-dark shadow-lg">
                     <div class="modal-header border-dark bg-dark">
                         <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-accent-green"></i><span id="scenario-alloc-modal-title" th:text="#{staffing.scenario.allocAdd}">仮配置追加</span></h5>
-                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                     </div>
                     <div class="modal-body p-4">
                         <form id="scenario-alloc-form">

@@ -3,12 +3,13 @@
 
 const CACHE_PREFIX = 'ses-pwa-shell-';
 // shell資産（pwa-queue.js・offline.html等）はcache優先で配るため、資産を変えたら版を上げて入れ替える。
-const CACHE_NAME = CACHE_PREFIX + 'v10';
+const CACHE_NAME = CACHE_PREFIX + 'v11';
 const SHELL_ASSETS = [
     '/manifest.webmanifest',
     '/offline.html',
     '/favicon.svg',
     '/css/common.css',
+    '/css/date-picker.css',
     '/lib/bootstrap/bootstrap.min.css',
     '/lib/bootstrap-icons/bootstrap-icons.min.css',
     '/lib/bootstrap/bootstrap.bundle.min.js',
@@ -16,6 +17,7 @@ const SHELL_ASSETS = [
     '/lib/sweetalert2/sweetalert2.min.css',
     '/lib/sweetalert2/sweetalert2.all.min.js',
     '/js/common.js',
+    '/js/date-picker.js',
     '/js/pwa-queue.js',
     '/js/profile.js',
     '/js/modules/my-timesheet.js',

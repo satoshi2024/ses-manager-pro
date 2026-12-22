@@ -10,7 +10,7 @@
 <body class="portal-body">
 <main class="portal-card-container" role="main">
     <h1 class="portal-brand" th:text="#{app.title}">SES管理プロ</h1>
-    <section class="portal-card" aria-label="招待の受諾">
+    <section class="portal-card" th:aria-label="#{portal.accept.title}" aria-label="招待の受諾">
         <h2 th:text="#{portal.accept.title}">招待の受諾</h2>
         <p th:text="#{portal.accept.guide}">招待メールのリンクから届いた登録情報を入力してください。</p>
         <div class="alert alert-danger d-none" id="acceptError" role="alert" aria-live="polite"></div>

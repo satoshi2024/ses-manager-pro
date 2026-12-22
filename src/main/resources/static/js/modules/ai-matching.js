@@ -100,10 +100,28 @@ function appendAiLoading() {
     return id;
 }
 
-function replaceAiLoadingWithMessage(id, contentHtml) {
+function replaceAiLoadingWithMessage(id, contentHtml, scrollToHead) {
     const block = $(`#${id} > div.bg-dark`);
     block.empty().html(contentHtml);
-    scrollToBottom();
+    if (scrollToHead) {
+        scrollToMessageHead(id);
+    } else {
+        scrollToBottom();
+    }
+}
+
+/**
+ * #927: 長い結果（マッチング候補一覧）は末尾ではなく結果の先頭（件数の見出し）が
+ * 見える位置までチャット欄をスクロールする。末尾に合わせると上位候補が上へ戻らないと見えない。
+ */
+function scrollToMessageHead(id) {
+    const area = document.getElementById('chat-history-area');
+    const block = document.getElementById(id);
+    if (!area || !block) {
+        scrollToBottom();
+        return;
+    }
+    area.scrollTop += block.getBoundingClientRect().top - area.getBoundingClientRect().top - 16;
 }
 
 function scrollToBottom() {
@@ -305,7 +323,7 @@ function renderMatchResultsHTML(loadingId, results) {
             </div>
         `;
     });
-    replaceAiLoadingWithMessage(loadingId, html);
+    replaceAiLoadingWithMessage(loadingId, html, true);
 }
 
 function proposeToProjectFromBtn(btn) {

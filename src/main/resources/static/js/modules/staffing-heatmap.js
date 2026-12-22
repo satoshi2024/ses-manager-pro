@@ -152,16 +152,16 @@ $(function () {
                     return '<tr><td>' + SES.escapeHtml(p.positionNo || '') + '</td>'
                         + '<td>' + SES.escapeHtml(p.roleName || '') + '</td>'
                         + '<td>' + SES.escapeHtml(p.projectName || '') + '</td>'
-                        + '<td>' + (p.requiredCount != null ? p.requiredCount : '') + '</td>'
+                        + '<td class="text-end tabular-nums">' + (p.requiredCount != null ? p.requiredCount : '') + '</td>'
                         + '<td>' + SES.escapeHtml(p.status || '') + '</td>'
-                        + '<td>' + price + '</td></tr>';
+                        + '<td class="text-end tabular-nums text-nowrap">' + price + '</td></tr>';
                 }).join('');
                 $('#hd-positions').html(pos || '<tr><td colspan="6" class="text-muted">' + t('staffing.heatmap.drilldown.empty', '該当なし') + '</td></tr>');
                 const eng = (data.engineers || []).map(function (e) {
                     return '<tr><td>' + SES.escapeHtml(e.engineerName || '') + '</td>'
                         + '<td>' + SES.escapeHtml(e.primarySkill || '') + '</td>'
-                        + '<td>' + fmt(e.supplyFte) + '</td>'
-                        + '<td>' + (e.unitPrice != null ? '¥' + fmtMoney(e.unitPrice) : '—') + '</td></tr>';
+                        + '<td class="text-end tabular-nums">' + fmt(e.supplyFte) + '</td>'
+                        + '<td class="text-end tabular-nums text-nowrap">' + (e.unitPrice != null ? '¥' + fmtMoney(e.unitPrice) : '—') + '</td></tr>';
                 }).join('');
                 $('#hd-engineers').html(eng || '<tr><td colspan="4" class="text-muted">' + t('staffing.heatmap.drilldown.empty', '該当なし') + '</td></tr>');
             }

@@ -31,7 +31,8 @@ class SalesOrderUiContractTest {
         String js = resource("static/js/modules/sales-order.js");
         assertTrue(html.contains("aria-labelledby=\"salesOrderDetailModalTitle\""));
         assertTrue(html.contains("id=\"salesOrderDetailModalTitle\""));
-        assertTrue(html.contains("class=\"btn-close\" data-bs-dismiss=\"modal\" aria-label=\"閉じる\""));
+        assertTrue(html.contains("class=\"btn-close\" data-bs-dismiss=\"modal\""
+                + " th:aria-label=\"#{common.close}\" aria-label=\"閉じる\""));
         assertTrue(js.contains("aria-label=\"${label('salesOrder.modal.line.engineer')}\""));
         assertTrue(js.contains("common.page.prev"));
         assertTrue(js.contains("common.page.next"));
@@ -135,6 +136,42 @@ class SalesOrderUiContractTest {
         String payrollHtml = resource("templates/payroll/index.html");
         assertTrue(payrollHtml.contains("id=\"payrollEmployees\" class=\"table-responsive\""));
         assertTrue(payrollHtml.contains("id=\"payrollStatements\" class=\"table-responsive"));
+    }
+
+    @Test
+    void 注文作成ボタンは絞り込みformの外の見出し右にありスマホでも最初から見える() throws Exception {
+        // #940: #searchForm 内にあると、スマホ幅で絞り込みパネルが折りたたまれ
+        // （common.css が data-filter-collapsed="true" の #searchForm を display:none にする）
+        // 開くまで主ボタンが画面のどこにも出ない。見積画面と同じく見出し右へ置く。
+        String html = resource("templates/sales-order/list.html");
+        String js = resource("static/js/modules/sales-order.js");
+
+        String button = "<button type=\"button\" id=\"btnNewSalesOrder\""
+                + " class=\"btn btn-primary btn-sm text-nowrap\""
+                + " th:text=\"#{salesOrder.btn.new}\">注文作成</button>";
+        assertTrue(html.contains(button),
+                "主ボタンは青（btn-primary、#925）・id・文言キーを原文のまま維持すること");
+        assertTrue(countOccurrences(html, "id=\"btnNewSalesOrder\"") == 1,
+                "注文作成ボタンは1つだけであること（form 内に残さない）");
+
+        int heading = html.indexOf("d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4");
+        int title = html.indexOf("#{salesOrder.title}", heading);
+        int create = html.indexOf("id=\"btnNewSalesOrder\"");
+        int searchForm = html.indexOf("<form id=\"searchForm\"");
+        int searchFormEnd = html.indexOf("</form>", searchForm);
+        assertTrue(heading >= 0 && title > heading && create > title,
+                "注文作成ボタンは見出し行の中でタイトルより後（右側、主ボタン一番右）にあること");
+        assertTrue(searchForm > create,
+                "注文作成ボタンは絞り込み form より前（form の外）にあること");
+
+        String form = html.substring(searchForm, searchFormEnd);
+        assertFalse(form.contains("btnNewSalesOrder"),
+                "折りたたまれる #searchForm の中に注文作成ボタンを置かないこと");
+        assertTrue(form.contains("id=\"btnSearchSalesOrder\""),
+                "検索ボタンは絞り込み form 内に残すこと");
+        assertTrue(js.contains("document.getElementById('btnNewSalesOrder')"
+                        + ".addEventListener('click', () => openSalesOrderModal());"),
+                "移設後も既存のクリック配線（id 経由）がそのまま効くこと");
     }
 
     private int countOccurrences(String text, String needle) {

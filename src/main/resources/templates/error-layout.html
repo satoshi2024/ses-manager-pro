@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<!-- #935: ログイン中の社内利用者向けエラー画面。普段のレイアウト（ヘッダー・左ナビ）で出す。
+     未ログイン・ポータル・制限セッション・レイアウト情報が取れないときは
+     CustomErrorController が単独カードの error.html へ落とす。 -->
+<html xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security" layout:decorate="~{layout/base}">
+<head>
+    <title th:text="${(status != null ? status : (errorLabel != null ? errorLabel : 'エラー'))}">エラー</title>
+</head>
+<body>
+    <th:block layout:fragment="page-css">
+        <style>
+            .error-layout-card {
+                background: var(--card-bg-glass);
+                border: 1px solid var(--border-light);
+                border-radius: var(--radius-lg);
+                box-shadow: var(--shadow-lg);
+                width: 100%;
+                max-width: 560px;
+                padding: 3rem 2.5rem;
+                text-align: center;
+            }
+            .error-layout-code {
+                font-size: 4.5rem;
+                font-weight: 700;
+                line-height: 1;
+                background: linear-gradient(45deg, var(--accent-blue), var(--accent-purple));
+                -webkit-background-clip: text;
+                -webkit-text-fill-color: transparent;
+            }
+            .error-layout-icon {
+                font-size: 3rem;
+                color: var(--text-muted);
+                margin-bottom: 1rem;
+            }
+            .error-layout-btn-home {
+                background: linear-gradient(45deg, #2563eb, #4f46e5);
+                border: none;
+                font-weight: 600;
+            }
+            /* 主・副ボタンの高さ・余白をそろえる（44px 以上の押せる範囲） */
+            .error-action-btn {
+                min-height: 44px;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                padding: 0.65rem 1.5rem;
+            }
+            @media (max-width: 576px) {
+                .error-layout-card { padding: 2rem 1.25rem; }
+            }
+        </style>
+    </th:block>
+<div layout:fragment="content" class="d-flex justify-content-center py-4">
+    <div class="error-layout-card">
+        <i th:class="'bi ' + ${icon != null ? icon : 'bi-exclamation-triangle'} + ' error-layout-icon'" class="bi bi-exclamation-triangle error-layout-icon"></i>
+        <div class="error-layout-code" th:text="${status != null ? status : (errorLabel != null ? errorLabel : 'エラー')}">エラー</div>
+        <h4 class="fw-bold mt-3 mb-2" style="color: var(--text-primary);" th:text="${title != null ? title : 'エラーが発生しました'}">エラーが発生しました</h4>
+        <p class="text-muted small mb-4" th:text="${message != null ? message : '予期しないエラーが発生しました。'}">
+            予期しないエラーが発生しました。
+        </p>
+
+        <!-- ログイン中なので「ログイン画面へ」は出さない。左ナビからも移れる。 -->
+        <div class="d-flex flex-wrap justify-content-center gap-2">
+            <!-- 要員ロールは /dashboard が403のためマイダッシュボードへ戻す（#456） -->
+            <a sec:authorize="hasRole('要員')" th:href="@{/my/dashboard}" class="btn btn-primary error-layout-btn-home error-action-btn rounded-sm text-white text-nowrap">
+                <i class="bi bi-house-door me-2"></i><span th:text="#{errorPage.toDashboard}">ダッシュボードへ</span>
+            </a>
+            <a sec:authorize="!hasRole('要員')" th:href="@{/dashboard}" class="btn btn-primary error-layout-btn-home error-action-btn rounded-sm text-white text-nowrap">
+                <i class="bi bi-house-door me-2"></i><span th:text="#{errorPage.toDashboard}">ダッシュボードへ</span>
+            </a>
+            <button type="button" onclick="history.back()" class="btn btn-outline-secondary error-action-btn rounded-sm text-nowrap">
+                <i class="bi bi-arrow-left me-2"></i><span th:text="#{errorPage.back}">前の画面へ戻る</span>
+            </button>
+        </div>
+    </div>
+</div>
+</body>
+</html>

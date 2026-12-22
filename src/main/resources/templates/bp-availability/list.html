@@ -44,7 +44,7 @@
                         <tr>
                             <th scope="col" class="ps-4" th:text="#{bpAvailability.field.initialName}">イニシャル</th>
                             <th scope="col" th:text="#{bpAvailability.field.bpCompany}">所属BP</th>
-                            <th scope="col" th:text="#{bpAvailability.field.unitPrice}">単価(円)</th>
+                            <th scope="col" class="text-end tabular-nums text-nowrap" th:text="#{bpAvailability.field.unitPrice}">単価(円)</th>
                             <th scope="col" th:text="#{bpAvailability.field.availableFrom}">開始可能日</th>
                             <th scope="col" th:text="#{bpAvailability.field.status}">ステータス</th>
                             <th scope="col" class="text-end pe-4" th:text="#{common.actions}">アクション</th>
@@ -60,7 +60,7 @@
 
     <!-- 編集モーダル -->
     <div class="modal fade" id="bpaModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-card text-white border-dark">
                 <div class="modal-header border-dark">
                     <h5 class="modal-title" th:text="#{bpAvailability.modal.title}">外部要員詳細</h5>
