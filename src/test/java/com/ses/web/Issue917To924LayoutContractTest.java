@@ -167,6 +167,8 @@ class Issue917To924LayoutContractTest {
                 .contains("wrap.classList.toggle('can-scroll-left', el.scrollLeft > 1);")
                 .contains("selector: '.table-responsive, .content-area .nav-tabs, .crm-kanban, .gantt-container'")
                 .contains("root.querySelectorAll(this.selector)")
+                // 枠で包む前の横位置を保つ（ガントの初期位置）
+                .contains("if (scrollLeft) el.scrollLeft = scrollLeft;")
                 .contains("SES.tableScrollHint.init();");
         // 非同期描画・モーダル内生成の表にも付くよう幅変化とDOM追加を監視する
         assertThat(js).contains("new ResizeObserver(update)")

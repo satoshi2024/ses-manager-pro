@@ -40,6 +40,10 @@ class Issue903ToastBelowHeaderTest {
         Matcher rule = Pattern.compile("(?s)#toast-container \\{(.*?)\\}").matcher(css);
         assertThat(rule.find()).as("#toast-container の位置指定").isTrue();
         assertThat(rule.group(1)).contains("bottom:").doesNotContain("top:");
+        // 要員画面の未送信パネルが出ている間は、その上に積む
+        assertThat(rule.group(1)).contains("var(--ses-toast-lift, 0px)");
+        assertThat(read("static/js/common.js")).contains("SES.toastLift.init();")
+                .contains("setProperty('--ses-toast-lift'");
         // スマホ幅は下中央
         assertThat(css).containsPattern(
                 "@media \\(max-width: 576px\\) \\{\\s*#toast-container \\{\\s*left: 0;\\s*margin-inline: auto;");

@@ -82,7 +82,7 @@ class PwaAssetContractTest {
 
         assertThat(worker).contains("const SHELL_ASSETS = [");
         // shell資産（common.css・pwa-queue.js・offline.html）を変えたためcache版を上げ、旧shellを入れ替える（W3-09、RB-I18N P3-N4-6）。
-        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v11'");
+        assertThat(worker).contains("const CACHE_NAME = CACHE_PREFIX + 'v12'");
         assertThat(worker).doesNotContain("isDynamicOrSensitive");
         assertThat(worker).contains("path === '/js/i18n.js'");
         assertThat(worker).contains("request.method === 'GET'");

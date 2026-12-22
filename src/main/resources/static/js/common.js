@@ -1092,23 +1092,6 @@ const SES = {
     },
 
     /**
-     * 一覧表の横スクロールの手掛かり（#922）。
-     *
-     * D3（1024px）・T1（820px）では右端の「操作」列が .table-responsive の
-     * 外に出る画面が21画面あるが、横にスクロールできる手掛かりが無く、
-     * 編集・詳細ボタンの存在に気づけなかった。各 .table-responsive を
-     * .table-scroll-wrap で包み、実際にスクロールできる方向にだけ
-     * 端の影と矢印（CSSの疑似要素）を出す。スクロールし切った方向・
-     * 収まっている表では影を出さないため、常時表示で誤解を招かない。
-     * 操作列の sticky 固定は、最終列が操作列でない表や行の縞・hover の
-     * 背景と競合するため採らない。
-     *
-     * 表は非同期描画・モーダル内生成が多いため、ResizeObserver で
-     * コンテナと表の幅変化を、MutationObserver で後から追加された
-     * .table-responsive を拾う。タブで隠れた表は表示時に RO が発火する。
-     * スマホ幅で横スクロールする .nav-tabs も同型のため同じ手掛かりを付ける。
-     */
-    /**
      * 一覧の表の文字の整形（#947・#953）。行は各画面の JS が後から描くため、追加を監視する。
      * - 日付・番号・金額の一塊は途中で折り返さない（期間の「〜」の前後では折り返せる）
      * - 1つのセルだけの行（空・読み込み失敗の案内）は、見えている幅の中に出す
@@ -1120,22 +1103,38 @@ const SES = {
         init: function() {
             if (!document.body || !window.MutationObserver) return;
             const self = this;
-            this.apply(document.body);
+            this.apply(this.collect(document.body, new Set()));
             new MutationObserver(function(mutations) {
-                mutations.forEach(function(mutation) {
-                    mutation.addedNodes.forEach(function(node) {
-                        self.apply(node.nodeType === 1 ? node : mutation.target);
-                    });
-                });
+                self.apply(self.cellsOf(mutations));
             }).observe(document.body, { childList: true, subtree: true });
         },
 
-        apply: function(root) {
-            if (!root || root.nodeType !== 1 || !root.closest) return;
-            const cells = [];
+        // 同じセルを1回の通知で何度も読み直さないよう、対象を Set に集める。
+        // 文字だけの追加（行の間の改行を含む）では、それを含むセルだけを対象にする。
+        cellsOf: function(mutations) {
+            const self = this;
+            const cells = new Set();
+            mutations.forEach(function(mutation) {
+                mutation.addedNodes.forEach(function(node) {
+                    if (node.nodeType === 1) {
+                        self.collect(node, cells);
+                    } else if (node.nodeType === 3 && mutation.target.closest) {
+                        const own = mutation.target.closest('.table-responsive td');
+                        if (own) cells.add(own);
+                    }
+                });
+            });
+            return cells;
+        },
+
+        collect: function(root, cells) {
             const own = root.closest('.table-responsive td');
-            if (own) cells.push(own);
-            root.querySelectorAll('.table-responsive td').forEach(function(td) { cells.push(td); });
+            if (own) cells.add(own);
+            root.querySelectorAll('.table-responsive td').forEach(function(td) { cells.add(td); });
+            return cells;
+        },
+
+        apply: function(cells) {
             const self = this;
             cells.forEach(function(td) {
                 self.wrapMessage(td);
@@ -1188,6 +1187,23 @@ const SES = {
         }
     },
 
+    /** 要員画面の未送信パネルと重ならないよう、トーストをパネルの高さだけ持ち上げる（#903）。 */
+    toastLift: {
+        init: function() {
+            const panel = document.getElementById('pwa-queue-panel');
+            const container = document.getElementById('toast-container');
+            if (!panel || !container || !window.ResizeObserver) return;
+            const update = function() {
+                const height = panel.offsetHeight;
+                const lift = height ? height + (parseFloat(getComputedStyle(panel).bottom) || 0) : 0;
+                container.style.setProperty('--ses-toast-lift', lift + 'px');
+            };
+            // hidden の切り替えと、中身の増減の両方で発火する
+            new ResizeObserver(update).observe(panel, { box: 'border-box' });
+            update();
+        }
+    },
+
     /** 横断検索の結果の状態（DB の値）を、各一覧と同じ表示名にする（#954）。 */
     searchStatusLabel: function(typeKey, status) {
         const enumGroups = {
@@ -1208,6 +1224,23 @@ const SES = {
         return status;
     },
 
+    /**
+     * 一覧表の横スクロールの手掛かり（#922）。
+     *
+     * D3（1024px）・T1（820px）では右端の「操作」列が .table-responsive の
+     * 外に出る画面が21画面あるが、横にスクロールできる手掛かりが無く、
+     * 編集・詳細ボタンの存在に気づけなかった。各 .table-responsive を
+     * .table-scroll-wrap で包み、実際にスクロールできる方向にだけ
+     * 端の影と矢印（CSSの疑似要素）を出す。スクロールし切った方向・
+     * 収まっている表では影を出さないため、常時表示で誤解を招かない。
+     * 操作列の sticky 固定は、最終列が操作列でない表や行の縞・hover の
+     * 背景と競合するため採らない。
+     *
+     * 表は非同期描画・モーダル内生成が多いため、ResizeObserver で
+     * コンテナと表の幅変化を、MutationObserver で後から追加された
+     * .table-responsive を拾う。タブで隠れた表は表示時に RO が発火する。
+     * スマホ幅で横スクロールする .nav-tabs も同型のため同じ手掛かりを付ける。
+     */
     tableScrollHint: {
         // 表の枠・タブ列に加え、商機ボードとガントの横スクロール枠も対象にする（#959）
         selector: '.table-responsive, .content-area .nav-tabs, .crm-kanban, .gantt-container',
@@ -1254,8 +1287,11 @@ const SES = {
             el.dataset.sesScrollHint = 'true';
             const wrap = document.createElement('div');
             wrap.className = 'table-scroll-wrap';
+            // DOM 上で移すと横位置が先頭へ戻るため、移した後に戻す（ガントの初期位置）
+            const scrollLeft = el.scrollLeft;
             el.parentNode.insertBefore(wrap, el);
             wrap.appendChild(el);
+            if (scrollLeft) el.scrollLeft = scrollLeft;
 
             const self = this;
             // スクロール中は毎イベントでクラスを付け外しせず、rAF で
@@ -1672,6 +1708,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // 6. 一覧表の横スクロールの手掛かり（影・矢印はスクロール可能時のみ）
     SES.tableScrollHint.init();
     SES.tableText.init();
+    SES.toastLift.init();
 
     // 7. 離れた位置に開く折りたたみ欄を開いたら見える位置へスクロール（#936）
     SES.collapsePanel.init();

@@ -2050,7 +2050,9 @@ input[data-ses-picker-type="datetime-local"] {
  * pointer-events はコンテナ側 none・トースト本体 auto（common.js）のまま。
  */
 #toast-container {
-    bottom: env(safe-area-inset-bottom, 0px);
+    /* 右下の未送信パネル（.pwa-queue-panel）が出ている間は、その上に積む。
+       高さは common.js の SES.toastLift が入れる。低い画面でも上へはみ出さない。 */
+    bottom: max(env(safe-area-inset-bottom, 0px), min(var(--ses-toast-lift, 0px), 100vh - 10rem));
 }
 @media (max-width: 576px) {
     #toast-container {
