@@ -155,35 +155,42 @@ class ReportScheduleClaimFenceMySqlTest {
             + "WHERE tenant_id = ? AND id = ? AND processing_claimed_at IS NOT NULL";
 
     /**
-     * holder接続（bt）が保持するm_report_scheduleのPRIMARY record lockに対し、別接続（rt）で実行中のclaim UPDATEが
-     * 待っているlock待ち辺を返す。列は待っている側の接続ID（{@code CONNECTION_ID()} と同じ値）、blocking lockの
-     * ENGINE_LOCK_ID、待機lockのmode、両端のLOCK_DATA（診断・可視時の照合用）。
+     * holderのtransactionが所有するm_report_scheduleのPRIMARY record lockに対し、別のtransactionで実行中のclaim UPDATE
+     * が待っているlock待ち辺を返す。列は待っている側の接続ID（{@code CONNECTION_ID()} と同じ値）、blocking lockの
+     * ENGINE_LOCK_ID、待機lockのmode、両端のLOCK_DATA（診断・可視時の照合用）。引数はholderのtransaction IDと接続ID。
      *
      * <p>{@code performance_schema.data_locks}/{@code data_lock_waits} はInnoDBのlock systemを照会のたびに走査する。
      * {@code information_schema.innodb_trx} はInnoDBの {@code trx_i_s} cacheから返され、cacheは「最後の読取から
      * 0.1秒を超えて経過した」場合にだけ再取得されるため、20ms間隔のpollingでは最初の読取時点のsnapshotが固定され、
      * その後に発生したLOCK WAITを観測できない。93c11457の対象限定のMySQL実行で本testが失敗した原因であり、使わない。
      *
+     * <p>record lockの{@code THREAD_ID}は結合に使わない。purge threadのpage統合などでrecord lockが作り直されると、
+     * 保持中も待機中もそのthreadを指し、接続IDで絞ると待っているのに0件になる
+     * （{@link InnoDbRecordLockWaits#grantedRecordLocksOwnedBy}）。holderはtransaction IDで特定し、待っている側の接続は
+     * そのtransactionがm_report_scheduleに持つTABLE lock（自分の接続が作る意図lock）から求める。
+     *
      * <p>{@code LOCK_DATA}はInnoDBが対象pageをlatch待ちなしで参照できた場合だけ鍵値を返し、待機中でもNULLになり得るため
      * （{@link InnoDbRecordLockWaits}）、ここでは結合・絞込みに使わない。対象行の特定は
-     * {@link #anchoredClaimRowLockWaits}が、holderの単一排他record lockを指す辺だけを採ることで行う。
+     * {@link #anchoredClaimRowLockWaits}が、holderの単一の行lockを指す辺だけを採ることで行う。
      */
-    private static final String CLAIM_ROW_LOCK_WAIT_SQL = "SELECT rt.PROCESSLIST_ID, blk.ENGINE_LOCK_ID, "
+    private static final String CLAIM_ROW_LOCK_WAIT_SQL = "SELECT DISTINCT rt.PROCESSLIST_ID, blk.ENGINE_LOCK_ID, "
             + "req.LOCK_MODE, req.LOCK_DATA, blk.LOCK_DATA "
             + "FROM performance_schema.data_lock_waits w "
             + "JOIN performance_schema.data_locks req ON req.ENGINE = w.ENGINE "
             + "  AND req.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID "
             + "JOIN performance_schema.data_locks blk ON blk.ENGINE = w.ENGINE "
             + "  AND blk.ENGINE_LOCK_ID = w.BLOCKING_ENGINE_LOCK_ID "
-            + "JOIN performance_schema.threads rt ON rt.THREAD_ID = req.THREAD_ID "
-            + "JOIN performance_schema.threads bt ON bt.THREAD_ID = blk.THREAD_ID "
+            + "JOIN performance_schema.data_locks rtl ON rtl.ENGINE = w.ENGINE "
+            + "  AND rtl.ENGINE_TRANSACTION_ID = w.REQUESTING_ENGINE_TRANSACTION_ID AND rtl.LOCK_TYPE = 'TABLE' "
+            + "  AND rtl.OBJECT_SCHEMA = DATABASE() AND rtl.OBJECT_NAME = 'm_report_schedule' "
+            + "JOIN performance_schema.threads rt ON rt.THREAD_ID = rtl.THREAD_ID "
             + "WHERE req.OBJECT_SCHEMA = DATABASE() AND req.OBJECT_NAME = 'm_report_schedule' "
             + "  AND req.INDEX_NAME = 'PRIMARY' AND req.LOCK_TYPE = 'RECORD' "
             + "  AND req.LOCK_STATUS = 'WAITING' AND req.LOCK_MODE LIKE 'X%' "
             + "  AND blk.OBJECT_SCHEMA = DATABASE() AND blk.OBJECT_NAME = 'm_report_schedule' "
             + "  AND blk.INDEX_NAME = 'PRIMARY' AND blk.LOCK_TYPE = 'RECORD' "
             + "  AND blk.LOCK_STATUS = 'GRANTED' AND blk.LOCK_MODE LIKE 'X%' "
-            + "  AND bt.PROCESSLIST_ID = ? "
+            + "  AND w.BLOCKING_ENGINE_TRANSACTION_ID = ? "
             + "  AND rt.PROCESSLIST_ID <> ? AND rt.PROCESSLIST_ID <> CONNECTION_ID() "
             + "  AND rt.PROCESSLIST_INFO LIKE '%UPDATE m_report_schedule SET processing_logical_run_at%'";
 
@@ -481,11 +488,12 @@ class ReportScheduleClaimFenceMySqlTest {
             assertThat(holderUpdated.await(10, TimeUnit.SECONDS)).as("holderのclaim UPDATE").isTrue();
             long holderConnection = holderConnectionId.get();
             assertThat(holderConnection).as("holder接続ID").isPositive();
-            // holderのclaim UPDATEは主キー一点（WHERE tenant_id=? AND id=?）なので、PRIMARYの排他record lockは対象行の1件だけ。
-            InnoDbRecordLockWaits.PointLock holderLock = InnoDbRecordLockWaits.requireSinglePointLock(jdbcTemplate,
+            // holderのclaim UPDATEは主キー一点（WHERE tenant_id=? AND id=?）なので、PRIMARYの行の排他lockは対象行の1件だけ。
+            // 行が伸びてpageが分割されると隣のpageのsupremumにgap lockが引き継がれるため、gap lockは数えない。
+            InnoDbRecordLockWaits.PointLock holderLock = InnoDbRecordLockWaits.requireSingleRowLockOwnedBy(jdbcTemplate,
                     holderConnection, "m_report_schedule", "PRIMARY", InnoDbRecordLockWaits.primaryKey(id),
                     "holderのclaim UPDATE");
-            assertThat(claimRowLockWaiters(holderConnection)).as("contender投入前にlock待ちは無い").isEmpty();
+            assertThat(claimRowLockWaiters(holderLock)).as("contender投入前にlock待ちは無い").isEmpty();
 
             // contender: 実claim service（REQUIRES_NEW）で同じsnapshotをclaimし、holderの行lockで待つ。
             Future<ReportScheduleClaimService.Claim> contender = pool.submit(() -> claim(snapshot, SEPT, claimedAt));
@@ -496,7 +504,7 @@ class ReportScheduleClaimFenceMySqlTest {
 
             assertThat(holder.get(10, TimeUnit.SECONDS)).isEqualTo(1);
             assertThat(contender.get(10, TimeUnit.SECONDS)).as("lock解放後に再評価されたCASは0件").isNull();
-            assertThat(claimRowLockWaiters(holderConnection)).as("holder commit後にlock待ちは残らない").isEmpty();
+            assertThat(claimRowLockWaiters(holderLock)).as("holder commit後にlock待ちは残らない").isEmpty();
             assertThat(token(id)).isEqualTo(holderToken);
             assertThat(dateTime(id, "processing_claimed_at")).isEqualTo(claimedAt);
         } finally {
@@ -1197,7 +1205,7 @@ class ReportScheduleClaimFenceMySqlTest {
     }
 
     /**
-     * contenderのclaim UPDATEが、holder接続の保持する対象行のPRIMARY record lockで待っていることを観測し、
+     * contenderのclaim UPDATEが、holderのtransactionが保持する対象行のPRIMARY record lockで待っていることを観測し、
      * 待っている接続IDを返す。観測は {@link #CLAIM_ROW_LOCK_WAIT_SQL}（performance_schema、cache無し）で行い、
      * 対象行は {@link #anchoredClaimRowLockWaits} でLOCK_DATAの値に依存せずに特定する。
      */
@@ -1226,20 +1234,21 @@ class ReportScheduleClaimFenceMySqlTest {
     }
 
     /**
-     * holderの対象行lockを待つclaim UPDATEの待機辺だけを返す。holderが今もm_report_scheduleのPRIMARY排他record lockを
-     * ちょうど1件（主キー一点のclaim UPDATEで得た対象行のlock）だけ保持し、待機辺のblocking lockがそのlockで、待機lockが
-     * 排他record lockである辺に限る。LOCK_DATAが見えている側は対象schedule IDと一致しなければならず、NULLは不可視として扱う。
+     * holderの対象行lockを待つclaim UPDATEの待機辺だけを返す。holderが今もm_report_scheduleのPRIMARYの行の排他lock
+     * （{@code X,REC_NOT_GAP}）をちょうど1件（主キー一点のclaim UPDATEで得た対象行のlock）だけ保持し、待機辺の
+     * blocking lockがそのlockで、待機lockが排他record lockである辺に限る。LOCK_DATAが見えている側は対象schedule IDと
+     * 一致しなければならず、NULLは不可視として扱う。
      */
     private List<ClaimRowLockWait> anchoredClaimRowLockWaits(InnoDbRecordLockWaits.PointLock holderLock) {
-        List<InnoDbRecordLockWaits.HeldLock> held = InnoDbRecordLockWaits.grantedRecordLocks(jdbcTemplate,
-                holderLock.connectionId(), holderLock.table(), holderLock.index(),
-                InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES);
+        List<InnoDbRecordLockWaits.HeldLock> held = InnoDbRecordLockWaits.grantedRecordLocksOwnedBy(jdbcTemplate,
+                holderLock.connectionId(), transactionId(holderLock), holderLock.table(), holderLock.index(),
+                InnoDbRecordLockWaits.EXCLUSIVE_NON_GAP_MODE);
         if (held.size() != 1
                 || !InnoDbRecordLockWaits.keyVisibleAndMatches(held.get(0).lockData(), holderLock.expectedKey())) {
             return List.of();
         }
         String holderLockId = held.get(0).lockId();
-        return claimRowLockWaiters(holderLock.connectionId()).stream()
+        return claimRowLockWaiters(holderLock).stream()
                 .filter(wait -> holderLockId.equals(wait.blockingLockId()))
                 .filter(wait -> InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES.contains(wait.requestMode()))
                 .filter(wait -> InnoDbRecordLockWaits.keyVisibleAndMatches(wait.requesterKey(), holderLock.expectedKey())
@@ -1248,10 +1257,14 @@ class ReportScheduleClaimFenceMySqlTest {
     }
 
     /** holderのm_report_schedule PRIMARY lockを待つclaim UPDATEの全待機辺（LOCK_DATAでは絞り込まない）。 */
-    private List<ClaimRowLockWait> claimRowLockWaiters(long holderConnectionId) {
+    private List<ClaimRowLockWait> claimRowLockWaiters(InnoDbRecordLockWaits.PointLock holderLock) {
         return jdbcTemplate.query(CLAIM_ROW_LOCK_WAIT_SQL, (rs, row) -> new ClaimRowLockWait(rs.getLong(1),
                 rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5)),
-                holderConnectionId, holderConnectionId);
+                transactionId(holderLock), holderLock.connectionId());
+    }
+
+    private static long transactionId(InnoDbRecordLockWaits.PointLock lock) {
+        return Long.parseLong(lock.lock().transactionId());
     }
 
     /** claim UPDATEの待機辺。鍵値はNULL（不可視）を含めて観測値のまま保持する。 */
@@ -1274,9 +1287,10 @@ class ReportScheduleClaimFenceMySqlTest {
                 + "  AND blk.ENGINE_LOCK_ID = w.BLOCKING_ENGINE_LOCK_ID "
                 + "LEFT JOIN performance_schema.threads rt ON rt.THREAD_ID = req.THREAD_ID "
                 + "LEFT JOIN performance_schema.threads bt ON bt.THREAD_ID = blk.THREAD_ID");
+        // thread_nameは、record lockが作り直されてpurge thread等を指していないかの切り分けに使う。
         appendDiagnostic(diagnostics, "data_locks(m_report_schedule)", "SELECT t.PROCESSLIST_ID AS connection_id, "
-                + "l.ENGINE_TRANSACTION_ID, l.INDEX_NAME, l.LOCK_TYPE, l.LOCK_MODE, l.LOCK_STATUS, l.LOCK_DATA "
-                + "FROM performance_schema.data_locks l "
+                + "t.NAME AS thread_name, l.ENGINE_TRANSACTION_ID, l.INDEX_NAME, l.LOCK_TYPE, l.LOCK_MODE, "
+                + "l.LOCK_STATUS, l.LOCK_DATA FROM performance_schema.data_locks l "
                 + "LEFT JOIN performance_schema.threads t ON t.THREAD_ID = l.THREAD_ID "
                 + "WHERE l.OBJECT_SCHEMA = DATABASE() AND l.OBJECT_NAME = 'm_report_schedule'");
         appendDiagnostic(diagnostics, "metadata_locks(m_report_schedule)", "SELECT t.PROCESSLIST_ID AS connection_id, "
