@@ -23,6 +23,13 @@ class SalesOrderUiContractTest {
         // PR #961 再review 中2）。
         assertTrue(js.contains("/api/sales-orders/${d.id}/acknowledgement-pdf/download"));
         assertFalse(js.contains("documents/${d.acknowledgementDocumentId}/download"));
+        // 生成応答のPDFは自動保存しない（印なし原本が生成時と初回DLの2つ
+        // 出回るため。顧客へ送るPDFは注文請DLから取得する。PR #961 再々review）。
+        int generate = js.indexOf("function generateAckPdf");
+        int nextFn = js.indexOf("\nfunction ", generate + 1);
+        String generateFn = js.substring(generate, nextFn);
+        assertFalse(generateFn.contains("a.download"));
+        assertTrue(generateFn.contains("salesOrder.msg.ackIssued"));
         assertTrue(js.contains("/api/sales-orders/${id}/contract-drafts"),
                 "契約化ボタンはSalesOrderApiControllerの確定routeを呼ぶこと");
         assertFalse(js.contains("/api/sales-orders/${id}/contracts"));

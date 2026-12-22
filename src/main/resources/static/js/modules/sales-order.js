@@ -512,20 +512,18 @@ function uploadSourceDocument(id) {
 }
 
 function generateAckPdf(id) {
+    // 生成は台帳へ正本を登録するだけで交付として数えない。生成応答のPDFを
+    // そのまま保存させると、印なしの原本が生成時と初回「注文請DL」の2つ
+    // 出回るため、自動保存はしない。顧客へ送るPDFは「注文請DL」（初回交付
+    // として数え印なし、2回目以降は再発行印）から取得する（PR #961 再々review）。
     fetch(`/api/sales-orders/${id}/acknowledgement-pdf`, {
         method: 'POST',
         headers: { 'X-XSRF-TOKEN': SES.csrf.token() }
     }).then(res => {
         if (!res.ok) return res.json().then(r => { throw new Error(r.message || 'PDF生成失敗'); });
         return res.blob();
-    }).then(blob => {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `order_ack_${id}.pdf`;
-        a.click();
-        URL.revokeObjectURL(url);
-        SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+    }).then(() => {
+        SES.toast.success(SES.i18n.t('salesOrder.msg.ackIssued'));
         openSalesOrderDetail(id);
         loadSalesOrders(1);
     }).catch(e => SES.toast.error(e.message || SES.i18n.t('error.networkError', '通信エラー')));
