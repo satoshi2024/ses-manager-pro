@@ -19,12 +19,15 @@ import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfTemplate;
+import com.lowagie.text.pdf.PdfReader;
+import com.lowagie.text.pdf.PdfStamper;
 import com.lowagie.text.pdf.PdfWriter;
 import com.ses.dto.form.AddresseeSnapshot;
 import com.ses.dto.form.IssuerSnapshot;
 import org.springframework.util.StringUtils;
 
 import java.awt.Color;
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -68,6 +71,13 @@ public final class FormLayout {
 
         /** ロゴ・角印の画像バイト列を差し替えた複製（取得は呼び出し側。nullは描画しない）。 */
         public Header withImages(byte[] logoPng, byte[] sealPng) {
+            return new Header(title, documentNo, issueDate, addressee, issuer, subject,
+                    amountLabel, amount, dueLabel, dueDate, draft, reissueDate, locale,
+                    logoPng, sealPng);
+        }
+
+        /** 再発行の初回発行日を差し替えた複製（nullは初回発行で表示なし。#858）。 */
+        public Header withReissueDate(LocalDate reissueDate) {
             return new Header(title, documentNo, issueDate, addressee, issuer, subject,
                     amountLabel, amount, dueLabel, dueDate, draft, reissueDate, locale,
                     logoPng, sealPng);
@@ -256,7 +266,7 @@ public final class FormLayout {
             meta.add(issueDateLabel(locale) + FormFormats.date(header.issueDate(), locale) + "\n");
         }
         if (header.reissueDate() != null) {
-            meta.add(reissueLabel(locale) + FormFormats.date(header.reissueDate(), locale) + "\n");
+            meta.add(reissueText(header.reissueDate(), locale) + "\n");
         }
         right.addElement(meta);
         Image logo = imageOrNull(header.logoPng(), 120, 40);
@@ -402,16 +412,16 @@ public final class FormLayout {
         if (addressee == null) {
             return lines;
         }
-        boolean en = isEnglish(locale);
+        boolean ja = isJapanese(locale);
         boolean hasContact = StringUtils.hasText(addressee.contactName());
         if (StringUtils.hasText(addressee.companyName())) {
-            lines.add(addressee.companyName().trim() + (hasContact || en ? "" : " 御中"));
+            lines.add(addressee.companyName().trim() + (hasContact || !ja ? "" : " 御中"));
         }
         if (StringUtils.hasText(addressee.department())) {
-            lines.add(addressee.department().trim() + (hasContact || en ? "" : " 御中"));
+            lines.add(addressee.department().trim() + (hasContact || !ja ? "" : " 御中"));
         }
         if (hasContact) {
-            lines.add(addressee.contactName().trim() + (en ? "" : " 様"));
+            lines.add(addressee.contactName().trim() + (ja ? " 様" : ""));
         }
         String postal = StringUtils.hasText(addressee.postalCode())
                 ? "〒" + addressee.postalCode().trim() + " " : "";
@@ -429,7 +439,6 @@ public final class FormLayout {
         if (issuer == null) {
             return lines;
         }
-        boolean en = isEnglish(locale);
         if (StringUtils.hasText(issuer.legalName())) {
             lines.add(issuer.legalName().trim());
         }
@@ -453,30 +462,100 @@ public final class FormLayout {
             lines.add("FAX " + issuer.fax().trim());
         }
         if (StringUtils.hasText(issuer.registrationNumber())) {
-            lines.add((en ? "Registration No. " : "登録番号 ") + issuer.registrationNumber().trim());
+            lines.add(registrationLabel(locale) + issuer.registrationNumber().trim());
         }
         if (StringUtils.hasText(issuer.staffName())) {
-            lines.add((en ? "Contact: " : "担当: ") + issuer.staffName().trim());
+            lines.add(contactLabel(locale) + issuer.staffName().trim());
         }
         return lines;
     }
 
     // ---- 内部 ----
 
-    private static boolean isEnglish(Locale locale) {
-        return locale != null && "en".equals(locale.getLanguage());
+    private static boolean isJapanese(Locale locale) {
+        return locale == null || "ja".equals(locale.getLanguage());
+    }
+
+    private static String language(Locale locale) {
+        return locale == null ? "ja" : locale.getLanguage();
     }
 
     private static String subjectLabel(Locale locale) {
-        return isEnglish(locale) ? "Subject: " : "件名: ";
+        return switch (language(locale)) {
+            case "en" -> "Subject: ";
+            case "zh" -> "主题: ";
+            case "ko" -> "제목: ";
+            default -> "件名: ";
+        };
     }
 
     private static String issueDateLabel(Locale locale) {
-        return isEnglish(locale) ? "Issue Date: " : "発行日: ";
+        return switch (language(locale)) {
+            case "en" -> "Issue Date: ";
+            case "zh" -> "发行日期: ";
+            case "ko" -> "발행일: ";
+            default -> "発行日: ";
+        };
     }
 
-    private static String reissueLabel(Locale locale) {
-        return isEnglish(locale) ? "Reissued: " : "再発行: ";
+    /**
+     * 再発行表示（#858）。「再発行」と初回発行日を併記する。法定帳票の
+     * 判定表示のため、非日本語ロケールでも日本語の「再発行」を併記する。
+     */
+    public static String reissueText(LocalDate firstIssuedDate, Locale locale) {
+        String date = FormFormats.date(firstIssuedDate, locale);
+        return switch (language(locale)) {
+            case "en" -> "Reissued (first issued: " + date + ") 再発行";
+            case "zh" -> "重新发行（首次发行日期: " + date + "）再発行";
+            case "ko" -> "재발행（최초 발행일: " + date + "）再発行";
+            default -> "再発行（初回発行日: " + date + "）";
+        };
+    }
+
+    /** 登録番号は法定記載事項のため、非日本語でも日本語を併記する（#858項目9）。 */
+    private static String registrationLabel(Locale locale) {
+        return switch (language(locale)) {
+            case "en" -> "Registration No.（登録番号）";
+            case "zh" -> "登记编号（登録番号）";
+            case "ko" -> "등록번호（登録番号）";
+            default -> "登録番号 ";
+        };
+    }
+
+    private static String contactLabel(Locale locale) {
+        return switch (language(locale)) {
+            case "en" -> "Contact: ";
+            case "zh" -> "负责人: ";
+            case "ko" -> "담당자: ";
+            default -> "担当: ";
+        };
+    }
+
+    /**
+     * 台帳正本の写しへ再発行印を重ねる（#858。注文請書・BP注文書の
+     * 再ダウンロード用。正本自体は変更しない）。1ページ目右上に印字する。
+     */
+    public static byte[] stampReissue(byte[] pdf, LocalDate firstIssuedDate,
+                                      Locale locale, BaseFont base) throws Exception {
+        PdfReader reader = new PdfReader(pdf);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PdfStamper stamper = new PdfStamper(reader, out);
+        try {
+            PdfContentByte canvas = stamper.getOverContent(1);
+            canvas.beginText();
+            canvas.setFontAndSize(base, 10);
+            String text = reissueText(firstIssuedDate, locale);
+            float width = base.getWidthPoint(text, 10);
+            float x = reader.getPageSize(1).getWidth() - 42 - width;
+            float y = reader.getPageSize(1).getHeight() - 30;
+            canvas.setTextMatrix(x, y);
+            canvas.showText(text);
+            canvas.endText();
+        } finally {
+            stamper.close();
+            reader.close();
+        }
+        return out.toByteArray();
     }
 
     private static PdfPCell borderlessCell() {

@@ -122,7 +122,7 @@ public class Quotation {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long salesUserId;
 
-    /** 精算方式（上下割のみ。他値は保存時に400） */
+    /** 精算方式（上下割／中間割／直接指定。他値は保存時に400。#858） */
     private String settlementMethod;
     /** 年齢・性別を印字するか（1=出す。既定0=出さない） */
     private Integer showAgeGender;

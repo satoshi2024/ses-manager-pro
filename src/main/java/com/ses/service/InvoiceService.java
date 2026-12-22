@@ -30,10 +30,15 @@ public interface InvoiceService extends IService<Invoice> {
     Invoice updateSubject(Long invoiceId, com.ses.dto.invoice.InvoiceSubjectUpdateRequest request);
     /**
      * 送付済以降の請求書に対する返還請求書を別番号で発行する（明細は符号反転）。
-     * 原請求書は金額を変えずに返還済へ閉じ、実績は未請求へ戻るため訂正後に再請求できる。
-     * 同じ原請求書への返還は1枚だけ。返還請求書自体・未送付の原請求書には発行できない。
-     * 未送付の返還請求書を取り消すと原請求書は返還前の状態へ戻るが、
-     * 再請求済みの実績がある場合は取消できない（二重請求防止）。
+     * lines省略時は残額全額、lines指定時は明細単位・金額指定の部分返還（#858-10）。
+     * 累計返還が原明細を超える指定は拒否する。全額返還で原請求書は返還済へ閉じ
+     * 実績は未請求へ戻る。部分返還では原請求書は一部返還（実効請求額まで入金済みなら
+     * 入金済）となり、実績・請求権は残る。返還請求書自体・未送付・返還済の
+     * 原請求書には発行できない。
+     * 未送付の返還請求書を取り消すと原請求書は残り返還と入金状況から状態を引き直すが、
+     * 全額返還の取消で再請求済みの実績がある場合は取消できない（二重請求防止）。
+     * rebillExcluded（純粋取消）は全額返還のときだけ指定でき、実績を締め未請求
+     * チェックと請求生成から外す（#858-11）。
      */
     Invoice createReturnInvoice(Long invoiceId, com.ses.dto.invoice.InvoiceReturnRequest request);
     /** 送付プレビューの警告（i18nキー）。登録番号未設定など。送付は止めない。 */
@@ -70,7 +75,7 @@ public interface InvoiceService extends IService<Invoice> {
      * 請求書が督促対象（未入金で期限超過）か判定する（A7-12）。
      */
     static boolean isOverdue(String status, LocalDate dueDate, LocalDate targetDate) {
-        if (!("送付済".equals(status) || "一部入金".equals(status))) {
+        if (!("送付済".equals(status) || "一部入金".equals(status) || "一部返還".equals(status))) {
             return false;
         }
         return dueDate != null && dueDate.isBefore(targetDate);
@@ -80,7 +85,7 @@ public interface InvoiceService extends IService<Invoice> {
      * 一覧用：支払期限超過(未入金かつ期限日 < 今日)のみに絞り込む（A7-12）。
      */
     static void applyOverdueFilter(com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Invoice> query) {
-        query.in("status", "送付済", "一部入金")
+        query.in("status", "送付済", "一部入金", "一部返還")
              .isNotNull("due_date")
              .lt("due_date", java.time.LocalDate.now())
              .and(w -> w.isNull("invoice_type").or().ne("invoice_type", "RETURN"));

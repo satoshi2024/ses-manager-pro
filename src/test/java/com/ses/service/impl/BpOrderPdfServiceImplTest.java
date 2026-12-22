@@ -34,6 +34,11 @@ class BpOrderPdfServiceImplTest {
 
     private BpOrderSnapshot snapshot(int versionNo, List<BpOrderIssueRequest.UndecidedItem> undecided,
                                      LocalDate contractDate, LocalDate endDate) {
+        return snapshot(versionNo, undecided, contractDate, endDate, null);
+    }
+
+    private BpOrderSnapshot snapshot(int versionNo, List<BpOrderIssueRequest.UndecidedItem> undecided,
+                                     LocalDate contractDate, LocalDate endDate, String basicContractText) {
         IssuerSnapshot issuer = new IssuerSnapshot(
                 1L, "株式会社自社", "100-0001", "東京都千代田区2-2-2", null, "03-0000-0000", null,
                 "代表取締役", "自社 花子", "T1234567890123", null, null, null, null, null, null,
@@ -50,7 +55,7 @@ class BpOrderPdfServiceImplTest {
                 "作業月の1か月後の30日（例: 2026年5月分 → 2026年6月30日）",
                 LocalDate.of(2026, 6, 30),
                 "銀行振込", "振込手数料は発注者（当社）負担",
-                "準委任", null, null, undecided, issuer);
+                "準委任", basicContractText, null, undecided, issuer);
     }
 
     @Test
@@ -74,6 +79,17 @@ class BpOrderPdfServiceImplTest {
         assertTrue(model.rows().get(5).value().contains("¥600,000"));
         assertTrue(model.rows().get(5).value().contains("超過単価 ¥3,333/h"));
         assertTrue(model.rows().get(7).value().contains("作業月の1か月後の30日"));
+    }
+
+    @Test
+    void buildModel_基本契約行が契約形態に出る() {
+        BpOrderPdfServiceImpl.Model model = BpOrderPdfServiceImpl.buildModel(snapshot(
+                1, null, LocalDate.of(2026, 4, 20), LocalDate.of(2026, 10, 31),
+                "2025年4月1日付 業務委託基本契約に基づく"));
+
+        assertEquals("契約形態", model.rows().get(9).label());
+        assertTrue(model.rows().get(9).value().contains("準委任"));
+        assertTrue(model.rows().get(9).value().contains("2025年4月1日付 業務委託基本契約に基づく"));
     }
 
     @Test

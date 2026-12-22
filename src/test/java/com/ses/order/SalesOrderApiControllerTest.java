@@ -125,17 +125,17 @@ class SalesOrderApiControllerTest {
     }
 
     @Test
-    void acknowledgementPdf_postだけが発行し_getはarchive正本だけをdownloadする() throws Exception {
+    void acknowledgementPdf_postが発行し_getはarchive写しをdownloadする() throws Exception {
         when(salesOrderService.generateAcknowledgementPdf(eq(1L), any())).thenReturn("generated".getBytes());
         mockMvc.perform(post("/api/sales-orders/1/acknowledgement-pdf").with(csrf()))
                 .andExpect(status().isOk());
         verify(salesOrderService).generateAcknowledgementPdf(eq(1L), any());
 
-        when(salesOrderService.downloadAcknowledgementPdf(1L))
+        when(salesOrderService.downloadAcknowledgementPdf(eq(1L), any()))
                 .thenReturn(new java.io.ByteArrayInputStream("archived".getBytes()));
         mockMvc.perform(get("/api/sales-orders/1/acknowledgement-pdf/download"))
                 .andExpect(status().isOk());
-        verify(salesOrderService).downloadAcknowledgementPdf(1L);
+        verify(salesOrderService).downloadAcknowledgementPdf(eq(1L), any());
     }
 
     @Test

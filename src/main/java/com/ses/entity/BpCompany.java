@@ -44,6 +44,10 @@ public class BpCompany extends BaseEntity {
     private Long applicabilityCheckedBy;
     private LocalDateTime applicabilityCheckedAt;
     private String applicabilityNote;
+    /** 基本契約の名称（#858 項目7。BP注文書の基本契約行に差し込む） */
+    private String basicContractName;
+    /** 基本契約の締結日（#858 項目7） */
+    private LocalDate basicContractDate;
 
     @Version
     private Integer version;

@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
  * <p>金額項目はテンプレート種別（audience）で分ける。顧客向け（CUSTOMER）では
  * 支払単価（{@code costPrice}）を使えず、BP向け（BP）では売単価
  * （{@code sellingPrice}）を使えない。超過・控除単価は種別に応じた単価から
- * 上下割（超過=単価÷精算上限、控除=単価÷精算下限、円未満切捨て）で算出するため
+ * 契約の精算方式（上下割／中間割／直接指定。#858、円未満切捨て）で算出するため
  * 両種別で使える。
  */
 public final class ContractTemplateFields {

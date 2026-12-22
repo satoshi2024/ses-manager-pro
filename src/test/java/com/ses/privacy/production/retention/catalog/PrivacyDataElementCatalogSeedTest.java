@@ -75,7 +75,8 @@ class PrivacyDataElementCatalogSeedTest {
             "WORK_REPORT", "SIGNED_PDF", "ESIGN_CERT", "DISPATCH_LEDGER", "EMPLOYMENT_CONDITIONS_STATEMENT",
             "DISPATCH_NOTICE", "INDIVIDUAL_CONTRACT", "ORDER_RECEIVED", "ORDER_ACKNOWLEDGEMENT", "ACCEPTANCE",
             "SKILL_SHEET", "RECEIPT", "PRIVATE_NOTE", "CHANGE_REQUEST_ATTACHMENT", "MANAGEMENT_REPORT",
-            "CERTIFICATION_EVIDENCE", "SERVICE_REQUEST_ATTACHMENT", "BP_SUBMISSION", "RESUME_INGESTION", "IMPORT");
+            "CERTIFICATION_EVIDENCE", "SERVICE_REQUEST_ATTACHMENT", "BP_SUBMISSION", "RESUME_INGESTION", "IMPORT",
+            "BP_ORDER", "BP_ORDER_ACK", "ISSUER_IMAGE");
 
     /** 未登録として必ず報告される data element（Demo の例: 監査ログ・backup・外部 provider 側の写し）。 */
     private static final List<String> UNREGISTERED_EXAMPLES = List.of("AUDIT_LOG", "DATABASE_BACKUP",
@@ -235,7 +236,7 @@ class PrivacyDataElementCatalogSeedTest {
                         && entry.subjectAttribution().equals("NOT_ATTRIBUTABLE"))
                 .extracting(PrivacyCoverageReport.ElementEntry::dataElementId)
                 .containsExactlyInAnyOrder("DOCUMENT:IMPORT", "DOCUMENT:MANAGEMENT_REPORT",
-                        "DOCUMENT:SERVICE_REQUEST_ATTACHMENT");
+                        "DOCUMENT:SERVICE_REQUEST_ATTACHMENT", "DOCUMENT:ISSUER_IMAGE");
     }
 
     /**

@@ -19,7 +19,20 @@ class SalesOrderUiContractTest {
                 "見積プリセットと通常作成/編集の双方で法人候補をロードすること");
         assertFalse(js.contains("/api/organization-units/options"));
         assertTrue(js.contains("documents/${d.sourceDocumentId}/download"));
-        assertTrue(js.contains("documents/${d.acknowledgementDocumentId}/download"));
+        // 注文請DLは計数＋再発行印判定の専用経路を通す（正本直DLにしない。
+        // PR #961 再review 中2）。
+        assertTrue(js.contains("/api/sales-orders/${d.id}/acknowledgement-pdf/download"));
+        assertFalse(js.contains("documents/${d.acknowledgementDocumentId}/download"));
+        // 生成応答のPDFは自動保存しない（印なし原本が生成時と初回DLの2つ
+        // 出回るため。顧客へ送るPDFは注文請DLから取得する。PR #961 再々review）。
+        int generate = js.indexOf("function generateAckPdf");
+        int nextFn = js.indexOf("\nfunction ", generate + 1);
+        String generateFn = js.substring(generate, nextFn);
+        assertFalse(generateFn.contains("a.download"));
+        assertTrue(generateFn.contains("salesOrder.msg.ackIssued"));
+        // 送信中はボタンを無効化し二重送信しない（PR #961 4回目review 低任意）。
+        assertTrue(generateFn.contains("btn.disabled = true"));
+        assertTrue(js.contains("generateAckPdf(d.id, ackBtn)"));
         assertTrue(js.contains("/api/sales-orders/${id}/contract-drafts"),
                 "契約化ボタンはSalesOrderApiControllerの確定routeを呼ぶこと");
         assertFalse(js.contains("/api/sales-orders/${id}/contracts"));

@@ -134,14 +134,13 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
                 && (q.getSettlementUnitMinutes() < 1 || q.getSettlementUnitMinutes() > 1440)) {
             throw BusinessException.of("error.quotation.settlementUnitMinutesInvalid");
         }
-        // 精算方式は上下割のみ（#825 判断確定）。未設定は上下割で保存する。
-        if (q.getSettlementMethod() == null || q.getSettlementMethod().isBlank()) {
-            q.setSettlementMethod("上下割");
-        } else if (!"上下割".equals(q.getSettlementMethod().trim())) {
+        // 精算方式（#858 項目2）: 上下割・中間割・直接指定。未設定は上下割で保存し、未知値は400。
+        com.ses.service.billing.SettlementMethod settlementMethod =
+                com.ses.service.billing.SettlementMethod.parse(q.getSettlementMethod());
+        if (settlementMethod == null) {
             throw BusinessException.of("error.quotation.settlementMethodInvalid");
-        } else {
-            q.setSettlementMethod("上下割");
         }
+        q.setSettlementMethod(settlementMethod.value());
         q.setShowAgeGender(Integer.valueOf(1).equals(q.getShowAgeGender()) ? 1 : 0);
         q.setShowPeriodTotal(Integer.valueOf(1).equals(q.getShowPeriodTotal()) ? 1 : 0);
         q.setContractType(trimToNull(q.getContractType()));
@@ -176,7 +175,8 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
      * lines 送信時は明細が正（1件以上・単価0以上・精算下限<=上限・要員存在）で、
      * 親の engineerId/unitPrice/settlementHoursMin/Max は先頭行の写しにする。
      * lines 未送信（null）の旧クライアントは親項目から1行を再生成する。
-     * 超過・控除単価は SettlementCalculator の上下割で自動算出して保存する。
+     * 超過・控除単価は精算方式で算出して保存する（#858）。直接指定は手入力値が
+     * 両方必須・正値で、そのまま保存する。他方式の手入力値は自動算出で上書きする。
      */
     private void normalizeLines(Quotation q) {
         java.util.List<com.ses.entity.QuotationLine> lines = q.getLines();
@@ -213,10 +213,26 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
             line.setLineNo(lineNo++);
             line.setWorkDescription(trimToNull(line.getWorkDescription()));
             line.setSkillSummary(trimToNull(line.getSkillSummary()));
-            line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
-                    line.getUnitPrice(), line.getSettlementMax()));
-            line.setUnderUnitPrice(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
-                    line.getUnitPrice(), line.getSettlementMin()));
+            com.ses.service.billing.SettlementMethod method =
+                    com.ses.service.billing.SettlementMethod.parseOrUpDown(q.getSettlementMethod());
+            if (method == com.ses.service.billing.SettlementMethod.DIRECT) {
+                if (!com.ses.service.billing.SettlementCalculator
+                            .isValidDirectUnitPrice(line.getOverUnitPrice())
+                        || !com.ses.service.billing.SettlementCalculator
+                            .isValidDirectUnitPrice(line.getUnderUnitPrice())) {
+                    throw BusinessException.of("error.quotation.directUnitPriceRequired");
+                }
+                // 直接指定値はそのまま保存する（見積・契約・請求で単価を一致させる）。
+            } else {
+                // 直接指定以外は送られた超過・控除単価を検証せず無視し、方式で算出し直す。
+                // 単価0円明細は算出結果0を保存するため、再保存で保存値0が送られても拒否しない。
+                line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
+                        line.getUnitPrice(), line.getSettlementMin(), line.getSettlementMax(),
+                        method, null));
+                line.setUnderUnitPrice(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
+                        line.getUnitPrice(), line.getSettlementMin(), line.getSettlementMax(),
+                        method, null));
+            }
         }
         com.ses.entity.QuotationLine first = lines.get(0);
         q.setEngineerId(first.getEngineerId());
@@ -318,6 +334,22 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         }
     }
 
+    /**
+     * 契約化済み明細の消失防止（#858 項目13）。
+     * 明細差し替え（物理削除→再作成）で contract.quotation_line_id が
+     * 削除済み明細を指す状態を作らないため、契約が結び付いた見積は
+     * 明細を含む更新・削除を理由付き409で拒否する。論理削除した契約も
+     * UNIQUE を占有し続けるため数える。テストslice等で mapper が無い場合は省略する。
+     */
+    private void assertNoContractedLines(Long quotationId) {
+        if (contractMapper == null || quotationId == null) {
+            return;
+        }
+        if (contractMapper.countByQuotationOrQuotationLine(quotationId) > 0) {
+            throw BusinessException.of(409, "error.quotation.contractedLineImmutable");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateWithBusinessRules(Quotation q) {
@@ -326,6 +358,8 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         if (current == null) {
             throw BusinessException.of("error.quotation.notFound");
         }
+        // 契約化済み明細がある見積は明細差し替えで参照先が消えるため先に理由付きで拒否する（#858 項目13）。
+        assertNoContractedLines(q.getId());
         // 受注/失注後は通常updateを拒否する（備考追記は専用APIへ / R3R-24）。
         if (CLOSED.contains(current.getStatus())) {
             throw BusinessException.of(400, "error.quotation.terminalUpdate");
@@ -516,6 +550,10 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
     public boolean removeById(Serializable id) {
         // 行ロック内で状態・承認待ちを判定し、申請と削除の競合で対象が消えないようにする（#325）。
         Quotation q = id instanceof Long longId ? this.baseMapper.selectByIdForUpdate(longId) : this.getById(id);
+        if (q != null) {
+            // 契約化済み明細がある見積は削除不可（#858 項目13）。
+            assertNoContractedLines(q.getId());
+        }
         if (q != null && !"下書き".equals(q.getStatus())) {
             throw BusinessException.of("error.quotation.deleteNonDraft");
         }

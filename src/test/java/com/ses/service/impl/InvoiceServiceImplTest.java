@@ -1353,17 +1353,18 @@ public class InvoiceServiceImplTest {
         original.setTotal(new BigDecimal("1045000"));
         when(invoiceMapper.selectOne(any())).thenReturn(original);
         InvoiceItem base = taxItem("900000", "10");
+        base.setId(11L);
         base.setLineType("BASE");
         base.setLineNo(1);
         base.setUnitPrice(new BigDecimal("900000"));
         InvoiceItem over = taxItem("50000", "10");
+        over.setId(12L);
         over.setLineType("OVER");
         over.setLineNo(2);
         over.setUnitPrice(new BigDecimal("5000"));
         when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base, over));
         // 原請求書の月（2026-07）が締め済みでも、返還は発行月で出せる。
         when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.of(2026, 8, 5));
-        when(invoiceMapper.selectCount(any())).thenReturn(0L);
         when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString()))
                 .thenReturn("INV-202608-0001");
         when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
@@ -1404,7 +1405,6 @@ public class InvoiceServiceImplTest {
         base.setUnitPrice(new BigDecimal("900000"));
         when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base));
         when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.of(2026, 8, 5));
-        when(invoiceMapper.selectCount(any())).thenReturn(0L);
         when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString()))
                 .thenReturn("INV-202608-0001");
         when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
@@ -1432,6 +1432,90 @@ public class InvoiceServiceImplTest {
         when(invoiceMapper.selectOne(any())).thenReturn(returned);
         assertThrows(BusinessException.class, () -> invoiceService.createReturnInvoice(1L, null));
         verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    /** 基本行500,000円・控除行-50,000円（税込合計495,000円）の送付済み原請求書を仕込む。 */
+    private void stubOriginalWithDeduction() {
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        original.setTotal(new BigDecimal("495000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        InvoiceItem base = taxItem("500000", "10");
+        base.setId(11L);
+        base.setLineType("BASE");
+        base.setLineNo(1);
+        base.setUnitPrice(new BigDecimal("500000"));
+        InvoiceItem deduction = taxItem("-50000", "10");
+        deduction.setId(12L);
+        deduction.setLineType("UNDER");
+        deduction.setLineNo(2);
+        deduction.setUnitPrice(new BigDecimal("-5000"));
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base, deduction));
+        when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.of(2026, 8, 5));
+    }
+
+    private com.ses.dto.invoice.InvoiceReturnRequest returnLines(
+            long originalItemId, String amount) {
+        com.ses.dto.invoice.InvoiceReturnRequest.Line line =
+                new com.ses.dto.invoice.InvoiceReturnRequest.Line();
+        line.setOriginalItemId(originalItemId);
+        line.setAmount(new BigDecimal(amount));
+        com.ses.dto.invoice.InvoiceReturnRequest request =
+                new com.ses.dto.invoice.InvoiceReturnRequest();
+        request.setLines(List.of(line));
+        return request;
+    }
+
+    /** PR #961 review 中2: 控除行だけの返還は返還合計が正額になるため拒否する。
+     *  明細超過ではないため専用文言を返す（再review 低2）。 */
+    @Test
+    void createReturnInvoice_控除行のみの部分返還は拒否する() {
+        stubOriginalWithDeduction();
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(1L, returnLines(12L, "-50000")));
+        assertEquals("error.invoice.returnTotalInvalid", ex.getMessage());
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    /** PR #961 review 中2: 基本行だけの返還は実効請求額が負になるため拒否する。 */
+    @Test
+    void createReturnInvoice_基本行のみで実効請求額が負になる部分返還は拒否する() {
+        stubOriginalWithDeduction();
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(1L, returnLines(11L, "500000")));
+        assertEquals("error.invoice.returnTotalInvalid", ex.getMessage());
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    /** 明細単位の累計超過は従来文言のまま（再review 低2）。 */
+    @Test
+    void createReturnInvoice_明細金額を超える部分返還は従来文言で拒否する() {
+        stubOriginalWithDeduction();
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(1L, returnLines(11L, "500001")));
+        assertEquals("error.invoice.returnExceedsOriginal", ex.getMessage());
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    /** PR #961 review 中2: 正常な部分返還（返還合計が負・実効請求額が0以上）は通る。 */
+    @Test
+    void createReturnInvoice_正常な部分返還は発行できる() {
+        stubOriginalWithDeduction();
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString()))
+                .thenReturn("INV-202608-0001");
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        Invoice returned = invoiceService.createReturnInvoice(1L, returnLines(11L, "100000"));
+
+        assertEquals("RETURN", returned.getInvoiceType());
+        assertEquals(0, new BigDecimal("-100000").compareTo(returned.getSubtotal()));
+        assertEquals(0, new BigDecimal("-110000").compareTo(returned.getTotal()));
     }
 
     @Test
@@ -1664,12 +1748,49 @@ public class InvoiceServiceImplTest {
     }
 
     @Test
+    void buildWorkRecordItems_中間割と直接指定でも合計は精算計算と一致し単価は方式どおり() {
+        // #858 項目2: 中間割（800,000・幅140〜180h・実績190h → 超過5,000円/h×10h）
+        var midpoint = unbilled("800000", "190", "850000");
+        midpoint.setContractSettlementMethod("中間割");
+        var midpointItems = InvoiceServiceImpl.buildWorkRecordItems(
+                midpoint, java.time.YearMonth.of(2026, 7));
+        assertEquals(2, midpointItems.size());
+        assertEquals(0, new BigDecimal("850000").compareTo(
+                midpointItems.get(0).getAmount().add(midpointItems.get(1).getAmount())));
+        assertEquals(0, new BigDecimal("5000").compareTo(midpointItems.get(1).getUnitPrice()));
+
+        // 直接指定（超過6,000円/h・実績190h → 860,000円）。実績に内訳単価が無い旧実績でも
+        // 契約の直接指定単価で明細単価を出す（見積・契約と一致）。
+        var direct = unbilled("800000", "190", "860000");
+        direct.setContractSettlementMethod("直接指定");
+        direct.setContractOverUnitPrice(new BigDecimal("6000"));
+        direct.setContractUnderUnitPrice(new BigDecimal("4000"));
+        var directItems = InvoiceServiceImpl.buildWorkRecordItems(
+                direct, java.time.YearMonth.of(2026, 7));
+        assertEquals(2, directItems.size());
+        assertEquals(0, new BigDecimal("860000").compareTo(
+                directItems.get(0).getAmount().add(directItems.get(1).getAmount())));
+        assertEquals(0, new BigDecimal("6000").compareTo(directItems.get(1).getUnitPrice()));
+
+        // 直接指定の控除（4,000円/h・実績130h → 760,000円、単価はマイナス表示）
+        var directUnder = unbilled("800000", "130", "760000");
+        directUnder.setContractSettlementMethod("直接指定");
+        directUnder.setContractOverUnitPrice(new BigDecimal("6000"));
+        directUnder.setContractUnderUnitPrice(new BigDecimal("4000"));
+        var underItems = InvoiceServiceImpl.buildWorkRecordItems(
+                directUnder, java.time.YearMonth.of(2026, 7));
+        assertEquals(2, underItems.size());
+        assertEquals(0, new BigDecimal("760000").compareTo(
+                underItems.get(0).getAmount().add(underItems.get(1).getAmount())));
+        assertEquals(0, new BigDecimal("-4000").compareTo(underItems.get(1).getUnitPrice()));
+    }
+
+    @Test
     void createReturnInvoice_既に返還済みなら二重発行を拒否する() {
         Invoice original = editableInvoice();
-        original.setStatus("送付済");
+        original.setStatus("返還済");
         original.setInvoiceType("NORMAL");
         when(invoiceMapper.selectOne(any())).thenReturn(original);
-        when(invoiceMapper.selectCount(any())).thenReturn(1L);
 
         assertThrows(BusinessException.class, () -> invoiceService.createReturnInvoice(1L, null));
         verify(invoiceMapper, never()).insert(any(Invoice.class));
@@ -1745,7 +1866,6 @@ public class InvoiceServiceImplTest {
         base.setWorkRecordId(10L);
         base.setActiveWorkRecordId(10L);
         when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base));
-        when(invoiceMapper.selectCount(any())).thenReturn(0L);
         when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString())).thenReturn(null);
         when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
         when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);

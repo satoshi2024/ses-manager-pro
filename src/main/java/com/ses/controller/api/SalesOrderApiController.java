@@ -106,7 +106,8 @@ public class SalesOrderApiController {
     public ResponseEntity<byte[]> acknowledgementPdf(@PathVariable Long id,
                                                      @RequestParam(required = false) String lang,
                                                      java.util.Locale locale) {
-        java.util.Locale target = "en".equals(lang) ? java.util.Locale.ENGLISH : locale;
+        java.util.Locale target = (lang != null && !lang.isBlank())
+                ? java.util.Locale.forLanguageTag(lang) : locale;
         byte[] pdf = salesOrderService.generateAcknowledgementPdf(id, target == null ? java.util.Locale.JAPANESE : target);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"order_ack_" + id + ".pdf\"")
@@ -114,10 +115,15 @@ public class SalesOrderApiController {
                 .body(pdf);
     }
 
-    /** archive済み注文請書の正本をdownloadする。生成・状態変更は行わない。 */
+    /** archive済み注文請書の写しをdownloadする（交付として数え、2回目以降は再発行印付き）。 */
     @GetMapping("/{id}/acknowledgement-pdf/download")
-    public ResponseEntity<InputStreamResource> downloadAcknowledgementPdf(@PathVariable Long id) {
-        java.io.InputStream stream = salesOrderService.downloadAcknowledgementPdf(id);
+    public ResponseEntity<InputStreamResource> downloadAcknowledgementPdf(
+            @PathVariable Long id, @RequestParam(required = false) String lang,
+            java.util.Locale locale) {
+        java.util.Locale target = (lang != null && !lang.isBlank())
+                ? java.util.Locale.forLanguageTag(lang)
+                : (locale != null ? locale : java.util.Locale.JAPANESE);
+        java.io.InputStream stream = salesOrderService.downloadAcknowledgementPdf(id, target);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"order_ack_" + id + ".pdf\"")
                 .contentType(MediaType.APPLICATION_PDF)

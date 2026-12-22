@@ -40,7 +40,9 @@ function profileCardHtml(p) {
     return `
     <div class="card bg-card border-dark shadow-sm mb-4 issuer-profile-card"
          data-id="${p.id != null ? p.id : ''}" data-legal-entity-id="${escapeHtml(p.legalEntityId)}"
-         data-version="${p.version != null ? p.version : ''}">
+         data-version="${p.version != null ? p.version : ''}"
+         data-logo-document-id="${p.logoDocumentId != null ? p.logoDocumentId : ''}"
+         data-seal-document-id="${p.sealDocumentId != null ? p.sealDocumentId : ''}">
         <div class="card-header d-flex justify-content-between align-items-center">
             <span class="text-light fw-semibold">${title}</span>
             <span class="text-muted small">${escapeHtml(meta)}</span>
@@ -57,8 +59,8 @@ function profileCardHtml(p) {
                 ${fieldHtml('fax', 'issuerProfile.fax', p.fax, 'col-md-3', 'tel')}
                 ${fieldHtml('representativeTitle', 'issuerProfile.representativeTitle', p.representativeTitle, 'col-md-3')}
                 ${fieldHtml('representativeName', 'issuerProfile.representativeName', p.representativeName, 'col-md-3')}
-                ${fieldHtml('logoDocumentId', 'issuerProfile.logoDocumentId', p.logoDocumentId, 'col-md-3', 'number')}
-                ${fieldHtml('sealDocumentId', 'issuerProfile.sealDocumentId', p.sealDocumentId, 'col-md-3', 'number')}
+                ${imageHtml(p, 'logo', 'issuerProfile.logo', p.logoDocumentId)}
+                ${imageHtml(p, 'seal', 'issuerProfile.seal', p.sealDocumentId)}
                 ${fieldHtml('effectiveFrom', 'issuerProfile.effectiveFrom', p.effectiveFrom, 'col-md-3', 'date')}
                 ${fieldHtml('effectiveTo', 'issuerProfile.effectiveTo', p.effectiveTo, 'col-md-3', 'date')}
             </div>
@@ -102,6 +104,87 @@ function profileCardHtml(p) {
             </div>
         </div>
     </div>`;
+}
+
+// ロゴ・角印（#858項目3）。文書IDの数値入力は廃止し、アップロード・差し替え・削除と
+// プレビューで扱う。実体は文書台帳に置かれ、発行済み帳票は当時の画像で再発行される。
+function imageHtml(p, kind, labelKey, documentId) {
+    const registered = p.id != null;
+    const hasImage = documentId != null;
+    const preview = hasImage
+        ? `<img src="/api/system-configs/issuer-profiles/${escapeHtml(p.legalEntityId)}/images/${kind}?v=${escapeHtml(documentId)}"
+                alt="" class="img-thumbnail bg-white" style="max-height:64px;max-width:160px;object-fit:contain">`
+        : `<span class="text-muted small">${escapeHtml(SES.i18n.t('issuerProfile.imageNotRegistered'))}</span>`;
+    const controls = registered
+        ? `<div class="d-flex flex-wrap gap-2 mt-2">
+               <input type="file" class="form-control form-control-sm bg-dark border-secondary text-light"
+                      style="max-width:260px" accept="image/png,image/jpeg" data-image-file="${kind}">
+               <button type="button" class="btn btn-outline-info btn-sm"
+                       onclick="uploadIssuerImage(this, '${kind}')">
+                   <i class="bi bi-upload me-1"></i>${escapeHtml(SES.i18n.t(hasImage ? 'issuerProfile.replaceImage' : 'issuerProfile.uploadImage'))}
+               </button>
+               ${hasImage ? `<button type="button" class="btn btn-outline-danger btn-sm"
+                       onclick="deleteIssuerImage(this, '${kind}')">
+                   <i class="bi bi-trash me-1"></i>${escapeHtml(SES.i18n.t('issuerProfile.deleteImage'))}
+               </button>` : ''}
+           </div>`
+        : `<div class="text-muted small mt-2">${escapeHtml(SES.i18n.t('issuerProfile.msg.saveFirstForImage'))}</div>`;
+    return `<div class="col-md-6">
+        <label class="form-label text-muted small">${escapeHtml(SES.i18n.t(labelKey))}</label>
+        <div>${preview}</div>
+        ${controls}
+        <div class="form-text text-muted">${escapeHtml(SES.i18n.t('issuerProfile.imageHint'))}</div>
+    </div>`;
+}
+
+function uploadIssuerImage(button, kind) {
+    const $card = $(button).closest('.issuer-profile-card');
+    const legalEntityId = $card.data('legal-entity-id');
+    const fileInput = $card.find('[data-image-file="' + kind + '"]')[0];
+    if (!fileInput || !fileInput.files.length) {
+        Toast.error(SES.i18n.t('error.issuerProfile.imageRequired'));
+        return;
+    }
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    $.ajax({
+        url: '/api/system-configs/issuer-profiles/' + legalEntityId + '/images/' + kind,
+        method: 'POST',
+        data: formData,
+        processData: false,
+        contentType: false,
+        success: function(res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('issuerProfile.msg.imageUploadSuccess'));
+                loadIssuerProfiles();
+            } else {
+                Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
+            }
+        },
+        error: function(xhr) {
+            Toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('common.msg.saveFail'));
+        }
+    });
+}
+
+function deleteIssuerImage(button, kind) {
+    const $card = $(button).closest('.issuer-profile-card');
+    const legalEntityId = $card.data('legal-entity-id');
+    $.ajax({
+        url: '/api/system-configs/issuer-profiles/' + legalEntityId + '/images/' + kind,
+        method: 'DELETE',
+        success: function(res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('issuerProfile.msg.imageDeleteSuccess'));
+                loadIssuerProfiles();
+            } else {
+                Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
+            }
+        },
+        error: function(xhr) {
+            Toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('common.msg.saveFail'));
+        }
+    });
 }
 
 function fieldHtml(name, labelKey, value, colClass, type, required, hintKey) {
@@ -153,10 +236,6 @@ function saveIssuerProfile(button) {
         const value = $card.find('[data-field="' + name + '"]').val();
         return value != null && String(value).trim() !== '' ? String(value).trim() : null;
     };
-    const number = function(name) {
-        const value = text(name);
-        return value == null ? null : Number(value);
-    };
     const defaultRemarks = {};
     $card.find('[data-remarks]').each(function() {
         const value = $(this).val();
@@ -193,8 +272,8 @@ function saveIssuerProfile(button) {
         representativeTitle: text('representativeTitle'),
         representativeName: text('representativeName'),
         registrationNumber: text('registrationNumber'),
-        logoDocumentId: number('logoDocumentId'),
-        sealDocumentId: number('sealDocumentId'),
+        logoDocumentId: $card.data('logo-document-id') === '' ? null : Number($card.data('logo-document-id')),
+        sealDocumentId: $card.data('seal-document-id') === '' ? null : Number($card.data('seal-document-id')),
         staffName: text('staffName'),
         effectiveFrom: text('effectiveFrom'),
         effectiveTo: text('effectiveTo'),

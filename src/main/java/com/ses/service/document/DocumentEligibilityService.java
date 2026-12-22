@@ -28,7 +28,8 @@ import java.util.Objects;
  * 再確認するため、呼出元がlock前に読んだsnapshotが古くても増分を漏らさない。</p>
  *
  * <ul>
- *   <li>増分する: 法的holdの設定・解除、廃棄申請の登録・承認・却下・執行（DISPOSED）。</li>
+ *   <li>増分する: 法的holdの設定・解除、廃棄申請の登録・承認・却下・執行（DISPOSED）、
+ *       孤児文書の補償取消（CANCELLED。#858 項目12）。</li>
  *   <li>増分しない: DRAFT→CONFIRMED、CONFIRMED→AMENDED（利用可否の状態集合 {DRAFT, CONFIRMED, AMENDED} の内側の遷移）、
  *       廃棄執行後のstorage削除失敗によるFAILED記録（DISPOSEDは終端で不適格のまま）。</li>
  *   <li>anchorのtenantは文書行自身のtenantを使う。保存期限jobのようにtenant contextの無い経路でも、
@@ -46,6 +47,7 @@ public class DocumentEligibilityService {
     static final String STATUS_CONFIRMED = "CONFIRMED";
     static final String STATUS_AMENDED = "AMENDED";
     static final String STATUS_DISPOSED = "DISPOSED";
+    static final String STATUS_CANCELLED = "CANCELLED";
     static final String REQUEST_PENDING = "PENDING";
     static final String REQUEST_APPROVED = "APPROVED";
     static final String REQUEST_REJECTED = "REJECTED";
@@ -352,6 +354,47 @@ public class DocumentEligibilityService {
         request.setStatus(REQUEST_PENDING);
         request.setCreatedAt(LocalDateTime.now());
         disposalRequestMapper.insert(request);
+        fence.advance(anchor);
+        return true;
+    }
+
+    /**
+     * 文書を取り消す（DRAFT・CONFIRMED・AMENDED → CANCELLED。#858 項目12）。
+     * 台帳登録後に業務transactionがrollbackした孤児文書の補償取消に使う。
+     * 利用可否の状態集合 {DRAFT, CONFIRMED, AMENDED} の外へ出るためepochを進める。
+     * lock取得後に最新行を読み直して状態を再確認するので、呼出元のsnapshotが
+     * 古くても、既にCANCELLEDなら何もせず（冪等）、法的hold中・DISPOSED等は拒否する。
+     *
+     * @return 今回CANCELLEDにした場合 true、既にCANCELLEDで何もしなかった場合 false
+     * @throws BusinessException 404 文書が無い、400 取消できない状態
+     */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public boolean cancel(String tenantId, long documentId) {
+        AuthorizationEpochAnchor.Document anchor = AuthorizationEpochAnchor.document(tenantId, documentId);
+        fence.lockForUpdate(anchor);
+        Document current = selectForUpdate(anchor);
+        if (current == null) {
+            throw BusinessException.of(404, "error.document.notFound");
+        }
+        if (STATUS_CANCELLED.equals(current.getStatus())) {
+            return false;
+        }
+        if (flag(current.getLegalHoldFlag()) == 1
+                || !List.of(STATUS_DRAFT, STATUS_CONFIRMED, STATUS_AMENDED).contains(current.getStatus())) {
+            throw BusinessException.of(400, "error.document.notCancellable");
+        }
+        long version = requireVersion(current);
+        int updated = documentMapper.update(null, new LambdaUpdateWrapper<Document>()
+                .eq(Document::getId, anchor.documentId())
+                .eq(Document::getTenantId, anchor.tenantId())
+                .eq(Document::getVersion, version)
+                .eq(Document::getLegalHoldFlag, 0)
+                .in(Document::getStatus, STATUS_DRAFT, STATUS_CONFIRMED, STATUS_AMENDED)
+                .set(Document::getStatus, STATUS_CANCELLED)
+                .set(Document::getVersion, version + 1));
+        if (updated == 0) {
+            throw BusinessException.of(409, "error.document.optimisticLock");
+        }
         fence.advance(anchor);
         return true;
     }

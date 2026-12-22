@@ -205,7 +205,7 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
     /**
      * 差し込み項目の値を契約・顧客・BP・要員・発行法人プロフィールから解決する（#829）。
      * 金額は種別で分離し、顧客向けには支払単価（原価）を値マップ自体へ入れない。
-     * 超過・控除単価は種別に応じた単価の上下割（円未満切捨て）。
+     * 超過・控除単価は種別に応じた単価へ契約の精算方式（#858）を適用して算出する（円未満切捨て）。
      */
     private ResolvedTemplateValues resolveTemplateValues(Contract c, String audience, String tenantId) {
         boolean customerAudience = com.ses.common.contract.ContractTemplateFields.AUDIENCE_CUSTOMER.equals(audience);
@@ -270,8 +270,19 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
                 ? c.getSettlementUnitMinutes() + "分"
                 : c.getFractionRule());
         java.math.BigDecimal unitPrice = customerAudience ? c.getSellingPrice() : c.getCostPrice();
-        v.put("overUnitPrice", formatMoney(divideFloor(unitPrice, c.getSettlementHoursMax())));
-        v.put("deductionUnitPrice", formatMoney(divideFloor(unitPrice, c.getSettlementHoursMin())));
+        // #858: 顧客向けは売単価側の方式・直接指定単価、BP向けは原価側（未設定の直接指定は上下割）。
+        com.ses.service.billing.SettlementMethod method =
+                com.ses.service.billing.SettlementMethod.parseOrUpDown(c.getSettlementMethod());
+        java.math.BigDecimal directOver = customerAudience ? c.getOverUnitPrice() : c.getCostOverUnitPrice();
+        java.math.BigDecimal directUnder = customerAudience ? c.getUnderUnitPrice() : c.getCostUnderUnitPrice();
+        if (!customerAudience) {
+            method = com.ses.service.billing.SettlementCalculator.costMethod(
+                    method, directOver, directUnder);
+        }
+        v.put("overUnitPrice", formatMoney(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
+                unitPrice, c.getSettlementHoursMin(), c.getSettlementHoursMax(), method, directOver)));
+        v.put("deductionUnitPrice", formatMoney(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
+                unitPrice, c.getSettlementHoursMin(), c.getSettlementHoursMax(), method, directUnder)));
         v.put("paymentDueDate", formatDate(c.getPaymentDueDate()));
         v.put("paymentMethod", c.getPaymentMethod());
         v.put("inspectionDueDate", formatDate(c.getInspectionDueDate()));
@@ -285,9 +296,14 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
         v.put("engineerInitialName", engineer == null ? null : engineerInitialName(engineer));
         v.put("engineerFullName", engineer == null ? null : engineer.getFullName());
         v.put("issueDate", formatDate(java.time.LocalDate.now()));
-        // 基本契約名・締結日は顧客マスタの列（#851）から解決する。
-        v.put("basicContractName", customer == null ? null : customer.getBasicContractName());
-        v.put("basicContractDate", customer == null ? null : formatDate(customer.getBasicContractDate()));
+        // 基本契約名・締結日は相手方マスタの列から解決する（顧客向け=顧客 #851、
+        // BP向け=BP会社 #858 項目7）。相手でない側の基本契約を差し込まない。
+        v.put("basicContractName", customerAudience
+                ? customer == null ? null : customer.getBasicContractName()
+                : bp == null ? null : bp.getBasicContractName());
+        v.put("basicContractDate", customerAudience
+                ? customer == null ? null : formatDate(customer.getBasicContractDate())
+                : bp == null ? null : formatDate(bp.getBasicContractDate()));
         return new ResolvedTemplateValues(v, partyA, partyB);
     }
 
@@ -358,15 +374,6 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
 
     private static String formatHours(java.math.BigDecimal hours) {
         return hours == null ? null : hours.stripTrailingZeros().toPlainString() + "時間";
-    }
-
-    /** 上下割の単価（円/h・円未満切捨て）。精算幅が無い固定契約では null。 */
-    private static java.math.BigDecimal divideFloor(java.math.BigDecimal unitPrice,
-                                                    java.math.BigDecimal hours) {
-        if (unitPrice == null || hours == null || hours.signum() <= 0) {
-            return null;
-        }
-        return unitPrice.divide(hours, 0, java.math.RoundingMode.DOWN);
     }
 
     private static String joinLines(String postalCode, String line1, String line2) {

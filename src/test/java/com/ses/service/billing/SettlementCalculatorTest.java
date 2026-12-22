@@ -149,4 +149,146 @@ class SettlementCalculatorTest {
                 .isEqualByComparingTo("139.90");
         assertThat(SettlementCalculator.roundToUnit(null, 15)).isNull();
     }
+
+    // ===== #858 項目2: 中間割・直接指定 =====
+
+    @Test
+    void 中間割_超過と控除は単価を中間時間で割った単価を使う() {
+        // 単価800,000・幅140〜180h → 中間160h・超過控除とも5,000円/h
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("190"),
+                SettlementMethod.MIDPOINT, null, null)).isEqualByComparingTo("850000");
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("130"),
+                SettlementMethod.MIDPOINT, null, null)).isEqualByComparingTo("750000");
+        // 境界（下限・上限ちょうど）は基本額
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("140"),
+                SettlementMethod.MIDPOINT, null, null)).isEqualByComparingTo("800000");
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("180"),
+                SettlementMethod.MIDPOINT, null, null)).isEqualByComparingTo("800000");
+    }
+
+    @Test
+    void 中間割_円未満は上下割と同じく金額切捨て() {
+        // 777,777 ÷ 160 = 4,861.10625円/h。超過10.25h → 49,826.33…円 → 合計827,603円
+        assertThat(SettlementCalculator.calc(new BigDecimal("777777"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("190.25"),
+                SettlementMethod.MIDPOINT, null, null)).isEqualByComparingTo("827603");
+        // 控除0.25h → 1,215.27…円 → 776,561.72…円 → 776,561円
+        assertThat(SettlementCalculator.calc(new BigDecimal("777777"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("139.75"),
+                SettlementMethod.MIDPOINT, null, null)).isEqualByComparingTo("776561");
+        // 保存・表示単価は円未満切捨て（上下割と同じ）
+        assertThat(SettlementCalculator.overUnitPriceYen(new BigDecimal("777777"),
+                new BigDecimal("140"), new BigDecimal("180"),
+                SettlementMethod.MIDPOINT, null)).isEqualByComparingTo("4861");
+        assertThat(SettlementCalculator.underUnitPriceYen(new BigDecimal("777777"),
+                new BigDecimal("140"), new BigDecimal("180"),
+                SettlementMethod.MIDPOINT, null)).isEqualByComparingTo("4861");
+    }
+
+    @Test
+    void 直接指定_超過と控除は指定単価をそのまま使う() {
+        // 超過6,000円/h・控除4,000円/h
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("190"),
+                SettlementMethod.DIRECT, new BigDecimal("6000"), new BigDecimal("4000")))
+                .isEqualByComparingTo("860000");
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("130"),
+                SettlementMethod.DIRECT, new BigDecimal("6000"), new BigDecimal("4000")))
+                .isEqualByComparingTo("760000");
+        // 境界と端数時間
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("180"),
+                SettlementMethod.DIRECT, new BigDecimal("6000"), new BigDecimal("4000")))
+                .isEqualByComparingTo("800000");
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("180.25"),
+                SettlementMethod.DIRECT, new BigDecimal("6000"), new BigDecimal("4000")))
+                .isEqualByComparingTo("801500");
+        assertThat(SettlementCalculator.calc(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("139.75"),
+                SettlementMethod.DIRECT, new BigDecimal("6000"), new BigDecimal("4000")))
+                .isEqualByComparingTo("799000");
+        // 保存単価は指定値そのまま（見積・契約・請求で一致）
+        assertThat(SettlementCalculator.overUnitPriceYen(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"),
+                SettlementMethod.DIRECT, new BigDecimal("6000"))).isEqualByComparingTo("6000");
+        assertThat(SettlementCalculator.underUnitPriceYen(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"),
+                SettlementMethod.DIRECT, new BigDecimal("4000"))).isEqualByComparingTo("4000");
+    }
+
+    @Test
+    void 直接指定_単価未設定は固定扱いで内訳も出さない() {
+        var breakdown = SettlementCalculator.breakdown(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("190"),
+                SettlementMethod.DIRECT, null, null);
+        assertThat(breakdown.amount()).isEqualByComparingTo("800000");
+        assertThat(breakdown.overHours()).isNull();
+        assertThat(breakdown.overUnitPrice()).isNull();
+    }
+
+    @Test
+    void breakdown_3方式とも金額はcalcと1円も違わず単価は方式どおり() {
+        String[] prices = {"900000", "777777", "123456"};
+        for (SettlementMethod method : SettlementMethod.values()) {
+            for (String price : prices) {
+                for (int hours = 0; hours <= 260; hours += 7) {
+                    BigDecimal actual = new BigDecimal(hours).add(new BigDecimal("0.25"));
+                    var breakdown = SettlementCalculator.breakdown(new BigDecimal(price),
+                            new BigDecimal("140"), new BigDecimal("180"), actual, method,
+                            new BigDecimal("6000"), new BigDecimal("4000"));
+                    assertThat(breakdown.amount()).isEqualByComparingTo(
+                            SettlementCalculator.calc(new BigDecimal(price),
+                                    new BigDecimal("140"), new BigDecimal("180"), actual, method,
+                                    new BigDecimal("6000"), new BigDecimal("4000")));
+                }
+            }
+        }
+        // 直接指定の内訳単価は指定値そのまま
+        var direct = SettlementCalculator.breakdown(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("190"),
+                SettlementMethod.DIRECT, new BigDecimal("6000"), new BigDecimal("4000"));
+        assertThat(direct.overUnitPrice()).isEqualByComparingTo("6000");
+        // 中間割の内訳単価は中間時間で割った値（小数2桁）
+        var midpoint = SettlementCalculator.breakdown(new BigDecimal("777777"),
+                new BigDecimal("140"), new BigDecimal("180"), new BigDecimal("130"),
+                SettlementMethod.MIDPOINT, null, null);
+        assertThat(midpoint.underUnitPrice()).isEqualByComparingTo("4861.11");
+    }
+
+    @Test
+    void 上下割の保存単価は従来どおり() {
+        assertThat(SettlementCalculator.overUnitPriceYen(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"),
+                SettlementMethod.UP_DOWN, null)).isEqualByComparingTo("4444");
+        assertThat(SettlementCalculator.underUnitPriceYen(new BigDecimal("800000"),
+                new BigDecimal("140"), new BigDecimal("180"),
+                SettlementMethod.UP_DOWN, null)).isEqualByComparingTo("5714");
+    }
+
+    @Test
+    void 原価側の方式_直接指定で原価単価が無ければ上下割へ倒す() {
+        assertThat(SettlementCalculator.costMethod(SettlementMethod.DIRECT, null, null))
+                .isEqualTo(SettlementMethod.UP_DOWN);
+        assertThat(SettlementCalculator.costMethod(SettlementMethod.DIRECT,
+                new BigDecimal("5000"), null)).isEqualTo(SettlementMethod.UP_DOWN);
+        assertThat(SettlementCalculator.costMethod(SettlementMethod.DIRECT,
+                new BigDecimal("5000"), new BigDecimal("3000"))).isEqualTo(SettlementMethod.DIRECT);
+        assertThat(SettlementCalculator.costMethod(SettlementMethod.MIDPOINT, null, null))
+                .isEqualTo(SettlementMethod.MIDPOINT);
+    }
+
+    @Test
+    void 精算方式のparse_未設定は上下割で未知値はnull() {
+        assertThat(SettlementMethod.parse(null)).isEqualTo(SettlementMethod.UP_DOWN);
+        assertThat(SettlementMethod.parse(" 中間割 ")).isEqualTo(SettlementMethod.MIDPOINT);
+        assertThat(SettlementMethod.parse("直接指定")).isEqualTo(SettlementMethod.DIRECT);
+        assertThat(SettlementMethod.parse("固定")).isNull();
+        assertThat(SettlementMethod.parseOrUpDown("固定")).isEqualTo(SettlementMethod.UP_DOWN);
+    }
 }

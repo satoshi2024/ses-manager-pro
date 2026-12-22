@@ -242,6 +242,11 @@ CREATE TABLE t_contract (
   settlement_hours_min    DECIMAL(5,1),
   settlement_hours_max    DECIMAL(5,1),
   settlement_unit_minutes INT,
+  settlement_method       VARCHAR(20) DEFAULT '上下割',
+  over_unit_price         DECIMAL(10,0),
+  under_unit_price        DECIMAL(10,0),
+  cost_over_unit_price    DECIMAL(10,0),
+  cost_under_unit_price   DECIMAL(10,0),
   fraction_rule           VARCHAR(50),
   auto_renew              TINYINT DEFAULT 0,
   status                  VARCHAR(20) DEFAULT '稼動中',
@@ -466,6 +471,10 @@ CREATE TABLE t_work_record (
   under_unit_price DECIMAL(14,2),
   accounting_dimension_frozen TINYINT DEFAULT 0,
   reject_comment VARCHAR(500),
+  -- V237（#858）: 確定操作ユーザー
+  confirmed_by BIGINT,
+  confirmed_by_name VARCHAR(100),
+  confirmed_at DATETIME,
   status         VARCHAR(20) DEFAULT '入力中',
   remarks        VARCHAR(500),
   created_by     BIGINT,
@@ -514,13 +523,9 @@ CREATE TABLE t_invoice (
   updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_flag  TINYINT DEFAULT 0,
   version       INT NOT NULL DEFAULT 0,
-  -- V230: 有効な返還請求書は原請求書ごとに1枚だけ（生成列+一意制約）
-  active_return_original_id BIGINT GENERATED ALWAYS AS
-    (CASE WHEN invoice_type = 'RETURN' AND COALESCE(deleted_flag, 0) = 0
-          THEN original_invoice_id ELSE NULL END)
+  -- V239（#858-11）: 返還請求書の純粋取消印（部分返還のため返還1枚制約は撤去）
+  rebill_excluded_flag TINYINT NOT NULL DEFAULT 0
 );
-CREATE UNIQUE INDEX IF NOT EXISTS uk_invoice_active_return_original
-  ON t_invoice(active_return_original_id);
 
 DROP TABLE IF EXISTS t_invoice_item CASCADE;
 -- V230（#824）: 1実績から基本+超過/控除行を作るため work_record_id はNULL可・単列UNIQUEなし
@@ -528,6 +533,8 @@ CREATE TABLE t_invoice_item (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
   invoice_id            BIGINT NOT NULL,
   work_record_id        BIGINT,
+  -- V239（#858-10）: 返還明細の原明細ID
+  original_invoice_item_id BIGINT,
   -- V230: 二重請求防止の請求権（有効な請求書の基本行のみ）
   active_work_record_id BIGINT,
   description           VARCHAR(300),
@@ -1113,6 +1120,8 @@ CREATE TABLE m_bp_company (
     applicability_checked_by BIGINT,
     applicability_checked_at DATETIME,
     applicability_note TEXT,
+    basic_contract_name VARCHAR(200),
+    basic_contract_date DATE,
     version INT NOT NULL DEFAULT 1,
     created_by BIGINT,
     deleted_flag INT NOT NULL DEFAULT 0,
@@ -1223,6 +1232,13 @@ CREATE TABLE t_bp_price_negotiation (
     agreed_amount DECIMAL(15, 2),
     summary TEXT,
     document_id BIGINT,
+    negotiated_at DATETIME,
+    counterpart_name VARCHAR(200),
+    current_amount DECIMAL(15, 2),
+    result_summary TEXT,
+    contract_id BIGINT,
+    recorded_by VARCHAR(100),
+    responded_by VARCHAR(100),
     deleted_flag INT NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -4151,3 +4167,33 @@ CREATE TABLE t_bp_order (
 CREATE UNIQUE INDEX uk_bp_order_contract_version ON t_bp_order(contract_id, version_no);
 CREATE UNIQUE INDEX uk_bp_order_legal_entity_no_version ON t_bp_order(legal_entity_id, order_no, version_no);
 CREATE INDEX idx_bp_order_bp_status ON t_bp_order(bp_company_id, status);
+
+-- V237（#858）: 帳票発行履歴（再発行判定・発行時snapshot）
+DROP TABLE IF EXISTS t_form_issue_history CASCADE;
+CREATE TABLE t_form_issue_history (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+  form_type VARCHAR(32) NOT NULL,
+  form_id BIGINT NOT NULL,
+  issue_count INT NOT NULL DEFAULT 0,
+  first_issued_at DATETIME,
+  last_issued_at DATETIME,
+  staff_name_snapshot VARCHAR(200),
+  basic_contract_name_snapshot VARCHAR(200),
+  basic_contract_date_snapshot DATE,
+  snapshot_captured TINYINT NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_form_issue_history_form (tenant_id, form_type, form_id)
+);
+-- V238（#858 項目6）: BP注文書番号の発行法人×年連番
+DROP TABLE IF EXISTS t_bp_order_number_sequence CASCADE;
+CREATE TABLE t_bp_order_number_sequence (
+  tenant_id       VARCHAR(64) NOT NULL,
+  legal_entity_id BIGINT NOT NULL,
+  order_year      INT NOT NULL,
+  last_number     BIGINT NOT NULL DEFAULT 0,
+  created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (tenant_id, legal_entity_id, order_year)
+);

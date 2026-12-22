@@ -53,7 +53,7 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
     private static final List<String> VISIBLE_QUOTATION_STATUSES =
             List.of("提出済", "受注", "失注");
     private static final List<String> VISIBLE_INVOICE_STATUSES =
-            List.of("送付済", "一部入金", "入金済");
+            List.of("送付済", "一部入金", "入金済", "一部返還");
     /** 注文請は「注文請提出」以降のみ公開（下書き・受領確認は社内検討中のため非公開） */
     private static final List<String> VISIBLE_SALES_ORDER_STATUSES =
             List.of("注文請提出", "契約化", "完了");
@@ -73,6 +73,12 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
     private final org.springframework.beans.factory.ObjectProvider<NotificationService> notificationServiceProvider;
     private final SysUserMapper sysUserMapper;
     private final com.ses.service.MenuCacheService menuCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<
+            com.ses.service.impl.FormIssueHistoryService> formIssueHistoryProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.common.util.PdfFontUtils pdfFontUtils;
 
     // ===== 見積 =====
 
@@ -157,7 +163,41 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         }
         // 文書が本当にこの注文へリンクされているか（二重認可。R4.3）
         requireLink(order.getAcknowledgementDocumentId(), "SALES_ORDER", orderId);
-        return documentService.download(order.getAcknowledgementDocumentId(), null);
+        byte[] pdf;
+        try (InputStream archived = documentService.download(order.getAcknowledgementDocumentId(), null)) {
+            pdf = archived.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
+        }
+        // 社内ダウンロードと同じく交付を数え、2回目以降は写しに再発行印を重ねる。
+        // 生成では数えない（snapshot固定のみ）ため、ポータルの初回取得が
+        // 1回目で印なしになる（PR #961 再review 中2）。
+        // snapshotは生成で固定済みのため現在値は渡さない（旧請書で履歴が
+        // 無い場合はこの出力が初回記録になる）。
+        com.ses.service.impl.FormIssueHistoryService history = formIssueHistoryProvider == null
+                ? null : formIssueHistoryProvider.getIfAvailable();
+        if (history == null || pdfFontUtils == null) {
+            return new java.io.ByteArrayInputStream(pdf);
+        }
+        com.ses.service.impl.FormIssueHistoryService.IssueState state = history.recordIssue(
+                order.getTenantId(), com.ses.service.impl.FormIssueHistoryService.SALES_ORDER,
+                orderId, null, null, null);
+        if (!state.reissue()) {
+            return new java.io.ByteArrayInputStream(pdf);
+        }
+        try {
+            Locale locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+            Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
+            // 印文言の locale とフォントを揃える。zh/ko 文言を既定フォント
+            // （ipaexg）で描くと「发」・ハングルが欠字になる（PR #961 再review 低1）。
+            return new java.io.ByteArrayInputStream(com.ses.common.form.FormLayout.stampReissue(
+                    pdf, state.reissueDate(), targetLocale,
+                    pdfFontUtils.resolveCjkFont(targetLocale)));
+        } catch (Exception e) {
+            history.compensate(order.getTenantId(),
+                    com.ses.service.impl.FormIssueHistoryService.SALES_ORDER, orderId);
+            throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
+        }
     }
 
     // ===== 契約 =====
@@ -283,7 +323,9 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         if (invoice == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
-        return invoicePdfService.generate(invoiceService.detail(invoiceId));
+        // 見積と同じく locale を渡す（落とすと zh/ko でも日本語文言＋既定
+        // フォントのままになり、locale フォント配線が効かない。低1の横断確認）。
+        return invoicePdfService.generate(invoiceService.detail(invoiceId), locale);
     }
 
     @Override

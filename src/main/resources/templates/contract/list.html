@@ -215,6 +215,31 @@
                                 <input type="number" id="cont-settlementHoursMax" class="form-control form-control-dark bg-secondary text-white border-dark" step="0.1" min="0" max="9999.9" placeholder="180">
                             </div>
                             <div class="col-md-6">
+                                <label class="form-label text-muted small" th:text="#{contract.settlementMethod}">精算方式</label>
+                                <select id="cont-settlementMethod" class="form-select form-control-dark bg-secondary text-white border-dark">
+                                    <option value="上下割" th:text="#{contract.settlementMethod.upDown}">上下割</option>
+                                    <option value="中間割" th:text="#{contract.settlementMethod.midpoint}">中間割</option>
+                                    <option value="直接指定" th:text="#{contract.settlementMethod.direct}">直接指定</option>
+                                </select>
+                                <div class="form-text text-muted small mt-1" th:text="#{contract.settlementMethod.note}">直接指定の場合は超過単価と控除単価が必須です。原価側が空欄の場合は上下割で精算します</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" th:text="#{contract.overUnitPrice}">超過単価(円/h)</label>
+                                <input type="number" id="cont-overUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="9999999999">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label text-muted small" th:text="#{contract.underUnitPrice}">控除単価(円/h)</label>
+                                <input type="number" id="cont-underUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="9999999999">
+                            </div>
+                            <div class="col-md-6 cont-cost-direct-wrap">
+                                <label class="form-label text-muted small" th:text="#{contract.costOverUnitPrice}">原価超過単価(円/h)</label>
+                                <input type="number" id="cont-costOverUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="9999999999">
+                            </div>
+                            <div class="col-md-6 cont-cost-direct-wrap">
+                                <label class="form-label text-muted small" th:text="#{contract.costUnderUnitPrice}">原価控除単価(円/h)</label>
+                                <input type="number" id="cont-costUnderUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="9999999999">
+                            </div>
+                            <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{contract.settlementUnitMinutes}">精算単位(分)</label>
                                 <input type="number" id="cont-settlementUnitMinutes" class="form-control form-control-dark bg-secondary text-white border-dark" step="1" min="1" max="1440" placeholder="15">
                                 <div class="form-text text-muted small mt-1" th:text="#{contract.settlementUnitMinutes.note}">空欄は丸めなし。合計実績をこの単位へ四捨五入して精算します。</div>

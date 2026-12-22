@@ -141,6 +141,52 @@ class SalesOrderPdfServiceImplTest {
     }
 
     @Test
+    void generate_生成では数えずsnapshot固定のみで正本に再発行印を焼き込まない() throws Exception {
+        // PR #961 再review 中2: 生成で数えるとポータル初回取得が必ず
+        // 再発行になる。BP注文書（高2）と統一し、生成は snapshot 固定のみ。
+        // 既に交付履歴があっても台帳正本自体には印を焼き込まない
+        // （印は交付時に写しへ重ねる）。
+        SalesOrderPdfServiceImpl service = service();
+        com.ses.service.impl.FormIssueHistoryService history =
+                Mockito.mock(com.ses.service.impl.FormIssueHistoryService.class);
+        when(history.peek(any(), any(), any(), any(), any(), any())).thenReturn(
+                new com.ses.service.impl.FormIssueHistoryService.IssueState(
+                        1, java.time.LocalDateTime.of(2026, 12, 1, 10, 0),
+                        "担当 花子", "業務委託基本契約", LocalDate.of(2026, 4, 1), true));
+        org.springframework.beans.factory.ObjectProvider<
+                com.ses.service.impl.FormIssueHistoryService> provider =
+                Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(history);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                service, "formIssueHistoryProvider", provider);
+
+        SalesOrder order = new SalesOrder();
+        order.setId(1L);
+        order.setOrderNo("O-202608-0001");
+        order.setCustomerId(1L);
+        order.setLegalEntityId(500L);
+        order.setTenantId("default");
+        order.setOrderDate(LocalDate.of(2026, 8, 5));
+        order.setTotalAmountSnapshot(new BigDecimal("600000"));
+
+        byte[] bytes = service.generate(order).pdf();
+
+        Mockito.verify(history).captureSnapshot(Mockito.eq("default"),
+                Mockito.eq(com.ses.service.impl.FormIssueHistoryService.SALES_ORDER),
+                Mockito.eq(1L), Mockito.eq("担当 花子"),
+                Mockito.eq("業務委託基本契約"), Mockito.eq(LocalDate.of(2026, 4, 1)));
+        Mockito.verify(history, Mockito.never())
+                .recordIssue(any(), any(), any(), any(), any(), any());
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            assertFalse(text.contains("再発行"), text);
+        } finally {
+            reader.close();
+        }
+    }
+
+    @Test
     void generate_legalEntityが解決できない場合はglobal法人へfallbackしない() {
         SalesOrder order = new SalesOrder();
         order.setId(2L);

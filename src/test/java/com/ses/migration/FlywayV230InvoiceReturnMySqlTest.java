@@ -100,9 +100,12 @@ class FlywayV230InvoiceReturnMySqlTest {
                             + " VALUES (" + invoiceId + ", " + workRecordId + ", '旧形明細', 600000)");
         }
 
+        // V230 の時点に固定する。V239（#858 部分返還）が有効な返還請求書の一意制約を
+        // 撤廃するため、最新まで適用すると下の一意制約の確認が成り立たない。
         Flyway.configure()
                 .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
                 .locations("classpath:db/migration")
+                .target("230")
                 .load()
                 .migrate();
 

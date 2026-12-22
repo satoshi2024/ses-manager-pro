@@ -74,6 +74,8 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
     /** 自社担当者（#825）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.SysUserMapper sysUserMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<FormIssueHistoryService> formIssueHistoryProvider;
 
     /** 帳票ラベル（既存 quotation.pdf.* キー優先、無いものはロケール既定）。 */
     public record Labels(String title, String amountLabel, String dueLabel, String remarksLabel,
@@ -143,6 +145,24 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         Map<Long, Engineer> engineers = loadEngineers(lines, q);
         IssuerSnapshot issuer = applySalesUserName(q, resolveIssuer(q, customer));
         AddresseeSnapshot addressee = resolveAddressee(q, customer);
+        FormIssueHistoryService history = formIssueHistoryProvider == null ? null
+                : formIssueHistoryProvider.getIfAvailable();
+        // 下書きはプレビューであり発行ではないため数えない（#858項目4）。
+        if (history == null || q.getId() == null || "下書き".equals(q.getStatus())) {
+            return render(q, targetLocale, customer, lines, engineers, issuer, addressee, null);
+        }
+        String tenantId = customer == null ? null : customer.getTenantId();
+        return history.issue(tenantId, FormIssueHistoryService.QUOTATION, q.getId(),
+                issuer == null ? null : issuer.staffName(), null, null,
+                state -> render(q, targetLocale, customer, lines, engineers,
+                        issuer == null ? null : issuer.withStaffName(state.staffName()),
+                        addressee, state));
+    }
+
+    private byte[] render(Quotation q, Locale targetLocale, Customer customer,
+                          List<QuotationLine> lines, Map<Long, Engineer> engineers,
+                          IssuerSnapshot issuer, AddresseeSnapshot addressee,
+                          FormIssueHistoryService.IssueState issueState) {
         BigDecimal taxRate = systemConfigService.getDecimal("billing.tax-rate", new BigDecimal("0.10"));
         if (taxRate == null) {
             taxRate = new BigDecimal("0.10");
@@ -152,9 +172,10 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         Model model = buildModel(q, customer, lines, engineers, issuer, addressee,
                 labels(targetLocale), targetLocale, taxRate, taxMode);
         byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
-        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
+        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1])
+                .withReissueDate(issueState == null ? null : issueState.reissueDate());
 
-        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+        BaseFont baseFont = pdfFontUtils.resolveCjkFont(targetLocale);
         Document document = FormLayout.newDocument();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try {
@@ -382,7 +403,7 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                             ? line.getWorkDescription().trim() : nz(q.getTitle()),
                     StringUtils.hasText(line.getSkillSummary()) ? line.getSkillSummary().trim() : null,
                     FormFormats.yenPlain(line.getUnitPrice()),
-                    settlementText(line, targetLocale)));
+                    settlementText(q, line, targetLocale)));
         }
         LineModel first = lineModels.get(0);
         return new Model(header, labels, first.engineerLabel(), first.workDescription(),
@@ -418,8 +439,8 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         return parts.isEmpty() ? initial : initial + "\n" + String.join(" ", parts);
     }
 
-    /** 精算条件（幅・上下割・超過/控除単価）。単価は請求と同じ SettlementCalculator で算出する。 */
-    private static String settlementText(QuotationLine line, Locale locale) {
+    /** 精算条件（幅・精算方式・超過/控除単価。#858）。単価は保存値を優先し、無ければ方式で算出する。 */
+    private static String settlementText(Quotation q, QuotationLine line, Locale locale) {
         if (line.getSettlementMin() == null && line.getSettlementMax() == null) {
             return "-";
         }
@@ -428,12 +449,17 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
                 + "〜"
                 + (line.getSettlementMax() == null
                         ? "" : FormFormats.quantity(line.getSettlementMax()) + "h");
+        com.ses.service.billing.SettlementMethod method =
+                com.ses.service.billing.SettlementMethod.parseOrUpDown(
+                        q == null ? null : q.getSettlementMethod());
         StringBuilder text = new StringBuilder(range)
-                .append(switch (locale.getLanguage()) { case "en" -> " / up-down split"; case "ko" -> " / 상하할"; case "zh" -> " / 上下割"; default -> " / 上下割"; });
-        BigDecimal over = SettlementCalculator.overUnitPriceYen(
-                line.getUnitPrice(), line.getSettlementMax());
-        BigDecimal under = SettlementCalculator.underUnitPriceYen(
-                line.getUnitPrice(), line.getSettlementMin());
+                .append(" / ").append(method.label(locale));
+        BigDecimal over = line.getOverUnitPrice() != null ? line.getOverUnitPrice()
+                : SettlementCalculator.overUnitPriceYen(line.getUnitPrice(),
+                        line.getSettlementMin(), line.getSettlementMax(), method, null);
+        BigDecimal under = line.getUnderUnitPrice() != null ? line.getUnderUnitPrice()
+                : SettlementCalculator.underUnitPriceYen(line.getUnitPrice(),
+                        line.getSettlementMin(), line.getSettlementMax(), method, null);
         List<String> unitPrices = new ArrayList<>();
         if (over != null) {
             unitPrices.add(switch (locale.getLanguage()) { case "en" -> "Over "; case "ko" -> "초과 "; case "zh" -> "超过 "; default -> "超過 "; } + FormFormats.yenPlain(over)

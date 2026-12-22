@@ -44,6 +44,7 @@
                                         <option value="送付済" th:text="#{invoice.status.送付済}">送付済</option>
                                         <option value="一部入金" th:text="#{invoice.status.一部入金}">一部入金</option>
                                         <option value="入金済" th:text="#{invoice.status.入金済}">入金済</option>
+                                        <option value="一部返還" th:text="#{invoice.status.一部返還}">一部返還</option>
                                         <option value="返還済" th:text="#{invoice.status.返還済}">返還済</option>
                                     </select>
                                 </div>
@@ -399,6 +400,49 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- 返還請求書モーダル（#858-10 明細単位・金額指定の部分返還／#858-11 純粋取消） -->
+    <div class="modal fade" id="invoiceReturnModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">
+                        <span th:text="#{invoice.return.title}">返還請求書の発行</span>
+                        <small class="text-muted" id="invoiceReturnNo"></small>
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted" th:text="#{invoice.return.description}">明細ごとに返還する税抜金額を入力してください。</p>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered" id="invoiceReturnItemsTable">
+                            <thead>
+                                <tr>
+                                    <th th:text="#{invoice.return.item}">品目</th>
+                                    <th class="text-end" th:text="#{invoice.return.originalAmount}">原明細金額（税抜）</th>
+                                    <th class="text-end" th:text="#{invoice.return.returnedAmount}">返還済み</th>
+                                    <th class="text-end" th:text="#{invoice.return.returnableAmount}">残り返還可能額</th>
+                                    <th class="text-end" th:text="#{invoice.return.returnAmount}">今回の返還額（税抜）</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="form-check mt-3">
+                        <input type="checkbox" class="form-check-input" id="invoiceReturnRebillExcluded">
+                        <label class="form-check-label" for="invoiceReturnRebillExcluded"
+                               th:text="#{invoice.return.rebillExcluded}">再請求しない（純粋取消）</label>
+                        <div class="form-text" th:text="#{invoice.return.rebillExcludedHint}">全額返還のときだけ指定できます。</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-warning" id="btnSubmitInvoiceReturn" th:text="#{invoice.btn.return}">返還請求書</button>
                 </div>
             </div>
         </div>

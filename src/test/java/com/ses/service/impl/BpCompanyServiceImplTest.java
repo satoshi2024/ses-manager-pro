@@ -460,4 +460,42 @@ class BpCompanyServiceImplTest {
         assertEquals(provisional.getId(), candidates.get(0).getId());
         assertTrue(candidates.get(0).getMatchedBy().contains("NAME"));
     }
+
+    @Test
+    @DisplayName("基本契約名・締結日を保存し、未送信では保持・明示クリアでNULLになる（#858 項目7）")
+    void basicContract_savePreserveAndClear() {
+        BpCompany company = BpCompany.builder()
+                .legalName("基本契約テストBP")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .basicContractName("業務委託基本契約")
+                .basicContractDate(LocalDate.of(2025, 4, 1))
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        BpCompanyDto detail = bpCompanyService.getBpCompanyDetail(company.getId());
+        assertEquals("業務委託基本契約", detail.getBasicContractName());
+        assertEquals(LocalDate.of(2025, 4, 1), detail.getBasicContractDate());
+
+        // 未送信（出現記録なし）の部分更新では基本契約を消さない。
+        BpCompany rename = new BpCompany();
+        rename.setId(company.getId());
+        rename.setLegalName("基本契約テストBP改");
+        rename.setVersion(detail.getVersion());
+        bpCompanyService.updateBpCompany(rename, java.util.Set.of());
+        BpCompanyDto preserved = bpCompanyService.getBpCompanyDetail(company.getId());
+        assertEquals("業務委託基本契約", preserved.getBasicContractName());
+        assertEquals(LocalDate.of(2025, 4, 1), preserved.getBasicContractDate());
+
+        // 明示的に空で送信された場合だけNULLクリアする。
+        BpCompany clear = new BpCompany();
+        clear.setId(company.getId());
+        clear.setLegalName("基本契約テストBP改");
+        clear.setVersion(preserved.getVersion());
+        bpCompanyService.updateBpCompany(clear,
+                java.util.Set.of("basicContractName", "basicContractDate"));
+        BpCompanyDto cleared = bpCompanyService.getBpCompanyDetail(company.getId());
+        assertNull(cleared.getBasicContractName());
+        assertNull(cleared.getBasicContractDate());
+    }
 }

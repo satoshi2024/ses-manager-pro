@@ -110,8 +110,12 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
         BigDecimal currentBalance = openingBalance;
 
         // Fetch all unpaid invoices upfront
+        // 返還請求書（負額）と返還済の原請求書は回収見込みに入れない（#858-10）。
+        // 部分返還の原請求書は下で返還合計を差し引いた残額だけを数える。
         LambdaQueryWrapper<Invoice> unpaidInvoiceQuery = new LambdaQueryWrapper<Invoice>()
-                .ne(Invoice::getStatus, "入金済");
+                .ne(Invoice::getStatus, "入金済")
+                .ne(Invoice::getStatus, "返還済")
+                .and(w -> w.isNull(Invoice::getInvoiceType).or().ne(Invoice::getInvoiceType, "RETURN"));
         if (scope != null && !scope.companyWide()) {
             unpaidInvoiceQuery.in(Invoice::getId,
                     scope.invoiceIds().isEmpty() ? List.of(-1L) : scope.invoiceIds());
@@ -122,6 +126,15 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
         List<Invoice> unpaidInvoices = invoiceMapper.selectList(unpaidInvoiceQuery);
         
         List<Long> unpaidInvoiceIds = unpaidInvoices.stream().map(Invoice::getId).toList();
+        // 部分返還の合計（原請求書ID→負額）。実効請求額で残額を数えるため。
+        Map<Long, BigDecimal> returnedByOriginalId = unpaidInvoiceIds.isEmpty() ? Map.of()
+                : invoiceMapper.selectList(new LambdaQueryWrapper<Invoice>()
+                                .eq(Invoice::getInvoiceType, "RETURN")
+                                .in(Invoice::getOriginalInvoiceId, unpaidInvoiceIds))
+                        .stream()
+                        .collect(Collectors.toMap(Invoice::getOriginalInvoiceId,
+                                inv -> inv.getTotal() != null ? inv.getTotal() : BigDecimal.ZERO,
+                                BigDecimal::add));
         // 請求書ごとの入金合計を先に畳んでおく。月ループの内側で毎回 allPayments を走査すると
         // 「月数×請求書数×入金数」になり、件数が増えるほど参照が重くなる。
         Map<Long, BigDecimal> paidByInvoiceId = Map.of();
@@ -173,7 +186,11 @@ public class CashFlowForecastServiceImpl implements CashFlowForecastService {
                     
                     if (shouldInclude) {
                         BigDecimal paid = paidByInvoiceId.getOrDefault(inv.getId(), BigDecimal.ZERO);
-                        BigDecimal remaining = inv.getTotal() != null ? inv.getTotal().subtract(paid) : BigDecimal.ZERO;
+                        BigDecimal remaining = inv.getTotal() != null
+                                ? inv.getTotal()
+                                        .add(returnedByOriginalId.getOrDefault(inv.getId(), BigDecimal.ZERO))
+                                        .subtract(paid)
+                                : BigDecimal.ZERO;
                         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
                             unpaidInvoiceTotal = unpaidInvoiceTotal.add(remaining);
                         }

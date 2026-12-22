@@ -161,11 +161,24 @@ class SalesOrderServiceImplTest {
         order.setAcknowledgementDocumentId(99L);
         when(documentService.download(99L, null))
                 .thenReturn(new java.io.ByteArrayInputStream("archived-pdf".getBytes()));
+        // 発行済みへの再送は画面がPDFを捨てるため、交付として数えてはならない
+        // （数えると最初の注文請DLに再発行印が付く。PR #961 4回目review 低任意）。
+        com.ses.service.impl.FormIssueHistoryService history =
+                org.mockito.Mockito.mock(com.ses.service.impl.FormIssueHistoryService.class);
+        org.springframework.beans.factory.ObjectProvider<
+                com.ses.service.impl.FormIssueHistoryService> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(history);
+        ReflectionTestUtils.setField(service, "formIssueHistoryProvider", provider);
+        ReflectionTestUtils.setField(service, "pdfFontUtils",
+                new com.ses.common.util.PdfFontUtils(new com.ses.config.PdfProperties()));
 
         byte[] result = service.generateAcknowledgementPdf(20L, java.util.Locale.JAPANESE);
 
         assertThat(new String(result)).isEqualTo("archived-pdf");
         org.mockito.Mockito.verify(salesOrderPdfService, org.mockito.Mockito.never()).generate(any(), any());
+        org.mockito.Mockito.verify(history, org.mockito.Mockito.never())
+                .recordIssue(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -519,7 +532,7 @@ class SalesOrderServiceImplTest {
     }
 
     @Test
-    @DisplayName("#826 検証: 精算方式は上下割のみ・精算単位1..1440・行期間from<=to")
+    @DisplayName("#826/#858 検証: 精算方式は3方式のみ・精算単位1..1440・行期間from<=to")
     void validationOfSettlementTerms() {
         com.ses.dto.order.SalesOrderSaveRequest request = validRequest();
         request.setSettlementMethod("固定");
@@ -570,6 +583,138 @@ class SalesOrderServiceImplTest {
         assertThat(cap.getValue().getUnderUnitPrice()).isEqualByComparingTo("6428");
         assertThat(cap.getValue().getWorkDescription()).isEqualTo("詳細設計");
         assertThat(cap.getValue().getPeriodFrom()).isEqualTo(LocalDate.of(2027, 1, 1));
+    }
+
+    @Test
+    @DisplayName("#858 直接指定は手入力単価を保持し中間割は中間時間で算出し直接指定の欠落は400")
+    void settlementMethodsDirectAndMidpoint() {
+        SalesOrder order = draft(71L, StatusConstants.ORDER_DRAFT);
+        order.setLegalEntityId(500L);
+        when(salesOrderMapper.updateById(any(SalesOrder.class))).thenReturn(1);
+
+        com.ses.dto.order.SalesOrderSaveRequest direct = validRequest();
+        direct.setSettlementMethod("直接指定");
+        direct.getLines().get(0).setUnitPrice(new BigDecimal("800000"));
+        direct.getLines().get(0).setSettlementMin(new BigDecimal("140"));
+        direct.getLines().get(0).setSettlementMax(new BigDecimal("180"));
+        direct.getLines().get(0).setOverUnitPrice(new BigDecimal("6000"));
+        direct.getLines().get(0).setUnderUnitPrice(new BigDecimal("4000"));
+        service.updateFromRequest(71L, direct);
+        org.mockito.ArgumentCaptor<SalesOrderLine> cap =
+                org.mockito.ArgumentCaptor.forClass(SalesOrderLine.class);
+        org.mockito.Mockito.verify(lineMapper).insert(cap.capture());
+        assertThat(cap.getValue().getOverUnitPrice()).isEqualByComparingTo("6000");
+        assertThat(cap.getValue().getUnderUnitPrice()).isEqualByComparingTo("4000");
+
+        com.ses.dto.order.SalesOrderSaveRequest midpoint = validRequest();
+        midpoint.setSettlementMethod("中間割");
+        midpoint.getLines().get(0).setUnitPrice(new BigDecimal("800000"));
+        midpoint.getLines().get(0).setSettlementMin(new BigDecimal("140"));
+        midpoint.getLines().get(0).setSettlementMax(new BigDecimal("180"));
+        service.updateFromRequest(71L, midpoint);
+        org.mockito.ArgumentCaptor<SalesOrderLine> cap2 =
+                org.mockito.ArgumentCaptor.forClass(SalesOrderLine.class);
+        org.mockito.Mockito.verify(lineMapper, org.mockito.Mockito.times(2)).insert(cap2.capture());
+        assertThat(cap2.getAllValues().get(1).getOverUnitPrice()).isEqualByComparingTo("5000");
+        assertThat(cap2.getAllValues().get(1).getUnderUnitPrice()).isEqualByComparingTo("5000");
+
+        com.ses.dto.order.SalesOrderSaveRequest missing = validRequest();
+        missing.setSettlementMethod("直接指定");
+        missing.getLines().get(0).setOverUnitPrice(new BigDecimal("6000"));
+        assertThatThrownBy(() -> service.updateFromRequest(71L, missing))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("error.order.directUnitPriceRequired");
+    }
+
+    @Test
+    @DisplayName("#858 単価0円明細は算出単価0を送り返しても再保存できる")
+    void zeroUnitPriceLineResavesWithCalculatedZeroOverUnder() {
+        SalesOrder order = draft(72L, StatusConstants.ORDER_DRAFT);
+        order.setLegalEntityId(500L);
+        when(salesOrderMapper.updateById(any(SalesOrder.class))).thenReturn(1);
+
+        com.ses.dto.order.SalesOrderSaveRequest request = validRequest();
+        request.setSettlementMethod("上下割");
+        request.getLines().get(0).setUnitPrice(BigDecimal.ZERO);
+        request.getLines().get(0).setSettlementMin(new BigDecimal("140"));
+        request.getLines().get(0).setSettlementMax(new BigDecimal("180"));
+        request.getLines().get(0).setOverUnitPrice(BigDecimal.ZERO);
+        request.getLines().get(0).setUnderUnitPrice(BigDecimal.ZERO);
+
+        service.updateFromRequest(72L, request);
+
+        org.mockito.ArgumentCaptor<SalesOrderLine> cap =
+                org.mockito.ArgumentCaptor.forClass(SalesOrderLine.class);
+        org.mockito.Mockito.verify(lineMapper).insert(cap.capture());
+        assertThat(cap.getValue().getOverUnitPrice()).isEqualByComparingTo("0");
+        assertThat(cap.getValue().getUnderUnitPrice()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("注文請DLは汎用document経路でも計数し初回印なし2回目印あり・原本は数えない")
+    void downloadDocumentAcknowledgementCountsDelivery() throws Exception {
+        // PR #961 再review 中2: 社内「注文請DL」が正本直DLで無計数だった。
+        // 専用経路への配線に加え、汎用経路の直呼びも同じ計数＋印判定を通す。
+        SalesOrder order = draft(24L, StatusConstants.ORDER_ACK_SUBMITTED);
+        order.setTenantId("default");
+        order.setSourceDocumentId(98L);
+        order.setAcknowledgementDocumentId(99L);
+        byte[] original = minimalPdf();
+        when(documentService.download(eq(99L), eq(null)))
+                .thenAnswer(inv -> new java.io.ByteArrayInputStream(original));
+        when(documentService.download(eq(98L), eq(null)))
+                .thenAnswer(inv -> new java.io.ByteArrayInputStream(original));
+
+        com.ses.service.impl.FormIssueHistoryService history =
+                org.mockito.Mockito.mock(com.ses.service.impl.FormIssueHistoryService.class);
+        java.time.LocalDateTime first = java.time.LocalDateTime.of(2026, 12, 1, 10, 0);
+        when(history.recordIssue(eq("default"),
+                eq(com.ses.service.impl.FormIssueHistoryService.SALES_ORDER), eq(24L),
+                any(), any(), any()))
+                .thenReturn(new com.ses.service.impl.FormIssueHistoryService.IssueState(
+                                1, first, null, null, null, true),
+                        new com.ses.service.impl.FormIssueHistoryService.IssueState(
+                                2, first, null, null, null, true));
+        org.springframework.beans.factory.ObjectProvider<
+                com.ses.service.impl.FormIssueHistoryService> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(history);
+        ReflectionTestUtils.setField(service, "formIssueHistoryProvider", provider);
+        ReflectionTestUtils.setField(service, "pdfFontUtils",
+                new com.ses.common.util.PdfFontUtils(new com.ses.config.PdfProperties()));
+
+        // 原本DLは交付帳票ではないため数えない。
+        service.downloadDocument(24L, 98L).readAllBytes();
+        org.mockito.Mockito.verify(history, org.mockito.Mockito.never())
+                .recordIssue(any(), any(), any(), any(), any(), any());
+
+        byte[] firstPdf = service.downloadDocument(24L, 99L).readAllBytes();
+        assertThat(pdfText(firstPdf)).doesNotContain("再発行");
+        byte[] secondPdf = service.downloadDocument(24L, 99L).readAllBytes();
+        assertThat(pdfText(secondPdf)).contains("再発行（初回発行日: 2026年12月1日）");
+        org.mockito.Mockito.verify(history, org.mockito.Mockito.times(2)).recordIssue(
+                eq("default"),
+                eq(com.ses.service.impl.FormIssueHistoryService.SALES_ORDER), eq(24L),
+                any(), any(), any());
+    }
+
+    private byte[] minimalPdf() throws Exception {
+        com.lowagie.text.Document document = new com.lowagie.text.Document();
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        com.lowagie.text.pdf.PdfWriter.getInstance(document, out);
+        document.open();
+        document.add(new com.lowagie.text.Paragraph("Order Acknowledgement"));
+        document.close();
+        return out.toByteArray();
+    }
+
+    private String pdfText(byte[] pdf) throws Exception {
+        com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdf);
+        try {
+            return new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+        } finally {
+            reader.close();
+        }
     }
 
     private com.ses.dto.order.SalesOrderSaveRequest validRequest() {

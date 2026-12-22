@@ -86,6 +86,11 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
     /** 見積明細（#825/#826）。無い場合は親項目から1行で注文を作る。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.QuotationLineMapper quotationLineMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<FormIssueHistoryService>
+            formIssueHistoryProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.common.util.PdfFontUtils pdfFontUtils;
     /** portal通知（R4.1）。portal未導入環境ではnull（Optional dependency） */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.portal.PortalNotificationService>
             portalNotificationServiceProvider;
@@ -196,7 +201,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             throw BusinessException.of("error.order.customerRequired");
         }
         dataScopeService.assertAllowedCustomer(request.getCustomerId());
-        validateRequest(request, true);
+        validateRequest(request);
         assertQuotationUsable(request.getCustomerId(), request.getQuotationId(), null);
         SalesOrder order = new SalesOrder();
         order.setCustomerId(request.getCustomerId());
@@ -225,7 +230,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             }
             throw e;
         }
-        insertLines(order.getId(), request.getLines());
+        insertLines(order.getId(), request.getLines(), request.getSettlementMethod());
         return order;
     }
 
@@ -240,7 +245,11 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         if (request.getCustomerId() != null && !Objects.equals(order.getCustomerId(), request.getCustomerId())) {
             dataScopeService.assertAllowedCustomer(request.getCustomerId());
         }
-        validateRequest(request, false);
+        // 精算方式が未送信の更新は既存方式で明細（直接指定単価）を検証する（#858）。
+        if (!request.getPresentAlwaysFields().contains("settlementMethod")) {
+            request.setSettlementMethod(order.getSettlementMethod());
+        }
+        validateRequest(request);
         // quotationId 未送信（null）は既存の見積紐付けを保持する（updateById の not_null 戦略でも消えない）。
         // 保持する場合も、顧客だけ差し替えて別顧客の見積が残らないよう実効値の組み合わせで検証する（#633）。
         Long effectiveCustomerId = request.getCustomerId() != null ? request.getCustomerId() : order.getCustomerId();
@@ -282,7 +291,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         }
         // 下書き差替は物理削除→再作成（論理削除だと (order_id, line_no) UNIQUEと衝突する）
         lineMapper.deletePhysicalByOrderId(order.getId());
-        insertLines(order.getId(), request.getLines());
+        insertLines(order.getId(), request.getLines(), request.getSettlementMethod());
         return order;
     }
 
@@ -499,10 +508,14 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             line.setWorkDescription(quotation.getTitle());
             line.setPeriodFrom(quotation.getWorkPeriodFrom());
             line.setPeriodTo(quotation.getWorkPeriodTo());
+            com.ses.service.billing.SettlementMethod method =
+                    com.ses.service.billing.SettlementMethod.parseOrUpDown(quotation.getSettlementMethod());
             line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
-                    quotation.getUnitPrice(), quotation.getSettlementHoursMax()));
+                    quotation.getUnitPrice(), quotation.getSettlementHoursMin(),
+                    quotation.getSettlementHoursMax(), method, null));
             line.setUnderUnitPrice(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
-                    quotation.getUnitPrice(), quotation.getSettlementHoursMin()));
+                    quotation.getUnitPrice(), quotation.getSettlementHoursMin(),
+                    quotation.getSettlementHoursMax(), method, null));
             lineMapper.insert(line);
             return order;
         }
@@ -521,13 +534,17 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             line.setWorkDescription(qLine.getWorkDescription());
             line.setPeriodFrom(quotation.getWorkPeriodFrom());
             line.setPeriodTo(quotation.getWorkPeriodTo());
-            // 超過・控除単価は見積行の保存値を引き継ぐ（無ければ上下割で算出）。
+            // 超過・控除単価は見積行の保存値を引き継ぐ（無ければ精算方式で算出。#858）。
+            com.ses.service.billing.SettlementMethod method =
+                    com.ses.service.billing.SettlementMethod.parseOrUpDown(quotation.getSettlementMethod());
             line.setOverUnitPrice(qLine.getOverUnitPrice() != null ? qLine.getOverUnitPrice()
                     : com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
-                            qLine.getUnitPrice(), qLine.getSettlementMax()));
+                            qLine.getUnitPrice(), qLine.getSettlementMin(), qLine.getSettlementMax(),
+                            method, null));
             line.setUnderUnitPrice(qLine.getUnderUnitPrice() != null ? qLine.getUnderUnitPrice()
                     : com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
-                            qLine.getUnitPrice(), qLine.getSettlementMin()));
+                            qLine.getUnitPrice(), qLine.getSettlementMin(), qLine.getSettlementMax(),
+                            method, null));
             lineMapper.insert(line);
         }
         return order;
@@ -721,7 +738,10 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
                 .eq(SalesOrder::getQuotationId, quotationId).last("LIMIT 1"));
     }
 
-    private void insertLines(Long orderId, List<SalesOrderSaveRequest.Line> lines) {
+    private void insertLines(Long orderId, List<SalesOrderSaveRequest.Line> lines,
+                             String settlementMethod) {
+        com.ses.service.billing.SettlementMethod method =
+                com.ses.service.billing.SettlementMethod.parseOrUpDown(settlementMethod);
         int lineNo = 1;
         for (SalesOrderSaveRequest.Line req : lines) {
             SalesOrderLine line = new SalesOrderLine();
@@ -738,11 +758,18 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             line.setWorkDescription(trimToNull(req.getWorkDescription()));
             line.setPeriodFrom(req.getPeriodFrom());
             line.setPeriodTo(req.getPeriodTo());
-            // 超過・控除単価は手入力値を無視し上下割で自動算出する（見積と一致させる。#826）。
-            line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
-                    req.getUnitPrice(), req.getSettlementMax()));
-            line.setUnderUnitPrice(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
-                    req.getUnitPrice(), req.getSettlementMin()));
+            // 超過・控除単価（#858）: 直接指定は手入力値をそのまま保存し、他方式は方式で算出する。
+            if (method == com.ses.service.billing.SettlementMethod.DIRECT) {
+                line.setOverUnitPrice(req.getOverUnitPrice());
+                line.setUnderUnitPrice(req.getUnderUnitPrice());
+            } else {
+                line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
+                        req.getUnitPrice(), req.getSettlementMin(), req.getSettlementMax(),
+                        method, null));
+                line.setUnderUnitPrice(com.ses.service.billing.SettlementCalculator.underUnitPriceYen(
+                        req.getUnitPrice(), req.getSettlementMin(), req.getSettlementMax(),
+                        method, null));
+            }
             lineMapper.insert(line);
         }
     }
@@ -766,7 +793,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         return ids == null ? List.of() : new ArrayList<>(ids);
     }
 
-    private void validateRequest(SalesOrderSaveRequest request, boolean create) {
+    private void validateRequest(SalesOrderSaveRequest request) {
         if (request.getLegalEntityId() == null) {
             throw BusinessException.of(400, "error.order.legalEntityRequired");
         }
@@ -811,17 +838,25 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
                         || request.getSettlementUnitMinutes() > 1440)) {
             throw BusinessException.of("error.order.settlementUnitMinutesInvalid");
         }
-        // 精算方式は上下割のみ（#826 判断確定）。未設定は上下割で保存する。
-        // 更新で未送信の場合は既存値を保持するため正規化しない（setter が出現記録を付けるため）。
-        if (!create && !request.getPresentAlwaysFields().contains("settlementMethod")) {
-            return;
-        }
-        if (request.getSettlementMethod() == null || request.getSettlementMethod().isBlank()) {
-            request.setSettlementMethod("上下割");
-        } else if (!"上下割".equals(request.getSettlementMethod().trim())) {
+        // 精算方式（#858 項目2）: 上下割・中間割・直接指定。未設定は上下割、未知値は400。
+        // 更新で未送信の場合は呼出元が既存方式を補完済みのため、ここでは常に正規化する。
+        com.ses.service.billing.SettlementMethod method =
+                com.ses.service.billing.SettlementMethod.parse(request.getSettlementMethod());
+        if (method == null) {
             throw BusinessException.of("error.order.settlementMethodInvalid");
-        } else {
-            request.setSettlementMethod("上下割");
+        }
+        request.setSettlementMethod(method.value());
+        for (SalesOrderSaveRequest.Line line : request.getLines()) {
+            if (method == com.ses.service.billing.SettlementMethod.DIRECT) {
+                if (!com.ses.service.billing.SettlementCalculator
+                            .isValidDirectUnitPrice(line.getOverUnitPrice())
+                        || !com.ses.service.billing.SettlementCalculator
+                            .isValidDirectUnitPrice(line.getUnderUnitPrice())) {
+                    throw BusinessException.of("error.order.directUnitPriceRequired");
+                }
+            }
+            // 直接指定以外は送られた超過・控除単価を検証せず無視する（insertLines が方式で算出し直す。
+            // 単価0円明細の算出結果0を再保存で送り返しても拒否しない）。
         }
     }
 
@@ -910,7 +945,13 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             if (order.getAcknowledgementDocumentId() == null) {
                 throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
             }
-            try (java.io.InputStream archived = downloadAcknowledgementPdf(orderId)) {
+            // 発行済みへの再送（古い表示の別タブ・再クリック）は冪等に正本を
+            // 返すだけで、交付として数えない。画面は生成応答のPDFを保存しない
+            // ため、計数すると誰も受け取っていない1回目が消費され、最初の
+            // 「注文請DL」に再発行印が付く（PR #961 4回目review 低任意）。
+            // 交付の計数は downloadAcknowledgementPdf 経路だけが行う。
+            try (java.io.InputStream archived =
+                         documentService.download(order.getAcknowledgementDocumentId(), null)) {
                 return archived.readAllBytes();
             } catch (java.io.IOException e) {
                 throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
@@ -933,13 +974,59 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
 
     @Override
     public java.io.InputStream downloadAcknowledgementPdf(Long orderId) {
+        return downloadAcknowledgementPdf(orderId, java.util.Locale.JAPANESE);
+    }
+
+    /**
+     * 台帳正本の写しを返す。生成では数えないため最初の交付が1回目
+     * （印なし）、2回目以降は写しに「再発行（初回発行日）」を重ねる
+     * （正本は変えない。#858項目4、PR #961 再review 中2）。
+     */
+    @Override
+    public java.io.InputStream downloadAcknowledgementPdf(Long orderId, java.util.Locale locale) {
         SalesOrder order = require(orderId);
         assertAllowedOrder(orderId);
         if (order.getAcknowledgementDocumentId() == null) {
             // 未発行はサーバー障害ではなく現在の状態ではダウンロードできない業務エラー（#758）。
             throw BusinessException.of(409, "error.order.acknowledgementNotIssued");
         }
-        return documentService.download(order.getAcknowledgementDocumentId(), null);
+        byte[] pdf;
+        try (java.io.InputStream archived =
+                     documentService.download(order.getAcknowledgementDocumentId(), null)) {
+            pdf = archived.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
+        }
+        FormIssueHistoryService history = formIssueHistoryProvider == null ? null
+                : formIssueHistoryProvider.getIfAvailable();
+        if (history == null || pdfFontUtils == null) {
+            return new java.io.ByteArrayInputStream(pdf);
+        }
+        // 履歴が無い旧請書はこの出力が初回記録になるため、snapshotには現在値を渡す
+        Customer customer = order.getCustomerId() == null ? null
+                : customerMapper.selectById(order.getCustomerId());
+        String staffName = null;
+        if (issuerProfileService != null && order.getIssuerSnapshotJson() != null) {
+            com.ses.dto.form.IssuerSnapshot issuer =
+                    issuerProfileService.fromJson(order.getIssuerSnapshotJson());
+            staffName = issuer == null ? null : issuer.staffName();
+        }
+        FormIssueHistoryService.IssueState state = history.recordIssue(order.getTenantId(),
+                FormIssueHistoryService.SALES_ORDER, orderId, staffName,
+                customer == null ? null : customer.getBasicContractName(),
+                customer == null ? null : customer.getBasicContractDate());
+        if (!state.reissue()) {
+            return new java.io.ByteArrayInputStream(pdf);
+        }
+        try {
+            return new java.io.ByteArrayInputStream(com.ses.common.form.FormLayout.stampReissue(
+                    pdf, state.reissueDate(),
+                    locale == null ? java.util.Locale.JAPANESE : locale,
+                    pdfFontUtils.resolveCjkFont(locale)));
+        } catch (Exception e) {
+            history.compensate(order.getTenantId(), FormIssueHistoryService.SALES_ORDER, orderId);
+            throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
+        }
     }
 
     @Override
@@ -952,9 +1039,23 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         }
     }
 
-    /** 注文の原本/注文請文書をscopeチェック付きで開く。 */
+    /**
+     * 注文の原本/注文請文書をscopeチェック付きで開く。
+     *
+     * <p>注文請書は台帳正本をそのまま返さず、計数＋再発行印判定の
+     * {@link #downloadAcknowledgementPdf(Long, java.util.Locale)} を通す
+     * （PR #961 再review 中2）。画面の「注文請DL」を専用経路へ配線する
+     * だけではこの汎用経路の直呼びが無計数のまま残るため、サーバ側でも
+     * 統一する。原本（受領注文書）は交付帳票ではないため数えない。
+     * 権限（file.download）・注文scopeは両経路とも同じ。</p>
+     */
     public java.io.InputStream downloadDocument(Long orderId, Long documentId) {
         assertDocumentLinkedToOrder(orderId, documentId);
+        SalesOrder order = require(orderId);
+        if (Objects.equals(order.getAcknowledgementDocumentId(), documentId)) {
+            return downloadAcknowledgementPdf(orderId,
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale());
+        }
         return documentService.download(documentId, null);
     }
 

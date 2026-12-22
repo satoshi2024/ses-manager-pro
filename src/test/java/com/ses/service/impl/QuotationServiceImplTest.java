@@ -44,6 +44,8 @@ public class QuotationServiceImplTest {
     private com.ses.mapper.CustomerContactMapper customerContactMapper;
     @Mock
     private com.ses.mapper.SysUserMapper sysUserMapper;
+    @Mock
+    private com.ses.mapper.ContractMapper contractMapper;
 
     @InjectMocks
     private QuotationServiceImpl quotationService;
@@ -733,5 +735,117 @@ public class QuotationServiceImplTest {
         var snapshot = adapter.snapshot(1L, java.util.Map.of("operation", "status", "status", "提出済"));
 
         assertEquals(new BigDecimal("1700000"), snapshot.amountSnapshot());
+    }
+
+    // ===== #858 項目2・13: 精算方式と契約化済み明細 =====
+
+    @Test
+    void save_中間割は超過控除とも中間時間で割った単価を保存する() {
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        when(quotationMapper.selectMaxQuotationNoIncludingDeleted(anyString())).thenReturn(null);
+        when(quotationMapper.insert(any(Quotation.class))).thenAnswer(inv -> {
+            ((Quotation) inv.getArgument(0)).setId(20L);
+            return 1;
+        });
+        Quotation q = valid();
+        q.setSettlementMethod("中間割");
+        q.setLines(new java.util.ArrayList<>(java.util.List.of(
+                line(null, "800000", "140", "180"))));
+
+        quotationService.saveWithBusinessRules(q);
+
+        assertEquals("中間割", q.getSettlementMethod());
+        assertEquals(new BigDecimal("5000"), q.getLines().get(0).getOverUnitPrice());
+        assertEquals(new BigDecimal("5000"), q.getLines().get(0).getUnderUnitPrice());
+    }
+
+    @Test
+    void save_単価0円明細は算出単価0を送り返しても再保存できる() {
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        when(quotationMapper.selectMaxQuotationNoIncludingDeleted(anyString())).thenReturn(null);
+        when(quotationMapper.insert(any(Quotation.class))).thenAnswer(inv -> {
+            ((Quotation) inv.getArgument(0)).setId(22L);
+            return 1;
+        });
+        Quotation q = valid();
+        q.setSettlementMethod("上下割");
+        com.ses.entity.QuotationLine zero = line(null, "0", "140", "180");
+        // 保存済みの算出結果（0）をそのまま送り返す再保存。直接指定以外は無視して算出し直す。
+        zero.setOverUnitPrice(BigDecimal.ZERO);
+        zero.setUnderUnitPrice(BigDecimal.ZERO);
+        q.setLines(new java.util.ArrayList<>(java.util.List.of(zero)));
+
+        quotationService.saveWithBusinessRules(q);
+
+        assertEquals(0, q.getLines().get(0).getOverUnitPrice().signum());
+        assertEquals(0, q.getLines().get(0).getUnderUnitPrice().signum());
+    }
+
+    @Test
+    void save_直接指定は手入力単価をそのまま保存し欠落と非正値は400() {
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        when(quotationMapper.selectMaxQuotationNoIncludingDeleted(anyString())).thenReturn(null);
+        when(quotationMapper.insert(any(Quotation.class))).thenAnswer(inv -> {
+            ((Quotation) inv.getArgument(0)).setId(21L);
+            return 1;
+        });
+        Quotation q = valid();
+        q.setSettlementMethod("直接指定");
+        com.ses.entity.QuotationLine direct = line(null, "800000", "140", "180");
+        direct.setOverUnitPrice(new BigDecimal("6000"));
+        direct.setUnderUnitPrice(new BigDecimal("4000"));
+        q.setLines(new java.util.ArrayList<>(java.util.List.of(direct)));
+
+        quotationService.saveWithBusinessRules(q);
+
+        assertEquals(new BigDecimal("6000"), q.getLines().get(0).getOverUnitPrice());
+        assertEquals(new BigDecimal("4000"), q.getLines().get(0).getUnderUnitPrice());
+
+        // 片方欠落は400
+        Quotation missing = valid();
+        missing.setSettlementMethod("直接指定");
+        com.ses.entity.QuotationLine missingLine = line(null, "800000", "140", "180");
+        missingLine.setOverUnitPrice(new BigDecimal("6000"));
+        missing.setLines(new java.util.ArrayList<>(java.util.List.of(missingLine)));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(missing));
+        assertEquals(400, ex.getCode());
+        assertTrue(ex.getMessage().contains("error.quotation.directUnitPriceRequired"));
+
+        // 0・負値は400
+        Quotation zero = valid();
+        zero.setSettlementMethod("直接指定");
+        com.ses.entity.QuotationLine zeroLine = line(null, "800000", "140", "180");
+        zeroLine.setOverUnitPrice(BigDecimal.ZERO);
+        zeroLine.setUnderUnitPrice(new BigDecimal("4000"));
+        zero.setLines(new java.util.ArrayList<>(java.util.List.of(zeroLine)));
+        assertTrue(assertThrows(BusinessException.class,
+                () -> quotationService.saveWithBusinessRules(zero))
+                .getMessage().contains("error.quotation.directUnitPriceRequired"));
+    }
+
+    @Test
+    void updateと削除_契約化済み明細がある見積は理由付き409で拒否する() {
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("提出済");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(contractMapper.countByQuotationOrQuotationLine(1L)).thenReturn(1);
+
+        Quotation edit = valid();
+        edit.setId(1L);
+        edit.setLines(new java.util.ArrayList<>(java.util.List.of(
+                line(null, "800000", "140", "180"))));
+        BusinessException updateEx = assertThrows(BusinessException.class,
+                () -> quotationService.updateWithBusinessRules(edit));
+        assertEquals(409, updateEx.getCode());
+        assertTrue(updateEx.getMessage().contains("error.quotation.contractedLineImmutable"));
+        // 明細差し替え（物理削除）は実行されない
+        verify(quotationLineMapper, never()).deletePhysicalByQuotationId(anyLong());
+
+        BusinessException deleteEx = assertThrows(BusinessException.class,
+                () -> quotationService.removeById(1L));
+        assertEquals(409, deleteEx.getCode());
+        assertTrue(deleteEx.getMessage().contains("error.quotation.contractedLineImmutable"));
     }
 }

@@ -11,11 +11,20 @@ import com.ses.service.IssuerProfileService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.util.StringUtils;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -65,6 +74,59 @@ public class IssuerProfileApiController {
         IssuerProfile saved = issuerProfileService.save(dto.toProfile(), dto.toBankAccounts());
         return ApiResult.success(IssuerProfileDto.from(saved,
                 issuerProfileService.listBankAccounts(saved.getLegalEntityId())));
+    }
+
+    /**
+     * ロゴ・角印のアップロード・差し替え（#858項目3、管理者のみ・監査対象）。
+     * kind は logo / seal。形式・容量の検証はサービス側。
+     */
+    @PostMapping("/{legalEntityId}/images/{kind}")
+    public ApiResult<IssuerProfileDto> uploadImage(@PathVariable Long legalEntityId,
+                                                   @PathVariable String kind,
+                                                   @RequestParam("file") MultipartFile file)
+            throws java.io.IOException {
+        IssuerProfile saved = issuerProfileService.uploadImage(legalEntityId, imageKind(kind),
+                file == null ? null : file.getOriginalFilename(),
+                file == null ? null : file.getContentType(),
+                file == null ? null : file.getBytes());
+        return ApiResult.success(IssuerProfileDto.from(saved,
+                issuerProfileService.listBankAccounts(saved.getLegalEntityId())));
+    }
+
+    /** ロゴ・角印を外す（台帳の実体は残す）。 */
+    @DeleteMapping("/{legalEntityId}/images/{kind}")
+    public ApiResult<IssuerProfileDto> deleteImage(@PathVariable Long legalEntityId,
+                                                   @PathVariable String kind) {
+        IssuerProfile saved = issuerProfileService.deleteImage(legalEntityId, imageKind(kind));
+        return ApiResult.success(IssuerProfileDto.from(saved,
+                issuerProfileService.listBankAccounts(saved.getLegalEntityId())));
+    }
+
+    /** ロゴ・角印のプレビュー（管理画面用。未登録は404）。 */
+    @GetMapping("/{legalEntityId}/images/{kind}")
+    public ResponseEntity<byte[]> image(@PathVariable Long legalEntityId,
+                                        @PathVariable String kind) {
+        IssuerProfileService.ImageContent content =
+                issuerProfileService.imageContent(legalEntityId, imageKind(kind));
+        if (content == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(content.contentType()))
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .body(content.bytes());
+    }
+
+    private IssuerProfileService.ImageKind imageKind(String kind) {
+        if ("logo".equals(kind)) {
+            return IssuerProfileService.ImageKind.LOGO;
+        }
+        if ("seal".equals(kind)) {
+            return IssuerProfileService.ImageKind.SEAL;
+        }
+        throw com.ses.common.exception.BusinessException.of(400,
+                "error.issuerProfile.imageKindInvalid");
     }
 
     private String rootOrganizationName(Long legalEntityId) {

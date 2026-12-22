@@ -21,6 +21,7 @@ import com.ses.entity.Engineer;
 import com.ses.entity.EngineerBpAffiliation;
 import com.ses.mapper.BpCompanyMapper;
 import com.ses.mapper.BpOrderMapper;
+import com.ses.mapper.BpOrderNumberSequenceMapper;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.service.BpComplianceService;
@@ -35,6 +36,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -52,6 +55,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
@@ -63,6 +67,11 @@ import java.util.stream.Collectors;
  * （作業月末）で、60日判定もその日を起算にする。台帳登録に失敗したら発行自体を
  * 500で失敗させる（握り潰さない）。顧客名・売単価・粗利は snapshot/PDF/DTO の
  * どこにも入れない（契約の remarks も内部メモの可能性があるため写さない）。</p>
+ *
+ * <p>注文番号は発行法人×注文日の年の連番（#858 項目6。補充版は同番号）。
+ * 台帳登録は業務transactionの外で独立にcommitされるため、登録後の確定失敗や
+ * 後続処理の失敗では、業務transactionのrollback完了後に台帳文書を補償取消し、
+ * 孤児文書を残さない（#858 項目12）。</p>
  */
 @Slf4j
 @Service
@@ -93,6 +102,7 @@ public class BpOrderServiceImpl implements BpOrderService {
             "paymentDay", "terms", "paymentDueDate");
 
     private final BpOrderMapper bpOrderMapper;
+    private final BpOrderNumberSequenceMapper bpOrderNumberSequenceMapper;
     private final ContractMapper contractMapper;
     private final BpCompanyMapper bpCompanyMapper;
     private final EngineerMapper engineerMapper;
@@ -103,6 +113,12 @@ public class BpOrderServiceImpl implements BpOrderService {
     private final DocumentService documentService;
     private final BpOrderPdfServiceImpl bpOrderPdfService;
     private final ObjectMapper objectMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<FormIssueHistoryService>
+            formIssueHistoryProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.common.util.PdfFontUtils pdfFontUtils;
 
     // ---------------------------------------------------------------- 発行
 
@@ -144,10 +160,15 @@ public class BpOrderServiceImpl implements BpOrderService {
         IssuerSnapshot issuer = issuerProfileService.resolve(contract.getLegalEntityId(), "BP_ORDER");
 
         int versionNo = existing.isEmpty() ? 1 : existing.get(0).getVersionNo() + 1;
-        String orderNo = existing.isEmpty() ? null : existing.get(0).getOrderNo();
+        // 注文番号（#858 項目6）: 初版は発行法人×注文日の年の連番で採番し、
+        // 補充版は初版の番号を引き継ぐ（追補で番号を変えない）。
+        String tenantId = tenantIdOf(contract);
+        String orderNo = existing.isEmpty()
+                ? allocateOrderNo(tenantId, contract.getLegalEntityId(), orderDate.getYear())
+                : existing.get(0).getOrderNo();
 
         BpOrder order = new BpOrder();
-        order.setTenantId(tenantIdOf(contract));
+        order.setTenantId(tenantId);
         order.setLegalEntityId(contract.getLegalEntityId());
         order.setContractId(contractId);
         order.setBpCompanyId(bpCompanyId);
@@ -155,7 +176,7 @@ public class BpOrderServiceImpl implements BpOrderService {
         order.setVersionNo(versionNo);
         order.setOrderDate(orderDate);
         order.setStatus(STATUS_ISSUED);
-        // snapshot は採番（id確定）後に組み立てるため、同一transaction内で後から埋める。
+        // snapshot は台帳登録前に組み立てるが、行自体は同一transaction内で後から埋める。
         order.setContentSnapshotJson("{}");
         order.setUndecidedItemsJson(undecidedItems.isEmpty() ? null : toJson(undecidedItems));
         order.setDeliveryMethod(deliveryMethod);
@@ -165,28 +186,84 @@ public class BpOrderServiceImpl implements BpOrderService {
         } catch (DuplicateKeyException e) {
             throw BusinessException.of(409, "error.bpOrder.versionConflict");
         }
-        if (orderNo == null) {
-            orderNo = "PO-" + orderDate.getYear() + "-" + String.format("%04d", order.getId());
-            order.setOrderNo(orderNo);
-        }
 
         BpOrderSnapshot snapshot = buildSnapshot(orderNo, versionNo, orderDate, contract, bpCompany,
                 terms, req, undecidedItems, issuer);
+        String snapshotJson = toJson(snapshot);
         byte[] pdf = bpOrderPdfService.generate(snapshot);
         Long documentId = registerOrderDocument(order, bpCompany, contract, pdf);
-        order.setContentSnapshotJson(toJson(snapshot));
-        order.setDocumentId(documentId);
-        bpOrderMapper.updateById(order);
+        try {
+            order.setContentSnapshotJson(snapshotJson);
+            order.setDocumentId(documentId);
+            bpOrderMapper.updateById(order);
+            // 発行操作はDTOだけを返しPDFを渡さないため、ここでは担当者名の
+            // snapshotだけを固定して数えない。最初の交付（ダウンロード）を
+            // 1回目とし、初回から再発行印が付かないようにする（PR #961 高2）。
+            FormIssueHistoryService history = formIssueHistoryProvider == null ? null
+                    : formIssueHistoryProvider.getIfAvailable();
+            if (history != null) {
+                history.captureSnapshot(order.getTenantId(), FormIssueHistoryService.BP_ORDER,
+                        order.getId(),
+                        snapshot.issuer() == null ? null : snapshot.issuer().staffName(),
+                        null, null);
+            }
 
-        // 旧版を置き換える（最新版だけが ISSUED）。
-        if (!existing.isEmpty()) {
-            bpOrderMapper.update(null, new UpdateWrapper<BpOrder>()
-                    .eq("contract_id", contractId)
-                    .lt("version_no", versionNo)
-                    .eq("status", STATUS_ISSUED)
-                    .set("status", STATUS_SUPERSEDED));
+            // 旧版を置き換える（最新版だけが ISSUED）。
+            if (!existing.isEmpty()) {
+                bpOrderMapper.update(null, new UpdateWrapper<BpOrder>()
+                        .eq("contract_id", contractId)
+                        .lt("version_no", versionNo)
+                        .eq("status", STATUS_ISSUED)
+                        .set("status", STATUS_SUPERSEDED));
+            }
+        } catch (RuntimeException e) {
+            // 台帳登録は独立commit済み。後続が失敗して発行がrollbackするなら
+            // 台帳文書も補償取消し、孤児文書を残さない（#858 項目12）。
+            compensateCancelDocument(documentId);
+            throw e;
         }
         return toDto(order, snapshot, warnings);
+    }
+
+    /**
+     * 注文番号を発行法人×年の連番で採番する（#858 項目6）。
+     *
+     * <p>連番行の増分は発行transactionの中で行うため、同じ法人×年の並行発行は
+     * 行ロックで直列化され、発行失敗でrollbackすれば連番も戻る（欠番なし）。
+     * 採番前に既存注文書番号の最大末尾へ連番行を追随させるので、旧全体id採番の
+     * 行が残る法人×年でも既存番号から継続し、衝突しない（既存番号は変更しない）。
+     * 既存が無い法人×年は {@code PO-{年}-0001} から始まる。法人未設定
+     * （legal_entity_id NULL）は0として1つの連番にまとめる。</p>
+     */
+    private String allocateOrderNo(String tenantId, Long legalEntityId, int orderYear) {
+        long legalEntityKey = legalEntityId == null ? 0L : legalEntityId;
+        String prefix = "PO-" + orderYear + "-";
+        long existingMaximum = 0L;
+        List<String> existingOrderNos = bpOrderNumberSequenceMapper
+                .selectExistingOrderNos(tenantId, legalEntityKey, prefix);
+        if (existingOrderNos != null) {
+            for (String existingOrderNo : existingOrderNos) {
+                if (existingOrderNo == null || !existingOrderNo.startsWith(prefix)) {
+                    continue;
+                }
+                String suffix = existingOrderNo.substring(prefix.length());
+                // 採番が振る形（数字だけ）の末尾だけを数える。手入力等の形違いは
+                // 採番の番号と一致しないため、数えなくても衝突しない。
+                if (suffix.matches("[0-9]{1,15}")) {
+                    existingMaximum = Math.max(existingMaximum, Long.parseLong(suffix));
+                }
+            }
+        }
+        bpOrderNumberSequenceMapper.ensureRow(tenantId, legalEntityKey, orderYear, existingMaximum);
+        if (bpOrderNumberSequenceMapper.increment(tenantId, legalEntityKey, orderYear) != 1) {
+            throw BusinessException.of(500, "error.bpOrder.numberingFailed");
+        }
+        Long lastNumber = bpOrderNumberSequenceMapper
+                .selectLastNumber(tenantId, legalEntityKey, orderYear);
+        if (lastNumber == null || lastNumber <= existingMaximum) {
+            throw BusinessException.of(500, "error.bpOrder.numberingFailed");
+        }
+        return prefix + String.format(Locale.ROOT, "%04d", lastNumber);
     }
 
     /** 宛先BP: 要員の有効所属（判定日は契約開始日と今日の遅い方）。無ければ400。 */
@@ -328,6 +405,11 @@ public class BpOrderServiceImpl implements BpOrderService {
         BigDecimal cost = contract.getCostPrice();
         BigDecimal monthlyAmount = cost != null && cost.compareTo(BigDecimal.ZERO) > 0 ? cost : null;
 
+        // #858: BP向け単価は原価側の精算方式（直接指定の原価単価が無ければ上下割）で算出する。
+        com.ses.service.billing.SettlementMethod costMethod =
+                com.ses.service.billing.SettlementCalculator.costMethod(
+                        com.ses.service.billing.SettlementMethod.parseOrUpDown(contract.getSettlementMethod()),
+                        contract.getCostOverUnitPrice(), contract.getCostUnderUnitPrice());
         PaymentTermsText payment = paymentTermsText(contract, terms, orderDate);
         return new BpOrderSnapshot(
                 orderNo,
@@ -345,8 +427,12 @@ public class BpOrderServiceImpl implements BpOrderService {
                 monthlyAmount,
                 contract.getSettlementHoursMin(),
                 contract.getSettlementHoursMax(),
-                unitPrice(monthlyAmount, contract.getSettlementHoursMax()),
-                unitPrice(monthlyAmount, contract.getSettlementHoursMin()),
+                com.ses.service.billing.SettlementCalculator.overUnitPriceYen(monthlyAmount,
+                        contract.getSettlementHoursMin(), contract.getSettlementHoursMax(),
+                        costMethod, contract.getCostOverUnitPrice()),
+                com.ses.service.billing.SettlementCalculator.underUnitPriceYen(monthlyAmount,
+                        contract.getSettlementHoursMin(), contract.getSettlementHoursMax(),
+                        costMethod, contract.getCostUnderUnitPrice()),
                 trimToNull(contract.getFractionRule()),
                 contract.getInspectionDueDate(),
                 contract.getInspectionDueDate() == null ? null
@@ -356,18 +442,10 @@ public class BpOrderServiceImpl implements BpOrderService {
                 paymentMethodText(contract, terms),
                 feeBearerText(terms),
                 trimToNull(contract.getContractType()),
-                null,
+                basicContractText(bpCompany),
                 trimToNull(req.getRemarks()),
                 undecidedItems.isEmpty() ? null : undecidedItems,
                 issuer);
-    }
-
-    /** 上下割単価（超過=委託料÷上限、控除=委託料÷下限。円未満切捨て）。 */
-    private BigDecimal unitPrice(BigDecimal monthlyAmount, BigDecimal hours) {
-        if (monthlyAmount == null || hours == null || hours.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
-        }
-        return monthlyAmount.divide(hours, 0, RoundingMode.DOWN);
     }
 
     private record PaymentTermsText(String text, LocalDate firstDueDate) {
@@ -429,6 +507,28 @@ public class BpOrderServiceImpl implements BpOrderService {
         return null;
     }
 
+    /**
+     * 基本契約行（#858 項目7）。BP会社の基本契約名・締結日から
+     * 「○年○月○日付 ○○に基づく」を組み立て、発行時点snapshotへ固定する
+     * （マスタを後から変えても発行済み注文書の印字は変わらない。補充版は
+     * その発行時点のマスタで組み立て直す）。名称だけなら「○○に基づく」、
+     * 締結日だけなら名称を「業務委託基本契約」とする。どちらも無ければNULLで
+     * 行を出さない。
+     */
+    private String basicContractText(BpCompany bpCompany) {
+        String name = trimToNull(bpCompany.getBasicContractName());
+        LocalDate date = bpCompany.getBasicContractDate();
+        if (name == null && date == null) {
+            return null;
+        }
+        if (name == null) {
+            name = "業務委託基本契約";
+        }
+        return date == null
+                ? name + "に基づく"
+                : FormFormats.date(date, Locale.JAPANESE) + "付 " + name + "に基づく";
+    }
+
     /** 注文書PDFを台帳登録して確定する。失敗は発行失敗（500）として投げる。 */
     private Long registerOrderDocument(BpOrder order, BpCompany bpCompany, Contract contract, byte[] pdf) {
         DocumentRegisterRequest req = DocumentRegisterRequest.builder()
@@ -451,16 +551,67 @@ public class BpOrderServiceImpl implements BpOrderService {
                 .targetType("BP_ORDER")
                 .targetId(order.getId())
                 .build();
-        try (InputStream is = new ByteArrayInputStream(pdf)) {
-            Document doc = documentService.registerGenerated(req, is);
-            documentService.confirm(doc.getId());
-            return doc.getId();
+        return registerAndConfirm(req, pdf, true, order.getId());
+    }
+
+    /**
+     * 台帳登録して確定する。登録は業務transactionの外で独立にcommitされるため、
+     * 登録後に確定が失敗したら登録済み文書を補償取消し、孤児文書を残さない
+     * （#858 項目12）。台帳側の業務拒否（重複・scan拒否等）は500に化けさせず
+     * そのまま返す。
+     */
+    private Long registerAndConfirm(DocumentRegisterRequest req, byte[] content,
+                                    boolean generated, Long orderId) {
+        Long documentId = null;
+        try (InputStream is = new ByteArrayInputStream(content)) {
+            Document doc = generated
+                    ? documentService.registerGenerated(req, is)
+                    : documentService.registerReceived(req, is);
+            documentId = doc.getId();
+            documentService.confirm(documentId);
+            return documentId;
         } catch (BusinessException e) {
-            // 台帳側の業務拒否（重複・scan拒否等）は500に化けさせずそのまま返す。
+            compensateCancelDocument(documentId);
             throw e;
         } catch (IOException | RuntimeException e) {
-            log.error("[BP注文書] 台帳登録に失敗しました: orderId={} error={}", order.getId(), e.getMessage());
+            compensateCancelDocument(documentId);
+            log.error("[BP注文書] 台帳登録に失敗しました: orderId={} error={}", orderId, e.getMessage());
             throw BusinessException.of(500, "error.bpOrder.ledgerRegistrationFailed");
+        }
+    }
+
+    /**
+     * 独立commit済みの台帳文書を補償取消する（#858 項目12）。
+     *
+     * <p>確定（confirm）は業務transactionの中で文書行lockを取るため、rollback前に
+     * 別transactionで取消すとlock競合で止まる。業務transactionがある場合は
+     * rollback完了後（afterCompletion）に取消し、無い場合（単体呼出し等）は
+     * その場で取消す。取消自体の失敗は元の失敗を上書きせず、ログに残す
+     * （その場合は台帳にCANCELLEDでない文書が残るため、要確認として記録する）。</p>
+     */
+    private void compensateCancelDocument(Long documentId) {
+        if (documentId == null) {
+            return;
+        }
+        Runnable cancel = () -> {
+            try {
+                documentService.cancelRegistration(documentId);
+            } catch (RuntimeException e) {
+                log.error("[BP注文書] 孤児文書の補償取消に失敗しました（台帳に残存・要確認）: "
+                        + "documentId={} error={}", documentId, e.getMessage());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
+                        cancel.run();
+                    }
+                }
+            });
+        } else {
+            cancel.run();
         }
     }
 
@@ -523,7 +674,30 @@ public class BpOrderServiceImpl implements BpOrderService {
                     .set("delivered_at", now));
             order.setDeliveredAt(now);
         }
-        return pdf;
+        // 再ダウンロードは再発行として数え、写しに再発行印を重ねる（正本は不変。#858項目4）
+        FormIssueHistoryService history = formIssueHistoryProvider == null ? null
+                : formIssueHistoryProvider.getIfAvailable();
+        if (history == null || pdfFontUtils == null) {
+            return pdf;
+        }
+        BpOrderSnapshot snapshot = parseSnapshot(order);
+        FormIssueHistoryService.IssueState state = history.recordIssue(order.getTenantId(),
+                FormIssueHistoryService.BP_ORDER, order.getId(),
+                snapshot == null || snapshot.issuer() == null
+                        ? null : snapshot.issuer().staffName(),
+                null, null);
+        if (!state.reissue()) {
+            return pdf;
+        }
+        try {
+            return com.ses.common.form.FormLayout.stampReissue(pdf, state.reissueDate(),
+                    Locale.JAPANESE, pdfFontUtils.resolveCjkFont());
+        } catch (Exception e) {
+            history.compensate(order.getTenantId(), FormIssueHistoryService.BP_ORDER, order.getId());
+            log.error("[BP注文書] 再発行印の重ね描きに失敗しました: orderId={} error={}",
+                    order.getId(), e.getMessage());
+            throw BusinessException.of(500, "error.bpOrder.pdfNotFound");
+        }
     }
 
     // ---------------------------------------------------------------- 受領
@@ -560,6 +734,21 @@ public class BpOrderServiceImpl implements BpOrderService {
         byte[] bytes = readAckFile(file);
         BpCompany bpCompany = bpCompanyMapper.selectById(bpCompanyId);
         BpOrderSnapshot snapshot = parseSnapshot(order);
+        // 受領を先に条件付きupdateで確保する（#858 項目12）。台帳登録は独立commit
+        // されるため、登録してから受領競合で409にすると孤児文書が残る。確保に
+        // 失敗した並行受領は台帳へ何も登録せず409になる。登録・確定が失敗すれば
+        // この確保もrollbackし、登録済み文書は補償取消する。
+        LocalDateTime now = LocalDateTime.now();
+        int claimedRows = bpOrderMapper.update(null, new UpdateWrapper<BpOrder>()
+                .eq("id", order.getId())
+                .isNull("acknowledged_at")
+                .set("acknowledged_at", now)
+                .set("acknowledged_by", portalUserId)
+                .set("ack_method", "UPLOAD")
+                .set(order.getDeliveredAt() == null, "delivered_at", now));
+        if (claimedRows == 0) {
+            throw BusinessException.of(409, "error.bpOrder.alreadyAcknowledged");
+        }
         DocumentRegisterRequest req = DocumentRegisterRequest.builder()
                 .tenantId(order.getTenantId())
                 .legalEntityId(order.getLegalEntityId())
@@ -574,7 +763,10 @@ public class BpOrderServiceImpl implements BpOrderService {
                 .direction("INCOMING")
                 .sourceType("RECEIVED")
                 .businessKey("BP_ORDER_ACK:" + order.getId())
-                .versionDiscriminator(String.valueOf(order.getVersionNo()))
+                // 受領確保済みの1件だけが登録するため冪等キーは試行ごとに分ける。
+                // 失敗して補償取消した文書と同じキーで再登録すると、取消済み文書が
+                // 返って確定できず再受領が永久に失敗するため。
+                .versionDiscriminator(order.getVersionNo() + ":" + UUID.randomUUID())
                 .originalName(file.getOriginalFilename())
                 .contentType(file.getContentType())
                 // t_document_version.created_by はNOT NULL。ポータル主体には内部user IDが無いため
@@ -583,32 +775,18 @@ public class BpOrderServiceImpl implements BpOrderService {
                 .targetType("BP_ORDER")
                 .targetId(order.getId())
                 .build();
-        Long ackDocumentId;
-        try (InputStream is = new ByteArrayInputStream(bytes)) {
-            Document doc = documentService.registerReceived(req, is);
-            documentService.confirm(doc.getId());
-            ackDocumentId = doc.getId();
-        } catch (BusinessException e) {
-            // scan拒否等の業務拒否は500 ledgerRegistrationFailedに化けさせずそのまま返す。
+        Long ackDocumentId = registerAndConfirm(req, bytes, false, order.getId());
+        try {
+            int updatedRows = bpOrderMapper.update(null, new UpdateWrapper<BpOrder>()
+                    .eq("id", order.getId())
+                    .isNull("ack_document_id")
+                    .set("ack_document_id", ackDocumentId));
+            if (updatedRows == 0) {
+                throw BusinessException.of(409, "error.bpOrder.alreadyAcknowledged");
+            }
+        } catch (RuntimeException e) {
+            compensateCancelDocument(ackDocumentId);
             throw e;
-        } catch (IOException | RuntimeException e) {
-            log.error("[BP注文書] 注文請書の台帳登録に失敗しました: orderId={} error={}",
-                    order.getId(), e.getMessage());
-            throw BusinessException.of(500, "error.bpOrder.ledgerRegistrationFailed");
-        }
-        LocalDateTime now = LocalDateTime.now();
-        int updatedRows = bpOrderMapper.update(null, new UpdateWrapper<BpOrder>()
-                .eq("id", order.getId())
-                .isNull("acknowledged_at")
-                .set("acknowledged_at", now)
-                .set("acknowledged_by", portalUserId)
-                .set("ack_method", "UPLOAD")
-                .set("ack_document_id", ackDocumentId)
-                .set(order.getDeliveredAt() == null, "delivered_at", now));
-        if (updatedRows == 0) {
-            // 台帳登録（別tx）は確定していても、受領記録が付かなかった以上
-            // 成功応答にはしない（並行受領との競合）。
-            throw BusinessException.of(409, "error.bpOrder.alreadyAcknowledged");
         }
         BpOrder updated = bpOrderMapper.selectById(order.getId());
         return toDto(updated == null ? order : updated, snapshot, List.of());

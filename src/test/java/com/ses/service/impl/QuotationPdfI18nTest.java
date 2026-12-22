@@ -72,7 +72,7 @@ class QuotationPdfI18nTest {
         when(customerMapper.selectById(10L)).thenReturn(customer);
         when(engineerMapper.selectById(20L)).thenReturn(engineer);
         BaseFont baseFont = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.WINANSI, BaseFont.NOT_EMBEDDED);
-        when(pdfFontUtils.resolveCjkFont()).thenReturn(baseFont);
+        when(pdfFontUtils.resolveCjkFont(any(Locale.class))).thenReturn(baseFont);
 
         when(messageSource.getMessage(eq("quotation.pdf.title"), any(), any(), eq(Locale.ENGLISH)))
                 .thenReturn("Quotation");

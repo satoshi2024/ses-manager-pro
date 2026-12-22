@@ -34,7 +34,7 @@ public class BpOrder extends BaseEntity {
     /** 宛先BP会社ID（m_bp_company.id）。要員の有効所属から解決する。 */
     private Long bpCompanyId;
 
-    /** 注文書番号 PO-{注文日の年}-{id 4桁以上}。insert後に確定するため初版のinsert時点ではNULL。 */
+    /** 注文書番号 PO-{注文日の年}-{発行法人×年の連番4桁以上}（#858 項目6。補充版は同番号）。 */
     private String orderNo;
 
     /** 版番号（1=初版、2以降=補充版）。 */

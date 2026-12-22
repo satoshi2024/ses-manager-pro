@@ -93,7 +93,7 @@ class DocumentEligibilityWriterFenceTest {
                     Guarded.DISPOSAL, Set.of("requestDisposal", "approveDisposal", "rejectDisposal", "executeDisposal",
                             "markDisposalStorageFailed", "registerRetentionDisposalCandidate"),
                     Guarded.DOCUMENT_STATE, Set.of("changeLegalHold", "executeDisposal", "confirm", "markAmended",
-                            "alignRetention")));
+                            "alignRetention", "cancel")));
 
     /**
      * 未接続のwriter（source + 種別 → 呼出し件数）。W3-17で資産貸与・返却・紛失のlinkを接続し空になった。
@@ -309,6 +309,8 @@ class DocumentEligibilityWriterFenceTest {
         expected.put("DocumentEligibilityService#markAmended", Propagation.MANDATORY);
         // 履歴取込原本の purge に合わせた副本の保存期限（ResumeIngestionLedgerRetentionService の副本ごとの短tx に参加する）
         expected.put("DocumentEligibilityService#alignRetention", Propagation.MANDATORY);
+        // 孤児文書の補償取消（#858 項目12）は DocumentServiceImpl.cancelRegistration の独立txに参加する。
+        expected.put("DocumentEligibilityService#cancel", Propagation.MANDATORY);
         // 保存期限jobはtransactionを持たず文書ごとに呼ぶ（文書ごとの短tx）。
         expected.put("DocumentEligibilityService#registerRetentionDisposalCandidate", Propagation.REQUIRED);
         // afterCommitから呼ぶため、元のtransactionに参加しない。

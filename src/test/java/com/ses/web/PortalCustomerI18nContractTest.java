@@ -50,6 +50,22 @@ class PortalCustomerI18nContractTest {
     }
 
     @Test
+    @DisplayName("一部返還はportalStatusLabel対応表と4言語bundleで表示名を持つ")
+    void partiallyReturnedStatusHasPortalLabel() throws Exception {
+        // PR #961 中3: 未対応だと中・韓・英の顧客にも日本語の「一部返還」が出る。
+        String js = read("static/portal/js/portal.js");
+        assertTrue(js.contains("'一部返還': 'portal.status.partiallyReturned'"));
+        assertTrue(read("messages.properties")
+                .contains("\nportal.status.partiallyReturned=一部返還\n"));
+        assertTrue(read("messages_en.properties")
+                .contains("\nportal.status.partiallyReturned=Partially returned\n"));
+        String zh = read("messages_zh_CN.properties");
+        assertTrue(zh.contains("\nportal.status.partiallyReturned=部分返还\n"), zh);
+        String ko = read("messages_ko.properties");
+        assertTrue(ko.contains("\nportal.status.partiallyReturned=부분 반환\n"), ko);
+    }
+
+    @Test
     @DisplayName("顧客画面JSに日本語の表示文言が残っていない（ステータス比較値は除く）")
     void customerPageHasNoHardcodedJapaneseLabels() throws Exception {
         String js = read("static/portal/js/portal.js");

@@ -48,3 +48,17 @@ FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND te
 CROSS JOIN (SELECT code FROM m_document_type WHERE code IN ('BP_ORDER', 'BP_ORDER_ACK')) dt
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
                   WHERE e.tenant_id = t.tenant_id AND e.data_element_id = CONCAT('DOCUMENT:', dt.code));
+
+-- V238（#858 項目6・7）: BP注文書番号の発行法人×年連番とBP会社の基本契約列。
+-- 複数コンテキストで再実行されても失敗しないよう IF NOT EXISTS を用いる。
+CREATE TABLE IF NOT EXISTS t_bp_order_number_sequence (
+  tenant_id       VARCHAR(64) NOT NULL,
+  legal_entity_id BIGINT NOT NULL,
+  order_year      INT NOT NULL,
+  last_number     BIGINT NOT NULL DEFAULT 0,
+  created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (tenant_id, legal_entity_id, order_year)
+);
+ALTER TABLE m_bp_company ADD COLUMN IF NOT EXISTS basic_contract_name VARCHAR(200);
+ALTER TABLE m_bp_company ADD COLUMN IF NOT EXISTS basic_contract_date DATE;

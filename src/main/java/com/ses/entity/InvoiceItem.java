@@ -22,6 +22,14 @@ public class InvoiceItem {
     private Long invoiceId;
     /** 対象実績ID（手入力行はNULL。uk_invoice_item_work_record_line で行種別ごとに1行） */
     private Long workRecordId;
+    /** 返還明細の原明細ID（#858-10。明細単位の累計返還検証用。原請求書明細・手入力行はNULL） */
+    private Long originalInvoiceItemId;
+    /** この明細へ累計返還済みの税抜金額（原明細の符号方向。詳細表示用・DB列なし） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private BigDecimal returnedAmount;
+    /** この明細の残り返還可能額（原明細の符号方向。詳細表示用・DB列なし） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private BigDecimal returnableAmount;
     /**
      * 二重請求防止の請求権（#824）。有効な（返還済でない）請求書の基本行だけが
      * workRecordId と同じ値を持ち、uk_invoice_item_active_work_record で

@@ -36,4 +36,8 @@ public class InvoiceDetailDto extends Invoice {
     private String originalInvoiceNo;
     /** 返還請求書の元取引年月日（元請求書の発行日、無ければ対象月末。NORMALは null）。 */
     private java.time.LocalDate originalTransactionDate;
+    /** この請求書への返還合計（税込・負額。#858-10。返還が無ければ0） */
+    private java.math.BigDecimal returnedTotal;
+    /** 実効請求額（原請求額＋返還額。#858-10） */
+    private java.math.BigDecimal effectiveTotal;
 }

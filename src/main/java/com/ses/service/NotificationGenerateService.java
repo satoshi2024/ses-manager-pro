@@ -225,7 +225,7 @@ public class NotificationGenerateService {
     public void invoiceOverdue() {
         LocalDate today = LocalDate.now();
         QueryWrapper<Invoice> qw = new QueryWrapper<>();
-        qw.in("status", "送付済", "一部入金")
+        qw.in("status", "送付済", "一部入金", "一部返還")
           .isNotNull("due_date")
           .lt("due_date", today)
           // 返還請求書は期限超過通知の対象にしない（旧行はinvoice_typeがNULL）。

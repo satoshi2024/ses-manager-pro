@@ -109,6 +109,8 @@ function addLineRow(line) {
         <td><input type="number" class="form-control form-control-sm" name="unitPrice" aria-label="${label('salesOrder.modal.line.unitPrice')}" value="${line.unitPrice || ''}" required></td>
         <td><input type="number" step="0.1" class="form-control form-control-sm" name="settlementMin" aria-label="${label('salesOrder.modal.line.settlementMin')}" value="${line.settlementMin || ''}"></td>
         <td><input type="number" step="0.1" class="form-control form-control-sm" name="settlementMax" aria-label="${label('salesOrder.modal.line.settlementMax')}" value="${line.settlementMax || ''}"></td>
+        <td><input type="number" step="1" min="1" class="form-control form-control-sm" name="overUnitPrice" aria-label="${label('salesOrder.modal.line.overUnitPrice')}" value="${line.overUnitPrice || ''}"></td>
+        <td><input type="number" step="1" min="1" class="form-control form-control-sm" name="underUnitPrice" aria-label="${label('salesOrder.modal.line.underUnitPrice')}" value="${line.underUnitPrice || ''}"></td>
         <td><input type="text" class="form-control form-control-sm" name="workDescription" aria-label="${label('salesOrder.modal.line.workDescription')}" maxlength="500" value="${SES.escapeHtml(line.workDescription || '')}"></td>
         <td><input type="date" class="form-control form-control-sm" name="periodFrom" aria-label="${label('salesOrder.modal.line.periodFrom')}" value="${line.periodFrom || ''}"></td>
         <td><input type="date" class="form-control form-control-sm" name="periodTo" aria-label="${label('salesOrder.modal.line.periodTo')}" value="${line.periodTo || ''}"></td>
@@ -151,6 +153,8 @@ async function presetFromQuotation(quotationId) {
                 unitPrice: l.unitPrice,
                 settlementMin: l.settlementMin,
                 settlementMax: l.settlementMax,
+                overUnitPrice: l.overUnitPrice,
+                underUnitPrice: l.underUnitPrice,
                 workDescription: l.workDescription,
                 periodFrom: quotation.workPeriodFrom,
                 periodTo: quotation.workPeriodTo
@@ -227,6 +231,8 @@ async function saveSalesOrder() {
             unitPrice: tr.querySelector('input[name="unitPrice"]').value,
             settlementMin: tr.querySelector('input[name="settlementMin"]').value || null,
             settlementMax: tr.querySelector('input[name="settlementMax"]').value || null,
+            overUnitPrice: tr.querySelector('input[name="overUnitPrice"]').value || null,
+            underUnitPrice: tr.querySelector('input[name="underUnitPrice"]').value || null,
             workDescription: tr.querySelector('input[name="workDescription"]').value || null,
             periodFrom: tr.querySelector('input[name="periodFrom"]').value || null,
             periodTo: tr.querySelector('input[name="periodTo"]').value || null,
@@ -431,7 +437,7 @@ function openSalesOrderDetail(id) {
             html += `<a class="btn btn-sm btn-outline-secondary" href="/api/sales-orders/${d.id}/documents/${d.sourceDocumentId}/download">${SES.i18n.t('salesOrder.btn.sourceDoc', '原本DL')}</a>`;
         }
         if (d.acknowledgementDocumentId) {
-            html += `<a class="btn btn-sm btn-outline-secondary" href="/api/sales-orders/${d.id}/documents/${d.acknowledgementDocumentId}/download">${SES.i18n.t('salesOrder.btn.ackDoc', '注文請DL')}</a>`;
+            html += `<a class="btn btn-sm btn-outline-secondary" href="/api/sales-orders/${d.id}/acknowledgement-pdf/download">${SES.i18n.t('salesOrder.btn.ackDoc', '注文請DL')}</a>`;
         }
         html += `</div>`;
         body.innerHTML = html;
@@ -450,7 +456,7 @@ function openSalesOrderDetail(id) {
         const uploadBtn = body.querySelector('.btn-upload-source');
         if (uploadBtn) uploadBtn.addEventListener('click', () => uploadSourceDocument(d.id));
         const ackBtn = body.querySelector('.btn-ack-pdf');
-        if (ackBtn) ackBtn.addEventListener('click', () => generateAckPdf(d.id));
+        if (ackBtn) ackBtn.addEventListener('click', () => generateAckPdf(d.id, ackBtn));
         const contractBtn = body.querySelector('.btn-create-contracts');
         if (contractBtn) contractBtn.addEventListener('click', () => createOrderContracts(d.id));
         const cancelApprovalBtn = body.querySelector('.btn-cancel-approval');
@@ -505,24 +511,29 @@ function uploadSourceDocument(id) {
     input.click();
 }
 
-function generateAckPdf(id) {
+function generateAckPdf(id, btn) {
+    // 送信中の再クリックで発行を二重送信しない（サーバ側も発行済み再送は
+    // 交付として数えない冪等な作り。PR #961 4回目review 低任意）。
+    if (btn) {
+        if (btn.disabled) return;
+        btn.disabled = true;
+    }
+    // 生成は台帳へ正本を登録するだけで交付として数えない。生成応答のPDFを
+    // そのまま保存させると、印なしの原本が生成時と初回「注文請DL」の2つ
+    // 出回るため、自動保存はしない。顧客へ送るPDFは「注文請DL」（初回交付
+    // として数え印なし、2回目以降は再発行印）から取得する（PR #961 再々review）。
     fetch(`/api/sales-orders/${id}/acknowledgement-pdf`, {
         method: 'POST',
         headers: { 'X-XSRF-TOKEN': SES.csrf.token() }
     }).then(res => {
         if (!res.ok) return res.json().then(r => { throw new Error(r.message || 'PDF生成失敗'); });
         return res.blob();
-    }).then(blob => {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `order_ack_${id}.pdf`;
-        a.click();
-        URL.revokeObjectURL(url);
-        SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
+    }).then(() => {
+        SES.toast.success(SES.i18n.t('salesOrder.msg.ackIssued'));
         openSalesOrderDetail(id);
         loadSalesOrders(1);
-    }).catch(e => SES.toast.error(e.message || SES.i18n.t('error.networkError', '通信エラー')));
+    }).catch(e => SES.toast.error(e.message || SES.i18n.t('error.networkError', '通信エラー')))
+      .finally(() => { if (btn) btn.disabled = false; });
 }
 
 function createOrderContracts(id) {

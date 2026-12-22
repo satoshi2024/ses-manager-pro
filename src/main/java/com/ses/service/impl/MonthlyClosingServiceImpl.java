@@ -378,6 +378,14 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
 
     @Transactional(rollbackFor = Exception.class)
     @Override
+    public boolean lockAndIsClosed(String month) {
+        validateMonth(month);
+        MonthlyClosing locked = lockMonth(month);
+        return isConfirmed(locked);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
     public void assertOpenForUpdate(String tenantId, String month) {
         validateMonth(month);
         // 締め行を FOR UPDATE でロックし、confirm と直列化する。

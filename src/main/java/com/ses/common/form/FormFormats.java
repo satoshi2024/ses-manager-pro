@@ -17,8 +17,8 @@ public final class FormFormats {
     private FormFormats() {
     }
 
-    private static boolean english(Locale locale) {
-        return locale != null && "en".equals(locale.getLanguage());
+    private static String language(Locale locale) {
+        return locale == null ? "ja" : locale.getLanguage();
     }
 
     /** 金額: ja {@code ¥1,234,567}／en {@code JPY 1,234,567}。負数は符号を先頭に付ける。nullは0。 */
@@ -26,7 +26,7 @@ public final class FormFormats {
         long value = amount == null ? 0L : amount.setScale(0, RoundingMode.HALF_UP).longValue();
         String digits = NumberFormat.getIntegerInstance(Locale.US).format(Math.abs(value));
         String sign = value < 0 ? "-" : "";
-        return english(locale) ? sign + "JPY " + digits : sign + "¥" + digits;
+        return "ja".equals(language(locale)) ? sign + "¥" + digits : sign + "JPY " + digits;
     }
 
     /** 金額（通貨記号なし・桁区切り）。明細表の単価・金額列用。nullは0。 */
@@ -41,10 +41,14 @@ public final class FormFormats {
         if (date == null) {
             return "-";
         }
-        if (english(locale)) {
-            return date.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US));
-        }
-        return date.getYear() + "年" + date.getMonthValue() + "月" + date.getDayOfMonth() + "日";
+        return switch (language(locale)) {
+            case "en" -> date.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US));
+            case "ko" -> date.getYear() + "년 " + date.getMonthValue() + "월 "
+                    + date.getDayOfMonth() + "일";
+            // ja・zh は年月日表記が共通
+            default -> date.getYear() + "年" + date.getMonthValue() + "月"
+                    + date.getDayOfMonth() + "日";
+        };
     }
 
     /** 時間: {@code 160.25h}（小数2桁）。nullは {@code -}。 */

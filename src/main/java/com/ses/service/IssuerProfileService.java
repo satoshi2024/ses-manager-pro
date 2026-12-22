@@ -40,6 +40,35 @@ public interface IssuerProfileService {
      */
     IssuerProfile save(IssuerProfile profile, List<IssuerBankAccount> accounts);
 
+    /** ロゴ・角印の種別。 */
+    enum ImageKind { LOGO, SEAL }
+
+    /** プレビュー用の画像実体とContent-Type。 */
+    record ImageContent(byte[] bytes, String contentType) {
+    }
+
+    /**
+     * ロゴ・角印画像をアップロードして差し替える（#858項目3）。
+     * PNG/JPEG・2MB以下（帳票描画側 IssuerImageLoader の上限と同値）だけを受け付け、
+     * 実体は文書台帳（ISSUER_IMAGE、scan CLEAN必須）へ置いてプロフィールの
+     * document IDを切り替える。旧画像は台帳に残り、発行済み帳票のsnapshotから
+     * 引き続き参照できる。プロフィール未登録の法人は先に保存が必要。
+     */
+    default IssuerProfile uploadImage(Long legalEntityId, ImageKind kind,
+                                      String originalName, String contentType, byte[] bytes) {
+        throw new UnsupportedOperationException();
+    }
+
+    /** ロゴ・角印を外す（プロフィールの参照だけを消し、台帳の実体は保存期限まで残す）。 */
+    default IssuerProfile deleteImage(Long legalEntityId, ImageKind kind) {
+        throw new UnsupportedOperationException();
+    }
+
+    /** 現在のロゴ・角印のプレビュー実体（未登録は null）。 */
+    default ImageContent imageContent(Long legalEntityId, ImageKind kind) {
+        return null;
+    }
+
     /** 法人の振込先口座（表示順）。管理画面用。 */
     default List<IssuerBankAccount> listBankAccounts(Long legalEntityId) {
         return List.of();

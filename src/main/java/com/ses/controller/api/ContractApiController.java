@@ -142,7 +142,12 @@ public class ContractApiController {
         ContractDetailDto dto = new ContractDetailDto();
         org.springframework.beans.BeanUtils.copyProperties(c, dto);
         dto.setCanViewCost(canViewCost);
-        if (!canViewCost) dto.setCostPrice(null);
+        if (!canViewCost) {
+            dto.setCostPrice(null);
+            // 原価側の直接指定単価も原価情報のため伏せる（#858）。
+            dto.setCostOverUnitPrice(null);
+            dto.setCostUnderUnitPrice(null);
+        }
         // #827: BP注文書（最新版）の番号・受領日時。呼出し元 getById で契約スコープは検証済み。
         // 番号と受領日時だけが要るため、全版の snapshot parse（listByContract）はせず最新1件の
         // 必要列だけを読む（latestAcknowledgedAt と同じ entity 直読み。未発行なら null のまま）。
@@ -210,17 +215,24 @@ public class ContractApiController {
         Contract contract = new Contract();
         org.springframework.beans.BeanUtils.copyProperties(dto, contract);
         contract.setId(id);
+        java.util.Set<String> presentAlwaysFields = new java.util.HashSet<>(dto.getPresentAlwaysFields());
         if (!canViewCost) {
             // 原価を見られない利用者が送った値は無視する（#636）。nullにすると
             // サービスが行ロック後の旧値で補完するため、期間や担当だけの編集で原価が壊れない。
             contract.setCostPrice(null);
+            // 原価側の直接指定単価（#858）も同じ扱い。明示クリアとして扱われないよう
+            // 出現記録からも外し、旧値を保持させる。
+            contract.setCostOverUnitPrice(null);
+            contract.setCostUnderUnitPrice(null);
+            presentAlwaysFields.remove("costOverUnitPrice");
+            presentAlwaysFields.remove("costUnderUnitPrice");
         }
         // 状態は専用 API の状態機械を経由させる。通常更新 payload に含まれていても無視し、
         // 準備中→稼動中などの遷移検証を迂回できないようにする。
         contract.setStatus(null);
         // CON-01: JSON 未出現の ALWAYS 列は old から補完。明示 null のみクリア可。
         java.util.List<com.ses.dto.compliance.ComplianceFinding> findings =
-                contractService.updateWithBusinessRules(contract, dto.getPresentAlwaysFields());
+                contractService.updateWithBusinessRules(contract, presentAlwaysFields);
         return buildSaveResult(contract, findings, canViewCost);
     }
 

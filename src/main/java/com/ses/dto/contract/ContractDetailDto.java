@@ -27,6 +27,16 @@ public class ContractDetailDto {
     private BigDecimal settlementHoursMin;
     private BigDecimal settlementHoursMax;
     private Integer settlementUnitMinutes;
+    /** 精算方式（上下割／中間割／直接指定。#858） */
+    private String settlementMethod;
+    /** 超過単価（円/h。直接指定時の売単価側。#858） */
+    private BigDecimal overUnitPrice;
+    /** 控除単価（円/h。直接指定時の売単価側。#858） */
+    private BigDecimal underUnitPrice;
+    /** 超過単価（円/h。直接指定時の原価側。原価閲覧権限が無ければ null。#858） */
+    private BigDecimal costOverUnitPrice;
+    /** 控除単価（円/h。直接指定時の原価側。原価閲覧権限が無ければ null。#858） */
+    private BigDecimal costUnderUnitPrice;
     private Boolean acceptanceRequired;
     private String acceptanceExemptionReason;
     private BigDecimal sellingPrice;

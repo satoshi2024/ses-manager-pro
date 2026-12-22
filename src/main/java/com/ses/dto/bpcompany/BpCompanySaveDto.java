@@ -59,6 +59,11 @@ public class BpCompanySaveDto {
     @Size(max = 100, message = "error.bpCompany.validation.representativeTooLong")
     private String representative;
     private Long primarySalesUserId;
+    /** 基本契約の名称（#858 項目7。BP注文書の基本契約行用） */
+    @Size(max = 200, message = "error.bpCompany.validation.basicContractNameTooLong")
+    private String basicContractName;
+    /** 基本契約の締結日（#858 項目7） */
+    private java.time.LocalDate basicContractDate;
     // applicabilityNote は管理者専用の法適用判定APIでのみ更新するため、ここには持たない。
 
     /** 楽観ロック用バージョン。新規作成時は不要、更新時は必須。 */
@@ -117,6 +122,16 @@ public class BpCompanySaveDto {
     public void setPrimarySalesUserId(Long primarySalesUserId) {
         this.primarySalesUserId = primarySalesUserId;
         presentAlwaysFields.add("primarySalesUserId");
+    }
+
+    public void setBasicContractName(String basicContractName) {
+        this.basicContractName = basicContractName;
+        presentAlwaysFields.add("basicContractName");
+    }
+
+    public void setBasicContractDate(java.time.LocalDate basicContractDate) {
+        this.basicContractDate = basicContractDate;
+        presentAlwaysFields.add("basicContractDate");
     }
 
     /** 全角→半角・空白除去（登録番号は大文字化）。形式検証は正規化後の値で行う（#316）。 */

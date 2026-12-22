@@ -46,6 +46,10 @@
   - スキルシート改修: `V235__skillsheet_career_summary_phases_environment.sql`（`t_engineer` へ職務要約 `career_summary`・自己PR `self_pr`、`t_engineer_career` へ担当工程 `phases`・環境 `os`/`db`/`framework` の列追加だけ。表・trigger・行は作らない。技術サマリのカテゴリは既存の `m_skill_tag.category`、保有資格は既存の `t_engineer_certification` の有効なものから出す。#830）（V231〜V233 は main 取り込み済み）。
   - 契約の精算単位: `V232__contract_settlement_unit_minutes.sql`（`t_contract.settlement_unit_minutes` 追加。作業報告書と請求明細の精算時間を同じ丸め後時間で一致させる。#828）。
   - 見積書の複数名明細・取引条件と注文請書の請書日・行条件: `V233__quotation_lines_and_order_ack_terms.sql`（`t_quotation_line` 新設と既存見積の1行移行、見積の発行日・作業期間/場所・契約形態・支払条件・精算単位・年齢性別opt-in列、注文の請書日・顧客注文書日・作業場所・契約形態と明細の期間/作業内容/超過控除単価列、顧客の基本契約列。#825/#826）。
+  - 精算方式と価格協議記録の拡充: `V236__settlement_methods_and_price_negotiation_record.sql`（`t_contract` へ精算方式（上下割／中間割／直接指定）と超過・控除単価（売単価側・原価側）の列追加、見積・注文の既存 `settlement_method` の値域拡大（列変更なし）、`t_bp_price_negotiation` へ協議日時・相手担当者・協議前単価・結果・対象契約・記録者・回答記録者の列追加。既存の協議 `summary` は協議内容として残し、結果は `result_summary` に分ける。#858 項目2・14）。
+  - 帳票の発行履歴・作業報告書の確定者・発行法人画像の文書種別: `V237__form_issue_history_and_work_record_confirmer.sql`（`t_form_issue_history` 新設（発行回数・初回発行日時・初回発行時点の担当者名／基本契約の snapshot。既存帳票は履歴が無いため移行後の最初の出力が初回として記録される）、`t_work_record` へ確定操作ユーザー・表示名 snapshot・確定日時の列追加（既存の確定済み行は NULL のまま）、文書種別 `ISSUER_IMAGE`（発行法人ロゴ・角印画像、INTERNAL・保存10年）と catalog 行 `DOCUMENT:ISSUER_IMAGE`（発行法人の画像で本人へ帰属できないため `NOT_ATTRIBUTABLE`）の追加。#858 項目3・4・5・8）。
+  - BP注文書番号の発行法人×年連番とBP会社の基本契約列: `V238__bp_order_number_sequence_and_bp_basic_contract.sql`（`t_bp_order_number_sequence` 新設と既存注文書番号の最大末尾からの初期値投入、`m_bp_company` へ基本契約名・締結日の列追加。既存の注文書番号は変更しない。#858 項目6・7）。
+  - 返還請求書の部分返還と純粋取消の締め除外: `V239__invoice_partial_return_and_rebill_exclusion.sql`（`t_invoice.status` ENUM へ「一部返還」追加、V230 の「有効な返還請求書は原請求書ごとに1枚だけ」の生成列＋一意制約の撤廃（同じ原請求書へ複数枚の部分返還を発行できる。累計が原明細を超えないことは原請求書行のロック下でサービスが明細単位に検証する）、`t_invoice` へ再請求しない純粋取消の印 `rebill_excluded_flag`、`t_invoice_item` へ返還明細の原明細紐付け `original_invoice_item_id` と索引の追加。既存の全額返還明細は紐付けが無いまま。#858 項目10・11）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 
 ## 0. 全体の流れ
@@ -658,7 +662,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固有値（HFP-03-PROD-001〜008。`.kiro/specs/database-backup-recovery/baseline.md` §4）が未確定の間、production への接続・復元を BLOCKED としている。各値は baseline §4 の owner が確定して証跡を出し、DBA がまとめて配備記録に残す（SRE・DBA を兼ねる場合も、006・008 は Security・運用組織の事項である）。
 - `.env.backup`（形式は `ops/backup/README.md` の「前提」「設定」）:
   - `CONTENT_HASH_TABLES`（DBA-6）。
-  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `235`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
+  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `239`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
   - `BACKUP_REPOSITORY`・`MYSQL_HOST`・`MYSQL_PORT`・`MYSQL_DATABASE`・`MYSQL_USER`。password は `secrets/` の 0600 の file（MySQL と restic）、CA は hashed CA の directory（`secrets/mysql-capath/`）。
   - **通信の検証（必須）**: `MYSQL_TLS_MODE=VERIFY_IDENTITY`。復元・復元の検証・切替え（`restore.sh`・`validate-restore.sh`・`restore-drill.sh`・`cutover.sh`・書込みの再開）では `TARGET_TLS_MODE=VERIFY_IDENTITY` も。script の既定（`VERIFY_CA`）のままにしない: RDS の認証局は AWS の全ての利用者で共通なので、認証局の検証だけでは、別の RDS instance への取違え・なりすましを見つけられない。`MYSQL_HOST`・`TARGET_HOST` は RDS の endpoint の名前で書く（IP では名前の検証に失敗する）。hashed CA の directory には `infra/rds-ca/global-bundle.pem` の証明書を1枚ずつ入れて `openssl rehash` する。
   - uploads: `UPLOADS_ROOT=/app/uploads`・`UPLOADS_POINTER=current`・`UPLOADS_STAGING_PARENT=/var/lib/ses-uploads-staging`（§1.6 の11 (d)。compose の bind 先と同じ値）。`UPLOADS_DIR` は書かない（廃止した。残っていると full・checkpoint・preflight が失敗する）。
@@ -944,7 +948,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V235（versioned 230件。SQL 229件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V239（versioned 234件。SQL 233件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -963,9 +967,9 @@ SELECT COUNT(*) FROM flyway_schema_history WHERE type = 'BASELINE';             
 SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;                     -- '1'
 -- 最新version（本releaseのLATEST）
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
- ORDER BY installed_rank DESC LIMIT 1;                                                         -- '235'
+ ORDER BY installed_rank DESC LIMIT 1;                                                         -- '239'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 230
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 234
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
@@ -1021,7 +1025,7 @@ SELECT code, direction FROM m_document_type WHERE code IN ('IMPORT', 'RESUME_ING
 -- IMPORT INCOMING / RESUME_INGESTION INCOMING の2行
 SELECT data_element_id FROM m_pii_data_element WHERE tenant_id = 'default' AND data_element_id LIKE 'DOCUMENT:%'
    AND subject_attribution = 'NOT_ATTRIBUTABLE' ORDER BY data_element_id;
--- DOCUMENT:IMPORT / DOCUMENT:MANAGEMENT_REPORT / DOCUMENT:SERVICE_REQUEST_ATTACHMENT の3行（本人を導出できない文書種別）
+-- DOCUMENT:IMPORT / DOCUMENT:ISSUER_IMAGE / DOCUMENT:MANAGEMENT_REPORT / DOCUMENT:SERVICE_REQUEST_ATTACHMENT の4行（本人を導出できない文書種別）
 SELECT COUNT(*) FROM m_pii_data_element WHERE owner_state <> 'UNKNOWN' OR data_class <> 'UNKNOWN'
     OR inventory_status <> 'UNKNOWN' OR owner_ref IS NOT NULL;                                -- 0
 SELECT COUNT(*) FROM m_pii_data_element WHERE subject_attribution = 'UNKNOWN'
@@ -1110,6 +1114,22 @@ SELECT event_object_table, COUNT(*) FROM information_schema.triggers WHERE trigg
 - **migrationの途中で失敗した場合（初回導入）**: MySQLのDDLはtransactionで戻らないため、失敗行（`success = 0`）と途中までのschemaが残る。初回は業務dataが無いので、`flyway repair` で続行せず、**DBAがschemaを削除して空で作り直し**、原因を直してから§3.3を最初からやり直す。`flyway clean` は使わない（設定で拒否している）。
 - **2回目以降のreleaseで失敗した場合**: §2.5で取得したbackupから戻すことを基本とする。`CLAUDE.md` のrepair手順はlocal開発DB向けであり、本番では許可済みscriptの確認・backup・DBA承認を経てだけ使う。
 
+### 3.5.1 V231 が V232／V233 より後にマージされた環境の救済（#858 項目1）
+
+マージ順は V233 → V232 → V231 → V234／V235 で、`spring.flyway.out-of-order`（application.yml）と `flyway.outOfOrder`（ops/flyway/flyway-prod.conf）はどちらも **false のまま**にする。恒常的に true にすると、今後の migration が依存順と違う順序で適用されても Flyway が止めなくなり、順序保証が失われるためである（validate・checksum の照合自体は out-of-order の値に依らず行われる）。V231（t_bp_order 新設・文書種別／PII catalog 行の追加）は V232（t_contract の列追加）・V233（見積明細等）の対象オブジェクトに依存しないため、該当環境だけ一回限りの上書きで後追い適用できる。
+
+- **対象環境の確認（運用側の作業。コードでは判定できない）**: dev・検証・本番の各 DB について、次を確認し結果を配備記録（または issue）へ残す。V232 または V233 が成功済みで V231 が無い DB が対象である。空 DB・V231 適用済み DB・V230 以前の DB は通常手順でよい。
+  ```sql
+  SELECT version, script, success FROM flyway_schema_history
+   WHERE version IN ('231','232','233') ORDER BY installed_rank;
+  ```
+- **捨てられる環境（dev・検証）**: schema を空で作り直して通常起動／通常 job で全 migration を順に適用するのが最も安全である。
+- **残す環境**: backup を取ったうえで、その環境の1回の実行だけ out-of-order を上書きする。設定ファイルは書き換えない。
+  - prod job: `FLYWAY_OUT_OF_ORDER=true` をその実行の環境変数にだけ足して §3.3 を実行し、終わったら外す（§1.3 の「上記以外の FLYWAY_* を設定しない」の例外はこの1回だけ。配備記録に残す）。
+  - dev 起動: `SPRING_FLYWAY_OUT_OF_ORDER=true` をその1回の起動にだけ付ける。
+- **適用後の確認**: 上の SQL で V231 の `success = 1` を確認し、上書きを外して通常設定で再起動／job 再実行して validate が通ること（追加適用0件）を確認する。checksum 不一致が出たら本手順では直さず、§3.5 の失敗時手順（backup からの復旧・DBA 承認）に従う。
+- 本手順は V231 の後追い専用である。今後の migration で番号の後追いが起きたら、依存関係を確認したうえで同じ形（一回限りの上書き）を個別に判断し、恒常設定は false のままにする。
+
 ### 3.6 NF07 Journal インスタンスの専用Flyway job（NF07-A1J）
 
 NF07 の hold の正本となる独立 Journal インスタンス（schema `privacy_journal`）の DDL は、application DB とは別の location（`db/privacy-journal`）・別の履歴表（`flyway_schema_history_privacy_journal`）・別の job で適用する（`journal-witness-grant-design.md` §2.5）。版番号は application の `db/migration` と独立している（Journal は V1 から）。
@@ -1169,7 +1189,7 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
   - `-D` は `-Duser.timezone` 以外を全て FAIL にする（設定は環境変数で渡す）。`-Dfile.encoding` 等の正当な JVM の設定が必要になったら、validator の許可を変える（変更は復審を経る）。
   - validator を変えたときは、`infra/ecs/offline/test-validate-task-definition.ps1` で規則ごとの正例・負例を pwsh と Windows PowerShell 5.1 の両方で流し、`0 mismatched` を確かめる（AWS・Docker 不要。CI では動かない）。
 - 起動時schema guard: DBの `flyway_schema_history` とartifactのmigrationを照合し、一致しなければTomcatのport・schedulerを開始する前に起動を中止する。移行用の image の変更が途中で終わった印（履歴表の comment の `SES_MIGRATOR|…|APPLYING|…`）がある時も、行が一致していても起動を中止する（最初の migration の途中の強制終了では行が変わらないため。全て適用済みの印 `APPLIED` では止めない。印の読取りの失敗では今までどおり行だけで決める）。専用の Flyway job（Maven）も、同じ印があれば始めない（業務の DB は DDL 凍結の callback、Journal は `UnfinishedDatabaseChangeFlywayCallback`。`migrate` と `repair` の両方。印を読めない時も始めない）。対処は `ops/migrator/README.md` の 6 章（まず `verify`）。
-  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V235 と一致しています`
+  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V239 と一致しています`
   - 失敗: ERROR log `[schema guard] DBのschemaがartifactと一致しないため起動を中止します。...`（未適用・失敗行・artifactに無いmigration・最新versionの不一致・一度も適用されていないRepeatableを列挙する）。jobの結果（§3.4）とartifactのSHA（§1.4）を確認する。
   - guardはplaceholderを置換しないため、アプリへ初期管理者hashを渡す必要は無い。placeholderを含むRepeatable（初期管理者）は「同じscriptの成功適用が履歴にある」ことだけを確認する。jobが `db/migration-prod` を落として実行された（`-Dflyway.locations` 等の上書き）場合は、prodのRepeatableが一度も適用されていないとして起動を止める。
 - `/actuator/health/readiness` がUPであることを確認する。UPであれば §1.0 の18 の鍵検査も通っている（検査に失敗した起動はUPにならずに停止する）。

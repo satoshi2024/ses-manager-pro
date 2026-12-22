@@ -44,6 +44,10 @@ public class ContractSaveDto {
             "settlementHoursMin",
             "settlementHoursMax",
             "settlementUnitMinutes",
+            "overUnitPrice",
+            "underUnitPrice",
+            "costOverUnitPrice",
+            "costUnderUnitPrice",
             "fractionRule",
             "salesUserId",
             "commissionBaseType",
@@ -65,6 +69,10 @@ public class ContractSaveDto {
             "settlementHoursMin",
             "settlementHoursMax",
             "settlementUnitMinutes",
+            "overUnitPrice",
+            "underUnitPrice",
+            "costOverUnitPrice",
+            "costUnderUnitPrice",
             "fractionRule",
             "salesUserId",
             "commissionBaseType",
@@ -128,6 +136,21 @@ public class ContractSaveDto {
     @Positive(message = "error.contract.settlementUnitInvalid")
     @Max(value = 1440, message = "error.contract.settlementUnitInvalid")
     private Integer settlementUnitMinutes;
+    /** 精算方式（上下割／中間割／直接指定。#858。未送信は旧値保持、未設定の新規は上下割） */
+    @Size(max = 20, message = "error.contract.validation.settlementMethodTooLong")
+    private String settlementMethod;
+    /** 超過単価（円/h。直接指定時の売単価側。#858） */
+    @Digits(integer = 10, fraction = 0, message = "error.contract.validation.directUnitPriceDigits")
+    private BigDecimal overUnitPrice;
+    /** 控除単価（円/h。直接指定時の売単価側。#858） */
+    @Digits(integer = 10, fraction = 0, message = "error.contract.validation.directUnitPriceDigits")
+    private BigDecimal underUnitPrice;
+    /** 超過単価（円/h。直接指定時の原価側。原価閲覧権限が無い利用者の値は無視する。#858） */
+    @Digits(integer = 10, fraction = 0, message = "error.contract.validation.directUnitPriceDigits")
+    private BigDecimal costOverUnitPrice;
+    /** 控除単価（円/h。直接指定時の原価側。#858） */
+    @Digits(integer = 10, fraction = 0, message = "error.contract.validation.directUnitPriceDigits")
+    private BigDecimal costUnderUnitPrice;
     private String fractionRule;
     private Integer autoRenew;
     private String status;
@@ -202,6 +225,26 @@ public class ContractSaveDto {
     public void setSettlementUnitMinutes(Integer settlementUnitMinutes) {
         this.settlementUnitMinutes = settlementUnitMinutes;
         presentAlwaysFields.add("settlementUnitMinutes");
+    }
+
+    public void setOverUnitPrice(BigDecimal overUnitPrice) {
+        this.overUnitPrice = overUnitPrice;
+        presentAlwaysFields.add("overUnitPrice");
+    }
+
+    public void setUnderUnitPrice(BigDecimal underUnitPrice) {
+        this.underUnitPrice = underUnitPrice;
+        presentAlwaysFields.add("underUnitPrice");
+    }
+
+    public void setCostOverUnitPrice(BigDecimal costOverUnitPrice) {
+        this.costOverUnitPrice = costOverUnitPrice;
+        presentAlwaysFields.add("costOverUnitPrice");
+    }
+
+    public void setCostUnderUnitPrice(BigDecimal costUnderUnitPrice) {
+        this.costUnderUnitPrice = costUnderUnitPrice;
+        presentAlwaysFields.add("costUnderUnitPrice");
     }
 
     public void setFractionRule(String fractionRule) {

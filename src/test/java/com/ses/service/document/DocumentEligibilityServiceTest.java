@@ -270,6 +270,39 @@ class DocumentEligibilityServiceTest {
         assertEquals("error.document.optimisticLock", failure.getMessageKey());
     }
 
+    // ===== 孤児文書の補償取消（#858 項目12） =====
+
+    @Test
+    void 取消はlock後に読み直してCANCELLEDにし1回進める() {
+        when(documentMapper.selectOne(any())).thenReturn(document("CONFIRMED", 0));
+        when(documentMapper.update(any(), any())).thenReturn(1);
+
+        assertTrue(service.cancel(TENANT, DOCUMENT_ID));
+
+        InOrder order = inOrder(epochMapper, documentMapper);
+        order.verify(epochMapper).selectDocumentForUpdate(DOCUMENT_ID, TENANT);
+        order.verify(documentMapper).selectOne(any());
+        order.verify(documentMapper).update(any(), any());
+        order.verify(epochMapper).incrementDocument(DOCUMENT_ID, TENANT);
+    }
+
+    @Test
+    void 既にCANCELLEDなら何もせず法的hold中とDISPOSEDは拒否する() {
+        when(documentMapper.selectOne(any())).thenReturn(document("CANCELLED", 0));
+        assertFalse(service.cancel(TENANT, DOCUMENT_ID));
+
+        when(documentMapper.selectOne(any())).thenReturn(document("CONFIRMED", 1));
+        BusinessException held = assertThrows(BusinessException.class,
+                () -> service.cancel(TENANT, DOCUMENT_ID));
+        assertEquals("error.document.notCancellable", held.getMessageKey());
+
+        when(documentMapper.selectOne(any())).thenReturn(document("DISPOSED", 0));
+        assertThrows(BusinessException.class, () -> service.cancel(TENANT, DOCUMENT_ID));
+
+        verify(documentMapper, never()).update(any(), any());
+        verify(epochMapper, never()).incrementDocument(anyLong(), anyString());
+    }
+
     // ===== 保存期限job =====
 
     @Test

@@ -218,7 +218,7 @@ UNIVERSAL_FOSS_TEXT = ("the universal foss exception, version 1.0", "other foss"
 SPDX = {
     "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "EPL-1.0", "EPL-2.0", "GPL-2.0-only", "GPL-2.0-or-later",
     "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later",
-    "MPL-1.1", "MPL-2.0", "IPA", "ISC", "Zlib",
+    "MPL-1.1", "MPL-2.0", "IPA", "ISC", "Zlib", "OFL-1.1",
 }
 # SPDX の例外（「<license> WITH <例外>」の形でだけ書く。単独の license として並べない）
 EXCEPTIONS = {"Classpath-exception-2.0", "Universal-FOSS-exception-1.0"}
@@ -237,6 +237,7 @@ FIXED_TEXT = {
     "MPL-2.0": ("mozilla public license", "version 2.0", "1. definitions"),
     "CC0-1.0": ("cc0 1.0 universal", "statement of purpose"),
     "IPA": ("ipa font license agreement", "article 1"),
+    "OFL-1.1": ("sil open font license", "version 1.1", "permission & conditions"),
 }
 # 再配布の時に全文を添えなくてよい物（正式の納品物で、全文が無くても止めない）
 TEXT_NOT_REQUIRED = {"CC0-1.0"}

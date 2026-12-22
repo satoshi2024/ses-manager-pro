@@ -73,6 +73,9 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     private com.ses.mapper.UserOrganizationMapper userOrganizationMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.EngineerAccountingHistoryMapper engineerAccountingHistoryMapper;
+    /** 確定者表示名の解決（#858項目8）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
@@ -475,11 +478,16 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         BigDecimal settlementHours = SettlementCalculator.roundToUnit(
                 actualHours, contract.getSettlementUnitMinutes());
         // 精算内訳（超過・控除の時間と単価）も請求明細用に落庫する（#824）。金額は calc と同一。
+        // 精算方式（#858）: 売単価側は契約の方式・直接指定単価、原価側は原価単価が
+        // 未設定の直接指定だけ上下割へ倒す（SettlementCalculator.costMethod）。
+        com.ses.service.billing.SettlementMethod settlementMethod =
+                com.ses.service.billing.SettlementMethod.parseOrUpDown(contract.getSettlementMethod());
         SettlementCalculator.Breakdown breakdown = SettlementCalculator.breakdown(
                 sellingPrice,
                 contract.getSettlementHoursMin(),
                 contract.getSettlementHoursMax(),
-                settlementHours
+                settlementHours, settlementMethod,
+                contract.getOverUnitPrice(), contract.getUnderUnitPrice()
         );
         BigDecimal billingAmount = breakdown.amount();
 
@@ -489,7 +497,10 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                     costPrice,
                     contract.getSettlementHoursMin(),
                     contract.getSettlementHoursMax(),
-                    settlementHours
+                    settlementHours,
+                    SettlementCalculator.costMethod(settlementMethod,
+                            contract.getCostOverUnitPrice(), contract.getCostUnderUnitPrice()),
+                    contract.getCostOverUnitPrice(), contract.getCostUnderUnitPrice()
             );
         }
 
@@ -601,6 +612,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             if (updated != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            recordConfirmer(record, tenantId);
             record.setStatus("確定");
         }
 
@@ -1139,6 +1151,32 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         }
     }
 
+    /**
+     * 確定操作ユーザー・表示名・確定日時を記録する（#858項目8）。
+     * 表示名は確定時点の real_name を snapshot し、後日の改名で作業報告書が
+     * 変わらないようにする。認証ユーザーが解決できない場合（バッチ等）は
+     * ID・名前を NULL のまま確定日時だけを残す。
+     */
+    private void recordConfirmer(WorkRecord record, String tenantId) {
+        Long userId = com.ses.common.util.SecurityUtils.currentUserId();
+        String name = null;
+        if (userId != null && sysUserMapper != null) {
+            com.ses.entity.SysUser user = sysUserMapper.selectById(userId);
+            if (user != null && (user.getTenantId() == null || tenantId.equals(user.getTenantId()))) {
+                name = user.getRealName() != null && !user.getRealName().isBlank()
+                        ? user.getRealName().trim() : user.getUsername();
+            } else {
+                // 別tenantのユーザーを確定者として残さない
+                userId = null;
+            }
+        }
+        LocalDateTime now = LocalDateTime.now();
+        baseMapper.updateConfirmerForTenant(record.getId(), userId, name, now, tenantId);
+        record.setConfirmedBy(userId);
+        record.setConfirmedByName(name);
+        record.setConfirmedAt(now);
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void approve(Long workRecordId) {
@@ -1179,6 +1217,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
             // 再試行。状態が変わったか、他のトランザクションが確定した
             throw BusinessException.of(409, "error.workRecord.concurrentModified");
         }
+        recordConfirmer(record, tenantId);
         record.setStatus("確定");
 
         // confirmMonth と同じBP生成後続処理を単契約分行う（BP要員のみ）。

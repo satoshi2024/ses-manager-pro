@@ -180,6 +180,10 @@ public interface ContractMapper extends BaseMapper<Contract> {
                cost_price = #{contract.costPrice}, cost_center_id = #{contract.costCenterId},
                settlement_hours_min = #{contract.settlementHoursMin}, settlement_hours_max = #{contract.settlementHoursMax},
                settlement_unit_minutes = #{contract.settlementUnitMinutes},
+               settlement_method = #{contract.settlementMethod},
+               over_unit_price = #{contract.overUnitPrice}, under_unit_price = #{contract.underUnitPrice},
+               cost_over_unit_price = #{contract.costOverUnitPrice},
+               cost_under_unit_price = #{contract.costUnderUnitPrice},
                fraction_rule = #{contract.fractionRule}, auto_renew = #{contract.autoRenew},
                remarks = #{contract.remarks}, direct_command_flag = #{contract.directCommandFlag},
                sales_user_id = #{contract.salesUserId}, commission_base_type = #{contract.commissionBaseType},
@@ -360,6 +364,17 @@ public interface ContractMapper extends BaseMapper<Contract> {
      */
     @Select("SELECT COUNT(*) FROM t_contract c WHERE c.quotation_line_id = #{quotationLineId}")
     int countByQuotationLineIncludingHidden(@org.apache.ibatis.annotations.Param("quotationLineId") Long quotationLineId);
+
+    /**
+     * 見積に結び付いた契約の数（#858 項目13）。見積明細経由（quotation_line_id）と
+     * 旧経路（quotation_id）の両方を、論理削除した契約も含めて数える。
+     * 明細差し替え・見積削除で contract.quotation_line_id の参照先を消さないための判定用で、
+     * 件数だけを返す（他tenantの契約内容は漏らさない）。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract c WHERE c.quotation_id = #{quotationId} "
+            + "OR c.quotation_line_id IN (SELECT ql.id FROM t_quotation_line ql "
+            + "WHERE ql.quotation_id = #{quotationId})")
+    int countByQuotationOrQuotationLine(@org.apache.ibatis.annotations.Param("quotationId") Long quotationId);
 
     /** 一意制約競合後、REPEATABLE READのsnapshotを避けて勝者行の現在値を取得する（見積明細版）。 */
     @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "

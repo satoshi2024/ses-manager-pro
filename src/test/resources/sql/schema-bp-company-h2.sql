@@ -129,6 +129,13 @@ CREATE TABLE IF NOT EXISTS `t_bp_price_negotiation` (
     `agreed_amount` DECIMAL(15, 2),
     `summary` TEXT,
     `document_id` BIGINT,
+    `negotiated_at` DATETIME,
+    `counterpart_name` VARCHAR(200),
+    `current_amount` DECIMAL(15, 2),
+    `result_summary` TEXT,
+    `contract_id` BIGINT,
+    `recorded_by` VARCHAR(100),
+    `responded_by` VARCHAR(100),
     `deleted_flag` INT NOT NULL DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP

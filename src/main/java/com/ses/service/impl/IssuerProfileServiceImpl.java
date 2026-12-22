@@ -131,6 +131,12 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
         List<IssuerBankAccount> safeAccounts = accounts == null ? List.of() : accounts;
 
         IssuerProfile existing = findProfile(profile.getLegalEntityId());
+        if (existing != null) {
+            // ロゴ・角印はアップロード画面（uploadImage/deleteImage）が正本。
+            // プロフィール保存の古い画面値で参照を巻き戻さない（#858項目3）。
+            profile.setLogoDocumentId(existing.getLogoDocumentId());
+            profile.setSealDocumentId(existing.getSealDocumentId());
+        }
         if (existing == null) {
             profile.setId(null);
             profile.setProfileVersion(1);
@@ -161,6 +167,169 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
             issuerBankAccountMapper.insert(account);
         }
         return issuerProfileMapper.selectById(profile.getId());
+    }
+
+    /** ロゴ・角印の容量上限。帳票描画側（IssuerImageLoader）の読込上限と同値に揃える。 */
+    static final int MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+
+    @Override
+    public IssuerProfile uploadImage(Long legalEntityId, ImageKind kind,
+                                     String originalName, String contentType, byte[] bytes) {
+        IssuerProfile profile = requireProfile(legalEntityId);
+        String extension = validateImage(originalName, contentType, bytes);
+        com.ses.service.DocumentService documentService = requireDocumentService();
+        String label = kind == ImageKind.LOGO ? "ロゴ" : "角印";
+        com.ses.dto.document.DocumentRegisterRequest request =
+                com.ses.dto.document.DocumentRegisterRequest.builder()
+                        .legalEntityId(legalEntityId)
+                        .documentType("ISSUER_IMAGE")
+                        .title("発行法人" + label + "画像: " + profile.getLegalName())
+                        .counterpartyType("INTERNAL")
+                        .counterpartyNameSnapshot(profile.getLegalName())
+                        .transactionDate(LocalDate.now())
+                        .direction("INTERNAL")
+                        .sourceType("MANUAL")
+                        .businessKey("ISSUER_IMAGE:" + legalEntityId + ":" + kind.name()
+                                + ":" + java.util.UUID.randomUUID())
+                        .originalName("issuer-" + kind.name().toLowerCase(java.util.Locale.ROOT)
+                                + "-" + legalEntityId + "." + extension)
+                        .contentType("png".equals(extension) ? "image/png" : "image/jpeg")
+                        .targetType("ISSUER_PROFILE")
+                        .targetId(profile.getId())
+                        .build();
+        com.ses.entity.Document document;
+        try (java.io.InputStream in = new java.io.ByteArrayInputStream(bytes)) {
+            document = documentService.registerReceived(request, in);
+        } catch (java.io.IOException e) {
+            throw BusinessException.of(500, "error.issuerProfile.imageUploadFailed");
+        }
+        // 台帳登録は独立commitされるため、確定や参照更新（409等）が失敗したら
+        // どこからも参照されない確定済み ISSUER_IMAGE を補償取消する
+        // （BP注文書の項目12と同じ方式。PR #961 低2）。本メソッドは
+        // transaction外のため、取消はその場で行ってよい。
+        try {
+            documentService.confirm(document.getId());
+            return updateImageReference(profile, kind, document.getId());
+        } catch (RuntimeException e) {
+            compensateCancelDocument(documentService, document.getId());
+            throw e;
+        }
+    }
+
+    /** 独立commit済みの台帳文書を補償取消する。取消失敗は元の失敗を上書きせずログに残す。 */
+    private void compensateCancelDocument(com.ses.service.DocumentService documentService,
+                                          Long documentId) {
+        if (documentId == null) {
+            return;
+        }
+        try {
+            documentService.cancelRegistration(documentId);
+        } catch (RuntimeException e) {
+            log.error("[発行法人画像] 孤児文書の補償取消に失敗しました（台帳に残存・要確認）: "
+                    + "documentId={} error={}", documentId, e.getMessage());
+        }
+    }
+
+    @Override
+    public IssuerProfile deleteImage(Long legalEntityId, ImageKind kind) {
+        IssuerProfile profile = requireProfile(legalEntityId);
+        // 台帳の実体は消さない。発行済み帳票のsnapshotが旧版を参照し続けるため。
+        return updateImageReference(profile, kind, null);
+    }
+
+    @Override
+    public ImageContent imageContent(Long legalEntityId, ImageKind kind) {
+        IssuerProfile profile = legalEntityId == null ? null : findProfile(legalEntityId);
+        if (profile == null) {
+            return null;
+        }
+        Long documentId = kind == ImageKind.LOGO
+                ? profile.getLogoDocumentId() : profile.getSealDocumentId();
+        if (documentId == null || documentServiceProvider == null) {
+            return null;
+        }
+        com.ses.service.DocumentService documentService = documentServiceProvider.getIfAvailable();
+        if (documentService == null) {
+            return null;
+        }
+        byte[] bytes = IssuerImageLoader.loadOne(documentServiceProvider, documentId);
+        if (bytes == null) {
+            return null;
+        }
+        return new ImageContent(bytes, isPng(bytes) ? "image/png" : "image/jpeg");
+    }
+
+    private IssuerProfile requireProfile(Long legalEntityId) {
+        IssuerProfile profile = legalEntityId == null ? null : findProfile(legalEntityId);
+        if (profile == null) {
+            throw BusinessException.of(400, "error.issuerProfile.profileNotRegistered");
+        }
+        return profile;
+    }
+
+    private com.ses.service.DocumentService requireDocumentService() {
+        com.ses.service.DocumentService documentService = documentServiceProvider == null
+                ? null : documentServiceProvider.getIfAvailable();
+        if (documentService == null) {
+            throw BusinessException.of(500, "error.issuerProfile.imageUploadFailed");
+        }
+        return documentService;
+    }
+
+    /** 画像参照だけを切り替える（口座・他項目は触らない）。版も進める。 */
+    private IssuerProfile updateImageReference(IssuerProfile profile, ImageKind kind,
+                                               Long documentId) {
+        com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<IssuerProfile> update =
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<IssuerProfile>()
+                        .eq("id", profile.getId())
+                        .set(kind == ImageKind.LOGO ? "logo_document_id" : "seal_document_id",
+                                documentId)
+                        .setSql("profile_version = profile_version + 1")
+                        .setSql("version = version + 1");
+        if (issuerProfileMapper.update(null, update) == 0) {
+            throw BusinessException.of(409, "error.issuerProfile.versionConflict");
+        }
+        return issuerProfileMapper.selectById(profile.getId());
+    }
+
+    /**
+     * ロゴ・角印の形式・容量検証（#858項目3）。PNG/JPEGのみ・2MB以下。
+     * 拡張子とContent-Typeの組に加え、実体を画像としてデコードできること
+     * （マジックバイト・寸法上限を含む FileKind.PHOTO の検証）まで確認する。
+     * 角印の透過にはPNGを推奨する（画面の案内文言）。
+     *
+     * @return 正規化した拡張子（png/jpg）
+     */
+    static String validateImage(String originalName, String contentType, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            throw BusinessException.of(400, "error.issuerProfile.imageRequired");
+        }
+        if (bytes.length > MAX_IMAGE_BYTES) {
+            throw BusinessException.of(400, "error.issuerProfile.imageTooLarge");
+        }
+        String extension = extensionOf(originalName);
+        if (!com.ses.common.enums.FileKind.PHOTO.isExtensionAllowed(extension)
+                || !com.ses.common.enums.FileKind.PHOTO.isContentTypeAllowed(extension, contentType)
+                || !com.ses.common.enums.FileKind.PHOTO.isMagicBytesAllowed(extension, bytes)) {
+            throw BusinessException.of(400, "error.issuerProfile.imageFormatInvalid");
+        }
+        return "jpeg".equals(extension) ? "jpg" : extension;
+    }
+
+    private static String extensionOf(String originalName) {
+        if (!StringUtils.hasText(originalName)) {
+            return null;
+        }
+        String name = originalName.trim();
+        int dot = name.lastIndexOf('.');
+        return dot < 0 || dot == name.length() - 1 ? null
+                : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static boolean isPng(byte[] bytes) {
+        return bytes.length >= 4
+                && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P'
+                && bytes[2] == 'N' && bytes[3] == 'G';
     }
 
     private void validate(IssuerProfile profile, List<IssuerBankAccount> accounts) {
