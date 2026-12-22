@@ -286,12 +286,14 @@ const SES = {
          * 折り返しで高さが変わるので、表示のたびとリサイズで測り直す。
          */
         _syncAlertOffset: function() {
+            const root = document.documentElement;
+            if (!root || !root.style) return;
             const alert = document.getElementById('administrator-readiness');
             if (alert) {
-                document.documentElement.style.setProperty(
+                root.style.setProperty(
                         '--administrator-alert-height', alert.offsetHeight + 'px');
             } else {
-                document.documentElement.style.removeProperty('--administrator-alert-height');
+                root.style.removeProperty('--administrator-alert-height');
             }
         },
 

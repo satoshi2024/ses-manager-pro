@@ -269,7 +269,7 @@ function updateInvoiceStatus(id, status, requireDate = false) {
             cancelButtonText: SES.i18n.t('common.btn.cancel'),
             inputValidator: (value) => {
                 const normalized = window.SesDatePicker ? SesDatePicker.normalize('date', value) : value;
-                if (!normalized) return SES.i18n.t('datePicker.invalid', '日付・時刻の形式が正しくありません（例: 2026-12-22）');
+                if (!normalized) return SES.i18n.t('datePicker.invalid');
                 const input = document.querySelector('.swal2-input');
                 if (input) input.value = normalized;
                 return undefined;

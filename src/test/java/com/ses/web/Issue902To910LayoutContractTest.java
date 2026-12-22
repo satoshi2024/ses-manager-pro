@@ -158,7 +158,10 @@ class Issue902To910LayoutContractTest {
                 .contains("flex-shrink: 0;");
 
         // 対象ボタンの実在（表の操作列・カード見出し・col-md-2 の実行ボタン）
-        assertThat(read("static/js/modules/asset-inventory.js")).contains("照合ワークスペース");
+        // #930 でラベルは i18n キー化されたため、キーとボタン自体の実在で固定する
+        assertThat(read("static/js/modules/asset-inventory.js"))
+                .contains("btn btn-outline-primary btn-sm btn-open-detail")
+                .contains("SES.i18n.t('asset.inventory.openWorkspace')");
         assertThat(read("static/js/modules/approval-routes.js")).contains("btn btn-outline-danger btn-sm");
         assertThat(read("static/js/modules/management-reports.js")).contains("managementReport.scheduleEnable");
         assertThat(read("static/js/modules/dashboard.js")).contains("btn-ai-match");

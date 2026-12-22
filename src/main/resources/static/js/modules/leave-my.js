@@ -74,8 +74,7 @@
         const pending = Number(balance.pendingMinutes || 0);
         if (pending <= 0) return '';
         return ' ' + t('leave.balance.pending',
-            [formatBalance(pending), formatBalance(Number(balance.balanceMinutes || 0) - pending)],
-            SES.i18n.t('leave.balance.pendingAvailable', [formatBalance(pending), formatBalance(Number(balance.balanceMinutes || 0) - pending)]));
+            [formatBalance(pending), formatBalance(Number(balance.balanceMinutes || 0) - pending)]);
     }
 
     function formatMinutes(minutes) {

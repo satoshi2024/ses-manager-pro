@@ -230,6 +230,8 @@ async function testCommonForbiddenHandling() {
         setTimeout,
         fetch: async () => fetchResponse,
         document: { addEventListener() {}, createElement: () => ({}), body: {}, getElementById: () => null },
+        // 403トーストは SES.i18n.t('error.http.403') で引くため、ja bundle の値を渡す
+        SES_MESSAGES: { 'error.http.403': 'アクセス権限がありません。' },
         $: () => ({})
     };
     sandbox.window = sandbox;

@@ -30,6 +30,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
  *   {@code templates/error-layout.html}）で出し、未ログイン・ポータル・
  *   制限セッション・レイアウト情報が取れないときだけ、サイドバー・DB・
  *   認証が壊れていても出せる単独カード（{@code templates/error.html}）にする。
+ *   CsrfFilter より前のフィルタ段（機能スイッチOFFの404等）で止まった要求は
+ *   {@code _csrf} 属性が無く、ヘッダーのログアウト欄が描画できないため、
+ *   その場合も単独カードへ落としてエラー画面自体は必ず出し切る。
  *   これにより顧客に生のスタックトレースやWhitelabelページを見せない。
  */
 @Controller
@@ -105,7 +108,8 @@ public class CustomErrorController implements ErrorController {
      * ログイン中の社内利用者に普段のレイアウトで出すための情報を model へ入れる（#935）。
      * GlobalControllerAdvice は page パッケージ限定のため、エラー画面ではここで同じ値を供給する。
      * 認証が無い・社内ロールでない・ポータル・制限セッション（break-glass／bootstrap）の
-     * ときや、メニュー等が取れない（空・例外）ときは単独カードへ落とす。権限の無い
+     * とき、CsrfFilter より前のフィルタ段で止まって {@code _csrf} 属性が無いときや、
+     * メニュー等が取れない（空・例外）ときは単独カードへ落とす。権限の無い
      * メニューは allowedMenus の判定（通常画面と同じ）で隠れるため、403 の画面名や
      * 権限の詳細をここで新たに漏らすことはない。
      *
@@ -114,6 +118,13 @@ public class CustomErrorController implements ErrorController {
     private boolean populateLayoutIfPossible(HttpServletRequest request, String requestUri,
                                              boolean portalError, Model model) {
         if (portalError || isRestrictedSession(request)) {
+            return false;
+        }
+        // CsrfFilter より前のフィルタ段（機能スイッチOFFの404・403等）で止まった
+        // 要求は _csrf 属性が無く、レイアウトのヘッダー（ログアウト欄）が描画途中で
+        // 落ちて応答が途中で切れる。レイアウト描画の前提が揃わないときは単独カードへ
+        // 落とし、エラー画面自体は必ず出し切る（安全網）。
+        if (request.getAttribute("_csrf") == null) {
             return false;
         }
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -148,8 +159,16 @@ public class CustomErrorController implements ErrorController {
             model.addAttribute("currentRoleName", currentRoleName);
             model.addAttribute("currentUri", originalUri);
             model.addAttribute("currentNavKey", advice.currentNavKeyForUri(originalUri));
-            // 言語切替は /error ではなく元の画面へ戻す（403・404 は切替先で再び出る）
-            model.addAttribute("langSwitchBase", originalUri + "?lang=");
+            // 言語切替は /error ではなく元の画面へ戻す（403・404 は切替先で再び出る）。
+            // 元のクエリは lang 以外を保持する（通常画面の langSwitchBase と同じ組み立て）。
+            // エラーディスパッチでは getQueryString() が元の値を返さないことがあるため、
+            // まず ERROR_QUERY_STRING 属性を見る。
+            String originalQuery = attr(request, RequestDispatcher.ERROR_QUERY_STRING);
+            if (originalQuery == null) {
+                originalQuery = request.getQueryString();
+            }
+            model.addAttribute("langSwitchBase",
+                    GlobalControllerAdvice.langSwitchBaseFor(originalUri, originalQuery));
             return true;
         } catch (RuntimeException e) {
             return false;

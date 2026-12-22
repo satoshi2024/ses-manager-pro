@@ -80,6 +80,8 @@ class Issue935ErrorPageLayoutTest {
                 .perform(get("/error")
                         .requestAttr(RequestDispatcher.ERROR_STATUS_CODE, 403)
                         .requestAttr(RequestDispatcher.ERROR_REQUEST_URI, "/system-config")
+                        // CsrfFilter を通った要求には _csrf 属性がある（レイアウト描画の前提）
+                        .requestAttr("_csrf", new Object())
                         .header("Accept", "text/html"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("error-layout"))
@@ -89,6 +91,44 @@ class Issue935ErrorPageLayoutTest {
                 // 左ナビの現在位置と言語切替は /error ではなく元の画面基準
                 .andExpect(model().attribute("currentNavKey", "/system-config"))
                 .andExpect(model().attribute("langSwitchBase", "/system-config?lang="));
+    }
+
+    @Test
+    void CsrfFilter前のフィルタ段エラーは単独カードへ落とす() throws Exception {
+        // 機能スイッチOFFの404等、CsrfFilter より前で止まった要求は _csrf 属性が無く、
+        // レイアウトのヘッダーが描画途中で落ちて応答が途中で切れていた。
+        // ログイン中でも単独カードへ落とし、エラー画面自体は必ず出し切る。
+        loginAs("管理者");
+        mockMvc(adviceWithMenus(List.of("dashboard")))
+                .perform(get("/error")
+                        .requestAttr(RequestDispatcher.ERROR_STATUS_CODE, 404)
+                        .requestAttr(RequestDispatcher.ERROR_REQUEST_URI, "/lifecycle")
+                        .header("Accept", "text/html"))
+                .andExpect(view().name("error"))
+                .andExpect(model().attribute("errorAuthenticated", true))
+                .andExpect(model().attributeDoesNotExist("allowedMenus"));
+        // ヘッダー側も _csrf が無ければログアウトの hidden 欄を出さず描画を落とさない
+        String header = Files.readString(
+                RESOURCES.resolve("templates/layout/header.html"), StandardCharsets.UTF_8);
+        assertThat(header).contains("th:if=\"${_csrf != null}\"")
+                .contains("th:name=\"${_csrf.parameterName}\"");
+    }
+
+    @Test
+    void 言語切替は元のクエリをlang以外保持する() throws Exception {
+        loginAs("管理者");
+        mockMvc(adviceWithMenus(List.of("dashboard")))
+                .perform(get("/error")
+                        .requestAttr(RequestDispatcher.ERROR_STATUS_CODE, 403)
+                        .requestAttr(RequestDispatcher.ERROR_REQUEST_URI, "/engineer/list")
+                        .requestAttr(RequestDispatcher.ERROR_QUERY_STRING,
+                                "keyword=abc&lang=en&page=2")
+                        .requestAttr("_csrf", new Object())
+                        .header("Accept", "text/html"))
+                .andExpect(view().name("error-layout"))
+                // 通常画面の langSwitchBase と同じく lang だけ除去して他は保持する
+                .andExpect(model().attribute("langSwitchBase",
+                        "/engineer/list?keyword=abc&page=2&lang="));
     }
 
     @Test

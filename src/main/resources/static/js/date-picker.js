@@ -8,12 +8,18 @@
  * 差し替える。入力欄の値は従来どおり ISO 形式
  * （yyyy-MM-dd / yyyy-MM / HH:mm[:ss] / yyyy-MM-ddTHH:mm[:ss]）のまま保持し、
  * 送信値・JS からの読み書きは変えない。手入力も ISO 形式（区切りは - / 可）で受け付ける。
+ * スマホの数字キーパッド（inputmode="numeric"）には : や T が無いため、
+ * 区切りなしの連続数字も受ける（date=yyyyMMdd、month=yyyyMM、
+ * time=HHmm / Hmm / HHmmss / Hmmss、datetime-local=yyyyMMddHHmm 等）。
  *
- * 手入力の検証は blur だけでなく、Enter・フォーム送信・ボタン押下（JS 保存）・
- * SweetAlert2 の確定（input: 'date' や html 内の datetime-local を含む）の
- * いずれの経路でも、値を読む側より先にキャプチャ段階で正規化・検証する。
- * 不正値・min/max 範囲外・step 不一致は custom validity と aria-invalid で示し、
- * Enter・送信・Swal 確定は止める。
+ * 手入力の検証は blur だけでなく、change・Enter・フォーム送信・ボタン押下
+ * （JS 保存）・SweetAlert2 の確定（input: 'date' や html 内の datetime-local を
+ * 含む）のいずれの経路でも、値を読む側より先にキャプチャ段階で正規化・検証する。
+ * 特に change は既存ハンドラ（月切替で API を呼ぶ等）へ未正規化・不正のまま
+ * 届くと二重・不正な API 呼び出しになるため、document キャプチャで先に
+ * 正規化し、不正なら元の change を止め、値が変わるなら正規化後の
+ * input/change だけを1回流す。不正値・min/max 範囲外・step 不一致は
+ * custom validity と aria-invalid で示し、Enter・送信・Swal 確定は止める。
  */
 (function () {
     'use strict';
@@ -101,6 +107,16 @@
         if (type === 'date' || type === 'datetime-local') {
             var datePart = v, timePart = null;
             if (type === 'datetime-local') {
+                // 区切りなし連続数字（yyyyMMdd + Hmm/HHmm/Hmmss/HHmmss）。
+                // 数字キーパッドに T・: が無いスマホ手入力用。
+                var compact = v.match(/^(\d{4})(\d{2})(\d{2})(\d{3,6})$/);
+                if (compact) {
+                    if (!validDate(+compact[1], +compact[2], +compact[3])) return null;
+                    var compactTime = normalize('time', compact[4]);
+                    return compactTime
+                        ? fmtDate(+compact[1], +compact[2], +compact[3]) + 'T' + compactTime
+                        : null;
+                }
                 var split = v.match(/^(\S+)[T ](\S+)$/);
                 if (!split) return null;
                 datePart = split[1]; timePart = split[2];
@@ -118,7 +134,11 @@
             return fmtMonth(+m[1], +m[2]);
         }
         if (type === 'time') {
-            m = v.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+            // 区切りあり（HH:mm[:ss]）と、数字キーパッド用の区切りなし
+            // （HHmm / Hmm / HHmmss / Hmmss。末尾2桁が分、秒付きは末尾4桁が分秒）。
+            // 1〜2桁だけ（時だけ）は未完成として受け付けない。
+            m = v.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+                || v.match(/^(\d{1,2})(\d{2})(?:(\d{2}))?$/);
             if (!m || +m[1] > 23 || +m[2] > 59 || (m[3] && +m[3] > 59)) return null;
             // 秒が書かれていれば :00 でも落とさない（値が変わってしまうため）。
             return fmtTime(+m[1], +m[2], m[3] ? +m[3] : null);
@@ -210,7 +230,11 @@
     var current = null; // { input, type, viewYear, viewMonth, selected }
     var lastInput = null;
     var suppressOpen = false;
-    var applying = false; // 自分で発火した input イベントで validity を消さないための印
+    var applying = 0; // 自分で発火した input イベントで validity を消さないための印（入れ子対応）
+    // 自分で発火した change イベントの控え。document キャプチャの change
+    // 正規化が自前イベントを再処理して無限ループ・二重配信にならないよう、
+    // イベント単位で素通しする（ハンドラ内で別途発火された change は対象外）。
+    var firedChangeEvents = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
 
     function setValidity(input, error) {
         input.setCustomValidity(error || '');
@@ -219,19 +243,23 @@
     }
 
     function fireInputChange(input) {
-        applying = true;
+        applying++;
         try {
             input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
+            var changeEvent = new Event('change', { bubbles: true });
+            if (firedChangeEvents) firedChangeEvents.add(changeEvent);
+            input.dispatchEvent(changeEvent);
         } finally {
-            applying = false;
+            applying--;
         }
     }
 
     /**
      * 入力欄の現在値を正規化し、形式・範囲・step を検証して validity へ反映する。
-     * 値が変わった場合だけ input/change を両方発火する（不変なら発火しない）。
-     * 戻り値は送信・確定してよいか。
+     * 値が変わり、かつ検証を通った場合だけ input/change を両方発火する
+     * （不変なら発火しない。範囲外・step 不一致の値を change で既存
+     * ハンドラへ届けると不正な API 呼び出しになるため、その場合は
+     * 表示だけ正規化して発火しない）。戻り値は送信・確定してよいか。
      */
     function applyNormalization(input) {
         var type = input.dataset.sesPickerType;
@@ -242,13 +270,10 @@
             return false;
         }
         var error = validateValue(input, type, normalized);
-        if (input.value !== normalized) {
-            input.value = normalized;
-            setValidity(input, error);
-            fireInputChange(input);
-        } else {
-            setValidity(input, error);
-        }
+        var changed = input.value !== normalized;
+        if (changed) input.value = normalized;
+        setValidity(input, error);
+        if (changed && !error) fireInputChange(input);
         return !error;
     }
 
@@ -790,12 +815,14 @@
         input.setAttribute('type', 'text');
         input.classList.add('ses-date-input');
         input.setAttribute('autocomplete', 'off');
+        // 数字キーパッドには : や T が無いが、区切りなし連続数字
+        // （0930 / 202612220930 等）を受け付けるため numeric のままでよい。
         input.setAttribute('inputmode', 'numeric');
         input.setAttribute('aria-haspopup', 'dialog');
         input.setAttribute('aria-expanded', 'false');
         if (!input.getAttribute('placeholder')) {
             input.setAttribute('placeholder',
-                { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm',
+                { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm / HHmm',
                   'datetime-local': 'yyyy-MM-ddTHH:mm' }[type]);
         }
         input.addEventListener('focus', function () { if (!suppressOpen) open(input); });
@@ -829,6 +856,41 @@
     function enhancedInputs(root) {
         return Array.prototype.slice.call(
             (root || document).querySelectorAll('input[data-ses-picker-type]'));
+    }
+
+    /**
+     * change のキャプチャ処理。手入力の change は blur より先に既存
+     * ハンドラ（月切替で API を呼ぶ等）へ届くため、未正規化値
+     * （202612 / 2026/1）や不正値（abc）のまま配信され、その後 blur
+     * 正規化でもう一度 change が飛んで二重・不正な API 呼び出しになる。
+     * document キャプチャで対象入力を先に正規化・検証し、
+     * - 正規化済みで検証も通る値: 元の change をそのまま1回だけ通す
+     * - 値が変わる正しい入力: 元の change を止め、正規化後の
+     *   input/change だけを1回流す
+     * - 形式不正・min/max 範囲外・step 不一致: 元の change を止め、
+     *   validity を表示して既存ハンドラへ届けない
+     * 自前で発火した change（fireInputChange）はイベント単位で素通しし、
+     * 再入・無限ループを防ぐ。blur・Enter・submit・Swal 経路の
+     * applyNormalization と同じ判定に集約する。
+     */
+    function onChangeCapture(e) {
+        if (firedChangeEvents && firedChangeEvents.has(e)) {
+            firedChangeEvents.delete(e);
+            return;
+        }
+        if (!firedChangeEvents && applying) return;
+        var input = e.target;
+        if (!input || !input.dataset || !input.dataset.sesPickerType) return;
+        var type = input.dataset.sesPickerType;
+        var normalized = normalize(type, input.value);
+        if (normalized !== null && normalized === input.value
+                && !validateValue(input, type, normalized)) {
+            setValidity(input, '');
+            return; // 正規化済みの正しい値: 元の change をそのまま通す
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!applyNormalization(input)) input.reportValidity();
     }
 
     /**
@@ -938,6 +1000,7 @@
                 Array.prototype.forEach.call(mutation.addedNodes, enhanceAll);
             });
         }).observe(document.body, { childList: true, subtree: true });
+        document.addEventListener('change', onChangeCapture, true);
         document.addEventListener('keydown', onKeydownCapture, true);
         document.addEventListener('click', onClickCapture, true);
         document.addEventListener('submit', onSubmitCapture, true);

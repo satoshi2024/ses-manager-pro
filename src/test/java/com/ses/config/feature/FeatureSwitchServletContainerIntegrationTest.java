@@ -144,7 +144,15 @@ class FeatureSwitchServletContainerIntegrationTest {
                     .isEqualTo(genuineNotFound.headers().firstValue(header));
         }
         assertThat(adminBlocked.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
-        assertThat(admin.get("/lifecycle", "text/html").statusCode()).isEqualTo(404);
+        // ログイン中でも CsrfFilter 前で止まるため _csrf 属性が無く、レイアウト版
+        // エラー画面はヘッダー描画で落ちて応答が途中で切れていた（#935）。
+        // 単独カードへ落として、エラー画面を最後まで出し切ること。
+        HttpResponse<String> adminBlockedPage = admin.get("/lifecycle", "text/html");
+        assertThat(adminBlockedPage.statusCode()).isEqualTo(404);
+        assertThat(adminBlockedPage.body())
+                .contains("ページが見つかりません")
+                .contains("error-card");
+        assertThat(adminBlockedPage.body().strip()).endsWith("</html>");
     }
 
     @Test

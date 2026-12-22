@@ -116,8 +116,9 @@ class Issue929DatePickerContractTest {
         // Enter 不正・Swal 確定不正は止める。Swal 内（input:'date' / html 内
         // datetime-local）も除外しない
         assertThat(js).contains("closest('.swal2-confirm')", "closest('.swal2-container')");
-        // blur 正規化は値が変わった場合だけ input/change を両方発火する
-        assertThat(js).contains("if (input.value !== normalized)",
+        // blur 正規化は値が変わり検証も通った場合だけ input/change を両方発火する
+        assertThat(js).contains("var changed = input.value !== normalized",
+                "if (changed && !error) fireInputChange(input)",
                 "new Event('input'", "new Event('change'");
         // Swal の validator / preConfirm 側でも normalize で判定する（二重の守り）
         for (String module : List.of("static/js/modules/contract.js",
@@ -128,6 +129,32 @@ class Issue929DatePickerContractTest {
         }
         assertThat(read("static/js/modules/contract-compliance.js"))
                 .contains("SesDatePicker.normalize('datetime-local'");
+    }
+
+    @Test
+    void 手入力changeは正規化してから既存ハンドラへ1回だけ届く() throws IOException {
+        String js = read("static/js/date-picker.js");
+        // change は blur より先に月切替等の既存ハンドラへ届くため、
+        // document キャプチャで正規化・検証してから配信する。
+        // 未正規化・不正の元の change は止め、正規化後の change だけを
+        // 1回流して二重・不正な API 呼び出しを防ぐ
+        assertThat(js).contains(
+                "document.addEventListener('change', onChangeCapture, true)",
+                "function onChangeCapture", "e.stopImmediatePropagation()",
+                "firedChangeEvents");
+        // 範囲外・step 不一致の値は blur・Enter 等の経路でも
+        // change で既存ハンドラへ届けない
+        assertThat(js).contains("if (changed && !error) fireInputChange(input)");
+    }
+
+    @Test
+    void スマホ数字キーパッド向けに区切りなし入力を受ける() throws IOException {
+        String js = read("static/js/date-picker.js");
+        // inputmode="numeric" のキーパッドには : や T が無いため、
+        // time=HHmm、datetime-local=yyyyMMddHHmm 等の連続数字を受ける
+        assertThat(js).contains("inputmode', 'numeric'",
+                "(\\d{4})(\\d{2})(\\d{2})(\\d{3,6})",
+                "(\\d{1,2})(\\d{2})(?:(\\d{2}))?");
     }
 
     @Test

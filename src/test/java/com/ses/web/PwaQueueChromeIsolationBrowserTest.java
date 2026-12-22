@@ -34,10 +34,11 @@ class PwaQueueChromeIsolationBrowserTest {
     private static final Path STATIC = Path.of("src/main/resources/static");
     private static final Set<String> STATIC_ALLOWLIST = Set.of(
             "/service-worker.js", "/offline.html", "/favicon.svg", "/manifest.webmanifest",
-            "/css/common.css", "/lib/bootstrap/bootstrap.min.css", "/lib/bootstrap-icons/bootstrap-icons.min.css",
+            "/css/common.css", "/css/date-picker.css",
+            "/lib/bootstrap/bootstrap.min.css", "/lib/bootstrap-icons/bootstrap-icons.min.css",
             "/lib/bootstrap/bootstrap.bundle.min.js", "/lib/jquery/jquery.min.js",
             "/lib/sweetalert2/sweetalert2.min.css", "/lib/sweetalert2/sweetalert2.all.min.js",
-            "/js/common.js", "/js/pwa-queue.js", "/js/profile.js", "/js/modules/my-timesheet.js",
+            "/js/common.js", "/js/date-picker.js", "/js/pwa-queue.js", "/js/profile.js", "/js/modules/my-timesheet.js",
             "/js/modules/attendance-my.js", "/js/modules/my-expenses.js", "/js/modules/my-profile.js");
 
     @Test

@@ -908,7 +908,7 @@ Toast.error((err.responseJSON && err.responseJSON.message)
                 }
                 if (!expiresAt) {
                     Swal.showValidationMessage(expiresInput.value
-                        ? SES.i18n.t('datePicker.invalid', '日付・時刻の形式が正しくありません（例: 2026-12-22）')
+                        ? SES.i18n.t('datePicker.invalid')
                         : SES.i18n.t('cpp.finding.expiresRequired', '有効期限を入力してください'));
                     return false;
                 }
