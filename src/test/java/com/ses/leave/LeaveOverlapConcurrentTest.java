@@ -1,5 +1,6 @@
 package com.ses.leave;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.common.exception.BusinessException;
 import com.ses.dto.leave.LeaveApplyRequest;
 import com.ses.entity.ApprovalRequest;
@@ -11,8 +12,6 @@ import com.ses.service.SystemConfigService;
 import com.ses.service.approval.ApprovalEngineService;
 import com.ses.service.approval.ApprovalRequestCommand;
 import com.ses.service.accounting.AccountingTenantContextHolder;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import com.ses.test.TenantTestSecurity;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,8 +27,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -56,24 +53,11 @@ import static org.mockito.Mockito.when;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers(disabledWithoutDocker = true)
 class LeaveOverlapConcurrentTest {
-
-    @Container
-    @SuppressWarnings("resource") // ライフサイクルは Testcontainers Extension が管理する。
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_db")
-            .withUsername("root")
-            .withPassword("ses");
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "leave_overlap");
     }
 
     private static final long USER_ID = 92042L;

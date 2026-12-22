@@ -398,7 +398,7 @@ production の `docker-compose.yml` は `build:` を持たず、全 service が 
   source 側を root で動かすため、この表で足りることは CI の integration では確かめられない（**本番相当の権限での実測は未取得**。DBA が
   本番の account で初回の full・checkpoint・archive を流して確かめる）。書込み静止の provider の SQL がこの表の権限（対象 DB の
   `SELECT` と要求の表への表単位の `INSERT`・`UPDATE`）だけで動き、業務の表と応答の表へは書けないことは、Java の MySQL 契約試験
-  `BackupQuiesceProviderContractMySqlTest`（RB-QUIESCE BWQ-011。mysql-test の shard 3）が確かめる（Runner の証跡は未取得）。
+  `BackupQuiesceProviderContractMySqlTest`（RB-QUIESCE BWQ-011。mysql-test の shard）が確かめる（Runner の証跡は未取得）。
 
 #### restore target role の権限（RB-W P2-2。integration の `restore-svc` はこれだけで復元・検証する）
 
@@ -596,7 +596,7 @@ app 側の書込み静止の log（`errorCode=BACKUP_QUIESCE_*`）と metric（`
   `full-dump-start-lock.txt`（mysqldump 8.4 の起点の lock の待ち）は記録だけで判定しない。
 - **integration の backup account は root で、最小権限は確かめない**。preflight が表単位の GRANT の行を求めるため、本番と同じ要求の表への
   表単位の `GRANT INSERT, UPDATE` を root にも付けるが、root は全権限を持つ。provider の SQL が「source 側の account の権限」の表の権限
-  だけで動くことは `BackupQuiesceProviderContractMySqlTest`（BWQ-011。mysql-test の shard 3）が確かめる。本番は専用の backup account
+  だけで動くことは `BackupQuiesceProviderContractMySqlTest`（BWQ-011。mysql-test の shard）が確かめる。本番は専用の backup account
   （上の表の権限）に、deploy-runbook §3.4（Flyway の後）で表単位の GRANT を付けてから初回 backup を取る。responder の合成 user
   （`ses-int-app`）は信号表の表単位の権限だけを持ち、PROCESS を持たない（自分の接続だけを観測する）。
 - 書込み静止の unit（tool image の中）: `tests/quiesce-db-test.sh`（fake の mysql で provider の手順・保持 process・verify・release・

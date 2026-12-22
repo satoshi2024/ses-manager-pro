@@ -1,11 +1,10 @@
 package com.ses.service.ai;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.common.audit.ActorType;
 import com.ses.common.audit.ConfirmationSource;
 import com.ses.entity.AuditLog;
 import com.ses.service.AuditLogService;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -21,8 +20,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -40,24 +37,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers
 class AiExternalSendAuditMySqlIntegrationTest {
-
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_db")
-            .withUsername("root")
-            .withPassword("ses");
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "ai_external_send_audit_my_sql");
     }
 
     private static final String KEY_PREFIX = "nf08-mysql-audit-";

@@ -1,5 +1,6 @@
 package com.ses.service.ai.copilot;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
@@ -11,8 +12,6 @@ import com.ses.service.ai.copilot.summary.CopilotCostState;
 import com.ses.service.ai.copilot.summary.DispatchOutcome;
 import com.ses.service.ai.copilot.summary.SummaryCostEvidence;
 import com.ses.service.ai.copilot.summary.SummaryResponse;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.support.AopUtils;
@@ -30,8 +29,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.junit.jupiter.api.Tag;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
@@ -71,23 +68,10 @@ import static org.mockito.Mockito.verify;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers
 class CopilotRunServiceMySqlIntegrationTest {
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_db")
-            .withUsername("root")
-            .withPassword("ses");
-
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "copilot_run_service_my_sql");
     }
 
     @Autowired private CopilotRunService runService;

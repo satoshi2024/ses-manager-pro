@@ -1,13 +1,12 @@
 package com.ses.service.security;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
 import com.ses.entity.SysUser;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.SysUserService;
 import com.ses.test.InnoDbRecordLockWaits;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -25,8 +24,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.UUID;
@@ -50,24 +47,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = "app.security.oidc.local-login-enabled=true")
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers(disabledWithoutDocker = true)
 class PasswordChangeLoginRaceMySqlTest {
-
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_db")
-            .withUsername("root")
-            .withPassword("ses");
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "password_change_login_race");
     }
 
     private static final String OLD = "OldPassword2026x";

@@ -6,16 +6,27 @@ on:
   pull_request:
     branches: [main]
 
+# 同じ PR へ新しい push が来たら古い CI 実行をキャンセルして runner 枠の詰まりを防ぐ（main は履歴を残すため止めない）
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # fast の suite は2つの shard に分けて並列で走らせる。分け方は scripts/test-suites/fast-shard-1.txt（shard 1 = 当たる物、
+  # shard 2 = 残りの全部）。同じ file を includes と excludes に使うので、test の抜けと二重実行は起きない。
   fast-test:
-    name: fast tests (H2 / unit / MVC)
+    name: fast tests (H2 / unit / MVC) (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -24,13 +35,22 @@ jobs:
       # JsSyntaxCheckTest（全JSモジュールの node --check）に必要。
       # CI=true のときは「Nodeが無ければskipではなく失敗」する契約になっている。
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
 
       # 既定profileはmysql/performance tagを明示的に除外する。環境依存skipではない。
+      # CI では JaCoCo レポートを保存・参照しないため、計装オーバーヘッドを省く（ローカルの verify-like-ci.ps1 では引き続き出力する）。
+      # 4 vCPU / 16 GB runner 上で 2 fork × 35% max heap に抑え、OS・metaspace の余裕を残しつつ OOM を避けながら高速化する。
       - name: Run fast tests
-        run: mvn -B clean test
+        run: |
+          case "${{ matrix.shard }}" in
+            1) selection=-Dsurefire.includesFile ;;
+            2) selection=-Dsurefire.excludesFile ;;
+            *) echo "Error: 分け方の決まっていない shard です: ${{ matrix.shard }}"; exit 1 ;;
+          esac
+          mvn -B clean test -Djacoco.skip=true -Dsurefire.forkCount=2 -Dsurefire.maxRamPercentage=35 \
+            "${selection}=scripts/test-suites/fast-shard-1.txt"
 
       - name: Ensure no tests were skipped
         run: |
@@ -41,9 +61,11 @@ jobs:
             exit 1
           fi
 
-      # cloudformation-guard が照合する、展開した task definition（CloudFormationTaskDefinitionTest が書き出す）
+      # cloudformation-guard が照合する、展開した task definition（CloudFormationTaskDefinitionTest が書き出す。com.ses.ops は
+      # shard 2 で走るので、この2つの upload は shard 2 だけで行う）
       - name: Upload rendered task definitions
-        uses: actions/upload-artifact@v4
+        if: matrix.shard == 2
+        uses: actions/upload-artifact@v7
         with:
           name: cfn-rendered
           path: target/cloudformation-rendered/*.json
@@ -54,7 +76,8 @@ jobs:
 
       # LOCAL の方式と緊急の入口を開く組は別の directory（照合 script の自己試験が、既定の directory の組の数を固定で確かめるため）
       - name: Upload rendered task definitions (login modes)
-        uses: actions/upload-artifact@v4
+        if: matrix.shard == 2
+        uses: actions/upload-artifact@v7
         with:
           name: cfn-rendered-login
           path: target/cloudformation-rendered-login/*.json
@@ -64,9 +87,9 @@ jobs:
 
       - name: Upload fast-test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: surefire-reports-fast
+          name: surefire-reports-fast-${{ matrix.shard }}
           path: target/surefire-reports/
           retention-days: 7
 
@@ -76,13 +99,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -96,10 +119,11 @@ jobs:
           fi
           docker version --format 'Docker Engine {{.Server.Version}} / API {{.Server.APIVersion}}'
 
+      # CI では JaCoCo レポートを保存・参照しないため、計装オーバーヘッドを省く（ローカルの verify-like-ci.ps1 では引き続き出力する）。
       - name: Run MySQL tests
         run: |
           tests=$(paste -sd, "scripts/test-suites/mysql-shard-${{ matrix.shard }}.txt")
-          mvn -B clean test -Pmysql-tests -Dtest="$tests"
+          mvn -B clean test -Pmysql-tests -Djacoco.skip=true -Dtest="$tests"
 
       # 本番と同じ MySQL 8.4 LTS の、digest で固定した build で走ったことの証拠。既定image（MySqlTestImages.DEFAULT_IMAGE。
       # mysql@sha256:... の表記）をsourceから読み、pull済みであること（少なくとも1つのtestが使ったこと）と、その image の
@@ -155,7 +179,7 @@ jobs:
 
       - name: Upload MySQL-test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: surefire-reports-mysql-${{ matrix.shard }}
           path: target/surefire-reports/
@@ -166,10 +190,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -189,7 +213,7 @@ jobs:
 
       - name: Upload performance-test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: surefire-reports-performance
           path: target/surefire-reports/
@@ -202,10 +226,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -235,7 +259,7 @@ jobs:
       # 既存browser M証跡とPWA NF04専用の証跡・失敗診断をexact commitのartifactとして保存する。
       - name: Upload browser evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browser-m-evidence
           path: |
@@ -250,7 +274,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify Docker is available
         run: |
@@ -268,7 +292,7 @@ jobs:
 
       - name: Upload evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backup-integration-evidence
           path: ops/backup/tests/.integration-work/evidence/
@@ -285,10 +309,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -372,16 +396,16 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download the rendered task definitions
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: cfn-rendered
           path: target/cloudformation-rendered
 
       - name: Download the rendered task definitions (login modes)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: cfn-rendered-login
           path: target/cloudformation-rendered-login
@@ -437,10 +461,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 

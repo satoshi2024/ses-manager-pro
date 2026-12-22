@@ -183,7 +183,7 @@ class VerifyLikeCiPowerShellCompatibilityTest {
             Files.createDirectories(fixture.resolve("tools"));
             Files.copy(REPO.resolve("scripts/verify-like-ci.ps1"), fixture.resolve("scripts/verify-like-ci.ps1"));
             Files.copy(REPO.resolve("scripts/verify-ci-common.ps1"), fixture.resolve("scripts/verify-ci-common.ps1"));
-            for (int shard = 1; shard <= 3; shard++) {
+            for (int shard = 1; shard <= 6; shard++) {
                 Files.copy(REPO.resolve("scripts/test-suites/mysql-shard-" + shard + ".txt"),
                         fixture.resolve("scripts/test-suites/mysql-shard-" + shard + ".txt"));
             }

@@ -641,7 +641,7 @@ class FlywayProdFreshInstallMySqlTest {
      * 残り、生成列と FK が無く、追記専用の履歴に UPDATE・DELETE の trigger が各1件あり、列は DEFAULT に CURRENT_TIMESTAMP を持たない。
      * menu は管理者だけに付き、署名の data element の catalog 行は残らない。全体の trigger 件数は deploy-runbook §1.2・§3.4 の69件
      * （{@code DeployRunbookMigrationCountTest} が migration から数えた値と照合する）。CHECK・trigger の拒否の負例と、V211 の前の行の
-     * 扱いは {@code FeatureEnablementSchemaMySqlTest}（mysql shard 1）が確かめる。
+     * 扱いは {@code FeatureEnablementSchemaMySqlTest}（mysql shard）が確かめる。
      */
     private void assertFeatureEnablementFreshInstall(Statement st) throws Exception {
         List<String> tables = List.of("t_feature_enablement_event", "t_feature_enablement_generation",

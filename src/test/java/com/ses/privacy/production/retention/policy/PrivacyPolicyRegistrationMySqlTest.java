@@ -1,5 +1,6 @@
 package com.ses.privacy.production.retention.policy;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.mapper.privacy.PiiDataElementMapper;
@@ -10,8 +11,6 @@ import com.ses.privacy.foundation.RevocationStatus;
 import com.ses.privacy.production.PrivacyAccessGuard;
 import com.ses.service.AuditLogService;
 import com.ses.test.InnoDbRecordLockWaits;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import com.ses.test.MySqlConstraintRejections;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -25,8 +24,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -66,24 +63,11 @@ import static org.mockito.Mockito.mock;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers
 class PrivacyPolicyRegistrationMySqlTest {
-
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_nf07_policy_registration")
-            .withUsername("root")
-            .withPassword("ses");
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "privacy_policy_registration");
     }
 
     private static final Instant NOW = Instant.parse("2026-11-17T03:00:00Z");

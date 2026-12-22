@@ -1,5 +1,6 @@
 package com.ses.service.lifecycle.dual;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
 import com.ses.dto.lifecycle.dual.DualConfirmationResultDto;
@@ -21,8 +22,6 @@ import com.ses.service.lifecycle.LifecycleTaskService;
 import com.ses.service.lifecycle.dual.DualConfirmationMySqlFixtures.Fixture;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.test.InnoDbRecordLockWaits;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -43,8 +42,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -102,25 +99,12 @@ import static org.mockito.Mockito.when;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers
 @Import(HookedLifecycleLockExecutor.Configuration.class)
 class DualConfirmationRaceMySqlTest {
 
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_nf01_dual_race")
-            .withUsername("root")
-            .withPassword("ses");
-
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "dual_confirmation_race");
         // 組織fence（マネージャーの有効主所属）を試すため組織scopeを有効にする
         registry.add("organization.scope.enabled", () -> "true");
         registry.add("app.features.nf01.enabled", () -> "true");

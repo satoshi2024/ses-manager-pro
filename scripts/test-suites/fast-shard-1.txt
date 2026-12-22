@@ -1,0 +1,8 @@
+# CI の fast tests を2つに分ける定義（ci.yml の fast-test の job）。
+#   shard 1: ここに書いた pattern に当たる test class（この file を -Dsurefire.includesFile で渡す）
+#   shard 2: 残りの全部（同じ file を -Dsurefire.excludesFile で渡す）
+# 同じ file で「選ぶ」と「外す」を行うため、どの test class もちょうど一方で走る。新しい test class は何もしなくても入る。
+# 実行時間の偏りが大きくなった時だけ、package を移し替える。pattern は */*Test.java の形にする（FastTestShardDefinitionTest）。
+com/ses/service/**/*Test.java
+com/ses/controller/**/*Test.java
+com/ses/config/**/*Test.java

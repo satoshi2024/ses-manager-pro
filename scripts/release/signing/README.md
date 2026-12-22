@@ -102,7 +102,7 @@ deployment の規則は tag の名前しか見ないため、`v*` の tag を作
 
 ### 2.5 tag を打つ
 
-1. main の CI（`ci.yml`）の 10 個の check（`scripts/release/required-checks.txt` の名前）が、tag を打つ commit で全て success になった
+1. main の CI（`ci.yml`）の 16 個の check（`scripts/release/required-checks.txt` の名前）が、tag を打つ commit で全て success になった
    ことを確かめます（GitHub の commit の画面、または `gh run list --workflow ci.yml --branch main --commit <40 桁の commit>`）。
 2. その commit に `v<年>.<月>.<連番>` の tag を打って push します。
 3. release の job が「CI の実行が終わっていない」「success でない」で止まった時は、新しい tag を打たず、CI の完了（失敗なら直して

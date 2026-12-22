@@ -82,15 +82,37 @@ class DeliveryToolScriptTest {
         assertThat(powerShells).as("PowerShell（Windows PowerShell 5.1 か PowerShell 7 の pwsh）が無い。企業の確認の道具を試さずに成功にしない")
                 .isNotEmpty();
         for (String powerShell : powerShells) {
+            Path batchDir = Files.createTempDirectory(directory, "ps-batch-");
+            List<BatchCase> batchCases = new ArrayList<>();
+            int caseIndex = 0;
             for (String[] row : cases) {
                 List<String> arguments = new ArrayList<>();
                 for (String token : row[4].isBlank() ? new String[0] : row[4].trim().split(" ")) {
                     arguments.addAll(powerShellArguments(token, kept, fingerprints));
                 }
-                assertThat(verify(powerShell, kept, kept.resolve("cases").resolve(row[0]).resolve("package"), arguments.toArray(String[]::new)))
-                        .as("%s: %s（%s）", powerShell, row[1], row[4]).contains(row[3]).endsWith("rc=" + row[2]);
+                caseIndex++;
+                batchCases.add(new BatchCase(
+                        row[1],
+                        row[4],
+                        kept.resolve("cases").resolve(row[0]).resolve("package"),
+                        arguments,
+                        row[3],
+                        row[2],
+                        batchDir.resolve(caseIndex + ".out"),
+                        batchDir.resolve(caseIndex + ".rc")));
             }
-            symbolicLink(powerShell, kept, fingerprints.get(0));
+            BatchCase linkCase = prepareSymbolicLinkCase(powerShell, kept, fingerprints.get(0), batchDir, ++caseIndex);
+            if (linkCase != null) {
+                batchCases.add(linkCase);
+            }
+            runBatch(powerShell, kept, batchDir, batchCases);
+            for (BatchCase batchCase : batchCases) {
+                String actual = readBatchCaseResult(batchCase);
+                assertThat(actual)
+                        .as("%s: %s（%s）", powerShell, batchCase.name(), batchCase.tokens())
+                        .contains(batchCase.expectedText())
+                        .endsWith("rc=" + batchCase.expectedExit());
+            }
         }
     }
 
@@ -117,19 +139,37 @@ class DeliveryToolScriptTest {
     }
 
     /** symbolic link のある一式。Windows で link を作る権限が無い時だけ、理由を出して飛ばす（Linux の pwsh では必ず確かめる）。 */
-    private void symbolicLink(String powerShell, Path kept, String fingerprint) throws Exception {
+    private BatchCase prepareSymbolicLinkCase(String powerShell, Path kept, String fingerprint, Path batchDir, int caseIndex) throws Exception {
         Path linked = copy(kept.resolve("package"), "link");
         try {
             Files.createSymbolicLink(linked.resolve("images").resolve("link"), kept.resolve("public.txt").toAbsolutePath());
         } catch (IOException | UnsupportedOperationException refused) {
             if (WINDOWS) {
                 System.out.println("SKIP " + powerShell + " symbolic link: Windows で link を作れない（開発者 mode か権限が要る）: " + refused);
-                return;
+                return null;
             }
             throw refused;
         }
-        assertThat(verify(powerShell, kept, linked, "-PublicKey", kept.resolve("public.txt").toString(), "-PublicKeySha256", fingerprint))
-                .as("%s symbolic link", powerShell).contains("There is a link: link").endsWith("rc=1");
+        return new BatchCase(
+                "symbolic link",
+                "KEY FP",
+                linked,
+                List.of("-PublicKey", kept.resolve("public.txt").toString(), "-PublicKeySha256", fingerprint),
+                "There is a link: link",
+                "1",
+                batchDir.resolve(caseIndex + ".out"),
+                batchDir.resolve(caseIndex + ".rc"));
+    }
+
+    private record BatchCase(
+            String name,
+            String tokens,
+            Path packageDirectory,
+            List<String> arguments,
+            String expectedText,
+            String expectedExit,
+            Path outFile,
+            Path rcFile) {
     }
 
     @Test
@@ -227,21 +267,78 @@ class DeliveryToolScriptTest {
         return available;
     }
 
-    /** 一式の中の verify-delivery.ps1 を作業の directory から動かし、出力の末尾に終了 code を付けて返す。折返しと色を除いて照合する。 */
-    private String verify(String powerShell, Path workingDirectory, Path packageDirectory, String... arguments) throws Exception {
+    /** 1 つの PowerShell 起動で全ケースを順に実行し、冷起動コストを削減する。配列 splat は位置引数に誤結合されるためリテラル呼び出しを書き出す。 */
+    private void runBatch(String powerShell, Path workingDirectory, Path batchDir, List<BatchCase> batchCases) throws Exception {
+        StringBuilder script = new StringBuilder();
+        script.append("$ErrorActionPreference = 'Continue'\n");
+        script.append("function Invoke-VerifyCase([string]$OutFile, [string]$RcFile, [scriptblock]$Call) {\n");
+        script.append("  $ErrorActionPreference = 'Continue'\n");
+        script.append("  $global:LASTEXITCODE = 0\n");
+        script.append("  $out = @()\n");
+        script.append("  try {\n");
+        script.append("    $out = @(& $Call *>&1)\n");
+        script.append("    $rc = $LASTEXITCODE\n");
+        script.append("  } catch {\n");
+        script.append("    $out += $_.Exception.Message\n");
+        script.append("    $rc = if ($LASTEXITCODE -ne 0) { $LASTEXITCODE } else { 1 }\n");
+        script.append("  }\n");
+        script.append("  $utf8 = New-Object System.Text.UTF8Encoding($false)\n");
+        script.append("  $text = (($out | ForEach-Object { $_.ToString() }) -join \"`n\")\n");
+        script.append("  [System.IO.File]::WriteAllText($OutFile, $text, $utf8)\n");
+        script.append("  [System.IO.File]::WriteAllText($RcFile, \"$rc\", $utf8)\n");
+        script.append("}\n");
+        for (BatchCase batchCase : batchCases) {
+            Path verifyScript = batchCase.packageDirectory().resolve("verify-delivery.ps1").toAbsolutePath();
+            script.append("Invoke-VerifyCase ")
+                    .append(psQuote(batchCase.outFile().toAbsolutePath().toString()))
+                    .append(' ')
+                    .append(psQuote(batchCase.rcFile().toAbsolutePath().toString()))
+                    .append(" { & ")
+                    .append(psQuote(verifyScript.toString()));
+            for (String argument : batchCase.arguments()) {
+                script.append(' ').append(formatPowerShellArg(argument));
+            }
+            script.append(" }\n");
+        }
+        Path batchScript = batchDir.resolve("run-batch.ps1");
+        // Windows PowerShell 5.1 で非 ASCII パスを正しく読むため UTF-8 BOM 付きで書き出す（verify-delivery.ps1 本体は ASCII のまま変更しない）。
+        Files.writeString(batchScript, "\uFEFF" + script, StandardCharsets.UTF_8);
+
         List<String> command = new ArrayList<>(List.of(powerShell, "-NoProfile"));
         if (powerShell.equals("powershell.exe")) {
             command.addAll(List.of("-ExecutionPolicy", "Bypass"));
         }
-        command.addAll(List.of("-File", packageDirectory.resolve("verify-delivery.ps1").toAbsolutePath().toString()));
-        command.addAll(List.of(arguments));
-        Path log = Files.createTempFile(directory, "ps", ".txt");
+        command.addAll(List.of("-File", batchScript.toAbsolutePath().toString()));
+        Path log = batchDir.resolve("batch.log");
         Process process = new ProcessBuilder(command).directory(workingDirectory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         process.getOutputStream().close();
-        assertThat(process.waitFor(180, TimeUnit.SECONDS)).as("%s が終わる", command).isTrue();
-        String output = new String(Files.readAllBytes(log), StandardCharsets.ISO_8859_1)
+        boolean finished = process.waitFor(5, TimeUnit.MINUTES);
+        if (!finished) {
+            process.destroyForcibly();
+        }
+        String runnerOutput = Files.readString(log, StandardCharsets.UTF_8);
+        assertThat(finished).as("%s の batch 実行が 5 分で終わる", powerShell).isTrue();
+        assertThat(process.exitValue()).as("%s の batch 実行が成功する。出力:%n%s", powerShell, tail(runnerOutput)).isZero();
+    }
+
+    private static String readBatchCaseResult(BatchCase batchCase) throws IOException {
+        assertThat(batchCase.outFile()).as("case output exists: %s", batchCase.name()).exists();
+        assertThat(batchCase.rcFile()).as("case exit code exists: %s", batchCase.name()).exists();
+        String output = Files.readString(batchCase.outFile(), StandardCharsets.UTF_8)
                 .replaceAll("\u001B\\[[0-9;]*m", "").replaceAll("\\s*\\r?\\n\\s*\\|?\\s*", " ");
-        return output.strip() + " rc=" + process.exitValue();
+        String rc = Files.readString(batchCase.rcFile(), StandardCharsets.UTF_8).strip();
+        return output.strip() + " rc=" + rc;
+    }
+
+    private static String formatPowerShellArg(String argument) {
+        if (argument.matches("-[A-Za-z0-9]+")) {
+            return argument;
+        }
+        return psQuote(argument);
+    }
+
+    private static String psQuote(String value) {
+        return "'" + value.replace("'", "''") + "'";
     }
 
     /** 署名した一式の写し（PowerShell ごと・場合ごとに別の directory。名前に空白を入れる）。 */

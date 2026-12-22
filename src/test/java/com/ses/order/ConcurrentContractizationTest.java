@@ -1,5 +1,6 @@
 package com.ses.order;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.entity.Contract;
 import com.ses.entity.Customer;
@@ -24,10 +25,6 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -41,28 +38,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 同一注文明細の契約化を実MySQL 2txで競合させ、DB一意制約を最終防衛線として固定する。 */
 @Tag("mysql")
-@Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @ActiveProfiles("test")
 @EnableDefaultTenantTestContext
 class ConcurrentContractizationTest {
 
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_contractization")
-            .withUsername("root")
-            .withPassword("ses");
-
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "concurrent_contractization");
     }
 
     @Autowired ContractService contractService;

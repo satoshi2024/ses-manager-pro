@@ -1,5 +1,6 @@
 package com.ses.service.lifecycle;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.dto.lifecycle.ResignationGateResultDto;
 import com.ses.entity.*;
 import com.ses.mapper.*;
@@ -7,8 +8,6 @@ import com.ses.service.*;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.provider.ExternalAccountProviderClient;
 import com.ses.test.InnoDbRecordLockWaits;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,8 +17,6 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -37,19 +34,11 @@ import static org.mockito.Mockito.*;
  * 両順序（G4 review P3-9(4)。要員行での待ちを {@link InnoDbRecordLockWaits} で実測する）。Runner専用。
  */
 @Tag("mysql")
-@Testcontainers
 @SpringBootTest(properties = {"app.features.nf01.enabled=true", "app.security.oidc.tenant-id="})
 @ActiveProfiles("test")
 class ResignationRevocationOutboxMySqlTest {
-    @Container static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_revoke_outbox").withUsername("root").withPassword("ses");
     @DynamicPropertySource static void database(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "resignation_revocation_outbox");
     }
     @Autowired LifecycleCaseService lifecycle;
     @Autowired ExternalAccountRevocationOutbox outbox;
