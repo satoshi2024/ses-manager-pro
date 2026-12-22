@@ -272,8 +272,8 @@ function loadQuotations(page = 1) {
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td class="text-nowrap font-monospace">${SES.escapeHtml(q.quotationNo)}</td>
-                    <td>${SES.escapeHtml(q.customerName || q.customerId || '')}</td>
-                    <td>${SES.escapeHtml(q.title)}</td>
+                    <td class="name-cell">${SES.escapeHtml(q.customerName || q.customerId || '')}</td>
+                    <td class="name-cell">${SES.escapeHtml(q.title)}</td>
                     <td class="text-end text-nowrap">￥${Number(q.monthlyTotalExclTax != null ? q.monthlyTotalExclTax : q.unitPrice).toLocaleString()}</td>
                     <td class="text-nowrap">${quotationStatusBadge(q.status, expiredBadge)}${pendingBadge}</td>
                     <td class="text-nowrap">${SES.escapeHtml(q.validUntil || '-')}</td>

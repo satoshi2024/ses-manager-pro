@@ -144,10 +144,10 @@ $(function () {
                     <td class="fw-bold">${escapeHtml(r.title)}</td>
                     <td>${r.targetDate || '-'}</td>
                     <td>${statusBadge}</td>
-                    <td><span class="badge bg-body-secondary text-body border fw-semibold">${r.totalAssets}</span></td>
-                    <td class="text-success fw-bold">${r.matchedCount}</td>
-                    <td class="text-warning fw-bold">${r.discrepancyCount}</td>
-                    <td class="text-danger fw-bold">${r.missingCount}</td>
+                    <td class="text-end tabular-nums"><span class="badge bg-body-secondary text-body border fw-semibold">${r.totalAssets}</span></td>
+                    <td class="text-success fw-bold text-end tabular-nums">${r.matchedCount}</td>
+                    <td class="text-warning fw-bold text-end tabular-nums">${r.discrepancyCount}</td>
+                    <td class="text-danger fw-bold text-end tabular-nums">${r.missingCount}</td>
                     <td><small class="text-muted">${r.completedAt ? r.completedAt.replace('T', ' ').substring(0, 16) : '-'}</small></td>
                     <td class="text-end">
                         <button class="btn btn-outline-primary btn-sm btn-open-detail" data-id="${r.id}" data-title="${escapeHtml(r.title)}" data-status="${r.status}">

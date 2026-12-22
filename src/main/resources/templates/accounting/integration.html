@@ -93,7 +93,7 @@
                             <th th:text="#{accounting.table.jobType}">ジョブ種別</th>
                             <th th:text="#{accounting.table.target}">対象</th>
                             <th th:text="#{accounting.table.status}">状態</th>
-                            <th th:text="#{accounting.table.attempts}">試行</th>
+                            <th class="text-end tabular-nums text-nowrap" th:text="#{accounting.table.attempts}">試行</th>
                             <th th:text="#{accounting.table.externalId}">外部ID</th>
                             <th class="text-nowrap" th:text="#{accounting.table.createdAt}">作成日時 / 送信日時</th>
                             <th class="text-end text-nowrap" th:text="#{accounting.table.actions}">操作</th>
@@ -276,9 +276,9 @@
                         <tr>
                             <th th:text="#{accounting.table.category}">種別</th>
                             <th th:text="#{accounting.table.internalNoPartner}">内部番号 / 取引先</th>
-                            <th th:text="#{accounting.table.internalAmount}">内部金額</th>
+                            <th class="text-end tabular-nums text-nowrap" th:text="#{accounting.table.internalAmount}">内部金額</th>
                             <th th:text="#{accounting.table.externalDealRef}">外部取引ID / 参照</th>
-                            <th th:text="#{accounting.table.externalAmount}">外部金額</th>
+                            <th class="text-end tabular-nums text-nowrap" th:text="#{accounting.table.externalAmount}">外部金額</th>
                             <th th:text="#{accounting.table.status}">状態</th>
                             <th th:text="#{accounting.table.diffReasonMemo}">差異理由 / メモ</th>
                             <th th:text="#{accounting.table.actions}">操作</th>

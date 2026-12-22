@@ -290,7 +290,7 @@ function loadSalesOrders(page) {
             tr.innerHTML = `
                 <td class="text-nowrap font-monospace small">${SES.escapeHtml(r.orderNo || '')}</td>
                 <td class="text-nowrap font-monospace small">${SES.escapeHtml(r.customerPoNo || '')}</td>
-                <td>${SES.escapeHtml(r.customerName || '')}</td>
+                <td class="name-cell">${SES.escapeHtml(r.customerName || '')}</td>
                 <td class="text-nowrap">${SES.escapeHtml(r.orderDate || '')}</td>
                 <td class="text-nowrap">${SES.escapeHtml((r.startDate || '') + ' 〜 ' + (r.endDate || ''))}</td>
                 <td class="text-end text-nowrap">${r.totalAmountSnapshot ? Number(r.totalAmountSnapshot).toLocaleString() : '-'}</td>
@@ -388,7 +388,7 @@ function openSalesOrderDetail(id) {
                     + (l.overUnitPrice != null ? ` ${SES.i18n.t('salesOrder.modal.line.overUnitPrice', '超過')} ${Number(l.overUnitPrice).toLocaleString()}` : '')
                     + (l.underUnitPrice != null ? ` ${SES.i18n.t('salesOrder.modal.line.underUnitPrice', '控除')} ${Number(l.underUnitPrice).toLocaleString()}` : '')
                 : '-';
-            html += `<tr><td>${l.lineNo}</td><td>${SES.escapeHtml(l.engineerName || '')}</td><td>${SES.escapeHtml(l.projectName || '')}</td>
+            html += `<tr><td>${l.lineNo}</td><td class="name-cell">${SES.escapeHtml(l.engineerName || '')}</td><td class="name-cell">${SES.escapeHtml(l.projectName || '')}</td>
                 <td>${SES.escapeHtml(l.workDescription || '-')}</td>
                 <td class="text-nowrap">${SES.escapeHtml((l.periodFrom || d.startDate || '-') + ' 〜 ' + (l.periodTo || d.endDate || '-'))}</td>
                 <td class="text-end">${l.unitPrice ? Number(l.unitPrice).toLocaleString() : '-'}</td>

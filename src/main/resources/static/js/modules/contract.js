@@ -305,11 +305,11 @@ function renderContracts(list) {
         const tr = `
             <tr>
                 <td class="px-4 py-3"><span class="font-monospace text-muted">${SES.escapeHtml(contractNo)}</span></td>
-                <td class="py-3">
+                <td class="py-3 name-cell">
                     <div class="fw-bold text-white">${SES.escapeHtml(engineerName)}</div>
                     <div class="small text-muted">${SES.escapeHtml(contractTypeLabel(c.contractType))}</div>
                 </td>
-                <td class="py-3">
+                <td class="py-3 name-cell">
                     <div class="text-white">${SES.escapeHtml(customerName)}</div>
                     <div class="small text-muted text-truncate" style="max-width:200px;">${SES.escapeHtml(projectName)}</div>
                 </td>
@@ -320,7 +320,7 @@ function renderContracts(list) {
                     <div><i class="bi bi-play-circle text-success me-1"></i>${c.startDate || '-'}</div>
                     <div><i class="bi bi-stop-circle text-danger me-1"></i>${c.endDate || '-'}</div>
                 </td>
-                <td class="py-3">
+                <td class="py-3 text-end tabular-nums text-nowrap">
                     <div class="text-accent-green fw-bold">¥${c.sellingPrice != null ? c.sellingPrice.toLocaleString() : '---'}</div>
                     <div class="small text-muted">¥${c.costPrice != null ? c.costPrice.toLocaleString() : '---'}</div>
                 </td>

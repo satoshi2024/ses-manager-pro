@@ -819,7 +819,7 @@ function renderProposalHistory(historyList) {
                 <td><div class="fw-bold">${SES.escapeHtml(p.customerName || '-')}</div></td>
                 <td><div>${SES.escapeHtml(p.projectName || '-')}</div></td>
                 <td><span class="badge ${statusBadge}">${SES.escapeHtml(SES.i18n.e('proposalStatus', p.status) || p.status)}</span></td>
-                <td>${priceStr}</td>
+                <td class="text-end tabular-nums text-nowrap">${priceStr}</td>
             </tr>
         `;
         tbody.append(tr);

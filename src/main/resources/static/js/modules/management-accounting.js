@@ -94,7 +94,7 @@
             // 予実行は「組織 × 原価部門」粒度。予算はこの粒度でしか存在しないため、
             // ここより細かい行に予算差を出してはいけない（内訳表には予算列を置かない）。
             $('#accountingRows').html((data.rows || []).map(function (row) {
-                return '<tr><td>' + escapeHtml(row.organizationName) + '</td><td>' + nameOrId(row.costCenterName, row.costCenterId)
+                return '<tr><td class="name-cell">' + escapeHtml(row.organizationName) + '</td><td>' + nameOrId(row.costCenterName, row.costCenterId)
                     + '</td><td class="text-end">' + yen(row.revenue) + '</td><td class="text-end">' + yen(row.cost)
                     + '</td><td class="text-end">' + yen(row.grossProfit) + '</td><td class="text-end">' + yenOrDash(row.waitCost)
                     + '</td><td class="text-end">' + yenOrDash(row.budgetRevenue) + '</td><td class="text-end">' + variance(row.revenueVariance)
@@ -102,9 +102,9 @@
             }).join('') || '<tr><td colspan="8" class="text-center text-muted">—</td></tr>');
 
             $('#accountingDetailRows').html((data.details || []).map(function (row) {
-                return '<tr><td>' + escapeHtml(row.organizationName) + '</td><td>' + nameOrId(row.costCenterName, row.costCenterId)
-                    + '</td><td>' + nameOrId(row.customerName, row.customerId)
-                    + '</td><td>' + nameOrId(row.projectName, row.projectId)
+                return '<tr><td class="name-cell">' + escapeHtml(row.organizationName) + '</td><td>' + nameOrId(row.costCenterName, row.costCenterId)
+                    + '</td><td class="name-cell">' + nameOrId(row.customerName, row.customerId)
+                    + '</td><td class="name-cell">' + nameOrId(row.projectName, row.projectId)
                     + '</td><td>' + nameOrId(row.salesUserName, row.salesUserId)
                     + '</td><td class="text-end">' + yen(row.revenue) + '</td><td class="text-end">' + yen(row.cost)
                     + '</td><td class="text-end">' + yen(row.grossProfit) + '</td></tr>';

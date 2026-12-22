@@ -205,7 +205,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                 tr.innerHTML = `
                     <td class="text-center"><input type="checkbox" class="invoice-select" value="${inv.id}"></td>
                     <td class="text-nowrap font-monospace">${SES.escapeHtml(inv.invoiceNo)}${inv.invoiceType === 'RETURN' ? ` <span class="badge bg-warning text-dark">${SES.escapeHtml(SES.i18n.t('invoice.type.return', '返還'))}</span>` : ''}</td>
-                    <td>${SES.escapeHtml(inv.customerName || '-')}</td>
+                    <td class="name-cell">${SES.escapeHtml(inv.customerName || '-')}</td>
                     <td class="text-nowrap">${SES.escapeHtml(inv.billingMonth)}</td>
                     <td class="text-end text-nowrap">￥${inv.subtotal.toLocaleString()}</td>
                     <td class="text-end text-nowrap">￥${inv.tax.toLocaleString()}</td>
@@ -361,8 +361,8 @@ function loadBpPayments() {
                 }
                 tr.innerHTML = `
                     <td class="text-nowrap" style="${indentStyle}">${prefix}${bp.workMonth}</td>
-                    <td>${SES.escapeHtml(bp.engineerName)}<br><small class="text-muted">${bp.payeeCompanyName ? SES.escapeHtml(bp.payeeCompanyName) : ''}</small></td>
-                    <td>${SES.escapeHtml(bp.projectName)}</td>
+                    <td class="name-cell">${SES.escapeHtml(bp.engineerName)}<br><small class="text-muted">${bp.payeeCompanyName ? SES.escapeHtml(bp.payeeCompanyName) : ''}</small></td>
+                    <td class="name-cell">${SES.escapeHtml(bp.projectName)}</td>
                     <td class="text-end text-nowrap">￥${Number(bp.amount || 0).toLocaleString()}</td>
                     <td class="text-nowrap">${invoiceStatusBadge(bp.status)}</td>
                     <td class="text-nowrap">${bp.paidDate || ''}</td>
@@ -653,7 +653,7 @@ function loadAging() {
         const cols = ['unsent', 'notDue', 'd1to30', 'd31to60', 'd61to90', 'd91plus', 'noDueDate', 'balance'];
         (data.data.rows || []).forEach(r => {
             const tr = document.createElement('tr');
-            let cells = `<td>${SES.escapeHtml(r.customerName || '')}</td>`;
+            let cells = `<td class="name-cell">${SES.escapeHtml(r.customerName || '')}</td>`;
             cols.forEach(c => {
                 const val = Number(r[c] || 0);
                 const str = `￥${val.toLocaleString()}`;

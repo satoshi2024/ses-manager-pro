@@ -88,7 +88,7 @@
                 <tr>
                     <td class="ps-4 fw-bold text-light">${SES.escapeHtml(row.initialName || '-')}</td>
                     <td>${SES.escapeHtml(row.bpCompany || '-')}</td>
-                    <td>${row.unitPrice ? row.unitPrice.toLocaleString() : '-'}</td>
+                    <td class="text-end tabular-nums text-nowrap">${row.unitPrice ? row.unitPrice.toLocaleString() : '-'}</td>
                     <td>${row.availableFrom || '-'}</td>
                     <td><span class="badge ${badgeClass}">${SES.escapeHtml(statusLabel(row.status))}</span></td>
                     <td class="text-end pe-4">

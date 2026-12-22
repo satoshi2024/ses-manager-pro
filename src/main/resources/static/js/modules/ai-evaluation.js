@@ -114,18 +114,18 @@ function renderDashboard(data) {
     (data.versions || []).forEach(function(row) {
         const runCount = Number(row.runCount || 0);
         const costCell = data.costVisible
-            ? '<td>' + formatCost(row.costJpy, runCount) + '</td>'
+            ? '<td class="text-end tabular-nums text-nowrap">' + formatCost(row.costJpy, runCount) + '</td>'
             : '';
         tbody.append(
             '<tr>'
             + '<td>' + SES.escapeHtml(formatUseCase(row.useCase) + ' / ' + (row.promptVersion || '')) + '</td>'
             + '<td class="text-nowrap">' + codeLabelHtml(STATUS_LABEL_KEYS, row.status || '') + '</td>'
-            + '<td>' + formatRate(row.adoptionRate, runCount) + '</td>'
-            + '<td>' + formatRate(row.interviewRate, runCount) + '</td>'
-            + '<td>' + formatRate(row.winRate, runCount) + '</td>'
-            + '<td>' + formatRate(row.precisionAt5, runCount) + '</td>'
-            + '<td>' + formatRate(row.precisionAt10, runCount) + '</td>'
-            + '<td>' + SES.escapeHtml(row.latencyP95 == null || runCount === 0 ? '—' : String(row.latencyP95)) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.adoptionRate, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.interviewRate, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.winRate, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.precisionAt5, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + formatRate(row.precisionAt10, runCount) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + SES.escapeHtml(row.latencyP95 == null || runCount === 0 ? '—' : String(row.latencyP95)) + '</td>'
             + costCell
             + '</tr>'
         );

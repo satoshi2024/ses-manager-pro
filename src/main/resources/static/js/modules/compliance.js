@@ -86,8 +86,8 @@ function renderCompliance(rows) {
             : SES.escapeHtml(r.contractNo || '');
         html += `<tr>
             <td class="text-nowrap">${contractCell}</td>
-            <td class="text-nowrap">${SES.escapeHtml(r.engineerName || '')}</td>
-            <td>${SES.escapeHtml(r.projectName || '')}</td>
+            <td class="name-cell">${SES.escapeHtml(r.engineerName || '')}</td>
+            <td class="name-cell">${SES.escapeHtml(r.projectName || '')}</td>
             <td class="text-nowrap">${SES.escapeHtml(r.contractType || '')}</td>
             <td>${badges}</td>
         </tr>`;

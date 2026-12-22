@@ -177,13 +177,13 @@ function renderProjects(records) {
 
         const tr = `
             <tr>
-                <td class="ps-4 py-3">
+                <td class="ps-4 py-3 name-cell">
                     <a href="/project/detail?id=${proj.id}" class="fw-bold text-light text-decoration-none hover-text-white">${SES.escapeHtml(proj.projectName)}</a>
                     <div class="text-muted small"><i class="bi bi-code-slash me-1"></i>${SES.escapeHtml(proj.description || '')}</div>
                 </td>
-                <td>${SES.escapeHtml(proj.customerName || '')}</td>
-                <td class="font-monospace">${priceStr}</td>
-                <td class="text-center">${proj.requiredCount != null ? proj.requiredCount + (SES.i18n.t('project.requiredCount.unit') || '名') : (SES.i18n.t('common.label.notSet') || '未設定')}</td>
+                <td class="name-cell">${SES.escapeHtml(proj.customerName || '')}</td>
+                <td class="font-monospace text-end tabular-nums text-nowrap">${priceStr}</td>
+                <td class="text-end tabular-nums text-nowrap">${proj.requiredCount != null ? proj.requiredCount + (SES.i18n.t('project.requiredCount.unit') || '名') : (SES.i18n.t('common.label.notSet') || '未設定')}</td>
                 <td class="text-center">${remoteIcon}</td>
                 <td id="list-skills-${proj.id}">${Array.isArray(proj.skills) ? buildProjectSkillBadgesHtml(proj.skills) : '<div class="spinner-border spinner-border-sm text-secondary" role="status"></div>'}</td>
                 <td>${statusBadge}</td>

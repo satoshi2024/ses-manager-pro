@@ -155,7 +155,7 @@ function renderCustomers(records) {
 
         const tr = `
             <tr style="cursor: pointer;" onclick="location.href='/customer/${cust.id}'">
-                <td class="ps-4 py-3">
+                <td class="ps-4 py-3 name-cell">
                     <div class="d-flex flex-wrap align-items-center gap-1 fw-bold text-light"><span>${SES.escapeHtml(cust.companyName)}</span>${followUpBadge}</div>
                     <div class="text-muted small">${SES.escapeHtml(cust.address || '')}</div>
                 </td>

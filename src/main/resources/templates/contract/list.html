@@ -87,7 +87,7 @@
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.customer_project}">顧客・案件</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.salesUser}">担当営業</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.period}">期間</th>
-                            <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.price}">単価(売/原)</th>
+                            <th class="py-3 text-end tabular-nums text-muted small text-uppercase" th:text="#{contract.table.price}">単価(売/原)</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{common.status}">ステータス</th>
                             <th class="px-4 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
                         </tr>
@@ -318,8 +318,8 @@
                         <table class="table table-sm table-dark table-bordered" id="priceRevTable">
                             <thead><tr>
                                 <th th:text="#{contract.priceRevision.applyFrom}">適用開始月</th>
-                                <th th:text="#{contract.priceRevision.selling}">売上単価</th>
-                                <th th:text="#{contract.priceRevision.cost}">原価</th>
+                                <th class="text-end tabular-nums text-nowrap" th:text="#{contract.priceRevision.selling}">売上単価</th>
+                                <th class="text-end tabular-nums text-nowrap" th:text="#{contract.priceRevision.cost}">原価</th>
                                 <th th:text="#{contract.priceRevision.reason}">改定理由</th>
                                 <th></th>
                             </tr></thead>

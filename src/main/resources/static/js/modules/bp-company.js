@@ -52,7 +52,7 @@ function renderTable(records) {
         const row = `
             <tr class="border-secondary">
                 <td>${c.id}</td>
-                <td>
+                <td class="name-cell">
                     <!-- O3: 詳細 → 編集（#920） --><a href="/bp-company/${c.id}" class="text-info fw-bold text-decoration-none">${escapeHtml(c.legalName)}</a>
                     <div class="text-muted small">${escapeHtml(c.nameKana || '')}</div>
                 </td>
@@ -62,7 +62,7 @@ function renderTable(records) {
                     <div>${escapeHtml(bpMessage('bpCompany.list.invoicePrefix', '番'))}: ${escapeHtml(c.invoiceRegistrationNumber || '-')}</div>
                 </td>
                 <td class="text-nowrap">${complianceLabel}</td>
-                <td><i class="bi bi-star-fill text-warning me-1"></i>${c.rating || 0}</td>
+                <td class="text-end tabular-nums text-nowrap"><i class="bi bi-star-fill text-warning me-1"></i>${c.rating || 0}</td>
                 <td class="text-nowrap">${statusBadge}</td>
                 <td class="text-end">
                     <a href="/bp-company/${c.id}" class="btn btn-outline-info btn-sm"><i class="bi bi-eye"></i> ${escapeHtml(bpMessage('common.detail', '詳細'))}</a>

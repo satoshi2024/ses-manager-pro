@@ -170,7 +170,7 @@ function renderApprovalList(data) {
             + '<td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal text-nowrap" title="' + SES.escapeHtml(rawType) + '">' + SES.escapeHtml(typeLabel) + '</span></td>'
             + '<td>' + SES.escapeHtml(approvalTargetDisplay(r)) + '</td>'
             + (approvalView() === 'mine' ? '' : '<td class="text-nowrap">' + SES.escapeHtml(applicantDisplay) + '</td>')
-            + '<td class="text-end text-nowrap">' + SES.escapeHtml(amount) + '</td><td class="text-nowrap">' + approvalStatusBadge(r.status) + '</td>'
+            + '<td class="text-end tabular-nums text-nowrap">' + SES.escapeHtml(amount) + '</td><td class="text-nowrap">' + approvalStatusBadge(r.status) + '</td>'
             + '<td class="text-nowrap">' + SES.escapeHtml(approvalFormatDateTime(r.requestedAt)) + '</td><td class="text-end text-nowrap"><a class="btn btn-outline-primary btn-sm text-nowrap" href="/approval/requests/' + encodeURIComponent(r.id) + '">' + SES.escapeHtml(SES.i18n.t('common.detail', '詳細')) + '</a></td></tr>');
     });
     $('#approvalPaginationInfo').text(SES.i18n.t('approval.pagination', { total: data.total, current: data.current, pages: data.pages }, '全 {total} 件 ({current}/{pages}ページ)'));

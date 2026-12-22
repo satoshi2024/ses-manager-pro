@@ -154,7 +154,7 @@
                     + button('toggle', row.id, 'bi-power', active ? 'workCalendar.deactivate' : 'workCalendar.activate', 'warning');
             }
             return '<tr><td class="ps-3">' + esc(row.name) + '</td><td class="text-nowrap">' + esc(scopeLabel(row)) + '</td><td class="text-nowrap">'
-                + esc(row.validFrom) + ' 〜 ' + esc(row.validTo || '') + '</td><td class="text-end text-nowrap">'
+                + esc(row.validFrom) + ' 〜 ' + esc(row.validTo || '') + '</td><td class="text-end tabular-nums text-nowrap">'
                 + esc(row.dayCount) + ' (' + esc(row.holidayCount) + ')</td><td class="text-nowrap">' + status
                 + '</td><td class="text-end pe-3"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">' + actions + '</div></td></tr>';
         }).join(''));

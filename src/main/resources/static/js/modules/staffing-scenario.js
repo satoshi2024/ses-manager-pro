@@ -264,7 +264,7 @@ $(function () {
                         '<tr>' +
                         '  <td>' + SES.escapeHtml(a.engineerName || '—') + '</td>' +
                         '  <td>' + SES.escapeHtml(name) + '</td>' +
-                        '  <td>' + (a.allocationPercent != null ? a.allocationPercent : '') + '</td>' +
+                        '  <td class="text-end tabular-nums">' + (a.allocationPercent != null ? a.allocationPercent : '') + '</td>' +
                         '  <td>' + (a.startDate || '—') + ' 〜 ' + (a.endDate || '—') + '</td>' +
                         '  <td class="text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">' +
                         (editable ? (

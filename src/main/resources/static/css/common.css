@@ -1150,6 +1150,17 @@ a:hover {
 .table-responsive {
     position: relative;
 }
+/* 数値列（単価・金額・日数・件数・率など）は見出し・セルとも右寄せで桁をそろえる（#941）。
+   付け方は既存の右寄せ画面（見積・請求など）と同じ text-end に tabular-nums を添える。
+   ID・番号・バージョン・ステータスコードの列は左寄せのままにする。
+   既に text-end の数値セル（請求・給与など）も等幅数字になるよう表内では自動で効かせる。 */
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+.table th.text-end,
+.table td.text-end {
+    font-variant-numeric: tabular-nums;
+}
 /* 横スクロールの手掛かり（#922）。SES.tableScrollHint が .table-responsive を
    このラッパーで包み、実際にスクロールできる方向にだけ can-scroll-* を付ける。
    影と矢印はラッパーの疑似要素で、クリックは透過する。表内のドロップダウン
@@ -1705,10 +1716,25 @@ input[data-ses-picker-type="datetime-local"] {
     white-space: nowrap;
 }
 .table-responsive td.engineer-name-cell {
+    min-width: 10em;
     max-width: 16rem;
 }
 .table-responsive td.candidate-name-cell {
+    min-width: 10em;
     max-width: 14rem;
+}
+/* 長い顧客名・案件名・要員名などの名前列（#939）。
+   日本語は文字ごとに折り返せるため、自動レイアウトの表では名前列の
+   min-content が1文字分しかなく、nowrap の見出し・バッジ・操作列に
+   押しつぶされて1文字ずつ縦に並び、行が300〜500pxになっていた
+   （D3・T1。スマホ幅は列数ティアの表最小幅で守られていた）。
+   名前列には下限（10em）と上限（20rem）の両方を持たせ、下限を割る分は
+   表全体が .table-responsive の中で横スクロールして吸収する。
+   名前は識別子として全文読める必要があるため、説明文（#918）のような
+   2行省略はせず、下限幅で折り返して全て表示する。 */
+.table-responsive td.name-cell {
+    min-width: 10em;
+    max-width: 20rem;
 }
 .table-responsive td.audit-uri-cell {
     max-width: 20rem;
@@ -1718,6 +1744,7 @@ input[data-ses-picker-type="datetime-local"] {
 }
 .table-responsive td.engineer-name-cell,
 .table-responsive td.candidate-name-cell,
+.table-responsive td.name-cell,
 .table-responsive td.audit-uri-cell,
 .table-responsive td.account-identifier-cell {
     overflow-wrap: anywhere;
@@ -1759,6 +1786,36 @@ input[data-ses-picker-type="datetime-local"] {
     line-clamp: 3;
     overflow: hidden;
     overflow-wrap: anywhere;
+}
+
+/* 列数に応じた表の最小幅（#811・#788・#800、対象帯は #939 で拡張）。
+   列数の多い一覧表は、短い日本語見出しの min-content だけでは表全体が
+   枠幅に圧縮され、折り返せる列（顧客名・案件名など）が42〜68pxの
+   縦長セルになる。従来この規則は max-width: 768px の中だけにあり、
+   スマホ幅（M1・M2）は横スクロールで守られていた一方、サイドバーを
+   引いた実効幅が狭い D3（1024px）・T1（820px）では効かず、名前列が
+   1文字ずつ折り返して行が300〜500pxになっていた（#939）。
+   Bootstrap の xl（1200px）未満まで対象を広げ、収まらない分は
+   .table-responsive 内の横スクロール（#922 の手掛かり付き）で吸収する。
+   1200px以上は従来どおり枠幅に収める（名前列の下限は .name-cell が
+   全幅で守る）。印刷では最小幅を外す（下の @media print）。 */
+@media (max-width: 1199.98px) {
+    .table-responsive > table:has(> thead > tr > th:nth-child(5)) {
+        min-width: 640px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(7)) {
+        min-width: 840px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(9)) {
+        min-width: 1080px;
+    }
+    .table-responsive > table:has(> thead > tr > th:nth-child(11)) {
+        min-width: 1320px;
+    }
+    /* 見出し行が無い・列数が少ない表でも、セルが極端に細く潰れない下限 */
+    .table-responsive td {
+        min-width: 4rem;
+    }
 }
 
 /* Status Badges
@@ -2342,26 +2399,9 @@ body:has(> #administrator-readiness) #toast-container {
     .table-responsive th {
         white-space: nowrap;
     }
-    /* 列数の多い一覧表は、短い日本語見出しの min-content だけでは表全体が
-       画面幅に圧縮され、列が42〜68pxの縦長セルになる（#811・#788・#800 等）。
-       列数に応じて表の最小幅を確保し、.table-responsive 内の横スクロールで
-       読める列幅を保つ。5列未満の小さな表は従来どおり画面幅に収める。 */
-    .table-responsive > table:has(> thead > tr > th:nth-child(5)) {
-        min-width: 640px;
-    }
-    .table-responsive > table:has(> thead > tr > th:nth-child(7)) {
-        min-width: 840px;
-    }
-    .table-responsive > table:has(> thead > tr > th:nth-child(9)) {
-        min-width: 1080px;
-    }
-    .table-responsive > table:has(> thead > tr > th:nth-child(11)) {
-        min-width: 1320px;
-    }
-    /* 見出し行が無い・列数が少ない表でも、セルが極端に細く潰れない下限 */
-    .table-responsive td {
-        min-width: 4rem;
-    }
+    /* 列数に応じた表の最小幅とセルの下限は、D3・T1 帯でも効くよう
+       max-width: 1199.98px の共通規則へ移した（#939）。スマホ幅の
+       挙動（枠内横スクロール）は従来どおり。 */
 
     /* カード見出し・ページネーションも狭い幅で押し合わないようにする */
     .content-area .card-header.d-flex.justify-content-between.align-items-center,
@@ -3045,6 +3085,15 @@ body:has(> #administrator-readiness) #toast-container {
     .table-scroll-wrap::before,
     .table-scroll-wrap::after {
         display: none !important;
+    }
+    /* 列数ティアの表最小幅（#939）は画面の横スクロール前提。用紙幅
+       （1199.98px 未満に当たる）で表がはみ出さないよう印刷では外す。
+       名前列の下限（.name-cell の 10em）は詳細度で勝ち、印刷でも残る。 */
+    .table-responsive > table {
+        min-width: 0 !important;
+    }
+    .table-responsive td {
+        min-width: 0;
     }
     /* 先頭列固定（#931）は画面専用。印刷では通常配置に戻す。
        ダークテーマの固定列背景（--bg-card）が残ると黒文字が濃い地に沈むため、

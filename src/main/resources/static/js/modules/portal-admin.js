@@ -50,7 +50,7 @@
                 + (org.status === 'ACTIVE' ? t('portalAdmin.orgs.suspend') : t('portalAdmin.orgs.resume')) + '</button></div>';
             return '<tr><td>' + org.id + '</td><td>' + esc(org.organizationName || '—')
                 + '</td><td class="text-nowrap">' + typeLabel + '</td><td class="text-nowrap">' + portalStatusBadge(org.status)
-                + '</td><td>' + esc(org.userCount == null ? 0 : org.userCount) + '</td><td class="text-end">' + actions + '</td></tr>';
+                + '</td><td class="text-end tabular-nums">' + esc(org.userCount == null ? 0 : org.userCount) + '</td><td class="text-end">' + actions + '</td></tr>';
         }).join('');
         $('#orgTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">'
             + t('portalAdmin.empty') + '</td></tr>');

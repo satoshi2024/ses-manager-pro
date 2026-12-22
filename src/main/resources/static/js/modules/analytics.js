@@ -249,10 +249,10 @@ function renderBenchTable(list) {
                         <div class="fw-bold text-nowrap">${nameStr}</div>
                     </div>
                 </td>
-                <td class="py-3 text-nowrap">
+                <td class="py-3 text-end tabular-nums text-nowrap">
                     <span class="${daysColor} fw-bold"><i class="bi bi-clock me-1"></i>${Number(item.benchDays)}${SES.i18n.t('common.unit.days')}</span>
                 </td>
-                <td class="py-3 text-nowrap">${priceStr}</td>
+                <td class="py-3 text-end tabular-nums text-nowrap">${priceStr}</td>
                 <td class="py-3 text-nowrap">${availableStr}</td>
                 <td class="py-3 text-muted small">${skillStr}</td>
                 <td class="py-3 text-muted small text-nowrap">${salesStr}</td>

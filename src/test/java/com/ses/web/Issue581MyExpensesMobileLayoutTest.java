@@ -7,7 +7,11 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** #581: スマホ幅で領収書ボタンが縦1文字折り返しにならず、操作列へ横スクロールで届く契約。 */
+/**
+ * #581: 領収書ボタン・ステータスが縦1文字折り返しにならない契約。
+ * スマホ幅は #942 でカード化され横スクロール自体が不要になったが、
+ * ボタン・バッジの nowrap と表の最小幅（広い幅用）はそのまま維持する。
+ */
 class Issue581MyExpensesMobileLayoutTest {
 
     @Test

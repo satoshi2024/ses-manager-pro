@@ -100,7 +100,7 @@ SES.lifecycle = {
                 <tr>
                     <td class="ps-4 fw-bold font-monospace text-theme">${SES.escapeHtml(c.caseNo)}</td>
                     <td><span class="badge ${t.class}">${SES.escapeHtml(t.label)}</span></td>
-                    <td class="text-theme">${SES.escapeHtml(c.engineerName || '-')}</td>
+                    <td class="text-theme name-cell">${SES.escapeHtml(c.engineerName || '-')}</td>
                     <td class="text-muted small">${SES.escapeHtml(c.anchorDate || '-')}</td>
                     <td><span class="badge ${s.class}">${SES.escapeHtml(s.label)}</span></td>
                     <td style="min-width: 160px;">
@@ -184,9 +184,9 @@ SES.lifecycle = {
             html += `
                 <tr>
                     <td class="ps-4 font-monospace text-theme">${SES.escapeHtml(tk.caseNo || '-')}</td>
-                    <td class="text-theme">${SES.escapeHtml(tk.engineerName || '-')}</td>
+                    <td class="text-theme name-cell">${SES.escapeHtml(tk.engineerName || '-')}</td>
                     <td class="font-monospace text-theme">${SES.escapeHtml(tk.taskCode)}</td>
-                    <td class="text-theme fw-bold">${SES.escapeHtml(tk.taskName)}</td>
+                    <td class="text-theme fw-bold name-cell">${SES.escapeHtml(tk.taskName)}</td>
                     <td class="text-muted small">${SES.escapeHtml(tk.dueDate || '-')}</td>
                     <td>${isBlocking}</td>
                     <td>${statusBadge}</td>
@@ -1054,7 +1054,7 @@ SES.lifecycle = {
                     <td><span class="badge bg-info text-dark">${SES.escapeHtml(this.templateTypeLabel(tpl.templateType))}</span></td>
                     <td class="font-monospace text-theme">v${tpl.versionNo}</td>
                     <td class="text-muted small">${SES.escapeHtml(tpl.validFrom || '-')}</td>
-                    <td class="text-theme">${SES.escapeHtml(SES.i18n.t('lifecycle.templates.taskCountValue', [tpl.taskCount !== undefined ? tpl.taskCount : (tpl.tasks ? tpl.tasks.length : 0)]))}</td>
+                    <td class="text-theme text-end tabular-nums text-nowrap">${SES.escapeHtml(SES.i18n.t('lifecycle.templates.taskCountValue', [tpl.taskCount !== undefined ? tpl.taskCount : (tpl.tasks ? tpl.tasks.length : 0)]))}</td>
                     <td>${statusBadge}</td>
                     <td class="text-end pe-4">
                         <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
