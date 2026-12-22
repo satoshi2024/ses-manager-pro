@@ -11,9 +11,11 @@
         /* スマホ幅では1件をカード化し、ステータス・領収書・操作（申請する等）が
            横スクロールなしで見えて押せるようにする（#942。ToDo一覧のカード化
            #436 と同じ data-label 方式で、見出しは各セルのラベルとして出す）。
+           タブレット幅（1199.98px 以下）でも表のままではステータスが固定した
+           操作列の下に隠れるため、画面では同じカードにする（#968）。
            広い幅では従来の表のまま、横スクロール時は先頭列（経費番号）を
            固定する（#931 の .table-sticky-first-col）＋手掛かり（#922）。 */
-        @media (max-width: 767.98px) {
+        @media (max-width: 767.98px), screen and (max-width: 1199.98px) {
             /* 共通CSSの「7列以上の表は min-width: 840px」（スマホ幅）より
                詳細度を上げて打ち消し、カードを画面幅に収める */
             .table-responsive > table.table.my-expenses-table { min-width: 0; }
@@ -57,6 +59,18 @@
                 gap: 0.25rem; min-width: 0;
             }
             .my-expense-receipt .btn, .my-expense-actions .btn { margin-right: 0 !important; }
+        }
+        /* タブレット幅のカードは2列に並べ、1件の高さを抑える（#968）。操作は全幅で1段 */
+        @media screen and (min-width: 768px) and (max-width: 1199.98px) {
+            .my-expenses-table tbody tr { display: grid; grid-template-columns: 1fr 1fr; column-gap: 1rem; }
+            .my-expenses-table td:last-child, .my-expenses-table td[colspan] { grid-column: 1 / -1; }
+            .my-expense-actions { flex-wrap: nowrap; }
+        }
+        /* ノート PC 幅の表は、領収書のボタンをアイコンだけにしてステータスまで収める（#968）。
+           名前は aria-label と title で伝える */
+        @media screen and (min-width: 1200px) and (max-width: 1399.98px) {
+            .my-expense-receipt .btn-label { display: none; }
+            .my-expense-receipt { white-space: nowrap; }
         }
     </style>
 </head>

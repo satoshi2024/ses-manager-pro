@@ -1224,14 +1224,15 @@ a:hover {
    （z-index: 1000）より下に置き、どちらも覆わない。見出しの左上角は
    本文セル（1）より上（2）。右側の影で固定列の境目を示す。
    空状態などの colspan セルは固定しない（中央寄せの文言が左に張り付くため）。
-   見出しの nowrap（#909）とは競合しない（位置指定のみ追加）。 */
+   見出しの nowrap（#909）とは競合しない（位置指定のみ追加）。
+   境目の影は疑似要素で描く（#967、下の「固定列の境目」）。表は
+   border-collapse: collapse で、セルの外側の box-shadow は描かれないため。 */
 .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
     position: sticky;
     left: 0;
     z-index: 1;
     background-color: var(--bg-card);
-    box-shadow: 6px 0 6px -4px rgba(0, 0, 0, 0.35);
-    box-shadow: 6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent);
+    box-shadow: none;
 }
 .table-sticky-first-col > thead > tr > :first-child:not([colspan]) {
     z-index: 2;
@@ -1243,8 +1244,8 @@ a:hover {
 }
 /* 状態行（強調表示の table-warning・未帰属行の table-active 等）も先頭列だけ
    強調が消えないよう、Bootstrap が行に設定する状態色へ追随する。
-   Bootstrap のセル強調は inset box-shadow だが、固定列の境目の影がそれを
-   上書きしてしまうため、背景色そのものを状態色にする（不透明のまま）。
+   Bootstrap のセル強調は inset box-shadow だが、固定列では box-shadow を
+   使わないため、背景色そのものを状態色にする（不透明のまま）。
    縞・ホバー規則より後ろに置き、詳細度もそろえて状態色を優先する。 */
 .table.table-sticky-first-col > tbody > tr.table-primary > :first-child:not([colspan]),
 .table.table-sticky-first-col > tbody > tr.table-secondary > :first-child:not([colspan]),
@@ -1257,7 +1258,7 @@ a:hover {
 .table.table-sticky-first-col > tbody > tr.table-active > :first-child:not([colspan]) {
     /* Bootstrap のセル色は background(--bs-table-bg) の上に inset shadow で
        状態色(--bs-table-bg-state)/縞色(--bs-table-bg-type) を重ねる形。
-       固定列は影が境目用に使われているため、同じ優先順で背景色に畳む。 */
+       固定列は box-shadow を使わないため、同じ優先順で背景色に畳む。 */
     background-color: var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-bg)));
     color: var(--bs-table-color-state, var(--bs-table-color-type, var(--bs-table-color)));
 }
@@ -1280,14 +1281,66 @@ a:hover {
     .table-sticky-actions.table-hover > tbody > tr:hover > :last-child:not([colspan]) {
         background-color: var(--bg-tertiary);
     }
-    /* 右側にまだ列が隠れている間だけ、境目の影を出す（ライトテーマの影 !important に負けないようにする） */
-    .can-scroll-right .table-sticky-actions > :not(caption) > tr > :last-child:not([colspan]) {
-        box-shadow: -6px 0 6px -4px rgba(0, 0, 0, 0.35) !important;
-        box-shadow: -6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent) !important;
-    }
-    /* 右端の影と矢印は、固定した操作ボタンに重なるので出さない */
+    /* 右端の影と矢印は、固定した操作ボタンに重なるので、操作列の左の境目に出す（下記） */
     .table-scroll-wrap:has(> .table-responsive > .table-sticky-actions)::after {
         display: none;
+    }
+}
+/* 固定列の境目（#967）。固定列の下に列が隠れている間だけ、境目の外側に影と矢印を出す。
+   端までスクロールすると SES.tableScrollHint が can-scroll-* を外すので消える。
+   印刷では固定を解くため画面だけに限る。 */
+@media screen {
+    .can-scroll-left .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan])::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 100%;
+        width: 14px;
+        pointer-events: none;
+        background: linear-gradient(to right, rgba(0, 0, 0, 0.3), transparent);
+        background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent);
+    }
+    .can-scroll-left .table-sticky-first-col > thead > tr > :first-child:not([colspan])::after {
+        content: "‹";
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        color: var(--text-primary);
+        font-size: 1.1rem;
+        font-weight: 700;
+        line-height: 1;
+        background: linear-gradient(to right, color-mix(in srgb, var(--text-primary) 30%, var(--bg-tertiary)), var(--bg-tertiary));
+    }
+    /* 左端の影と矢印は固定した先頭列の文字に重なるので、上の境目の表示に任せる */
+    .table-scroll-wrap:has(> .table-responsive > .table-sticky-first-col)::before {
+        display: none;
+    }
+}
+@media screen and (min-width: 1200px) {
+    .can-scroll-right .table-sticky-actions > :not(caption) > tr > :last-child:not([colspan])::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        right: 100%;
+        width: 24px;
+        pointer-events: none;
+        background: linear-gradient(to left, rgba(0, 0, 0, 0.3), transparent);
+        background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 30%, transparent), transparent);
+    }
+    /* 見出し行では、隠れた列の文字に重ならないよう面の色を敷いて矢印を出す */
+    .can-scroll-right .table-sticky-actions > thead > tr > :last-child:not([colspan])::before {
+        content: "›";
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-primary);
+        font-size: 1.1rem;
+        font-weight: 700;
+        line-height: 1;
+        background: linear-gradient(to left, color-mix(in srgb, var(--text-primary) 30%, var(--bg-tertiary)), var(--bg-tertiary));
     }
 }
 /* ノート PC 幅では余白を詰め、固定した操作列の下に隠れる列を減らす（#965） */
@@ -1418,13 +1471,6 @@ textarea.form-control::placeholder {
 }
 [data-bs-theme="light"] .table-dark .table-active a {
     color: var(--accent-blue) !important;
-}
-/* ライトテーマの table-dark 見出し・active 行の box-shadow: none（上記）が
-   先頭列固定（#931）の境目の影まで消してしまうため、固定列だけ影を戻す。
-   見出し左上角も本文の先頭セルと同じ影になり、固定列の境目が分かる。 */
-[data-bs-theme="light"] .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
-    box-shadow: 6px 0 6px -4px rgba(0, 0, 0, 0.35) !important;
-    box-shadow: 6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent) !important;
 }
 
 .table-secondary {
@@ -3152,7 +3198,7 @@ input[data-ses-picker-type="datetime-local"] {
 .table-responsive > table:not(.task-table):not(.reconciliation-table) td.text-end:has(> .btn ~ .btn) {
     white-space: nowrap;
 }
-/* 経費申請（本人）はスマホ幅でカード表示になるので、表のままの幅だけ1段に固定する */
+/* 経費申請（本人）の操作は、スマホ幅のカードを除いて1段に並べる */
 @media (min-width: 769px) {
     .my-expenses-table .my-expense-actions {
         white-space: nowrap;
@@ -3160,27 +3206,6 @@ input[data-ses-picker-type="datetime-local"] {
     /* 差戻しの理由が1文字ずつ縦に並ばない幅 */
     .my-expenses-table .my-expense-status .small {
         min-width: 11em;
-    }
-    /* 操作列を1段にした分だけ表が広がるので、タブレット幅から操作列を右端に残す */
-    .my-expenses-table > :not(caption) > tr > :last-child:not([colspan]) {
-        position: sticky;
-        right: 0;
-        z-index: 1;
-        background-color: var(--bg-card);
-    }
-    .my-expenses-table > thead > tr > :last-child:not([colspan]) {
-        z-index: 2;
-        background-color: var(--bg-tertiary);
-    }
-    .my-expenses-table > tbody > tr:is(:nth-of-type(odd), :hover) > :last-child:not([colspan]) {
-        background-color: var(--bg-tertiary);
-    }
-    .can-scroll-right .my-expenses-table > :not(caption) > tr > :last-child:not([colspan]) {
-        box-shadow: -6px 0 6px -4px rgba(0, 0, 0, 0.35) !important;
-        box-shadow: -6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent) !important;
-    }
-    .table-scroll-wrap:has(> .table-responsive > .my-expenses-table)::after {
-        display: none;
     }
 }
 /* 日付・番号・金額の一塊（common.js SES.tableText が付ける） */
@@ -3242,12 +3267,6 @@ input[data-ses-picker-type="datetime-local"] {
     /* 操作列の固定（#965）も印刷では通常配置に戻す */
     .table-sticky-actions > :not(caption) > tr > :last-child:not([colspan]) {
         position: static !important;
-        background-color: #fff !important;
-        color: #000000 !important;
-        box-shadow: none !important;
-    }
-    /* ライトテーマで固定列の影を戻す規則（詳細度が高い）も印刷では打ち消す */
-    [data-bs-theme="light"] .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
         background-color: #fff !important;
         color: #000000 !important;
         box-shadow: none !important;

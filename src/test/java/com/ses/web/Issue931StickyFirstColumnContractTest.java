@@ -44,7 +44,6 @@ class Issue931StickyFirstColumnContractTest {
                 .contains("left: 0;")
                 // 両テーマ追随の不透明背景（下を流れるセルが透けない）
                 .contains("background-color: var(--bg-card);")
-                .contains("box-shadow: 6px 0 6px -4px")
                 // 横スクロールの手掛かり（#922、z-index: 3）より下
                 .contains("z-index: 1;");
 
@@ -102,17 +101,10 @@ class Issue931StickyFirstColumnContractTest {
         assertThat(css.indexOf("tr.table-warning > :first-child"))
                 .isGreaterThan(css.indexOf("table-hover > tbody > tr:hover"));
 
-        // ライトテーマの見出し box-shadow: none が固定列の影を消さない
-        assertThat(css).contains(
-                "[data-bs-theme=\"light\"] .table-sticky-first-col"
-                        + " > :not(caption) > tr > :first-child:not([colspan]) {",
-                "box-shadow: 6px 0 6px -4px color-mix(in srgb,"
-                        + " var(--text-primary) 35%, transparent) !important;");
-        // その影も印刷では出さない
-        String printCss = css.substring(css.indexOf("@media print {"));
-        assertThat(printCss).contains(
-                "[data-bs-theme=\"light\"] .table-sticky-first-col"
-                        + " > :not(caption) > tr > :first-child:not([colspan]) {");
+        // 境目の影は疑似要素で描く（collapse の表ではセルの外側の box-shadow が描かれない。#967）
+        String edge = block(css, ".can-scroll-left .table-sticky-first-col"
+                + " > :not(caption) > tr > :first-child:not([colspan])::after");
+        assertThat(edge).contains("left: 100%;").contains("linear-gradient(to right");
     }
 
     @Test

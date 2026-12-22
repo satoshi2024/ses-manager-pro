@@ -31,7 +31,7 @@ class Issue942MyExpensesMobileCardContractTest {
 
     /** テンプレート内のスマホ幅メディアブロックを取り出す。 */
     private static String mobileBlock(String html) {
-        int start = html.indexOf("@media (max-width: 767.98px)");
+        int start = html.indexOf("@media (max-width: 767.98px), screen and (max-width: 1199.98px)");
         assertThat(start).as("スマホ幅のカード化ブロックが存在すること").isGreaterThanOrEqualTo(0);
         int end = html.indexOf("</style>", start);
         return html.substring(start, end);

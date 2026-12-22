@@ -128,9 +128,9 @@ function receiptCellHtml(row) {
     const canAttach = ['下書き', '申請中'].includes(row.status)
         && !['returned', 'conflict', 'rejected', 'withdrawn'].includes(row.approvalStatus);
     const attachBtn = canAttach
-        ? `<button type="button" class="btn btn-sm btn-outline-primary me-1" data-action="receipt" data-id="${SES.escapeHtml(String(row.id))}"><i class="bi bi-paperclip"></i> ${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach', '添付'))}</button>` : '';
+        ? `<button type="button" class="btn btn-sm btn-outline-primary me-1" data-action="receipt" data-id="${SES.escapeHtml(String(row.id))}" aria-label="${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach', '添付'))}" title="${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach', '添付'))}"><i class="bi bi-paperclip"></i><span class="btn-label"> ${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach', '添付'))}</span></button>` : '';
     const downloadLink = row.receiptDocumentId
-        ? `<a href="#" class="btn btn-sm btn-outline-info" data-download-receipt="${SES.escapeHtml(String(row.id))}"><i class="bi bi-download"></i> ${SES.escapeHtml(SES.i18n.t('my.expense.receipt.download', 'ダウンロード'))}</a>` : '';
+        ? `<a href="#" class="btn btn-sm btn-outline-info" data-download-receipt="${SES.escapeHtml(String(row.id))}" aria-label="${SES.escapeHtml(SES.i18n.t('my.expense.receipt.download', 'ダウンロード'))}" title="${SES.escapeHtml(SES.i18n.t('my.expense.receipt.download', 'ダウンロード'))}"><i class="bi bi-download"></i><span class="btn-label"> ${SES.escapeHtml(SES.i18n.t('my.expense.receipt.download', 'ダウンロード'))}</span></a>` : '';
     return attachBtn + downloadLink;
 }
 

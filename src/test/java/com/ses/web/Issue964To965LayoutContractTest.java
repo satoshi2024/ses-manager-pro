@@ -35,6 +35,28 @@ class Issue964To965LayoutContractTest {
         }
     }
 
+    /** 操作列の下に列が隠れている間は、境目に影と矢印を疑似要素で出す（#967）。 */
+    @Test
+    void pinnedActionColumnShowsHiddenColumnsHint() throws IOException {
+        String css = read("static/css/common.css");
+        assertThat(css)
+                .contains(".can-scroll-right .table-sticky-actions > :not(caption) > tr"
+                        + " > :last-child:not([colspan])::before {")
+                .contains(".can-scroll-right .table-sticky-actions > thead > tr > :last-child:not([colspan])::before {")
+                .doesNotContain("box-shadow: -6px 0 6px -4px");
+    }
+
+    /** 経費申請は 1199.98px 以下の画面でカードにし、領収書のアイコンボタンには名前を付ける（#968）。 */
+    @Test
+    void myExpensesKeepsStatusVisibleOnTablet() throws IOException {
+        assertThat(read("templates/my-expenses/index.html"))
+                .contains("screen and (max-width: 1199.98px)")
+                .contains(".my-expenses-table td:last-child, .my-expenses-table td[colspan] { grid-column: 1 / -1; }");
+        assertThat(read("static/js/modules/my-expenses.js"))
+                .contains("aria-label=\"${SES.escapeHtml(SES.i18n.t('my.expense.receipt.attach'")
+                .contains("aria-label=\"${SES.escapeHtml(SES.i18n.t('my.expense.receipt.download'");
+    }
+
     /** 経費申請の操作は1段、フォロー履歴の日付は途中で折り返さない（#947）。 */
     @Test
     void actionsAndDatesDoNotWrap() throws IOException {
