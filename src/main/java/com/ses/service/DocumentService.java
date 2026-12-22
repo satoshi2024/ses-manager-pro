@@ -150,6 +150,23 @@ public interface DocumentService {
     void confirmIfDraft(Long documentId);
 
     /**
+     * 登録済み文書を取り消す（DRAFT・CONFIRMED・AMENDED → CANCELLED）。
+     *
+     * <p>台帳登録は業務transactionの外で独立にcommitされるため、登録後の
+     * 業務処理が失敗すると台帳に孤児文書が残る（#858 項目12）。呼出元は
+     * 業務transactionのrollback完了後に本メソッドで補償取消し、孤児を
+     * 確定文書のまま残さない。独立transactionで確定させるため、呼出元の
+     * transactionがrollbackしても取消は残る。既にCANCELLEDなら何もしない
+     * （冪等）。法的hold中・DISPOSED等の取消できない状態は拒否する。
+     * 文書行と版は削除しない（取消の証跡として台帳に残す）。</p>
+     *
+     * @param documentId 文書ID
+     */
+    default void cancelRegistration(Long documentId) {
+        throw new UnsupportedOperationException("cancelRegistration is not implemented");
+    }
+
+    /**
      * 条件付き文書台帳検索（ページネーション・認可母集団適用）。
      */
     com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.document.DocumentListDTO> searchDocuments(com.ses.dto.document.DocumentSearchQuery query);

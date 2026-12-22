@@ -117,10 +117,15 @@ public class InvoiceApiController {
 
     /** 請求書PDFダウンロード。 */
     @GetMapping("/{id}/pdf")
-    public ResponseEntity<byte[]> pdf(@PathVariable Long id) {
+    public ResponseEntity<byte[]> pdf(@PathVariable Long id,
+                                      @RequestParam(required = false) String lang,
+                                      java.util.Locale locale) {
         assertInvoiceVisible(id);
         InvoiceDetailDto detail = invoiceService.detail(id);
-        byte[] bytes = invoicePdfService.generate(detail);
+        java.util.Locale target = (lang != null && !lang.isBlank())
+                ? java.util.Locale.forLanguageTag(lang)
+                : (locale != null ? locale : java.util.Locale.JAPANESE);
+        byte[] bytes = invoicePdfService.generate(detail, target);
         String fileName = "請求書_" + detail.getInvoiceNo() + ".pdf";
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()

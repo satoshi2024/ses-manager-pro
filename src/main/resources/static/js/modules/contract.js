@@ -355,6 +355,7 @@ function openNewContract() {
     window.contractCanViewCost = false;
     // 新規登録には保つべき旧値が無いため原価欄を出す（編集で隠した状態を持ち越さない。#636）。
     $('#cont-costPrice-wrap').show();
+    $('.cont-cost-direct-wrap').show();
     $('#cont-costPrice').prop('required', true);
     $('#cont-id').val('');
     $('#cont-version').val('');
@@ -404,6 +405,8 @@ function openEditContract(id) {
         // 判定は応答の権限（canViewCost）で行う。原価の有無で決めると、権限があっても
         // 原価が未登録の契約で欄が隠れ、サーバの必須（400）に応えられない。
         $('#cont-costPrice-wrap').toggle(c.canViewCost === true);
+        // 原価側の直接指定単価も原価情報のため同じ権限で出し分ける（#858）。
+        $('.cont-cost-direct-wrap').toggle(c.canViewCost === true);
         $('#cont-costPrice').prop('required', c.canViewCost === true);
         // contract-price-revision.js の shown.bs.modal が読む。モーダル表示前に
         // この応答の権限を固定し、権限なしでは単価改定自体を出さない（#684）。
@@ -411,6 +414,11 @@ function openEditContract(id) {
         $('#cont-settlementHoursMin').val(c.settlementHoursMin != null ? c.settlementHoursMin : '');
         $('#cont-settlementHoursMax').val(c.settlementHoursMax != null ? c.settlementHoursMax : '');
         $('#cont-settlementUnitMinutes').val(c.settlementUnitMinutes != null ? c.settlementUnitMinutes : '');
+        $('#cont-settlementMethod').val(c.settlementMethod || '上下割');
+        $('#cont-overUnitPrice').val(c.overUnitPrice != null ? c.overUnitPrice : '');
+        $('#cont-underUnitPrice').val(c.underUnitPrice != null ? c.underUnitPrice : '');
+        $('#cont-costOverUnitPrice').val(c.costOverUnitPrice != null ? c.costOverUnitPrice : '');
+        $('#cont-costUnderUnitPrice').val(c.costUnderUnitPrice != null ? c.costUnderUnitPrice : '');
         $('#cont-fractionRule').val(c.fractionRule || '');
         $('#cont-autoRenew').val(c.autoRenew != null ? String(c.autoRenew) : '0');
         $('#cont-commissionBaseType').val(c.commissionBaseType || '');
@@ -456,6 +464,11 @@ function buildContractPayload() {
         settlementHoursMin: val('#cont-settlementHoursMin') ? parseFloat(val('#cont-settlementHoursMin')) : null,
         settlementHoursMax: val('#cont-settlementHoursMax') ? parseFloat(val('#cont-settlementHoursMax')) : null,
         settlementUnitMinutes: val('#cont-settlementUnitMinutes') ? parseInt(val('#cont-settlementUnitMinutes')) : null,
+        settlementMethod: val('#cont-settlementMethod') || '上下割',
+        overUnitPrice: val('#cont-overUnitPrice') ? parseInt(val('#cont-overUnitPrice')) : null,
+        underUnitPrice: val('#cont-underUnitPrice') ? parseInt(val('#cont-underUnitPrice')) : null,
+        costOverUnitPrice: val('#cont-costOverUnitPrice') ? parseInt(val('#cont-costOverUnitPrice')) : null,
+        costUnderUnitPrice: val('#cont-costUnderUnitPrice') ? parseInt(val('#cont-costUnderUnitPrice')) : null,
         fractionRule: val('#cont-fractionRule'),
         directCommandFlag: $('#cont-directCommandFlag').is(':checked'),
         acceptanceRequired: $('#cont-acceptanceRequired').is(':checked'),

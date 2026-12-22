@@ -98,6 +98,8 @@ public class BpCompanyApiController {
                 .address(trimToNull(req.getAddress()))
                 .representative(trimToNull(req.getRepresentative()))
                 .primarySalesUserId(req.getPrimarySalesUserId())
+                .basicContractName(trimToNull(req.getBasicContractName()))
+                .basicContractDate(req.getBasicContractDate())
                 .build();
     }
 
@@ -211,11 +213,31 @@ public class BpCompanyApiController {
         return ApiResult.success(bpComplianceService.evaluateContractCompliance(id, contract, receiptDate));
     }
 
+    /**
+     * 価格協議の記録（#858 項目14）。協議日時・相手担当者・協議内容は必須で、
+     * 会社範囲はサービス側で検証する。監査は ApiAuditFilter が記録する。
+     */
     @PostMapping("/{id}/price-negotiations")
     public ApiResult<com.ses.entity.BpPriceNegotiation> requestNegotiation(
             @PathVariable Long id,
-            @RequestBody PriceNegotiationReq req) {
-        return ApiResult.success(bpPriceNegotiationService.requestNegotiation(id, req.getRequestedAmount(), req.getSummary(), req.getDocumentId()));
+            @jakarta.validation.Valid @RequestBody PriceNegotiationReq req) {
+        return ApiResult.success(bpPriceNegotiationService.requestNegotiation(
+                new com.ses.service.BpPriceNegotiationService.RequestCommand(
+                        id, req.getRequestedAmount(), req.getSummary(), req.getDocumentId(),
+                        req.getNegotiatedAt(), req.getCounterpartName(),
+                        req.getCurrentAmount(), req.getContractId())));
+    }
+
+    /** 価格協議への回答・結果記録（#858 項目14）。協議内容は上書きせず結果として残す。 */
+    @PostMapping("/{id}/price-negotiations/{negotiationId}/respond")
+    public ApiResult<com.ses.entity.BpPriceNegotiation> respondNegotiation(
+            @PathVariable Long id,
+            @PathVariable Long negotiationId,
+            @jakarta.validation.Valid @RequestBody PriceNegotiationRespondReq req) {
+        return ApiResult.success(bpPriceNegotiationService.respondNegotiation(
+                new com.ses.service.BpPriceNegotiationService.RespondCommand(
+                        id, negotiationId, req.getStatus(), req.getAgreedAmount(),
+                        req.getResultSummary())));
     }
 
     @GetMapping("/risk-summary")
@@ -275,9 +297,32 @@ public class BpCompanyApiController {
 
     @Data
     public static class PriceNegotiationReq {
+        @jakarta.validation.constraints.NotNull(message = "error.bpPriceNegotiation.validation.requestedAmountRequired")
+        @jakarta.validation.constraints.Digits(integer = 13, fraction = 2, message = "error.bpPriceNegotiation.validation.amountDigits")
         private java.math.BigDecimal requestedAmount;
+        @jakarta.validation.constraints.NotBlank(message = "error.bpPriceNegotiation.validation.summaryRequired")
+        @jakarta.validation.constraints.Size(max = 2000, message = "error.bpPriceNegotiation.validation.summaryTooLong")
         private String summary;
         private Long documentId;
+        /** 協議日時（未送信は記録時点） */
+        private java.time.LocalDateTime negotiatedAt;
+        @jakarta.validation.constraints.NotBlank(message = "error.bpPriceNegotiation.validation.counterpartRequired")
+        @jakarta.validation.constraints.Size(max = 200, message = "error.bpPriceNegotiation.validation.counterpartTooLong")
+        private String counterpartName;
+        @jakarta.validation.constraints.Digits(integer = 13, fraction = 2, message = "error.bpPriceNegotiation.validation.amountDigits")
+        private java.math.BigDecimal currentAmount;
+        private Long contractId;
+    }
+
+    @Data
+    public static class PriceNegotiationRespondReq {
+        /** RESPONDED / AGREED / REJECTED */
+        @jakarta.validation.constraints.Size(max = 20, message = "error.bpPriceNegotiation.validation.statusTooLong")
+        private String status;
+        @jakarta.validation.constraints.Digits(integer = 13, fraction = 2, message = "error.bpPriceNegotiation.validation.amountDigits")
+        private java.math.BigDecimal agreedAmount;
+        @jakarta.validation.constraints.Size(max = 2000, message = "error.bpPriceNegotiation.validation.summaryTooLong")
+        private String resultSummary;
     }
 
     private void requireAdmin() {

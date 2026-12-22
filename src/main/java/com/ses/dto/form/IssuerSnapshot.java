@@ -49,6 +49,15 @@ public record IssuerSnapshot(
                 sealDocumentId, defaultRemarks, staffName, null, null);
     }
 
+    /** 担当者名だけを差し替えた複製（発行時snapshotの担当者名を使う再発行用。#858項目5）。 */
+    public IssuerSnapshot withStaffName(String staffName) {
+        return new IssuerSnapshot(legalEntityId, legalName, postalCode, addressLine1, addressLine2,
+                phone, fax, representativeTitle, representativeName, registrationNumber,
+                bankName, branchName, accountType, accountNumber, accountHolderKana,
+                bankInfoLegacy, logoDocumentId, sealDocumentId, defaultRemarks, staffName,
+                logoVersionNo, sealVersionNo);
+    }
+
     /** 振込先1行。口座項目があれば組み立て、無ければ旧自由文を返す（どちらも無ければ空文字）。 */
     public String bankLine() {
         List<String> parts = new ArrayList<>();

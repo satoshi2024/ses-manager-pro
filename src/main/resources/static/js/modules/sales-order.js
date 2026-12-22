@@ -109,6 +109,8 @@ function addLineRow(line) {
         <td><input type="number" class="form-control form-control-sm" name="unitPrice" aria-label="${label('salesOrder.modal.line.unitPrice')}" value="${line.unitPrice || ''}" required></td>
         <td><input type="number" step="0.1" class="form-control form-control-sm" name="settlementMin" aria-label="${label('salesOrder.modal.line.settlementMin')}" value="${line.settlementMin || ''}"></td>
         <td><input type="number" step="0.1" class="form-control form-control-sm" name="settlementMax" aria-label="${label('salesOrder.modal.line.settlementMax')}" value="${line.settlementMax || ''}"></td>
+        <td><input type="number" step="1" min="1" class="form-control form-control-sm" name="overUnitPrice" aria-label="${label('salesOrder.modal.line.overUnitPrice')}" value="${line.overUnitPrice || ''}"></td>
+        <td><input type="number" step="1" min="1" class="form-control form-control-sm" name="underUnitPrice" aria-label="${label('salesOrder.modal.line.underUnitPrice')}" value="${line.underUnitPrice || ''}"></td>
         <td><input type="text" class="form-control form-control-sm" name="workDescription" aria-label="${label('salesOrder.modal.line.workDescription')}" maxlength="500" value="${SES.escapeHtml(line.workDescription || '')}"></td>
         <td><input type="date" class="form-control form-control-sm" name="periodFrom" aria-label="${label('salesOrder.modal.line.periodFrom')}" value="${line.periodFrom || ''}"></td>
         <td><input type="date" class="form-control form-control-sm" name="periodTo" aria-label="${label('salesOrder.modal.line.periodTo')}" value="${line.periodTo || ''}"></td>
@@ -151,6 +153,8 @@ async function presetFromQuotation(quotationId) {
                 unitPrice: l.unitPrice,
                 settlementMin: l.settlementMin,
                 settlementMax: l.settlementMax,
+                overUnitPrice: l.overUnitPrice,
+                underUnitPrice: l.underUnitPrice,
                 workDescription: l.workDescription,
                 periodFrom: quotation.workPeriodFrom,
                 periodTo: quotation.workPeriodTo
@@ -227,6 +231,8 @@ async function saveSalesOrder() {
             unitPrice: tr.querySelector('input[name="unitPrice"]').value,
             settlementMin: tr.querySelector('input[name="settlementMin"]').value || null,
             settlementMax: tr.querySelector('input[name="settlementMax"]').value || null,
+            overUnitPrice: tr.querySelector('input[name="overUnitPrice"]').value || null,
+            underUnitPrice: tr.querySelector('input[name="underUnitPrice"]').value || null,
             workDescription: tr.querySelector('input[name="workDescription"]').value || null,
             periodFrom: tr.querySelector('input[name="periodFrom"]').value || null,
             periodTo: tr.querySelector('input[name="periodTo"]').value || null,

@@ -42,7 +42,7 @@ public class SalesOrderSaveRequest {
     @Min(value = 1, message = "error.order.validation.settlementUnitMinutesInvalid")
     @Max(value = 1440, message = "error.order.validation.settlementUnitMinutesInvalid")
     private Integer settlementUnitMinutes;
-    /** 精算方式（上下割のみ。他値はサービス側で400） */
+    /** 精算方式（上下割／中間割／直接指定。他値はサービス側で400。#858） */
     private String settlementMethod;
 
     @NotNull(message = "error.order.lineRequired")
@@ -138,11 +138,13 @@ public class SalesOrderSaveRequest {
         private LocalDate periodFrom;
         private LocalDate periodTo;
         /**
-         * 超過単価。手入力値は受け付けず、保存時に上下割
-         * （SettlementCalculator.overUnitPriceYen）で自動算出して上書きする。
+         * 超過単価（円/h。#858）。直接指定時は必須・正値でそのまま保存し、
+         * 他方式では保存時に方式で自動算出して上書きする。
          */
+        @Digits(integer = 10, fraction = 0, message = "error.order.validation.directUnitPriceDigits")
         private BigDecimal overUnitPrice;
-        /** 控除単価。overUnitPrice と同じく自動算出で上書きする。 */
+        /** 控除単価（円/h。overUnitPrice と同じ扱い。#858） */
+        @Digits(integer = 10, fraction = 0, message = "error.order.validation.directUnitPriceDigits")
         private BigDecimal underUnitPrice;
     }
 }

@@ -100,6 +100,8 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
     private ObjectProvider<WorkCalendarMapper> workCalendarMapperProvider;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ObjectProvider<WorkCalendarDayMapper> workCalendarDayMapperProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<FormIssueHistoryService> formIssueHistoryProvider;
 
     /** 日次1行の内容モデル（対象月の全日分）。 */
     public record Row(int day, String weekday, String start, String end, String breakMinutes,
@@ -109,7 +111,15 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
 
     /** 承認欄の内容モデル。未承認は approver/date/systemApproved が空で押印枠になる。 */
     public record Approval(String customerApprover, String customerDate, boolean customerSystemApproved,
-                           String companyDate, boolean companySystemApproved) {
+                           String companyApprover, String companyDate,
+                           boolean companySystemApproved) {
+
+        /** 当社承認者名を持たない旧シグネチャ（既存テスト互換）。 */
+        public Approval(String customerApprover, String customerDate, boolean customerSystemApproved,
+                        String companyDate, boolean companySystemApproved) {
+            this(customerApprover, customerDate, customerSystemApproved, null, companyDate,
+                    companySystemApproved);
+        }
     }
 
     /** 作業報告書PDFの内容モデル。 */
@@ -128,6 +138,12 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
 
     @Override
     public byte[] generate(Long workRecordId) {
+        return generate(workRecordId, Locale.JAPANESE);
+    }
+
+    @Override
+    public byte[] generate(Long workRecordId, Locale locale) {
+        Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         WorkRecord record = workRecordMapper.selectByIdForTenant(workRecordId, tenantId);
         if (record == null) {
@@ -145,14 +161,35 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                         .eq("work_record_id", workRecordId).orderByAsc("work_date"));
         Acceptance acceptance = resolveAcceptance(contract, record);
         Map<LocalDate, WorkCalendarDay> calendarDays = resolveCalendarDays(record, contract, engineer);
-
-        Locale locale = Locale.JAPANESE;
         IssuerSnapshot issuer = resolveIssuer(contract);
+
+        FormIssueHistoryService history = formIssueHistoryProvider == null ? null
+                : formIssueHistoryProvider.getIfAvailable();
+        // 入力中・差戻しはプレビューであり発行ではないため数えない（#858項目4）
+        boolean issued = "提出済".equals(record.getStatus()) || "確定".equals(record.getStatus());
+        if (history == null || !issued) {
+            return render(record, contract, engineer, project, customer, dailies, acceptance,
+                    calendarDays, issuer, targetLocale, null);
+        }
+        return history.issue(tenantId, FormIssueHistoryService.WORK_REPORT, record.getId(),
+                issuer == null ? null : issuer.staffName(), null, null,
+                state -> render(record, contract, engineer, project, customer, dailies, acceptance,
+                        calendarDays,
+                        issuer == null ? null : issuer.withStaffName(state.staffName()),
+                        targetLocale, state));
+    }
+
+    private byte[] render(WorkRecord record, Contract contract, Engineer engineer,
+                          Project project, Customer customer, List<WorkRecordDaily> dailies,
+                          Acceptance acceptance, Map<LocalDate, WorkCalendarDay> calendarDays,
+                          IssuerSnapshot issuer, Locale locale,
+                          FormIssueHistoryService.IssueState issueState) {
         Model model = buildModel(record, contract, engineer, project, customer, dailies,
                 acceptance, calendarDays, issuer, LocalDate.now(),
-                msg("timesheet.pdf.title", locale, "作業報告書"), labels(locale), locale);
+                title(locale), labels(locale), locale);
         byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
-        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
+        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1])
+                .withReissueDate(issueState == null ? null : issueState.reissueDate());
 
         BaseFont baseFont = pdfFontUtils.resolveCjkFont();
         // 31日分を1枚に収めるため上下余白だけ42ptに詰める（フッタ28ptとは干渉しない）
@@ -188,9 +225,19 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
             registerTimesheetToLedger(record, contract, customer, pdfBytes);
             return pdfBytes;
         } catch (DocumentException e) {
-            log.error("作業報告書PDF生成に失敗しました: workRecordId={}", workRecordId, e);
+            log.error("作業報告書PDF生成に失敗しました: workRecordId={}", record.getId(), e);
             throw BusinessException.of("error.workRecord.pdfGenerateFailed");
         }
+    }
+
+    /** 表題。非日本語でも法定文言として日本語を併記する（#858項目9）。 */
+    private String title(Locale locale) {
+        String title = msg("timesheet.pdf.title", locale, "作業報告書");
+        if (locale != null && !"ja".equals(locale.getLanguage())
+                && !title.contains("作業報告書")) {
+            return title + "（作業報告書）";
+        }
+        return title;
     }
 
     /** 内容モデル組み立て（純粋関数）。 */
@@ -215,7 +262,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         info.add(labels.project() + ": " + (project != null ? nz(project.getProjectName()) : "-")
                 + "　" + labels.workLocation() + ": " + workLocationOf(contract, project));
         info.add(labels.period() + ": " + periodOf(contract, ym, locale)
-                + "　" + labels.settlementRange() + ": " + settlementRangeOf(contract));
+                + "　" + labels.settlementRange() + ": " + settlementRangeOf(contract, locale));
 
         Map<LocalDate, WorkRecordDaily> byDate = new HashMap<>();
         if (dailies != null) {
@@ -298,11 +345,13 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
                     : FormFormats.date(acceptance.getAcceptedAt().toLocalDate(), locale);
         }
         boolean companyApproved = "確定".equals(record.getStatus());
-        // 確定日時の保存が無く updated_at は確定後の更新で動くため、当社欄に日付は出さない
-        // （「システム承認済」のみ印字する）。
-        String companyDate = null;
+        // 確定操作ユーザーと確定日時（#858項目8）。移行前に確定した行はNULLのため
+        // 承認者名・確定日は出さず「システム承認済」のみ印字する（推測で埋めない）。
+        String companyApprover = companyApproved ? nz(record.getConfirmedByName()) : null;
+        String companyDate = companyApproved && record.getConfirmedAt() != null
+                ? FormFormats.date(record.getConfirmedAt().toLocalDate(), locale) : null;
         return new Approval(customerApprover, customerDate, customerApproved,
-                companyDate, companyApproved);
+                companyApprover, companyDate, companyApproved);
     }
 
     private static boolean isHoliday(LocalDate date, WorkCalendarDay cal) {
@@ -360,7 +409,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         return FormFormats.date(from, locale) + "〜" + FormFormats.date(to, locale);
     }
 
-    private static String settlementRangeOf(Contract contract) {
+    private static String settlementRangeOf(Contract contract, Locale locale) {
         if (contract == null || contract.getSettlementHoursMin() == null
                 || contract.getSettlementHoursMax() == null) {
             return "-";
@@ -368,7 +417,12 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         String range = FormFormats.hours(contract.getSettlementHoursMin())
                 + "〜" + FormFormats.hours(contract.getSettlementHoursMax());
         if (contract.getSettlementUnitMinutes() != null) {
-            range += "（" + contract.getSettlementUnitMinutes() + "分単位）";
+            range += switch (locale == null ? "ja" : locale.getLanguage()) {
+                case "en" -> " (" + contract.getSettlementUnitMinutes() + " min units)";
+                case "zh" -> "（" + contract.getSettlementUnitMinutes() + "分钟单位）";
+                case "ko" -> "（" + contract.getSettlementUnitMinutes() + "분 단위）";
+                default -> "（" + contract.getSettlementUnitMinutes() + "分単位）";
+            };
         }
         return range;
     }
@@ -582,8 +636,8 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         PdfPTable table = new PdfPTable(2);
         table.setWidths(new float[]{1, 1});
         table.setHeaderRows(1);
-        for (String h : new String[]{msg("timesheet.pdf.customerSeal", locale, "客先確認印"),
-                msg("timesheet.pdf.companySeal", locale, "自社確認印")}) {
+        for (String h : new String[]{sealLabel("timesheet.pdf.customerSeal", locale, "客先確認印"),
+                sealLabel("timesheet.pdf.companySeal", locale, "自社確認印")}) {
             PdfPCell cell = new PdfPCell(new Phrase(
                     FormLayout.chunk(h, FormLayout.headerFont(baseFont))));
             cell.setBackgroundColor(new Color(52, 58, 64));
@@ -598,7 +652,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         table.setKeepTogether(true);
         table.addCell(approvalCell(approval.customerApprover(), approval.customerDate(),
                 approval.customerSystemApproved(), baseFont, locale));
-        table.addCell(approvalCell(null, approval.companyDate(),
+        table.addCell(approvalCell(approval.companyApprover(), approval.companyDate(),
                 approval.companySystemApproved(), baseFont, locale));
         return table;
     }
@@ -650,14 +704,26 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         return messageSource.getMessage(key, null, defaultText, locale);
     }
 
+    /** 確認印欄の見出し。非日本語でも日本語を併記する（#858項目9）。 */
+    private String sealLabel(String key, Locale locale, String japanese) {
+        String label = msg(key, locale, japanese);
+        if (locale != null && !"ja".equals(locale.getLanguage()) && !label.contains(japanese)) {
+            return label + "（" + japanese + "）";
+        }
+        return label;
+    }
+
     private static String subjectOf(String workMonth, Locale locale) {
         YearMonth ym = parseYearMonth(workMonth);
         if (ym == null) {
             return null;
         }
-        boolean en = locale != null && "en".equals(locale.getLanguage());
-        return en ? ym + " Work Report"
-                : ym.getYear() + "年" + ym.getMonthValue() + "月分 作業報告書";
+        return switch (locale == null ? "ja" : locale.getLanguage()) {
+            case "en" -> ym + " Work Report";
+            case "zh" -> ym.getYear() + "年" + ym.getMonthValue() + "月 作业报告书";
+            case "ko" -> ym.getYear() + "년 " + ym.getMonthValue() + "월 작업 보고서";
+            default -> ym.getYear() + "年" + ym.getMonthValue() + "月分 作業報告書";
+        };
     }
 
     private static YearMonth parseYearMonth(String workMonth) {

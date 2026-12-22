@@ -17,6 +17,7 @@ import com.ses.entity.Engineer;
 import com.ses.entity.EngineerBpAffiliation;
 import com.ses.mapper.BpCompanyMapper;
 import com.ses.mapper.BpOrderMapper;
+import com.ses.mapper.BpOrderNumberSequenceMapper;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.service.BpTermsResolver;
@@ -36,7 +37,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -59,6 +62,7 @@ import static org.mockito.Mockito.when;
 class BpOrderServiceImplTest {
 
     private BpOrderMapper bpOrderMapper;
+    private BpOrderNumberSequenceMapper bpOrderNumberSequenceMapper;
     private ContractMapper contractMapper;
     private BpCompanyMapper bpCompanyMapper;
     private EngineerMapper engineerMapper;
@@ -73,11 +77,16 @@ class BpOrderServiceImplTest {
     private BpCompany bpCompany;
     private BpTerms terms;
     private final AtomicLong nextId = new AtomicLong(1);
+    /** 連番表の代わり（tenant|法人|年 → last_number）。 */
+    private final Map<String, Long> sequenceLastNumbers = new HashMap<>();
+    /** 既存注文書番号（旧全体id採番の行）の代わり。 */
+    private List<String> existingOrderNos = List.of();
     private final List<UpdateWrapper<BpOrder>> updateWrappers = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
         bpOrderMapper = Mockito.mock(BpOrderMapper.class);
+        bpOrderNumberSequenceMapper = Mockito.mock(BpOrderNumberSequenceMapper.class);
         contractMapper = Mockito.mock(ContractMapper.class);
         bpCompanyMapper = Mockito.mock(BpCompanyMapper.class);
         engineerMapper = Mockito.mock(EngineerMapper.class);
@@ -89,7 +98,8 @@ class BpOrderServiceImplTest {
         SystemConfigService systemConfigService = Mockito.mock(SystemConfigService.class);
         when(systemConfigService.getInt("procurement.payment-max-days", 60)).thenReturn(60);
 
-        service = new BpOrderServiceImpl(bpOrderMapper, contractMapper, bpCompanyMapper, engineerMapper,
+        service = new BpOrderServiceImpl(bpOrderMapper, bpOrderNumberSequenceMapper,
+                contractMapper, bpCompanyMapper, engineerMapper,
                 affiliationService,
                 new BpComplianceServiceImpl(bpCompanyMapper, termsResolver, systemConfigService),
                 termsResolver, issuerProfileService, documentService, pdfService,
@@ -161,6 +171,25 @@ class BpOrderServiceImplTest {
             updateWrappers.add(inv.getArgument(1));
             return 1;
         });
+
+        // 連番表（#858 項目6）: ensureRowは既存最大へ追随し、incrementで進む。
+        when(bpOrderNumberSequenceMapper.selectExistingOrderNos(any(), Mockito.anyLong(), any()))
+                .thenAnswer(inv -> existingOrderNos);
+        when(bpOrderNumberSequenceMapper.ensureRow(any(), Mockito.anyLong(), Mockito.anyInt(),
+                Mockito.anyLong())).thenAnswer(inv -> {
+            String key = sequenceKey(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2));
+            sequenceLastNumbers.merge(key, inv.getArgument(3), Math::max);
+            return 1;
+        });
+        when(bpOrderNumberSequenceMapper.increment(any(), Mockito.anyLong(), Mockito.anyInt()))
+                .thenAnswer(inv -> {
+                    String key = sequenceKey(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2));
+                    sequenceLastNumbers.merge(key, 1L, Long::sum);
+                    return 1;
+                });
+        when(bpOrderNumberSequenceMapper.selectLastNumber(any(), Mockito.anyLong(), Mockito.anyInt()))
+                .thenAnswer(inv -> sequenceLastNumbers.get(
+                        sequenceKey(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2))));
 
         when(pdfService.generate(any())).thenReturn("%PDF-fake".getBytes(StandardCharsets.UTF_8));
         Document doc = new Document();
@@ -367,6 +396,9 @@ class BpOrderServiceImplTest {
         assertEquals("BP_ORDER_ACK", req.getValue().getDocumentType());
         assertEquals("INCOMING", req.getValue().getDirection());
         assertEquals("BP_ORDER_ACK:1", req.getValue().getBusinessKey());
+        // 冪等キーは試行ごとに分ける（補償取消後の再受領が取消済み文書に当たらない）。
+        assertTrue(req.getValue().getVersionDiscriminator().startsWith("1:"));
+        assertTrue(req.getValue().getVersionDiscriminator().length() > 10);
         assertEquals(3L, req.getValue().getCreatedBy());
     }
 
@@ -511,6 +543,112 @@ class BpOrderServiceImplTest {
                 () -> service.uploadAcknowledgement(1L, 20L, 50L, ackPdf()));
         assertEquals(409, e.getCode());
         assertEquals("error.bpOrder.alreadyAcknowledged", e.getMessageKey());
+        // 受領確保に失敗した並行受領は台帳へ何も登録しない（孤児を作らない）。
+        verify(documentService, never()).registerReceived(any(), any());
+        verify(documentService, never()).cancelRegistration(any());
+    }
+
+    @Test
+    void issue_注文番号は法人ごとに年連番でそれぞれ0001から始まる() {
+        BpOrderIssueRequest req = new BpOrderIssueRequest();
+        req.setOrderDate(LocalDate.of(2027, 1, 15));
+        when(issuerProfileService.resolve(2L, "BP_ORDER")).thenReturn(new IssuerSnapshot(
+                2L, "株式会社別法人", null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null));
+
+        contract.setLegalEntityId(1L);
+        assertEquals("PO-2027-0001", service.issue(10L, req).getOrderNo());
+        assertEquals("PO-2027-0002", service.issue(10L, req).getOrderNo());
+
+        contract.setLegalEntityId(2L);
+        assertEquals("PO-2027-0001", service.issue(10L, req).getOrderNo());
+    }
+
+    @Test
+    void issue_既存注文書番号の最大から連番を継続し衝突しない() {
+        // 旧全体id採番の行が残る法人×年。形違い・別年の番号は数えない。
+        existingOrderNos = List.of("PO-2026-0001", "PO-2026-0003", "PO-2026-XYZ", "PO-2025-9999");
+
+        BpOrderDto dto = service.issue(10L, new BpOrderIssueRequest());
+
+        assertEquals("PO-2026-0004", dto.getOrderNo());
+        verify(bpOrderNumberSequenceMapper).ensureRow("default", 1L, 2026, 3L);
+    }
+
+    @Test
+    void issue_補充版は連番を進めず同番号を維持する() {
+        BpOrder existing = issuedOrder(1L, 1);
+        when(bpOrderMapper.selectList(any())).thenReturn(List.of(existing));
+        nextId.set(2);
+
+        BpOrderDto dto = service.issue(10L, new BpOrderIssueRequest());
+
+        assertEquals("PO-2026-0001", dto.getOrderNo());
+        verify(bpOrderNumberSequenceMapper, never())
+                .increment(any(), Mockito.anyLong(), Mockito.anyInt());
+    }
+
+    @Test
+    void issue_基本契約が登録されていればsnapshotに基本契約行が入る() {
+        bpCompany.setBasicContractName("業務委託基本契約");
+        bpCompany.setBasicContractDate(LocalDate.of(2025, 4, 1));
+        service.issue(10L, new BpOrderIssueRequest());
+
+        bpCompany.setBasicContractDate(null);
+        service.issue(10L, new BpOrderIssueRequest());
+
+        bpCompany.setBasicContractName(null);
+        bpCompany.setBasicContractDate(LocalDate.of(2025, 4, 1));
+        service.issue(10L, new BpOrderIssueRequest());
+
+        bpCompany.setBasicContractDate(null);
+        service.issue(10L, new BpOrderIssueRequest());
+
+        ArgumentCaptor<BpOrderSnapshot> snapshot = ArgumentCaptor.forClass(BpOrderSnapshot.class);
+        verify(pdfService, Mockito.times(4)).generate(snapshot.capture());
+        List<BpOrderSnapshot> snapshots = snapshot.getAllValues();
+        assertEquals("2025年4月1日付 業務委託基本契約に基づく", snapshots.get(0).basicContractText());
+        assertEquals("業務委託基本契約に基づく", snapshots.get(1).basicContractText());
+        assertEquals("2025年4月1日付 業務委託基本契約に基づく", snapshots.get(2).basicContractText());
+        assertNull(snapshots.get(3).basicContractText());
+    }
+
+    @Test
+    void issue_台帳確定失敗では登録済み文書を補償取消する() {
+        Mockito.doThrow(BusinessException.of(400, "error.document.notDraft"))
+                .when(documentService).confirm(900L);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.issue(10L, new BpOrderIssueRequest()));
+        assertEquals("error.document.notDraft", e.getMessageKey());
+        verify(documentService).cancelRegistration(900L);
+    }
+
+    @Test
+    void issue_台帳登録後の更新失敗でも登録済み文書を補償取消する() {
+        when(bpOrderMapper.updateById(any(BpOrder.class)))
+                .thenThrow(new RuntimeException("update failed"));
+
+        assertThrows(RuntimeException.class, () -> service.issue(10L, new BpOrderIssueRequest()));
+        verify(documentService).cancelRegistration(900L);
+    }
+
+    @Test
+    void uploadAcknowledgement_台帳確定失敗では登録済み文書を補償取消する() {
+        BpOrder order = issuedOrder(1L, 1);
+        order.setContentSnapshotJson("{\"monthlyAmount\":600000}");
+        when(bpOrderMapper.selectOne(any())).thenReturn(order);
+        Mockito.doThrow(BusinessException.of(400, "error.document.notDraft"))
+                .when(documentService).confirm(900L);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.uploadAcknowledgement(1L, 20L, 50L, ackPdf()));
+        assertEquals("error.document.notDraft", e.getMessageKey());
+        verify(documentService).cancelRegistration(900L);
+    }
+
+    private String sequenceKey(String tenantId, long legalEntityKey, int orderYear) {
+        return tenantId + "|" + legalEntityKey + "|" + orderYear;
     }
 
     private BpOrder issuedOrder(Long id, int versionNo) {

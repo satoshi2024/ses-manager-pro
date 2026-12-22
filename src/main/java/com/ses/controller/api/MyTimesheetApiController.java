@@ -167,14 +167,19 @@ public class MyTimesheetApiController {
     }
 
     @GetMapping("/{workRecordId}/report.pdf")
-    public ResponseEntity<byte[]> report(@PathVariable Long workRecordId) {
+    public ResponseEntity<byte[]> report(@PathVariable Long workRecordId,
+                                         @RequestParam(required = false) String lang,
+                                         java.util.Locale locale) {
         Long engineerId = currentEngineerId();
         assertOwnedWorkRecord(engineerId, workRecordId);
         WorkRecord w = workRecordService.getById(workRecordId);
         if (!"提出済".equals(w.getStatus()) && !"確定".equals(w.getStatus())) {
             throw BusinessException.of("error.workRecord.submittedEdit");
         }
-        byte[] bytes = timesheetPdfService.generate(workRecordId);
+        java.util.Locale target = (lang != null && !lang.isBlank())
+                ? java.util.Locale.forLanguageTag(lang)
+                : (locale != null ? locale : java.util.Locale.JAPANESE);
+        byte[] bytes = timesheetPdfService.generate(workRecordId, target);
         String fileName = "作業報告書_" + workRecordId + ".pdf";
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
         return ResponseEntity.ok()

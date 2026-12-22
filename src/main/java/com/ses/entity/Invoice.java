@@ -63,6 +63,8 @@ public class Invoice {
     private String invoiceType;
     /** 返還請求書の元請求書ID（NORMALはNULL） */
     private Long originalInvoiceId;
+    /** 返還請求書の純粋取消印（#858-11。1=再請求しない全額返還。実績を締め未請求チェック・請求生成から除外する） */
+    private Integer rebillExcludedFlag;
     /** 発行時点の発行者snapshot（IssuerSnapshot JSON。#823。再発行でも当時の値を使う） */
     private String issuerSnapshotJson;
     /** 発行時点の請求先担当者snapshot（AddresseeSnapshot JSON。#824） */

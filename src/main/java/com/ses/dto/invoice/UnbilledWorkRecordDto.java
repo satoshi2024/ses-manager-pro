@@ -38,4 +38,10 @@ public class UnbilledWorkRecordDto {
     private BigDecimal underUnitPrice;
     /** 精算単位（分。#828）。請求明細の超過・控除導出も丸め後時間を使う。 */
     private Integer settlementUnitMinutes;
+    /** 契約の精算方式（#858）。実績に内訳単価が無い旧実績の fallback 算出に使う。 */
+    private String contractSettlementMethod;
+    /** 契約の直接指定・超過単価（売単価側。#858） */
+    private BigDecimal contractOverUnitPrice;
+    /** 契約の直接指定・控除単価（売単価側。#858） */
+    private BigDecimal contractUnderUnitPrice;
 }

@@ -67,6 +67,8 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
     /** 宛名担当者（#826）。無い場合は会社名+御中で描く。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.CustomerContactMapper customerContactMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectProvider<FormIssueHistoryService> formIssueHistoryProvider;
 
     /** 帳票ラベル（既存 salesOrder.pdf.* キー優先、無いものはロケール既定）。 */
     public record Labels(String title, String amountLabel, String poNo, String period,
@@ -127,6 +129,16 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
         }
     }
 
+    /** 基本契約名・締結日だけを snapshot 値へ差し替えた顧客の複製（マスタ行は変えない）。 */
+    private static Customer copyWithBasicContract(Customer customer, String name,
+                                                  java.time.LocalDate date) {
+        Customer copy = new Customer();
+        org.springframework.beans.BeanUtils.copyProperties(customer, copy);
+        copy.setBasicContractName(name);
+        copy.setBasicContractDate(date);
+        return copy;
+    }
+
     private String msg(String key, Locale locale, String defaultText) {
         return messageSource.getMessage(key, null, defaultText,
                 locale == null ? Locale.JAPANESE : locale);
@@ -150,6 +162,24 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                         .eq(SalesOrderLine::getOrderId, order.getId())
                         .orderByAsc(SalesOrderLine::getLineNo));
         IssuerSnapshot issuer = resolveIssuer(order);
+        // 担当者名・基本契約備考は初回発行snapshotを優先する（#858項目5）。
+        // 台帳正本方式のため通常は初回生成だけがここを通り、再発行は正本の写しへ印を重ねる。
+        FormIssueHistoryService history = formIssueHistoryProvider == null ? null
+                : formIssueHistoryProvider.getIfAvailable();
+        FormIssueHistoryService.IssueState before = history == null || order.getId() == null ? null
+                : history.peek(order.getTenantId(), FormIssueHistoryService.SALES_ORDER, order.getId(),
+                        issuer == null ? null : issuer.staffName(),
+                        customer == null ? null : customer.getBasicContractName(),
+                        customer == null ? null : customer.getBasicContractDate());
+        if (before != null && before.snapshotCaptured()) {
+            if (issuer != null) {
+                issuer = issuer.withStaffName(before.staffName());
+            }
+            if (customer != null) {
+                customer = copyWithBasicContract(customer, before.basicContractName(),
+                        before.basicContractDate());
+            }
+        }
         List<Row> rows = new ArrayList<>();
         for (SalesOrderLine line : lines) {
             com.ses.entity.Engineer engineer = line.getEngineerId() == null ? null
@@ -161,7 +191,7 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                     FormFormats.yenPlain(line.getUnitPrice()),
                     FormFormats.yenPlain(line.getAmount()),
                     periodText(line, order),
-                    settlementText(line, targetLocale)));
+                    settlementText(order, line, targetLocale)));
         }
         BigDecimal linesTotal = lines.stream()
                 .map(l -> l.getAmount() == null ? BigDecimal.ZERO : l.getAmount())
@@ -175,7 +205,10 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
         Model model = buildModel(order, customer, rows, linesTotal, issuer, labels(targetLocale),
                 targetLocale, resolveAddressee(order, customer), taxRate, taxMode);
         byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
-        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
+        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1])
+                .withReissueDate(before != null && before.issueCount() >= 1
+                        && before.firstIssuedAt() != null
+                        ? before.firstIssuedAt().toLocalDate() : null);
 
         BaseFont baseFont = pdfFontUtils.resolveCjkFont();
         Document document = FormLayout.newDocument();
@@ -208,6 +241,12 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
             document.close();
             byte[] pdfBytes = baos.toByteArray();
             Long documentId = registerToLedger(order, customer, model.totalInclTax(), pdfBytes);
+            if (history != null && order.getId() != null && documentId != null) {
+                // 台帳登録まで成功した発行だけを数える（#858項目4）
+                history.recordIssue(order.getTenantId(), FormIssueHistoryService.SALES_ORDER,
+                        order.getId(), before.staffName(), before.basicContractName(),
+                        before.basicContractDate());
+            }
             return new GeneratedPdf(pdfBytes, documentId);
         } catch (DocumentException e) {
             log.error("注文請書PDF生成に失敗しました: orderNo={}", order.getOrderNo(), e);
@@ -337,8 +376,8 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
         return date == null ? "-" : date.toString().replace('-', '/');
     }
 
-    /** 精算条件（幅・上下割・超過/控除単価）。単価は保存値優先、無ければ上下割で算出する。 */
-    private static String settlementText(SalesOrderLine line, Locale locale) {
+    /** 精算条件（幅・精算方式・超過/控除単価。#858）。単価は保存値優先、無ければ方式で算出する。 */
+    private static String settlementText(SalesOrder order, SalesOrderLine line, Locale locale) {
         if (line.getSettlementMin() == null && line.getSettlementMax() == null) {
             return "-";
         }
@@ -347,12 +386,17 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                 + "〜"
                 + (line.getSettlementMax() == null
                         ? "" : FormFormats.quantity(line.getSettlementMax()) + "h");
+        com.ses.service.billing.SettlementMethod method =
+                com.ses.service.billing.SettlementMethod.parseOrUpDown(
+                        order == null ? null : order.getSettlementMethod());
         StringBuilder text = new StringBuilder(range)
-                .append(switch (locale.getLanguage()) { case "en" -> " / up-down split"; case "ko" -> " / 상하할"; case "zh" -> " / 上下割"; default -> " / 上下割"; });
+                .append(" / ").append(method.label(locale));
         BigDecimal over = line.getOverUnitPrice() != null ? line.getOverUnitPrice()
-                : SettlementCalculator.overUnitPriceYen(line.getUnitPrice(), line.getSettlementMax());
+                : SettlementCalculator.overUnitPriceYen(line.getUnitPrice(),
+                        line.getSettlementMin(), line.getSettlementMax(), method, null);
         BigDecimal under = line.getUnderUnitPrice() != null ? line.getUnderUnitPrice()
-                : SettlementCalculator.underUnitPriceYen(line.getUnitPrice(), line.getSettlementMin());
+                : SettlementCalculator.underUnitPriceYen(line.getUnitPrice(),
+                        line.getSettlementMin(), line.getSettlementMax(), method, null);
         List<String> unitPrices = new ArrayList<>();
         if (over != null) {
             unitPrices.add(switch (locale.getLanguage()) { case "en" -> "Over "; case "ko" -> "초과 "; case "zh" -> "超过 "; default -> "超過 "; } + FormFormats.yenPlain(over)

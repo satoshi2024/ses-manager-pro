@@ -1,85 +1,175 @@
 package com.ses.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.SecurityUtils;
 import com.ses.entity.BpPriceNegotiation;
 import com.ses.mapper.BpPriceNegotiationMapper;
 import com.ses.service.BpCompanyService;
 import com.ses.service.BpPriceNegotiationService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * BP価格協議記録（#858 項目14）。
+ * 会社範囲は BpCompanyService.requireAccessibleBpCompany に委ねる（不存在・担当外は404）。
+ * 協議内容（summary）は回答で上書きせず、結果は resultSummary に分けて残す。
+ */
 @Service
 @RequiredArgsConstructor
 public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiationMapper, BpPriceNegotiation> implements BpPriceNegotiationService {
 
     private final BpCompanyService bpCompanyService;
 
+    /** 対象契約の存在・tenant確認用。テストslice等で無い場合は確認を省略する。 */
+    @Autowired(required = false)
+    private com.ses.mapper.ContractMapper contractMapper;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BpPriceNegotiation requestNegotiation(RequestCommand command) {
+        return create(command, true);
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpPriceNegotiation requestNegotiation(Long bpCompanyId, BigDecimal requestedAmount, String summary, Long documentId) {
-        if (bpCompanyId == null || requestedAmount == null) {
-            throw new BusinessException(400, "BP会社IDおよび希望希望額は必須です");
+        return create(new RequestCommand(bpCompanyId, requestedAmount, summary, documentId,
+                null, null, null, null), false);
+    }
+
+    private BpPriceNegotiation create(RequestCommand command, boolean strict) {
+        if (command == null || command.bpCompanyId() == null || command.requestedAmount() == null) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.requestRequired");
+        }
+        if (command.requestedAmount().signum() <= 0
+                || (command.currentAmount() != null && command.currentAmount().signum() <= 0)) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.amountInvalid");
+        }
+        String summary = trimToNull(command.summary());
+        String counterpartName = trimToNull(command.counterpartName());
+        if (strict && summary == null) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.summaryRequired");
+        }
+        if (strict && counterpartName == null) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.counterpartRequired");
+        }
+        if (counterpartName != null && counterpartName.length() > 200) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.counterpartTooLong");
+        }
+        LocalDateTime negotiatedAt = command.negotiatedAt() != null
+                ? command.negotiatedAt() : LocalDateTime.now();
+        if (negotiatedAt.isAfter(LocalDateTime.now().plusMinutes(1))) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.negotiatedAtFuture");
         }
         // 不存在・営業データ範囲外の会社への協議（孤児行）を作らせない。
-        bpCompanyService.requireAccessibleBpCompany(bpCompanyId);
+        bpCompanyService.requireAccessibleBpCompany(command.bpCompanyId());
+        assertContractAccessible(command.contractId());
 
         BpPriceNegotiation neg = BpPriceNegotiation.builder()
                 .tenantId(1L)
-                .bpCompanyId(bpCompanyId)
-                .requestedAt(LocalDate.now())
+                .bpCompanyId(command.bpCompanyId())
+                .requestedAt(negotiatedAt.toLocalDate())
                 .status("REQUESTED")
-                .requestedAmount(requestedAmount)
+                .requestedAmount(command.requestedAmount())
                 .summary(summary)
-                .documentId(documentId)
+                .documentId(command.documentId())
+                .negotiatedAt(negotiatedAt)
+                .counterpartName(counterpartName)
+                .currentAmount(command.currentAmount())
+                .contractId(command.contractId())
+                .recordedBy(SecurityUtils.currentUsername())
                 .build();
 
         this.save(neg);
         return neg;
     }
 
+    /** 対象契約を指定した場合は同一tenantに存在することだけ確認する（所属BPとの一致までは見ない）。 */
+    private void assertContractAccessible(Long contractId) {
+        if (contractId == null || contractMapper == null) {
+            return;
+        }
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
+        if (contractMapper.selectByIdForTenant(contractId, tenantId) == null) {
+            throw BusinessException.of(404, "error.bpPriceNegotiation.contractNotFound");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public BpPriceNegotiation respondNegotiation(Long negotiationId, String status, BigDecimal agreedAmount, String summary) {
-        BpPriceNegotiation neg = this.getById(negotiationId);
+    public BpPriceNegotiation respondNegotiation(RespondCommand command) {
+        if (command == null || command.negotiationId() == null) {
+            throw BusinessException.of(404, "error.bpPriceNegotiation.notFound");
+        }
+        BpPriceNegotiation neg = this.getById(command.negotiationId());
         if (neg == null) {
-            throw new BusinessException(404, "対象の価格協議記録が見つかりません");
+            throw BusinessException.of(404, "error.bpPriceNegotiation.notFound");
+        }
+        // 経路のBP会社と協議の会社が違う場合は存在を漏らさず404にする。
+        if (command.bpCompanyId() != null && !command.bpCompanyId().equals(neg.getBpCompanyId())) {
+            throw BusinessException.of(404, "error.bpPriceNegotiation.notFound");
         }
         // 読取・新規作成と同じ会社範囲。範囲外会社の協議への回答も404にする。
         bpCompanyService.requireAccessibleBpCompany(neg.getBpCompanyId());
 
-        String nextStatus = status != null ? status : "AGREED";
+        String nextStatus = command.status() != null ? command.status() : "AGREED";
         if (!List.of("RESPONDED", "AGREED", "REJECTED").contains(nextStatus)) {
-            throw new BusinessException(400, "価格協議の回答状態が不正です");
+            throw BusinessException.of(400, "error.bpPriceNegotiation.statusInvalid");
         }
         boolean allowed = "REQUESTED".equals(neg.getStatus()) || "RESPONDED".equals(neg.getStatus());
         if (!allowed) {
-            throw new BusinessException(409, "この価格協議は回答済みのため更新できません");
+            throw BusinessException.of(409, "error.bpPriceNegotiation.alreadyResponded");
+        }
+        String resultSummary = trimToNull(command.resultSummary());
+        if ("AGREED".equals(nextStatus)) {
+            if (command.agreedAmount() == null || command.agreedAmount().signum() <= 0) {
+                throw BusinessException.of(400, "error.bpPriceNegotiation.agreedAmountRequired");
+            }
+            if (resultSummary == null) {
+                throw BusinessException.of(400, "error.bpPriceNegotiation.resultRequired");
+            }
+        }
+        if ("REJECTED".equals(nextStatus) && resultSummary == null) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.resultRequired");
+        }
+        if (command.agreedAmount() != null && command.agreedAmount().signum() <= 0) {
+            throw BusinessException.of(400, "error.bpPriceNegotiation.amountInvalid");
         }
 
-        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BpPriceNegotiation> update =
-                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
-        update.eq(BpPriceNegotiation::getId, negotiationId)
+        LambdaUpdateWrapper<BpPriceNegotiation> update = new LambdaUpdateWrapper<>();
+        update.eq(BpPriceNegotiation::getId, command.negotiationId())
                 .eq(BpPriceNegotiation::getStatus, neg.getStatus())
                 .set(BpPriceNegotiation::getStatus, nextStatus)
-                .set(BpPriceNegotiation::getRespondedAt, LocalDate.now());
-        if (agreedAmount != null) {
-            update.set(BpPriceNegotiation::getAgreedAmount, agreedAmount);
+                .set(BpPriceNegotiation::getRespondedAt, LocalDate.now())
+                .set(BpPriceNegotiation::getRespondedBy, SecurityUtils.currentUsername());
+        if (command.agreedAmount() != null) {
+            update.set(BpPriceNegotiation::getAgreedAmount, command.agreedAmount());
         }
-        if (summary != null) {
-            update.set(BpPriceNegotiation::getSummary, summary);
+        if (resultSummary != null) {
+            // 協議内容（summary）は上書きせず、結果として分けて残す（#858）。
+            update.set(BpPriceNegotiation::getResultSummary, resultSummary);
         }
         boolean updated = this.update(update);
         if (!updated) {
-            throw new BusinessException(409, "価格協議の状態が変更されています。再読み込みしてください");
+            throw BusinessException.of(409, "error.bpPriceNegotiation.conflict");
         }
-        return this.getById(negotiationId);
+        return this.getById(command.negotiationId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public BpPriceNegotiation respondNegotiation(Long negotiationId, String status, BigDecimal agreedAmount, String summary) {
+        return respondNegotiation(new RespondCommand(null, negotiationId, status, agreedAmount, summary));
     }
 
     @Override
@@ -90,5 +180,9 @@ public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiatio
                 .orderByDesc(BpPriceNegotiation::getRequestedAt)
                 .orderByDesc(BpPriceNegotiation::getId);
         return this.list(wrapper);
+    }
+
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }

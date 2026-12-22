@@ -165,6 +165,8 @@ function openBpCompanyEditModal(id) {
             $('#formInvoiceRegistrationNumber').val(c.invoiceRegistrationNumber || '');
             $('#formRepresentative').val(c.representative || '');
             $('#formAddress').val(c.address || '');
+            $('#formBasicContractName').val(c.basicContractName || '');
+            $('#formBasicContractDate').val(c.basicContractDate || '');
             const t = (window.SES && SES.i18n && typeof SES.i18n.t === 'function')
                 ? SES.i18n.t('bpCompany.edit.title', 'BP会社編集') : 'BP会社編集';
             $('#bpCompanyModalTitle').text(t);
@@ -188,7 +190,10 @@ function saveBpCompany() {
         corporateNumber: $('#formCorporateNumber').val(),
         invoiceRegistrationNumber: $('#formInvoiceRegistrationNumber').val(),
         representative: $('#formRepresentative').val(),
-        address: $('#formAddress').val()
+        address: $('#formAddress').val(),
+        // 基本契約（#858 項目7）。空欄は空文字/nullで送り明示クリアとして扱う。
+        basicContractName: $('#formBasicContractName').val(),
+        basicContractDate: $('#formBasicContractDate').val() || null
     };
     if (editId) {
         // 楽観ロック用。空欄にした任意項目は空文字で送り、サーバー側で
@@ -320,6 +325,8 @@ function loadBpCompanyDetail(id) {
                 $('#detailInvoiceRegistrationNumber').text(c.invoiceRegistrationNumber || '-');
                 $('#detailRepresentative').text(c.representative || '-');
                 $('#detailAddress').text(c.address || '-');
+                $('#detailBasicContractName').text(c.basicContractName || '-');
+                $('#detailBasicContractDate').text(c.basicContractDate || '-');
                 $('#complianceApplicabilitySelect').val(c.complianceApplicability || '');
                 $('#complianceNote').val(c.applicabilityNote || '');
                 updateBpStatusButton(c.status);
@@ -563,4 +570,115 @@ function getCsrfToken() {
 function escapeHtml(str) {
     if (!str) return '';
     return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** 価格協議記録の一覧（#858 項目14）。協議日時・相手・内容・結果・記録者を出す。 */
+function loadPriceNegotiations() {
+    const id = $('#bpCompanyId').val();
+    if (!id) return;
+    $.ajax({
+        url: `/api/bp-companies/${id}/price-negotiations`,
+        type: 'GET',
+        success: function (res) {
+            if (res.code !== 200) return;
+            const tbody = $('#negotiationTableBody');
+            tbody.empty();
+            if (!res.data || res.data.length === 0) {
+                tbody.append(`<tr><td colspan="10" class="text-center text-muted py-3">${escapeHtml(bpMessage('bpCompany.negotiation.empty', '価格協議の記録はまだありません'))}</td></tr>`);
+                return;
+            }
+            res.data.forEach(n => {
+                const when = n.negotiatedAt ? String(n.negotiatedAt).replace('T', ' ').slice(0, 16) : (n.requestedAt || '-');
+                const amount = v => v != null ? Number(v).toLocaleString() : '-';
+                const canRespond = n.status === 'REQUESTED' || n.status === 'RESPONDED';
+                tbody.append(`
+                    <tr class="border-secondary">
+                        <td class="text-nowrap">${escapeHtml(when)}</td>
+                        <td>${escapeHtml(n.counterpartName || '-')}</td>
+                        <td class="text-end">${amount(n.currentAmount)}</td>
+                        <td class="text-end">${amount(n.requestedAmount)}</td>
+                        <td class="text-end">${amount(n.agreedAmount)}</td>
+                        <td>${escapeHtml(bpNegotiationStatusLabel(n.status))}</td>
+                        <td>${escapeHtml(n.summary || '-')}</td>
+                        <td>${escapeHtml(n.resultSummary || '-')}</td>
+                        <td>${escapeHtml(n.recordedBy || '-')}</td>
+                        <td>${canRespond ? `<button type="button" class="btn btn-outline-primary btn-sm" onclick="openRespondNegotiationModal(${n.id})">${escapeHtml(bpMessage('bpCompany.negotiation.btn.respond', '回答・結果を記録'))}</button>` : ''}</td>
+                    </tr>`);
+            });
+        }
+    });
+}
+
+function bpNegotiationStatusLabel(status) {
+    const map = { REQUESTED: '要請中', RESPONDED: '回答あり', AGREED: '合意', REJECTED: '不合意' };
+    return bpMessage('bpCompany.negotiation.status.' + status, map[status] || status || '-');
+}
+
+function openAddNegotiationModal() {
+    $('#negotiationForm')[0].reset();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('negotiationModal')).show();
+}
+
+function savePriceNegotiation() {
+    const id = $('#bpCompanyId').val();
+    const negotiatedAt = $('#negotiatedAt').val();
+    const data = {
+        negotiatedAt: negotiatedAt ? negotiatedAt + ':00' : null,
+        counterpartName: $('#negotiationCounterpartName').val(),
+        currentAmount: $('#negotiationCurrentAmount').val() ? Number($('#negotiationCurrentAmount').val()) : null,
+        requestedAmount: $('#negotiationRequestedAmount').val() ? Number($('#negotiationRequestedAmount').val()) : null,
+        summary: $('#negotiationSummary').val()
+    };
+    $.ajax({
+        url: `/api/bp-companies/${id}/price-negotiations`,
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(data),
+        headers: { 'X-XSRF-TOKEN': getCsrfToken() },
+        success: function (res) {
+            if (res.code === 200) {
+                bootstrap.Modal.getInstance(document.getElementById('negotiationModal')).hide();
+                loadPriceNegotiations();
+            } else if (window.Toast) {
+                Toast.error(res.message || '');
+            }
+        },
+        error: function (xhr) {
+            if (window.Toast) Toast.error((xhr.responseJSON && xhr.responseJSON.message) || '');
+        }
+    });
+}
+
+function openRespondNegotiationModal(negotiationId) {
+    $('#negotiationRespondForm')[0].reset();
+    $('#negotiationRespondId').val(negotiationId);
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('negotiationRespondModal')).show();
+}
+
+function saveNegotiationResponse() {
+    const id = $('#bpCompanyId').val();
+    const negotiationId = $('#negotiationRespondId').val();
+    const data = {
+        status: $('#negotiationRespondStatus').val(),
+        agreedAmount: $('#negotiationAgreedAmount').val() ? Number($('#negotiationAgreedAmount').val()) : null,
+        resultSummary: $('#negotiationResultSummary').val() || null
+    };
+    $.ajax({
+        url: `/api/bp-companies/${id}/price-negotiations/${negotiationId}/respond`,
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify(data),
+        headers: { 'X-XSRF-TOKEN': getCsrfToken() },
+        success: function (res) {
+            if (res.code === 200) {
+                bootstrap.Modal.getInstance(document.getElementById('negotiationRespondModal')).hide();
+                loadPriceNegotiations();
+            } else if (window.Toast) {
+                Toast.error(res.message || '');
+            }
+        },
+        error: function (xhr) {
+            if (window.Toast) Toast.error((xhr.responseJSON && xhr.responseJSON.message) || '');
+        }
+    });
 }
