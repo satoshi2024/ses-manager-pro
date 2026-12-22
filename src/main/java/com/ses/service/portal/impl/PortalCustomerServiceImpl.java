@@ -74,6 +74,12 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
     private final SysUserMapper sysUserMapper;
     private final com.ses.service.MenuCacheService menuCacheService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<
+            com.ses.service.impl.FormIssueHistoryService> formIssueHistoryProvider;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.common.util.PdfFontUtils pdfFontUtils;
+
     // ===== 見積 =====
 
     @Override
@@ -157,7 +163,38 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         }
         // 文書が本当にこの注文へリンクされているか（二重認可。R4.3）
         requireLink(order.getAcknowledgementDocumentId(), "SALES_ORDER", orderId);
-        return documentService.download(order.getAcknowledgementDocumentId(), null);
+        byte[] pdf;
+        try (InputStream archived = documentService.download(order.getAcknowledgementDocumentId(), null)) {
+            pdf = archived.readAllBytes();
+        } catch (java.io.IOException e) {
+            throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
+        }
+        // 社内ダウンロードと同じく交付を数え、2回目以降は写しに再発行印を重ねる
+        // （初回生成でPDFを渡して1回目を記録済みのため、ポータルの初回取得は
+        // 再発行になる。台帳正本を無記録で返すと印が永久に付かない。PR #961 高2横扫）。
+        // snapshotは初回生成で固定済みのため現在値は渡さない（旧請書で履歴が
+        // 無い場合はこの出力が初回記録になる）。
+        com.ses.service.impl.FormIssueHistoryService history = formIssueHistoryProvider == null
+                ? null : formIssueHistoryProvider.getIfAvailable();
+        if (history == null || pdfFontUtils == null) {
+            return new java.io.ByteArrayInputStream(pdf);
+        }
+        com.ses.service.impl.FormIssueHistoryService.IssueState state = history.recordIssue(
+                order.getTenantId(), com.ses.service.impl.FormIssueHistoryService.SALES_ORDER,
+                orderId, null, null, null);
+        if (!state.reissue()) {
+            return new java.io.ByteArrayInputStream(pdf);
+        }
+        try {
+            Locale locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+            return new java.io.ByteArrayInputStream(com.ses.common.form.FormLayout.stampReissue(
+                    pdf, state.reissueDate(), locale == null ? Locale.JAPANESE : locale,
+                    pdfFontUtils.resolveCjkFont()));
+        } catch (Exception e) {
+            history.compensate(order.getTenantId(),
+                    com.ses.service.impl.FormIssueHistoryService.SALES_ORDER, orderId);
+            throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
+        }
     }
 
     // ===== 契約 =====

@@ -261,19 +261,21 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             method = com.ses.service.billing.SettlementMethod.parseOrUpDown(old.getSettlementMethod());
         }
         c.setSettlementMethod(method.value());
-        // 送られた直接指定単価は方式によらず正値だけ受ける（負値・0を黙って捨てない）。
-        for (BigDecimal price : new BigDecimal[]{c.getOverUnitPrice(), c.getUnderUnitPrice(),
-                c.getCostOverUnitPrice(), c.getCostUnderUnitPrice()}) {
-            if (price != null && price.signum() <= 0) {
-                throw BusinessException.of(400, "error.contract.directUnitPriceInvalid");
-            }
-        }
         if (method != com.ses.service.billing.SettlementMethod.DIRECT) {
+            // 直接指定以外は送られた超過・控除単価を検証せず無視して落とす（精算時に方式で算出する。
+            // 単価0円の見積・注文明細から契約化すると算出結果0が渡るため、0で拒否しない）。
             c.setOverUnitPrice(null);
             c.setUnderUnitPrice(null);
             c.setCostOverUnitPrice(null);
             c.setCostUnderUnitPrice(null);
             return;
+        }
+        // 直接指定で送られた単価は正値だけ受ける（負値・0を黙って捨てない）。
+        for (BigDecimal price : new BigDecimal[]{c.getOverUnitPrice(), c.getUnderUnitPrice(),
+                c.getCostOverUnitPrice(), c.getCostUnderUnitPrice()}) {
+            if (price != null && price.signum() <= 0) {
+                throw BusinessException.of(400, "error.contract.directUnitPriceInvalid");
+            }
         }
         if (c.getOverUnitPrice() == null && old != null) {
             c.setOverUnitPrice(old.getOverUnitPrice());

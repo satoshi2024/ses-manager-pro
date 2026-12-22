@@ -191,7 +191,7 @@ public class TimesheetPdfServiceImpl implements TimesheetPdfService {
         FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1])
                 .withReissueDate(issueState == null ? null : issueState.reissueDate());
 
-        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+        BaseFont baseFont = pdfFontUtils.resolveCjkFont(locale);
         // 31日分を1枚に収めるため上下余白だけ42ptに詰める（フッタ28ptとは干渉しない）
         Document document = FormLayout.newDocument(42, 42);
         ByteArrayOutputStream baos = new ByteArrayOutputStream();

@@ -125,7 +125,10 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         String tenantId = detail.getCustomer() == null ? null : detail.getCustomer().getTenantId();
         FormIssueHistoryService history = formIssueHistoryProvider == null ? null
                 : formIssueHistoryProvider.getIfAvailable();
-        if (history == null || detail.getId() == null) {
+        // 未送付は送付前の確認用プレビューであり発行ではないため数えない
+        // （見積書の下書き・作業報告書の入力中／差戻しと同様。PR #961 中1）。
+        // 返還請求書も未送付の間は同じ扱い。
+        if (history == null || detail.getId() == null || "未送付".equals(detail.getStatus())) {
             return render(detail, targetLocale, issuer, null);
         }
         // 発行回数・初回発行日と担当者名snapshot（#858項目4・5）。
@@ -146,7 +149,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
         FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1])
                 .withReissueDate(issueState == null ? null : issueState.reissueDate());
 
-        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+        BaseFont baseFont = pdfFontUtils.resolveCjkFont(locale);
         Document document = FormLayout.newDocument();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try {

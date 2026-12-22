@@ -320,6 +320,11 @@ class ComposedMessageKeyCoverageTest {
         // #569: BP会社の口座種別・承認状態、#531: 承認ルートの申請種別（未定義はコードへfallback、
         // 全種別のkeyは ApprovalNotificationServiceTest が4言語で固定）、#536: ポータル管理のアクセスログ。
         // BP会社の区分・状態・法適用、勤怠同期provider、purposeName は上の正本読みの登録と重なるため1件に寄せた。
+        registry.put("bp-company.js|bpCompany.negotiation.status.", Entry.domainWith(
+                jsObjectKeys("bp-company.js", "function bpNegotiationStatusLabel", "map"),
+                "bp-company.js の bpNegotiationStatusLabel の map（BpPriceNegotiation.status の値域"
+                        + " REQUESTED/RESPONDED/AGREED/REJECTED。第2引数は表の日本語名、表に無い値は状態コード）",
+                "map[status] || status || '-'"));
         registry.put("bp-company.js|bpCompany.bankAccount.type.", Entry.domainWith(
                 Set.of("ORDINARY", "CURRENT"),
                 "bpBankAccountTypeLabel の map（#569）", "map[accountType]"));

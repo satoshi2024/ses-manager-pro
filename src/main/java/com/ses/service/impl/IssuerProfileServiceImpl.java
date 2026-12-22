@@ -203,8 +203,31 @@ public class IssuerProfileServiceImpl implements IssuerProfileService {
         } catch (java.io.IOException e) {
             throw BusinessException.of(500, "error.issuerProfile.imageUploadFailed");
         }
-        documentService.confirm(document.getId());
-        return updateImageReference(profile, kind, document.getId());
+        // 台帳登録は独立commitされるため、確定や参照更新（409等）が失敗したら
+        // どこからも参照されない確定済み ISSUER_IMAGE を補償取消する
+        // （BP注文書の項目12と同じ方式。PR #961 低2）。本メソッドは
+        // transaction外のため、取消はその場で行ってよい。
+        try {
+            documentService.confirm(document.getId());
+            return updateImageReference(profile, kind, document.getId());
+        } catch (RuntimeException e) {
+            compensateCancelDocument(documentService, document.getId());
+            throw e;
+        }
+    }
+
+    /** 独立commit済みの台帳文書を補償取消する。取消失敗は元の失敗を上書きせずログに残す。 */
+    private void compensateCancelDocument(com.ses.service.DocumentService documentService,
+                                          Long documentId) {
+        if (documentId == null) {
+            return;
+        }
+        try {
+            documentService.cancelRegistration(documentId);
+        } catch (RuntimeException e) {
+            log.error("[発行法人画像] 孤児文書の補償取消に失敗しました（台帳に残存・要確認）: "
+                    + "documentId={} error={}", documentId, e.getMessage());
+        }
     }
 
     @Override

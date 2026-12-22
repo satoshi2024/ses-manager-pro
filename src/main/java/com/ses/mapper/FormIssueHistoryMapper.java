@@ -41,6 +41,7 @@ public interface FormIssueHistoryMapper extends BaseMapper<FormIssueHistory> {
                  #{staffName}, #{basicContractName}, #{basicContractDate}, 1)
             ON DUPLICATE KEY UPDATE
                 issue_count = issue_count + 1,
+                first_issued_at = COALESCE(first_issued_at, #{issuedAt}),
                 last_issued_at = #{issuedAt},
                 staff_name_snapshot = CASE WHEN snapshot_captured = 1 THEN staff_name_snapshot ELSE #{staffName} END,
                 basic_contract_name_snapshot = CASE WHEN snapshot_captured = 1
@@ -56,6 +57,35 @@ public interface FormIssueHistoryMapper extends BaseMapper<FormIssueHistory> {
                    @Param("staffName") String staffName,
                    @Param("basicContractName") String basicContractName,
                    @Param("basicContractDate") LocalDate basicContractDate);
+
+    /**
+     * snapshot だけを固定し、発行回数は数えない（PR #961 高2）。
+     * PDFを渡さない発行（BP注文書の発行操作）で担当者名等を固定するために使う。
+     * 最初の交付（ダウンロード）で {@link #claimIssue} が回数1・初回発行日時を刻む。
+     * 取得済み snapshot は上書きせず、既存の回数・発行日時にも触らない。
+     */
+    @Insert("""
+            INSERT INTO t_form_issue_history
+                (tenant_id, form_type, form_id, issue_count, first_issued_at, last_issued_at,
+                 staff_name_snapshot, basic_contract_name_snapshot, basic_contract_date_snapshot,
+                 snapshot_captured)
+            VALUES
+                (#{tenantId}, #{formType}, #{formId}, 0, NULL, NULL,
+                 #{staffName}, #{basicContractName}, #{basicContractDate}, 1)
+            ON DUPLICATE KEY UPDATE
+                staff_name_snapshot = CASE WHEN snapshot_captured = 1 THEN staff_name_snapshot ELSE #{staffName} END,
+                basic_contract_name_snapshot = CASE WHEN snapshot_captured = 1
+                    THEN basic_contract_name_snapshot ELSE #{basicContractName} END,
+                basic_contract_date_snapshot = CASE WHEN snapshot_captured = 1
+                    THEN basic_contract_date_snapshot ELSE #{basicContractDate} END,
+                snapshot_captured = 1
+            """)
+    int captureSnapshot(@Param("tenantId") String tenantId,
+                        @Param("formType") String formType,
+                        @Param("formId") Long formId,
+                        @Param("staffName") String staffName,
+                        @Param("basicContractName") String basicContractName,
+                        @Param("basicContractDate") LocalDate basicContractDate);
 
     /**
      * 記録した発行を取り消す（PDF生成・交付が失敗したときの補償）。

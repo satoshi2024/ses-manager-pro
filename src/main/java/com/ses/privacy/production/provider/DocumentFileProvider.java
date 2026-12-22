@@ -84,7 +84,8 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
             self("RESUME_INGESTION", "RESUME_INGESTION → converted_engineer_id ∪ candidate_id"),
             residual("MANAGEMENT_REPORT", "link なし。経営レポートは集計で個人を対象としない"),
             residual("SERVICE_REQUEST_ATTACHMENT", "SERVICE_REQUEST link。顧客 portal の依頼で本人種別に当たらない"),
-            residual("IMPORT", "IMPORT_JOB link。取込CSVは複数人の行を含み、行と本人を対応付けられない"));
+            residual("IMPORT", "IMPORT_JOB link。取込CSVは複数人の行を含み、行と本人を対応付けられない"),
+            residual("ISSUER_IMAGE", "ISSUER_PROFILE link。発行法人のロゴ・角印画像で、個人を対象としない"));
 
     static final ProviderTable DOCUMENT = new ProviderTable("t_document", List.of(
             "id", "tenant_id", "document_type", "document_no", "title", "transaction_date", "status",

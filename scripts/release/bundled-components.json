@@ -223,6 +223,22 @@
       }
     },
     {
+      "name": "Noto Sans CJK",
+      "version": "2.004",
+      "license": [
+        "OFL-1.1"
+      ],
+      "licenseSource": "font の name 表（This Font Software is licensed under the SIL Open Font License, Version 1.1。URL は http://scripts.sil.org/OFL）",
+      "copyright": "Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.",
+      "type": "file",
+      "note": "zh/ko 帳票PDF用のサブセット（Modified Version）。IPAexGothic はハングルを含まず簡体字も一部欠けるため、Noto Sans CJK SC/KR Regular から必要文字だけを fontTools subset で切り出した。入力は Debian fonts-noto-cjk package の NotoSansCJK-Regular.ttc（SHA-256 b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a、上流は https://github.com/notofonts/noto-cjk、2026-12-22 作成）。作り方は python3 scripts/subset-noto-cjk.py（文字集合は同 script の docstring。SC は GB2312+JIS X 0208、KR はハングル音節全て+JIS X 0208、共通でかな・ASCII・全帳票ラベル文字を含む）。実体は gzip+base64 テキスト（.otf.gz.b64）で同梱し起動時に復号する。OFL 1.1 は配布時に著作権表示と license 全文の同梱を求めるため、全文を添える",
+      "licenseText": "licenses/NotoSansCJK-OFL-1.1.txt",
+      "files": {
+        "fonts/noto-sans-cjk-sc-subset.otf.gz.b64": "24365f9adfb6a160bd2fa4f9c98686531e7126c57a4596d74690fef45f404154",
+        "fonts/noto-sans-cjk-kr-subset.otf.gz.b64": "989ab2afe74865f4f7ea1624e473e8c9ba8611a2a9acfb8827f01bb23b91f164"
+      }
+    },
+    {
       "name": "station_names",
       "version": "2026-12-08",
       "license": [

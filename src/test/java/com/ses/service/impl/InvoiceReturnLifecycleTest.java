@@ -79,6 +79,12 @@ class InvoiceReturnLifecycleTest {
                 Long.class, contractId);
     }
 
+    private java.time.LocalDate paidDateOf(long invoiceId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT paid_date FROM t_invoice WHERE id = ?",
+                java.time.LocalDate.class, invoiceId);
+    }
+
     private String statusOf(long invoiceId) {
         return jdbcTemplate.queryForObject(
                 "SELECT status FROM t_invoice WHERE id = ?", String.class, invoiceId);
@@ -257,6 +263,43 @@ class InvoiceReturnLifecycleTest {
         invoiceService.createReturnInvoice(
                 original.getId(), returnLines(itemIdOf(original.getId(), "BASE"), 100000));
         assertEquals("一部返還", statusOf(original.getId()));
+    }
+
+    @Test
+    @DisplayName("返還作成・取消でpaid_dateがstatusと同期する")
+    void returnChangeSyncsPaidDateWithStatus() {
+        // PR #961 低1: 部分返還で入金額が実効請求額に届くと入金済＋最終入金日、
+        // 返還取消で未完済へ戻ると paid_date は消える。
+        Invoice original = invoiceService.generate(customerId, "2026-07");
+        invoiceService.changeStatus(original.getId(), "送付済", null);
+        java.time.LocalDate paidDate = java.time.LocalDate.of(2026, 7, 15);
+        var pay = new com.ses.dto.invoice.InvoicePaymentCreateRequest();
+        pay.setPaidDate(paidDate);
+        pay.setAmount(original.getTotal().subtract(new BigDecimal("110000")));
+        invoiceService.addPayment(original.getId(), pay);
+        assertEquals("一部入金", statusOf(original.getId()));
+        assertNull(paidDateOf(original.getId()));
+
+        Invoice partial = invoiceService.createReturnInvoice(
+                original.getId(), returnLines(itemIdOf(original.getId(), "BASE"), 100000));
+        assertEquals("入金済", statusOf(original.getId()));
+        assertEquals(paidDate, paidDateOf(original.getId()));
+
+        invoiceService.voidInvoice(partial.getId());
+        assertEquals("一部入金", statusOf(original.getId()));
+        assertNull(paidDateOf(original.getId()));
+
+        // 全額入金後に全額返還すると返還済になり paid_date は残らない。
+        var rest = new com.ses.dto.invoice.InvoicePaymentCreateRequest();
+        rest.setPaidDate(java.time.LocalDate.of(2026, 7, 20));
+        rest.setAmount(new BigDecimal("110000"));
+        invoiceService.addPayment(original.getId(), rest);
+        assertEquals("入金済", statusOf(original.getId()));
+        assertEquals(java.time.LocalDate.of(2026, 7, 20), paidDateOf(original.getId()));
+
+        invoiceService.createReturnInvoice(original.getId(), null);
+        assertEquals("返還済", statusOf(original.getId()));
+        assertNull(paidDateOf(original.getId()));
     }
 
     @Test

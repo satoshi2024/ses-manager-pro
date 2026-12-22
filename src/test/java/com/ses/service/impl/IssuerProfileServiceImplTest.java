@@ -166,6 +166,63 @@ class IssuerProfileServiceImplTest {
         assertThat(empty.addressLine()).isEqualTo("住所1 住所2");
     }
 
+    @Test
+    void 画像参照更新や確定が失敗したら台帳文書を補償取消する() throws Exception {
+        // PR #961 低2: 登録・確定後に参照更新が409等で失敗しても孤児を残さない。
+        byte[] png = pngBytes();
+        for (boolean failConfirm : new boolean[]{false, true}) {
+            com.ses.mapper.IssuerProfileMapper profileMapper =
+                    org.mockito.Mockito.mock(com.ses.mapper.IssuerProfileMapper.class);
+            IssuerProfile profile = new IssuerProfile();
+            profile.setId(5L);
+            profile.setLegalEntityId(1L);
+            profile.setLegalName("株式会社テスト発行");
+            org.mockito.Mockito.when(profileMapper.selectOne(
+                    org.mockito.ArgumentMatchers.any())).thenReturn(profile);
+            // 参照更新は0件（409）で失敗させる。
+            org.mockito.Mockito.when(profileMapper.update(
+                    org.mockito.ArgumentMatchers.isNull(),
+                    org.mockito.ArgumentMatchers.any())).thenReturn(0);
+            com.ses.service.DocumentService documentService =
+                    org.mockito.Mockito.mock(com.ses.service.DocumentService.class);
+            com.ses.entity.Document document = new com.ses.entity.Document();
+            document.setId(900L);
+            org.mockito.Mockito.when(documentService.registerReceived(
+                    org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.any())).thenReturn(document);
+            if (failConfirm) {
+                org.mockito.Mockito.doThrow(BusinessException.of(400, "error.document.notDraft"))
+                        .when(documentService).confirm(900L);
+            }
+            IssuerProfileServiceImpl service = new IssuerProfileServiceImpl(
+                    profileMapper,
+                    org.mockito.Mockito.mock(com.ses.mapper.IssuerBankAccountMapper.class),
+                    org.mockito.Mockito.mock(com.ses.mapper.OrganizationUnitMapper.class),
+                    org.mockito.Mockito.mock(com.ses.mapper.LegalEntityUsageMapper.class),
+                    org.mockito.Mockito.mock(com.ses.service.SystemConfigService.class),
+                    new ObjectMapper());
+            org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService>
+                    provider = org.mockito.Mockito.mock(
+                            org.springframework.beans.factory.ObjectProvider.class);
+            org.mockito.Mockito.when(provider.getIfAvailable()).thenReturn(documentService);
+            org.springframework.test.util.ReflectionTestUtils.setField(service,
+                    "documentServiceProvider", provider);
+
+            assertThatThrownBy(() -> service.uploadImage(1L,
+                    IssuerProfileService.ImageKind.LOGO, "logo.png", "image/png", png))
+                    .isInstanceOf(BusinessException.class);
+            org.mockito.Mockito.verify(documentService).cancelRegistration(900L);
+        }
+    }
+
+    private byte[] pngBytes() throws Exception {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
+                4, 4, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+
     private IssuerBankAccount account(String bankName, int defaultFlag) {
         IssuerBankAccount account = new IssuerBankAccount();
         account.setBankName(bankName);

@@ -647,6 +647,71 @@ class BpOrderServiceImplTest {
         verify(documentService).cancelRegistration(900L);
     }
 
+    @Test
+    void issue_発行では数えず初回ダウンロードは印なし2回目は再発行印あり() throws Exception {
+        // 履歴サービスを渡す経路（PR #961 高2）。発行はsnapshot固定だけ、
+        // 最初の交付が1回目、2回目の交付で再発行印が付く。
+        FormIssueHistoryService history = Mockito.mock(FormIssueHistoryService.class);
+        org.springframework.beans.factory.ObjectProvider<FormIssueHistoryService> provider =
+                Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(history);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,
+                "formIssueHistoryProvider", provider);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "pdfFontUtils",
+                new com.ses.common.util.PdfFontUtils(new com.ses.config.PdfProperties()));
+        when(issuerProfileService.resolve(1L, "BP_ORDER")).thenReturn(new IssuerSnapshot(
+                1L, "株式会社自社", null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, "自社 花子"));
+
+        service.issue(10L, new BpOrderIssueRequest());
+        verify(history).captureSnapshot(eq("default"), eq(FormIssueHistoryService.BP_ORDER),
+                eq(1L), eq("自社 花子"), eq(null), eq(null));
+        verify(history, never()).recordIssue(any(), any(), any(), any(), any(), any());
+
+        BpOrder order = issuedOrder(1L, 1);
+        when(bpOrderMapper.selectById(1L)).thenReturn(order);
+        byte[] original = minimalPdf();
+        when(documentService.download(900L, null))
+                .thenAnswer(inv -> new ByteArrayInputStream(original));
+        LocalDateTime firstIssuedAt = LocalDateTime.of(2026, 12, 1, 10, 0);
+        when(history.recordIssue(eq("default"), eq(FormIssueHistoryService.BP_ORDER), eq(1L),
+                any(), any(), any()))
+                .thenReturn(new FormIssueHistoryService.IssueState(1, firstIssuedAt,
+                                "自社 花子", null, null, true),
+                        new FormIssueHistoryService.IssueState(2, firstIssuedAt,
+                                "自社 花子", null, null, true));
+
+        byte[] first = service.downloadPdf(1L);
+        assertEquals(new String(original, StandardCharsets.UTF_8),
+                new String(first, StandardCharsets.UTF_8));
+        assertFalse(pdfText(first).contains("再発行"), pdfText(first));
+
+        byte[] second = service.downloadPdf(1L);
+        assertTrue(pdfText(second).contains("再発行（初回発行日: 2026年12月1日）"),
+                pdfText(second));
+        verify(history, Mockito.times(2)).recordIssue(eq("default"),
+                eq(FormIssueHistoryService.BP_ORDER), eq(1L), any(), any(), any());
+    }
+
+    private byte[] minimalPdf() throws Exception {
+        com.lowagie.text.Document document = new com.lowagie.text.Document();
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        com.lowagie.text.pdf.PdfWriter.getInstance(document, out);
+        document.open();
+        document.add(new com.lowagie.text.Paragraph("BP Order"));
+        document.close();
+        return out.toByteArray();
+    }
+
+    private String pdfText(byte[] pdf) throws Exception {
+        com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdf);
+        try {
+            return new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+        } finally {
+            reader.close();
+        }
+    }
+
     private String sequenceKey(String tenantId, long legalEntityKey, int orderYear) {
         return tenantId + "|" + legalEntityKey + "|" + orderYear;
     }

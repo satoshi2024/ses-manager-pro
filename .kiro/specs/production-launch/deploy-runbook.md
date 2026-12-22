@@ -46,7 +46,10 @@
   - スキルシート改修: `V235__skillsheet_career_summary_phases_environment.sql`（`t_engineer` へ職務要約 `career_summary`・自己PR `self_pr`、`t_engineer_career` へ担当工程 `phases`・環境 `os`/`db`/`framework` の列追加だけ。表・trigger・行は作らない。技術サマリのカテゴリは既存の `m_skill_tag.category`、保有資格は既存の `t_engineer_certification` の有効なものから出す。#830）（V231〜V233 は main 取り込み済み）。
   - 契約の精算単位: `V232__contract_settlement_unit_minutes.sql`（`t_contract.settlement_unit_minutes` 追加。作業報告書と請求明細の精算時間を同じ丸め後時間で一致させる。#828）。
   - 見積書の複数名明細・取引条件と注文請書の請書日・行条件: `V233__quotation_lines_and_order_ack_terms.sql`（`t_quotation_line` 新設と既存見積の1行移行、見積の発行日・作業期間/場所・契約形態・支払条件・精算単位・年齢性別opt-in列、注文の請書日・顧客注文書日・作業場所・契約形態と明細の期間/作業内容/超過控除単価列、顧客の基本契約列。#825/#826）。
+  - 精算方式と価格協議記録の拡充: `V236__settlement_methods_and_price_negotiation_record.sql`（`t_contract` へ精算方式（上下割／中間割／直接指定）と超過・控除単価（売単価側・原価側）の列追加、見積・注文の既存 `settlement_method` の値域拡大（列変更なし）、`t_bp_price_negotiation` へ協議日時・相手担当者・協議前単価・結果・対象契約・記録者・回答記録者の列追加。既存の協議 `summary` は協議内容として残し、結果は `result_summary` に分ける。#858 項目2・14）。
+  - 帳票の発行履歴・作業報告書の確定者・発行法人画像の文書種別: `V237__form_issue_history_and_work_record_confirmer.sql`（`t_form_issue_history` 新設（発行回数・初回発行日時・初回発行時点の担当者名／基本契約の snapshot。既存帳票は履歴が無いため移行後の最初の出力が初回として記録される）、`t_work_record` へ確定操作ユーザー・表示名 snapshot・確定日時の列追加（既存の確定済み行は NULL のまま）、文書種別 `ISSUER_IMAGE`（発行法人ロゴ・角印画像、INTERNAL・保存10年）と catalog 行 `DOCUMENT:ISSUER_IMAGE`（発行法人の画像で本人へ帰属できないため `NOT_ATTRIBUTABLE`）の追加。#858 項目3・4・5・8）。
   - BP注文書番号の発行法人×年連番とBP会社の基本契約列: `V238__bp_order_number_sequence_and_bp_basic_contract.sql`（`t_bp_order_number_sequence` 新設と既存注文書番号の最大末尾からの初期値投入、`m_bp_company` へ基本契約名・締結日の列追加。既存の注文書番号は変更しない。#858 項目6・7）。
+  - 返還請求書の部分返還と純粋取消の締め除外: `V239__invoice_partial_return_and_rebill_exclusion.sql`（`t_invoice.status` ENUM へ「一部返還」追加、V230 の「有効な返還請求書は原請求書ごとに1枚だけ」の生成列＋一意制約の撤廃（同じ原請求書へ複数枚の部分返還を発行できる。累計が原明細を超えないことは原請求書行のロック下でサービスが明細単位に検証する）、`t_invoice` へ再請求しない純粋取消の印 `rebill_excluded_flag`、`t_invoice_item` へ返還明細の原明細紐付け `original_invoice_item_id` と索引の追加。既存の全額返還明細は紐付けが無いまま。#858 項目10・11）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 
 ## 0. 全体の流れ
@@ -1022,7 +1025,7 @@ SELECT code, direction FROM m_document_type WHERE code IN ('IMPORT', 'RESUME_ING
 -- IMPORT INCOMING / RESUME_INGESTION INCOMING の2行
 SELECT data_element_id FROM m_pii_data_element WHERE tenant_id = 'default' AND data_element_id LIKE 'DOCUMENT:%'
    AND subject_attribution = 'NOT_ATTRIBUTABLE' ORDER BY data_element_id;
--- DOCUMENT:IMPORT / DOCUMENT:MANAGEMENT_REPORT / DOCUMENT:SERVICE_REQUEST_ATTACHMENT の3行（本人を導出できない文書種別）
+-- DOCUMENT:IMPORT / DOCUMENT:ISSUER_IMAGE / DOCUMENT:MANAGEMENT_REPORT / DOCUMENT:SERVICE_REQUEST_ATTACHMENT の4行（本人を導出できない文書種別）
 SELECT COUNT(*) FROM m_pii_data_element WHERE owner_state <> 'UNKNOWN' OR data_class <> 'UNKNOWN'
     OR inventory_status <> 'UNKNOWN' OR owner_ref IS NOT NULL;                                -- 0
 SELECT COUNT(*) FROM m_pii_data_element WHERE subject_attribution = 'UNKNOWN'

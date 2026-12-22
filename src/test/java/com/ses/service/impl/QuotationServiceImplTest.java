@@ -760,6 +760,28 @@ public class QuotationServiceImplTest {
     }
 
     @Test
+    void save_単価0円明細は算出単価0を送り返しても再保存できる() {
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        when(quotationMapper.selectMaxQuotationNoIncludingDeleted(anyString())).thenReturn(null);
+        when(quotationMapper.insert(any(Quotation.class))).thenAnswer(inv -> {
+            ((Quotation) inv.getArgument(0)).setId(22L);
+            return 1;
+        });
+        Quotation q = valid();
+        q.setSettlementMethod("上下割");
+        com.ses.entity.QuotationLine zero = line(null, "0", "140", "180");
+        // 保存済みの算出結果（0）をそのまま送り返す再保存。直接指定以外は無視して算出し直す。
+        zero.setOverUnitPrice(BigDecimal.ZERO);
+        zero.setUnderUnitPrice(BigDecimal.ZERO);
+        q.setLines(new java.util.ArrayList<>(java.util.List.of(zero)));
+
+        quotationService.saveWithBusinessRules(q);
+
+        assertEquals(0, q.getLines().get(0).getOverUnitPrice().signum());
+        assertEquals(0, q.getLines().get(0).getUnderUnitPrice().signum());
+    }
+
+    @Test
     void save_直接指定は手入力単価をそのまま保存し欠落と非正値は400() {
         when(customerMapper.selectById(1L)).thenReturn(new Customer());
         when(quotationMapper.selectMaxQuotationNoIncludingDeleted(anyString())).thenReturn(null);

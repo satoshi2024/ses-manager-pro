@@ -12,7 +12,8 @@
 -- 項目3: ロゴ・角印アップロードの文書種別 ISSUER_IMAGE を台帳へ足す。
 --   画像実体は文書台帳（scan CLEAN 必須）に置き、プロフィールは ID だけを持つ。
 --   NF07 の data element catalog（V196）は文書種別ごとに DOCUMENT:<code> を
---   持つため、V231 と同じ規則で新種別の行も足す。
+--   持つため、新種別の行も足す。ロゴ・角印は発行法人の画像で本人へ帰属
+--   できないため、分類は NOT_ATTRIBUTABLE（DocumentFileProvider の残余宣言と一致）。
 -- ============================================================
 
 CREATE TABLE t_form_issue_history (
@@ -44,7 +45,7 @@ INSERT IGNORE INTO m_document_type (code, name, direction, retention_years, rete
 INSERT INTO m_pii_data_element (tenant_id, data_element_id, storage_kind, storage_ref, provider_id,
                                 subject_attribution, inventory_ref)
 SELECT t.tenant_id, CONCAT('DOCUMENT:', dt.code), 'FILE_OBJECT', 't_document_version.storage_key', 'document-file',
-       'ATTRIBUTABLE', 'pii-inventory.md#DB-017'
+       'NOT_ATTRIBUTABLE', 'pii-inventory.md#DB-017'
 FROM (SELECT DISTINCT tenant_id FROM sys_user WHERE tenant_id IS NOT NULL AND tenant_id <> '') t
 CROSS JOIN (SELECT code FROM m_document_type WHERE code IN ('ISSUER_IMAGE')) dt
 WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element e
