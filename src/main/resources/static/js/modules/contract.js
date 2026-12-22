@@ -299,7 +299,7 @@ function renderContracts(list) {
         // 遷移可能なステータスがあれば状態変更ボタンを表示
         const transitions = STATUS_TRANSITIONS[c.status] || [];
         const statusBtn = transitions.length > 0
-            ? `<button type="button" class="btn btn-outline-info btn-sm" title="${SES.i18n.t('approval.request', '申請')}" aria-label="${SES.i18n.t('approval.request', '申請')}" onclick="changeContractStatus(${c.id}, '${c.status}', '${c.endDate || ''}')"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>`
+            ? `<button type="button" class="btn btn-outline-info btn-sm px-2" title="${SES.i18n.t('approval.request', '申請')}" aria-label="${SES.i18n.t('approval.request', '申請')}" onclick="changeContractStatus(${c.id}, '${c.status}', '${c.endDate || ''}')"><i class="bi bi-arrow-left-right" aria-hidden="true"></i></button>`
             : '';
 
         const tr = `
@@ -313,12 +313,12 @@ function renderContracts(list) {
                     <div class="text-white">${SES.escapeHtml(customerName)}</div>
                     <div class="small text-muted text-truncate" style="max-width:200px;">${SES.escapeHtml(projectName)}</div>
                 </td>
-                <td class="py-3 text-white small">
+                <td class="py-3 text-white small text-nowrap">
                     ${SES.escapeHtml(c.salesUserName || '-')}
                 </td>
                 <td class="py-3 text-white small">
-                    <div><i class="bi bi-play-circle text-success me-1"></i>${c.startDate || '-'}</div>
-                    <div><i class="bi bi-stop-circle text-danger me-1"></i>${c.endDate || '-'}</div>
+                    <div class="text-nowrap"><i class="bi bi-play-circle text-success me-1"></i>${c.startDate || '-'}</div>
+                    <div class="text-nowrap"><i class="bi bi-stop-circle text-danger me-1"></i>${c.endDate || '-'}</div>
                 </td>
                 <td class="py-3 text-end tabular-nums text-nowrap">
                     <div class="text-accent-green fw-bold">¥${c.sellingPrice != null ? c.sellingPrice.toLocaleString() : '---'}</div>
@@ -327,11 +327,11 @@ function renderContracts(list) {
                 <td class="py-3">
                     ${getStatusBadge(c.status)}
                 </td>
-                <td class="px-4 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
-                    <a class="btn btn-outline-info btn-sm" title="${SES.i18n.t('contract.action.detail')}" aria-label="${SES.i18n.t('contract.action.detail')}" href="/contract/detail/${encodeURIComponent(c.id)}"><i class="bi bi-eye" aria-hidden="true"></i></a>
-                    <button type="button" class="btn btn-outline-secondary btn-sm" title="${SES.i18n.t('contract.action.edit')}" aria-label="${SES.i18n.t('contract.action.edit')}" onclick="openEditContract(${c.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+                <td class="px-2 py-3 text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
+                    <a class="btn btn-outline-info btn-sm px-2" title="${SES.i18n.t('contract.action.detail')}" aria-label="${SES.i18n.t('contract.action.detail')}" href="/contract/detail/${encodeURIComponent(c.id)}"><i class="bi bi-eye" aria-hidden="true"></i></a>
+                    <button type="button" class="btn btn-outline-secondary btn-sm px-2" title="${SES.i18n.t('contract.action.edit')}" aria-label="${SES.i18n.t('contract.action.edit')}" onclick="openEditContract(${c.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>
                     ${statusBtn}
-                    <button type="button" class="btn btn-outline-danger btn-sm text-danger border-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteContract(${c.id})"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                    <button type="button" class="btn btn-outline-danger btn-sm px-2 text-danger border-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteContract(${c.id})"><i class="bi bi-trash" aria-hidden="true"></i></button>
                 </div></td>
             </tr>
         `;

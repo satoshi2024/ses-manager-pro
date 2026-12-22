@@ -223,7 +223,8 @@ function runMatching() {
             + '</tr></thead><tbody>';
         results.forEach(r => {
             const name = r.projectName || r.engineerName || '';
-            html += '<tr><td class="text-nowrap">' + SES.escapeHtml(name) + '</td>'
+            // 要員名は1行に保つ（#927）。案件名は長いので折り返す（#960）。
+            html += '<tr><td class="' + (r.projectName ? 'text-break' : 'text-nowrap') + '">' + SES.escapeHtml(name) + '</td>'
                 + '<td class="text-end fw-bold text-nowrap">' + SES.escapeHtml(String(r.score == null ? '' : r.score)) + '</td>'
                 + '<td class="small text-muted">' + SES.escapeHtml(r.reason || '') + '</td></tr>';
         });

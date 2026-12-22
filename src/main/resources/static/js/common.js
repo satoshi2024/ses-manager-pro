@@ -278,34 +278,6 @@ const SES = {
         _lastErrorAt: 0,
         _lastErrorDelay: 3000,
 
-        /**
-         * 管理者不足アラート（#administrator-readiness）の実高さを CSS 変数へ
-         * 反映し、トーストがアラートとヘッダーに重ならないようにする。
-         * アラートは通常配置でヘッダーを押し下げるため、固定位置の
-         * トースト側でその分を top に加算する（common.css の :has() 規則）。
-         * 折り返しで高さが変わるので、表示のたびとリサイズで測り直す。
-         */
-        _syncAlertOffset: function() {
-            const root = document.documentElement;
-            if (!root || !root.style) return;
-            const alert = document.getElementById('administrator-readiness');
-            if (alert) {
-                root.style.setProperty(
-                        '--administrator-alert-height', alert.offsetHeight + 'px');
-            } else {
-                root.style.removeProperty('--administrator-alert-height');
-            }
-        },
-
-        init: function() {
-            this._syncAlertOffset();
-            const alert = document.getElementById('administrator-readiness');
-            if (alert && window.ResizeObserver) {
-                const self = this;
-                new ResizeObserver(function() { self._syncAlertOffset(); }).observe(alert);
-            }
-        },
-
         _show: function(message, type, iconClass, textClass, options) {
             const delay = typeof options === 'number' ? options
                     : (options && options.delay) || 3000;
@@ -320,8 +292,6 @@ const SES = {
                 this._lastErrorAt = now;
                 this._lastErrorDelay = delay;
             }
-            this._syncAlertOffset();
-
             const container = document.getElementById('toast-container');
             if (!container) return;
 
@@ -1138,6 +1108,106 @@ const SES = {
      * .table-responsive を拾う。タブで隠れた表は表示時に RO が発火する。
      * スマホ幅で横スクロールする .nav-tabs も同型のため同じ手掛かりを付ける。
      */
+    /**
+     * 一覧の表の文字の整形（#947・#953）。行は各画面の JS が後から描くため、追加を監視する。
+     * - 日付・番号・金額の一塊は途中で折り返さない（期間の「〜」の前後では折り返せる）
+     * - 1つのセルだけの行（空・読み込み失敗の案内）は、見えている幅の中に出す
+     */
+    tableText: {
+        // 32文字を超える区切りの無い文字列（URL や ID の連結）は、折り返せるように対象外にする（#918）。
+        TOKEN: /\d{4}[-\/]\d{1,2}(?:[-\/]\d{1,2})?(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?|[A-Z]{1,8}(?:-[A-Z0-9]+)*-\d[A-Z0-9]*(?:-[A-Z0-9]+)*|-?[¥￥]-?[\d,]+/g,
+
+        init: function() {
+            if (!document.body || !window.MutationObserver) return;
+            const self = this;
+            this.apply(document.body);
+            new MutationObserver(function(mutations) {
+                mutations.forEach(function(mutation) {
+                    mutation.addedNodes.forEach(function(node) {
+                        self.apply(node.nodeType === 1 ? node : mutation.target);
+                    });
+                });
+            }).observe(document.body, { childList: true, subtree: true });
+        },
+
+        apply: function(root) {
+            if (!root || root.nodeType !== 1 || !root.closest) return;
+            const cells = [];
+            const own = root.closest('.table-responsive td');
+            if (own) cells.push(own);
+            root.querySelectorAll('.table-responsive td').forEach(function(td) { cells.push(td); });
+            const self = this;
+            cells.forEach(function(td) {
+                self.wrapMessage(td);
+                self.keepTogether(td);
+            });
+        },
+
+        wrapMessage: function(td) {
+            const row = td.parentElement;
+            if (!row || row.children.length !== 1 || td.colSpan < 2) return;
+            if (td.querySelector('table, form, input, select, textarea, .ses-table-message')) return;
+            const box = document.createElement('div');
+            box.className = 'ses-table-message';
+            while (td.firstChild) box.appendChild(td.firstChild);
+            td.appendChild(box);
+        },
+
+        keepTogether: function(td) {
+            const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+            const targets = [];
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                const parent = node.parentElement;
+                if (!parent || parent.closest('.ses-nowrap, script, style, option, select, textarea, button')) continue;
+                this.TOKEN.lastIndex = 0;
+                if (this.TOKEN.test(node.nodeValue)) targets.push(node);
+            }
+            const self = this;
+            targets.forEach(function(node) { self.split(node); });
+        },
+
+        split: function(node) {
+            const text = node.nodeValue;
+            const fragment = document.createDocumentFragment();
+            let last = 0;
+            let match;
+            this.TOKEN.lastIndex = 0;
+            while ((match = this.TOKEN.exec(text)) !== null) {
+                if (match[0].length > 32) continue;
+                fragment.appendChild(document.createTextNode(text.slice(last, match.index)));
+                const span = document.createElement('span');
+                span.className = 'ses-nowrap';
+                span.textContent = match[0];
+                fragment.appendChild(span);
+                last = match.index + match[0].length;
+            }
+            if (last === 0) return;
+            fragment.appendChild(document.createTextNode(text.slice(last)));
+            node.parentNode.replaceChild(fragment, node);
+        }
+    },
+
+    /** 横断検索の結果の状態（DB の値）を、各一覧と同じ表示名にする（#954）。 */
+    searchStatusLabel: function(typeKey, status) {
+        const enumGroups = {
+            ENGINEER: 'engineerStatus', CUSTOMER: 'customerCommercialFlow', PROJECT: 'projectStatus',
+            CONTRACT: 'contractStatus', PROPOSAL: 'proposalStatus'
+        };
+        if (enumGroups[typeKey]) return SES.i18n.e(enumGroups[typeKey], status);
+        if (typeKey === 'INVOICE') return SES.i18n.t('invoice.status.' + status, status);
+        if (typeKey === 'QUOTATION') return SES.i18n.t('quotation.status.' + status, status);
+        const availabilityKeys = {
+            '未確認': 'unconfirmed', '提案可能': 'proposable', '失効': 'expired',
+            '要員化済': 'promoted', '却下': 'rejected'
+        };
+        // 型のキーは BP_COMPANY だが、中身は要員の空き状況（BpAvailabilitySearchProvider）。
+        if (typeKey === 'BP_COMPANY' && availabilityKeys[status]) {
+            return SES.i18n.t('bpAvailability.status.' + availabilityKeys[status], status);
+        }
+        return status;
+    },
+
     tableScrollHint: {
         init: function() {
             this.enhanceAll(document);
@@ -1226,6 +1296,10 @@ const SES = {
             const maxScroll = el.scrollWidth - el.clientWidth;
             wrap.classList.toggle('can-scroll-right', maxScroll > 1 && el.scrollLeft < maxScroll - 1);
             wrap.classList.toggle('can-scroll-left', el.scrollLeft > 1);
+            // 空の表の案内を見えている幅に置くための値（#953）
+            if (el.style && el.clientWidth > 0) {
+                el.style.setProperty('--ses-table-view', el.clientWidth + 'px');
+            }
         }
     },
 
@@ -1595,12 +1669,11 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 6. 一覧表の横スクロールの手掛かり（影・矢印はスクロール可能時のみ）
     SES.tableScrollHint.init();
+    SES.tableText.init();
 
     // 7. 離れた位置に開く折りたたみ欄を開いたら見える位置へスクロール（#936）
     SES.collapsePanel.init();
 
-    // 8. 管理者不足アラートの高さをトースト位置へ反映する
-    SES.toast.init();
     
     // 5. ツールチップの初期化 (Bootstrap)
     const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');
@@ -1844,7 +1917,7 @@ SES.globalSearch = {
                 }
                 html += '</div>';
                 if (item.status) {
-                    html += '<span class="badge bg-secondary text-light">' + SES.escapeHtml(item.status) + '</span>';
+                    html += '<span class="badge bg-secondary text-light">' + SES.escapeHtml(SES.searchStatusLabel(typeKey, item.status)) + '</span>';
                 }
                 html += '</div></a>';
             });

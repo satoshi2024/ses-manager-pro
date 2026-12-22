@@ -44,7 +44,7 @@ class Issue917To924LayoutContractTest {
 
         // 入力欄自体の最小幅（英語表示の月名＋年＋アイコンで切れない目安）
         assertThat(css).contains("input[type=\"month\"],\ninput[data-ses-picker-type=\"month\"] {\n    min-width: 150px;");
-        assertThat(css).contains("input[type=\"date\"],\ninput[data-ses-picker-type=\"date\"] {\n    min-width: 130px;");
+        assertThat(css).contains("input[type=\"date\"],\ninput[data-ses-picker-type=\"date\"] {\n    min-width: 140px;");
         assertThat(css).contains("input[type=\"time\"],\ninput[data-ses-picker-type=\"time\"] {\n    min-width: 101px;");
         assertThat(css).contains("input[type=\"datetime-local\"],\ninput[data-ses-picker-type=\"datetime-local\"] {\n    min-width: 190px;");
 
@@ -54,7 +54,7 @@ class Issue917To924LayoutContractTest {
         assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"month\"], > input[data-ses-picker-type=\"month\"])"))
                 .contains("--ses-date-input-min: 150px;");
         assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"date\"], > input[data-ses-picker-type=\"date\"])"))
-                .contains("--ses-date-input-min: 130px;");
+                .contains("--ses-date-input-min: 140px;");
         assertThat(block(css, ".row > [class*=\"col-\"]:has(> input[type=\"time\"], > input[data-ses-picker-type=\"time\"])"))
                 .contains("--ses-date-input-min: 101px;");
         assertThat(css).contains(
@@ -67,7 +67,7 @@ class Issue917To924LayoutContractTest {
         // input-group の2入力（ライフサイクルの基準日範囲）は列側で2入力分を確保する
         assertThat(block(css,
                 ".row > [class*=\"col-\"]:has(> .input-group > :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"]) ~ :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"]))"))
-                .contains("min-width: min(calc(130px * 2 + 2.5rem + var(--bs-gutter-x, 1.5rem)), 100%);");
+                .contains("min-width: min(calc(140px * 2 + 2.5rem + var(--bs-gutter-x, 1.5rem)), 100%);");
 
         // flex ツールバー直置きの入力は折り返して回り込める
         assertThat(css).contains(
@@ -79,12 +79,12 @@ class Issue917To924LayoutContractTest {
 
         // 日付範囲（#905）の「列の中で縮める」規則は詳細度で勝ち、従来どおり効く
         assertThat(block(css, ".mobile-date-range > :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"])"))
-                .contains("min-width: 0;");
+                .contains("min-width: min(140px, 100%);");
 
         // ポータルは common.css を読まないため、最小幅の複製が同期されている
         String portalCss = read("static/portal/css/portal.css");
         assertThat(portalCss).contains("input[type=\"month\"],\ninput[data-ses-picker-type=\"month\"] {\n    min-width: 150px;");
-        assertThat(portalCss).contains("input[type=\"date\"],\ninput[data-ses-picker-type=\"date\"] {\n    min-width: 130px;");
+        assertThat(portalCss).contains("input[type=\"date\"],\ninput[data-ses-picker-type=\"date\"] {\n    min-width: 140px;");
         assertThat(portalCss).contains("input[type=\"time\"],\ninput[data-ses-picker-type=\"time\"] {\n    min-width: 101px;");
 
         // 指摘画面の入力欄が列の直下（共通規則の対象）にあること

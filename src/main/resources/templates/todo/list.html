@@ -10,6 +10,8 @@
     <style>
         /* #436: スマホ幅ではタスク一覧をカード化し、期限・操作列が見切れないようにする */
         @media (max-width: 767.98px) {
+            /* #946: カード表示では common.css の列数に応じた最小幅を外す */
+            .table-responsive > table.task-table.table { min-width: 0; }
             .task-table thead { display: none; }
             .task-table, .task-table tbody, .task-table tr, .task-table td { display: block; width: 100%; }
             .task-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--bs-border-color); }
@@ -27,6 +29,19 @@
             .task-table td.task-title-cell::before { display: block; margin-bottom: 0.15rem; }
             .task-table td.task-title-cell > div { min-width: 0; }
             .task-table td .d-inline-flex { flex-wrap: wrap !important; justify-content: flex-end; }
+            /* #951: 通知履歴は状態と日時を1行目、本文と操作を全幅で積む */
+            .table-responsive > table.notification-table.table { min-width: 0; }
+            .notification-table thead { display: none; }
+            .notification-table, .notification-table tbody { display: block; width: 100%; }
+            .notification-table tr {
+                display: flex; flex-wrap: wrap; align-items: center; padding: 0.5rem 0;
+                border-bottom: 1px solid var(--bs-border-color);
+            }
+            .notification-table td { display: block; border: 0; padding: 0.2rem 0.75rem !important; }
+            .table-responsive .notification-table td.notification-message-cell,
+            .notification-table td:last-child, .notification-table td[colspan] {
+                flex: 0 0 100%; width: 100%; max-width: 100%;
+            }
         }
     </style>
 </th:block>
@@ -94,8 +109,8 @@
                                 <option value="" th:text="#{common.all}">すべて</option>
                             </select>
                         </div>
-                        <div class="col-md-1">
-                            <div class="form-check">
+                        <div class="col-md-auto">
+                            <div class="form-check text-nowrap">
                                 <input class="form-check-input" type="checkbox" id="taskOverdueFilter" name="overdue">
                                 <label class="form-check-label text-light small" for="taskOverdueFilter" th:text="#{todo.task.filter.overdueOnly}">期限超過のみ</label>
                             </div>
@@ -183,7 +198,7 @@
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-dark table-hover table-striped mb-0 align-middle">
+                        <table class="table table-dark table-hover table-striped mb-0 align-middle notification-table">
                             <thead class="table-dark-header border-bottom border-dark">
                                 <tr>
                                     <th scope="col" class="ps-4" style="width: 60px;" th:text="#{todo.list.col.status}">状態</th>

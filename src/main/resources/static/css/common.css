@@ -1490,9 +1490,10 @@ input[type="month"],
 input[data-ses-picker-type="month"] {
     min-width: 150px;
 }
+/* 未入力の案内「yyyy-MM-dd」と右端のカレンダー印が同時に収まる幅（#917） */
 input[type="date"],
 input[data-ses-picker-type="date"] {
-    min-width: 130px;
+    min-width: 140px;
 }
 input[type="time"],
 input[data-ses-picker-type="time"] {
@@ -1508,7 +1509,7 @@ input[data-ses-picker-type="datetime-local"] {
     --ses-date-input-min: 101px;
 }
 .row > [class*="col-"]:has(> input[type="date"], > input[data-ses-picker-type="date"]) {
-    --ses-date-input-min: 130px;
+    --ses-date-input-min: 140px;
 }
 .row > [class*="col-"]:has(> input[type="month"], > input[data-ses-picker-type="month"]) {
     --ses-date-input-min: 150px;
@@ -1523,13 +1524,13 @@ input[data-ses-picker-type="datetime-local"] {
    グループ内の入力は縮小可能（Bootstrap の min-width: 0）なため、
    列側で「入力幅＋付属要素」分の最小幅を確保し、足りなければ列ごと折り返す。 */
 .row > [class*="col-"]:has(> .input-group > input[type="date"], > .input-group > input[data-ses-picker-type="date"]) {
-    min-width: min(calc(130px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
+    min-width: min(calc(140px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
 }
 .row > [class*="col-"]:has(> .input-group > input[type="month"], > .input-group > input[data-ses-picker-type="month"]) {
     min-width: min(calc(150px + 2.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
 }
 .row > [class*="col-"]:has(> .input-group > :is(input[type="date"], input[data-ses-picker-type="date"]) ~ :is(input[type="date"], input[data-ses-picker-type="date"])) {
-    min-width: min(calc(130px * 2 + 2.5rem + var(--bs-gutter-x, 1.5rem)), 100%);
+    min-width: min(calc(140px * 2 + 2.5rem + var(--bs-gutter-x, 1.5rem)), 100%);
 }
 /* 列ではなく flex のツールバーに直接置かれた入力欄（勤怠の対象月等）は、
    最小幅のまま次の行へ回り込めるようにする。flex-nowrap 明示の行は
@@ -1646,7 +1647,12 @@ input[data-ses-picker-type="datetime-local"] {
 }
 .mobile-date-range > :is(input[type="date"], input[data-ses-picker-type="date"]) {
     flex: 1 1 0;
-    min-width: 0;
+    min-width: min(140px, 100%);
+}
+/* 開始〜終了の2入力は列の直下ではなく .mobile-date-range の中にあるため、
+   列側の最小幅もここで持つ（#917）。 */
+.row > [class*="col-"]:has(> .mobile-date-range) {
+    min-width: min(calc(140px * 2 + 1.75rem + var(--bs-gutter-x, 1.5rem)), 100%);
 }
 .mobile-date-range > span {
     flex-shrink: 0;
@@ -2034,21 +2040,28 @@ input[data-ses-picker-type="datetime-local"] {
  * Toast（RB-POSTLAUNCH D-1）: SES.toast は bg-{type} bg-opacity-10（背景の不透明度10%）で描くため、右上の header
  * （「新規作成」ボタン・アイコン）が透けて文言と重なり読めなかった。重なり順（toast-container 1060 > header 1020）は
  * 正しく、原因は背景の透過。面の色で不透明にし、種別の色は同じ10%を面の上に重ねて見た目を保つ。
- * #903: ただし画面最上部（top-0）に出すと表示中の約3秒間ヘッダーの検索・新規作成・通知・アバター
- * （スマホではハンバーガーも）を覆って押せなくなるため、位置はヘッダーの下（高さ＋8px）へ移した。
+ * #903: 画面上部に出すと、表示中の約3秒間ヘッダーの操作や見出し右の主ボタン
+ * （「契約登録」等）を覆うため、画面の下側へ出す。PC・タブレットは右下、スマホ（576px以下）は下中央。
  * z-index 1060 はモーダル（1055）より上のままなので、モーダル表示中でもトーストは見える。
  * pointer-events はコンテナ側 none・トースト本体 auto（common.js）のまま。
  */
 #toast-container {
-    top: calc(var(--header-height) + 8px + var(--administrator-alert-height, 0px));
+    bottom: env(safe-area-inset-bottom, 0px);
 }
-/* 管理者不足アラート（#administrator-readiness）はヘッダーの上に通常配置で
-   出るため、その分だけヘッダーが下へずれ、固定位置のトーストがアラートと
-   ヘッダーに重なる。アラートがあるときはその高さ分を top に加算する。
-   実高さは common.js（SES.toast）が --administrator-alert-height に入れる
-   （折り返しで高さが変わるため）。未設定の間は1行分の概算で避ける。 */
-body:has(> #administrator-readiness) #toast-container {
-    top: calc(var(--header-height) + 8px + var(--administrator-alert-height, 3.5rem));
+@media (max-width: 576px) {
+    #toast-container {
+        left: 0;
+        margin-inline: auto;
+    }
+}
+/* #912: 閉じる「×」の押せる所を 32px 四方にする（アイコンの大きさは変えない） */
+#toast-container .toast .btn-close {
+    box-sizing: border-box;
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background-size: 0.875em;
 }
 #toast-container .toast {
     background-color: var(--bg-card) !important;
@@ -2750,6 +2763,15 @@ body:has(> #administrator-readiness) #toast-container {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+/* #955: 閉じるボタンと並ぶ幅（992px 未満）でも「SES Manager Pro」が全部読める大きさにする */
+@media (max-width: 991.98px) {
+    .sidebar .sidebar-brand {
+        padding-left: 1rem !important;
+    }
+    .sidebar .sidebar-brand .brand-text {
+        font-size: 1.05rem !important;
+    }
+}
 
 /* アイコンだけの小さいボタン（#912）: 見た目のアイコンは変えず、
    押せる所だけ 32×32px 以上にする。提案かんばんのカード下アイコン
@@ -3073,6 +3095,42 @@ body:has(> #administrator-readiness) #toast-container {
 }
 [data-collapse-scroll]:focus {
     outline: none;
+}
+
+/* ================== 一覧・表の折り返し（#946・#947・#951〜#953） ================== */
+/* #947: 表の行の操作は1段に並べる。収まらない幅では .table-responsive の横スクロールにする。
+   カード表示にする表（task-table・reconciliation-table）は対象外。 */
+.table-responsive > table:not(.task-table):not(.reconciliation-table) td .d-flex.flex-wrap.justify-content-end.gap-1 {
+    flex-wrap: nowrap !important;
+}
+.table-responsive > table:not(.task-table):not(.reconciliation-table) td.text-end:has(> .btn ~ .btn) {
+    white-space: nowrap;
+}
+/* 日付・番号・金額の一塊（common.js SES.tableText が付ける） */
+.ses-nowrap {
+    white-space: nowrap;
+}
+/* #952: 文章が入る列は12文字分の幅を保ち、足りない分は表の横スクロールにする */
+.table-responsive td.prose-cell {
+    min-width: 13em;
+}
+/* #953: 空の表の案内は、横に広い表でも見えている幅の中に出す。
+   幅は SES.tableScrollHint が --ses-table-view に入れる。 */
+.ses-table-message {
+    position: sticky;
+    left: 0;
+    width: calc(var(--ses-table-view, 100%) - 1rem);
+    max-width: 100%;
+}
+/* #912: ページ送りの押せる所（‹ › が 22px 幅だった） */
+@media (max-width: 768px) {
+    .pagination .page-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 32px;
+        min-height: 32px;
+    }
 }
 
 /* ================== PRINT STYLES ================== */

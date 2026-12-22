@@ -305,7 +305,7 @@ const ContractCompliance = (function () {
             body.append(
                 '<tr>' +
                 '<td class="px-3 py-2 text-nowrap">' + statusBadge + '</td>' +
-                '<td class="py-2 small"><div class="fw-medium">' + SES.escapeHtml(codeLabel) + '</div></td>' +
+                '<td class="py-2 small prose-cell"><div class="fw-medium">' + SES.escapeHtml(codeLabel) + '</div></td>' +
                 '<td class="px-3 py-2 small text-muted text-nowrap">' + (deadlineLines.join('<br>') || '—') + '</td>' +
                 '<td class="px-3 py-2 text-end text-nowrap">' + actions + '</td>' +
                 '</tr>');

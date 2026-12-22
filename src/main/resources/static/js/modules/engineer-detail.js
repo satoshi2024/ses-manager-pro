@@ -493,7 +493,7 @@ function renderCareers(careers) {
         const tr = `
             <tr>
                 <td>${fromStr} 〜 ${toStr}</td>
-                <td>
+                <td class="prose-cell">
                     <div class="fw-bold">${SES.escapeHtml(car.projectName || '-')}</div>
                     <div class="small text-muted">${SES.escapeHtml(car.clientIndustry || '')} ${car.techStack ? ' / ' + SES.escapeHtml(car.techStack) : ''}</div>
                 </td>

@@ -324,7 +324,8 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         String externalValue = externalValue(record);
         if (internal == null) {
             result.setUnmatchedCount(value(result.getUnmatchedCount()) + 1);
-            addDifference(result, record, externalValue, "（該当日次なし）");
+            // 本システムに該当日次が無いことは internalValue=null で返し、画面が表示言語で表す。
+            addDifference(result, record, externalValue, null);
             return;
         }
         String internalValue = internalValue(internal);

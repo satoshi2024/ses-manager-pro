@@ -283,7 +283,7 @@
                     + ` / ${t('attendance.sync.unmatched', '該当なし')}: ${esc(result.unmatchedCount || 0)}</div>`;
                 if (result.differences && result.differences.length) {
                     html += `<ul class="mt-1 mb-0 ps-3 text-danger">${result.differences.map(d =>
-                        `<li>${esc(d.workDate || '')} ${esc(d.externalValue || '')} ≠ ${esc(d.internalValue || '')}</li>`).join('')}</ul>`;
+                        `<li>${esc(d.workDate || '')} ${esc(d.externalValue || '')} ≠ ${esc(d.internalValue || t('attendance.sync.noInternalDay', '（該当日次なし）'))}</li>`).join('')}</ul>`;
                 }
             }
             if (result.errors && result.errors.length) {

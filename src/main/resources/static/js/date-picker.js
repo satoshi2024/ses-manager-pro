@@ -290,10 +290,25 @@
         }
         current = null;
         document.removeEventListener('mousedown', onOutside, true);
+        document.removeEventListener('focusin', onFocusIn, true);
     }
 
     function onOutside(e) {
         if (popup && !popup.contains(e.target) && current && e.target !== current.input) close();
+    }
+
+    /** フォーカスが入力欄とピッカーの外へ移ったら閉じる（#945）。 */
+    function onFocusIn(e) {
+        if (!popup || !current) return;
+        if (e.target === current.input || popup.contains(e.target)) return;
+        close();
+    }
+
+    function focusPopup() {
+        var target = popup && (popup.querySelector('.ses-dp-day[tabindex="0"]')
+            || popup.querySelector('.ses-dp-month[tabindex="0"]')
+            || popup.querySelector('select'));
+        if (target) target.focus();
     }
 
     function currentInputFocus() {
@@ -756,16 +771,26 @@
     function position() {
         if (!popup || !current) return;
         var rect = current.input.getBoundingClientRect();
+        // ソフトキーボードが出ている間は、見えている範囲（visualViewport）の中に置く（#958）。
+        var view = window.visualViewport;
+        var viewTop = view ? view.offsetTop : 0;
+        var viewLeft = view ? view.offsetLeft : 0;
+        var viewBottom = viewTop + (view ? view.height : window.innerHeight);
+        var viewRight = viewLeft + (view ? view.width : window.innerWidth);
         popup.style.minWidth = Math.max(rect.width, 240) + 'px';
+        // 画面より背が高いときはピッカー内でスクロールする（#944）。
+        popup.style.maxHeight = Math.max(120, viewBottom - viewTop - 16) + 'px';
         var width = popup.offsetWidth;
         var height = popup.offsetHeight;
-        var left = Math.min(rect.left, window.innerWidth - width - 8);
+        var left = Math.min(rect.left, viewRight - width - 8);
         var top = rect.bottom + 4;
-        if (top + height > window.innerHeight - 8 && rect.top - height - 4 > 0) {
+        if (top + height > viewBottom - 8 && rect.top - height - 4 >= viewTop + 8) {
             top = rect.top - height - 4;
         }
-        popup.style.left = Math.max(8, left) + 'px';
-        popup.style.top = Math.max(8, top) + 'px';
+        // 上下どちらにも入りきらないときは画面内へ寄せる（#944）。
+        top = Math.min(top, viewBottom - height - 8);
+        popup.style.left = Math.max(viewLeft + 8, left) + 'px';
+        popup.style.top = Math.max(viewTop + 8, top) + 'px';
     }
 
     function dialogLabel(input, type) {
@@ -805,6 +830,7 @@
         input.setAttribute('aria-controls', POPUP_ID);
         render();
         document.addEventListener('mousedown', onOutside, true);
+        document.addEventListener('focusin', onFocusIn, true);
     }
 
     function enhance(input) {
@@ -822,7 +848,7 @@
         input.setAttribute('aria-expanded', 'false');
         if (!input.getAttribute('placeholder')) {
             input.setAttribute('placeholder',
-                { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm / HHmm',
+                { date: 'yyyy-MM-dd', month: 'yyyy-MM', time: 'HH:mm',
                   'datetime-local': 'yyyy-MM-ddTHH:mm' }[type]);
         }
         input.addEventListener('focus', function () { if (!suppressOpen) open(input); });
@@ -830,6 +856,13 @@
             if (!popup || !current || current.input !== input) open(input);
         });
         input.addEventListener('keydown', function (e) {
+            // 下矢印でカレンダーの中へ移る（#945）。
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                open(input);
+                focusPopup();
+                return;
+            }
             // Escape の二重閉じ防止は document キャプチャ側で一括して行う。
             if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') {
                 if (popup && current && current.input === input) close();
@@ -839,9 +872,13 @@
             // 打ち直し始めたら古い不正表示を消す（確定時の検証で改めて判定する）。
             if (!applying) setValidity(input, '');
         });
-        input.addEventListener('blur', function () {
+        input.addEventListener('blur', function (e) {
             // ポップアップ操作中は blur しても閉じない（mousedown 側で判定する）
             applyNormalization(input);
+            // Tab 等でフォーカスの移り先が決まっていて、ピッカーの外なら閉じる（#945）。
+            // 移り先が無い blur（ピッカーの余白を押した等）では閉じない。
+            var next = e.relatedTarget;
+            if (next && popup && current && current.input === input && !popup.contains(next)) close();
         });
     }
 
@@ -1004,7 +1041,12 @@
         document.addEventListener('keydown', onKeydownCapture, true);
         document.addEventListener('click', onClickCapture, true);
         document.addEventListener('submit', onSubmitCapture, true);
-        window.addEventListener('resize', close);
+        // ソフトキーボードの表示でも resize が起きるため、閉じずに置き直す（#958）。
+        window.addEventListener('resize', function () { position(); });
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', function () { position(); });
+            window.visualViewport.addEventListener('scroll', function () { position(); });
+        }
         window.addEventListener('scroll', function () { position(); }, true);
     }
 

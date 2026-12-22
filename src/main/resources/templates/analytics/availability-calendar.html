@@ -34,20 +34,20 @@
         
         <div class="filter-section shadow-sm">
             <form id="filterForm" class="row gx-3 gy-2 align-items-center">
-                <div class="col-sm-3">
+                <div class="col-6 col-sm-auto">
                     <label class="visually-hidden" for="fromMonth" th:text="#{availability.calendar.fromMonth}">開始月</label>
                     <input type="month" class="form-control bg-dark text-white border-secondary" id="fromMonth" name="from" required>
                 </div>
-                <div class="col-sm-3">
+                <div class="col-6 col-sm-auto">
                     <label class="visually-hidden" for="toMonth" th:text="#{availability.calendar.toMonth}">終了月</label>
                     <input type="month" class="form-control bg-dark text-white border-secondary" id="toMonth" name="to" required>
                 </div>
-                <div class="col-sm-2">
+                <div class="col-12 col-sm-auto">
                     <select class="form-select bg-dark text-white border-secondary" id="skillId" name="skillId">
                         <option value="" th:text="#{availability.calendar.allSkills}">全てのスキル</option>
                     </select>
                 </div>
-                <div class="col-sm-2">
+                <div class="col-12 col-sm-auto">
                     <select class="form-select bg-dark text-white border-secondary" id="salesUserId" name="salesUserId">
                         <option value="" th:text="#{availability.calendar.allSales}">全ての営業担当</option>
                     </select>
