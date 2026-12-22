@@ -127,14 +127,20 @@ spring:
         # V224: NF01 退社済みの非表示（t_engineer.resigned_at）と紐付け解除の履歴表
         - classpath:sql/schema-nf01-resigned-h2.sql
         # V230（#823/#824）: 発行法人プロフィール・振込先口座と請求書明細/税区分等の列
+        # V239（#858-10/11）: 部分返還の原明細紐付け・純粋取消印も同じH2変種に含める
         - classpath:sql/schema-issuer-profile-h2.sql
         # V231（#827）: BP注文書 t_bp_order と文書種別 BP_ORDER / BP_ORDER_ACK（catalog行含む）
+        # V238（#858）: BP注文書番号の連番表とBP会社の基本契約列も同じファイルで足す
         - classpath:sql/schema-bp-order-h2.sql
         # V235（#830）: 職務要約・自己PRと担当工程・環境の列
         - classpath:sql/schema-skillsheet-h2.sql
         - classpath:sql/schema-quotation-order-terms-h2.sql
         # V232（#828）: t_contract.settlement_unit_minutes（精算単位・分）
         - classpath:sql/schema-settlement-unit-h2.sql
+        # V236（#858）: 契約の精算方式・直接指定単価と価格協議記録の拡充列
+        - classpath:sql/schema-settlement-methods-h2.sql
+        # V237（#858）: 帳票発行履歴・作業報告書の確定者・ISSUER_IMAGE文書種別
+        - classpath:sql/schema-form-issue-history-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

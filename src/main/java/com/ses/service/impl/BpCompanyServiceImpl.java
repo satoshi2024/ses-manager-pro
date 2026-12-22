@@ -161,6 +161,9 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             bpCompany.setTenantId(1L);
         }
         validatePrimarySalesUser(bpCompany.getPrimarySalesUserId());
+        // 基本契約名（#858 項目7）も空文字は NULL（未設定）へ倒す（顧客側 #826 と同じ）。
+        bpCompany.setBasicContractName(StringUtils.hasText(bpCompany.getBasicContractName())
+                ? bpCompany.getBasicContractName().trim() : null);
         if (isProvisional(bpCompany.getEntityType())) {
             // 仮BPは正規化名称で冪等生成するため、作成時から同期しておく。
             String normalized = BpCompanyNameNormalizer.normalize(bpCompany.getLegalName());
@@ -410,6 +413,12 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (presentFields.contains("primarySalesUserId") && source.getPrimarySalesUserId() == null) {
             wrapper.set(BpCompany::getPrimarySalesUserId, null); any = true;
         }
+        if (presentFields.contains("basicContractName") && !StringUtils.hasText(source.getBasicContractName())) {
+            wrapper.set(BpCompany::getBasicContractName, null); any = true;
+        }
+        if (presentFields.contains("basicContractDate") && source.getBasicContractDate() == null) {
+            wrapper.set(BpCompany::getBasicContractDate, null); any = true;
+        }
         if (any) {
             this.update(wrapper);
         }
@@ -658,6 +667,8 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
         if (source.getSuspensionApprovedBy() != null) target.setSuspensionApprovedBy(source.getSuspensionApprovedBy());
         if (source.getRating() != null) target.setRating(source.getRating());
         if (source.getPrimarySalesUserId() != null) target.setPrimarySalesUserId(source.getPrimarySalesUserId());
+        if (source.getBasicContractName() != null) target.setBasicContractName(source.getBasicContractName());
+        if (source.getBasicContractDate() != null) target.setBasicContractDate(source.getBasicContractDate());
         // applicabilityNote は管理者専用の法適用判定APIでのみ更新する（確認者・確認日時を残すため）。
     }
 
@@ -699,6 +710,8 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
                 .applicabilityCheckedBy(c.getApplicabilityCheckedBy())
                 .applicabilityCheckedAt(c.getApplicabilityCheckedAt())
                 .applicabilityNote(c.getApplicabilityNote())
+                .basicContractName(c.getBasicContractName())
+                .basicContractDate(c.getBasicContractDate())
                 .version(c.getVersion())
                 .createdAt(c.getCreatedAt())
                 .updatedAt(c.getUpdatedAt())

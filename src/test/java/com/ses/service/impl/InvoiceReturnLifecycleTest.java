@@ -91,6 +91,23 @@ class InvoiceReturnLifecycleTest {
                 Long.class, invoiceId);
     }
 
+
+    private long itemIdOf(long invoiceId, String lineType) {
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM t_invoice_item WHERE invoice_id = ? AND line_type = ?",
+                Long.class, invoiceId, lineType);
+    }
+
+    private com.ses.dto.invoice.InvoiceReturnRequest returnLines(
+            long itemId, long amount) {
+        var request = new com.ses.dto.invoice.InvoiceReturnRequest();
+        var line = new com.ses.dto.invoice.InvoiceReturnRequest.Line();
+        line.setOriginalItemId(itemId);
+        line.setAmount(BigDecimal.valueOf(amount));
+        request.setLines(java.util.List.of(line));
+        return request;
+    }
+
     @Test
     @DisplayName("明細合計はbillingAmountに一致し、基本行だけが請求権を持つ")
     void generate_amountMatchesBillingAmountAndClaimOnBaseOnly() {
@@ -153,7 +170,7 @@ class InvoiceReturnLifecycleTest {
     }
 
     @Test
-    @DisplayName("請求権と返還の一意制約がDBで二重請求・二重返還を止める")
+    @DisplayName("請求権の一意制約がDBで二重請求を止める（返還の累計上限はサービスが検証する）")
     void databaseConstraintsBlockDoubleBillingAndDoubleReturn() {
         Invoice original = invoiceService.generate(customerId, "2026-07");
         invoiceService.changeStatus(original.getId(), "送付済", null);
@@ -165,17 +182,171 @@ class InvoiceReturnLifecycleTest {
                 "INSERT INTO t_invoice_item (invoice_id, work_record_id, active_work_record_id,"
                         + " line_type, amount) VALUES (?, ?, ?, 'BASE', 1)",
                 original.getId(), workRecordId, workRecordId));
-        // 同じ原請求書への有効な返還請求書を直接INSERTでも作れない。
-        assertThrows(DataIntegrityViolationException.class, () -> jdbcTemplate.update(
+        // 部分返還（#858-10）のため同じ原請求書への返還請求書は複数枚作れる。
+        // 累計が原明細を超えないことは原請求書行ロック下のサービス検証が正本で、
+        // DBの一意制約（V230）では止めない（V239で撤去）。
+        jdbcTemplate.update(
                 "INSERT INTO t_invoice (invoice_no, customer_id, billing_month, subtotal, tax, total,"
                         + " status, invoice_type, original_invoice_id, deleted_flag)"
                         + " VALUES (?, ?, '2026-08', -1, 0, -1, '未送付', 'RETURN', ?, 0)",
-                "RET-DUP-" + System.nanoTime(), customerId, original.getId()));
+                "RET-DUP-" + System.nanoTime(), customerId, original.getId());
         // 返還請求書自体は請求権を持たない。
         assertEquals(0, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_invoice_item WHERE invoice_id = ?"
                         + " AND active_work_record_id IS NOT NULL",
                 Integer.class, returned.getId()));
         assertEquals(workRecordId, claimOf(rebilled.getId()));
+    }
+
+    @Test
+    @DisplayName("部分返還は一部返還となり、累計上限・入金上限・残額返還・取消復帰が働く")
+    void partialReturnLifecycle() {
+        Invoice original = invoiceService.generate(customerId, "2026-07");
+        invoiceService.changeStatus(original.getId(), "送付済", null);
+        long baseItemId = itemIdOf(original.getId(), "BASE");
+
+        // 基本行550,000のうち100,000だけ返還する。
+        Invoice partial = invoiceService.createReturnInvoice(
+                original.getId(), returnLines(baseItemId, 100000));
+        assertEquals(0, new BigDecimal("-110000").compareTo(partial.getTotal()));
+        assertEquals("一部返還", statusOf(original.getId()));
+        // 実績・請求権は原請求書に残り、未請求へは戻らない。
+        assertEquals(workRecordId, claimOf(original.getId()));
+        assertTrue(invoiceMapper.selectUnbilledWorkRecords(customerId, "2026-07").isEmpty());
+
+        // 累計が原明細を超える返還は拒否する（100,000+500,000 > 550,000）。
+        BusinessException exceeds = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(
+                        original.getId(), returnLines(baseItemId, 500000)));
+        assertEquals(409, exceeds.getCode());
+
+        // 入金は実効請求額（原請求額-110,000）まで。超える入金は拒否する。
+        var overPay = new com.ses.dto.invoice.InvoicePaymentCreateRequest();
+        overPay.setPaidDate(java.time.LocalDate.now());
+        overPay.setAmount(original.getTotal());
+        assertThrows(BusinessException.class,
+                () -> invoiceService.addPayment(original.getId(), overPay));
+        var pay = new com.ses.dto.invoice.InvoicePaymentCreateRequest();
+        pay.setPaidDate(java.time.LocalDate.now());
+        pay.setAmount(original.getTotal().subtract(new BigDecimal("110000")));
+        invoiceService.addPayment(original.getId(), pay);
+        assertEquals("入金済", statusOf(original.getId()));
+
+        // 残額全額（lines省略）で全額返還になり、請求権が解放される。
+        Invoice rest = invoiceService.createReturnInvoice(original.getId(), null);
+        assertEquals("返還済", statusOf(original.getId()));
+        assertNull(claimOf(original.getId()));
+        // 返還合計は原請求額と一致する（税の残差吸収を含む）。
+        assertEquals(0, original.getTotal().negate()
+                .compareTo(partial.getTotal().add(rest.getTotal())));
+    }
+
+    @Test
+    @DisplayName("未送付の部分返還を取り消すと原請求書は送付済へ戻る")
+    void voidPartialReturnRestoresOriginal() {
+        Invoice original = invoiceService.generate(customerId, "2026-07");
+        invoiceService.changeStatus(original.getId(), "送付済", null);
+        Invoice partial = invoiceService.createReturnInvoice(
+                original.getId(), returnLines(itemIdOf(original.getId(), "BASE"), 100000));
+        assertEquals("一部返還", statusOf(original.getId()));
+
+        invoiceService.voidInvoice(partial.getId());
+        assertEquals("送付済", statusOf(original.getId()));
+        assertEquals(workRecordId, claimOf(original.getId()));
+        // 取消後は同じ金額を返還し直せる。
+        invoiceService.createReturnInvoice(
+                original.getId(), returnLines(itemIdOf(original.getId(), "BASE"), 100000));
+        assertEquals("一部返還", statusOf(original.getId()));
+    }
+
+    @Test
+    @DisplayName("部分返還を分けても税率区分の累計税額は原請求書と一致する（残差吸収）")
+    void partialReturnTaxResidual() {
+        // 8%区分 1,007+1,007=2,014、税161（端数処理1回）の原請求書を直接作る。
+        jdbcTemplate.update(
+                "INSERT INTO t_invoice (invoice_no, customer_id, billing_month, subtotal, tax, total,"
+                        + " status, invoice_type, tax_rate, tax_rounding_mode,"
+                        + " taxable_8, tax_8, deleted_flag)"
+                        + " VALUES (?, ?, '2026-07', 2014, 161, 2175, '送付済', 'NORMAL',"
+                        + " 0.10, 'DOWN', 2014, 161, 0)",
+                "RET-TAX-" + System.nanoTime(), customerId);
+        long originalId = jdbcTemplate.queryForObject(
+                "SELECT MAX(id) FROM t_invoice WHERE customer_id = ?", Long.class, customerId);
+        for (int lineNo = 1; lineNo <= 2; lineNo++) {
+            jdbcTemplate.update(
+                    "INSERT INTO t_invoice_item (invoice_id, line_type, line_no, item_name,"
+                            + " quantity, unit, unit_price, tax_category, amount)"
+                            + " VALUES (?, 'ADJUST', ?, '軽減対象', 1, '式', 1007, '8R', 1007)",
+                    originalId, lineNo);
+        }
+        java.util.List<Long> itemIds = jdbcTemplate.queryForList(
+                "SELECT id FROM t_invoice_item WHERE invoice_id = ? ORDER BY line_no",
+                Long.class, originalId);
+
+        Invoice first = invoiceService.createReturnInvoice(
+                originalId, returnLines(itemIds.get(0), 1007));
+        // 1枚目: 1,007×8%=80.56→80（税率ごとに1回）。
+        assertEquals(0, new BigDecimal("-80").compareTo(first.getTax8()));
+        assertEquals("一部返還", statusOf(originalId));
+
+        Invoice second = invoiceService.createReturnInvoice(
+                originalId, returnLines(itemIds.get(1), 1007));
+        // 2枚目: 残差 161-80=81 を吸収し、累計税額が原請求書と一致する。
+        assertEquals(0, new BigDecimal("-81").compareTo(second.getTax8()));
+        assertEquals("返還済", statusOf(originalId));
+        assertEquals(0, new BigDecimal("-2175")
+                .compareTo(first.getTotal().add(second.getTotal())));
+    }
+
+    @Test
+    @DisplayName("純粋取消は締め未請求チェックと請求生成から実績を外す")
+    void pureCancellationExcludedFromClosingAndGenerate() {
+        Invoice original = invoiceService.generate(customerId, "2026-07");
+        invoiceService.changeStatus(original.getId(), "送付済", null);
+
+        // 部分返還への純粋取消指定は拒否する。
+        var partialExcluded = returnLines(itemIdOf(original.getId(), "BASE"), 100000);
+        partialExcluded.setRebillExcluded(true);
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(original.getId(), partialExcluded));
+        assertEquals(400, rejected.getCode());
+
+        var request = new com.ses.dto.invoice.InvoiceReturnRequest();
+        request.setRebillExcluded(true);
+        invoiceService.createReturnInvoice(original.getId(), request);
+        assertEquals("返還済", statusOf(original.getId()));
+
+        // 未請求抽出（締めチェック・請求生成の共通定義）に出ない。
+        assertTrue(invoiceMapper.selectUnbilledWorkRecords(customerId, "2026-07").isEmpty());
+        assertTrue(invoiceMapper.selectUnbilledWorkRecordsAll("2026-07", "default").stream()
+                .noneMatch(dto -> workRecordId == dto.getWorkRecordId()));
+        assertThrows(BusinessException.class,
+                () -> invoiceService.generate(customerId, "2026-07"));
+    }
+
+    @Test
+    @DisplayName("締め済み月の返還起因再請求は翌開月へ振り替えて請求する")
+    void rebillAfterClosingCarriesToNextOpenMonth() {
+        Invoice original = invoiceService.generate(customerId, "2026-07");
+        invoiceService.changeStatus(original.getId(), "送付済", null);
+        invoiceService.createReturnInvoice(original.getId(), null);
+        assertEquals("返還済", statusOf(original.getId()));
+
+        // 対象月を締める（返還で未請求へ戻った実績が残ったまま締め済みになった状態）。
+        // 締め行は請求生成時のロックで確保済みのため、確定日時だけ刻む。
+        jdbcTemplate.update(
+                "UPDATE t_monthly_closing SET confirmed_at = CURRENT_TIMESTAMP"
+                        + " WHERE tenant_id = 'default' AND work_month = '2026-07'");
+
+        Invoice rebilled = invoiceService.generate(customerId, "2026-07");
+        // 請求月は翌開月へ振り替わり、件名は元の対象月を示す。
+        assertEquals("2026-08", rebilled.getBillingMonth());
+        assertTrue(rebilled.getSubject().contains("2026年7月分"));
+        assertEquals(workRecordId, claimOf(rebilled.getId()));
+
+        // 返還起因の未請求が残っていなければ、締め済み月への請求は従来どおり拒否する。
+        BusinessException locked = assertThrows(BusinessException.class,
+                () -> invoiceService.generate(customerId, "2026-07"));
+        assertEquals(400, locked.getCode());
     }
 }

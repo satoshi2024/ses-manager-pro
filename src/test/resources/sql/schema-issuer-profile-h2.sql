@@ -61,12 +61,9 @@ ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS tax_10 DECIMAL(14,0);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS taxable_8 DECIMAL(14,0);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS tax_8 DECIMAL(14,0);
 ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS exempt_amount DECIMAL(14,0);
--- V230: 有効な返還請求書は原請求書ごとに1枚だけ（生成列+一意制約）
-ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS active_return_original_id BIGINT
-  GENERATED ALWAYS AS (CASE WHEN invoice_type = 'RETURN' AND COALESCE(deleted_flag, 0) = 0
-                            THEN original_invoice_id ELSE NULL END);
-CREATE UNIQUE INDEX IF NOT EXISTS uk_invoice_active_return_original
-  ON t_invoice(active_return_original_id);
+-- V239（#858-10/11）: 部分返還のため返還1枚制約（V230生成列）は作らない。
+-- 純粋取消印だけ足す（再実行時は既存列を残す）。
+ALTER TABLE t_invoice ADD COLUMN IF NOT EXISTS rebill_excluded_flag TINYINT NOT NULL DEFAULT 0;
 
 -- t_invoice_item は work_record_id の単列UNIQUE（V5）を (invoice_id, work_record_id, line_type) へ替える必要があるが、
 -- H2ではインラインUNIQUEの制約名が固定できないため表を作り直す。
@@ -76,6 +73,7 @@ CREATE TABLE t_invoice_item (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
   invoice_id            BIGINT NOT NULL,
   work_record_id        BIGINT,
+  original_invoice_item_id BIGINT,
   active_work_record_id BIGINT,
   description           VARCHAR(300),
   amount                DECIMAL(12,0) NOT NULL,

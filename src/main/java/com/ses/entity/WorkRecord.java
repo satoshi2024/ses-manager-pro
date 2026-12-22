@@ -47,6 +47,13 @@ public class WorkRecord {
     /** 控除単価（円/h。正の値。上下割: 月額単価÷下限。#824） */
     private BigDecimal underUnitPrice;
 
+    /** 確定操作ユーザーID（sys_user.id。#858項目8。移行前に確定した行はNULL） */
+    private Long confirmedBy;
+    /** 確定者表示名snapshot（確定時点のreal_name。作業報告書の当社承認者名） */
+    private String confirmedByName;
+    /** 確定日時（作業報告書の当社承認日） */
+    private LocalDateTime confirmedAt;
+
     /** 楽観ロック用バージョン */
     @Version
     private Integer version;

@@ -1212,6 +1212,25 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
                                    @Param("costCenterId") Long costCenterId,
                                    @Param("tenantId") String tenantId);
 
+    /** 確定操作ユーザー・表示名・確定日時の記録（#858項目8。確定CAS成功後に同一txで呼ぶ）。 */
+    @org.apache.ibatis.annotations.Update("""
+        UPDATE t_work_record w
+        SET confirmed_by = #{confirmedBy}, confirmed_by_name = #{confirmedByName},
+            confirmed_at = #{confirmedAt}
+        WHERE w.id = #{id} AND w.status = '確定'
+          AND EXISTS (
+              SELECT 1 FROM t_contract c
+              WHERE c.id = w.contract_id
+                AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
+                AND c.deleted_flag = 0
+           )
+        """)
+    int updateConfirmerForTenant(@Param("id") Long id,
+                                 @Param("confirmedBy") Long confirmedBy,
+                                 @Param("confirmedByName") String confirmedByName,
+                                 @Param("confirmedAt") java.time.LocalDateTime confirmedAt,
+                                 @Param("tenantId") String tenantId);
+
     @org.apache.ibatis.annotations.Update("""
         UPDATE t_work_record w
         SET status = '差戻し', reject_comment = #{comment},

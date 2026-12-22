@@ -53,7 +53,7 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
     private static final List<String> VISIBLE_QUOTATION_STATUSES =
             List.of("提出済", "受注", "失注");
     private static final List<String> VISIBLE_INVOICE_STATUSES =
-            List.of("送付済", "一部入金", "入金済");
+            List.of("送付済", "一部入金", "入金済", "一部返還");
     /** 注文請は「注文請提出」以降のみ公開（下書き・受領確認は社内検討中のため非公開） */
     private static final List<String> VISIBLE_SALES_ORDER_STATUSES =
             List.of("注文請提出", "契約化", "完了");

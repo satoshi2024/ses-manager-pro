@@ -111,7 +111,7 @@ public class SalesOrder extends BaseEntity {
     /** 精算単位（分。15等。NULLは未設定） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer settlementUnitMinutes;
-    /** 精算方式（上下割のみ。他値は保存時に400） */
+    /** 精算方式（上下割／中間割／直接指定。他値は保存時に400。#858） */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String settlementMethod;
 }

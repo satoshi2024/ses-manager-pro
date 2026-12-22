@@ -49,4 +49,11 @@ public interface MonthlyClosingService {
      * 渡す経路（承認adapter等）から使う。tenantが空ならfail-closedで例外を送出する。
      */
     void assertOpenForUpdate(String tenantId, String month);
+
+    /**
+     * 対象月の締め行を FOR UPDATE でロックしたうえで、締め済みかどうかを返す（#858-11）。
+     * 締め済みでも例外にせず、呼び出し側が返還起因の再請求振替など例外処理を決める。
+     * ロックは呼び出し側トランザクションの終わりまで保持され、confirm と直列化する。
+     */
+    boolean lockAndIsClosed(String month);
 }

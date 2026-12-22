@@ -203,6 +203,8 @@ public class QuotationApiController {
                     line.setUnitPrice(req.getUnitPrice());
                     line.setSettlementMin(req.getSettlementMin());
                     line.setSettlementMax(req.getSettlementMax());
+                    line.setOverUnitPrice(req.getOverUnitPrice());
+                    line.setUnderUnitPrice(req.getUnderUnitPrice());
                 }
                 lines.add(line);
             }

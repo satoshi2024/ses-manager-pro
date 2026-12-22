@@ -136,6 +136,17 @@
                                 <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formAddress">
                             </div>
                         </div>
+                        <!-- 基本契約（#858 項目7。BP注文書の基本契約行に印字する） -->
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.field.basicContractName}">基本契約の名称</label>
+                                <input type="text" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formBasicContractName" maxlength="200">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" th:text="#{bpCompany.field.basicContractDate}">基本契約締結日</label>
+                                <input type="date" class="form-control form-control-sm form-bg-dark text-light border-secondary" id="formBasicContractDate">
+                            </div>
+                        </div>
                     </form>
                 </div>
                 <div class="modal-footer border-secondary">

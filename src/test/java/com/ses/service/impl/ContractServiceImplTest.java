@@ -192,6 +192,60 @@ class ContractServiceImplTest {
     }
 
     @Test
+    void saveWithBusinessRules_精算方式の検証_未知値は400で直接指定は両単価必須() {
+        Contract unknown = contractFixture();
+        unknown.setSettlementMethod("固定");
+        BusinessException unknownEx = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(unknown));
+        assertEquals(400, unknownEx.getCode());
+        assertEquals("error.contract.settlementMethodInvalid", unknownEx.getMessage());
+
+        Contract missing = contractFixture();
+        missing.setSettlementMethod("直接指定");
+        missing.setOverUnitPrice(new BigDecimal("6000"));
+        BusinessException missingEx = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(missing));
+        assertEquals("error.contract.directUnitPriceRequired", missingEx.getMessage());
+
+        // 原価側は両方指定か両方未設定（片側だけは400）
+        Contract costPair = contractFixture();
+        costPair.setSettlementMethod("直接指定");
+        costPair.setOverUnitPrice(new BigDecimal("6000"));
+        costPair.setUnderUnitPrice(new BigDecimal("4000"));
+        costPair.setCostOverUnitPrice(new BigDecimal("5000"));
+        BusinessException pairEx = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(costPair));
+        assertEquals("error.contract.costDirectUnitPricePair", pairEx.getMessage());
+        verify(contractMapper, never()).insert(any(Contract.class));
+    }
+
+    @Test
+    void saveWithBusinessRules_直接指定は単価を保持し上下割では単価を落とす() {
+        Contract direct = contractFixture();
+        direct.setContractNo("MANUAL-DIRECT");
+        direct.setSettlementMethod("直接指定");
+        direct.setOverUnitPrice(new BigDecimal("6000"));
+        direct.setUnderUnitPrice(new BigDecimal("4000"));
+        when(contractMapper.insert(direct)).thenReturn(1);
+        contractService.saveWithBusinessRules(direct);
+        assertEquals("直接指定", direct.getSettlementMethod());
+        assertEquals(new BigDecimal("6000"), direct.getOverUnitPrice());
+        assertEquals(new BigDecimal("4000"), direct.getUnderUnitPrice());
+
+        // 中間割・上下割では直接指定単価を保持しない（方式を戻した時に古い単価が残らない）
+        Contract midpoint = contractFixture();
+        midpoint.setContractNo("MANUAL-MID");
+        midpoint.setSettlementMethod("中間割");
+        midpoint.setOverUnitPrice(new BigDecimal("6000"));
+        midpoint.setUnderUnitPrice(new BigDecimal("4000"));
+        when(contractMapper.insert(midpoint)).thenReturn(1);
+        contractService.saveWithBusinessRules(midpoint);
+        assertEquals("中間割", midpoint.getSettlementMethod());
+        assertNull(midpoint.getOverUnitPrice());
+        assertNull(midpoint.getUnderUnitPrice());
+    }
+
+    @Test
     void saveWithBusinessRules_successWithAutoNumbering() {
         Contract contract = contractFixture();
         contract.setStartDate(LocalDate.of(2026, 7, 1));
