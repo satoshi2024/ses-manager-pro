@@ -268,7 +268,7 @@ $(function () {
                         <small class="text-muted">${escapeHtml(a.note || '')}</small>
                     </td>
                     <td><span class="badge bg-dark border border-secondary">${escapeHtml(CATEGORY_LABELS[a.category] || a.category)}</span></td>
-                    <td class="small">${escapeHtml(a.serialNo || '-')}</td>
+                    <td class="small text-nowrap">${escapeHtml(a.serialNo || '-')}</td>
                     <td>${statusBadge}</td>
                     <td>${escapeHtml(locationOrAssigneeLabel(a))}</td>
                     <td class="small">

@@ -72,7 +72,7 @@ class Issue788To810ResponsiveContractTest {
         assertThat(html).doesNotContain("word-break: break-word")
                 .contains(".cert-gap-catalog-table { min-width: 680px; }")
                 .contains(".cert-gap-catalog-table .btn { white-space: nowrap; }")
-                .contains("col-12 col-sm-6 col-md-3");
+                .contains("col-12 col-sm-6 col-md-4 col-xl-3");
         // 下部2表とも catalog クラスを持つ（列数は従来どおり5列・6列）
         assertThat(html.split("cert-gap-catalog-table", -1)).hasSizeGreaterThanOrEqualTo(3);
         String js = read("static/js/modules/certification-learning-skill-gap.js");

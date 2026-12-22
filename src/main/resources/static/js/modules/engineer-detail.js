@@ -885,15 +885,15 @@ function renderFollowups(followups) {
         const satisfactionStr = fu.satisfaction ? '★'.repeat(fu.satisfaction) + '☆'.repeat(5 - fu.satisfaction) : '-';
         const item = `
             <li class="list-group-item bg-transparent border-dark px-3 py-2">
-                <div class="d-flex justify-content-between align-items-start">
-                    <div>
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                    <div class="text-break">
                         <span class="badge bg-secondary border border-dark text-light me-1">${SES.escapeHtml(followupTypeLabel(fu.followupType))}</span>
-                        <span class="text-white small">${SES.escapeHtml(fu.followupDate || '-')}</span>
+                        <span class="text-white small text-nowrap">${SES.escapeHtml(fu.followupDate || '-')}</span>
                         ${fu.topic ? `<div class="text-light small mt-1">${SES.escapeHtml(fu.topic)}</div>` : ''}
                         <div class="text-muted small">${SES.i18n.t('engineerFollowup.satisfaction')}: ${satisfactionStr}</div>
-                        ${fu.nextDate ? `<div class="text-muted small">${SES.i18n.t('engineerFollowup.nextDate')}: ${SES.escapeHtml(fu.nextDate)}</div>` : ''}
+                        ${fu.nextDate ? `<div class="text-muted small">${SES.i18n.t('engineerFollowup.nextDate')}: <span class="text-nowrap">${SES.escapeHtml(fu.nextDate)}</span></div>` : ''}
                     </div>
-                    <div class="btn-group btn-group-sm">
+                    <div class="btn-group btn-group-sm flex-shrink-0">
                         <button class="btn btn-outline-info border-info btn-sm" onclick="editFollowup(${fu.id})"><i class="bi bi-pencil"></i></button>
                         <button class="btn btn-outline-danger border-danger btn-sm" onclick="deleteFollowup(${fu.id})"><i class="bi bi-trash"></i></button>
                     </div>

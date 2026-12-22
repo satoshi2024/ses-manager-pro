@@ -4,7 +4,7 @@ const assert = require('assert');
 
 const source = fs.readFileSync('src/main/resources/static/js/common.js', 'utf8');
 const start = source.indexOf('    tableText: {');
-const end = source.indexOf('    /** 要員画面の未送信パネル', start);
+const end = source.indexOf('    toastLift: {', start);
 assert(start >= 0 && end > start, 'tableText を common.js から切り出せること');
 const { tableText } = new Function('return {' + source.slice(start, end) + '};')();
 

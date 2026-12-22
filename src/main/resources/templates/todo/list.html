@@ -79,7 +79,7 @@
             <div class="card bg-card border-dark shadow-sm mb-4">
                 <div class="card-body">
                     <form id="taskFilterForm" onsubmit="event.preventDefault(); loadTasks(1);" class="row g-3 align-items-end">
-                        <div class="col-md-3">
+                        <div class="col-md-4 col-xl-3">
                             <label for="taskKeywordFilter" class="form-label text-muted small" th:text="#{todo.task.filter.keyword}">件名検索</label>
                             <input type="search" class="form-control bg-dark border-secondary text-light" id="taskKeywordFilter" name="keyword"
                                    th:placeholder="#{todo.task.filter.keywordPlaceholder}" placeholder="件名・詳細で検索">

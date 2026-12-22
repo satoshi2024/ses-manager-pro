@@ -251,7 +251,7 @@ class Issue674To691GroupDI18nLayoutTest {
         double widened = (638 + 18) * 8.0 / 7.0 - 18;
         assertTrue(widened >= 728, "col-xl-8 の表領域 " + widened + "px が必要幅728pxに足りない");
         // さらに操作ボタンはボタン単位で折り返せるので、文言が伸びても横スクロールしない
-        assertTrue(html.contains(".my-cert-row-actions { display: flex; flex-wrap: wrap;"), html);
+        assertTrue(html.contains(".my-cert-row-actions { display: flex; flex-wrap: nowrap;"), html);
         assertFalse(html.contains("td:last-child { white-space: nowrap; }"), html);
         assertTrue(js.contains("my-cert-row-actions"), js);
         // #587 の「見出し・日付・状態を単語途中で折らない」は維持する

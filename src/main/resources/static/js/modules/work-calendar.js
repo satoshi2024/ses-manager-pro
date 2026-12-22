@@ -153,8 +153,9 @@
                     + button('copy', row.id, 'bi-files', 'workCalendar.copy', 'secondary')
                     + button('toggle', row.id, 'bi-power', active ? 'workCalendar.deactivate' : 'workCalendar.activate', 'warning');
             }
-            return '<tr><td class="ps-3">' + esc(row.name) + '</td><td class="text-nowrap">' + esc(scopeLabel(row)) + '</td><td class="text-nowrap">'
-                + esc(row.validFrom) + ' 〜 ' + esc(row.validTo || '') + '</td><td class="text-end tabular-nums text-nowrap">'
+            return '<tr><td class="ps-3">' + esc(row.name) + '</td><td class="text-nowrap">' + esc(scopeLabel(row)) + '</td><td>'
+                // 狭い幅では「〜」の後ろだけで折り返す（日付の途中では折らない。#965）
+                + '<span class="text-nowrap">' + esc(row.validFrom) + ' 〜</span> <span class="text-nowrap">' + esc(row.validTo || '') + '</span></td><td class="text-end tabular-nums text-nowrap">'
                 + esc(row.dayCount) + ' (' + esc(row.holidayCount) + ')</td><td class="text-nowrap">' + status
                 + '</td><td class="text-end pe-3"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">' + actions + '</div></td></tr>';
         }).join(''));

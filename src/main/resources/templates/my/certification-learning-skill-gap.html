@@ -12,8 +12,8 @@
         .my-cert-table td { white-space: normal; overflow-wrap: break-word; }
         .my-cert-table td:nth-child(2), .my-cert-table td:nth-child(3),
         .my-cert-table td:nth-child(4), .my-cert-table td:nth-child(5) { white-space: nowrap; }
-        /* 操作列はボタン単位で折り返す（#689。ボタン内の単語は折らない） */
-        .my-cert-table .my-cert-row-actions { display: flex; flex-wrap: wrap; gap: .25rem; }
+        /* 操作列は1段に並べる（#947）。収まらない幅では表を横スクロールさせる */
+        .my-cert-table .my-cert-row-actions { display: flex; flex-wrap: nowrap; gap: .25rem; }
         .my-cert-table .my-cert-row-actions .btn { white-space: nowrap; }
         .my-plan-actions { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
         @media (max-width: 390px) {
@@ -40,7 +40,7 @@
         <div class="col-12 col-xl-8">
             <div class="card bg-card border-dark shadow-sm h-100">
                 <div class="card-header border-dark text-light" th:text="#{myCertGap.certHistory}">資格履歴</div>
-                <div class="table-responsive"><table class="table table-dark table-hover mb-0 my-cert-table"><thead><tr><th th:text="#{myCertGap.col.certification}">資格</th><th th:text="#{myCertGap.col.acquiredOn}">取得日</th><th th:text="#{myCertGap.col.expiresOn}">期限</th><th th:text="#{myCertGap.col.state}">状態</th><th class="optional-column" th:text="#{myCertGap.col.evidence}">証憑</th><th th:text="#{common.actions}">操作</th></tr></thead><tbody id="my-cert-rows"></tbody></table></div>
+                <div class="table-responsive"><table class="table table-dark table-hover mb-0 my-cert-table table-sticky-actions"><thead><tr><th th:text="#{myCertGap.col.certification}">資格</th><th th:text="#{myCertGap.col.acquiredOn}">取得日</th><th th:text="#{myCertGap.col.expiresOn}">期限</th><th th:text="#{myCertGap.col.state}">状態</th><th class="optional-column" th:text="#{myCertGap.col.evidence}">証憑</th><th th:text="#{common.actions}">操作</th></tr></thead><tbody id="my-cert-rows"></tbody></table></div>
                 <div id="my-cert-empty" class="alert alert-secondary m-3 d-none" th:text="#{myCertGap.certEmpty}">資格履歴はありません。</div>
             </div>
         </div>

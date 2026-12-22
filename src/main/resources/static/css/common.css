@@ -1261,6 +1261,44 @@ a:hover {
     background-color: var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-bg)));
     color: var(--bs-table-color-state, var(--bs-table-color-type, var(--bs-table-color)));
 }
+/* 操作列（最終列）の固定（#965・#947）。
+   PC 幅で操作ボタンが表の右外へ隠れないよう、.table-sticky-actions を付けた表は
+   最終列を右端に残す。背景・重なり順・影は先頭列固定（#931）と同じ考え方。
+   狭い幅では操作列だけで画面が埋まるため固定せず、横スクロールの手掛かり（#922）に任せる。 */
+@media (min-width: 1200px) {
+    .table-sticky-actions > :not(caption) > tr > :last-child:not([colspan]) {
+        position: sticky;
+        right: 0;
+        z-index: 1;
+        background-color: var(--bg-card);
+    }
+    .table-sticky-actions > thead > tr > :last-child:not([colspan]) {
+        z-index: 2;
+        background-color: var(--bg-tertiary);
+    }
+    .table-sticky-actions.table-striped > tbody > tr:nth-of-type(odd) > :last-child:not([colspan]),
+    .table-sticky-actions.table-hover > tbody > tr:hover > :last-child:not([colspan]) {
+        background-color: var(--bg-tertiary);
+    }
+    /* 右側にまだ列が隠れている間だけ、境目の影を出す（ライトテーマの影 !important に負けないようにする） */
+    .can-scroll-right .table-sticky-actions > :not(caption) > tr > :last-child:not([colspan]) {
+        box-shadow: -6px 0 6px -4px rgba(0, 0, 0, 0.35) !important;
+        box-shadow: -6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent) !important;
+    }
+    /* 右端の影と矢印は、固定した操作ボタンに重なるので出さない */
+    .table-scroll-wrap:has(> .table-responsive > .table-sticky-actions)::after {
+        display: none;
+    }
+}
+/* ノート PC 幅では余白を詰め、固定した操作列の下に隠れる列を減らす（#965） */
+@media (min-width: 1200px) and (max-width: 1399.98px) {
+    .table-responsive > .table-sticky-actions > :not(caption) > tr > :not([colspan]) {
+        padding-inline: 0.5rem !important;
+    }
+    .table-responsive > .table-sticky-actions td.prose-cell {
+        min-width: 9em;
+    }
+}
 /* AI評価（#937）: 数値列がスマホ幅で潰れて隠れないよう表に最小幅を持たせ、
    横スクロールは #922 の手掛かり（影と矢印）で示す。カードは高さをそろえず、
    サンプル等の長い一覧はカード内だけを縦スクロールさせる（大きな空白を作らない）。 */
@@ -1746,6 +1784,8 @@ input[data-ses-picker-type="datetime-local"] {
     max-width: 20rem;
 }
 .table-responsive td.account-identifier-cell {
+    /* スマホ幅でもアカウント名が何行にも割れない幅を保つ（#959） */
+    min-width: 12rem;
     max-width: 12rem;
 }
 .table-responsive td.engineer-name-cell,
@@ -2050,7 +2090,7 @@ input[data-ses-picker-type="datetime-local"] {
  * pointer-events はコンテナ側 none・トースト本体 auto（common.js）のまま。
  */
 #toast-container {
-    /* 右下の未送信パネル（.pwa-queue-panel）が出ている間は、その上に積む。
+    /* 未送信パネル（.pwa-queue-panel）とモーダルの操作ボタン（#964）には重ねず、その上に出す。
        高さは common.js の SES.toastLift が入れる。低い画面でも上へはみ出さない。 */
     bottom: max(env(safe-area-inset-bottom, 0px), min(var(--ses-toast-lift, 0px), 100vh - 10rem));
 }
@@ -3112,6 +3152,37 @@ input[data-ses-picker-type="datetime-local"] {
 .table-responsive > table:not(.task-table):not(.reconciliation-table) td.text-end:has(> .btn ~ .btn) {
     white-space: nowrap;
 }
+/* 経費申請（本人）はスマホ幅でカード表示になるので、表のままの幅だけ1段に固定する */
+@media (min-width: 769px) {
+    .my-expenses-table .my-expense-actions {
+        white-space: nowrap;
+    }
+    /* 差戻しの理由が1文字ずつ縦に並ばない幅 */
+    .my-expenses-table .my-expense-status .small {
+        min-width: 11em;
+    }
+    /* 操作列を1段にした分だけ表が広がるので、タブレット幅から操作列を右端に残す */
+    .my-expenses-table > :not(caption) > tr > :last-child:not([colspan]) {
+        position: sticky;
+        right: 0;
+        z-index: 1;
+        background-color: var(--bg-card);
+    }
+    .my-expenses-table > thead > tr > :last-child:not([colspan]) {
+        z-index: 2;
+        background-color: var(--bg-tertiary);
+    }
+    .my-expenses-table > tbody > tr:is(:nth-of-type(odd), :hover) > :last-child:not([colspan]) {
+        background-color: var(--bg-tertiary);
+    }
+    .can-scroll-right .my-expenses-table > :not(caption) > tr > :last-child:not([colspan]) {
+        box-shadow: -6px 0 6px -4px rgba(0, 0, 0, 0.35) !important;
+        box-shadow: -6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent) !important;
+    }
+    .table-scroll-wrap:has(> .table-responsive > .my-expenses-table)::after {
+        display: none;
+    }
+}
 /* 日付・番号・金額の一塊（common.js SES.tableText が付ける） */
 .ses-nowrap {
     white-space: nowrap;
@@ -3163,6 +3234,13 @@ input[data-ses-picker-type="datetime-local"] {
        ダークテーマの固定列背景（--bg-card）が残ると黒文字が濃い地に沈むため、
        背景と文字色も印刷用に白地・黒字へ戻す（状態行の追随色も含む）。 */
     .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+        position: static !important;
+        background-color: #fff !important;
+        color: #000000 !important;
+        box-shadow: none !important;
+    }
+    /* 操作列の固定（#965）も印刷では通常配置に戻す */
+    .table-sticky-actions > :not(caption) > tr > :last-child:not([colspan]) {
         position: static !important;
         background-color: #fff !important;
         color: #000000 !important;
