@@ -335,6 +335,11 @@
                     </systemPropertyVariables>
                     <groups>${test.groups}</groups>
                     <excludedGroups>${test.excluded-groups}</excludedGroups>
+                    <!-- 入れ子の class を単独の test として拾わない（surefire の既定と同じ）。明示が要るのは、CI の fast の
+                         shard 2 が -Dsurefire.excludesFile を渡すと、書かない場合は既定の除外が置き換わって外れるため。 -->
+                    <excludes>
+                        <exclude>**/*$*</exclude>
+                    </excludes>
                 </configuration>
             </plugin>
             <plugin>

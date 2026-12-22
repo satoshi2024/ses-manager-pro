@@ -42,7 +42,7 @@ public class ExampleTest extends BaseIntegrationTest { ... }
 # H2/unit/MVC（mysql/performance tagは除外）
 mvn clean test
 
-# 実MySQL/Flyway（Docker必須・ローカル逐次、CIは独立6 shard並列）
+# 実MySQL/Flyway（Docker必須・ローカル逐次、CIは独立 shard 並列（fast も2 shard））
 mvn clean test -Pmysql-tests
 
 # 性能回帰（JaCoCo instrumentationなし）

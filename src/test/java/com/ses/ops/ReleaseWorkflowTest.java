@@ -394,14 +394,14 @@ class ReleaseWorkflowTest {
                 .contains("Name pattern\n   を `v*`").contains("gh secret set RELEASE_SIGNING_KEY --env release")
                 .contains("Required reviewers").contains("workflow は、reviewer が居ても居なくても同じように動きます")
                 .contains("New tag ruleset").contains("Restrict creations").contains("Bypass list")
-                .contains("13 個の check").contains("re-run").contains("検査の無い commit を手動の試しで動かさない")
+                .contains("16 個の check").contains("re-run").contains("検査の無い commit を手動の試しで動かさない")
                 .doesNotContain("New repository secret");
         assertThat(readme).as("申し出の会社名と宛先は、repository の variables に入れる（利用者の決定 D8）")
                 .contains("### 2.4 source code の提供の申し出の会社名と宛先を設定する（repository の variables）")
                 .contains("Settings → Secrets and variables → Actions → Variables").contains("`SOURCE_OFFER_PROVIDER`")
                 .contains("`SOURCE_OFFER_ADDRESS`").contains("Environment の variables にはしません").contains("### 2.5 tag を打つ");
         long checks = Files.readAllLines(REQUIRED_CHECKS, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank() && !line.startsWith("#")).count();
-        assertThat(checks).as("手順書の「13 個の check」と required-checks.txt の数").isEqualTo(13);
+        assertThat(checks).as("手順書の「16 個の check」と required-checks.txt の数").isEqualTo(16);
     }
 
     @Test
