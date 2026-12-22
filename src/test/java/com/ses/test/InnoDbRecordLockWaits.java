@@ -125,6 +125,60 @@ public final class InnoDbRecordLockWaits {
     }
 
     /**
+     * transactionが<b>所有する</b>RECORD lock（GRANTED）を返す。{@code data_locks.THREAD_ID} は使わない
+     * （{@code connectionId} は戻り値に記録するだけ）。{@code transactionId} は {@link #transactionIdOf} で求める。
+     *
+     * <p>InnoDBはpageの分割・再編成・統合でrecord lockの構造を作り直すことがあり、作り直されたlockの{@code THREAD_ID}は
+     * その処理をしたthreadになる。purge threadがpageを統合した後は、保持中も待機中もrecord lockがpurge thread
+     * （{@code PROCESSLIST_ID}はNULL）を指し、接続IDで絞る結合は1件も返さない（MySQL 8.4.13で再現。CI run 50970648646の
+     * 診断も同じ形）。所有transaction（{@code ENGINE_TRANSACTION_ID}）は変わらない。</p>
+     */
+    public static List<HeldLock> grantedRecordLocksOwnedBy(JdbcTemplate jdbc, long connectionId, long transactionId,
+                                                           String table, String index, Set<String> modes) {
+        return jdbc.query("""
+                        SELECT dl.ENGINE_LOCK_ID, dl.ENGINE_TRANSACTION_ID, dl.OBJECT_NAME, dl.INDEX_NAME,
+                               dl.LOCK_MODE, dl.LOCK_DATA
+                        FROM performance_schema.data_locks dl
+                        WHERE dl.ENGINE_TRANSACTION_ID=? AND dl.OBJECT_SCHEMA=DATABASE() AND dl.OBJECT_NAME=?
+                          AND dl.INDEX_NAME=? AND dl.LOCK_TYPE='RECORD' AND dl.LOCK_STATUS='GRANTED'
+                        """, (rs, row) -> new HeldLock(connectionId, rs.getString(1), rs.getString(2),
+                        rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6)),
+                transactionId, table, index).stream().filter(lock -> modes.contains(lock.mode())).toList();
+    }
+
+    /**
+     * 主キー等の一意条件で1行だけをUPDATE/{@code FOR UPDATE}したblockerの、その行のlockを所有transaction基準で返す。
+     * 数えるのはrecordだけの排他lock（{@code X,REC_NOT_GAP}。一意条件で一致した行に取るlock）とする。pageの分割や
+     * purgeがあると、同じtransactionにgap lockが引き継がれる（隣のpageのsupremum pseudo-recordの{@code X}、対象行の
+     * {@code X,GAP}）。gap lockは行lockの要求を待たせないため数えない。数える条件に合うlockが1件でない、または
+     * 見えている鍵値が期待と違う場合は失敗させる。
+     */
+    public static PointLock requireSingleRowLockOwnedBy(JdbcTemplate jdbc, long blockerConnectionId, String table,
+                                                        String index, Predicate<String> expectedKey, String label)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        Long transactionId = null;
+        List<HeldLock> held = List.of();
+        while (System.nanoTime() < deadline) {
+            transactionId = transactionIdOf(jdbc, blockerConnectionId);
+            held = transactionId == null ? List.of() : grantedRecordLocksOwnedBy(jdbc, blockerConnectionId,
+                    transactionId, table, index, EXCLUSIVE_NON_GAP_MODE);
+            if (held.size() == 1) {
+                HeldLock lock = held.get(0);
+                if (!keyVisibleAndMatches(lock.lockData(), expectedKey)) {
+                    throw new AssertionError(label + "のblockerが期待と異なる行をlockしています: key=" + lock.lockData());
+                }
+                return new PointLock(lock, expectedKey);
+            }
+            if (held.size() > 1) break;
+            Thread.sleep(25);
+        }
+        throw new AssertionError(label + "のblockerが" + table + "/" + index
+                + "の行の排他lockをちょうど1件保持していることを確認できませんでした: count=" + held.size()
+                + " transactionId=" + transactionId);
+    }
+
+    /**
      * blocker接続のtransactionが<b>所有する</b>lockへの待機辺を、{@code performance_schema} だけで特定する
      * （{@code index} がnullならtable内の全index）。{@code information_schema.innodb_trx} も {@code LOCK_DATA} も使わない。
      *

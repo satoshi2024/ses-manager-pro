@@ -286,7 +286,7 @@ P2-2を見送る理由: (1) lease列はnext/retryと同じtenant timezoneのLoca
 
 1. 旧A success拒否: 「stale_takeover後の旧Aのsuccess_completionは0件でBの状態を一切変えない」「長時間実行中のAをBが引き継いでも旧Aのcompletionは0件でBの完了状態を上書きしない」（scheduler 2 instance）
 2. 旧A failure拒否: 「stale_takeover後の旧Aのfailure_completionは0件でBの状態を一切変えない」
-3. 同時競合・tenant: 「同一snapshotの同時claimはInnoDB行lock待ちの後で一件だけが勝つ」（2接続＋latch。holder接続ID・対象行のPRIMARY record lock・claim UPDATEを条件に `performance_schema.data_lock_waits` で待ち辺を観測。§13）、「同一snapshotから8並行でclaimしても一件だけがtokenを得る」（barrier）、「他tenantの行はtenant境界を越えてclaimもcompletionも更新もできない」
+3. 同時競合・tenant: 「同一snapshotの同時claimはInnoDB行lock待ちの後で一件だけが勝つ」（2接続＋latch。holderのtransaction・対象行のPRIMARYの行lock・claim UPDATEを条件に `performance_schema.data_lock_waits` で待ち辺を観測。§13・§13.1）、「同一snapshotから8並行でclaimしても一件だけがtokenを得る」（barrier）、「他tenantの行はtenant境界を越えてclaimもcompletionも更新もできない」
 4. stale snapshot: 「due選択後に状態が変わった古いsnapshotではclaimできない」（NULL⇔非NULL遷移を含む13パターン）
 5. 正常・retry: 「初回successは次回cronへ進みlease_token_logical_runをclearする」「失敗は失敗検知時刻基準でretryし月跨ぎretryは同一logicalRunAtと新tokenで完了する」。生成/配布の重複がrun_key/delivery dedupeで収束することは実serviceを使っておらず**未検証**（§11 P2-1）。ここではA/Bが同一の生成要求（template version・対象期間・schedule・cutoff）を出すことまでを確認する。
 6. 長時間batch: 「長時間batchでもclaim時刻はscheduleごとの秒精度で保存され直後pollでstale扱いされない」（50件）
@@ -315,6 +315,30 @@ P2-2を見送る理由: (1) lease列はnext/retryと同じtenant timezoneのLoca
 
 - `821076c0` の対象限定MySQL（7 class）は41/0/0/0で、本caseを含む `ReportScheduleClaimFenceMySqlTest` は17/0/0/0、失敗時の診断段の出力は無かった（統括run記録 `nf10-821076c0-mysql-targeted`）。
 - 上の原因はなお推断である。「`93c11457` の失敗当時、contenderが実際に行lockを待っていたか」は実行で確認しておらず、UNKNOWNのまま（第3回独立レビューも同旨）。
+
+### 13.1 追補: 同じtestの偶発FAIL 2件（2026-12-22）
+
+**判断: testの観測方法の欠陥。claim fenceの欠陥ではない**（2件目のCIでは、holderのtransactionを待つ辺が10秒間存在し、contenderのUPDATEは実行中だった）。製品コードは変更していない。
+
+| CI run | 症状 | 原因 |
+|---|---|---|
+| 50945340705（shard 1） | `requireSinglePointLock` がholderの排他record lockを2件と数えて即FAIL | claim UPDATEで行が伸びてpageが分割されると、隣のpageのsupremum pseudo-recordにholderのgap lockが引き継がれる。表示は `X` で、行lockと区別せず数えていた |
+| 50970648646 第1回（shard 5） | 待っているのに10秒間0件。診断ではrecord lockだけ接続IDがNULL | pageの統合でrecord lockの構造がpurge threadに作り直され、`data_locks.THREAD_ID` がそのthreadを指す。THREAD_IDで `threads` を内部結合していた |
+
+- 確認済み: 両runのlogと、CIと同じimage（MySQL 8.4.13）での再現。(1) claimで伸びた行が削除されpurge前のまま残る表では、特定の行数で、次の1行のclaim UPDATEのtransactionが `X,REC_NOT_GAP`（対象行）と `X`（supremum）を持つ。(2) holderと待機者がいる状態でpurgeを進めると、両方のrecord lockの `THREAD_ID` が `thread/innodb/srv_purge_thread` になる。TABLE lockは元の接続のままで、`ENGINE_TRANSACTION_ID` は変わらない。
+- 推定: CIの2件目のlockがsupremumのgap lockだったこと（logは件数だけ）と、CIで作り直したthreadがpurgeだったこと（診断にthread名が無かった）。どちらが起きるかは、先に実行されたtestが残す削除行の数とpurgeの時刻で変わるため偶発になる。
+
+**修正（test観測のみ）**
+
+- holderはtransaction ID（TABLE lockから求める）で特定し、対象行のlockは `X,REC_NOT_GAP` だけを数える（`InnoDbRecordLockWaits.requireSingleRowLockOwnedBy`）。gap lockは行lockの要求を待たせないため、数えなくても待機の証明は変わらない。
+- 待ち辺は `w.BLOCKING_ENGINE_TRANSACTION_ID` がholderのものに限り、待っている側の接続はそのtransactionのTABLE lockから求める。record lockの `THREAD_ID` は結合に使わない。
+- 対象行の単一の行lockを指す辺であること、claim UPDATEを実行中の別接続であること、contender投入前とcommit後に辺が無いこと、結果（holder=1件・contender=null・tokenはholder）は変えていない。診断には `thread_name` を足した。
+- 同じhelperのTHREAD_IDで絞る参照（`grantedRecordLocks`・`waitEdges`・`waitEdgesOnIndex`）を使う他の実MySQL試験は、本修正の対象外。
+
+**実行結果（2026-12-22、手元のDocker）**
+
+- 発生条件を強制する一時test（commitしない。削除行を事前に作り、2件目はcontenderの待機中にpurgeを進める）では、旧版は2症状ともCIと同じ失敗になり、修正版は両方通過した。
+- `-Pmysql-tests -Dtest=ReportScheduleClaimFenceMySqlTest` は8回続けて18/0/0/0。`InnoDbRecordLockWaitsTest`（tag無しのため別に実行）は11/0/0/0。
 
 ## 14. 運用方針の実装（2026-11-13、W2-B8）
 
