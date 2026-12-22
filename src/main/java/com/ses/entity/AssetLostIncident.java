@@ -23,16 +23,22 @@ import java.util.List;
 @TableName("t_asset_lost_incident")
 public class AssetLostIncident extends BaseEntity {
 
+    // 日時と届出番号は空へ戻せるよう ALWAYS にしている。updateById には行を読み直した entity だけを渡すこと（#988）。
     private Long assetId;
     private LocalDateTime reportedAt;
     private Long reportedBy;
     private String incidentDetails;
     private String remoteWipeStatus;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private LocalDateTime remoteWipeRequestedAt;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private LocalDateTime remoteWipeExecutedAt;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private LocalDateTime remoteWipeConfirmedAt;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private String policeReportNumber;
     private String insuranceClaimStatus;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
     private LocalDateTime insuranceClaimedAt;
 
     /** 対応情報更新の楽観ロック用バージョン。 */

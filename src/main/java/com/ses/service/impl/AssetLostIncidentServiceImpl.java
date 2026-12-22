@@ -3,6 +3,7 @@ package com.ses.service.impl;
 import com.ses.common.constant.AssetStatusPolicy;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.SecurityUtils;
+import com.ses.dto.asset.AssetLostIncidentUpdateRequest;
 import com.ses.entity.Asset;
 import com.ses.entity.AssetLostIncident;
 import com.ses.entity.Document;
@@ -93,17 +94,52 @@ public class AssetLostIncidentServiceImpl implements AssetLostIncidentService {
                                     LocalDateTime remoteWipeConfirmedAt, String policeReportNumber,
                                     String insuranceClaimStatus, LocalDateTime insuranceClaimedAt,
                                     List<Long> documentIds, Long actorUserId) {
+        return update(assetId, incidentDetails, remoteWipeStatus, remoteWipeRequestedAt, remoteWipeExecutedAt,
+                remoteWipeConfirmedAt, policeReportNumber, insuranceClaimStatus, insuranceClaimedAt, documentIds,
+                actorUserId, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AssetLostIncident replace(Long assetId, AssetLostIncidentUpdateRequest request, Long actorUserId) {
+        if (length(request.getIncidentDetails()) > 2000 || length(request.getPoliceReportNumber()) > 128) {
+            throw BusinessException.of("error.asset.lostIncident.tooLong");
+        }
+        return update(assetId, request.getIncidentDetails(), request.getRemoteWipeStatus(),
+                request.getRemoteWipeRequestedAt(), request.getRemoteWipeExecutedAt(),
+                request.getRemoteWipeConfirmedAt(), request.getPoliceReportNumber(),
+                request.getInsuranceClaimStatus(), request.getInsuranceClaimedAt(), request.getDocumentIds(),
+                actorUserId, true);
+    }
+
+    private static int length(String value) {
+        return value == null ? 0 : value.length();
+    }
+
+    private AssetLostIncident update(Long assetId, String incidentDetails, String remoteWipeStatus,
+                                     LocalDateTime remoteWipeRequestedAt, LocalDateTime remoteWipeExecutedAt,
+                                     LocalDateTime remoteWipeConfirmedAt, String policeReportNumber,
+                                     String insuranceClaimStatus, LocalDateTime insuranceClaimedAt,
+                                     List<Long> documentIds, Long actorUserId, boolean replaceAll) {
         Asset asset = getLostAsset(assetId);
         AssetLostIncident stored = assetLostIncidentMapper.selectLatestByAssetId(assetId);
         if (stored == null) {
-            throw new BusinessException(404, "紛失インシデントが見つかりません。先に紛失報告を登録してください。");
+            throw BusinessException.of(404, "error.asset.lostIncident.notFound");
         }
         AssetLostIncident incident = assetLostIncidentMapper.selectByIdForUpdate(stored.getId());
         if (incident == null) {
-            throw new BusinessException(404, "紛失インシデントが見つかりません。");
+            throw BusinessException.of(404, "error.asset.lostIncident.notFound");
         }
 
-        boolean changed = false;
+        boolean changed = replaceAll;
+        if (replaceAll) {
+            // 先に消してから送られた値を入れる（状態を進めて日時が空のときの自動の日時は、この後の処理で入る）。
+            incident.setRemoteWipeRequestedAt(null);
+            incident.setRemoteWipeExecutedAt(null);
+            incident.setRemoteWipeConfirmedAt(null);
+            incident.setPoliceReportNumber(null);
+            incident.setInsuranceClaimedAt(null);
+        }
         if (incidentDetails != null) {
             incident.setIncidentDetails(incidentDetails);
             changed = true;
@@ -192,7 +228,7 @@ public class AssetLostIncidentServiceImpl implements AssetLostIncidentService {
             throw new BusinessException(404, "指定された資産が見つかりません。");
         }
         if (!AssetStatusPolicy.LOST.equals(asset.getStatus())) {
-            throw new BusinessException(409, "紛失インシデントはLOST状態の資産にだけ登録できます。");
+            throw BusinessException.of(409, "error.asset.lostIncident.notLost");
         }
         return asset;
     }
@@ -265,15 +301,15 @@ public class AssetLostIncidentServiceImpl implements AssetLostIncidentService {
                 || incident.getRemoteWipeExecutedAt() != null && incident.getRemoteWipeExecutedAt().isAfter(now)
                 || incident.getRemoteWipeConfirmedAt() != null && incident.getRemoteWipeConfirmedAt().isAfter(now)
                 || incident.getInsuranceClaimedAt() != null && incident.getInsuranceClaimedAt().isAfter(now)) {
-            throw new BusinessException(400, "対応日時を未来に設定できません。");
+            throw BusinessException.of("error.asset.lostIncident.future");
         }
         if (incident.getRemoteWipeRequestedAt() != null && incident.getRemoteWipeExecutedAt() != null
                 && incident.getRemoteWipeRequestedAt().isAfter(incident.getRemoteWipeExecutedAt())) {
-            throw new BusinessException(400, "リモートワイプ実施日時は要求日時以降である必要があります。");
+            throw BusinessException.of("error.asset.lostIncident.wipeOrder");
         }
         if (incident.getRemoteWipeExecutedAt() != null && incident.getRemoteWipeConfirmedAt() != null
                 && incident.getRemoteWipeExecutedAt().isAfter(incident.getRemoteWipeConfirmedAt())) {
-            throw new BusinessException(400, "リモートワイプ確認日時は実施日時以降である必要があります。");
+            throw BusinessException.of("error.asset.lostIncident.wipeOrder");
         }
     }
 }
