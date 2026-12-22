@@ -5,7 +5,22 @@
 // 初期化
 document.addEventListener('DOMContentLoaded', function() {
     loadAssigneeFilterOptions();
-    loadTasks(1);
+    // 通知から開いた時（?taskId=）は対象のタスクだけを出す（#991）。
+    const focusTaskId = new URLSearchParams(window.location.search).has('taskId')
+        ? SES.focusTarget.id('taskId') : null;
+    if (focusTaskId) {
+        SES.focusTarget.load('/api/tasks/' + focusTaskId).then(function(task) {
+            if (!task) {
+                loadTasks(1);
+                return;
+            }
+            renderTaskTable([task]);
+            SES.focusTarget.row(document.querySelector('#task-table-body tr'));
+            SES.focusTarget.notice('only');
+        });
+    } else {
+        loadTasks(1);
+    }
     loadTodos(1);
 });
 

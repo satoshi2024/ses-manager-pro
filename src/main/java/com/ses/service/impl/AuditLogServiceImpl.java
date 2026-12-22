@@ -206,6 +206,13 @@ public class AuditLogServiceImpl implements AuditLogService {
     }
 
     @Override
+    public Page<AuditLog> pageByUri(long current, long size, String uri) {
+        return auditLogMapper.selectPage(new Page<>(current, size), new LambdaQueryWrapper<AuditLog>()
+                .eq(AuditLog::getUri, uri)
+                .orderByDesc(AuditLog::getCreatedAt).orderByDesc(AuditLog::getId));
+    }
+
+    @Override
     public java.util.List<AuditLog> exportAfter(Long lastId, long size, String username, String method) {
         // LIMITへ直接埋め込むため、呼出側の値によらず安全な範囲へ丸める
         long limit = Math.min(Math.max(size, 1), 1000);

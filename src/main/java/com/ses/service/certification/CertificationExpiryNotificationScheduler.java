@@ -106,7 +106,7 @@ public class CertificationExpiryNotificationScheduler {
                     String key = "CERT_REINSTATEMENT:" + record.getId() + ":" + asOf + ":" + recipientId;
                     genericNotificationService.publishToUser(recipientId, "CERTIFICATION_REINSTATEMENT",
                             "復職後の資格期限確認", "復職した要員の資格期限を確認してください。",
-                            "/engineers/" + record.getEngineerId() + "/certifications/" + record.getId(), key,
+                            com.ses.common.constant.NotificationLinks.certification(record.getEngineerId(), record.getId()), key,
                             "engineer");
                     attempted++;
                 } else if (notificationService.publishIfDue(record, asOf, recipientId)) {

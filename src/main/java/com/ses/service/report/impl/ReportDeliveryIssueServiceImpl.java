@@ -100,7 +100,7 @@ public class ReportDeliveryIssueServiceImpl implements ReportDeliveryIssueServic
         // raw tokenはここで破棄し、認証済みaction URLのみを通知へ載せる。
         token = null;
         try {
-            String link = "/api/management-reports/deliveries/" + delivery.getId() + "/download";
+            String link = com.ses.common.constant.NotificationLinks.managementReport(delivery.getId());
             Long outboxId = notificationBridge.publish(
                     recipient.getRecipientUserId(), "MANAGEMENT_REPORT",
                     // #680: 内部用語（snapshot）を出さない。本文は他の通知と同じkey形式で保存し、

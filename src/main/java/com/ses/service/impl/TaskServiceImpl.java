@@ -95,7 +95,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         if (!Objects.equals(task.getAssigneeUserId(), requesterUserId)) {
             sendNotification(task.getAssigneeUserId(), "TASK_ASSIGNED",
                     "タスクが割り当てられました", "タスク: " + task.getTitle(),
-                    "/todo", "task_created_" + task.getId());
+                    com.ses.common.constant.NotificationLinks.task(task.getId()), "task_created_" + task.getId());
         }
         return task;
     }
@@ -144,7 +144,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
             if (!Objects.equals(task.getRequesterUserId(), operatorUserId)) {
                 sendNotification(task.getRequesterUserId(), "TASK_COMPLETED",
                         "タスクが完了しました", "タスク「" + task.getTitle() + "」が完了しました",
-                        "/todo", "task_completed_" + task.getId());
+                        com.ses.common.constant.NotificationLinks.task(task.getId()), "task_completed_" + task.getId());
             }
         }
         return task;
@@ -207,14 +207,14 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         if (newAssigneeUserId != null && !Objects.equals(oldAssignee, newAssigneeUserId)) {
             sendNotification(newAssigneeUserId, "TASK_ASSIGNED",
                     "タスク担当者に指定されました", "タスク「" + task.getTitle() + "」の担当者に指定されました",
-                    "/todo", "task_reassigned_" + task.getId() + "_" + newAssigneeUserId);
+                    com.ses.common.constant.NotificationLinks.task(task.getId()), "task_reassigned_" + task.getId() + "_" + newAssigneeUserId);
         }
         // R2.4: 期限変更通知
         if (!Objects.equals(oldDueDate, task.getDueDate()) && task.getAssigneeUserId() != null) {
             String dueStr = task.getDueDate() != null ? task.getDueDate().toString() : "期限なし";
             sendNotification(task.getAssigneeUserId(), "TASK_DUE_CHANGED",
                     "タスク期限が変更されました", "タスク「" + task.getTitle() + "」の期限が " + dueStr + " に変更されました",
-                    "/todo", "task_due_changed_" + task.getId() + "_" + dueStr);
+                    com.ses.common.constant.NotificationLinks.task(task.getId()), "task_due_changed_" + task.getId() + "_" + dueStr);
         }
 
         return task;
@@ -278,7 +278,20 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     public com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.task.TaskListDto> getTasksPage(
             String status, String priority, Long assigneeUserId, String keyword, Boolean overdue,
             Long current, Long size, Long userId) {
+        return tasksPage(null, status, priority, assigneeUserId, keyword, overdue, current, size, userId);
+    }
+
+    @Override
+    public com.ses.dto.task.TaskListDto getTaskForView(Long taskId, Long userId) {
+        return tasksPage(taskId, null, null, null, null, null, 1L, 1L, userId).getRecords().stream().findFirst()
+                .orElseThrow(() -> BusinessException.of(404, "error.task.notFound", taskId));
+    }
+
+    private com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.task.TaskListDto> tasksPage(
+            Long taskId, String status, String priority, Long assigneeUserId, String keyword, Boolean overdue,
+            Long current, Long size, Long userId) {
         LambdaQueryWrapper<Task> query = new LambdaQueryWrapper<>();
+        query.eq(taskId != null, Task::getId, taskId);
         query.eq(Task::getTenantId, AccountingTenantContextHolder.requireTenantContext());
         String role = SecurityUtils.currentRole();
         if (!"管理者".equals(role)) {

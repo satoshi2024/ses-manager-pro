@@ -10,7 +10,10 @@ function myTodayJst() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    document.getElementById('myMonth').value = myTodayJst().slice(0, 7);
+    // 通知から開いた時（?month=）は対象の月を出す（#991）。
+    const month = new URLSearchParams(window.location.search).get('month');
+    document.getElementById('myMonth').value = /^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')
+        ? month : myTodayJst().slice(0, 7);
     document.getElementById('myMonth').addEventListener('change', loadMyTimesheet);
     loadMyTimesheet();
 });

@@ -1,10 +1,30 @@
 ﻿// 監査ログ画面
 
+let auditLogUri = '';
+
 $(document).ready(function() {
     $('#searchUsername').on('input', updateAuditLogExportLink);
     $('#searchMethod').on('change', updateAuditLogExportLink);
+    // 通知から開いた時（?uri=）は、対象の操作の記録だけを出す（#991）。
+    const uri = new URLSearchParams(window.location.search).get('uri');
+    if (uri && uri.startsWith('/api/')) {
+        auditLogUri = uri;
+        SES.focusTarget.notice('only');
+        // CSVは対象だけに絞れないため、画面と違う内容を出さないよう隠す。
+        $('#auditLogExportLink').addClass('d-none');
+    }
     loadAuditLogs(1);
 });
+
+/** 検索ボタン。通知の対象だけの表示をやめて、入力した条件で探す。 */
+function searchAuditLogs() {
+    if (auditLogUri) {
+        auditLogUri = '';
+        $('#focus-target-notice').remove();
+        $('#auditLogExportLink').removeClass('d-none');
+    }
+    loadAuditLogs(1);
+}
 
 // 絞り込み条件（実行者・メソッド）をCSV出力リンクへ反映する（#260）
 function updateAuditLogExportLink() {
@@ -29,6 +49,7 @@ function loadAuditLogs(page = 1) {
         username: $('#searchUsername').val(),
         method: $('#searchMethod').val()
     };
+    if (auditLogUri) data.uri = auditLogUri;
 
     $.ajax({
         url: '/api/audit-logs',

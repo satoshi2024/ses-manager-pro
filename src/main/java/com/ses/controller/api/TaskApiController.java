@@ -57,6 +57,16 @@ public class TaskApiController {
         return ApiResult.success(taskService.getTasksPage(status, priority, assigneeUserId, keyword, overdue, current, size, userId));
     }
 
+    /** 1件の取得（通知から開く時。見られる範囲は一覧と同じ。#991） */
+    @GetMapping("/{id}")
+    public ApiResult<com.ses.dto.task.TaskListDto> getTask(@PathVariable("id") Long taskId) {
+        Long userId = SecurityUtils.currentUserId();
+        if (userId == null) {
+            throw new BusinessException(401, "認証が必要です");
+        }
+        return ApiResult.success(taskService.getTaskForView(taskId, userId));
+    }
+
     /**
      * 期限超過タスク一覧
      */

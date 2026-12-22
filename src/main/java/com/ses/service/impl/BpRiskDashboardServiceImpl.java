@@ -50,23 +50,7 @@ public class BpRiskDashboardServiceImpl implements BpRiskDashboardService {
         long suspendedCount = bpCompanyMapper.selectCount(suspendedWrapper);
 
         // 4. 法務設定上限（既定60日）を超える有効な支払条件を持つBP数
-        int legalMaxDays = systemConfigService.getInt("procurement.payment-max-days", 60);
-        LocalDate today = LocalDate.now();
-        LambdaQueryWrapper<BpTerms> termsWrapper = new LambdaQueryWrapper<>();
-        termsWrapper.le(BpTerms::getEffectiveFrom, today)
-                .and(w -> w.isNull(BpTerms::getEffectiveTo).or().ge(BpTerms::getEffectiveTo, today));
-        List<BpTerms> activeTerms = bpTermsMapper.selectList(termsWrapper);
-        long paymentRiskCount = activeTerms.stream()
-                .filter(t -> t.getPaymentDay() != null && t.getPaymentDay() > 0 && t.getPaymentDay() <= 31)
-                .filter(t -> {
-                    LocalDate due = today.plusMonths(t.getPaymentMonthOffset() != null ? t.getPaymentMonthOffset() : 1)
-                            .withDayOfMonth(Math.min(t.getPaymentDay(), today.plusMonths(
-                                    t.getPaymentMonthOffset() != null ? t.getPaymentMonthOffset() : 1).lengthOfMonth()));
-                    return ChronoUnit.DAYS.between(today, due) > legalMaxDays;
-                })
-                .map(BpTerms::getBpCompanyId)
-                .distinct()
-                .count();
+        long paymentRiskCount = paymentRiskCompanyIds().size();
 
         return BpRiskSummaryDto.builder()
                 .uncheckedComplianceCount(uncheckedCount)
@@ -77,18 +61,54 @@ public class BpRiskDashboardServiceImpl implements BpRiskDashboardService {
     }
 
     @Override
+    public java.util.Set<Long> getRiskCompanyIds(String risk) {
+        if (RISK_PAYMENT.equals(risk)) {
+            return paymentRiskCompanyIds();
+        }
+        if (RISK_UNCHECKED.equals(risk)) {
+            return bpCompanyMapper.selectList(new LambdaQueryWrapper<BpCompany>()
+                            .select(BpCompany::getId)
+                            .and(w -> w.isNull(BpCompany::getComplianceApplicability)
+                                    .or().eq(BpCompany::getComplianceApplicability, "")))
+                    .stream().map(BpCompany::getId).collect(java.util.stream.Collectors.toSet());
+        }
+        return java.util.Set.of();
+    }
+
+    /** 法務設定上限を超える有効な支払条件を持つBP会社。 */
+    private java.util.Set<Long> paymentRiskCompanyIds() {
+        int legalMaxDays = systemConfigService.getInt("procurement.payment-max-days", 60);
+        LocalDate today = LocalDate.now();
+        LambdaQueryWrapper<BpTerms> termsWrapper = new LambdaQueryWrapper<>();
+        termsWrapper.le(BpTerms::getEffectiveFrom, today)
+                .and(w -> w.isNull(BpTerms::getEffectiveTo).or().ge(BpTerms::getEffectiveTo, today));
+        List<BpTerms> activeTerms = bpTermsMapper.selectList(termsWrapper);
+        return activeTerms.stream()
+                .filter(t -> t.getPaymentDay() != null && t.getPaymentDay() > 0 && t.getPaymentDay() <= 31)
+                .filter(t -> {
+                    LocalDate due = today.plusMonths(t.getPaymentMonthOffset() != null ? t.getPaymentMonthOffset() : 1)
+                            .withDayOfMonth(Math.min(t.getPaymentDay(), today.plusMonths(
+                                    t.getPaymentMonthOffset() != null ? t.getPaymentMonthOffset() : 1).lengthOfMonth()));
+                    return ChronoUnit.DAYS.between(today, due) > legalMaxDays;
+                })
+                .map(BpTerms::getBpCompanyId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Override
     public int generateRiskNotifications() {
         BpRiskSummaryDto summary = getRiskSummary();
         Map<String, RiskNotification> risks = new LinkedHashMap<>();
         if (summary.getUncheckedComplianceCount() > 0) {
             risks.put("bp-compliance-unchecked-" + LocalDate.now(), new RiskNotification(
-                    "WARNING",
+                    RISK_UNCHECKED, "WARNING",
                     "BPコンプライアンス警告",
                     String.format("法適用区分が未確認のBP会社が %d 件存在します。法務確認を実施してください。", summary.getUncheckedComplianceCount())));
         }
         if (summary.getPaymentRiskCount() > 0) {
             risks.put("bp-compliance-payment-risk-" + LocalDate.now(), new RiskNotification(
-                    "DANGER",
+                    RISK_PAYMENT, "DANGER",
                     "発注期日コンプライアンス警告",
                     String.format("法務設定上限を超える支払期日のBP条件が %d 件存在します。条件を見直してください。", summary.getPaymentRiskCount())));
         }
@@ -105,12 +125,12 @@ public class BpRiskDashboardServiceImpl implements BpRiskDashboardService {
             RiskNotification risk = entry.getValue();
             for (SysUser recipient : recipients) {
                 notificationService.publishToUser(recipient.getId(), risk.type(), risk.title(), risk.message(),
-                        "/bp-company", entry.getKey(), "bp-company");
+                        com.ses.common.constant.NotificationLinks.bpRisk(risk.filter()), entry.getKey(), "bp-company");
             }
         }
         return risks.size();
     }
 
-    private record RiskNotification(String type, String title, String message) {
+    private record RiskNotification(String filter, String type, String title, String message) {
     }
 }

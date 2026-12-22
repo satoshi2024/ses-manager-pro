@@ -53,7 +53,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 文書台帳の業務リンクからの導線（?openId=ID。#312）
     const openId = params.get('openId');
     if (openId && /^\d+$/.test(openId)) {
-        openSalesOrderDetail(openId);
+        openSalesOrderDetail(openId, true);
     }
 });
 
@@ -361,7 +361,7 @@ function statusBadge(status) {
     return `<span class="status-badge ${meta.cls} text-nowrap">${SES.escapeHtml(meta.label)}</span>`;
 }
 
-function openSalesOrderDetail(id) {
+function openSalesOrderDetail(id, fromLink) {
     const body = document.getElementById('salesOrderDetailBody');
     body.innerHTML = '<div class="text-muted">' + SES.i18n.t('common.loading', '読み込み中...') + '</div>';
     bootstrap.Modal.getOrCreateInstance(document.getElementById('salesOrderDetailModal')).show();
@@ -463,7 +463,14 @@ function openSalesOrderDetail(id) {
         if (cancelApprovalBtn) cancelApprovalBtn.addEventListener('click', () => requestCancelApproval(d.id));
         const diffApprovalBtn = body.querySelector('#btnConditionDiffApproval');
         if (diffApprovalBtn) diffApprovalBtn.addEventListener('click', () => requestConditionDiffApproval(d.id));
-    }).catch(error => showSalesOrderError(error, SES.i18n.t('salesOrder.msg.detailFetchFailed')));
+    }).catch(error => {
+        showSalesOrderError(error, SES.i18n.t('salesOrder.msg.detailFetchFailed'));
+        // リンクから開いた注文が見られない時は、読み込み中のモーダルを残さず理由を出す（#991）。
+        if (fromLink) {
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('salesOrderDetailModal')).hide();
+            SES.focusTarget.notice('notFound');
+        }
+    });
 }
 
 async function changeOrderStatus(id, status) {

@@ -224,7 +224,7 @@ public class EngineerChangeRequestApprovalAdapter implements ApprovalTargetAdapt
         };
         String message = "[\"notification.msg.CHANGE_REQUEST_APPLIED\", \"" + prefix + "\"]";
         notificationService.publishToUser(sysUserId, "CHANGE_REQUEST_APPLIED", "変更申請が反映されました",
-                message, "/my/profile", "change-request-applied:" + change.getId(), "myProfile");
+                message, com.ses.common.constant.NotificationLinks.MY_PROFILE, "change-request-applied:" + change.getId(), "myProfile");
     }
 
     private void applyProfile(EngineerChangeRequest change) {

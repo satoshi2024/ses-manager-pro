@@ -192,7 +192,10 @@ async function loadApprovalDetail(id) {
     try {
         const data = await SES.api.get('/api/approval/requests/' + encodeURIComponent(id));
         renderApprovalDetail(data);
-    } catch (e) { $('#approvalDetailLoading').text(SES.i18n.t('error.approval.notFound', '申請を表示できません')); }
+    } catch (e) {
+        $('#approvalDetailLoading').text(SES.i18n.t('error.approval.notFound', '申請を表示できません'));
+        if (new URLSearchParams(window.location.search).get('from') === 'notification') SES.focusTarget.notice('notFound');
+    }
 }
 
 function renderApprovalDetail(data) {
@@ -224,6 +227,10 @@ function renderApprovalDetail(data) {
     });
     if (!data.actions || data.actions.length === 0) history.append('<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('approval.history.empty', '履歴はありません')) + '</div>');
     renderApprovalActions(data);
+    // 承認を頼む通知から開いたのに自分が処理できる段階でなければ、処理済みと分かるようにする（#991）。
+    if (new URLSearchParams(window.location.search).get('from') === 'notification' && !data.canApprove && !data.canReject) {
+        SES.focusTarget.notice('approvalProcessed');
+    }
 }
 
 function approvalValue(value, masked, field) {

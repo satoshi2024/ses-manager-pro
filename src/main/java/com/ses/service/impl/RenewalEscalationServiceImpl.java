@@ -120,13 +120,13 @@ public class RenewalEscalationServiceImpl implements RenewalEscalationService {
         if (ROLE_SALES.equals(stage.role())) {
             // 未帰属(salesUserId=null)は全体通知にフォールバック(CONTRACT_END等と同じ規約)
             notificationService.publishToUser(c.getSalesUserId(), "RENEWAL_ESCALATION", title, message,
-                    NotificationLinks.CONTRACT_RENEWAL_CALENDAR, dedupeKey);
+                    NotificationLinks.contractRenewal(c.getId()), dedupeKey);
             return 1;
         }
         if (ROLE_SUPERIOR.equals(stage.role())) {
             for (SysUser u : superiors) {
                 notificationService.publishToUser(u.getId(), "RENEWAL_ESCALATION", title, message,
-                        NotificationLinks.CONTRACT_RENEWAL_CALENDAR, dedupeKey);
+                        NotificationLinks.contractRenewal(c.getId()), dedupeKey);
             }
             return superiors.size();
         }

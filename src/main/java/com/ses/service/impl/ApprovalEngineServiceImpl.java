@@ -858,7 +858,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         String dedupeKey = ApprovalNotificationKeys.requested(request.getId(), roundNo(request), step.stepNo());
         for (Long approverId : step.approverUserIds()) {
             notificationService.publishToUser(approverId, "APPROVAL_REQUESTED", "承認申請が届きました", message,
-                    NotificationLinks.APPROVAL_INBOX, dedupeKey, "approval");
+                    NotificationLinks.approvalToHandle(request.getId()), dedupeKey, "approval");
         }
     }
 
@@ -875,7 +875,7 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
         String message = writeJson(List.of(messageKey, request.getRequestNo(), request.getCurrentStep(),
                 request.getRequestType() == null ? "" : request.getRequestType()));
         notificationService.publishToUser(request.getApplicantId(), type, title, message,
-                NotificationLinks.APPROVAL_INBOX, dedupeKey, "approval");
+                NotificationLinks.approvalRequest(request.getId()), dedupeKey, "approval");
     }
 
     /**
@@ -892,13 +892,13 @@ public class ApprovalEngineServiceImpl implements ApprovalEngineService {
             case "expense.request" -> {
                 type = returned ? "EXPENSE_RETURNED" : "EXPENSE_REJECTED";
                 title = returned ? "経費申請が差し戻されました" : "経費申請が却下されました";
-                linkUrl = "/my/expenses";
+                linkUrl = NotificationLinks.myExpense(request.getTargetId());
                 menuKey = "myExpenses";
             }
             case "leave.request", "leave.cancel" -> {
                 type = returned ? "LEAVE_RETURNED" : "LEAVE_REJECTED";
                 title = returned ? "休暇申請が差し戻されました" : "休暇申請が却下されました";
-                linkUrl = "/my/leave";
+                linkUrl = NotificationLinks.myLeave(request.getTargetId());
                 menuKey = "myLeave";
             }
             default -> {

@@ -38,7 +38,8 @@ const sandbox = {
   SES: {
     escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
     i18n: { t: (k, fb) => labels[k] || (Array.isArray(fb) ? k : (fb || k)) },
-    csrf: { header: () => ({}) }
+    csrf: { header: () => ({}) },
+    focusTarget: { notice: () => {} }
   },
   fetch: (url) => {
     let data;

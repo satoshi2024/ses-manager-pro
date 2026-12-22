@@ -47,4 +47,7 @@ public interface TaskService extends IService<Task> {
     com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.task.TaskListDto> getTasksPage(
             String status, String priority, Long assigneeUserId, String keyword, Boolean overdue,
             Long current, Long size, Long userId);
+
+    /** 1件の表示用の取得。見られる範囲は一覧と同じで、範囲外・削除済みは404（#991）。 */
+    com.ses.dto.task.TaskListDto getTaskForView(Long taskId, Long userId);
 }

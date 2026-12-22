@@ -84,8 +84,21 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
     }
 
     @Override
+    public Page<BpCompanyDto> searchBpCompaniesByIds(java.util.Collection<Long> ids, long current, long size) {
+        if (ids == null || ids.isEmpty()) {
+            return PageUtils.safePage(current, size);
+        }
+        return search(null, null, null, current, size, null, ids);
+    }
+
+    @Override
     public Page<BpCompanyDto> searchBpCompanies(String keyword, String entityType, String status, long current, long size,
                                                 Long tenantId) {
+        return search(keyword, entityType, status, current, size, tenantId, null);
+    }
+
+    private Page<BpCompanyDto> search(String keyword, String entityType, String status, long current, long size,
+                                      Long tenantId, java.util.Collection<Long> ids) {
         Page<BpCompany> pageParam = PageUtils.safePage(current, size);
         LambdaQueryWrapper<BpCompany> wrapper = new LambdaQueryWrapper<>();
         if (tenantId != null) {
@@ -93,6 +106,9 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             wrapper.eq(BpCompany::getTenantId, tenantId);
         }
 
+        if (ids != null) {
+            wrapper.in(BpCompany::getId, ids);
+        }
         if (StringUtils.hasText(keyword)) {
             wrapper.and(w -> w.like(BpCompany::getLegalName, LikeEscape.escape(keyword))
                     .or().like(BpCompany::getNameKana, LikeEscape.escape(keyword))

@@ -32,6 +32,7 @@ const sandbox = {
     console,
     URLSearchParams,
     document: {},
+    window: { location: { search: '' } },
     SES: { i18n: { t: (key) => key }, escapeHtml: (v) => String(v == null ? '' : v) },
     Toast: { error: () => {} },
     $: function (selector) {

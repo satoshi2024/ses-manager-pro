@@ -135,12 +135,17 @@ class ContractRenewalServiceImplTest {
         when(engineerSalesService.isActiveSalesUser(5L)).thenReturn(true);
         when(contractMapper.selectList(any())).thenReturn(List.of(original));
         when(contractMapper.countRenewedDraftsIncludingDeleted(1L)).thenReturn(0);
+        // 保存で採番されるID。通知は元の契約でなく、作ったドラフトを指す（#991）。
+        org.mockito.Mockito.doAnswer(invocation -> {
+            invocation.getArgument(0, Contract.class).setId(77L);
+            return null;
+        }).when(contractService).saveWithBusinessRules(any(Contract.class));
 
         assertEquals(1, service.generateRenewalDrafts());
 
         verify(notificationService).publishToUser(eq(5L), eq("CONTRACT_RENEWAL_DRAFT"),
                 eq("契約更新ドラフトを作成しました"), anyString(),
-                eq(com.ses.common.constant.NotificationLinks.CONTRACT_LIST),
+                eq(com.ses.common.constant.NotificationLinks.contract(77L)),
                 eq("CONTRACT_RENEWAL_DRAFT:1"));
         verify(notificationService, never()).publish(anyString(), anyString(), anyString(),
                 any(), anyString());

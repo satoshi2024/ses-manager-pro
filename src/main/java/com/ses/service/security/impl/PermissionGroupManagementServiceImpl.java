@@ -422,7 +422,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         String change = granted ? "grant" : "revoke";
         for (Long recipient : recipients) {
             notificationService.publishToUser(recipient, PRIVACY_ADMIN_NOTIFICATION_TYPE, title, message,
-                    "/audit-log", "privacy-admin-changed:" + targetUserId + ":" + change + ":" + now + ":" + recipient,
+                    com.ses.common.constant.NotificationLinks.permissionGroupAudit(targetUserId), "privacy-admin-changed:" + targetUserId + ":" + change + ":" + now + ":" + recipient,
                     "audit-log");
         }
     }

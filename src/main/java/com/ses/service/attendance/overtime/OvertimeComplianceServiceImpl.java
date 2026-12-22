@@ -53,7 +53,6 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
     private static final String STATUS_OPEN = "未対応";
     private static final String APPROVED = "承認済";
     private static final String CLOSED = "締め済";
-    private static final String LINK = "/work-record/attendance";
     private static final String MENU_KEY = "work-record";
 
     private final OvertimeComplianceCalculator calculator;
@@ -166,7 +165,8 @@ public class OvertimeComplianceServiceImpl implements OvertimeComplianceService 
             String message = notificationMessage(finding);
             for (Long userId : recipients) {
                 notificationService.publishToUser(userId, "OVERTIME_COMPLIANCE",
-                        "時間外コンプライアンス", message, LINK, dedupeKey, MENU_KEY);
+                        "時間外コンプライアンス", message,
+                        com.ses.common.constant.NotificationLinks.attendance(targetMonth.toString(), engineerId), dedupeKey, MENU_KEY);
             }
             markNotified(engineerId, targetMonth, warningCode);
         }

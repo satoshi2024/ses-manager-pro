@@ -77,7 +77,7 @@ class RenewalEscalationServiceImplTest {
 
         assertEquals(1, notified);
         verify(notificationService).publishToUser(eq(7L), eq("RENEWAL_ESCALATION"), anyString(), anyString(),
-                eq(NotificationLinks.CONTRACT_RENEWAL_CALENDAR), anyString());
+                eq(NotificationLinks.contractRenewal(1L)), anyString());
     }
 
     @Test

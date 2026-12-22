@@ -16,6 +16,23 @@ $(document).ready(function() {
         openNewProposalModal();
         if (sourceOpportunityId) $('#prop-sourceOpportunityId').val(sourceOpportunityId);
     }
+    // 通知から開いた時（?proposalId=）は、対象の提案を開いてカードを目立たせる（#991）。
+    const focusProposalId = new URLSearchParams(window.location.search).has('proposalId')
+        ? SES.focusTarget.id('proposalId') : null;
+    if (focusProposalId) {
+        SES.focusTarget.load(`/api/proposals/${focusProposalId}/detail`).then(function(proposal) {
+            if (!proposal) return;
+            if (proposal.status === '成約' || proposal.status === '見送り') SES.focusTarget.notice('processed');
+            viewProposalDetail(focusProposalId);
+            // カードは列ごとに後から描画される。「さらに表示」の中にある時は詳細だけを開く。
+            let tries = 0;
+            const timer = setInterval(function() {
+                const card = document.querySelector(`.kanban-card[data-id="${focusProposalId}"]`);
+                if (card) SES.focusTarget.row(card);
+                if (card || ++tries >= 20) clearInterval(timer);
+            }, 500);
+        });
+    }
     // --- Initialize Sortable for Kanban Columns ---
     const columns = document.querySelectorAll('.kanban-column-body');
     const sortables = [];

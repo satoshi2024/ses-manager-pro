@@ -19,7 +19,7 @@ class BpCompanyIssue570UiContractTest {
     @Test
     void 検索フォーム送信で一覧検索が実行される() throws Exception {
         String list = read("templates/bp-company/list.html");
-        assertThat(list).contains("onsubmit=\"loadBpCompanies(1); return false;\"")
+        assertThat(list).contains("onsubmit=\"searchBpCompanies(); return false;\"")
                 .doesNotContain("onsubmit=\"return false;\"");
     }
 

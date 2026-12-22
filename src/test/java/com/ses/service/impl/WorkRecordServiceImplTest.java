@@ -938,7 +938,7 @@ class WorkRecordServiceImplTest {
 
         WorkRecord record = new WorkRecord();
         record.setId(1L);
-        record.setContractId(10L);
+        record.setContractId(10L); record.setWorkMonth(workMonth);
         record.setStatus("入力中");
         record.setPaymentAmount(new BigDecimal("650000"));
 
@@ -968,7 +968,8 @@ class WorkRecordServiceImplTest {
         // 支払済は更新せず通知に留める。リンク先は /invoice(存在するページ)であること。
         verify(bpPaymentMapper, never()).update(any(), any());
         verify(notificationService, times(1)).publishToOrganization(
-                eq(1L), eq("BP_AMOUNT_MISMATCH"), any(), any(), eq("/invoice"), any());
+                eq(1L), eq("BP_AMOUNT_MISMATCH"), any(), any(),
+                eq("/invoice?tab=bp-payment&month=2026-07&bpPaymentId=9"), any());
     }
 
     @Test

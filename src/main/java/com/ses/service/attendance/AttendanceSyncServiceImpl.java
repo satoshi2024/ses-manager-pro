@@ -604,7 +604,7 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
                 + target + "\"]";
         for (SysUser user : recipients) {
             notificationService.publishToUser(user.getId(), "ATT_SYNC_REJECTED",
-                    "外部勤怠更新の拒否", message, "/work-record/attendance",
+                    "外部勤怠更新の拒否", message, com.ses.common.constant.NotificationLinks.attendance(target.toString(), engineerId),
                     dedupeKey, "work-record");
         }
     }

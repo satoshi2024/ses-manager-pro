@@ -28,10 +28,13 @@ public class AuditLogApiController {
             @RequestParam(defaultValue = "1") long current,
             @RequestParam(defaultValue = "10") long size,
             @RequestParam(required = false) String username,
-            @RequestParam(required = false) String method) {
+            @RequestParam(required = false) String method,
+            @RequestParam(required = false) String uri) {
         // size<=0 でページング無効化(全件取得)になるのを防ぐ。監査ログは全テーブル中で最も行数が伸びる。
         Page<AuditLog> safe = com.ses.common.util.PageUtils.safePage(current, size);
-        Page<AuditLog> result = auditLogService.page(safe.getCurrent(), safe.getSize(), username, method);
+        Page<AuditLog> result = uri != null && !uri.isBlank()
+                ? auditLogService.pageByUri(safe.getCurrent(), safe.getSize(), uri)
+                : auditLogService.page(safe.getCurrent(), safe.getSize(), username, method);
         if (result != null && result.getRecords() != null) {
             result.getRecords().forEach(this::normalizeAttribution);
         }

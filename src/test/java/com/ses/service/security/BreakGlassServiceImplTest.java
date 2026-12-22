@@ -126,7 +126,7 @@ class BreakGlassServiceImplTest {
         assertNull(incident.getApprovedBy2(), "2人目の承認の列は使わない");
         assertThrows(BusinessException.class, () -> service.approve(2L, 10L), "有効になった後に承認を重ねない");
         verify(notificationService, times(2)).publishToUser(any(), eq("BREAK_GLASS_ACTIVE"),
-                eq("緊急アクセスが有効になりました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                eq("緊急アクセスが有効になりました"), any(), eq("/audit-log?uri=/api/security/break-glass/incidents/" + incident.getId()), any(), eq("audit-log"));
         when(incidentMapper.selectActive("default", java.time.LocalDateTime.now(clock))).thenReturn(incident);
         assertTrue(service.isLoginAllowed("BG-01"));
     }

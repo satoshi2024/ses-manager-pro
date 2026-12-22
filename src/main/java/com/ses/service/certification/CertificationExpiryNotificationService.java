@@ -43,7 +43,7 @@ public class CertificationExpiryNotificationService {
         notificationService.publishToUser(recipientUserId, "CERTIFICATION_EXPIRY", "資格の有効期限が近づいています",
                 "資格record " + candidate.recordId() + " の有効期限まで残り "
                         + candidate.thresholdDays() + " 日です。",
-                "/engineers/" + candidate.engineerId() + "/certifications/" + candidate.recordId(),
+                com.ses.common.constant.NotificationLinks.certification(candidate.engineerId(), candidate.recordId()),
                 candidate.semanticKey(), "engineer");
         return true;
     }

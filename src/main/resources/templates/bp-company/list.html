@@ -22,7 +22,7 @@
     <!-- 検索フィルター -->
     <div class="card bg-dark border-secondary mb-4">
         <div class="card-body">
-            <form id="searchForm" class="row g-3" onsubmit="loadBpCompanies(1); return false;">
+            <form id="searchForm" class="row g-3" onsubmit="searchBpCompanies(); return false;">
                 <div class="col-md-4">
                     <label for="keyword" class="form-label text-light small" th:text="#{bpCompany.search.keyword}">キーワード検索</label>
                     <input type="text" class="form-bg-dark form-control form-control-sm text-light border-secondary" id="keyword" th:placeholder="#{bpCompany.search.keywordPlaceholder}" placeholder="会社名・法人番号など">
@@ -48,7 +48,7 @@
                 </div>
                 <div class="col-md-2 d-flex align-items-end">
                     <button type="button" class="btn btn-secondary btn-sm w-100 me-2" onclick="resetSearch()" th:text="#{common.reset}">リセット</button>
-                    <button type="button" class="btn btn-primary btn-sm w-100" onclick="loadBpCompanies(1)" th:text="#{common.search}">検索</button>
+                    <button type="button" class="btn btn-primary btn-sm w-100" onclick="searchBpCompanies()" th:text="#{common.search}">検索</button>
                 </div>
             </form>
         </div>

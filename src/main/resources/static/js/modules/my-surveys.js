@@ -4,10 +4,20 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 let currentCampaign = null;
+let focusDone = false;
 
 function loadCampaigns() {
     SES.api.get('/api/my/surveys')
-        .then(list => renderCampaigns(list || []))
+        .then(list => {
+            renderCampaigns(list || []);
+            // 通知から開いた時（?campaignId=）は対象のサーベイを開く（#991）。
+            if (!focusDone && new URLSearchParams(window.location.search).has('campaignId')) {
+                focusDone = true;
+                const id = SES.focusTarget.id('campaignId');
+                const button = document.querySelector(`#campaign-list button[data-id="${id}"]`);
+                if (SES.focusTarget.row(button)) openCampaign(Number(id));
+            }
+        })
         .catch(error => {
             console.error(error);
             console.error(error.message || 'サーベイ一覧の取得に失敗しました');

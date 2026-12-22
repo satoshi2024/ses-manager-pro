@@ -223,7 +223,7 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
         try {
             String prefix = clean ? "fileQuarantine.notice.clean" : "fileQuarantine.notice.infected";
             notificationService.publishToUser(uploader, NOTIFICATION_TYPE, text(prefix + ".title"), text(prefix + ".message"),
-                    "/", "file-rescan:" + metadata.getId() + ":" + outcome, null);
+                    com.ses.common.constant.NotificationLinks.fileUpload(metadata.getFileKind()), "file-rescan:" + metadata.getId() + ":" + outcome, null);
         } catch (RuntimeException e) {
             log.warn("再検査の結果を上げた人へ通知できません: id={} exceptionClass={}", metadata.getId(),
                     e.getClass().getSimpleName());

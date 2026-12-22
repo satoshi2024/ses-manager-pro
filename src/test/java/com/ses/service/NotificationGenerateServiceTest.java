@@ -214,7 +214,7 @@ class NotificationGenerateServiceTest {
                 eq("INVOICE_OVERDUE"),
                 eq("支払期限超過"),
                 contains("INV-202605-0001"),
-                eq("/invoice"),
+                eq("/invoice?openId=7"),
                 contains("INVOICE_OVERDUE:7:"));
         verify(notificationService, times(1)).publishToOrganization(
                 eq(11L), any(), any(), contains("5日"), any(), any());
@@ -332,7 +332,7 @@ class NotificationGenerateServiceTest {
         notificationGenerateService.contractEnding();
 
         verify(notificationService, times(1)).publishToUser(
-                any(), eq("CONTRACT_END"), any(), any(), eq("/contract/list"), contains("CONTRACT_END:100:"));
+                any(), eq("CONTRACT_END"), any(), any(), eq("/contract/detail/100"), contains("CONTRACT_END:100:"));
     }
 
     // ===== トラックA2: 勤怠未提出リマインド =====
@@ -376,7 +376,7 @@ class NotificationGenerateServiceTest {
         // TIMESHEET_REJECTEDと同じ"my-timesheet"を渡す7引数オーバーロードで呼ばれていることを検証する。
         verify(notificationService, times(1)).publishToUser(
                 eq(999L), eq("ATTENDANCE_UNSUBMITTED"), any(), contains(expectedMonth),
-                eq(com.ses.common.constant.NotificationLinks.MY_TIMESHEET),
+                eq(com.ses.common.constant.NotificationLinks.myTimesheet(expectedMonth)),
                 eq("ATTENDANCE_UNSUBMITTED:100:" + expectedMonth),
                 eq("my-timesheet"));
     }

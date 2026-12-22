@@ -299,7 +299,7 @@ class PermissionGroupManagementServiceImplTest {
         assertEquals("groups=privacy-admin", privacyAudit.getAfterState());
         for (Long recipient : List.of(3L, 4L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log?uri=/api/permission-groups/users/7"), any(), eq("audit-log"));
         }
     }
 
@@ -322,7 +322,7 @@ class PermissionGroupManagementServiceImplTest {
         assertEquals("groups=privacy-admin", audits.getAllValues().get(1).getBeforeState());
         assertEquals("groups=role-sales", audits.getAllValues().get(1).getAfterState());
         verify(notificationService).publishToUser(eq(3L), eq("PRIVACY_ADMIN_CHANGED"),
-                eq(title("REVOKED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
+                eq(title("REVOKED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log?uri=/api/permission-groups/users/7"), any(), eq("audit-log"));
     }
 
     @Test
@@ -408,7 +408,7 @@ class PermissionGroupManagementServiceImplTest {
 
         for (Long recipient : List.of(1L, 5L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log?uri=/api/permission-groups/users/7"), any(), eq("audit-log"));
         }
         verify(notificationService, never()).publishToUser(eq(7L), any(), any(), any(), any(), any(), any());
     }
@@ -430,7 +430,7 @@ class PermissionGroupManagementServiceImplTest {
 
         for (Long recipient : List.of(7L, 1L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq(title("REVOKED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("REVOKED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log?uri=/api/permission-groups/users/7"), any(), eq("audit-log"));
         }
     }
 
@@ -449,7 +449,7 @@ class PermissionGroupManagementServiceImplTest {
 
         verify(sysUserMapper, never()).selectActiveByRoleAndTenant(any(), any());
         verify(notificationService).publishToUser(eq(3L), eq("PRIVACY_ADMIN_CHANGED"),
-                eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
+                eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log?uri=/api/permission-groups/users/7"), any(), eq("audit-log"));
     }
 
     private static SysUser target(Long id, String role) {

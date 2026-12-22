@@ -108,7 +108,7 @@ public class TaskDueDateNotificationScheduler {
                         "TASK_OVERDUE",
                         "タスク期限超過",
                         "タスク「" + task.getTitle() + "」の期限が切れています (期限: " + task.getDueDate() + ")",
-                        "/todo",
+                        com.ses.common.constant.NotificationLinks.task(task.getId()),
                         dedupeKey,
                         "todo"
                 );

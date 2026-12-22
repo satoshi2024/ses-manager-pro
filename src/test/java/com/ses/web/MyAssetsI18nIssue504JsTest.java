@@ -72,6 +72,7 @@ class MyAssetsI18nIssue504JsTest {
                         licenses: [{ planName: 'Example Plan', assignedDate: '2026-12-01', status: 'ACTIVE' }]
                     }});
                 };
+                global.window = { location: { search: '' } };
                 global.document = { getElementById: () => ({}) };
                 global.bootstrap = { Modal: function () { return { show: () => {}, hide: () => {} }; } };
                 global.SES = {

@@ -2,6 +2,7 @@
 (() => {
     const form = document.getElementById('leaveApplyForm');
     if (!form) return;
+    let focusDone = false;
     form.addEventListener('submit', applyLeave);
     document.getElementById('leaveBody').addEventListener('click', event => {
         const button = event.target.closest('[data-action="cancel"]');
@@ -93,7 +94,14 @@
     function load() {
         fetch('/api/my/leave').then(read).then(data => {
             if (data.code !== 200) return showError(data.message);
-            render(data.data || []);
+            const rows = data.data || [];
+            render(rows);
+            // 通知から開いた時（?openId=）は対象の行を示す（#991）。
+            if (!focusDone && new URLSearchParams(window.location.search).has('openId')) {
+                focusDone = true;
+                const index = rows.findIndex(row => String(row.id) === SES.focusTarget.id('openId'));
+                SES.focusTarget.row(index < 0 ? null : document.querySelectorAll('#leaveBody tr')[index]);
+            }
         }).catch(showError);
     }
 

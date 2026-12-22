@@ -5,6 +5,7 @@ $(function () {
     'use strict';
 
     let myAssetsCache = [];
+    let focusDone = false;
 
     function t(key, fallback) {
         return (typeof SES !== 'undefined' && SES.i18n) ? SES.i18n.t(key, fallback) : fallback;
@@ -87,6 +88,12 @@ $(function () {
                 if (res.code === 200) {
                     myAssetsCache = res.data.assets || [];
                     renderAssets(myAssetsCache);
+                    // 通知から開いた時（?assetId=）は対象の行を示す（#991）。
+                    if (!focusDone && new URLSearchParams(window.location.search).has('assetId')) {
+                        focusDone = true;
+                        const index = myAssetsCache.findIndex(a => String(a.assetId) === SES.focusTarget.id('assetId'));
+                        SES.focusTarget.row(index < 0 ? null : document.querySelectorAll('#myAssetTableBody tr')[index]);
+                    }
                     renderAccounts(res.data.accounts || []);
                     renderLicenses(res.data.licenses || []);
                 } else {

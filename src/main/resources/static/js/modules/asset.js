@@ -156,8 +156,18 @@ $(function () {
         }).always(function () { $save.prop('disabled', false); });
     });
 
-    // 初期化
-    loadAssets(1);
+    // 初期化。通知から開いた時（?assetId=）は、対象の管理番号で絞って行を示す（#991）。
+    let focusAssetId = new URLSearchParams(window.location.search).has('assetId')
+        ? SES.focusTarget.id('assetId') : null;
+    if (focusAssetId) {
+        SES.focusTarget.load('/api/assets/' + focusAssetId).then(function (asset) {
+            if (asset) $('#searchKeyword').val(asset.assetTag);
+            else focusAssetId = null;
+            loadAssets(1);
+        });
+    } else {
+        loadAssets(1);
+    }
 
     // 検索イベント
     $('#searchForm').on('submit', function (e) {
@@ -306,6 +316,11 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     renderTable(res.data.records);
+                    if (focusAssetId) {
+                        const button = document.querySelector(`#assetTableBody [data-id="${focusAssetId}"]`);
+                        focusAssetId = null;
+                        SES.focusTarget.row(button ? button.closest('tr') : null);
+                    }
                     renderPagination(res.data);
                 }
             }
