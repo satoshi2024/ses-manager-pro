@@ -458,6 +458,38 @@ case_retention_timezone_matrix() {
   assert_eq "$del_utc" "$del_jst" "TZ=UTC/Asia/Tokyo で deletable 一致"
 }
 
+# checkpoint 3,000 件規模（15 分ごと・PITR 30 日で約 2,880 件）でも graph を引数で渡さないため
+# jq の引数長上限（128 KiB）で失敗しないこと
+case_retention_many_checkpoints() {
+  setup_metadata
+  local i day hour min ts
+  for ((i = 0; i < 3000; i++)); do
+    day=$((1 + i / 96)); hour=$(((i % 96) / 4)); min=$(((i % 4) * 15))
+    printf -v ts '2026-01-%02dT%02d:%02d:00Z' "$day" "$hour" "$min"
+    printf '{"kind":"checkpoint","status":"VALID","consistency_time_utc":"%s","restic_snapshot_id":"cp-many-%d","binlog_end":{"file":"binlog.000045","position":0},"uploads_snapshot_id":"up-many-%d","manifest_sha256":"m"}\n' \
+      "$ts" "$i" "$i" > "$INDEX_DIR/checkpoint-many-$i.json"
+  done
+  run_dry
+  assert_zero "$RC" "checkpoint 3,000 件でも dry-run 成功"
+  local cnt
+  cnt=$(printf '%s' "$OUT" | jq -r '.graph.checkpoints | length')
+  assert_eq "3041" "$cnt" "graph に全 checkpoint が入る"
+}
+
+# 0 バイトの metadata は黙って無視せず停止すること（書き込み途中の checkpoint の見落とし防止）
+case_retention_empty_metadata_stops() {
+  setup_metadata
+  : > "$INDEX_DIR/checkpoint-empty.json"
+  run_dry
+  assert_nonzero "$RC" "0 バイト checkpoint で停止"
+  assert_contains "$OUT" "0 バイト" "理由"
+  rm "$INDEX_DIR/checkpoint-empty.json"
+  : > "$INDEX_DIR/full-empty.json"
+  run_dry
+  assert_nonzero "$RC" "0 バイト full で停止"
+  assert_contains "$OUT" "0 バイト" "理由"
+}
+
 run_case case_retention_window_all_kept
 run_case case_retention_daily_weekly_rep
 run_case case_retention_old_chain_deletable
@@ -473,6 +505,8 @@ run_case case_retention_apply_report_mismatch
 run_case case_retention_apply_approval_missing
 run_case case_retention_prune_race
 run_case case_retention_timezone_matrix
+run_case case_retention_many_checkpoints
+run_case case_retention_empty_metadata_stops
 run_case case_key_rotation
 
 if grep -r "$FAKE_PW" "$TEST_LOG" > /dev/null 2>&1; then

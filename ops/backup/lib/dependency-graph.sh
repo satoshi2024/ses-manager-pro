@@ -51,6 +51,14 @@ dep::build_graph() { # index_dir binlog_index_path -> JSON
   local index_dir=$1 binlog_index=${2:-}
   local fulls="[]" checkpoints="[]"
   local f
+  # 0 バイトの metadata は書き込み途中で切れた可能性がある。jq -s は空入力を成功扱いにして
+  # 黙って一覧から落とすため、不正として停止する（削除候補の誤計算を防ぐ）。
+  for f in "$index_dir"/full-*.json "$index_dir"/checkpoint-*.json; do
+    if [[ -e "$f" && ! -s "$f" ]]; then
+      echo "[dependency-graph] ERROR: 0 バイトの metadata があります（書き込み途中の可能性）: $f" >&2
+      return 1
+    fi
+  done
   local full_files=() cp_files=()
   for f in "$index_dir"/full-*.json; do
     [[ -e "$f" ]] && full_files+=("$f")
@@ -95,18 +103,22 @@ dep::build_graph() { # index_dir binlog_index_path -> JSON
   fi
 
   local binlogs="[]"
+  if [[ -n "$binlog_index" && -f "$binlog_index" && ! -s "$binlog_index" ]]; then
+    echo "[dependency-graph] ERROR: 0 バイトの binlog index があります（書き込み途中の可能性）: $binlog_index" >&2
+    return 1
+  fi
   if [[ -n "$binlog_index" && -f "$binlog_index" ]]; then
     binlogs=$(jq -c '[.[] | {file, snapshot_id}]' "$binlog_index" 2>/dev/null || echo "[]")
   fi
-  jq -n --argjson fulls "$fulls" --argjson cps "$checkpoints" --argjson bins "$binlogs" \
-    '{fulls: $fulls, checkpoints: $cps, binlogs: $bins}'
+  printf '%s\n%s\n%s\n' "$fulls" "$checkpoints" "$binlogs" \
+    | jq -sc '{fulls: .[0], checkpoints: .[1], binlogs: .[2]}'
 }
 
 # 対象 checkpoint のチェーン（base full + binlog 一覧）を計算
 dep::chain_for_checkpoint() { # graph_json checkpoint_json -> JSON
   local graph=$1 cp=$2
-  jq -nc --argjson graph "$graph" --argjson cp "$cp" \
-    "$_DEP_JQ_HELPERS"' chain_for_cp($graph; $cp)'
+  printf '%s\n%s\n' "$graph" "$cp" \
+    | jq -sc "$_DEP_JQ_HELPERS"' chain_for_cp(.[0]; .[1])'
 }
 
 # チェーンが完全か（base full / binlog が揃っているか）
@@ -127,7 +139,8 @@ dep::age_days() { # now_utc ts_utc
 dep::attach_age_days() { # graph_json now_utc -> JSON array
   local graph=$1 now=$2
   local fast
-  fast=$(jq -nc --argjson graph "$graph" --arg now "$now" "$_DEP_JQ_HELPERS"'
+  fast=$(printf '%s\n' "$graph" | jq -c --arg now "$now" "$_DEP_JQ_HELPERS"'
+    . as $graph |
     ($now | iso_to_epoch) as $now_e |
     [$graph.checkpoints[] | select(.status == "VALID")] as $valid |
     if ($now_e != null) and ($valid | all((.consistency_time_utc | iso_to_epoch) != null)) then
@@ -140,14 +153,19 @@ dep::attach_age_days() { # graph_json now_utc -> JSON array
     return 0
   fi
 
-  local cp_rows="[]" row ts age
+  local row ts age
+  local aged_lines=""
   while IFS= read -r row; do
     [[ -n "$row" ]] || continue
     ts=$(jq -r '.consistency_time_utc // empty' <<< "$row")
     age=$(dep::age_days "$now" "$ts") || continue
-    cp_rows=$(jq -c --argjson r "$row" --argjson a "$age" '. + [$r + {age_days: $a}]' <<< "$cp_rows")
+    aged_lines+=$(jq -c --argjson a "$age" '. + {age_days: $a}' <<< "$row")$'\n'
   done <<< "$(jq -c '.checkpoints[] | select(.status == "VALID")' <<< "$graph")"
-  printf '%s\n' "$cp_rows"
+  if [[ -n "$aged_lines" ]]; then
+    printf '%s' "$aged_lines" | jq -sc '.'
+  else
+    printf '[]\n'
+  fi
 }
 
 # 各 VALID checkpoint の PITR_AVAILABLE（チェーン完全性）マップを 1 回の jq で返す
@@ -155,8 +173,10 @@ dep::pitr_availability() { # graph_json now_utc -> JSON object
   local graph=$1 now=$2
   local cp_rows
   cp_rows=$(dep::attach_age_days "$graph" "$now")
-  jq -nc --argjson graph "$graph" --argjson rows "$cp_rows" "$_DEP_JQ_HELPERS"'
-    reduce $rows[] as $r ({}; . + {($r.restic_snapshot_id): chain_is_complete(chain_for_cp($graph; $r))})'
+  printf '%s\n%s\n' "$graph" "$cp_rows" \
+    | jq -sc "$_DEP_JQ_HELPERS"'
+      .[0] as $graph | .[1] as $rows |
+      reduce $rows[] as $r ({}; . + {($r.restic_snapshot_id): chain_is_complete(chain_for_cp($graph; $r))})'
 }
 
 # retention policy に基づき保持/削除候補を計算（dry-run と同一ロジック）
@@ -165,15 +185,14 @@ dep::compute_retention() { # graph_json pitr_days daily_days weekly_count monthl
   local cp_rows
   cp_rows=$(dep::attach_age_days "$graph" "$now")
 
-  jq -nc \
-    --argjson graph "$graph" \
-    --argjson cp_rows "$cp_rows" \
+  printf '%s\n%s\n' "$graph" "$cp_rows" | jq -sc \
     --argjson pitr "$pitr" \
     --argjson daily "$daily" \
     --argjson weekly "$weekly" \
     --argjson monthly "$monthly" \
     --arg now "$now" \
     "$_DEP_JQ_HELPERS"'
+      .[0] as $graph | .[1] as $cp_rows |
       def bucket7: ((.age_days / 7) | floor);
       def bucket30: ((.age_days / 30) | floor);
 

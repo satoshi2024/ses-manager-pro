@@ -408,8 +408,10 @@ class FeatureSwitchRouteCoverageTest {
         String myCertification = read("src/main/resources/templates/my/certification-learning-skill-gap.html");
         String myCertificationJs = read("src/main/resources/static/js/modules/my-certification-learning-skill-gap.js");
 
-        // NF-04: manifestとSW登録フラグだけ。下書き復元リンクはOFFでも出す（ロック済み下書きの復元経路）
-        assertThat(count(base, "disabledFeatures.contains('nf04')")).isEqualTo(2);
+        // NF-04: SW登録フラグ（ses-pwa-shell=off）と manifest・apple-touch-icon・
+        // apple-mobile-web-app 系 meta・theme-color の shell 資産だけ。
+        // 下書き復元リンクはOFFでも出す（ロック済み下書きの復元経路）
+        assertThat(count(base, "disabledFeatures.contains('nf04')")).isEqualTo(6);
         assertThat(base).contains("name=\"ses-pwa-shell\" content=\"off\"");
         assertThat(base).contains("<a id=\"pwa-restore-link\" href=\"/offline.html\"");
         assertThat(common).contains("shellDisabled: function()", "this.unregisterShell();", "'ses-pwa-shell-'");

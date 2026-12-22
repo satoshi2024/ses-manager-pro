@@ -30,6 +30,7 @@ public final class SharedMySqlTestContainer {
     private static final AtomicInteger SEQUENCE = new AtomicInteger();
 
     private static MySQLContainer<?> container;
+    private static RuntimeException initializationFailure;
     private static String previousDatabase;
 
     private SharedMySqlTestContainer() {
@@ -42,12 +43,12 @@ public final class SharedMySqlTestContainer {
         ensureInitialized();
 
         if (previousDatabase != null) {
-            executeAdminSql("DROP DATABASE IF EXISTS `" + previousDatabase + "`");
+            executeAdminSql(container, "DROP DATABASE IF EXISTS `" + previousDatabase + "`");
             previousDatabase = null;
         }
 
         String dbName = buildDatabaseName(prefix);
-        executeAdminSql("CREATE DATABASE `" + dbName + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        executeAdminSql(container, "CREATE DATABASE `" + dbName + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
         restoreTemplate(dbName);
         previousDatabase = dbName;
 
@@ -64,39 +65,59 @@ public final class SharedMySqlTestContainer {
         if (container != null) {
             return;
         }
+        if (initializationFailure != null) {
+            // 初期化に失敗したまま「初期化済み」とみなすと、後続クラスはテンプレート復元の
+            // 失敗など本来と違うエラーで落ちて原因が隠れる。最初の例外を保持して投げ直す。
+            throw new IllegalStateException(
+                    "共有 MySQL コンテナの初期化は前回失敗しています（本来の原因は cause を参照）",
+                    initializationFailure);
+        }
         MySQLContainer<?> started = new MySQLContainer<>(MySqlTestImages.image())
                 .withDatabaseName(TEMPLATE_DB)
                 .withUsername(USERNAME)
                 .withPassword(PASSWORD);
-        started.start();
+        try {
+            started.start();
+            executeAdminSql(started,
+                    "ALTER DATABASE `" + TEMPLATE_DB + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+            Flyway.configure()
+                    .dataSource(started.getJdbcUrl(), USERNAME, PASSWORD)
+                    .locations("classpath:db/migration")
+                    .outOfOrder(false)
+                    .load()
+                    .migrate();
+            dumpTemplate(started);
+        } catch (RuntimeException | Error ex) {
+            initializationFailure = ex instanceof RuntimeException runtime
+                    ? runtime
+                    : new IllegalStateException("共有 MySQL コンテナの初期化に失敗しました", ex);
+            try {
+                started.stop();
+            } catch (RuntimeException stopEx) {
+                ex.addSuppressed(stopEx);
+            }
+            throw ex;
+        }
+        // migrate と dump まで成功してから初めて初期化済みとして公開する
         container = started;
-
-        executeAdminSql("ALTER DATABASE `" + TEMPLATE_DB + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-        Flyway.configure()
-                .dataSource(started.getJdbcUrl(), USERNAME, PASSWORD)
-                .locations("classpath:db/migration")
-                .outOfOrder(false)
-                .load()
-                .migrate();
-        dumpTemplate();
     }
 
-    private static void dumpTemplate() {
+    private static void dumpTemplate(MySQLContainer<?> target) {
         String cmd = "MYSQL_PWD='" + PASSWORD + "' mysqldump -u" + USERNAME
                 + " --single-transaction --routines --triggers --no-create-db --no-tablespaces"
                 + " --default-character-set=utf8mb4 " + TEMPLATE_DB + " > " + TEMPLATE_DUMP;
-        execChecked(cmd, "テンプレート DB の mysqldump に失敗しました");
+        execChecked(target, cmd, "テンプレート DB の mysqldump に失敗しました");
     }
 
     private static void restoreTemplate(String dbName) {
         String cmd = "MYSQL_PWD='" + PASSWORD + "' mysql -u" + USERNAME
                 + " --default-character-set=utf8mb4 " + dbName + " < " + TEMPLATE_DUMP;
-        execChecked(cmd, "テンプレート DB の復元に失敗しました: " + dbName);
+        execChecked(container, cmd, "テンプレート DB の復元に失敗しました: " + dbName);
     }
 
-    private static void execChecked(String shellCommand, String errorPrefix) {
+    private static void execChecked(MySQLContainer<?> target, String shellCommand, String errorPrefix) {
         try {
-            ExecResult result = container.execInContainer("sh", "-c", shellCommand);
+            ExecResult result = target.execInContainer("sh", "-c", shellCommand);
             if (result.getExitCode() != 0) {
                 throw new IllegalStateException(errorPrefix
                         + " (exit=" + result.getExitCode() + ")\nstdout:\n" + result.getStdout()
@@ -109,8 +130,8 @@ public final class SharedMySqlTestContainer {
         }
     }
 
-    private static void executeAdminSql(String sql) {
-        try (Connection connection = DriverManager.getConnection(container.getJdbcUrl(), USERNAME, PASSWORD);
+    private static void executeAdminSql(MySQLContainer<?> target, String sql) {
+        try (Connection connection = DriverManager.getConnection(target.getJdbcUrl(), USERNAME, PASSWORD);
              Statement statement = connection.createStatement()) {
             statement.execute(sql);
         } catch (Exception ex) {

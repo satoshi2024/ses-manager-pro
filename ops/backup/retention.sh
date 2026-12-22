@@ -79,16 +79,16 @@ retention::build_report() { # -> report JSON
   local avail
   avail=$(dep::pitr_availability "$graph" "$now")
 
-  jq -n \
+  # graph / dec / avail は checkpoint 数に比例して大きくなるため、引数（128KiB 上限）ではなく
+  # 標準入力で渡す
+  printf '%s\n%s\n%s\n' "$dec" "$avail" "$graph" | jq -s \
     --arg generated_at_utc "$now" \
     --arg pitr_days "$RETENTION_PITR_DAYS" \
     --arg daily_days "$RETENTION_DAILY_DAYS" \
     --arg weekly_count "$RETENTION_WEEKLY_COUNT" \
     --arg monthly_count "$RETENTION_MONTHLY_COUNT" \
-    --argjson dec "$dec" \
-    --argjson avail "$avail" \
-    --argjson graph "$graph" \
-    '{schema_version: 1, kind: "retention-report",
+    '.[0] as $dec | .[1] as $avail | .[2] as $graph |
+     {schema_version: 1, kind: "retention-report",
       generated_at_utc: $generated_at_utc,
       policy: {pitr_days: ($pitr_days|tonumber), daily_days: ($daily_days|tonumber),
                weekly_count: ($weekly_count|tonumber), monthly_count: ($monthly_count|tonumber)},
@@ -144,10 +144,10 @@ retention::apply() { # report_file claim1 claim2
   local repo_snaps targets
   repo_snaps=$("$RESTIC_BIN" -r "$RESTIC_REPOSITORY" snapshots --json 2>/dev/null \
     | jq -r '[.[].id]' 2>/dev/null || echo "[]")
-  targets=$(jq -n \
-    --argjson del "$(printf '%s' "$before" | jq -c '.deletable_snapshots + .deletable_binlog_snapshots')" \
-    --argjson repo "$repo_snaps" \
-    '[ $del[] | select(. as $d | $repo | index($d)) ]')
+  targets=$(printf '%s\n%s\n' \
+      "$(printf '%s' "$before" | jq -c '.deletable_snapshots + .deletable_binlog_snapshots')" \
+      "$repo_snaps" \
+    | jq -sc '.[0] as $del | .[1] as $repo | [ $del[] | select(. as $d | $repo | index($d)) ]')
   local del_targets
   del_targets=$(printf '%s' "$targets" | jq -r 'length')
   local targs=()

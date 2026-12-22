@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>journal 設定が無ければ pool を作らず、接続も application DB の照会も試みない。prod の flag ON で設定が無ければ
  *       起動しない（prod 以外では起動する）。</li>
  * </ul>
- * Journal の接続先は到達しない loopback の port（実 MySQL は不要）。実 MySQL への検査は shard-2 の MySQL test が行う。
+ * Journal の接続先は到達しない loopback の port（実 MySQL は不要）。実 MySQL への検査は mysql shard の MySQL test が行う。
  */
 @SpringBootTest(properties = {
         "privacy.journal.datasource.url=" + PrivacyJournalConnectionsContextTest.UNREACHABLE_URL,

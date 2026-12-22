@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * b-14（W2-NF06 review P3-5）: 取込 stage 照合の storage key 照会に索引がある（V200）ことと、H2 の試験 schema が同じ索引を
- * 持つことを Docker なしで固定する。実 MySQL での索引の存在は {@code FlywayMigrationSmokeTest}（mysql shard 3）が確かめる。
+ * 持つことを Docker なしで固定する。実 MySQL での索引の存在は {@code FlywayMigrationSmokeTest}（mysql shard）が確かめる。
  */
 class ImportStageStorageKeyIndexContractTest {
     private static final Pattern INDEX = Pattern.compile(
