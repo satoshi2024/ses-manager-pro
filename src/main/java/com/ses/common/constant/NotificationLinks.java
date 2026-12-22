@@ -1,5 +1,7 @@
 package com.ses.common.constant;
 
+import com.ses.common.enums.FileKind;
+
 /**
  * 通知リンク先ページルートの定数。
  *
@@ -233,12 +235,17 @@ public final class NotificationLinks {
      * 種別ごとの upload の画面を開く。種別から決められない時はダッシュボード。
      */
     public static String fileUpload(String fileKind) {
-        return switch (fileKind == null ? "" : fileKind) {
-            case "SKILL_SHEET", "PHOTO" -> ENGINEER_LIST;
-            case "PROJECT_EMAIL" -> PROJECT_INGESTION;
-            case "BP_EMAIL" -> BP_AVAILABILITY_INGESTION;
-            default -> DASHBOARD;
-        };
+        // CONTRACT_DOCUMENT など enum に無い種別も保存されているため、valueOf でなく名前で比べる。
+        if (FileKind.SKILL_SHEET.name().equals(fileKind) || FileKind.PHOTO.name().equals(fileKind)) {
+            return ENGINEER_LIST;
+        }
+        if (FileKind.PROJECT_EMAIL.name().equals(fileKind)) {
+            return PROJECT_INGESTION;
+        }
+        if (FileKind.BP_EMAIL.name().equals(fileKind)) {
+            return BP_AVAILABILITY_INGESTION;
+        }
+        return DASHBOARD;
     }
 
     /** 顧客詳細への遷移リンク（/customer/{id}） */
