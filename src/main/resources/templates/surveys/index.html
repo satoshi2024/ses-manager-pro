@@ -57,11 +57,19 @@
             <div class="modal-header"><h5 class="modal-title" th:text="#{survey.newCampaign}">キャンペーン作成</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
             <div class="modal-body">
+                <label for="campaign-template" class="form-label" th:text="#{survey.template}">テンプレート</label>
                 <select id="campaign-template" class="form-select bg-dark border-secondary text-light mb-2"></select>
+                <label for="campaign-title" class="form-label" th:text="#{survey.title}">タイトル</label>
                 <input type="text" id="campaign-title" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{survey.title}">
                 <div class="survey-campaign-period">
-                    <input type="date" id="campaign-from" class="form-control bg-dark border-secondary text-light">
-                    <input type="date" id="campaign-to" class="form-control bg-dark border-secondary text-light">
+                    <div>
+                        <label for="campaign-from" class="form-label" th:text="#{survey.periodFrom}">開始日</label>
+                        <input type="date" id="campaign-from" class="form-control bg-dark border-secondary text-light">
+                    </div>
+                    <div>
+                        <label for="campaign-to" class="form-label" th:text="#{survey.periodTo}">終了日</label>
+                        <input type="date" id="campaign-to" class="form-control bg-dark border-secondary text-light">
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">

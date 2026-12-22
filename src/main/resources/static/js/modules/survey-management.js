@@ -39,7 +39,7 @@ function loadTemplates() {
     SES.api.get('/api/surveys/templates', { current: 1, size: 100 }).then(d => {
         const body = document.getElementById('template-body');
         const rows = d.records || [];
-        body.innerHTML = rows.length ? rows.map(t => `<tr><td>${SES.escapeHtml(t.templateKey)}</td><td>${SES.escapeHtml(t.title)}</td>
+        body.innerHTML = rows.length ? rows.map(t => `<tr><td>${SES.escapeHtml(t.templateKey)}</td><td class="prose-cell">${SES.escapeHtml(t.title)}</td>
             <td class="text-nowrap">${surveyStatusBadge(t.status)}</td><td class="text-end text-nowrap">${(t.questions || []).length}</td></tr>`).join('')
             : '<tr><td colspan="4" class="text-center text-muted">—</td></tr>';
         const sel = document.getElementById('campaign-template');
@@ -60,7 +60,7 @@ function loadCampaigns() {
         surveyCampaignTitles.clear();
         rows.forEach(c => surveyCampaignTitles.set(Number(c.id), c.title || ''));
         body.innerHTML = rows.length ? rows.map(c => `<tr>
-            <td>${SES.escapeHtml(c.title)}</td>
+            <td class="prose-cell">${SES.escapeHtml(c.title)}</td>
             <td class="text-nowrap">${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</td>
             <td class="text-nowrap">${surveyStatusBadge(c.status)}</td>
             <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-2">${c.status === 'DRAFT' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap survey-state-btn" data-act="activate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.activate','配信開始'))}</button>` : ''}${c.status === 'ACTIVE' ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap survey-state-btn" data-act="close" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.close','締め切り'))}</button>` : ''}<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-act="aggregate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.aggregate','集計'))}</button></div></td></tr>`).join('')

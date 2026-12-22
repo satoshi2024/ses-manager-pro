@@ -25,7 +25,7 @@
             <form id="searchForm" class="row g-3" onsubmit="loadBpCompanies(1); return false;">
                 <div class="col-md-4">
                     <label for="keyword" class="form-label text-light small" th:text="#{bpCompany.search.keyword}">キーワード検索</label>
-                    <input type="text" class="form-bg-dark form-control form-control-sm text-light border-secondary" id="keyword" th:placeholder="#{bpCompany.search.keywordPlaceholder}" placeholder="会社名、カナ、法人番号、登録番号">
+                    <input type="text" class="form-bg-dark form-control form-control-sm text-light border-secondary" id="keyword" th:placeholder="#{bpCompany.search.keywordPlaceholder}" placeholder="会社名・法人番号など">
                 </div>
                 <div class="col-md-3">
                     <label for="entityType" class="form-label text-light small" th:text="#{bpCompany.field.entityType}">事業体区分</label>
@@ -139,7 +139,7 @@
                     </form>
                 </div>
                 <div class="modal-footer border-secondary">
-                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
                     <button type="button" class="btn btn-primary btn-sm" onclick="saveBpCompany()" th:text="#{common.save}">保存</button>
                 </div>
             </div>

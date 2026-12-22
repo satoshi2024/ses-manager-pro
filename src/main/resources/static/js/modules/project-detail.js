@@ -63,7 +63,7 @@ $(function () {
         $('#pd-opportunity').text(p.sourceOpportunityId != null ? '#' + p.sourceOpportunityId : '—');
         $('#pd-unitMin').text(p.unitPriceMin != null ? '¥' + Number(p.unitPriceMin).toLocaleString() : '—');
         $('#pd-unitMax').text(p.unitPriceMax != null ? '¥' + Number(p.unitPriceMax).toLocaleString() : '—');
-        $('#pd-count').text(p.requiredCount != null ? p.requiredCount + '人' : '—');
+        $('#pd-count').text(p.requiredCount != null ? p.requiredCount + SES.i18n.t('project.requiredCount.unit', '名') : '—');
         $('#pd-location').text(p.workLocation || '—');
         $('#pd-remote').text(SES.i18n.e('remoteType', p.remoteType) || '—');
         $('#pd-period').text([p.startDate, p.endDate].filter(Boolean).join(' 〜 ') || '—');

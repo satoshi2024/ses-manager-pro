@@ -98,6 +98,10 @@ async function loadApprovalRoutes() {
 }
 function renderApprovalRoutes(routes) {
     const body = $('#approvalRoutesBody').empty();
+    // 対象ルートを選んでいない時は新規登録なので、送信ボタンの表示を切り替える（#959）
+    const submitLabel = function () { $('#approvalRouteSubmit').text($('#approvalRouteIdSelect').val() ? SES.i18n.t('approval.routes.save', '新バージョンを登録') : SES.i18n.t('approval.routes.create', 'ルートを登録')); };
+    $('#approvalRouteIdSelect').off('change.submitLabel').on('change.submitLabel', submitLabel);
+    $('#approvalRouteForm').off('reset.submitLabel').on('reset.submitLabel', function () { setTimeout(submitLabel, 0); });
     const routeSelect = $('#approvalRouteIdSelect');
     const current = routeSelect.val();
     if (routeSelect.length) {

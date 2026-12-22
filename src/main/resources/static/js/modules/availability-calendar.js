@@ -195,7 +195,8 @@ document.addEventListener('DOMContentLoaded', function() {
                         },
                         min: new Date(fromStr + '-01').getTime(),
                         max: new Date(new Date(toStr + '-01').getFullYear(), new Date(toStr + '-01').getMonth() + 1, 0).getTime(),
-                        ticks: { color: chartColors.textColor },
+                        // 狭い幅では年月を間引いて斜めにし、重ならないようにする（#948）
+                        ticks: { color: chartColors.textColor, autoSkip: true, autoSkipPadding: 12, maxRotation: 60 },
                         grid: { color: chartColors.gridColor }
                     },
                     y: {

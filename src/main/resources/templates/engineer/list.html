@@ -60,14 +60,14 @@
                 <div id="saved-view-container"></div>
             </div>
             <form id="searchForm" onsubmit="event.preventDefault(); loadEngineers(1);" class="row g-3 align-items-end">
-                <div class="col-md-2">
+                <div class="col-md-4 col-xxl-2">
                     <label for="searchName" class="form-label text-muted small" th:text="#{engineer.name}">名前</label>
                     <div class="input-group">
                         <span class="input-group-text bg-dark border-secondary text-muted border-end-0"><i class="bi bi-search"></i></span>
                         <input type="text" class="form-control bg-dark border-secondary border-start-0 text-light focus-ring focus-ring-primary" id="searchName" name="name" th:placeholder="#{engineer.placeholder.name}" data-suggest="engineers">
                     </div>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-4 col-lg-3 col-xxl-2">
                     <label for="searchStatus" class="form-label text-muted small" th:text="#{engineer.status}">ステータス</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchStatus" name="status">
                         <option value="" th:text="#{common.all}">すべて</option>
@@ -77,7 +77,7 @@
                         <option value="退場予定" th:text="#{enum.engineerStatus.retiring}"></option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-4 col-lg-3 col-xxl-2">
                     <label for="searchEmpType" class="form-label text-muted small" th:text="#{engineer.employmentType}">雇用形態</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchEmpType" name="empType">
                         <option value="" th:text="#{common.all}">すべて</option>
@@ -86,26 +86,26 @@
                         <option value="BP" th:text="#{engineer.employmentType.bp}">フリーランス/BP</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-4 col-lg-3 col-xxl-2">
                     <label for="searchSkill" class="form-label text-muted small" th:text="#{engineer.skills}">スキル</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchSkill" name="skillId">
                         <option value="" th:text="#{common.all}">すべて</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-4 col-lg-3 col-xxl-2">
                     <label for="searchSalesUser" class="form-label text-muted small" th:text="#{engineerSales.salesUser}">担当営業</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchSalesUser" name="salesUserId">
                         <option value="" th:text="#{common.all}">すべて</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-4 col-lg-3 col-xxl-2">
                     <label for="searchRiskLevel" class="form-label text-muted small" th:text="#{engineerFollowup.filterRiskLevel}">定着リスク</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchRiskLevel" name="riskLevel">
                         <option value="" th:text="#{common.all}">すべて</option>
                         <option value="high" th:text="#{engineerFollowup.filterRiskLevel.high}">高リスクのみ</option>
                     </select>
                 </div>
-                <div class="col-md-2">
+                <div class="col-md-4 col-lg-3 col-xxl-2">
                     <label for="searchAccountLink" class="form-label text-muted small" th:text="#{engineer.accountLink.filter}">ログインアカウント</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchAccountLink" name="accountLinked">
                         <option value="" th:text="#{common.all}">すべて</option>
@@ -113,7 +113,7 @@
                         <option value="false" th:text="#{engineer.accountLink.filter.unlinked}">未紐付け</option>
                     </select>
                 </div>
-                <div class="col-md-2" sec:authorize="hasAnyRole('管理者','HR')">
+                <div class="col-md-4 col-lg-3 col-xxl-2" sec:authorize="hasAnyRole('管理者','HR')">
                     <label for="searchIncludeResigned" class="form-label text-muted small" th:text="#{engineer.resigned.filter}">退社済み</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchIncludeResigned" name="includeResigned">
                         <option value="" th:text="#{engineer.resigned.filter.exclude}">表示しない</option>

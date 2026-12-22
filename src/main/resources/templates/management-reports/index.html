@@ -142,7 +142,7 @@
                 <label class="form-label text-muted small" for="report-template-name" th:text="#{managementReport.name}">名称</label>
                 <input class="form-control bg-secondary text-white border-dark" id="report-template-name" th:placeholder="#{managementReport.namePlaceholder}" placeholder="月次管理レポート" maxlength="200" required>
             </form></div>
-            <div class="modal-footer border-dark"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" type="button" id="save-report-template" th:text="#{managementReport.save}">保存</button></div>
+            <div class="modal-footer border-dark"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" type="button" id="save-report-template" th:text="#{managementReport.save}">保存</button></div>
         </div></div>
     </div>
     <div class="modal fade" id="report-version-modal" tabindex="-1" aria-hidden="true">
@@ -157,7 +157,7 @@
                 <textarea class="form-control bg-secondary text-white border-dark" id="report-version-recipients" rows="2" placeholder='{"roles":["管理者","マネージャー"]}'></textarea>
                 <div class="form-text text-muted" th:text="#{managementReport.formatHint}">出力形式はPDF・Excel・CSV、タイムゾーンはAsia/Tokyo、保持期間は7年に固定されます。</div>
             </div>
-            <div class="modal-footer border-dark"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" type="button" id="save-report-version" th:text="#{managementReport.createVersion}">版を作成</button></div>
+            <div class="modal-footer border-dark"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button class="btn btn-primary" type="button" id="save-report-version" th:text="#{managementReport.createVersion}">版を作成</button></div>
         </div></div>
     </div>
 </div>

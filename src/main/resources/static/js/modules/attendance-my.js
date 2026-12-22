@@ -79,10 +79,11 @@
     function addBreakRow(breaks) {
         const container = document.getElementById('attendanceBreaks');
         const row = document.createElement('div');
-        row.className = 'row g-1 align-items-center mb-1 break-row';
-        row.innerHTML = `<div class="col-5"><input type="time" class="form-control form-control-sm break-start"></div>` +
-            `<div class="col-5"><input type="time" class="form-control form-control-sm break-end"></div>` +
-            `<div class="col-2"><button type="button" class="btn btn-sm btn-outline-danger break-remove" title="${esc(t('attendance.breakRemove','削除'))}">&times;</button></div>`;
+        // 「×」が次の行へ落ちないよう1行に固定する（#959）
+        row.className = 'd-flex flex-nowrap gap-1 align-items-center mb-1 break-row';
+        row.innerHTML = `<div class="flex-fill"><input type="time" class="form-control form-control-sm break-start"></div>` +
+            `<div class="flex-fill"><input type="time" class="form-control form-control-sm break-end"></div>` +
+            `<div class="flex-shrink-0"><button type="button" class="btn btn-sm btn-outline-danger break-remove" title="${esc(t('attendance.breakRemove','削除'))}">&times;</button></div>`;
         row.querySelector('.break-remove').addEventListener('click', () => row.remove());
         container.appendChild(row);
         if (breaks && breaks[0]) {

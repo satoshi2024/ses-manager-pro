@@ -2,15 +2,18 @@
    ブラウザ標準カレンダーはブラウザの表示言語で描かれるため使わない。 */
 
 .ses-date-input {
-    padding-right: 2rem;
+    padding-right: 1.75rem;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236c757d' stroke-width='1.5'%3E%3Crect x='1.5' y='2.5' width='13' height='12' rx='2'/%3E%3Cpath d='M1.5 6h13M5 1v3M11 1v3'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
-    background-position: right 0.55rem center;
+    background-position: right 0.5rem center;
     background-size: 1rem;
 }
 
 .ses-date-picker {
     position: fixed;
+    box-sizing: border-box;
+    overflow: auto;
+    overscroll-behavior: contain;
     z-index: 1080;
     padding: 0.6rem;
     border: 1px solid var(--bs-border-color, #dee2e6);

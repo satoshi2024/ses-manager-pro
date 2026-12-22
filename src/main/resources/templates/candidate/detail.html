@@ -12,14 +12,14 @@
             <a href="/candidate/list" class="text-decoration-none text-muted me-2 hover-text-info"><i class="bi bi-arrow-left"></i></a>
             <i class="bi bi-person-plus me-2 text-primary"></i><span id="header-candidate-name" th:text="#{candidate.detail}">候補者詳細</span>
         </h2>
-        <div>
+        <div class="d-flex flex-wrap justify-content-end gap-2">
             <button id="btn-convert-engineer" class="btn btn-success shadow-sm d-none" onclick="convertToEngineer()">
                 <i class="bi bi-person-check me-1"></i><th:block th:text="#{candidate.convertToEngineer}">エンジニアとして登録</th:block>
             </button>
-            <button id="btn-ingest-resume" class="btn btn-outline-info shadow-sm ms-2 d-none" onclick="startResumeIngestion()">
+            <button id="btn-ingest-resume" class="btn btn-outline-info shadow-sm d-none" onclick="startResumeIngestion()">
                 <i class="bi bi-file-earmark-arrow-up me-1"></i><th:block th:text="#{candidate.ingestFromSkillSheet}">スキルシートから要員化</th:block>
             </button>
-            <button id="btn-change-stage" class="btn btn-primary shadow-sm ms-2" data-bs-toggle="modal" data-bs-target="#stageModal" disabled>
+            <button id="btn-change-stage" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#stageModal" disabled>
                 <i class="bi bi-arrow-repeat me-1"></i><th:block th:text="#{candidate.activity.changeStage}">ステージ変更</th:block>
             </button>
         </div>

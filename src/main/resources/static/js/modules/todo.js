@@ -433,14 +433,19 @@ function renderPagination(pageData) {
         html += `<li class="page-item disabled"><a class="page-link bg-dark border-secondary text-muted" href="#" tabindex="-1" aria-disabled="true"><i class="bi bi-chevron-left"></i></a></li>`;
     }
 
-    // Pages (Simplified)
-    for (let i = 1; i <= pageData.pages; i++) {
-        if (i === pageData.current) {
+    // ページ番号はタスク一覧と同じく省略して枠内に収める（#951）
+    const items = (window.SES && SES.pagination && typeof SES.pagination.pageRange === 'function')
+        ? SES.pagination.pageRange(pageData.current, pageData.pages)
+        : Array.from({ length: pageData.pages }, (_, index) => index + 1);
+    items.forEach(function (i) {
+        if (i === '...') {
+            html += `<li class="page-item disabled"><span class="page-link bg-dark border-secondary text-muted">...</span></li>`;
+        } else if (i === pageData.current) {
             html += `<li class="page-item active"><a class="page-link bg-primary border-primary" href="#" onclick="event.preventDefault()">${i}</a></li>`;
         } else {
             html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="#" onclick="event.preventDefault(); loadTodos(${i})">${i}</a></li>`;
         }
-    }
+    });
 
     // Next
     if (pageData.current < pageData.pages) {

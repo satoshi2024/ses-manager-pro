@@ -12,6 +12,14 @@
         <h2 class="h3 mb-0 text-light"><i class="bi bi-speedometer2 me-2 text-primary"></i><th:block th:text="#{my.dashboard.title}">マイダッシュボード</th:block></h2>
     </div>
 
+    <!-- 申請の状況はまず確認する情報なので、先頭に置く（#959） -->
+    <div class="card bg-card border-dark shadow-sm mb-3">
+        <div class="card-body">
+            <h6 class="text-muted small text-uppercase" th:text="#{my.dashboard.section.requests}">申請状況</h6>
+            <div id="my-request-summary" class="text-muted small"><span th:text="#{my.dashboard.loading}">読み込み中…</span></div>
+        </div>
+    </div>
+
     <div class="row g-3 mb-4">
         <div class="col-md-4">
             <div class="card bg-card border-dark shadow-sm h-100">
@@ -49,13 +57,6 @@
                     </ul>
                 </div>
             </div>
-        </div>
-    </div>
-
-    <div class="card bg-card border-dark shadow-sm mb-3">
-        <div class="card-body">
-            <h6 class="text-muted small text-uppercase" th:text="#{my.dashboard.section.requests}">申請状況</h6>
-            <div id="my-request-summary" class="text-muted small"><span th:text="#{my.dashboard.loading}">読み込み中…</span></div>
         </div>
     </div>
 </div>

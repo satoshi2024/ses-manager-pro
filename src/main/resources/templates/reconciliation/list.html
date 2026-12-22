@@ -7,6 +7,8 @@
     <!-- スマホ幅では候補・消込操作が見切れないよう縦積みカード表示にする（#424） -->
     <th:block layout:fragment="page-css"><style>
         @media (max-width: 768px) {
+            /* #946: カード表示では common.css の列数に応じた最小幅を外す */
+            .table-responsive > table.reconciliation-table.table { min-width: 0; }
             .reconciliation-table thead { display: none; }
             .reconciliation-table, .reconciliation-table tbody,
             .reconciliation-table tr, .reconciliation-table td { display: block; width: 100%; }

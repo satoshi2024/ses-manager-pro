@@ -43,9 +43,9 @@ class Issue936ApprovalRouteFormContractTest {
                 .contains("aria-controls=\"approvalRouteCreateCollapse\"");
         String panel = html.substring(html.indexOf("id=\"approvalRouteCreateCollapse\""),
                 html.indexOf("id=\"approvalDelegationsBody\""));
-        // O2: キャンセル（欄を閉じる）が左、主ボタン（新バージョンを登録）が右
+        // O2: キャンセル（欄を閉じる）が左、主ボタン（新規はルート登録、対象ルート選択時は新バージョン登録）が右
         int cancel = panel.indexOf("#{common.cancel}");
-        int submit = panel.indexOf("#{approval.routes.save}");
+        int submit = panel.indexOf("#{approval.routes.create}");
         assertThat(cancel).isGreaterThanOrEqualTo(0);
         assertThat(submit).isGreaterThan(cancel);
         assertThat(panel).contains("justify-content-end")

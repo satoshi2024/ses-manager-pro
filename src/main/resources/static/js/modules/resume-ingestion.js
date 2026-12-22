@@ -68,7 +68,7 @@
             tbody.append(`
                 <tr>
                     <td class="ps-4">${SES.escapeHtml(row.originalFileName || '-')}</td>
-                    <td><span class="badge ${badgeClass}">${SES.escapeHtml(statusLabel(row.status))}</span>${errorDetail}</td>
+                    <td class="prose-cell"><span class="badge ${badgeClass}">${SES.escapeHtml(statusLabel(row.status))}</span>${errorDetail}</td>
                     <td class="text-nowrap">${row.createdAt ? SES.escapeHtml(String(row.createdAt).replace('T', ' ').substring(0, 16)) : '-'}</td>
                     <td class="text-end pe-4">
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">${SES.escapeHtml(t('resumeIngestion.js.action.review', 'レビュー'))}</a>` : ''}

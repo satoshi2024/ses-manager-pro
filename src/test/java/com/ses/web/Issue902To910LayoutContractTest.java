@@ -82,7 +82,8 @@ class Issue902To910LayoutContractTest {
         // date 入力は列の中で縮める（固有の最小幅で列外へ出て検索ボタンに重ならない）
         assertThat(block(css, ".mobile-date-range > :is(input[type=\"date\"], input[data-ses-picker-type=\"date\"])"))
                 .contains("flex: 1 1 0;")
-                .contains("min-width: 0;");
+                // #917: 値が最後まで読める幅を下限にする（列より広くはならない）
+                .contains("min-width: min(140px, 100%);");
         assertThat(block(css, ".mobile-date-range"))
                 .contains("flex-wrap: wrap;")
                 .contains("min-width: 0;");

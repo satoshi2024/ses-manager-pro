@@ -263,7 +263,7 @@ $(function () {
             const tr = $(`
                 <tr>
                     <td><strong class="text-info">${escapeHtml(a.assetTag)}</strong></td>
-                    <td>
+                    <td class="prose-cell">
                         <div class="fw-bold">${escapeHtml(a.assetName)}</div>
                         <small class="text-muted">${escapeHtml(a.note || '')}</small>
                     </td>
