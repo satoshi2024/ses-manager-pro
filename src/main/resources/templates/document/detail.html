@@ -67,7 +67,9 @@
                         </tr>
                         <tr>
                             <th class="text-muted" th:text="#{document.detail.status} + ':'">ステータス:</th>
-                            <td id="detailStatus">-</td>
+                            <td><span id="detailStatus">-</span>
+                                <span id="detailDisposal" class="ms-1"></span>
+                                <a id="detailDisposalLink" class="small ms-1 d-none" href="#" th:if="${#authorization.expression('hasRole(''管理者'')')}" th:text="#{document.disposal.viewRequest}">廃棄申請を見る</a></td>
                         </tr>
                         <tr>
                             <th class="text-muted" th:text="#{document.detail.retentionUntil} + ':'">保存期限:</th>

@@ -220,6 +220,15 @@ public interface DocumentService {
     }
 
     /**
+     * 文書の廃棄申請の一覧（管理者だけ。#986）。
+     *
+     * @param status    状態での絞り込み（null・空なら全件）
+     * @param requestId 1件だけ表示するときの申請ID（文書の詳細からのリンク用）
+     */
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.document.DocumentDisposalListDTO>
+            searchDisposalRequests(String status, Long requestId, Long page, Long pageSize);
+
+    /**
      * DataScope フィルタをクエリラッパーに適用する。
      */
     void applyDataScopeFilter(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.ses.entity.Document> wrapper);

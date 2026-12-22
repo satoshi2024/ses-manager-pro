@@ -157,4 +157,45 @@ public class EngineerBpAffiliationServiceImpl extends ServiceImpl<EngineerBpAffi
                 .orderByDesc(EngineerBpAffiliation::getValidFrom);
         return this.list(wrapper);
     }
+
+    @Override
+    public List<com.ses.dto.engineer.EngineerBpAffiliationDto> listHistoryWithCompanyName(Long engineerId) {
+        List<EngineerBpAffiliation> history = getAffiliationHistory(engineerId);
+        if (history.isEmpty()) {
+            return List.of();
+        }
+        java.util.Map<Long, String> names = new java.util.HashMap<>();
+        bpCompanyService.listByIds(history.stream().map(EngineerBpAffiliation::getBpCompanyId).distinct().toList())
+                .forEach(company -> names.put(company.getId(), company.getLegalName()));
+        EngineerBpAffiliation active = getActiveAffiliationAsOf(engineerId, LocalDate.now());
+        return history.stream()
+                .map(a -> new com.ses.dto.engineer.EngineerBpAffiliationDto(a.getId(), a.getBpCompanyId(),
+                        names.get(a.getBpCompanyId()), a.getValidFrom(), a.getValidTo(),
+                        active != null && active.getId().equals(a.getId())))
+                .toList();
+    }
+
+    @Override
+    public List<com.ses.dto.common.OptionDto> listCompanyOptions() {
+        Long tenantId = legacyBpTenantId(
+                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
+        if (tenantId == null) {
+            return List.of();
+        }
+        return bpCompanyService.searchBpCompanies(null, null, "ACTIVE", 1, 500, tenantId).getRecords().stream()
+                .map(c -> new com.ses.dto.common.OptionDto(c.getId(), c.getLegalName()))
+                .toList();
+    }
+
+    /** BP会社のtenant_idは数値（legacy）。BpAvailabilityApiController と同じ対応付け。 */
+    private static Long legacyBpTenantId(String tenantId) {
+        if ("default".equals(tenantId)) {
+            return 1L;
+        }
+        try {
+            return Long.valueOf(tenantId);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
 }

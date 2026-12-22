@@ -39,8 +39,14 @@ public class BpCompanyApiController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String entityType,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String risk,
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long size) {
+        if (risk != null && !risk.isBlank()) {
+            // リスクの通知から開いた時は、件数の数え方と同じ条件に当たる会社だけを出す（#991）。
+            return ApiResult.success(bpCompanyService.searchBpCompaniesByIds(
+                    bpRiskDashboardService.getRiskCompanyIds(risk), page, size));
+        }
         Page<BpCompanyDto> result = bpCompanyService.searchBpCompanies(keyword, entityType, status, page, size);
         return ApiResult.success(result);
     }

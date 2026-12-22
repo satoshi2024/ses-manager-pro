@@ -518,7 +518,7 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         AccountingTenantContextHolder.runWithTenant(incident.getTenantId(), () -> {
             for (Long userId : recipients) {
                 notificationService.publishToUser(userId, "BREAK_GLASS_ACTIVE", "緊急アクセスが有効になりました",
-                        "監査ログで対象操作と期限を確認してください", "/audit-log",
+                        "監査ログで対象操作と期限を確認してください", com.ses.common.constant.NotificationLinks.breakGlassAudit(incident.getId()),
                         "break-glass-active:" + incident.getId() + ":" + userId, "audit-log");
             }
         });

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{menu.documentDisposal}">文書の廃棄申請</title>
+</head>
+<body>
+<div layout:fragment="content" class="container-fluid py-3">
+    <div class="mb-4">
+        <h1 class="h3 mb-0"><i class="bi bi-trash me-2 text-primary"></i><span th:text="#{menu.documentDisposal}">文書の廃棄申請</span></h1>
+        <p class="text-muted small mb-0" th:text="#{document.disposal.listSubtitle}">廃棄申請の承認・却下・実行</p>
+    </div>
+
+    <div class="card shadow-sm border-0">
+        <div class="card-header py-3 d-flex flex-wrap align-items-end gap-3">
+            <div>
+                <label for="disposalStatus" class="form-label small mb-1" th:text="#{document.status}">ステータス</label>
+                <select id="disposalStatus" class="form-select form-select-sm">
+                    <option value="" th:text="#{document.status.all}">すべて</option>
+                    <option value="PENDING" th:text="#{document.disposal.status.PENDING}" selected>承認待ち</option>
+                    <option value="APPROVED" th:text="#{document.disposal.status.APPROVED}">承認済み</option>
+                    <option value="REJECTED" th:text="#{document.disposal.status.REJECTED}">却下</option>
+                    <option value="DISPOSED" th:text="#{document.disposal.status.DISPOSED}">廃棄済</option>
+                    <option value="FAILED" th:text="#{document.disposal.status.FAILED}">失敗</option>
+                </select>
+            </div>
+            <div id="disposalOnlyOne" class="small text-muted d-none">
+                <span th:text="#{document.disposal.showingOne}">選んだ申請だけを表示しています</span>
+                <button type="button" id="disposalShowAll" class="btn btn-link btn-sm p-0 ms-2 align-baseline" th:text="#{document.disposal.showAll}">すべて表示</button>
+            </div>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0" id="disposalTable">
+                    <thead class="table-light">
+                    <tr>
+                        <th class="text-nowrap" th:text="#{document.disposal.requestedAt}">申請日</th>
+                        <th class="text-nowrap" th:text="#{document.disposal.documentName}">文書名</th>
+                        <th class="text-nowrap" th:text="#{document.table.type}">文書種別</th>
+                        <th class="text-nowrap" th:text="#{document.table.retention}">保存期限</th>
+                        <th class="text-nowrap" th:text="#{document.disposal.requester}">申請者</th>
+                        <th class="text-nowrap" th:text="#{document.disposal.reason}">理由</th>
+                        <th class="text-nowrap" th:text="#{document.table.status}">状態</th>
+                        <th class="text-end text-nowrap" th:text="#{document.table.actions}">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="disposalTableBody">
+                    <tr><td colspan="8" class="text-center py-4 text-muted" th:text="#{common.loading}">読み込み中...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div id="disposalPager" class="card-footer d-flex justify-content-end align-items-center py-2"></div>
+    </div>
+</div>
+
+<th:block layout:fragment="page-js">
+    <script th:src="@{/js/modules/document.js}"></script>
+</th:block>
+</body>
+</html>

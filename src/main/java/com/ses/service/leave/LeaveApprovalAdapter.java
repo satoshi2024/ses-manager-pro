@@ -352,7 +352,10 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         }
     }
 
-    /** R2.3: 客先報告が必要な種別（config）の承認時、担当営業（主担当）へ個人通知する。 */
+    /**
+     * R2.3: 客先報告が必要な種別（config）の承認時、担当営業（主担当）へ個人通知する。
+     * 営業は休暇管理（/leave）を開けないため、その要員の詳細へ案内する（#991）。
+     */
     private void notifySalesRep(LeaveRequest leave) {
         String types = systemConfigService.getString("leave.sales-notification.types", "有給,特別休暇");
         if (types == null || !Arrays.asList(types.split(",")).contains(leave.getLeaveType())) {
@@ -365,7 +368,7 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         String message = "[\"notification.msg.LEAVE_APPROVED_SALES\", \"" + leave.getLeaveType() + "\", \""
                 + leave.getStartDate() + "\"]";
         notificationService.publishToUser(salesUserId, "LEAVE_APPROVED_SALES", "休暇承認のお知らせ",
-                message, "/engineer/list", "leave-approved:" + leave.getId(), "engineer");
+                message, com.ses.common.constant.NotificationLinks.engineerDetail(leave.getEngineerId()), "leave-approved:" + leave.getId(), "engineer");
     }
 
     private boolean isBalanceManaged(String leaveType) {

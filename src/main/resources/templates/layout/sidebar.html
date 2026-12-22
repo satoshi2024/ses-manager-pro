@@ -343,11 +343,11 @@
             </div>
 
             <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('quotation') or allowedMenus.contains('sales-order') or allowedMenus.contains('contract') or allowedMenus.contains('contract-document') or allowedMenus.contains('compliance-gate') or allowedMenus.contains('document-archive'))}">
-                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-contract" aria-controls="nav-section-contract" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/document'}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-contract" aria-controls="nav-section-contract" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/document' or currentNavKey == '/document/disposal'}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.contract}">契約</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-                <div class="collapse" id="nav-section-contract" th:classappend="${(currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/document') ? 'show' : ''}">
+                <div class="collapse" id="nav-section-contract" th:classappend="${(currentNavKey == '/quotation' or currentNavKey == '/sales-order' or currentNavKey == '/contract' or currentNavKey == '/contract-document' or currentNavKey == '/compliance-gate' or currentNavKey == '/document' or currentNavKey == '/document/disposal') ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('quotation')}">
                             <a th:href="@{/quotation}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/quotation' ? 'active bg-tertiary text-white' : 'text-secondary'}">
@@ -382,6 +382,12 @@
                             <a th:href="@{/document/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/document' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-archive me-2"></i>
                                 <span th:text="#{menu.documentArchive}">法定文書台帳</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" sec:authorize="hasRole('管理者')" th:if="${allowedMenus != null and allowedMenus.contains('document-archive')}">
+                            <a th:href="@{/document/disposal}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/document/disposal' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-trash me-2"></i>
+                                <span th:text="#{menu.documentDisposal}">文書の廃棄申請</span>
                             </a>
                         </li>
                     </ul>
@@ -571,11 +577,11 @@
             </div>
 
             <div class="nav-section" th:if="${allowedMenus != null and (allowedMenus.contains('user') or allowedMenus.contains('organization') or allowedMenus.contains('portal-admin') or allowedMenus.contains('work-calendar') or allowedMenus.contains('email') or allowedMenus.contains('system-config') or allowedMenus.contains('file-quarantine') or allowedMenus.contains('audit-log') or (allowedMenus.contains('privacy-retention') and privacyHoldMenuAllowed == true))}">
-                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-admin" aria-controls="nav-section-admin" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentUri == '/system-config/issuer-profile'}">
+                <button type="button" class="sidebar-section-toggle mt-3 mb-1 px-3" data-bs-toggle="collapse" data-bs-target="#nav-section-admin" aria-controls="nav-section-admin" aria-expanded="false" th:attr="aria-expanded=${currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentNavKey == '/privacy/policies' or currentUri == '/system-config/issuer-profile'}">
                     <span class="sidebar-section-label text-muted small fw-bold text-uppercase" th:text="#{menu.section.adminSettings}">管理・設定</span>
                     <i class="bi bi-chevron-down sidebar-section-chevron" aria-hidden="true"></i>
                 </button>
-                <div class="collapse" id="nav-section-admin" th:classappend="${(currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentUri == '/system-config/issuer-profile') ? 'show' : ''}">
+                <div class="collapse" id="nav-section-admin" th:classappend="${(currentNavKey == '/user' or currentNavKey == '/organization' or currentNavKey == '/portal-admin' or currentNavKey == '/work-calendar' or currentNavKey == '/email/template' or currentNavKey == '/system-config' or currentNavKey == '/file-quarantine' or currentNavKey == '/audit-log' or currentNavKey == '/privacy/holds' or currentNavKey == '/privacy/policies' or currentUri == '/system-config/issuer-profile') ? 'show' : ''}">
                     <ul class="nav flex-column gap-1">
                         <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('user')}">
                             <a th:href="@{/user/list}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/user' ? 'active bg-tertiary text-white' : 'text-secondary'}">
@@ -635,6 +641,12 @@
                             <a th:href="@{/privacy/holds}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/privacy/holds' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                                 <i class="bi bi-lock me-2"></i>
                                 <span th:text="#{menu.privacyHolds}">プライバシー保全</span>
+                            </a>
+                        </li>
+                        <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('privacy-retention') and privacyPolicyMenuAllowed == true}">
+                            <a th:href="@{/privacy/policies}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/privacy/policies' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                                <i class="bi bi-file-earmark-lock me-2"></i>
+                                <span th:text="#{menu.privacyPolicies}">保存ポリシー</span>
                             </a>
                         </li>
                     </ul>

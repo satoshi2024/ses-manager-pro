@@ -38,6 +38,7 @@ class BpAvailabilityServiceImplTest {
     @Mock private BpAvailabilityMapper baseMapper;
     @Mock private LegalEntityContextService legalEntityContextService;
     @Mock private com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+    @Mock private com.ses.service.EngineerBpAffiliationService engineerBpAffiliationService;
     @Mock private com.ses.service.security.DataScopeService dataScopeService;
 
     @InjectMocks
@@ -64,6 +65,7 @@ class BpAvailabilityServiceImplTest {
         availability.setId(1L);
         availability.setLegalEntityId(1L);
         availability.setInitialName("AB");
+        availability.setBpCompanyId(5L);
         availability.setSkillsJson("[\"Java17\"]");
         availability.setRemarks("元の備考");
         when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(availability);
@@ -83,6 +85,23 @@ class BpAvailabilityServiceImplTest {
         assertTrue(availability.getRemarks().contains("元の備考"));
         assertTrue(availability.getRemarks().contains("スキル名の寄せ: 「Java17」→「Java」"));
         verify(engineerService).updateById(engineer);
+        // #984: 要員化と同じ処理で、要員化の日からの所属を作る
+        verify(engineerBpAffiliationService).assignBpAffiliation(99L, 5L, java.time.LocalDate.now(), null);
+    }
+
+    @Test
+    void promoteToEngineer_BP会社の無い在庫は要員を作る前に止める() {
+        BpAvailability availability = new BpAvailability();
+        availability.setId(1L);
+        availability.setLegalEntityId(1L);
+        availability.setInitialName("AB");
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(availability);
+
+        com.ses.common.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class, () -> service.promoteToEngineer(1L));
+
+        assertEquals("error.bpAvailability.promoteBpCompanyRequired", e.getMessageKey());
+        verify(engineerService, org.mockito.Mockito.never()).save(any(Engineer.class));
     }
 
     private BpAvailability existingAvailability() {

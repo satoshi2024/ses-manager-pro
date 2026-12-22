@@ -43,6 +43,9 @@ public interface AuditLogService {
     /** 監査ログを条件検索する（username部分一致・method完全一致、created_at降順）。 */
     Page<AuditLog> page(long current, long size, String username, String method);
 
+    /** 対象のURIが一致する記録だけの一覧（通知から開く時。#991）。 */
+    Page<AuditLog> pageByUri(long current, long size, String uri);
+
     /**
      * CSV出力用に、{@code lastId} より小さいIDの監査ログをID降順で最大 {@code size} 件返す
      * （username部分一致・method完全一致は {@link #page} と同一。{@code lastId} が null の場合は先頭から）。

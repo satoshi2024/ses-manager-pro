@@ -1,5 +1,6 @@
 package com.ses.controller.page;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +17,13 @@ public class DocumentPageController {
     @GetMapping("/list")
     public String list() {
         return "document/list";
+    }
+
+    /** 文書の廃棄申請（承認・却下・廃棄の実行）。管理者だけ（#986）。 */
+    @GetMapping("/disposal")
+    @PreAuthorize("hasRole('管理者')")
+    public String disposal() {
+        return "document/disposal";
     }
 
     @GetMapping("/detail/{id}")

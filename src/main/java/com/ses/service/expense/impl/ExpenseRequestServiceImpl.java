@@ -58,7 +58,6 @@ import java.util.stream.Collectors;
 public class ExpenseRequestServiceImpl implements ExpenseRequestService {
 
     private static final String LINK_MENU_KEY = "myExpenses";
-    private static final String LINK_URL = "/my/expenses";
     private static final int MAX_DESCRIPTION_LENGTH = 1000;
     /** 領収書として許可する拡張子とContent-Typeの組（画面のacceptと一致させる。#474）。 */
     private static final Map<String, String> RECEIPT_CONTENT_TYPES = Map.of(
@@ -808,7 +807,7 @@ public class ExpenseRequestServiceImpl implements ExpenseRequestService {
                 ? "EX-" + expense.getId() : expense.getExpenseNo();
         String message = "[\"notification.msg.EXPENSE_PAID\", \"" + expenseNo + "\"]";
         notificationService.publishToUser(userId, "EXPENSE_PAID", "経費の支払いを確認しました",
-                message, LINK_URL, "expense-paid:" + expense.getId(), LINK_MENU_KEY);
+                message, com.ses.common.constant.NotificationLinks.myExpense(expense.getId()), "expense-paid:" + expense.getId(), LINK_MENU_KEY);
     }
 
     private Long applicantUserId(ExpenseRequest expense) {

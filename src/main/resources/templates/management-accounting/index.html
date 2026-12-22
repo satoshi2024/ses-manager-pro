@@ -5,7 +5,9 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 text-light mb-0"><i class="bi bi-bar-chart-line me-2 text-info"></i><span th:text="#{managementAccounting.title}">管理会計</span></h2>
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
+            <button id="btnBudgetEdit" class="btn btn-primary" type="button"><i class="bi bi-pencil-square me-1"></i><span th:text="#{managementAccounting.budget.edit}">予算を登録</span></button>
+            <button id="btnBudgetCsv" class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#budgetCsvModal"><i class="bi bi-filetype-csv me-1"></i><span th:text="#{managementAccounting.budget.csv}">予算CSV</span></button>
             <button class="btn btn-outline-secondary" type="button" onclick="exportManagementAccounting()" th:text="#{common.export}">出力</button>
         </div>
     </div>
@@ -97,6 +99,79 @@
                     </tr></thead>
                     <tbody id="accountingDetailRows"></tbody>
                 </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 予算の登録・変更（#985） -->
+    <div class="modal fade" id="budgetModal" tabindex="-1" aria-labelledby="budgetModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <form id="budgetForm" class="modal-content bg-card border-dark" novalidate>
+                <div class="modal-header border-dark">
+                    <h5 class="modal-title text-light" id="budgetModalTitle" th:text="#{managementAccounting.budget.edit}">予算を登録</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="budgetMonth"><span th:text="#{managementAccounting.budget.month}">予算月</span> <span class="text-danger">*</span></label>
+                            <input id="budgetMonth" type="month" class="form-control bg-dark border-secondary text-light" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="budgetOrganizationId"><span th:text="#{managementAccounting.organization}">組織</span> <span class="text-danger">*</span></label>
+                            <select id="budgetOrganizationId" class="form-select bg-dark border-secondary text-light" required></select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label text-muted small" for="budgetCostCenterId" th:text="#{organization.costCenter}">原価部門</label>
+                            <select id="budgetCostCenterId" class="form-select bg-dark border-secondary text-light"></select>
+                        </div>
+                        <div class="col-12"><div id="budgetState" class="text-muted small" role="status"></div></div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="budgetRevenue"><span th:text="#{managementAccounting.budgetRevenue}">売上予算</span> <span class="text-danger">*</span></label>
+                            <input id="budgetRevenue" type="number" min="0" step="1" inputmode="numeric" max="999999999999999" class="form-control bg-dark border-secondary text-light" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="budgetGrossProfit"><span th:text="#{managementAccounting.budgetGrossProfit}">粗利予算</span> <span class="text-danger">*</span></label>
+                            <input id="budgetGrossProfit" type="number" min="0" step="1" inputmode="numeric" max="999999999999999" class="form-control bg-dark border-secondary text-light" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="budgetUtilizationCount"><span th:text="#{managementAccounting.budget.utilization}">稼働人数</span> <span class="text-danger">*</span></label>
+                            <input id="budgetUtilizationCount" type="number" min="0" step="1" inputmode="numeric" max="999999" class="form-control bg-dark border-secondary text-light" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" for="budgetHireCount"><span th:text="#{managementAccounting.budget.hire}">採用人数</span> <span class="text-danger">*</span></label>
+                            <input id="budgetHireCount" type="number" min="0" step="1" inputmode="numeric" max="999999" class="form-control bg-dark border-secondary text-light" required>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-dark">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="submit" id="btnBudgetSave" class="btn btn-primary" th:text="#{common.save}">保存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 予算CSVの取込（#985） -->
+    <div class="modal fade" id="budgetCsvModal" tabindex="-1" aria-labelledby="budgetCsvModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content bg-card border-dark">
+                <div class="modal-header border-dark">
+                    <h5 class="modal-title text-light" id="budgetCsvModalTitle" th:text="#{managementAccounting.budget.csv}">予算CSV</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small" th:text="#{managementAccounting.budget.csvHint}">テンプレートの説明</p>
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button type="button" id="btnBudgetCsvTemplate" class="btn btn-outline-secondary"><i class="bi bi-download me-1"></i><span th:text="#{managementAccounting.budget.csvTemplate}">テンプレートをダウンロード</span></button>
+                        <button type="button" id="btnBudgetCsvImport" class="btn btn-primary"><i class="bi bi-upload me-1"></i><span th:text="#{managementAccounting.budget.csvImport}">CSVを取り込む</span></button>
+                        <input type="file" id="budgetCsvFile" class="d-none" accept=".csv,text/csv" th:aria-label="#{managementAccounting.budget.csvImport}">
+                    </div>
+                    <div id="budgetCsvResult" role="status"></div>
+                </div>
+                <div class="modal-footer border-dark">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
+                </div>
             </div>
         </div>
     </div>

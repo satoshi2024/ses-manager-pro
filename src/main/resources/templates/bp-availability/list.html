@@ -9,6 +9,10 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h1 class="h3 mb-0 text-light"><i class="bi bi-people me-2 text-primary"></i><span th:text="#{menu.bpAvailability}">外部要員在庫</span></h1>
+        <a th:if="${allowedMenus != null and allowedMenus.contains('bp-availability-ingestion')}" id="btn-ingest"
+           th:href="@{/bp-availability-ingestion}" class="btn btn-primary">
+            <i class="bi bi-envelope-arrow-down me-1"></i><th:block th:text="#{bpAvailability.action.ingest}">メールから取込</th:block>
+        </a>
     </div>
 
     <!-- フィルター -->
@@ -103,10 +107,16 @@
                             <option value="要員化済" th:text="#{bpAvailability.status.promoted}">要員化済</option>
                             <option value="却下" th:text="#{bpAvailability.status.rejected}">却下</option>
                         </select>
+                        <div class="form-text text-muted" th:text="#{bpAvailability.status.hint}">「未確認」の承認・却下と要員化は、一覧のボタンで行います。</div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label text-muted small" for="frm-skillsJson" th:text="#{bpAvailability.field.skills}">スキル</label>
-                        <textarea id="frm-skillsJson" class="form-control bg-dark border-secondary text-light" rows="2" placeholder="JSON配列形式 (例: [&quot;Java&quot;,&quot;Spring&quot;])" th:placeholder="#{bpAvailability.field.skillsPlaceholder}"></textarea>
+                        <label class="form-label text-muted small" for="frm-skillInput" th:text="#{bpAvailability.field.skills}">スキル</label>
+                        <input type="hidden" id="frm-skillsJson">
+                        <div id="frm-skillChips" class="d-flex flex-wrap gap-1 mb-2"></div>
+                        <div class="input-group">
+                            <input type="text" id="frm-skillInput" class="form-control bg-dark border-secondary text-light" maxlength="100" placeholder="スキル名を入力して追加（例: Java）" th:placeholder="#{bpAvailability.field.skillsPlaceholder}">
+                            <button type="button" class="btn btn-outline-primary" id="btn-skill-add" th:text="#{bpAvailability.skill.add}">追加</button>
+                        </div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label text-muted small" for="frm-remarks" th:text="#{bpAvailability.field.remarks}">備考</label>

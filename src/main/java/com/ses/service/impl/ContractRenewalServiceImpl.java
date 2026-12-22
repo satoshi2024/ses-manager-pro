@@ -90,7 +90,7 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
             String dedupeKey = "CONTRACT_RENEWAL_DRAFT:" + original.getId();
             if (draft.getSalesUserId() != null) {
                 ns.publishToUser(draft.getSalesUserId(), "CONTRACT_RENEWAL_DRAFT", title, message,
-                        com.ses.common.constant.NotificationLinks.CONTRACT_LIST, dedupeKey);
+                        com.ses.common.constant.NotificationLinks.contract(draft.getId()), dedupeKey);
                 return;
             }
             java.util.List<Long> adminIds = activeAdminIds(draft.getTenantId());
@@ -100,7 +100,7 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
                 return;
             }
             adminIds.forEach(adminId -> ns.publishToUser(adminId, "CONTRACT_RENEWAL_DRAFT",
-                    title, message, com.ses.common.constant.NotificationLinks.CONTRACT_LIST,
+                    title, message, com.ses.common.constant.NotificationLinks.contract(draft.getId()),
                     dedupeKey));
         });
         

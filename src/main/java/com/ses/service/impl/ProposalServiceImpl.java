@@ -216,7 +216,7 @@ public class ProposalServiceImpl extends ServiceImpl<ProposalMapper, Proposal> i
                     "CONTRACT_DRAFT",
                     "契約ドラフト作成",
                     "[\"" + msgKey + "\", \"" + draft.getContractNo() + "\"]",
-                    com.ses.common.constant.NotificationLinks.CONTRACT_LIST,
+                    com.ses.common.constant.NotificationLinks.contract(draft.getId()),
                     "contract-draft:" + proposal.getId());
         }
         recordOutcome(svc -> svc.onProposalStatusChanged(proposal));

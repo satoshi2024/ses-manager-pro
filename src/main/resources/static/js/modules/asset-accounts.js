@@ -21,6 +21,7 @@ $(function () {
     const confirmationSourceLabel = code => (!code || code === '未確認')
         ? SES.i18n.t('asset.accounts.unconfirmed', '未確認') : labelOf('asset.accounts.confirmationSource.', code);
     let systemsCache = [];
+    let focusDone = false;
     const accountModal = new bootstrap.Modal(document.getElementById('accountModal'));
     const planModal = new bootstrap.Modal(document.getElementById('planModal'));
 
@@ -179,9 +180,9 @@ $(function () {
         });
     }
 
-    function loadAccounts() {
+    function loadAccounts(page = 1) {
         const params = {
-            page: 1,
+            page: page,
             size: 50,
             systemId: $('#filterSystemSelect').val() || null,
             status: $('#filterStatusSelect').val() || null
@@ -193,7 +194,18 @@ $(function () {
             data: params.status === 'OUTBOX' ? {} : params,
             success: function (res) {
                 if (res.code === 200) {
-                    renderAccounts(Array.isArray(res.data) ? res.data : res.data.records);
+                    const records = (Array.isArray(res.data) ? res.data : res.data.records) || [];
+                    renderAccounts(records);
+                    // 通知から開いた時（?accountId=）は対象の行を示す。後ろのページは順に送る（#991）。
+                    if (!focusDone && new URLSearchParams(window.location.search).has('accountId')) {
+                        const index = records.findIndex(x => String(x.id) === SES.focusTarget.id('accountId'));
+                        if (index < 0 && res.data.pages > page) {
+                            loadAccounts(page + 1);
+                            return;
+                        }
+                        focusDone = true;
+                        SES.focusTarget.row(index < 0 ? null : document.querySelectorAll('#accountTableBody tr')[index]);
+                    }
                 }
             }
         });

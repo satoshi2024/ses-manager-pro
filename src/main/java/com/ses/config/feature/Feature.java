@@ -100,7 +100,7 @@ public enum Feature {
      * （入口を足す batch は必ずここへ prefix を登録し、guard を通す）。
      */
     NF07_RETENTION("プライバシー保持・保全（policy説明・catalog・hold）",
-            List.of("/privacy/holds"),
+            List.of("/privacy/holds", "/privacy/policies"),
             List.of("/api/privacy/policies", "/api/privacy/catalog", "/api/privacy/holds"),
             List.of(),
             List.of("privacy-retention")),

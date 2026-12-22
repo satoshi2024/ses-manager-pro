@@ -1,6 +1,19 @@
 let workRecordCurrentPage = 1;
 let workRecordPageSize = 50;
 let workRecordLastPage = 1;
+let workRecordFocusContractId = null;
+
+/** 対象の行を示す。後ろのページにある時は見つかるまで順に送る。 */
+function focusWorkRecord() {
+    if (!workRecordFocusContractId) return;
+    const input = document.querySelector(`#work-record-table-body [data-contract-id="${workRecordFocusContractId}"]`);
+    if (!input && workRecordCurrentPage < workRecordLastPage) {
+        loadWorkRecords(workRecordCurrentPage + 1);
+        return;
+    }
+    workRecordFocusContractId = null;
+    SES.focusTarget.row(input ? input.closest('tr') : null);
+}
 // 表に表示中の対象月。対象月欄だけ変えて検索していない状態で、表示中の行を別の月へ
 // 保存・確定しないための正本（#619）。
 let workRecordDisplayedMonth = null;
@@ -9,6 +22,10 @@ $(document).ready(function() {
     const now = new Date();
     const currentMonth = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
     $('#workMonth').val(currentMonth);
+    // 通知から開いた時（?month=&contractId=）は対象の月にし、対象の契約の行を示す（#991）。
+    const query = new URLSearchParams(window.location.search);
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(query.get('month') || '')) $('#workMonth').val(query.get('month'));
+    if (query.has('contractId')) workRecordFocusContractId = SES.focusTarget.id('contractId');
     loadWorkRecords(1);
 });
 
@@ -63,6 +80,7 @@ function loadWorkRecords(requestedPage) {
                 workRecordDisplayedMonth = month;
                 renderWorkRecords(records, month);
                 renderWorkRecordPagination(pageData);
+                focusWorkRecord();
             } else {
                 Toast.error(res.message || SES.i18n.t('common.msg.fetchFail'));
                 $('#work-record-table-body').html('<tr><td colspan="9" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.fetchFail') + '</td></tr>');

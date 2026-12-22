@@ -38,7 +38,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // 対象の請求月で絞ってから一覧を出し直し、対象行を強調する（#746）。
         fetch('/api/invoices/' + encodeURIComponent(window.invoiceHighlightId)).then(res => res.json()).then(data => {
             if (data.code !== 200 || !data.data) {
-                SES.toast.error(data.message || SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。'));
+                SES.focusTarget.notice('notFound');
                 return;
             }
             const billingMonthEl = document.getElementById('billingMonth');

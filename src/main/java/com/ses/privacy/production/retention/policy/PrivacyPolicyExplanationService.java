@@ -74,6 +74,41 @@ public class PrivacyPolicyExplanationService {
         }
     }
 
+    /** 画面（{@code /privacy/policies}）の入口の再認可。 */
+    public void requirePageAccess() {
+        accessGuard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, VIEW_ACTION);
+    }
+
+    /** 同じ対象（key）で、いま有効な policy。無ければ null（有効化の確認と {@code expectedCurrentId} に使う。#987）。 */
+    public PrivacyPolicySummary currentFor(long id) {
+        accessGuard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, VIEW_ACTION);
+        String tenantId = requireCallerTenant();
+        RetentionPolicy row;
+        RetentionPolicy current = null;
+        try {
+            row = policyMapper.selectOne(summaryQuery()
+                    .eq(RetentionPolicy::getTenantId, tenantId)
+                    .eq(RetentionPolicy::getId, id));
+            if (row != null) {
+                current = policyMapper.selectOne(summaryQuery()
+                        .eq(RetentionPolicy::getTenantId, tenantId)
+                        .eq(RetentionPolicy::getModuleCode, row.getModuleCode())
+                        .isNull(RetentionPolicy::getLegalEntityId)
+                        .eq(RetentionPolicy::getDataElementId, row.getDataElementId())
+                        .eq(RetentionPolicy::getTargetAction, row.getTargetAction())
+                        .eq(RetentionPolicy::getTargetProvider, row.getTargetProvider())
+                        .eq(RetentionPolicy::getStatus, PrivacyPolicyRegistrationService.STATUS_CURRENT));
+            }
+        } catch (RuntimeException e) {
+            log.warn("[privacy] 有効なpolicyを照会できません", e);
+            throw BusinessException.of(503, "error.privacy.sourceUnavailable");
+        }
+        if (row == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return current == null ? null : toSummary(current);
+    }
+
     /** 登録済み policy の詳細と、その key に対する説明照会の結果。 */
     public PrivacyPolicyDetail detail(long id) {
         accessGuard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, VIEW_ACTION);

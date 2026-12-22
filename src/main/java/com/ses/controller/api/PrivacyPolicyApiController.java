@@ -21,6 +21,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Map;
+
 /**
  * NF07 policy API（W3-14 の説明API と NF07-REG の登録・有効化。機能スイッチ {@code NF07_RETENTION}）。
  *
@@ -60,6 +62,19 @@ public class PrivacyPolicyApiController {
     @GetMapping("/{id:\\d+}")
     public ApiResult<PrivacyPolicyDetail> detail(@PathVariable long id) {
         return ApiResult.success(explanationService.detail(id));
+    }
+
+    /** 登録・有効化ができる状態か（鍵の準備）。欠けている前提の内訳は返さない（#987）。 */
+    @GetMapping("/readiness")
+    public ApiResult<Map<String, Boolean>> readiness() {
+        explanationService.requirePageAccess();
+        return ApiResult.success(Map.of("registrationOpen", registrationService.isOpen()));
+    }
+
+    /** 同じ対象でいま有効な policy（無ければ data は null）。有効化の前の確認に使う（#987）。 */
+    @GetMapping("/{id:\\d+}/current")
+    public ApiResult<PrivacyPolicySummary> current(@PathVariable long id) {
+        return ApiResult.success(explanationService.currentFor(id));
     }
 
     @GetMapping("/evaluate")

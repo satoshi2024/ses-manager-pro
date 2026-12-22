@@ -111,7 +111,7 @@ public class NotificationGenerateService {
                         + target + "\", \"" + item.getDiffMinutes() + "\"]";
                 for (SysUser user : recipients) {
                     notificationService.publishToUser(user.getId(), "ATT_DISCREPANCY",
-                            "客先工数差異の確認依頼", message, "/work-record/attendance",
+                            "客先工数差異の確認依頼", message, NotificationLinks.attendance(target.toString(), item.getEngineerId()),
                             dedupeKey, "work-record");
                 }
             }
@@ -169,7 +169,7 @@ public class NotificationGenerateService {
             // typeをnullへ解決し、n.menu_key IS NULLの通知は非管理者から不可視になる
             // （NotificationMapperの可視性条件）。TIMESHEET_REJECTEDと同じ"my-timesheet"を使う。
             notificationService.publishToUser(link.getSysUserId(), "ATTENDANCE_UNSUBMITTED", "勤怠未提出のお知らせ",
-                    message, NotificationLinks.MY_TIMESHEET, dedupeKey, "my-timesheet");
+                    message, NotificationLinks.myTimesheet(workMonth), dedupeKey, "my-timesheet");
         }
     }
 
@@ -238,7 +238,7 @@ public class NotificationGenerateService {
             String message = "[\"notification.msg.INVOICE_OVERDUE\", \"" + inv.getInvoiceNo() + "\", \"" + customerName + "\", \"" + days + "日\"]";
             for (Long organizationId : invoiceMapper.selectOrganizationIdsByInvoiceId(inv.getId(), today)) {
                 notificationService.publishToOrganization(organizationId, "INVOICE_OVERDUE", "支払期限超過",
-                        message, NotificationLinks.INVOICE, dedupeKey + "#o" + organizationId);
+                        message, NotificationLinks.invoice(inv.getId()), dedupeKey + "#o" + organizationId);
             }
         }
     }
@@ -263,7 +263,7 @@ public class NotificationGenerateService {
             String name = getEngineerName(c.getEngineerId());
             String dedupeKey = "CONTRACT_END:" + c.getId() + ":" + c.getEndDate().toString();
             String message = "[\"notification.msg.CONTRACT_END\", \"" + name + "\", \"" + days + "\", \"" + c.getEndDate() + "\"]";
-            notificationService.publishToUser(c.getSalesUserId(), "CONTRACT_END", "稼動終了間近", message, NotificationLinks.CONTRACT_LIST, dedupeKey);
+            notificationService.publishToUser(c.getSalesUserId(), "CONTRACT_END", "稼動終了間近", message, NotificationLinks.contract(c.getId()), dedupeKey);
         }
     }
 
@@ -279,7 +279,7 @@ public class NotificationGenerateService {
             if (resignedIds.contains(p.getEngineerId())) continue;
             String dedupeKey = "PROPOSAL_STALE:" + p.getId() + ":" + todayString();
             String message = "[\"notification.msg.PROPOSAL_STALE\", \"" + p.getId() + "\", \"" + days + "\", \"" + p.getStatus() + "\"]";
-            notificationService.publishToUser(p.getProposedBy(), "PROPOSAL_STALE", "提案ステータス停滞", message, NotificationLinks.PROPOSAL_KANBAN, dedupeKey);
+            notificationService.publishToUser(p.getProposedBy(), "PROPOSAL_STALE", "提案ステータス停滞", message, NotificationLinks.proposal(p.getId()), dedupeKey);
         }
     }
 
@@ -316,7 +316,7 @@ public class NotificationGenerateService {
             for (Long organizationId : contractMapper.selectOrganizationIdsByProjectId(p.getId(), LocalDate.now(),
                     com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext())) {
                 notificationService.publishToOrganization(organizationId, "PROJECT_URGENT", "急募案件",
-                        message, NotificationLinks.PROJECT_LIST, dedupeKey + "#o" + organizationId);
+                        message, NotificationLinks.project(p.getId()), dedupeKey + "#o" + organizationId);
             }
         }
     }
@@ -433,7 +433,7 @@ public class NotificationGenerateService {
             String message = "[\"notification.msg.ORDER_RECEIVED_PENDING\", \"" + order.getOrderNo() + "\", \"" + customerName + "\"]";
             for (Long userId : resolveCustomerSalesUserIds(order.getCustomerId())) {
                 notificationService.publishToUser(userId, "ORDER_RECEIVED_PENDING", "注文未受領",
-                        message, NotificationLinks.SALES_ORDER, dedupeKey + "#u" + userId, "sales-order");
+                        message, NotificationLinks.salesOrder(order.getId()), dedupeKey + "#u" + userId, "sales-order");
             }
         }
     }
@@ -456,7 +456,7 @@ public class NotificationGenerateService {
             String message = "[\"notification.msg.ORDER_ACK_PENDING\", \"" + order.getOrderNo() + "\", \"" + customerName + "\"]";
             for (Long userId : resolveCustomerSalesUserIds(order.getCustomerId())) {
                 notificationService.publishToUser(userId, "ORDER_ACK_PENDING", "注文請未返送",
-                        message, NotificationLinks.SALES_ORDER, dedupeKey + "#u" + userId, "sales-order");
+                        message, NotificationLinks.salesOrder(order.getId()), dedupeKey + "#u" + userId, "sales-order");
             }
         }
     }

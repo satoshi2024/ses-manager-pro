@@ -17,6 +17,9 @@ public interface BpCompanyService extends IService<BpCompany> {
 
     Page<BpCompanyDto> searchBpCompanies(String keyword, String entityType, String status, long current, long size);
 
+    /** 指定したBP会社だけの一覧（担当範囲の絞り込みは通常の検索と同じ。空なら0件）。 */
+    Page<BpCompanyDto> searchBpCompaniesByIds(java.util.Collection<Long> ids, long current, long size);
+
     /**
      * tenant条件をSQL側で適用する検索。候補取得のように取得件数上限がある経路では、
      * 全tenant分を取得してから絞り込むと自tenantの候補が上限で打ち切られるため、

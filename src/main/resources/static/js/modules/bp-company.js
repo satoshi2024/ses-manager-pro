@@ -7,12 +7,22 @@ $(document).ready(function() {
 
 function initBpCompany() {
     if ($('#bpCompanyTableBody').length) {
+        // リスクの通知から開いた時（?risk=）は、当たる会社だけを出す（#991）。
+        const risk = new URLSearchParams(window.location.search).get('risk');
+        if (risk === 'UNCHECKED' || risk === 'PAYMENT') {
+            bpCompanyRisk = risk;
+            // 件数は取引停止なども含めて数えているため、状態の絞り込みを外す。
+            $('#status').val('');
+            SES.focusTarget.notice('only');
+        }
         loadBpCompanies(1);
     }
     if ($('#bpCompanyId').length && $('#bpCompanyId').val()) {
         loadBpCompanyDetail($('#bpCompanyId').val());
     }
 }
+
+let bpCompanyRisk = '';
 
 function loadBpCompanies(page) {
     const keyword = $('#keyword').val();
@@ -22,7 +32,7 @@ function loadBpCompanies(page) {
     $.ajax({
         url: '/api/bp-companies',
         type: 'GET',
-        data: { keyword, entityType, status, page, size: 10 },
+        data: bpCompanyRisk ? { risk: bpCompanyRisk, page, size: 10 } : { keyword, entityType, status, page, size: 10 },
         success: function (res) {
             if (res.code === 200) {
                 renderTable(res.data.records);
@@ -554,8 +564,22 @@ function saveComplianceApplicability() {
     });
 }
 
+/** 通知の対象だけの表示をやめる（検索・リセットした時）。 */
+function clearBpCompanyRisk() {
+    if (!bpCompanyRisk) return;
+    bpCompanyRisk = '';
+    const notice = document.getElementById('focus-target-notice');
+    if (notice) notice.remove();
+}
+
+function searchBpCompanies() {
+    clearBpCompanyRisk();
+    loadBpCompanies(1);
+}
+
 function resetSearch() {
     $('#searchForm')[0].reset();
+    clearBpCompanyRisk();
     loadBpCompanies(1);
 }
 

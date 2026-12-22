@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
       layout:decorate="~{layout/base}">
 <head>
     <title th:text="#{asset.title}">資産台帳管理</title>
@@ -269,6 +270,73 @@
                     </div>
                 </form>
             </div>
+        </div>
+    </div>
+
+    <!-- 紛失の対応モーダル（#988）。営業は紛失の報告までで、対応の記録は管理者・HR・マネージャーだけ -->
+    <div class="modal fade" id="lostIncidentModal" tabindex="-1" aria-labelledby="lostIncidentTitle" aria-hidden="true" sec:authorize="hasAnyRole('管理者','HR','マネージャー')">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <form id="lostIncidentForm" class="modal-content bg-secondary text-white border-secondary" novalidate>
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title" id="lostIncidentTitle" th:text="#{asset.action.lostIncident}">紛失の対応</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="lostAssetId">
+                    <p id="lostReportedAt" class="small mb-3"></p>
+                    <div class="row g-3">
+                            <div class="col-12">
+                                <label class="form-label small" for="lostDetails" th:text="#{asset.lostIncident.details}">経緯</label>
+                                <textarea id="lostDetails" rows="3" maxlength="2000" class="form-control form-control-sm bg-dark text-white border-secondary"></textarea>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" for="lostWipeStatus" th:text="#{asset.lostIncident.wipeStatus}">リモートワイプの状態</label>
+                                <select id="lostWipeStatus" class="form-select form-select-sm bg-dark text-white border-secondary">
+                                    <option value="NOT_REQUESTED" th:text="#{asset.lostIncident.wipe.NOT_REQUESTED}">NOT_REQUESTED</option>
+                                    <option value="REQUESTED" th:text="#{asset.lostIncident.wipe.REQUESTED}">REQUESTED</option>
+                                    <option value="EXECUTED" th:text="#{asset.lostIncident.wipe.EXECUTED}">EXECUTED</option>
+                                    <option value="CONFIRMED" th:text="#{asset.lostIncident.wipe.CONFIRMED}">CONFIRMED</option>
+                                    <option value="FAILED" th:text="#{asset.lostIncident.wipe.FAILED}">FAILED</option>
+                                    <option value="UNKNOWN" th:text="#{asset.lostIncident.wipe.UNKNOWN}">UNKNOWN</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" for="lostWipeRequestedAt" th:text="#{asset.lostIncident.wipeRequestedAt}">依頼した日時</label>
+                                <input type="datetime-local" id="lostWipeRequestedAt" class="form-control form-control-sm bg-dark text-white border-secondary">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" for="lostWipeExecutedAt" th:text="#{asset.lostIncident.wipeExecutedAt}">実行した日時</label>
+                                <input type="datetime-local" id="lostWipeExecutedAt" class="form-control form-control-sm bg-dark text-white border-secondary">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" for="lostWipeConfirmedAt" th:text="#{asset.lostIncident.wipeConfirmedAt}">確認した日時</label>
+                                <input type="datetime-local" id="lostWipeConfirmedAt" class="form-control form-control-sm bg-dark text-white border-secondary">
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label small" for="lostPoliceNumber" th:text="#{asset.lostIncident.policeReportNumber}">警察への届出番号</label>
+                                <input type="text" id="lostPoliceNumber" maxlength="128" class="form-control form-control-sm bg-dark text-white border-secondary">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" for="lostInsuranceStatus" th:text="#{asset.lostIncident.insuranceStatus}">保険の請求</label>
+                                <select id="lostInsuranceStatus" class="form-select form-select-sm bg-dark text-white border-secondary">
+                                    <option value="NOT_APPLIED" th:text="#{asset.lostIncident.insurance.NOT_APPLIED}">NOT_APPLIED</option>
+                                    <option value="APPLIED" th:text="#{asset.lostIncident.insurance.APPLIED}">APPLIED</option>
+                                    <option value="SETTLED" th:text="#{asset.lostIncident.insurance.SETTLED}">SETTLED</option>
+                                    <option value="REJECTED" th:text="#{asset.lostIncident.insurance.REJECTED}">REJECTED</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small" for="lostInsuranceClaimedAt" th:text="#{asset.lostIncident.insuranceClaimedAt}">保険を請求した日</label>
+                                <input type="date" id="lostInsuranceClaimedAt" class="form-control form-control-sm bg-dark text-white border-secondary">
+                            </div>
+                    </div>
+                    <p class="small mt-3 mb-0" th:text="#{asset.lostIncident.autoDateHint}">日時を空のまま保存すると、保存した日時が入ります。</p>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="submit" id="lostIncidentSave" class="btn btn-primary btn-sm" th:text="#{common.save}">保存</button>
+                </div>
+            </form>
         </div>
     </div>
 

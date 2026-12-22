@@ -21,6 +21,102 @@
         return key ? t(key, status) : (status || '');
     }
 
+    // 編集保存で選べる遷移。サーバー側 BpAvailabilityServiceImpl の
+    // ALLOWED_GENERIC_STATUS_TRANSITIONS と同じ表にする（BpAvailabilityStatusOptionsTest が照合する）。
+    const EDITABLE_TRANSITIONS = {
+        '未確認': [],
+        '提案可能': ['失効'],
+        '失効': ['提案可能'],
+        '却下': ['未確認'],
+        '要員化済': []
+    };
+
+    /** 状態の選択肢を「今の状態＋保存できる遷移先」だけにする。 */
+    function renderStatusOptions(current) {
+        const sel = $('#frm-status');
+        sel.empty();
+        [current].concat(EDITABLE_TRANSITIONS[current] || []).forEach(function (status) {
+            const opt = document.createElement('option');
+            opt.value = status || '';
+            opt.textContent = statusLabel(status);
+            sel.append(opt);
+        });
+        sel.val(current || '');
+        sel.prop('disabled', (EDITABLE_TRANSITIONS[current] || []).length === 0);
+    }
+
+    // スキルは画面では1件ずつのチップで扱い、保存値（JSON配列の文字列）は #frm-skillsJson に持つ。
+    let skillNames = [];
+
+    /** 保存値をスキル名の配列にする。JSON配列でない旧データは区切り文字で分ける。 */
+    function parseSkills(value) {
+        const raw = String(value == null ? '' : value).trim();
+        if (!raw) return [];
+        let list;
+        try {
+            const parsed = JSON.parse(raw);
+            list = Array.isArray(parsed) ? parsed : [parsed];
+        } catch (e) {
+            list = raw.split(/[,、，\r\n]+/);
+        }
+        return list.map(function (s) { return String(s == null ? '' : s).trim(); })
+            .filter(function (s) { return s; });
+    }
+
+    function renderSkillChips() {
+        $('#frm-skillChips').html(skillNames.map(function (name, index) {
+            const label = SES.escapeHtml(SES.i18n.t('bpAvailability.skill.remove', [name], '{0} を外す'));
+            return '<span class="badge bg-primary d-inline-flex align-items-center gap-1">' + SES.escapeHtml(name)
+                + '<button type="button" class="btn-close btn-close-white btn-sm" data-skill-index="' + index
+                + '" aria-label="' + label + '" title="' + label + '"></button></span>';
+        }).join(''));
+    }
+
+    /** 触っていない間は元の保存値をそのまま送る（旧データの書式を黙って変えない）。 */
+    function setSkills(value) {
+        skillNames = parseSkills(value);
+        $('#frm-skillsJson').val(value || '');
+        $('#frm-skillInput').val('');
+        renderSkillChips();
+    }
+
+    function skillsChanged() {
+        $('#frm-skillsJson').val(skillNames.length ? JSON.stringify(skillNames) : '');
+        renderSkillChips();
+    }
+
+    function addSkill() {
+        const names = parseSkills($('#frm-skillInput').val()).filter(function (name) {
+            return !skillNames.some(function (s) { return s.toLowerCase() === name.toLowerCase(); });
+        });
+        $('#frm-skillInput').val('');
+        if (names.length === 0) return;
+        skillNames = skillNames.concat(names);
+        skillsChanged();
+    }
+
+    function removeSkill(index) {
+        skillNames.splice(index, 1);
+        skillsChanged();
+    }
+
+    /** スキルタグの候補。取れなくても自由入力で足せるため、失敗は表示しない。 */
+    let skillSuggestLoaded = false;
+    function loadSkillSuggest() {
+        if (skillSuggestLoaded) return;
+        skillSuggestLoaded = true;
+        $.ajax({
+            url: '/api/skill-tags',
+            success: function (res) {
+                if (res.code !== 200) return;
+                SES.autocomplete.attach(document.getElementById('frm-skillInput'), {
+                    items: (res.data || []).map(function (s) { return { value: s.skillName }; })
+                });
+            },
+            error: function () { skillSuggestLoaded = false; }
+        });
+    }
+
     // サーバーが返した利用者向けメッセージ（ApiResult.message）を優先して示す（#558）。
     function xhrMessage(xhr, fallback) {
         const payload = xhr && xhr.responseJSON;
@@ -78,7 +174,11 @@
         const tbody = $('#bpa-table-body');
         tbody.empty();
         if (!rows || rows.length === 0) {
-            tbody.append(`<tr><td colspan="6" class="text-center text-muted py-4">${SES.escapeHtml(t('common.noData', 'データがありません'))}</td></tr>`);
+            // 絞り込みなしで0件のときは、どこから登録されるかを案内する
+            const guide = $('#filterStatus').val() ? '' : `
+                <div class="mt-2">${SES.escapeHtml(t('bpAvailability.empty.guide', '外部要員は、メール取込か BP ポータルからの提出で登録されます。'))}</div>
+                ${document.getElementById('btn-ingest') ? `<a href="/bp-availability-ingestion" class="btn btn-sm btn-outline-primary mt-2">${SES.escapeHtml(t('bpAvailability.action.ingest', 'メールから取込'))}</a>` : ''}`;
+            tbody.append(`<tr><td colspan="6" class="text-center text-muted py-4">${SES.escapeHtml(t('common.noData', 'データがありません'))}${guide}</td></tr>`);
             return;
         }
         rows.forEach(function (row) {
@@ -93,6 +193,7 @@
                     <td><span class="badge ${badgeClass}">${SES.escapeHtml(statusLabel(row.status))}</span></td>
                     <td class="text-end pe-4">
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${row.status === '要員化済' && row.promotedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.promotedEngineerId)}" class="btn btn-sm btn-outline-secondary">${SES.escapeHtml(t('bpAvailability.action.engineerDetail', '要員詳細'))}</a>` : ''}<button class="btn btn-sm btn-outline-info" onclick="editBpa(${row.id})">${SES.escapeHtml(t('common.edit', '編集'))}</button>
+                        ${row.status === '未確認' ? `<button class="btn btn-sm btn-outline-danger" data-review="reject" data-id="${row.id}" data-name="${SES.escapeHtml(row.initialName || '-')}">${SES.escapeHtml(t('bpAvailability.action.reject', '却下'))}</button><button class="btn btn-sm btn-outline-success" data-review="approve" data-id="${row.id}" data-name="${SES.escapeHtml(row.initialName || '-')}">${SES.escapeHtml(t('bpAvailability.action.approve', '承認'))}</button>` : ''}
                         ${row.status === '提案可能' ? `<button class="btn btn-sm btn-outline-success" onclick="promoteBpa(${row.id})">${SES.escapeHtml(t('bpAvailability.action.promote', '要員化'))}</button>` : ''}
                     </div>
 </td>
@@ -202,17 +303,12 @@
                 $('#frm-id').val(bpa.id);
                 $('#frm-initialName').val(bpa.initialName || '');
                 loadBpCompanyOptions(bpa);
+                loadSkillSuggest();
                 $('#frm-unitPrice').val(bpa.unitPrice != null ? bpa.unitPrice : '');
                 $('#frm-experienceYears').val(bpa.experienceYears != null ? bpa.experienceYears : '');
                 $('#frm-availableFrom').val(bpa.availableFrom || '');
-                if (bpa.status && $('#frm-status option[value="' + bpa.status + '"]').length === 0) {
-                    const opt = document.createElement('option');
-                    opt.value = bpa.status;
-                    opt.textContent = bpa.status;
-                    $('#frm-status').append(opt);
-                }
-                $('#frm-status').val(bpa.status);
-                $('#frm-skillsJson').val(bpa.skillsJson || '');
+                renderStatusOptions(bpa.status);
+                setSkills(bpa.skillsJson);
                 $('#frm-remarks').val(bpa.remarks || '');
                 new bootstrap.Modal(document.getElementById('bpaModal')).show();
             }
@@ -220,6 +316,8 @@
     }
 
     function saveBpa() {
+        // 「追加」を押し忘れた入力中のスキルも保存に含める
+        addSkill();
         const id = $('#frm-id').val();
         const data = {
             initialName: $('#frm-initialName').val().trim(),
@@ -321,9 +419,63 @@
                         } else {
                             Toast.error(res.message || t('bpAvailability.msg.promoteFailed', '要員化に失敗しました。'));
                         }
-                    }
+                    },
+                    // BP会社が未設定（400）などの理由をそのまま示す
+                    error: function (xhr) { Toast.error(xhrMessage(xhr, t('bpAvailability.msg.promoteFailed', '要員化に失敗しました。'))); }
                 });
             }
+        });
+    }
+
+    /** ポータル提出（未確認）の承認・却下。却下はコメント必須。 */
+    function reviewBpa(id, name, approved) {
+        const options = {
+            title: approved ? t('bpAvailability.msg.approveConfirmTitle', '外部要員の承認')
+                : t('bpAvailability.msg.rejectConfirmTitle', '外部要員の却下'),
+            text: approved
+                ? SES.i18n.t('bpAvailability.msg.approveConfirm', [name], '{0} を承認します。')
+                : SES.i18n.t('bpAvailability.msg.rejectConfirm', [name], '{0} を却下します。'),
+            icon: approved ? 'info' : 'warning',
+            showCancelButton: true,
+            cancelButtonText: t('common.cancel', 'キャンセル'),
+            confirmButtonText: approved ? t('bpAvailability.action.approve', '承認') : t('bpAvailability.action.reject', '却下'),
+            confirmButtonColor: approved ? '#198754' : '#dc3545'
+        };
+        if (!approved) {
+            options.input = 'textarea';
+            options.inputLabel = t('bpAvailability.msg.rejectCommentLabel', '却下コメント（必須）');
+            options.inputAttributes = { maxlength: '500' };
+            options.inputValidator = function (value) {
+                return value && value.trim() ? undefined
+                    : t('bpAvailability.msg.rejectCommentRequired', '却下コメントを入力してください');
+            };
+        }
+        Swal.fire(options).then(function (result) {
+            if (!result.isConfirmed) return;
+            $.ajax({
+                url: '/api/bp-availabilities/' + id + '/review',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({ approved: approved, comment: approved ? null : result.value.trim() }),
+                headers: SES.csrf.header(),
+                success: function (res) {
+                    if (res.code !== 200) {
+                        Toast.error(res.message || t('bpAvailability.msg.reviewFailed', '処理に失敗しました。'));
+                        return;
+                    }
+                    Toast.success(approved ? t('bpAvailability.msg.approved', '承認しました')
+                        : t('bpAvailability.msg.rejected', '却下しました'));
+                    loadList(1);
+                },
+                error: function (xhr) {
+                    if (xhr.status === 409) {
+                        Toast.error(t('bpAvailability.msg.reviewConflict', 'ほかの人が先に処理しました。一覧を更新します。'));
+                        loadList(1);
+                        return;
+                    }
+                    Toast.error(xhrMessage(xhr, t('bpAvailability.msg.reviewFailed', '処理に失敗しました。')));
+                }
+            });
         });
     }
 
@@ -336,6 +488,21 @@
         }
         $('#btn-save').on('click', saveBpa);
         $('#btn-delete').on('click', deleteBpa);
+        $('#btn-skill-add').on('click', addSkill);
+        // SES.autocomplete の keydown（候補の決定）より後に判定するため、親要素で受ける
+        $('#bpaModal').on('keydown', '#frm-skillInput', function (e) {
+            // 候補を選ぶ Enter（SES.autocomplete が preventDefault 済み）と IME 確定は追加扱いにしない
+            if (e.key !== 'Enter' || e.isDefaultPrevented() || (e.originalEvent && e.originalEvent.isComposing)) return;
+            e.preventDefault();
+            addSkill();
+        });
+        $('#frm-skillChips').on('click', '[data-skill-index]', function () {
+            removeSkill(Number($(this).attr('data-skill-index')));
+        });
+        $('#bpa-table-body').on('click', '[data-review]', function () {
+            const btn = $(this);
+            reviewBpa(btn.attr('data-id'), btn.attr('data-name'), btn.attr('data-review') === 'approve');
+        });
     });
 
     window.loadList = loadList;

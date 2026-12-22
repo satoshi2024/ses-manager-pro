@@ -120,6 +120,7 @@
             document.getElementById('cert-gap-detail-title').textContent = t('certGap.detail.title', String(row.engineerName || '-'));
             document.getElementById('cert-gap-detail-body').innerHTML = detailHtml(row);
             bootstrap.Modal.getOrCreateInstance(document.getElementById('cert-gap-detail-modal')).show();
+            return row;
         } catch (e) { showCertificationError(e, t('certGap.detail.loadFailed')); }
     };
 
@@ -143,7 +144,7 @@
                 }
                 actions += '<button type="button" class="btn btn-sm btn-outline-danger" onclick="rejectCertificationRecord(' + item.id + ',' + (item.version ?? 0) + ')">' + esc(t('certGap.reject')) + '</button>';
             }
-            return '<tr><td>' + esc(item.certificationDisplayName || '-') + '</td><td>' + esc(stateLabel('certState', item.effectiveState || state)) + '</td><td>' + esc(item.expiresOn || '-') + '</td><td>' + number + '</td><td>' + (evidences || '-') + '</td><td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">' + actions + '</div></td></tr>';
+            return '<tr data-certification-id="' + esc(item.id) + '"><td>' + esc(item.certificationDisplayName || '-') + '</td><td>' + esc(stateLabel('certState', item.effectiveState || state)) + '</td><td>' + esc(item.expiresOn || '-') + '</td><td>' + number + '</td><td>' + (evidences || '-') + '</td><td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">' + actions + '</div></td></tr>';
         }).join('');
         const plans = (row.trainings || []).map(function (item) {
             let actions = '';
@@ -337,5 +338,21 @@
         await SES.download('/api/certification-learning-gap/export?' + new URLSearchParams(query).toString(), t('certGap.exportFileName'));
     };
 
-    document.addEventListener('DOMContentLoaded', function () { loadCertificationLearningGap(1); loadCatalogs(); });
+    // 通知から開いた時（?engineerId=&certificationId=）は、要員の詳細を開いて対象の資格を示す（#991）。
+    async function openFocusedCertification() {
+        if (!new URLSearchParams(window.location.search).has('certificationId')) return;
+        const engineerId = SES.focusTarget.id('engineerId');
+        const certificationId = SES.focusTarget.id('certificationId');
+        const found = engineerId && certificationId
+            && await SES.focusTarget.load('/api/certification-learning-gap/' + engineerId);
+        if (!found) {
+            if (!engineerId || !certificationId) SES.focusTarget.notice('notFound');
+            return;
+        }
+        if (await showCertificationLearningGapDetail(engineerId)) {
+            SES.focusTarget.row(document.querySelector('#cert-gap-detail-body tr[data-certification-id="' + certificationId + '"]'));
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', function () { loadCertificationLearningGap(1); loadCatalogs(); openFocusedCertification(); });
 }());

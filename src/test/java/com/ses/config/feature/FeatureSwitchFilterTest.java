@@ -79,7 +79,7 @@ class FeatureSwitchFilterTest {
             Map.entry(Feature.NF03_CERTIFICATION_PII, List.of()),
             Map.entry(Feature.NF04, List.of("/service-worker.js", "/manifest.webmanifest")),
             // NF-07 の hold 画面（A1H-1）
-            Map.entry(Feature.NF07_RETENTION, List.of("/privacy/holds")),
+            Map.entry(Feature.NF07_RETENTION, List.of("/privacy/holds", "/privacy/policies")),
             Map.entry(Feature.NF10, List.of("/management-reports")));
 
     /** 画面URLを持たない子スイッチ → 子をOFFにしても遮断してはならない埋込み先の画面。 */

@@ -654,7 +654,19 @@ function preCheckBpCompliance(id) {
         const asOf = c.startDate && c.startDate > todayStr ? c.startDate : todayStr;
         return $.get('/api/bp-affiliations/engineer/' + c.engineerId + '/active?targetDate=' + asOf).then(function (affRes) {
             const affiliation = affRes && affRes.data;
-            if (!affiliation || affiliation.bpCompanyId == null) return true;
+            if (!affiliation || affiliation.bpCompanyId == null) {
+                // 所属の無いBP要員は検査できないため、素通りさせず理由を見せる（#984）
+                return $.get('/api/engineers/' + c.engineerId).then(function (engRes) {
+                    const engineer = engRes && engRes.data;
+                    if (!engineer || engineer.employmentType !== 'BP') return true;
+                    return Swal.fire({
+                        icon: 'warning',
+                        title: SES.i18n.t('contract.bpCompliance.section'),
+                        text: SES.i18n.t('error.contract.bpCompliance.finding.MISSING_BP_AFFILIATION'),
+                        confirmButtonText: SES.i18n.t('common.confirm')
+                    }).then(function () { return false; });
+                });
+            }
             return $.ajax({
                 url: '/api/bp-companies/' + affiliation.bpCompanyId + '/compliance-check',
                 method: 'POST',

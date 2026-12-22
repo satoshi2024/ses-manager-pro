@@ -87,6 +87,9 @@ function createPage() {
                 return this;
             },
             prop() { return this; },
+            addClass() { return this; },
+            removeClass() { return this; },
+            toggleClass() { return this; },
             find(query) {
                 let matched = s.options.slice();
                 if (query === 'option[data-current-value="true"]') {

@@ -21,4 +21,10 @@ public interface AssetLostIncidentService {
                              LocalDateTime remoteWipeConfirmedAt, String policeReportNumber,
                              String insuranceClaimStatus, LocalDateTime insuranceClaimedAt,
                              List<Long> documentIds, Long actorUserId);
+
+    /**
+     * 画面のように全項目を送る更新（#988）。{@link #update} と違い、空の日時・届出番号は「消す」とみなす。
+     * 関連文書は {@code documentIds} が null なら変えない。
+     */
+    AssetLostIncident replace(Long assetId, com.ses.dto.asset.AssetLostIncidentUpdateRequest request, Long actorUserId);
 }

@@ -67,7 +67,7 @@ public class ApprovalSlaService {
                     now.toLocalDate(), tenantId, tenantAdminIds)) {
                 notificationService.publishToUser(recipientId, "APPROVAL_SLA_ESCALATED",
                         "承認stepのSLA超過",
-                        message(request, deadline), NotificationLinks.APPROVAL_INBOX, dedupeKey, "approval");
+                        message(request, deadline), NotificationLinks.approvalToHandle(request.getId()), dedupeKey, "approval");
                 notified++;
             }
         }

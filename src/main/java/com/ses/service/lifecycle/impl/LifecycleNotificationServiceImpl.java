@@ -37,7 +37,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String title = String.format("【期日接近】タスク「%s」の対応期限が近づいています（残%d日）", task.getTaskName(), daysLeft);
         String message = String.format("案件「%s」(案件番号:%s)のタスク「%s」の期日は %s です。",
                 lcCase.getTitle(), lcCase.getCaseNo(), task.getTaskName(), task.getDueDate());
-        String link = "/lifecycle/" + lcCase.getId();
+        String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (task.getAssigneeUserId() != null) {
             notificationService.publishToUser(task.getAssigneeUserId(), "TASK_DUE_SOON", title, message, link, dedupeKey);
@@ -54,7 +54,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String title = String.format("【期限超過】タスク「%s」が期日を超過しています（%d日超過）", task.getTaskName(), daysOverdue);
         String message = String.format("案件「%s」(案件番号:%s)のタスク「%s」(期日:%s)が未完了のまま超過しています。速やかに対応または例外免除を申請してください。",
                 lcCase.getTitle(), lcCase.getCaseNo(), task.getTaskName(), task.getDueDate());
-        String link = "/lifecycle/" + lcCase.getId();
+        String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (task.getAssigneeUserId() != null) {
             notificationService.publishToUser(task.getAssigneeUserId(), "TASK_OVERDUE", title, message, link, dedupeKey);
@@ -72,7 +72,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String title = String.format("【完了阻害】案件「%s」に未完了の阻害タスクが存在します", lcCase.getTitle());
         String message = String.format("案件「%s」(案件番号:%s)の基準日に向け、以下の完了阻害タスクが残存しています: %s",
                 lcCase.getTitle(), lcCase.getCaseNo(), taskNames);
-        String link = "/lifecycle/" + lcCase.getId();
+        String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (lcCase.getApplicantUserId() != null) {
             notificationService.publishToUser(lcCase.getApplicantUserId(), "CASE_BLOCKED", title, message, link, dedupeKey);
@@ -87,7 +87,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String title = String.format("【手続き完了】案件「%s」が正常に完了しました", lcCase.getTitle());
         String message = String.format("案件「%s」(案件番号:%s)の全ライフサイクルタスクおよび統制ゲート検証が完了しました。",
                 lcCase.getTitle(), lcCase.getCaseNo());
-        String link = "/lifecycle/" + lcCase.getId();
+        String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
 
         if (lcCase.getApplicantUserId() != null) {
             notificationService.publishToUser(lcCase.getApplicantUserId(), "CASE_COMPLETED", title, message, link, dedupeKey);
@@ -109,7 +109,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
         String title = String.format("【確認待ち】タスク「%s」の証跡が提出されました", task.getTaskName());
         String message = String.format("案件番号:%s のタスク「%s」の二者確認の証跡が提出されました。内容を確認してください。",
                 lcCase.getCaseNo(), task.getTaskName());
-        String link = "/lifecycle/" + lcCase.getId();
+        String link = com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
         Set<Long> recipients = dualConfirmationPendingRecipients(task, lcCase);
         // 提出者本人は自分の提出を確認できない（確認者のroleでも canDecide=false）ため「確認待ち」を送らない（D-3）
         recipients.remove(submitterUserId);
@@ -191,7 +191,7 @@ public class LifecycleNotificationServiceImpl implements LifecycleNotificationSe
                 ? String.format("案件番号:%s のタスク「%s」の二者確認が完了しました。", lcCase.getCaseNo(), task.getTaskName())
                 : String.format("案件番号:%s のタスク「%s」の証跡が差し戻されました。内容を確認して再提出してください。",
                         lcCase.getCaseNo(), task.getTaskName());
-        String link = selfService ? "/my/lifecycle" : "/lifecycle/" + lcCase.getId();
+        String link = selfService ? com.ses.common.constant.NotificationLinks.MY_LIFECYCLE : com.ses.common.constant.NotificationLinks.lifecycle(lcCase.getId());
         notificationService.publishToUser(submitterUserId, confirmed ? "DUAL_CONFIRMATION_CONFIRMED"
                 : "DUAL_CONFIRMATION_REJECTED", title, message, link, dedupeKey);
     }

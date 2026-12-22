@@ -1,6 +1,7 @@
 package com.ses.service;
 
 import com.baomidou.mybatisplus.spring.service.IService;
+import com.ses.dto.csv.CsvImportResultDto;
 import com.ses.entity.ManagementBudget;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -15,11 +16,11 @@ public interface ManagementBudgetService extends IService<ManagementBudget> {
     List<ManagementBudget> listByMonth(LocalDate budgetMonth);
 
     /**
-     * 予算CSVを全行検証し、既存行はversion付きupsertする。
-     * 全行を1トランザクションで取り込み、途中失敗時はロールバックする。
+     * 予算CSVを行ごとに検証し、正しい行だけを取り込む。既存行はversion付きupsertする。
+     * 失敗した行は行番号と理由を返す。値が全部空の行は飛ばす。
      *
      * @param file CSVファイル
-     * @return 取込件数
+     * @return 取込件数と失敗した行
      */
-    int importFromCsv(MultipartFile file);
+    CsvImportResultDto importFromCsv(MultipartFile file);
 }

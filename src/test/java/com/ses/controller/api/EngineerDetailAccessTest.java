@@ -38,6 +38,9 @@ class EngineerDetailAccessTest {
     @Autowired
     private MockMvc mockMvc;
     @MockitoBean
+    private com.ses.service.EngineerBpRegistrationService engineerBpRegistrationService;
+
+    @MockitoBean
     private EngineerService engineerService;
     @MockitoBean
     private EngineerSalesService engineerSalesService;

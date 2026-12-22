@@ -1,5 +1,7 @@
 package com.ses.common.constant;
 
+import com.ses.common.enums.FileKind;
+
 /**
  * 通知リンク先ページルートの定数。
  *
@@ -9,8 +11,9 @@ package com.ses.common.constant;
  * リフレクションで全件列挙し、実在ルートへ解決されることを検証する。
  * 以後、通知リンクを追加する際は必ずここに定数として置くこと。
  *
- * 要員詳細・顧客詳細のようなパラメータ付きリンクは、解決可能な基底ルートを定数に持ち、
- * 呼び出し側で ID を連結する（{@link #engineerDetail(Long)} / {@link #customer(Long)}）。
+ * 特定の件についての通知は、一覧の定数ではなく対象の ID を付ける関数（{@link #contract(Long)} など）を使う。
+ * 一覧だけを開くと、どの件の通知かが分からない（#991）。移った先の画面は {@code SES.focusTarget}
+ * （common.js）で対象を示す。関数のリンクも同じテストが検証する。
  */
 public final class NotificationLinks {
 
@@ -67,12 +70,182 @@ public final class NotificationLinks {
     /** サーベイ（/my/surveys）— キャンペーン配信通知の遷移先。 */
     public static final String MY_SURVEYS = "/my/surveys";
 
+    /** タスク（/todo） */
+    public static final String TODO = "/todo";
+    /** 雇用勤怠の管理（/work-record/attendance） */
+    public static final String ATTENDANCE = "/work-record/attendance";
+    /** BP会社（/bp-company） */
+    public static final String BP_COMPANY = "/bp-company";
+    /** 監査ログ（/audit-log） */
+    public static final String AUDIT_LOG = "/audit-log";
+    /** 資産台帳（/asset/list） */
+    public static final String ASSET_LIST = "/asset/list";
+    /** 外部アカウント（/asset/accounts） */
+    public static final String ASSET_ACCOUNTS = "/asset/accounts";
+    /** 貸与資産の本人画面（/my/assets） */
+    public static final String MY_ASSETS = "/my/assets";
+    /** 休暇申請の本人画面（/my/leave） */
+    public static final String MY_LEAVE = "/my/leave";
+    /** 入退場の手続きの本人画面（/my/lifecycle） */
+    public static final String MY_LIFECYCLE = "/my/lifecycle";
+    /** 資格・学習・スキルギャップ（/certification-learning-skill-gap） */
+    public static final String CERTIFICATION = "/certification-learning-skill-gap";
+    /** 要員一覧（/engineer/list）— スキルシート・写真を上げ直す画面。 */
+    public static final String ENGINEER_LIST = "/engineer/list";
+    /** 案件メールの取込（/project-ingestion） */
+    public static final String PROJECT_INGESTION = "/project-ingestion";
+    /** 外部要員メールの取込（/bp-availability-ingestion） */
+    public static final String BP_AVAILABILITY_INGESTION = "/bp-availability-ingestion";
+
     private NotificationLinks() {
     }
 
     /** 要員詳細への遷移リンク（/engineer/detail?id={id}） */
     public static String engineerDetail(Long engineerId) {
         return ENGINEER_DETAIL + "?id=" + engineerId;
+    }
+
+    /** 申請の詳細（申請者・管理者向け。/approval/requests/{id}） */
+    public static String approvalRequest(Long requestId) {
+        return "/approval/requests/" + requestId;
+    }
+
+    /** 承認者へ処理を頼む通知のリンク。先に処理された申請では「処理済み」と出す。 */
+    public static String approvalToHandle(Long requestId) {
+        return approvalRequest(requestId) + "?from=notification";
+    }
+
+    /** 契約の詳細（/contract/detail/{id}） */
+    public static String contract(Long contractId) {
+        return "/contract/detail/" + contractId;
+    }
+
+    /** 契約更新カレンダーの対象の契約 */
+    public static String contractRenewal(Long contractId) {
+        return CONTRACT_RENEWAL_CALENDAR + "?contractId=" + contractId;
+    }
+
+    /** 提案カンバンの対象の提案 */
+    public static String proposal(Long proposalId) {
+        return PROPOSAL_KANBAN + "?proposalId=" + proposalId;
+    }
+
+    /** 案件の詳細（/project/detail?id={id}） */
+    public static String project(Long projectId) {
+        return "/project/detail?id=" + projectId;
+    }
+
+    /** 注文の詳細を開く（/sales-order?openId={id}） */
+    public static String salesOrder(Long orderId) {
+        return SALES_ORDER + "?openId=" + orderId;
+    }
+
+    /** 請求書の行を示す（/invoice?openId={id}）。督促モーダルを開く {@code invoiceId} は使わない（#652）。 */
+    public static String invoice(Long invoiceId) {
+        return INVOICE + "?openId=" + invoiceId;
+    }
+
+    /** BP支払の行を示す */
+    public static String bpPayment(String workMonth, Long bpPaymentId) {
+        return INVOICE + "?tab=bp-payment&month=" + workMonth + "&bpPaymentId=" + bpPaymentId;
+    }
+
+    /** 雇用勤怠の対象月・要員の行を示す */
+    public static String attendance(String month, Long engineerId) {
+        return ATTENDANCE + "?month=" + month + "&engineerId=" + engineerId;
+    }
+
+    /** 勤怠グリッドの対象月・契約の行を示す */
+    public static String workRecord(String month, Long contractId) {
+        return WORK_RECORD + "?month=" + month + "&contractId=" + contractId;
+    }
+
+    /** マイ勤怠の対象月 */
+    public static String myTimesheet(String month) {
+        return MY_TIMESHEET + "?month=" + month;
+    }
+
+    /** タスクの行を示す */
+    public static String task(Long taskId) {
+        return TODO + "?taskId=" + taskId;
+    }
+
+    /** リスクに当たるBP会社だけを出す（risk は {@code UNCHECKED} / {@code PAYMENT}） */
+    public static String bpRisk(String risk) {
+        return BP_COMPANY + "?risk=" + risk;
+    }
+
+    /** 緊急アクセスの監査ログだけを出す */
+    public static String breakGlassAudit(Long incidentId) {
+        return AUDIT_LOG + "?uri=/api/security/break-glass/incidents/" + incidentId;
+    }
+
+    /** 利用者の権限グループの変更の監査ログだけを出す */
+    public static String permissionGroupAudit(Long userId) {
+        return AUDIT_LOG + "?uri=/api/permission-groups/users/" + userId;
+    }
+
+    /** 資産台帳の行を示す */
+    public static String asset(Long assetId) {
+        return ASSET_LIST + "?assetId=" + assetId;
+    }
+
+    /** 貸与資産の本人画面の行を示す（要員は資産台帳を開けない） */
+    public static String myAsset(Long assetId) {
+        return MY_ASSETS + "?assetId=" + assetId;
+    }
+
+    /** 外部アカウントの行を示す */
+    public static String externalAccount(Long accountId) {
+        return ASSET_ACCOUNTS + "?accountId=" + accountId;
+    }
+
+    /** 要員の資格の一覧を開き、対象の資格を示す */
+    public static String certification(Long engineerId, Long certificationId) {
+        return CERTIFICATION + "?engineerId=" + engineerId + "&certificationId=" + certificationId;
+    }
+
+    /** 本人の経費申請の行を示す */
+    public static String myExpense(Long expenseId) {
+        return MY_EXPENSES + "?openId=" + expenseId;
+    }
+
+    /** 本人の休暇申請の行を示す */
+    public static String myLeave(Long leaveId) {
+        return MY_LEAVE + "?openId=" + leaveId;
+    }
+
+    /** 本人のサーベイの回答を開く */
+    public static String mySurvey(Long campaignId) {
+        return MY_SURVEYS + "?campaignId=" + campaignId;
+    }
+
+    /** 入退場の手続きの詳細（/lifecycle/{id}） */
+    public static String lifecycle(Long caseId) {
+        return "/lifecycle/" + caseId;
+    }
+
+    /** 月次管理レポートの受取（認証済みの download） */
+    public static String managementReport(Long deliveryId) {
+        return "/api/management-reports/deliveries/" + deliveryId + "/download";
+    }
+
+    /**
+     * 再検査が終わったファイルを上げ直す画面。登録が完了していないため指せる行は無く、
+     * 種別ごとの upload の画面を開く。種別から決められない時はダッシュボード。
+     */
+    public static String fileUpload(String fileKind) {
+        // CONTRACT_DOCUMENT など enum に無い種別も保存されているため、valueOf でなく名前で比べる。
+        if (FileKind.SKILL_SHEET.name().equals(fileKind) || FileKind.PHOTO.name().equals(fileKind)) {
+            return ENGINEER_LIST;
+        }
+        if (FileKind.PROJECT_EMAIL.name().equals(fileKind)) {
+            return PROJECT_INGESTION;
+        }
+        if (FileKind.BP_EMAIL.name().equals(fileKind)) {
+            return BP_AVAILABILITY_INGESTION;
+        }
+        return DASHBOARD;
     }
 
     /** 顧客詳細への遷移リンク（/customer/{id}） */

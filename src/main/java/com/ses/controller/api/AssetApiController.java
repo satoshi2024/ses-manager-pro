@@ -128,7 +128,7 @@ public class AssetApiController {
         assertAccessible(id);
         AssetLostIncident incident = assetLostIncidentService.getByAssetId(id);
         if (incident == null) {
-            return ApiResult.error(404, "紛失インシデントが見つかりません。");
+            throw com.ses.common.exception.BusinessException.of(404, "error.asset.lostIncident.notFound");
         }
         return ApiResult.success(incident);
     }
@@ -139,6 +139,9 @@ public class AssetApiController {
                                                             @RequestBody AssetLostIncidentUpdateRequest req) {
         assertAccessible(id);
         Long currentUserId = SecurityUtils.currentUserId();
+        if (Boolean.TRUE.equals(req.getReplaceAll())) {
+            return ApiResult.success(assetLostIncidentService.replace(id, req, currentUserId));
+        }
         AssetLostIncident updated = assetLostIncidentService.update(
                 id,
                 req.getIncidentDetails(),

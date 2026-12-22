@@ -631,7 +631,7 @@ public class SurveyServiceImpl implements SurveyService {
         for (EngineerAccountLink link : links) {
             String message = "[\"notification.msg.SURVEY_CAMPAIGN\", \"" + campaign.getTitle() + "\"]";
             notificationService.publishToUser(link.getSysUserId(), "SURVEY_CAMPAIGN", "サーベイの回答をお願いします",
-                    message, "/my/surveys", "survey-campaign:" + campaign.getId(), "mySurveys");
+                    message, com.ses.common.constant.NotificationLinks.mySurvey(campaign.getId()), "survey-campaign:" + campaign.getId(), "mySurveys");
         }
     }
 

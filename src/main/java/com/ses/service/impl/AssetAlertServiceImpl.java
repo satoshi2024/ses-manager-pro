@@ -61,7 +61,7 @@ public class AssetAlertServiceImpl implements AssetAlertService {
                     "【返却期限超過】資産「" + assetLabel(asset) + "」が返却予定日を超過しています",
                     "資産: " + assetLabel(asset) + "、貸与先: " + assigneeDisplayName(as)
                             + "、返却予定日: " + as.getExpectedReturnDate(),
-                    "/asset/list",
+                    as.getAssetId(),
                     dedupeKey,
                     recipientsForAssignment(as, true)
             );
@@ -85,7 +85,7 @@ public class AssetAlertServiceImpl implements AssetAlertService {
                         "ASSET_RETURN_REMINDER",
                         title,
                         content,
-                        "/asset/list",
+                        assignment.getAssetId(),
                         dedupeKey,
                         recipientsForAssignment(assignment, true)
                 );
@@ -120,7 +120,7 @@ public class AssetAlertServiceImpl implements AssetAlertService {
                     "ASSET_LEASE_EXPIRING",
                     "【リース満了予告】資産「" + asset.getAssetTag() + "」のリース満了日が近づいています",
                     "資産名: " + asset.getAssetName() + "、リース満了日: " + asset.getLeaseExpiry() + " (30日以内)",
-                    "/asset/list",
+                    asset.getId(),
                     dedupeKey,
                     recipients
             );
@@ -151,7 +151,7 @@ public class AssetAlertServiceImpl implements AssetAlertService {
                 "資産「" + assetLabel(asset) + "」の紛失が報告されました（報告者: "
                         + reporterDisplayName(incident.getReportedBy())
                         + "）。直ちに外部アカウント停止およびリモートワイプ等の初動対応を実施してください。",
-                "/asset/list",
+                asset.getId(),
                 dedupeKey,
                 recipients
         );
@@ -230,7 +230,7 @@ public class AssetAlertServiceImpl implements AssetAlertService {
         return ids;
     }
 
-    private void publishToRelevantUsers(String type, String title, String message, String linkUrl,
+    private void publishToRelevantUsers(String type, String title, String message, Long assetId,
                                         String dedupeKey, Set<Long> recipientIds) {
         for (Long recipientId : recipientIds) {
             SysUser recipient = sysUserMapper.selectByIdAndTenant(
@@ -238,7 +238,10 @@ public class AssetAlertServiceImpl implements AssetAlertService {
             if (recipient == null || !Integer.valueOf(1).equals(recipient.getStatus())) {
                 continue;
             }
-            String menuKey = "要員".equals(recipient.getRole()) ? "my-assets" : "asset-management";
+            // 要員は資産台帳を開けないため、本人の画面へ案内する。
+            boolean self = "要員".equals(recipient.getRole());
+            String menuKey = self ? "my-assets" : "asset-management";
+            String linkUrl = self ? com.ses.common.constant.NotificationLinks.myAsset(assetId) : com.ses.common.constant.NotificationLinks.asset(assetId);
             notificationService.publishToUser(recipientId, type, title, message, linkUrl, dedupeKey, menuKey);
         }
     }

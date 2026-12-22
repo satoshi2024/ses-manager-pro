@@ -44,6 +44,7 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
     private final ObjectMapper objectMapper;
     private final TenantAwareBatchRunner tenantAwareBatchRunner;
     private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
+    private final com.ses.service.EngineerBpAffiliationService engineerBpAffiliationService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -209,6 +210,10 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
         legalEntityContextService.assertCurrent(availability.getLegalEntityId());
+        // 所属BPの無いBP要員は注文書・支払の宛先が決まらず、発注コンプライアンスも検査できない（#984）。
+        if (availability.getBpCompanyId() == null) {
+            throw BusinessException.of(400, "error.bpAvailability.promoteBpCompanyRequired");
+        }
 
         Engineer engineer = new Engineer();
         engineer.setFullName(availability.getInitialName() != null ? availability.getInitialName() : "未設定");
@@ -225,6 +230,8 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
         
         com.ses.common.util.EntityProtectUtil.protectForCreate(engineer);
         engineerService.save(engineer);
+        engineerBpAffiliationService.assignBpAffiliation(
+                engineer.getId(), availability.getBpCompanyId(), java.time.LocalDate.now(), null);
 
         if (availability.getSkillsJson() != null && !availability.getSkillsJson().isBlank()) {
             try {

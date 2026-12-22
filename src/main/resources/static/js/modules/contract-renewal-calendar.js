@@ -130,6 +130,7 @@ $(document).ready(function() {
                 } else {
                     renderMonth(range.start, range.end);
                 }
+                showFocusedContract();
             },
             error: function(err) {
                 if (requestId !== loadRequestId) return;
@@ -357,5 +358,41 @@ $(document).ready(function() {
     $('#renewalDetailBtnEnd').on('click', function() { submitDecision('END'); });
     $('#renewalDetailBtnReset').on('click', function() { submitDecision(null); });
 
-    loadCalendar();
+    // 通知から開いた時（?contractId=）は、対象の契約の更新期限の月を出して詳細を開く（#991）。
+    let focusContractId = new URLSearchParams(window.location.search).has('contractId')
+        ? SES.focusTarget.id('contractId') : null;
+
+    function showFocusedContract() {
+        if (!focusContractId) return;
+        const id = focusContractId;
+        focusContractId = null;
+        if (!findItemByContractId(id)) {
+            // 契約はあるが更新の対象に無い（終了・解約など）。
+            SES.focusTarget.notice('processed');
+            return;
+        }
+        const pill = document.querySelector(`#renewal-calendar-target .renewal-pill[data-contract-id="${id}"]`);
+        if (pill) SES.focusTarget.row(pill);
+        openDetail(id);
+    }
+
+    if (focusContractId) {
+        SES.focusTarget.load('/api/contracts/' + focusContractId).then(function(contract) {
+            if (!contract || !contract.endDate) {
+                if (contract) SES.focusTarget.notice('processed');
+                focusContractId = null;
+                loadCalendar();
+                return;
+            }
+            // 更新期限は終了日から設定の日数だけ前。日数はカレンダーのAPIが返す値を使う。
+            const end = contract.endDate;
+            $.get('/api/contracts/renewal-calendar', { from: end, to: end }).done(function(res) {
+                const lead = Number((res.data && res.data.leadDays) || 0);
+                const parts = end.split('-').map(Number);
+                anchorDate = new Date(parts[0], parts[1] - 1, parts[2] - lead);
+            }).always(loadCalendar);
+        });
+    } else {
+        loadCalendar();
+    }
 });

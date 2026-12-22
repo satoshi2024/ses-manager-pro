@@ -152,7 +152,7 @@ public class ComplianceDeadlineServiceImpl implements ComplianceDeadlineService 
         String title = "コンプライアンス期限通知";
         String message = "契約" + (contract == null || contract.getContractNo() == null ? "?" : contract.getContractNo())
                 + "の" + finding.getCode() + "が" + stageDays + "日前です（期限: " + finding.getDueDate() + "）";
-        String linkUrl = "/contract/detail/" + finding.getContractId();
+        String linkUrl = com.ses.common.constant.NotificationLinks.contract(finding.getContractId());
         String dedupeKey = "COMPLIANCE_DEADLINE:" + finding.getId() + ":" + stageDays + ":user:" + userId;
         // NotificationServiceImplは重複を内部的に握りつぶすため、存在チェックで「新規発行か」を判定する。
         // DBのUNIQUE(dedupe_key)が最終的な冪等保証であり、このチェックは戻り値（発行件数）の正確化のため。

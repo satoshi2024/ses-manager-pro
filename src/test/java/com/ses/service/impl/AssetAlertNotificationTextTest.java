@@ -73,6 +73,7 @@ class AssetAlertNotificationTextTest {
         when(sysUserMapper.selectByIdAndTenant(eq(9L), eq("default"))).thenReturn(admin);
 
         Asset asset = Asset.builder().assetTag("AST-PC-0007").assetName("ThinkPad T14").build();
+        asset.setId(5L);
         AssetLostIncident incident = new AssetLostIncident();
         incident.setId(7L);
         incident.setReportedBy(3L);
@@ -82,7 +83,7 @@ class AssetAlertNotificationTextTest {
         ArgumentCaptor<String> title = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
         verify(notificationService, atLeastOnce()).publishToUser(any(), eq("ASSET_LOST_INCIDENT"),
-                title.capture(), message.capture(), eq("/asset/list"), any(), any());
+                title.capture(), message.capture(), eq("/asset/list?assetId=5"), any(), any());
         assertThat(title.getValue()).contains("AST-PC-0007", "ThinkPad T14");
         assertThat(message.getValue()).contains("AST-PC-0007", "報告者: 報告者太郎")
                 .doesNotContain("インシデントID", "報告者ID", "7、", ": 3");

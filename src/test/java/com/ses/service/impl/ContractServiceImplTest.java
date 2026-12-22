@@ -75,6 +75,9 @@ class ContractServiceImplTest {
     private com.ses.service.EngineerBpAffiliationService engineerBpAffiliationService;
 
     @Mock
+    private com.ses.mapper.EngineerMapper engineerMapper;
+
+    @Mock
     private com.ses.mapper.ProjectPositionMapper positionMapper;
 
     @Mock
@@ -1954,6 +1957,26 @@ class ContractServiceImplTest {
 
         verify(engineerStatusService).onContractActive(10L);
         verifyNoInteractions(bpComplianceService);
+    }
+
+    @Test
+    void validateStatusChange_所属BPの無いBP要員は素通りさせない() {
+        Contract old = contractFixture();
+        old.setId(2L);
+        old.setEngineerId(20L);
+        old.setStatus("準備中");
+        when(contractMapper.selectByIdForUpdate(2L)).thenReturn(old);
+        com.ses.entity.Engineer bpEngineer = new com.ses.entity.Engineer();
+        bpEngineer.setId(20L);
+        bpEngineer.setEmploymentType("BP");
+        when(engineerMapper.selectById(20L)).thenReturn(bpEngineer);
+        when(engineerBpAffiliationService.getActiveAffiliationAsOf(eq(20L), any(LocalDate.class))).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.validateStatusChange(2L, "稼動中", null));
+        assertEquals("error.contract.bpComplianceFailed", ex.getMessageKey());
+        assertEquals("MISSING_BP_AFFILIATION", ex.getArgs()[0]);
+        org.junit.jupiter.api.Assertions.assertTrue(contractService.isBpAffiliationMissing(old));
     }
 
     // ===== #723 BP発注コンプライアンス: 検査は稼働開始へ、稼働中編集は無関係項目を止めない =====

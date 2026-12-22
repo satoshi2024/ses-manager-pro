@@ -85,6 +85,29 @@ class PrivacyPolicyApiControllerTest {
                 .andExpect(jsonPath("$.message").value(FeatureSwitchFilter.NOT_FOUND_MESSAGE));
     }
 
+    /** #987: 画面は readiness でボタンの有無を、current で置き換える版を決める。OFF・権限なしは一覧と同じ応答にする。 */
+    @Test
+    @WithMockUser(roles = "管理者")
+    void readinessとcurrentは入口の再認可を通し鍵の準備と有効な版を返す() throws Exception {
+        when(registrationService.isOpen()).thenReturn(false);
+        when(explanationService.currentFor(7L)).thenReturn(new PrivacyPolicySummary(5L, "policy-1", "r0", "M", "E",
+                "A", "P", "CURRENT", "a".repeat(64), null, null));
+
+        mockMvc.perform(get("/api/privacy/policies/readiness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.registrationOpen").value(false));
+        mockMvc.perform(get("/api/privacy/policies/7/current"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(5));
+
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "error.accessDenied"))
+                .when(explanationService).requirePageAccess();
+        mockMvc.perform(get("/api/privacy/policies/readiness")).andExpect(status().isForbidden());
+        org.mockito.Mockito.doThrow(new PrivacyAccessGuard.PrivacyEntryNotFoundException())
+                .when(explanationService).requirePageAccess();
+        mockMvc.perform(get("/api/privacy/policies/readiness")).andExpect(status().isNotFound());
+    }
+
     @Test
     @WithMockUser(roles = "管理者")
     void 登録の拒否はserviceのcodeをそのまま返しCSRFが無ければ受け付けない() throws Exception {

@@ -25,6 +25,9 @@ public interface ContractService extends IService<Contract> {
      */
     java.util.List<com.ses.dto.compliance.ComplianceFinding> saveWithBusinessRules(Contract contract);
 
+    /** 雇用形態がBPなのに所属BPが無く、発注コンプライアンスを検査できない契約か（#984）。 */
+    boolean isBpAffiliationMissing(Contract contract);
+
     /**
      * 業務ルール付き更新（検証＋要員連動＋労務コンプライアンスチェック）。
      * 画面 DTO 経由でない呼び出し向け。ALWAYS 列は {@link com.ses.dto.contract.ContractSaveDto#SAVE_PAYLOAD_ALWAYS_FIELDS}

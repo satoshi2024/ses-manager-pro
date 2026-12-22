@@ -4,10 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.common.result.ApiResult;
 import com.ses.common.util.CsvUtils;
 import com.ses.common.util.EntityProtectUtil;
+import com.ses.dto.csv.CsvImportResultDto;
 import com.ses.dto.organization.BudgetSaveRequest;
 import com.ses.dto.accounting.ManagementAccountingSummaryDto;
+import com.ses.entity.CostCenter;
 import com.ses.entity.ManagementBudget;
 import com.ses.entity.MonthlyAccountingDimension;
+import com.ses.entity.OrganizationUnit;
+import com.ses.mapper.CostCenterMapper;
 import com.ses.mapper.ManagementBudgetMapper;
 import com.ses.mapper.MonthlyAccountingDimensionMapper;
 import com.ses.service.ManagementBudgetService;
@@ -32,6 +36,8 @@ import org.springframework.context.i18n.LocaleContextHolder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /** 月次snapshotと予算API。読取は組織scopeをSQL条件として適用する。 */
 @RestController
@@ -45,6 +51,7 @@ public class ManagementAccountingApiController {
     private final MonthlyAccountingDimensionMapper dimensionMapper;
     private final OrganizationScopeService organizationScopeService;
     private final MessageSource messageSource;
+    private final CostCenterMapper costCenterMapper;
 
     @GetMapping("/summary")
     public ApiResult<ManagementAccountingSummaryDto> summary(@RequestParam String month,
@@ -121,6 +128,48 @@ public class ManagementAccountingApiController {
         return ApiResult.success(budgetMapper.selectList(query));
     }
 
+    /**
+     * 予算CSVのテンプレート。見えている組織を1行ずつ並べ、登録済みの予算は値と版を入れて返す（#985）。
+     * そのまま値を直して取り込めば、版を手で調べなくても上書きできる。
+     */
+    @GetMapping("/budgets/csv-template")
+    public ResponseEntity<byte[]> budgetCsvTemplate(@RequestParam LocalDate month) {
+        LocalDate first = month.withDayOfMonth(1);
+        List<ManagementBudget> budgets = budgets(first).getData();
+        Map<Long, List<ManagementBudget>> byOrganization = budgets.stream()
+                .collect(Collectors.groupingBy(ManagementBudget::getOrganizationId));
+        List<Long> centerIds = budgets.stream().map(ManagementBudget::getCostCenterId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        Map<Long, String> centerNames = centerIds.isEmpty() ? Map.of()
+                : costCenterMapper.selectByIds(centerIds).stream()
+                .collect(Collectors.toMap(CostCenter::getId, CostCenter::getName));
+        StringBuilder csv = new StringBuilder();
+        CsvUtils.appendLine(csv, msg("managementAccounting.organizationId"), msg("managementAccounting.costCenterId"),
+                msg("managementAccounting.budget.month"), msg("managementAccounting.budgetRevenue"),
+                msg("managementAccounting.budgetGrossProfit"), msg("managementAccounting.budget.utilization"),
+                msg("managementAccounting.budget.hire"), msg("managementAccounting.budget.version"),
+                msg("managementAccounting.organization"), msg("organization.costCenter"));
+        for (OrganizationUnit unit : organizationScopeService.listVisibleOrganizations(null, first)) {
+            List<ManagementBudget> existing = byOrganization.getOrDefault(unit.getId(), List.of());
+            if (existing.stream().noneMatch(budget -> budget.getCostCenterId() == null)) {
+                CsvUtils.appendLine(csv, csvValue(unit.getId()), "", first.toString(), "", "", "", "", "",
+                        csvValue(unit.getName()), "");
+            }
+            for (ManagementBudget budget : existing) {
+                CsvUtils.appendLine(csv, csvValue(unit.getId()), csvValue(budget.getCostCenterId()), first.toString(),
+                        csvValue(budget.getRevenue()), csvValue(budget.getGrossProfit()),
+                        csvValue(budget.getUtilizationCount()), csvValue(budget.getHireCount()),
+                        csvValue(budget.getVersion()), csvValue(unit.getName()),
+                        budget.getCostCenterId() == null ? "" : csvValue(centerNames.get(budget.getCostCenterId())));
+            }
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=budget-" + first.toString().substring(0, 7) + ".csv")
+                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .body((CsvUtils.UTF8_BOM + csv).getBytes(StandardCharsets.UTF_8));
+    }
+
     @PostMapping("/budgets")
     public ApiResult<ManagementBudget> saveBudget(@Valid @RequestBody BudgetSaveRequest request) {
         organizationScopeService.assertAllowedOrganization(request.organizationId());
@@ -138,7 +187,7 @@ public class ManagementAccountingApiController {
      * ヘッダー: organizationId,costCenterId,budgetMonth,revenue,grossProfit,utilizationCount,hireCount,version
      */
     @PostMapping(value = "/budgets/csv", consumes = "multipart/form-data")
-    public ApiResult<Integer> importBudgetCsv(@RequestPart("file") MultipartFile file) {
+    public ApiResult<CsvImportResultDto> importBudgetCsv(@RequestPart("file") MultipartFile file) {
         return ApiResult.success(budgetService.importFromCsv(file));
     }
 

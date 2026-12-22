@@ -711,6 +711,26 @@ class AssetServiceTest extends BaseIntegrationTest {
         assertThat(assetLostIncidentMapper.selectLatestByAssetId(asset.getId()).getId())
                 .isEqualTo(initial.getId());
 
+        // #988: 画面からの全項目の更新は空の日時・届出番号を消し、関連文書は送らなければ変えない。
+        com.ses.dto.asset.AssetLostIncidentUpdateRequest form = new com.ses.dto.asset.AssetLostIncidentUpdateRequest();
+        form.setReplaceAll(true);
+        form.setIncidentDetails("駅で紛失");
+        form.setRemoteWipeStatus("EXECUTED");
+        form.setRemoteWipeExecutedAt(executedAt);
+        form.setPoliceReportNumber("");
+        form.setInsuranceClaimStatus("NOT_APPLIED");
+        assetLostIncidentService.replace(asset.getId(), form, 1L);
+        AssetLostIncident replaced = assetLostIncidentService.getByAssetId(asset.getId());
+        assertThat(replaced.getIncidentDetails()).isEqualTo("駅で紛失");
+        assertThat(replaced.getRemoteWipeRequestedAt()).isNull();
+        assertThat(replaced.getRemoteWipeExecutedAt()).isNotNull();
+        assertThat(replaced.getRemoteWipeConfirmedAt()).isNull();
+        assertThat(replaced.getPoliceReportNumber()).isNull();
+        assertThat(replaced.getInsuranceClaimedAt()).isNull();
+        assertThat(replaced.getRelatedDocumentIds()).containsExactly(evidence.getId());
+        assertThat(assetEventMapper.selectByAssetId(asset.getId()).stream()
+                .filter(event -> "LOST_INCIDENT_UPDATED".equals(event.getEventType()))).hasSize(2);
+
         // 同じLOST報告を再送してもインシデント・緊急通知を増殖させない。
         assetService.reportLost(asset.getId(), "再送", 1L, evidence.getId());
         assertThat(assetLostIncidentMapper.selectCount(new LambdaQueryWrapper<AssetLostIncident>()

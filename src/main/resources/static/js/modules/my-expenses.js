@@ -33,6 +33,19 @@ const STATUS_BADGE = {
     '支払済': 'bg-success'
 };
 
+// 通知から開いた時（?openId=）は対象の行を示す。後ろのページにある時は順に送る（#991）。
+let expenseFocusDone = false;
+function focusExpense() {
+    if (expenseFocusDone || !new URLSearchParams(window.location.search).has('openId')) return;
+    const button = document.querySelector(`#expense-table-body [data-action="detail"][data-id="${SES.focusTarget.id('openId')}"]`);
+    if (!button && expensePage.current * expensePage.size < expensePage.total) {
+        loadExpenses(expensePage.current + 1);
+        return;
+    }
+    expenseFocusDone = true;
+    SES.focusTarget.row(button ? button.closest('tr') : null);
+}
+
 function loadExpenses(page) {
     expensePage.current = page || 1;
     const status = document.getElementById('searchStatus').value || '';
@@ -43,6 +56,7 @@ function loadExpenses(page) {
             };
             renderExpenses(data.records || []);
             renderPagination();
+            focusExpense();
         })
         .catch(() => { /* SES.apiが共通トーストを表示 */ });
 }

@@ -11,6 +11,7 @@
         ? paramMonth
         : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     let managementCurrent = 1;
+    let focusDone = false;
     const managementSize = 50;
     document.getElementById('managementReload').addEventListener('click', () => { managementCurrent = 1; load(); });
     month.addEventListener('change', () => { managementCurrent = 1; });
@@ -65,6 +66,16 @@
                 return `<tr data-engineer-id="${esc(row.engineerId)}"${highlighted ? ' class="table-warning"' : ''}><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
             }).join('');
             const highlightedRow = document.querySelector('#attendanceManagementBody tr.table-warning');
+            // 対象の要員が後ろのページにいる時は、見つかるまで順に送る（最初の1回だけ。#991）。
+            if (highlightEngineerId && !focusDone) {
+                if (!highlightedRow && current < pages) {
+                    managementCurrent = current + 1;
+                    load();
+                    return;
+                }
+                focusDone = true;
+                if (!highlightedRow) SES.focusTarget.notice('notFound');
+            }
             if (highlightedRow) highlightedRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
             document.querySelectorAll('[data-attendance-action]').forEach(button => button.addEventListener('click', () => run(button)));
             document.querySelectorAll('[data-attendance-detail]').forEach(button => button.addEventListener('click', () => openDailyDetail(button)));

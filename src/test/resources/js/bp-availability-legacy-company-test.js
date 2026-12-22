@@ -112,6 +112,10 @@ function createPage(bpa, companyOptions, extraRecords) {
             opts.success({ code: 200, data: { records: [], total: 0, size: 10, current: 1 } });
             return;
         }
+        if (opts.url === '/api/skill-tags') {
+            opts.success({ code: 200, data: [{ id: 1, skillName: 'Java' }] });
+            return;
+        }
         throw new Error('未対応の ajax: ' + opts.url);
     };
 
@@ -130,6 +134,7 @@ function createPage(bpa, companyOptions, extraRecords) {
         },
         SES: {
             escapeHtml: (s) => String(s),
+            autocomplete: { attach() {} },
             csrf: { header: () => ({}) },
             // 実装の i18n は既定文言（末尾の文字列）へ戻すため、ここでも同じ扱いにする
             i18n: {
@@ -165,6 +170,9 @@ function createPage(bpa, companyOptions, extraRecords) {
         selectValue() { return el('#frm-bpCompanyId').selected; },
         selectOptions() { return el('#frm-bpCompanyId').options; },
         setSelect(v) { chain('#frm-bpCompanyId').val(v); },
+        statusOptions() { return el('#frm-status').options.map(o => o.value); },
+        typeSkill(v) { chain('#frm-skillInput').val(v); },
+        addSkill() { handlers['#btn-skill-add|click'](); },
         save() {
             handlers['#btn-save|click']();
             assert.strictEqual(putPayloads.length, 1, 'PUT が1回送信されること');
@@ -271,6 +279,44 @@ const OPTIONS = [{ id: 9, name: '新BP株式会社' }];
     const payload = page.save();
     assert.ok(!('bpCompany' in payload) && !('bpCompanyId' in payload),
         '新レコードの未変更所属BPを送らないこと');
+}
+
+// 8. 編集で選べる状態は、今の状態とサーバーが許す遷移先だけ（#983）
+{
+    const expected = {
+        '未確認': ['未確認'],
+        '提案可能': ['提案可能', '失効'],
+        '失効': ['失効', '提案可能'],
+        '却下': ['却下', '未確認'],
+        '要員化済': ['要員化済']
+    };
+    Object.keys(expected).forEach(status => {
+        const page = createPage({ id: 1, initialName: 'AB', status: status }, OPTIONS);
+        page.edit();
+        assert.deepStrictEqual(page.statusOptions(), expected[status], status + ' の選択肢');
+        assert.strictEqual(page.save().status, status);
+    });
+}
+
+// 9. スキルは JSON を書かずに足せる。重複は足さず、触らなければ元の値のまま送る（#983）
+{
+    const page = createPage(
+        { id: 1, initialName: 'AB', status: '提案可能', skillsJson: '["Java"]' }, OPTIONS);
+    page.edit();
+    page.typeSkill('AWS');
+    page.addSkill();
+    page.typeSkill('java');
+    assert.strictEqual(page.save().skillsJson, '["Java","AWS"]');
+
+    const legacy = createPage(
+        { id: 1, initialName: 'AB', status: '提案可能', skillsJson: 'Java、AWS' }, OPTIONS);
+    legacy.edit();
+    assert.strictEqual(legacy.save().skillsJson, 'Java、AWS');
+
+    const pending = createPage({ id: 1, initialName: 'AB', status: '提案可能' }, OPTIONS);
+    pending.edit();
+    pending.typeSkill('React');
+    assert.strictEqual(pending.save().skillsJson, '["React"]', '追加を押し忘れても保存に含める');
 }
 
 console.log('bp-availability-legacy-company-test: OK');

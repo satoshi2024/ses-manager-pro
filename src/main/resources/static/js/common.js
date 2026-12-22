@@ -324,6 +324,79 @@ const SES = {
     },
     
     /**
+     * 通知から開いた画面で、対象の件を示す共通の部品（#991）。
+     * リンクの形は NotificationLinks.java が正本。画面側は id() で対象を受け取り、
+     * 描画の後に row() で行を目立たせ、無ければ notice('notFound') で理由を出す。
+     */
+    focusTarget: {
+        /** URLの引数から対象のIDを読む。数字でなければ null。 */
+        id: function(name) {
+            const value = new URLSearchParams(window.location.search).get(name);
+            return value && /^\d+$/.test(value) ? value : null;
+        },
+
+        /** 対象の行（カード）を数秒だけ目立たせ、画面の中央へ送る。要素が無ければ見つからない旨を出す。 */
+        row: function(element) {
+            if (!element) {
+                this.notice('notFound');
+                return false;
+            }
+            element.classList.add('focus-target');
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(function() { element.classList.remove('focus-target'); }, 8000);
+            return true;
+        },
+
+        /** 対象1件を読む。見られない・消えた時は理由を出して null を返す。 */
+        load: function(url) {
+            const self = this;
+            return fetch(url, { headers: { 'Accept': 'application/json' } })
+                .then(function(res) { return res.json(); })
+                .then(function(res) {
+                    if (res && res.code === 200 && res.data) return res.data;
+                    self.notice('notFound');
+                    return null;
+                })
+                .catch(function(error) {
+                    console.error(error);
+                    self.notice('notFound');
+                    return null;
+                });
+        },
+
+        /**
+         * 画面の先頭に案内を出す（消えるトーストだと読み逃すため）。
+         * kind: notFound / processed / approvalProcessed / only（対象だけを表示中。全件へ戻るリンク付き）
+         */
+        notice: function(kind) {
+            const texts = {
+                notFound: ['notification.target.notFound', 'この通知の対象は見つかりません（削除済み・権限なし）'],
+                processed: ['notification.target.processed', 'この通知の対象は処理済みです'],
+                approvalProcessed: ['notification.target.approvalProcessed', 'この申請は処理済みです'],
+                only: ['notification.target.only', '通知の対象だけを表示しています']
+            };
+            const text = texts[kind];
+            const main = document.querySelector('main.content-area');
+            if (!text || !main) return;
+            const old = document.getElementById('focus-target-notice');
+            if (old) old.remove();
+            const box = document.createElement('div');
+            box.id = 'focus-target-notice';
+            box.className = 'alert ' + (kind === 'notFound' ? 'alert-warning' : 'alert-info');
+            box.setAttribute('role', 'status');
+            box.textContent = SES.i18n.t(text[0], text[1]);
+            if (kind === 'only') {
+                const link = document.createElement('a');
+                link.href = window.location.pathname;
+                link.className = 'alert-link ms-2';
+                link.textContent = SES.i18n.t('notification.target.showAll', 'すべて表示');
+                box.appendChild(link);
+            }
+            main.prepend(box);
+        }
+    },
+
+    /**
      * 各種フォーマット/ユーティリティ
      */
     util: {

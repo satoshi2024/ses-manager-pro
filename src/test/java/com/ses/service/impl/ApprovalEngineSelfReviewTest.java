@@ -349,7 +349,7 @@ class ApprovalEngineSelfReviewTest {
                 org.mockito.ArgumentMatchers.eq(10L),
                 org.mockito.ArgumentMatchers.eq("EXPENSE_REJECTED"),
                 any(), org.mockito.ArgumentMatchers.contains("経路を記入してください"),
-                org.mockito.ArgumentMatchers.eq("/my/expenses"), any(),
+                org.mockito.ArgumentMatchers.eq("/my/expenses?openId=51"), any(),
                 org.mockito.ArgumentMatchers.eq("myExpenses"));
 
         ApprovalRequest leave = request("leave.request", "LEAVE_REQUEST", 52L,
@@ -360,7 +360,7 @@ class ApprovalEngineSelfReviewTest {
                 org.mockito.ArgumentMatchers.eq(10L),
                 org.mockito.ArgumentMatchers.eq("LEAVE_RETURNED"),
                 any(), org.mockito.ArgumentMatchers.contains("日程を確認してください"),
-                org.mockito.ArgumentMatchers.eq("/my/leave"), any(),
+                org.mockito.ArgumentMatchers.eq("/my/leave?openId=52"), any(),
                 org.mockito.ArgumentMatchers.eq("myLeave"));
     }
 

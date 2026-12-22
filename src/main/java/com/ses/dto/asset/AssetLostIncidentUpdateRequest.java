@@ -17,4 +17,7 @@ public class AssetLostIncidentUpdateRequest {
     private String insuranceClaimStatus;
     private LocalDateTime insuranceClaimedAt;
     private List<Long> documentIds;
+
+    /** true なら全項目を送る更新とみなし、空の日時・届出番号を消す。省略時は null の項目を変えない（#988）。 */
+    private Boolean replaceAll;
 }

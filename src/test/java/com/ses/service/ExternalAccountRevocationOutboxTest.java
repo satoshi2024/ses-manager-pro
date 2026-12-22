@@ -190,7 +190,7 @@ class ExternalAccountRevocationOutboxTest {
         outbox.finish(row, false);
         var message = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(notifications).publishToUser(eq(90L), eq("EXTERNAL_ACCOUNT_REVOKE_ALERT"), any(), message.capture(),
-                eq("/asset/accounts"), any(), eq("asset-management"));
+                eq("/asset/accounts?accountId=" + row.getId()), any(), eq("asset-management"));
         assertThat(message.getValue()).startsWith("[\"notification.msg.REVOCATION_SEND_FAILED\"")
                 .contains("pr***@example.invalid").doesNotContain("private-person");
         clearInvocations(notifications);

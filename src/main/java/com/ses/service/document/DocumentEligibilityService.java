@@ -54,7 +54,7 @@ public class DocumentEligibilityService {
     static final String REQUEST_DISPOSED = "DISPOSED";
     static final String REQUEST_FAILED = "FAILED";
     /** 保存期限jobが登録する廃棄申請の申請者（システム自動抽出）。 */
-    static final long SYSTEM_REQUESTER = -1L;
+    public static final long SYSTEM_REQUESTER = -1L;
     static final String RETENTION_REASON = "法定保存年数経過による自動廃棄候補抽出";
     private static final List<String> DISPOSABLE_STATUSES = List.of(STATUS_CONFIRMED, STATUS_AMENDED, "CANCELLED");
 

@@ -265,7 +265,7 @@ public class ExternalAccountRevocationOutbox {
                 } catch (com.fasterxml.jackson.core.JsonProcessingException ex) { throw new IllegalStateException(ex); }
                 notifications.publishToUser(user.getId(), "EXTERNAL_ACCOUNT_REVOKE_ALERT",
                         com.ses.common.util.MessageUtils.getMessage("notification.msg.REVOCATION_ALERT_TITLE"),
-                        message, "/asset/accounts",
+                        message, com.ses.common.constant.NotificationLinks.externalAccount(row.getId()),
                         "revoke:" + row.getId() + ":" + row.getVersion() + ":" + role, "asset-management");
             }
         }

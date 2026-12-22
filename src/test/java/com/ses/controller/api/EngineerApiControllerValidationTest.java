@@ -38,6 +38,9 @@ class EngineerApiControllerValidationTest {
     private ObjectMapper objectMapper;
 
     @MockitoBean
+    private com.ses.service.EngineerBpRegistrationService engineerBpRegistrationService;
+
+    @MockitoBean
     private EngineerService engineerService;
 
     @MockitoBean
@@ -263,5 +266,18 @@ class EngineerApiControllerValidationTest {
                 java.util.List.of(new SimpleGrantedAuthority("ROLE_管理者")));
         return org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
                 .authentication(new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
+    }
+
+    /** #984: 雇用形態BPの登録は、所属BPと一緒に保存する経路へ渡る。 */
+    @Test
+    void save_BP要員は会社IDと一緒に登録経路へ渡る() throws Exception {
+        mockMvc.perform(post("/api/engineers").with(tenantAuthentication()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"山田太郎\",\"employmentType\":\"BP\",\"bpCompanyId\":7}"))
+                .andExpect(status().isOk());
+
+        org.mockito.Mockito.verify(engineerBpRegistrationService)
+                .save(any(Engineer.class), org.mockito.ArgumentMatchers.eq(7L));
+        org.mockito.Mockito.verify(engineerService, org.mockito.Mockito.never()).save(any(Engineer.class));
     }
 }

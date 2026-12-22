@@ -129,7 +129,7 @@ public final class SafeErrorPolicy {
             "error.contract.bpComplianceFailed", "error.contract.bpComplianceEditFailed",
             "error.bpOrder.complianceBlocked");
     private static final Set<String> KNOWN_BP_COMPLIANCE_FINDING_CODES = Set.of(
-            "INVALID_BP_COMPANY", "UNCHECKED_COMPLIANCE_APPLICABILITY", "MISSING_CONTRACT",
+            "MISSING_BP_AFFILIATION", "INVALID_BP_COMPANY", "UNCHECKED_COMPLIANCE_APPLICABILITY", "MISSING_CONTRACT",
             "MISSING_CONTRACT_DATE", "MISSING_SERVICE_PERIOD", "MISSING_JOB_DESCRIPTION",
             "MISSING_WORK_LOCATION", "MISSING_INSPECTION_DUE_DATE", "MISSING_PAYMENT_METHOD",
             "MISSING_REMUNERATION", "VAGUE_PAYMENT_DAY", "MISSING_TERMS",
@@ -166,6 +166,14 @@ public final class SafeErrorPolicy {
     private static final Set<String> TERMS_VERSION_ARG_KEYS = Set.of(
             "error.portal.terms.versionMismatch",
             "error.portal.admin.termsVersionNotNewer");
+    /**
+     * 所属BP未設定の拒否（#984）。どの要員を直せばよいか分かるよう、対象契約の要員名（サーバがDBから
+     * 読んだ値。契約を操作できる利用者にだけ返る）を差し込む。氏名に使う文字・100文字以内だけを通し、
+     * それ以外（メール形式・長い数字列など）は「入力値」に倒す。
+     */
+    private static final Set<String> ENGINEER_NAME_ARG_KEYS = Set.of(
+            "error.bpOrder.noBpAffiliation", "error.bpPayment.noBpAffiliation");
+    private static final Pattern ENGINEER_NAME = Pattern.compile("[\\p{L}\\p{N}\\p{M}.\\-・'’ \u3000]{1,100}");
     private static final Pattern TERMS_VERSION = Pattern.compile("[0-9]{1,10}");
 
     private static Set<String> loadAllowedMessageKeys() {
@@ -508,6 +516,10 @@ public final class SafeErrorPolicy {
                 result[i] = value;
             } else if (messageKey != null && TERMS_VERSION_ARG_KEYS.contains(messageKey)
                     && arg instanceof String value && TERMS_VERSION.matcher(value).matches()) {
+                result[i] = value;
+            } else if (messageKey != null && ENGINEER_NAME_ARG_KEYS.contains(messageKey)
+                    && arg instanceof String value && ENGINEER_NAME.matcher(value).matches()
+                    && !LONG_DIGIT_RUN.matcher(value).matches()) {
                 result[i] = value;
             } else {
                 result[i] = "入力値";

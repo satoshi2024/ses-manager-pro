@@ -45,6 +45,9 @@ public class EngineerSaveDto {
     @Pattern(regexp = "^(正社員|契約社員|BP|)$", message = "error.engineer.validation.employmentTypeInvalid")
     private String employmentType;
 
+    /** 所属BP（BP会社ID）。雇用形態がBPの登録では必須。所属は t_engineer_bp_affiliation に保存する（#984）。 */
+    private Long bpCompanyId;
+
     @Pattern(regexp = "^(稼動中|退場予定|Bench|提案中|)$", message = "error.engineer.validation.statusInvalid")
     private String status;
 

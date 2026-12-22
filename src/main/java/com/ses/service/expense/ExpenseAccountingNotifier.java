@@ -22,7 +22,6 @@ public class ExpenseAccountingNotifier {
 
     static final String TYPE = "EXPENSE_ACCOUNTING_SENT";
     static final String LINK_MENU_KEY = "myExpenses";
-    static final String LINK_URL = "/my/expenses";
 
     private final EngineerAccountLinkMapper engineerAccountLinkMapper;
     private final NotificationService notificationService;
@@ -35,7 +34,7 @@ public class ExpenseAccountingNotifier {
         }
         String message = "[\"notification.msg.EXPENSE_ACCOUNTING_SENT\", \"" + displayExpenseNo(expense) + "\"]";
         notificationService.publishToUser(userId, TYPE, "経費を会計へ連携しました",
-                message, LINK_URL, dedupeKey(expense.getId()), LINK_MENU_KEY);
+                message, com.ses.common.constant.NotificationLinks.myExpense(expense.getId()), dedupeKey(expense.getId()), LINK_MENU_KEY);
     }
 
     Long applicantUserId(ExpenseRequest expense) {

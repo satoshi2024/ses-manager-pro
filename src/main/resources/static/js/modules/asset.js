@@ -78,8 +78,96 @@ $(function () {
         historyModal = new bootstrap.Modal(document.getElementById('historyModal'));
     }
 
-    // 初期化
-    loadAssets(1);
+    // 紛失の対応（#988）。モーダルは対応を記録できる role にだけ描画されるため、その有無でボタンを出し分ける。
+    const lostIncidentModal = document.getElementById('lostIncidentModal')
+        ? new bootstrap.Modal(document.getElementById('lostIncidentModal')) : null;
+    const LOST_DATETIMES = { lostWipeRequestedAt: 'remoteWipeRequestedAt', lostWipeExecutedAt: 'remoteWipeExecutedAt',
+        lostWipeConfirmedAt: 'remoteWipeConfirmedAt' };
+    // 読み込んだ値。入力欄は分までしか持たないため、触っていない日時は秒を落とさず元の値を送り返す。
+    let lostIncident = null;
+
+    function toInputDateTime(value) {
+        return value ? String(value).replace(' ', 'T').substring(0, 16) : '';
+    }
+
+    function lostDateValue(id, field, length) {
+        const value = $('#' + id).val();
+        if (!value) return null;
+        const loaded = lostIncident && lostIncident[field];
+        if (loaded && toInputDateTime(loaded).substring(0, length) === value) return loaded;
+        return length === 10 ? value + 'T00:00:00' : value + ':00';
+    }
+
+    function openLostIncident(id, tag) {
+        $.get(`/api/assets/${id}/lost-incident`).done(function (res) {
+            if (res.code !== 200) {
+                SES.toast.error(res.message || SES.i18n.t('asset.lostIncident.loadFailed', '紛失の対応を読み込めませんでした'));
+                return;
+            }
+            lostIncident = res.data;
+            $('#lostAssetId').val(id);
+            $('#lostIncidentTitle').text(SES.i18n.t('asset.lostIncident.title', [tag]));
+            $('#lostReportedAt').text(SES.i18n.t('asset.lostIncident.reportedAt',
+                [toInputDateTime(lostIncident.reportedAt).replace('T', ' ') || '-']));
+            $('#lostDetails').val(lostIncident.incidentDetails || '');
+            $('#lostWipeStatus').val(lostIncident.remoteWipeStatus || 'NOT_REQUESTED');
+            Object.keys(LOST_DATETIMES).forEach(function (key) {
+                $('#' + key).val(toInputDateTime(lostIncident[LOST_DATETIMES[key]]));
+            });
+            $('#lostPoliceNumber').val(lostIncident.policeReportNumber || '');
+            $('#lostInsuranceStatus').val(lostIncident.insuranceClaimStatus || 'NOT_APPLIED');
+            $('#lostInsuranceClaimedAt').val(toInputDateTime(lostIncident.insuranceClaimedAt).substring(0, 10));
+            lostIncidentModal.show();
+        }).fail(function (xhr) {
+            if (!xhr || !xhr.status) SES.toast.error(SES.i18n.t('asset.lostIncident.loadFailed', '紛失の対応を読み込めませんでした'));
+        });
+    }
+
+    $('#lostIncidentForm').on('submit', function (e) {
+        e.preventDefault();
+        // 関連文書は送らない（送らなければサーバーは今の関連を変えない）。
+        const payload = {
+            replaceAll: true,
+            incidentDetails: $('#lostDetails').val().trim(),
+            remoteWipeStatus: $('#lostWipeStatus').val(),
+            policeReportNumber: $('#lostPoliceNumber').val().trim(),
+            insuranceClaimStatus: $('#lostInsuranceStatus').val(),
+            insuranceClaimedAt: lostDateValue('lostInsuranceClaimedAt', 'insuranceClaimedAt', 10)
+        };
+        Object.keys(LOST_DATETIMES).forEach(function (key) {
+            payload[LOST_DATETIMES[key]] = lostDateValue(key, LOST_DATETIMES[key], 16);
+        });
+        const $save = $('#lostIncidentSave').prop('disabled', true);
+        $.ajax({
+            url: `/api/assets/${$('#lostAssetId').val()}/lost-incident`,
+            method: 'PUT',
+            contentType: 'application/json',
+            data: JSON.stringify(payload)
+        }).done(function (res) {
+            if (res.code === 200) {
+                lostIncidentModal.hide();
+                SES.toast.success(SES.i18n.t('asset.lostIncident.saved', '紛失の対応を保存しました'));
+            } else {
+                SES.toast.error(res.message || SES.i18n.t('asset.msg.saveFailed', '保存に失敗しました。'));
+            }
+        }).fail(function (xhr) {
+            // HTTP応答がある失敗の理由は common.js の共通処理が出す。
+            if (!xhr || !xhr.status) SES.toast.error(SES.i18n.t('asset.msg.saveFailed', '保存に失敗しました。'));
+        }).always(function () { $save.prop('disabled', false); });
+    });
+
+    // 初期化。通知から開いた時（?assetId=）は、対象の管理番号で絞って行を示す（#991）。
+    let focusAssetId = new URLSearchParams(window.location.search).has('assetId')
+        ? SES.focusTarget.id('assetId') : null;
+    if (focusAssetId) {
+        SES.focusTarget.load('/api/assets/' + focusAssetId).then(function (asset) {
+            if (asset) $('#searchKeyword').val(asset.assetTag);
+            else focusAssetId = null;
+            loadAssets(1);
+        });
+    } else {
+        loadAssets(1);
+    }
 
     // 検索イベント
     $('#searchForm').on('submit', function (e) {
@@ -228,6 +316,11 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     renderTable(res.data.records);
+                    if (focusAssetId) {
+                        const button = document.querySelector(`#assetTableBody [data-id="${focusAssetId}"]`);
+                        focusAssetId = null;
+                        SES.focusTarget.row(button ? button.closest('tr') : null);
+                    }
                     renderPagination(res.data);
                 }
             }
@@ -281,6 +374,7 @@ $(function () {
                             ${a.status === 'ASSIGNED' || a.status === 'LOST' ? `<button class="btn btn-outline-success btn-sm text-nowrap btn-return-open" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.return', '返却'))}</button>` : ''}
                             <button class="btn btn-outline-secondary btn-sm text-nowrap btn-edit" data-id="${a.id}">${escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>
                             <button class="btn btn-outline-info btn-sm text-nowrap btn-history" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">${escapeHtml(SES.i18n.t('asset.action.history', '履歴'))}</button>
+                            ${a.status === 'LOST' && lostIncidentModal ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-lost-incident" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">${escapeHtml(SES.i18n.t('asset.action.lostIncident', '紛失の対応'))}</button>` : ''}
                             ${a.status === 'LOST' ? `<button class="btn btn-outline-warning btn-sm text-nowrap btn-found-restore" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.found', '発見・復帰'))}</button>` : ''}
                             ${a.status !== 'DISPOSED' && a.status !== 'ASSIGNED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-dispose" data-id="${a.id}">${escapeHtml(SES.i18n.t('asset.action.dispose', '廃棄'))}</button>` : ''}
                         </div>
@@ -288,6 +382,10 @@ $(function () {
                 </tr>
             `);
             tbody.append(tr);
+        });
+
+        $('.btn-lost-incident').on('click', function () {
+            openLostIncident($(this).data('id'), $(this).attr('data-tag'));
         });
 
         // 貸与ボタン

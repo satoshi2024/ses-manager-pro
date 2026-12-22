@@ -744,7 +744,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         com.ses.entity.EngineerBpAffiliation affiliation =
                 engineerBpAffiliationService.getActiveAffiliationAsOf(contract.getEngineerId(), asOf);
         if (affiliation == null || affiliation.getBpCompanyId() == null) {
-            throw BusinessException.of(400, "error.bpPayment.bpCompanyRequired");
+            com.ses.entity.Engineer engineer = engineerMapper == null ? null
+                    : engineerMapper.selectByIdForTenant(contract.getEngineerId(),
+                            AccountingTenantContextHolder.requireTenantContext());
+            throw BusinessException.of(400, "error.bpPayment.noBpAffiliation",
+                    engineer == null ? "-" : engineer.getFullName());
         }
         com.ses.entity.BpCompany company = bpCompanyMapper.selectById(affiliation.getBpCompanyId());
         if (company == null || !org.springframework.util.StringUtils.hasText(company.getLegalName())) {
@@ -784,7 +788,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                         "BP_AMOUNT_MISMATCH",
                         "BP支払金額の不一致",
                         "[\"notification.msg.BP_AMOUNT_MISMATCH\", \"" + root.getId() + "\"]",
-                        com.ses.common.constant.NotificationLinks.INVOICE,
+                        com.ses.common.constant.NotificationLinks.bpPayment(record.getWorkMonth(), root.getId()),
                         "bp-amount-mismatch-" + root.getId());
             }
         }
@@ -1104,7 +1108,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 "TIMESHEET_SUBMITTED",
                 "勤怠が提出されました",
                 "[\"notification.msg.TIMESHEET_SUBMITTED\", \"" + record.getWorkMonth() + "\"]",
-                NotificationLinks.WORK_RECORD,
+                NotificationLinks.workRecord(record.getWorkMonth(), record.getContractId()),
                 "timesheet-submitted-" + record.getId() + "-" + System.currentTimeMillis());
     }
 
@@ -1274,7 +1278,7 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                     "TIMESHEET_REJECTED",
                     "勤怠が差し戻されました",
                     "[\"notification.msg.TIMESHEET_REJECTED\", \"" + record.getWorkMonth() + "\"]",
-                    NotificationLinks.MY_TIMESHEET,
+                    NotificationLinks.myTimesheet(record.getWorkMonth()),
                     "timesheet-rejected-" + record.getId() + "-" + System.currentTimeMillis(),
                     "my-timesheet");
         } else {
