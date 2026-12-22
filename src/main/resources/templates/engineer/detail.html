@@ -246,7 +246,7 @@
     <!-- AI Match Chat Modal -->
     <div class="modal fade" id="aiMatchModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-            <div class="modal-content bg-card border-dark shadow-lg" style="height: 80vh;">
+            <div class="modal-content bg-card border-dark shadow-lg" style="height: calc(100vh - 2rem);">
                 <!-- Header -->
                 <div class="modal-header border-dark bg-dark align-items-center py-2">
                     <div class="d-flex align-items-center">
@@ -299,7 +299,7 @@
                     <!-- Text Input -->
                     <div class="input-group">
                         <textarea class="form-control form-control-dark bg-secondary text-white border-dark" id="chat-input" rows="2" th:placeholder="#{ai.assistant.placeholder.input}" style="resize: none;"></textarea>
-                        <button class="btn btn-primary bg-gradient-purple border-0 px-4" type="button" id="chat-send-btn" onclick="sendChatMessage()">
+                        <button class="btn btn-primary px-4" type="button" id="chat-send-btn" onclick="sendChatMessage()">
                             <i class="bi bi-send-fill"></i>
                         </button>
                     </div>

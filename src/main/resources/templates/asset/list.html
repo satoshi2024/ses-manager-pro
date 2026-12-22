@@ -49,7 +49,7 @@
             <form id="searchForm" class="row g-2 align-items-center">
                 <div class="col-md-3">
                     <input type="text" class="form-control form-control-sm bg-dark text-white border-secondary"
-                           id="searchKeyword" th:placeholder="#{asset.searchPlaceholder}" placeholder="資産タグ、名称、シリアル、場所で検索...">
+                           id="searchKeyword" th:placeholder="#{asset.searchPlaceholder}" placeholder="タグ・名称など">
                 </div>
                 <div class="col-md-3">
                     <select class="form-select form-select-sm bg-dark text-white border-secondary" id="searchCategory">
@@ -265,7 +265,7 @@
                     </div>
                     <div class="modal-footer border-secondary">
                         <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
-                        <button type="submit" class="btn btn-success btn-sm" th:text="#{asset.return.submit}">返却完了</button>
+                        <button type="submit" class="btn btn-primary btn-sm" th:text="#{asset.return.submit}">返却完了</button>
                     </div>
                 </form>
             </div>

@@ -349,7 +349,7 @@
                 </div>
                 <div class="modal-footer border-dark bg-dark">
                     <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-info text-white border-0 shadow-sm px-4" id="sso-link-submit" th:text="#{user.sso.modal.submit}">登録する</button>
+                    <button type="button" class="btn btn-primary shadow-sm px-4" id="sso-link-submit" th:text="#{user.sso.modal.submit}">登録する</button>
                 </div>
             </div>
         </div>
@@ -425,7 +425,7 @@
                     <p class="small text-muted mb-1" th:text="#{permissionGroup.help.exclusive}">「個人情報の管理」は「管理者（標準）」の代わりに割り当てます。</p>
                     <p class="small text-warning mb-0" th:text="#{permissionGroup.help.logout}">保存すると、この利用者のログインは全て切れます。</p>
                 </div>
-                <div class="modal-footer border-dark"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button><button type="button" id="permissionGroupSave" class="btn btn-info text-white" th:text="#{common.btn.save}">保存</button></div>
+                <div class="modal-footer border-dark"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button><button type="button" id="permissionGroupSave" class="btn btn-primary" th:text="#{common.btn.save}">保存</button></div>
             </div>
         </div>
     </div>
@@ -552,7 +552,7 @@
                 </div>
                 <div class="modal-footer border-dark bg-dark">
                     <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
-                    <button type="button" class="btn btn-info text-white border-0 shadow-sm px-4" onclick="saveUser()">
+                    <button type="button" class="btn btn-primary shadow-sm px-4" onclick="saveUser()">
                         <i class="bi bi-check-lg me-1"></i><span id="user-save-button-text" th:text="#{user.btn.register}">登録</span>
                     </button>
                 </div>

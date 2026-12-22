@@ -1209,6 +1209,9 @@ const SES = {
     },
 
     tableScrollHint: {
+        // 表の枠・タブ列に加え、商機ボードとガントの横スクロール枠も対象にする（#959）
+        selector: '.table-responsive, .content-area .nav-tabs, .crm-kanban, .gantt-container',
+
         init: function() {
             this.enhanceAll(document);
             if (!window.MutationObserver || !document.body) return;
@@ -1222,7 +1225,7 @@ const SES = {
                         // 表を ResizeObserver で観測し直してから表示状態を更新する
                         // （古い表だけ見ていると幅変化に追随できない）。
                         const host = node.closest
-                            ? node.closest('.table-responsive, .content-area .nav-tabs') : null;
+                            ? node.closest(SES.tableScrollHint.selector) : null;
                         if (host && host._sesScrollHintObserve) {
                             host._sesScrollHintObserve();
                         } else if (host && host._sesScrollHintUpdate) {
@@ -1234,13 +1237,12 @@ const SES = {
         },
 
         enhanceAll: function(root) {
-            if (root.classList && (root.classList.contains('table-responsive')
-                    || root.classList.contains('nav-tabs'))) {
+            if (root.matches && root.matches(this.selector)) {
                 this.enhance(root);
             }
             if (root.querySelectorAll) {
                 const self = this;
-                root.querySelectorAll('.table-responsive, .content-area .nav-tabs')
+                root.querySelectorAll(this.selector)
                         .forEach(function(el) {
                             self.enhance(el);
                         });

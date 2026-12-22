@@ -1758,6 +1758,10 @@ input[data-ses-picker-type="datetime-local"] {
 .engineer-name-cell .d-flex > div {
     min-width: 0;
 }
+/* スマホ幅で氏名が数文字ごとに折れないようにする（#959） */
+.table-responsive .engineer-name-cell .d-flex > div:not(.avatar) {
+    min-width: 7.5em;
+}
 
 /* ToDo の件名・説明と通知本文の長文対策（#918）。
    区切りのない長い文字列（URL・IDの連結等）があると、折り返し指定の無い
@@ -1941,7 +1945,7 @@ input[data-ses-picker-type="datetime-local"] {
     flex-wrap: wrap;
     gap: 0.5rem;
 }
-.survey-campaign-period > input {
+.survey-campaign-period > div {
     flex: 1 1 10rem;
     min-width: 0;
 }

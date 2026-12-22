@@ -46,7 +46,7 @@
                 <input id="syncMonth" type="month" class="form-control" style="max-width: 12rem">
                 <button id="syncRunPush" type="button" class="btn btn-primary btn-sm"
                         th:if="${canSync}" th:text="#{attendance.sync.push}">送信</button>
-                <button id="syncRunPull" type="button" class="btn btn-primary btn-sm"
+                <button id="syncRunPull" type="button" class="btn btn-outline-primary btn-sm"
                         th:if="${canSync}" th:text="#{attendance.sync.pull}">照合取得</button>
                 <a id="syncExportCsv" class="btn btn-outline-secondary btn-sm"
                    href="#" th:text="#{attendance.sync.exportCsv}">CSV出力</a>
