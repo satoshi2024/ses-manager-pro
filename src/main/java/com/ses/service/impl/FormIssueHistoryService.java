@@ -18,9 +18,9 @@ import java.util.function.Function;
  * 請求書（返還請求書含む）・見積書（下書きプレビューを除く）・注文請書・
  * BP注文書・作業報告書（提出済／確定のみ）。注文請書とBP注文書は台帳正本を
  * 返す方式のため、再ダウンロードでは正本の写しに再発行印を重ねる
- * （正本自体は変えない）。注文請書は初回生成でPDFを渡すためその生成が
- * 1回目だが、BP注文書の発行操作はPDFを渡さないため snapshot だけを固定し、
- * 最初の交付（ダウンロード）を1回目と数える（PR #961 高2）。</p>
+ * （正本自体は変えない）。注文請書・BP注文書とも生成／発行操作では
+ * snapshot だけを固定して数えず、最初の交付（社内・ポータルの
+ * ダウンロード）を1回目と数える（PR #961 高2・再review 中2）。</p>
  *
  * <p>発行カウントはPDF生成・交付が成功したときだけ残る。動的生成の帳票は
  * {@link #issue} が「現在の回数+1」を想定して描画し、成功後に原子加算する。
@@ -105,8 +105,9 @@ public class FormIssueHistoryService {
     }
 
     /**
-     * 発行時 snapshot だけを固定し、発行回数は数えない（PR #961 高2）。
-     * PDFを渡さない発行操作（BP注文書）で使い、最初の交付を1回目にする。
+     * 発行時 snapshot だけを固定し、発行回数は数えない（PR #961 高2・再review 中2）。
+     * 台帳正本方式の生成／発行操作（注文請書・BP注文書）で使い、
+     * 最初の交付を1回目にする。
      */
     public void captureSnapshot(String tenantId, String formType, Long formId,
                                 String currentStaffName, String currentBasicContractName,
@@ -118,7 +119,7 @@ public class FormIssueHistoryService {
 
     /**
      * 台帳正本方式の帳票（注文請書・BP注文書）の交付を記録する。
-     * PDFを実際に渡す経路（初回生成・ダウンロード）で呼ぶこと。戻り値が
+     * PDFを実際に渡すダウンロード経路（社内・ポータル）で呼ぶこと。戻り値が
      * 2回目以降なら呼び出し側で写しに再発行印を重ねる。
      */
     public IssueState recordIssue(String tenantId, String formType, Long formId,

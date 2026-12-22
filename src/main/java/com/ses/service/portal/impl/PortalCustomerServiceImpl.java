@@ -169,10 +169,10 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         } catch (java.io.IOException e) {
             throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
         }
-        // 社内ダウンロードと同じく交付を数え、2回目以降は写しに再発行印を重ねる
-        // （初回生成でPDFを渡して1回目を記録済みのため、ポータルの初回取得は
-        // 再発行になる。台帳正本を無記録で返すと印が永久に付かない。PR #961 高2横扫）。
-        // snapshotは初回生成で固定済みのため現在値は渡さない（旧請書で履歴が
+        // 社内ダウンロードと同じく交付を数え、2回目以降は写しに再発行印を重ねる。
+        // 生成では数えない（snapshot固定のみ）ため、ポータルの初回取得が
+        // 1回目で印なしになる（PR #961 再review 中2）。
+        // snapshotは生成で固定済みのため現在値は渡さない（旧請書で履歴が
         // 無い場合はこの出力が初回記録になる）。
         com.ses.service.impl.FormIssueHistoryService history = formIssueHistoryProvider == null
                 ? null : formIssueHistoryProvider.getIfAvailable();
@@ -187,9 +187,12 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         }
         try {
             Locale locale = org.springframework.context.i18n.LocaleContextHolder.getLocale();
+            Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
+            // 印文言の locale とフォントを揃える。zh/ko 文言を既定フォント
+            // （ipaexg）で描くと「发」・ハングルが欠字になる（PR #961 再review 低1）。
             return new java.io.ByteArrayInputStream(com.ses.common.form.FormLayout.stampReissue(
-                    pdf, state.reissueDate(), locale == null ? Locale.JAPANESE : locale,
-                    pdfFontUtils.resolveCjkFont()));
+                    pdf, state.reissueDate(), targetLocale,
+                    pdfFontUtils.resolveCjkFont(targetLocale)));
         } catch (Exception e) {
             history.compensate(order.getTenantId(),
                     com.ses.service.impl.FormIssueHistoryService.SALES_ORDER, orderId);
@@ -320,7 +323,9 @@ public class PortalCustomerServiceImpl implements PortalCustomerService {
         if (invoice == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
-        return invoicePdfService.generate(invoiceService.detail(invoiceId));
+        // 見積と同じく locale を渡す（落とすと zh/ko でも日本語文言＋既定
+        // フォントのままになり、locale フォント配線が効かない。低1の横断確認）。
+        return invoicePdfService.generate(invoiceService.detail(invoiceId), locale);
     }
 
     @Override

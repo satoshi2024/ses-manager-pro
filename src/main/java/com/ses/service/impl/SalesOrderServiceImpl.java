@@ -972,8 +972,9 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
     }
 
     /**
-     * 台帳正本の写しを返す。再ダウンロードは再発行として数え、2回目以降は
-     * 写しに「再発行（初回発行日）」を重ねる（正本は変えない。#858項目4）。
+     * 台帳正本の写しを返す。生成では数えないため最初の交付が1回目
+     * （印なし）、2回目以降は写しに「再発行（初回発行日）」を重ねる
+     * （正本は変えない。#858項目4、PR #961 再review 中2）。
      */
     @Override
     public java.io.InputStream downloadAcknowledgementPdf(Long orderId, java.util.Locale locale) {
@@ -1032,9 +1033,23 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         }
     }
 
-    /** 注文の原本/注文請文書をscopeチェック付きで開く。 */
+    /**
+     * 注文の原本/注文請文書をscopeチェック付きで開く。
+     *
+     * <p>注文請書は台帳正本をそのまま返さず、計数＋再発行印判定の
+     * {@link #downloadAcknowledgementPdf(Long, java.util.Locale)} を通す
+     * （PR #961 再review 中2）。画面の「注文請DL」を専用経路へ配線する
+     * だけではこの汎用経路の直呼びが無計数のまま残るため、サーバ側でも
+     * 統一する。原本（受領注文書）は交付帳票ではないため数えない。
+     * 権限（file.download）・注文scopeは両経路とも同じ。</p>
+     */
     public java.io.InputStream downloadDocument(Long orderId, Long documentId) {
         assertDocumentLinkedToOrder(orderId, documentId);
+        SalesOrder order = require(orderId);
+        if (Objects.equals(order.getAcknowledgementDocumentId(), documentId)) {
+            return downloadAcknowledgementPdf(orderId,
+                    org.springframework.context.i18n.LocaleContextHolder.getLocale());
+        }
         return documentService.download(documentId, null);
     }
 

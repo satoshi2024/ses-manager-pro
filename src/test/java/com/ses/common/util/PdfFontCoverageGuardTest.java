@@ -39,6 +39,12 @@ import static org.junit.jupiter.api.Assertions.fail;
  * Noto Sans CJK サブセット（scripts/subset-noto-cjk.py で再生成）を使う。
  * 本テストは「描画言語ラベル全文字が使用フォントの cmap に収録されている」
  * ことを固定する。ラベル追加やフォント差し替えで欠字が再発したら落ちる。
+ *
+ * <p>実データ（宛名・担当者名）の漢字も対象（PR #961 再review 中1）。
+ * サブセット文字集合が JIS X 0208（shift_jis）止まりだったため、
+ * CP932 拡張の人名漢字「髙」「濵」等が zh/ko どちらにも無く、宛名
+ * 「髙橋」が「橋」になり得た。ja 用 ipaexg.ttf の漢字は zh/ko でも
+ * 全て描画できることを不変条件として固定する。
  */
 class PdfFontCoverageGuardTest {
 
@@ -86,6 +92,33 @@ class PdfFontCoverageGuardTest {
             assertCovered("ko font sample", ko, codepoints(sample));
         }
         assertCovered("ko font sample", ko, codepoints("청구서작업보고서견적서주문확인서"));
+
+        // 人名漢字（JIS X 0208 外・CP932 拡張）。宛名等の実データで
+        // 実際に現れる字が zh/ko 両方に収録されていること。
+        String personalNameKanji = "髙橋﨑濵瀨桒栁彅";
+        assertCovered("zh font 人名漢字", zh, codepoints(personalNameKanji));
+        assertCovered("ko font 人名漢字", ko, codepoints(personalNameKanji));
+        // CP932 拡張の記号（会社名等のローマ数字）も同種の欠字だった。
+        String romanNumerals = "ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹ";
+        assertCovered("zh font ローマ数字", zh, codepoints(romanNumerals));
+        assertCovered("ko font ローマ数字", ko, codepoints(romanNumerals));
+
+        // 不変条件: ja 用 ipaexg.ttf で描画できる漢字（CJK統合・拡張・
+        // 互換漢字）は zh/ko サブセットでも全て描画できる。
+        Set<Integer> ipaKanji = cmapCodepoints(IPA_FONT).stream()
+                .filter(PdfFontCoverageGuardTest::isCjkKanji)
+                .collect(Collectors.toSet());
+        assertTrue(ipaKanji.size() > 10000,
+                "ipaexg 漢字が読めていない: " + ipaKanji.size());
+        assertCovered("Noto Sans CJK SC subset (zh) ipaexg漢字", zh, ipaKanji);
+        assertCovered("Noto Sans CJK KR subset (ko) ipaexg漢字", ko, ipaKanji);
+    }
+
+    private static boolean isCjkKanji(int cp) {
+        return (cp >= 0x3400 && cp <= 0x4DBF)      // CJK統合漢字拡張A
+                || (cp >= 0x4E00 && cp <= 0x9FFF)  // CJK統合漢字
+                || (cp >= 0xF900 && cp <= 0xFAFF)  // CJK互換漢字
+                || (cp >= 0x20000 && cp <= 0x2FA1F); // 拡張B以降・互換漢字補助
     }
 
     @Test
@@ -102,6 +135,21 @@ class PdfFontCoverageGuardTest {
         assertTrue(koText.contains("청구서"), koText);
         assertTrue(koText.contains("작업"), koText);
         assertTrue(koText.contains("견적서"), koText);
+    }
+
+    @Test
+    void zhKoで人名漢字が生成PDFからテキスト抽出できる() throws Exception {
+        // 宛名等の実データ想定。欠字だと抽出テキストから字が落ちる
+        // （「髙橋」が「橋」になる）ため、抽出結果で固定する。
+        PdfFontUtils fonts = new PdfFontUtils(new PdfProperties());
+        String names = "髙橋 﨑濵 瀨 桒栁彅";
+        for (Locale locale : new Locale[]{Locale.SIMPLIFIED_CHINESE, Locale.KOREAN}) {
+            String text = extractText(fonts.resolveCjkFont(locale), names);
+            for (String name : names.split(" ")) {
+                assertTrue(text.contains(name),
+                        locale + " PDFから「" + name + "」が抽出できない: " + text);
+            }
+        }
     }
 
     @Test

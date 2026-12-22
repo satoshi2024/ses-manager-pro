@@ -79,7 +79,7 @@ public interface SalesOrderService extends IService<SalesOrder> {
      */
     byte[] generateAcknowledgementPdf(Long orderId, java.util.Locale locale);
 
-    /** archive済み注文請書の正本を返す。生成・状態変更は行わない。未発行なら409（#758）。 */
+    /** archive済み注文請書の写しを返す（交付として数え2回目以降は再発行印。未発行なら409。#758）。 */
     java.io.InputStream downloadAcknowledgementPdf(Long orderId);
 
     /** locale付きdownload（再発行印の言語。#858）。 */
@@ -90,6 +90,6 @@ public interface SalesOrderService extends IService<SalesOrder> {
     /** documentId が当該注文の原本/注文請として紐づいていることを検証する（download scope）。 */
     void assertDocumentLinkedToOrder(Long orderId, Long documentId);
 
-    /** 注文の原本/注文請文書をscopeチェック付きで開く（注文一覧と同じ母集団）。 */
+    /** 注文の原本/注文請文書をscopeチェック付きで開く（注文請は計数＋印判定経路を通す）。 */
     java.io.InputStream downloadDocument(Long orderId, Long documentId);
 }

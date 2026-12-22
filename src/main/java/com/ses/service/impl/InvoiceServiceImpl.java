@@ -1961,7 +1961,8 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                     .add(returnedTotal(invoiceId))
                     .add(summary.total());
             if (summary.total().signum() >= 0 || effectiveAfter.signum() < 0) {
-                throw BusinessException.of(409, "error.invoice.returnExceedsOriginal");
+                // 明細超過ではないため専用文言（PR #961 再review 低2）。
+                throw BusinessException.of(409, "error.invoice.returnTotalInvalid");
             }
         }
 

@@ -149,6 +149,7 @@ SELECT code, direction FROM m_document_type WHERE code IN ('IMPORT', 'RESUME_ING
 -- @title 本人を特定できない文書の種別
 -- @scope fresh
 -- @expect DOCUMENT:IMPORT
+-- @expect DOCUMENT:ISSUER_IMAGE
 -- @expect DOCUMENT:MANAGEMENT_REPORT
 -- @expect DOCUMENT:SERVICE_REQUEST_ATTACHMENT
 SELECT data_element_id FROM m_pii_data_element WHERE tenant_id = 'default' AND data_element_id LIKE 'DOCUMENT:%'

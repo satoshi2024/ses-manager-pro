@@ -19,7 +19,10 @@ class SalesOrderUiContractTest {
                 "見積プリセットと通常作成/編集の双方で法人候補をロードすること");
         assertFalse(js.contains("/api/organization-units/options"));
         assertTrue(js.contains("documents/${d.sourceDocumentId}/download"));
-        assertTrue(js.contains("documents/${d.acknowledgementDocumentId}/download"));
+        // 注文請DLは計数＋再発行印判定の専用経路を通す（正本直DLにしない。
+        // PR #961 再review 中2）。
+        assertTrue(js.contains("/api/sales-orders/${d.id}/acknowledgement-pdf/download"));
+        assertFalse(js.contains("documents/${d.acknowledgementDocumentId}/download"));
         assertTrue(js.contains("/api/sales-orders/${id}/contract-drafts"),
                 "契約化ボタンはSalesOrderApiControllerの確定routeを呼ぶこと");
         assertFalse(js.contains("/api/sales-orders/${id}/contracts"));

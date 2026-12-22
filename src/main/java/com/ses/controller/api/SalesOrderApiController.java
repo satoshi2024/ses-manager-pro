@@ -115,7 +115,7 @@ public class SalesOrderApiController {
                 .body(pdf);
     }
 
-    /** archive済み注文請書の写しをdownloadする（再発行印付き。再発行として数える）。 */
+    /** archive済み注文請書の写しをdownloadする（交付として数え、2回目以降は再発行印付き）。 */
     @GetMapping("/{id}/acknowledgement-pdf/download")
     public ResponseEntity<InputStreamResource> downloadAcknowledgementPdf(
             @PathVariable Long id, @RequestParam(required = false) String lang,

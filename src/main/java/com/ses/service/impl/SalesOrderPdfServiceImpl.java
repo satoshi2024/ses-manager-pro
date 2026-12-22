@@ -205,10 +205,9 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
         Model model = buildModel(order, customer, rows, linesTotal, issuer, labels(targetLocale),
                 targetLocale, resolveAddressee(order, customer), taxRate, taxMode);
         byte[][] issuerImages = IssuerImageLoader.load(documentServiceProvider, issuer);
-        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1])
-                .withReissueDate(before != null && before.issueCount() >= 1
-                        && before.firstIssuedAt() != null
-                        ? before.firstIssuedAt().toLocalDate() : null);
+        // 台帳正本には再発行印を焼き込まない。印は交付（ダウンロード）時に
+        // 写しへ重ねる（PR #961 再review 中2。BP注文書の高2修正と統一）。
+        FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1]);
 
         BaseFont baseFont = pdfFontUtils.resolveCjkFont(targetLocale);
         Document document = FormLayout.newDocument();
@@ -242,8 +241,11 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
             byte[] pdfBytes = baos.toByteArray();
             Long documentId = registerToLedger(order, customer, model.totalInclTax(), pdfBytes);
             if (history != null && order.getId() != null && documentId != null) {
-                // 台帳登録まで成功した発行だけを数える（#858項目4）
-                history.recordIssue(order.getTenantId(), FormIssueHistoryService.SALES_ORDER,
+                // 生成では数えず snapshot だけを固定する。最初の交付
+                // （社内・ポータルのダウンロード）を1回目とし、2回目以降に
+                // 再発行印を付ける（PR #961 再review 中2。生成で数えると
+                // ポータル初回取得が必ず再発行になる）。
+                history.captureSnapshot(order.getTenantId(), FormIssueHistoryService.SALES_ORDER,
                         order.getId(), before.staffName(), before.basicContractName(),
                         before.basicContractDate());
             }

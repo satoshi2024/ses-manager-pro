@@ -637,6 +637,73 @@ class SalesOrderServiceImplTest {
         assertThat(cap.getValue().getUnderUnitPrice()).isEqualByComparingTo("0");
     }
 
+    @Test
+    @DisplayName("注文請DLは汎用document経路でも計数し初回印なし2回目印あり・原本は数えない")
+    void downloadDocumentAcknowledgementCountsDelivery() throws Exception {
+        // PR #961 再review 中2: 社内「注文請DL」が正本直DLで無計数だった。
+        // 専用経路への配線に加え、汎用経路の直呼びも同じ計数＋印判定を通す。
+        SalesOrder order = draft(24L, StatusConstants.ORDER_ACK_SUBMITTED);
+        order.setTenantId("default");
+        order.setSourceDocumentId(98L);
+        order.setAcknowledgementDocumentId(99L);
+        byte[] original = minimalPdf();
+        when(documentService.download(eq(99L), eq(null)))
+                .thenAnswer(inv -> new java.io.ByteArrayInputStream(original));
+        when(documentService.download(eq(98L), eq(null)))
+                .thenAnswer(inv -> new java.io.ByteArrayInputStream(original));
+
+        com.ses.service.impl.FormIssueHistoryService history =
+                org.mockito.Mockito.mock(com.ses.service.impl.FormIssueHistoryService.class);
+        java.time.LocalDateTime first = java.time.LocalDateTime.of(2026, 12, 1, 10, 0);
+        when(history.recordIssue(eq("default"),
+                eq(com.ses.service.impl.FormIssueHistoryService.SALES_ORDER), eq(24L),
+                any(), any(), any()))
+                .thenReturn(new com.ses.service.impl.FormIssueHistoryService.IssueState(
+                                1, first, null, null, null, true),
+                        new com.ses.service.impl.FormIssueHistoryService.IssueState(
+                                2, first, null, null, null, true));
+        org.springframework.beans.factory.ObjectProvider<
+                com.ses.service.impl.FormIssueHistoryService> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(history);
+        ReflectionTestUtils.setField(service, "formIssueHistoryProvider", provider);
+        ReflectionTestUtils.setField(service, "pdfFontUtils",
+                new com.ses.common.util.PdfFontUtils(new com.ses.config.PdfProperties()));
+
+        // 原本DLは交付帳票ではないため数えない。
+        service.downloadDocument(24L, 98L).readAllBytes();
+        org.mockito.Mockito.verify(history, org.mockito.Mockito.never())
+                .recordIssue(any(), any(), any(), any(), any(), any());
+
+        byte[] firstPdf = service.downloadDocument(24L, 99L).readAllBytes();
+        assertThat(pdfText(firstPdf)).doesNotContain("再発行");
+        byte[] secondPdf = service.downloadDocument(24L, 99L).readAllBytes();
+        assertThat(pdfText(secondPdf)).contains("再発行（初回発行日: 2026年12月1日）");
+        org.mockito.Mockito.verify(history, org.mockito.Mockito.times(2)).recordIssue(
+                eq("default"),
+                eq(com.ses.service.impl.FormIssueHistoryService.SALES_ORDER), eq(24L),
+                any(), any(), any());
+    }
+
+    private byte[] minimalPdf() throws Exception {
+        com.lowagie.text.Document document = new com.lowagie.text.Document();
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        com.lowagie.text.pdf.PdfWriter.getInstance(document, out);
+        document.open();
+        document.add(new com.lowagie.text.Paragraph("Order Acknowledgement"));
+        document.close();
+        return out.toByteArray();
+    }
+
+    private String pdfText(byte[] pdf) throws Exception {
+        com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdf);
+        try {
+            return new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+        } finally {
+            reader.close();
+        }
+    }
+
     private com.ses.dto.order.SalesOrderSaveRequest validRequest() {
         com.ses.dto.order.SalesOrderSaveRequest request = new com.ses.dto.order.SalesOrderSaveRequest();
         request.setCustomerId(10L);

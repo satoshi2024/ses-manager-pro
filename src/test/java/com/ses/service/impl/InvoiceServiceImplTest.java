@@ -1468,13 +1468,15 @@ public class InvoiceServiceImplTest {
         return request;
     }
 
-    /** PR #961 review 中2: 控除行だけの返還は返還合計が正額になるため拒否する。 */
+    /** PR #961 review 中2: 控除行だけの返還は返還合計が正額になるため拒否する。
+     *  明細超過ではないため専用文言を返す（再review 低2）。 */
     @Test
     void createReturnInvoice_控除行のみの部分返還は拒否する() {
         stubOriginalWithDeduction();
 
-        assertThrows(BusinessException.class,
+        BusinessException ex = assertThrows(BusinessException.class,
                 () -> invoiceService.createReturnInvoice(1L, returnLines(12L, "-50000")));
+        assertEquals("error.invoice.returnTotalInvalid", ex.getMessage());
         verify(invoiceMapper, never()).insert(any(Invoice.class));
     }
 
@@ -1483,8 +1485,20 @@ public class InvoiceServiceImplTest {
     void createReturnInvoice_基本行のみで実効請求額が負になる部分返還は拒否する() {
         stubOriginalWithDeduction();
 
-        assertThrows(BusinessException.class,
+        BusinessException ex = assertThrows(BusinessException.class,
                 () -> invoiceService.createReturnInvoice(1L, returnLines(11L, "500000")));
+        assertEquals("error.invoice.returnTotalInvalid", ex.getMessage());
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    /** 明細単位の累計超過は従来文言のまま（再review 低2）。 */
+    @Test
+    void createReturnInvoice_明細金額を超える部分返還は従来文言で拒否する() {
+        stubOriginalWithDeduction();
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(1L, returnLines(11L, "500001")));
+        assertEquals("error.invoice.returnExceedsOriginal", ex.getMessage());
         verify(invoiceMapper, never()).insert(any(Invoice.class));
     }
 

@@ -437,7 +437,7 @@ function openSalesOrderDetail(id) {
             html += `<a class="btn btn-sm btn-outline-secondary" href="/api/sales-orders/${d.id}/documents/${d.sourceDocumentId}/download">${SES.i18n.t('salesOrder.btn.sourceDoc', '原本DL')}</a>`;
         }
         if (d.acknowledgementDocumentId) {
-            html += `<a class="btn btn-sm btn-outline-secondary" href="/api/sales-orders/${d.id}/documents/${d.acknowledgementDocumentId}/download">${SES.i18n.t('salesOrder.btn.ackDoc', '注文請DL')}</a>`;
+            html += `<a class="btn btn-sm btn-outline-secondary" href="/api/sales-orders/${d.id}/acknowledgement-pdf/download">${SES.i18n.t('salesOrder.btn.ackDoc', '注文請DL')}</a>`;
         }
         html += `</div>`;
         body.innerHTML = html;
