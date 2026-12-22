@@ -3,6 +3,7 @@ package com.ses.controller.api;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.common.result.ApiResult;
 import com.ses.dto.document.DocumentDetailDTO;
+import com.ses.dto.document.DocumentDisposalListDTO;
 import com.ses.dto.document.DocumentListDTO;
 import com.ses.dto.document.DocumentSearchQuery;
 import com.ses.entity.DocumentDisposalRequest;
@@ -100,6 +101,17 @@ public class DocumentApiController {
             @RequestParam("reason") String reason) {
         DocumentDisposalRequest req = documentService.requestDisposal(id, reason);
         return ApiResult.success(req);
+    }
+
+    /** 廃棄申請の一覧（#986）。 */
+    @GetMapping("/disposal")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<Page<DocumentDisposalListDTO>> listDisposals(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long requestId,
+            @RequestParam(defaultValue = "1") Long page,
+            @RequestParam(defaultValue = "20") Long pageSize) {
+        return ApiResult.success(documentService.searchDisposalRequests(status, requestId, page, pageSize));
     }
 
     @PostMapping("/disposal/{requestId}/approve")

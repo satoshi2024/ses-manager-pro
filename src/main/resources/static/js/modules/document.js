@@ -11,6 +11,10 @@ $(document).ready(function () {
         });
     }
 
+    if ($('#disposalTable').length) {
+        initDisposalList();
+    }
+
     if ($('#documentId').length && $('#documentId').val()) {
         loadDocumentDetail($('#documentId').val());
     }
@@ -260,8 +264,17 @@ function renderDetail(doc) {
         // 保存期限未経過・未確定の文書は廃棄申請できない（#791。サーバー側でも拒否する）
         const today = SES.util.getLocalDateString();
         $('#requestDisposalBtn').prop('disabled',
-            doc.status === 'DISPOSED' || !doc.retentionUntil || doc.retentionUntil > today);
+            doc.status === 'DISPOSED' || !doc.retentionUntil || doc.retentionUntil > today
+            || isOpenDisposal(doc.disposalRequestStatus));
     }
+
+    // 廃棄申請の状況（#986）。廃棄済の文書は状態のバッジで分かるため、進行中のときだけ添える。
+    $('#detailDisposal').html(isOpenDisposal(doc.disposalRequestStatus)
+        ? '<span class="status-badge status-warning text-nowrap">' + escapeHtml(doc.disposalRequestStatus === 'APPROVED'
+            ? SES.i18n.t('document.disposal.approvedWaiting', '廃棄承認済み（未実行）')
+            : SES.i18n.t('document.disposal.inProgress', '廃棄申請中')) + '</span>' : '');
+    $('#detailDisposalLink').toggleClass('d-none', !doc.disposalRequestId)
+        .attr('href', '/document/disposal?requestId=' + encodeURIComponent(doc.disposalRequestId || ''));
 
     // 版履歴レンダリング
     const $vBody = $('#versionTableBody');
@@ -381,6 +394,133 @@ function submitDisposalRequest() {
                 SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
             }
         }
+    });
+}
+
+function isOpenDisposal(status) {
+    return status === 'PENDING' || status === 'APPROVED';
+}
+
+/* ---- 廃棄申請の一覧（#986） ---- */
+const DISPOSAL_BADGES = { PENDING: 'warning', APPROVED: 'info', REJECTED: 'secondary', DISPOSED: 'danger', FAILED: 'danger' };
+let disposalPage = 1;
+let disposalRequestId = null;
+
+function initDisposalList() {
+    const requestId = new URLSearchParams(location.search).get('requestId');
+    disposalRequestId = /^\d+$/.test(requestId || '') ? requestId : null;
+    if (disposalRequestId) {
+        $('#disposalStatus').val('');
+    }
+    $('#disposalStatus').on('change', function () { showAllDisposals(); });
+    $('#disposalShowAll').on('click', function () { $('#disposalStatus').val(''); showAllDisposals(); });
+    $('#disposalTableBody').on('click', 'button[data-action]', function () {
+        handleDisposal($(this).data('action'), $(this).data('id'));
+    });
+    loadDisposals(1);
+}
+
+function showAllDisposals() {
+    disposalRequestId = null;
+    history.replaceState(null, '', location.pathname);
+    loadDisposals(1);
+}
+
+function loadDisposals(page) {
+    disposalPage = page;
+    $('#disposalOnlyOne').toggleClass('d-none', !disposalRequestId);
+    const params = { page: page, pageSize: 20 };
+    if ($('#disposalStatus').val()) params.status = $('#disposalStatus').val();
+    if (disposalRequestId) params.requestId = disposalRequestId;
+    $.get('/api/documents/disposal', params).done(function (res) {
+        if (res.code === 200) {
+            renderDisposals(res.data);
+        } else {
+            SES.toast.error(res.message);
+        }
+    }).fail(function (xhr) {
+        $('#disposalTableBody').html('<tr><td colspan="8" class="text-center py-4 text-muted">'
+            + escapeHtml(SES.i18n.t('js.common.error_fetch', 'データの取得に失敗しました')) + '</td></tr>');
+        if (!xhr || !xhr.status) SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+    });
+}
+
+function renderDisposals(data) {
+    const rows = (data && data.records) || [];
+    $('#disposalTableBody').html(rows.map(function (row) {
+        const requester = row.systemRequest ? SES.i18n.t('document.disposal.requesterSystem', 'システム')
+            : (row.requesterName || SES.i18n.t('document.disposal.requesterUnknown', '不明なユーザー'));
+        return `<tr>
+            <td class="text-nowrap">${escapeHtml((row.createdAt || '').substring(0, 10) || '-')}</td>
+            <td style="min-width: 180px;"><a href="/document/detail/${row.documentId}">${escapeHtml(row.documentTitle || row.documentNo || '#' + row.documentId)}</a></td>
+            <td class="text-nowrap">${escapeHtml(row.documentTypeName || '-')}</td>
+            <td class="text-nowrap">${escapeHtml(row.retentionUntil || '-')}</td>
+            <td class="text-nowrap">${escapeHtml(requester)}</td>
+            <td class="text-break" style="min-width: 200px;">${escapeHtml(row.reason || '-')}</td>
+            <td class="text-nowrap"><span class="status-badge status-${DISPOSAL_BADGES[row.status] || 'secondary'} text-nowrap">${escapeHtml(SES.i18n.t('document.disposal.status.' + row.status, row.status))}</span></td>
+            <td class="text-end">${disposalActions(row)}</td>
+        </tr>`;
+    }).join('') || '<tr><td colspan="8" class="text-center py-4 text-muted">'
+        + escapeHtml(SES.i18n.t('document.disposal.empty', '該当する廃棄申請はありません')) + '</td></tr>');
+    const pages = (data && data.pages) || 1;
+    const $nav = $('#disposalPager').empty();
+    if (pages > 1) {
+        const button = function (label, target, enabled) {
+            return $('<button type="button" class="btn btn-outline-secondary btn-sm">').text(label)
+                .prop('disabled', !enabled).on('click', function () { loadDisposals(target); });
+        };
+        $nav.append(button(SES.i18n.t('common.page.prev', '前へ'), data.current - 1, data.current > 1),
+            $('<span class="small text-muted mx-2">').text(data.current + ' / ' + pages),
+            button(SES.i18n.t('common.page.next', '次へ'), data.current + 1, data.current < pages));
+    }
+}
+
+function disposalActions(row) {
+    const button = function (action, style, label) {
+        return `<button type="button" class="btn btn-${style} btn-sm text-nowrap ms-1 mb-1" data-action="${action}" data-id="${row.id}">${escapeHtml(label)}</button>`;
+    };
+    const reject = button('reject', 'outline-secondary', SES.i18n.t('document.disposal.reject', '却下'));
+    if (row.status === 'APPROVED') return button('execute', 'danger', SES.i18n.t('document.disposal.execute', '廃棄を実行'));
+    if (row.status !== 'PENDING') return '';
+    // 本人の申請はサーバーが承認を拒否するため、ボタンの代わりに理由を出す。却下（取り下げ）はできる。
+    return (row.requestedByMe
+        ? '<div class="small text-muted">' + escapeHtml(SES.i18n.t('document.disposal.ownRequest', '自分の申請のため、別の管理者が承認します')) + '</div>'
+        : button('approve', 'primary', SES.i18n.t('document.disposal.approve', '承認'))) + reject;
+}
+
+function handleDisposal(action, id) {
+    const dialogs = {
+        approve: { title: SES.i18n.t('document.disposal.approveConfirm', 'この廃棄申請を承認しますか？'),
+            text: SES.i18n.t('document.disposal.approveText', '承認しただけでは廃棄されません。'), icon: 'question',
+            confirmButtonText: SES.i18n.t('document.disposal.approve', '承認') },
+        reject: { title: SES.i18n.t('document.disposal.rejectConfirm', 'この廃棄申請を却下しますか？'), icon: 'question',
+            input: 'textarea', inputLabel: SES.i18n.t('document.disposal.rejectReason', '却下の理由'),
+            inputAttributes: { maxlength: 300 },
+            inputValidator: function (value) {
+                return value && value.trim() ? undefined : SES.i18n.t('document.disposal.rejectReasonRequired', '却下の理由を入力してください');
+            },
+            confirmButtonText: SES.i18n.t('document.disposal.reject', '却下') },
+        execute: { title: SES.i18n.t('document.disposal.executeConfirm', 'この文書を廃棄しますか？'),
+            text: SES.i18n.t('document.disposal.executeText', 'この操作は取り消せません。'), icon: 'warning',
+            confirmButtonColor: '#dc3545', confirmButtonText: SES.i18n.t('document.disposal.execute', '廃棄を実行') }
+    };
+    const done = { approve: SES.i18n.t('document.disposal.approved', '廃棄申請を承認しました'),
+        reject: SES.i18n.t('document.disposal.rejected', '廃棄申請を却下しました'),
+        execute: SES.i18n.t('document.disposal.executed', '文書を廃棄しました') };
+    if (!dialogs[action]) return;
+    Swal.fire(Object.assign({ showCancelButton: true,
+        cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル') }, dialogs[action])).then(function (result) {
+        if (!result.isConfirmed) return;
+        $.ajax({
+            url: '/api/documents/disposal/' + encodeURIComponent(id) + '/' + action, type: 'POST',
+            data: action === 'reject' ? { reason: result.value.trim() } : {}
+        }).done(function (res) {
+            if (res.code === 200) SES.toast.success(done[action]);
+            else SES.toast.error(res.message);
+        }).fail(function (xhr) {
+            // HTTP応答がある失敗の理由は common.js の共通処理が出す。
+            if (!xhr || !xhr.status) SES.toast.error(SES.i18n.t('common.msg.networkError', '通信エラーが発生しました'));
+        }).always(function () { loadDisposals(disposalPage); });
     });
 }
 

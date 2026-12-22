@@ -209,7 +209,7 @@ class FeatureSwitchRouteCoverageTest {
         assertThat(Feature.forPath("/privacy/holds-like")).isEmpty();
         assertThat(Feature.NF07_RETENTION.apiPrefixes())
                 .containsExactly("/api/privacy/policies", "/api/privacy/catalog", "/api/privacy/holds");
-        assertThat(Feature.NF07_RETENTION.pagePrefixes()).containsExactly("/privacy/holds");
+        assertThat(Feature.NF07_RETENTION.pagePrefixes()).containsExactly("/privacy/holds", "/privacy/policies");
         assertThat(Feature.NF07_RETENTION.menuKeys()).containsExactly("privacy-retention");
         assertThat(NF_ACTION_RESOURCES).doesNotContainKey("privacy");
     }

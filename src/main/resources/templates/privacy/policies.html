@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <meta charset="UTF-8">
+    <title th:text="#{menu.privacyPolicies}">保存ポリシー</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+        <div>
+            <h2 class="h3 mb-1 text-light"><i class="bi bi-file-earmark-lock me-2 text-primary"></i><th:block th:text="#{menu.privacyPolicies}">保存ポリシー</th:block></h2>
+            <p class="text-muted small mb-0" th:text="#{privacyPolicy.subtitle}">署名済みのポリシーの登録と有効化</p>
+        </div>
+        <button type="button" id="privacy-policy-register" class="btn btn-primary d-none">
+            <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{privacyPolicy.register}">ポリシーを登録</th:block>
+        </button>
+    </div>
+
+    <div id="privacy-policy-not-ready" class="alert alert-warning d-none" role="status" th:text="#{privacyPolicy.notReady}">鍵の準備ができていないため、登録・有効化はできません</div>
+
+    <div class="card bg-card border-dark shadow-sm">
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-dark table-striped align-middle small mb-0">
+                    <thead>
+                    <tr>
+                        <th style="min-width: 160px;" th:text="#{privacyPolicy.col.policy}">ポリシーID</th>
+                        <th class="text-nowrap" th:text="#{privacyPolicy.col.revision}">版</th>
+                        <th style="min-width: 220px;" th:text="#{privacyPolicy.col.target}">対象</th>
+                        <th class="text-nowrap" th:text="#{privacyPolicy.col.status}">状態</th>
+                        <th class="text-nowrap" th:text="#{privacyPolicy.col.registeredAt}">登録日</th>
+                        <th class="text-nowrap" th:text="#{privacyPolicy.col.activatedAt}">有効化日</th>
+                        <th class="text-end text-nowrap" th:text="#{privacyPolicy.col.actions}">操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="privacy-policy-body">
+                    <tr><td colspan="7" class="text-center text-muted py-4" th:text="#{common.loading}">読み込み中...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div id="privacy-policy-pager" class="d-flex justify-content-end align-items-center mt-3"></div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="privacy-policy-modal" tabindex="-1" aria-labelledby="privacy-policy-modal-title" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <form id="privacy-policy-form" class="modal-content bg-card border-dark" novalidate>
+                <div class="modal-header border-dark">
+                    <h5 class="modal-title text-light" id="privacy-policy-modal-title" th:text="#{privacyPolicy.register}">ポリシーを登録</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small" th:text="#{privacyPolicy.registerHint}">外部で作ったポリシーと署名を貼り付けてください。</p>
+                    <div class="mb-3">
+                        <label class="form-label text-light" for="privacy-policy-envelope"><th:block th:text="#{privacyPolicy.envelope}">署名済みのポリシー</th:block> <span class="text-danger">*</span></label>
+                        <textarea id="privacy-policy-envelope" class="form-control bg-dark border-secondary text-light font-monospace small" rows="8" spellcheck="false" autocomplete="off" required></textarea>
+                    </div>
+                    <div>
+                        <label class="form-label text-light" for="privacy-policy-signature"><th:block th:text="#{privacyPolicy.signature}">署名</th:block> <span class="text-danger">*</span></label>
+                        <textarea id="privacy-policy-signature" class="form-control bg-dark border-secondary text-light font-monospace small" rows="3" spellcheck="false" autocomplete="off" required></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer border-dark">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="submit" id="privacy-policy-submit" class="btn btn-primary" th:text="#{common.register}">登録</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<th:block layout:fragment="page-js">
+    <script th:src="@{/js/modules/privacy-policies.js}"></script>
+</th:block>
+</body>
+</html>

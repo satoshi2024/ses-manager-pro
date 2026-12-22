@@ -34,6 +34,9 @@ public class DocumentDetailDTO {
     private String status;
     private LocalDate retentionUntil;
     private Integer legalHoldFlag;
+    /** 最新の廃棄申請とその状態（申請が無ければnull）。 */
+    private Long disposalRequestId;
+    private String disposalRequestStatus;
     private Long version;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

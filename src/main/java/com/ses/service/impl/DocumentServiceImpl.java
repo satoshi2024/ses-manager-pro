@@ -1408,6 +1408,33 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     }
 
     @Override
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.document.DocumentDisposalListDTO>
+            searchDisposalRequests(String status, Long requestId, Long page, Long pageSize) {
+        assertAdminUser();
+        // 承認・実行（getDocumentOrThrow）と同じ tenant・法人境界の文書の申請だけを出す。
+        LambdaQueryWrapper<Document> documents = new LambdaQueryWrapper<Document>()
+                .eq(Document::getTenantId, currentTenant(null))
+                .eq(Document::getDeletedFlag, 0);
+        applyDigitalInvoiceLegalEntityFilter(documents);
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.document.DocumentDisposalListDTO> pageParam =
+                com.ses.common.util.PageUtils.safePage(page, pageSize, 100L);
+        var result = documentDisposalRequestMapper.selectDisposalPage(pageParam, documents,
+                status == null || status.isBlank() ? null : status, requestId);
+
+        Map<String, String> typeNames = documentTypeMapper.selectList(new LambdaQueryWrapper<DocumentType>())
+                .stream().collect(Collectors.toMap(DocumentType::getCode, DocumentType::getName, (a, b) -> a));
+        Long currentUserId = SecurityUtils.currentUserId();
+        for (com.ses.dto.document.DocumentDisposalListDTO row : result.getRecords()) {
+            row.setDocumentTypeName(localizedDocumentTypeName(row.getDocumentType(),
+                    typeNames.getOrDefault(row.getDocumentType(), row.getDocumentType())));
+            row.setSystemRequest(row.getRequestedBy() != null && row.getRequestedBy()
+                    == com.ses.service.document.DocumentEligibilityService.SYSTEM_REQUESTER);
+            row.setRequestedByMe(currentUserId != null && currentUserId.equals(row.getRequestedBy()));
+        }
+        return result;
+    }
+
+    @Override
     public com.ses.dto.document.DocumentDetailDTO getDocumentDetail(Long documentId) {
         Document doc = getDocumentOrThrow(documentId);
         assertDocumentAccessAllowed(doc);
@@ -1454,7 +1481,14 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
                     .build());
         }
 
+        DocumentDisposalRequest latestDisposal = documentDisposalRequestMapper.selectOne(
+                new LambdaQueryWrapper<DocumentDisposalRequest>()
+                        .eq(DocumentDisposalRequest::getDocumentId, documentId)
+                        .orderByDesc(DocumentDisposalRequest::getId).last("LIMIT 1"));
+
         return com.ses.dto.document.DocumentDetailDTO.builder()
+                .disposalRequestId(latestDisposal == null ? null : latestDisposal.getId())
+                .disposalRequestStatus(latestDisposal == null ? null : latestDisposal.getStatus())
                 .id(doc.getId())
                 .tenantId(doc.getTenantId())
                 .documentType(doc.getDocumentType())

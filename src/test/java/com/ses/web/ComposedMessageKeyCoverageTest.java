@@ -262,6 +262,15 @@ class ComposedMessageKeyCoverageTest {
         registry.put("privacy-holds.js|privacyDataElement.", Entry.fallbackTo(
                 "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#385）",
                 "t('privacyDataElement.unknown')"));
+        registry.put("privacy-policies.js|privacyDataElement.", Entry.fallbackTo(
+                "データの種類の表示名。未知の種類は privacyDataElement.unknown へfallbackする（#987）",
+                "t('privacyDataElement.unknown')"));
+        registry.put("privacy-policies.js|privacyPolicy.status.", Entry.domain(
+                Set.of("CANDIDATE", "CURRENT", "SUPERSEDED", "REVOKED"),
+                "PrivacyPolicyRegistrationService の STATUS_*（m_retention_policy.status。#987）"));
+        registry.put("document.js|document.disposal.status.", Entry.domain(
+                Set.of("PENDING", "APPROVED", "REJECTED", "DISPOSED", "FAILED"),
+                "DocumentEligibilityService の REQUEST_*（t_document_disposal_request.status。#986）"));
         registry.put("privacy-holds.js|privacyHold.gateReason.", Entry.fallbackTo(
                 "判定できない理由の表示名。未知の理由は privacyHold.gateReason.unknown へfallbackする（#385）",
                 "t('privacyHold.gateReason.unknown')"));

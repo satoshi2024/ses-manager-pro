@@ -98,6 +98,41 @@ class DocumentServiceImplH2Test {
         assertEquals("CLEAN", version.getScanStatus());
     }
 
+    /** #986: 夜間ジョブの申請は「システム」、自分の申請は本人の印を付け、状態と申請IDで絞り込める。 */
+    @Test
+    void H2DB_廃棄申請の一覧は申請者と状態を返し管理者以外は403() {
+        Document doc = documentService.registerGenerated(DocumentRegisterRequest.builder()
+                .documentType("INVOICE_OUT").legalEntityId(1L).sourceType("GENERATED")
+                .businessKey("INV:DISPOSAL").versionDiscriminator("v1").title("廃棄対象")
+                .direction("OUTGOING").build(), new ByteArrayInputStream("PDF_BYTES".getBytes()));
+        jdbcTemplate.update("INSERT INTO t_document_disposal_request (document_id, requested_by, status, reason) "
+                + "VALUES (?, -1, 'PENDING', '保存期限経過')", doc.getId());
+        jdbcTemplate.update("INSERT INTO t_document_disposal_request (document_id, requested_by, status, reason) "
+                + "VALUES (?, 99887766, 'REJECTED', '誤り')", doc.getId());
+
+        var pending = documentService.searchDisposalRequests("PENDING", null, 1L, 20L);
+        assertEquals(1L, pending.getTotal());
+        var row = pending.getRecords().get(0);
+        assertTrue(row.isSystemRequest());
+        assertFalse(row.isRequestedByMe());
+        assertEquals("廃棄対象", row.getDocumentTitle());
+
+        assertEquals(2L, documentService.searchDisposalRequests("", null, 1L, 20L).getTotal());
+        assertEquals("PENDING", documentService.searchDisposalRequests(null, row.getId(), 1L, 20L)
+                .getRecords().get(0).getStatus());
+        assertEquals("REJECTED", documentService.getDocumentDetail(doc.getId()).getDisposalRequestStatus());
+
+        // 別tenantの文書の申請は見えない
+        jdbcTemplate.update("UPDATE t_document SET tenant_id = 'other' WHERE id = ?", doc.getId());
+        assertEquals(0L, documentService.searchDisposalRequests(null, null, 1L, 20L).getTotal());
+
+        var sales = User.withUsername("2").password("").authorities("ROLE_営業").build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(sales, null, sales.getAuthorities()));
+        assertEquals(403, assertThrows(com.ses.common.exception.BusinessException.class,
+                () -> documentService.searchDisposalRequests(null, null, 1L, 20L)).getCode());
+    }
+
     @Test
     void H2DB_confirm_updatesStatusAndVersion() {
         var req = DocumentRegisterRequest.builder()

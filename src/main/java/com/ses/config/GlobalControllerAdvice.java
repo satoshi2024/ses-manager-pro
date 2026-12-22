@@ -68,6 +68,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/sales-order", "/sales-order"),
             new NavRoute("/acceptance", "/acceptance"),
             new NavRoute("/contract", "/contract"),
+            new NavRoute("/document/disposal", "/document/disposal"),
             new NavRoute("/document", "/document"),
             new NavRoute("/work-record", "/work-record"),
             new NavRoute("/leave", "/leave"),
@@ -90,7 +91,8 @@ public class GlobalControllerAdvice {
             new NavRoute("/user", "/user"),
             new NavRoute("/system-config", "/system-config"),
             new NavRoute("/audit-log", "/audit-log"),
-            new NavRoute("/privacy/holds", "/privacy/holds")
+            new NavRoute("/privacy/holds", "/privacy/holds"),
+            new NavRoute("/privacy/policies", "/privacy/policies")
     );
 
     /** NF07 保全 hold の画面の action（privacy-admin だけが許可される）。 */
@@ -215,6 +217,13 @@ public class GlobalControllerAdvice {
     public boolean privacyHoldMenuAllowed(Authentication authentication) {
         return privacyMenuAllowed(authentication, com.ses.config.feature.Feature.NF07_RETENTION,
                 PRIVACY_HOLD_VIEW_ACTION);
+    }
+
+    /** NF07 保存ポリシーの導線を出すか（#987。判定は保全 hold と同じ）。 */
+    @ModelAttribute("privacyPolicyMenuAllowed")
+    public boolean privacyPolicyMenuAllowed(Authentication authentication) {
+        return privacyMenuAllowed(authentication, com.ses.config.feature.Feature.NF07_RETENTION,
+                "privacy.policy.view");
     }
 
     /** 管理者の人数の不足（ENT-AUTH-F1 裁定4）。スライスでは存在しないためObjectProvider経由で取得し、未取得時は帯を出さない。 */
