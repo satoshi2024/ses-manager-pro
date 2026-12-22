@@ -54,6 +54,9 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             "終了", Set.of(),
             "解約", Set.of());
 
+    /** BP要員に所属BPが無いことを示す finding code（#984）。 */
+    private static final String MISSING_BP_AFFILIATION = "MISSING_BP_AFFILIATION";
+
     private final EngineerStatusService engineerStatusService;
     private final WorkRecordMapper workRecordMapper;
     private final ProjectMapper projectMapper;
@@ -609,7 +612,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
 
     /**
      * BP所属のある要員の契約について、発注コンプライアンスの ERROR だけを返す。
-     * BP所属が無い（正社員など）場合は空で、検査自体を実行しない（#723）。
+     * 雇用形態がBP以外で所属も無い場合は空で、検査自体を実行しない（#723）。
+     * 雇用形態がBPなのに所属が無い場合は、検査できないこと自体を ERROR にする（#984）。
      */
     private List<com.ses.dto.compliance.ProcurementComplianceFinding> bpComplianceErrors(Contract contract) {
         if (bpComplianceService == null || engineerBpAffiliationService == null
@@ -624,7 +628,15 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         com.ses.entity.EngineerBpAffiliation affiliation =
                 engineerBpAffiliationService.getActiveAffiliationAsOf(contract.getEngineerId(), asOf);
         if (affiliation == null || affiliation.getBpCompanyId() == null) {
-            return List.of();
+            com.ses.entity.Engineer engineer = engineerMapper.selectById(contract.getEngineerId());
+            if (engineer == null || !"BP".equals(engineer.getEmploymentType())) {
+                return List.of();
+            }
+            return List.of(com.ses.dto.compliance.ProcurementComplianceFinding.builder()
+                    .code(MISSING_BP_AFFILIATION)
+                    .severity("ERROR")
+                    .message("BP要員の所属BPが未設定です")
+                    .build());
         }
         List<com.ses.dto.compliance.ProcurementComplianceFinding> findings =
                 bpComplianceService.evaluateContractCompliance(affiliation.getBpCompanyId(), contract, null);
@@ -634,6 +646,12 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         return findings.stream()
                 .filter(f -> "ERROR".equalsIgnoreCase(f.getSeverity()))
                 .toList();
+    }
+
+    @Override
+    public boolean isBpAffiliationMissing(Contract contract) {
+        return bpComplianceErrors(contract).stream()
+                .anyMatch(f -> MISSING_BP_AFFILIATION.equals(f.getCode()));
     }
 
     /**

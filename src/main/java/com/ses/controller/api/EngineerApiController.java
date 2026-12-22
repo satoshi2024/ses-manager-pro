@@ -29,6 +29,7 @@ public class EngineerApiController {
     private final com.ses.service.EngineerAccountLinkService engineerAccountLinkService;
     private final com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
     private final com.ses.mapper.EngineerMapper engineerMapper;
+    private final com.ses.service.EngineerBpRegistrationService engineerBpRegistrationService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
@@ -175,7 +176,11 @@ public class EngineerApiController {
         org.springframework.beans.BeanUtils.copyProperties(engineerDto, engineer);
         engineer.setLegalEntityId(requireLegalEntityContext().requireCurrentLegalEntityId());
         com.ses.common.util.EntityProtectUtil.protectForCreate(engineer);
-        engineerService.save(engineer);
+        if (com.ses.service.EngineerBpRegistrationService.EMPLOYMENT_TYPE_BP.equals(engineer.getEmploymentType())) {
+            engineerBpRegistrationService.save(engineer, engineerDto.getBpCompanyId());
+        } else {
+            engineerService.save(engineer);
+        }
         return ApiResult.success(engineer);
     }
 
@@ -193,6 +198,10 @@ public class EngineerApiController {
         com.ses.service.security.LegalEntityContextService ctx = requireLegalEntityContext();
         ctx.assertCurrent(existing.getLegalEntityId());
         engineer.setLegalEntityId(existing.getLegalEntityId());
+        if (com.ses.service.EngineerBpRegistrationService.EMPLOYMENT_TYPE_BP.equals(engineer.getEmploymentType())) {
+            return ApiResult.success(engineerBpRegistrationService.update(
+                    engineer, existing.getEmploymentType(), engineerDto.getBpCompanyId()));
+        }
         return ApiResult.success(engineerService.updateWithStatusGuard(engineer));
     }
 

@@ -744,7 +744,11 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         com.ses.entity.EngineerBpAffiliation affiliation =
                 engineerBpAffiliationService.getActiveAffiliationAsOf(contract.getEngineerId(), asOf);
         if (affiliation == null || affiliation.getBpCompanyId() == null) {
-            throw BusinessException.of(400, "error.bpPayment.bpCompanyRequired");
+            com.ses.entity.Engineer engineer = engineerMapper == null ? null
+                    : engineerMapper.selectByIdForTenant(contract.getEngineerId(),
+                            AccountingTenantContextHolder.requireTenantContext());
+            throw BusinessException.of(400, "error.bpPayment.noBpAffiliation",
+                    engineer == null ? "-" : engineer.getFullName());
         }
         com.ses.entity.BpCompany company = bpCompanyMapper.selectById(affiliation.getBpCompanyId());
         if (company == null || !org.springframework.util.StringUtils.hasText(company.getLegalName())) {

@@ -106,6 +106,18 @@
                 </div>
             </div>
 
+            <!-- 所属BP Card（#984。雇用形態がBPの要員だけ表示） -->
+            <div class="card bg-card border-dark shadow-sm mt-4 d-none" id="bp-affiliation-card">
+                <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
+                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-building me-2 text-info"></i><th:block th:text="#{engineer.bpAffiliation.title}">所属BP</th:block></h6>
+                    <button sec:authorize="hasAnyRole('管理者','営業','HR')" class="btn btn-sm btn-outline-primary py-0 px-2 engineer-detail-action tap-target-32" onclick="openBpAffiliationModal()" th:text="#{engineer.bpAffiliation.change}" disabled>所属を変更</button>
+                </div>
+                <div class="card-body p-0">
+                    <div class="alert alert-warning small m-3 d-none" id="bp-affiliation-missing" th:text="#{engineer.bpAffiliation.missing}">所属BPが未設定です。</div>
+                    <ul class="list-group list-group-flush" id="bp-affiliation-list"></ul>
+                </div>
+            </div>
+
             <!-- フォロー履歴 Card（FR-11 定着リスク管理） -->
             <div class="card bg-card border-dark shadow-sm mt-4">
                 <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
@@ -460,6 +472,33 @@
         </div>
     </div>
     
+    <!-- 所属BPの変更 Modal（#984） -->
+    <div class="modal fade" id="bpAffiliationModal" tabindex="-1" aria-hidden="true" sec:authorize="hasAnyRole('管理者','営業','HR')">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold" th:text="#{engineer.bpAffiliation.change}">所属を変更</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="mb-3">
+                        <label class="form-label text-muted small" for="bpa-bpCompanyId"><th:block th:text="#{engineer.bpAffiliation.company}">BP会社</th:block> <span class="text-danger">*</span></label>
+                        <select id="bpa-bpCompanyId" class="form-select form-select-dark bg-secondary text-white border-dark"></select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label text-muted small" for="bpa-validFrom"><th:block th:text="#{engineer.bpAffiliation.validFrom}">所属の開始日</th:block> <span class="text-danger">*</span></label>
+                        <input type="date" id="bpa-validFrom" class="form-control form-control-dark bg-secondary text-white border-dark">
+                        <div class="form-text text-muted" th:text="#{engineer.bpAffiliation.validFromHint}">前の所属は開始日の前日で終わります。</div>
+                    </div>
+                </div>
+                <div class="modal-footer border-dark bg-dark">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" id="bpa-save" onclick="saveBpAffiliation()" th:text="#{common.save}">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Followup CRUD Modal (FR-11) -->
     <div class="modal fade" id="followupModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">

@@ -269,7 +269,7 @@ public class BpOrderServiceImpl implements BpOrderService {
     /** 宛先BP: 要員の有効所属（判定日は契約開始日と今日の遅い方）。無ければ400。 */
     private Long resolveBpCompanyId(Contract contract) {
         if (contract.getEngineerId() == null) {
-            throw BusinessException.of(400, "error.bpOrder.noBpAffiliation");
+            throw BusinessException.of(400, "error.bpOrder.noBpAffiliation", "-");
         }
         LocalDate today = LocalDate.now();
         LocalDate asOf = contract.getStartDate() != null && contract.getStartDate().isAfter(today)
@@ -277,7 +277,9 @@ public class BpOrderServiceImpl implements BpOrderService {
         EngineerBpAffiliation affiliation =
                 engineerBpAffiliationService.getActiveAffiliationAsOf(contract.getEngineerId(), asOf);
         if (affiliation == null || affiliation.getBpCompanyId() == null) {
-            throw BusinessException.of(400, "error.bpOrder.noBpAffiliation");
+            Engineer engineer = engineerMapper.selectById(contract.getEngineerId());
+            throw BusinessException.of(400, "error.bpOrder.noBpAffiliation",
+                    engineer == null ? "-" : engineer.getFullName());
         }
         return affiliation.getBpCompanyId();
     }

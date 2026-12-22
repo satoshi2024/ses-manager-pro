@@ -255,4 +255,25 @@ class EngineerBpAffiliationServiceImplTest {
         assertTrue(affiliationService.getAffiliationHistory(engineerId).isEmpty(),
                 "拒否された登録で所属行が残らないこと");
     }
+
+    @Test
+    @DisplayName("所属の変更後、会社名付きの履歴は新しい順の2行で、前の期間は前日で終わる（#984）")
+    void historyWithCompanyNameAfterChange() {
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
+        LocalDate today = LocalDate.now();
+        affiliationService.assignBpAffiliation(engineerId, companyA, today.minusMonths(3), null);
+        affiliationService.assignBpAffiliation(engineerId, companyB, today, null);
+
+        List<com.ses.dto.engineer.EngineerBpAffiliationDto> history =
+                affiliationService.listHistoryWithCompanyName(engineerId);
+
+        assertEquals(2, history.size());
+        assertEquals(companyB, history.get(0).bpCompanyId());
+        assertEquals("所属テストBP", history.get(0).bpCompanyName());
+        assertTrue(history.get(0).current());
+        assertEquals(today.minusDays(1), history.get(1).validTo());
+        assertFalse(history.get(1).current());
+    }
 }

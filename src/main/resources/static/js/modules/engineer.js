@@ -89,7 +89,61 @@ function loadOrganizationOptions() {
     loadEngineerMasterOptions('#eng-costCenterId', '/api/autocomplete/cost-centers');
 }
 
+/**
+ * 所属BP欄（#984）。雇用形態がBPのときだけ出し、必須にする。
+ * すでに所属のある要員では現在の所属を表示するだけにし、変更（開始日の指定）は要員詳細で行う。
+ */
+let engineerBpAffiliation = null;
+// 編集を続けて開いたとき、前の要員向けの応答で上書きしないための世代番号
+let engineerBpRequestSeq = 0;
+
+function resetEngineerBpCompany() {
+    engineerBpRequestSeq++;
+    engineerBpAffiliation = null;
+    $('#eng-bpCompanyId').val('').prop('disabled', false);
+    $('#eng-bpCompany-hint').addClass('d-none');
+}
+
+function toggleEngineerBpCompany() {
+    const isBp = $('#eng-employmentType').val() === 'BP';
+    $('#eng-bpCompany-group').toggleClass('d-none', !isBp);
+    if (isBp && $('#eng-bpCompanyId option').length <= 1) loadEngineerBpCompanyOptions();
+}
+
+function loadEngineerBpCompanyOptions() {
+    $.get('/api/engineers/bp-company-options').done(function(res) {
+        if (res.code !== 200) return;
+        const select = $('#eng-bpCompanyId');
+        select.find('option:not(:first)').remove();
+        (res.data || []).forEach(c => select.append($('<option>').val(c.id).text(c.name)));
+        applyEngineerBpAffiliation();
+    });
+}
+
+/** 現在の所属を選択状態で固定表示する（取引停止などで候補に無い会社も補う）。 */
+function applyEngineerBpAffiliation() {
+    const current = engineerBpAffiliation;
+    if (!current) return;
+    const select = $('#eng-bpCompanyId');
+    if (select.find('option').filter((_, o) => o.value === String(current.bpCompanyId)).length === 0) {
+        select.append($('<option>').val(current.bpCompanyId).text(current.bpCompanyName || '#' + current.bpCompanyId));
+    }
+    select.val(String(current.bpCompanyId)).prop('disabled', true);
+    $('#eng-bpCompany-hint').removeClass('d-none');
+}
+
+function loadEngineerBpAffiliation(engineerId) {
+    resetEngineerBpCompany();
+    const seq = engineerBpRequestSeq;
+    $.get('/api/engineers/' + engineerId + '/bp-affiliations').done(function(res) {
+        if (seq !== engineerBpRequestSeq || res.code !== 200) return;
+        engineerBpAffiliation = (res.data || []).find(row => row.current) || null;
+        applyEngineerBpAffiliation();
+    });
+}
+
 $(document).ready(function() {
+    $('#eng-employmentType').on('change', toggleEngineerBpCompany);
     loadOrganizationOptions();
     applyEngineerListQueryFilters();
     // Load engineers on page load
@@ -135,7 +189,9 @@ $(document).ready(function() {
         // 新規では前回編集の現在値optionを残さない（#268）
         if (!isEdit) {
             clearEngineerMasterSelectValues();
+            resetEngineerBpCompany();
         }
+        toggleEngineerBpCompany();
         if (!window.stationsLoaded) {
             loadAllStations();
         }
@@ -519,6 +575,7 @@ function editEngineer(id) {
                 $('#eng-fullName').val(eng.fullName);
                 $('#eng-fullNameKana').val(eng.fullNameKana);
                 $('#eng-employmentType').val(eng.employmentType);
+                loadEngineerBpAffiliation(eng.id);
                 $('#eng-status').val(eng.status);
                 $('#eng-experienceYears').val(eng.experienceYears);
                 $('#eng-expectedUnitPrice').val(eng.expectedUnitPrice);
@@ -604,6 +661,12 @@ function saveEngineer() {
     }
     
     const id = $('#eng-id').val();
+    const isBp = $('#eng-employmentType').val() === 'BP';
+    const bpCompanyId = $('#eng-bpCompanyId').val();
+    if (isBp && !engineerBpAffiliation && !bpCompanyId) {
+        Toast.error(SES.i18n.t('error.engineer.validation.bpCompanyRequired'));
+        return;
+    }
     const nearestStation = $('#eng-nearestStation').val() || '';
     const fullNameKana = $('#eng-fullNameKana').val();
     const computedInitial = extractInitials(fullName, fullNameKana);
@@ -625,6 +688,11 @@ function saveEngineer() {
         careerSummary: $('#eng-careerSummary').val() || null,
         selfPr: $('#eng-selfPr').val() || null
     };
+
+    // 所属がすでにある要員では送らない（変更は要員詳細で行う）
+    if (isBp && !engineerBpAffiliation) {
+        data.bpCompanyId = parseInt(bpCompanyId, 10);
+    }
 
     if (id) {
         data.id = parseInt(id);

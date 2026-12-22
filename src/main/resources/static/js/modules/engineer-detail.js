@@ -128,6 +128,10 @@ function renderEngineerDetail(eng) {
     // Load Sales Reps
     loadSalesReps(eng.id);
 
+    // 所属BP（雇用形態がBPの要員だけ。#984）
+    $('#bp-affiliation-card').toggleClass('d-none', eng.employmentType !== 'BP');
+    if (eng.employmentType === 'BP') loadBpAffiliations(eng.id);
+
     // Load Followups (FR-11)
     loadFollowups(eng.id);
     loadRetentionRisk(eng.id);
@@ -685,6 +689,79 @@ function renderSalesReps(reps) {
             </li>
         `;
         list.append(html);
+    });
+}
+
+// ==========================================
+// 所属BP（#984）
+// ==========================================
+function loadBpAffiliations(engineerId) {
+    $.ajax({
+        url: '/api/engineers/' + engineerId + '/bp-affiliations',
+        method: 'GET',
+        success: function(res) {
+            if (res.code === 200) renderBpAffiliations(res.data);
+            else Toast.error(res.message || SES.i18n.t('engineer.bpAffiliation.loadFailed'));
+        },
+        error: function(xhr) {
+            Toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('engineer.bpAffiliation.loadFailed'));
+        }
+    });
+}
+
+function renderBpAffiliations(rows) {
+    const list = rows || [];
+    $('#bp-affiliation-missing').toggleClass('d-none', list.some(row => row.current));
+    $('#bp-affiliation-list').html(list.map(row => `
+        <li class="list-group-item bg-transparent border-bottom border-dark px-3 py-2 ${row.current ? '' : 'opacity-75'}">
+            <div class="fw-bold text-light">${SES.escapeHtml(row.bpCompanyName || '#' + row.bpCompanyId)}
+                ${row.current ? '<span class="badge bg-primary ms-2">' + SES.escapeHtml(SES.i18n.t('engineer.bpAffiliation.current')) + '</span>' : ''}</div>
+            <div class="small text-muted"><i class="bi bi-calendar-event me-1"></i>${SES.escapeHtml(row.validFrom)} 〜 ${SES.escapeHtml(row.validTo || '')}</div>
+        </li>`).join(''));
+}
+
+function openBpAffiliationModal() {
+    if (!detailEngineer) { Toast.error(SES.i18n.t('error.engineerNotLoaded')); return; }
+    $.ajax({
+        url: '/api/engineers/bp-company-options',
+        method: 'GET',
+        success: function(res) {
+            if (res.code !== 200) { Toast.error(res.message || SES.i18n.t('engineer.bpAffiliation.loadFailed')); return; }
+            const select = $('#bpa-bpCompanyId').empty()
+                .append($('<option>').val('').text(SES.i18n.t('engineer.bpAffiliation.selectPlaceholder')));
+            (res.data || []).forEach(c => select.append($('<option>').val(c.id).text(c.name)));
+            const now = new Date();
+            $('#bpa-validFrom').val(now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0')
+                + '-' + String(now.getDate()).padStart(2, '0'));
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('bpAffiliationModal')).show();
+        },
+        error: function(xhr) {
+            Toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('engineer.bpAffiliation.loadFailed'));
+        }
+    });
+}
+
+function saveBpAffiliation() {
+    const bpCompanyId = $('#bpa-bpCompanyId').val();
+    const validFrom = $('#bpa-validFrom').val();
+    if (!bpCompanyId) { Toast.error(SES.i18n.t('error.engineer.validation.bpCompanyRequired')); return; }
+    if (!validFrom) { Toast.error(SES.i18n.t('error.bpAffiliation.validation.validFromRequired')); return; }
+    $('#bpa-save').prop('disabled', true);
+    $.ajax({
+        url: '/api/engineers/' + detailEngineer.id + '/bp-affiliations',
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ bpCompanyId: Number(bpCompanyId), validFrom: validFrom }),
+        success: function(res) {
+            if (res.code !== 200) { Toast.error(res.message || SES.i18n.t('error.saveFailed')); return; }
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('bpAffiliationModal')).hide();
+            Toast.success(SES.i18n.t('engineer.bpAffiliation.saved'));
+            renderBpAffiliations(res.data);
+        },
+        error: function(xhr) {
+            Toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.saveFailed'));
+        },
+        complete: function() { $('#bpa-save').prop('disabled', false); }
     });
 }
 
