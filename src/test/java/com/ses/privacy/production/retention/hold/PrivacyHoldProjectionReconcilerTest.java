@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * NF07 hold の reconciler（A1H-1、production-bridge-phased-plan.md §3.4.4）の fast test。実 MySQL での確認は
- * {@code PrivacyHoldProjectionReconcilerMySqlTest}（Runner の shard-1）が行い、ここでは判定の分岐を専用の H2 で確かめる。
+ * {@code PrivacyHoldProjectionReconcilerMySqlTest}（Runner の mysql shard）が行い、ここでは判定の分岐を専用の H2 で確かめる。
  */
 class PrivacyHoldProjectionReconcilerTest {
 

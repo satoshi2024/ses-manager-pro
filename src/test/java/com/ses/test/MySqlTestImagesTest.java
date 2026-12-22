@@ -88,7 +88,8 @@ class MySqlTestImagesTest {
             }
         }
         assertTrue(scanned > 100, "test sourceを走査できていません: " + scanned + "件");
-        assertTrue(constructors > 100, "MySQLContainer の constructor を検出できていません（走査規則の誤り）: " + constructors + "件");
+        // SharedMySqlTestContainer で標準の @SpringBootTest MySQL 試験を集約したため下限を 50 に調整（いずれも MySqlTestImages.image() 経由）。
+        assertTrue(constructors > 50, "MySQLContainer の constructor を検出できていません（走査規則の誤り）: " + constructors + "件");
         assertTrue(offenders.isEmpty(),
                 "MySQL imageは MySqlTestImages.image()（本番fresh-installは freshInstallImage()）から取得してください: "
                         + offenders);

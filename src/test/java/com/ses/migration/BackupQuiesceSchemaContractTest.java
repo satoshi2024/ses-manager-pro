@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
  * RB-QUIESCE BWQ-001（BWQ-AC-001-01・02）: backup の書込み静止の信号表（V202）と、H2 の試験 schema の2つの定義
  * （{@code schema-backup-quiesce-h2.sql}・{@code engineer-schema-h2.sql} の V202 の節）が、列名・型・NULL 可否・生成式・主キー・
  * 一意索引・索引・CHECK・FK で一致することを Docker なしで固定する。H2 の上での負例（有効な要求の2件目・生成列への書込み・
- * CHECK の外の値）も確かめる。実 MySQL 8.4 での負例は {@code FlywayProdFreshInstallMySqlTest}（mysql shard 3）が確かめる。
+ * CHECK の外の値）も確かめる。実 MySQL 8.4 での負例は {@code FlywayProdFreshInstallMySqlTest}（mysql shard）が確かめる。
  */
 class BackupQuiesceSchemaContractTest {
 

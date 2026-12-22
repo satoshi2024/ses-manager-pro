@@ -449,7 +449,7 @@ class AnalyticsServiceImplTest {
         when(contractMapper.selectList(any())).thenReturn(List.of(c1));
         when(systemConfigService.getInt(any(), any(Integer.class))).thenReturn(30);
 
-        com.ses.dto.analytics.AvailabilityTimelineDto result = analyticsService.getAvailabilityTimeline("2026-07", "2026-12", null, null);
+        com.ses.dto.analytics.AvailabilityTimelineDto result = analyticsService.getAvailabilityTimeline(YearMonth.now().minusMonths(1).toString(), YearMonth.now().plusMonths(2).toString(), null, null);
         
         assertEquals(1, result.getEngineers().size());
         com.ses.dto.analytics.EngineerTimelineDto edto = result.getEngineers().get(0);
@@ -473,7 +473,7 @@ class AnalyticsServiceImplTest {
         when(contractMapper.selectList(any())).thenReturn(List.of(c1));
         when(systemConfigService.getInt(any(), any(Integer.class))).thenReturn(30);
 
-        com.ses.dto.analytics.AvailabilityTimelineDto result = analyticsService.getAvailabilityTimeline("2026-07", "2026-12", null, null);
+        com.ses.dto.analytics.AvailabilityTimelineDto result = analyticsService.getAvailabilityTimeline(YearMonth.now().minusMonths(1).toString(), YearMonth.now().plusMonths(2).toString(), null, null);
         
         com.ses.dto.analytics.EngineerTimelineDto edto = result.getEngineers().get(0);
         org.junit.jupiter.api.Assertions.assertFalse(edto.isEndingSoon(), "No end date should not trigger endingSoon");
@@ -497,7 +497,7 @@ class AnalyticsServiceImplTest {
         when(contractMapper.selectList(any())).thenReturn(List.of(c1, c2));
         when(systemConfigService.getInt(any(), any(Integer.class))).thenReturn(30);
 
-        com.ses.dto.analytics.AvailabilityTimelineDto result = analyticsService.getAvailabilityTimeline("2026-07", "2026-12", null, null);
+        com.ses.dto.analytics.AvailabilityTimelineDto result = analyticsService.getAvailabilityTimeline(YearMonth.now().minusMonths(1).toString(), YearMonth.now().plusMonths(2).toString(), null, null);
         
         com.ses.dto.analytics.EngineerTimelineDto edto = result.getEngineers().get(0);
         org.junit.jupiter.api.Assertions.assertFalse(edto.isEndingSoon(), "Has next contract, so not endingSoon");

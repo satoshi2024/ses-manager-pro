@@ -29,6 +29,7 @@ WINROOT=$(cygpath -w "$ROOT" 2>/dev/null || echo "$ROOT")
 echo "== unit tests (in $IMAGE_TAG) =="
 MSYS_NO_PATHCONV=1 docker run --rm \
   -e TEST_FILTER="${TEST_FILTER:-}" \
+  -e BACKUP_TEST_JOBS="${BACKUP_TEST_JOBS:-}" \
   -v "$WINROOT:/repo" \
   -w /repo \
   "$IMAGE_TAG" bash /repo/ops/backup/tests/run-all-unit-tests.sh

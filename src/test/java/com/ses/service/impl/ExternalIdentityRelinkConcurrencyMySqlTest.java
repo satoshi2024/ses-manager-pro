@@ -1,5 +1,6 @@
 package com.ses.service.impl;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
 import com.ses.config.OidcLoginUser;
@@ -12,8 +13,6 @@ import com.ses.service.security.AdministratorContinuityGuard;
 import com.ses.service.security.AdministratorOperationService;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.StaleLoginCredentialException;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -33,8 +32,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -63,7 +60,6 @@ import static org.mockito.Mockito.doReturn;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers(disabledWithoutDocker = true)
 class ExternalIdentityRelinkConcurrencyMySqlTest {
 
     private static final int RACE_ROUNDS = 5;
@@ -71,21 +67,9 @@ class ExternalIdentityRelinkConcurrencyMySqlTest {
     private static final String LOGIN = "login";
     private static final String REVOKE = "revoke";
 
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_db")
-            .withUsername("root")
-            .withPassword("ses");
-
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "external_identity_relink_concurrency");
     }
 
     @Autowired

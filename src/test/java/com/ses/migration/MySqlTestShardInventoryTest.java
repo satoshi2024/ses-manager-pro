@@ -20,7 +20,7 @@ class MySqlTestShardInventoryTest {
 
     private static final Path TEST_SOURCE_ROOT = Path.of("src/test/java");
     private static final Path SHARD_ROOT = Path.of("scripts/test-suites");
-    private static final int SHARD_COUNT = 3;
+    private static final int SHARD_COUNT = 8;
 
     @Test
     void mysqlタグ付きtestが重複なく全てCI_shardへ登録されていること() throws IOException {

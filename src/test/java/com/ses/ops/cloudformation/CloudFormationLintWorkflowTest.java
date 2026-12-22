@@ -82,8 +82,8 @@ class CloudFormationLintWorkflowTest {
         // step に書けるのはこれだけ（if・continue-on-error・env・shell・working-directory を書かない）
         assertThat(steps).allMatch(step -> Set.of("name", "uses", "with", "run").containsAll(step.keySet()));
         assertThat(steps).hasSize(5);
-        assertThat(steps.get(0)).containsEntry("uses", "actions/checkout@v4").doesNotContainKey("with");
-        assertThat(steps.get(1)).containsEntry("uses", "actions/setup-python@v5").containsEntry("with", Map.of("python-version", "3.12"));
+        assertThat(steps.get(0)).containsEntry("uses", "actions/checkout@v7").doesNotContainKey("with");
+        assertThat(steps.get(1)).containsEntry("uses", "actions/setup-python@v7").containsEntry("with", Map.of("python-version", "3.12"));
         assertThat(steps.get(2)).containsEntry("run", INSTALL);
         assertThat(steps.get(3)).containsEntry("run", "cfn-lint --version");
         assertThat(problems(String.valueOf(steps.get(4).get("run")))).isEmpty();
