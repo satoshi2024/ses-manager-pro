@@ -30,7 +30,7 @@ import com.ses.service.security.epoch.AuthorizationEpochAnchor;
 import com.ses.service.security.epoch.AuthorizationEpochFence;
 import com.ses.service.security.epoch.AuthorizationEpochReader;
 import com.ses.test.InnoDbRecordLockWaits;
-import com.ses.test.InnoDbRecordLockWaits.HeldLock;
+import com.ses.test.InnoDbRecordLockWaits.PointLock;
 import com.ses.test.InnoDbRecordLockWaits.WaitEdge;
 import com.ses.test.MySQLContainer;
 import com.ses.test.MySqlTestImages;
@@ -61,6 +61,7 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -763,7 +764,7 @@ class AuthorizationEpochSchemaMySqlTest {
             if (readerResult.isDone()) {
                 fail(label + ": readerがlockを保持する前に終了した: " + outcome(readerResult));
             }
-            String sharedLockId = requireSingleSharedLock(readerConnection.get(), table, label);
+            PointLock sharedLock = requireSingleSharedLock(readerConnection.get(), table, label);
 
             Future<Long> writerResult = pool.submit(() -> transactionTemplate().execute(status -> {
                 writerConnection.set(connectionId());
@@ -771,8 +772,7 @@ class AuthorizationEpochSchemaMySqlTest {
                 status.setRollbackOnly();
                 return locked;
             }));
-            WaitEdge edge = awaitWriterWaitsOnSharedLock(writerResult, writerConnection, readerConnection.get(), table,
-                    sharedLockId, label);
+            WaitEdge edge = awaitWriterWaitsOnSharedLock(writerResult, writerConnection, sharedLock, label);
             assertFalse(writerResult.isDone(), label + ": writerはreaderの解放まで待つこと。edge=" + edge.describe());
 
             releaseReader.countDown();
@@ -786,79 +786,44 @@ class AuthorizationEpochSchemaMySqlTest {
     }
 
     /**
-     * readerが当該表の主キーで共有record lockをちょうど1件保持していることを確かめ、そのlock IDを返す
+     * readerが当該表の主キーで共有record lockをちょうど1件保持していることを確かめ、待機確認の基準lockにする
      * （writerを始める前の前提。LOCK_DATAには依存しない）。
      */
-    private String requireSingleSharedLock(long readerConnection, String table, String label) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        List<HeldLock> held = List.of();
-        while (System.nanoTime() < deadline) {
-            held = InnoDbRecordLockWaits.grantedRecordLocks(jdbc, readerConnection, table, "PRIMARY", SHARED_RECORD_MODES);
-            if (held.size() == 1) {
-                return held.get(0).lockId();
-            }
-            if (held.size() > 1) {
-                break;
-            }
-            Thread.sleep(20);
-        }
-        throw new AssertionError(label + ": readerが" + table + "の主キーで共有record lockをちょうど1件保持していることを"
-                + "確認できなかった: count=" + held.size() + "; " + InnoDbRecordLockWaits.describeWaitsForBlocker(jdbc, readerConnection));
+    private PointLock requireSingleSharedLock(long readerConnection, String table, String label) throws InterruptedException {
+        return InnoDbRecordLockWaits.requireSinglePointLock(jdbc, readerConnection, table, "PRIMARY",
+                SHARED_RECORD_MODES, key -> true, label);
     }
 
     /**
-     * writerがreaderの共有lockを待っていることを確かめる。毎poll、readerの共有lockが固定したlock IDのまま1件であることを要求し、
-     * 待機辺のblocking lock IDがそれと一致し、writer側が同じ表・主キーの排他record lockでWAITINGであることを確かめる。
+     * writerがreaderの共有lockを待っていることを確かめる。毎poll、readerの共有lockが1件であることを要求し、
+     * 待機辺のblocking lockがそのlockで、writer側が同じ表・主キーの排他record lockでWAITINGであることを確かめる。
      */
-    private WaitEdge awaitWriterWaitsOnSharedLock(Future<Long> writer, AtomicLong writerConnection, long readerConnection,
-                                                  String table, String sharedLockId, String label) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-        while (System.nanoTime() < deadline) {
-            if (writer.isDone()) {
-                fail(label + ": writerが待たずに終了した: " + outcome(writer));
-            }
-            List<HeldLock> held = InnoDbRecordLockWaits.grantedRecordLocks(jdbc, readerConnection, table, "PRIMARY",
-                    SHARED_RECORD_MODES);
-            if (held.size() != 1 || !held.get(0).lockId().equals(sharedLockId)) {
-                fail(label + ": readerの共有lockが固定したものと変わった: anchored=" + sharedLockId + ", held=" + held);
-            }
-            long requester = writerConnection.get();
-            if (requester > 0) {
-                for (WaitEdge edge : InnoDbRecordLockWaits.waitEdges(jdbc, requester, readerConnection, table, "PRIMARY")) {
-                    if (sharedLockId.equals(edge.blockerLockId())
-                            && "RECORD".equals(edge.requesterType()) && "WAITING".equals(edge.requesterStatus())
-                            && EXCLUSIVE_RECORD_MODES.contains(edge.requesterMode())
-                            && "RECORD".equals(edge.blockerType()) && "GRANTED".equals(edge.blockerStatus())
-                            && SHARED_RECORD_MODES.contains(edge.blockerMode())) {
-                        return edge;
+    private WaitEdge awaitWriterWaitsOnSharedLock(Future<Long> writer, AtomicLong writerConnection, PointLock sharedLock,
+                                                  String label) throws Exception {
+        return InnoDbRecordLockWaits.awaitBlockerAnchoredWait(jdbc, sharedLock,
+                () -> writerConnection.get() == 0 ? null : writerConnection.get(),
+                EXCLUSIVE_RECORD_MODES, SHARED_RECORD_MODES, TimeUnit.SECONDS.toMillis(WAIT_SECONDS), () -> {
+                    if (writer.isDone()) {
+                        fail(label + ": writerが待たずに終了した: " + outcome(writer));
                     }
-                }
-            }
-            Thread.sleep(20);
-        }
-        throw new AssertionError(label + ": writerが" + table + "でreaderの共有lockを待つことを確認できなかった: writer="
-                + writerConnection.get() + "; " + InnoDbRecordLockWaits.describeWaitsForBlocker(jdbc, readerConnection));
+                }, label);
     }
 
+    /** 接続がPRIMARYに持つ付与済みのrecord lockのmodeを、表ごとに並べる（supremumも含む全件）。 */
     private Map<String, List<String>> primaryRecordLocks(long connectionId) {
         Map<String, List<String>> locks = new TreeMap<>();
-        jdbc.query("SELECT dl.OBJECT_NAME, dl.LOCK_MODE FROM performance_schema.data_locks dl "
-                        + "JOIN performance_schema.threads th ON th.THREAD_ID = dl.THREAD_ID "
-                        + "WHERE th.PROCESSLIST_ID = ? AND dl.OBJECT_SCHEMA = DATABASE() AND dl.LOCK_TYPE = 'RECORD' "
-                        + "AND dl.INDEX_NAME = 'PRIMARY' AND dl.LOCK_STATUS = 'GRANTED' ORDER BY dl.OBJECT_NAME, dl.LOCK_MODE",
-                rs -> {
-                    locks.computeIfAbsent(rs.getString(1), ignored -> new ArrayList<>()).add(rs.getString(2));
-                }, connectionId);
+        InnoDbRecordLockWaits.grantedRecordLocks(jdbc, connectionId).stream()
+                .filter(lock -> "PRIMARY".equals(lock.index()))
+                .forEach(lock -> locks.computeIfAbsent(lock.table(), ignored -> new ArrayList<>()).add(lock.mode()));
+        locks.values().forEach(Collections::sort);
         return locks;
     }
 
     /** 接続が表の二次索引（PRIMARY以外）に持つrecord lockの件数。 */
     private long secondaryRecordLockCount(long connectionId, String table) {
-        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM performance_schema.data_locks dl "
-                + "JOIN performance_schema.threads th ON th.THREAD_ID = dl.THREAD_ID "
-                + "WHERE th.PROCESSLIST_ID = ? AND dl.OBJECT_SCHEMA = DATABASE() AND dl.OBJECT_NAME = ? "
-                + "AND dl.LOCK_TYPE = 'RECORD' AND dl.INDEX_NAME <> 'PRIMARY'", Long.class, connectionId, table);
-        return count == null ? 0L : count;
+        return InnoDbRecordLockWaits.recordLocks(jdbc, connectionId).stream()
+                .filter(lock -> table.equals(lock.table()) && !"PRIMARY".equals(lock.index()))
+                .count();
     }
 
     private static void awaitQuietly(CountDownLatch latch, long seconds) {

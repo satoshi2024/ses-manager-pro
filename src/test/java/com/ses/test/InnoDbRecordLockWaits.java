@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
@@ -26,34 +27,75 @@ import java.util.function.Supplier;
  * <p>本helperは次の組合せで「同一recordでの待機」を確定する。
  * <ol>
  *   <li>構造：OBJECT_SCHEMA=DATABASE()・OBJECT_NAME・INDEX_NAME・LOCK_TYPE=RECORD・LOCK_MODE・LOCK_STATUS。</li>
- *   <li>thread対：{@code data_lock_waits}のREQUESTING/BLOCKING threadのPROCESSLIST_IDが期待接続と一致し、互いに異なる。</li>
- *   <li>record同一性（blocker基準）：blockerが主キー等の一意条件で1行だけを{@code FOR UPDATE}し、当該indexの排他
- *       record lock（X / X,REC_NOT_GAP。gap専用は数えない）をちょうど1件だけ保持していることを毎回確認し、待機辺の
- *       blocking lockがそのlockであることを要求する。保持lockが1件なら、それは一意条件で選んだその行のlockである。</li>
+ *   <li>接続対：{@code data_lock_waits}の両transactionを持つ接続が期待接続と一致し、互いに異なる。</li>
+ *   <li>record同一性（blocker基準）：blockerが主キー等の一意条件で1行だけを{@code FOR UPDATE}（共有なら{@code FOR SHARE}）し、
+ *       当該indexの行のrecord lock（排他ならX / X,REC_NOT_GAP。supremumのgap lockは数えない）をちょうど1件だけ保持して
+ *       いることを毎回確認し、待機辺のblocking lockがそのlockであることを要求する。保持lockが1件なら、それは一意条件で
+ *       選んだその行のlockである。</li>
  *   <li>record同一性（requester基準）：requesterが主キー一点のUPDATE/FK子insertである場合、InnoDBのtransactionが同時に
  *       待機するlockは1件だけなので、その待機lockは当該行である（呼出側の文の形で保証する）。</li>
  *   <li>鍵値：LOCK_DATAが見えている側は期待鍵（と相手側の見えている鍵）に一致しなければならない。誤った行の待機を
  *       証拠として受け入れない。NULLは「不可視」として扱い、1〜4で判定する。</li>
  * </ol>
  *
- * <p>importcenter・privacy・migration・report・trainingの実MySQL試験で共有するため、共通test packageに置く。
+ * <p>page構造の変化（分割・再編成・統合）への備え。どの項目もtableが1pageに収まる間は起きにくく、先に実行した試験が残す
+ * 削除行の数とpurgeの時刻で変わるため、偶発失敗になる（MySQL 8.4.13で再現。CI run 50945340705・50970648646）。
+ * <ul>
+ *   <li>record lockの{@code THREAD_ID}は所有者を示さない。InnoDBはrecord lockを作り直すことがあり、作り直されたlockは
+ *       その処理をしたthread（purge threadなら{@code PROCESSLIST_ID}はNULL）を指す。所有transactionは変わらないため、
+ *       接続は作り直されないTABLE lock（意図lock）から求める。</li>
+ *   <li>lock IDはpage番号・heap番号を含むため変わる。取得済みのIDとは比較せず、毎回読み直して待機辺と照合する。</li>
+ *   <li>page分割では行のlockがgap lockとして隣のpageのsupremumに引き継がれ、modeは{@code X}（共有なら{@code S}）になる。
+ *       行のlock要求を待たせないため、行を数える判定からは除く。</li>
+ * </ul>
+ *
+ * <p>importcenter・privacy・migration・report・trainingなどの実MySQL試験で共有するため、共通test packageに置く。
  */
 public final class InnoDbRecordLockWaits {
     public static final Set<String> EXCLUSIVE_RECORD_MODES = Set.of("X", "X,REC_NOT_GAP");
     public static final Set<String> EXCLUSIVE_NON_GAP_MODE = Set.of("X,REC_NOT_GAP");
+    /** supremum疑似recordの{@code LOCK_DATA}。pageを参照せず決まる文字列なので、NULLにならない。 */
+    private static final String SUPREMUM = "supremum pseudo-record";
+
+    /**
+     * {@code data_lock_waits w}の両端の接続を{@code rth}（待っている側）・{@code bth}（待たせている側）の
+     * {@code PROCESSLIST_ID}として結合するSQL断片。接続はtransactionのTABLE lockを作ったthreadから求める。
+     * TABLE lockを複数持つtransactionでは同じ行が増えるため、呼出側は{@code DISTINCT}を付ける。
+     */
+    public static final String JOIN_WAIT_CONNECTIONS = """
+            LEFT JOIN performance_schema.data_locks rtl ON rtl.ENGINE=w.ENGINE
+              AND rtl.ENGINE_TRANSACTION_ID=w.REQUESTING_ENGINE_TRANSACTION_ID AND rtl.LOCK_TYPE='TABLE'
+            LEFT JOIN performance_schema.threads rth ON rth.THREAD_ID=rtl.THREAD_ID
+            LEFT JOIN performance_schema.data_locks btl ON btl.ENGINE=w.ENGINE
+              AND btl.ENGINE_TRANSACTION_ID=w.BLOCKING_ENGINE_TRANSACTION_ID AND btl.LOCK_TYPE='TABLE'
+            LEFT JOIN performance_schema.threads bth ON bth.THREAD_ID=btl.THREAD_ID
+            """;
+
+    private static final String EDGE_SELECT = """
+            SELECT DISTINCT rth.PROCESSLIST_ID, bth.PROCESSLIST_ID,
+                   req.ENGINE_LOCK_ID, req.OBJECT_NAME, req.INDEX_NAME, req.LOCK_TYPE, req.LOCK_MODE,
+                   req.LOCK_STATUS, req.LOCK_DATA,
+                   blk.ENGINE_LOCK_ID, blk.OBJECT_NAME, blk.INDEX_NAME, blk.LOCK_TYPE, blk.LOCK_MODE,
+                   blk.LOCK_STATUS, blk.LOCK_DATA
+            FROM performance_schema.data_lock_waits w
+            JOIN performance_schema.data_locks req
+              ON req.ENGINE=w.ENGINE AND req.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
+            JOIN performance_schema.data_locks blk
+              ON blk.ENGINE=w.ENGINE AND blk.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID
+            """ + JOIN_WAIT_CONNECTIONS;
 
     private InnoDbRecordLockWaits() {
     }
 
-    /** 接続が保持するRECORD lock（GRANTED）。 */
+    /** 接続のtransactionが持つRECORD lock。 */
     public record HeldLock(long connectionId, String lockId, String transactionId, String table, String index,
                            String mode, String lockData) { }
 
     /**
      * blocker基準の待機確認に使う基準lock。{@code expectedKey}は、見えている鍵値が満たすべき条件（null=条件なし。
-     * その場合も見えている鍵どうしの一致は要求する）。
+     * その場合も見えている鍵どうしの一致は要求する）。{@code modes}は、読み直すときに数えるlockのmode。
      */
-    public record PointLock(HeldLock lock, Predicate<String> expectedKey) {
+    public record PointLock(HeldLock lock, Predicate<String> expectedKey, Set<String> modes) {
         public long connectionId() { return lock.connectionId(); }
         public String table() { return lock.table(); }
         public String index() { return lock.index(); }
@@ -83,45 +125,68 @@ public final class InnoDbRecordLockWaits {
         void run() throws Exception;
     }
 
+    /** 接続のtransactionが所有する、現在のschemaのRECORD lock（GRANTED）。table・index・modeを問わない。 */
+    public static List<HeldLock> grantedRecordLocks(JdbcTemplate jdbc, long connectionId) {
+        return recordLocksOf(jdbc, connectionId, true);
+    }
+
+    /** {@link #grantedRecordLocks(JdbcTemplate, long)}を、指定table・index・modeに絞ったもの（supremumを含む）。 */
     public static List<HeldLock> grantedRecordLocks(JdbcTemplate jdbc, long connectionId, String table, String index,
                                                     Set<String> modes) {
+        return grantedRecordLocks(jdbc, connectionId).stream()
+                .filter(lock -> table.equals(lock.table()) && index.equals(lock.index()) && modes.contains(lock.mode()))
+                .toList();
+    }
+
+    /**
+     * {@link #grantedRecordLocks(JdbcTemplate, long, String, String, Set)}から、supremum疑似recordのlockを除いたもの。
+     * supremumのlockはgapだけを守り行のlock要求を待たせないため、「行のlockがちょうどN件」を数える判定はこちらを使う。
+     */
+    public static List<HeldLock> grantedRowLocks(JdbcTemplate jdbc, long connectionId, String table, String index,
+                                                 Set<String> modes) {
+        return grantedRecordLocks(jdbc, connectionId, table, index, modes).stream()
+                .filter(lock -> !SUPREMUM.equals(lock.lockData()))
+                .toList();
+    }
+
+    /** 接続のtransactionが所有する、現在のschemaのRECORD lock（WAITINGを含む全件）。 */
+    public static List<HeldLock> recordLocks(JdbcTemplate jdbc, long connectionId) {
+        return recordLocksOf(jdbc, connectionId, false);
+    }
+
+    private static List<HeldLock> recordLocksOf(JdbcTemplate jdbc, long connectionId, boolean grantedOnly) {
         return jdbc.query("""
-                        SELECT th.PROCESSLIST_ID, dl.ENGINE_LOCK_ID, dl.ENGINE_TRANSACTION_ID, dl.OBJECT_NAME,
-                               dl.INDEX_NAME, dl.LOCK_MODE, dl.LOCK_DATA
-                        FROM performance_schema.data_locks dl
-                        JOIN performance_schema.threads th ON th.THREAD_ID=dl.THREAD_ID
-                        WHERE th.PROCESSLIST_ID=? AND dl.OBJECT_SCHEMA=DATABASE() AND dl.OBJECT_NAME=?
-                          AND dl.INDEX_NAME=? AND dl.LOCK_TYPE='RECORD' AND dl.LOCK_STATUS='GRANTED'
-                        """, (rs, row) -> new HeldLock(rs.getLong(1), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7)),
-                connectionId, table, index).stream().filter(lock -> modes.contains(lock.mode())).toList();
+                        SELECT DISTINCT dl.ENGINE_LOCK_ID, dl.ENGINE_TRANSACTION_ID, dl.OBJECT_NAME, dl.INDEX_NAME,
+                               dl.LOCK_MODE, dl.LOCK_DATA
+                        FROM performance_schema.data_locks tl
+                        JOIN performance_schema.threads th ON th.THREAD_ID=tl.THREAD_ID
+                        JOIN performance_schema.data_locks dl
+                          ON dl.ENGINE=tl.ENGINE AND dl.ENGINE_TRANSACTION_ID=tl.ENGINE_TRANSACTION_ID
+                        WHERE th.PROCESSLIST_ID=? AND tl.LOCK_TYPE='TABLE' AND dl.OBJECT_SCHEMA=DATABASE()
+                          AND dl.LOCK_TYPE='RECORD' AND (?=0 OR dl.LOCK_STATUS='GRANTED')
+                        """, (rs, row) -> new HeldLock(connectionId, rs.getString(1), rs.getString(2), rs.getString(3),
+                        rs.getString(4), rs.getString(5), rs.getString(6)),
+                connectionId, grantedOnly ? 1 : 0);
     }
 
     /** requester（null=任意）からblockerへの、指定table・indexのrecord lock待機辺。 */
     public static List<WaitEdge> waitEdges(JdbcTemplate jdbc, Long requesterConnectionId, long blockerConnectionId,
                                            String table, String index) {
         long requesterFilter = requesterConnectionId == null ? 0L : requesterConnectionId;
-        return jdbc.query("""
-                        SELECT wt.PROCESSLIST_ID, bt.PROCESSLIST_ID,
-                               req.ENGINE_LOCK_ID, req.OBJECT_NAME, req.INDEX_NAME, req.LOCK_TYPE, req.LOCK_MODE,
-                               req.LOCK_STATUS, req.LOCK_DATA,
-                               blk.ENGINE_LOCK_ID, blk.OBJECT_NAME, blk.INDEX_NAME, blk.LOCK_TYPE, blk.LOCK_MODE,
-                               blk.LOCK_STATUS, blk.LOCK_DATA
-                        FROM performance_schema.data_lock_waits w
-                        JOIN performance_schema.threads wt ON wt.THREAD_ID=w.REQUESTING_THREAD_ID
-                        JOIN performance_schema.threads bt ON bt.THREAD_ID=w.BLOCKING_THREAD_ID
-                        JOIN performance_schema.data_locks req
-                          ON req.ENGINE=w.ENGINE AND req.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
-                        JOIN performance_schema.data_locks blk
-                          ON blk.ENGINE=w.ENGINE AND blk.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID
-                        WHERE (?=0 OR wt.PROCESSLIST_ID=?) AND bt.PROCESSLIST_ID=?
+        return queryEdges(jdbc, """
+                        WHERE (?=0 OR rth.PROCESSLIST_ID=?) AND bth.PROCESSLIST_ID=?
                           AND req.OBJECT_SCHEMA=DATABASE() AND req.OBJECT_NAME=? AND req.INDEX_NAME=?
                           AND blk.OBJECT_SCHEMA=DATABASE() AND blk.OBJECT_NAME=? AND blk.INDEX_NAME=?
-                        """, (rs, row) -> new WaitEdge(rs.getLong(1), rs.getLong(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8),
-                        rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12), rs.getString(13),
-                        rs.getString(14), rs.getString(15), rs.getString(16)),
-                requesterFilter, requesterFilter, blockerConnectionId, table, index, table, index);
+                        """, requesterFilter, requesterFilter, blockerConnectionId, table, index, table, index);
+    }
+
+    private static List<WaitEdge> queryEdges(JdbcTemplate jdbc, String condition, Object... args) {
+        return jdbc.query(EDGE_SELECT + condition,
+                (rs, row) -> new WaitEdge(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9),
+                        rs.getString(10), rs.getString(11), rs.getString(12), rs.getString(13), rs.getString(14),
+                        rs.getString(15), rs.getString(16)),
+                args);
     }
 
     /**
@@ -168,7 +233,7 @@ public final class InnoDbRecordLockWaits {
                 if (!keyVisibleAndMatches(lock.lockData(), expectedKey)) {
                     throw new AssertionError(label + "のblockerが期待と異なる行をlockしています: key=" + lock.lockData());
                 }
-                return new PointLock(lock, expectedKey);
+                return new PointLock(lock, expectedKey, EXCLUSIVE_NON_GAP_MODE);
             }
             if (held.size() > 1) break;
             Thread.sleep(25);
@@ -179,42 +244,17 @@ public final class InnoDbRecordLockWaits {
     }
 
     /**
-     * blocker接続のtransactionが<b>所有する</b>lockへの待機辺を、{@code performance_schema} だけで特定する
-     * （{@code index} がnullならtable内の全index）。{@code information_schema.innodb_trx} も {@code LOCK_DATA} も使わない。
-     *
-     * <p>{@code data_locks.THREAD_ID} は「lock構造を作ったsession」であり、lockの所有transactionとは限らない
-     * （MySQL 8.0 reference manual の {@code data_locks} 表の説明。暗黙lockを待つ側が明示lockへ変換した場合など）。
-     * そこで (1) blocker自身が作るTABLE lock（意図lock。必ず所有sessionが作る）からblockerのENGINE_TRANSACTION_IDを求め、
-     * (2) {@code data_lock_waits.BLOCKING_ENGINE_TRANSACTION_ID} がそのIDである辺だけを返す。requester側の接続IDは、
-     * 待機中のlock（requester自身が作る）のTHREAD_IDから求める（求められなければ0）。</p>
+     * blocker接続のtransactionが所有するlockへの、別transactionからの待機辺（{@code index}がnullならtable内の全index）。
+     * {@code information_schema.innodb_trx}も{@code LOCK_DATA}も使わない。
      */
     public static List<WaitEdge> waitEdgesOwnedBy(JdbcTemplate jdbc, long blockerConnectionId, String table,
                                                   String index) {
-        Long blockerTransaction = transactionIdOf(jdbc, blockerConnectionId);
-        if (blockerTransaction == null) {
-            return List.of();
-        }
-        return jdbc.query("""
-                        SELECT rth.PROCESSLIST_ID,
-                               req.ENGINE_LOCK_ID, req.OBJECT_NAME, req.INDEX_NAME, req.LOCK_TYPE, req.LOCK_MODE,
-                               req.LOCK_STATUS, req.LOCK_DATA,
-                               blk.ENGINE_LOCK_ID, blk.OBJECT_NAME, blk.INDEX_NAME, blk.LOCK_TYPE, blk.LOCK_MODE,
-                               blk.LOCK_STATUS, blk.LOCK_DATA
-                        FROM performance_schema.data_lock_waits w
-                        JOIN performance_schema.data_locks req
-                          ON req.ENGINE=w.ENGINE AND req.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
-                        JOIN performance_schema.data_locks blk
-                          ON blk.ENGINE=w.ENGINE AND blk.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID
-                        LEFT JOIN performance_schema.threads rth ON rth.THREAD_ID=req.THREAD_ID
-                        WHERE w.BLOCKING_ENGINE_TRANSACTION_ID=? AND w.REQUESTING_ENGINE_TRANSACTION_ID<>?
+        return queryEdges(jdbc, """
+                        WHERE bth.PROCESSLIST_ID=? AND w.REQUESTING_ENGINE_TRANSACTION_ID<>w.BLOCKING_ENGINE_TRANSACTION_ID
                           AND req.OBJECT_SCHEMA=DATABASE() AND req.OBJECT_NAME=?
                           AND blk.OBJECT_SCHEMA=DATABASE() AND blk.OBJECT_NAME=?
                           AND (? IS NULL OR (req.INDEX_NAME=? AND blk.INDEX_NAME=?))
-                        """, (rs, row) -> new WaitEdge(rs.getLong(1), blockerConnectionId, rs.getString(2),
-                        rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7),
-                        rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
-                        rs.getString(13), rs.getString(14), rs.getString(15)),
-                blockerTransaction, blockerTransaction, table, table, index, index, index);
+                        """, blockerConnectionId, table, table, index, index, index);
     }
 
     /**
@@ -318,55 +358,65 @@ public final class InnoDbRecordLockWaits {
      * 待機graphを辿る試験が使う。LOCK_DATAでは結合・絞込みしない。
      */
     public static List<WaitEdge> waitEdgesOnIndex(JdbcTemplate jdbc, String table, String index) {
-        return jdbc.query("""
-                        SELECT wt.PROCESSLIST_ID, bt.PROCESSLIST_ID,
-                               req.ENGINE_LOCK_ID, req.OBJECT_NAME, req.INDEX_NAME, req.LOCK_TYPE, req.LOCK_MODE,
-                               req.LOCK_STATUS, req.LOCK_DATA,
-                               blk.ENGINE_LOCK_ID, blk.OBJECT_NAME, blk.INDEX_NAME, blk.LOCK_TYPE, blk.LOCK_MODE,
-                               blk.LOCK_STATUS, blk.LOCK_DATA
-                        FROM performance_schema.data_lock_waits w
-                        JOIN performance_schema.threads wt ON wt.THREAD_ID=w.REQUESTING_THREAD_ID
-                        JOIN performance_schema.threads bt ON bt.THREAD_ID=w.BLOCKING_THREAD_ID
-                        JOIN performance_schema.data_locks req
-                          ON req.ENGINE=w.ENGINE AND req.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
-                        JOIN performance_schema.data_locks blk
-                          ON blk.ENGINE=w.ENGINE AND blk.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID
+        return queryEdges(jdbc, """
                         WHERE req.OBJECT_SCHEMA=DATABASE() AND req.OBJECT_NAME=? AND req.INDEX_NAME=?
                           AND blk.OBJECT_SCHEMA=DATABASE() AND blk.OBJECT_NAME=? AND blk.INDEX_NAME=?
-                        """, (rs, row) -> new WaitEdge(rs.getLong(1), rs.getLong(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8),
-                        rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12), rs.getString(13),
-                        rs.getString(14), rs.getString(15), rs.getString(16)),
-                table, index, table, index);
+                        """, table, index, table, index);
     }
 
     /**
-     * blockerが一意条件で1行だけを排他lockしたことを確認し、その保持lockを返す。保持lockが1件でない、または見えている
+     * blockerが一意条件で1行だけを排他lockしたことを確認し、その保持lockを返す。行のlockが1件でない、または見えている
      * 鍵値が期待と違う場合は対象行を特定できないため失敗させる（lockは同期的に作られるが念のため短く待つ）。
      */
     public static PointLock requireSinglePointLock(JdbcTemplate jdbc, long blockerConnectionId, String table,
                                                    String index, Predicate<String> expectedKey, String label)
             throws InterruptedException {
+        return requireSinglePointLock(jdbc, blockerConnectionId, table, index, EXCLUSIVE_RECORD_MODES, expectedKey,
+                label);
+    }
+
+    /** {@link #requireSinglePointLock}の、数えるlockのmodeを指定する形（{@code FOR SHARE}の共有lockを基準にする場合）。 */
+    public static PointLock requireSinglePointLock(JdbcTemplate jdbc, long blockerConnectionId, String table,
+                                                   String index, Set<String> modes, Predicate<String> expectedKey,
+                                                   String label) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         List<HeldLock> held = List.of();
         while (System.nanoTime() < deadline) {
-            held = grantedRecordLocks(jdbc, blockerConnectionId, table, index, EXCLUSIVE_RECORD_MODES);
+            held = grantedRowLocks(jdbc, blockerConnectionId, table, index, modes);
             if (held.size() == 1) {
                 HeldLock lock = held.get(0);
                 if (!keyVisibleAndMatches(lock.lockData(), expectedKey)) {
                     throw new AssertionError(label + "のblockerが期待と異なる行をlockしています: key=" + lock.lockData());
                 }
-                return new PointLock(lock, expectedKey);
+                return new PointLock(lock, expectedKey, modes);
             }
             if (held.size() > 1) break;
             Thread.sleep(25);
         }
-        throw new AssertionError(label + "のblockerが" + table + "/" + index
-                + "の排他record lockをちょうど1件保持していることを確認できませんでした: count=" + held.size());
+        throw new AssertionError(label + "のblockerが" + table + "/" + index + "の行のlock（" + modes
+                + "）をちょうど1件保持していることを確認できませんでした: count=" + held.size() + " "
+                + describeWaitsForBlocker(jdbc, blockerConnectionId));
     }
 
     /**
-     * blocker基準の待機を待つ。毎poll、blockerが当該indexの排他record lockを1件だけ保持し、待機辺のblocking lockが
+     * 基準lockを今の状態で取り直す。行のlockが1件でない場合や、見えている鍵値が基準と違う場合は空。
+     * lock IDはpageの分割・統合で変わるため取得済みのIDとは比較せず、待機辺は返したlockのIDと照合する。
+     */
+    public static Optional<HeldLock> currentPointLock(JdbcTemplate jdbc, PointLock anchor) {
+        List<HeldLock> held = grantedRowLocks(jdbc, anchor.connectionId(), anchor.table(), anchor.index(),
+                anchor.modes());
+        if (held.size() != 1) {
+            return Optional.empty();
+        }
+        HeldLock current = held.get(0);
+        boolean changedRecord = current.lockData() != null && anchor.lockData() != null
+                && !current.lockData().equals(anchor.lockData());
+        return changedRecord || !keyVisibleAndMatches(current.lockData(), anchor.expectedKey())
+                ? Optional.empty() : Optional.of(current);
+    }
+
+    /**
+     * blocker基準の待機を待つ。毎poll、blockerが当該indexの行のlockを1件だけ保持し、待機辺のblocking lockが
      * そのlockであることを確認する（lock IDはpage再編成で変わり得るため、取得済みIDの固定比較はしない）。
      */
     public static WaitEdge awaitBlockerAnchoredWait(JdbcTemplate jdbc, PointLock anchor,
@@ -392,18 +442,17 @@ public final class InnoDbRecordLockWaits {
 
     /**
      * blocker基準の待機を1回だけ確認し、条件を満たす待機辺を返す（空=未確認）。独自のpoll loopと診断を持つ呼出側も使う。
-     * blockerが当該indexの排他record lockを今も1件だけ保持し（見えている鍵値は期待と一致）、requester（null=任意）から
+     * blockerが当該indexの行のlockを今も1件だけ保持し（見えている鍵値は期待と一致）、requester（null=任意）から
      * の待機辺のblocking lockがそのlockである辺だけを返す。
      */
     public static List<WaitEdge> blockerAnchoredWaits(JdbcTemplate jdbc, PointLock anchor, Long requesterConnectionId,
                                                       Set<String> requestModes, Set<String> blockerModes) {
         Predicate<String> expectedKey = anchor.expectedKey();
-        List<HeldLock> held = grantedRecordLocks(jdbc, anchor.connectionId(), anchor.table(), anchor.index(),
-                EXCLUSIVE_RECORD_MODES);
-        if (held.size() != 1 || !keyVisibleAndMatches(held.get(0).lockData(), expectedKey)) {
+        Optional<HeldLock> held = currentPointLock(jdbc, anchor);
+        if (held.isEmpty()) {
             return List.of();
         }
-        HeldLock current = held.get(0);
+        HeldLock current = held.get();
         List<WaitEdge> anchored = new ArrayList<>();
         for (WaitEdge edge : waitEdges(jdbc, requesterConnectionId, anchor.connectionId(), anchor.table(),
                 anchor.index())) {
@@ -525,37 +574,10 @@ public final class InnoDbRecordLockWaits {
     public static String describeWaitsForBlocker(JdbcTemplate jdbc, long blockerConnectionId) {
         try {
             List<String> details = new ArrayList<>();
-            for (WaitEdge edge : jdbc.query("""
-                            SELECT wt.PROCESSLIST_ID, bt.PROCESSLIST_ID,
-                                   req.ENGINE_LOCK_ID, req.OBJECT_NAME, req.INDEX_NAME, req.LOCK_TYPE, req.LOCK_MODE,
-                                   req.LOCK_STATUS, req.LOCK_DATA,
-                                   blk.ENGINE_LOCK_ID, blk.OBJECT_NAME, blk.INDEX_NAME, blk.LOCK_TYPE, blk.LOCK_MODE,
-                                   blk.LOCK_STATUS, blk.LOCK_DATA
-                            FROM performance_schema.data_lock_waits w
-                            JOIN performance_schema.threads wt ON wt.THREAD_ID=w.REQUESTING_THREAD_ID
-                            JOIN performance_schema.threads bt ON bt.THREAD_ID=w.BLOCKING_THREAD_ID
-                            JOIN performance_schema.data_locks req
-                              ON req.ENGINE=w.ENGINE AND req.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID
-                            JOIN performance_schema.data_locks blk
-                              ON blk.ENGINE=w.ENGINE AND blk.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID
-                            WHERE bt.PROCESSLIST_ID=?
-                            """, (rs, row) -> new WaitEdge(rs.getLong(1), rs.getLong(2), rs.getString(3),
-                            rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8),
-                            rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12), rs.getString(13),
-                            rs.getString(14), rs.getString(15), rs.getString(16)),
-                    blockerConnectionId)) {
+            for (WaitEdge edge : queryEdges(jdbc, "WHERE bth.PROCESSLIST_ID=?", blockerConnectionId)) {
                 details.add(edge.describe());
             }
-            List<HeldLock> held = jdbc.query("""
-                            SELECT th.PROCESSLIST_ID, dl.ENGINE_LOCK_ID, dl.ENGINE_TRANSACTION_ID, dl.OBJECT_NAME,
-                                   dl.INDEX_NAME, dl.LOCK_MODE, dl.LOCK_DATA
-                            FROM performance_schema.data_locks dl
-                            JOIN performance_schema.threads th ON th.THREAD_ID=dl.THREAD_ID
-                            WHERE th.PROCESSLIST_ID=? AND dl.LOCK_TYPE='RECORD' AND dl.LOCK_STATUS='GRANTED'
-                            """, (rs, row) -> new HeldLock(rs.getLong(1), rs.getString(2), rs.getString(3),
-                            rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7)),
-                    blockerConnectionId);
-            for (HeldLock lock : held) {
+            for (HeldLock lock : grantedRecordLocks(jdbc, blockerConnectionId)) {
                 details.add("held " + lock.table() + "/" + lock.index() + "," + lock.mode() + ",key=" + lock.lockData());
             }
             return details.isEmpty() ? "blocker=" + blockerConnectionId + "の待機辺・保持lockなし" : details.toString();

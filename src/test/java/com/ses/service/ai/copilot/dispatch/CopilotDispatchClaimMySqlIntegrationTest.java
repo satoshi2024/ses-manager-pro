@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -172,13 +173,14 @@ class CopilotDispatchClaimMySqlIntegrationTest {
                 }
             }
             long blockerId = connectionId(blocker);
-            InnoDbRecordLockWaits.requireSinglePointLock(jdbc, blockerId, "t_ai_recommendation_run", "PRIMARY",
-                    InnoDbRecordLockWaits.primaryKey(ticket.runId()), "NF08 claim競合");
+            InnoDbRecordLockWaits.PointLock anchor = InnoDbRecordLockWaits.requireSinglePointLock(jdbc, blockerId,
+                    "t_ai_recommendation_run", "PRIMARY", InnoDbRecordLockWaits.primaryKey(ticket.runId()),
+                    "NF08 claim競合");
             CountDownLatch start = new CountDownLatch(1);
             Future<ClaimOutcome> first = pool.submit(afterLatch(start, () -> claimAs(TENANT_A, claimService, ticket)));
             Future<ClaimOutcome> second = pool.submit(afterLatch(start, () -> claimAs(TENANT_A, claimService, copy)));
             start.countDown();
-            awaitWaiters(blockerId, "t_ai_recommendation_run", "PRIMARY", 2, List.of(first, second));
+            awaitWaiters(anchor, 2, List.of(first, second));
             blocker.rollback();
 
             List<ClaimOutcome> outcomes = List.of(first.get(WAIT_MILLIS, TimeUnit.MILLISECONDS),
@@ -433,7 +435,7 @@ class CopilotDispatchClaimMySqlIntegrationTest {
             // blockerはlockを保持したまま。claimはtimeoutで自ら戻らなければならない。
             outcome = claim.get(20, TimeUnit.SECONDS);
             elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            assertEquals(1, InnoDbRecordLockWaits.grantedRecordLocks(jdbc, blockerId, "t_ai_recommendation_run",
+            assertEquals(1, InnoDbRecordLockWaits.grantedRowLocks(jdbc, blockerId, "t_ai_recommendation_run",
                     "PRIMARY", InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES).size(), "blockerはlockを保持したまま");
             blocker.rollback();
         } finally {
@@ -510,8 +512,9 @@ class CopilotDispatchClaimMySqlIntegrationTest {
     }
 
     /** blockerの保持lockへ、指定数のrequester接続がlock IDの待機辺で到達するまで待つ（LOCK_DATAは使わない）。 */
-    private void awaitWaiters(long blockerId, String table, String index, int expected, List<Future<ClaimOutcome>> workers)
+    private void awaitWaiters(InnoDbRecordLockWaits.PointLock anchor, int expected, List<Future<ClaimOutcome>> workers)
             throws Exception {
+        long blockerId = anchor.connectionId();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_MILLIS);
         Set<Long> reached = new LinkedHashSet<>();
         while (System.nanoTime() < deadline) {
@@ -520,15 +523,15 @@ class CopilotDispatchClaimMySqlIntegrationTest {
                     fail("claimがblockerの解放を待たずに終了した: " + worker.get());
                 }
             }
-            List<InnoDbRecordLockWaits.HeldLock> held = InnoDbRecordLockWaits.grantedRecordLocks(jdbc, blockerId,
-                    table, index, InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES);
-            if (held.size() == 1) {
-                List<InnoDbRecordLockWaits.WaitEdge> waits = InnoDbRecordLockWaits.waitEdgesOnIndex(jdbc, table, index);
+            Optional<InnoDbRecordLockWaits.HeldLock> held = InnoDbRecordLockWaits.currentPointLock(jdbc, anchor);
+            if (held.isPresent()) {
+                List<InnoDbRecordLockWaits.WaitEdge> waits = InnoDbRecordLockWaits.waitEdgesOnIndex(jdbc,
+                        anchor.table(), anchor.index());
                 reached.clear();
                 for (InnoDbRecordLockWaits.WaitEdge edge : waits) {
                     long requester = edge.requesterConnectionId();
                     if (requester != blockerId && InnoDbRecordLockWaits.reachesHolder(waits, requester, blockerId,
-                            held.get(0).lockId())) {
+                            held.get().lockId())) {
                         reached.add(requester);
                     }
                 }
@@ -544,8 +547,8 @@ class CopilotDispatchClaimMySqlIntegrationTest {
 
     /**
      * blockerが保持する {@code table}・{@code index} の明示lockを、別の接続（claim）が待っていることを確認する。
-     * 待機辺は2通りで探す: blockerのsessionが作ったlock（THREAD_ID）と、blockerのtransactionが所有するlock
-     * （ENGINE_TRANSACTION_ID。{@code information_schema.innodb_trx} を使わない）。LOCK_DATAは使わない。
+     * 待機辺はblockerのtransactionが所有するlockへのものを探す（{@code information_schema.innodb_trx} を使わない）。
+     * LOCK_DATAは使わない。
      * claimが待ちを続けている間（transactionのtimeout前）に確認できなければ、権限不足か待機が無いかを切り分けて失敗させる。
      */
     private void awaitWaiterOnBlockerLock(long blockerId, String table, String index, Future<ClaimOutcome> worker)
@@ -556,10 +559,8 @@ class CopilotDispatchClaimMySqlIntegrationTest {
                 fail("claimがblockerのlockを待つ間に待機を確認できなかった: " + worker.get() + " "
                         + InnoDbRecordLockWaits.inspectVisibility(jdbc, blockerId).explain());
             }
-            List<InnoDbRecordLockWaits.WaitEdge> edges = new ArrayList<>(
-                    InnoDbRecordLockWaits.waitEdges(jdbc, null, blockerId, table, index));
-            edges.addAll(InnoDbRecordLockWaits.waitEdgesOwnedBy(jdbc, blockerId, table, index));
-            for (InnoDbRecordLockWaits.WaitEdge edge : edges) {
+            for (InnoDbRecordLockWaits.WaitEdge edge
+                    : InnoDbRecordLockWaits.waitEdgesOwnedBy(jdbc, blockerId, table, index)) {
                 if (edge.requesterConnectionId() != blockerId && "WAITING".equals(edge.requesterStatus())
                         && "RECORD".equals(edge.requesterType())) {
                     return;

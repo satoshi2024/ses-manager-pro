@@ -624,10 +624,10 @@ class EngineerScopeFenceMySqlTest {
             if (!moveDone.await(EpochFenceMySqlSupport.WAIT_SECONDS, TimeUnit.SECONDS) || move.isDone()) {
                 fail(label + ": 所属変更が書込みを終えてcommit前に止まらなかった: " + outcome(move));
             }
-            assertFalse(InnoDbRecordLockWaits.grantedRecordLocks(jdbc, moveConnection.get(), "m_organization_unit",
+            assertFalse(InnoDbRecordLockWaits.grantedRowLocks(jdbc, moveConnection.get(), "m_organization_unit",
                     "PRIMARY", EpochFenceMySqlSupport.SHARED_RECORD_MODES).isEmpty(),
                     label + ": 所属変更は統合先の組織行を共有lockしている（6 S）");
-            assertFalse(InnoDbRecordLockWaits.grantedRecordLocks(jdbc, moveConnection.get(), "t_engineer",
+            assertFalse(InnoDbRecordLockWaits.grantedRowLocks(jdbc, moveConnection.get(), "t_engineer",
                     "PRIMARY", InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES).isEmpty(),
                     label + ": 所属変更は要員行を排他lockしている（7 X）");
             Future<Object> merge = pool.submit(() -> {
@@ -699,11 +699,9 @@ class EngineerScopeFenceMySqlTest {
 
     /** 接続が表に持つ付与済みのrecord lockの件数（索引・modeを問わない。明示lockだけを数える前提の試験で使う）。 */
     private long grantedRecordLockCount(long connectionId, String table) {
-        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM performance_schema.data_locks dl "
-                + "JOIN performance_schema.threads th ON th.THREAD_ID = dl.THREAD_ID "
-                + "WHERE th.PROCESSLIST_ID = ? AND dl.OBJECT_SCHEMA = DATABASE() AND dl.OBJECT_NAME = ? "
-                + "AND dl.LOCK_TYPE = 'RECORD' AND dl.LOCK_STATUS = 'GRANTED'", Long.class, connectionId, table);
-        return count == null ? 0L : count;
+        return InnoDbRecordLockWaits.grantedRecordLocks(jdbc, connectionId).stream()
+                .filter(lock -> table.equals(lock.table()))
+                .count();
     }
 
     private static String outcome(Future<?> future) {

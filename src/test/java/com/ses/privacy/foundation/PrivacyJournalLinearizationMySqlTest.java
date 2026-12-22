@@ -14,6 +14,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.containers.MySQLContainer;
+import com.ses.test.InnoDbRecordLockWaits;
 import com.ses.test.MySqlTestImages;
 import com.ses.privacy.foundation.PrivacyJournalPort.CommandType;
 import com.ses.privacy.foundation.PrivacyJournalPort.JournalCommand;
@@ -356,23 +357,23 @@ class PrivacyJournalLinearizationMySqlTest {
     private LockWaitEdge primaryHeadWait(String schema, WriterConnection blocker, WriterConnection requester,
                                         JournalPartition expectedPartition) {
         // LOCK_DATAはNULLを含めて観測値のまま診断保存し、partition照合には使いません。
+        // 接続はtransactionから求めます（record lockのTHREAD_IDはpageの分割・統合で所有者でなくなるため）。
         List<Map<String, Object>> edges = lockObserver.queryForList(
-                "SELECT w.ENGINE, w.REQUESTING_ENGINE_LOCK_ID, w.BLOCKING_ENGINE_LOCK_ID, " +
+                "SELECT DISTINCT w.ENGINE, w.REQUESTING_ENGINE_LOCK_ID, w.BLOCKING_ENGINE_LOCK_ID, " +
                         "req.LOCK_DATA AS REQUEST_LOCK_DATA, req.LOCK_MODE AS REQUEST_MODE, " +
                         "req.LOCK_STATUS AS REQUEST_STATUS, req.LOCK_TYPE AS REQUEST_TYPE, " +
                         "req.OBJECT_SCHEMA AS REQUEST_SCHEMA, req.OBJECT_NAME AS REQUEST_OBJECT, req.INDEX_NAME AS REQUEST_INDEX, " +
                         "blk.LOCK_DATA AS BLOCK_LOCK_DATA, blk.LOCK_MODE AS BLOCK_MODE, " +
                         "blk.LOCK_STATUS AS BLOCK_STATUS, blk.LOCK_TYPE AS BLOCK_TYPE, " +
                         "blk.OBJECT_SCHEMA AS BLOCK_SCHEMA, blk.OBJECT_NAME AS BLOCK_OBJECT, blk.INDEX_NAME AS BLOCK_INDEX, " +
-                        "requester.PROCESSLIST_ID AS REQUESTER_ID, blocker.PROCESSLIST_ID AS BLOCKER_ID " +
+                        "rth.PROCESSLIST_ID AS REQUESTER_ID, bth.PROCESSLIST_ID AS BLOCKER_ID " +
                         "FROM performance_schema.data_lock_waits w " +
                         "JOIN performance_schema.data_locks req ON req.ENGINE=w.ENGINE " +
                         "AND req.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID " +
                         "JOIN performance_schema.data_locks blk ON blk.ENGINE=w.ENGINE " +
                         "AND blk.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID " +
-                        "JOIN performance_schema.threads requester ON requester.THREAD_ID=req.THREAD_ID " +
-                        "JOIN performance_schema.threads blocker ON blocker.THREAD_ID=blk.THREAD_ID " +
-                        "WHERE w.ENGINE='INNODB' AND requester.PROCESSLIST_ID=? AND blocker.PROCESSLIST_ID=? " +
+                        InnoDbRecordLockWaits.JOIN_WAIT_CONNECTIONS +
+                        "WHERE w.ENGINE='INNODB' AND rth.PROCESSLIST_ID=? AND bth.PROCESSLIST_ID=? " +
                         "AND req.OBJECT_SCHEMA=? AND blk.OBJECT_SCHEMA=? " +
                         "AND req.OBJECT_NAME='sf_journal_head' AND blk.OBJECT_NAME='sf_journal_head' " +
                         "AND req.INDEX_NAME='PRIMARY' AND blk.INDEX_NAME='PRIMARY' " +
@@ -435,9 +436,8 @@ class PrivacyJournalLinearizationMySqlTest {
                         "AND req.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID " +
                         "JOIN performance_schema.data_locks blk ON blk.ENGINE=w.ENGINE " +
                         "AND blk.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID " +
-                        "JOIN performance_schema.threads requester ON requester.THREAD_ID=req.THREAD_ID " +
-                        "JOIN performance_schema.threads blocker ON blocker.THREAD_ID=blk.THREAD_ID " +
-                        "WHERE w.ENGINE='INNODB' AND requester.PROCESSLIST_ID=? AND blocker.PROCESSLIST_ID=? " +
+                        InnoDbRecordLockWaits.JOIN_WAIT_CONNECTIONS +
+                        "WHERE w.ENGINE='INNODB' AND rth.PROCESSLIST_ID=? AND bth.PROCESSLIST_ID=? " +
                         "AND req.OBJECT_SCHEMA=DATABASE() AND blk.OBJECT_SCHEMA=DATABASE() " +
                         "AND req.OBJECT_NAME='sf_journal_head' AND blk.OBJECT_NAME='sf_journal_head' " +
                         "AND req.INDEX_NAME='PRIMARY' AND blk.INDEX_NAME='PRIMARY' " +
@@ -453,11 +453,13 @@ class PrivacyJournalLinearizationMySqlTest {
         WriterConnection first = gate.firstConnection.get();
         WriterConnection second = gate.secondConnection.get();
         if (first == null || second == null) return List.of();
-        return lockObserver.queryForList("SELECT l.ENGINE, l.ENGINE_LOCK_ID, t.PROCESSLIST_ID, l.OBJECT_SCHEMA, " +
+        return lockObserver.queryForList("SELECT DISTINCT l.ENGINE, l.ENGINE_LOCK_ID, t.PROCESSLIST_ID, l.OBJECT_SCHEMA, " +
                         "l.OBJECT_NAME, l.INDEX_NAME, l.LOCK_TYPE, l.LOCK_MODE, l.LOCK_STATUS, l.LOCK_DATA " +
-                        "FROM performance_schema.data_locks l " +
-                        "JOIN performance_schema.threads t ON t.THREAD_ID=l.THREAD_ID " +
-                        "WHERE l.ENGINE='INNODB' AND t.PROCESSLIST_ID IN (?, ?) " +
+                        "FROM performance_schema.data_locks tl " +
+                        "JOIN performance_schema.threads t ON t.THREAD_ID=tl.THREAD_ID " +
+                        "JOIN performance_schema.data_locks l ON l.ENGINE=tl.ENGINE " +
+                        "AND l.ENGINE_TRANSACTION_ID=tl.ENGINE_TRANSACTION_ID " +
+                        "WHERE l.ENGINE='INNODB' AND tl.LOCK_TYPE='TABLE' AND t.PROCESSLIST_ID IN (?, ?) " +
                         "AND l.OBJECT_NAME='sf_journal_head' ORDER BY t.PROCESSLIST_ID, l.ENGINE_LOCK_ID",
                 first.connectionId(), second.connectionId());
     }
@@ -466,8 +468,8 @@ class PrivacyJournalLinearizationMySqlTest {
         WriterConnection first = gate.firstConnection.get();
         WriterConnection second = gate.secondConnection.get();
         if (first == null || second == null) return List.of();
-        return lockObserver.queryForList("SELECT w.ENGINE, w.REQUESTING_ENGINE_LOCK_ID, w.BLOCKING_ENGINE_LOCK_ID, " +
-                        "reqt.PROCESSLIST_ID AS REQUESTER_ID, blkt.PROCESSLIST_ID AS BLOCKER_ID, " +
+        return lockObserver.queryForList("SELECT DISTINCT w.ENGINE, w.REQUESTING_ENGINE_LOCK_ID, w.BLOCKING_ENGINE_LOCK_ID, " +
+                        "rth.PROCESSLIST_ID AS REQUESTER_ID, bth.PROCESSLIST_ID AS BLOCKER_ID, " +
                         "req.OBJECT_SCHEMA AS REQUEST_SCHEMA, req.OBJECT_NAME AS REQUEST_OBJECT, " +
                         "req.INDEX_NAME AS REQUEST_INDEX, req.LOCK_TYPE AS REQUEST_TYPE, " +
                         "req.LOCK_STATUS AS REQUEST_STATUS, req.LOCK_DATA AS REQUEST_KEY, " +
@@ -479,9 +481,8 @@ class PrivacyJournalLinearizationMySqlTest {
                         "AND req.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID " +
                         "JOIN performance_schema.data_locks blk ON blk.ENGINE=w.ENGINE " +
                         "AND blk.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID " +
-                        "JOIN performance_schema.threads reqt ON reqt.THREAD_ID=req.THREAD_ID " +
-                        "JOIN performance_schema.threads blkt ON blkt.THREAD_ID=blk.THREAD_ID " +
-                        "WHERE w.ENGINE='INNODB' AND (reqt.PROCESSLIST_ID IN (?, ?) OR blkt.PROCESSLIST_ID IN (?, ?))",
+                        InnoDbRecordLockWaits.JOIN_WAIT_CONNECTIONS +
+                        "WHERE w.ENGINE='INNODB' AND (rth.PROCESSLIST_ID IN (?, ?) OR bth.PROCESSLIST_ID IN (?, ?))",
                 first.connectionId(), second.connectionId(), first.connectionId(), second.connectionId());
     }
 

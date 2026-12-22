@@ -8,7 +8,6 @@ import com.ses.service.impl.DocumentMetadataCommitService;
 import com.ses.service.job.DocumentRetentionJob;
 import com.ses.service.security.epoch.AuthorizationEpochReader;
 import com.ses.test.InnoDbRecordLockWaits;
-import com.ses.test.InnoDbRecordLockWaits.HeldLock;
 import com.ses.test.InnoDbRecordLockWaits.PointLock;
 import com.ses.test.InnoDbRecordLockWaits.WaitEdge;
 import com.ses.test.MySQLContainer;
@@ -333,14 +332,13 @@ class DocumentEligibilityFenceMySqlTest {
             if (!readerLocked.await(WAIT_SECONDS, TimeUnit.SECONDS) || readerResult.isDone()) {
                 fail(label + ": readerがS lockを保持できなかった: " + outcome(readerResult));
             }
-            String sharedLockId = requireSingleSharedLock(readerConnection.get(), label);
+            PointLock sharedLock = requireSingleSharedLock(readerConnection.get(), label);
 
             Future<?> writerResult = pool.submit(() -> transactionTemplate().executeWithoutResult(status -> {
                 writerConnection.set(connectionId());
                 writer.write().accept(f);
             }));
-            WaitEdge edge = awaitWriterWaitsOnSharedLock(writerResult, writerConnection, readerConnection.get(),
-                    sharedLockId, label);
+            WaitEdge edge = awaitWriterWaitsOnSharedLock(writerResult, writerConnection, sharedLock, label);
             assertFalse(writerResult.isDone(), label + ": writerはreaderの解放まで待つこと。edge=" + edge.describe());
 
             releaseReader.countDown();
@@ -401,53 +399,23 @@ class DocumentEligibilityFenceMySqlTest {
         }
     }
 
-    /** readerが文書行の主キーで共有record lockをちょうど1件保持していることを確かめ、そのlock IDを返す。 */
-    private String requireSingleSharedLock(long readerConnection, String label) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        List<HeldLock> held = List.of();
-        while (System.nanoTime() < deadline) {
-            held = InnoDbRecordLockWaits.grantedRecordLocks(jdbc, readerConnection, TABLE, PRIMARY, SHARED_RECORD_MODES);
-            if (held.size() == 1) {
-                return held.get(0).lockId();
-            }
-            if (held.size() > 1) {
-                break;
-            }
-            Thread.sleep(20);
-        }
-        throw new AssertionError(label + ": readerが文書行の共有record lockをちょうど1件保持していることを確認できなかった: "
-                + "count=" + held.size() + "; " + InnoDbRecordLockWaits.describeWaitsForBlocker(jdbc, readerConnection));
+    /** readerが文書行の主キーで共有record lockをちょうど1件保持していることを確かめ、待機確認の基準lockにする。 */
+    private PointLock requireSingleSharedLock(long readerConnection, String label) throws InterruptedException {
+        return InnoDbRecordLockWaits.requireSinglePointLock(jdbc, readerConnection, TABLE, PRIMARY,
+                SHARED_RECORD_MODES, key -> true, label);
     }
 
-    /** writerがreaderの共有lock（固定したlock ID）を、文書行の排他record lockで待っていることを確かめる。 */
-    private WaitEdge awaitWriterWaitsOnSharedLock(Future<?> writer, AtomicLong writerConnection, long readerConnection,
-                                                  String sharedLockId, String label) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-        while (System.nanoTime() < deadline) {
-            if (writer.isDone()) {
-                fail(label + ": writerが待たずに終了した: " + outcome(writer));
-            }
-            List<HeldLock> held = InnoDbRecordLockWaits.grantedRecordLocks(jdbc, readerConnection, TABLE, PRIMARY,
-                    SHARED_RECORD_MODES);
-            if (held.size() != 1 || !held.get(0).lockId().equals(sharedLockId)) {
-                fail(label + ": readerの共有lockが固定したものと変わった: anchored=" + sharedLockId + ", held=" + held);
-            }
-            long requester = writerConnection.get();
-            if (requester > 0) {
-                for (WaitEdge edge : InnoDbRecordLockWaits.waitEdges(jdbc, requester, readerConnection, TABLE, PRIMARY)) {
-                    if (sharedLockId.equals(edge.blockerLockId())
-                            && "RECORD".equals(edge.requesterType()) && "WAITING".equals(edge.requesterStatus())
-                            && InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES.contains(edge.requesterMode())
-                            && "RECORD".equals(edge.blockerType()) && "GRANTED".equals(edge.blockerStatus())
-                            && SHARED_RECORD_MODES.contains(edge.blockerMode())) {
-                        return edge;
+    /** writerがreaderの共有lock（基準lock）を、文書行の排他record lockで待っていることを確かめる。 */
+    private WaitEdge awaitWriterWaitsOnSharedLock(Future<?> writer, AtomicLong writerConnection, PointLock sharedLock,
+                                                  String label) throws Exception {
+        return InnoDbRecordLockWaits.awaitBlockerAnchoredWait(jdbc, sharedLock,
+                () -> writerConnection.get() == 0 ? null : writerConnection.get(),
+                InnoDbRecordLockWaits.EXCLUSIVE_RECORD_MODES, SHARED_RECORD_MODES,
+                TimeUnit.SECONDS.toMillis(WAIT_SECONDS), () -> {
+                    if (writer.isDone()) {
+                        fail(label + ": writerが待たずに終了した: " + outcome(writer));
                     }
-                }
-            }
-            Thread.sleep(20);
-        }
-        throw new AssertionError(label + ": writerが文書行でreaderの共有lockを待つことを確認できなかった: writer="
-                + writerConnection.get() + "; " + InnoDbRecordLockWaits.describeWaitsForBlocker(jdbc, readerConnection));
+                }, label);
     }
 
     // ===== helpers: transaction・fixture =====
