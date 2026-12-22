@@ -1187,20 +1187,63 @@ const SES = {
         }
     },
 
-    /** 要員画面の未送信パネルと重ならないよう、トーストをパネルの高さだけ持ち上げる（#903）。 */
+    /**
+     * トーストを、操作に使うボタンの上へ持ち上げる。
+     * - 要員画面の未送信パネルが出ている間は、パネルの上に積む（#903）
+     * - モーダルを開いている間は、下端の「キャンセル」「保存」に重なるときだけ、その上に出す（#964）
+     * どちらも無いときは CSS の位置（右下・スマホは下中央）のまま。
+     */
     toastLift: {
         init: function() {
-            const panel = document.getElementById('pwa-queue-panel');
             const container = document.getElementById('toast-container');
-            if (!panel || !container || !window.ResizeObserver) return;
-            const update = function() {
-                const height = panel.offsetHeight;
-                const lift = height ? height + (parseFloat(getComputedStyle(panel).bottom) || 0) : 0;
-                container.style.setProperty('--ses-toast-lift', lift + 'px');
-            };
-            // hidden の切り替えと、中身の増減の両方で発火する
-            new ResizeObserver(update).observe(panel, { box: 'border-box' });
+            if (!container) return;
+            const self = this;
+            const update = function() { self.update(container); };
+            if (window.ResizeObserver) {
+                // パネルは hidden の切り替えと中身の増減、トーストは表示と積み重ねで発火する
+                const observer = new ResizeObserver(update);
+                observer.observe(container);
+                const panel = document.getElementById('pwa-queue-panel');
+                if (panel) observer.observe(panel, { box: 'border-box' });
+            }
+            ['shown.bs.modal', 'hidden.bs.modal'].forEach(function(name) {
+                document.addEventListener(name, update);
+            });
+            window.addEventListener('resize', update);
+            // モーダルの中のスクロールでボタンの位置が変わる
+            document.addEventListener('scroll', function(e) {
+                if (container.childElementCount && e.target.closest && e.target.closest('.modal')) update();
+            }, { capture: true, passive: true });
             update();
+        },
+
+        update: function(container) {
+            const panel = document.getElementById('pwa-queue-panel');
+            const panelHeight = panel ? panel.offsetHeight : 0;
+            let lift = panelHeight ? panelHeight + (parseFloat(getComputedStyle(panel).bottom) || 0) : 0;
+            const box = container.getBoundingClientRect();
+            const bottom = window.innerHeight - lift;
+            const covered = box.height ? this.modalButtons().filter(function(r) {
+                return r.top < bottom && r.bottom > bottom - box.height && r.left < box.right && r.right > box.left;
+            }) : [];
+            if (covered.length) {
+                const top = Math.min.apply(null, covered.map(function(r) { return r.top; }));
+                lift = window.innerHeight - top;
+            }
+            container.style.setProperty('--ses-toast-lift', lift + 'px');
+        },
+
+        /** いちばん手前のモーダルの操作ボタンの位置。フッターが無い形では送信・キャンセルを見る。 */
+        modalButtons: function() {
+            const modals = document.querySelectorAll('.modal.show');
+            const modal = modals[modals.length - 1];
+            if (!modal) return [];
+            let buttons = modal.querySelectorAll('.modal-footer .btn');
+            if (!buttons.length) {
+                buttons = modal.querySelectorAll('.btn[type="submit"], .btn[data-bs-dismiss="modal"], .btn-primary');
+            }
+            return Array.from(buttons).map(function(b) { return b.getBoundingClientRect(); })
+                .filter(function(r) { return r.width > 0 && r.height > 0; });
         }
     },
 

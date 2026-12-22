@@ -195,8 +195,14 @@ document.addEventListener('DOMContentLoaded', function() {
                         },
                         min: new Date(fromStr + '-01').getTime(),
                         max: new Date(new Date(toStr + '-01').getFullYear(), new Date(toStr + '-01').getMonth() + 1, 0).getTime(),
-                        // 狭い幅では年月を間引いて斜めにし、重ならないようにする（#948）
-                        ticks: { color: chartColors.textColor, autoSkip: true, autoSkipPadding: 12, maxRotation: 60 },
+                        // 狭い幅では年月を等間隔に間引き、隣のラベルと重ならないようにする（#948）。
+                        // autoSkip は 390〜430px で間引かれず隣と重なったため、軸の幅から数を決める。
+                        afterBuildTicks: function(axis) {
+                            const max = Math.max(1, Math.floor(axis.width / 72));
+                            const step = Math.ceil(axis.ticks.length / max);
+                            if (step > 1) axis.ticks = axis.ticks.filter((tick, i) => i % step === 0);
+                        },
+                        ticks: { color: chartColors.textColor, autoSkip: false, maxRotation: 0 },
                         grid: { color: chartColors.gridColor }
                     },
                     y: {

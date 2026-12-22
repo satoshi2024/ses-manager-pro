@@ -300,7 +300,7 @@ const ContractCompliance = (function () {
             }
             if (f.status === 'EXCEPTION_APPROVED' && f.exceptionExpiresAt) {
                 deadlineLines.push(SES.escapeHtml(SES.i18n.t('cpp.finding.expiresAt', '有効期限'))
-                    + ': ' + SES.escapeHtml(String(f.exceptionExpiresAt).replace('T', ' ').slice(0, 16)));
+                    + ':<br>' + SES.escapeHtml(String(f.exceptionExpiresAt).replace('T', ' ').slice(0, 16)));
             }
             body.append(
                 '<tr>' +
