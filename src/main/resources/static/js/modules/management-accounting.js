@@ -57,10 +57,12 @@
         $.get('/api/autocomplete/organizations').done(function (res) {
             if (res.code !== 200) { return; }
             fillOptions('#accountingOrganizationId', res.data, function (i) { return i.code + ' ' + i.name; });
+            fillOptions('#budgetOrganizationId', res.data, function (i) { return i.code + ' ' + i.name; });
         });
         $.get('/api/autocomplete/cost-centers').done(function (res) {
             if (res.code !== 200) { return; }
             fillOptions('#accountingCostCenterId', res.data, function (i) { return i.code + ' ' + i.name; });
+            costCenters = res.data || [];
         });
         // customers/projectsは他画面の自由入力<datalist>と契約を共有しているため文字列配列を返す。
         // <select>にはID付きの専用option系エンドポイントを使う（第十四次Review P1-6）。
@@ -147,6 +149,144 @@
             'management-accounting-' + month + '.csv');
     }
 
+    /* ---- 予算の登録・CSV（#985） ---- */
+    var MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+    var costCenters = [];
+    /** 表示中の予算の版。未登録ならnull（新規として送る）。 */
+    var budgetVersion = null;
+    /** 月・組織を続けて変えたとき、古い応答で欄を上書きしないための番号。 */
+    var budgetLoadSeq = 0;
+    var BUDGET_VALUES = { '#budgetRevenue': 'revenue', '#budgetGrossProfit': 'grossProfit',
+        '#budgetUtilizationCount': 'utilizationCount', '#budgetHireCount': 'hireCount' };
+
+    /** 原価部門は選んだ組織のものだけを出す（他の組織のものはサーバーが拒否する）。 */
+    function fillBudgetCostCenters(selected) {
+        var organizationId = $('#budgetOrganizationId').val();
+        var items = costCenters.filter(function (i) { return String(i.parentId) === String(organizationId); });
+        fillOptions('#budgetCostCenterId', items, function (i) { return i.code + ' ' + i.name; });
+        $('#budgetCostCenterId option').first().text(t('managementAccounting.budget.wholeOrganization', '組織全体（原価部門なし）'));
+        $('#budgetCostCenterId').val(items.some(function (i) { return String(i.id) === String(selected); }) ? selected : '');
+    }
+
+    function openBudgetModal() {
+        $('#budgetMonth').val($('#accountingMonth').val());
+        $('#budgetOrganizationId').val($('#accountingOrganizationId').val() || '');
+        fillBudgetCostCenters($('#accountingCostCenterId').val());
+        loadBudget();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('budgetModal')).show();
+    }
+
+    /** 選んだ月・組織・原価部門の登録済み予算を欄へ出す。読めるまで保存は押せない（版が分からないため）。 */
+    function loadBudget() {
+        var seq = ++budgetLoadSeq;
+        var month = $('#budgetMonth').val();
+        var organizationId = $('#budgetOrganizationId').val();
+        var costCenterId = $('#budgetCostCenterId').val();
+        budgetVersion = null;
+        Object.keys(BUDGET_VALUES).forEach(function (selector) { $(selector).val(''); });
+        $('#budgetState').text('');
+        $('#btnBudgetSave').prop('disabled', true);
+        if (!MONTH_PATTERN.test(month || '') || !organizationId) { return; }
+        $.get('/api/management-accounting/budgets', { month: month + '-01' }).done(function (res) {
+            if (seq !== budgetLoadSeq) { return; }
+            if (res.code !== 200) { showError(res.message); return; }
+            var budget = (res.data || []).filter(function (b) {
+                return String(b.organizationId) === String(organizationId)
+                    && String(b.costCenterId == null ? '' : b.costCenterId) === String(costCenterId || '');
+            })[0];
+            if (budget) {
+                budgetVersion = budget.version;
+                Object.keys(BUDGET_VALUES).forEach(function (selector) { $(selector).val(budget[BUDGET_VALUES[selector]]); });
+            }
+            $('#budgetState').text(budget
+                ? t('managementAccounting.budget.existing', '登録済みの予算を表示しています。保存すると上書きします。')
+                : t('managementAccounting.budget.new', 'この月の予算はまだ登録されていません。'));
+            $('#btnBudgetSave').prop('disabled', false);
+        }).fail(function (xhr) {
+            if (seq !== budgetLoadSeq) { return; }
+            showError((xhr.responseJSON && xhr.responseJSON.message)
+                || t('managementAccounting.budget.loadFailed', '登録済みの予算を読み込めませんでした'));
+        });
+    }
+
+    function saveBudget(event) {
+        event.preventDefault();
+        var month = $('#budgetMonth').val();
+        var body = {
+            organizationId: $('#budgetOrganizationId').val(),
+            costCenterId: $('#budgetCostCenterId').val() || null,
+            budgetMonth: month + '-01',
+            version: budgetVersion
+        };
+        var valid = MONTH_PATTERN.test(month || '') && !!body.organizationId;
+        Object.keys(BUDGET_VALUES).forEach(function (selector) {
+            var value = String($(selector).val() || '');
+            valid = valid && /^\d{1,15}$/.test(value);
+            body[BUDGET_VALUES[selector]] = value;
+        });
+        if (!valid) {
+            showError(t('managementAccounting.budget.required', '組織・予算月と、0以上の整数の値をすべて入力してください'));
+            return;
+        }
+        $('#btnBudgetSave').prop('disabled', true);
+        $.ajax({
+            url: '/api/management-accounting/budgets', method: 'POST',
+            contentType: 'application/json', data: JSON.stringify(body)
+        }).done(function (res) {
+            if (res.code !== 200) { showError(res.message); return; }
+            Toast.success(t('managementAccounting.budget.saved', '予算を保存しました'));
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('budgetModal')).hide();
+            // 登録した月をそのまま一覧へ出し、画面を開き直さなくても予算と予算差が見えるようにする。
+            $('#accountingMonth').val(month);
+            loadManagementAccounting();
+        }).fail(function (xhr) {
+            showError(xhr.responseJSON && xhr.responseJSON.message);
+        }).always(function () { $('#btnBudgetSave').prop('disabled', false); });
+    }
+
+    function downloadBudgetTemplate() {
+        var month = $('#accountingMonth').val();
+        if (!MONTH_PATTERN.test(month || '')) {
+            showError(t('managementAccounting.monthRequired', '対象月を入力してください'));
+            return;
+        }
+        SES.api.download('/api/management-accounting/budgets/csv-template?month=' + month + '-01', 'budget-' + month + '.csv');
+    }
+
+    function importBudgetCsv() {
+        var input = document.getElementById('budgetCsvFile');
+        if (!input.files || !input.files.length) { return; }
+        var form = new FormData();
+        form.append('file', input.files[0]);
+        $('#btnBudgetCsvImport').prop('disabled', true);
+        $('#budgetCsvResult').empty();
+        $.ajax({
+            url: '/api/management-accounting/budgets/csv', method: 'POST',
+            data: form, processData: false, contentType: false
+        }).done(function (res) {
+            if (res.code !== 200) { showError(res.message); return; }
+            renderBudgetCsvResult(res.data || {});
+            loadManagementAccounting();
+        }).fail(function (xhr) {
+            showError(xhr.responseJSON && xhr.responseJSON.message);
+        }).always(function () {
+            input.value = '';
+            $('#btnBudgetCsvImport').prop('disabled', false);
+        });
+    }
+
+    function renderBudgetCsvResult(result) {
+        var errors = result.errors || [];
+        var $area = $('#budgetCsvResult').empty();
+        $('<p class="text-light mb-2">').text(SES.i18n.t('managementAccounting.budget.importedCount', result.successCount || 0)).appendTo($area);
+        if (!errors.length) { return; }
+        $('<p class="text-danger small mb-1">').text(SES.i18n.t('managementAccounting.budget.importErrors', errors.length)).appendTo($area);
+        var $list = $('<ul class="small text-light mb-0">').appendTo($area);
+        errors.forEach(function (e) {
+            $('<li>').text(SES.i18n.t('managementAccounting.budget.importLine', e.line, e.message)).appendTo($list);
+        });
+    }
+
     function escapeHtml(value) { return $('<div>').text(value == null ? '' : value).html(); }
     function showError(text) { if (window.Toast && Toast.error) { Toast.error(text || t('error.networkError', '通信に失敗しました')); } }
 
@@ -159,6 +299,14 @@
         now.setDate(1);
         now.setMonth(now.getMonth() - 1);
         $('#accountingMonth').val(now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'));
+        $('#btnBudgetEdit').on('click', openBudgetModal);
+        $('#budgetMonth, #budgetCostCenterId').on('change', loadBudget);
+        $('#budgetOrganizationId').on('change', function () { fillBudgetCostCenters(''); loadBudget(); });
+        $('#budgetForm').on('submit', saveBudget);
+        $('#budgetCsvModal').on('show.bs.modal', function () { $('#budgetCsvResult').empty(); });
+        $('#btnBudgetCsvTemplate').on('click', downloadBudgetTemplate);
+        $('#btnBudgetCsvImport').on('click', function () { $('#budgetCsvFile').trigger('click'); });
+        $('#budgetCsvFile').on('change', importBudgetCsv);
         loadOptions();
         loadManagementAccounting();
     });

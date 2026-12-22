@@ -48,6 +48,8 @@ class ManagementAccountingApiControllerTest {
     private MonthlyAccountingDimensionMapper dimensionMapper;
     @MockitoBean
     private OrganizationScopeService organizationScopeService;
+    @MockitoBean
+    private com.ses.mapper.CostCenterMapper costCenterMapper;
 
     /**
      * 組織名は利用者入力なので数式・制御文字を無害化する。一方で予算差は
@@ -128,7 +130,10 @@ class ManagementAccountingApiControllerTest {
     @Test
     @WithMockUser(username = "admin", roles = {"管理者"})
     void budgetCsv_全行が同じimportFromCsv経路を通る() throws Exception {
-        when(budgetService.importFromCsv(any(MultipartFile.class))).thenReturn(2);
+        com.ses.dto.csv.CsvImportResultDto imported = new com.ses.dto.csv.CsvImportResultDto();
+        imported.incrementSuccess();
+        imported.addError(3, "理由");
+        when(budgetService.importFromCsv(any(MultipartFile.class))).thenReturn(imported);
         MockMultipartFile file = new MockMultipartFile("file", "budget.csv", "text/csv",
                 ("organizationId,costCenterId,budgetMonth,revenue,grossProfit,utilizationCount,hireCount,version\n"
                         + "1,,2026-07-01,100,30,2,1,\n"
@@ -136,7 +141,8 @@ class ManagementAccountingApiControllerTest {
 
         mockMvc.perform(multipart("/api/management-accounting/budgets/csv").file(file).with(csrf()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data").value(2));
+                .andExpect(jsonPath("$.data.successCount").value(1))
+                .andExpect(jsonPath("$.data.errors[0].line").value(3));
         verify(budgetService, times(1)).importFromCsv(any(MultipartFile.class));
         // トランザクション境界はControllerではなくサービス側に置く。
         org.junit.jupiter.api.Assertions.assertFalse(
@@ -152,9 +158,9 @@ class ManagementAccountingApiControllerTest {
 
     @Test
     @WithMockUser(username = "admin", roles = {"管理者"})
-    void budgetCsv_二行目の業務エラーは成功に変換しない() throws Exception {
+    void budgetCsv_ファイル全体の業務エラーは成功に変換しない() throws Exception {
         when(budgetService.importFromCsv(any(MultipartFile.class)))
-                .thenThrow(com.ses.common.exception.BusinessException.of("error.organization.budget.conflict"));
+                .thenThrow(com.ses.common.exception.BusinessException.of("error.organization.budget.csvTooManyRows"));
         MockMultipartFile file = new MockMultipartFile("file", "budget.csv", "text/csv",
                 ("organizationId,costCenterId,budgetMonth,revenue,grossProfit,utilizationCount,hireCount,version\n"
                         + "1,,2026-07-01,100,30,2,1,\n"
@@ -164,6 +170,32 @@ class ManagementAccountingApiControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
         verify(budgetService, times(1)).importFromCsv(any(MultipartFile.class));
+    }
+
+    /** #985: テンプレートは未登録の組織も並べ、登録済みの予算は値と版を入れて返す。 */
+    @Test
+    @WithMockUser(username = "manager", roles = {"マネージャー"})
+    void budgetCsvTemplate_登録済みの値と版が入る() throws Exception {
+        com.ses.entity.OrganizationUnit sales = new com.ses.entity.OrganizationUnit();
+        sales.setId(1L);
+        sales.setName("営業部");
+        com.ses.entity.OrganizationUnit dev = new com.ses.entity.OrganizationUnit();
+        dev.setId(2L);
+        dev.setName("開発部");
+        when(organizationScopeService.listVisibleOrganizations(null, java.time.LocalDate.of(2026, 12, 1)))
+                .thenReturn(List.of(sales, dev));
+        when(budgetMapper.selectList(any())).thenReturn(List.of(com.ses.entity.ManagementBudget.builder()
+                .organizationId(1L).budgetMonth(java.time.LocalDate.of(2026, 12, 1))
+                .revenue(new BigDecimal("1000")).grossProfit(new BigDecimal("300"))
+                .utilizationCount(5).hireCount(1).version(4).build()));
+
+        String csv = new String(mockMvc.perform(get("/api/management-accounting/budgets/csv-template")
+                        .param("month", "2026-12-01"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        String[] lines = csv.split("\r\n");
+        assertEquals("1,,2026-12-01,1000,300,5,1,4,営業部,", lines[1]);
+        assertEquals("2,,2026-12-01,,,,,,開発部,", lines[2]);
     }
 
     /**
