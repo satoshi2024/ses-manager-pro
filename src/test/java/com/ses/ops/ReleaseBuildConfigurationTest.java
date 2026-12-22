@@ -142,7 +142,7 @@ class ReleaseBuildConfigurationTest {
             assertThat(workflow).contains("\n  " + job + ":\n");
         }
         String job = job(workflow, "release-artifact-guard");
-        assertThat(job).contains("actions/checkout@v4").contains("actions/setup-java@v4").contains("java-version: '21'")
+        assertThat(job).contains("actions/checkout@v7").contains("actions/setup-java@v6").contains("java-version: '21'")
                 .contains("ses-manager-pro-" + property("revision") + "-release.jar")
                 .contains("cache: maven").contains("mvn -B clean package -Prelease -DskipTests")
                 .contains("bash scripts/release/release-artifact-guard-test.sh")
@@ -165,7 +165,7 @@ class ReleaseBuildConfigurationTest {
             assertThat(clamavWorkflow.split(java.util.regex.Pattern.quote(path), -1)).as("path filter %s", path).hasSize(3);
         }
         String clamav = job(clamavWorkflow, "clamav-image-guard");
-        assertThat(clamav).contains("actions/checkout@v4").contains("bash scripts/release/clamav-entrypoint-test.sh")
+        assertThat(clamav).contains("actions/checkout@v7").contains("bash scripts/release/clamav-entrypoint-test.sh")
                 .contains("bash scripts/release/verify-clamav-image.sh").doesNotContain("|| true").doesNotContain("continue-on-error");
         assertThat(CLAMAV_IMAGE_TEST).exists();
         assertThat(ENTRYPOINT_TEST).exists();

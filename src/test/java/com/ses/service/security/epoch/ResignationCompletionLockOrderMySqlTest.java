@@ -1,5 +1,6 @@
 package com.ses.service.security.epoch;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
 import com.ses.dto.portal.PortalUserEngineerLinkDto;
@@ -47,8 +48,6 @@ import com.ses.service.portal.PortalEngineerLinkService;
 import com.ses.service.provider.ExternalAccountProviderClient;
 import com.ses.service.security.LegalEntityContextService;
 import com.ses.test.InnoDbRecordLockWaits;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -68,8 +67,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -120,24 +117,11 @@ import static org.mockito.Mockito.reset;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers
 class ResignationCompletionLockOrderMySqlTest {
-
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_nf01_resignation_lock_order")
-            .withUsername("root")
-            .withPassword("ses");
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "resignation_completion_lock_order");
     }
 
     private static final String TENANT = "default";

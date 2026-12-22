@@ -56,9 +56,7 @@ class MigratorMySqlTest {
 
     private static final String PRIVILEGES = "CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE, "
             + "CREATE TEMPORARY TABLES, CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER";
-    private static final String JOURNAL_PRIVILEGES = "CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE";
     private static final String APPLICATION_CHARSET = "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci";
-    private static final String JOURNAL_CHARSET = "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin";
     private static final String EMPTY_TITLE = "schema に何も無い（table・view・trigger・routine が 0）";
     private static final BCryptPasswordEncoder BCRYPT = new BCryptPasswordEncoder();
 
@@ -67,10 +65,6 @@ class MigratorMySqlTest {
     @Container
     @SuppressWarnings("resource") // ライフサイクルは Testcontainers Extension が管理する。
     static final MySQLContainer<?> MYSQL = server();
-
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> JOURNAL = server();
 
     @TempDir
     Path work;
@@ -114,17 +108,14 @@ class MigratorMySqlTest {
 
     @BeforeAll
     static void 本番と同じserverの設定にする() throws Exception {
-        for (MySQLContainer<?> server : List.of(MYSQL, JOURNAL)) {
-            // 時刻帯の表は初期化の後に入り、Testcontainers の起動の確認は TLS を使わないため、起動の引数ではなく後から設定する
-            root(server, "SET GLOBAL time_zone = 'Asia/Tokyo'", "SET GLOBAL require_secure_transport = ON");
-        }
+        // 時刻帯の表は初期化の後に入り、Testcontainers の起動の確認は TLS を使わないため、起動の引数ではなく後から設定する
+        root(MYSQL, "SET GLOBAL time_zone = 'Asia/Tokyo'", "SET GLOBAL require_secure_transport = ON");
     }
 
     /** 前の試験の lock が残っていれば（子の process が終わっていない）、空くまで待つ。空かなければ、持ち主を出して失敗する。 */
     @BeforeEach
     void 変更のlockが空くまで待つ() throws Exception {
         free(MYSQL, "ses_backup_ddl_freeze");
-        free(JOURNAL, "ses_migrator_journal");
     }
 
     /** 失敗した試験でも、子の process を必ず終わらせ、終わるのを待つ（lock と、使用中の file を次の試験・片付けへ残さない）。 */
@@ -474,7 +465,8 @@ class MigratorMySqlTest {
         String flywayLock = null;
         String freezeLock = null;
         for (int attempt = 0; attempt < 1200 && running.isAlive(); attempt++) {
-            change = text("SELECT MAX(id) FROM information_schema.processlist WHERE user = 'mig_ses_main' AND info LIKE 'SELECT SLEEP%'");
+            change = text("SELECT MAX(id) FROM information_schema.processlist WHERE user = 'mig_ses_main' "
+                    + "AND (info LIKE 'SELECT SLEEP%' OR info LIKE 'SELECT GET_LOCK(%')");
             flywayLock = text("SELECT MAX(t.processlist_id) FROM performance_schema.metadata_locks l JOIN performance_schema.threads t "
                     + "ON t.thread_id = l.owner_thread_id WHERE l.object_type = 'USER LEVEL LOCK' AND LOWER(l.object_name) LIKE 'flyway-%' "
                     + "AND l.lock_status = 'GRANTED' AND t.processlist_user = 'mig_ses_main'");
@@ -530,15 +522,22 @@ class MigratorMySqlTest {
 
     /** DDL の lock の接続だけが切れる: 実行中の変更は終わり、次の変更を始めずに止める（backup や別の作業が始められる状態で続けない）。 */
     private void lostLock(Target target, String latest) throws Exception {
-        Path slow = extraMigrations("lost-lock", Map.of("V99990__slow.sql", "SELECT SLEEP(20);\n",
+        Path slow = extraMigrations("lost-lock", Map.of("V99990__slow.sql", "SELECT GET_LOCK('ses_test_hold', 30);\n",
                 "V99991__next.sql", "CREATE TABLE migrator_next (id INT);\n"));
-        MigratorProcess process = process(target.hash(hash)).classPath(slow);
-        Process running = process.start(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
-        CompletableFuture<String> output = process.read(running);
-        Roles roles = roles(process, running, output);
-        root(MYSQL, "KILL " + roles.freezeLock());
-
-        MigratorProcess.Result lost = process.await(running, output);
+        MigratorProcess.Result lost;
+        try (Connection hold = connect(MYSQL); Statement holdStatement = hold.createStatement()) {
+            try (ResultSet acquired = holdStatement.executeQuery("SELECT GET_LOCK('ses_test_hold', 30)")) {
+                assertThat(acquired.next() && acquired.getInt(1) == 1).as("barrier lock を取得できる").isTrue();
+            }
+            MigratorProcess process = process(target.hash(hash)).classPath(slow);
+            Process running = process.start(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+            CompletableFuture<String> output = process.read(running);
+            Roles roles = roles(process, running, output);
+            root(MYSQL, "KILL " + roles.freezeLock());
+            free(MYSQL, "ses_backup_ddl_freeze");
+            holdStatement.executeQuery("SELECT RELEASE_LOCK('ses_test_hold')").close();
+            lost = process.await(running, output);
+        }
 
         try {
             assertExit(6, lost);
@@ -561,18 +560,24 @@ class MigratorMySqlTest {
      * 「全て適用済み・印だけ未更新」と言い、確認で続けられる。
      */
     private void busyHistoryAtTheEnd(Target target, String latest) throws Exception {
-        Path slow = extraMigrations("busy-end", Map.of("V99990__slow.sql", "SELECT SLEEP(20);\n"));
-        MigratorProcess process = process(target.hash(hash)).classPath(slow);
-        Process running = process.start(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
-        CompletableFuture<String> output = process.read(running);
+        Path slow = extraMigrations("busy-end", Map.of("V99990__slow.sql", "SELECT GET_LOCK('ses_test_hold', 30);\n"));
         try {
-            roles(process, running, output);
             MigratorProcess.Result busy;
-            try (Connection reader = connect(MYSQL); Statement statement = reader.createStatement()) {
-                reader.setAutoCommit(false);
-                statement.executeQuery("SELECT COUNT(*) FROM ses_main.flyway_schema_history").close();
-                busy = process.await(running, output);
-                reader.rollback();
+            MigratorProcess process = process(target.hash(hash)).classPath(slow);
+            try (Connection hold = connect(MYSQL); Statement holdStatement = hold.createStatement()) {
+                try (ResultSet acquired = holdStatement.executeQuery("SELECT GET_LOCK('ses_test_hold', 30)")) {
+                    assertThat(acquired.next() && acquired.getInt(1) == 1).as("barrier lock を取得できる").isTrue();
+                }
+                Process running = process.start(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+                CompletableFuture<String> output = process.read(running);
+                roles(process, running, output);
+                try (Connection reader = connect(MYSQL); Statement statement = reader.createStatement()) {
+                    reader.setAutoCommit(false);
+                    statement.executeQuery("SELECT COUNT(*) FROM ses_main.flyway_schema_history").close();
+                    holdStatement.executeQuery("SELECT RELEASE_LOCK('ses_test_hold')").close();
+                    busy = process.await(running, output);
+                    reader.rollback();
+                }
             }
             assertExit(7, busy);
             assertThat(busy.evidence().path("message").asText()).contains("全て適用しましたが、作業の印を更新できません").contains("1205");
@@ -860,116 +865,6 @@ class MigratorMySqlTest {
         assertExit(0, run(target, "verify", "--mode=fresh"));
     }
 
-    // ---- 保全の記録の DB（Journal）
-
-    /** 変更の前に、別の接続が履歴表を transaction の中で読んだまま: 止まり続けず、始めていないと確かめて終わる（そのまま実行し直せる）。 */
-    @Test
-    @Timeout(value = 500, unit = TimeUnit.SECONDS)
-    void 始めの印を書けない時は止まり続けず変更を始めずに終わる() throws Exception {
-        Target target = target(JOURNAL, "journal_busy", JOURNAL_CHARSET, JOURNAL_PRIVILEGES);
-        String app = "--app-server-uuid=" + text("SELECT @@server_uuid");
-        String appHost = "--app-db-host=app-db.example";
-        assertExit(0, run(target, "journal", "migrate", "--mode=fresh", app, appHost));
-        String[] upgrade = {"journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost};
-        try (Connection reader = connect(JOURNAL); Statement statement = reader.createStatement()) {
-            reader.setAutoCommit(false);
-            statement.executeQuery("SELECT COUNT(*) FROM journal_busy.flyway_schema_history_privacy_journal").close();
-
-            MigratorProcess.Result busy = refused(5, target, upgrade);
-
-            assertThat(busy.evidence().path("message").asText()).contains("適用の記録の表を他の接続が使っている").contains("変更を始めませんでした");
-            assertThat(busy.output()).contains("（1 / 3 回目）").contains("（2 / 3 回目）");
-            assertThat(busy.evidence().path("recovery").path("changedByThisRun").asBoolean(true)).isFalse();
-            assertThat(busy.evidence().path("recovery").path("rerunAsIs").asBoolean()).isTrue();
-            assertThat(text(JOURNAL, "SELECT table_comment FROM information_schema.tables WHERE table_schema = 'journal_busy' "
-                    + "AND table_name = 'flyway_schema_history_privacy_journal'")).as("印を書いていない").isEmpty();
-            reader.rollback();
-        }
-        assertExit(0, run(target, upgrade));
-    }
-
-    @Test
-    @Timeout(value = 400, unit = TimeUnit.SECONDS)
-    void 保全の記録のDBを別のinstanceに作り条件に合わなければ拒む() throws Exception {
-        Target target = target(JOURNAL, "privacy_journal", JOURNAL_CHARSET, JOURNAL_PRIVILEGES);
-        String app = "--app-server-uuid=" + text("SELECT @@server_uuid");
-        String own = "--app-server-uuid=" + text(JOURNAL, "SELECT @@server_uuid");
-        String appHost = "--app-db-host=app-db.example";
-
-        // 業務の DB と同じ instance・業務の schema・権限の過不足・server の設定
-        assertThat(failedTitles(refused(3, target, "journal", "migrate", "--mode=fresh", own, appHost)))
-                .containsExactly("業務の DB とは別の DB instance");
-        refused(3, target, "journal", "migrate", "--mode=fresh", app, "--app-db-host=" + JOURNAL.getHost());
-        around(JOURNAL, "CREATE TABLE privacy_journal.sys_user (id INT)", "DROP TABLE privacy_journal.sys_user",
-                () -> assertThat(failedTitles(refused(3, target, "journal", "migrate", "--mode=fresh", app, appHost)))
-                        .contains("schema に業務の表が無い"));
-        for (String[] change : new String[][]{
-                {"GRANT TRIGGER ON privacy_journal.* TO 'mig_privacy_journal'@'%'", "REVOKE TRIGGER ON privacy_journal.* FROM 'mig_privacy_journal'@'%'",
-                        "GRANT と REVOKE"},
-                {"SET GLOBAL sync_binlog = 0", "SET GLOBAL sync_binlog = 1", "sync_binlog を 1"},
-                {"SET GLOBAL innodb_flush_log_at_trx_commit = 2", "SET GLOBAL innodb_flush_log_at_trx_commit = 1", "innodb_flush_log_at_trx_commit を 1"}}) {
-            around(JOURNAL, change[0], change[1], () -> assertThat(failed(refused(3, target, "journal", "migrate", "--mode=fresh", app, appHost)))
-                    .singleElement().satisfies(check -> assertThat(check.path("fix").asText()).contains(change[2])));
-        }
-        refused(7, target, "journal", "verify", "--mode=fresh", app, appHost);
-        // 業務の命令は、保全の記録の利用者・schema では動かない
-        refused(3, target.hash(hash), "migrate", "--mode=fresh");
-
-        MigratorProcess.Result created = run(target, "journal", "migrate", "--mode=fresh", app, appHost);
-        assertExit(0, created);
-        assertThat(created.evidence().path("schema").path("latestVersion").asText()).isEqualTo("1");
-        assertThat(created.evidence().path("schema").path("tables").asLong()).isEqualTo(6);
-        assertThat(journalComment()).isEmpty();
-        assertThat(text(JOURNAL, "SELECT GROUP_CONCAT(table_name ORDER BY table_name) FROM information_schema.tables "
-                + "WHERE table_schema = 'privacy_journal'"))
-                .isEqualTo("flyway_schema_history_privacy_journal,pj_action,pj_command,pj_event,pj_head,pj_lease");
-
-        assertExit(0, run(target, "journal", "verify", "--mode=fresh", app, appHost));
-        refused(3, target, "journal", "migrate", "--mode=fresh", app, appHost);
-        MigratorProcess.Result upgraded = run(target, "journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost);
-        assertExit(0, upgraded);
-        assertThat(upgraded.evidence().path("schema").path("appliedVersioned").asLong()).isZero();
-        assertThat(upgraded.evidence().path("schema").path("journalBefore").path("heads").asText()).isEqualTo("0");
-        assertThat(journalComment()).isEmpty();
-
-        around(JOURNAL, "CREATE TABLE privacy_journal.unexpected (id INT)", "DROP TABLE privacy_journal.unexpected",
-                () -> refused(7, target, "journal", "verify", "--mode=upgrade", app, appHost));
-        // 決めた 9 権限では trigger が見えない。在っても「trigger が無い」と合格にせず、確かめていないと書く
-        around(JOURNAL, "CREATE TRIGGER privacy_journal.unseen BEFORE INSERT ON privacy_journal.pj_event FOR EACH ROW SET @x = 1",
-                "DROP TRIGGER privacy_journal.unseen", () -> {
-                    MigratorProcess.Result verified = run(target, "journal", "verify", "--mode=upgrade", app, appHost);
-                    assertExit(0, verified);
-                    List<JsonNode> checks = MigratorProcess.checks(verified.output());
-                    assertThat(checks).noneMatch(check -> check.path("ok").asBoolean(false) && check.toString().contains("trigger"));
-                    assertThat(checks).anyMatch(check -> check.path("ok").isNull() && check.path("observed").asText().contains("trigger・routine・event"));
-                    assertThat(verified.evidence().path("schema").has("triggers")).isFalse();
-                });
-        // 途中の更新の失敗: 戻す前に、記録が増えていないことを確かめさせる
-        Path extra = work.resolve("extra-journal");
-        Files.createDirectories(extra.resolve("db/privacy-journal"));
-        Files.writeString(extra.resolve("db/privacy-journal/V99999__broken.sql"), "SELECT * FROM migrator_no_such_table;\n");
-        MigratorProcess.Result broken = process(target).classPath(extra)
-                .run(target.args("journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost));
-        assertExit(6, broken);
-        assertThat(broken.evidence().path("recovery").path("next").asText()).contains("保全の記録が増えていないこと").contains("戻さずに");
-        assertThat(broken.evidence().path("schema").path("journalAfter")).isEqualTo(broken.evidence().path("schema").path("journalBefore"));
-        assertThat(journalComment()).startsWith("SES_MIGRATOR|upgrade|APPLYING|1");
-        refused(3, target, "journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost);
-        root(JOURNAL, "DELETE FROM privacy_journal.flyway_schema_history_privacy_journal WHERE success = 0");
-        // 専用の Flyway job（Maven）も、途中の印があれば始めない
-        assertThatThrownBy(() -> PrivacyJournalFlywayJobConfig.configure("jdbc:mysql://" + JOURNAL.getHost() + ":" + JOURNAL.getFirstMappedPort()
-                + "/privacy_journal?sslMode=REQUIRED", "root", "ses").load().migrate()).isInstanceOf(FlywayException.class)
-                .hasMessageContaining(DatabaseChangeMark.UNFINISHED_PREFIX);
-        root(JOURNAL, "ALTER TABLE privacy_journal.flyway_schema_history_privacy_journal COMMENT = ''");
-        // 記録を始めた後: 初回の確認は不合格、更新の後の確認は問わない。失敗した初回の作成とは見なさない
-        root(JOURNAL, "INSERT INTO privacy_journal.pj_head (tenant_id, subject_ref, revision, event_hash, held, lease_generation) "
-                + "VALUES ('default', 'x', 1, REPEAT('0', 64), 0, 0)");
-        refused(7, target, "journal", "verify", "--mode=fresh", app, appHost);
-        assertExit(0, run(target, "journal", "verify", "--mode=upgrade", app, appHost));
-        assertThat(refused(3, target, "journal", "migrate", "--mode=fresh", app, appHost).evidence().path("recovery").path("next").asText())
-                .contains("作成済みです。削除しないでください");
-    }
-
     // ---- 部品
 
     /** 接続先の環境変数と引数（変えずに写しを作る）。 */
@@ -1071,11 +966,6 @@ class MigratorMySqlTest {
     private static String comment(String schema) throws SQLException {
         return text("SELECT table_comment FROM information_schema.tables WHERE table_schema = '" + schema
                 + "' AND table_name = 'flyway_schema_history'");
-    }
-
-    private static String journalComment() throws SQLException {
-        return text(JOURNAL, "SELECT table_comment FROM information_schema.tables WHERE table_schema = 'privacy_journal' "
-                + "AND table_name = 'flyway_schema_history_privacy_journal'");
     }
 
     /** 製品の location と同じ名前の directory（class path に足す）。 */

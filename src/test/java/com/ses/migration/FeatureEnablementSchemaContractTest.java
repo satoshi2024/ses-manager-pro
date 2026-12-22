@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
  * {@link BackupQuiesceSchemaContractTest} の構文の読取りを使う。{@code CREATE TABLE} だけを読むため、V204 の {@code CREATE TABLE} で
  * 置き換え、V211 の {@code DROP TABLE} と CHECK の追加を重ねる）。V203 の trigger の件数と単文の SIGNAL、時刻の DEFAULT を使わないこと、
  * V204・V211 の文の順、H2 の上での負例（開いた管理者の無い開放状態・接続の内容の指紋の無い NF05）も確かめる。実 MySQL 8.4 での負例と
- * trigger の拒否は {@code FeatureEnablementSchemaMySqlTest}（mysql shard 1）が確かめる。
+ * trigger の拒否は {@code FeatureEnablementSchemaMySqlTest}（mysql shard）が確かめる。
  */
 class FeatureEnablementSchemaContractTest {
 

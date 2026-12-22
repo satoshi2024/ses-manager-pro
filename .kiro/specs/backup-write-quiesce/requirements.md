@@ -227,7 +227,7 @@
 
 ### BWQ-RQ-012: 試験で固定する
 
-- 各 task の試験は `tasks.md` に書く。実 MySQL の挙動は `@Tag("mysql")` の Testcontainers（`new MySQLContainer<>(MySqlTestImages.image())`）で確かめ、`scripts/test-suites/mysql-shard-{1,2,3}.txt` のどれかに入れる。
+- 各 task の試験は `tasks.md` に書く。実 MySQL の挙動は `@Tag("mysql")` の Testcontainers（`new MySQLContainer<>(MySqlTestImages.image())`）で確かめ、`scripts/test-suites/mysql-shard-*.txt` のどれかに入れる。
 - backup tool の側は shell の試験で確かめ、CI の backup integration は DB の protocol を話す shell の responder で新しい provider を 1 回通す（U-4）。
 - `@SchedulerLock` の method は primitive を返さない（CLAUDE.md）。
 

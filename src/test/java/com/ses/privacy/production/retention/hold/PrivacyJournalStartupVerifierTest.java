@@ -30,7 +30,7 @@ import static org.mockito.Mockito.verify;
 
 /**
  * Journal の設定契約（journal-witness-grant-design.md §2.1）と起動時検査（§2.3）の判定部分を Docker 無しで固定する。
- * 実 MySQL への照会は {@code PrivacyJournalStartupVerifierMySqlTest}（shard-2）が確かめる。
+ * 実 MySQL への照会は {@code PrivacyJournalStartupVerifierMySqlTest}（mysql shard）が確かめる。
  */
 class PrivacyJournalStartupVerifierTest {
 

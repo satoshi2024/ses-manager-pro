@@ -12,7 +12,7 @@
 - 利用者の決定（`requirements.md` §2 の D-1〜D-10。D-7〜D-9 は `design.md` §18 の J-01・J-09・J-16 の決定済みの値。D-10 は副入口 3 件の自動の再開で、REL・REG は 2026-11-23、hold 開始は 2026-11-28 に利用者が確認した）、統括の決定（J-08・J-10。J-08 の上限は暫定で、各 owner と Privacy の最終の確認は未取得）と、§18 の残りの判断点（独立 review で同意した推奨）に従う。判断点が推奨と違う値に決まったら、先に `design.md` とこの task を直してから進める。
 - checkbox は、実装・自動試験・Demo が全て終わった時だけ `- [x]` にする（CLAUDE.md の spec の手順）。
 - 試験は各 task の対象だけを流す（`mvn test -Dtest=…`。MySQL は `-Pmysql-tests -Dtest=…`、browser は `-Pbrowser-tests`）。全 gate の実行の時期は統括が決める。migration の file を足した後は `mvn clean test` にする。
-- **新しい `@Tag("mysql")` の試験は、足す commit と同じ commit で `scripts/test-suites/mysql-shard-{1,2,3}.txt` のどれかに登録する**（`MySqlTestShardInventoryTest`。shard は着手の時に統括の指示を受ける。後回しにしない）。
+- **新しい `@Tag("mysql")` の試験は、足す commit と同じ commit で `scripts/test-suites/mysql-shard-{1,2,3,4,5,6,7,8}.txt` のどれかに登録する**（`MySqlTestShardInventoryTest`。shard は着手の時に統括の指示を受ける。後回しにしない）。
 - 版番号は V203（統括の指定）。着手時に `db/migration` と `db/migration-dev` の merged の状態で空いていることを確かめる。DDL が他に要れば V204 以降を統括に申請する。
 - repository に書く文字は日本語（UI・log・comment・commit）。message bundle は 4 つとも翻訳する。
 - **go-live は段階 E の完了の後に限る**（D-1。段階 A〜D の間は、未移行の開放単位が property の源のまま残る。`design.md` §3.1）。段階 E の完了には、人が staging で行う 2 つの確認を含む: FE-E05 の Demo（prod の profile での申請・承認・閉鎖）と、**FE-E04 の Demo（PITR の後の開放状態の扱いの演習。2026-11-28 利用者決定: go-live の前提）**。どちらも**未取得**で、`deploy-runbook.md` §1.7 A の「機能の開放の go-live 前の確認」と同じ扱いである。
