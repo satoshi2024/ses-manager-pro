@@ -7,6 +7,20 @@
     <title th:text="#{quotation.title}">見積管理</title>
 </head>
 <body>
+<th:block layout:fragment="page-css">
+    <style>
+        /* 見積明細の入力欄の最小幅。入りきらない分は .table-responsive の横スクロールに任せる。
+           文章の欄だけに付けると金額の欄が縮んで読めなくなるため、数字の欄にも注文明細（#970）と同じ幅を付ける。 */
+        #quotationLinesTable select[name="lineEngineerId"] { min-width: 11em; }
+        #quotationLinesTable input[name="lineWorkDescription"],
+        #quotationLinesTable input[name="lineSkillSummary"] { min-width: 10em; }
+        #quotationLinesTable input[name="lineUnitPrice"] { min-width: 8em; }
+        #quotationLinesTable input[name="lineSettlementMin"],
+        #quotationLinesTable input[name="lineSettlementMax"],
+        #quotationLinesTable input[name="lineOverUnitPrice"],
+        #quotationLinesTable input[name="lineUnderUnitPrice"] { min-width: 6.5em; }
+    </style>
+</th:block>
 <div layout:fragment="content">
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <h2 class="h4 mb-0"><i class="bi bi-file-earmark-text me-2 text-primary"></i><span th:text="#{quotation.title}">見積管理</span></h2>
