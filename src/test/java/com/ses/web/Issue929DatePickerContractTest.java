@@ -232,6 +232,6 @@ class Issue929DatePickerContractTest {
     void serviceWorkerのshellにピッカー資産が入り版が上がっている() throws IOException {
         String worker = read("static/service-worker.js");
         assertThat(worker).contains("'/css/date-picker.css'", "'/js/date-picker.js'",
-                "const CACHE_NAME = CACHE_PREFIX + 'v13'");
+                "const CACHE_NAME = CACHE_PREFIX + 'v14'");
     }
 }
