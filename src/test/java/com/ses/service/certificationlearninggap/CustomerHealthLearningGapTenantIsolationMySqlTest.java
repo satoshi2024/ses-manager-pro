@@ -1,5 +1,6 @@
 package com.ses.service.certificationlearninggap;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.config.LoginUser;
 import com.ses.dto.certificationlearninggap.CertificationLearningGapFilter;
@@ -11,8 +12,6 @@ import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.service.EngineerAccountLinkService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -25,8 +24,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -39,25 +36,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(properties = "app.security.oidc.tenant-id=")
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers(disabledWithoutDocker = true)
 @Transactional
 class CustomerHealthLearningGapTenantIsolationMySqlTest {
 
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_customer_health_tenant")
-            .withUsername("root")
-            .withPassword("ses");
-
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "customer_health_learning_gap_tenant_isol");
     }
 
     @Autowired

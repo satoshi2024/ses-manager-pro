@@ -27,7 +27,7 @@ No Maven wrapper is checked in; use the bundled Maven under `apache-maven-3.9.6/
 # run the fast feedback suite (H2/unit/MVC; excludes mysql/performance tags)
 .\apache-maven-3.9.6\bin\mvn test
 
-# run the real MySQL/Flyway suite sequentially (Docker required; CI uses 3 isolated shards)
+# run the real MySQL/Flyway suite sequentially (Docker required; CI uses 6 isolated shards)
 .\apache-maven-3.9.6\bin\mvn test -Pmysql-tests
 
 # run the isolated performance regression without JaCoCo instrumentation

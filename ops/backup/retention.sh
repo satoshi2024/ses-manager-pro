@@ -75,26 +75,9 @@ retention::build_report() { # -> report JSON
   dec=$(dep::compute_retention "$graph" "$RETENTION_PITR_DAYS" "$RETENTION_DAILY_DAYS" \
     "$RETENTION_WEEKLY_COUNT" "$RETENTION_MONTHLY_COUNT" "$now")
 
-  # 各 checkpoint の PITR_AVAILABLE（チェーン完全性）
-  # age_days は dep::age_days（UTC）。fromdateiso8601 は使わない。
-  local rows="[]" chain avail="{}" row ts age
-  while IFS= read -r row; do
-    [[ -n "$row" ]] || continue
-    ts=$(printf '%s' "$row" | jq -r '.consistency_time_utc // empty')
-    age=$(dep::age_days "$now" "$ts") || continue
-    rows=$(printf '%s' "$rows" | jq -c --argjson r "$row" --argjson a "$age" \
-      '. + [$r + {age_days: $a}]')
-  done <<< "$(printf '%s' "$graph" | jq -c '.checkpoints[] | select(.status == "VALID")')"
-  while IFS= read -r row; do
-    [[ -n "$row" ]] || continue
-    local id
-    id=$(printf '%s' "$row" | jq -r '.restic_snapshot_id')
-    chain=$(dep::chain_for_checkpoint "$graph" "$row")
-    local complete
-    complete=$(dep::chain_complete "$chain")
-    avail=$(printf '%s' "$avail" | jq -c --arg id "$id" --arg c "$complete" \
-      '. + {($id): ($c == "true")}')
-  done <<< "$(printf '%s' "$rows" | jq -r '.[] | @json')"
+  # 各 checkpoint の PITR_AVAILABLE（チェーン完全性）を単一 jq パスで計算（ホストTZ非依存）
+  local avail
+  avail=$(dep::pitr_availability "$graph" "$now")
 
   jq -n \
     --arg generated_at_utc "$now" \
@@ -102,17 +85,15 @@ retention::build_report() { # -> report JSON
     --arg daily_days "$RETENTION_DAILY_DAYS" \
     --arg weekly_count "$RETENTION_WEEKLY_COUNT" \
     --arg monthly_count "$RETENTION_MONTHLY_COUNT" \
-    --argjson kept "$(printf '%s' "$dec" | jq -c '.kept_snapshots')" \
-    --argjson deletable "$(printf '%s' "$dec" | jq -c '.deletable_snapshots')" \
-    --argjson del_bins "$(printf '%s' "$dec" | jq -c '.deletable_binlog_snapshots')" \
+    --argjson dec "$dec" \
     --argjson avail "$avail" \
     --argjson graph "$graph" \
     '{schema_version: 1, kind: "retention-report",
       generated_at_utc: $generated_at_utc,
       policy: {pitr_days: ($pitr_days|tonumber), daily_days: ($daily_days|tonumber),
                weekly_count: ($weekly_count|tonumber), monthly_count: ($monthly_count|tonumber)},
-      graph: $graph, kept_snapshots: $kept, deletable_snapshots: $deletable,
-      deletable_binlog_snapshots: $del_bins, pitr_available: $avail}'
+      graph: $graph, kept_snapshots: $dec.kept_snapshots, deletable_snapshots: $dec.deletable_snapshots,
+      deletable_binlog_snapshots: $dec.deletable_binlog_snapshots, pitr_available: $avail}'
 }
 
 # report の内容署名（apply の承認 bind に使用）

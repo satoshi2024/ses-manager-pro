@@ -1,5 +1,6 @@
 package com.ses.service.lifecycle.dual;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.common.exception.BusinessException;
 import com.ses.dto.lifecycle.dual.DualConfirmationResultDto;
 import com.ses.mapper.EngineerMapper;
@@ -13,8 +14,6 @@ import com.ses.mapper.UserOrganizationMapper;
 import com.ses.service.document.DocumentEvidenceStorageVerifier;
 import com.ses.service.lifecycle.LifecycleNotificationService;
 import com.ses.service.lifecycle.dual.DualConfirmationMySqlFixtures.Fixture;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -34,8 +33,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.Map;
@@ -79,25 +76,12 @@ import static org.mockito.Mockito.when;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers
 @Import(HookedLifecycleLockExecutor.Configuration.class)
 class DualConfirmationCoordinatorRetryMySqlTest {
 
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_nf01_dual_retry")
-            .withUsername("root")
-            .withPassword("ses");
-
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "dual_confirmation_coordinator_retry");
         registry.add("app.features.nf01.enabled", () -> "true");
         registry.add("app.features.nf01-dual-confirmation.enabled", () -> "true");
     }

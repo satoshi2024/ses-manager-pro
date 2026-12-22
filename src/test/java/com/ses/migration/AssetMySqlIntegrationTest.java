@@ -1,5 +1,6 @@
 package com.ses.migration;
 
+import com.ses.test.SharedMySqlTestContainer;
 import com.ses.entity.Asset;
 import com.ses.entity.AssetAssignment;
 import com.ses.entity.ExternalAccountReference;
@@ -28,8 +29,6 @@ import com.ses.service.AssetInventoryService;
 import com.ses.service.AssetService;
 import com.ses.service.ExternalAccountService;
 import com.ses.service.LicenseService;
-import com.ses.test.MySQLContainer;
-import com.ses.test.MySqlTestImages;
 import com.ses.service.provider.ExternalAccountProviderClient;
 import com.ses.service.provider.impl.MockExternalAccountProviderClientImpl;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,8 +42,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -64,24 +61,11 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest
 @ActiveProfiles("test")
 @Tag("mysql")
-@Testcontainers(disabledWithoutDocker = true)
 class AssetMySqlIntegrationTest {
-
-    @Container
-    @SuppressWarnings("resource")
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
-            .withDatabaseName("ses_manager_asset_mysql")
-            .withUsername("root")
-            .withPassword("ses");
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
-        registry.add("spring.flyway.enabled", () -> "true");
-        registry.add("spring.sql.init.mode", () -> "never");
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "asset_my_sql");
     }
 
     @Autowired

@@ -313,7 +313,10 @@ function Get-RequiredMysqlClasses {
     $shardFiles = @(
         (Join-Path $RepoRoot 'scripts\test-suites\mysql-shard-1.txt'),
         (Join-Path $RepoRoot 'scripts\test-suites\mysql-shard-2.txt'),
-        (Join-Path $RepoRoot 'scripts\test-suites\mysql-shard-3.txt')
+        (Join-Path $RepoRoot 'scripts\test-suites\mysql-shard-3.txt'),
+        (Join-Path $RepoRoot 'scripts\test-suites\mysql-shard-4.txt'),
+        (Join-Path $RepoRoot 'scripts\test-suites\mysql-shard-5.txt'),
+        (Join-Path $RepoRoot 'scripts\test-suites\mysql-shard-6.txt')
     )
     $classes = @()
     foreach ($sf in $shardFiles) {

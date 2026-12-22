@@ -13,6 +13,14 @@ VERIFIER="$ROOT/ops/backup/providers/approval-verifier-local.sh"
 
 FAKE_PW='S3cr3t-Value-XYZ-010'
 
+# 試験用 RSA 鍵ペアはプロセス内で 1 回だけ生成して各 case へ再利用する
+KEYS_DIR=$(mktemp -d)
+trap 'rm -rf "$KEYS_DIR"' EXIT
+openssl genrsa -out "$KEYS_DIR/priv1.pem" 2048 2>/dev/null
+openssl rsa -in "$KEYS_DIR/priv1.pem" -pubout -out "$KEYS_DIR/pub1.pem" 2>/dev/null
+openssl genrsa -out "$KEYS_DIR/priv2.pem" 2048 2>/dev/null
+openssl rsa -in "$KEYS_DIR/priv2.pem" -pubout -out "$KEYS_DIR/pub2.pem" 2>/dev/null
+
 # 合成 metadata（DAYS 日分の checkpoint + 10 日毎の full + binlog index）
 setup_metadata() {
   T=$(mktemp -d)
@@ -92,10 +100,10 @@ make_claims() { # report_file
   local report=$1
   local sha
   sha=$(sha256sum "$report" | awk '{print $1}')
-  openssl genrsa -out "$T/priv1.pem" 2048 2>/dev/null
-  openssl rsa -in "$T/priv1.pem" -pubout -out "$T/pub1.pem" 2>/dev/null
-  openssl genrsa -out "$T/priv2.pem" 2048 2>/dev/null
-  openssl rsa -in "$T/priv2.pem" -pubout -out "$T/pub2.pem" 2>/dev/null
+  cp "$KEYS_DIR/priv1.pem" "$T/priv1.pem"
+  cp "$KEYS_DIR/pub1.pem" "$T/pub1.pem"
+  cp "$KEYS_DIR/priv2.pem" "$T/priv2.pem"
+  cp "$KEYS_DIR/pub2.pem" "$T/pub2.pem"
   mkdir -p "$T/pubkeys"
   cp "$T/pub1.pem" "$T/pubkeys/alice.pem"
   cp "$T/pub2.pem" "$T/pubkeys/bob.pem"

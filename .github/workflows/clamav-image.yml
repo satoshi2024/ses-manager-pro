@@ -40,7 +40,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run entrypoint self-test
         run: timeout 900 bash scripts/release/clamav-entrypoint-test.sh
