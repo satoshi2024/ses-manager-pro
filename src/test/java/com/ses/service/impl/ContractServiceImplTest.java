@@ -246,6 +246,26 @@ class ContractServiceImplTest {
     }
 
     @Test
+    void saveWithBusinessRules_単価0円明細由来の超過控除0は直接指定以外では無視して落とす() {
+        Contract contract = contractFixture();
+        contract.setContractNo("MANUAL-ZERO");
+        contract.setSettlementMethod("上下割");
+        // 単価0円の見積・注文明細から契約化すると算出結果0が渡る。再保存でも拒否しない。
+        contract.setOverUnitPrice(BigDecimal.ZERO);
+        contract.setUnderUnitPrice(BigDecimal.ZERO);
+        contract.setCostOverUnitPrice(BigDecimal.ZERO);
+        contract.setCostUnderUnitPrice(BigDecimal.ZERO);
+        when(contractMapper.insert(contract)).thenReturn(1);
+
+        contractService.saveWithBusinessRules(contract);
+
+        assertNull(contract.getOverUnitPrice());
+        assertNull(contract.getUnderUnitPrice());
+        assertNull(contract.getCostOverUnitPrice());
+        assertNull(contract.getCostUnderUnitPrice());
+    }
+
+    @Test
     void saveWithBusinessRules_successWithAutoNumbering() {
         Contract contract = contractFixture();
         contract.setStartDate(LocalDate.of(2026, 7, 1));

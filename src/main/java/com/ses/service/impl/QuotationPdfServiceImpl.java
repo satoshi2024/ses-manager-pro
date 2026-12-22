@@ -175,7 +175,7 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         FormLayout.Header header = model.header().withImages(issuerImages[0], issuerImages[1])
                 .withReissueDate(issueState == null ? null : issueState.reissueDate());
 
-        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+        BaseFont baseFont = pdfFontUtils.resolveCjkFont(targetLocale);
         Document document = FormLayout.newDocument();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try {

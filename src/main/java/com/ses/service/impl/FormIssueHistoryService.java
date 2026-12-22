@@ -17,8 +17,10 @@ import java.util.function.Function;
  * <p>対象帳票は現行のPDF発行経路から特定した5種:
  * 請求書（返還請求書含む）・見積書（下書きプレビューを除く）・注文請書・
  * BP注文書・作業報告書（提出済／確定のみ）。注文請書とBP注文書は台帳正本を
- * 返す方式のため、初回生成で1回目を記録し、再ダウンロードでは正本の写しに
- * 再発行印を重ねる（正本自体は変えない）。</p>
+ * 返す方式のため、再ダウンロードでは正本の写しに再発行印を重ねる
+ * （正本自体は変えない）。注文請書は初回生成でPDFを渡すためその生成が
+ * 1回目だが、BP注文書の発行操作はPDFを渡さないため snapshot だけを固定し、
+ * 最初の交付（ダウンロード）を1回目と数える（PR #961 高2）。</p>
  *
  * <p>発行カウントはPDF生成・交付が成功したときだけ残る。動的生成の帳票は
  * {@link #issue} が「現在の回数+1」を想定して描画し、成功後に原子加算する。
@@ -103,9 +105,21 @@ public class FormIssueHistoryService {
     }
 
     /**
-     * 台帳正本方式の帳票（注文請書・BP注文書）の初回生成・交付を記録する。
-     * 生成・台帳登録の成功後に呼ぶこと。戻り値が2回目以降なら呼び出し側で
-     * 写しに再発行印を重ねる。
+     * 発行時 snapshot だけを固定し、発行回数は数えない（PR #961 高2）。
+     * PDFを渡さない発行操作（BP注文書）で使い、最初の交付を1回目にする。
+     */
+    public void captureSnapshot(String tenantId, String formType, Long formId,
+                                String currentStaffName, String currentBasicContractName,
+                                LocalDate currentBasicContractDate) {
+        mapper.captureSnapshot(tenantOf(tenantId), formType, formId,
+                trimToNull(currentStaffName), trimToNull(currentBasicContractName),
+                currentBasicContractDate);
+    }
+
+    /**
+     * 台帳正本方式の帳票（注文請書・BP注文書）の交付を記録する。
+     * PDFを実際に渡す経路（初回生成・ダウンロード）で呼ぶこと。戻り値が
+     * 2回目以降なら呼び出し側で写しに再発行印を重ねる。
      */
     public IssueState recordIssue(String tenantId, String formType, Long formId,
                                   String currentStaffName, String currentBasicContractName,

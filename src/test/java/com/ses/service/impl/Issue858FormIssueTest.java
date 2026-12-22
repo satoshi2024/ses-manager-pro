@@ -306,6 +306,45 @@ class Issue858FormIssueTest {
     }
 
     @Test
+    void invoicePdf_未送付の確認ダウンロードは数えず送付後の初回に印が付かない()
+            throws Exception {
+        // PR #961 中1: 未送付の間は history.issue を通さない。
+        FormIssueHistoryMapper mapper = Mockito.mock(FormIssueHistoryMapper.class);
+        LocalDateTime first = LocalDateTime.of(2026, 12, 1, 10, 0);
+        when(mapper.selectByForm(eq("default"), eq("INVOICE"), eq(10L)))
+                .thenReturn(null, row(1, first, null));
+        InvoicePdfServiceImpl service = invoiceService(new FormIssueHistoryService(mapper));
+
+        InvoiceDetailDto unsent = sampleDetail();
+        unsent.setStatus("未送付");
+        byte[] preview = service.generate(unsent, Locale.JAPANESE);
+        verify(mapper, never()).claimIssue(any(), any(), any(), any(), any(), any(), any());
+        PdfReader previewReader = new PdfReader(preview);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(previewReader)
+                    .getTextFromPage(1);
+            assertFalse(text.contains("再発行"), text);
+        } finally {
+            previewReader.close();
+        }
+
+        // 送付後の初回ダウンロードが1回目で、再発行印は付かない。
+        InvoiceDetailDto sent = sampleDetail();
+        sent.setStatus("送付済");
+        byte[] firstPdf = service.generate(sent, Locale.JAPANESE);
+        verify(mapper, Mockito.times(1)).claimIssue(eq("default"), eq("INVOICE"), eq(10L),
+                any(), any(), any(), any());
+        PdfReader firstReader = new PdfReader(firstPdf);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(firstReader)
+                    .getTextFromPage(1);
+            assertFalse(text.contains("再発行"), text);
+        } finally {
+            firstReader.close();
+        }
+    }
+
+    @Test
     void invoicePdf_2回目の出力に再発行と初回発行日が出る() throws Exception {
         FormIssueHistoryMapper mapper = Mockito.mock(FormIssueHistoryMapper.class);
         LocalDateTime first = LocalDateTime.of(2026, 12, 1, 10, 0);

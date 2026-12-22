@@ -196,11 +196,13 @@ public class BpOrderServiceImpl implements BpOrderService {
             order.setContentSnapshotJson(snapshotJson);
             order.setDocumentId(documentId);
             bpOrderMapper.updateById(order);
-            // 発行（台帳登録成功）を1回目として記録する（#858項目4）。
+            // 発行操作はDTOだけを返しPDFを渡さないため、ここでは担当者名の
+            // snapshotだけを固定して数えない。最初の交付（ダウンロード）を
+            // 1回目とし、初回から再発行印が付かないようにする（PR #961 高2）。
             FormIssueHistoryService history = formIssueHistoryProvider == null ? null
                     : formIssueHistoryProvider.getIfAvailable();
             if (history != null) {
-                history.recordIssue(order.getTenantId(), FormIssueHistoryService.BP_ORDER,
+                history.captureSnapshot(order.getTenantId(), FormIssueHistoryService.BP_ORDER,
                         order.getId(),
                         snapshot.issuer() == null ? null : snapshot.issuer().staffName(),
                         null, null);

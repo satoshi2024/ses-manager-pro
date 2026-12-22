@@ -1080,11 +1080,6 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
      */
     private void recalcPaymentStatus(Invoice invoice) {
         List<InvoicePaymentResponse> payments = listPayments(invoice.getId());
-        BigDecimal paidTotal = BigDecimal.ZERO;
-        for (InvoicePaymentResponse p : payments) {
-            paidTotal = paidTotal.add(p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO)
-                                 .add(p.getFee() != null ? p.getFee() : BigDecimal.ZERO);
-        }
 
         // 入金0件へ戻るときの行き先は現在のstatus（一部入金等）ではなく送付の事実で決める（#622）。
         // sent_at導入前の送付済行はここで送付済として刻み直し、以後も事実を失わない。
@@ -1094,9 +1089,39 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 : sent ? java.time.LocalDateTime.now(clock != null ? clock
                         : java.time.Clock.system(java.time.ZoneId.of("Asia/Tokyo"))) : null;
         BigDecimal returnedTotal = returnedTotal(invoice.getId());
-        String status = resolvePaymentStatus(paidTotal,
+        PaymentStatusState state = resolvePaymentState(payments,
                 (invoice.getTotal() != null ? invoice.getTotal() : BigDecimal.ZERO).add(returnedTotal),
                 sent ? "送付済" : "未送付", returnedTotal.signum() != 0);
+
+        // paid_date を null にも設定できるよう UpdateWrapper を用いる。
+        this.update(new UpdateWrapper<Invoice>()
+                .eq("id", invoice.getId())
+                .set("status", state.status())
+                .set("sent_at", sentAt)
+                .set("paid_date", state.paidDate())
+                .setSql("version = version + 1"));
+    }
+
+    /** status と paid_date の組（入金済のときだけ paid_date が付く）。 */
+    private record PaymentStatusState(String status, LocalDate paidDate) {
+    }
+
+    /**
+     * 入金行と実効請求額から status と paid_date を同じ計算で決める
+     * （入金登録・削除と返還作成・取消で共有し、両者がずれないようにする。
+     * PR #961 低1）。
+     */
+    private PaymentStatusState resolvePaymentState(List<InvoicePaymentResponse> payments,
+                                                   BigDecimal effectiveTotal,
+                                                   String fallbackStatus,
+                                                   boolean partiallyReturned) {
+        BigDecimal paidTotal = BigDecimal.ZERO;
+        for (InvoicePaymentResponse p : payments) {
+            paidTotal = paidTotal.add(p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO)
+                                 .add(p.getFee() != null ? p.getFee() : BigDecimal.ZERO);
+        }
+        String status = resolvePaymentStatus(paidTotal, effectiveTotal, fallbackStatus,
+                partiallyReturned);
         LocalDate paidDate = null;
         if ("入金済".equals(status)) {
             paidDate = payments.stream()
@@ -1105,14 +1130,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                     .max(Comparator.naturalOrder())
                     .orElse(LocalDate.now());
         }
-
-        // paid_date を null にも設定できるよう UpdateWrapper を用いる。
-        this.update(new UpdateWrapper<Invoice>()
-                .eq("id", invoice.getId())
-                .set("status", status)
-                .set("sent_at", sentAt)
-                .set("paid_date", paidDate)
-                .setSql("version = version + 1"));
+        return new PaymentStatusState(status, paidDate);
     }
 
     /**
@@ -1741,18 +1759,25 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         return true;
     }
 
-    /** 返還の作成・取消後に原請求書の状態を入金状況と残り返還から引き直す。 */
+    /**
+     * 返還の作成・取消後に原請求書の状態を入金状況と残り返還から引き直す。
+     * status だけでなく paid_date も recalcPaymentStatus と同じ計算で同期する
+     * （部分返還で実効請求額に届けば入金済＋最終入金日、返還取消で未完済へ
+     * 戻れば paid_date は消える。PR #961 低1）。
+     */
     private void restoreOriginalStatusAfterReturnChange(Invoice original) {
         BigDecimal returned = returnedTotal(original.getId());
         BigDecimal effective = (original.getTotal() != null ? original.getTotal() : BigDecimal.ZERO)
                 .add(returned);
-        String status = resolvePaymentStatus(sumPaid(original.getId()), effective, "送付済",
-                returned.signum() != 0);
+        PaymentStatusState state = resolvePaymentState(listPayments(original.getId()), effective,
+                "送付済", returned.signum() != 0);
         this.update(new UpdateWrapper<Invoice>()
                 .eq("id", original.getId())
-                .set("status", status)
+                .set("status", state.status())
+                .set("paid_date", state.paidDate())
                 .setSql("version = version + 1"));
-        original.setStatus(status);
+        original.setStatus(state.status());
+        original.setPaidDate(state.paidDate());
     }
 
     @Override
@@ -1924,6 +1949,22 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 returnAmounts, summary);
         applyTaxSummary(invoice, summary);
 
+        // 部分返還の全体検証（PR #961 review 中2）。明細単位の累計検証だけでは、
+        // 控除行（負額）だけの返還で返還合計が正額になったり、基本行だけの返還で
+        // 累計返還後の実効請求額が負になったりする。税込合計で、今回返還合計が
+        // 負額であることと、累計返還後の実効請求額が0以上であることを、
+        // 原請求書行ロック下で検証する。全額返還は原請求書の正確な反転
+        // （実効請求額0への閉じ）のため対象外。
+        if (!fullyReturned) {
+            BigDecimal effectiveAfter = (original.getTotal() != null
+                    ? original.getTotal() : BigDecimal.ZERO)
+                    .add(returnedTotal(invoiceId))
+                    .add(summary.total());
+            if (summary.total().signum() >= 0 || effectiveAfter.signum() < 0) {
+                throw BusinessException.of(409, "error.invoice.returnExceedsOriginal");
+            }
+        }
+
         insertWithInvoiceNoRetry(invoice, returnMonth);
         for (InvoiceItem item : items) {
             item.setInvoiceId(invoice.getId());
@@ -1940,7 +1981,11 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             this.update(new UpdateWrapper<Invoice>()
                     .eq("id", original.getId())
                     .set("status", "返還済")
+                    // 入金済だった原請求書の paid_date を返還済に残さない（PR #961 低1）。
+                    .set("paid_date", null)
                     .setSql("version = version + 1"));
+            original.setStatus("返還済");
+            original.setPaidDate(null);
         } else {
             // 部分返還では実績・請求権は原請求書に残し、状態だけ一部返還へ
             // （実効請求額まで入金済みなら入金済）。残額の追加返還・入金は続けられる。

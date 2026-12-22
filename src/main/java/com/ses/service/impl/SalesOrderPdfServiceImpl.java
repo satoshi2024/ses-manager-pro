@@ -210,7 +210,7 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                         && before.firstIssuedAt() != null
                         ? before.firstIssuedAt().toLocalDate() : null);
 
-        BaseFont baseFont = pdfFontUtils.resolveCjkFont();
+        BaseFont baseFont = pdfFontUtils.resolveCjkFont(targetLocale);
         Document document = FormLayout.newDocument();
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try {

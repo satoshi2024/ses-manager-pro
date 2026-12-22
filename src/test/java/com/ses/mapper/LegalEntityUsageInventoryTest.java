@@ -38,7 +38,10 @@ class LegalEntityUsageInventoryTest {
             "t_legal_entity_backfill_audit", "V158 の番号の補完の記録。業務の照会は読まない（前後の番号の事実を残すだけ）",
             "t_nf09_scope_repair_queue", "V182 の修復の候補（candidate_*）。記録の番号ではない",
             "t_digital_invoice_event", "親の t_digital_invoice を数える（同じ番号を写した履歴）",
-            "t_api_read_snapshot", "外部 API の頁送りの短命な写し（期限で消える）。元の記録を数える");
+            "t_api_read_snapshot", "外部 API の頁送りの短命な写し（期限で消える）。元の記録を数える",
+            "t_bp_order_number_sequence", "BP注文書番号の発行法人×年連番の採番状態（tenant×法人×年）で業務記録ではない。"
+                    + "法人未設定は legal_entity_id=0 の sentinel のため数えると付け替えが永久に止まる。"
+                    + "元の注文書 t_bp_order を数え、付け替え後は ensureRow が既存番号の最大へ追随して衝突しない");
 
     private static final String COLUMN_NAME = "`?(\\w*legal_entity_id|owner_company_id)`?";
     private static final Pattern CREATE = Pattern.compile("(?i)CREATE TABLE\\s+(?:IF NOT EXISTS\\s+)?`?(\\w+)`?\\s*\\(");

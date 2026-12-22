@@ -224,10 +224,8 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
                 }
                 // 直接指定値はそのまま保存する（見積・契約・請求で単価を一致させる）。
             } else {
-                if ((line.getOverUnitPrice() != null && line.getOverUnitPrice().signum() <= 0)
-                        || (line.getUnderUnitPrice() != null && line.getUnderUnitPrice().signum() <= 0)) {
-                    throw BusinessException.of("error.quotation.directUnitPriceInvalid");
-                }
+                // 直接指定以外は送られた超過・控除単価を検証せず無視し、方式で算出し直す。
+                // 単価0円明細は算出結果0を保存するため、再保存で保存値0が送られても拒否しない。
                 line.setOverUnitPrice(com.ses.service.billing.SettlementCalculator.overUnitPriceYen(
                         line.getUnitPrice(), line.getSettlementMin(), line.getSettlementMax(),
                         method, null));

@@ -854,10 +854,9 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
                             .isValidDirectUnitPrice(line.getUnderUnitPrice())) {
                     throw BusinessException.of("error.order.directUnitPriceRequired");
                 }
-            } else if ((line.getOverUnitPrice() != null && line.getOverUnitPrice().signum() <= 0)
-                    || (line.getUnderUnitPrice() != null && line.getUnderUnitPrice().signum() <= 0)) {
-                throw BusinessException.of("error.order.directUnitPriceInvalid");
             }
+            // 直接指定以外は送られた超過・控除単価を検証せず無視する（insertLines が方式で算出し直す。
+            // 単価0円明細の算出結果0を再保存で送り返しても拒否しない）。
         }
     }
 
@@ -1016,7 +1015,7 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             return new java.io.ByteArrayInputStream(com.ses.common.form.FormLayout.stampReissue(
                     pdf, state.reissueDate(),
                     locale == null ? java.util.Locale.JAPANESE : locale,
-                    pdfFontUtils.resolveCjkFont()));
+                    pdfFontUtils.resolveCjkFont(locale)));
         } catch (Exception e) {
             history.compensate(order.getTenantId(), FormIssueHistoryService.SALES_ORDER, orderId);
             throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");

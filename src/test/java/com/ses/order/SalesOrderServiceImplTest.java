@@ -613,6 +613,30 @@ class SalesOrderServiceImplTest {
                 .hasMessageContaining("error.order.directUnitPriceRequired");
     }
 
+    @Test
+    @DisplayName("#858 単価0円明細は算出単価0を送り返しても再保存できる")
+    void zeroUnitPriceLineResavesWithCalculatedZeroOverUnder() {
+        SalesOrder order = draft(72L, StatusConstants.ORDER_DRAFT);
+        order.setLegalEntityId(500L);
+        when(salesOrderMapper.updateById(any(SalesOrder.class))).thenReturn(1);
+
+        com.ses.dto.order.SalesOrderSaveRequest request = validRequest();
+        request.setSettlementMethod("上下割");
+        request.getLines().get(0).setUnitPrice(BigDecimal.ZERO);
+        request.getLines().get(0).setSettlementMin(new BigDecimal("140"));
+        request.getLines().get(0).setSettlementMax(new BigDecimal("180"));
+        request.getLines().get(0).setOverUnitPrice(BigDecimal.ZERO);
+        request.getLines().get(0).setUnderUnitPrice(BigDecimal.ZERO);
+
+        service.updateFromRequest(72L, request);
+
+        org.mockito.ArgumentCaptor<SalesOrderLine> cap =
+                org.mockito.ArgumentCaptor.forClass(SalesOrderLine.class);
+        org.mockito.Mockito.verify(lineMapper).insert(cap.capture());
+        assertThat(cap.getValue().getOverUnitPrice()).isEqualByComparingTo("0");
+        assertThat(cap.getValue().getUnderUnitPrice()).isEqualByComparingTo("0");
+    }
+
     private com.ses.dto.order.SalesOrderSaveRequest validRequest() {
         com.ses.dto.order.SalesOrderSaveRequest request = new com.ses.dto.order.SalesOrderSaveRequest();
         request.setCustomerId(10L);

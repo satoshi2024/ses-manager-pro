@@ -1434,6 +1434,76 @@ public class InvoiceServiceImplTest {
         verify(invoiceMapper, never()).insert(any(Invoice.class));
     }
 
+    /** 基本行500,000円・控除行-50,000円（税込合計495,000円）の送付済み原請求書を仕込む。 */
+    private void stubOriginalWithDeduction() {
+        Invoice original = editableInvoice();
+        original.setInvoiceNo("INV-202607-0001");
+        original.setStatus("送付済");
+        original.setInvoiceType("NORMAL");
+        original.setTotal(new BigDecimal("495000"));
+        when(invoiceMapper.selectOne(any())).thenReturn(original);
+        InvoiceItem base = taxItem("500000", "10");
+        base.setId(11L);
+        base.setLineType("BASE");
+        base.setLineNo(1);
+        base.setUnitPrice(new BigDecimal("500000"));
+        InvoiceItem deduction = taxItem("-50000", "10");
+        deduction.setId(12L);
+        deduction.setLineType("UNDER");
+        deduction.setLineNo(2);
+        deduction.setUnitPrice(new BigDecimal("-5000"));
+        when(invoiceItemMapper.selectList(any())).thenReturn(List.of(base, deduction));
+        when(legalEntityContextService.requireCurrentDate()).thenReturn(LocalDate.of(2026, 8, 5));
+    }
+
+    private com.ses.dto.invoice.InvoiceReturnRequest returnLines(
+            long originalItemId, String amount) {
+        com.ses.dto.invoice.InvoiceReturnRequest.Line line =
+                new com.ses.dto.invoice.InvoiceReturnRequest.Line();
+        line.setOriginalItemId(originalItemId);
+        line.setAmount(new BigDecimal(amount));
+        com.ses.dto.invoice.InvoiceReturnRequest request =
+                new com.ses.dto.invoice.InvoiceReturnRequest();
+        request.setLines(List.of(line));
+        return request;
+    }
+
+    /** PR #961 review 中2: 控除行だけの返還は返還合計が正額になるため拒否する。 */
+    @Test
+    void createReturnInvoice_控除行のみの部分返還は拒否する() {
+        stubOriginalWithDeduction();
+
+        assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(1L, returnLines(12L, "-50000")));
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    /** PR #961 review 中2: 基本行だけの返還は実効請求額が負になるため拒否する。 */
+    @Test
+    void createReturnInvoice_基本行のみで実効請求額が負になる部分返還は拒否する() {
+        stubOriginalWithDeduction();
+
+        assertThrows(BusinessException.class,
+                () -> invoiceService.createReturnInvoice(1L, returnLines(11L, "500000")));
+        verify(invoiceMapper, never()).insert(any(Invoice.class));
+    }
+
+    /** PR #961 review 中2: 正常な部分返還（返還合計が負・実効請求額が0以上）は通る。 */
+    @Test
+    void createReturnInvoice_正常な部分返還は発行できる() {
+        stubOriginalWithDeduction();
+        when(invoiceMapper.selectMaxInvoiceNoIncludingDeleted(anyString()))
+                .thenReturn("INV-202608-0001");
+        when(invoiceMapper.insert(any(Invoice.class))).thenReturn(1);
+        when(invoiceItemMapper.insert(any(InvoiceItem.class))).thenReturn(1);
+
+        Invoice returned = invoiceService.createReturnInvoice(1L, returnLines(11L, "100000"));
+
+        assertEquals("RETURN", returned.getInvoiceType());
+        assertEquals(0, new BigDecimal("-100000").compareTo(returned.getSubtotal()));
+        assertEquals(0, new BigDecimal("-110000").compareTo(returned.getTotal()));
+    }
+
     @Test
     void voidInvoice_送付済は取消できない() {
         Invoice invoice = editableInvoice();
