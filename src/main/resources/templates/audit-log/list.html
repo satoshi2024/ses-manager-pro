@@ -11,7 +11,7 @@
         <div class="d-flex align-items-center gap-3">
             <h2 class="h3 mb-0 text-light"><i class="bi bi-shield-check me-2 text-info"></i><th:block th:text="#{auditLog.title}">監査ログ</th:block></h2>
             <a class="btn btn-outline-light btn-sm" id="auditLogExportLink" href="/api/audit-logs/export.csv">
-                <i class="bi bi-filetype-csv me-1"></i>CSV出力
+                <i class="bi bi-filetype-csv me-1"></i><th:block th:text="#{common.export.csv}">CSV出力</th:block>
             </a>
         </div>
     </div>
@@ -57,8 +57,8 @@
                             <th th:text="#{auditLog.table.method}">メソッド</th>
                             <th th:text="#{auditLog.table.uri}">URI</th>
                             <th th:text="#{auditLog.table.status}">ステータス</th>
-                            <th>主体</th>
-                            <th>確認チャネル</th>
+                            <th th:text="#{auditLog.table.actorType}">主体</th>
+                            <th th:text="#{auditLog.table.confirmationSource}">確認チャネル</th>
                         </tr>
                     </thead>
                     <tbody id="audit-log-table-body">

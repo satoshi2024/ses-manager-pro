@@ -17,11 +17,12 @@ function loadCampaigns() {
 function renderCampaigns(list) {
     const el = document.getElementById('campaign-list');
     if (!list.length) { el.innerHTML = '<div class="text-muted small">' + SES.escapeHtml(SES.i18n.t('my.survey.noCampaign', '回答対象のサーベイはありません')) + '</div>'; return; }
-    el.innerHTML = list.map(c => `<button class="list-group-item list-group-item-action bg-dark text-light border-secondary" data-id="${c.id}">
-        <div class="fw-bold">${SES.escapeHtml(c.title)}
-            <span class="badge ${c.answered ? 'bg-success' : 'bg-warning text-dark'} ms-2">${SES.escapeHtml(SES.i18n.t(c.answered ? 'my.survey.answered' : 'my.survey.unanswered', c.answered ? '回答済' : '未回答'))}</span>
-        </div>
-        <div class="small text-muted">${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</div>
+    // #934: 一覧の1件はタイトル・状態・期間を行に分ける（横並びの折り返しで
+    // 3行に崩れて読みにくくならないようにする）。
+    el.innerHTML = list.map(c => `<button class="list-group-item list-group-item-action bg-dark text-light border-secondary text-start survey-campaign-item" data-id="${c.id}">
+        <div class="fw-bold survey-campaign-title">${SES.escapeHtml(c.title)}</div>
+        <div class="mt-1 survey-campaign-status"><span class="badge ${c.answered ? 'bg-success' : 'bg-warning text-dark'}">${SES.escapeHtml(SES.i18n.t(c.answered ? 'my.survey.answered' : 'my.survey.unanswered', c.answered ? '回答済' : '未回答'))}</span></div>
+        <div class="small text-muted mt-1 survey-campaign-period">${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</div>
     </button>`).join('');
     el.querySelectorAll('button[data-id]').forEach(btn => btn.addEventListener('click', () => openCampaign(Number(btn.dataset.id))));
 }
@@ -40,10 +41,12 @@ function renderDetail(detail) {
     document.getElementById('answer-title').textContent = detail.title;
     document.getElementById('answer-card').style.display = '';
     const body = document.getElementById('answer-body');
-    body.innerHTML = `<div class="form-check mb-3">
+    // #934: 同意チェックはラベル全体（高さ44px以上）を押せる範囲にする。
+    // id は従来どおり survey-consent で、送信時の取得方法は変えない。
+    body.innerHTML = `<label class="survey-consent mb-3" for="survey-consent">
         <input class="form-check-input" type="checkbox" id="survey-consent">
-        <label class="form-check-label" for="survey-consent">${SES.escapeHtml(SES.i18n.t('my.survey.consent', '回答を送信することに同意します'))}</label>
-    </div>`;
+        <span>${SES.escapeHtml(SES.i18n.t('my.survey.consent', '回答を送信することに同意します'))}</span>
+    </label>`;
     (detail.questions || []).forEach((q, i) => {
         const scale = q.type === 'SCALE1_5' || q.type === 'SCALE1_5_COMMENT';
         const comment = q.type === 'COMMENT' || q.type === 'SCALE1_5_COMMENT';
@@ -54,9 +57,12 @@ function renderDetail(detail) {
             html += `<div class="small text-warning"><i class="bi bi-lock me-1"></i>${SES.escapeHtml(SES.i18n.t('my.survey.hrOnly', 'HR限定（機密）: この設問の回答はHR・管理者のみが閲覧できます'))}</div>`;
         }
         if (scale) {
+            // #934: 1〜5 は横に広い5つのボタン状ラベルにし、ラベル全体
+            // （44px以上・間隔8px）を押せる範囲にする。name・value・checked の
+            // 付け方は従来どおりで、送信値は変わらない。
             const opts = [1, 2, 3, 4, 5].map(v =>
-                `<label class="me-2"><input type="radio" name="q-${SES.escapeHtml(q.key)}" value="${v}" ${String(current) === String(v) ? 'checked' : ''}> ${v}</label>`).join('');
-            html += `<div class="mt-1">${opts}</div>`;
+                `<label class="survey-scale-option"><input class="form-check-input" type="radio" name="q-${SES.escapeHtml(q.key)}" value="${v}" ${String(current) === String(v) ? 'checked' : ''}><span>${v}</span></label>`).join('');
+            html += `<div class="survey-scale-options mt-2">${opts}</div>`;
         }
         if (comment) {
             html += `<textarea class="form-control form-control-sm bg-dark border-secondary text-light mt-1" rows="2" placeholder="${SES.escapeHtml(SES.i18n.t('my.survey.comment','コメント（任意）'))}"></textarea>`;
@@ -69,9 +75,22 @@ function renderDetail(detail) {
             textarea.value = detail.comments[q.key];
         }
     });
+    // #934追記: 未入力の赤枠は、入力された項目から外す。
+    body.onchange = event => {
+        const row = event.target.closest('[data-qkey]');
+        if (row && row.querySelector('input[type="radio"]:checked')) {
+            row.classList.remove('survey-question-missing');
+            row.querySelectorAll('input[type="radio"]').forEach(r => r.removeAttribute('aria-invalid'));
+        }
+        if (event.target.id === 'survey-consent' && event.target.checked) {
+            const consentLabel = event.target.closest('.survey-consent');
+            if (consentLabel) consentLabel.classList.remove('survey-consent-missing');
+            event.target.removeAttribute('aria-invalid');
+        }
+    };
     const submit = document.createElement('button');
     submit.type = 'button';
-    submit.className = 'btn btn-primary mt-3';
+    submit.className = 'btn btn-primary mt-3 survey-submit-btn';
     submit.textContent = SES.i18n.t('my.survey.submit', '回答を送信');
     submit.addEventListener('click', submitAnswers);
     body.appendChild(submit);
@@ -79,18 +98,34 @@ function renderDetail(detail) {
 }
 
 async function submitAnswers() {
-    const consent = document.getElementById('survey-consent').checked;
-    // #498: 未選択の必須設問を送信前に特定して知らせる。
-    let missingRow = null;
-    document.querySelectorAll('#answer-body [data-qkey]').forEach(row => {
-        if (!missingRow && row.dataset.scale === '1' && !row.querySelector('input[type="radio"]:checked')) {
-            missingRow = row;
+    const consentEl = document.getElementById('survey-consent');
+    const consent = consentEl.checked;
+    // #498/#934追記: 未入力の必須項目（必須設問の全件と同意チェック）を
+    // 送信前に特定し、通知に全件列挙して設問側にも赤枠で示す。
+    // 最初の1件だけ知らせると、残りの未入力に気づけない。
+    document.querySelectorAll('#answer-body .survey-question-missing, #answer-body .survey-consent-missing')
+        .forEach(el => el.classList.remove('survey-question-missing', 'survey-consent-missing'));
+    const missingRows = [];
+    const missingItems = [];
+    document.querySelectorAll('#answer-body [data-qkey]').forEach((row, i) => {
+        if (row.dataset.scale === '1' && !row.querySelector('input[type="radio"]:checked')) {
+            missingRows.push(row);
+            missingItems.push((i + 1) + '. ' + (row.dataset.qtext || ''));
+            row.classList.add('survey-question-missing');
+            row.querySelectorAll('input[type="radio"]').forEach(r => r.setAttribute('aria-invalid', 'true'));
         }
     });
-    if (missingRow) {
-        SES.toast.error(SES.i18n.t('my.survey.answerRequired', missingRow.dataset.qtext || ''));
-        missingRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        const first = missingRow.querySelector('input[type="radio"]');
+    if (!consent) {
+        missingItems.push(SES.i18n.t('my.survey.consentRequiredItem', '同意チェック'));
+        const consentLabel = consentEl.closest('.survey-consent');
+        if (consentLabel) consentLabel.classList.add('survey-consent-missing');
+        consentEl.setAttribute('aria-invalid', 'true');
+    }
+    if (missingItems.length) {
+        SES.toast.error(SES.i18n.t('my.survey.missingRequiredItems', missingItems.join(' / ')));
+        const target = missingRows[0] || consentEl.closest('.survey-consent');
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const first = missingRows[0] ? missingRows[0].querySelector('input[type="radio"]') : consentEl;
         if (first) first.focus();
         return;
     }

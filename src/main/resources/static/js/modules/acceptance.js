@@ -148,7 +148,7 @@ async function uploadAcceptanceDocument(acceptanceId, file) {
     });
     const result = await response.json();
     if (!response.ok || result.code !== 200) {
-        throw new Error(result.message || '処理に失敗しました。');
+        throw new Error(result.message || SES.i18n.t('error.processFailed'));
     }
 }
 
@@ -178,7 +178,7 @@ document.addEventListener('click', async (e) => {
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            SES.toast.error(error.message || '提出に失敗しました');
+            SES.toast.error(error.message || SES.i18n.t('acceptance.msg.submitFailed'));
         });
     } else if (e.target.closest('.btn-accept')) {
         const btn = e.target.closest('.btn-accept');
@@ -188,7 +188,7 @@ document.addEventListener('click', async (e) => {
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            SES.toast.error(error.message || '検収に失敗しました');
+            SES.toast.error(error.message || SES.i18n.t('acceptance.msg.acceptFailed'));
         });
     } else if (e.target.closest('.btn-reject')) {
         const btn = e.target.closest('.btn-reject');
@@ -216,7 +216,7 @@ document.addEventListener('click', async (e) => {
                 loadAcceptances(1);
             }).catch(error => {
                 console.error(error);
-                SES.toast.error(error.message || '差戻しに失敗しました');
+                SES.toast.error(error.message || SES.i18n.t('acceptance.msg.returnFailed'));
             });
         });
     } else if (e.target.closest('.btn-resubmit')) {
@@ -227,7 +227,7 @@ document.addEventListener('click', async (e) => {
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            SES.toast.error(error.message || '再提出に失敗しました');
+            SES.toast.error(error.message || SES.i18n.t('acceptance.msg.resubmitFailed'));
         });
     } else if (e.target.closest('.btn-cancel-approval')) {
         const btn = e.target.closest('.btn-cancel-approval');
@@ -256,7 +256,7 @@ document.addEventListener('click', async (e) => {
             loadAcceptances(1);
         }).catch(error => {
             console.error(error);
-            SES.toast.error(error.message || '承認申請に失敗しました');
+            SES.toast.error(error.message || SES.i18n.t('acceptance.msg.approvalRequestFailed'));
         });
     } else if (e.target.closest('.btn-doc-upload')) {
         const btn = e.target.closest('.btn-doc-upload');

@@ -33,15 +33,15 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     startModal.hide();
-                    SES.toast.success('棚卸し計画を開始しました。');
+                    SES.toast.success(SES.i18n.t('asset.inventory.msg.started'));
                     loadRuns();
                     openRunDetail(res.data.id, res.data.title, res.data.status);
                 } else {
-                    SES.toast.error(res.message || '開始に失敗しました。');
+                    SES.toast.error(res.message || SES.i18n.t('asset.inventory.msg.startFailed'));
                 }
             },
             error: function (xhr) {
-                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : 'エラーが発生しました。');
+                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error'));
             }
         });
     });
@@ -66,14 +66,14 @@ $(function () {
             success: function (res) {
                 if (res.code === 200) {
                     checkModal.hide();
-                    SES.toast.success('照合結果を保存しました。');
+                    SES.toast.success(SES.i18n.t('asset.inventory.msg.checkSaved'));
                     loadRunItems(currentRunId);
                 } else {
-                    SES.toast.error(res.message || '保存に失敗しました。');
+                    SES.toast.error(res.message || SES.i18n.t('error.saveFailed'));
                 }
             },
             error: function (xhr) {
-                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : 'エラーが発生しました。');
+                SES.toast.error(xhr.responseJSON ? xhr.responseJSON.message : SES.i18n.t('asset.msg.error'));
             }
         });
     });
@@ -82,12 +82,12 @@ $(function () {
         if (!currentRunId) return;
 
         Swal.fire({
-            title: '棚卸しを完了・確定しますか？',
-            text: '差異件数を集計し、スナップショットを確定します。',
+            title: SES.i18n.t('asset.inventory.confirm.completeTitle'),
+            text: SES.i18n.t('asset.inventory.confirm.completeText'),
             icon: 'question',
             showCancelButton: true,
-            confirmButtonText: '完了確定',
-            cancelButtonText: 'キャンセル'
+            confirmButtonText: SES.i18n.t('asset.inventory.confirm.completeButton'),
+            cancelButtonText: SES.i18n.t('common.cancel')
         }).then((result) => {
             if (result.isConfirmed) {
                 $.ajax({
@@ -96,11 +96,11 @@ $(function () {
                     headers: SES.csrf.header(),
                     success: function (res) {
                         if (res.code === 200) {
-                            SES.toast.success('棚卸しが完了・確定されました。');
+                            SES.toast.success(SES.i18n.t('asset.inventory.msg.completed'));
                             loadRuns();
                             openRunDetail(currentRunId, res.data.title, res.data.status);
                         } else {
-                            SES.toast.error(res.message || '完了確定に失敗しました。');
+                            SES.toast.error(res.message || SES.i18n.t('asset.inventory.msg.completeFailed'));
                         }
                     }
                 });
@@ -130,14 +130,14 @@ $(function () {
         tbody.empty();
 
         if (!records || records.length === 0) {
-            tbody.append('<tr><td colspan="10" class="text-center py-4 text-muted">棚卸し実施履歴がありません</td></tr>');
+            tbody.append('<tr><td colspan="10" class="text-center py-4 text-muted">' + escapeHtml(SES.i18n.t('asset.inventory.emptyHistory')) + '</td></tr>');
             return;
         }
 
         records.forEach(function (r) {
             const statusBadge = r.status === 'COMPLETED'
-                ? '<span class="status-badge status-success">完了</span>'
-                : '<span class="status-badge status-primary">実施中</span>';
+                ? '<span class="status-badge status-success">' + escapeHtml(SES.i18n.t('asset.inventory.runStatus.COMPLETED')) + '</span>'
+                : '<span class="status-badge status-primary">' + escapeHtml(SES.i18n.t('asset.inventory.runStatus.IN_PROGRESS')) + '</span>';
             const tr = $(`
                 <tr>
                     <td><strong class="text-info">${escapeHtml(r.inventoryCode)}</strong></td>
@@ -151,7 +151,7 @@ $(function () {
                     <td><small class="text-muted">${r.completedAt ? r.completedAt.replace('T', ' ').substring(0, 16) : '-'}</small></td>
                     <td class="text-end">
                         <button class="btn btn-outline-primary btn-sm btn-open-detail" data-id="${r.id}" data-title="${escapeHtml(r.title)}" data-status="${r.status}">
-                            <i class="bi bi-eye me-1"></i>照合ワークスペース
+                            <i class="bi bi-eye me-1"></i>${escapeHtml(SES.i18n.t('asset.inventory.openWorkspace'))}
                         </button>
                     </td>
                 </tr>
@@ -169,7 +169,7 @@ $(function () {
 
     function openRunDetail(id, title, status) {
         currentRunId = id;
-        $('#detailTitle').text(`棚卸し実地照合 [${title}]`);
+        $('#detailTitle').text(SES.i18n.t('asset.inventory.detailTitleWithName', [title]));
         $('#detailStatus').text(runStatusLabel(status)).removeClass('bg-primary bg-success').addClass(status === 'COMPLETED' ? 'bg-success' : 'bg-primary');
         $('#btnCompleteRun').prop('disabled', status === 'COMPLETED');
         $('#detailCard').removeClass('d-none');
@@ -193,7 +193,7 @@ $(function () {
         tbody.empty();
 
         if (!items || items.length === 0) {
-            tbody.append('<tr><td colspan="9" class="text-center py-4 text-muted">棚卸し明細がありません</td></tr>');
+            tbody.append('<tr><td colspan="9" class="text-center py-4 text-muted">' + escapeHtml(SES.i18n.t('asset.inventory.emptyItems')) + '</td></tr>');
             return;
         }
 
@@ -201,7 +201,7 @@ $(function () {
             const discBadge = getDiscrepancyBadge(it.discrepancyType);
             const tr = $(`
                 <tr>
-                    <td><strong>${escapeHtml(it.assetTag || '資産タグ不明')}</strong><div><small class="text-muted">${escapeHtml(it.assetName || '')}</small></div></td>
+                    <td><strong>${escapeHtml(it.assetTag || SES.i18n.t('asset.inventory.tagUnknown'))}</strong><div><small class="text-muted">${escapeHtml(it.assetName || '')}</small></div></td>
                     <td>${escapeHtml(assetStatusLabel(it.expectedStatus))}</td>
                     <td>${escapeHtml(it.expectedLocation || '-')}</td>
                     <td>${escapeHtml(assetStatusLabel(it.observedStatus))}</td>
@@ -209,14 +209,14 @@ $(function () {
                     <td>${discBadge}</td>
                     <td>
                         <small>
-                            ${it.discrepancyReason ? `<div><span class="text-warning">理由:</span> ${escapeHtml(it.discrepancyReason)}</div>` : ''}
-                            ${it.resolutionAction ? `<div><span class="text-info">措置:</span> ${escapeHtml(it.resolutionAction)}</div>` : ''}
+                            ${it.discrepancyReason ? `<div><span class="text-warning">${escapeHtml(SES.i18n.t('asset.inventory.reasonLabel'))}</span> ${escapeHtml(it.discrepancyReason)}</div>` : ''}
+                            ${it.resolutionAction ? `<div><span class="text-info">${escapeHtml(SES.i18n.t('asset.inventory.actionLabel'))}</span> ${escapeHtml(it.resolutionAction)}</div>` : ''}
                         </small>
                     </td>
-                    <td><small class="text-muted">${it.checkedAt ? it.checkedAt.replace('T', ' ').substring(0, 16) : '未確認'}</small></td>
+                    <td><small class="text-muted">${it.checkedAt ? it.checkedAt.replace('T', ' ').substring(0, 16) : escapeHtml(SES.i18n.t('asset.inventory.notChecked'))}</small></td>
                     <td class="text-end">
                         <button class="btn btn-outline-info btn-sm btn-item-check" data-id="${it.id}" data-type="${it.discrepancyType}" data-obs-status="${it.observedStatus || ''}" data-obs-loc="${it.observedLocation || ''}" data-reason="${escapeHtml(it.discrepancyReason || '')}" data-action="${escapeHtml(it.resolutionAction || '')}">
-                            確認入力
+                            ${escapeHtml(SES.i18n.t('asset.inventory.checkInput'))}
                         </button>
                     </td>
                 </tr>
@@ -236,35 +236,34 @@ $(function () {
     }
 
     function runStatusLabel(status) {
-        if (status === 'COMPLETED') return '完了';
-        if (status === 'IN_PROGRESS') return '実施中';
-        return status || '-';
+        const keys = { COMPLETED: 'asset.inventory.runStatus.COMPLETED', IN_PROGRESS: 'asset.inventory.runStatus.IN_PROGRESS' };
+        return keys[status] ? SES.i18n.t(keys[status]) : (status || '-');
     }
 
     function assetStatusLabel(status) {
-        const map = {
-            IN_STOCK: '保管中',
-            ASSIGNED: '貸与中',
-            UNDER_MAINTENANCE: '修理中',
-            LOST: '所在不明・紛失',
-            DISPOSED: '廃棄済',
-            RESERVED: '予約済'
+        const keys = {
+            IN_STOCK: 'asset.inventory.observedStatus.IN_STOCK',
+            ASSIGNED: 'asset.inventory.observedStatus.ASSIGNED',
+            UNDER_MAINTENANCE: 'asset.inventory.observedStatus.UNDER_MAINTENANCE',
+            LOST: 'asset.inventory.observedStatus.LOST',
+            DISPOSED: 'asset.inventory.observedStatus.DISPOSED',
+            RESERVED: 'asset.inventory.observedStatus.RESERVED'
         };
-        return map[status] || status || '-';
+        return keys[status] ? SES.i18n.t(keys[status]) : (status || '-');
     }
 
     function getDiscrepancyBadge(type) {
         switch (type) {
             case 'MATCH':
-                return '<span class="status-badge status-success">一致</span>';
+                return '<span class="status-badge status-success">' + escapeHtml(SES.i18n.t('asset.inventory.discrepancyBadge.MATCH')) + '</span>';
             case 'DISCREPANCY':
-                return '<span class="status-badge status-warning">差異あり</span>';
+                return '<span class="status-badge status-warning">' + escapeHtml(SES.i18n.t('asset.inventory.discrepancyBadge.DISCREPANCY')) + '</span>';
             case 'MISSING':
-                return '<span class="status-badge status-danger">所在不明</span>';
+                return '<span class="status-badge status-danger">' + escapeHtml(SES.i18n.t('asset.inventory.discrepancyBadge.MISSING')) + '</span>';
             case 'UNREGISTERED':
-                return '<span class="status-badge status-info">未登録</span>';
+                return '<span class="status-badge status-info">' + escapeHtml(SES.i18n.t('asset.inventory.discrepancyBadge.UNREGISTERED')) + '</span>';
             default:
-                return '<span class="status-badge status-secondary">未確認</span>';
+                return '<span class="status-badge status-secondary">' + escapeHtml(SES.i18n.t('asset.inventory.discrepancyBadge.UNCHECKED')) + '</span>';
         }
     }
 

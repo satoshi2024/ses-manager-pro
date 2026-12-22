@@ -62,23 +62,23 @@ function formatAuditDateTime(value) {
 }
 
 function actorTypeLabel(value) {
-    const map = {
-        HUMAN: 'ユーザー',
-        SYSTEM: 'システム',
-        SCHEDULER: '定期処理',
-        LEGACY_UNRESOLVED: '未記録'
+    const keys = {
+        HUMAN: 'auditLog.actorType.HUMAN',
+        SYSTEM: 'auditLog.actorType.SYSTEM',
+        SCHEDULER: 'auditLog.actorType.SCHEDULER',
+        LEGACY_UNRESOLVED: 'auditLog.actorType.LEGACY_UNRESOLVED'
     };
-    return map[value] || value || '未記録';
+    return keys[value] ? SES.i18n.t(keys[value]) : (value || SES.i18n.t('auditLog.actorType.LEGACY_UNRESOLVED'));
 }
 
 function confirmationSourceLabel(value) {
-    const map = {
-        MANUAL_API: '画面・API',
-        BATCH: 'バッチ',
-        WEBHOOK: '外部連携',
-        LEGACY_UNRESOLVED: '未記録'
+    const keys = {
+        MANUAL_API: 'auditLog.confirmationSource.MANUAL_API',
+        BATCH: 'auditLog.confirmationSource.BATCH',
+        WEBHOOK: 'auditLog.confirmationSource.WEBHOOK',
+        LEGACY_UNRESOLVED: 'auditLog.confirmationSource.LEGACY_UNRESOLVED'
     };
-    return map[value] || value || '未記録';
+    return keys[value] ? SES.i18n.t(keys[value]) : (value || SES.i18n.t('auditLog.confirmationSource.LEGACY_UNRESOLVED'));
 }
 
 function renderAuditLogs(records) {

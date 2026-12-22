@@ -45,7 +45,7 @@ $(document).ready(function() {
 
                 if (!isProposalStatusTransitionAllowed(oldStatus, newStatus)) {
                     moveProposalCardBack(itemEl, evt.from, evt.oldIndex);
-                    Toast.error(`ステータスは「${oldStatus}」から「${newStatus}」へ変更できません`);
+                    Toast.error(SES.i18n.t('proposal.msg.statusChangeNotAllowed', [oldStatus, newStatus]));
                     updateBadgeCounts();
                     renderKanbanLoadMore(oldStatus);
                     renderKanbanLoadMore(newStatus);
@@ -416,15 +416,15 @@ function exportSkillSheet() {
         }),
         success: function(res) {
             if (res.code === 200) {
-                Toast.success(SES.i18n.t('js.kanban.skillsheet.success') || 'スキルシートを出力しました');
+                Toast.success(SES.i18n.t('js.kanban.skillsheet.success'));
                 bootstrap.Modal.getInstance(document.getElementById('skillSheetModal')).hide();
                 window.location.href = `/api/files/${res.data}`;
             } else {
-                Toast.error(res.message || SES.i18n.t('js.kanban.skillsheet.error') || '出力に失敗しました');
+                Toast.error(res.message || SES.i18n.t('js.kanban.skillsheet.error'));
             }
         },
         error: function(xhr) {
-            const msg = (xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('js.kanban.skillsheet.error') || '通信エラー';
+            const msg = (xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('js.kanban.skillsheet.error');
             Toast.error(msg);
         }
     });
@@ -683,16 +683,16 @@ function generateAiDraft() {
                 const fullReason = (res.data.matchReason || '') + '\n' + (res.data.sellingPoints || '');
                 $('#prop-matchReason').val(fullReason.trim());
                 $('#prop-aiMatchScore').val(res.data.matchScore || '');
-                Toast.success(SES.i18n.t('js.kanban.ai.success') || 'AIによる生成が完了しました。内容を確認して編集してください。');
+                Toast.success(SES.i18n.t('js.kanban.ai.success'));
             } else {
-                Toast.error(res.message || '生成に失敗しました');
+                Toast.error(res.message || SES.i18n.t('proposal.msg.generateFailed'));
             }
         },
         error: function(err) {
             btn.prop('disabled', false);
             spinner.addClass('d-none');
             console.error(err);
-            Toast.error('AIとの通信に失敗しました。手動で入力してください。');
+            Toast.error(SES.i18n.t('proposal.msg.aiCommunicationFailed'));
         }
     });
 }

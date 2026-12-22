@@ -15,7 +15,7 @@
             th:text="#{portal.logout}">ログアウト</button>
 </header>
 <main class="portal-container" role="main">
-    <section class="portal-card" aria-label="ダッシュボード">
+    <section class="portal-card" th:aria-label="#{portal.dashboard.ariaLabel}" aria-label="ダッシュボード">
         <h2 th:text="#{portal.index.welcome}">ポータルへようこそ</h2>
         <p id="portalIndexOrg" class="portal-muted"></p>
         <div class="alert alert-warning d-none" id="termsPendingAlert" role="alert">

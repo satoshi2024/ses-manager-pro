@@ -149,12 +149,12 @@
             <!-- ライフサイクル Card（NF-01機能スイッチOFF時は出さない。engineer-detail.jsは要素が無ければ取得しない） -->
             <div th:unless="${disabledFeatures != null and disabledFeatures.contains('nf01')}" class="card bg-card border-dark shadow-sm mt-4">
                 <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
-                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-arrow-repeat me-2 text-primary"></i>ライフサイクル</h6>
-                    <a th:href="@{/lifecycle}" class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32" title="一覧へ"><i class="bi bi-box-arrow-up-right"></i></a>
+                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-arrow-repeat me-2 text-primary"></i><th:block th:text="#{engineer.lifecycle.title}">ライフサイクル</th:block></h6>
+                    <a th:href="@{/lifecycle}" class="btn btn-sm btn-outline-primary py-0 px-2 tap-target-32" th:title="#{engineer.lifecycle.toList}" th:aria-label="#{engineer.lifecycle.toList}" title="一覧へ"><i class="bi bi-box-arrow-up-right"></i></a>
                 </div>
                 <div class="card-body p-0 border-top border-dark">
                     <ul class="list-group list-group-flush" id="lifecycle-cases-list">
-                        <li class="list-group-item bg-transparent text-muted small py-3 text-center">読み込み中...</li>
+                        <li class="list-group-item bg-transparent text-muted small py-3 text-center" th:text="#{common.loading}">読み込み中...</li>
                     </ul>
                 </div>
             </div>
@@ -258,7 +258,7 @@
                             <div class="small text-muted" style="font-size: 0.75rem;"><span id="chat-eng-name"></span> <th:block th:text="#{ai.assistant.support}">さんのサポート</th:block></div>
                         </div>
                     </div>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 
                 <!-- Chat History Area -->
@@ -314,7 +314,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-tools me-2 text-info"></i><th:block th:text="#{engineer.skill.edit}">スキル編集</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <div class="table-responsive">
@@ -351,7 +351,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-building me-2 text-primary"></i><th:block th:text="#{engineer.career.info}">経歴情報</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="career-form">
@@ -432,7 +432,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-headset me-2 text-warning"></i><th:block th:text="#{engineerSales.modalTitle}">担当営業追加</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="sales-rep-form">
@@ -466,7 +466,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-clipboard2-heart me-2 text-accent-green"></i><th:block th:text="#{engineerFollowup.modalTitle}">フォロー記録</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="followup-form">
@@ -526,7 +526,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-calendar-range me-2 text-accent-green"></i><span th:text="#{staffing.timeline.title}">配置計画</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="staffing-allocation-form">
@@ -596,7 +596,7 @@
             <div class="modal-content bg-card border-dark">
                 <div class="modal-header border-dark">
                     <h5 class="modal-title text-light"><i class="bi bi-file-earmark-person me-2"></i><th:block th:text="#{kanban.proposal.skillsheet}">スキルシート出力</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">

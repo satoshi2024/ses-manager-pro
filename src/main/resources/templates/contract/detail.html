@@ -504,7 +504,7 @@
                         <div class="d-flex flex-wrap gap-2">
                             <button type="button" class="btn btn-sm btn-outline-warning py-1 px-2 text-nowrap" id="cd-doc-preview-btn"
                                     onclick="ContractCompliance.previewDocument()" disabled
-                                    title="透かし付きプレビュー（保管・交付記録は作成しません）">
+                                    th:title="#{cpp.document.previewTitle}" title="透かし付きプレビュー（保管・交付記録は作成しません）">
                                 <i class="bi bi-eye me-1"></i><th:block th:text="#{cpp.document.preview}">透かし付きプレビュー</th:block>
                             </button>
                             <button class="btn btn-sm btn-outline-primary py-1 px-2 text-nowrap" id="cd-doc-generate-btn" onclick="ContractCompliance.generateDocument()" disabled>
@@ -595,7 +595,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-file-earmark-text me-2 text-accent-blue"></i><span th:text="#{bpOrder.issue}">注文書を発行</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <div class="alert alert-danger d-none" id="bp-order-modal-error" role="alert" aria-live="polite"></div>

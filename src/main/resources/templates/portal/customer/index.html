@@ -17,7 +17,7 @@
             th:text="#{portal.logout}">ログアウト</button>
 </header>
 
-<nav class="portal-tabs" aria-label="メニュー">
+<nav class="portal-tabs" th:aria-label="#{portal.menu.ariaLabel}" aria-label="メニュー">
     <button type="button" class="portal-tab active" data-tab="acceptances"
             th:text="#{portal.customer.tab.acceptances}">検収</button>
     <button type="button" class="portal-tab" data-tab="contracts"
@@ -72,7 +72,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="acceptanceModalTitle"></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <dl class="portal-detail" id="acceptanceModalBody"></dl>
@@ -100,7 +100,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="invoiceModalTitle"></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <dl class="portal-detail" id="invoiceModalBody"></dl>

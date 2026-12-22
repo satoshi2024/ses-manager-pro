@@ -106,11 +106,11 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.contractType}">契約形態</label>
-                            <input type="text" class="form-control" name="contractType" maxlength="50" placeholder="準委任契約（SES）">
+                            <input type="text" class="form-control" name="contractType" maxlength="50" th:placeholder="#{quotation.modal.contractTypePlaceholder}" placeholder="準委任契約（SES）">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.paymentTerms}">支払条件</label>
-                            <input type="text" class="form-control" name="paymentTerms" maxlength="200" placeholder="月末締め 翌月末払い（銀行振込）">
+                            <input type="text" class="form-control" name="paymentTerms" maxlength="200" th:placeholder="#{quotation.modal.paymentTermsPlaceholder}" placeholder="月末締め 翌月末払い（銀行振込）">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{quotation.modal.workPeriodFrom}">作業期間（開始）</label>
@@ -122,7 +122,7 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.renewalNote}">更新条件</label>
-                            <input type="text" class="form-control" name="renewalNote" maxlength="200" placeholder="以降3か月ごと更新">
+                            <input type="text" class="form-control" name="renewalNote" maxlength="200" th:placeholder="#{quotation.modal.renewalNotePlaceholder}" placeholder="以降3か月ごと更新">
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.workLocation}">作業場所</label>
@@ -130,7 +130,7 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.remoteNote}">リモート条件</label>
-                            <input type="text" class="form-control" name="remoteNote" maxlength="200" placeholder="週2日リモート可">
+                            <input type="text" class="form-control" name="remoteNote" maxlength="200" th:placeholder="#{quotation.modal.remoteNotePlaceholder}" placeholder="週2日リモート可">
                         </div>
                         <div class="col-md-3">
                             <label class="form-label" th:text="#{quotation.modal.settlementUnitMinutes}">精算単位（分）</label>

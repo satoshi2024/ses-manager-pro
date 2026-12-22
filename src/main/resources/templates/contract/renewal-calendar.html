@@ -57,6 +57,24 @@
         </div>
     </div>
 
+    <!-- その日の全件モーダル（#932: 「+N件」から開く） -->
+    <div class="modal fade" id="renewalDayModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold">
+                        <i class="bi bi-calendar-check me-2 text-accent-green"></i><span id="renewalDayListTitle">-</span>
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}"></button>
+                </div>
+                <div class="modal-body p-3" id="renewalDayListBody"></div>
+                <div class="modal-footer border-dark bg-dark">
+                    <button type="button" class="btn btn-outline-secondary btn-sm text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.close}">閉じる</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- クリックスルー詳細モーダル -->
     <div class="modal fade" id="renewalDetailModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
@@ -65,12 +83,12 @@
                     <h5 class="modal-title text-white fw-bold">
                         <i class="bi bi-file-earmark-text me-2 text-accent-green"></i><span id="renewalDetailContractNo">-</span>
                     </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <div class="mb-2 small"><span class="text-muted" th:text="#{contract.engineer}">稼働要員</span>: <span id="renewalDetailEngineer" class="text-white fw-bold">-</span></div>
                     <div class="mb-2 small"><span class="text-muted" th:text="#{contract.customer}">顧客</span>: <span id="renewalDetailCustomer" class="text-white">-</span></div>
-                    <div class="mb-2 small"><span class="text-muted">顧客ヘルス</span>: <span id="renewalDetailHealth">-</span></div>
+                    <div class="mb-2 small"><span class="text-muted" th:text="#{contract.renewalCalendar.customerHealth}">顧客ヘルス</span>: <span id="renewalDetailHealth">-</span></div>
                     <div class="mb-2 small"><span class="text-muted" th:text="#{contract.salesUser}">担当営業</span>: <span id="renewalDetailSalesUser" class="text-white">-</span></div>
                     <div class="mb-2 small"><span class="text-muted" th:text="#{contract.endDate}">終了予定日</span>: <span id="renewalDetailEndDate" class="text-white">-</span></div>
                     <div class="mb-2 small"><span class="text-muted" th:text="#{contract.renewalCalendar.detail.dueDate}">更新期限</span>: <span id="renewalDetailDueDate" class="text-white">-</span></div>
@@ -125,10 +143,40 @@
         }
         .renewal-day-cell {
             background: var(--bg-card);
-            min-height: 110px;
-            max-height: 220px;
-            overflow-y: auto;
             padding: 4px 6px;
+            /* #932: 1日の帯は上限（月3件・週4件）＋「+N件」までしか出さないため、
+               マスの高さを固定して週の行ごとに高さが変わらないようにする。
+               月: 日付＋帯4段分、週: 日付＋帯5段分（上限+1件の全件表示を含む）。
+               M1 でも帯がマスからはみ出して切れることはない。 */
+            height: 172px;
+            overflow: hidden;
+        }
+        .renewal-calendar-grid.week-mode .renewal-day-cell {
+            height: 212px;
+        }
+        .renewal-more-btn {
+            display: block;
+            width: 100%;
+            /* #912 と同じく押せる高さ32px以上 */
+            min-height: 32px;
+            text-align: center;
+            font-size: .68rem;
+            line-height: 1.3;
+            padding: 7px 6px;
+            border-radius: 10px;
+            margin-bottom: 3px;
+            cursor: pointer;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            border: 1px dashed var(--border-color);
+            background: var(--bg-tertiary);
+            color: var(--text-secondary);
+        }
+        .renewal-more-btn:hover,
+        .renewal-more-btn:focus-visible {
+            color: var(--text-primary);
+            border-color: var(--text-secondary);
         }
         .renewal-day-cell.other-month {
             opacity: 0.4;
@@ -159,6 +207,12 @@
         }
         .renewal-day-empty {
             font-size: .65rem;
+        }
+        /* 全件モーダル内の帯は読みやすい大きさにする */
+        #renewalDayListBody .renewal-pill {
+            font-size: .8rem;
+            padding: 8px 10px;
+            margin-bottom: 6px;
         }
     </style>
 </th:block>

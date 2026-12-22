@@ -1204,6 +1204,45 @@ a:hover {
     align-items: center;
     padding-top: 0;
 }
+/* 横に長い表の先頭列固定（#931）。
+   対象表に .table-sticky-first-col を付けるだけ。先頭列（要員名・名称など
+   行の見出し）を position: sticky で左端に残し、右の列を見ても行が分かる。
+   背景はテーマ変数（--bg-card / --bg-tertiary）で両テーマとも不透明にし、
+   下を流れるセルが透けない。縞・ホバー行は先頭列だけ色がずれないよう追随。
+   z-index は横スクロールの手掛かり（#922、z-index: 3）と表内ドロップダウン
+   （z-index: 1000）より下に置き、どちらも覆わない。見出しの左上角は
+   本文セル（1）より上（2）。右側の影で固定列の境目を示す。
+   空状態などの colspan セルは固定しない（中央寄せの文言が左に張り付くため）。
+   見出しの nowrap（#909）とは競合しない（位置指定のみ追加）。 */
+.table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: var(--bg-card);
+    box-shadow: 6px 0 6px -4px rgba(0, 0, 0, 0.35);
+    box-shadow: 6px 0 6px -4px color-mix(in srgb, var(--text-primary) 35%, transparent);
+}
+.table-sticky-first-col > thead > tr > :first-child:not([colspan]) {
+    z-index: 2;
+    background-color: var(--bg-tertiary);
+}
+.table-sticky-first-col.table-striped > tbody > tr:nth-of-type(odd) > :first-child:not([colspan]),
+.table-sticky-first-col.table-hover > tbody > tr:hover > :first-child:not([colspan]) {
+    background-color: var(--bg-tertiary);
+}
+/* AI評価（#937）: 数値列がスマホ幅で潰れて隠れないよう表に最小幅を持たせ、
+   横スクロールは #922 の手掛かり（影と矢印）で示す。カードは高さをそろえず、
+   サンプル等の長い一覧はカード内だけを縦スクロールさせる（大きな空白を作らない）。 */
+.ai-eval-table {
+    min-width: 44rem;
+}
+.ai-eval-table th {
+    white-space: nowrap;
+}
+.ai-eval-card-body {
+    max-height: 32rem;
+    overflow-y: auto;
+}
 .table-theme {
     --bs-table-bg: var(--bg-card);
     --bs-table-color: var(--text-primary);
@@ -1748,6 +1787,64 @@ input[type="datetime-local"] {
 .dropdown-menu-dark .dropdown-item:hover {
     background-color: var(--bg-tertiary);
     color: var(--heading-color);
+}
+/* サーベイテンプレート作成の質問行（#938）: 横並びのまま潰れず折り返す。
+   スマホ幅ではキー・質問文が1行ずつになり、種類・HR限定・削除は次の行へ回る。
+   HR限定はラベルごと、削除ボタンは44pxの押せる範囲にする。 */
+.survey-question-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+.survey-question-fields .q-key {
+    flex: 1 1 12rem;
+    min-width: 0;
+    min-height: 2.75rem;
+}
+.survey-question-fields .q-text {
+    flex: 2 1 16rem;
+    min-width: 0;
+    min-height: 2.75rem;
+}
+.survey-question-fields .q-type {
+    flex: 0 1 11.25rem;
+    width: auto;
+    min-width: 9rem;
+    min-height: 2.75rem;
+}
+.survey-question-fields .q-conf-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.25rem;
+    margin: 0;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.survey-question-fields .q-conf {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+    margin: 0;
+}
+.survey-question-fields .q-remove {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+}
+.survey-question-add {
+    min-height: 2.75rem;
+}
+/* キャンペーン作成の期間（開始・終了）も同じく潰れず折り返す（#938 同型の横展開） */
+.survey-campaign-period {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+.survey-campaign-period > input {
+    flex: 1 1 10rem;
+    min-width: 0;
 }
 .survey-state-btn {
     min-width: 5.75rem;
@@ -2631,6 +2728,114 @@ input[type="datetime-local"] {
     }
 }
 
+/* 承認申請詳細の操作ボタン（#933）。コメント欄の下に置き（テンプレート側）、
+   PC幅は並び規約 O1 どおり補助（却下・差戻し・取下げ）が左、主操作の承認が
+   margin-left:auto で一番右に離れる。スマホ幅は1つずつ縦に並べ、高さ44px以上・
+   全幅にし、承認を先頭、却下を末尾＋上余白で承認から離す（誤タップ防止）。 */
+@media (min-width: 769px) {
+    .approval-actions [data-action="approve"],
+    .approval-actions [data-action="resubmit"] {
+        margin-left: auto;
+    }
+    /* 承認と再申請が両方あるときは主操作同士を隣り合わせに保つ */
+    .approval-actions [data-action="resubmit"] + [data-action="approve"] {
+        margin-left: 0;
+    }
+}
+@media (max-width: 768px) {
+    .approval-actions {
+        flex-direction: column;
+        flex-wrap: nowrap;
+    }
+    .approval-actions .btn {
+        width: 100%;
+        min-height: 44px;
+    }
+    .approval-actions [data-action="approve"] {
+        order: -2;
+    }
+    .approval-actions [data-action="resubmit"] {
+        order: -1;
+    }
+    .approval-actions [data-action="reject"] {
+        order: 2;
+        margin-top: 1rem;
+    }
+}
+
+/* サーベイ回答（#934）。1〜5の選択肢はボタン状ラベル全体を押せる範囲にし
+   （各44px以上・間隔8px、選択中は枠と背景で示す）、同意チェックも
+   ラベル全体で高さ44px以上にする。送信ボタンも同じ高さに揃える。
+   一覧の1件はタイトル・状態・期間の行分け（JS側のマークアップ）が前提。 */
+.survey-scale-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+.survey-scale-option {
+    flex: 1 1 44px;
+    min-width: 44px;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.5rem 0.25rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+}
+.survey-scale-option .form-check-input {
+    flex: 0 0 auto;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0;
+    cursor: pointer;
+}
+.survey-scale-option:has(.form-check-input:checked) {
+    border-color: var(--accent-blue);
+    background-color: var(--bg-tertiary);
+    font-weight: 700;
+}
+.survey-scale-option:focus-within {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+.survey-consent {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.5rem 0.25rem;
+    cursor: pointer;
+}
+.survey-consent .form-check-input {
+    flex: 0 0 auto;
+    width: 1.75rem;
+    height: 1.75rem;
+    margin: 0;
+    cursor: pointer;
+}
+.survey-consent:focus-within {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+.survey-submit-btn {
+    min-height: 44px;
+}
+/* #934追記: 未入力の必須設問・同意チェックは赤枠で示す（通知だけでは
+   どの設問が未入力か分からない）。入力されると JS がクラスを外す。 */
+.survey-question-missing,
+.survey-consent-missing {
+    outline: 2px solid var(--accent-red);
+    outline-offset: -2px;
+    border-radius: var(--radius-md);
+}
+.survey-campaign-item .survey-campaign-title {
+    overflow-wrap: anywhere;
+}
+
 /* ヘッダー右上: アイコン間 8px、検索と新規作成の間だけ 16px */
 .top-header .header-tools {
     gap: 0.5rem;
@@ -2765,6 +2970,15 @@ input[type="datetime-local"] {
     color: var(--heading-color);
 }
 
+/* 離れた位置に開く折りたたみ欄（#936）: スクロール先が固定ヘッダーに隠れないようにする。
+   欄自体（tabindex="-1"）へのフォーカスは位置の目印なので枠は出さない。 */
+[data-collapse-scroll] {
+    scroll-margin-top: 5.5rem;
+}
+[data-collapse-scroll]:focus {
+    outline: none;
+}
+
 /* ================== PRINT STYLES ================== */
 @media print {
     body {
@@ -2775,6 +2989,11 @@ input[type="datetime-local"] {
     .table-scroll-wrap::before,
     .table-scroll-wrap::after {
         display: none !important;
+    }
+    /* 先頭列固定（#931）は画面専用。印刷では通常配置に戻す */
+    .table-sticky-first-col > :not(caption) > tr > :first-child:not([colspan]) {
+        position: static !important;
+        box-shadow: none !important;
     }
     .sidebar, .top-header, .no-print {
         display: none !important;

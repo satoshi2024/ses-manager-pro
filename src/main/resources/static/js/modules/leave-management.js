@@ -115,7 +115,7 @@
         if (pending <= 0) return '';
         const available = Number(balance.balanceMinutes || 0) - pending;
         return ' ' + t('leave.balance.pending', [formatBalance(pending), formatBalance(available)],
-            `申請中${formatBalance(pending)}・利用可能${formatBalance(available)}`);
+            SES.i18n.t('leave.balance.pendingAvailable', [formatBalance(pending), formatBalance(available)]));
     }
 
     // #646: 生きている取消申請がある承認済は「取消申請中」と出す。

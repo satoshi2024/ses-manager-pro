@@ -75,7 +75,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="salesOrderModalTitle" th:text="#{salesOrder.btn.new}">注文作成</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body">
                     <form id="salesOrderForm" class="row g-2">
@@ -181,7 +181,7 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="salesOrderDetailModalTitle" th:text="#{salesOrder.detail.title}">注文詳細</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="閉じる"></button>
                 </div>
                 <div class="modal-body" id="salesOrderDetailBody">
                     <div class="text-muted" th:text="#{common.loading}">読み込み中...</div>

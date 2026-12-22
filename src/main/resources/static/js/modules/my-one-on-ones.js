@@ -54,7 +54,7 @@ function load() {
         })
         .catch(error => {
             console.error(error);
-            Toast.error(error.message || '1on1一覧の取得に失敗しました');
+            Toast.error(error.message || SES.i18n.t('myOneOnOne.msg.listFetchFailed'));
         });
 }
 
@@ -77,7 +77,7 @@ async function showDetail(id) {
         bootstrap.Modal.getOrCreateInstance(document.getElementById('oneOnOneDetailModal')).show();
     } catch (e) {
         console.error(e);
-        Toast.error(e.message || '1on1詳細の取得に失敗しました');
+        Toast.error(e.message || SES.i18n.t('myOneOnOne.msg.detailFetchFailed'));
     }
 }
 
@@ -119,7 +119,7 @@ async function cancel(id) {
         load();
     } catch (e) {
         console.error(e);
-        Toast.error(e.message || '1on1の取消に失敗しました');
+        Toast.error(e.message || SES.i18n.t('myOneOnOne.msg.cancelFailed'));
     }
 }
 
@@ -139,6 +139,6 @@ async function create() {
         if (modal) modal.hide();
     } catch (e) {
         console.error(e);
-        Toast.error(e.message || '1on1の申請に失敗しました');
+        Toast.error(e.message || SES.i18n.t('myOneOnOne.msg.requestFailed'));
     }
 }

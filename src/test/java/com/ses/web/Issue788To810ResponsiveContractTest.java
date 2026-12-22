@@ -133,7 +133,8 @@ class Issue788To810ResponsiveContractTest {
         assertThat(html).contains("d-flex flex-wrap justify-content-center gap-2")
                 .contains("@media (max-width: 576px)")
                 .contains(".error-card { padding: 2rem 1.25rem; }");
-        // ダッシュボードへ（要員/非要員）＋ログイン画面への3ボタンすべて nowrap
-        assertThat(html.split("text-nowrap", -1)).hasSize(4);
+        // #935: ポータル／社内×ログイン中／未ログインの導線すべて nowrap
+        // （ポータル2＋社内ダッシュボード2＋戻る1＋ログイン2＝7ボタン）
+        assertThat(html.split("text-nowrap", -1)).hasSize(8);
     }
 }

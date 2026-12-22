@@ -74,9 +74,17 @@
         .btn-home {
             background: linear-gradient(45deg, #2563eb, #4f46e5);
             border: none;
-            padding: 0.65rem 1.5rem;
             font-weight: 600;
             transition: all 0.3s ease;
+        }
+
+        /* #935: 主・副ボタンの高さ・余白をそろえる（44px 以上の押せる範囲） */
+        .error-action-btn {
+            min-height: 44px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.65rem 1.5rem;
         }
 
         @media (max-width: 576px) {
@@ -95,22 +103,51 @@
     <div class="error-card">
         <i th:class="'bi ' + ${icon != null ? icon : 'bi-exclamation-triangle'} + ' error-icon'" class="bi bi-exclamation-triangle error-icon"></i>
         <div class="error-code" th:text="${status != null ? status : (errorLabel != null ? errorLabel : 'エラー')}">エラー</div>
-        <h4 class="fw-bold text-white mt-3 mb-2" th:text="${title != null ? title : 'エラーが発生しました'}">エラーが発生しました</h4>
+        <h4 class="fw-bold mt-3 mb-2" style="color: var(--text-primary);" th:text="${title != null ? title : 'エラーが発生しました'}">エラーが発生しました</h4>
         <p class="text-muted small mb-4" th:text="${message != null ? message : '予期しないエラーが発生しました。'}">
             予期しないエラーが発生しました。
         </p>
 
+        <!-- #935: ログイン中は「ログイン画面へ」を出さず、前の画面へ戻る導線を出す。
+             未ログインはログイン導線だけ（ダッシュボードはログインへ跳ね返るため出さない）。
+             ポータルのエラーはポータル内へ、制限セッションは範囲外の導線を出さない。 -->
         <div class="d-flex flex-wrap justify-content-center gap-2">
-            <!-- 要員ロールは /dashboard が403のためマイダッシュボードへ戻す（#456） -->
-            <a sec:authorize="hasRole('要員')" th:href="@{/my/dashboard}" class="btn btn-primary btn-home rounded-sm text-white text-nowrap">
-                <i class="bi bi-house-door me-2"></i><span th:text="#{errorPage.toDashboard}">ダッシュボードへ</span>
-            </a>
-            <a sec:authorize="!hasRole('要員')" th:href="@{/dashboard}" class="btn btn-primary btn-home rounded-sm text-white text-nowrap">
-                <i class="bi bi-house-door me-2"></i><span th:text="#{errorPage.toDashboard}">ダッシュボードへ</span>
-            </a>
-            <a th:href="@{/login}" class="btn btn-outline-secondary rounded-sm text-nowrap">
-                <i class="bi bi-box-arrow-in-right me-2"></i><span th:text="#{errorPage.toLogin}">ログイン画面へ</span>
-            </a>
+            <div class="d-contents" th:if="${portalError}">
+                <div class="d-contents" th:if="${errorAuthenticated}">
+                    <a th:href="@{/portal}" class="btn btn-primary btn-home error-action-btn rounded-sm text-white text-nowrap">
+                        <i class="bi bi-house-door me-2"></i><span th:text="#{errorPage.toDashboard}">ダッシュボードへ</span>
+                    </a>
+                    <button type="button" onclick="history.back()" class="btn btn-outline-secondary error-action-btn rounded-sm text-nowrap">
+                        <i class="bi bi-arrow-left me-2"></i><span th:text="#{errorPage.back}">前の画面へ戻る</span>
+                    </button>
+                </div>
+                <div class="d-contents" th:unless="${errorAuthenticated}">
+                    <a th:href="@{/portal/login}" class="btn btn-primary btn-home error-action-btn rounded-sm text-white text-nowrap">
+                        <i class="bi bi-box-arrow-in-right me-2"></i><span th:text="#{errorPage.toLogin}">ログイン画面へ</span>
+                    </a>
+                </div>
+            </div>
+            <div class="d-contents" th:unless="${portalError}">
+                <div class="d-contents" th:if="${errorAuthenticated}">
+                    <div class="d-contents" th:unless="${restrictedSessionError}">
+                        <!-- 要員ロールは /dashboard が403のためマイダッシュボードへ戻す（#456） -->
+                        <a sec:authorize="hasRole('要員')" th:href="@{/my/dashboard}" class="btn btn-primary btn-home error-action-btn rounded-sm text-white text-nowrap">
+                            <i class="bi bi-house-door me-2"></i><span th:text="#{errorPage.toDashboard}">ダッシュボードへ</span>
+                        </a>
+                        <a sec:authorize="!hasRole('要員')" th:href="@{/dashboard}" class="btn btn-primary btn-home error-action-btn rounded-sm text-white text-nowrap">
+                            <i class="bi bi-house-door me-2"></i><span th:text="#{errorPage.toDashboard}">ダッシュボードへ</span>
+                        </a>
+                    </div>
+                    <button type="button" onclick="history.back()" class="btn btn-outline-secondary error-action-btn rounded-sm text-nowrap">
+                        <i class="bi bi-arrow-left me-2"></i><span th:text="#{errorPage.back}">前の画面へ戻る</span>
+                    </button>
+                </div>
+                <div class="d-contents" th:unless="${errorAuthenticated}">
+                    <a th:href="@{/login}" class="btn btn-primary btn-home error-action-btn rounded-sm text-white text-nowrap">
+                        <i class="bi bi-box-arrow-in-right me-2"></i><span th:text="#{errorPage.toLogin}">ログイン画面へ</span>
+                    </a>
+                </div>
+            </div>
         </div>
 
         <div class="text-center mt-4 text-muted small">

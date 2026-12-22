@@ -440,7 +440,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold" id="mfaResetTitle"><i class="bi bi-shield-x me-2 text-warning"></i><th:block th:text="#{user.mfaReset.title}">認証アプリの登録の解除</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <p class="small text-muted" th:text="#{user.mfaReset.description}">スマートフォンと回復コードの両方を失った利用者のために、認証アプリの登録を解除します。</p>
@@ -477,7 +477,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold" id="accountSecurityTitle"><i class="bi bi-person-lock me-2 text-info"></i><th:block th:text="#{user.security.title}">アカウントの安全</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <p class="mb-2"><span class="text-muted small" th:text="#{user.mfaReset.target}">対象の利用者</span>: <strong id="account-security-target"></strong></p>
@@ -513,7 +513,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-info"></i><span id="user-modal-title-text" th:text="#{user.modal.title}">ユーザー登録</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="user-form">

@@ -60,12 +60,12 @@
         <div class="d-flex align-items-center justify-content-between gap-2 pb-1 border-bottom border-secondary mb-1">
             <div class="d-flex align-items-center gap-2">
                 <span class="bi bi-cloud-arrow-up fs-5" aria-hidden="true"></span>
-                <span class="fw-bold small" id="pwa-queue-title">同期キュー</span>
+                <span class="fw-bold small" id="pwa-queue-title" th:text="#{pwa.queue.title}">同期キュー</span>
             </div>
             <div class="d-flex align-items-center gap-1">
                 <a id="pwa-restore-link" href="/offline.html" class="btn btn-sm btn-outline-warning py-0 px-2" hidden th:text="#{pwa.restore.link}">下書きを復元</a>
-                <button type="button" id="pwa-sync-now" class="btn btn-sm btn-outline-primary py-0 px-2">同期</button>
-                <button type="button" id="pwa-panel-toggle" class="btn btn-sm btn-outline-secondary py-0 px-2" aria-expanded="true" aria-controls="pwa-panel-body" title="表示切替">
+                <button type="button" id="pwa-sync-now" class="btn btn-sm btn-outline-primary py-0 px-2" th:text="#{pwa.queue.syncNow}">同期</button>
+                <button type="button" id="pwa-panel-toggle" class="btn btn-sm btn-outline-secondary py-0 px-2" aria-expanded="true" aria-controls="pwa-panel-body" th:title="#{pwa.queue.togglePanel}" th:aria-label="#{pwa.queue.togglePanel}" title="表示切替">
                     <span class="bi bi-chevron-down" id="pwa-panel-toggle-icon" aria-hidden="true"></span>
                 </button>
             </div>
@@ -82,7 +82,7 @@
             <div class="modal-content bg-secondary text-white border-dark">
                 <div class="modal-header border-dark">
                     <h5 class="modal-title fw-bold" th:text="#{common.password.change}">パスワード変更</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -116,7 +116,7 @@
                         <span class="input-group-text bg-dark text-muted border-secondary"><i class="bi bi-search"></i></span>
                         <input type="text" class="form-control bg-dark text-white border-secondary" id="global-search-input" th:placeholder="#{header.globalSearch.placeholder}" placeholder="要員、顧客、案件、契約、請求、提案、見積を検索... (2文字以上)" autocomplete="off">
                     </div>
-                    <button type="button" class="btn-close btn-close-white ms-2" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white ms-2" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-3" id="global-search-results" style="min-height: 250px;">
                     <div class="text-center text-muted py-5" id="global-search-placeholder">

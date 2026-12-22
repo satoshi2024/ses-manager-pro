@@ -120,7 +120,14 @@ public class GlobalControllerAdvice {
 
     @ModelAttribute("currentNavKey")
     public String currentNavKey(HttpServletRequest request) {
-        String uri = request.getRequestURI();
+        return currentNavKeyForUri(request.getRequestURI());
+    }
+
+    /**
+     * URI から左ナビの現在位置キーを引く（#935: エラー画面は /error へ
+     * ディスパッチされるため、元の画面の URI で引けるように切り出した）。
+     */
+    public String currentNavKeyForUri(String uri) {
         if (uri == null || uri.isBlank() || "/".equals(uri)) {
             return "/";
         }

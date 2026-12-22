@@ -747,7 +747,7 @@ function importEngineersCsv(input) {
             }
         },
         error: function(xhr) {
-            const msg = (xhr.responseJSON && xhr.responseJSON.message) || 'インポートに失敗しました';
+            const msg = (xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.importFailed');
             Toast.error(msg || SES.i18n.t('error.importFailed'));
         },
         complete: function() { input.value = ''; }

@@ -129,8 +129,8 @@ async function updateInvoiceSentStatus(invoiceId) {
         body: JSON.stringify({ status: '送付済', paidDate: null })
     });
     const result = await response.json();
-    if (!response.ok) throw new Error('請求書ステータスの更新に失敗しました。');
-    if (result.code !== 200) throw new Error(result.message || '請求書ステータスの更新に失敗しました。');
+    if (!response.ok) throw new Error(SES.i18n.t('invoice.msg.statusUpdateFailed'));
+    if (result.code !== 200) throw new Error(result.message || SES.i18n.t('invoice.msg.statusUpdateFailed'));
 }
 
 // 顧客ポータルで登録された受領確認・支払予定日・問い合わせを社内でも見えるようにする（#652）。
@@ -172,7 +172,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
     if (overdueEl && overdueEl.checked) url += '&overdue=true';
 
     fetch(url).then(res => {
-        if (!res.ok) throw new Error('請求書一覧の取得に失敗しました。');
+        if (!res.ok) throw new Error(SES.i18n.t('invoice.msg.listFetchFailed'));
         return res.json();
     }).then(data => {
         if (data.code === 200) {
@@ -253,7 +253,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
         }
     }).catch(error => {
         console.error(error);
-        SES.toast.error(error.message || '請求書一覧の取得に失敗しました。');
+        SES.toast.error(error.message || SES.i18n.t('invoice.msg.listFetchFailed'));
     });
 }
 
@@ -694,7 +694,7 @@ function showAgingDetail(customerId, bucket) {
                 + `<td class="text-end">${days}</td></tr>`;
         });
         html += '</tbody></table></div>';
-        if (rows.length === 0) html = '<div class="text-muted">対象の請求書がありません</div>';
+        if (rows.length === 0) html = '<div class="text-muted">' + SES.escapeHtml(SES.i18n.t('invoice.empty')) + '</div>';
         Swal.fire({ title: '請求明細', html: html, width: 640, ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {}) });
     }).catch(err => SES.toast.error(err.message));
 }
@@ -945,7 +945,7 @@ function loadGenerateCustomerOptions() {
         })
         .catch(error => {
             console.error(error);
-            SES.toast.error(error.message || '顧客一覧の取得に失敗しました。');
+            SES.toast.error(error.message || SES.i18n.t('invoice.msg.customerListFetchFailed'));
         });
 }
 

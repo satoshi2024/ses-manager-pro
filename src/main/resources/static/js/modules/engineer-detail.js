@@ -234,7 +234,7 @@ function uploadPhoto(input) {
             }
         },
         error: function(xhr) {
-            const msg = (xhr.responseJSON && xhr.responseJSON.message) || 'アップロードに失敗しました';
+            const msg = (xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.uploadFailed');
             Toast.error(msg || SES.i18n.t('error.uploadFailed'));
         },
         complete: function() { input.value = ''; }
@@ -650,9 +650,9 @@ function renderSalesReps(reps) {
     reps.forEach(rep => {
         const isActive = !rep.releasedAt;
         const primaryBadge = rep.primaryFlag === 1 && isActive 
-            ? '<span class="badge bg-primary ms-2">主担当</span>' : '';
+            ? '<span class="badge bg-primary ms-2">' + SES.escapeHtml(SES.i18n.t('engineerSales.primary')) + '</span>' : '';
         const historyBadge = !isActive 
-            ? '<span class="badge bg-secondary ms-2">過去担当</span>' : '';
+            ? '<span class="badge bg-secondary ms-2">' + SES.escapeHtml(SES.i18n.t('engineer.salesRep.pastBadge')) + '</span>' : '';
             
         const dateStr = rep.assignedAt + ' 〜 ' + (rep.releasedAt ? rep.releasedAt : '');
         
@@ -665,8 +665,8 @@ function renderSalesReps(reps) {
                         <i class="bi bi-three-dots-vertical"></i>
                     </button>
                     <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark shadow">
-                        ${rep.primaryFlag !== 1 ? `<li><a class="dropdown-item small" href="javascript:void(0)" onclick="setPrimarySalesRep(${rep.id})"><i class="bi bi-star me-2 text-warning"></i>主担当にする</a></li>` : ''}
-                        <li><a class="dropdown-item small text-danger" href="javascript:void(0)" onclick="releaseSalesRep(${rep.id})"><i class="bi bi-person-x me-2"></i>担当解除</a></li>
+                        ${rep.primaryFlag !== 1 ? `<li><a class="dropdown-item small" href="javascript:void(0)" onclick="setPrimarySalesRep(${rep.id})"><i class="bi bi-star me-2 text-warning"></i>${SES.escapeHtml(SES.i18n.t('engineer.salesRep.makePrimary'))}</a></li>` : ''}
+                        <li><a class="dropdown-item small text-danger" href="javascript:void(0)" onclick="releaseSalesRep(${rep.id})"><i class="bi bi-person-x me-2"></i>${SES.escapeHtml(SES.i18n.t('engineer.salesRep.release'))}</a></li>
                     </ul>
                 </div>
             `;
@@ -696,7 +696,7 @@ function openSalesRepModal() {
             if (res.code === 200 && res.data) {
                 const select = $('#sr-salesUserId');
                 select.empty();
-                select.append('<option value="">担当営業を選択...</option>');
+                select.append('<option value="">' + SES.escapeHtml(SES.i18n.t('engineer.salesRep.selectPlaceholder')) + '</option>');
                 res.data.forEach(u => {
                     select.append($('<option>').val(u.id).text(u.realName));
                 });
@@ -1008,26 +1008,26 @@ function loadEngineerLifecycleCases(engineerId) {
             if (res.code === 200 && res.data && res.data.length > 0) {
                 let html = '';
                 res.data.forEach(c => {
-                    const typeMap = { 'JOIN': '入社', 'ASSIGNMENT': '配属', 'TRANSFER': '異動', 'LEAVE': '休職', 'REINSTATEMENT': '復職', 'RESIGNATION': '退社' };
+                    const typeKeys = { 'JOIN': 'engineer.lifecycle.type.JOIN', 'ASSIGNMENT': 'engineer.lifecycle.type.ASSIGNMENT', 'TRANSFER': 'engineer.lifecycle.type.TRANSFER', 'LEAVE': 'engineer.lifecycle.type.LEAVE', 'REINSTATEMENT': 'engineer.lifecycle.type.REINSTATEMENT', 'RESIGNATION': 'engineer.lifecycle.type.RESIGNATION' };
                     const statusClass = c.status === 'COMPLETED' ? 'bg-success' : (c.status === 'ACTIVE' ? 'bg-primary' : 'bg-secondary');
                     html += `
                         <li class="list-group-item bg-transparent text-light border-dark d-flex justify-content-between align-items-center py-2">
                             <div>
-                                <span class="badge ${statusClass} me-1">${typeMap[c.lifecycleType] || c.lifecycleType}</span>
+                                <span class="badge ${statusClass} me-1">${SES.escapeHtml(typeKeys[c.lifecycleType] ? SES.i18n.t(typeKeys[c.lifecycleType]) : c.lifecycleType)}</span>
                                 <span class="small font-monospace">${SES.escapeHtml(c.caseNo)}</span>
-                                <div class="text-muted" style="font-size: 0.75rem;">基準日: ${SES.escapeHtml(c.anchorDate || '-')}</div>
+                                <div class="text-muted" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('engineer.lifecycle.anchorDate'))}: ${SES.escapeHtml(c.anchorDate || '-')}</div>
                             </div>
-                            <a href="/lifecycle/${c.id}" class="btn btn-sm btn-outline-light py-0 px-2" style="font-size: 0.75rem;">詳細</a>
+                            <a href="/lifecycle/${c.id}" class="btn btn-sm btn-outline-light py-0 px-2" style="font-size: 0.75rem;">${SES.escapeHtml(SES.i18n.t('common.detail'))}</a>
                         </li>
                     `;
                 });
                 list.html(html);
             } else {
-                list.html('<li class="list-group-item bg-transparent text-muted small py-3 text-center">進行中の案件はありません</li>');
+                list.html('<li class="list-group-item bg-transparent text-muted small py-3 text-center">' + SES.escapeHtml(SES.i18n.t('engineer.lifecycle.empty')) + '</li>');
             }
         },
         error: function() {
-            list.html('<li class="list-group-item bg-transparent text-muted small py-3 text-center">進行中の案件はありません</li>');
+            list.html('<li class="list-group-item bg-transparent text-muted small py-3 text-center">' + SES.escapeHtml(SES.i18n.t('engineer.lifecycle.empty')) + '</li>');
         }
     });
 }

@@ -50,7 +50,7 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{my.oneOnOne.new}">1on1を申請</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-2">
@@ -79,7 +79,7 @@
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header">
                     <h5 class="modal-title" th:text="#{common.detail}">詳細</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body" id="oneonone-detail-body"></div>
                 <div class="modal-footer">

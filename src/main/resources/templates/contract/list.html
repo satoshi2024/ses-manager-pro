@@ -79,7 +79,7 @@
     <div class="card bg-card border-dark shadow-sm">
         <div class="card-body p-0">
             <div class="table-responsive">
-                <table class="table table-dark table-hover table-striped mb-0 align-middle">
+                <table class="table table-dark table-hover table-striped mb-0 align-middle table-sticky-first-col">
                     <thead class="table-secondary border-dark">
                         <tr class="text-nowrap">
                             <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{contract.table.no}">契約番号</th>
@@ -121,7 +121,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-file-earmark-plus me-2 text-accent-green"></i><span id="contractModalTitle" th:text="#{contract.new}">契約登録</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="contract-form">
@@ -257,9 +257,9 @@
                             </div>
                         </div>
                         <div class="mb-3" id="cont-quotationLinkWrapper" style="display:none">
-                            <label class="form-label text-muted small">参照見積</label>
-                            <div><a href="#" id="cont-quotationDetailLink" class="text-info text-decoration-none me-3"><i class="bi bi-file-text"></i> 元見積を開く</a>
-                                 <a href="#" id="cont-quotationLink" target="_blank" class="text-info text-decoration-none"><i class="bi bi-file-pdf"></i> 見積書PDFを表示</a></div>
+                            <label class="form-label text-muted small" th:text="#{contract.quotation.reference}">参照見積</label>
+                            <div><a href="#" id="cont-quotationDetailLink" class="text-info text-decoration-none me-3"><i class="bi bi-file-text"></i> <th:block th:text="#{contract.quotation.openSource}">元見積を開く</th:block></a>
+                                 <a href="#" id="cont-quotationLink" target="_blank" class="text-info text-decoration-none"><i class="bi bi-file-pdf"></i> <th:block th:text="#{contract.quotation.viewPdf}">見積書PDFを表示</th:block></a></div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{contract.autoRenew}">自動更新</label>

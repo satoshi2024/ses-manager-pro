@@ -156,7 +156,7 @@ const SES = {
                     const payrollApi = typeof url === 'string'
                         && (url.indexOf('/api/payroll') === 0 || url.indexOf('/api/my/payroll') === 0);
                     if (payrollApi) {
-                        let message = '給与連携で認証エラーが発生しました。';
+                        let message = SES.i18n.t('error.payrollAuth');
                         try {
                             const errBody = await response.json();
                             if (errBody && errBody.message) {
@@ -191,18 +191,18 @@ const SES = {
                         forbidden.serverMessage = serverMessage;
                         throw forbidden;
                     }
-                    SES.toast.error('アクセス権限がありません。');
+                    SES.toast.error(SES.i18n.t('error.http.403'));
                     throw new Error('Forbidden');
                 }
                 if (response.status >= 500) {
-                    SES.toast.error('サーバーエラーが発生しました。');
+                    SES.toast.error(SES.i18n.t('error.server'));
                     throw new Error('Server Error');
                 }
                 
                 // ApiResult形式のパース
                 const result = await response.json();
                 if (result.code !== 200) {
-                    SES.toast.error(result.message || '処理に失敗しました。');
+                    SES.toast.error(result.message || SES.i18n.t('error.processFailed'));
                     throw new Error(result.message);
                 }
                 
@@ -211,7 +211,7 @@ const SES = {
             } catch (error) {
                 console.error('API Error:', error);
                 if (error instanceof TypeError) {
-                    SES.toast.error('通信エラーが発生しました。ネットワーク接続を確認してください。');
+                    SES.toast.error(SES.i18n.t('error.networkCheck'));
                 }
                 throw error;
             }
@@ -906,7 +906,7 @@ const SES = {
 
         renderError: function() {
             $('#notification-list').html(
-                '<span class="dropdown-item-text text-danger small py-2">通知を読み込めませんでした</span>'
+                '<span class="dropdown-item-text text-danger small py-2">' + SES.escapeHtml(SES.i18n.t('notification.loadFailed')) + '</span>'
             );
         }
     },
@@ -1013,6 +1013,38 @@ const SES = {
             badge.textContent = count;
             badge.title = SES.i18n.t('common.filter.activeCount', count);
             badge.classList.toggle('d-none', count === 0);
+        }
+    },
+
+    /**
+     * 一覧の下など、開くボタンから離れた位置に開く折りたたみ欄（#936）。
+     *
+     * 承認ルート登録のように一覧（30行）の下に開く欄は、押しても画面が
+     * 動かず「何も起きない」ように見えた。data-collapse-scroll を付けた欄は
+     * 開き終わったら欄の位置までスクロールして見せ、フォーカスも欄へ移す。
+     * 閉じたときは、フォーカスが行き場を失っていたら開くボタンへ戻す。
+     * 左ナビのセクション等の隣接する折りたたみには付けない。
+     */
+    collapsePanel: {
+        init: function() {
+            if (this.initialized) return;
+            this.initialized = true;
+            document.addEventListener('shown.bs.collapse', function(e) {
+                const panel = e.target;
+                if (!panel || !panel.matches || !panel.matches('[data-collapse-scroll]')) return;
+                const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                panel.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+                panel.focus({ preventScroll: true });
+            });
+            document.addEventListener('hidden.bs.collapse', function(e) {
+                const panel = e.target;
+                if (!panel || !panel.matches || !panel.matches('[data-collapse-scroll]') || !panel.id) return;
+                if (document.activeElement && document.activeElement !== document.body) return;
+                const trigger = Array.from(document.querySelectorAll(
+                    '[data-bs-toggle="collapse"][data-bs-target="#' + panel.id + '"]'))
+                    .find(function(el) { return !panel.contains(el); });
+                if (trigger) trigger.focus({ preventScroll: true });
+            });
         }
     },
 
@@ -1461,6 +1493,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // 6. 一覧表の横スクロールの手掛かり（影・矢印はスクロール可能時のみ）
     SES.tableScrollHint.init();
+
+    // 7. 離れた位置に開く折りたたみ欄を開いたら見える位置へスクロール（#936）
+    SES.collapsePanel.init();
     
     // 5. ツールチップの初期化 (Bootstrap)
     const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');
@@ -1550,7 +1585,7 @@ $(function() {
                 //   (OR条件の第2項は「/loginを含まないURL全般」を誤判定するため削除)
                 const url = this.url || '';
                 if (url.indexOf('/api/') !== -1) {
-                    Toast.error('セッションが切れました。再ログインしてください。');
+                    Toast.error(SES.i18n.t('error.sessionExpiredRelogin'));
                     if (SES.pwa) SES.pwa.sessionExpired();
                     setTimeout(function() {
                         window.location.href = '/login';
@@ -1559,7 +1594,7 @@ $(function() {
             }
             // 401 Unauthorized
             if (xhr.status === 401) {
-                Toast.error('セッションが切れました。再ログインしてください。');
+                Toast.error(SES.i18n.t('error.sessionExpiredRelogin'));
                 if (SES.pwa) SES.pwa.sessionExpired();
                 setTimeout(function() {
                     window.location.href = '/login';
@@ -1599,12 +1634,12 @@ $(function() {
                     }
                 } catch (e) { /* non-JSON error pages are handled by CustomErrorController */ }
                 const fallback = {
-                    400: '入力内容に誤りがあります。',
-                    403: 'アクセス権限がありません。',
-                    404: '対象データが見つかりません。',
-                    409: '他の処理と競合しました。',
-                    500: 'サーバーエラーが発生しました。'
-                }[xhr.status] || '処理に失敗しました。';
+                    400: SES.i18n.t('error.httpFallback.400'),
+                    403: SES.i18n.t('error.http.403'),
+                    404: SES.i18n.t('error.httpFallback.404'),
+                    409: SES.i18n.t('error.httpFallback.409'),
+                    500: SES.i18n.t('error.server')
+                }[xhr.status] || SES.i18n.t('error.processFailed');
                 // 抑止は「直前に画面側が出した文言と一致する」ときだけにする。
                 // 別要求のエラートースト直後でも、この要求のエラーは表示する（#247）。
                 const errorMessage = message || fallback;
@@ -1712,7 +1747,7 @@ SES.globalSearch = {
         }
 
         if (totalCount === 0) {
-            html = '<div class="text-center text-muted py-5"><i class="bi bi-emoji-neutral fs-2 mb-2 d-block opacity-50"></i>該当するデータが見つかりませんでした</div>';
+            html = '<div class="text-center text-muted py-5"><i class="bi bi-emoji-neutral fs-2 mb-2 d-block opacity-50"></i>' + SES.escapeHtml(SES.i18n.t('common.noMatchingData')) + '</div>';
         }
         $results.html(html);
     }

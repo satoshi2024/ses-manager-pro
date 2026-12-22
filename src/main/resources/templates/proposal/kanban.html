@@ -104,7 +104,7 @@
             <div class="modal-content bg-card border-dark">
                 <div class="modal-header border-dark">
                     <h5 class="modal-title text-light"><i class="bi bi-envelope me-2"></i><th:block th:text="#{kanban.proposal.mail}">提案メール送信</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <input type="hidden" id="mail-proposalId">
@@ -136,7 +136,7 @@
             <div class="modal-content bg-card border-dark">
                 <div class="modal-header border-dark">
                     <h5 class="modal-title text-light"><i class="bi bi-file-earmark-person me-2"></i><th:block th:text="#{kanban.proposal.skillsheet}">スキルシート出力</th:block></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <input type="hidden" id="skillsheet-proposalId">
@@ -185,7 +185,7 @@
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
                     <h5 class="modal-title text-white fw-bold"><i class="bi bi-kanban me-2 text-accent-purple"></i><span id="proposalModalLabel" th:text="#{kanban.proposal.new}">提案登録</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
                     <form id="proposal-form">

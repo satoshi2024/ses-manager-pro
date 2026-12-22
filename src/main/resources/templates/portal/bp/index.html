@@ -17,7 +17,7 @@
             th:text="#{portal.logout}">ログアウト</button>
 </header>
 
-<nav class="portal-tabs" aria-label="メニュー">
+<nav class="portal-tabs" th:aria-label="#{portal.menu.ariaLabel}" aria-label="メニュー">
     <button type="button" class="portal-tab active" data-tab="payments"
             th:text="#{portal.bp.tab.payments}">発注・実績</button>
     <button type="button" class="portal-tab" data-tab="orders"
@@ -96,7 +96,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="availabilityModalTitle"></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <div class="alert alert-danger d-none" id="availabilityModalError" role="alert" aria-live="polite"></div>
@@ -141,7 +141,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="submissionModalTitle"></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <div class="alert alert-danger d-none" id="submissionModalError" role="alert" aria-live="polite"></div>
@@ -168,7 +168,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="bpOrderAckModalTitle"></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" th:aria-label="#{common.close}" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <div class="alert alert-danger d-none" id="bpOrderAckModalError" role="alert" aria-live="polite"></div>
