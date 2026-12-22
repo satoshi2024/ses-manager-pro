@@ -30,6 +30,9 @@ class SalesOrderUiContractTest {
         String generateFn = js.substring(generate, nextFn);
         assertFalse(generateFn.contains("a.download"));
         assertTrue(generateFn.contains("salesOrder.msg.ackIssued"));
+        // 送信中はボタンを無効化し二重送信しない（PR #961 4回目review 低任意）。
+        assertTrue(generateFn.contains("btn.disabled = true"));
+        assertTrue(js.contains("generateAckPdf(d.id, ackBtn)"));
         assertTrue(js.contains("/api/sales-orders/${id}/contract-drafts"),
                 "契約化ボタンはSalesOrderApiControllerの確定routeを呼ぶこと");
         assertFalse(js.contains("/api/sales-orders/${id}/contracts"));

@@ -456,7 +456,7 @@ function openSalesOrderDetail(id) {
         const uploadBtn = body.querySelector('.btn-upload-source');
         if (uploadBtn) uploadBtn.addEventListener('click', () => uploadSourceDocument(d.id));
         const ackBtn = body.querySelector('.btn-ack-pdf');
-        if (ackBtn) ackBtn.addEventListener('click', () => generateAckPdf(d.id));
+        if (ackBtn) ackBtn.addEventListener('click', () => generateAckPdf(d.id, ackBtn));
         const contractBtn = body.querySelector('.btn-create-contracts');
         if (contractBtn) contractBtn.addEventListener('click', () => createOrderContracts(d.id));
         const cancelApprovalBtn = body.querySelector('.btn-cancel-approval');
@@ -511,7 +511,13 @@ function uploadSourceDocument(id) {
     input.click();
 }
 
-function generateAckPdf(id) {
+function generateAckPdf(id, btn) {
+    // 送信中の再クリックで発行を二重送信しない（サーバ側も発行済み再送は
+    // 交付として数えない冪等な作り。PR #961 4回目review 低任意）。
+    if (btn) {
+        if (btn.disabled) return;
+        btn.disabled = true;
+    }
     // 生成は台帳へ正本を登録するだけで交付として数えない。生成応答のPDFを
     // そのまま保存させると、印なしの原本が生成時と初回「注文請DL」の2つ
     // 出回るため、自動保存はしない。顧客へ送るPDFは「注文請DL」（初回交付
@@ -526,7 +532,8 @@ function generateAckPdf(id) {
         SES.toast.success(SES.i18n.t('salesOrder.msg.ackIssued'));
         openSalesOrderDetail(id);
         loadSalesOrders(1);
-    }).catch(e => SES.toast.error(e.message || SES.i18n.t('error.networkError', '通信エラー')));
+    }).catch(e => SES.toast.error(e.message || SES.i18n.t('error.networkError', '通信エラー')))
+      .finally(() => { if (btn) btn.disabled = false; });
 }
 
 function createOrderContracts(id) {

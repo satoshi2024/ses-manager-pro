@@ -945,7 +945,13 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
             if (order.getAcknowledgementDocumentId() == null) {
                 throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
             }
-            try (java.io.InputStream archived = downloadAcknowledgementPdf(orderId, locale)) {
+            // 発行済みへの再送（古い表示の別タブ・再クリック）は冪等に正本を
+            // 返すだけで、交付として数えない。画面は生成応答のPDFを保存しない
+            // ため、計数すると誰も受け取っていない1回目が消費され、最初の
+            // 「注文請DL」に再発行印が付く（PR #961 4回目review 低任意）。
+            // 交付の計数は downloadAcknowledgementPdf 経路だけが行う。
+            try (java.io.InputStream archived =
+                         documentService.download(order.getAcknowledgementDocumentId(), null)) {
                 return archived.readAllBytes();
             } catch (java.io.IOException e) {
                 throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");

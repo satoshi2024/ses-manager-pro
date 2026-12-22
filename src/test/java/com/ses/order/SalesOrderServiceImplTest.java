@@ -161,11 +161,24 @@ class SalesOrderServiceImplTest {
         order.setAcknowledgementDocumentId(99L);
         when(documentService.download(99L, null))
                 .thenReturn(new java.io.ByteArrayInputStream("archived-pdf".getBytes()));
+        // 発行済みへの再送は画面がPDFを捨てるため、交付として数えてはならない
+        // （数えると最初の注文請DLに再発行印が付く。PR #961 4回目review 低任意）。
+        com.ses.service.impl.FormIssueHistoryService history =
+                org.mockito.Mockito.mock(com.ses.service.impl.FormIssueHistoryService.class);
+        org.springframework.beans.factory.ObjectProvider<
+                com.ses.service.impl.FormIssueHistoryService> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(history);
+        ReflectionTestUtils.setField(service, "formIssueHistoryProvider", provider);
+        ReflectionTestUtils.setField(service, "pdfFontUtils",
+                new com.ses.common.util.PdfFontUtils(new com.ses.config.PdfProperties()));
 
         byte[] result = service.generateAcknowledgementPdf(20L, java.util.Locale.JAPANESE);
 
         assertThat(new String(result)).isEqualTo("archived-pdf");
         org.mockito.Mockito.verify(salesOrderPdfService, org.mockito.Mockito.never()).generate(any(), any());
+        org.mockito.Mockito.verify(history, org.mockito.Mockito.never())
+                .recordIssue(any(), any(), any(), any(), any(), any());
     }
 
     @Test
