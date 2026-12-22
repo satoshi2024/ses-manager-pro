@@ -7,6 +7,24 @@
     <title th:text="#{salesOrder.title}">注文管理</title>
 </head>
 <body>
+<th:block layout:fragment="page-css">
+    <style>
+        /* 注文明細の入力欄の最小幅（#970）。入りきらない分は .table-responsive の横スクロールに任せる。
+           em は入力欄自身の文字サイズが基準なので、文字が 16px になるスマホ幅でも同じ桁数が入る。
+           数字の欄は、右端の増減ボタンが出ていても 単価7桁・超過/控除単価5桁・精算時間5文字 が読める幅。 */
+        #lineTable select[name="engineerId"],
+        #lineTable select[name="projectId"] { min-width: 11em; }
+        #lineTable input[name="unitPrice"] { min-width: 8em; }
+        #lineTable input[name="settlementMin"],
+        #lineTable input[name="settlementMax"],
+        #lineTable input[name="overUnitPrice"],
+        #lineTable input[name="underUnitPrice"] { min-width: 6.5em; }
+        #lineTable input[name="periodFrom"],
+        #lineTable input[name="periodTo"] { min-width: 11em; }
+        #lineTable input[name="workDescription"],
+        #lineTable input[name="remarks"] { min-width: 17em; }
+    </style>
+</th:block>
 <div layout:fragment="content">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
         <div>
