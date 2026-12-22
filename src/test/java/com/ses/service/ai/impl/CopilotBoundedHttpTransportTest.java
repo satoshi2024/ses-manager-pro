@@ -415,9 +415,12 @@ class CopilotBoundedHttpTransportTest {
         transport.start();
 
         assertEquals(200, transport.post(uri(), request(), deadlineAfter(3, TimeUnit.SECONDS)).statusCode());
+        // HC5はfuture完了後にendpointをpoolへ返すため、再利用前に解放完了を待つ。
+        awaitNoLeasedConnections(transport, 2, TimeUnit.SECONDS, "再利用前にpool leased connectionを解放する");
         assertEquals(200, transport.post(uri(), request(), deadlineAfter(3, TimeUnit.SECONDS)).statusCode());
         assertEquals(2, requestsReceived.get());
         assertEquals(remotePorts.get(0), remotePorts.get(1), "同一HTTP/1.1 connectionを再利用する");
+        awaitNoLeasedConnections(transport, 2, TimeUnit.SECONDS, "DNS期限切れ検証前にpool leased connectionを解放する");
         clock.expireAfterValidReads(1, dnsExpiry);
         BusinessException expired = assertThrows(BusinessException.class,
                 () -> transport.post(uri(), request(), deadlineAfter(3, TimeUnit.SECONDS)));
@@ -781,11 +784,16 @@ class CopilotBoundedHttpTransportTest {
 
     private static void awaitNoLeasedConnections(CopilotBoundedHttpTransport transport, long amount,
                                                   TimeUnit unit) {
+        awaitNoLeasedConnections(transport, amount, unit, "timeout後にpool leased connectionを解放する");
+    }
+
+    private static void awaitNoLeasedConnections(CopilotBoundedHttpTransport transport, long amount,
+                                                  TimeUnit unit, String message) {
         long deadline = System.nanoTime() + unit.toNanos(amount);
         while (transport.leasedConnectionCount() != 0 && System.nanoTime() < deadline) {
             Thread.yield();
         }
-        assertEquals(0, transport.leasedConnectionCount(), "timeout後にpool leased connectionを解放する");
+        assertEquals(0, transport.leasedConnectionCount(), message);
     }
 
     private static byte[] request() {
