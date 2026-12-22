@@ -364,7 +364,11 @@ function statusBadge(status) {
 function openSalesOrderDetail(id, fromLink) {
     const body = document.getElementById('salesOrderDetailBody');
     body.innerHTML = '<div class="text-muted">' + SES.i18n.t('common.loading', '読み込み中...') + '</div>';
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('salesOrderDetailModal')).show();
+    const detailModalElement = document.getElementById('salesOrderDetailModal');
+    // 開く動きの途中の hide() は無視されるため、開き終わりを待ってから閉じる。
+    const opened = fromLink
+        ? new Promise(resolve => detailModalElement.addEventListener('shown.bs.modal', resolve, { once: true })) : null;
+    bootstrap.Modal.getOrCreateInstance(detailModalElement).show();
     SES.api.get(`/api/sales-orders/${id}`).then(d => {
         let html = `
             <div class="row g-2 mb-2">
@@ -467,7 +471,7 @@ function openSalesOrderDetail(id, fromLink) {
         showSalesOrderError(error, SES.i18n.t('salesOrder.msg.detailFetchFailed'));
         // リンクから開いた注文が見られない時は、読み込み中のモーダルを残さず理由を出す（#991）。
         if (fromLink) {
-            bootstrap.Modal.getOrCreateInstance(document.getElementById('salesOrderDetailModal')).hide();
+            opened.then(() => bootstrap.Modal.getOrCreateInstance(detailModalElement).hide());
             SES.focusTarget.notice('notFound');
         }
     });
