@@ -169,13 +169,18 @@ const DispatchMargin = (function () {
             $('#dm-wage-form')[0].reportValidity();
             return;
         }
+        const wageAmount = Number($('#dm-wage-amount').val());
+        if (!(wageAmount >= 0 && wageAmount <= 999999999999.99)) {
+            Toast.error(t('dispatchMargin.validation.wageMax'));
+            return;
+        }
         const id = $('#dm-wage-id').val();
         const contractId = $('#dm-wage-contract-id').val();
         const data = {
             engineerId: Number($('#dm-wage-engineer-id').val()),
             contractId: contractId === '' ? null : Number(contractId),
             targetMonth: $('#dm-wage-month').val(),
-            wageAmount: Number($('#dm-wage-amount').val()),
+            wageAmount: wageAmount,
             laborHours: Number($('#dm-wage-hours').val()),
             note: $('#dm-wage-note').val() || null
         };
@@ -272,10 +277,18 @@ const DispatchMargin = (function () {
 
     // ------------------------------------------------------------ 集計・確定
 
+    // 事業年度は2000〜2100だけ受け付ける（#1117。サーバーでも同じ確認をする）。
+    function fiscalYearValid() {
+        const year = Number($('#dm-fiscal-year').val());
+        if (Number.isInteger(year) && year >= 2000 && year <= 2100) return true;
+        Toast.error(t('dispatchMargin.error.fiscalYearRange'));
+        return false;
+    }
+
     function calculate() {
         const officeId = $('#dm-office').val();
         const fiscalYear = $('#dm-fiscal-year').val();
-        if (!officeId || !fiscalYear) return;
+        if (!officeId || !fiscalYearValid()) return;
         $.ajax({
             url: '/api/dispatch-management/margin/summary?officeId=' + officeId
                 + '&fiscalYear=' + fiscalYear
@@ -345,6 +358,7 @@ const DispatchMargin = (function () {
 
     function confirm() {
         if (!lastSummary || !lastSummary.confirmable) return;
+        if (!fiscalYearValid()) return;
         // 人数が少ないときは確定の前に注意を出す（隠すことはシステムが決めない）。
         const message = lastSummary.smallPopulationWarning
             ? t('dispatchMargin.summary.smallWarning') + '\n' + t('dispatchMargin.summary.confirmMsg')

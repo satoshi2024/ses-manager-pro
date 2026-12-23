@@ -119,6 +119,18 @@ class DispatchMarginServiceImplTest {
     }
 
     @Test
+    void 範囲外の事業年度は400で止まる() {
+        for (int year : new int[]{9999, 0, -1}) {
+            assertThatThrownBy(() -> dispatchMarginService.summary(officeId, year, "LATEST"))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(400);
+                        assertThat(e.getMessageKey())
+                                .isEqualTo("dispatchMargin.error.fiscalYearRange");
+                    });
+        }
+    }
+
+    @Test
     void 税込み初期値では税率で換算し明記される() {
         putConfig("dispatch.margin.fee-tax-included", "true", "試験用");
         putConfig("dispatch.margin.fee-tax-rate-percent", "10", "試験用");

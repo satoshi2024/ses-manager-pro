@@ -273,6 +273,44 @@ class DispatchAnnualReportServiceImplTest {
     }
 
     @Test
+    void 二号措置の結果が就業した人だけうち就業に数える() {
+        // #1112: 結果「就業した」と旧・完全一致「就業」は数える
+        insertStability(contractA, engineerA, "MEASURE", null, "NEW_DISPATCH_DESTINATION",
+                "2026-11-20", "B", null, "就業した");
+        insertStability(contractC, engineerC, "MEASURE", null, "NEW_DISPATCH_DESTINATION",
+                "2026-08-20", "B", null, "就業");
+        DispatchAnnualReportDtos.Summary summary = summaryWithManual();
+        assertThat(cell(summary, "2.8.B.measure2")).isEqualTo("2");
+        assertThat(cell(summary, "2.8.B.measure2Started")).isEqualTo("2");
+        assertThat(cell(summary, "2.8.TOTAL.measure2Started")).isEqualTo("2");
+        assertThat(summary.getMissing())
+                .extracting(DispatchAnnualReportDtos.Missing::getKind)
+                .doesNotContain("MISSING_MEASURE2_OUTCOME");
+    }
+
+    @Test
+    void 就業に至らなかったと結果なしと区分なし聴取は不足に出て数えない() {
+        // #1113: 「就業に至らなかった」はうち就業に入らない（旧・完全一致は判定可）
+        insertStability(contractB, engineerB, "MEASURE", null, "NEW_DISPATCH_DESTINATION",
+                "2026-11-20", "B", null, "就業に至らなかった");
+        // #1112: 結果が自由文のまま／無い2号措置は不足一覧に出る
+        insertStability(contractC, engineerC, "MEASURE", null, "NEW_DISPATCH_DESTINATION",
+                "2026-08-20", "B", null, "新しい派遣先で就業する予定");
+        // #1101: 見込みの期間の区分が無い希望聴取も不足一覧に出る
+        insertStability(contractA, engineerA, "HEARING", "2026-10-01", null, null, null, null);
+        DispatchAnnualReportDtos.Summary summary = summaryWithManual();
+        assertThat(cell(summary, "2.8.B.measure2")).isEqualTo("2");
+        assertThat(cell(summary, "2.8.B.measure2Started")).isEqualTo("0");
+        assertThat(cell(summary, "2.8.TOTAL.measure2Started")).isEqualTo("0");
+        // 区分なし聴取のAは計の対象には入るが内訳には入らず、不足で確定を止める
+        assertThat(cell(summary, "2.8.TOTAL.target")).isEqualTo("3");
+        assertThat(summary.getMissing())
+                .extracting(DispatchAnnualReportDtos.Missing::getKind)
+                .contains("MISSING_MEASURE2_OUTCOME", "MISSING_EXPECTED_BAND");
+        assertThat(summary.isConfirmable()).isFalse();
+    }
+
+    @Test
     void 分類の無い契約と手入力の不足で確定できない() {
         jdbcTemplate.update(
                 "UPDATE t_contract_compliance_profile SET business_classification_code=NULL "
@@ -363,7 +401,7 @@ class DispatchAnnualReportServiceImplTest {
         submission.setDispatchOfficeId(officeId);
         submission.setFiscalYear(2026);
         submission.setReportKind("FORM11");
-        submission.setSubmittedDate(LocalDate.of(2027, 5, 1));
+        submission.setSubmittedDate(LocalDate.now().minusDays(1));
         submission.setReceiptNumber("架空受付1028");
         DispatchAnnualReportDtos.Deadline deadline = service.recordSubmission(submission);
         assertThat(deadline.isSubmitted()).isTrue();
@@ -567,7 +605,7 @@ class DispatchAnnualReportServiceImplTest {
         submission.setDispatchOfficeId(officeId);
         submission.setFiscalYear(2026);
         submission.setReportKind("FORM11");
-        submission.setSubmittedDate(LocalDate.of(2027, 5, 1));
+        submission.setSubmittedDate(LocalDate.now().minusDays(1));
         submission.setReceiptNumber("架空受付1");
         for (int i = 0; i < 2; i++) {
             service.recordSubmission(submission);
@@ -575,6 +613,57 @@ class DispatchAnnualReportServiceImplTest {
         }
         submission.setReceiptNumber("架空受付2");
         assertThat(service.recordSubmission(submission).getReceiptNumber()).isEqualTo("架空受付2");
+    }
+
+    @Test
+    void 範囲外の事業年度は集計も保存も400で止まる() {
+        for (int year : new int[]{9999, 0, -1}) {
+            assertThatThrownBy(() -> service.summary(officeId, year))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(400);
+                        assertThat(e.getMessageKey())
+                                .isEqualTo("dispatchReport.error.fiscalYearRange");
+                    });
+            DispatchAnnualReportDtos.SaveRequest request = request();
+            request.setFiscalYear(year);
+            assertThatThrownBy(() -> service.saveDraft(request))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getCode()).isEqualTo(400));
+            assertThatThrownBy(() -> service.confirm(request))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getCode()).isEqualTo(400));
+        }
+    }
+
+    @Test
+    void 未来の提出日は400で記録されない() {
+        DispatchAnnualReportDtos.SubmissionRequest submission =
+                new DispatchAnnualReportDtos.SubmissionRequest();
+        submission.setDispatchOfficeId(officeId);
+        submission.setFiscalYear(2026);
+        submission.setReportKind("FORM11");
+        submission.setSubmittedDate(LocalDate.now().plusDays(1));
+        submission.setReceiptNumber("架空受付1115");
+        assertThatThrownBy(() -> service.recordSubmission(submission))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessageKey())
+                            .isEqualTo("dispatchReport.error.submittedDateFuture");
+                });
+        assertThat(service.summary(officeId, 2026).getDeadlines())
+                .filteredOn(d -> "FORM11".equals(d.getReportKind()))
+                .singleElement()
+                .satisfies(d -> assertThat(d.isSubmitted()).isFalse());
+    }
+
+    @Test
+    void 同じ入力で二度確定しても版は1つで2回目は409() {
+        DispatchAnnualReportDtos.SaveRequest request = request();
+        assertThat(service.confirm(request).getVersionNo()).isEqualTo(1);
+        assertThatThrownBy(() -> service.confirm(request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo(409));
+        assertThat(service.listSnapshots(officeId, 2026)).hasSize(1);
     }
 
     // ---------------------------------------------------------------- insert helpers
@@ -695,13 +784,20 @@ class DispatchAnnualReportServiceImplTest {
     private void insertStability(long contractId, long engineerId, String recordKind,
                                  String hearingOn, String measureType, String implementedOn,
                                  String band, Integer clientAccepted) {
+        insertStability(contractId, engineerId, recordKind, hearingOn, measureType,
+                implementedOn, band, clientAccepted, null);
+    }
+
+    private void insertStability(long contractId, long engineerId, String recordKind,
+                                 String hearingOn, String measureType, String implementedOn,
+                                 String band, Integer clientAccepted, String outcome) {
         jdbcTemplate.update("INSERT INTO t_employment_stability_history "
                         + "(tenant_id, contract_id, worker_id, event_id, event_type, "
                         + "record_kind, hearing_on, measure_type, implemented_on, "
-                        + "client_accepted, expected_period_band, version, deleted_flag) "
-                        + "VALUES ('default', ?, ?, ?, 'CREATED', ?, ?, ?, ?, ?, ?, 0, 0)",
+                        + "client_accepted, expected_period_band, outcome, version, deleted_flag) "
+                        + "VALUES ('default', ?, ?, ?, 'CREATED', ?, ?, ?, ?, ?, ?, ?, 0, 0)",
                 contractId, engineerId, UUID.randomUUID().toString(), recordKind,
-                hearingOn, measureType, implementedOn, clientAccepted, band);
+                hearingOn, measureType, implementedOn, clientAccepted, band, outcome);
     }
 
     private void insertUser(String username, String role) {

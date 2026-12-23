@@ -249,7 +249,7 @@
                         </div>
                         <div class="col-md-2">
                             <label class="form-label text-muted small" for="dm-fiscal-year" th:text="#{dispatchMargin.field.fiscalYear}">事業年度</label>
-                            <input type="number" class="form-control border-theme" id="dm-fiscal-year" min="2000" max="2100" step="1">
+                            <input type="number" class="form-control border-theme" id="dm-fiscal-year" min="2000" max="2100" step="1" required>
                         </div>
                         <div class="col-md-3">
                             <label class="form-label text-muted small" for="dm-worker-basis" th:text="#{dispatchMargin.field.workerCountBasis}">派遣労働者の数の取り方</label>
@@ -394,7 +394,7 @@
                         </div>
                         <div class="col-md-3">
                             <label class="form-label text-muted small" for="dr-fiscal-year" th:text="#{dispatchReport.field.fiscalYear}">事業年度（年度の始まる年）</label>
-                            <input type="number" class="form-control border-theme" id="dr-fiscal-year" min="2000" max="2100" step="1">
+                            <input type="number" class="form-control border-theme" id="dr-fiscal-year" min="2000" max="2100" step="1" required>
                         </div>
                         <div class="col-md-5 d-flex gap-2">
                             <button type="button" class="btn btn-outline-primary" onclick="DispatchReport.load()" th:text="#{dispatchReport.btn.load}">集計する</button>
@@ -679,7 +679,7 @@
                             </div>
                             <div class="col-md-12">
                                 <label class="form-label text-muted small" for="dm-wage-amount"><th:block th:text="#{dispatchMargin.wage.col.amount}">賃金の総額（円）</th:block> <span class="text-danger">*</span></label>
-                                <input type="number" class="form-control border-theme" id="dm-wage-amount" min="0" step="1" required>
+                                <input type="number" class="form-control border-theme" id="dm-wage-amount" min="0" max="999999999999.99" step="1" required>
                             </div>
                             <div class="col-md-12">
                                 <label class="form-label text-muted small" for="dm-wage-note" th:text="#{dispatchMargin.wage.col.note}">備考</label>

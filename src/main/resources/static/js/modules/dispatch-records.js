@@ -74,6 +74,7 @@ const DispatchRecords = (function () {
                 applyFieldVisibility();
             });
             $('#dr-recordKind').on('change', applyFieldVisibility);
+            $('#dr-measureType').on('change', applyFieldVisibility);
             $('#dr-contract').on('change', syncWorkerFromContract);
         }
         if (document.getElementById('dispatchRecordHistoryModal')) {
@@ -200,6 +201,14 @@ const DispatchRecords = (function () {
             if (row.expectedPeriodBand) parts.push(t('dispatchRecord.band.' + row.expectedPeriodBand, row.expectedPeriodBand));
             if (row.hearingContent) parts.push(row.hearingContent);
             if (row.action) parts.push(row.action);
+            // 2号の結果（#1112）。旧・完全一致値も選択値の表示に寄せる。
+            if (row.outcome === '就業した' || row.outcome === '就業') {
+                parts.push(t('dispatchRecord.outcome.STARTED', '就業した'));
+            } else if (row.outcome === '就業しなかった' || row.outcome === '就業に至らなかった') {
+                parts.push(t('dispatchRecord.outcome.NOT_STARTED', '就業しなかった'));
+            } else if (row.outcome) {
+                parts.push(row.outcome);
+            }
         }
         return parts.join(' / ');
     }
@@ -440,6 +449,10 @@ const DispatchRecords = (function () {
         $('#dr-implementedOn').val(row.implementedOn || '');
         $('#dr-expectedPeriodBand').val(row.expectedPeriodBand || '');
         $('#dr-clientAccepted').prop('checked', row.clientAccepted === true);
+        // 旧・完全一致値は選択値へ寄せ、自由文は未選択にして選び直させる（#1113）。
+        $('#dr-outcome').val(row.outcome === '就業' ? '就業した'
+            : row.outcome === '就業に至らなかった' ? '就業しなかった'
+            : (row.outcome === '就業した' || row.outcome === '就業しなかった') ? row.outcome : '');
         $('#dr-content').val(row.content || '');
         $('#dr-action').val(row.action || '');
         $('#dr-resolution').val(row.resolution || '');
@@ -462,6 +475,9 @@ const DispatchRecords = (function () {
             const hearing = $('#dr-recordKind').val() === 'HEARING';
             $('.dr-hearing').toggleClass('d-none', !hearing);
             $('.dr-measure').toggleClass('d-none', hearing);
+            // 結果の選択は2号措置のときだけ出す（#1112）。
+            $('.dr-measure2').toggleClass('d-none',
+                hearing || $('#dr-measureType').val() !== 'NEW_DISPATCH_DESTINATION');
             // 希望聴取では実施内容欄を出さない
             $('#dr-action').closest('.dr-fields').toggleClass('d-none', hearing);
         }
@@ -523,6 +539,9 @@ const DispatchRecords = (function () {
                 payload.expectedPeriodBand = valueOrNull('#dr-expectedPeriodBand');
                 payload.clientAccepted = $('#dr-clientAccepted').prop('checked');
                 payload.action = valueOrNull('#dr-action');
+                if (payload.measureType === 'NEW_DISPATCH_DESTINATION') {
+                    payload.outcome = valueOrNull('#dr-outcome');
+                }
             }
         }
         if (editMode === 'correct' || editMode === 'cancel') {
