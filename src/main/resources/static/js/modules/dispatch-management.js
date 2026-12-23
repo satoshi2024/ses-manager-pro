@@ -129,6 +129,9 @@ function editDispatchOffice(id) {
     $('#dispatch-office-license-valid-to').val(office.licenseValidTo || '');
     $('#dispatch-office-fiscal-year-end-month').val(office.fiscalYearEndMonth != null ? String(office.fiscalYearEndMonth) : '');
     $('#dispatch-office-default').prop('checked', office.defaultFlag === 1);
+    $('#dispatch-office-default-complaint').val(office.defaultComplaintHandlingDetail || '');
+    $('#dispatch-office-default-termination').val(office.defaultContractTerminationStabilityDetail || '');
+    $('#dispatch-office-default-dispute').val(office.defaultDisputePreventionDetail || '');
     $('#dispatch-office-status').val(office.status || 'ACTIVE');
     $('#dispatch-office-modal-title').text(SES.i18n.t('dispatchMgmt.modal.title.edit'));
     dispatchOfficeModal.show();
@@ -145,6 +148,9 @@ function dispatchOfficePayload(office) {
         licenseValidTo: office.licenseValidTo || null,
         fiscalYearEndMonth: office.fiscalYearEndMonth != null ? office.fiscalYearEndMonth : null,
         defaultFlag: office.defaultFlag === 1,
+        defaultComplaintHandlingDetail: office.defaultComplaintHandlingDetail || null,
+        defaultContractTerminationStabilityDetail: office.defaultContractTerminationStabilityDetail || null,
+        defaultDisputePreventionDetail: office.defaultDisputePreventionDetail || null,
         status: office.status || 'ACTIVE',
         version: office.version
     };
@@ -168,6 +174,9 @@ function saveDispatchOffice() {
         licenseValidTo: $('#dispatch-office-license-valid-to').val() || null,
         fiscalYearEndMonth: fiscalYearEndMonth === '' ? null : Number(fiscalYearEndMonth),
         defaultFlag: $('#dispatch-office-default').prop('checked'),
+        defaultComplaintHandlingDetail: $('#dispatch-office-default-complaint').val() || null,
+        defaultContractTerminationStabilityDetail: $('#dispatch-office-default-termination').val() || null,
+        defaultDisputePreventionDetail: $('#dispatch-office-default-dispute').val() || null,
         status: $('#dispatch-office-status').val()
     };
     if (!isNew) {

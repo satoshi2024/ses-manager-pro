@@ -170,7 +170,11 @@ const ContractCompliance = (function () {
             });
         });
 
+        renderBreaks(detail.breakDetails || []);
         applyContractType(detail.contractType);
+        updateRecipientWishVisibility();
+        $('#cd-doc-type, #cd-doc-method').off('change.cppWish')
+            .on('change.cppWish', updateRecipientWishVisibility);
         applyMask(detail.maskLevel, detail.canEdit);
         applyTreatmentSchemeVisibility(detail);
         $('#cpp-treatmentScheme').off('change.cppTreatmentScheme').on('change.cppTreatmentScheme', function () {
@@ -254,6 +258,87 @@ const ContractCompliance = (function () {
         const isQuasi = contractType === '準委任' || contractType === '請負';
         $('[data-section="dispatch"]').toggle(isDispatch);
         $('[data-section="quasi"]').toggle(isQuasi);
+        // 休憩の複数入力は派遣だけ。準委任・請負は従来の1件のまま（#1024）。
+        $('.cpp-break-single').toggle(!isDispatch);
+        // 見出しは派遣では「業務に伴う責任の程度」、準委任・請負では従来の「責任分界」。
+        $('#cpp-responsibilityLevel-label').text(isDispatch
+            ? SES.i18n.t('cpp.responsibilityLevel', '業務に伴う責任の程度')
+            : SES.i18n.t('cpp.responsibilityBoundary', '責任分界'));
+        $('#cpp-responsibilityDetail-label').text(isDispatch
+            ? SES.i18n.t('cpp.responsibilityDetail', '業務に伴う責任の程度の詳細')
+            : SES.i18n.t('cpp.responsibilityBoundaryDetail', '責任分界詳細'));
+    }
+
+    // 休憩（複数可、#1024）。行ごとに開始・終了の時刻を入れる。
+    function renderBreaks(breaks) {
+        const list = $('#cpp-break-list');
+        list.empty();
+        (breaks || []).forEach(function (b) {
+            appendBreakRow(b.startMinute, b.endMinute);
+        });
+    }
+
+    function appendBreakRow(startMinute, endMinute) {
+        const row = $('<div class="row g-2 align-items-end mb-2 cpp-break-row">'
+            + '<div class="col-md-4"><label class="form-label text-muted small">'
+            + SES.escapeHtml(SES.i18n.t('cpp.breakStartMinute', '休憩開始時刻')) + '</label>'
+            + '<input type="time" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-break-start"></div>'
+            + '<div class="col-md-4"><label class="form-label text-muted small">'
+            + SES.escapeHtml(SES.i18n.t('cpp.breakEndMinute', '休憩終了時刻')) + '</label>'
+            + '<input type="time" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-break-end"></div>'
+            + '<div class="col-md-4"><button type="button" class="btn btn-sm btn-outline-danger cpp-break-remove">'
+            + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></div></div>');
+        row.find('.cpp-break-start').val(formatMinutesToHhmm(startMinute));
+        row.find('.cpp-break-end').val(formatMinutesToHhmm(endMinute));
+        row.find('.cpp-break-remove').on('click', function () { row.remove(); });
+        if (detail && !detail.canEdit) {
+            row.find('input, button').prop('disabled', true);
+        }
+        $('#cpp-break-list').append(row);
+    }
+
+    function addBreak() {
+        appendBreakRow(null, null);
+    }
+
+    function collectBreaks() {
+        if (!detail || detail.contractType !== '派遣') {
+            // 準委任・請負は従来の1件をそのまま送る。
+            const start = $('#cpp-breakStartMinute').val();
+            const end = $('#cpp-breakEndMinute').val();
+            return start !== '' && start != null && end !== '' && end != null
+                ? [{ startMinute: parseInt(start, 10), endMinute: parseInt(end, 10) }] : [];
+        }
+        const breaks = [];
+        $('#cpp-break-list .cpp-break-row').each(function () {
+            const start = parseHhmmToMinutes($(this).find('.cpp-break-start').val());
+            const end = parseHhmmToMinutes($(this).find('.cpp-break-end').val());
+            if (start !== '' && end !== '') {
+                breaks.push({ startMinute: parseInt(start, 10), endMinute: parseInt(end, 10) });
+            }
+        });
+        return breaks;
+    }
+
+    // 派遣元事業所の既定文を契約の入力へ入れる（契約ごとに直せる。既定文は空のことがある）。
+    function fillDefaultText(key) {
+        const officeId = $('#cpp-dispatchOfficeId').val();
+        const defaults = (detail && detail.dispatchOfficeDefaultTexts) || {};
+        const texts = officeId ? defaults[officeId] : null;
+        const text = texts ? texts[key] : null;
+        if (!text) {
+            Toast.warning(SES.i18n.t('cpp.defaultText.empty',
+                '既定文が未登録です（派遣管理の派遣元事業所で登録してください）'));
+            return;
+        }
+        $('#cpp-' + key).val(text);
+    }
+
+    // 就業条件明示書をFAX・メールで渡すときだけ本人希望の確認欄を出す（#1024）。
+    function updateRecipientWishVisibility() {
+        const needed = $('#cd-doc-type').val() === 'EMPLOYMENT_CONDITIONS_STATEMENT'
+            && ($('#cd-doc-method').val() === 'EMAIL' || $('#cd-doc-method').val() === 'FAX');
+        $('#cd-doc-wish').toggleClass('d-none', !needed);
     }
 
     // 待遇方式まわりの表示（#1026）: 協定の選択欄は協定方式のときだけ。
@@ -564,6 +649,11 @@ const ContractCompliance = (function () {
                 payload[key] = v !== '' && v != null ? v : null;
             }
         });
+        payload.breakDetails = collectBreaks();
+        payload.breakStartMinute = payload.breakDetails.length
+            ? payload.breakDetails[0].startMinute : null;
+        payload.breakEndMinute = payload.breakDetails.length
+            ? payload.breakDetails[0].endMinute : null;
         return payload;
     }
 
@@ -734,9 +824,14 @@ const ContractCompliance = (function () {
                 ? '<span class="text-success small"><i class="bi bi-check-circle"></i> ' + SES.escapeHtml(String(d.confirmedAt).substring(0, 16)) + '</span>'
                 : '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="ContractCompliance.confirmDelivery(' + d.id + ')">'
                     + SES.i18n.t('cpp.document.confirm', '受領確認') + '</button>';
+            const changedBadge = d.contentChangedAfterDelivery
+                ? ' <span class="badge bg-warning text-dark">'
+                    + SES.escapeHtml(SES.i18n.t('cpp.document.contentChanged',
+                        '交付後に内容が変わっています')) + '</span>'
+                : '';
             body.append(
                 '<tr>' +
-                '<td class="px-3 py-2 small">' + SES.escapeHtml(typeLabel) + '</td>' +
+                '<td class="px-3 py-2 small">' + SES.escapeHtml(typeLabel) + changedBadge + '</td>' +
                 '<td class="py-2 small text-muted">v' + SES.escapeHtml(String(d.templateVersion)) + '</td>' +
                 '<td class="py-2">' + statusBadge + '</td>' +
                 '<td class="py-2 small text-muted">' + SES.escapeHtml(d.deliveredAt ? String(d.deliveredAt).substring(0, 16) : '—') + '</td>' +
@@ -756,7 +851,11 @@ const ContractCompliance = (function () {
             url: '/api/contracts/' + contractId + '/compliance-documents/generate',
             method: 'POST',
             contentType: 'application/json',
-            data: JSON.stringify({ documentType: documentType, deliveryMethod: deliveryMethod, recipientContactId: null }),
+            data: JSON.stringify({
+                documentType: documentType, deliveryMethod: deliveryMethod, recipientContactId: null,
+                recipientWishConfirmed: $('#cd-doc-wish-confirmed').is(':checked'),
+                recipientWishConfirmedDate: $('#cd-doc-wish-date').val() || null
+            }),
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(SES.i18n.t('cpp.documents.generated', '帳票を生成し交付記録を作成しました'));
@@ -1241,6 +1340,7 @@ init: init, save: save, saveBpCompliance: saveBpCompliance,
 addClientTreatmentInfo: addClientTreatmentInfo, downloadClientTreatmentFile: downloadClientTreatmentFile,
 startFinding: startFinding,
 generateDocument: generateDocument, previewDocument: previewDocument,
+addBreak: addBreak, fillDefaultText: fillDefaultText,
 confirmDelivery: confirmDelivery, downloadDelivery: downloadDelivery,
 openBpOrderModal: openBpOrderModal, addBpOrderUndecidedRow: addBpOrderUndecidedRow,
 issueBpOrder: issueBpOrder, downloadBpOrderPdf: downloadBpOrderPdf,
