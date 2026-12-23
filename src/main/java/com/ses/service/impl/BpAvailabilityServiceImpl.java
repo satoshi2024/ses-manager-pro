@@ -258,7 +258,29 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
                     item.setExperienceYears(skill.getExperienceYears());
                     return item;
                 }).toList());
-                engineerSkillService.replaceSkills(engineer.getId(), request);
+                // 公式スキルの反映はHR・管理者だけ（EngineerSkillServiceImplの境界）。
+                // 営業・マネージャーも要員化自体はできる（外部要員在庫メニューの対象）ため、
+                // その場合は公式スキルへは写さず、未確定スキルとして要員の備考に残し、
+                // HRが確認してから公式スキルへ反映する（#1001。最小権限）。
+                String role = com.ses.common.util.SecurityUtils.currentRole();
+                boolean official = role == null || "HR".equals(role)
+                        || "管理者".equals(role) || "SYSTEM".equals(role);
+                if (official) {
+                    engineerSkillService.replaceSkills(engineer.getId(), request);
+                } else {
+                    String names = resolvedSkills.stream()
+                            .map(com.ses.service.SkillTagResolver.ResolvedSkill::tagName)
+                            .distinct()
+                            .collect(java.util.stream.Collectors.joining("、"));
+                    String note = "未確定スキル（HR確認待ち）: " + names;
+                    String remarks = engineer.getRemarks();
+                    String combined = remarks == null || remarks.isBlank()
+                            ? note : remarks + "\n" + note;
+                    // 備考の上限（寄せ注記と同じ2000字）に収める。元の在庫にもスキルは残る。
+                    engineer.setRemarks(combined.length() > 2000
+                            ? combined.substring(0, 1999) + "…" : combined);
+                    engineerService.updateById(engineer);
+                }
                 // 寄せたスキル名は要員と稼働情報の備考に残し、要員化後に確認できるようにする
                 String mergeNote = com.ses.service.SkillTagResolver.mergeNote(resolvedSkills);
                 if (mergeNote != null) {

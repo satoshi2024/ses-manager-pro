@@ -28,6 +28,16 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     List<SysUser> selectDisplayNamesByIdsAndTenant(@Param("ids") Collection<Long> ids,
                                                    @Param("tenantId") String tenantId);
 
+    /**
+     * 行為者の表示名（価格協議記録の記録者等。#998）: 同じ tenant の利用者だけを
+     * ログインIDで引き、論理削除済みも含めて返す（削除済みでも誰が記録したか
+     * 氏名で読めるようにし、他 tenant の名前は出さない）。氏名・削除済みかだけを読む。
+     */
+    @Select("<script>SELECT id, username, real_name, deleted_flag FROM sys_user WHERE tenant_id = #{tenantId} "
+            + "AND username IN <foreach collection='usernames' item='username' open='(' separator=',' close=')'>#{username}</foreach></script>")
+    List<SysUser> selectDisplayNamesByUsernamesAndTenant(@Param("usernames") Collection<String> usernames,
+                                                         @Param("tenantId") String tenantId);
+
     /** 信頼済みの要員ID/tenantから失敗回数を更新するtransactionで対象行をロックする。 */
     @Select("SELECT * FROM sys_user WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_flag = 0 FOR UPDATE")
     SysUser selectByIdAndTenantForUpdate(@Param("id") Long id, @Param("tenantId") String tenantId);

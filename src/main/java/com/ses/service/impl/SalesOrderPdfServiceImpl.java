@@ -154,7 +154,7 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
         if (order == null) {
             throw BusinessException.of(404, "error.order.notFound");
         }
-        Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
+        Locale targetLocale = FormLayout.normalizeLocale(locale);
         Customer customer = order.getCustomerId() != null
                 ? customerMapper.selectById(order.getCustomerId()) : null;
         List<SalesOrderLine> lines = lineMapper.selectList(

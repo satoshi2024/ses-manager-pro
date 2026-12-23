@@ -120,7 +120,7 @@ public class InvoicePdfServiceImpl implements InvoicePdfService {
 
     @Override
     public byte[] generate(InvoiceDetailDto detail, Locale locale) {
-        Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
+        Locale targetLocale = FormLayout.normalizeLocale(locale);
         IssuerSnapshot issuer = resolveIssuer(detail);
         String tenantId = detail.getCustomer() == null ? null : detail.getCustomer().getTenantId();
         FormIssueHistoryService history = formIssueHistoryProvider == null ? null

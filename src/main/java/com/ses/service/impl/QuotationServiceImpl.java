@@ -457,32 +457,7 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
             }
         }
         if ("受注".equals(newStatus)) {
-            // 要員必須は明細行単位（#825）。明細が無い旧データは親の要員で判定する。
-            java.util.List<com.ses.entity.QuotationLine> lines = listLines(q.getId());
-            if (lines.isEmpty()) {
-                if (q.getEngineerId() == null) {
-                    throw BusinessException.of(409, "error.quotation.engineerRequired");
-                }
-                if (engineerMapper != null && engineerMapper.selectById(q.getEngineerId()) == null) {
-                    throw BusinessException.of(404, "error.engineer.notFound");
-                }
-            } else {
-                for (com.ses.entity.QuotationLine line : lines) {
-                    if (line.getEngineerId() == null) {
-                        throw BusinessException.of(409, "error.quotation.engineerRequired");
-                    }
-                    if (engineerMapper != null
-                            && engineerMapper.selectById(line.getEngineerId()) == null) {
-                        throw BusinessException.of(404, "error.engineer.notFound");
-                    }
-                }
-            }
-            if (q.getProjectId() == null) {
-                throw BusinessException.of(409, "error.quotation.projectRequired");
-            }
-            if (projectMapper.selectById(q.getProjectId()) == null) {
-                throw BusinessException.of(404, "error.project.notFound");
-            }
+            assertAcceptable(q);
         }
         q.setStatus(newStatus);
         this.updateById(q);
@@ -499,6 +474,72 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
                 } catch (RuntimeException e) {
                     log.warn("portal通知失敗: type=DOCUMENT_PUBLISHED_QUOTATION id={} error={}", id, e.getMessage());
                 }
+            }
+        }
+    }
+
+    /**
+     * 受注の前提（全明細行の要員・案件の指定と実在）。承認適用時（changeStatus）と
+     * 申請受付時（validateStatusChange）で同じ判定を使う（#994）。
+     */
+    private void assertAcceptable(Quotation q) {
+        // 要員必須は明細行単位（#825）。明細が無い旧データは親の要員で判定する。
+        java.util.List<com.ses.entity.QuotationLine> lines = listLines(q.getId());
+        if (lines.isEmpty()) {
+            if (q.getEngineerId() == null) {
+                throw BusinessException.of(409, "error.quotation.engineerRequired");
+            }
+            if (engineerMapper != null && engineerMapper.selectById(q.getEngineerId()) == null) {
+                throw BusinessException.of(404, "error.engineer.notFound");
+            }
+        } else {
+            for (com.ses.entity.QuotationLine line : lines) {
+                if (line.getEngineerId() == null) {
+                    throw BusinessException.of(409, "error.quotation.engineerRequired");
+                }
+                if (engineerMapper != null
+                        && engineerMapper.selectById(line.getEngineerId()) == null) {
+                    throw BusinessException.of(404, "error.engineer.notFound");
+                }
+            }
+        }
+        if (q.getProjectId() == null) {
+            throw BusinessException.of(409, "error.quotation.projectRequired");
+        }
+        if (projectMapper.selectById(q.getProjectId()) == null) {
+            throw BusinessException.of(404, "error.project.notFound");
+        }
+    }
+
+    @Override
+    public void validateStatusChange(Long id, String newStatus, boolean createDraft) {
+        // 申請受付は snapshot の見積行ロック内で呼ばれる。ここでも行ロックで読み、
+        // 承認適用時と同じ前提（遷移可否・期限・受注の要員/案件）を先に検証する（#994）。
+        Quotation q = this.baseMapper.selectByIdForUpdate(id);
+        if (q == null) {
+            throw BusinessException.of("error.quotation.notFound");
+        }
+        boolean statusChange = newStatus != null && !newStatus.isBlank();
+        if (statusChange) {
+            if (!ALLOWED.getOrDefault(q.getStatus(), Set.of()).contains(newStatus)) {
+                throw BusinessException.of("error.quotation.statusTransitionInvalid", q.getStatus(), newStatus);
+            }
+            QuotationService.assertNotExpired(q, newStatus);
+            if ("受注".equals(newStatus)) {
+                assertAcceptable(q);
+            }
+        }
+        if (createDraft) {
+            // ドラフト生成は受注済みか、同じ申請で受注へ遷移する場合だけ受け付ける。
+            // それ以外は承認適用時に notAccepted で止まり申請が残るため、受付時点で拒否する。
+            if (!statusChange && !"受注".equals(q.getStatus())) {
+                throw BusinessException.of(409, "error.quotation.notAccepted");
+            }
+            if (statusChange && !"受注".equals(newStatus)) {
+                throw BusinessException.of(409, "error.quotation.notAccepted");
+            }
+            if (!statusChange) {
+                assertAcceptable(q);
             }
         }
     }

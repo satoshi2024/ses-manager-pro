@@ -89,6 +89,67 @@ class BpAvailabilityServiceImplTest {
         verify(engineerBpAffiliationService).assignBpAffiliation(99L, 5L, java.time.LocalDate.now(), null);
     }
 
+    private void setRole(String role) {
+        var authority = new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        "tester", null, java.util.List.of(authority)));
+    }
+
+    private BpAvailability promotableAvailability() {
+        BpAvailability availability = new BpAvailability();
+        availability.setId(1L);
+        availability.setLegalEntityId(1L);
+        availability.setInitialName("K.T");
+        availability.setBpCompanyId(5L);
+        availability.setBpCompany("検証BP商事株式会社");
+        availability.setSkillsJson("[\"Java\",\"Docker\"]");
+        availability.setStatus("提案可能");
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(availability);
+        when(skillTagResolver.resolveOrCreateDetailed("Java")).thenReturn(
+                new SkillTagResolver.ResolvedSkill(100L, "Java", "Java", false));
+        when(skillTagResolver.resolveOrCreateDetailed("Docker")).thenReturn(
+                new SkillTagResolver.ResolvedSkill(101L, "Docker", "Docker", false));
+        doAnswer(invocation -> {
+            Engineer engineer = invocation.getArgument(0);
+            engineer.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+        when(baseMapper.updateByIdForTenant(eq(1L), eq("default"), any(BpAvailability.class))).thenReturn(1);
+        return availability;
+    }
+
+    // #1001: 営業の要員化は公式スキル反映の403で止まらず、スキルは未確定として備考に残る。
+    @Test
+    void promoteToEngineer_営業は要員化できスキルは未確定として備考に残る() {
+        setRole("営業");
+        BpAvailability availability = promotableAvailability();
+
+        Engineer engineer = service.promoteToEngineer(1L);
+
+        assertEquals(99L, engineer.getId());
+        assertEquals("要員化済", availability.getStatus());
+        assertEquals(99L, availability.getPromotedEngineerId());
+        assertTrue(engineer.getRemarks().contains("未確定スキル（HR確認待ち）: Java、Docker"),
+                engineer.getRemarks());
+        verify(engineerSkillService, org.mockito.Mockito.never())
+                .replaceSkills(any(), any(com.ses.dto.skill.SkillReplaceRequest.class));
+        verify(engineerBpAffiliationService).assignBpAffiliation(99L, 5L, java.time.LocalDate.now(), null);
+    }
+
+    // #1001: HRの要員化は従来どおり公式スキルへ反映する。
+    @Test
+    void promoteToEngineer_HRは公式スキルへ反映する() {
+        setRole("HR");
+        promotableAvailability();
+
+        Engineer engineer = service.promoteToEngineer(1L);
+
+        assertTrue(!engineer.getRemarks().contains("未確定スキル"), engineer.getRemarks());
+        verify(engineerSkillService).replaceSkills(eq(99L),
+                any(com.ses.dto.skill.SkillReplaceRequest.class));
+    }
+
     @Test
     void promoteToEngineer_BP会社の無い在庫は要員を作る前に止める() {
         BpAvailability availability = new BpAvailability();

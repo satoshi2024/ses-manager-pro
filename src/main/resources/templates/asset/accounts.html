@@ -15,7 +15,7 @@
             <p class="text-muted small mb-0" th:text="#{asset.accounts.subtitle}">SaaS/IdPアカウント参照・秘密非保存統制・有償ライセンス席数管理</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
-            <a class="btn btn-outline-light btn-sm text-nowrap" href="/api/external-accounts/export.csv">
+            <a class="btn btn-outline-light btn-sm text-nowrap" id="btnExportExternalAccountsCsv" href="/api/external-accounts/export.csv">
                 <i class="bi bi-filetype-csv me-1"></i><span th:text="#{asset.accounts.csvExport}">CSV出力</span>
             </a>
             <button class="btn btn-outline-info btn-sm text-nowrap" id="btnOpenPlanModal">

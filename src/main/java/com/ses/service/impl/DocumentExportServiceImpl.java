@@ -16,9 +16,11 @@ import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -83,27 +85,51 @@ public class DocumentExportServiceImpl implements DocumentExportService {
         }
 
         try (ZipOutputStream zos = new ZipOutputStream(os)) {
-            // 1. manifest.csv エントリの作成 (UTF-8 BOM付き)
-            ZipEntry manifestEntry = new ZipEntry("manifest.csv");
-            zos.putNextEntry(manifestEntry);
-
             // 取引先名は全件分をまとめて解決する（文書ごとのN+1回避）。
             java.util.Map<Long, String> counterpartyNames =
                     documentService.resolveCounterpartyNameSnapshots(documents);
             StringBuilder csvBuilder = new StringBuilder();
             csvBuilder.append("document_id,version_no,document_type,document_no,title,counterparty_name,transaction_date,amount,currency,direction,sha256,hash_verification_result,filename\n");
 
+            // #1014: manifest の hash_verification_result は実際に読み取った内容で判定するため、
+            // ファイルを先に書き、判定結果を集めてから manifest.csv を最後に書く。
+            // 従来は CLEAN であることだけで MATCH と書き、廃棄済・読めないファイルが
+            // 0バイトのエントリとして入りながら MATCH になっていた。
             for (Document doc : documents) {
                 List<DocumentVersion> versions = documentVersionMapper.findByTenantAndDocumentId(tenantId, doc.getId());
-                if (versions.isEmpty()) {
+                if (versions == null || versions.isEmpty()) {
                     continue;
                 }
                 for (DocumentVersion ver : versions) {
                     String sha256 = ver.getSha256() != null ? ver.getSha256() : "";
                     Integer versionNo = ver.getVersionNo() != null ? ver.getVersionNo() : 1;
-                    boolean clean = "CLEAN".equals(ver.getScanStatus());
                     String sanitizedOriginal = sanitizeFileName(ver.getOriginalName());
                     String filename = doc.getId() + "_v" + versionNo + "_" + (sanitizedOriginal != null ? sanitizedOriginal : "document.pdf");
+
+                    String result;
+                    String manifestFilename = "";
+                    if ("DISPOSED".equals(doc.getStatus())) {
+                        // 廃棄済の実体は物理削除済み。万一残っていても税務ZIPへ出さない。
+                        result = "DISPOSED";
+                    } else if (!"CLEAN".equals(ver.getScanStatus())) {
+                        result = "SKIPPED";
+                    } else if (ver.getStorageKey() == null || ver.getStorageKey().isBlank()) {
+                        result = "UNREADABLE";
+                        log.warn("[税務Export] storageKeyが無いためファイルを追加できません: documentId={} versionNo={}",
+                                doc.getId(), versionNo);
+                    } else {
+                        byte[] content = readContent(doc, versionNo, ver.getStorageKey());
+                        if (content == null) {
+                            result = "UNREADABLE";
+                        } else {
+                            // 内容が読めた版は、不一致でも実体を入れて manifest で分かるようにする。
+                            result = sha256Matches(sha256, content) ? "MATCH" : "MISMATCH";
+                            manifestFilename = filename;
+                            zos.putNextEntry(new ZipEntry("files/" + filename));
+                            zos.write(content);
+                            zos.closeEntry();
+                        }
+                    }
 
                     csvBuilder.append(doc.getId()).append(",")
                             .append(versionNo).append(",")
@@ -116,40 +142,18 @@ public class DocumentExportServiceImpl implements DocumentExportService {
                             .append(csvEscape(doc.getCurrency())).append(",")
                             .append(csvEscape(doc.getDirection())).append(",")
                             .append(sha256).append(",")
-                            .append(clean ? "MATCH" : "SKIPPED").append(",")
-                            .append(clean ? csvEscape(filename) : "").append("\n");
+                            .append(result).append(",")
+                            .append(csvEscape(manifestFilename)).append("\n");
                 }
             }
 
+            // manifest.csv エントリの作成 (UTF-8 BOM付き)
+            zos.putNextEntry(new ZipEntry("manifest.csv"));
             // UTF-8 BOM (0xEF, 0xBB, 0xBF)
             byte[] bom = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
             zos.write(bom);
-            byte[] manifestBytes = csvBuilder.toString().getBytes(StandardCharsets.UTF_8);
-            zos.write(manifestBytes);
+            zos.write(csvBuilder.toString().getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
-
-            // 2. CLEAN 版のみバイナリ追加。非 CLEAN は manifest で SKIPPED。
-            for (Document doc : documents) {
-                List<DocumentVersion> versions = documentVersionMapper.findByTenantAndDocumentId(tenantId, doc.getId());
-                for (DocumentVersion ver : versions) {
-                    if (ver.getStorageKey() == null || !"CLEAN".equals(ver.getScanStatus())) {
-                        continue;
-                    }
-
-                    String sanitizedOriginal = sanitizeFileName(ver.getOriginalName());
-                    String filename = doc.getId() + "_v" + ver.getVersionNo() + "_" + (sanitizedOriginal != null ? sanitizedOriginal : "document.pdf");
-
-                    ZipEntry fileEntry = new ZipEntry("files/" + filename);
-                    zos.putNextEntry(fileEntry);
-
-                    try (InputStream is = documentStorage.open(ver.getStorageKey())) {
-                        is.transferTo(zos);
-                    } catch (Exception e) {
-                        log.warn("[税務Export] ファイル追加失敗: documentId={} key={} error={}", doc.getId(), ver.getStorageKey(), e.getMessage());
-                    }
-                    zos.closeEntry();
-                }
-            }
 
             zos.finish();
         } catch (BusinessException e) {
@@ -157,6 +161,41 @@ public class DocumentExportServiceImpl implements DocumentExportService {
         } catch (Exception e) {
             log.error("[税務Export] ZIP作成中にエラーが発生しました: {}", e.getMessage(), e);
             throw BusinessException.of(500, "error.export.zipFailed");
+        }
+    }
+
+    /**
+     * 版の実体を読み切る。読めない場合は警告ログを残して null を返し、呼び出し元が
+     * manifest に UNREADABLE と書く（0バイトのエントリは作らない。#1014）。
+     * 判定した内容そのものをZIPへ書くため、1版分だけをメモリに保持する。
+     */
+    private byte[] readContent(Document doc, Integer versionNo, String storageKey) {
+        try (InputStream is = documentStorage.open(storageKey)) {
+            if (is == null) {
+                log.warn("[税務Export] ファイルを開けませんでした: documentId={} versionNo={}",
+                        doc.getId(), versionNo);
+                return null;
+            }
+            return is.readAllBytes();
+        } catch (Exception e) {
+            log.warn("[税務Export] ファイル追加失敗: documentId={} versionNo={} error={}",
+                    doc.getId(), versionNo, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 記録済みSHA-256（hex）と実際に読み取った内容のSHA-256が一致するか。記録が無い・不正なら不一致。 */
+    private boolean sha256Matches(String recordedSha256, byte[] content) {
+        if (recordedSha256 == null || recordedSha256.isBlank()) {
+            return false;
+        }
+        try {
+            String actual = HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(content));
+            return actual.equals(recordedSha256.trim().toLowerCase(Locale.ROOT));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            // SHA-256 は JDK 必須アルゴリズムのため到達しない。
+            throw new IllegalStateException("SHA-256を利用できません", e);
         }
     }
 

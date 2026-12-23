@@ -249,6 +249,48 @@ class ContractServiceImplTest {
     }
 
     @Test
+    void saveWithBusinessRules_上下割中間割でも原価側の直接指定単価は保持し片側だけは400() {
+        // #993: 売上は上下割・原価は直接指定（超過3000・控除3500）で保存できる。
+        for (String method : new String[]{"上下割", "中間割"}) {
+            Contract contract = contractFixture();
+            contract.setContractNo("MANUAL-COST-" + method);
+            contract.setSettlementMethod(method);
+            contract.setOverUnitPrice(new BigDecimal("6000"));
+            contract.setUnderUnitPrice(new BigDecimal("4000"));
+            contract.setCostOverUnitPrice(new BigDecimal("3000"));
+            contract.setCostUnderUnitPrice(new BigDecimal("3500"));
+            when(contractMapper.insert(contract)).thenReturn(1);
+
+            contractService.saveWithBusinessRules(contract);
+
+            assertEquals(method, contract.getSettlementMethod());
+            // 売単価側の直接指定単価は方式どおり保持しないが、原価側は捨てない。
+            assertNull(contract.getOverUnitPrice());
+            assertNull(contract.getUnderUnitPrice());
+            assertEquals(new BigDecimal("3000"), contract.getCostOverUnitPrice());
+            assertEquals(new BigDecimal("3500"), contract.getCostUnderUnitPrice());
+        }
+
+        // 片側だけ入力したら警告なしで捨てず、両方入力か両方空の検証で止める。
+        Contract pair = contractFixture();
+        pair.setSettlementMethod("上下割");
+        pair.setCostOverUnitPrice(new BigDecimal("3000"));
+        BusinessException pairEx = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(pair));
+        assertEquals(400, pairEx.getCode());
+        assertEquals("error.contract.costDirectUnitPricePair", pairEx.getMessage());
+
+        // 負値・片側0も黙って捨てない。
+        Contract invalid = contractFixture();
+        invalid.setSettlementMethod("中間割");
+        invalid.setCostOverUnitPrice(new BigDecimal("3000"));
+        invalid.setCostUnderUnitPrice(BigDecimal.ZERO);
+        BusinessException invalidEx = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(invalid));
+        assertEquals("error.contract.directUnitPriceInvalid", invalidEx.getMessage());
+    }
+
+    @Test
     void saveWithBusinessRules_単価0円明細由来の超過控除0は直接指定以外では無視して落とす() {
         Contract contract = contractFixture();
         contract.setContractNo("MANUAL-ZERO");

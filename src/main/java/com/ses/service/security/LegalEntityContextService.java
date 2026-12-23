@@ -7,6 +7,7 @@ import com.ses.config.OidcLoginUser;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.mapper.AttendanceScopeMapper;
 import com.ses.portal.PortalLoginUser;
+import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.accounting.AccountingTimezoneResolver;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
@@ -143,6 +144,41 @@ public class LegalEntityContextService {
     }
 
     public void assertCurrent(Long legalEntityId) {
+        if (isBatchTenantContext()) {
+            // #1007: 夜間定時処理（TenantAwareBatchRunner）にはログイン中の利用者が居らず、
+            // 「現在ユーザーの法人」は存在しない。tenantはinventoryで明示された値が権威であり、
+            // 対象行・関連行がそのtenantに属することは呼出側のtenant条件SQL
+            // （例: ContractServiceImpl#validateReferencesForTenant）で検証済みである。
+            // ここでは法人値そのものが欠けていないことだけをfail-closedで確認する。
+            // 認証principalが存在する経路（匿名・非security-bound含む）は従来どおり
+            // requireCurrentLegalEntityId() で厳密に判定し、Holder値で補完しない。
+            if (legalEntityId == null) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
+            }
+            return;
+        }
         assertSame(requireCurrentLegalEntityId(), legalEntityId);
+    }
+
+    /**
+     * ログイン中の利用者が居らず、明示tenantだけで動く定時・内部batch文脈か。
+     * 認証情報が一切無いことと、明示tenant（inventory由来）が設定されていることの両方を要する。
+     * deployment binding（oidc tenant）が設定されている場合は明示tenantとの一致も要する。
+     */
+    private boolean isBatchTenantContext() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() != null) {
+            return false;
+        }
+        String explicitTenant = AccountingTenantContextHolder.getExplicitTenantId();
+        if (explicitTenant == null || explicitTenant.isBlank()) {
+            return false;
+        }
+        String configuredTenant = oidcSecurityProperties == null ? null : oidcSecurityProperties.getTenantId();
+        if (configuredTenant != null && !configuredTenant.isBlank()
+                && !configuredTenant.trim().equals(explicitTenant.trim())) {
+            throw BusinessException.of(403, "TENANT_CONTEXT_MISMATCH");
+        }
+        return true;
     }
 }

@@ -60,6 +60,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ExportApiController {
 
+    /** 一覧（EngineerApiController）と同じ既知ステータス。未知値は一覧同様に0件へ倒す。 */
+    private static final java.util.Set<String> ENGINEER_STATUSES =
+            java.util.Set.of("稼動中", "Bench", "提案中", "退場予定");
+
     private static final DateTimeFormatter FILENAME_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final MediaType XLSX_MEDIA_TYPE =
             MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -75,6 +79,10 @@ public class ExportApiController {
     private final com.ses.service.security.DataScopeService dataScopeService;
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     private final RetentionRiskService retentionRiskService;
+
+    /** 月次売上レポートの対象月表示を表示言語で出す（#1010）。未配線sliceでは日本語。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
 
     @Value("${app.export.batch-size:500}")
     private int configuredBatchSize;
@@ -126,7 +134,17 @@ public class ExportApiController {
                                          Boolean accountLinked, Boolean includeResigned,
                                          HttpServletResponse response) throws IOException {
 
+        // 一覧と同じく未知ステータスは0件（legacy値が残っていても画面に出ない行を出さない。#1011）。
+        if (StringUtils.hasText(status) && !ENGINEER_STATUSES.contains(status)) {
+            prepareFileResponse(response, "要員一覧", "xlsx");
+            excelExportService.streamEngineers(List.<Engineer>of(), response.getOutputStream());
+            return;
+        }
         LambdaQueryWrapper<Engineer> queryWrapper = new LambdaQueryWrapper<>();
+        // tenant境界はfullAccess・scope無効でも常に効かせる（一覧と同じ母集団。
+        // tenant未設定・他tenantの行を出力に混ぜない。#1011）。
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        queryWrapper.eq(Engineer::getTenantId, tenantId);
         // 退社済みは既定で外す。「退社済みを表示」は管理者・人事だけが効く（#697。一覧と同じ）。
         if (!com.ses.service.security.ResignedEngineerVisibility.includeResigned(includeResigned)) {
             queryWrapper.isNull(Engineer::getResignedAt);
@@ -157,7 +175,6 @@ public class ExportApiController {
         }
         // ログインアカウント紐付けの絞り込みも一覧と同じ条件で反映する（#270）
         if (accountLinked != null) {
-            String tenantId = AccountingTenantContextHolder.requireTenantContext();
             queryWrapper.apply((accountLinked ? "EXISTS" : "NOT EXISTS")
                     + " (SELECT 1 FROM t_engineer_account_link l "
                     + "WHERE l.engineer_id = t_engineer.id AND l.tenant_id = {0})", tenantId);
@@ -435,7 +452,13 @@ public class ExportApiController {
                                                    Map<Long, WorkRecord> confirmed, boolean canViewCost) {
         MonthlyRevenueCalcService.MonthlyAmount amount = monthlyRevenueCalcService.calc(ym, contracts, confirmed);
         return MonthlyRevenueDto.builder()
-                .label(ym.getYear() + "年" + ym.getMonthValue() + "月")
+                .label(messageSource == null
+                        ? ym.getYear() + "年" + ym.getMonthValue() + "月"
+                        : messageSource.getMessage("export.revenue.monthLabel",
+                                // 年を数値で渡すと MessageFormat が「2,026」と桁区切りを付ける。
+                                new Object[]{String.valueOf(ym.getYear()), String.valueOf(ym.getMonthValue())},
+                                ym.getYear() + "年" + ym.getMonthValue() + "月",
+                                org.springframework.context.i18n.LocaleContextHolder.getLocale()))
                 .sales(amount.getSales())
                 .profit(canViewCost ? amount.getProfit() : null)
                 .isActual(amount.isHasActual())

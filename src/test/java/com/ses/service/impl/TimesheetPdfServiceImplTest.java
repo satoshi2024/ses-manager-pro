@@ -118,6 +118,66 @@ class TimesheetPdfServiceImplTest {
         assertEquals("株式会社テスト商事", captor.getValue().getCounterpartyNameSnapshot());
     }
 
+    @Test
+    void generate_langZhでも見出しが中国語になり法定文言は日本語併記されること() throws Exception {
+        // #997: ?lang=zh（地域なし）では messages_zh_CN が候補に入らず、
+        // 題名・列名などが日本語のままだった
+        WorkRecord record = new WorkRecord();
+        record.setId(5L);
+        record.setContractId(9L);
+        record.setWorkMonth("2026-11");
+        record.setActualHours(new BigDecimal("160.25"));
+        record.setUpdatedAt(java.time.LocalDateTime.of(2026, 12, 20, 10, 0));
+        Contract contract = new Contract();
+        contract.setId(9L);
+        contract.setEngineerId(2L);
+        contract.setProjectId(3L);
+        contract.setCustomerId(1L);
+        Engineer engineer = new Engineer();
+        engineer.setFullName("山田太郎");
+        Project project = new Project();
+        project.setProjectName("金融システム開発");
+        Customer customer = new Customer();
+        customer.setCompanyName("株式会社テスト商事");
+
+        WorkRecordMapper workRecordMapper = Mockito.mock(WorkRecordMapper.class);
+        when(workRecordMapper.selectByIdForTenant(eq(5L), any())).thenReturn(record);
+        ContractMapper contractMapper = Mockito.mock(ContractMapper.class);
+        when(contractMapper.selectByIdForTenant(eq(9L), any())).thenReturn(contract);
+        EngineerMapper engineerMapper = Mockito.mock(EngineerMapper.class);
+        when(engineerMapper.selectByIdForTenant(eq(2L), any())).thenReturn(engineer);
+        ProjectMapper projectMapper = Mockito.mock(ProjectMapper.class);
+        when(projectMapper.selectByIdForTenant(eq(3L), any())).thenReturn(project);
+        CustomerMapper customerMapper = Mockito.mock(CustomerMapper.class);
+        when(customerMapper.selectByIdForTenant(eq(1L), any())).thenReturn(customer);
+        WorkRecordDailyMapper dailyMapper = Mockito.mock(WorkRecordDailyMapper.class);
+        when(dailyMapper.selectList(any())).thenReturn(List.of());
+        ObjectProvider<com.ses.service.DocumentService> provider = Mockito.mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(Mockito.mock(com.ses.service.DocumentService.class));
+
+        TimesheetPdfServiceImpl service = new TimesheetPdfServiceImpl(
+                workRecordMapper, dailyMapper, contractMapper, engineerMapper, projectMapper,
+                customerMapper, new com.ses.common.util.PdfFontUtils(new PdfProperties()), provider);
+        org.springframework.context.support.ReloadableResourceBundleMessageSource messageSource =
+                new org.springframework.context.support.ReloadableResourceBundleMessageSource();
+        messageSource.setBasename("classpath:messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        messageSource.setFallbackToSystemLocale(false);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "messageSource", messageSource);
+
+        byte[] bytes = service.generate(5L, java.util.Locale.forLanguageTag("zh"));
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            assertTrue(text.contains("作业报告书（作業報告書）"), "題名は中国語＋法定日本語併記: " + text);
+            assertTrue(text.contains("合同编号"), "情報見出しが中国語: " + text);
+            assertTrue(text.contains("开始"), "列名が中国語: " + text);
+            assertFalse(text.contains("契約番号"), "日本語見出しが残らない: " + text);
+        } finally {
+            reader.close();
+        }
+    }
+
     private static TimesheetPdfServiceImpl.Labels labels() {
         return new TimesheetPdfServiceImpl.Labels("契約番号", "作業者", "案件名", "作業場所",
                 "作業期間", "精算幅", "当社社員", "協力会社",

@@ -35,11 +35,71 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
-    /** ヘッダー（エクスポート/インポート共通の列順） */
-    static final String[] HEADER = {
-            "氏名", "氏名カナ", "イニシャル", "性別", "雇用形態", "ステータス",
-            "希望単価", "経験年数", "最寄駅", "日本語レベル", "備考"
-    };
+    /** 見出し・区分表示名を表示言語で出す（#1010）。未配線sliceでは画面の日本語表示名。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
+    private String message(String key, String japaneseDefault) {
+        return message(key, japaneseDefault,
+                org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    private String message(String key, String japaneseDefault, java.util.Locale locale) {
+        return messageSource == null ? japaneseDefault
+                : messageSource.getMessage(key, null, japaneseDefault, locale);
+    }
+
+    /** ヘッダー（列順は従来どおり。取込は1行目を読み飛ばすため表示言語で出してよい）。 */
+    private String[] header() {
+        return new String[]{
+                message("engineer.name", "氏名"), message("engineer.nameKana", "フリガナ"),
+                message("engineer.initialName", "イニシャル"), message("engineer.gender", "性別"),
+                message("engineer.employmentType", "雇用形態"), message("engineer.status", "稼働状態"),
+                message("engineer.expectedPrice", "希望単価"), message("engineer.experience", "経験年数"),
+                message("engineer.nearestStation", "最寄り駅"),
+                message("engineer.japaneseLevel", "日本語レベル"), message("engineer.remarks", "備考")};
+    }
+
+    /** 区分のDB値→画面表示名（SES.i18n.e と同じ enum キー）。 */
+    private String enumLabel(String group, String dbValue) {
+        if (dbValue == null || dbValue.isBlank()) return "";
+        String suffix = EnumMappings.GROUPS.getOrDefault(group, java.util.Map.of()).get(dbValue);
+        if (suffix == null) return dbValue;
+        String japaneseDisplay = switch (dbValue) {
+            case "稼動中" -> "稼働中";
+            case "Bench" -> "待機";
+            case "退場予定" -> "離任予定";
+            default -> dbValue;
+        };
+        return message("enum." + group + "." + suffix, japaneseDisplay);
+    }
+
+    /**
+     * 取込値→DB値。従来のDB値に加え、出力した表示名（4言語・日本語の画面表記）も受け付ける。
+     * 出力だけ表示名に変えて再取込できなくなるのを避ける（#1010）。
+     */
+    private String enumDbValue(String group, String value) {
+        if (value == null || value.isBlank()) return value;
+        java.util.Map<String, String> dbToSuffix =
+                EnumMappings.GROUPS.getOrDefault(group, java.util.Map.of());
+        if (dbToSuffix.containsKey(value)) return value;
+        // 日本語画面表記（稼働中・待機・離任予定など、DB値と字が違うもの）
+        java.util.Map<String, String> japaneseDisplay = switch (group) {
+            case "engineerStatus" -> java.util.Map.of(
+                    "稼働中", "稼動中", "待機", "Bench", "離任予定", "退場予定");
+            default -> java.util.Map.of();
+        };
+        if (japaneseDisplay.containsKey(value)) return japaneseDisplay.get(value);
+        for (java.util.Locale locale : java.util.List.of(java.util.Locale.JAPANESE,
+                java.util.Locale.ENGLISH, java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.KOREAN)) {
+            for (java.util.Map.Entry<String, String> entry : dbToSuffix.entrySet()) {
+                if (value.equals(message("enum." + group + "." + entry.getValue(), entry.getKey(), locale))) {
+                    return entry.getKey();
+                }
+            }
+        }
+        return value;
+    }
 
     @Override
     public byte[] exportCsv(List<Engineer> engineers) {
@@ -61,7 +121,7 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
     @Override
     public void writeCsvHeader(Writer writer) throws IOException {
         writer.write(CsvUtils.UTF8_BOM);
-        CsvUtils.appendLine(writer, HEADER);
+        CsvUtils.appendLine(writer, header());
     }
 
     @Override
@@ -71,9 +131,9 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
                     nz(e.getFullName()),
                     nz(e.getFullNameKana()),
                     nz(e.getInitialName()),
-                    nz(e.getGender()),
-                    nz(e.getEmploymentType()),
-                    nz(e.getStatus()),
+                    enumLabel("gender", e.getGender()),
+                    enumLabel("employmentType", e.getEmploymentType()),
+                    enumLabel("engineerStatus", e.getStatus()),
                     e.getExpectedUnitPrice() != null ? e.getExpectedUnitPrice().toPlainString() : "",
                     e.getExperienceYears() != null ? String.valueOf(e.getExperienceYears()) : "",
                     nz(e.getNearestStation()),
@@ -170,9 +230,9 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
         e.setFullName(get(cols, 0));
         e.setFullNameKana(get(cols, 1));
         e.setInitialName(get(cols, 2));
-        e.setGender(get(cols, 3));
-        e.setEmploymentType(get(cols, 4));
-        e.setStatus(get(cols, 5));
+        e.setGender(enumDbValue("gender", get(cols, 3)));
+        e.setEmploymentType(enumDbValue("employmentType", get(cols, 4)));
+        e.setStatus(enumDbValue("engineerStatus", get(cols, 5)));
         String price = get(cols, 6);
         if (price != null && !price.isBlank()) {
             e.setExpectedUnitPrice(new BigDecimal(price.trim()));

@@ -57,11 +57,11 @@ class ExcelExportServiceTest {
             Row header = sheet.getRow(0);
             assertEquals("氏名", header.getCell(0).getStringCellValue());
             assertEquals("フリガナ", header.getCell(1).getStringCellValue());
-            assertEquals("稼動状態", header.getCell(2).getStringCellValue());
+            assertEquals("稼働状態", header.getCell(2).getStringCellValue());
             assertEquals("雇用形態", header.getCell(3).getStringCellValue());
             assertEquals("経験年数", header.getCell(4).getStringCellValue());
             assertEquals("希望単価", header.getCell(5).getStringCellValue());
-            assertEquals("稼動可能日", header.getCell(6).getStringCellValue());
+            assertEquals("稼働可能日", header.getCell(6).getStringCellValue());
 
             // header + 2 rows
             assertEquals(3, sheet.getPhysicalNumberOfRows());
@@ -72,7 +72,8 @@ class ExcelExportServiceTest {
 
             Row row2 = sheet.getRow(2);
             assertEquals("鈴木 花子", row2.getCell(0).getStringCellValue());
-            assertEquals("Bench", row2.getCell(2).getStringCellValue());
+            assertEquals("待機", row2.getCell(2).getStringCellValue());
+            assertEquals("稼働中", row1.getCell(2).getStringCellValue());
         }
     }
 
@@ -143,8 +144,8 @@ class ExcelExportServiceTest {
             assertEquals("案件名", header.getCell(2).getStringCellValue());
             assertEquals("顧客名", header.getCell(3).getStringCellValue());
             assertEquals("契約形態", header.getCell(4).getStringCellValue());
-            assertEquals("開始日", header.getCell(5).getStringCellValue());
-            assertEquals("終了日", header.getCell(6).getStringCellValue());
+            assertEquals("契約開始日", header.getCell(5).getStringCellValue());
+            assertEquals("契約終了日", header.getCell(6).getStringCellValue());
             assertEquals("売上単価", header.getCell(7).getStringCellValue());
             assertEquals("原価", header.getCell(8).getStringCellValue());
             assertEquals("ステータス", header.getCell(9).getStringCellValue());
@@ -155,11 +156,42 @@ class ExcelExportServiceTest {
             assertEquals("C-202604-0001", row1.getCell(0).getStringCellValue());
             assertEquals(800000.0, row1.getCell(7).getNumericCellValue());
             assertEquals(600000.0, row1.getCell(8).getNumericCellValue());
+            assertEquals("稼働中", row1.getCell(9).getStringCellValue());
 
             Row row2 = sheet.getRow(2);
             assertEquals("鈴木 花子", row2.getCell(1).getStringCellValue());
             Cell endDateCell = row2.getCell(6);
             assertTrue(endDateCell == null || endDateCell.getCellType() == org.apache.poi.ss.usermodel.CellType.BLANK);
+        }
+    }
+
+    /** 年に桁区切り（「2,026年度」）を付けず、合計の見出しは表示言語で出す（PR #1015 review）。 */
+    @Test
+    void exportMonthlyRevenue_年に桁区切りを付けず合計は表示言語で出す() throws IOException {
+        org.springframework.context.support.ResourceBundleMessageSource messages =
+                new org.springframework.context.support.ResourceBundleMessageSource();
+        messages.setBasename("messages");
+        messages.setDefaultEncoding("UTF-8");
+        messages.setFallbackToSystemLocale(false);
+        ExcelExportService localized = new ExcelExportService();
+        org.springframework.test.util.ReflectionTestUtils.setField(localized, "messageSource", messages);
+        List<MonthlyRevenueDto> rows = List.of(MonthlyRevenueDto.builder()
+                .label("x").sales(1L).profit(1L).isActual(true).build());
+        java.util.Map<java.util.Locale, String> totals = java.util.Map.of(
+                java.util.Locale.JAPANESE, "合計", java.util.Locale.ENGLISH, "Total",
+                java.util.Locale.SIMPLIFIED_CHINESE, "合计", java.util.Locale.KOREAN, "합계");
+        try {
+            for (var expected : totals.entrySet()) {
+                org.springframework.context.i18n.LocaleContextHolder.setLocale(expected.getKey());
+                try (XSSFWorkbook workbook = new XSSFWorkbook(
+                        new ByteArrayInputStream(localized.exportMonthlyRevenue(2026, rows)))) {
+                    Sheet sheet = workbook.getSheetAt(0);
+                    assertTrue(sheet.getSheetName().contains("2026"), sheet.getSheetName());
+                    assertEquals(expected.getValue(), sheet.getRow(2).getCell(0).getStringCellValue());
+                }
+            }
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
         }
     }
 
@@ -190,7 +222,8 @@ class ExcelExportServiceTest {
             assertEquals("粗利", header.getCell(2).getStringCellValue());
             assertEquals("区分", header.getCell(3).getStringCellValue());
 
-            assertEquals(3, sheet.getPhysicalNumberOfRows());
+            // ヘッダー + 2ヶ月 + 合計行（#1013）
+            assertEquals(4, sheet.getPhysicalNumberOfRows());
 
             Row row1 = sheet.getRow(1);
             assertEquals("2026年4月", row1.getCell(0).getStringCellValue());
@@ -201,6 +234,61 @@ class ExcelExportServiceTest {
             Row row2 = sheet.getRow(2);
             assertEquals("2026年5月", row2.getCell(0).getStringCellValue());
             assertEquals("見込み", row2.getCell(3).getStringCellValue());
+
+            // #1013: 合計行は各月の売上・粗利の合計と一致し、区分は空欄。
+            Row total = sheet.getRow(3);
+            assertEquals("合計", total.getCell(0).getStringCellValue());
+            assertEquals(1900000.0, total.getCell(1).getNumericCellValue());
+            assertEquals(550000.0, total.getCell(2).getNumericCellValue());
+            Cell totalKind = total.getCell(3);
+            assertTrue(totalKind == null
+                    || totalKind.getCellType() == org.apache.poi.ss.usermodel.CellType.BLANK);
+        }
+    }
+
+    // #1013: 12ヶ月分でも合計が各行の和と一致する（負の粗利を含む）。
+    @Test
+    void exportMonthlyRevenue_合計行は12ヶ月の和と一致する() throws IOException {
+        java.util.List<MonthlyRevenueDto> rows = new java.util.ArrayList<>();
+        long salesSum = 0;
+        long profitSum = 0;
+        for (int i = 0; i < 12; i++) {
+            long sales = (i + 1) * 100000L;
+            long profit = (i - 3) * 10000L;
+            salesSum += sales;
+            profitSum += profit;
+            rows.add(MonthlyRevenueDto.builder()
+                    .label("対象月" + (i + 1)).sales(sales).profit(profit).isActual(i < 6).build());
+        }
+
+        byte[] bytes = service.exportMonthlyRevenue(2026, rows);
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            Sheet sheet = workbook.getSheetAt(0);
+            assertEquals(14, sheet.getPhysicalNumberOfRows());
+            Row total = sheet.getRow(13);
+            assertEquals("合計", total.getCell(0).getStringCellValue());
+            assertEquals((double) salesSum, total.getCell(1).getNumericCellValue());
+            assertEquals((double) profitSum, total.getCell(2).getNumericCellValue());
+        }
+    }
+
+    // #1013/#626: 粗利が空欄の行がある場合、合計粗利も空欄（部分合計を全体と読ませない）。
+    @Test
+    void exportMonthlyRevenue_粗利空欄行があると合計粗利も空欄() throws IOException {
+        byte[] bytes = service.exportMonthlyRevenue(2026, List.of(
+                MonthlyRevenueDto.builder().label("2026年4月").sales(1000000L)
+                        .profit(300000L).isActual(true).build(),
+                MonthlyRevenueDto.builder().label("2026年5月").sales(900000L)
+                        .profit(null).isActual(false).build()));
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            Row total = workbook.getSheetAt(0).getRow(3);
+            assertEquals("合計", total.getCell(0).getStringCellValue());
+            assertEquals(1900000.0, total.getCell(1).getNumericCellValue());
+            Cell totalProfit = total.getCell(2);
+            assertTrue(totalProfit == null
+                    || totalProfit.getCellType() == org.apache.poi.ss.usermodel.CellType.BLANK);
         }
     }
 
@@ -235,6 +323,14 @@ class ExcelExportServiceTest {
             Cell profit = row.getCell(2);
             org.junit.jupiter.api.Assertions.assertTrue(
                     profit == null || profit.getCellType() == org.apache.poi.ss.usermodel.CellType.BLANK);
+
+            Row total = workbook.getSheetAt(0).getRow(2);
+            assertEquals("合計", total.getCell(0).getStringCellValue());
+            assertEquals(1000000.0, total.getCell(1).getNumericCellValue());
+            Cell totalProfit = total.getCell(2);
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    totalProfit == null
+                            || totalProfit.getCellType() == org.apache.poi.ss.usermodel.CellType.BLANK);
         }
     }
 }

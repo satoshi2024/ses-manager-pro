@@ -39,6 +39,10 @@ public class AssetApiController {
     private final AssetLostIncidentService assetLostIncidentService;
     private final AssetScopeService assetScopeService;
 
+    /** CSV見出し・状態表示名を表示言語で出す（#1010）。未配線sliceでは画面の日本語表示名。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
     @GetMapping
     public ApiResult<IPage<Asset>> list(
             @RequestParam(defaultValue = "1") int page,
@@ -115,7 +119,14 @@ public class AssetApiController {
     @PreAuthorize("hasAnyRole('管理者', 'HR', 'マネージャー', '営業')")
     public ApiResult<Asset> reportLost(@PathVariable Long id, @RequestBody(required = false) StatusChangeRequest req) {
         Long currentUserId = SecurityUtils.currentUserId();
-        String details = req != null ? req.getReason() : null;
+        // 本人の紛失報告（#505）と同じく、状況詳細の必須・上限をサーバーでも検証する（#1004）。
+        String details = req != null && req.getReason() != null ? req.getReason().trim() : "";
+        if (details.isEmpty()) {
+            throw BusinessException.of(400, "error.asset.lostDetailsRequired");
+        }
+        if (details.length() > 2000) {
+            throw BusinessException.of(400, "error.asset.lostDetailsTooLong");
+        }
         Long evidenceDocId = req != null ? req.getEvidenceDocId() : null;
         assertAccessible(id);
         Asset lost = assetService.reportLost(id, details, currentUserId, evidenceDocId);
@@ -189,14 +200,21 @@ public class AssetApiController {
             // UTF-8 BOM
             response.getOutputStream().write(new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF});
 
-            writer.println("資産タグ,資産名称,区分,シリアル番号,ステータス,保管場所,取得日,取得価格,保証満了日,リース満了日,備考");
+            // 見出し・区分・状態は資産台帳画面と同じ表示名で出す（ASSIGNED等の内部コードを出さない。#1010）。
+            com.ses.common.util.CsvUtils.appendLine(writer,
+                    message("asset.col.tag", "資産タグ"), message("asset.col.name", "資産名称"),
+                    message("asset.col.category", "区分"), message("asset.col.serialNo", "シリアルNo"),
+                    message("asset.col.status", "ステータス"), message("asset.csv.location", "保管場所"),
+                    message("asset.purchaseDate", "取得日"), message("asset.csv.purchasePrice", "取得価格"),
+                    message("asset.csv.warrantyExpiry", "保証満了日"),
+                    message("asset.csv.leaseExpiry", "リース満了日"), message("common.remarks", "備考"));
             for (Asset a : records) {
                 writer.printf("\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"%n",
                         escapeCsv(a.getAssetTag()),
                         escapeCsv(a.getAssetName()),
-                        escapeCsv(a.getCategory()),
+                        escapeCsv(categoryLabel(a.getCategory())),
                         escapeCsv(a.getSerialNo()),
-                        escapeCsv(a.getStatus()),
+                        escapeCsv(statusLabel(a.getStatus())),
                         escapeCsv(a.getLocation()),
                         a.getPurchaseDate() != null ? a.getPurchaseDate().toString() : "",
                         a.getPurchasePrice() != null ? a.getPurchasePrice().toString() : "",
@@ -207,6 +225,39 @@ public class AssetApiController {
             }
             writer.flush();
         }
+    }
+
+    private String message(String key, String japaneseDefault) {
+        return messageSource == null ? japaneseDefault
+                : messageSource.getMessage(key, null, japaneseDefault,
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    /** 資産台帳画面（asset.js STATUS_LABELS）と同じ表示名。未知コードは画面同様「その他」。 */
+    private String statusLabel(String status) {
+        if (status == null || status.isBlank()) return "";
+        return switch (status) {
+            case "IN_STOCK" -> message("asset.status.IN_STOCK", "保管中 (貸出可)");
+            case "ASSIGNED" -> message("asset.status.ASSIGNED", "貸与中");
+            case "UNDER_MAINTENANCE" -> message("asset.status.UNDER_MAINTENANCE", "修理/保守中");
+            case "LOST" -> message("asset.status.LOST", "紛失");
+            case "DISPOSED" -> message("asset.status.DISPOSED", "廃棄済");
+            case "RESERVED" -> message("asset.status.RESERVED", "予約済");
+            default -> message("asset.other", "その他");
+        };
+    }
+
+    private String categoryLabel(String category) {
+        if (category == null || category.isBlank()) return "";
+        return switch (category) {
+            case "PC" -> message("asset.category.PC", "PC");
+            case "MONITOR" -> message("asset.category.MONITOR", "ディスプレイ");
+            case "SMARTPHONE" -> message("asset.category.SMARTPHONE", "スマートフォン");
+            case "TABLET" -> message("asset.category.TABLET", "タブレット");
+            case "SECURITY_KEY" -> message("asset.category.SECURITY_KEY", "セキュリティキー");
+            case "OTHER" -> message("asset.category.OTHER", "その他");
+            default -> category;
+        };
     }
 
     private String escapeCsv(String value) {

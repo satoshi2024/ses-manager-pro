@@ -128,6 +128,22 @@ class FormLayoutTest {
     }
 
     @Test
+    void normalizeLocale_地域なしzhはzh_CNへ寄せ他は変えない() {
+        // #997: 文言束は messages_zh_CN だけのため、lang=zh のままでは
+        // MessageSource が基底（日本語）へ落ち、見出しだけ日本語になっていた
+        assertEquals(Locale.SIMPLIFIED_CHINESE,
+                FormLayout.normalizeLocale(Locale.forLanguageTag("zh")));
+        assertEquals(Locale.SIMPLIFIED_CHINESE,
+                FormLayout.normalizeLocale(Locale.forLanguageTag("zh-TW")));
+        assertEquals(Locale.SIMPLIFIED_CHINESE,
+                FormLayout.normalizeLocale(Locale.SIMPLIFIED_CHINESE));
+        assertEquals(Locale.KOREAN, FormLayout.normalizeLocale(Locale.KOREAN));
+        assertEquals(Locale.US, FormLayout.normalizeLocale(Locale.US));
+        assertEquals(Locale.JAPANESE, FormLayout.normalizeLocale(Locale.JAPANESE));
+        assertEquals(Locale.JAPANESE, FormLayout.normalizeLocale(null));
+    }
+
+    @Test
     void labelledはコロン後の空白を補う() {
         assertEquals("備考: 本文", FormLayout.labelled("備考:", "本文"));
         assertEquals("備考: 本文", FormLayout.labelled("備考: ", "本文"));
@@ -186,6 +202,116 @@ class FormLayoutTest {
         // 縦積みなら48pt以上減る。横並びなら発行者行数分の高さに収まり差は小さい
         assertTrue(withoutSeal - withSeal < 24,
                 "角印で消費する縦空間が小さいこと: without=" + withoutSeal + " with=" + withSeal);
+    }
+
+    @Test
+    void ロゴと角印が発行日行に重ならない() throws Exception {
+        // #995: ロゴ画像の上端が「発行日」行の下部を隠していた。
+        // テキスト抽出では読めるため、描画結果の画素で隙間を確かめる。
+        java.awt.image.BufferedImage withBoth = renderHeaderImage(
+                pngBytes(400, 120, 0xFF0000), pngBytes(120, 120, 0x0000FF));
+        int logoTop = firstRowWith(withBoth, rgb -> (rgb >> 16 & 0xFF) > 200 && (rgb & 0xFF) < 80);
+        int sealTop = firstRowWith(withBoth, rgb -> (rgb & 0xFF) > 200 && (rgb >> 16 & 0xFF) < 80);
+        int logoBottom = lastRowWith(withBoth, rgb -> (rgb >> 16 & 0xFF) > 200 && (rgb & 0xFF) < 80);
+        int issueDateBottom = lastDarkRowAbove(withBoth, logoTop);
+        assertTrue(logoTop - issueDateBottom >= 8,
+                "ロゴと発行日行の間に隙間があること: logoTop=" + logoTop
+                        + " issueDateBottom=" + issueDateBottom);
+        assertTrue(sealTop - logoBottom >= 8,
+                "角印とロゴの間に隙間があること: sealTop=" + sealTop
+                        + " logoBottom=" + logoBottom);
+
+        // ロゴ無し・角印のみでも発行日行に密着しない（同型）
+        java.awt.image.BufferedImage sealOnly = renderHeaderImage(
+                null, pngBytes(120, 120, 0x0000FF));
+        int sealOnlyTop = firstRowWith(sealOnly, rgb -> (rgb & 0xFF) > 200 && (rgb >> 16 & 0xFF) < 80);
+        int sealOnlyIssueDateBottom = lastDarkRowAbove(sealOnly, sealOnlyTop);
+        assertTrue(sealOnlyTop - sealOnlyIssueDateBottom >= 8,
+                "角印と発行日行の間に隙間があること: sealTop=" + sealOnlyTop
+                        + " issueDateBottom=" + sealOnlyIssueDateBottom);
+    }
+
+    private java.awt.image.BufferedImage renderHeaderImage(byte[] logoPng, byte[] sealPng)
+            throws Exception {
+        BaseFont base = new com.ses.common.util.PdfFontUtils(new PdfProperties()).resolveCjkFont();
+        FormLayout.Header header = new FormLayout.Header(
+                "請求書", "INV-202612-0001", LocalDate.of(2026, 12, 22),
+                new AddresseeSnapshot("株式会社顧客", null, null, null, null), issuer(),
+                "2026年11月分 業務委託料", "ご請求金額（税込）", new BigDecimal("1100000"),
+                "お支払期限:", LocalDate.of(2026, 12, 31), false, null, Locale.JAPANESE)
+                .withImages(logoPng, sealPng);
+        Document document = FormLayout.newDocument();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        FormLayout.attach(document, baos, header, base);
+        document.open();
+        FormLayout.addHeader(document, header, base);
+        document.close();
+        try (org.apache.pdfbox.pdmodel.PDDocument pdf =
+                     org.apache.pdfbox.Loader.loadPDF(baos.toByteArray())) {
+            return new org.apache.pdfbox.rendering.PDFRenderer(pdf)
+                    .renderImageWithDPI(0, 150);
+        }
+    }
+
+    private static int firstRowWith(java.awt.image.BufferedImage image,
+                                    java.util.function.IntPredicate predicate) {
+        for (int y = 0; y < image.getHeight(); y++) {
+            if (rowHas(image, y, predicate)) {
+                return y;
+            }
+        }
+        return -1;
+    }
+
+    private static int lastRowWith(java.awt.image.BufferedImage image,
+                                   java.util.function.IntPredicate predicate) {
+        for (int y = image.getHeight() - 1; y >= 0; y--) {
+            if (rowHas(image, y, predicate)) {
+                return y;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean rowHas(java.awt.image.BufferedImage image, int y,
+                                  java.util.function.IntPredicate predicate) {
+        for (int x = image.getWidth() / 2; x < image.getWidth(); x++) {
+            if (predicate.test(image.getRGB(x, y))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 指定行より上にある右半分の文字（暗い画素）の最下行。 */
+    private static int lastDarkRowAbove(java.awt.image.BufferedImage image, int aboveRow) {
+        for (int y = aboveRow - 1; y >= 0; y--) {
+            int dark = 0;
+            for (int x = image.getWidth() / 2; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                int sum = (rgb >> 16 & 0xFF) + (rgb >> 8 & 0xFF) + (rgb & 0xFF);
+                if (sum < 300) {
+                    dark++;
+                }
+            }
+            if (dark > 3) {
+                return y;
+            }
+        }
+        return -1;
+    }
+
+    private static byte[] pngBytes(int width, int height, int rgb) throws Exception {
+        java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
+                width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                image.setRGB(x, y, rgb);
+            }
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", out);
+        return out.toByteArray();
     }
 
     private float headerRemaining(byte[] sealPng) throws Exception {

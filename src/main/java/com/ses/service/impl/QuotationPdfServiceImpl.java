@@ -138,7 +138,7 @@ public class QuotationPdfServiceImpl implements QuotationPdfService {
         if (q == null) {
             throw BusinessException.of("error.quotation.notFound");
         }
-        Locale targetLocale = locale == null ? Locale.JAPANESE : locale;
+        Locale targetLocale = FormLayout.normalizeLocale(locale);
         ensureIssuedDate(q);
         Customer customer = q.getCustomerId() != null ? customerMapper.selectById(q.getCustomerId()) : null;
         List<QuotationLine> lines = loadLines(q);

@@ -78,6 +78,10 @@ public final class NotificationLinks {
     public static final String BP_COMPANY = "/bp-company";
     /** 監査ログ（/audit-log） */
     public static final String AUDIT_LOG = "/audit-log";
+    /** 利用者管理（/user/list）— 管理者のアカウント変更通知の遷移先（#1006） */
+    public static final String USER_LIST = "/user/list";
+    /** 自分の安全の設定（/security/settings）— 認証アプリ関連の本人通知の遷移先（#1006） */
+    public static final String SECURITY_SETTINGS = "/security/settings";
     /** 資産台帳（/asset/list） */
     public static final String ASSET_LIST = "/asset/list";
     /** 外部アカウント（/asset/accounts） */

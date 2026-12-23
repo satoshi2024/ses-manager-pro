@@ -26,6 +26,15 @@ src/main/resources/fonts/ に同梱する。ja/en は従来どおり ipaexg.ttf�
 SC/KR フェイスに字形が無く落ちた字があれば列挙して失敗する
 （fontTools subset は字形の無い文字を黙って落とすため）。
 
+--retain-gids は必須（#996）。Noto Sans CJK は CID キー付き CFF で、
+通常のサブセットはグリフ番号（GID）を詰め直すため CID と GID が
+ずれる。OpenPDF（IDENTITY_H）は文字コードに GID を書く一方、埋め込み
+CFF の charset は CID で引くため、CJK・かな・ハングルが全て空白に
+なった（英数字は CID=GID の範囲で偶然描画されていた。テキスト抽出は
+ToUnicode 経由で正しく読めるため抽出検査では見つからない）。
+GID を元の位置に保持すれば CID=GID となり正しく描画される。
+生成時に全グリフで CID=GID を検証する。
+
 使い方:
   python3 scripts/subset-noto-cjk.py [NotoSansCJK-Regular.ttc のパス]
   （既定: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc）
@@ -125,7 +134,7 @@ def subset(family, chars, output, required):
          f"--font-number={face_index(family)}",
          f"--unicodes-file={unicodes_file}",
          f"--output-file={output}",
-         "--layout-features=", "--no-hinting",
+         "--layout-features=", "--no-hinting", "--retain-gids",
          "--drop-tables+=VORG,vhea,vmtx"],
         check=True)
     print(output, pathlib.Path(output).stat().st_size, "bytes,",
@@ -139,6 +148,15 @@ def subset(family, chars, output, required):
             "無く欠字のままです: "
             + " ".join(f"{chr(cp)}(U+{cp:04X})" for cp in missing))
     print(f"  ipaexg 漢字 {len(required)}字すべて収録（cmap {len(cmap)}字）")
+    # CID=GID の不変条件（#996）。ずれると OpenPDF で CJK が空白になる。
+    glyph_order = TTFont(output).getGlyphOrder()
+    mismatched = [f"{name} at GID {gid}" for gid, name in enumerate(glyph_order)
+                  if name.startswith("cid") and int(name[3:]) != gid]
+    if mismatched:
+        raise SystemExit(
+            f"{family}: CID と GID がずれたグリフが {len(mismatched)}件あります"
+            f"（--retain-gids が効いていません）: " + " ".join(mismatched[:10]))
+    print(f"  CID=GID 検証OK（グリフ {len(glyph_order)}件）")
 
 
 def main():

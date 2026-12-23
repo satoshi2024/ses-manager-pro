@@ -98,7 +98,10 @@ CREATE TABLE IF NOT EXISTS `t_engineer_bp_affiliation` (
     `deleted_flag` INT NOT NULL DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY `uk_affiliation_eng_from` (`engineer_id`, `valid_from`)
+    UNIQUE KEY `uk_affiliation_eng_from` (`engineer_id`, `valid_from`),
+    -- V240（#1002）: 終了日なし所属は要員ごとに1行だけ
+    `open_engineer_id` BIGINT GENERATED ALWAYS AS (CASE WHEN `deleted_flag` = 0 AND `valid_to` IS NULL THEN `engineer_id` ELSE NULL END),
+    UNIQUE KEY `uk_affiliation_open_engineer` (`open_engineer_id`)
 );
 
 CREATE TABLE IF NOT EXISTS `t_bp_evaluation` (

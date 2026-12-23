@@ -89,6 +89,13 @@ public class NotificationServiceImpl implements NotificationService {
         }
         // key形式・旧文言の解決はWebhookと共通（NotificationMessageText）。画面は閲覧者の言語で、
         // 文言が無い保存値は従来どおりそのまま出す。
+        // link_url が無い旧 ACCOUNT_SECURITY 通知（#1006）は、管理者なら利用者管理で確かめられる。
+        if ((dto.getLinkUrl() == null || dto.getLinkUrl().isBlank())
+                && "ACCOUNT_SECURITY".equals(dto.getType())
+                && com.ses.common.constant.StatusConstants.ROLE_ADMIN
+                        .equals(com.ses.common.util.SecurityUtils.currentRole())) {
+            dto.setLinkUrl(com.ses.common.constant.NotificationLinks.USER_LIST);
+        }
         dto.setMessage(com.ses.service.notification.NotificationMessageText.resolve(
                 dto.getMessage(), messageSource, LocaleContextHolder.getLocale(), dto.getMessage()));
     }
@@ -147,7 +154,8 @@ public class NotificationServiceImpl implements NotificationService {
             case "TIMESHEET_SUBMITTED" -> "work-record";
             case "TIMESHEET_REJECTED" -> "my-timesheet";
             case "INVOICE_OVERDUE", "BP_AMOUNT_MISMATCH", "PORTAL_INVOICE_INQUIRY" -> "invoice";
-            case "CONTRACT_END", "CONTRACT_DRAFT", "CONTRACT_RENEWAL_DRAFT", "RENEWAL_ESCALATION" -> "contract";
+            case "CONTRACT_END", "CONTRACT_DRAFT", "CONTRACT_RENEWAL_DRAFT", "CONTRACT_RENEWAL_DRAFT_ERROR",
+                    "RENEWAL_ESCALATION" -> "contract";
             case "BENCH_LONG", "FOLLOWUP_OVERDUE" -> "engineer";
             case "PROJECT_URGENT" -> "project";
             case "PROPOSAL_STALE" -> "proposal";
@@ -315,11 +323,26 @@ public class NotificationServiceImpl implements NotificationService {
     }
 
     private String canonicalDedupeKey(Long userId, String dedupeKey) {
-        if (userId == null || dedupeKey == null) {
-            return dedupeKey;
+        // #1008: t_notification.dedupe_key は NOT NULL・既定値なし。キーを渡さない呼出が
+        // 実MySQLでinsert失敗し、呼出元の業務transaction・定時処理まで巻き込むため、
+        // 未指定時は一意キーを生成して必ず保存できる形にする（重複防止は効かないが、
+        // 呼出側がキーを渡していない以上、落とすより残す方が正しい）。
+        String key = (dedupeKey == null || dedupeKey.isBlank())
+                ? "AUTO:" + java.util.UUID.randomUUID()
+                : dedupeKey.trim();
+        String suffix = "";
+        if (userId != null) {
+            suffix = "#u" + userId;
+            if (key.endsWith(suffix)) {
+                key = key.substring(0, key.length() - suffix.length());
+            }
         }
-        String suffix = "#u" + userId;
-        return dedupeKey.endsWith(suffix) ? dedupeKey : dedupeKey + suffix;
+        // dedupe_key VARCHAR(200)。超過はinsert失敗になるため、宛先suffixを保って切り詰める。
+        int maxKeyLength = 200 - suffix.length();
+        if (key.length() > maxKeyLength) {
+            key = key.substring(0, maxKeyLength);
+        }
+        return key + suffix;
     }
 
     private List<Long> scopedIds() {

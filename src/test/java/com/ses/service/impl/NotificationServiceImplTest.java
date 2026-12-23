@@ -309,4 +309,34 @@ class NotificationServiceImplTest {
         verify(notificationMapper, times(1)).markAllReadForUserByTenant("default", 1L);
         verify(notificationReadMapper, never()).insert(any(NotificationRead.class));
     }
+
+    /** #1008: dedupe_keyはNOT NULL・既定値なし。未指定でも保存できる一意キーを生成する。 */
+    @Test
+    void dedupeキー未指定でも一意キーを生成して保存する() {
+        notificationService.publish("SYSTEM", "Title", "Msg", "Url", null);
+        notificationService.publish("SYSTEM", "Title", "Msg", "Url", "  ");
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationMapper, times(2)).insert(captor.capture());
+        java.util.List<Notification> saved = captor.getAllValues();
+        assertTrue(saved.get(0).getDedupeKey().startsWith("AUTO:"));
+        assertTrue(saved.get(1).getDedupeKey().startsWith("AUTO:"));
+        assertNotEquals(saved.get(0).getDedupeKey(), saved.get(1).getDedupeKey());
+    }
+
+    /** #1008: 列幅200を超えるdedupeキーは宛先suffixを保って切り詰め、insert失敗にしない。 */
+    @Test
+    void 長いdedupeキーは宛先suffixを保って200字に切り詰める() {
+        com.ses.entity.SysUser recipient = new com.ses.entity.SysUser();
+        recipient.setId(7L);
+        recipient.setTenantId("default");
+        when(sysUserMapper.selectByIdAndTenant(7L, "default")).thenReturn(recipient);
+
+        notificationService.publishToUser(7L, "TYPE", "Title", "Msg", "Url", "K".repeat(250));
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationMapper).insert(captor.capture());
+        assertEquals(200, captor.getValue().getDedupeKey().length());
+        assertTrue(captor.getValue().getDedupeKey().endsWith("#u7"));
+    }
 }

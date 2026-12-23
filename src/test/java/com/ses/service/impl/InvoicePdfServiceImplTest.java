@@ -83,6 +83,35 @@ class InvoicePdfServiceImplTest {
         }
     }
 
+    @Test
+    void generate_langZhでも見出しが中国語になり法定文言は日本語併記されること() throws Exception {
+        // #997: ?lang=zh（地域なし）では messages_zh_CN が候補に入らず、
+        // 題名・列名・合計などが日本語のままだった
+        com.ses.common.util.PdfFontUtils pdfFontUtils = new com.ses.common.util.PdfFontUtils(new PdfProperties());
+        org.springframework.beans.factory.ObjectProvider<com.ses.service.DocumentService> provider = Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        InvoicePdfServiceImpl service = new InvoicePdfServiceImpl(systemConfigService(), pdfFontUtils, provider);
+        org.springframework.context.support.ReloadableResourceBundleMessageSource messageSource =
+                new org.springframework.context.support.ReloadableResourceBundleMessageSource();
+        messageSource.setBasename("classpath:messages");
+        messageSource.setDefaultEncoding("UTF-8");
+        messageSource.setFallbackToSystemLocale(false);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "messageSource", messageSource);
+
+        byte[] bytes = service.generate(sampleDetail(), java.util.Locale.forLanguageTag("zh"));
+
+        PdfReader reader = new PdfReader(bytes);
+        try {
+            String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(reader).getTextFromPage(1);
+            assertTrue(text.contains("发票（請求書）"), "題名は中国語＋法定日本語併記: " + text);
+            assertTrue(text.contains("应收金额（含税）"), "金額見出しが中国語: " + text);
+            assertTrue(text.contains("合计（含税）"), "合計が中国語: " + text);
+            assertFalse(text.contains("ご請求金額"), "日本語見出しが残らない: " + text);
+            assertFalse(text.contains("お支払期限"), "日本語見出しが残らない: " + text);
+        } finally {
+            reader.close();
+        }
+    }
+
     private InvoiceItem newItem(int lineNo, String lineType, String itemName, String qty,
                                 String unit, String unitPrice, String amount, String taxCategory) {
         InvoiceItem item = new InvoiceItem();

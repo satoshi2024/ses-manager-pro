@@ -219,7 +219,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="openInvoiceEditModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('common.edit', '編集'))}</button>` : ''}
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">${SES.escapeHtml(SES.i18n.t('invoice.digital.send', '請求書送付'))}</button>` : ''}
                         ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) && inv.invoiceType !== 'RETURN' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="createReturnInvoice(${inv.id}, '${SES.escapeHtml(inv.invoiceNo)}')">${SES.escapeHtml(SES.i18n.t('invoice.btn.return', '返還請求書'))}</button>` : ''}
-                        ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
+                        ${['送付済', '一部入金', '入金済', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.effectiveTotal != null ? inv.effectiveTotal : inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
                         ${overdue && ['送付済', '一部入金', '一部返還'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
                         ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
                     </div></td>
@@ -531,6 +531,7 @@ async function updateBpPaymentStatus(id, status) {
 // ===== 債権管理（ar-management / P2） =====
 
 let currentPaymentInvoiceId = null;
+// 入金残高の基準は原請求額ではなく実効請求額（返還分を差し引いた額。#999）。
 let currentPaymentInvoiceTotal = 0;
 
 function openPaymentModal(invoiceId, invoiceNo, total) {
@@ -1018,6 +1019,41 @@ function invoiceEditYen(value) {
     return (amount < 0 ? '-' : '') + '¥' + Math.abs(amount).toLocaleString('en-US');
 }
 
+// 明細の見出し（品目＋要員表示名）。編集画面と返還画面で同じ形にする（#1000）。
+// 旧データは description に要員名が埋め込まれているため、二重に付けない。
+function invoiceItemTitle(item) {
+    const display = (item.engineerDisplayName || '').trim();
+    let title = item.itemName || item.description || '';
+    if (display) {
+        for (const suffix of [` ${display} 様`, `　${display} 様`, ` ${display}`, `　${display}`]) {
+            if (title.endsWith(suffix)) { title = title.slice(0, -suffix.length).trim(); break; }
+        }
+        title += ' ' + display + ' ' + SES.i18n.t('invoice.print.honorific', '様');
+    }
+    return title;
+}
+
+// 明細の補足（案件・期間）。返還画面で同じ品目の行を見分けるために出す（#1000）。
+// 基本行は detailText に案件、超過/控除行は description の末尾に案件が入っている。
+function invoiceItemMeta(item) {
+    const meta = [];
+    const detail = (item.detailText || '').trim();
+    if (detail) meta.push(detail);
+    const description = item.description || '';
+    const projectAt = description.lastIndexOf(' / ');
+    if (projectAt >= 0) {
+        const project = description.slice(projectAt + 3).trim();
+        if (project && !detail.includes(project) && !(item.itemName || '').includes(project)) {
+            meta.push(project);
+        }
+    }
+    if ((item.workPeriodFrom || item.workPeriodTo)
+            && !/(^| \/ )期間 \d{4}\/\d{1,2}\/\d{1,2}〜/.test(detail)) {
+        meta.push(`${item.workPeriodFrom || ''}〜${item.workPeriodTo || ''}`);
+    }
+    return meta;
+}
+
 function renderInvoiceEdit(data) {
     document.getElementById('invoiceEditNo').textContent = data.invoiceNo || '';
     document.getElementById('invoiceEditSubject').value = data.subject || '';
@@ -1028,14 +1064,7 @@ function renderInvoiceEdit(data) {
         const tr = document.createElement('tr');
         const manual = !item.workRecordId && ['EXPENSE', 'ADJUST'].includes(item.lineType);
         // #863: 要員名・期間・実績・精算幅は専用列から1回だけ描く（旧データの埋込みと重複させない）。
-        const display = (item.engineerDisplayName || '').trim();
-        let itemTitle = item.itemName || item.description || '';
-        if (display) {
-            for (const suffix of [` ${display} 様`, `　${display} 様`, ` ${display}`, `　${display}`]) {
-                if (itemTitle.endsWith(suffix)) { itemTitle = itemTitle.slice(0, -suffix.length).trim(); break; }
-            }
-            itemTitle += ' ' + display + ' ' + SES.i18n.t('invoice.print.honorific', '様');
-        }
+        const itemTitle = invoiceItemTitle(item);
         const detail = item.detailText || '';
         const meta = [];
         if ((item.workPeriodFrom || item.workPeriodTo) && !/(^| \/ )期間 \d{4}\/\d{1,2}\/\d{1,2}〜/.test(detail)) {
@@ -1174,8 +1203,10 @@ function createReturnInvoice(invoiceId, invoiceNo) {
             invoiceReturnItems.forEach(item => {
                 const returnable = Number(item.returnableAmount != null ? item.returnableAmount : item.amount || 0);
                 const tr = document.createElement('tr');
+                const meta = invoiceItemMeta(item);
                 tr.innerHTML = `
-                    <td>${SES.escapeHtml(item.itemName || item.description || '')}</td>
+                    <td>${SES.escapeHtml(invoiceItemTitle(item))}
+                        ${meta.length ? `<div class="small text-muted">${SES.escapeHtml(meta.join(' / '))}</div>` : ''}</td>
                     <td class="text-end">${invoiceEditYen(item.amount)}</td>
                     <td class="text-end">${invoiceEditYen(item.returnedAmount || 0)}</td>
                     <td class="text-end">${invoiceEditYen(returnable)}</td>

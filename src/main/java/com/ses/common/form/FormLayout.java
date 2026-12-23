@@ -88,6 +88,23 @@ public final class FormLayout {
         }
     }
 
+    /**
+     * 帳票ロケールの正規化（#997）。出荷する文言束は
+     * {@code messages}（ja）/ {@code _en} / {@code _zh_CN} / {@code _ko} の4つで、
+     * 地域なしの {@code zh}（API の {@code ?lang=zh}）は束の候補に入らず
+     * 基底の日本語へ落ちてしまう。ヘッダ文言・フォントは言語コード
+     * {@code zh} で簡体字として扱うため、束解決だけが日本語になる
+     * 食い違いが起きていた。{@code zh} 系は一律 {@code zh_CN} に寄せる
+     * （繁体字の束・フォントは出荷していない）。それ以外はそのまま返す。
+     */
+    public static Locale normalizeLocale(Locale locale) {
+        if (locale == null) {
+            return Locale.JAPANESE;
+        }
+        return "zh".equals(locale.getLanguage())
+                ? Locale.SIMPLIFIED_CHINESE : locale;
+    }
+
     // ---- フォント ----
 
     public static Font titleFont(BaseFont base) {
@@ -272,6 +289,10 @@ public final class FormLayout {
         Image logo = imageOrNull(header.logoPng(), 120, 40);
         if (logo != null) {
             logo.setAlignment(Element.ALIGN_RIGHT);
+            // 画像要素は直前段落（番号・発行日）の最終行の下端に密着して
+            // 配置され、文字の下部が画像に隠れる（#995）。全帳票共通の
+            // ヘッダのため、ここで間隔を空けて重なりを防ぐ。
+            logo.setSpacingBefore(6);
             right.addElement(logo);
         }
         Paragraph issuerPara = new Paragraph();
@@ -293,6 +314,9 @@ public final class FormLayout {
             // 社名への重ね配置は文字が読めなくなる恐れがあるため横並びに留める。
             PdfPTable issuerTable = new PdfPTable(2);
             issuerTable.setWidthPercentage(100);
+            // 角印の上端も直前要素（発行日行／ロゴ）の下端に密着するため
+            // ロゴと同じ間隔を空ける（#995 同型。ロゴ無しでも重なる）。
+            issuerTable.setSpacingBefore(6);
             try {
                 issuerTable.setWidths(new float[]{3.6f, 1f});
             } catch (DocumentException e) {

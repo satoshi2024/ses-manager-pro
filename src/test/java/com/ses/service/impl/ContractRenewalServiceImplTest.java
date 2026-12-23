@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -104,6 +103,8 @@ class ContractRenewalServiceImplTest {
         original.setContractDate(LocalDate.now().minusMonths(6));
         original.setInspectionDueDate(LocalDate.now().plusDays(20));
         original.setPaymentDueDate(LocalDate.now().plusDays(40));
+        // #1007: 法人は元の契約からドラフトへ引き継ぐ
+        original.setLegalEntityId(42L);
         when(contractMapper.selectList(any())).thenReturn(List.of(original));
         when(contractMapper.countRenewedDraftsIncludingDeleted(1L)).thenReturn(0);
 
@@ -124,6 +125,7 @@ class ContractRenewalServiceImplTest {
         assertEquals(null, draft.getContractDate());
         assertEquals(null, draft.getInspectionDueDate());
         assertEquals(null, draft.getPaymentDueDate());
+        assertEquals(42L, draft.getLegalEntityId());
     }
 
     @Test
@@ -213,15 +215,66 @@ class ContractRenewalServiceImplTest {
 
         assertEquals(0, created);
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
+        // #1008: 管理者が解決できない場合はSYSTEM通知として残すが、dedupeキーは必須
+        // （nullだと実MySQLで保存できず定時処理が止まる）。リンクは元の契約を指す。
         verify(notificationService).publish(
                 eq("SYSTEM"),
                 eq("契約更新ドラフト作成エラー"),
                 messageCaptor.capture(),
-                isNull(),
-                isNull());
+                eq(com.ses.common.constant.NotificationLinks.contract(1L)),
+                eq("CONTRACT_RENEWAL_DRAFT_ERROR:1:" + LocalDate.now()));
         String message = messageCaptor.getValue();
         assertEquals("契約 C-202607-0001 の自動更新でエラーが発生しました。", message);
         assertFalse(message.contains("secret"));
         assertFalse(message.contains("password"));
+    }
+
+    @Test
+    void generateRenewalDrafts_失敗時は管理者へ個別に通知する() {
+        // #1008: 失敗のお知らせは管理者に届く形で残す（宛先なしSYSTEM全体配信にしない）。
+        when(systemConfigService.getInt("notice.contract-end-days", 30)).thenReturn(30);
+        Contract original = sourceContract(1L, LocalDate.now().plusDays(10));
+        when(contractMapper.selectList(any())).thenReturn(List.of(original));
+        when(contractMapper.countRenewedDraftsIncludingDeleted(1L)).thenReturn(0);
+        doThrow(new RuntimeException("boom")).when(contractService).saveWithBusinessRules(any());
+        com.ses.mapper.SysUserMapper sysUserMapper = mock(com.ses.mapper.SysUserMapper.class);
+        com.ses.entity.SysUser admin = new com.ses.entity.SysUser();
+        admin.setId(9L);
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "tenant-a"))
+                .thenReturn(List.of(admin));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "sysUserMapper",
+                sysUserMapper);
+
+        assertEquals(0, service.generateRenewalDrafts());
+
+        verify(notificationService).publishToUser(eq(9L), eq("CONTRACT_RENEWAL_DRAFT_ERROR"),
+                eq("契約更新ドラフト作成エラー"), anyString(),
+                eq(com.ses.common.constant.NotificationLinks.contract(1L)),
+                eq("CONTRACT_RENEWAL_DRAFT_ERROR:1:" + LocalDate.now()));
+        verify(notificationService, never()).publish(anyString(), anyString(), anyString(),
+                any(), anyString());
+    }
+
+    @Test
+    void generateRenewalDrafts_失敗通知が例外でも次の契約を処理する() {
+        // #1008: catchの中の通知失敗がループ外へ抜けて残りの契約を止めない。
+        when(systemConfigService.getInt("notice.contract-end-days", 30)).thenReturn(30);
+        Contract failing = sourceContract(1L, LocalDate.now().plusDays(10));
+        Contract succeeding = sourceContract(2L, LocalDate.now().plusDays(10));
+        when(contractMapper.selectList(any())).thenReturn(List.of(failing, succeeding));
+        when(contractMapper.countRenewedDraftsIncludingDeleted(any())).thenReturn(0);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Contract draft = invocation.getArgument(0, Contract.class);
+            if (Long.valueOf(1L).equals(draft.getRenewedFromContractId())) {
+                throw new RuntimeException("boom");
+            }
+            draft.setId(88L);
+            return null;
+        }).when(contractService).saveWithBusinessRules(any(Contract.class));
+        doThrow(new RuntimeException("notification down")).when(notificationService)
+                .publish(anyString(), anyString(), anyString(), any(), anyString());
+
+        assertEquals(1, service.generateRenewalDrafts());
+        verify(contractService, times(2)).saveWithBusinessRules(any());
     }
 }

@@ -370,6 +370,10 @@ public class AssetServiceImpl implements AssetService {
             assetLostIncidentService.createInitial(assetId, incidentDetails, actorUserId, evidenceDocId);
             return assetMapper.selectById(assetId);
         }
+        // 廃棄済みは終端。紛失報告で LOST へ戻さない（#1004）。
+        if (AssetStatusPolicy.DISPOSED.equals(fromStatus)) {
+            throw BusinessException.of(400, "error.asset.disposedCannotReportLost");
+        }
         assertAllowedStatus(fromStatus);
         int updated = assetMapper.updateStatusWithCas(assetId, fromStatus, AssetStatusPolicy.LOST, asset.getVersion());
         if (updated == 0) {

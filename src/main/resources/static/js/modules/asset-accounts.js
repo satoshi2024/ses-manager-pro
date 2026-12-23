@@ -180,7 +180,26 @@ $(function () {
         });
     }
 
+    // 現在の絞り込みをCSV出力リンクへ反映する。OUTBOX（失効要求の未処理一覧）は
+    // exportの母集団と違うため、画面と違う内容を出さないようリンクを隠す。
+    function updateExternalAccountExportLink() {
+        const status = $('#filterStatusSelect').val() || '';
+        const link = $('#btnExportExternalAccountsCsv');
+        if (status === 'OUTBOX') {
+            link.addClass('d-none');
+            return;
+        }
+        link.removeClass('d-none');
+        const params = new URLSearchParams();
+        const systemId = $('#filterSystemSelect').val() || '';
+        if (systemId) params.set('systemId', systemId);
+        if (status) params.set('status', status);
+        const query = params.toString();
+        link.attr('href', '/api/external-accounts/export.csv' + (query ? '?' + query : ''));
+    }
+
     function loadAccounts(page = 1) {
+        updateExternalAccountExportLink();
         const params = {
             page: page,
             size: 50,

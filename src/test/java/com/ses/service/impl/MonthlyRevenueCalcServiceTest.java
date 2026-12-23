@@ -6,8 +6,11 @@ import com.ses.service.billing.MonthlyRevenueCalcService;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +22,9 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class MonthlyRevenueCalcServiceTest {
 
-    private final MonthlyRevenueCalcServiceImpl service = new MonthlyRevenueCalcServiceImpl();
+    // 当月=2026年7月に固定し、実績/見込み区分の月境界を決定的に検証する（#1013）。
+    private final MonthlyRevenueCalcServiceImpl service = new MonthlyRevenueCalcServiceImpl(
+            Clock.fixed(Instant.parse("2026-07-15T00:00:00Z"), ZoneId.of("Asia/Tokyo")));
 
     private Contract contract(Long id, String status, LocalDate start, LocalDate end, String selling, String cost) {
         Contract c = new Contract();
@@ -117,6 +122,51 @@ class MonthlyRevenueCalcServiceTest {
         assertEquals(1500000L, amount.getSales());
         // 粗利: 350k(実績) + 200k(見込み) = 550,000
         assertEquals(550000L, amount.getProfit());
+        assertTrue(amount.isHasActual());
+    }
+
+    // #1013: 終わった月は確定実績が無く売上0円でも見込みにならない。
+    @Test
+    void calc_過去の0円月は実績区分になる() {
+        MonthlyRevenueCalcService.MonthlyAmount amount = service.calc(
+                YearMonth.of(2026, 4), List.of(), new HashMap<>());
+
+        assertEquals(0L, amount.getSales());
+        assertEquals(0L, amount.getProfit());
+        assertTrue(amount.isHasActual());
+    }
+
+    // #1013: 過去月は契約単価フォールバックの金額でも区分は実績（金額自体は従来どおり）。
+    @Test
+    void calc_過去月は確定実績が無くても実績区分になる() {
+        Contract c = contract(1L, "稼動中", LocalDate.of(2026, 4, 1), LocalDate.of(2026, 4, 30),
+                "600000", "400000");
+
+        MonthlyRevenueCalcService.MonthlyAmount amount = service.calc(
+                YearMonth.of(2026, 4), List.of(c), new HashMap<>());
+
+        assertEquals(600000L, amount.getSales());
+        assertTrue(amount.isHasActual());
+    }
+
+    // #1013: 当月・将来月は確定実績が無ければ従来どおり見込み。
+    @Test
+    void calc_当月と将来月は確定実績が無ければ見込み() {
+        assertFalse(service.calc(YearMonth.of(2026, 7), List.of(), new HashMap<>()).isHasActual());
+        assertFalse(service.calc(YearMonth.of(2026, 8), List.of(), new HashMap<>()).isHasActual());
+    }
+
+    // #1013: 将来月でも確定実績があれば実績（従来動作の維持）。
+    @Test
+    void calc_将来月でも確定実績があれば実績区分になる() {
+        Contract c = contract(1L, "稼動中", LocalDate.of(2026, 8, 1), null, "600000", "400000");
+        Map<Long, WorkRecord> confirmed = new HashMap<>();
+        confirmed.put(1L, record(1L, "650000", "400000"));
+
+        MonthlyRevenueCalcService.MonthlyAmount amount = service.calc(
+                YearMonth.of(2026, 8), List.of(c), confirmed);
+
+        assertEquals(650000L, amount.getSales());
         assertTrue(amount.isHasActual());
     }
 

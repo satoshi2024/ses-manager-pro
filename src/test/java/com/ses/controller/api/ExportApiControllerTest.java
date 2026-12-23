@@ -91,11 +91,26 @@ class ExportApiControllerTest {
     @MockitoBean
     private com.ses.service.security.PersistentSessionService persistentSessionService;
 
+    /** wrapper の SQL を読む case が、他の test の実行順に依らず列名を解決できるようにする。 */
+    @org.junit.jupiter.api.BeforeAll
+    static void initTableInfo() {
+        var assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(
+                new com.baomidou.mybatisplus.core.MybatisConfiguration(), "");
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, Engineer.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, Contract.class);
+    }
+
     @BeforeEach
     void allowFullScopeForExistingControllerCases() {
         when(organizationScopeService.hasFullAccess()).thenReturn(true);
         when(authorizationService.isAllowed(any(), any())).thenReturn(true);
         when(persistentSessionService.validateAndTouch(any(), any())).thenReturn(true);
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearTenantContext() {
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
 
     @MockitoBean
@@ -449,10 +464,46 @@ class ExportApiControllerTest {
         verify(excelExportService).exportMonthlyRevenue(any(Integer.class), rows.capture());
         org.junit.jupiter.api.Assertions.assertEquals(12, rows.getValue().size());
         org.junit.jupiter.api.Assertions.assertTrue(
+                rows.getValue().get(0).getLabel().contains("2026"),
+                "年に桁区切りを付けないこと: " + rows.getValue().get(0).getLabel());
+        org.junit.jupiter.api.Assertions.assertTrue(
                 rows.getValue().stream().allMatch(row -> row.getProfit() == null),
                 "粗利は全月 null（Excelでは空欄）であること");
         org.junit.jupiter.api.Assertions.assertTrue(
                 rows.getValue().stream().allMatch(row -> row.getSales() == 1000000L),
                 "売上は従来どおり出力されること");
+    }
+
+    /** #1011: fullAccessでも要員Excelにtenant条件が付く（tenant未設定行を混ぜない）。 */
+    @Test
+    @WithMockUser
+    void exportEngineers_appliesTenantConditionEvenWithFullAccess() throws Exception {
+        when(engineerService.count(any())).thenReturn(0L);
+        when(engineerService.list(org.mockito.ArgumentMatchers.<Wrapper<Engineer>>any()))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/engineers/export").param("status", "Bench"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Wrapper<Engineer>> captor = ArgumentCaptor.captor();
+        verify(engineerService).count(captor.capture());
+        String sql = captor.getValue().getSqlSegment();
+        org.junit.jupiter.api.Assertions.assertTrue(sql.contains("tenant_id"), sql);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) captor.getValue())
+                        .getParamNameValuePairs().containsValue("default"));
+    }
+
+    /** #1011: 一覧で0件になる未知ステータスは、Excelでも空の表だけにする。 */
+    @Test
+    @WithMockUser
+    void exportEngineers_unknownStatusReturnsEmptySheet() throws Exception {
+        mockMvc.perform(get("/api/engineers/export").param("status", "待機"))
+                .andExpect(status().isOk());
+
+        verify(excelExportService).streamEngineers(
+                org.mockito.ArgumentMatchers.<List<Engineer>>argThat(List::isEmpty),
+                any(OutputStream.class));
+        org.mockito.Mockito.verifyNoInteractions(engineerService);
     }
 }

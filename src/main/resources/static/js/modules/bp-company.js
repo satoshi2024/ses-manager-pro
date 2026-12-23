@@ -625,7 +625,7 @@ function loadPriceNegotiations() {
                         <td>${escapeHtml(bpNegotiationStatusLabel(n.status))}</td>
                         <td>${escapeHtml(n.summary || '-')}</td>
                         <td>${escapeHtml(n.resultSummary || '-')}</td>
-                        <td>${escapeHtml(n.recordedBy || '-')}</td>
+                        <td>${escapeHtml(n.recordedByName || n.recordedBy || '-')}</td>
                         <td>${canRespond ? `<button type="button" class="btn btn-outline-primary btn-sm" onclick="openRespondNegotiationModal(${n.id})">${escapeHtml(bpMessage('bpCompany.negotiation.btn.respond', '回答・結果を記録'))}</button>` : ''}</td>
                     </tr>`);
             });

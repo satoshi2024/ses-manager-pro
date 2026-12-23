@@ -232,15 +232,20 @@ public final class SettlementCalculator {
     }
 
     /**
-     * 原価側に適用する方式（#858）。直接指定でも原価側単価が未設定なら上下割で算出する
-     * （見積由来の契約は売単価側だけ直接指定を持つため）。中間割・上下割はそのまま。
+     * 原価側に適用する方式（#858、#993）。原価側の直接指定単価が両方そろっていれば、
+     * 売単価側の方式（上下割・中間割・直接指定）によらず原価は直接指定で算出する。
+     * 原価側単価が未設定（片側だけの旧データ含む）のときは売単価側の方式で算出し、
+     * 売単価側が直接指定のときだけ上下割へ倒す（見積由来の契約は売単価側だけ
+     * 直接指定を持つため）。
      */
     public static SettlementMethod costMethod(SettlementMethod method,
                                               BigDecimal costOverUnitPrice,
                                               BigDecimal costUnderUnitPrice) {
-        if (method == SettlementMethod.DIRECT
-                && !(isValidDirectUnitPrice(costOverUnitPrice)
-                     && isValidDirectUnitPrice(costUnderUnitPrice))) {
+        if (isValidDirectUnitPrice(costOverUnitPrice)
+                && isValidDirectUnitPrice(costUnderUnitPrice)) {
+            return SettlementMethod.DIRECT;
+        }
+        if (method == SettlementMethod.DIRECT) {
             return SettlementMethod.UP_DOWN;
         }
         return method == null ? SettlementMethod.UP_DOWN : method;

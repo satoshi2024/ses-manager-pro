@@ -36,6 +36,10 @@ public class ExternalAccountApiController {
     private final SysUserMapper sysUserMapper;
     private final com.ses.service.impl.AssetAssigneeNameResolver assigneeNameResolver;
 
+    /** CSV見出し・状態表示名を表示言語で出す（#1009）。未配線sliceでは画面の日本語表示名。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
     @GetMapping("/pending-revocations")
     @PreAuthorize("hasAnyRole('管理者', 'HR')")
     public ApiResult<List<ExternalAccountReferenceDto>> pendingRevocations() {
@@ -124,21 +128,79 @@ public class ExternalAccountApiController {
                 assigneeType, assigneeId, status,
                 assetScopeService.getAccessibleEngineerIds(SecurityUtils.currentRole(), SecurityUtils.currentUserId()));
         StringBuilder csv = new StringBuilder(CsvUtils.UTF8_BOM);
-        CsvUtils.appendLine(csv, "id", "system_id", "account_identifier", "status", "revoke_requested_by",
-                "actor_type", "confirmation_source", "actor_type_display", "confirmation_source_display", "human_user_id");
+        // 列構成は従来どおり、見出しと状態・確認主体・確認チャネルは画面と同じ表示名で出す（#1009）。
+        CsvUtils.appendLine(csv, message("common.id", "ID"),
+                message("asset.accounts.csv.systemId", "システムID"),
+                message("asset.accounts.col.accountIdentifier", "アカウント識別子"),
+                message("common.status", "ステータス"),
+                message("asset.accounts.col.revokeRequestedBy", "要求起票者"),
+                message("asset.accounts.col.actorType", "確認主体"),
+                message("asset.accounts.col.confirmationSource", "確認チャネル"),
+                message("asset.accounts.csv.actorTypeDisplay", "確認主体（表示名）"),
+                message("asset.accounts.csv.confirmationSourceDisplay", "確認チャネル（表示名）"),
+                message("asset.accounts.csv.humanUserId", "確認者ユーザーID"));
         for (ExternalAccountReference reference : result.getRecords()) {
             ExternalAccountReferenceDto dto = ExternalAccountReferenceDto.from(reference);
+            String actorType = actorTypeLabel(dto.getActorType());
+            String confirmationSource = confirmationSourceLabel(dto.getConfirmationSource());
             CsvUtils.appendLine(csv,
                     String.valueOf(dto.getId()), String.valueOf(dto.getSystemId()), dto.getAccountIdentifier(),
-                    dto.getStatus(), dto.getRevokeRequestedBy() == null ? "" : String.valueOf(dto.getRevokeRequestedBy()),
-                    dto.getActorType(), dto.getConfirmationSource(),
-                    dto.getActorTypeDisplay(), dto.getConfirmationSourceDisplay(),
+                    statusLabel(dto.getStatus()),
+                    dto.getRevokeRequestedBy() == null ? "" : String.valueOf(dto.getRevokeRequestedBy()),
+                    actorType, confirmationSource, actorType, confirmationSource,
                     dto.getHumanUserId() == null ? "" : String.valueOf(dto.getHumanUserId()));
         }
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=external-account-references.csv")
                 .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .body(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private String message(String key, String japaneseDefault) {
+        return messageSource == null ? japaneseDefault
+                : messageSource.getMessage(key, null, japaneseDefault,
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    /** 画面（asset-accounts.js）と同じ表示名。未知コードは画面同様そのまま出す。 */
+    private String statusLabel(String status) {
+        if (status == null || status.isBlank()) return "";
+        return switch (status) {
+            case "ACTIVE" -> message("asset.accounts.status.ACTIVE", "有効");
+            case "PENDING_CONFIRMATION" -> message("asset.accounts.status.PENDING_CONFIRMATION", "確認待ち");
+            case "UNKNOWN" -> message("asset.accounts.status.UNKNOWN", "要確認");
+            case "EXCEPTION_HOLD" -> message("asset.accounts.status.EXCEPTION_HOLD", "保留");
+            case "SUSPENDED" -> message("asset.accounts.status.SUSPENDED", "停止中");
+            case "REVOKED" -> message("asset.accounts.status.REVOKED", "失効済");
+            default -> status;
+        };
+    }
+
+    private String actorTypeLabel(String actorType) {
+        if (actorType == null || actorType.isBlank() || "未確認".equals(actorType)) {
+            return message("asset.accounts.unconfirmed", "未確認");
+        }
+        return switch (actorType) {
+            case "HUMAN" -> message("lifecycle.event.actorType.HUMAN", "担当者");
+            case "SYSTEM" -> message("lifecycle.event.actorType.SYSTEM", "システム");
+            case "PROVIDER" -> message("lifecycle.event.actorType.PROVIDER", "外部連携");
+            case "LEGACY_UNRESOLVED" -> message("lifecycle.event.actorType.LEGACY_UNRESOLVED", "記録者不明");
+            default -> actorType;
+        };
+    }
+
+    private String confirmationSourceLabel(String source) {
+        if (source == null || source.isBlank() || "未確認".equals(source)) {
+            return message("asset.accounts.unconfirmed", "未確認");
+        }
+        return switch (source) {
+            case "MANUAL_API" -> message("asset.accounts.confirmationSource.MANUAL_API", "画面・API");
+            case "SCHEDULER_POLL" -> message("asset.accounts.confirmationSource.SCHEDULER_POLL", "定期処理");
+            case "PROVIDER_SYNC" -> message("asset.accounts.confirmationSource.PROVIDER_SYNC", "外部連携同期");
+            case "PROVIDER_CALLBACK" -> message("asset.accounts.confirmationSource.PROVIDER_CALLBACK", "外部連携通知");
+            case "LEGACY_UNRESOLVED" -> message("asset.accounts.confirmationSource.LEGACY_UNRESOLVED", "未記録");
+            default -> source;
+        };
     }
 
     private IPage<ExternalAccountReferenceDto> toDtoPage(IPage<ExternalAccountReference> source) {

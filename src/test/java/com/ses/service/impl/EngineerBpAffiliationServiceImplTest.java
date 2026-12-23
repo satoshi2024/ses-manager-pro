@@ -94,7 +94,7 @@ class EngineerBpAffiliationServiceImplTest {
     }
 
     @Test
-    @DisplayName("未来の乗換予約は現在の所属を切らず未来行を追加する")
+    @DisplayName("未来の乗換予約は前区間を開始前日で閉じて未来行を追加する（#1002）")
     void testFutureReservationKeepsCurrentAffiliation() {
         Long engineerId = createEngineer();
         Long companyA = createCompany("ACTIVE");
@@ -110,7 +110,10 @@ class EngineerBpAffiliationServiceImplTest {
         EngineerBpAffiliation current = history.stream()
                 .filter(a -> a.getBpCompanyId().equals(companyA))
                 .findFirst().orElseThrow();
-        assertNull(current.getValidTo(), "未来予約では現在の所属を閉じない");
+        assertEquals(futureStart.minusDays(1), current.getValidTo(),
+                "未来予約でも前区間は開始前日で閉じる（終了日なしが2行並ばない）");
+        assertEquals(1, history.stream().filter(a -> a.getValidTo() == null).count(),
+                "終了日なしの所属は1行だけ");
         assertEquals(companyA, affiliationService.getActiveAffiliationAsOf(engineerId, LocalDate.now()).getBpCompanyId());
         assertEquals(companyB, affiliationService.getActiveAffiliationAsOf(engineerId, futureStart).getBpCompanyId());
     }
@@ -172,6 +175,36 @@ class EngineerBpAffiliationServiceImplTest {
                 engineerId, companyB, LocalDate.of(2026, 4, 1), LocalDate.of(2026, 4, 30));
         assertEquals(LocalDate.of(2026, 4, 1), c.getValidFrom());
         assertEquals(4, affiliationService.getAffiliationHistory(engineerId).size());
+    }
+
+    @Test
+    @DisplayName("終了日を指定しても後続の所属とは重ならず、後続の開始前日で打ち切る（#1002）")
+    void testExplicitEndIsCappedByLaterAffiliation() {
+        Long engineerId = createEngineer();
+        Long companyA = createCompany("ACTIVE");
+        Long companyB = createCompany("ACTIVE");
+        LocalDate laterStart = LocalDate.of(2026, 7, 1);
+        affiliationService.assignBpAffiliation(engineerId, companyB, laterStart, null);
+
+        // 新規の区間
+        EngineerBpAffiliation created = affiliationService.assignBpAffiliation(
+                engineerId, companyA, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 9, 30));
+        assertEquals(LocalDate.of(2026, 6, 30), created.getValidTo());
+
+        // 同じ開始日の更新
+        EngineerBpAffiliation updated = affiliationService.assignBpAffiliation(
+                engineerId, companyA, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 7, 1));
+        assertEquals(created.getId(), updated.getId());
+        assertEquals(LocalDate.of(2026, 6, 30), updated.getValidTo());
+
+        // 後続に掛からない終了日はそのまま
+        assertEquals(LocalDate.of(2026, 3, 31), affiliationService.assignBpAffiliation(
+                engineerId, companyA, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31)).getValidTo());
+
+        List<EngineerBpAffiliation> history = affiliationService.getAffiliationHistory(engineerId);
+        assertEquals(2, history.size());
+        assertEquals(laterStart, history.get(0).getValidFrom());
+        assertNull(history.get(0).getValidTo(), "後続の所属は変えない");
     }
 
     @Test

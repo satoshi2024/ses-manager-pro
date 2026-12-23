@@ -374,6 +374,8 @@ public class GlobalExceptionHandler {
             case 403 -> HttpStatus.FORBIDDEN;
             case 404 -> HttpStatus.NOT_FOUND;
             case 409 -> HttpStatus.CONFLICT;
+            // 廃棄済み文書のファイルなど、もう存在しないもの（#1003）。
+            case 410 -> HttpStatus.GONE;
             // SafeErrorPolicy.safeHttpCodeが許可する413（上限超過）をstatus行でも413として返す。
             case 413 -> HttpStatus.PAYLOAD_TOO_LARGE;
             // 同じく許可済みの415（添付できないファイル形式。NF-02 P3-N2-1）。

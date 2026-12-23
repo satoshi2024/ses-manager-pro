@@ -438,10 +438,10 @@ function openSalesOrderDetail(id, fromLink) {
             html += `<button type="button" class="btn btn-sm btn-danger btn-cancel-approval">${SES.i18n.t('salesOrder.btn.cancelApproval', '取消を承認申請')}</button>`;
         }
         if (d.sourceDocumentId) {
-            html += `<a class="btn btn-sm btn-outline-secondary" href="/api/sales-orders/${d.id}/documents/${d.sourceDocumentId}/download">${SES.i18n.t('salesOrder.btn.sourceDoc', '原本DL')}</a>`;
+            html += `<button type="button" class="btn btn-sm btn-outline-secondary" id="btnSourceDocDownload">${SES.i18n.t('salesOrder.btn.sourceDoc', '原本DL')}</button>`;
         }
         if (d.acknowledgementDocumentId) {
-            html += `<a class="btn btn-sm btn-outline-secondary" href="/api/sales-orders/${d.id}/acknowledgement-pdf/download">${SES.i18n.t('salesOrder.btn.ackDoc', '注文請DL')}</a>`;
+            html += `<button type="button" class="btn btn-sm btn-outline-secondary" id="btnAckDocDownload">${SES.i18n.t('salesOrder.btn.ackDoc', '注文請DL')}</button>`;
         }
         html += `</div>`;
         body.innerHTML = html;
@@ -465,6 +465,13 @@ function openSalesOrderDetail(id, fromLink) {
         if (contractBtn) contractBtn.addEventListener('click', () => createOrderContracts(d.id));
         const cancelApprovalBtn = body.querySelector('.btn-cancel-approval');
         if (cancelApprovalBtn) cancelApprovalBtn.addEventListener('click', () => requestCancelApproval(d.id));
+        // 廃棄済み原本は 410 になる。直接遷移で JSON の文字だけのページにせず理由を出す（#1003）。
+        const sourceDocBtn = body.querySelector('#btnSourceDocDownload');
+        if (sourceDocBtn) sourceDocBtn.addEventListener('click', () => SES.download(
+            `/api/sales-orders/${d.id}/documents/${d.sourceDocumentId}/download`, 'order_document_' + d.sourceDocumentId));
+        const ackDocBtn = body.querySelector('#btnAckDocDownload');
+        if (ackDocBtn) ackDocBtn.addEventListener('click', () => SES.download(
+            `/api/sales-orders/${d.id}/acknowledgement-pdf/download`, 'order_ack_' + d.id + '.pdf'));
         const diffApprovalBtn = body.querySelector('#btnConditionDiffApproval');
         if (diffApprovalBtn) diffApprovalBtn.addEventListener('click', () => requestConditionDiffApproval(d.id));
     }).catch(error => {

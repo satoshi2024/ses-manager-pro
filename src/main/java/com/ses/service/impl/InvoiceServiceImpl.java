@@ -2128,18 +2128,36 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
                 .collect(java.util.stream.Collectors.toSet());
         java.util.List<Invoice> returnRows = pageIds.isEmpty() ? java.util.List.of()
                 : this.baseMapper.selectList(new QueryWrapper<Invoice>()
-                        .select("original_invoice_id")
+                        .select("original_invoice_id", "total")
                         .eq("invoice_type", "RETURN")
                         .in("original_invoice_id", pageIds));
-        java.util.Set<Long> returnedOriginalIds = (returnRows == null ? java.util.List.<Invoice>of() : returnRows).stream()
+        java.util.List<Invoice> returns = returnRows == null ? java.util.List.of() : returnRows;
+        java.util.Set<Long> returnedOriginalIds = returns.stream()
                         .map(Invoice::getOriginalInvoiceId)
                         .collect(java.util.stream.Collectors.toSet());
+        // 入金残高の正本は実効請求額（原請求額＋返還額）。一覧の行ごとに
+        // 返還合計を集計して渡し、画面が原請求額から残高を数えないようにする（#999）。
+        java.util.Map<Long, BigDecimal> returnedTotals = new java.util.HashMap<>();
+        for (Invoice returned : returns) {
+            if (returned.getOriginalInvoiceId() != null) {
+                returnedTotals.merge(returned.getOriginalInvoiceId(),
+                        returned.getTotal() != null ? returned.getTotal() : BigDecimal.ZERO,
+                        BigDecimal::add);
+            }
+        }
         result.setRecords(source.getRecords().stream()
                 .map(invoice -> {
                     com.ses.dto.invoice.InvoiceListDto dto = com.ses.dto.invoice.InvoiceListDto.from(
                             invoice, customerNames.get(invoice.getCustomerId()));
                     dto.setReturned(returnedOriginalIds.contains(invoice.getId())
                             || "返還済".equals(invoice.getStatus()));
+                    BigDecimal total = invoice.getTotal() != null ? invoice.getTotal() : BigDecimal.ZERO;
+                    // 返還請求書自身は返還の対象ではないため、実効額はそのままの合計。
+                    BigDecimal returnedTotal = "RETURN".equals(invoice.getInvoiceType())
+                            ? BigDecimal.ZERO
+                            : returnedTotals.getOrDefault(invoice.getId(), BigDecimal.ZERO);
+                    dto.setReturnedTotal(returnedTotal);
+                    dto.setEffectiveTotal(total.add(returnedTotal));
                     return dto;
                 })
                 .toList());

@@ -34,6 +34,10 @@ public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiatio
     @Autowired(required = false)
     private com.ses.mapper.ContractMapper contractMapper;
 
+    /** 記録者・回答記録者の氏名解決用（#998）。テストslice等で無い場合はログインIDを表示する。 */
+    @Autowired(required = false)
+    private com.ses.mapper.SysUserMapper sysUserMapper;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public BpPriceNegotiation requestNegotiation(RequestCommand command) {
@@ -91,6 +95,7 @@ public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiatio
                 .build();
 
         this.save(neg);
+        resolveDisplayNames(List.of(neg));
         return neg;
     }
 
@@ -163,7 +168,11 @@ public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiatio
         if (!updated) {
             throw BusinessException.of(409, "error.bpPriceNegotiation.conflict");
         }
-        return this.getById(command.negotiationId());
+        BpPriceNegotiation updatedNeg = this.getById(command.negotiationId());
+        if (updatedNeg != null) {
+            resolveDisplayNames(List.of(updatedNeg));
+        }
+        return updatedNeg;
     }
 
     @Override
@@ -179,7 +188,48 @@ public class BpPriceNegotiationServiceImpl extends ServiceImpl<BpPriceNegotiatio
         wrapper.eq(BpPriceNegotiation::getBpCompanyId, bpCompanyId)
                 .orderByDesc(BpPriceNegotiation::getRequestedAt)
                 .orderByDesc(BpPriceNegotiation::getId);
-        return this.list(wrapper);
+        List<BpPriceNegotiation> negotiations = this.list(wrapper);
+        resolveDisplayNames(negotiations);
+        return negotiations;
+    }
+
+    /**
+     * 記録者・回答記録者の表示名を氏名へ解決する（#998）。
+     * DB にはログインIDを残し（改名・同姓同名でも行為者を特定できる）、表示だけを
+     * 同一tenantの sys_user.real_name にする。利用者が見つからない・氏名が空の
+     * 旧行はログインIDをそのまま出す（空欄にして誰の記録か分からなくしない）。
+     */
+    private void resolveDisplayNames(List<BpPriceNegotiation> negotiations) {
+        if (negotiations == null || negotiations.isEmpty()) {
+            return;
+        }
+        java.util.Set<String> usernames = new java.util.LinkedHashSet<>();
+        for (BpPriceNegotiation neg : negotiations) {
+            if (neg.getRecordedBy() != null && !neg.getRecordedBy().isBlank()) {
+                usernames.add(neg.getRecordedBy());
+            }
+            if (neg.getRespondedBy() != null && !neg.getRespondedBy().isBlank()) {
+                usernames.add(neg.getRespondedBy());
+            }
+        }
+        java.util.Map<String, String> names = new java.util.HashMap<>();
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId();
+        if (tenantId == null) {
+            tenantId = SecurityUtils.currentTenantId();
+        }
+        if (sysUserMapper != null && tenantId != null && !usernames.isEmpty()) {
+            for (com.ses.entity.SysUser user
+                    : sysUserMapper.selectDisplayNamesByUsernamesAndTenant(usernames, tenantId)) {
+                if (user.getUsername() != null && user.getRealName() != null
+                        && !user.getRealName().isBlank()) {
+                    names.put(user.getUsername(), user.getRealName());
+                }
+            }
+        }
+        for (BpPriceNegotiation neg : negotiations) {
+            neg.setRecordedByName(names.getOrDefault(neg.getRecordedBy(), neg.getRecordedBy()));
+            neg.setRespondedByName(names.getOrDefault(neg.getRespondedBy(), neg.getRespondedBy()));
+        }
     }
 
     private static String trimToNull(String value) {
