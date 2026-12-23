@@ -36,6 +36,9 @@ public class NotificationServiceImpl implements NotificationService {
     private OrganizationScopeService organizationScopeService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NotificationOutboxService notificationOutboxService;
+    /** 「自分の安全の設定」を開けるかの規則（#1006）。スライスでは無いため任意依存にし、無い時は開けない扱いにする。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.SecondFactorAccess secondFactorAccess;
     private final UserOrganizationMapper userOrganizationMapper;
     private final SysUserMapper sysUserMapper;
     private final java.time.Clock clock;
@@ -49,6 +52,7 @@ public class NotificationServiceImpl implements NotificationService {
                 : notificationMapper.selectPageForUserScopedByTenant(tenantId, userId, null, null, 10, 0,
                 organizationScopeService.hasFullAccess(), organizations);
         list.forEach(this::translateDto);
+        hideUnreachableSecuritySettings(list);
         return list;
     }
 
@@ -69,6 +73,7 @@ public class NotificationServiceImpl implements NotificationService {
                 : notificationMapper.selectPageForUserScopedByTenant(tenantId, userId, type, unreadOnly, (int) size, offset,
                 organizationScopeService.hasFullAccess(), ids);
         records.forEach(this::translateDto);
+        hideUnreachableSecuritySettings(records);
         long total = ids == null
                 ? notificationMapper.countPageForUserByTenant(tenantId, userId, type, unreadOnly)
                 : notificationMapper.countPageForUserScopedByTenant(tenantId, userId, type, unreadOnly,
@@ -98,6 +103,34 @@ public class NotificationServiceImpl implements NotificationService {
         }
         dto.setMessage(com.ses.service.notification.NotificationMessageText.resolve(
                 dto.getMessage(), messageSource, LocaleContextHolder.getLocale(), dto.getMessage()));
+    }
+
+    /**
+     * 閲覧者が「自分の安全の設定」（/security/settings）を開けない時は、その遷移先を外す（#1006）。
+     *
+     * <p>この画面は認証アプリを使える主体だけに開き、ほかの人には404を返す。開けるかは今の session とログイン方式で決まり、
+     * 通知を書く時（宛先は別の人で、設定も後で変わり得る）には決められないため、画面と同じ規則で読む時に判定する。
+     * 保存済みの通知にも同じく効く。{@link #translateDto} の補完（管理者は利用者管理）の後に外し、補完させない。</p>
+     */
+    private void hideUnreachableSecuritySettings(List<NotificationDto> notifications) {
+        List<NotificationDto> targets = notifications.stream()
+                .filter(dto -> com.ses.common.constant.NotificationLinks.SECURITY_SETTINGS.equals(dto.getLinkUrl()))
+                .toList();
+        if (!targets.isEmpty() && !canOpenSecuritySettings()) {
+            targets.forEach(dto -> dto.setLinkUrl(null));
+        }
+    }
+
+    /** {@code SecuritySettingsPageController} と同じ判定。確かめられない時は開けない扱いにする。 */
+    private boolean canOpenSecuritySettings() {
+        if (secondFactorAccess == null
+                || !(org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                instanceof org.springframework.web.context.request.ServletRequestAttributes attributes)) {
+            return false;
+        }
+        return secondFactorAccess.mayUseTotp(
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication(),
+                attributes.getRequest());
     }
 
     @Override
