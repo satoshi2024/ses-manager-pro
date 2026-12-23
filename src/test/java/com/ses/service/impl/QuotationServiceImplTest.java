@@ -260,6 +260,82 @@ public class QuotationServiceImplTest {
     }
 
     @Test
+    void approvalSnapshot_案件の無い見積の受注申請は申請時点で409になる() {
+        // #994: 契約ドラフトの有無によらず、承認時ではなく申請受付時点で止める。
+        Quotation q = new Quotation();
+        q.setId(5L);
+        q.setCustomerId(1L);
+        q.setEngineerId(2L);
+        q.setStatus("提出済");
+        q.setUnitPrice(new BigDecimal("600000"));
+        when(quotationMapper.selectByIdForUpdate(5L)).thenReturn(q);
+        when(quotationLineMapper.selectByQuotationId(5L)).thenReturn(java.util.List.of());
+        when(engineerMapper.selectById(2L)).thenReturn(new com.ses.entity.Engineer());
+        QuotationApprovalAdapter adapter = new QuotationApprovalAdapter(quotationMapper, quotationService,
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(com.ses.service.approval.ApprovalOrganizationResolver.class));
+
+        for (boolean createDraft : new boolean[]{false, true}) {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> adapter.snapshot(5L, java.util.Map.of(
+                            "operation", "status", "status", "受注", "createDraft", createDraft)));
+            assertEquals(409, ex.getCode());
+            assertTrue(ex.getMessage().contains("error.quotation.projectRequired"), ex.getMessage());
+        }
+        // 提出申請は案件なしでも従来どおり受け付ける（下書き・提出時は任意）。
+        q.setStatus("下書き");
+        assertNotNull(adapter.snapshot(5L, java.util.Map.of("operation", "status", "status", "提出済")));
+    }
+
+    @Test
+    void validateStatusChange_遷移不可とドラフトのみ申請の前提も申請時点で止める() {
+        Quotation q = new Quotation();
+        q.setId(6L);
+        q.setCustomerId(1L);
+        q.setProjectId(9L);
+        q.setEngineerId(2L);
+        q.setStatus("下書き");
+        when(quotationMapper.selectByIdForUpdate(6L)).thenReturn(q);
+
+        // 下書きから受注への直接遷移は承認適用時まで残さない。
+        BusinessException transition = assertThrows(BusinessException.class,
+                () -> quotationService.validateStatusChange(6L, "受注", false));
+        assertTrue(transition.getMessage().contains("error.quotation.statusTransitionInvalid"));
+
+        // 契約ドラフト生成だけの申請は受注済みでなければ受け付けない。
+        BusinessException draft = assertThrows(BusinessException.class,
+                () -> quotationService.validateStatusChange(6L, "", true));
+        assertTrue(draft.getMessage().contains("error.quotation.notAccepted"));
+
+        // 案件・要員がそろった受注申請は通る。
+        q.setStatus("提出済");
+        when(quotationLineMapper.selectByQuotationId(6L)).thenReturn(java.util.List.of());
+        when(engineerMapper.selectById(2L)).thenReturn(new com.ses.entity.Engineer());
+        when(projectMapper.selectById(9L)).thenReturn(new Project());
+        quotationService.validateStatusChange(6L, "受注", true);
+    }
+
+    @Test
+    void conflictBeforeApply_案件の無い旧申請は承認待ちに残さず競合で終端する() {
+        // #994 以前に受け付けられた申請（案件なし受注）も、承認で409のまま残さない。
+        Quotation q = new Quotation();
+        q.setId(7L);
+        q.setCustomerId(1L);
+        q.setEngineerId(2L);
+        q.setStatus("提出済");
+        when(quotationMapper.selectByIdForUpdate(7L)).thenReturn(q);
+        when(quotationLineMapper.selectByQuotationId(7L)).thenReturn(java.util.List.of());
+        when(engineerMapper.selectById(2L)).thenReturn(new com.ses.entity.Engineer());
+        QuotationApprovalAdapter adapter = new QuotationApprovalAdapter(quotationMapper, quotationService,
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(com.ses.service.approval.ApprovalOrganizationResolver.class));
+        com.ses.entity.ApprovalRequest request = com.ses.entity.ApprovalRequest.builder()
+                .targetId(7L).payloadJson("{\"status\":\"受注\",\"createDraft\":false}").build();
+
+        assertTrue(adapter.conflictBeforeApply(request));
+    }
+
+    @Test
     void appendRemark_locksAndAppends() {
         // R3R-24: 行ロック内で最新値へ追記する。
         Quotation current = new Quotation();

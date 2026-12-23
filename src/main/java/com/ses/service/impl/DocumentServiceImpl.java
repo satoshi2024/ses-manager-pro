@@ -922,6 +922,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
     @Override
     public InputStream download(Long documentId, Integer versionNo) {
+        assertNotDisposed(documentId);
         DocumentVersion version = findVersion(documentId, versionNo);
         if (version == null) {
             throw BusinessException.of(404, "error.document.versionNotFound");
@@ -937,6 +938,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
 
     @Override
     public InputStream downloadForForm(Long documentId, Integer versionNo) {
+        assertNotDisposed(documentId);
         DocumentVersion version = findVersion(documentId, versionNo);
         if (version == null) {
             throw BusinessException.of(404, "error.document.versionNotFound");
@@ -969,6 +971,18 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     public String getVersionStorageKey(Long documentId, Integer versionNo) {
         DocumentVersion version = findVersion(documentId, versionNo);
         return version != null ? version.getStorageKey() : null;
+    }
+
+    /**
+     * 廃棄済み文書の実体は物理削除済みのため、storage を開く前に 410 で返す（#1003）。
+     * 開いてから失敗すると RuntimeException が 500 になり、理由も伝わらない。
+     * 文書詳細・注文の原本DLなど download の全入口で共通に効くようここで判定する。
+     */
+    private void assertNotDisposed(Long documentId) {
+        Document doc = getDocumentOrThrow(documentId);
+        if ("DISPOSED".equals(doc.getStatus())) {
+            throw BusinessException.of(410, "error.document.disposedFileGone");
+        }
     }
 
     private DocumentVersion findVersion(Long documentId, Integer versionNo) {

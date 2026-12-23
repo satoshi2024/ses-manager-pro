@@ -291,11 +291,18 @@ function renderDetail(doc) {
                     <td><span class="badge bg-light text-dark">${escapeHtml(sourceTypeLabel(v.sourceType))}</span></td>
                     <td>${scanBadge}</td>
                     <td class="text-center">
-                        <a href="/api/documents/${doc.id}/versions/${v.versionNo}/download" class="btn btn-outline-success btn-sm"><i class="bi bi-download"></i> DL</a>
+                        ${doc.status === 'DISPOSED'
+                            ? '<span class="text-muted small">' + escapeHtml(SES.i18n.t('error.document.disposedFileGone', '廃棄済のためファイルはありません')) + '</span>'
+                            : `<button type="button" class="btn btn-outline-success btn-sm btn-version-download" data-version="${v.versionNo}" data-name="${escapeHtml(v.originalName || 'document.pdf')}"><i class="bi bi-download"></i> DL</button>`}
                     </td>
                 </tr>
             `;
             $vBody.append(tr);
+        });
+        // 直接遷移するとエラー時に JSON の文字だけのページになるため、共通 download で理由を出す（#1003）。
+        $vBody.find('.btn-version-download').on('click', function () {
+            SES.download('/api/documents/' + encodeURIComponent(doc.id) + '/versions/'
+                + encodeURIComponent($(this).data('version')) + '/download', $(this).attr('data-name'));
         });
     } else {
         $vBody.append('<tr><td colspan="7" class="text-center py-3 text-muted">' + escapeHtml(SES.i18n.t('document.detail.noVersions', '版履歴がありません')) + '</td></tr>');

@@ -884,6 +884,20 @@ class DocumentServiceImplTest {
     }
 
     @Test
+    void download_disposedDocument_returns410WithoutOpeningStorage() {
+        Document disposed = digitalInvoiceDocument(96L, "1", "ORDER_RECEIVED");
+        disposed.setStatus("DISPOSED");
+        when(documentMapper.selectOne(any())).thenReturn(disposed);
+
+        BusinessException error = assertThrows(BusinessException.class, () -> sut.download(96L, 1));
+        BusinessException formError = assertThrows(BusinessException.class, () -> sut.downloadForForm(96L, 1));
+
+        assertEquals(410, error.getCode());
+        assertEquals(410, formError.getCode());
+        verify(documentStorage, never()).open(anyString());
+    }
+
+    @Test
     void addVersion_digitalInvoiceOtherLegalEntityRejected() {
         when(documentMapper.selectOne(any())).thenReturn(digitalInvoiceDocument(93L, "2", "INVOICE_OUT"));
         var request = DocumentRegisterRequest.builder()

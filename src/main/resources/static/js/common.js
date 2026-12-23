@@ -944,15 +944,18 @@ const SES = {
                 const iconClass = resolveNotificationIcon(n);
                 const unreadClass = !n.isRead ? 'notification-item-unread' : '';
                 // message には要員名等の利用者入力が含まれるため必ずエスケープする（XSS対策）
-                return `<a class="dropdown-item notification-item ${unreadClass}" href="#" data-id="${n.id}" data-url="${SES.escapeHtml(n.linkUrl || '#')}">
+                const inner = `
                             <i class="bi ${SES.escapeHtml(iconClass)} ${colorClass} notification-item-icon"></i>
                             <span class="notification-item-body">
                                 ${n.title ? `<span class="notification-item-title fw-semibold d-block">${SES.escapeHtml(n.title)}</span>` : ''}
                                 <span class="notification-item-message">${SES.escapeHtml(n.message)}</span>
                                 ${n.date ? `<span class="small text-muted d-block mt-1">${SES.escapeHtml(n.date)}</span>` : ''}
                             </span>
-                            ${!n.isRead ? '<span class="notification-unread-dot" aria-hidden="true"></span>' : ''}
-                        </a>`;
+                            ${!n.isRead ? '<span class="notification-unread-dot" aria-hidden="true"></span>' : ''}`;
+                // 遷移先が無い通知は押せる見た目にしない（#1006）。
+                return n.linkUrl
+                    ? `<a class="dropdown-item notification-item ${unreadClass}" href="#" data-id="${n.id}" data-url="${SES.escapeHtml(n.linkUrl)}">${inner}</a>`
+                    : `<span class="dropdown-item-text notification-item ${unreadClass}">${inner}</span>`;
             }).join('');
             html += '</div>';
             

@@ -34,6 +34,8 @@ public class PdfFontUtils {
      * ラベルが欠字になっていた（PR #961 review 高3）。文字集合と再生成手順は
      * scripts/subset-noto-cjk.py、ライセンスは
      * licenses/NotoSansCJK-OFL-1.1.txt を参照。
+     * サブセットは CID=GID を保つ {@code --retain-gids} で生成すること。
+     * ずらすと OpenPDF の埋め込みで CJK が空白になる（#996）。
      * 実体は {@code <name>.otf.gz.b64}（gzip+base64 テキスト）で同梱し、
      * 起動時に復号する。通常の {@code .otf} が置かれていればそちらを優先する。
      */

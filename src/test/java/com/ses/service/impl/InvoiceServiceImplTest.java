@@ -784,6 +784,48 @@ public class InvoiceServiceImplTest {
         assertEquals("INV-202611-0020", result.getRecords().get(0).getInvoiceNo());
     }
 
+    // #999: 一部返還した請求書の一覧行は、入金残高の基準になる実効請求額を持つこと。
+    @Test
+    void testPageForList_EffectiveTotalSubtractsReturns() {
+        Invoice original = new Invoice();
+        original.setId(11L);
+        original.setCustomerId(29L);
+        original.setInvoiceNo("INV-202611-0002");
+        original.setTotal(new BigDecimal("1431526"));
+        original.setStatus("一部返還");
+        Invoice returned = new Invoice();
+        returned.setId(12L);
+        returned.setCustomerId(29L);
+        returned.setInvoiceType("RETURN");
+        returned.setOriginalInvoiceId(11L);
+        returned.setTotal(new BigDecimal("-68750"));
+        var source = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice>(1, 20, 2);
+        source.setRecords(List.of(original, returned));
+        when(invoiceMapper.selectPage(any(), any())).thenReturn(source);
+        Customer customer = new Customer();
+        customer.setId(29L);
+        customer.setCompanyName("検証顧客株式会社");
+        when(customerMapper.selectBatchIds(any())).thenReturn(List.of(customer));
+        Invoice returnRow1 = new Invoice();
+        returnRow1.setOriginalInvoiceId(11L);
+        returnRow1.setTotal(new BigDecimal("-55000"));
+        Invoice returnRow2 = new Invoice();
+        returnRow2.setOriginalInvoiceId(11L);
+        returnRow2.setTotal(new BigDecimal("-13750"));
+        when(invoiceMapper.selectList(any())).thenReturn(List.of(returnRow1, returnRow2));
+
+        var result = invoiceService.pageForList(
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20),
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<>());
+
+        // 1,431,526 - 55,000 - 13,750 = 1,362,776（入金 1,362,776 で残高0になる基準）
+        assertEquals(0, new BigDecimal("-68750").compareTo(result.getRecords().get(0).getReturnedTotal()));
+        assertEquals(0, new BigDecimal("1362776").compareTo(result.getRecords().get(0).getEffectiveTotal()));
+        // 返還請求書自身の実効額はそのままの合計（負額）で、返還合計は0。
+        assertEquals(0, BigDecimal.ZERO.compareTo(result.getRecords().get(1).getReturnedTotal()));
+        assertEquals(0, new BigDecimal("-68750").compareTo(result.getRecords().get(1).getEffectiveTotal()));
+    }
+
     @Test
     void testDetail_PopulatesQualifiedInvoiceInfo() {
         Long invoiceId = 1L;

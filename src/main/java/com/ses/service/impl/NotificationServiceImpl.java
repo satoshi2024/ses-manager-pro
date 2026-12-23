@@ -89,6 +89,13 @@ public class NotificationServiceImpl implements NotificationService {
         }
         // key形式・旧文言の解決はWebhookと共通（NotificationMessageText）。画面は閲覧者の言語で、
         // 文言が無い保存値は従来どおりそのまま出す。
+        // link_url が無い旧 ACCOUNT_SECURITY 通知（#1006）は、管理者なら利用者管理で確かめられる。
+        if ((dto.getLinkUrl() == null || dto.getLinkUrl().isBlank())
+                && "ACCOUNT_SECURITY".equals(dto.getType())
+                && com.ses.common.constant.StatusConstants.ROLE_ADMIN
+                        .equals(com.ses.common.util.SecurityUtils.currentRole())) {
+            dto.setLinkUrl(com.ses.common.constant.NotificationLinks.USER_LIST);
+        }
         dto.setMessage(com.ses.service.notification.NotificationMessageText.resolve(
                 dto.getMessage(), messageSource, LocaleContextHolder.getLocale(), dto.getMessage()));
     }

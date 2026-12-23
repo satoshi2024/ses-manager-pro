@@ -407,7 +407,7 @@ public class BpOrderServiceImpl implements BpOrderService {
         BigDecimal cost = contract.getCostPrice();
         BigDecimal monthlyAmount = cost != null && cost.compareTo(BigDecimal.ZERO) > 0 ? cost : null;
 
-        // #858: BP向け単価は原価側の精算方式（直接指定の原価単価が無ければ上下割）で算出する。
+        // #858/#993: BP向け単価は原価側の精算方式（原価単価が両方あれば直接指定、無ければ売側方式・直接指定時は上下割）で算出する。
         com.ses.service.billing.SettlementMethod costMethod =
                 com.ses.service.billing.SettlementCalculator.costMethod(
                         com.ses.service.billing.SettlementMethod.parseOrUpDown(contract.getSettlementMethod()),

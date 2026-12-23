@@ -50,7 +50,8 @@ const sandbox = {
     bootstrap: { Modal: class { show() {} static getInstance() { return { hide() {} }; } } },
     // 一部入金: 合計 1,000,000 円に対して 521,500 円入金済み → 残高 478,500 円
     fetch: () => Promise.resolve({
-        json: () => Promise.resolve({ code: 200, data: [{ id: 1, paidDate: '2026-12-01', amount: 521500, fee: 0, remarks: '' }] })
+        json: () => Promise.resolve({ code: 200, data: sandbox.__payments
+            || [{ id: 1, paidDate: '2026-12-01', amount: 521500, fee: 0, remarks: '' }] })
     })
 };
 sandbox.globalThis = sandbox;
@@ -67,7 +68,25 @@ setTimeout(() => {
     try {
         assert.strictEqual(el('paymentBalance').textContent, '￥478,500');
         assert.strictEqual(el('paymentRemaining').textContent, 'あと 478,500 円で入金済');
-        console.log('ok - 残高案内が二重表示にならない');
+        // #999: 一覧行は原請求額ではなく実効請求額（返還分を差し引いた額）を
+        // 入金モーダルへ渡すこと。実効額まで入金済みなら残高0で案内も出ない。
+        const invoiceJs = read('src/main/resources/static/js/modules/invoice.js');
+        assert.ok(invoiceJs.includes('inv.effectiveTotal != null ? inv.effectiveTotal : inv.total'),
+            '入金ボタンが実効請求額を渡していない');
+        sandbox.__payments = [{ id: 2, paidDate: '2026-12-23', amount: 1362776, fee: 0, remarks: '' }];
+        sandbox.__setPayment(23, 1362776);
+        sandbox.__loadPayments();
+        setTimeout(() => {
+            try {
+                assert.strictEqual(el('paymentBalance').textContent, '￥0');
+                assert.strictEqual(el('paymentRemaining').textContent, '');
+                assert.strictEqual(el('btnSubmitPayment').disabled, true);
+                console.log('ok - 残高案内が二重表示にならない／実効請求額で残高0になる');
+            } catch (e) {
+                console.error('FAIL - ' + e.message);
+                process.exit(1);
+            }
+        }, 50);
     } catch (e) {
         console.error('FAIL - ' + e.message);
         process.exit(1);

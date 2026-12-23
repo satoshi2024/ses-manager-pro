@@ -353,6 +353,18 @@ function assetHistoryScenario() {
                         eventSummary: 'ステータスを変更しました: IN_STOCK -> ASSIGNED'
                     },
                     {
+                        eventTime: '2026-12-02T11:00:00', eventType: 'CREATED',
+                        fromStatus: null, toStatus: 'IN_STOCK',
+                        assigneeType: null, assigneeId: null, assigneeName: null,
+                        eventSummary: '資産を新規登録しました（タグ: IT29-PC-LOST, 名称: ASSIGNED端末）'
+                    },
+                    {
+                        eventTime: '2026-12-02T12:00:00', eventType: 'STATUS_CHANGED',
+                        fromStatus: 'ASSIGNED', toStatus: 'LOST',
+                        assigneeType: null, assigneeId: null, assigneeName: null,
+                        eventSummary: 'ステータスを変更しました: ASSIGNED -> LOST (タグ IT29-PC-LOST の確認)'
+                    },
+                    {
                         eventTime: '2026-12-03T10:00:00', eventType: 'UPDATED',
                         fromStatus: 'UNKNOWN_CODE', toStatus: null,
                         assigneeType: 'USER', assigneeId: 45, assigneeName: '山田太郎',
@@ -375,8 +387,12 @@ function assetHistoryScenario() {
     const html = dom.el('#historyEventsBody').appended.join('\n');
     assert.ok(!html.includes('ENGINEER#123'), '解決不可の貸与先内部コードを出さないこと: ' + html);
     assert.ok(html.includes('要員（名称不明）'), '貸与先は表示名フォールバックになること');
-    assert.ok(!html.includes('IN_STOCK') && !html.includes('ASSIGNED'),
-        '状態変更要約の内部コードを出さないこと: ' + html);
+    assert.ok(!html.includes('IN_STOCK') && !html.includes('ASSIGNED ->') && !html.includes('-> LOST'),
+        '状態変更要約の定型部分の内部コードを出さないこと: ' + html);
+    assert.ok(html.includes('タグ: IT29-PC-LOST') && html.includes('名称: ASSIGNED端末'),
+        '資産番号・名称中の状態コードと同じ綴りは置き換えないこと (#1005): ' + html);
+    assert.ok(html.includes('(タグ IT29-PC-LOST の確認)'),
+        '理由中の状態コードと同じ綴りは置き換えないこと (#1005): ' + html);
     assert.ok(html.includes('保管中 (貸出可)') && html.includes('貸与中'),
         '状態は表示名になること');
     assert.ok(!html.includes('UNKNOWN_CODE'), '未知ステータスの生値を出さないこと');

@@ -401,8 +401,10 @@ function renderTable(records) {
             : `<span class="badge bg-accent-red">${SES.i18n.t('todo.list.badge.unread')}</span>`;
 
         const safeUrl = SES.escapeHtml(item.linkUrl || '#');
+        // 遷移先が無い通知は押せる見た目にしない（#1006）。既読化は行内のボタンで行う。
+        const clickableClass = item.linkUrl ? ' cursor-pointer' : '';
         html += `
-            <tr class="${rowClass} cursor-pointer" onclick="handleRowClick(event, ${item.id}, this.dataset.url)" data-url="${safeUrl}">
+            <tr class="${rowClass}${clickableClass}" onclick="handleRowClick(event, ${item.id}, this.dataset.url)" data-url="${safeUrl}">
                 <td class="ps-4">${badgeHtml}</td>
                 <td class="small text-muted">${SES.escapeHtml(item.date || '')}</td>
                 <td class="notification-message-cell">

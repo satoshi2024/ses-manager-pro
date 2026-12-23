@@ -71,7 +71,7 @@ class BpAffiliationNegotiationScopeUnitTest {
     @Test
     @DisplayName("所属登録は範囲外・不存在会社（404）で所属行を作らない")
     void assignRejectsInaccessibleCompany() {
-        when(engineerMapper.selectById(10L)).thenReturn(new Engineer());
+        when(engineerMapper.selectByIdForUpdate(10L)).thenReturn(new Engineer());
         when(bpCompanyService.requireAccessibleBpCompany(100L))
                 .thenThrow(new BusinessException(404, "BP会社が見つかりません: 100"));
 
@@ -84,7 +84,7 @@ class BpAffiliationNegotiationScopeUnitTest {
     @Test
     @DisplayName("所属登録は非ACTIVE会社を404で拒否する")
     void assignRejectsNonActiveCompany() {
-        when(engineerMapper.selectById(10L)).thenReturn(new Engineer());
+        when(engineerMapper.selectByIdForUpdate(10L)).thenReturn(new Engineer());
         when(bpCompanyService.requireAccessibleBpCompany(100L)).thenReturn(company("SUSPENDED"));
 
         BusinessException ex = assertThrows(BusinessException.class, () ->
@@ -96,7 +96,7 @@ class BpAffiliationNegotiationScopeUnitTest {
     @Test
     @DisplayName("所属登録は不存在要員を404で拒否し、会社校验まで進まない")
     void assignRejectsMissingEngineer() {
-        when(engineerMapper.selectById(10L)).thenReturn(null);
+        when(engineerMapper.selectByIdForUpdate(10L)).thenReturn(null);
 
         BusinessException ex = assertThrows(BusinessException.class, () ->
                 affiliationService.assignBpAffiliation(10L, 100L, LocalDate.of(2026, 1, 1), null));

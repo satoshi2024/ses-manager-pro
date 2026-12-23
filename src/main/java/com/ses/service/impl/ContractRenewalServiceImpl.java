@@ -62,7 +62,7 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
                         "SYSTEM",
                         "契約更新ドラフト作成エラー",
                         "契約 " + original.getContractNo() + " の自動更新でエラーが発生しました。",
-                        null, null));
+                        com.ses.common.constant.NotificationLinks.contract(original.getId()), null));
             }
         }
 

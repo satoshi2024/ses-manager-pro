@@ -270,7 +270,7 @@ public class ContractDocumentServiceImpl extends ServiceImpl<ContractDocumentMap
                 ? c.getSettlementUnitMinutes() + "分"
                 : c.getFractionRule());
         java.math.BigDecimal unitPrice = customerAudience ? c.getSellingPrice() : c.getCostPrice();
-        // #858: 顧客向けは売単価側の方式・直接指定単価、BP向けは原価側（未設定の直接指定は上下割）。
+        // #858/#993: 顧客向けは売単価側の方式・直接指定単価、BP向けは原価側（原価単価が両方あれば直接指定）。
         com.ses.service.billing.SettlementMethod method =
                 com.ses.service.billing.SettlementMethod.parseOrUpDown(c.getSettlementMethod());
         java.math.BigDecimal directOver = customerAudience ? c.getOverUnitPrice() : c.getCostOverUnitPrice();
