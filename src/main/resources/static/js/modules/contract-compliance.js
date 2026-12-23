@@ -76,6 +76,22 @@ const ContractCompliance = (function () {
             detail.profile ? detail.profile.workplaceUnitId : null);
         fillSelectOptions('#cpp-dispatchOfficeId', detail.dispatchOffices || [],
             detail.profile ? detail.profile.dispatchOfficeId : null);
+        // 事業報告の業務の分類（日本標準職業分類の中分類。#1028）。空のまま保存でき、
+        // 集計画面の不足一覧で知らせる。
+        (function () {
+            const select = $('#cpp-businessClassificationCode');
+            const current = detail.profile ? detail.profile.businessClassificationCode : null;
+            select.empty().append('<option value="">—</option>');
+            (detail.businessClassifications || []).forEach(function (option) {
+                select.append('<option value="' + SES.escapeHtml(option.code) + '">'
+                    + SES.escapeHtml(option.name) + '</option>');
+            });
+            if (current && !select.find('option[value="' + current + '"]').length) {
+                select.append('<option value="' + SES.escapeHtml(current) + '">'
+                    + SES.escapeHtml(current) + '</option>');
+            }
+            select.val(current || '');
+        })();
         $('#cpp-workplaceId').off('change.cppUnit').on('change.cppUnit', function () {
             // 事業所を変えたら、配下でない組織単位の選択は外す
             fillWorkplaceUnitOptions(this.value === '' ? null : parseInt(this.value, 10), null);
@@ -335,10 +351,19 @@ const ContractCompliance = (function () {
     }
 
     // 就業条件明示書をFAX・メールで渡すときだけ本人希望の確認欄を出す（#1024）。
+    // 台帳は「今の内容を表示・印刷」と「確定して保管」に分け、交付方法は選ばせない（#1023）。
     function updateRecipientWishVisibility() {
         const needed = $('#cd-doc-type').val() === 'EMPLOYMENT_CONDITIONS_STATEMENT'
             && ($('#cd-doc-method').val() === 'EMAIL' || $('#cd-doc-method').val() === 'FAX');
         $('#cd-doc-wish').toggleClass('d-none', !needed);
+        const ledger = $('#cd-doc-type').val() === 'DISPATCH_LEDGER';
+        $('#cd-doc-method').prop('disabled', ledger);
+        $('#cd-doc-preview-label').text(ledger
+            ? SES.i18n.t('cpp.document.ledgerCurrent', '今の内容を表示・印刷')
+            : SES.i18n.t('cpp.document.preview', '透かし付きプレビュー'));
+        $('#cd-doc-generate-label').text(ledger
+            ? SES.i18n.t('cpp.document.ledgerStore', '確定して保管')
+            : SES.i18n.t('cpp.document.generate', '帳票を生成'));
     }
 
     // 待遇方式まわりの表示（#1026）: 協定の選択欄は協定方式のときだけ。
@@ -811,16 +836,22 @@ const ContractCompliance = (function () {
         deliveries.forEach(function (d) {
             const typeLabel = SES.i18n.t('doc.title.' + d.documentType, d.documentType);
             const deliveryStatusLabels = {
+                STORED: SES.i18n.t('cpp.document.status.stored', '保管済'),
                 DELIVERED: SES.i18n.t('cpp.document.status.delivered', '交付済'),
                 PENDING: SES.i18n.t('cpp.document.status.pending', '交付待ち'),
                 FAILED: SES.i18n.t('cpp.document.status.failed', '交付失敗')
             };
             const deliveryStatusLabel = deliveryStatusLabels[d.deliveryStatus]
                 || SES.i18n.t('cpp.document.status.unknown', '状態不明');
-            const statusBadge = d.deliveryStatus === 'DELIVERED'
+            const statusBadge = (d.deliveryStatus === 'DELIVERED' || d.deliveryStatus === 'STORED')
                 ? '<span class="badge bg-success">' + SES.escapeHtml(deliveryStatusLabel) + '</span>'
                 : '<span class="badge bg-secondary">' + SES.escapeHtml(deliveryStatusLabel) + '</span>';
-            const confirmed = d.confirmedAt
+            // 台帳は渡す相手がいないため受領確認を出さず、保存期限を出す（#1023）。
+            const confirmed = d.documentType === 'DISPATCH_LEDGER'
+                ? '<span class="text-muted small">' + SES.escapeHtml(SES.i18n.t('cpp.document.ledgerRetention', '保存期限'))
+                    + ': ' + SES.escapeHtml(d.ledgerRetentionDueDate
+                        || SES.i18n.t('cpp.document.ledgerOngoing', '派遣中')) + '</span>'
+                : d.confirmedAt
                 ? '<span class="text-success small"><i class="bi bi-check-circle"></i> ' + SES.escapeHtml(String(d.confirmedAt).substring(0, 16)) + '</span>'
                 : '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="ContractCompliance.confirmDelivery(' + d.id + ')">'
                     + SES.i18n.t('cpp.document.confirm', '受領確認') + '</button>';
@@ -852,13 +883,17 @@ const ContractCompliance = (function () {
             method: 'POST',
             contentType: 'application/json',
             data: JSON.stringify({
-                documentType: documentType, deliveryMethod: deliveryMethod, recipientContactId: null,
+                documentType: documentType,
+                deliveryMethod: documentType === 'DISPATCH_LEDGER' ? 'INTERNAL' : deliveryMethod,
+                recipientContactId: null,
                 recipientWishConfirmed: $('#cd-doc-wish-confirmed').is(':checked'),
                 recipientWishConfirmedDate: $('#cd-doc-wish-date').val() || null
             }),
             success: function (res) {
                 if (res.code === 200) {
-                    Toast.success(SES.i18n.t('cpp.documents.generated', '帳票を生成し交付記録を作成しました'));
+                    Toast.success(documentType === 'DISPATCH_LEDGER'
+                        ? SES.i18n.t('cpp.document.ledgerStored', '台帳を確定して保管しました')
+                        : SES.i18n.t('cpp.documents.generated', '帳票を生成し交付記録を作成しました'));
                     loadDocuments();
                 } else {
                     Toast.error(res.message || SES.i18n.t('js.common.error_network', '通信エラー'));
