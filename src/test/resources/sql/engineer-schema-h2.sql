@@ -2300,6 +2300,7 @@ CREATE TABLE IF NOT EXISTS t_compliance_complaint_history (
   occurred_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   effective_from        DATE,
   effective_to          DATE,
+  case_id               VARCHAR(64),
   complaint_type        VARCHAR(20),
   received_at           DATE,
   content               CLOB,
@@ -2311,8 +2312,9 @@ CREATE TABLE IF NOT EXISTS t_compliance_complaint_history (
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   CONSTRAINT uk_compliance_complaint_event UNIQUE (event_id),
+  CONSTRAINT uk_complaint_supersedes UNIQUE (supersedes_event_id),
   CONSTRAINT fk_complaint_contract FOREIGN KEY (contract_id) REFERENCES t_contract(id)
-    ON DELETE CASCADE
+    ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS idx_complaint_contract ON t_compliance_complaint_history(contract_id, received_at);
 
@@ -2335,20 +2337,28 @@ CREATE TABLE IF NOT EXISTS t_employment_stability_history (
   response_content      CLOB,
   action                CLOB,
   outcome               VARCHAR(100),
+  record_kind           VARCHAR(20),
+  hearing_on            DATE,
+  hearing_content       CLOB,
+  measure_type          VARCHAR(40),
+  implemented_on        DATE,
+  client_accepted       TINYINT,
+  expected_period_band  VARCHAR(1),
   version               INT NOT NULL DEFAULT 0,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   CONSTRAINT uk_employment_stability_event UNIQUE (event_id),
+  CONSTRAINT uk_employment_stability_supersedes UNIQUE (supersedes_event_id),
   CONSTRAINT fk_employment_stability_contract FOREIGN KEY (contract_id) REFERENCES t_contract(id)
-    ON DELETE CASCADE
+    ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS idx_employment_stability_contract ON t_employment_stability_history(contract_id, request_at);
 
 CREATE TABLE IF NOT EXISTS t_training_history (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
   tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
-  contract_id           BIGINT NOT NULL,
+  contract_id           BIGINT,
   worker_id             BIGINT,
   event_id              VARCHAR(64) NOT NULL,
   event_type            VARCHAR(20) NOT NULL DEFAULT 'CREATED',
@@ -2361,20 +2371,29 @@ CREATE TABLE IF NOT EXISTS t_training_history (
   training_date         DATE,
   minutes               INT,
   content               CLOB,
+  started_at            DATETIME,
+  ended_at              DATETIME,
+  method                VARCHAR(20),
+  paid_flag             TINYINT,
+  free_flag             TINYINT,
+  category              VARCHAR(30),
+  at_hiring_flag        TINYINT,
+  course_id             BIGINT,
   version               INT NOT NULL DEFAULT 0,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   CONSTRAINT uk_training_event UNIQUE (event_id),
+  CONSTRAINT uk_training_supersedes UNIQUE (supersedes_event_id),
   CONSTRAINT fk_training_contract FOREIGN KEY (contract_id) REFERENCES t_contract(id)
-    ON DELETE CASCADE
+    ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS idx_training_contract ON t_training_history(contract_id, training_date);
 
 CREATE TABLE IF NOT EXISTS t_career_consulting_history (
   id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
   tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
-  contract_id           BIGINT NOT NULL,
+  contract_id           BIGINT,
   worker_id             BIGINT,
   event_id              VARCHAR(64) NOT NULL,
   event_type            VARCHAR(20) NOT NULL DEFAULT 'CREATED',
@@ -2386,13 +2405,17 @@ CREATE TABLE IF NOT EXISTS t_career_consulting_history (
   effective_to          DATE,
   consulting_date       DATE,
   content               CLOB,
+  requested_on          DATE,
+  consultant_name       VARCHAR(100),
+  method                VARCHAR(50),
   version               INT NOT NULL DEFAULT 0,
   created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag          TINYINT NOT NULL DEFAULT 0,
   CONSTRAINT uk_career_consulting_event UNIQUE (event_id),
+  CONSTRAINT uk_career_consulting_supersedes UNIQUE (supersedes_event_id),
   CONSTRAINT fk_career_consulting_contract FOREIGN KEY (contract_id) REFERENCES t_contract(id)
-    ON DELETE CASCADE
+    ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS idx_career_consulting_contract ON t_career_consulting_history(contract_id, consulting_date);
 
@@ -4345,3 +4368,76 @@ CREATE TABLE t_bp_order_number_sequence (
   updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (tenant_id, legal_entity_id, order_year)
 );
+
+-- V246（#1026）: 均等・均衡待遇（労使協定台帳・派遣先情報・説明記録・明示書）
+CREATE TABLE IF NOT EXISTS m_labor_agreement (
+  id                        BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id                 VARCHAR(100) NOT NULL DEFAULT 'default',
+  dispatch_office_id        BIGINT,
+  target_scope              CLOB,
+  valid_from                DATE NOT NULL,
+  valid_to                  DATE NOT NULL,
+  counterparty_type         VARCHAR(30) NOT NULL,
+  counterparty_name         VARCHAR(200),
+  concluded_date            DATE,
+  notified_date             DATE,
+  notification_method       VARCHAR(500),
+  general_wage_fiscal_year  INT,
+  document_id               BIGINT,
+  agreement_file_name       VARCHAR(255),
+  status                    VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+  version                   INT NOT NULL DEFAULT 0,
+  created_at                DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at                DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag              TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_labor_agreement_period CHECK (valid_from <= valid_to),
+  CONSTRAINT chk_labor_agreement_counterparty
+    CHECK (counterparty_type IN ('MAJORITY_UNION', 'MAJORITY_REPRESENTATIVE')),
+  CONSTRAINT chk_labor_agreement_status CHECK (status IN ('ACTIVE', 'INACTIVE'))
+);
+CREATE TABLE IF NOT EXISTS t_client_treatment_info (
+  id               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id        VARCHAR(100) NOT NULL DEFAULT 'default',
+  contract_id      BIGINT NOT NULL,
+  treatment_scheme VARCHAR(30) NOT NULL,
+  received_date    DATE NOT NULL,
+  summary          CLOB,
+  document_id      BIGINT,
+  file_name        VARCHAR(255),
+  created_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag     TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_client_treatment_scheme
+    CHECK (treatment_scheme IN ('LABOR_AGREEMENT', 'CLIENT_EQUAL_BALANCED'))
+);
+CREATE TABLE IF NOT EXISTS t_treatment_explanation_history (
+  id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id             VARCHAR(100) NOT NULL DEFAULT 'default',
+  engineer_id           BIGINT NOT NULL,
+  contract_id           BIGINT,
+  requested_date        DATE NOT NULL,
+  explained_date        DATE,
+  explainer_name        VARCHAR(200),
+  content               CLOB,
+  material_document_id  BIGINT,
+  material_file_name    VARCHAR(255),
+  correction_of_id      BIGINT,
+  correction_reason     VARCHAR(500),
+  recorded_by           BIGINT,
+  created_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at            DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag          TINYINT NOT NULL DEFAULT 0
+);
+ALTER TABLE t_contract_compliance_profile ADD COLUMN IF NOT EXISTS labor_agreement_id BIGINT;
+ALTER TABLE t_contract_compliance_snapshot ADD COLUMN IF NOT EXISTS labor_agreement_id BIGINT;
+ALTER TABLE t_contract_compliance_snapshot ADD COLUMN IF NOT EXISTS labor_agreement_valid_to DATE;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS salary_raise_flag TINYINT;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS retirement_allowance_flag TINYINT;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS bonus_flag TINYINT;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS wage_determination_detail VARCHAR(1000);
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS leave_detail VARCHAR(1000);
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS complaint_handling_detail VARCHAR(1000);
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS explanation_contact_detail VARCHAR(500);
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS agreement_target_flag TINYINT;
+ALTER TABLE t_engineer_dispatch_employment ADD COLUMN IF NOT EXISTS labor_agreement_id BIGINT;
+ALTER TABLE t_document_delivery ADD COLUMN IF NOT EXISTS engineer_id BIGINT;

@@ -46,7 +46,13 @@ VALUES
   ('BP_SUBMISSION', 'BP提出物', 'INCOMING', 10, 'TRANSACTION_DATE', 1),
   -- V197: 履歴・スキルシート取込と取込センターCSV（両経路とも受領として登録する）
   ('RESUME_INGESTION', '履歴・スキルシート取込原本', 'INCOMING', 3, 'TRANSACTION_DATE', 1),
-  ('IMPORT', '取込センターCSV原本', 'INCOMING', 3, 'TRANSACTION_DATE', 1);
+  ('IMPORT', '取込センターCSV原本', 'INCOMING', 3, 'TRANSACTION_DATE', 1),
+  -- V246（#1026）: 待遇明示書2種・労使協定書・派遣先待遇情報・待遇説明資料（保存3年初期値）
+  ('HIRING_TREATMENT_STATEMENT', '雇入れ時の待遇明示書', 'OUTGOING', 3, 'TRANSACTION_DATE', 1),
+  ('DISPATCH_TREATMENT_STATEMENT', '派遣時の待遇明示書', 'OUTGOING', 3, 'TRANSACTION_DATE', 1),
+  ('LABOR_AGREEMENT', '労使協定書', 'INTERNAL', 3, 'TRANSACTION_DATE', 1),
+  ('CLIENT_TREATMENT_INFO', '派遣先待遇情報', 'INCOMING', 3, 'TRANSACTION_DATE', 1),
+  ('TREATMENT_EXPLANATION_MATERIAL', '待遇説明資料', 'INTERNAL', 3, 'TRANSACTION_DATE', 1);
 
 CREATE TABLE t_document (
   id                         BIGINT        AUTO_INCREMENT PRIMARY KEY,

@@ -17,3 +17,9 @@ DROP TABLE IF EXISTS m_dispatch_office CASCADE;
 -- engineer-schema-h2.sql が作るFK付き表と #1021 の雇用条件表（再初期化対策）。
 DROP TABLE IF EXISTS t_allocation_plan CASCADE;
 DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;
+-- V244（#1022）: 派遣の記録4表は契約へのFKがRESTRICTのため、V1が t_contract を
+-- 作り直す前に落とす（再初期化対策。表は schema-dispatch-compliance-h2.sql が作り直す）。
+DROP TABLE IF EXISTS t_compliance_complaint_history CASCADE;
+DROP TABLE IF EXISTS t_training_history CASCADE;
+DROP TABLE IF EXISTS t_career_consulting_history CASCADE;
+DROP TABLE IF EXISTS t_employment_stability_history CASCADE;

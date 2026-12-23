@@ -488,6 +488,11 @@ class ComplianceDocumentApiTest {
                 + "continuous_employment_start_date, valid_from, valid_to) "
                 + "VALUES ((SELECT engineer_id FROM t_contract WHERE id=?), 'FIXED_TERM', "
                 + "'2025-04-01', '2027-03-31', '2025-04-01', '2025-04-01', NULL)", contractId);
+        // #1025: 事業所単位の抵触日は派遣先通知が正。通知が無いと本番帳票（通知書以外）は
+        // 生成停止になるため、fixtureでは通知を登録しておく。
+        jdbcTemplate.update("INSERT INTO t_workplace_limitation_notice "
+                + "(tenant_id, workplace_id, notice_received_date, period_start_date, limitation_date, extension_flag) "
+                + "VALUES ('default', ?, '2025-12-01', '2026-01-01', '2029-01-01', 0)", workplaceId);
         seedGateData(workplaceId);
         return contractId;
     }
@@ -710,6 +715,26 @@ class ComplianceDocumentApiTest {
         assertThat(extractPdfText(pdf)).contains("未登録", "PREVIEW");
         assertEquals(0, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
                 + contractId), "プレビューではworker snapshot行を作らない");
+    }
+
+    @Test
+    void 派遣先の抵触日通知が無いと本番生成が止まりプレビューは作れる() throws Exception {
+        long contractId = insertContractWithProfile();
+        jdbcTemplate.update("DELETE FROM t_workplace_limitation_notice WHERE workplace_id="
+                + "(SELECT workplace_id FROM t_contract_compliance_profile WHERE contract_id=" + contractId + ")");
+
+        String response = mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/generate")
+                        .with(csrf()).contentType("application/json")
+                        .content("{\"documentType\":\"DISPATCH_LEDGER\",\"deliveryMethod\":\"EMAIL\"}"))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(response).contains("抵触日の通知");
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM t_document_delivery WHERE contract_id=" + contractId));
+
+        mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/preview")
+                        .with(csrf()).contentType("application/json")
+                        .content("{\"documentType\":\"DISPATCH_LEDGER\",\"deliveryMethod\":\"EMAIL\"}"))
+                .andExpect(status().isOk());
     }
 
     @Test

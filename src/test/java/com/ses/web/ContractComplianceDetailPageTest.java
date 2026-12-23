@@ -56,6 +56,10 @@ class ContractComplianceDetailPageTest {
         assertThat(html).contains("id=\"cpp-healthInsuranceStatus\"");
         assertThat(html).contains("id=\"cpp-dispatchFeeAmount\"");
         assertThat(html).contains("id=\"cpp-workplaceLimitationDate\"");
+        // #1025: 計算結果の表示・入れるボタン・対象外の選択肢
+        assertThat(html).contains("id=\"cpp-limitation-assessment\"");
+        assertThat(html).contains("id=\"cpp-limitation-apply\"");
+        assertThat(html).contains("value=\"FIXED_TERM_PROJECT\"");
         assertThat(html).contains("id=\"cpp-sourceComplaintContactName\"");
         // 準委任/請負固有: 指示経路・再委託・検収
         assertThat(html).contains("id=\"cpp-instructionRoute\"");

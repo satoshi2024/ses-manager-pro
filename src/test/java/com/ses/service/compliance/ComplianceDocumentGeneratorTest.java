@@ -226,7 +226,12 @@ class ComplianceDocumentGeneratorTest {
 
     @Test
     void 許可番号と派遣元事業所と派遣先の名称が4帳票すべてに出る() {
-        for (String type : ComplianceDocumentGenerator.DOCUMENT_TYPES) {
+        // 明示書2種（#1026）は待遇の明示が目的で、許可番号等の行は持たない。
+        for (String type : java.util.List.of(
+                ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS,
+                ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE,
+                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER,
+                ComplianceDocumentGenerator.TYPE_INDIVIDUAL_CONTRACT)) {
             ComplianceDocumentGenerator.Content content = generator.build(contract(), snapshot(),
                     type, "FULL", "山田太郎", null);
             java.util.List<ComplianceDocumentGenerator.Row> all = content.sections().stream()
@@ -312,5 +317,31 @@ class ComplianceDocumentGeneratorTest {
                 ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
         assertThat(rows(formal, "doc.section.worker"))
                 .extracting(row -> row.value()).doesNotContain("未登録");
+    }
+
+    @Test
+    void 対象外の人は帳票に日付ではなく対象外と理由が出る() {
+        // #1025: 無期雇用（worker snapshotのフラグ）でも、選択した理由でも同じ表示になる
+        com.ses.entity.ContractComplianceWorkerSnapshot worker =
+                new com.ses.entity.ContractComplianceWorkerSnapshot();
+        worker.setWorkerName("山田太郎");
+        worker.setIndefiniteWorkerFlag(1);
+        worker.setAgeOver60Flag(0);
+        ComplianceDocumentGenerator.Content ledger = generator.build(contract(), snapshot(),
+                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
+        assertThat(rows(ledger, "doc.section.limitation"))
+                .extracting(row -> row.value())
+                .contains("期間制限の対象外（無期雇用）", "無期雇用", "雇用条件の登録（無期）")
+                .doesNotContain("2029-01-01", "2027-01-01");
+
+        ContractComplianceSnapshot s = snapshot();
+        s.setLimitationExemptionType("AGE_60_OR_OVER");
+        s.setLimitationExemptionBasis("生年月日と派遣開始日（60歳以上）");
+        ComplianceDocumentGenerator.Content employment = generator.build(contract(), s,
+                ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS, "FULL", "山田太郎", null);
+        assertThat(rows(employment, "doc.section.limitation"))
+                .extracting(row -> row.value())
+                .contains("期間制限の対象外（60歳以上）", "60歳以上")
+                .doesNotContain("2029-01-01", "2027-01-01");
     }
 }

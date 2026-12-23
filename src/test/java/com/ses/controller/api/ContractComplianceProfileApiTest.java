@@ -61,7 +61,7 @@ class ContractComplianceProfileApiTest {
     private static final List<String> SENSITIVE_KEYS = List.of(
             "dispatchFeeAmount", "dispatchFeeBasis", "dispatchFeeCurrency",
             "benefitsDetail", "benefitsProvidedFlag",
-            "treatmentScheme",
+            "laborAgreementId",
             "socialInsuranceProcedureIncompleteReason",
             "healthInsuranceStatus", "healthInsuranceMissingReason", "healthInsuranceExpectedDate",
             "pensionInsuranceStatus", "pensionInsuranceMissingReason", "pensionInsuranceExpectedDate",
@@ -93,7 +93,7 @@ class ContractComplianceProfileApiTest {
             "workplaceLimitationDate", "organizationLimitationDate",
             "safetyResponsibilityDetail", "safetyRuleReference",
             "benefitsDetail", "benefitsProvidedFlag",
-            "dispatchHeadcount", "agreementTargetFlag", "treatmentScheme",
+            "dispatchHeadcount", "agreementTargetFlag", "treatmentScheme", "laborAgreementId",
             "sourceComplaintContactDepartment", "sourceComplaintContactTitle",
             "sourceComplaintContactName", "sourceComplaintContactPhone",
             "clientComplaintContactDepartment", "clientComplaintContactTitle",
@@ -609,35 +609,6 @@ class ContractComplianceProfileApiTest {
     }
 
     @Test
-    @WithMockUser(roles = "マネージャー")
-    void マネージャー保存で未提出の保険の理由と提出予定日が消えない_1021() throws Exception {
-        long contractId = insertDispatchContract();
-        insertProfile(contractId);
-        jdbcTemplate.update("UPDATE t_contract_compliance_profile SET health_insurance_status='NOT_SUBMITTED', "
-                + "health_insurance_missing_reason='手続中', health_insurance_expected_date='2026-05-01' "
-                + "WHERE contract_id=?", contractId);
-
-        Map<String, Object> payload = fullPayload();
-        payload.put("version", 0);
-        SENSITIVE_KEYS.forEach(payload::remove);
-        payload.put("workDescription", "マネージャーによる更新");
-
-        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
-                        .with(csrf()).contentType("application/json")
-                        .content(objectMapper.writeValueAsString(payload)))
-                .andExpect(status().isOk());
-
-        // 隠れた保険の値（状態・理由・提出予定日）はDBに残っている（#842再発防止）
-        Map<String, Object> row = jdbcTemplate.queryForMap(
-                "SELECT health_insurance_status, health_insurance_missing_reason, "
-                        + "health_insurance_expected_date FROM t_contract_compliance_profile WHERE contract_id=?",
-                contractId);
-        assertEquals("NOT_SUBMITTED", row.get("health_insurance_status"));
-        assertEquals("手続中", row.get("health_insurance_missing_reason"));
-        assertEquals("2026-05-01", String.valueOf(row.get("health_insurance_expected_date")));
-    }
-
-    @Test
     @WithMockUser(roles = "管理者")
     void 契約と違う法人の派遣元事業所は選択肢に出ず保存は400で既定は同じ法人から入る() throws Exception {
         long contractId = insertDispatchContract();
@@ -669,6 +640,35 @@ class ContractComplianceProfileApiTest {
                         .content(objectMapper.writeValueAsString(payload)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.profile.dispatchOfficeId").value(defaultId.intValue()));
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void マネージャー保存で未提出の保険の理由と提出予定日が消えない_1021() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile SET health_insurance_status='NOT_SUBMITTED', "
+                + "health_insurance_missing_reason='手続中', health_insurance_expected_date='2026-05-01' "
+                + "WHERE contract_id=?", contractId);
+
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        SENSITIVE_KEYS.forEach(payload::remove);
+        payload.put("workDescription", "マネージャーによる更新");
+
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+
+        // 隠れた保険の値（状態・理由・提出予定日）はDBに残っている（#842再発防止）
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT health_insurance_status, health_insurance_missing_reason, "
+                        + "health_insurance_expected_date FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("NOT_SUBMITTED", row.get("health_insurance_status"));
+        assertEquals("手続中", row.get("health_insurance_missing_reason"));
+        assertEquals("2026-05-01", String.valueOf(row.get("health_insurance_expected_date")));
     }
 
     // ===== データ準備 =====

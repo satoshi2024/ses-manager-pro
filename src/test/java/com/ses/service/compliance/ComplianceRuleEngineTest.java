@@ -68,6 +68,8 @@ class ComplianceRuleEngineTest {
     private MessageSource messageSource;
     @Mock
     private LimitationDateCalculator limitationDateCalculator;
+    @Mock
+    private LimitationDateService limitationDateService;
 
     @InjectMocks
     private ComplianceRuleEngine engine;
@@ -88,9 +90,8 @@ class ComplianceRuleEngineTest {
         AccountingTenantContextHolder.setTenantId("default");
         LocaleContextHolder.setLocale(Locale.JAPANESE);
         lenient().when(systemConfigService.getString(anyString(), eq("true"))).thenReturn("true");
-        lenient().when(systemConfigService.getInt(anyString(), eq(30))).thenReturn(30);
+        lenient().when(systemConfigService.getInt(anyString(), eq(3))).thenReturn(3);
         lenient().when(systemConfigService.getInt(anyString(), eq(36))).thenReturn(36);
-        lenient().when(systemConfigService.getInt(anyString(), eq(12))).thenReturn(12);
         lenient().when(messageSource.getMessage(anyString(), any(), anyString(), any())).thenReturn("msg");
         lenient().when(bpPaymentMapper.selectMaxLayerOrderByContractId(1L)).thenReturn(0);
         lenient().when(workRecordMapper.selectList(any())).thenReturn(List.of());
@@ -104,6 +105,9 @@ class ComplianceRuleEngineTest {
         lenient().when(workplaceMapper.selectById(10L)).thenReturn(workplace);
         lenient().when(limitationDateCalculator.compute(any(), any(), any(), any()))
                 .thenReturn(new LimitationDateCalculator.LimitationDates(null, null));
+        // 任意注入のfieldはInjectMocksで入らないため明示的に差し込む
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                engine, "limitationDateService", limitationDateService);
     }
 
     @AfterEach
@@ -140,7 +144,7 @@ class ComplianceRuleEngineTest {
 
         ContractComplianceProfile filled = profile();
         filled.setWorkplaceLimitationDate(LocalDate.parse("2029-01-01"));
-        filled.setOrganizationLimitationDate(LocalDate.parse("2027-01-01"));
+        filled.setOrganizationLimitationDate(LocalDate.parse("2029-01-01"));
         when(profileMapper.selectOne(any())).thenReturn(filled);
         assertThat(engine.evaluate(contract)).extracting(ComplianceFinding::getCode)
                 .doesNotContain("MISSING_WORKPLACE_LIMITATION_DATE", "MISSING_ORGANIZATION_LIMITATION_DATE");
@@ -318,5 +322,36 @@ class ComplianceRuleEngineTest {
         Contract contract = contract("派遣", LocalDate.now(), LocalDate.now().plusDays(500));
         assertThat(engine.evaluate(contract)).extracting(ComplianceFinding::getCode)
                 .doesNotContain("DEADLINE_DOCUMENT_DELIVERY", "DEADLINE_DISPATCH_NOTICE");
+    }
+
+    @Test
+    void 対象外の人には未算定が出ず手入力が遅ければ不一致が出る() {
+        // #1025: 判定はLimitationDateServiceのassessmentを使う
+        lenient().when(profileMapper.selectOne(any())).thenReturn(profile());
+        Contract contract = contract("派遣", LocalDate.parse("2026-12-01"), LocalDate.parse("2027-11-30"));
+        com.ses.dto.compliance.LimitationAssessmentDto exempt =
+                new com.ses.dto.compliance.LimitationAssessmentDto();
+        exempt.setDispatch(true);
+        exempt.setExempt(true);
+        exempt.setExemptionType("INDEFINITE_EMPLOYMENT");
+        lenient().when(limitationDateService.assess(any(), any())).thenReturn(exempt);
+        assertThat(engine.evaluate(contract)).extracting(ComplianceFinding::getCode)
+                .doesNotContain("MISSING_WORKPLACE_LIMITATION_DATE",
+                        "MISSING_ORGANIZATION_LIMITATION_DATE", "LIMITATION_DATE_MISMATCH");
+
+        ContractComplianceProfile filled = profile();
+        filled.setWorkplaceLimitationDate(LocalDate.parse("2028-10-01"));
+        filled.setOrganizationLimitationDate(LocalDate.parse("2030-01-01"));
+        when(profileMapper.selectOne(any())).thenReturn(filled);
+        com.ses.dto.compliance.LimitationAssessmentDto assessment =
+                new com.ses.dto.compliance.LimitationAssessmentDto();
+        assessment.setDispatch(true);
+        assessment.setWorkplaceDate(LocalDate.parse("2028-10-01"));
+        assessment.setOrganizationDate(LocalDate.parse("2029-12-01"));
+        when(limitationDateService.assess(any(), any())).thenReturn(assessment);
+        assertThat(engine.evaluate(contract)).extracting(ComplianceFinding::getCode)
+                .contains("LIMITATION_DATE_MISMATCH")
+                .doesNotContain("MISSING_WORKPLACE_LIMITATION_DATE",
+                        "MISSING_ORGANIZATION_LIMITATION_DATE");
     }
 }
