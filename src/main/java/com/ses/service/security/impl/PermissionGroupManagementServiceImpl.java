@@ -269,7 +269,8 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
      * <ul>
      *   <li>対象ユーザーの role が管理者でなければ400。privacy-admin は '*' を持つので、誤割当を data の deny だけに任せない。</li>
      *   <li>privacy.* の拒否行を持つ他の group との同時割当は409（deny 優先で privacy が使えなくなるため）。
-     *       判定は group key の固定値ではなく拒否行の有無で行う。</li>
+     *       判定は group key の固定値ではなく拒否行の有無で行う。role-admin は拒否行を持たなくなった（#1017）ため、
+     *       同時に割り当てても拒まない。</li>
      * </ul>
      */
     private void guardPrivacyAdminAssignment(SysUser target, List<PermissionGroup> groups) {

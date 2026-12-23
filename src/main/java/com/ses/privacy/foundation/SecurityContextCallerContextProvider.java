@@ -20,8 +20,8 @@ import java.util.function.Supplier;
 /**
  * Spring Security contextからだけproduction policy照会者を構築するpackage内provider。
  *
- * <p>privacy read 権限の正本は permission group の action 権限（{@code privacy.policy.view}。privacy-admin group だけが
- * 許可）である（B-NF07-2、production-bridge-phased-plan.md §6.4）。GrantedAuthority 文字列（旧 {@code PRIVACY_ADMIN_READ}）
+ * <p>privacy read 権限の正本は permission group の action 権限（{@code privacy.policy.view}。privacy-admin・role-admin の
+ * group だけが許可）である（B-NF07-2、production-bridge-phased-plan.md §6.4）。GrantedAuthority 文字列（旧 {@code PRIVACY_ADMIN_READ}）
  * は判定に使わず、login 時に権限を焼き込まない（group変更から再loginまで古い権限が残るため）。
  * 永続 {@link SysUser} を tenant 付きで再読し、role が管理者であることを確認した上で、
  * {@link AuthorizationService#isAllowed} が true の場合だけ呼び出し元を返す。

@@ -26,9 +26,9 @@ class BpOrderCostPermissionUiContractTest {
                 "detail API の canViewCost で判定すること");
         assertTrue(js.contains("$('#cd-bp-order-issue-btn').addClass('d-none').prop('disabled', true)"),
                 "権限が無ければ発行ボタンを非表示・無効化すること");
-        // 有効化は権限ありの場合の else 分岐でだけ行うこと（canEdit 単独判定の旧経路を残さない）
-        assertTrue(js.contains("} else if (detail.canEdit) {\n"
-                + "                $('#cd-bp-order-issue-btn').prop('disabled', false);"));
+        // 有効化は原価閲覧権限だけで決める。canEdit（営業は false）を条件にしない（#1016）
+        assertTrue(js.contains("if (canViewCost()) {\n"
+                + "            $('#cd-bp-order-issue-btn').prop('disabled', false);"));
     }
 
     @Test

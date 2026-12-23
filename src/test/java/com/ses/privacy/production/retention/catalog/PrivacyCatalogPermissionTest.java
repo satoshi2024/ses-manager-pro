@@ -39,12 +39,14 @@ class PrivacyCatalogPermissionTest {
     }
 
     @Test
-    void catalogの照会actionは既存のprivacy_denyでprivacy_admin所属の管理者だけに許可される() {
+    void catalogの照会actionはprivacy_adminかrole_admin所属の管理者だけに許可される() {
         String action = ActionPermissionResolver.resolve("GET", "/api/privacy/catalog");
         assertThat(action).isEqualTo(PrivacyCatalogService.VIEW_ACTION);
 
         assertThat(authorizationService.isAllowed(authenticate(9005L, "管理者"), action)).as("privacy-admin").isTrue();
-        for (Object[] denied : List.of(new Object[]{9007L, "管理者"}, new Object[]{9008L, "管理者"},
+        assertThat(authorizationService.isAllowed(authenticate(9007L, "管理者"), action)).as("role-admin").isTrue();
+        assertThat(authorizationService.isAllowed(authenticate(9008L, "管理者"), action)).as("両方").isTrue();
+        for (Object[] denied : List.of(
                 new Object[]{9000L, "管理者"}, new Object[]{9001L, "営業"}, new Object[]{9002L, "HR"},
                 new Object[]{9003L, "マネージャー"}, new Object[]{9004L, "要員"}, new Object[]{9006L, "営業"})) {
             assertThat(authorizationService.isAllowed(authenticate((Long) denied[0], (String) denied[1]), action))

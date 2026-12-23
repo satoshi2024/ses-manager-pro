@@ -80,7 +80,7 @@ public final class NotificationLinks {
     public static final String AUDIT_LOG = "/audit-log";
     /** 利用者管理（/user/list）— 管理者のアカウント変更通知の遷移先（#1006） */
     public static final String USER_LIST = "/user/list";
-    /** 自分の安全の設定（/security/settings）— 認証アプリ関連の本人通知の遷移先（#1006） */
+    /** 自分の安全の設定（/security/settings）— 認証アプリ関連の本人通知の遷移先（#1006）。開けない閲覧者には通知の一覧で外す */
     public static final String SECURITY_SETTINGS = "/security/settings";
     /** 資産台帳（/asset/list） */
     public static final String ASSET_LIST = "/asset/list";

@@ -49,7 +49,10 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
                 : messageSource.getMessage(key, null, japaneseDefault, locale);
     }
 
-    /** ヘッダー（列順は従来どおり。取込は1行目を読み飛ばすため表示言語で出してよい）。 */
+    /**
+     * ヘッダー（列順は従来どおり。取込は1行目を読み飛ばすため表示言語で出してよい）。
+     * 退社日（#1018）は見出しを日本語に固定し、取込が先頭11列を位置で読むため必ず末尾に置く。
+     */
     private String[] header() {
         return new String[]{
                 message("engineer.name", "氏名"), message("engineer.nameKana", "フリガナ"),
@@ -57,7 +60,8 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
                 message("engineer.employmentType", "雇用形態"), message("engineer.status", "稼働状態"),
                 message("engineer.expectedPrice", "希望単価"), message("engineer.experience", "経験年数"),
                 message("engineer.nearestStation", "最寄り駅"),
-                message("engineer.japaneseLevel", "日本語レベル"), message("engineer.remarks", "備考")};
+                message("engineer.japaneseLevel", "日本語レベル"), message("engineer.remarks", "備考"),
+                "退社日"};
     }
 
     /** 区分のDB値→画面表示名（SES.i18n.e と同じ enum キー）。 */
@@ -138,7 +142,8 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
                     e.getExperienceYears() != null ? String.valueOf(e.getExperienceYears()) : "",
                     nz(e.getNearestStation()),
                     nz(e.getJapaneseLevel()),
-                    nz(e.getRemarks()));
+                    nz(e.getRemarks()),
+                    e.getResignedAt() != null ? e.getResignedAt().toString() : "");
         }
     }
 
@@ -225,6 +230,7 @@ public class EngineerCsvServiceImpl implements EngineerCsvService {
         return result;
     }
 
+    /** 先頭11列だけを読む。12列目の退社日は出力専用で、退社は入退場の手続きで記録するため取り込まない（#1018）。 */
     private Engineer toEngineer(List<String> cols) {
         Engineer e = new Engineer();
         e.setFullName(get(cols, 0));

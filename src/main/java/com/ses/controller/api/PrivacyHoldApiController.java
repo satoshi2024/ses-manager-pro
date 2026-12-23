@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
  * {@code POST /api/privacy/holds}（{@code privacy.hold.manage}）: hold の開始（Journal の ACK を取ってから projection を書く）。
  * {@code POST /api/privacy/holds/{holdId}/release}（{@code privacy.hold.release}、NF07-REL）: 発行者・承認者の署名付き proof
  * による hold の解除。解除の trust anchor の登録など技術の条件が揃うまでは service が存在しない URL と同じ404を返す。
- * いずれも privacy-admin だけが許可され、公開スイッチ OFF は {@code FeatureSwitchFilter} と service 層の
+ * いずれも privacy-admin・role-admin の管理者だけが許可され、公開スイッチ OFF は {@code FeatureSwitchFilter} と service 層の
  * {@link PrivacyAccessGuard} がどちらも同じ本文の404を返す。subject 参照・partition は要求本文だけで受け取る。
  */
 @RestController

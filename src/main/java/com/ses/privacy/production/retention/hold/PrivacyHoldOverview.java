@@ -3,7 +3,7 @@ package com.ses.privacy.production.retention.hold;
 import java.util.List;
 
 /**
- * hold 画面の表示内容（{@code GET /api/privacy/holds}）。privacy-admin だけが取得できる（{@code privacy.hold.view}）。
+ * hold 画面の表示内容（{@code GET /api/privacy/holds}）。privacy の権限を持つ管理者だけが取得できる（{@code privacy.hold.view}）。
  *
  * @param gateState              tenant の gate 状態（{@code NO_HOLDS} / {@code VERIFIED} / {@code UNAVAILABLE}）
  * @param gateReason             UNAVAILABLE の固定 code

@@ -79,7 +79,13 @@ class PrivacyProductionConfigurationValidatorTest {
         allow(privacyAdminGroupId, "privacy.*");
         roleAdminGroupId = insertGroup("role-admin", 1);
         allow(roleAdminGroupId, "*");
-        deny(roleAdminGroupId, "privacy.*");
+        allow(roleAdminGroupId, "privacy.*");
+    }
+
+    /** role-admin から privacy の許可行を外し、privacy-admin だけが privacy を許可する状態にする。 */
+    private void withoutRoleAdminPrivacy() {
+        jdbcTemplate.update("UPDATE t_permission_group_action SET deleted_flag = 1 WHERE group_id = ? AND action_key = ?",
+                roleAdminGroupId, "privacy.*");
     }
 
     // ---------------------------------------------------------------- flag OFF
@@ -128,6 +134,23 @@ class PrivacyProductionConfigurationValidatorTest {
 
         assertDoesNotThrow(validator()::validate);
         assertTrue(validator().report().satisfied(), () -> validator().report().message());
+    }
+
+    /** #1017: 管理者（標準）のままの管理者だけでも条件を満たす（privacy-admin への付け替えは要らない）。 */
+    @Test
+    void role_adminだけに所属する管理者1名でも開放の条件を満たす() {
+        member(admin("nf07b-standard"), roleAdminGroupId);
+
+        assertTrue(validator().report().satisfied(), () -> validator().report().message());
+        assertEquals(1, validator().currentPrivacyAdministrators().count());
+    }
+
+    @Test
+    void role_adminがprivacyの許可行を持たなければその所属者は数えない() {
+        withoutRoleAdminPrivacy();
+        member(admin("nf07b-standard"), roleAdminGroupId);
+
+        assertInsufficient(0);
     }
 
     @Test
@@ -251,7 +274,9 @@ class PrivacyProductionConfigurationValidatorTest {
     void privacyを拒否するgroupにも所属する管理者とbreak_glass口座は数えない() {
         long both = admin("nf07b-both");
         member(both, privacyAdminGroupId);
-        member(both, roleAdminGroupId);
+        long denying = insertGroup("custom-privacy-deny", 1);
+        deny(denying, "privacy.*");
+        member(both, denying);
         member(admin("nf07b-bg-second"), privacyAdminGroupId);
 
         IllegalStateException error = blocked(validator(Set.of("admin", "nf07b-bg-second")));
@@ -260,8 +285,9 @@ class PrivacyProductionConfigurationValidatorTest {
     }
 
     @Test
-    void privacy_admin_groupがprivacyの許可行を持たなければ開放の条件を満たさない() {
+    void どのgroupもprivacyの許可行を持たなければ開放の条件を満たさない() {
         twoPrivacyAdmins();
+        withoutRoleAdminPrivacy();
         jdbcTemplate.update("UPDATE t_permission_group_action SET deleted_flag = 1 WHERE group_id = ? AND action_key = ?",
                 privacyAdminGroupId, "privacy.*");
 
@@ -273,6 +299,7 @@ class PrivacyProductionConfigurationValidatorTest {
     @Test
     void privacy_admin_groupがprivacyの拒否行を持てば開放の条件を満たさない() {
         twoPrivacyAdmins();
+        withoutRoleAdminPrivacy();
         deny(privacyAdminGroupId, "privacy.policy.view");
 
         IllegalStateException error = blocked(validator());
@@ -283,6 +310,7 @@ class PrivacyProductionConfigurationValidatorTest {
     @Test
     void privacy_admin_groupが無効なら開放の条件を満たさない() {
         twoPrivacyAdmins();
+        withoutRoleAdminPrivacy();
         jdbcTemplate.update("UPDATE m_permission_group SET enabled = 0 WHERE id = ?", privacyAdminGroupId);
 
         IllegalStateException error = blocked(validator());

@@ -210,12 +210,12 @@ class ProductionSecurityConfigurationValidatorTest {
         com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
         when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
         when(permissionGroupMapper.selectWildcardGroupKeysMissingPrivacyDeny("default"))
-                .thenReturn(java.util.List.of("role-admin", "copied-admin"));
+                .thenReturn(java.util.List.of("ops-copy", "copied-admin"));
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 validProductionValidator(permissionGroupMapper)::validate);
         org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("privacy.*"), error.getMessage());
-        org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("copied-admin,role-admin"),
+        org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("copied-admin,ops-copy"),
                 error.getMessage());
     }
 

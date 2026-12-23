@@ -540,7 +540,7 @@ class FlywayProdFreshInstallMySqlTest {
      * NF07 F1 + PERM（V190 / V191、deploy-runbook §3.4）と F2 catalog seed（V196・V197・V198）の新規導入直後の件数。
      * catalog 以外の F1表は行を持たず、catalog は tenant default の構造行だけ（文書以外の固定37件と、文書種別ごとに1件。
      * 件数は文書種別の数に依存させない。owner・分類・inventory は UNKNOWN）。privacy-admin は1件・未割当、privacy.* の
-     * deny は既定5 groupに1件ずつ、menu は2件。prod 起動検査（{@code ProductionSecurityConfigurationValidator}）の
+     * deny は管理者の2group以外の既定4 groupに1件ずつ、role-admin は V241 で許可、menu は2件。prod 起動検査（{@code ProductionSecurityConfigurationValidator}）の
      * 不変条件に違反する group も0件であること。V197 の2種別は受領（INCOMING）として登録できること。V201 の状態の CHECK が4件あること。
      */
     private void assertNf07PrivacyFreshInstall(Statement st) throws Exception {
@@ -579,18 +579,21 @@ class FlywayProdFreshInstallMySqlTest {
                 + "OR owner_state <> 'UNKNOWN' OR data_class <> 'UNKNOWN' OR inventory_status <> 'UNKNOWN' "
                 + "OR owner_ref IS NOT NULL"), "catalog は構造行だけ（法的な値をseedしない）");
         assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM m_permission_group WHERE group_key = 'privacy-admin'"));
-        assertEquals(5L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
+        assertEquals(4L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
                 + "ON g.id = a.group_id WHERE a.action_key = 'privacy.*' AND a.deny_flag = 1 "
-                + "AND g.group_key <> 'privacy-admin'"), "既定5 groupに privacy.* の deny");
+                + "AND g.group_key NOT IN ('privacy-admin', 'role-admin')"), "管理者の2group以外の既定4 groupに privacy.* の deny");
         assertEquals(2L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
                 + "ON g.id = a.group_id WHERE g.group_key = 'privacy-admin' AND a.deny_flag = 0 "
                 + "AND a.action_key IN ('*', 'privacy.*')"));
+        assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action a JOIN m_permission_group g "
+                + "ON g.id = a.group_id WHERE g.group_key = 'role-admin' AND a.action_key = 'privacy.*' "
+                + "AND a.deny_flag = 0 AND a.deleted_flag = 0"), "V241: role-admin に privacy.* の明示許可");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_user_permission_group u JOIN m_permission_group g "
                 + "ON g.id = u.group_id WHERE g.group_key = 'privacy-admin'"), "privacy-adminへ誰も割り当てない");
         assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM m_menu WHERE menu_key IN ('privacy-retention', 'privacy-dsar')"),
                 "V191 の 2 つの menu のうち privacy-dsar は V222 で撤去した");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_permission_group g WHERE g.enabled = 1 "
-                + "AND g.deleted_flag = 0 AND g.group_key <> 'privacy-admin' "
+                + "AND g.deleted_flag = 0 AND g.group_key NOT IN ('privacy-admin', 'role-admin') "
                 + "AND EXISTS (SELECT 1 FROM t_permission_group_action a WHERE a.tenant_id = g.tenant_id "
                 + "AND a.group_id = g.id AND a.action_key = '*' AND a.deny_flag = 0 AND a.deleted_flag = 0) "
                 + "AND NOT EXISTS (SELECT 1 FROM t_permission_group_action d WHERE d.tenant_id = g.tenant_id "

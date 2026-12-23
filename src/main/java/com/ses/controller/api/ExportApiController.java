@@ -117,13 +117,12 @@ public class ExportApiController {
             @RequestParam(required = false) Long salesUserId,
             @RequestParam(required = false) String riskLevel,
             @RequestParam(required = false) Boolean accountLinked,
-            @RequestParam(required = false) Boolean includeResigned,
             HttpServletResponse response) throws IOException {
 
         com.ses.service.export.ExportConcurrencyLimiter.acquire();
         try {
             exportEngineersInternal(fullName, status, employmentType, skillIds, salesUserId, riskLevel,
-                    accountLinked, includeResigned, response);
+                    accountLinked, response);
         } finally {
             com.ses.service.export.ExportConcurrencyLimiter.release();
         }
@@ -131,7 +130,7 @@ public class ExportApiController {
 
     private void exportEngineersInternal(String fullName, String status, String employmentType,
                                          List<Long> skillIds, Long salesUserId, String riskLevel,
-                                         Boolean accountLinked, Boolean includeResigned,
+                                         Boolean accountLinked,
                                          HttpServletResponse response) throws IOException {
 
         // 一覧と同じく未知ステータスは0件（legacy値が残っていても画面に出ない行を出さない。#1011）。
@@ -145,8 +144,8 @@ public class ExportApiController {
         // tenant未設定・他tenantの行を出力に混ぜない。#1011）。
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         queryWrapper.eq(Engineer::getTenantId, tenantId);
-        // 退社済みは既定で外す。「退社済みを表示」は管理者・人事だけが効く（#697。一覧と同じ）。
-        if (!com.ses.service.security.ResignedEngineerVisibility.includeResigned(includeResigned)) {
+        // 管理者・人事の出力は、画面の「退社済み」の条件に依らず退社済みを含める。他のロールには含めない（#1018）。
+        if (!com.ses.service.security.ResignedEngineerVisibility.canViewResigned()) {
             queryWrapper.isNull(Engineer::getResignedAt);
         }
         if (StringUtils.hasText(fullName)) {

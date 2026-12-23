@@ -39,6 +39,7 @@ class ExcelExportServiceTest {
         e1.setExperienceYears(5);
         e1.setExpectedUnitPrice(new BigDecimal("800000"));
         e1.setAvailableDate(LocalDate.of(2026, 4, 1));
+        e1.setResignedAt(LocalDate.of(2026, 12, 1));
 
         Engineer e2 = new Engineer();
         e2.setFullName("鈴木 花子");
@@ -62,6 +63,9 @@ class ExcelExportServiceTest {
             assertEquals("経験年数", header.getCell(4).getStringCellValue());
             assertEquals("希望単価", header.getCell(5).getStringCellValue());
             assertEquals("稼働可能日", header.getCell(6).getStringCellValue());
+            assertEquals("退社日", header.getCell(7).getStringCellValue());
+            assertEquals(LocalDate.of(2026, 12, 1),
+                    sheet.getRow(1).getCell(7).getLocalDateTimeCellValue().toLocalDate());
 
             // header + 2 rows
             assertEquals(3, sheet.getPhysicalNumberOfRows());

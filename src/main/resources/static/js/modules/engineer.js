@@ -767,6 +767,7 @@ function saveEngineer() {
 
 
 // 現在の検索条件を反映してExcel/CSV出力する。
+// 「退社済み」の条件だけは送らない（管理者・人事の出力には常に含まれ、他のロールには含まれない。#1018）。
 async function exportEngineers() {
     const selectedSkills = $('#searchSkill').val();
     const params = {
@@ -776,7 +777,6 @@ async function exportEngineers() {
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
         accountLinked: $('#searchAccountLink').val(),
-        includeResigned: $('#searchIncludeResigned').val(),
         skillIds: selectedSkills
     };
     await SES.download('/api/engineers/export?' + $.param(params, true), '要員一覧.xlsx');
@@ -790,7 +790,6 @@ async function exportEngineersCsv() {
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
         accountLinked: $('#searchAccountLink').val(),
-        includeResigned: $('#searchIncludeResigned').val(),
         skillIds: $('#searchSkill').val()
     };
     await SES.download('/api/engineers/export-csv?' + $.param(params, true), '要員一覧.csv');

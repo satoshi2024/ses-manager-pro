@@ -262,7 +262,7 @@ class UserApiControllerTest {
         mockMvc.perform(delete("/api/users/5").with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.allOf(
-                        org.hamcrest.Matchers.containsString("privacy-admin"),
+                        org.hamcrest.Matchers.containsString("個人情報の機能"),
                         org.hamcrest.Matchers.containsString("0名"), org.hamcrest.Matchers.containsString("1名"))));
     }
 

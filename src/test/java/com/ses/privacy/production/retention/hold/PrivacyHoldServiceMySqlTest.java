@@ -346,12 +346,17 @@ class PrivacyHoldServiceMySqlTest {
         long otherProvider = insertProvider(identityTenant);
         long privacyAdmin = insertGroup(tenant, "privacy-admin");
         insertAction(tenant, privacyAdmin, "privacy.*", 0);
-        long denying = insertGroup(tenant, "role-admin");
+        long roleAdmin = insertGroup(tenant, "role-admin");
+        insertAction(tenant, roleAdmin, "privacy.*", 0);
+        long denying = insertGroup(tenant, "ops-copy");
         insertAction(tenant, denying, "privacy.*", 1);
 
         long approved = insertUser(tenant, "dp34-approved", "管理者");
         member(tenant, approved, privacyAdmin);
         identity(identityTenant, approved, provider, "APPROVED");
+        long standard = insertUser(tenant, "dp34-standard", "管理者");
+        member(tenant, standard, roleAdmin);
+        identity(identityTenant, standard, provider, "APPROVED");
         long pending = insertUser(tenant, "dp34-pending", "管理者");
         member(tenant, pending, privacyAdmin);
         identity(identityTenant, pending, provider, "PENDING");
@@ -392,7 +397,7 @@ class PrivacyHoldServiceMySqlTest {
                 .addValue("identityTenantId", identityTenant).addValue("providerId", provider), String.class);
 
         assertThat(usernames).containsExactly(username(tenant, "dp34-approved"),
-                username(tenant, "dp34-disabled-deny"));
+                username(tenant, "dp34-disabled-deny"), username(tenant, "dp34-standard"));
     }
 
     @Test

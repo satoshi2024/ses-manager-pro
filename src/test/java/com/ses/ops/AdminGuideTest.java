@@ -145,7 +145,7 @@ class AdminGuideTest {
         String roles = section(guide, "### 1.2 ", "## 2. ");
         assertThat(roles).contains("| 日常の管理者 | 「ロール」が「管理者」の口座。**" + constant("MIN_DAILY_ADMINISTRATORS") + " 名以上** |")
                 .contains("**ちょうど " + (constant("BREAK_GLASS_ADMINISTRATORS") == 1 ? "1 つ" : "?") + "**")
-                .contains("「個人情報の管理（管理者だけ）」にした人。**" + PrivacyProductionConfigurationValidator.MIN_PRIVACY_ADMINISTRATORS + " 名以上**");
+                .contains("「管理者（標準）」か「個人情報の管理（管理者だけ）」の人。**" + PrivacyProductionConfigurationValidator.MIN_PRIVACY_ADMINISTRATORS + " 名以上**");
         assertThat(section(guide, "### 3.5 ", "## 4. ")).contains("日常の管理者が " + constant("MIN_DAILY_ADMINISTRATORS") + " 名を")
                 .contains("が " + constant("BREAK_GLASS_ADMINISTRATORS") + " 件を")
                 .contains("個人情報の管理者が " + PrivacyProductionConfigurationValidator.MIN_PRIVACY_ADMINISTRATORS + " 名")

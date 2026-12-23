@@ -260,15 +260,15 @@ class AdministratorContinuityGuardH2Test {
 
     @Test
     void 本番ではprivacy_adminは2名から1名への解除を通し最後の1名の解除を拒否する() {
-        // role-admin は privacy.* を拒否する（V191）ため、privacy管理者は privacy-admin だけに所属する。
+        long withoutPrivacy = groupWithoutPrivacy();
         long first = linkedAdmin("privacy-a", PRIVACY_ADMIN_GROUP);
         long second = linkedAdmin("privacy-b", PRIVACY_ADMIN_GROUP);
 
-        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(withoutPrivacy),
                 authentication()), "2名から1名への解除は通す");
 
         BusinessException rejected = assertThrows(BusinessException.class,
-                () -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
+                () -> permissionGroupManagementService.replaceAssignments(second, Set.of(withoutPrivacy),
                         authentication()));
 
         assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 0, 1);
@@ -277,21 +277,43 @@ class AdministratorContinuityGuardH2Test {
     /** NF07 保持・保全の設定スイッチが OFF の間は最後の privacy-admin の解除も拒否せず、ON なら拒否する。 */
     @Test
     void 本番でNF07がOFFならprivacy_adminの解除を拒否せずONなら拒否する() {
+        long withoutPrivacy = groupWithoutPrivacy();
         RETENTION.set(false);
         long first = linkedAdmin("privacy-c", PRIVACY_ADMIN_GROUP);
         long second = linkedAdmin("privacy-d", PRIVACY_ADMIN_GROUP);
 
-        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(withoutPrivacy),
                 authentication()), "NF07 が OFF なら判定しない");
 
         long third = linkedAdmin("privacy-e", PRIVACY_ADMIN_GROUP);
         RETENTION.set(true);
-        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(second, Set.of(withoutPrivacy),
                 authentication()), "ON でも2名から1名への解除は通す");
         BusinessException rejected = assertThrows(BusinessException.class,
-                () -> permissionGroupManagementService.replaceAssignments(third, Set.of(ROLE_ADMIN_GROUP),
+                () -> permissionGroupManagementService.replaceAssignments(third, Set.of(withoutPrivacy),
                         authentication()));
         assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 0, 1);
+    }
+
+    /** #1017: 管理者（標準）も privacy を使えるため、最後の1名を privacy-admin から付け替えても人数は減らない。 */
+    @Test
+    void 最後のprivacy_adminを管理者標準へ付け替える変更は通す() {
+        long last = linkedAdmin("privacy-f", PRIVACY_ADMIN_GROUP);
+
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(last, Set.of(ROLE_ADMIN_GROUP),
+                authentication()));
+
+        assertEquals(1, counts().get("PRIVACY_ADMINISTRATORS"));
+    }
+
+    /** privacy の許可行を持たない管理者向けの group（独自に作った group の再現）。 */
+    private long groupWithoutPrivacy() {
+        jdbc.update("INSERT INTO m_permission_group (tenant_id, group_key, group_name, enabled, deleted_flag) "
+                + "VALUES (?, 'rb-guard-h2-no-privacy', '個人情報を除く管理者', 1, 0)", TENANT);
+        Long id = jdbc.queryForObject("SELECT id FROM m_permission_group WHERE group_key = 'rb-guard-h2-no-privacy'", Long.class);
+        jdbc.update("INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) "
+                + "VALUES (?, ?, '*', 0, 0), (?, ?, 'privacy.*', 1, 0)", TENANT, id, TENANT, id);
+        return id;
     }
 
     /**
@@ -436,7 +458,7 @@ class AdministratorContinuityGuardH2Test {
     @Test
     void 本番でも前から満たさない条件は拒否せず作成も通す() {
         // 日常の管理者は1名（bootstrapで揃えている途中）。緊急の口座・privacy-adminも前から満たさない。
-        long first = linkedAdmin("ops-a");
+        long first = linkedAdmin("ops-a", groupWithoutPrivacy());
 
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(first, 0, authentication()));
         SysUser created = new SysUser();

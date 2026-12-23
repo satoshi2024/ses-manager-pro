@@ -126,16 +126,19 @@ const ContractCompliance = (function () {
                 $('#cd-doc-preview-btn').prop('disabled', false);
             }
             loadDocuments();
-            // BP注文書（#827。月額=原価を含むため法定帳票と同じゲート）
-            $('#cd-bp-order-card').removeClass('d-none');
-            if (!canViewCost()) {
-                // 発行は原価閲覧権限必須（#868）。押しても403になるボタンは出さない。
-                $('#cd-bp-order-issue-btn').addClass('d-none').prop('disabled', true);
-            } else if (detail.canEdit) {
-                $('#cd-bp-order-issue-btn').prop('disabled', false);
-            }
-            loadBpOrders();
         }
+
+        // BP注文書（#827）。営業も自分が見られる契約で発行・閲覧できるため（#1016）、法定帳票とは分け、
+        // 発行の可否は API（BpOrderApiController）と同じ原価閲覧権限だけで決める。canEdit は
+        // compliance profile の編集権限で、注文書の発行とは別のもの。
+        $('#cd-bp-order-card').removeClass('d-none');
+        if (canViewCost()) {
+            $('#cd-bp-order-issue-btn').prop('disabled', false);
+        } else {
+            // 発行は原価閲覧権限必須（#868）。押しても403になるボタンは出さない。
+            $('#cd-bp-order-issue-btn').addClass('d-none').prop('disabled', true);
+        }
+        loadBpOrders();
     }
 
     // 就業事業所も他の選択欄と同様に現在値を保持する。候補外（無効化・範囲外）の現在値を

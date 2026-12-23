@@ -260,7 +260,7 @@ class PermissionGroupManagementServiceImplTest {
     void privacy_adminとprivacyを拒否するgroupの同時割当は409で拒否する() {
         when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(target(7L, "管理者"));
         when(permissionGroupMapper.selectList(any()))
-                .thenReturn(List.of(group(6L, "privacy-admin"), group(1L, "role-admin")));
+                .thenReturn(List.of(group(6L, "privacy-admin"), group(1L, "ops-copy")));
         when(permissionGroupActionMapper.selectCount(any())).thenReturn(1L);
 
         BusinessException error = assertThrows(BusinessException.class,

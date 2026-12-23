@@ -36,9 +36,11 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
                                              @Param("groupKey") String groupKey);
 
     /**
-     * NF07 の flag ON の前提（W3-14b、production-bridge-phased-plan.md §5.1）: {@code privacy-admin} の有効な所属者の username。
+     * NF07 の flag ON の前提（W3-14b、production-bridge-phased-plan.md §5.1）: privacy の有効な管理者
+     * （{@code privacy-admin}、または #1017 で privacy.* を許可した {@code role-admin} の所属者）の username。
      *
-     * <p>「有効」は privacy を実際に使える状態を指す: 所属行が未削除、group が設定tenantで有効・未削除、ユーザーが
+     * <p>「有効」は privacy を実際に使える状態を指す: 所属行が未削除、group が設定tenantで有効・未削除で
+     * {@code privacy.*} の明示の許可行を持ち、ユーザーが
      * 設定tenantの管理者roleで有効（{@code status=1}）・未削除、指定 provider（設定tenant・issuer の有効な OIDC provider）に
      * APPROVED の外部identity link を持ち OIDC でログインできる（{@code UserExternalIdentityMapper#selectApprovedActiveUsernamesByRole}
      * と同じ条件）、かつ {@code '*'}・{@code privacy.} 接頭辞の拒否行を持つ有効な group に所属していない（拒否が優先するため。
@@ -65,9 +67,12 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
         WHERE upg.tenant_id = #{tenantId}
           AND upg.deleted_flag = 0
           AND pg.tenant_id = #{tenantId}
-          AND pg.group_key = 'privacy-admin'
+          AND pg.group_key IN ('privacy-admin', 'role-admin')
           AND pg.enabled = 1
           AND pg.deleted_flag = 0
+          AND EXISTS (SELECT 1 FROM t_permission_group_action a
+                      WHERE a.tenant_id = pg.tenant_id AND a.group_id = pg.id
+                        AND a.action_key = 'privacy.*' AND a.deny_flag = 0 AND a.deleted_flag = 0)
           AND u.tenant_id = #{tenantId}
           AND u.role = #{adminRole}
           AND u.status = 1
@@ -101,7 +106,7 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
                                                       @Param("providerId") Long providerId);
 
     /**
-     * LOCAL の方式（ENT-AUTH-F1 裁定8）の有効な privacy-admin の username。{@link #selectEffectivePrivacyAdminUsernames} と同じ数え方で、
+     * LOCAL の方式（ENT-AUTH-F1 裁定8）のprivacy の有効な管理者の username。{@link #selectEffectivePrivacyAdminUsernames} と同じ数え方で、
      * 「OIDC でログインできる」の代わりに「local でログインできる」（パスワードの hash を持ち、初回の設定を終えた: 日常の管理者の数え方
      * {@code SysUserMapper#selectLocalDailyAdministratorUsernames} と同じ文。ENT-AUTH-F1b P3-1・F1c P2-N1）を条件にする。
      */
@@ -113,9 +118,12 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
         WHERE upg.tenant_id = #{tenantId}
           AND upg.deleted_flag = 0
           AND pg.tenant_id = #{tenantId}
-          AND pg.group_key = 'privacy-admin'
+          AND pg.group_key IN ('privacy-admin', 'role-admin')
           AND pg.enabled = 1
           AND pg.deleted_flag = 0
+          AND EXISTS (SELECT 1 FROM t_permission_group_action a
+                      WHERE a.tenant_id = pg.tenant_id AND a.group_id = pg.id
+                        AND a.action_key = 'privacy.*' AND a.deny_flag = 0 AND a.deleted_flag = 0)
           AND u.tenant_id = #{tenantId}
           AND u.role = #{adminRole}
           AND u.status = 1

@@ -95,7 +95,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/privacy/policies", "/privacy/policies")
     );
 
-    /** NF07 保全 hold の画面の action（privacy-admin だけが許可される）。 */
+    /** NF07 保全 hold の画面の action（privacy-admin・role-admin の管理者だけが許可される）。 */
     private static final String PRIVACY_HOLD_VIEW_ACTION = "privacy.hold.view";
 
     private final ObjectProvider<com.ses.service.MenuCacheService> menuCacheServiceProvider;
@@ -210,7 +210,7 @@ public class GlobalControllerAdvice {
 
     /**
      * NF07 保全 hold の導線を出すか（production-bridge-phased-plan.md §6.8）。{@code allowedMenus} は管理者に全 menu を返すため、
-     * それだけでは privacy-admin 以外の管理者にも出てしまう。機能スイッチ ON の管理者についてだけ privacy action を判定し、
+     * それだけでは権限の無い管理者（緊急の口座・group の無い管理者など）にも出てしまう。機能スイッチ ON の管理者についてだけ privacy action を判定し、
      * 判定部品が取れない・例外の場合は出さない（fail-closed。到達可否そのものは action 層と service 層が決める）。
      */
     @ModelAttribute("privacyHoldMenuAllowed")

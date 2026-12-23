@@ -8,12 +8,12 @@ package com.ses.config;
  * （{@code AdministratorContinuityGuard}）が変更の前後で比べる。guardは条件の写しを持たないため、起動時検査の条件を
  * 変えるとguardの判定も同じに変わる。</p>
  *
- * <p>privacy-admin の条件（{@link Condition#PRIVACY_ADMINISTRATORS}）は起動を止めず、NF07 保持・保全の設定スイッチが ON の間だけ
+ * <p>privacy の管理者の条件（{@link Condition#PRIVACY_ADMINISTRATORS}）は起動を止めず、NF07 保持・保全の設定スイッチが ON の間だけ
  * 判定する（不足は起動時の WARN。guard の比べ方は変わらない）。</p>
  *
  * @param condition  条件の種類
  * @param evaluated  起動時検査がこの条件を判定するか（bootstrap中、OIDCのtenant・issuerが未設定、NF07 保持・保全の設定スイッチが
- *                   OFF（privacy-admin）など、起動時検査が
+ *                   OFF（privacy の管理者）など、起動時検査が
  *                   判定しない場合は false）
  * @param satisfied  判定する場合に、起動時検査がこの条件では起動を止めないか（判定しない場合は false）
  * @param count      条件を満たす管理者の人数（判定しない・数えられない場合は0）
@@ -33,7 +33,7 @@ public record AdministratorConditionCheck(Condition condition, boolean evaluated
         DAILY_ADMINISTRATORS,
         /** 緊急の口座（ちょうど1件。admin と別の、有効な管理者・認証アプリ登録済み）。 */
         BREAK_GLASS_ADMINISTRATORS,
-        /** privacy-adminに所属しログインできる有効な管理者（1名以上。LOCAL の方式は認証アプリの登録も要る）。 */
+        /** privacy.* を許可する group（privacy-admin・role-admin。#1017）に所属しログインできる有効な管理者（1名以上。LOCAL の方式は認証アプリの登録も要る）。 */
         PRIVACY_ADMINISTRATORS
     }
 

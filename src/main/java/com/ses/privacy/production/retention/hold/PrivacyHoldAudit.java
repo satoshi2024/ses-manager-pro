@@ -13,7 +13,7 @@ import java.util.Objects;
  *
  * <p>本文（URI）に入れてよいのは hold ID・対象種別・data element・ticket 参照・理由コードと、revision・選択・
  * hash の先頭などの技術値だけで、subject 識別子（subject 参照・partition・command ID）と理由本文・理由 hash は入れない
- * （{@code /api/audit-logs} は privacy-admin 以外の管理者も見られるため。理由 hash は短い本文なら総当たりで推測できる）。
+ * （{@code /api/audit-logs} は privacy の権限が無い管理者も見られるため。理由 hash は短い本文なら総当たりで推測できる）。
  * 1行は {@value #MAX_URI} 文字以内（値の文字種を検査で限っているため、開始要求を {@code START_REQUESTED} と
  * {@code START_REASON} の2行に分ければ最長の値でも収まる）。記録できなければ例外を返し、呼出し側の transaction を失敗させる
  * （{@code recordRequired}）。状態を変えない reconciler の判定は監査に残さない（Review P3-3。WARN と metric だけ）。

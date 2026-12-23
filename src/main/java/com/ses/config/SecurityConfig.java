@@ -249,7 +249,7 @@ public class SecurityConfig {
                 // session主体（自前filterの検証を通過済み）または未認証の要求だけで、scraperは本chainでは認証できない。
                 .requestMatchers(METRICS_ENDPOINT).hasAnyRole("管理者", "マネージャー")
                 // ===== NF07 privacy（W-5 §6.1・§6.8）: 管理者だけの静的境界（/user/** と同じ二重化）。 =====
-                // action層は privacy-admin だけを許可する（role-admin の管理者は MenuPermissionFilter で403）。
+                // action層は privacy-admin・role-admin（#1017）の管理者だけを許可する（緊急の口座・group の無い管理者は MenuPermissionFilter で403）。
                 // 画面は ActionPermissionResolver が action key を返す6 methodだけ許し、それ以外（OPTIONS等）は拒否する
                 // （画面の null action は MenuPermissionFilter で素通しになるため）。APIの他methodは null action で filter が拒否する。
                 .requestMatchers(HttpMethod.GET, "/privacy", "/privacy/**").hasRole("管理者")

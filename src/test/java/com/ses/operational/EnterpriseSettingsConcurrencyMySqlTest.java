@@ -333,7 +333,7 @@ class EnterpriseSettingsConcurrencyMySqlTest {
                         + "FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id "
                         + "WHERE g.tenant_id = 'default' AND a.deny_flag = 0 AND a.deleted_flag = 0", String.class).stream()
                 .filter(row -> AuthorizationServiceImpl.isAdministratorGrant(row.substring(row.indexOf(' ') + 1))).toList();
-        assertThat(granting).as("走査が空振りしていない").contains("role-admin *", "privacy-admin privacy.*");
+        assertThat(granting).as("走査が空振りしていない").contains("role-admin *", "role-admin privacy.*", "privacy-admin privacy.*");
         assertThat(granting).allMatch(row -> row.startsWith("role-admin ") || row.startsWith("privacy-admin "));
     }
 

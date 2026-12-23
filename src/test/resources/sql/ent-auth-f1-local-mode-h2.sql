@@ -18,8 +18,8 @@ INSERT INTO sys_user (username, password, real_name, role, email, status, tenant
 SELECT 'f1-local-emergency', 'not-a-hash', '緊急の口座', '管理者', NULL, 1, 'default', 0 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM sys_user WHERE username = 'f1-local-emergency');
 
--- 緊急の口座は管理者の既定の権限 group（role-admin）、日常の管理者2名は privacy-admin だけ（permission-group-seed-h2.sql の id 1・6）。
--- role-admin は privacy の拒否行を持つため、その所属者は privacy-admin に数えない（feature-switches.md §4.7 の「privacy-admin だけを割り当てる」）
+-- 緊急の口座は管理者の既定の権限 group（role-admin）、日常の管理者は privacy-admin（permission-group-seed-h2.sql の id 1・6）。
+-- どちらの group も privacy.* を許可する（#1017）が、緊急の口座は privacy の管理者に数えず、使えない。
 INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_by, deleted_flag)
 SELECT 'default', u.id, 1, 1, 0 FROM sys_user u
 WHERE u.username IN ('f1-local-emergency')
