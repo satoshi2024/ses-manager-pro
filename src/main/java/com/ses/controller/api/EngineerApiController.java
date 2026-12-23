@@ -109,9 +109,14 @@ public class EngineerApiController {
         // 紐付けも一括で引く（1件ずつ findByEngineerId を呼ぶとN+1）。
         java.util.Set<Long> linkedEngineerIds = engineerAccountLinkService.findLinkedEngineerIds(engineerIds);
 
+        // 生年月日・性別は管理者・HRだけ（#1119）。一覧画面には出ないため、応答にも含めない。
+        boolean canViewPii = com.ses.service.security.EngineerPiiVisibility.canView();
         for (Engineer eng : engineers) {
             com.ses.dto.engineer.EngineerListDto dto = new com.ses.dto.engineer.EngineerListDto();
             org.springframework.beans.BeanUtils.copyProperties(eng, dto);
+            if (!canViewPii) {
+                com.ses.service.security.EngineerPiiVisibility.mask(dto);
+            }
 
             com.ses.dto.engineersales.EngineerPrimarySalesDto primarySales = primarySalesMap.get(eng.getId());
             if (primarySales != null) {
@@ -155,6 +160,10 @@ public class EngineerApiController {
         assertEngineerVisible(id);
         var entity = tenantOwnershipResolver.selectEngineer(currentTenant(), id);
         if (entity == null) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
+        // 生年月日・性別は管理者・HRだけ（#1119）。編集モーダルもこの応答で開くため、ここで伏せる。
+        if (!com.ses.service.security.EngineerPiiVisibility.canView()) {
+            com.ses.service.security.EngineerPiiVisibility.mask(entity);
+        }
         return ApiResult.success(entity);
     }
 
@@ -174,6 +183,8 @@ public class EngineerApiController {
     public ApiResult<Engineer> save(@Valid @RequestBody com.ses.dto.engineer.EngineerSaveDto engineerDto) {
         Engineer engineer = new Engineer();
         org.springframework.beans.BeanUtils.copyProperties(engineerDto, engineer);
+        // 生年月日・性別は管理者・HRが管理する（#1119）。権限の無いロールの送信値は保存しない。
+        com.ses.service.security.EngineerPiiVisibility.discardOnCreate(engineer);
         engineer.setLegalEntityId(requireLegalEntityContext().requireCurrentLegalEntityId());
         com.ses.common.util.EntityProtectUtil.protectForCreate(engineer);
         if (com.ses.service.EngineerBpRegistrationService.EMPLOYMENT_TYPE_BP.equals(engineer.getEmploymentType())) {
@@ -198,6 +209,10 @@ public class EngineerApiController {
         com.ses.service.security.LegalEntityContextService ctx = requireLegalEntityContext();
         ctx.assertCurrent(existing.getLegalEntityId());
         engineer.setLegalEntityId(existing.getLegalEntityId());
+        // 伏せられたロール（営業・マネージャー）の保存で生年月日・性別が消えたり
+        // 書き換わったりしないよう、送信値を既存値へ差し替える（#1119）。
+        // モーダルは空欄を明示的なnullで送るため、未送信保持（#268）だけでは防げない。
+        com.ses.service.security.EngineerPiiVisibility.preserveOnUpdate(engineer, existing);
         if (com.ses.service.EngineerBpRegistrationService.EMPLOYMENT_TYPE_BP.equals(engineer.getEmploymentType())) {
             return ApiResult.success(engineerBpRegistrationService.update(
                     engineer, existing.getEmploymentType(), engineerDto.getBpCompanyId()));

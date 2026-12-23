@@ -156,6 +156,8 @@ public class CsvApiController {
                 try (BufferedWriter writer = writer(response)) {
                     engineerCsvService.writeCsvHeader(writer);
                     for (List<Engineer> rows : highRiskBatches(qw)) {
+                        // 性別列は管理者・HRだけ（#1119）。列位置は取込互換のため残し、値だけ空にする。
+                        com.ses.service.security.EngineerPiiVisibility.maskAllIfUnauthorized(rows);
                         engineerCsvService.writeCsvRows(rows, writer);
                     }
                 }
@@ -171,6 +173,8 @@ public class CsvApiController {
                     batch.orderByDesc(Engineer::getId).last("LIMIT " + configuredBatchSize);
                     return engineerService.list(batch);
                 }, rows -> highRiskOnly ? filterHighRisk(rows) : rows, Engineer::getId, configuredBatchSize)) {
+                    // 性別列は管理者・HRだけ（#1119）。列位置は取込互換のため残し、値だけ空にする。
+                    com.ses.service.security.EngineerPiiVisibility.maskAllIfUnauthorized(rows);
                     engineerCsvService.writeCsvRows(rows, writer);
                 }
             }

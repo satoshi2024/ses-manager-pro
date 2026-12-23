@@ -678,8 +678,6 @@ function saveEngineer() {
     const data = {
         fullName: fullName,
         fullNameKana: fullNameKana,
-        birthDate: $('#eng-birthDate').val() || null,
-        gender: $('#eng-gender').val() || null,
         nationality: $('#eng-nationality').val() || null,
         initialName: computedInitial,
         employmentType: $('#eng-employmentType').val(),
@@ -695,6 +693,13 @@ function saveEngineer() {
         careerSummary: $('#eng-careerSummary').val() || null,
         selfPr: $('#eng-selfPr').val() || null
     };
+
+    // 生年月日・性別は管理者・HRだけに欄が出る（#1119）。欄が無いロールは送らない
+    // （空のnullを送ると既存値が消えるため。サーバ側でも既存値を保持する）。
+    if ($('#eng-birthDate').length) {
+        data.birthDate = $('#eng-birthDate').val() || null;
+        data.gender = $('#eng-gender').val() || null;
+    }
 
     // 所属がすでにある要員では送らない（変更は要員詳細で行う）
     if (isBp && !engineerBpAffiliation) {

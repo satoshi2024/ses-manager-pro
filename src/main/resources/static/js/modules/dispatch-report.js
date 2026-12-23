@@ -2,6 +2,7 @@
 // 様式PDFへ直接は書かず、面・欄番号付きの表と書き写し用Excelを出す。
 const DispatchReport = (function () {
     let lastSummary = null;
+    let confirmInFlight = false;
 
     const MANUAL_FIELDS = [
         'allWorkers', 'contractingSales', 'overseasWorkers', 'registeredWorkers',
@@ -12,7 +13,40 @@ const DispatchReport = (function () {
         'informationMethod', 'informationNote', 'relatedExcludedRetireeHours'
     ];
 
+    // 直近の集計の全欄（面タイトル付き）。手修正の欄選択と行の「手修正」ボタンで使う。
+    // 保存形式は従来どおり fieldKey（内部キー）のまま変えない（#1116）。
+    let knownCells = [];
+
     function t(key) { return SES.i18n.t(key); }
+
+    // 整数部に桁区切りを入れ、小数部はそのまま残す（例: 4752000 -> 4,752,000、12.50 -> 12.50）。
+    function groupDigits(numText) {
+        const parts = String(numText).split('.');
+        parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+        return parts.join('.');
+    }
+
+    // 欄の値の表示用整形（#1116）。保存・送信する値そのものは変えない。
+    // - 単位付きの純粋な数値（金額・人数・件数など）は桁区切りする。
+    // - 文中に埋まった金額等（例: 取引額（税込み）3344000円）も単位の直前だけ区切る。
+    // - 単位の無い純粋な数字（許可番号など）や日付は誤って区切らないようそのまま出す。
+    function formatValue(value, unit) {
+        if (value == null) return '';
+        const text = String(value).trim();
+        if (/^-?\d+(\.\d+)?$/.test(text)) {
+            return unit ? groupDigits(text) : text;
+        }
+        return text.replace(/(\d{4,}(?:\.\d+)?)(円|人|件|事業所|コース|時間|%)/g,
+            function (match, num, suffix) { return groupDigits(num) + suffix; });
+    }
+
+    // 欄の見出し表示。ラベルはサーバー（集計側）が様式の欄名で付けているのでそれを使い、
+    // ラベルが無い欄だけ面タイトル＋キーで読める形にする。キーは小さく併記して書き写し時の照合に残す。
+    function cellLabel(cell, faceTitle) {
+        if (cell && cell.label) return cell.label;
+        return (faceTitle ? faceTitle + ' ' : '') + ((cell && cell.fieldKey) || '');
+    }
+
     function esc(value) { return SES.escapeHtml(value == null ? '' : String(value)); }
     function errorMessage(err) {
         return (err && err.responseJSON && err.responseJSON.message)
@@ -46,8 +80,22 @@ const DispatchReport = (function () {
     function officeId() { return Number($('#dr-office').val()); }
     function fiscalYear() { return Number($('#dr-fiscal-year').val()); }
 
+    // 事業年度は2000〜2100だけ受け付ける。空欄は0になるため、ここで止める（#1117）。
+    function fiscalYearValid() {
+        const year = fiscalYear();
+        if (Number.isInteger(year) && year >= 2000 && year <= 2100) return true;
+        Toast.error(t('dispatchReport.error.fiscalYearRange'));
+        return false;
+    }
+
+    function todayIso() {
+        const now = new Date();
+        const pad = function (n) { return String(n).padStart(2, '0'); };
+        return now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    }
+
     function load() {
-        if (!officeId()) return;
+        if (!officeId() || !fiscalYearValid()) return;
         $.ajax({
             url: '/api/dispatch-management/annual-report/summary?officeId=' + officeId()
                 + '&fiscalYear=' + fiscalYear(),
@@ -86,6 +134,12 @@ const DispatchReport = (function () {
 
     function render(summary) {
         lastSummary = summary;
+        knownCells = [];
+        (summary.faces || []).forEach(function (face) {
+            (face.cells || []).forEach(function (cell) {
+                knownCells.push({ faceTitle: face.title, cell: cell });
+            });
+        });
         let head = '<p class="mb-1"><strong>' + esc(summary.officeName) + '</strong> '
             + esc(t('dispatchReport.summary.period')) + ': '
             + esc(summary.periodStartDate) + ' - ' + esc(summary.periodEndDate) + ' / '
@@ -152,20 +206,76 @@ const DispatchReport = (function () {
         $('#dr-adjustments').html(adjustments.map(adjustmentRow).join(''));
     }
 
+    // 手修正の対象欄は内部キーを打たせず、面ごとの選択肢（欄名＋キー）から選ばせる（#1116）。
+    // 集計前（欄が未取得）だけ従来のテキスト入力にし、既存の手修正キーが選択肢に無い場合も
+    // そのキーを選択肢として残して消えないようにする。保存されるのは従来どおり fieldKey。
+    function adjustmentKeyField(fieldKey) {
+        if (!knownCells.length) {
+            return '<input type="text" class="form-control border-theme dr-adj-key" placeholder="'
+                + esc(t('dispatchReport.adjustment.fieldKey')) + '" value="' + esc(fieldKey || '') + '">';
+        }
+        let html = '<select class="form-select border-theme dr-adj-key" aria-label="'
+            + esc(t('dispatchReport.adjustment.fieldKey')) + '">'
+            + '<option value="">' + esc(t('dispatchReport.adjustment.selectField')) + '</option>';
+        let currentFace = null;
+        let found = false;
+        knownCells.forEach(function (entry) {
+            if (entry.faceTitle !== currentFace) {
+                if (currentFace !== null) html += '</optgroup>';
+                currentFace = entry.faceTitle;
+                html += '<optgroup label="' + esc(currentFace || '') + '">';
+            }
+            const selected = entry.cell.fieldKey === fieldKey;
+            if (selected) found = true;
+            html += '<option value="' + esc(entry.cell.fieldKey) + '"'
+                + (selected ? ' selected' : '') + '>'
+                + esc(cellLabel(entry.cell, entry.faceTitle))
+                + '（' + esc(entry.cell.fieldKey) + '）</option>';
+        });
+        if (currentFace !== null) html += '</optgroup>';
+        if (fieldKey && !found) {
+            html += '<option value="' + esc(fieldKey) + '" selected>' + esc(fieldKey) + '</option>';
+        }
+        return html + '</select>';
+    }
+
     function adjustmentRow(adjustment) {
         adjustment = adjustment || {};
         return '<div class="row g-2 mb-2 dr-adjustment-row">'
-            + '<div class="col-md-3"><input type="text" class="form-control border-theme dr-adj-key" placeholder="'
-            + esc(t('dispatchReport.adjustment.fieldKey')) + '" value="' + esc(adjustment.fieldKey || '') + '"></div>'
+            + '<div class="col-md-4">' + adjustmentKeyField(adjustment.fieldKey) + '</div>'
             + '<div class="col-md-3"><input type="text" class="form-control border-theme dr-adj-value" placeholder="'
             + esc(t('dispatchReport.adjustment.value')) + '" value="' + esc(adjustment.value || '') + '"></div>'
-            + '<div class="col-md-6"><input type="text" class="form-control border-theme dr-adj-reason" placeholder="'
+            + '<div class="col-md-5"><input type="text" class="form-control border-theme dr-adj-reason" placeholder="'
             + esc(t('dispatchReport.adjustment.reason')) + '" value="' + esc(adjustment.reason || '') + '"></div>'
             + '</div>';
     }
 
     function addAdjustment() {
         $('#dr-adjustments').append(adjustmentRow({}));
+    }
+
+    // 表の行からそのまま手修正を始める（#1116）。同じ欄の手修正行があればそこへ、
+    // 無ければ現在の値を入れた行を追加して、手修正欄までスクロールして値にフォーカスする。
+    function editCell(fieldKey) {
+        let row = null;
+        $('.dr-adjustment-row').each(function () {
+            if ($(this).find('.dr-adj-key').val() === fieldKey) row = $(this);
+        });
+        if (!row) {
+            const entry = knownCells.filter(function (e) {
+                return e.cell.fieldKey === fieldKey;
+            })[0];
+            $('#dr-adjustments').append(adjustmentRow({
+                fieldKey: fieldKey,
+                value: entry ? entry.cell.value : ''
+            }));
+            row = $('.dr-adjustment-row').last();
+        }
+        const element = row.get(0);
+        if (element && element.scrollIntoView) {
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        row.find('.dr-adj-value').focus();
     }
 
     function collectAdjustments() {
@@ -190,21 +300,33 @@ const DispatchReport = (function () {
                 }).join('');
                 const adjusted = cell.adjustedValue != null
                     ? '<div class="small text-muted">' + esc(t('dispatchReport.face.computed'))
-                        + ': ' + esc(cell.computedValue) + ' / '
+                        + ': ' + esc(formatValue(cell.computedValue, cell.unit)) + ' / '
                         + esc(t('dispatchReport.face.reason')) + ': '
                         + esc(cell.adjustmentReason) + '</div>'
                     : '';
-                return '<tr><td class="text-nowrap">' + esc(cell.fieldKey) + '</td>'
-                    + '<td>' + esc(cell.label) + adjusted + '</td>'
-                    + '<td class="text-end text-nowrap">' + esc(cell.value)
+                return '<tr><td>' + esc(cellLabel(cell, face.title))
+                    + '<div class="small text-muted">' + esc(cell.fieldKey) + '</div>'
+                    + adjusted + '</td>'
+                    + '<td class="text-end text-nowrap">' + esc(formatValue(cell.value, cell.unit))
                     + (cell.unit ? ' ' + esc(cell.unit) : '') + '</td>'
                     + '<td><details><summary class="small">'
                     + esc(t('dispatchReport.face.source')) + ' (' + esc(cell.sourceCount)
-                    + ')</summary><ul class="small mb-0">' + sources + '</ul></details></td></tr>';
+                    + ')</summary><ul class="small mb-0">' + sources + '</ul></details></td>'
+                    + '<td class="text-nowrap"><button type="button" '
+                    + 'class="btn btn-outline-secondary btn-sm" data-field-key="'
+                    + esc(cell.fieldKey) + '" '
+                    + 'onclick="DispatchReport.editCell(this.dataset.fieldKey)">'
+                    + esc(t('dispatchReport.btn.editCell')) + '</button></td></tr>';
             }).join('');
             return '<h5 class="fw-bold mt-4">' + esc(face.title) + '</h5>'
                 + '<div class="card bg-card border-theme shadow-sm mb-4"><div class="card-body p-0">'
                 + '<div class="table-responsive"><table class="table table-theme table-hover table-striped mb-0 align-middle">'
+                + '<thead class="table-theme-header border-theme"><tr>'
+                + '<th class="text-muted small">' + esc(t('dispatchReport.face.columnLabel')) + '</th>'
+                + '<th class="text-muted small text-end">' + esc(t('dispatchReport.face.columnValue')) + '</th>'
+                + '<th class="text-muted small">' + esc(t('dispatchReport.face.source')) + '</th>'
+                + '<th class="text-muted small">' + esc(t('common.actions')) + '</th>'
+                + '</tr></thead>'
                 + '<tbody class="border-top-0">' + rows + '</tbody></table></div></div></div>';
         }).join('');
         $('#dr-faces').html(html);
@@ -212,8 +334,8 @@ const DispatchReport = (function () {
 
     function renderRelated(related) {
         let html = '<p class="mb-1">' + esc(t('dispatchReport.related.totalHours')) + ': '
-            + esc(related.totalHours) + 'h / ' + esc(t('dispatchReport.related.relatedHours'))
-            + ': ' + esc(related.relatedHours) + 'h / '
+            + esc(formatValue(related.totalHours, 'h')) + 'h / ' + esc(t('dispatchReport.related.relatedHours'))
+            + ': ' + esc(formatValue(related.relatedHours, 'h')) + 'h / '
             + esc(t('dispatchReport.related.ratio')) + ': '
             + (related.ratioPercent == null ? '-' : esc(related.ratioPercent) + '%') + '</p>';
         if (related.overLimit) {
@@ -232,7 +354,7 @@ const DispatchReport = (function () {
                     + (customer.related ? 'checked ' : '')
                     + 'onchange="DispatchReport.toggleRelated(' + customer.customerId
                     + ', this.checked)"></td>'
-                    + '<td class="text-end">' + esc(customer.hours) + 'h</td></tr>';
+                    + '<td class="text-end">' + esc(formatValue(customer.hours, 'h')) + 'h</td></tr>';
             }).join('')
             + '</tbody></table></div>';
         $('#dr-related').html(html);
@@ -267,20 +389,34 @@ const DispatchReport = (function () {
                 + '<div class="col-md-3"><label class="form-label text-muted small">'
                 + esc(t('dispatchReport.deadline.submittedDate')) + '</label>'
                 + '<input type="date" class="form-control border-theme" id="dr-sub-date-'
-                + deadline.reportKind + '" value="' + esc(deadline.submittedDate || '') + '"></div>'
+                + deadline.reportKind + '" max="' + todayIso() + '" value="'
+                + esc(deadline.submittedDate || '') + '"></div>'
                 + '<div class="col-md-3"><label class="form-label text-muted small">'
                 + esc(t('dispatchReport.deadline.receiptNumber')) + '</label>'
                 + '<input type="text" class="form-control border-theme" id="dr-sub-receipt-'
                 + deadline.reportKind + '" value="' + esc(deadline.receiptNumber || '') + '"></div>'
-                + '<div class="col-md-3"><button type="button" class="btn btn-outline-primary btn-sm" '
+                + '<div class="col-md-3 d-flex gap-2"><button type="button" class="btn btn-outline-primary btn-sm" '
                 + 'onclick="DispatchReport.recordSubmission(\'' + deadline.reportKind + '\')">'
-                + esc(t('dispatchReport.btn.recordSubmission')) + '</button></div>'
+                + esc(t('dispatchReport.btn.recordSubmission')) + '</button>'
+                + (deadline.submitted
+                    ? '<button type="button" class="btn btn-outline-danger btn-sm" '
+                        + 'onclick="DispatchReport.deleteSubmission(\'' + deadline.reportKind + '\')">'
+                        + esc(t('dispatchReport.btn.cancelSubmission')) + '</button>'
+                    : '')
+                + '</div>'
                 + '</div></div>';
         }).join('');
         $('#dr-deadlines').html(html);
     }
 
     function recordSubmission(reportKind) {
+        if (!fiscalYearValid()) return;
+        const submittedDate = $('#dr-sub-date-' + reportKind).val();
+        // 提出した日が未来になることはない（#1115。サーバーでも同じ確認をする）。
+        if (submittedDate && submittedDate > todayIso()) {
+            Toast.error(t('dispatchReport.error.submittedDateFuture'));
+            return;
+        }
         $.ajax({
             url: '/api/dispatch-management/annual-report/submissions',
             method: 'POST',
@@ -289,14 +425,48 @@ const DispatchReport = (function () {
                 dispatchOfficeId: officeId(),
                 fiscalYear: fiscalYear(),
                 reportKind: reportKind,
-                submittedDate: $('#dr-sub-date-' + reportKind).val(),
+                submittedDate: submittedDate,
                 receiptNumber: $('#dr-sub-receipt-' + reportKind).val()
             }),
             success: function (res) {
-                if (res.code === 200) load();
-                else Toast.error(res.message || t('common.msg.networkError'));
+                if (res.code === 200) {
+                    Toast.success(t('dispatchReport.msg.submissionRecorded'));
+                    load();
+                } else {
+                    Toast.error(res.message || t('common.msg.networkError'));
+                }
             },
             error: function (err) { Toast.error(errorMessage(err)); }
+        });
+    }
+
+    // 間違えた提出記録の取消し（#1115）。既存のDELETE APIを呼ぶ。
+    function deleteSubmission(reportKind) {
+        if (!fiscalYearValid()) return;
+        Swal.fire({
+            title: t('common.deleteConfirmTitle'),
+            text: t('dispatchReport.deadline.cancelConfirm'),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: t('dispatchReport.btn.cancelSubmission'),
+            cancelButtonText: t('common.btn.cancel')
+        }).then(function (result) {
+            if (!result.isConfirmed) return;
+            $.ajax({
+                url: '/api/dispatch-management/annual-report/submissions?officeId=' + officeId()
+                    + '&fiscalYear=' + fiscalYear()
+                    + '&reportKind=' + encodeURIComponent(reportKind),
+                method: 'DELETE',
+                success: function (res) {
+                    if (res.code === 200) {
+                        Toast.success(t('dispatchReport.msg.submissionCancelled'));
+                        load();
+                    } else {
+                        Toast.error(res.message || t('common.msg.deleteFail'));
+                    }
+                },
+                error: function (err) { Toast.error(errorMessage(err)); }
+            });
         });
     }
 
@@ -318,6 +488,7 @@ const DispatchReport = (function () {
     }
 
     function saveDraft() {
+        if (!fiscalYearValid()) return;
         $.ajax({
             url: '/api/dispatch-management/annual-report/draft',
             method: 'PUT',
@@ -332,19 +503,40 @@ const DispatchReport = (function () {
     }
 
     function confirm() {
-        $.ajax({
-            url: '/api/dispatch-management/annual-report/confirm',
-            method: 'POST',
-            contentType: 'application/json',
-            data: JSON.stringify(payload()),
-            success: function (res) {
-                if (res.code === 200) {
-                    load();
-                } else {
-                    Toast.error(res.message || t('common.msg.networkError'));
+        if (confirmInFlight || !lastSummary || !lastSummary.confirmable) return;
+        if (!fiscalYearValid()) return;
+        // マージン率の確定と同じく、確かめる窓を出す（#1118）。
+        Swal.fire({
+            title: t('dispatchReport.summary.confirmTitle'),
+            text: t('dispatchReport.summary.confirmMsg'),
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: t('dispatchReport.btn.confirm'),
+            cancelButtonText: t('common.btn.cancel')
+        }).then(function (result) {
+            if (!result.isConfirmed || confirmInFlight) return;
+            confirmInFlight = true;
+            $('#dr-confirm-btn').prop('disabled', true);
+            $.ajax({
+                url: '/api/dispatch-management/annual-report/confirm',
+                method: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify(payload()),
+                success: function (res) {
+                    if (res.code === 200) {
+                        Toast.success(t('dispatchReport.msg.confirmed'));
+                        load();
+                    } else {
+                        Toast.error(res.message || t('common.msg.networkError'));
+                    }
+                },
+                error: function (err) { Toast.error(errorMessage(err)); },
+                complete: function () {
+                    confirmInFlight = false;
+                    $('#dr-confirm-btn').prop('disabled',
+                        !(lastSummary && lastSummary.confirmable));
                 }
-            },
-            error: function (err) { Toast.error(errorMessage(err)); }
+            });
         });
     }
 
@@ -380,7 +572,9 @@ const DispatchReport = (function () {
         saveDraft: saveDraft,
         confirm: confirm,
         addAdjustment: addAdjustment,
+        editCell: editCell,
         toggleRelated: toggleRelated,
-        recordSubmission: recordSubmission
+        recordSubmission: recordSubmission,
+        deleteSubmission: deleteSubmission
     };
 })();

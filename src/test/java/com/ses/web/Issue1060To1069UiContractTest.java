@@ -58,14 +58,17 @@ class Issue1060To1069UiContractTest {
         assertThat(html).contains("id=\"skillTagModal\"")
                 .contains("openSkillTagModal()")
                 // #1067: 生年月日・性別・国籍を要員の登録・編集で入れる
+                // #1119: 生年月日・性別の欄は管理者・HRだけに出す
                 .contains("id=\"eng-birthDate\"")
                 .contains("id=\"eng-gender\"")
-                .contains("id=\"eng-nationality\"");
+                .contains("id=\"eng-nationality\"")
+                .contains("currentRoleName == '管理者' or currentRoleName == 'HR'");
         String js = read("static/js/modules/engineer.js");
         assertThat(js).contains("url: id ? '/api/skill-tags/' + id : '/api/skill-tags'")
                 .contains("method: 'DELETE'")
-                .contains("birthDate: $('#eng-birthDate').val()")
-                .contains("gender: $('#eng-gender').val()")
+                // #1119: 欄が無いロールは生年月日・性別を送らない（空のnullで既存値を消さない）
+                .contains("data.birthDate = $('#eng-birthDate').val()")
+                .contains("data.gender = $('#eng-gender').val()")
                 .contains("$('#eng-birthDate').val(eng.birthDate");
     }
 

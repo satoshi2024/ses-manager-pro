@@ -219,13 +219,14 @@
                             <label class="form-label text-muted small" th:text="#{engineer.nameKana}">フリガナ</label>
                             <input type="text" id="eng-fullNameKana" maxlength="100" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.placeholder.nameKana}">
                         </div>
-                        <!-- 生年月日・性別・国籍（#1067。派遣の法定帳票の必須項目。取込でしか入れられなかった） -->
+                        <!-- 生年月日・性別・国籍（#1067。派遣の法定帳票の必須項目。取込でしか入れられなかった）。
+                             生年月日・性別は管理者・HRだけが閲覧・編集する（#1119。API応答でも伏せる） -->
                         <div class="row g-3 mb-3">
-                            <div class="col-md-4">
+                            <div class="col-md-4" th:if="${currentRoleName == '管理者' or currentRoleName == 'HR'}">
                                 <label class="form-label text-muted small" for="eng-birthDate" th:text="#{engineer.birthDate}">生年月日</label>
                                 <input type="date" id="eng-birthDate" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-4" th:if="${currentRoleName == '管理者' or currentRoleName == 'HR'}">
                                 <label class="form-label text-muted small" for="eng-gender" th:text="#{engineer.gender}">性別</label>
                                 <select id="eng-gender" class="form-select form-select-dark bg-secondary text-white border-dark">
                                     <option value="">—</option>

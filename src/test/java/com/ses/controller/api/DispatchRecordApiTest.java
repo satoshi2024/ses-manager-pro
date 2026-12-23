@@ -523,6 +523,34 @@ class DispatchRecordApiTest {
     }
 
     @Test
+    void 二号措置の結果は選択値だけ受け付ける() throws Exception {
+        // #1112・#1113: 結果は就業した／しなかったの選択値。自由文は400。
+        Fixture f = insertFixture("派遣", "稼動中");
+        String base = "/api/contracts/" + f.contractId() + "/dispatch-records/stability";
+        String body = "{\"eventId\":\"%s\",\"recordKind\":\"MEASURE\","
+                + "\"measureType\":\"NEW_DISPATCH_DESTINATION\","
+                + "\"implementedOn\":\"2026-06-05\",\"expectedPeriodBand\":\"B\","
+                + "\"action\":\"架空の措置内容\",\"outcome\":\"%s\"}";
+        mockMvc.perform(post(base).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format(body, "ev-outcome-1", "就業した")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("就業した"));
+        // 旧・完全一致値は確定値へ寄せて保存する
+        mockMvc.perform(post(base).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format(body, "ev-outcome-2", "就業に至らなかった")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("就業しなかった"));
+        mockMvc.perform(post(base).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format(body, "ev-outcome-3", "就業")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("就業した"));
+        // 自由文は受け付けない（部分一致で誤集計しないため）
+        mockMvc.perform(post(base).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(String.format(body, "ev-outcome-4", "就業する予定")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void 追記専用mapperは更新と削除を拒否する() {
         TrainingHistory entity = new TrainingHistory();
         entity.setId(1L);

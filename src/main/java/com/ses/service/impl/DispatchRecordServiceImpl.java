@@ -33,6 +33,7 @@ import com.ses.mapper.TrainingCourseMapper;
 import com.ses.mapper.TrainingHistoryMapper;
 import com.ses.service.DispatchRecordService;
 import com.ses.service.compliance.ComplianceTenantResolver;
+import com.ses.service.dispatch.EmploymentStabilityOutcome;
 import com.ses.service.security.DataScopeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -662,7 +663,11 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                 n.setResponseAt(request.getResponseAt());
                 n.setResponseContent(trimToNull(request.getResponseContent()));
                 n.setAction(trimToNull(request.getAction()));
-                n.setOutcome(trimToNull(request.getOutcome()));
+                // 2号の結果は就業した／しなかったの選択値だけ（#1112・#1113）。
+                // 旧・完全一致値は確定値へ寄せる。他の措置の結果は台帳用の自由文のまま。
+                String outcome = trimToNull(request.getOutcome());
+                n.setOutcome("NEW_DISPATCH_DESTINATION".equals(n.getMeasureType())
+                        ? EmploymentStabilityOutcome.normalizeForSave(outcome) : outcome);
             }
         }
         return n;
@@ -755,6 +760,13 @@ public class DispatchRecordServiceImpl implements DispatchRecordService {
                 } else {
                     if (n.getMeasureType() == null || n.getImplementedOn() == null) {
                         throw BusinessException.of(400, "dispatchRecord.error.required");
+                    }
+                    // 2号の結果は自由文を受け付けない（「就業に至らなかった」の
+                    // 部分一致誤集計を防ぐ。未入力は事業報告の不足一覧で止める）。
+                    if ("NEW_DISPATCH_DESTINATION".equals(n.getMeasureType())
+                            && n.getOutcome() != null
+                            && !EmploymentStabilityOutcome.isCanonical(n.getOutcome())) {
+                        throw BusinessException.of(400, "dispatchRecord.error.invalidValue");
                     }
                     if (n.getAction() == null) {
                         throw BusinessException.of(400, "dispatchRecord.error.contentRequired");

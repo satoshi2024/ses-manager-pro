@@ -28,6 +28,7 @@ import com.ses.service.DispatchMarginService;
 import com.ses.service.NotificationService;
 import com.ses.service.SystemConfigService;
 import com.ses.service.compliance.ComplianceTenantResolver;
+import com.ses.service.dispatch.DispatchFiscalYear;
 import com.ses.service.dispatch.DispatchMarginCalculator;
 import com.ses.service.dispatch.DispatchWorkMonthCoverage;
 import com.ses.service.security.DataScopeService;
@@ -606,6 +607,9 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     }
 
     private Aggregation aggregate(Long officeId, int fiscalYear) {
+        // 事業年度は画面の入力範囲（2000〜2100）だけ受け付ける（#1117）。
+        DispatchFiscalYear.requireInRange(fiscalYear,
+                "dispatchMargin.error.fiscalYearRange");
         DispatchOffice office = requireOffice(officeId);
         if (office.getFiscalYearEndMonth() == null) {
             // 事業年度の末月が無いと年度の範囲を決められない。推測で埋めない。
@@ -786,6 +790,8 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Transactional(rollbackFor = Exception.class)
     public DispatchMarginDtos.SnapshotDto confirm(DispatchMarginDtos.ConfirmRequest request) {
         assertAdminOrHr();
+        DispatchFiscalYear.requireInRange(request.getFiscalYear(),
+                "dispatchMargin.error.fiscalYearRange");
         Aggregation agg = aggregate(request.getDispatchOfficeId(), request.getFiscalYear());
         if (!agg.missingWages().isEmpty() || !agg.unconfirmed().isEmpty()
                 || !agg.unassigned().isEmpty()) {
@@ -849,6 +855,8 @@ public class DispatchMarginServiceImpl implements DispatchMarginService {
     @Override
     public List<DispatchMarginDtos.SnapshotDto> listSnapshots(Long officeId, Integer fiscalYear) {
         assertAdminOrHr();
+        DispatchFiscalYear.requireInRangeIfPresent(fiscalYear,
+                "dispatchMargin.error.fiscalYearRange");
         LambdaQueryWrapper<DispatchMarginSnapshot> wrapper = new LambdaQueryWrapper<DispatchMarginSnapshot>()
                 .eq(DispatchMarginSnapshot::getTenantId, tenantId())
                 .orderByDesc(DispatchMarginSnapshot::getFiscalYear)
