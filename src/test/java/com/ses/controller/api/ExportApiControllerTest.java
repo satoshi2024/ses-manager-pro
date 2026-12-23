@@ -96,6 +96,12 @@ class ExportApiControllerTest {
         when(organizationScopeService.hasFullAccess()).thenReturn(true);
         when(authorizationService.isAllowed(any(), any())).thenReturn(true);
         when(persistentSessionService.validateAndTouch(any(), any())).thenReturn(true);
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearTenantContext() {
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
 
     @MockitoBean
@@ -454,5 +460,38 @@ class ExportApiControllerTest {
         org.junit.jupiter.api.Assertions.assertTrue(
                 rows.getValue().stream().allMatch(row -> row.getSales() == 1000000L),
                 "売上は従来どおり出力されること");
+    }
+
+    /** #1011: fullAccessでも要員Excelにtenant条件が付く（tenant未設定行を混ぜない）。 */
+    @Test
+    @WithMockUser
+    void exportEngineers_appliesTenantConditionEvenWithFullAccess() throws Exception {
+        when(engineerService.count(any())).thenReturn(0L);
+        when(engineerService.list(org.mockito.ArgumentMatchers.<Wrapper<Engineer>>any()))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/engineers/export").param("status", "Bench"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Wrapper<Engineer>> captor = ArgumentCaptor.captor();
+        verify(engineerService).count(captor.capture());
+        String sql = captor.getValue().getSqlSegment();
+        org.junit.jupiter.api.Assertions.assertTrue(sql.contains("tenant_id"), sql);
+        org.junit.jupiter.api.Assertions.assertTrue(
+                ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) captor.getValue())
+                        .getParamNameValuePairs().containsValue("default"));
+    }
+
+    /** #1011: 一覧で0件になる未知ステータスは、Excelでも空の表だけにする。 */
+    @Test
+    @WithMockUser
+    void exportEngineers_unknownStatusReturnsEmptySheet() throws Exception {
+        mockMvc.perform(get("/api/engineers/export").param("status", "待機"))
+                .andExpect(status().isOk());
+
+        verify(excelExportService).streamEngineers(
+                org.mockito.ArgumentMatchers.<List<Engineer>>argThat(List::isEmpty),
+                any(OutputStream.class));
+        org.mockito.Mockito.verifyNoInteractions(engineerService);
     }
 }

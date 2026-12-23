@@ -204,10 +204,12 @@ class AssetApiControllerTest extends BaseIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
                         .string(org.hamcrest.Matchers.allOf(
-                                org.hamcrest.Matchers.containsString("actor_type"),
+                                org.hamcrest.Matchers.containsString("確認主体"),
                                 org.hamcrest.Matchers.containsString("api.user@ses-test.jp"),
-                                org.hamcrest.Matchers.containsString("HUMAN"),
-                                org.hamcrest.Matchers.containsString("MANUAL_API"))));
+                                org.hamcrest.Matchers.containsString("担当者"),
+                                org.hamcrest.Matchers.containsString("画面・API"),
+                                org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("actor_type")),
+                                org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("MANUAL_API")))));
     }
 
     @Test
@@ -418,6 +420,78 @@ class AssetApiControllerTest extends BaseIntegrationTest {
                         .with(tenantUser(otherSales, "営業")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records").isEmpty());
+    }
+
+    /** #1012: 資産CSVは画面の絞り込み（keyword/category/status）で出した行だけを返す。 */
+    @Test
+    @WithMockUser(username = "admin", roles = {"管理者"})
+    @DisplayName("Asset CSV export applies keyword/category/status filters")
+    void testAssetExportAppliesFilters() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        Asset lost = Asset.builder()
+                .assetTag("AST-EXP-LOST-" + suffix)
+                .assetName("Export lost device " + suffix)
+                .category("PC")
+                .status("IN_STOCK")
+                .build();
+        assetService.createAsset(lost, 1L);
+        assetService.reportLost(lost.getId(), "CSV絞り込み確認のため紛失報告", 1L, null);
+        Asset stocked = Asset.builder()
+                .assetTag("AST-EXP-STOCK-" + suffix)
+                .assetName("Export stocked device " + suffix)
+                .category("PC")
+                .status("IN_STOCK")
+                .build();
+        assetService.createAsset(stocked, 1L);
+
+        String byStatus = mockMvc.perform(get("/api/assets/export")
+                        .param("keyword", suffix)
+                        .param("category", "PC")
+                        .param("status", "LOST"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(byStatus).contains(lost.getAssetTag());
+        assertThat(byStatus).doesNotContain(stocked.getAssetTag());
+
+        String byCategory = mockMvc.perform(get("/api/assets/export")
+                        .param("keyword", suffix)
+                        .param("category", "MONITOR"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(byCategory).doesNotContain(lost.getAssetTag(), stocked.getAssetTag());
+    }
+
+    /** #1012同型: 外部アカウントCSVも画面の絞り込み（systemId/status）で出した行だけを返す。 */
+    @Test
+    @WithMockUser(username = "admin", roles = {"管理者"})
+    @DisplayName("External account CSV export applies system/status filters")
+    void testExternalAccountExportAppliesFilters() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        Engineer owner = createScopedEngineer("外部アカウントCSV要員");
+        ExternalAccountSystem system = ExternalAccountSystem.builder()
+                .systemCode("EXP_" + suffix)
+                .systemName("Export filter system")
+                .systemType("SAAS_MAIL")
+                .isActive(1)
+                .build();
+        externalAccountService.saveSystem(system);
+        externalAccountService.registerAccountReference(
+                system.getId(), "export-active-" + suffix + "@ses-test.jp",
+                "ENGINEER", owner.getId(), "MEMBER", 1L);
+
+        String matched = mockMvc.perform(get("/api/external-accounts/export.csv")
+                        .param("systemId", String.valueOf(system.getId()))
+                        .param("status", "ACTIVE"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(matched).contains("export-active-" + suffix + "@ses-test.jp");
+
+        String unmatchedStatus = mockMvc.perform(get("/api/external-accounts/export.csv")
+                        .param("systemId", String.valueOf(system.getId()))
+                        .param("status", "REVOKED"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(unmatchedStatus).doesNotContain("export-active-" + suffix + "@ses-test.jp");
     }
 
     private Engineer createScopedEngineer(String name) {

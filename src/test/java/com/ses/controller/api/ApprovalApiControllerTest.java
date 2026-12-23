@@ -34,7 +34,7 @@ class ApprovalApiControllerTest {
         ResponseEntity<byte[]> response = controller.export(1L, mock(Authentication.class));
         String csv = new String(response.getBody(), StandardCharsets.UTF_8);
 
-        assertThat(csv).contains("cost", "true").doesNotContain("100000");
+        assertThat(csv).contains("cost", "項目コード", "はい").doesNotContain("100000", ",true", "field,label");
         // UTF-8 BOM + 真のCRLF（Excelが1行に潰さない）
         byte[] body = response.getBody();
         assertThat(body).isNotNull();

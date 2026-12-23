@@ -43,6 +43,10 @@ public class MyCertificationLearningGapApiController {
     private final CertificationLearningGapSelfService selfService;
     private final com.ses.service.certificationlearninggap.CertificationEvidenceAccessService evidenceAccessService;
 
+    /** CSV見出し・状態表示名を表示言語で出す（#1009）。未配線sliceでは画面の日本語表示名。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
     @GetMapping
     public ApiResult<CertificationSelfDashboard> dashboard() {
         return ApiResult.success(selfService.dashboard(userId()));
@@ -175,12 +179,19 @@ public class MyCertificationLearningGapApiController {
 
     @GetMapping("/export")
     public ResponseEntity<byte[]> export(HttpServletResponse response) {
-        StringBuilder csv = new StringBuilder("certificationId,certificationName,acquiredOn,expiresOn,state,evidenceCount\n");
+        // 見出し・状態は本人画面と同じ表示名で出す（内部名・状態コードをそのまま出さない。#1009）。
+        StringBuilder csv = new StringBuilder();
+        com.ses.common.util.CsvUtils.appendLine(csv,
+                message("common.id", "ID"), message("myCertGap.col.certification", "資格"),
+                message("myCertGap.col.acquiredOn", "取得日"), message("myCertGap.col.expiresOn", "期限"),
+                message("myCertGap.col.state", "状態"),
+                message("myCertGap.csv.evidenceCount", "証憑数"));
         for (CertificationSelfView item : selfService.certifications(userId())) {
             EngineerCertificationViewDto record = item.record();
-            csv.append(record.getId()).append(',').append(csv(record.getCertificationDisplayName())).append(',')
-                    .append(value(record.getAcquiredOn())).append(',').append(value(record.getExpiresOn())).append(',')
-                    .append(csv(record.getRecordState())).append(',').append(item.evidences().size()).append('\n');
+            com.ses.common.util.CsvUtils.appendLine(csv,
+                    value(record.getId()), record.getCertificationDisplayName(),
+                    value(record.getAcquiredOn()), value(record.getExpiresOn()),
+                    stateLabel(record.getRecordState()), String.valueOf(item.evidences().size()));
         }
         byte[] body = ("\uFEFF" + csv).getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
@@ -195,7 +206,28 @@ public class MyCertificationLearningGapApiController {
     private String reason(StateCommand command) { return command == null ? null : command.reason(); }
     private String reason(PlanCommand command) { return command == null ? null : command.reason(); }
     private String value(Object value) { return value == null ? "" : value.toString(); }
-    private String csv(String value) { return !StringUtils.hasText(value) ? "" : "\"" + value.replace("\"", "\"\"") + "\""; }
+
+    private String message(String key, String japaneseDefault) {
+        return messageSource == null ? japaneseDefault
+                : messageSource.getMessage(key, null, japaneseDefault,
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    /** 本人画面（my-certification-learning-skill-gap.js）と同じ certState 表示名。未知は状態不明。 */
+    private String stateLabel(String state) {
+        if (!StringUtils.hasText(state)) return "";
+        return switch (state) {
+            case "DRAFT" -> message("certGap.certState.draft", "下書き");
+            case "SUBMITTED" -> message("certGap.certState.submitted", "申請中");
+            case "VERIFIED" -> message("certGap.certState.verified", "確認済");
+            case "ACTIVE" -> message("certGap.certState.active", "有効");
+            case "EXPIRED" -> message("certGap.certState.expired", "期限切れ");
+            case "REJECTED" -> message("certGap.certState.rejected", "却下");
+            case "CANCELLED" -> message("certGap.certState.cancelled", "取消済");
+            case "SUPERSEDED" -> message("certGap.certState.superseded", "差し替え済");
+            default -> message("certGap.state.unknown", "状態不明");
+        };
+    }
     private String safeFileName(String value) { return StringUtils.hasText(value) ? value.replaceAll("[\\\\\"\\r\\n]", "_") : "evidence.bin"; }
 
     public record CertificationApplyRequest(Long engineerId, Long certificationId, LocalDate acquiredOn,

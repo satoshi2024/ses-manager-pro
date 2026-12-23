@@ -51,7 +51,13 @@ public class CsvApiController {
     private final EngineerCsvService engineerCsvService;
     private final RetentionRiskService retentionRiskService;
     private final com.ses.service.security.DataScopeService dataScopeService;
+    private final com.ses.service.security.OrganizationScopeService organizationScopeService;
+    private final com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
     private final org.springframework.context.MessageSource messageSource;
+
+    /** 一覧（EngineerApiController）と同じ既知ステータス。未知値は一覧同様に0件へ倒す。 */
+    private static final java.util.Set<String> ENGINEER_STATUSES =
+            java.util.Set.of("稼動中", "Bench", "提案中", "退場予定");
 
     @Value("${app.export.batch-size:500}")
     private int configuredBatchSize;
@@ -89,7 +95,20 @@ public class CsvApiController {
 
         ExportConcurrencyLimiter.acquire();
         try {
+            // 一覧と同じく未知ステータスは0件（legacy値が残っていても画面に出ない行を出さない。#1011）。
+            if (StringUtils.hasText(status) && !ENGINEER_STATUSES.contains(status)) {
+                prepareCsvResponse(response, "要員一覧");
+                try (BufferedWriter writer = writer(response)) {
+                    engineerCsvService.writeCsvHeader(writer);
+                }
+                return;
+            }
             LambdaQueryWrapper<Engineer> qw = new LambdaQueryWrapper<>();
+            // tenant境界はfullAccess・scope無効でも常に効かせる（一覧のeffectiveEngineerIdsと同じ母集団。
+            // tenant未設定・他tenantの行を出力に混ぜない。#1011）。
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder
+                    .requireTenantContext();
+            qw.eq(Engineer::getTenantId, tenantId);
             // 退社済みは既定で外す。「退社済みを表示」は管理者・人事だけが効く（#697。一覧と同じ）。
             if (!com.ses.service.security.ResignedEngineerVisibility.includeResigned(includeResigned)) {
                 qw.isNull(Engineer::getResignedAt);
@@ -113,22 +132,22 @@ public class CsvApiController {
             }
             // ログインアカウント紐付けの絞り込みも一覧と同じ条件で反映する（#270）
             if (accountLinked != null) {
-                String tenantId = com.ses.service.accounting.AccountingTenantContextHolder
-                        .requireTenantContext();
                 qw.apply((accountLinked ? "EXISTS" : "NOT EXISTS")
                         + " (SELECT 1 FROM t_engineer_account_link l "
                         + "WHERE l.engineer_id = t_engineer.id AND l.tenant_id = {0})", tenantId);
             }
-            if (dataScopeService.isScoped()) {
-                java.util.Set<Long> ids = dataScopeService.allowedEngineerIds();
-                if (ids.isEmpty()) {
+            // 組織scope∩DataScopeも一覧と同じ母集団にする（従来CSVはDataScopeだけだった。#1011）。
+            java.util.Set<Long> allowedIds = com.ses.service.security.EffectiveScopeIds.engineerIds(
+                    dataScopeService, organizationScopeService, LocalDate.now());
+            if (allowedIds != null) {
+                if (allowedIds.isEmpty()) {
                     prepareCsvResponse(response, "要員一覧");
                     try (BufferedWriter writer = writer(response)) {
                         engineerCsvService.writeCsvHeader(writer);
                     }
                     return;
                 }
-                qw.in(Engineer::getId, ids);
+                qw.in(Engineer::getId, allowedIds);
             }
             qw.orderByDesc(Engineer::getId);
             boolean highRiskOnly = "high".equalsIgnoreCase(riskLevel);
@@ -164,11 +183,13 @@ public class CsvApiController {
     /*
      * 旧実装の全件List + byte[]経路は廃止済み。以下は案件CSVのストリーム出力。
      */
-    /** 案件一覧CSV出力。 */
+    /** 案件一覧CSV出力（一覧と同じ検索条件・同じ顧客母集団）。 */
     @GetMapping("/api/projects/export-csv")
     public void exportProjects(
             @RequestParam(required = false) String projectName,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long customerId,
+            @RequestParam(required = false) String customerName,
             HttpServletResponse response) throws IOException {
 
         ExportConcurrencyLimiter.acquire();
@@ -176,16 +197,25 @@ public class CsvApiController {
             LambdaQueryWrapper<Project> qw = new LambdaQueryWrapper<>();
             if (StringUtils.hasText(projectName)) qw.like(Project::getProjectName, LikeEscape.escape(projectName));
             if (StringUtils.hasText(status)) qw.eq(Project::getStatus, status);
-            if (dataScopeService.isScoped()) {
-                java.util.Set<Long> ids = dataScopeService.allowedProjectIds();
-                if (ids.isEmpty()) {
-                    prepareCsvResponse(response, "案件一覧");
-                    try (BufferedWriter writer = writer(response)) {
-                        writeProjectHeader(writer);
-                    }
-                    return;
+            if (customerId != null) qw.eq(Project::getCustomerId, customerId);
+            // 母集団は一覧（ProjectApiController.page）と同じ「tenant所有顧客∩DataScope∩組織scope」。
+            // fullAccess・scope無効でもtenant境界は外れないため、顧客tenant未設定・他tenantの案件は出ない（#1011）。
+            String tenantId = com.ses.service.accounting.AccountingTenantContextHolder
+                    .requireTenantContext();
+            java.util.Set<Long> allowedCustomerIds = effectiveCustomerIds(tenantId);
+            if (allowedCustomerIds.isEmpty()) {
+                prepareCsvResponse(response, "案件一覧");
+                try (BufferedWriter writer = writer(response)) {
+                    writeProjectHeader(writer);
                 }
-                qw.in(Project::getId, ids);
+                return;
+            }
+            qw.in(Project::getCustomerId, allowedCustomerIds);
+            if (StringUtils.hasText(customerName)) {
+                qw.apply("EXISTS (SELECT 1 FROM m_customer c "
+                                + "WHERE c.id = t_project.customer_id AND c.tenant_id = {0} "
+                                + "AND c.deleted_flag = 0 AND c.company_name LIKE {1})",
+                        tenantId, "%" + LikeEscape.escape(customerName) + "%");
             }
             qw.orderByDesc(Project::getId);
             assertWithinMaxRows(projectService.count(qw));
@@ -200,7 +230,9 @@ public class CsvApiController {
                 }, rows -> rows, Project::getId, configuredBatchSize)) {
                     for (Project p : rows) {
                         CsvUtils.appendLine(writer,
-                                nz(p.getProjectName()), nz(p.getCommercialFlow()), nz(p.getStatus()), nz(p.getPriority()),
+                                nz(p.getProjectName()), nz(p.getCommercialFlow()),
+                                enumLabel("projectStatus", p.getStatus()),
+                                enumLabel("priority", p.getPriority()),
                                 p.getUnitPriceMin() != null ? p.getUnitPriceMin().toPlainString() : "",
                                 p.getUnitPriceMax() != null ? p.getUnitPriceMax().toPlainString() : "",
                                 nz(p.getWorkLocation()),
@@ -228,6 +260,18 @@ public class CsvApiController {
         }
     }
 
+    /** 一覧（ProjectApiController.effectiveCustomerIds）と同じ顧客母集団。null（無制限）は返さない。 */
+    private java.util.Set<Long> effectiveCustomerIds(String tenantId) {
+        java.util.Set<Long> ownedIds = new java.util.HashSet<>(tenantOwnershipResolver.resolveCustomerIds(tenantId));
+        java.util.Set<Long> dataIds = dataScopeService.isScoped()
+                ? dataScopeService.allowedCustomerIds() : null;
+        if (dataIds != null) ownedIds.retainAll(dataIds);
+        if (!organizationScopeService.hasFullAccess()) {
+            ownedIds.retainAll(organizationScopeService.allowedCustomerIds(LocalDate.now()));
+        }
+        return ownedIds;
+    }
+
     private void prepareCsvResponse(HttpServletResponse response, String baseName) {
         String fileName = baseName + "_" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd")) + ".csv";
         String encoded = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
@@ -241,13 +285,32 @@ public class CsvApiController {
 
     private void writeProjectHeader(BufferedWriter writer) throws IOException {
         writer.write(CsvUtils.UTF8_BOM);
-        CsvUtils.appendLine(writer, "案件名", "商流", "ステータス", "優先度", "単価下限", "単価上限", "勤務地", "開始日", "終了日");
+        CsvUtils.appendLine(writer,
+                message("project.name", "案件名"), message("project.commercialFlow", "商流"),
+                message("project.status", "ステータス"), message("project.priority", "優先度"),
+                message("project.unitPriceMin", "単価下限"), message("project.unitPriceMax", "単価上限"),
+                message("project.workLocation", "勤務地"), message("project.startDate", "開始予定日"),
+                message("project.endDate", "終了予定日"));
     }
 
     private void assertWithinMaxRows(long count) {
         if (count > configuredMaxRows) {
             throw com.ses.common.exception.BusinessException.of("error.export.maxRows", configuredMaxRows);
         }
+    }
+
+    private String message(String key, String japaneseDefault) {
+        return messageSource == null ? japaneseDefault
+                : messageSource.getMessage(key, null, japaneseDefault,
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    /** 案件一覧画面（SES.i18n.e）と同じ区分表示名。未知はそのまま。 */
+    private String enumLabel(String group, String dbValue) {
+        if (dbValue == null || dbValue.isBlank()) return "";
+        String suffix = com.ses.common.i18n.EnumMappings.GROUPS
+                .getOrDefault(group, java.util.Map.of()).get(dbValue);
+        return suffix == null ? dbValue : message("enum." + group + "." + suffix, dbValue);
     }
 
     private static String nz(String s) {

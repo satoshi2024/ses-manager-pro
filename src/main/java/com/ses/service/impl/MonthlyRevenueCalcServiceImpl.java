@@ -9,8 +9,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -28,6 +30,18 @@ public class MonthlyRevenueCalcServiceImpl implements MonthlyRevenueCalcService 
      */
     @Autowired(required = false)
     private ContractPriceResolver priceResolver;
+
+    /** 実績/見込み区分の「過ぎた月」判定に使う時計（本番は AppConfig の Asia/Tokyo 時計）。 */
+    private final Clock clock;
+
+    public MonthlyRevenueCalcServiceImpl() {
+        this(Clock.system(ZoneId.of("Asia/Tokyo")));
+    }
+
+    @Autowired
+    public MonthlyRevenueCalcServiceImpl(Clock clock) {
+        this.clock = clock != null ? clock : Clock.system(ZoneId.of("Asia/Tokyo"));
+    }
 
     @jakarta.annotation.PostConstruct
     void warnIfResolverMissing() {
@@ -64,7 +78,10 @@ public class MonthlyRevenueCalcServiceImpl implements MonthlyRevenueCalcService 
                 }
             }
         }
-        return new MonthlyAmount(totalSales, totalProfit, hasActual);
+        // #1013: 既に終わった月は、確定実績が1件も無く売上0円でも「見込み」ではない。
+        // 当月・将来月は従来どおり確定実績の有無で区分する（混在月は実績）。
+        boolean actual = hasActual || (month != null && month.isBefore(YearMonth.now(clock)));
+        return new MonthlyAmount(totalSales, totalProfit, actual);
     }
 
     @Override

@@ -39,6 +39,10 @@ public class ApprovalApiController {
     private final ApprovalViewService approvalViewService;
     private final List<ApprovalTargetAdapter> adapters;
 
+    /** CSV見出し・値を表示言語で出す（#1009）。未配線sliceでは画面の日本語表示名。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
     @Autowired
     public ApprovalApiController(ApprovalEngineService approvalEngineService,
                                  ApprovalViewService approvalViewService,
@@ -94,11 +98,19 @@ public class ApprovalApiController {
     public ResponseEntity<byte[]> export(@PathVariable Long id, Authentication authentication) {
         ApprovalRequestView view = approvalViewService.detail(id, SecurityUtils.currentUserId(),
                 SecurityUtils.currentRole(), authentication);
-        StringBuilder csv = new StringBuilder("field,label,before,after,changed,masked\r\n");
-        view.diff().forEach(d -> csv.append(csv(d.field())).append(',')
-                .append(csv(d.label())).append(',').append(csv(string(d.before())))
-                .append(',').append(csv(string(d.after()))).append(',')
-                .append(d.changed()).append(',').append(d.masked()).append("\r\n"));
+        // 見出しは詳細画面と同じ表示名、変更有無・値非表示は true/false でなくはい/いいえで出す（#1009）。
+        // 項目コード列は表示名（項目）と対で残す。変更前後の状態コードも画面と同じ表示名へ写す。
+        StringBuilder csv = new StringBuilder();
+        com.ses.common.util.CsvUtils.appendLine(csv,
+                message("approval.csv.fieldCode", "項目コード"),
+                message("approval.diff.field", "項目"),
+                message("approval.diff.before", "変更前"),
+                message("approval.diff.after", "変更後"),
+                message("approval.csv.changed", "変更有無"),
+                message("approval.csv.masked", "値非表示"));
+        view.diff().forEach(d -> com.ses.common.util.CsvUtils.appendLine(csv,
+                d.field(), d.label(), diffValueLabel(string(d.before())),
+                diffValueLabel(string(d.after())), yesNo(d.changed()), yesNo(d.masked())));
         // UTF-8 BOM + RFC4180（真のCRLF）。Excelが1行に潰さない。
         byte[] bom = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
         byte[] csvBytes = csv.toString().getBytes(StandardCharsets.UTF_8);
@@ -110,9 +122,31 @@ public class ApprovalApiController {
                 .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8")).body(body);
     }
 
-    private String csv(String value) {
-        String safe = value == null ? "" : value.replace("\r", " ").replace("\n", " ");
-        return "\"" + safe.replace("\"", "\"\"") + "\"";
+    private String message(String key, String japaneseDefault) {
+        return messageSource == null ? japaneseDefault
+                : messageSource.getMessage(key, null, japaneseDefault,
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    private String yesNo(boolean value) {
+        return value ? message("common.yes", "はい") : message("common.no", "いいえ");
+    }
+
+    /** 詳細画面（approval.js APPROVAL_DIFF_VALUE_KEYS）と同じ状態コード表示名。 */
+    private String diffValueLabel(String value) {
+        if (value == null) return "";
+        return switch (value) {
+            case "OPEN" -> message("approval.diffValue.OPEN", "未締め");
+            case "CLOSED" -> message("approval.diffValue.CLOSED", "締め済");
+            case "DRAFT" -> message("approval.diffValue.DRAFT", "下書き");
+            case "SUBMITTED" -> message("approval.diffValue.SUBMITTED", "提出済");
+            case "APPROVED" -> message("approval.diffValue.APPROVED", "承認済");
+            case "REJECTED" -> message("approval.diffValue.REJECTED", "差戻し");
+            case "CANCELLED" -> message("approval.diffValue.CANCELLED", "取消");
+            case "PENDING" -> message("approval.diffValue.PENDING", "承認待ち");
+            case "WAIVED" -> message("approval.diffValue.WAIVED", "免除");
+            default -> value;
+        };
     }
 
     private String string(Object value) {

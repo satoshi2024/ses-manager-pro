@@ -69,7 +69,7 @@ class DocumentExportServiceImplTest {
         version.setVersionNo(1);
         version.setStorageKey("key-100");
         version.setOriginalName("contract.pdf");
-        version.setSha256("sha256-dummy-hash");
+        version.setSha256(sha256Hex("PDF content".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         version.setScanStatus("CLEAN");
 
         when(documentMapper.selectList(any())).thenReturn(List.of(doc));
@@ -83,24 +83,18 @@ class DocumentExportServiceImplTest {
         byte[] zipBytes = baos.toByteArray();
         assertTrue(zipBytes.length > 0);
 
-        // ZIP解凍検証
-        ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes));
-        ZipEntry entry1 = zis.getNextEntry();
-        assertNotNull(entry1);
-        assertEquals("manifest.csv", entry1.getName());
+        // ZIP解凍検証（#1014: 実ファイルを先に書き、判定結果を集めた manifest.csv が最後）
+        java.util.Map<String, byte[]> entries = unzip(zipBytes);
+        assertEquals(java.util.Set.of("files/100_v1_contract.pdf", "manifest.csv"), entries.keySet());
+        assertEquals("PDF content", new String(entries.get("files/100_v1_contract.pdf")));
 
-        String manifestContent = new String(zis.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        String manifestContent = new String(entries.get("manifest.csv"), java.nio.charset.StandardCharsets.UTF_8);
         assertTrue(manifestContent.contains("document_id,version_no,document_type"));
         assertTrue(manifestContent.contains("100"));
         assertTrue(manifestContent.contains("株式会社テスト顧客"));
-        assertTrue(manifestContent.contains("MATCH"), "manifestContent に hash 検証結果 'MATCH' が含まれていません");
-
-        ZipEntry entry2 = zis.getNextEntry();
-        assertNotNull(entry2);
-        assertEquals("files/100_v1_contract.pdf", entry2.getName());
-
-        String fileContent = new String(zis.readAllBytes());
-        assertEquals("PDF content", fileContent);
+        // 実際にハッシュを比べて一致した時だけ MATCH（#1014）
+        assertTrue(manifestContent.contains(",MATCH,100_v1_contract.pdf"),
+                "manifestContent に hash 検証結果 'MATCH' が含まれていません: " + manifestContent);
     }
 
     @Test
@@ -136,6 +130,174 @@ class DocumentExportServiceImplTest {
 
         assertNull(zis.getNextEntry(), "非CLEAN版のバイナリは ZIP に含めない");
         org.mockito.Mockito.verify(documentStorage, org.mockito.Mockito.never()).open(any());
+    }
+
+    // #1014: 廃棄済文書は実体を入れず、manifest は DISPOSED（MATCHにしない）。
+    @Test
+    void exportTaxZip_廃棄済文書は実体なしでmanifestがDISPOSED() throws Exception {
+        Document doc = document(1L, "DISPOSED");
+        DocumentVersion version = version(1L, "key-1", "issuer-logo-1.png",
+                sha256Hex("logo".getBytes(java.nio.charset.StandardCharsets.UTF_8)), "CLEAN");
+        when(documentMapper.selectList(any())).thenReturn(List.of(doc));
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 1L)).thenReturn(List.of(version));
+        org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        exportService.exportTaxZip(new DocumentSearchQuery(), baos);
+
+        java.util.Map<String, byte[]> entries = unzip(baos.toByteArray());
+        assertEquals(java.util.Set.of("manifest.csv"), entries.keySet(),
+                "廃棄済文書の0バイト実体をZIPに入れない");
+        String manifest = new String(entries.get("manifest.csv"), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(manifest.contains(",DISPOSED,\n"), manifest);
+        assertFalse(manifest.contains("MATCH"), manifest);
+        // 実体が残っていても開かない（廃棄済の内容を出さない）
+        org.mockito.Mockito.verify(documentStorage, org.mockito.Mockito.never()).open(any());
+    }
+
+    // #1014: 読めない実体（消失・破損）は0バイトで入れず UNREADABLE。
+    @Test
+    void exportTaxZip_読めない実体はUNREADABLEで実体なし() throws Exception {
+        Document doc = document(2L, "CONFIRMED");
+        DocumentVersion version = version(2L, "key-missing", "contract.pdf",
+                sha256Hex("x".getBytes(java.nio.charset.StandardCharsets.UTF_8)), "CLEAN");
+        when(documentMapper.selectList(any())).thenReturn(List.of(doc));
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 2L)).thenReturn(List.of(version));
+        when(documentStorage.open("key-missing"))
+                .thenThrow(new IllegalStateException("gone"));
+        org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        exportService.exportTaxZip(new DocumentSearchQuery(), baos);
+
+        java.util.Map<String, byte[]> entries = unzip(baos.toByteArray());
+        assertEquals(java.util.Set.of("manifest.csv"), entries.keySet());
+        String manifest = new String(entries.get("manifest.csv"), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(manifest.contains(",UNREADABLE,\n"), manifest);
+        assertFalse(manifest.contains("MATCH"), manifest);
+    }
+
+    // #1014: 読取途中で失敗しても部分的な実体を入れず UNREADABLE。
+    @Test
+    void exportTaxZip_読取途中失敗はUNREADABLEで実体なし() throws Exception {
+        Document doc = document(6L, "CONFIRMED");
+        DocumentVersion version = version(6L, "key-6", "contract.pdf",
+                sha256Hex("x".getBytes(java.nio.charset.StandardCharsets.UTF_8)), "CLEAN");
+        when(documentMapper.selectList(any())).thenReturn(List.of(doc));
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 6L)).thenReturn(List.of(version));
+        when(documentStorage.open("key-6")).thenReturn(new java.io.InputStream() {
+            @Override
+            public int read() throws java.io.IOException {
+                throw new java.io.IOException("broken");
+            }
+        });
+        org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        exportService.exportTaxZip(new DocumentSearchQuery(), baos);
+
+        java.util.Map<String, byte[]> entries = unzip(baos.toByteArray());
+        assertEquals(java.util.Set.of("manifest.csv"), entries.keySet());
+        String manifest = new String(entries.get("manifest.csv"), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(manifest.contains(",UNREADABLE,\n"), manifest);
+    }
+
+    // #1014: storageKey欠落も UNREADABLE（CLEANだけでMATCHにしない）。
+    @Test
+    void exportTaxZip_storageKey欠落はUNREADABLE() throws Exception {
+        Document doc = document(3L, "CONFIRMED");
+        DocumentVersion version = version(3L, null, "contract.pdf",
+                sha256Hex("x".getBytes(java.nio.charset.StandardCharsets.UTF_8)), "CLEAN");
+        when(documentMapper.selectList(any())).thenReturn(List.of(doc));
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 3L)).thenReturn(List.of(version));
+        org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        exportService.exportTaxZip(new DocumentSearchQuery(), baos);
+
+        java.util.Map<String, byte[]> entries = unzip(baos.toByteArray());
+        assertEquals(java.util.Set.of("manifest.csv"), entries.keySet());
+        String manifest = new String(entries.get("manifest.csv"), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(manifest.contains(",UNREADABLE,\n"), manifest);
+    }
+
+    // #1014: 内容が記録ハッシュと違う場合は MISMATCH。実体は入れて税務側で確認できるようにする。
+    @Test
+    void exportTaxZip_ハッシュ不一致はMISMATCHで実体あり() throws Exception {
+        Document doc = document(4L, "CONFIRMED");
+        DocumentVersion version = version(4L, "key-4", "contract.pdf",
+                sha256Hex("original".getBytes(java.nio.charset.StandardCharsets.UTF_8)), "CLEAN");
+        when(documentMapper.selectList(any())).thenReturn(List.of(doc));
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 4L)).thenReturn(List.of(version));
+        when(documentStorage.open("key-4")).thenReturn(new ByteArrayInputStream(
+                "tampered".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        exportService.exportTaxZip(new DocumentSearchQuery(), baos);
+
+        java.util.Map<String, byte[]> entries = unzip(baos.toByteArray());
+        assertEquals("tampered", new String(entries.get("files/4_v1_contract.pdf"),
+                java.nio.charset.StandardCharsets.UTF_8));
+        String manifest = new String(entries.get("manifest.csv"), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(manifest.contains(",MISMATCH,4_v1_contract.pdf"), manifest);
+    }
+
+    // #1014: 正当に0バイトのファイルは、空ハッシュと一致すれば MATCH で0バイト実体が入る。
+    @Test
+    void exportTaxZip_正当な0バイトはMATCH() throws Exception {
+        Document doc = document(5L, "CONFIRMED");
+        DocumentVersion version = version(5L, "key-5", "empty.txt", sha256Hex(new byte[0]), "CLEAN");
+        when(documentMapper.selectList(any())).thenReturn(List.of(doc));
+        when(documentVersionMapper.findByTenantAndDocumentId("default", 5L)).thenReturn(List.of(version));
+        when(documentStorage.open("key-5")).thenReturn(new ByteArrayInputStream(new byte[0]));
+        org.mockito.Mockito.doNothing().when(documentService).applyDataScopeFilter(any());
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        exportService.exportTaxZip(new DocumentSearchQuery(), baos);
+
+        java.util.Map<String, byte[]> entries = unzip(baos.toByteArray());
+        assertEquals(0, entries.get("files/5_v1_empty.txt").length);
+        String manifest = new String(entries.get("manifest.csv"), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(manifest.contains(",MATCH,5_v1_empty.txt"), manifest);
+    }
+
+    private Document document(Long id, String status) {
+        Document doc = new Document();
+        doc.setId(id);
+        doc.setDocumentType("CONTRACT");
+        doc.setDocumentNo("CNT-" + id);
+        doc.setTitle("文書" + id);
+        doc.setStatus(status);
+        doc.setTransactionDate(LocalDate.of(2026, 12, 1));
+        return doc;
+    }
+
+    private DocumentVersion version(Long documentId, String storageKey, String originalName,
+                                    String sha256, String scanStatus) {
+        DocumentVersion version = new DocumentVersion();
+        version.setDocumentId(documentId);
+        version.setVersionNo(1);
+        version.setStorageKey(storageKey);
+        version.setOriginalName(originalName);
+        version.setSha256(sha256);
+        version.setScanStatus(scanStatus);
+        return version;
+    }
+
+    private static String sha256Hex(byte[] content) throws Exception {
+        return java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(content));
+    }
+
+    private static java.util.Map<String, byte[]> unzip(byte[] zipBytes) throws Exception {
+        java.util.Map<String, byte[]> entries = new java.util.LinkedHashMap<>();
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+            for (ZipEntry entry; (entry = zis.getNextEntry()) != null; ) {
+                entries.put(entry.getName(), zis.readAllBytes());
+            }
+        }
+        return entries;
     }
 
     @Test

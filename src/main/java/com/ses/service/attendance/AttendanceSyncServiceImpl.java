@@ -89,6 +89,27 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
     private final NotificationService notificationService;
     private final ObjectMapper objectMapper;
 
+    /** CSV見出し・勤務区分表示名を表示言語で出す（#1010）。未配線sliceでは日本語表示名。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.MessageSource messageSource;
+
+    private String message(String key, String japaneseDefault) {
+        return messageSource == null ? japaneseDefault
+                : messageSource.getMessage(key, null, japaneseDefault,
+                        org.springframework.context.i18n.LocaleContextHolder.getLocale());
+    }
+
+    /** 勤怠画面（workTypeLabel）と同じ表示名。未知はそのまま。 */
+    private String workTypeLabel(String workType) {
+        if (workType == null || workType.isBlank()) return "";
+        return switch (workType) {
+            case "通常" -> message("attendance.workType.normal", "通常");
+            case "所定休日" -> message("attendance.workType.scheduledHoliday", "所定休日");
+            case "法定休日" -> message("attendance.workType.legalHoliday", "法定休日");
+            default -> workType;
+        };
+    }
+
     /** CSV出力の最大行数（黙って切り捨てず、超過時は BusinessException）。 */
     @Value("${app.export.max-rows:50000}")
     private int configuredMaxRows;
@@ -519,8 +540,17 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
         try {
             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
             writer.write(CsvUtils.UTF8_BOM);
-            CsvUtils.appendLine(writer, "要員ID", "要員名", "日付", "出勤", "退勤", "休憩(分)",
-                    "法定内(分)", "時間外(分)", "休日(分)", "深夜(分)", "勤務区分");
+            CsvUtils.appendLine(writer,
+                    message("certGap.csv.engineerId", "要員ID"),
+                    message("certGap.filter.engineerName", "要員名"),
+                    message("attendance.csv.date", "日付"), message("attendance.csv.clockIn", "出勤"),
+                    message("attendance.csv.clockOut", "退勤"),
+                    message("attendance.csv.breakMinutes", "休憩(分)"),
+                    message("attendance.csv.regularMinutes", "法定内(分)"),
+                    message("attendance.csv.overtimeMinutes", "時間外(分)"),
+                    message("attendance.csv.holidayMinutes", "休日(分)"),
+                    message("attendance.csv.lateNightMinutes", "深夜(分)"),
+                    message("attendance.workType", "勤務区分"));
             for (EmployeeAttendance day : days) {
                 Engineer engineer = engineers.get(day.getEngineerId());
                 CsvUtils.appendLine(writer,
@@ -534,7 +564,7 @@ public class AttendanceSyncServiceImpl implements AttendanceSyncService {
                         String.valueOf(value(day.getOvertimeMinutes())),
                         String.valueOf(value(day.getHolidayMinutes())),
                         String.valueOf(value(day.getLateNightMinutes())),
-                        day.getWorkType() == null ? "" : day.getWorkType());
+                        workTypeLabel(day.getWorkType()));
             }
             writer.flush();
         } catch (IOException e) {

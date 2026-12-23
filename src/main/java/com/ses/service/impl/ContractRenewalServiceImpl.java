@@ -58,11 +58,31 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
                 }
             } catch (Exception e) {
                 log.warn("契約更新ドラフト作成失敗: {}", original.getContractNo(), e);
-                notificationServiceProvider.ifAvailable(ns -> ns.publish(
-                        "SYSTEM",
-                        "契約更新ドラフト作成エラー",
-                        "契約 " + original.getContractNo() + " の自動更新でエラーが発生しました。",
-                        com.ses.common.constant.NotificationLinks.contract(original.getId()), null));
+                // #1008: 失敗通知自体の失敗（dedupe_key必須等）で定時処理全体を止めない。
+                // 通知はtenantの管理者へ個別に送り（成功時と同じ宛先解決）、管理者が
+                // 解決できない場合だけSYSTEM通知として残す。dedupeキーは契約+日付で、
+                // 同日の再実行では重複せず、翌日の再試行失敗では改めて知らせる。
+                try {
+                    notificationServiceProvider.ifAvailable(ns -> {
+                        String title = "契約更新ドラフト作成エラー";
+                        String message = "契約 " + original.getContractNo()
+                                + " の自動更新でエラーが発生しました。";
+                        String link = com.ses.common.constant.NotificationLinks.contract(original.getId());
+                        String dedupeKey = "CONTRACT_RENEWAL_DRAFT_ERROR:" + original.getId()
+                                + ":" + today;
+                        java.util.List<Long> adminIds = activeAdminIds(tenantId);
+                        if (adminIds.isEmpty()) {
+                            ns.publish("SYSTEM", title, message, link, dedupeKey);
+                            return;
+                        }
+                        adminIds.forEach(adminId -> ns.publishToUser(adminId,
+                                "CONTRACT_RENEWAL_DRAFT_ERROR",
+                                title, message, link, dedupeKey));
+                    });
+                } catch (Exception notificationFailure) {
+                    log.error("契約更新ドラフト作成エラーの通知に失敗しました（次の契約へ進みます）: {}",
+                            original.getContractNo(), notificationFailure);
+                }
             }
         }
 
@@ -131,6 +151,9 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
     private Contract buildDraft(Contract original) {
         Contract draft = new Contract();
         draft.setTenantId(AccountingTenantContextHolder.requireTenantContext());
+        // 法人は元の契約から引き継ぐ（#1007）。関連行の法人と食い違う場合は
+        // ContractServiceImpl#validateLegalEntityRelations が不一致で止める。
+        draft.setLegalEntityId(original.getLegalEntityId());
         draft.setEngineerId(original.getEngineerId());
         draft.setProjectId(original.getProjectId());
         draft.setCustomerId(original.getCustomerId());

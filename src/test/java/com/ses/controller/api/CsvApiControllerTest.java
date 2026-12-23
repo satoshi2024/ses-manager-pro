@@ -60,11 +60,28 @@ class CsvApiControllerTest {
     @MockitoBean
     private DataScopeService dataScopeService;
 
+    @MockitoBean
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
+    @MockitoBean
+    private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
+
     @BeforeEach
     void initializeMybatisLambdaMetadata() {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
                 new org.apache.ibatis.builder.MapperBuilderAssistant(
                         new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""), Engineer.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                com.ses.entity.Project.class);
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+        when(organizationScopeService.hasFullAccess()).thenReturn(true);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearTenantContext() {
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
     }
 
     @Test
@@ -178,6 +195,7 @@ class CsvApiControllerTest {
     void exportEngineersCsv_appliesDataScopeBeforeCounting() throws Exception {
         when(dataScopeService.isScoped()).thenReturn(true);
         when(dataScopeService.allowedEngineerIds()).thenReturn(Set.of(7L));
+        when(dataScopeService.allowedEngineerIds(any(java.time.LocalDate.class))).thenReturn(Set.of(7L));
         when(engineerService.count(any())).thenReturn(0L);
 
         mockMvc.perform(get("/api/engineers/export-csv"))
@@ -208,5 +226,118 @@ class CsvApiControllerTest {
                 .andExpect(status().isOk());
 
         verify(engineerCsvService).writeCsvHeader(any(Writer.class));
+    }
+
+    /** #1011: fullAccessでもtenant条件が付き、組織scopeも一覧と同じく効く。 */
+    @Test
+    @WithMockUser
+    void exportEngineersCsv_appliesTenantAndOrganizationScope() throws Exception {
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        when(organizationScopeService.allowedEngineerIds(any(java.time.LocalDate.class)))
+                .thenReturn(Set.of(7L, 8L));
+        when(organizationScopeService.intersectWithDataScope(any(), any()))
+                .thenAnswer(invocation -> {
+                    java.util.Collection<Long> organizationIds = invocation.getArgument(0);
+                    java.util.Collection<Long> dataIds = invocation.getArgument(1);
+                    if (dataIds == null) return Set.copyOf(organizationIds);
+                    java.util.Set<Long> result = new java.util.HashSet<>(organizationIds);
+                    result.retainAll(dataIds);
+                    return result;
+                });
+        when(engineerService.count(any())).thenReturn(0L);
+
+        mockMvc.perform(get("/api/engineers/export-csv").param("status", "Bench"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Wrapper<Engineer>> captor = ArgumentCaptor.captor();
+        verify(engineerService).count(captor.capture());
+        String sql = captor.getValue().getSqlSegment();
+        assertTrue(sql.contains("tenant_id"), sql);
+        assertTrue(sql.contains("id IN"), sql);
+        java.util.Collection<Object> params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>)
+                captor.getValue()).getParamNameValuePairs().values();
+        assertTrue(params.contains("default"), params.toString());
+        assertTrue(params.contains(7L) && params.contains(8L), params.toString());
+    }
+
+    /** #1011: 一覧で0件になる未知ステータスは、出力でもヘッダだけにする。 */
+    @Test
+    @WithMockUser
+    void exportEngineersCsv_unknownStatusReturnsHeaderOnly() throws Exception {
+        mockMvc.perform(get("/api/engineers/export-csv").param("status", "待機"))
+                .andExpect(status().isOk());
+
+        verify(engineerCsvService).writeCsvHeader(any(Writer.class));
+        org.mockito.Mockito.verifyNoInteractions(engineerService);
+    }
+
+    /** #1011: 案件CSVは一覧と同じ顧客母集団（tenant所有顧客）で絞り、検索条件も受ける。 */
+    @Test
+    @WithMockUser
+    void exportProjectsCsv_appliesTenantCustomerPopulationAndFilters() throws Exception {
+        when(tenantOwnershipResolver.resolveCustomerIds("default")).thenReturn(Set.of(11L, 12L));
+        when(projectService.count(any())).thenReturn(0L);
+        when(projectService.list(org.mockito.ArgumentMatchers.<Wrapper<com.ses.entity.Project>>any()))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/projects/export-csv")
+                        .param("projectName", "基盤")
+                        .param("status", "募集中")
+                        .param("customerId", "11")
+                        .param("customerName", "会社"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Wrapper<com.ses.entity.Project>> captor = ArgumentCaptor.captor();
+        verify(projectService).count(captor.capture());
+        String sql = captor.getValue().getSqlSegment();
+        assertTrue(sql.contains("customer_id IN"), sql);
+        assertTrue(sql.contains("EXISTS (SELECT 1 FROM m_customer"), sql);
+        java.util.Collection<Object> params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>)
+                captor.getValue()).getParamNameValuePairs().values();
+        assertTrue(params.contains("default"), params.toString());
+        assertTrue(params.contains(11L) && params.contains(12L), params.toString());
+        assertTrue(params.contains("%会社%"), params.toString());
+    }
+
+    /** #1011: tenant所有顧客が無ければ案件CSVはヘッダだけ（全件へ倒れない）。 */
+    @Test
+    @WithMockUser
+    void exportProjectsCsv_emptyCustomerPopulationReturnsHeaderOnly() throws Exception {
+        when(tenantOwnershipResolver.resolveCustomerIds("default")).thenReturn(Set.of());
+
+        String body = mockMvc.perform(get("/api/projects/export-csv"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+
+        assertTrue(body.contains("案件名"), body);
+        org.mockito.Mockito.verifyNoInteractions(projectService);
+    }
+
+    /** #1011: 案件CSVの顧客母集団はDataScope・組織scopeとも交差する。 */
+    @Test
+    @WithMockUser
+    void exportProjectsCsv_intersectsDataAndOrganizationScope() throws Exception {
+        when(tenantOwnershipResolver.resolveCustomerIds("default")).thenReturn(Set.of(11L, 12L, 13L));
+        when(dataScopeService.isScoped()).thenReturn(true);
+        when(dataScopeService.allowedCustomerIds()).thenReturn(Set.of(12L, 13L));
+        when(organizationScopeService.hasFullAccess()).thenReturn(false);
+        when(organizationScopeService.allowedCustomerIds(any(java.time.LocalDate.class)))
+                .thenReturn(Set.of(13L, 14L));
+        when(projectService.count(any())).thenReturn(0L);
+        when(projectService.list(org.mockito.ArgumentMatchers.<Wrapper<com.ses.entity.Project>>any()))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/projects/export-csv"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Wrapper<com.ses.entity.Project>> captor = ArgumentCaptor.captor();
+        verify(projectService).count(captor.capture());
+        // バインド値はSQL断片の生成時に確定するため、先に生成してから読む。
+        assertTrue(captor.getValue().getSqlSegment().contains("customer_id IN"));
+        java.util.Collection<Object> params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>)
+                captor.getValue()).getParamNameValuePairs().values();
+        assertTrue(params.contains(13L), params.toString());
+        assertTrue(!params.contains(11L) && !params.contains(12L) && !params.contains(14L),
+                params.toString());
     }
 }

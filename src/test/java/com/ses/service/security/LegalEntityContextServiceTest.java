@@ -223,6 +223,86 @@ class LegalEntityContextServiceTest {
         assertEquals(403, ex.getCode());
     }
 
+    // #1007: 夜間定時処理はログイン中の利用者が居らず明示tenantだけで動く。
+    // assertCurrentはその文脈では法人値の欠落だけを止め、TENANT_CONTEXT_REQUIREDで全件落とさない。
+    @Test
+    void 定時処理文脈ではassertCurrentが法人付き行を通す() {
+        SecurityContextHolder.clearContext();
+        AccountingTenantContextHolder.setTenantId("tenant-a");
+        LegalEntityContextService service = new LegalEntityContextService(clock,
+                mock(AttendanceScopeMapper.class), mock(AccountingTimezoneResolver.class),
+                new OidcSecurityProperties());
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> service.assertCurrent(42L));
+    }
+
+    @Test
+    void 定時処理文脈でも法人値が無ければfailClosed() {
+        SecurityContextHolder.clearContext();
+        AccountingTenantContextHolder.setTenantId("tenant-a");
+        LegalEntityContextService service = new LegalEntityContextService(clock,
+                mock(AttendanceScopeMapper.class), mock(AccountingTimezoneResolver.class),
+                new OidcSecurityProperties());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.assertCurrent(null));
+        assertEquals("LEGAL_ENTITY_MISMATCH", ex.getMessage());
+    }
+
+    @Test
+    void 認証も明示tenantも無ければassertCurrentは従来どおり拒否する() {
+        SecurityContextHolder.clearContext();
+        AccountingTenantContextHolder.clear();
+        LegalEntityContextService service = new LegalEntityContextService(clock,
+                mock(AttendanceScopeMapper.class), mock(AccountingTimezoneResolver.class),
+                new OidcSecurityProperties());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.assertCurrent(42L));
+        assertEquals("TENANT_CONTEXT_REQUIRED", ex.getMessage());
+    }
+
+    @Test
+    void 非securityBoundPrincipalが居れば明示tenantがあってもassertCurrentは補完しない() {
+        User plain = new User("svc", "x", List.of(new SimpleGrantedAuthority("ROLE_管理者")));
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(plain, null, plain.getAuthorities()));
+        AccountingTenantContextHolder.setTenantId("tenant-a");
+        LegalEntityContextService service = new LegalEntityContextService(clock,
+                mock(AttendanceScopeMapper.class), mock(AccountingTimezoneResolver.class),
+                new OidcSecurityProperties());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.assertCurrent(42L));
+        assertEquals("TENANT_CONTEXT_REQUIRED", ex.getMessage());
+    }
+
+    @Test
+    void 定時処理文脈でもdeploymentBindingと違うtenantは拒否する() {
+        SecurityContextHolder.clearContext();
+        AccountingTenantContextHolder.setTenantId("tenant-b");
+        OidcSecurityProperties properties = new OidcSecurityProperties();
+        properties.setTenantId("tenant-a");
+        LegalEntityContextService service = new LegalEntityContextService(clock,
+                mock(AttendanceScopeMapper.class), mock(AccountingTimezoneResolver.class), properties);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.assertCurrent(42L));
+        assertEquals("TENANT_CONTEXT_MISMATCH", ex.getMessage());
+    }
+
+    @Test
+    void 認証利用者の法人と違う行は従来どおりassertCurrentで拒否する() {
+        AttendanceScopeMapper mapper = mock(AttendanceScopeMapper.class);
+        AccountingTimezoneResolver timezoneResolver = mock(AccountingTimezoneResolver.class);
+        when(timezoneResolver.resolve("tenant-a")).thenReturn(ZoneId.of("Asia/Tokyo"));
+        when(mapper.selectAllLegalEntityIds()).thenReturn(List.of(42L));
+        authenticate("tenant-a", "管理者", 1L);
+        AccountingTenantContextHolder.setTenantId("tenant-a");
+        LegalEntityContextService service = new LegalEntityContextService(clock, mapper,
+                timezoneResolver, new OidcSecurityProperties());
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> service.assertCurrent(42L));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.assertCurrent(43L));
+        assertEquals("LEGAL_ENTITY_MISMATCH", ex.getMessage());
+    }
+
     private void authenticate(String tenantId, String role, Long userId) {
         SysUser user = new SysUser();
         user.setId(userId);

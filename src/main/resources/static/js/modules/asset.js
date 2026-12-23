@@ -223,6 +223,10 @@ $(function () {
         loadAssets(1);
     });
 
+    // CSV出力リンクにも画面の絞り込みを反映する（#1012。固定リンクだと全件出てしまう）。
+    $('#searchKeyword').on('input', updateAssetExportLink);
+    $('#searchCategory, #searchStatus').on('change', updateAssetExportLink);
+
     $('#btnResetSearch').on('click', function () {
         $('#searchKeyword').val('');
         $('#searchCategory').val('');
@@ -346,16 +350,35 @@ $(function () {
         });
     });
 
-    // 一覧読み込み
-    function loadAssets(page) {
-        currentPage = page;
-        const params = {
-            page: page,
-            size: pageSize,
+    // 一覧とCSV出力で共有する検索条件（#1012。条件の定義を二重に持たない）。
+    function currentSearchParams() {
+        return {
             keyword: $('#searchKeyword').val().trim(),
             category: $('#searchCategory').val(),
             status: $('#searchStatus').val()
         };
+    }
+
+    // 現在の絞り込みをCSV出力リンクへ反映する。空の条件は付けない。
+    function updateAssetExportLink() {
+        const params = new URLSearchParams();
+        const search = currentSearchParams();
+        Object.keys(search).forEach(function (key) {
+            if (search[key]) params.set(key, search[key]);
+        });
+        const query = params.toString();
+        $('#btnExportCsv').attr('href', '/api/assets/export' + (query ? '?' + query : ''));
+    }
+
+    // 一覧読み込み
+    function loadAssets(page) {
+        currentPage = page;
+        // リセット・通知からの初期表示など、入力イベントを通らない変更も出力へ追随させる。
+        updateAssetExportLink();
+        const params = Object.assign({
+            page: page,
+            size: pageSize
+        }, currentSearchParams());
 
         $.ajax({
             url: '/api/assets',

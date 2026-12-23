@@ -77,7 +77,11 @@ public interface MonthlyRevenueCalcService {
 
         public long getSales() { return sales; }
         public long getProfit() { return profit; }
-        /** 当月に確定実績由来の金額が1件以上あれば true。 */
+        /**
+         * 実績区分か。確定実績由来の金額が1件以上ある月（混在月を含む）と、
+         * 既に終わった月（確定実績が無く0円でも見込みにはならない。#1013）は true。
+         * 当月・将来月で確定実績が無い場合のみ false（見込み）。
+         */
         public boolean isHasActual() { return hasActual; }
     }
 
