@@ -66,6 +66,12 @@ public class ComplianceSnapshotWriter {
     /** 抵触日の判定（#1025）。テストslice互換のため任意注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LimitationDateService limitationDateService;
+    /** 複数休憩の現在値（#1024）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ComplianceBreakDetailMapper breakDetailMapper;
+    /** 個別契約書の交付記録（差異の比較相手、#1024）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.DocumentDeliveryMapper deliveryMapper;
 
     /**
      * 契約のcompliance snapshotを保証する。
@@ -159,7 +165,10 @@ public class ComplianceSnapshotWriter {
             String organizationUnit, String organizationHeadTitle, String organizationUnitPhone,
             String laborAgreementValidTo,
             String workplaceLimitationDate, String organizationLimitationDate,
-            String limitationExemptionType, String limitationExemptionBasis, String limitationAssessed) {
+            String limitationExemptionType, String limitationExemptionBasis, String limitationAssessed,
+            String contractNo, String contractDate,
+            String breakDetailsSnapshot, String notificationDifferenceDetail,
+            String individualContractSnapshotId) {
 
         /** 旧呼び出し互換（抵触日なし）。 */
         public PrintedValues(String partyName, String partyAddress, String partyRepresentative,
@@ -172,7 +181,8 @@ public class ComplianceSnapshotWriter {
             this(partyName, partyAddress, partyRepresentative, dispatchOfficeName, dispatchOfficeAddress,
                     dispatchOfficePhone, dispatchLicenseNumber, customerName, workplaceName,
                     workplaceAddress, workplacePhone, organizationUnit, organizationHeadTitle,
-                    organizationUnitPhone, null, null, null, null, null, null);
+                    organizationUnitPhone, null, null, null, null, null, null,
+                    null, null, null, null, null);
         }
 
         String canonical() {
@@ -196,7 +206,12 @@ public class ComplianceSnapshotWriter {
                     "organizationLimitationDate=" + value(organizationLimitationDate),
                     "limitationExemptionType=" + value(limitationExemptionType),
                     "limitationExemptionBasis=" + value(limitationExemptionBasis),
-                    "limitationAssessed=" + value(limitationAssessed));
+                    "limitationAssessed=" + value(limitationAssessed),
+                    "contractNo=" + value(contractNo),
+                    "contractDate=" + value(contractDate),
+                    "breakDetailsSnapshot=" + value(breakDetailsSnapshot),
+                    "notificationDifferenceDetail=" + value(notificationDifferenceDetail),
+                    "individualContractSnapshotId=" + value(individualContractSnapshotId));
         }
 
         private static String value(String v) {
@@ -240,6 +255,19 @@ public class ComplianceSnapshotWriter {
             organizationLimitation = organization == null ? null : organization.toString();
             // profileに残る理由は使わない。無期から有期へ直した後などに、今の判定と違う理由を印字しないため。
         }
+        String breakDetailsSnapshot = breakDetailsSnapshot(contract, profile);
+        ContractComplianceSnapshot baseline = individualContractBaseline(contract);
+        ContractComplianceSnapshot candidate = new ContractComplianceSnapshot();
+        org.springframework.beans.BeanUtils.copyProperties(profile, candidate);
+        candidate.setDispatchFrom(profile.getDispatchPeriodStart());
+        candidate.setDispatchTo(profile.getDispatchPeriodEnd());
+        candidate.setWorkplaceName(workplace == null ? null : workplace.getName());
+        candidate.setWorkplaceAddress(workplace == null ? null : workplace.getAddress());
+        candidate.setWorkplacePhone(workplace == null ? null : workplace.getPhone());
+        candidate.setOrganizationUnit(unit != null ? unit.getName()
+                : (workplace == null ? null : workplace.getOrganizationUnit()));
+        candidate.setBreakDetailsSnapshot(breakDetailsSnapshot);
+        String notificationDifference = NotificationDifference.compare(baseline, candidate);
         return new PrintedValues(
                 issuer == null ? null : issuer.legalName(),
                 issuer == null ? null : emptyToNull(issuer.addressLine()),
@@ -258,7 +286,12 @@ public class ComplianceSnapshotWriter {
                 unit == null ? null : unit.getPhone(),
                 laborAgreementValidTo(profile),
                 workplaceLimitation, organizationLimitation, exemptionType, exemptionBasis,
-                assessment == null ? null : "1");
+                assessment == null ? null : "1",
+                contract.getContractNo(),
+                contract.getContractDate() == null ? null : contract.getContractDate().toString(),
+                breakDetailsSnapshot, notificationDifference,
+                baseline == null || baseline.getId() == null ? null
+                        : String.valueOf(baseline.getId()));
     }
 
     /**
@@ -321,6 +354,8 @@ public class ComplianceSnapshotWriter {
         snapshot.setOrganizationUnit(printed.organizationUnit());
         snapshot.setOrganizationHeadTitle(printed.organizationHeadTitle());
         snapshot.setOrganizationUnitPhone(printed.organizationUnitPhone());
+        snapshot.setBreakDetailsSnapshot(printed.breakDetailsSnapshot());
+        snapshot.setNotificationDifferenceDetail(printed.notificationDifferenceDetail());
         snapshot.setLaborAgreementValidTo(printed.laborAgreementValidTo() == null
                 ? null : java.time.LocalDate.parse(printed.laborAgreementValidTo()));
         // 抵触日は印字値として固定する（#1025）。判定が無い旧経路ではprofileの値をそのまま使う。
@@ -338,6 +373,78 @@ public class ComplianceSnapshotWriter {
                 snapshot.setLimitationExemptionTo(null);
             }
         }
+    }
+
+    /**
+     * 休憩の印字値（#1024）。複数休憩の現在の一式があればそれを、
+     * 無ければ旧1件の開始・終了を使う。どちらも無ければ「なし」ではなく空にし、
+     * 必須項目の不足として生成を止める（休憩なしの明示は取消の一式で表す）。
+     */
+    private String breakDetailsSnapshot(Contract contract, ContractComplianceProfile profile) {
+        List<ComplianceBreaks.BreakTime> breaks = currentBreaks(contract, profile);
+        if (breaks == null) {
+            return null;
+        }
+        return ComplianceBreaks.format(breaks);
+    }
+
+    /**
+     * 現在の休憩。detail行の一式があればそれ（空は休憩なしの明示）、
+     * 無ければ旧1件の値（無ければ null）。
+     */
+    public List<ComplianceBreaks.BreakTime> currentBreaks(Contract contract,
+                                                          ContractComplianceProfile profile) {
+        if (breakDetailMapper != null && contract.getId() != null) {
+            List<com.ses.entity.ComplianceBreakDetail> rows = breakDetailMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.ComplianceBreakDetail>()
+                            .eq(com.ses.entity.ComplianceBreakDetail::getContractId, contract.getId())
+                            .orderByAsc(com.ses.entity.ComplianceBreakDetail::getId));
+            List<ComplianceBreaks.BreakTime> current = ComplianceBreaks.currentFromDetails(
+                    rows, profile.getWorkStartMinute());
+            if (current != null) {
+                return current;
+            }
+        }
+        if (profile.getBreakStartMinute() == null || profile.getBreakEndMinute() == null) {
+            return null;
+        }
+        return ComplianceBreaks.fromLegacy(profile.getBreakStartMinute(), profile.getBreakEndMinute());
+    }
+
+    /**
+     * 差異の比較相手（最後に交付した個別契約書のsnapshot、#1024）。
+     * 交付記録が無ければ null（比較できない旨を帳票へ出す）。
+     */
+    private ContractComplianceSnapshot individualContractBaseline(Contract contract) {
+        if (deliveryMapper == null || contract.getId() == null) {
+            return null;
+        }
+        List<com.ses.entity.DocumentDelivery> deliveries = deliveryMapper.selectList(
+                new LambdaQueryWrapper<com.ses.entity.DocumentDelivery>()
+                        .eq(com.ses.entity.DocumentDelivery::getContractId, contract.getId())
+                        .eq(com.ses.entity.DocumentDelivery::getDocumentType,
+                                ComplianceDocumentGenerator.TYPE_INDIVIDUAL_CONTRACT)
+                        .eq(com.ses.entity.DocumentDelivery::getGenerationState, "READY")
+                        .isNotNull(com.ses.entity.DocumentDelivery::getProfileSnapshotId)
+                        .orderByDesc(com.ses.entity.DocumentDelivery::getId)
+                        .last("LIMIT 1"));
+        if (deliveries.isEmpty()) {
+            return null;
+        }
+        return snapshotMapper.selectById(deliveries.get(0).getProfileSnapshotId());
+    }
+
+    /**
+     * 今の内容の候補snapshot（保存しない）。交付後に内容が変わったかの判定に使う（#1024）。
+     */
+    public ContractComplianceSnapshot candidateSnapshot(Contract contract,
+                                                        ContractComplianceProfile profile) {
+        PrintedValues printed = resolvePrintedValues(contract, profile);
+        ContractComplianceSnapshot candidate = new ContractComplianceSnapshot();
+        copyFromProfile(candidate, contract, profile, printed);
+        candidate.setTenantId("default");
+        candidate.setContractId(contract.getId());
+        return candidate;
     }
 
     /** 選択した労使協定の有効期間の末日（明示書へ印字する値。協定が無ければnull）。 */

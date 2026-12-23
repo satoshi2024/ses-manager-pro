@@ -16,6 +16,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -93,6 +94,36 @@ class DispatchOfficeApiControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"日付確認用事業所\",\"licenseValidTo\":\"2030-13-01\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 既定文は初期値空で登録でき状態変更でも消えない() throws Exception {
+        // #1024: 既定文の初期値は空（システムが法的な文案を決めない）
+        String created = mockMvc.perform(post(OFFICES).with(auth(987_102_120L, "HR")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"既定文確認用事業所\",\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.defaultComplaintHandlingDetail").value(
+                        org.hamcrest.Matchers.nullValue()))
+                .andReturn().getResponse().getContentAsString();
+        long id = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(created).path("data").path("id").asLong();
+        int version = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(created).path("data").path("version").asInt();
+
+        String withDefaults = "{\"name\":\"既定文確認用事業所\",\"status\":\"ACTIVE\","
+                + "\"defaultComplaintHandlingDetail\":\"苦情の既定文\","
+                + "\"defaultContractTerminationStabilityDetail\":\"解除時の既定文\","
+                + "\"defaultDisputePreventionDetail\":\"紛争防止の既定文\","
+                + "\"version\":" + version + "}";
+        mockMvc.perform(put(OFFICES + "/" + id).with(auth(987_102_120L, "HR")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(withDefaults))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.defaultComplaintHandlingDetail").value("苦情の既定文"))
+                .andExpect(jsonPath("$.data.defaultContractTerminationStabilityDetail")
+                        .value("解除時の既定文"))
+                .andExpect(jsonPath("$.data.defaultDisputePreventionDetail")
+                        .value("紛争防止の既定文"));
     }
 
     private RequestPostProcessor auth(long userId, String role) {

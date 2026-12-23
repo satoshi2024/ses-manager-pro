@@ -60,9 +60,9 @@ class ComplianceDocumentGeneratorTest {
         s.setDispatchResponsibleName("佐藤自社");
         s.setDispatchFeeAmount(new BigDecimal("120000"));
         s.setDispatchFeeBasis("月額");
-        s.setHealthInsuranceStatus("SUBMITTED");
-        s.setPensionInsuranceStatus("SUBMITTED");
-        s.setEmploymentInsuranceStatus("SUBMITTED");
+        s.setHealthInsuranceStatus(InsuranceSubmissionStatus.SUBMITTED);
+        s.setPensionInsuranceStatus(InsuranceSubmissionStatus.SUBMITTED);
+        s.setEmploymentInsuranceStatus(InsuranceSubmissionStatus.SUBMITTED);
         s.setSocialInsuranceProcedureIncompleteReason("手続中");
         s.setSourceComplaintContactName("苦情窓口A");
         s.setClientComplaintContactName("苦情窓口B");
@@ -91,18 +91,25 @@ class ComplianceDocumentGeneratorTest {
                 .contains("提出済み", "手続中");
         assertThat(rows(full, "doc.section.worktime"))
                 .extracting(row -> row.value())
-                .contains("09:00", "18:00", "12:00", "13:00");
+                .contains("09:00", "18:00", "12:00〜13:00（60分）\n合計 60分");
         // 当事者（派遣元）はsnapshotのparty_*から出力される（R15-P1-02）
-        assertThat(rows(full, "doc.section.workplace"))
+        assertThat(rows(full, "doc.section.dispatchFrom"))
                 .extracting(row -> row.value())
-                .contains("SES株式会社", "東京都千代田区1-1-1", "代表取締役 山田", "顧客株式会社");
+                .contains("SES株式会社", "東京都千代田区1-1-1", "代表取締役 山田");
+        // 派遣先の会社名と就業場所は分けて出す（#1024）
+        assertThat(rows(full, "doc.section.dispatchTo"))
+                .extracting(row -> row.value())
+                .contains("派遣先株式会社", "顧客株式会社");
         // mapping項目（福利厚生・雇用安定・抵触日・例外）が出力される（R15-P1-03）
         assertThat(rows(full, "doc.section.benefits"))
                 .extracting(row -> row.value())
-                .contains("借上社宅あり", "継続就業支援を希望");
+                .contains("借上社宅あり");
+        assertThat(rows(full, "doc.section.stability"))
+                .extracting(row -> row.value())
+                .contains("継続就業支援を希望");
         assertThat(rows(full, "doc.section.limitation"))
                 .extracting(row -> row.value())
-                .contains("2029-01-01", "2027-01-01");
+                .contains("2029年1月1日（月）", "2027年1月1日（金）");
 
         ComplianceDocumentGenerator.Content masked = generator.build(contract(), snapshot(),
                 ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS, "MASK", "山田太郎", null);
@@ -123,7 +130,7 @@ class ComplianceDocumentGeneratorTest {
         assertThat(rows(masked, "doc.section.benefits"))
                 .filteredOn(row -> row.labelKey().equals("cpp.agreementTargetFlag"))
                 .extracting(row -> row.value())
-                .containsExactly("×");
+                .containsExactly("協定対象派遣労働者でない");
         // 非sensitive（業務内容・就業時間・責任者・当事者）はMASKでも見える
         assertThat(rows(masked, "doc.section.work"))
                 .extracting(row -> row.value())
@@ -131,9 +138,12 @@ class ComplianceDocumentGeneratorTest {
         assertThat(rows(masked, "doc.section.responsible"))
                 .extracting(row -> row.value())
                 .contains("田中指揮");
-        assertThat(rows(masked, "doc.section.workplace"))
+        assertThat(rows(masked, "doc.section.dispatchFrom"))
                 .extracting(row -> row.value())
-                .contains("SES株式会社", "顧客株式会社");
+                .contains("SES株式会社");
+        assertThat(rows(masked, "doc.section.dispatchTo"))
+                .extracting(row -> row.value())
+                .contains("顧客株式会社");
     }
 
     @Test
@@ -172,7 +182,7 @@ class ComplianceDocumentGeneratorTest {
                 ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
         assertThat(rows(content, "doc.section.worker"))
                 .extracting(row -> row.value())
-                .contains("男性", "60歳以上", "有期", "2025-04-01 〜 2026-03-31", "×", "○");
+                .contains("男性", "60歳以上", "有期", "2025年4月1日（火） 〜 2026年3月31日（火）", "×", "○");
 
         // worker snapshot由来項目はsensitive（MASKでマスク）
         ComplianceDocumentGenerator.Content masked = generator.build(contract(), snapshot(),
@@ -195,9 +205,11 @@ class ComplianceDocumentGeneratorTest {
         ComplianceDocumentGenerator.Content individual = generator.build(contract(), snapshot(),
                 ComplianceDocumentGenerator.TYPE_INDIVIDUAL_CONTRACT, "FULL", "山田太郎", null);
         assertThat(individual.titleKey()).isEqualTo("doc.title.INDIVIDUAL_CONTRACT");
-        assertThat(rows(individual, "doc.section.quasi"))
-                .extracting(row -> row.value())
-                .contains("PM経由で指示", "月次検収");
+        // 個別契約書に準委任・請負の項目（指揮命令経路・検収方法）は出さない（#1024）
+        assertThat(individual.sections().stream()
+                .flatMap(section -> section.rows().stream())
+                .map(row -> row.value()).toList())
+                .doesNotContain("PM経由で指示", "月次検収");
     }
 
     @Test
@@ -260,7 +272,7 @@ class ComplianceDocumentGeneratorTest {
         worker.setEmploymentTo(LocalDate.of(2027, 3, 31));
         worker.setIndefiniteWorkerFlag(0);
         worker.setAgeOver60Flag(1);
-        worker.setHealthInsuranceStatus("NOT_SUBMITTED");
+        worker.setHealthInsuranceStatus(InsuranceSubmissionStatus.NOT_SUBMITTED);
         worker.setHealthInsuranceMissingReason("加入手続中");
         worker.setHealthInsuranceExpectedDate(LocalDate.of(2026, 5, 1));
 
@@ -268,20 +280,21 @@ class ComplianceDocumentGeneratorTest {
                 ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE, "FULL", "山田太郎", worker);
         assertThat(rows(notice, "doc.section.worker"))
                 .extracting(row -> row.value())
-                .contains("山田太郎", "SES株式会社", "男性", "45歳以上", "有期",
-                        "2025-04-01 〜 2027-03-31", "○");
+                .contains("山田太郎", "男性", "45歳以上", "有期",
+                        "2025年4月1日（火） 〜 2027年3月31日（水）", "60歳以上");
         assertThat(rows(notice, "doc.section.insurance"))
                 .extracting(row -> row.value())
-                .contains("未提出", "加入手続中", "2026-05-01");
+                .anyMatch(value -> value != null && value.contains("未提出")
+                        && value.contains("加入手続中") && value.contains("2026年5月1日"));
 
         ComplianceDocumentGenerator.Content ledger = generator.build(contract(), snapshot(),
                 ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
         assertThat(rows(ledger, "doc.section.worker"))
                 .extracting(row -> row.value())
-                .contains("有期", "2025-04-01 〜 2027-03-31");
+                .contains("有期", "2025年4月1日（火） 〜 2027年3月31日（水）");
         assertThat(rows(ledger, "doc.section.insurance"))
                 .extracting(row -> row.value())
-                .contains("未提出", "加入手続中");
+                .contains("加入手続中");
     }
 
     @Test
@@ -330,7 +343,7 @@ class ComplianceDocumentGeneratorTest {
         assertThat(rows(ledger, "doc.section.limitation"))
                 .extracting(row -> row.value())
                 .contains("期間制限の対象外（無期雇用）", "無期雇用", "雇用条件の登録（無期）")
-                .doesNotContain("2029-01-01", "2027-01-01");
+                .doesNotContain("2029年1月1日（月）", "2027年1月1日（金）");
 
         // worker snapshot の無期・60歳以上は生成日の値なので、これだけでは対象外と印字しない
         com.ses.entity.ContractComplianceWorkerSnapshot worker =
@@ -342,7 +355,7 @@ class ComplianceDocumentGeneratorTest {
                 ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
         assertThat(rows(limited, "doc.section.limitation"))
                 .extracting(row -> String.valueOf(row.value()))
-                .contains("2029-01-01", "2027-01-01")
+                .contains("2029年1月1日（月）", "2027年1月1日（金）")
                 .noneMatch(value -> value.contains("対象外"));
 
         ContractComplianceSnapshot s = snapshot();
@@ -353,6 +366,6 @@ class ComplianceDocumentGeneratorTest {
         assertThat(rows(employment, "doc.section.limitation"))
                 .extracting(row -> row.value())
                 .contains("期間制限の対象外（60歳以上）", "60歳以上")
-                .doesNotContain("2029-01-01", "2027-01-01");
+                .doesNotContain("2029年1月1日（月）", "2027年1月1日（金）");
     }
 }

@@ -69,7 +69,9 @@ class ComplianceDocumentApiTest {
         org.mockito.Mockito.when(organizationScopeService.hasFullAccess()).thenReturn(true);
         systemConfigService.put("compliance.template.DISPATCH_LEDGER.version", "1", "test");
         // 雇用主の名称（派遣元）が空だと台帳・通知書の本番生成は止まる（#1021）。
-        systemConfigService.put("company.name", "帳票試験株式会社", "test");
+        systemConfigService.put("company.name", "SES株式会社", "test");
+        systemConfigService.put("company.address", "東京都千代田区1-1-1", "test");
+        systemConfigService.put("company.representative", "代表取締役 山田", "test");
         // engineer-schema-h2.sql はG2 gate表（m_compliance_mapping_version / t_compliance_responsible_assignment 等）を
         // DROPしないため、前テストのseed行がm_workplaceのIDリセットと衝突して残る（shared H2 DB）。各テストの先頭で
         // G2 gate seedを掃除して他テストの行を参照しないこと（AGENTS.md: 自分でinsertした行以外を読まない）。
@@ -262,7 +264,7 @@ class ComplianceDocumentApiTest {
         String fullDownloadText = extractPdfText(fullDownload);
 
         // 台帳に無期／有期と雇用契約期間が出て、未来・NULLの旧行の値は出ない。
-        assertThat(archiveText).contains("有期", "2025-04-01", "2027-03-31")
+        assertThat(archiveText).contains("有期", "2025年4月1日", "2027年3月31日")
                 .doesNotContain("AFTER_VERSION", "NULL_VERSION");
         assertThat(fullDownloadText).contains("有期")
                 .doesNotContain("AFTER_VERSION", "NULL_VERSION");
@@ -329,7 +331,7 @@ class ComplianceDocumentApiTest {
                 .andExpect(status().isBadRequest());
         mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/generate")
                         .with(csrf()).contentType("application/json")
-                        .content("{\"documentType\":\"DISPATCH_NOTICE\",\"deliveryMethod\":\"FAX\"}"))
+                        .content("{\"documentType\":\"DISPATCH_NOTICE\",\"deliveryMethod\":\"PIGEON\"}"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -457,6 +459,8 @@ class ComplianceDocumentApiTest {
         body.put("documentType", documentType);
         body.put("deliveryMethod", deliveryMethod);
         body.put("recipientContactId", null);
+        body.put("recipientWishConfirmed", true);
+        body.put("recipientWishConfirmedDate", java.time.LocalDate.now().toString());
         String json = objectMapper.writeValueAsString(body);
         org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder builder =
                 post("/api/contracts/" + contractId + "/compliance-documents/generate")
@@ -473,15 +477,54 @@ class ComplianceDocumentApiTest {
 
     private long insertContractWithProfile() {
         long contractId = insertContract();
-        jdbcTemplate.update("INSERT INTO m_workplace (customer_id, name, organization_unit) "
-                + "VALUES ((SELECT customer_id FROM t_contract WHERE id=?), 'doc workplace', '開発部')", contractId);
+        jdbcTemplate.update("INSERT INTO m_workplace (customer_id, name, address, phone, organization_unit) "
+                + "VALUES ((SELECT customer_id FROM t_contract WHERE id=?), 'doc workplace', "
+                + "'神奈川県横浜市2-2-2', '045-000-0000', '開発部')", contractId);
         Long workplaceId = jdbcTemplate.queryForObject(
                 "SELECT id FROM m_workplace WHERE name='doc workplace'", Long.class);
+        jdbcTemplate.update("INSERT INTO m_workplace_unit (workplace_id, name, head_title, phone) "
+                + "VALUES (?, '開発部第一課', '課長', '045-000-0009')", workplaceId);
+        Long workplaceUnitId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_workplace_unit WHERE workplace_id=?", Long.class, workplaceId);
+        jdbcTemplate.update("INSERT INTO m_dispatch_office "
+                + "(tenant_id, legal_entity_id, name, address, phone, license_number) "
+                + "VALUES ('default', 1, 'doc office', '東京都千代田区1-1-1', '03-0000-0000', '派13-000000')");
+        Long dispatchOfficeId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_dispatch_office WHERE name='doc office'", Long.class);
+        // #1024: 本番帳票は必須項目が空だと止まるため、法定項目をすべて入れたfixtureにする。
         jdbcTemplate.update("INSERT INTO t_contract_compliance_profile "
-                + "(tenant_id, contract_id, workplace_id, work_description, dispatch_period_start, dispatch_period_end, "
-                + "work_start_minute, work_end_minute, command_person_name, dispatch_fee_amount) "
-                + "VALUES ('default', ?, ?, 'システム開発', '2026-01-01', '2026-12-31', 540, 1080, '田中', 120000)",
-                contractId, workplaceId);
+                + "(tenant_id, contract_id, workplace_id, workplace_unit_id, dispatch_office_id, "
+                + "work_description, responsibility_level, responsibility_detail, statutory_job_flag, "
+                + "dispatch_period_start, dispatch_period_end, dispatch_headcount, "
+                + "work_start_minute, work_end_minute, work_span_next_day_flag, "
+                + "break_start_minute, break_end_minute, work_day_code, holiday_calendar_code, "
+                + "overtime_daily_limit, overtime_monthly_limit, overtime_yearly_limit, "
+                + "command_person_department, command_person_title, command_person_name, command_person_phone, "
+                + "client_responsible_department, client_responsible_title, client_responsible_name, "
+                + "client_responsible_phone, dispatch_responsible_department, dispatch_responsible_title, "
+                + "dispatch_responsible_name, dispatch_responsible_phone, "
+                + "safety_responsibility_detail, safety_rule_reference, "
+                + "source_complaint_contact_department, source_complaint_contact_title, "
+                + "source_complaint_contact_name, source_complaint_contact_phone, "
+                + "client_complaint_contact_department, client_complaint_contact_title, "
+                + "client_complaint_contact_name, client_complaint_contact_phone, "
+                + "complaint_handling_detail, contract_termination_stability_detail, dispute_prevention_detail, "
+                + "agreement_target_only_flag, indefinite_or_over_60_only_flag, "
+                + "dispatch_fee_amount, dispatch_fee_basis, dispatch_fee_currency, "
+                + "benefits_detail, benefits_provided_flag, agreement_target_flag, treatment_scheme, "
+                + "employment_stability_preference, workplace_limitation_date, organization_limitation_date, "
+                + "health_insurance_status, pension_insurance_status, employment_insurance_status) "
+                + "VALUES ('default', ?, ?, ?, ?, 'システム開発', '権限あり', '設計判断の責任を負う', 0, "
+                + "'2026-01-01', '2026-12-31', 1, 540, 1080, 0, 720, 780, '月〜金', '派遣先カレンダー', "
+                + "2, 30, 360, '開発部', '部長', '田中', '045-000-0001', "
+                + "'人事部', '課長', '鈴木', '045-000-0002', '営業部', '部長', '佐藤', '03-0000-0003', "
+                + "'安全衛生は派遣先の規程に従う', '安全衛生規程第1条', "
+                + "'営業部', '課長', '苦情窓口A', '03-0000-0004', '人事部', '課長', '苦情窓口B', '045-000-0005', "
+                + "'苦情は両責任者が連携して処理する', '解除時は新たな就業機会を確保する', "
+                + "'直接雇用の申出方法を明示する', 1, 0, 120000, '月額', 'JPY', "
+                + "'食堂利用可', 1, 1, 'LABOR_AGREEMENT', '継続就業支援を希望', '2029-01-01', '2029-01-01', "
+                + "'SUBMITTED', 'SUBMITTED', 'SUBMITTED')",
+                contractId, workplaceId, workplaceUnitId, dispatchOfficeId);
         // #1021: 派遣契約の本番帳票には雇用条件の登録が要る（有期・派遣期間に有効な行）。
         jdbcTemplate.update("INSERT INTO t_engineer_dispatch_employment "
                 + "(engineer_id, employment_term_type, employment_start_date, employment_end_date, "
@@ -558,9 +601,9 @@ class ComplianceDocumentApiTest {
                 "SELECT id FROM t_project WHERE project_name='doc project'", Long.class);
         jdbcTemplate.update("INSERT INTO t_contract "
                 + "(tenant_id, legal_entity_id, engineer_id, project_id, customer_id, contract_type, "
-                + "start_date, end_date, status, selling_price, cost_price, contract_no) "
+                + "start_date, end_date, status, selling_price, cost_price, contract_no, contract_date) "
                 + "VALUES ('default', 1, ?, ?, ?, '派遣', '2026-01-01', '2026-12-31', "
-                + "'稼動中', 100, 50, 'C-DOC-1')",
+                + "'稼動中', 100, 50, 'C-DOC-1', '2025-12-15')",
                 engineerId, projectId, customerId);
         return jdbcTemplate.queryForObject("SELECT id FROM t_contract WHERE engineer_id=?", Long.class, engineerId);
     }
@@ -754,13 +797,112 @@ class ComplianceDocumentApiTest {
         assertThat(secondId).isNotEqualTo(firstId);
         assertEquals(2, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
                 + contractId), "雇用期間変更でworker snapshotの版が1つ増える");
-        assertThat(archiveText(secondId)).contains("2028-03-31");
+        assertThat(archiveText(secondId)).contains("2028年3月31日");
 
         byte[] pdfAfter = mockMvc.perform(get("/api/contracts/" + contractId
                         + "/compliance-documents/" + firstId + "/download"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
         assertThat(pdfAfter).isEqualTo(pdfBefore);
-        assertThat(extractPdfText(pdfAfter)).contains("2027-03-31").doesNotContain("2028-03-31");
+        assertThat(extractPdfText(pdfAfter)).contains("2027年3月31日").doesNotContain("2028年3月31日");
+    }
+
+    // ===== #1024: 法定項目・必須空欄・交付後変更・本人希望確認 =====
+
+    @Test
+    void 明示書をメールやFAXで渡すとき本人希望確認が無ければ400() throws Exception {
+        long contractId = insertContractWithProfile();
+        for (String method : java.util.List.of("EMAIL", "FAX")) {
+            java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+            body.put("documentType", "EMPLOYMENT_CONDITIONS_STATEMENT");
+            body.put("deliveryMethod", method);
+            body.put("recipientContactId", null);
+            mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/generate")
+                            .with(csrf()).contentType("application/json")
+                            .content(objectMapper.writeValueAsString(body)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        }
+        // 確認の印と日付があれば生成でき、交付記録に残る
+        long deliveryId = generate(contractId, "EMPLOYMENT_CONDITIONS_STATEMENT", "FAX");
+        assertEquals(1, queryInt("SELECT recipient_wish_confirmed_flag FROM t_document_delivery WHERE id="
+                + deliveryId));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT recipient_wish_confirmed_date FROM t_document_delivery WHERE id=" + deliveryId,
+                java.sql.Date.class)).isNotNull();
+    }
+
+    @Test
+    void 必須項目が空なら本番生成が止まり項目名が出てプレビューは作れる() throws Exception {
+        long contractId = insertContractWithProfile();
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile "
+                + "SET complaint_handling_detail=NULL WHERE contract_id=" + contractId);
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("documentType", "EMPLOYMENT_CONDITIONS_STATEMENT");
+        body.put("deliveryMethod", "PAPER");
+        body.put("recipientContactId", null);
+        mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/generate")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("苦情の処理の方法と連携")));
+        // プレビューは作れる
+        body.put("deliveryMethod", "NONE");
+        mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/preview")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void 交付後に責任者が変わると一覧に知らせが出て作り直すと消え旧PDFは残る() throws Exception {
+        long contractId = insertContractWithProfile();
+        long firstId = generate(contractId, "DISPATCH_NOTICE", "PAPER");
+        byte[] pdfBefore = mockMvc.perform(get("/api/contracts/" + contractId
+                        + "/compliance-documents/" + firstId + "/download"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile "
+                + "SET client_responsible_name='変更後責任者' WHERE contract_id=" + contractId);
+        String listJson = mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-documents"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(objectMapper.readTree(listJson).path("data").get(0)
+                .path("contentChangedAfterDelivery").asBoolean()).isTrue();
+
+        long secondId = generate(contractId, "DISPATCH_NOTICE", "PAPER");
+        assertThat(secondId).isNotEqualTo(firstId);
+        String listAfter = mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-documents"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        boolean latestChanged = true;
+        for (com.fasterxml.jackson.databind.JsonNode node
+                : objectMapper.readTree(listAfter).path("data")) {
+            if (node.path("id").asLong() == secondId) {
+                latestChanged = node.path("contentChangedAfterDelivery").asBoolean();
+            }
+        }
+        assertThat(latestChanged).isFalse();
+        // 旧PDFはそのまま残る
+        byte[] pdfAfter = mockMvc.perform(get("/api/contracts/" + contractId
+                        + "/compliance-documents/" + firstId + "/download"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(pdfAfter).isEqualTo(pdfBefore);
+    }
+
+    @Test
+    void 作り直した3帳票の様式の版は2になる() throws Exception {
+        long contractId = insertContractWithProfile();
+        for (String type : java.util.List.of("EMPLOYMENT_CONDITIONS_STATEMENT",
+                "DISPATCH_NOTICE", "INDIVIDUAL_CONTRACT")) {
+            long deliveryId = generate(contractId, type, "PAPER");
+            Integer version = jdbcTemplate.queryForObject(
+                    "SELECT template_version FROM t_document_delivery WHERE id=" + deliveryId,
+                    Integer.class);
+            assertEquals(2, version, type);
+        }
     }
 }

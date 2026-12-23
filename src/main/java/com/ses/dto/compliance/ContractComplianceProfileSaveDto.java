@@ -88,6 +88,22 @@ public class ContractComplianceProfileSaveDto {
 
     private String employmentStabilityPreference;
 
+    private String complaintHandlingDetail;
+    private String contractTerminationStabilityDetail;
+    private String disputePreventionDetail;
+    private Integer agreementTargetOnlyFlag;
+    private Integer indefiniteOrOver60OnlyFlag;
+
+    /** 休憩（複数可、#1024）。時刻は分整数。空配列は休憩なしとして保存する。 */
+    private java.util.List<BreakDetailDto> breakDetails;
+
+    /** 休憩1件（開始・終了の分整数）。 */
+    @Data
+    public static class BreakDetailDto {
+        private Integer startMinute;
+        private Integer endMinute;
+    }
+
     private String limitationExemptionType;
     private String limitationExemptionDetail;
     private String limitationExemptionBasis;

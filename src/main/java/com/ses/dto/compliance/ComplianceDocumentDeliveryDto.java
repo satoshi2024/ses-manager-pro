@@ -22,4 +22,12 @@ public class ComplianceDocumentDeliveryDto {
     private LocalDateTime confirmedAt;
     private String confirmationNote;
     private String recipientNameSnapshot;
+    /** 本人希望の確認（就業条件明示書のFAX・メール交付、#1024）。 */
+    private Boolean recipientWishConfirmed;
+    private java.time.LocalDate recipientWishConfirmedDate;
+    /**
+     * 最後に交付した版の内容と今の内容が違うか（#1024）。
+     * 帳票種別ごとの最新交付行にだけ付け、作り直すと消える。
+     */
+    private boolean contentChangedAfterDelivery;
 }

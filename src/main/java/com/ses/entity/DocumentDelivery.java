@@ -29,6 +29,10 @@ public class DocumentDelivery extends BaseEntity {
     private String recipientNameSnapshot;
     private String recipientEmailSnapshot;
     private String deliveryMethod;
+    /** 就業条件明示書をFAX・メールで渡すときの本人希望の確認（#1024。1=確認済み）。 */
+    private Integer recipientWishConfirmedFlag;
+    /** 本人の希望を確認した日（#1024）。 */
+    private LocalDate recipientWishConfirmedDate;
     private String deliveryStatus;
     private LocalDateTime deliveredAt;
     private LocalDateTime confirmedAt;

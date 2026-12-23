@@ -65,6 +65,25 @@ public class ContractComplianceProfileDetailDto {
     private String maskLevel;
     private boolean canEdit;
 
+    /** 休憩（複数可、#1024）。t_compliance_break_detail の現在値。無ければ旧1件の値。 */
+    private List<ContractComplianceProfileSaveDto.BreakDetailDto> breakDetails;
+
+    /**
+     * 派遣元事業所ごとの既定文（#1024。事業所ID→既定文）。
+     * 長文項目は機微のため管理者・HRだけに返す。既定文は空のことがある。
+     */
+    private java.util.Map<Long, OfficeDefaultTextsDto> dispatchOfficeDefaultTexts;
+
+    /** 事業所の既定文3種。 */
+    @Data
+    @lombok.AllArgsConstructor
+    @lombok.NoArgsConstructor
+    public static class OfficeDefaultTextsDto {
+        private String complaintHandlingDetail;
+        private String contractTerminationStabilityDetail;
+        private String disputePreventionDetail;
+    }
+
     /**
      * 原価閲覧権限（contract.cost.view）の有無（#868）。BP注文書の発行・PDF取得は
      * サーバが403で拒否するため、画面はこのフラグで発行/PDFボタンの表示を決める

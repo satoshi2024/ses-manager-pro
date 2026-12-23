@@ -61,7 +61,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ComplianceDocumentServiceImpl implements ComplianceDocumentService {
 
-    private static final Set<String> DELIVERY_METHODS = Set.of("EMAIL", "PORTAL", "PAPER", "OTHER");
+    private static final Set<String> DELIVERY_METHODS = Set.of("EMAIL", "FAX", "PORTAL", "PAPER", "OTHER");
 
     private final ContractService contractService;
     private final ContractComplianceProfileMapper profileMapper;
@@ -120,10 +120,97 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     public List<ComplianceDocumentDeliveryDto> list(Long contractId) {
         Contract contract = requireVisibleContract(contractId);
         requireAnyContractRole();
-        return deliveryMapper.selectList(new LambdaQueryWrapper<DocumentDelivery>()
+        List<DocumentDelivery> deliveries = deliveryMapper.selectList(
+                new LambdaQueryWrapper<DocumentDelivery>()
                         .eq(DocumentDelivery::getContractId, contractId)
-                        .orderByDesc(DocumentDelivery::getId))
-                .stream().map(this::toDto).toList();
+                        .orderByDesc(DocumentDelivery::getId));
+        // 交付後に内容が変わっていたら、帳票種別ごとの最新交付行にだけ知らせる（#1024）。
+        // 作り直すと最新行が今の内容になり知らせは消え、前のPDFは残る。
+        java.util.Set<Long> latestIds = new java.util.HashSet<>();
+        java.util.Set<String> seenTypes = new java.util.HashSet<>();
+        for (DocumentDelivery delivery : deliveries) {
+            if (seenTypes.add(delivery.getDocumentType())) {
+                latestIds.add(delivery.getId());
+            }
+        }
+        ContractComplianceProfile profile = profileMapper.selectOne(
+                new LambdaQueryWrapper<ContractComplianceProfile>()
+                        .eq(ContractComplianceProfile::getContractId, contractId));
+        ContractComplianceSnapshot candidate = profile == null ? null
+                : snapshotWriter.candidateSnapshot(contract, profile);
+        String currentWorkerHash = currentWorkerHash(contract, profile, candidate);
+        return deliveries.stream().map(delivery -> {
+            ComplianceDocumentDeliveryDto dto = toDto(delivery);
+            if (latestIds.contains(delivery.getId()) && candidate != null
+                    && !ComplianceDocumentGenerator.isTreatmentStatement(delivery.getDocumentType())) {
+                dto.setContentChangedAfterDelivery(
+                        contentChangedAfterDelivery(delivery, candidate, currentWorkerHash));
+            }
+            return dto;
+        }).toList();
+    }
+
+    /** 今の雇用条件の worker snapshot hash（未登録なら null）。 */
+    private String currentWorkerHash(Contract contract, ContractComplianceProfile profile,
+                                     ContractComplianceSnapshot candidate) {
+        if (profile == null || candidate == null
+                || !com.ses.service.compliance.ComplianceWorkerSnapshotWriter.isDispatch(contract)) {
+            return null;
+        }
+        var assessment = workerSnapshotWriter.assess(contract, profile, candidate.getPartyName(), LocalDate.now());
+        return assessment.complete()
+                ? com.ses.service.compliance.WorkerSnapshotAssembler.contentHash(assessment.candidate())
+                : null;
+    }
+
+    /**
+     * 最後に交付した版と今の内容が違うか。snapshotの印字値を項目ごとに比べ、
+     * 差異（契約と違う就業条件）は通知書のときだけ比べる
+     * （個別契約書自身の交付で差異の比較相手が変わっても知らせを出さない）。
+     */
+    private boolean contentChangedAfterDelivery(DocumentDelivery delivery,
+                                                ContractComplianceSnapshot candidate,
+                                                String currentWorkerHash) {
+        if (!java.util.Objects.equals(delivery.getWorkerSnapshotHash(), currentWorkerHash)
+                && (delivery.getWorkerSnapshotHash() != null || currentWorkerHash != null)
+                && (ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(delivery.getDocumentType())
+                || ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER.equals(delivery.getDocumentType())
+                || ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS.equals(delivery.getDocumentType()))) {
+            return true;
+        }
+        ContractComplianceSnapshot delivered = delivery.getProfileSnapshotId() == null ? null
+                : snapshotMapper.selectById(delivery.getProfileSnapshotId());
+        if (delivered == null) {
+            return false;
+        }
+        boolean notice = ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(delivery.getDocumentType());
+        for (java.lang.reflect.Field field : ContractComplianceSnapshot.class.getDeclaredFields()) {
+            String name = field.getName();
+            if (java.util.Set.of("id", "tenantId", "contractId", "snapshotVersion", "snapshotHash",
+                    "operationId", "snapshotAt", "version", "createdAt", "updatedAt", "deletedFlag")
+                    .contains(name)) {
+                continue;
+            }
+            if ("notificationDifferenceDetail".equals(name) && !notice) {
+                continue;
+            }
+            field.setAccessible(true);
+            try {
+                Object before = field.get(delivered);
+                Object after = field.get(candidate);
+                if (before instanceof java.math.BigDecimal beforeDecimal
+                        && after instanceof java.math.BigDecimal afterDecimal) {
+                    if (beforeDecimal.compareTo(afterDecimal) != 0) {
+                        return true;
+                    }
+                } else if (!java.util.Objects.equals(before, after)) {
+                    return true;
+                }
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException("snapshot項目を読めません: " + name, e);
+            }
+        }
+        return false;
     }
 
     @Override
@@ -137,6 +224,17 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         }
         if (request.getDeliveryMethod() == null || !DELIVERY_METHODS.contains(request.getDeliveryMethod())) {
             throw BusinessException.of(400, "contract.compliance.invalidDeliveryMethod");
+        }
+        // 就業条件明示書をFAX・メールで渡せるのは本人が希望したときだけ（#1024）。
+        // 希望の確認の印と確認日が無ければ400にする。
+        if (ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS.equals(request.getDocumentType())
+                && ("EMAIL".equals(request.getDeliveryMethod())
+                || "FAX".equals(request.getDeliveryMethod()))) {
+            if (!Boolean.TRUE.equals(request.getRecipientWishConfirmed())
+                    || request.getRecipientWishConfirmedDate() == null
+                    || request.getRecipientWishConfirmedDate().isAfter(LocalDate.now())) {
+                throw BusinessException.of(400, "contract.compliance.recipientWishRequired");
+            }
         }
         // 明示書の生成は管理者・HRだけ（#1026。マネージャー・営業は不可）。
         if (ComplianceDocumentGenerator.isTreatmentStatement(request.getDocumentType())) {
@@ -287,6 +385,14 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             }
         }
 
+        // 必須項目が空なら本番用を作らず、不足した項目名を出す（#1024。プレビューは作れる）。
+        List<String> missingItems = com.ses.service.compliance.ComplianceDocumentRequiredItems.missing(
+                request.getDocumentType(), snapshot, workerSnapshot, engineerName);
+        if (!missingItems.isEmpty()) {
+            throw BusinessException.of(400, "contract.compliance.missingDocumentItems",
+                    String.join(",", missingItems));
+        }
+
         Long mappingVersionId = activeMapping.getId();
         String mappingVersionStr = activeMapping.getMappingVersion();
         String mappingHashStr = activeMapping.getMappingHash();
@@ -372,6 +478,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         delivery.setSnapshotHash(snapshot.getSnapshotHash());
         fillRecipient(delivery, request.getRecipientContactId(), contract);
         delivery.setDeliveryMethod(request.getDeliveryMethod());
+        if (Boolean.TRUE.equals(request.getRecipientWishConfirmed())) {
+            delivery.setRecipientWishConfirmedFlag(1);
+            delivery.setRecipientWishConfirmedDate(request.getRecipientWishConfirmedDate());
+        }
         delivery.setDeliveryStatus("DELIVERED");
         delivery.setDeliveredAt(deliveredAt);
         // 新規deliveryはbusinessKeyをidempotency_keyとして使用（P2-N-3: legacyKeyはdelivery_business_key IS NULLの旧行の
@@ -667,7 +777,13 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     }
 
     private int templateVersion(String documentType) {
-        return systemConfigService.getInt("compliance.template." + documentType + ".version", 1);
+        // 派遣先通知書・就業条件明示書・個別契約書は様式を作り直したため既定は2（#1024）。
+        int defaultVersion = java.util.Set.of(
+                ComplianceDocumentGenerator.TYPE_EMPLOYMENT_CONDITIONS,
+                ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE,
+                ComplianceDocumentGenerator.TYPE_INDIVIDUAL_CONTRACT).contains(documentType) ? 2 : 1;
+        return systemConfigService.getInt(
+                "compliance.template." + documentType + ".version", defaultVersion);
     }
 
     private String idempotencyKey(Long contractId, String documentType, int templateVersion, String snapshotHash) {
@@ -731,8 +847,7 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                         .documentType(documentType)
                         .direction("DISPATCH_LEDGER".equals(documentType) ? "INTERNAL" : "OUTGOING")
                         .title(messageSource.getMessage("doc.title." + documentType,
-                                null, documentType, statement ? java.util.Locale.JAPANESE
-                                        : org.springframework.context.i18n.LocaleContextHolder.getLocale()))
+                                null, documentType, java.util.Locale.JAPANESE))
                         .counterpartyType(statement ? "INTERNAL" : "CUSTOMER")
                         .counterpartyId(statement ? null : contract.getCustomerId())
                         .counterpartyNameSnapshot(statement ? null : customerName(contract))
@@ -1342,6 +1457,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         dto.setConfirmedAt(delivery.getConfirmedAt());
         dto.setConfirmationNote(delivery.getConfirmationNote());
         dto.setRecipientNameSnapshot(delivery.getRecipientNameSnapshot());
+        dto.setRecipientWishConfirmed(
+                Integer.valueOf(1).equals(delivery.getRecipientWishConfirmedFlag()));
+        dto.setRecipientWishConfirmedDate(delivery.getRecipientWishConfirmedDate());
         return dto;
     }
 }

@@ -172,6 +172,27 @@ public class ContractComplianceProfile extends BaseEntity {
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String employmentStabilityPreference;
 
+    /**
+     * 法定帳票の長文項目（#1024）。派遣元事業所の既定文から入れて契約ごとに直せる。
+     * 既定文は空で出し、法的な文案をシステムが勝手に決めない。
+     */
+    /** 苦情の処理の方法と派遣元・派遣先の連携（個別契約書・就業条件明示書）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String complaintHandlingDetail;
+    /** 派遣契約を途中で解除するときの雇用の安定の措置。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String contractTerminationStabilityDetail;
+    /** 派遣が終わった後に派遣先が雇うときの紛争を防ぐ措置。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String disputePreventionDetail;
+    /** 協定対象派遣労働者に限るか（1=限る、0=限らない、NULL=未入力）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private Integer agreementTargetOnlyFlag;
+    /** 無期雇用・60歳以上の者に限るか（1=限る、0=限らない、NULL=未入力）。 */
+    @TableField(value = "indefinite_or_over_60_only_flag",
+            updateStrategy = FieldStrategy.ALWAYS)
+    private Integer indefiniteOrOver60OnlyFlag;
+
     /** LIMITATION_EXEMPTION_TYPED */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String limitationExemptionType;

@@ -32,6 +32,9 @@ public final class ComplianceFieldMask {
             "clientComplaintContactDepartment", "clientComplaintContactTitle",
             "clientComplaintContactName", "clientComplaintContactPhone",
             "employmentStabilityPreference",
+            // 法定帳票の長文項目（苦情処理・解除時措置・紛争防止）はマネージャーに隠す（#1024）。
+            "complaintHandlingDetail", "contractTerminationStabilityDetail",
+            "disputePreventionDetail",
             "limitationExemptionType", "limitationExemptionDetail", "limitationExemptionBasis",
             "limitationExemptionFrom", "limitationExemptionTo");
 
@@ -55,6 +58,7 @@ public final class ComplianceFieldMask {
             "workplaceLimitationDate", "organizationLimitationDate",
             "safetyResponsibilityDetail", "safetyRuleReference",
             "dispatchHeadcount", "agreementTargetFlag",
+            "agreementTargetOnlyFlag", "indefiniteOrOver60OnlyFlag",
             "instructionRoute", "subcontractAllowed", "acceptanceMethod",
             "dispatchPeriodStart", "dispatchPeriodEnd");
 

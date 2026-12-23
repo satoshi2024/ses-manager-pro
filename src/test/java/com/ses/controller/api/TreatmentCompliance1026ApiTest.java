@@ -73,6 +73,8 @@ class TreatmentCompliance1026ApiTest {
             "clientComplaintContactDepartment", "clientComplaintContactTitle",
             "clientComplaintContactName", "clientComplaintContactPhone",
             "employmentStabilityPreference",
+            "complaintHandlingDetail", "contractTerminationStabilityDetail",
+            "disputePreventionDetail", "agreementTargetOnlyFlag", "indefiniteOrOver60OnlyFlag",
             "limitationExemptionType", "limitationExemptionDetail", "limitationExemptionBasis",
             "limitationExemptionFrom", "limitationExemptionTo",
             "dispatchFeeAmount", "dispatchFeeBasis", "dispatchFeeCurrency",
@@ -81,7 +83,7 @@ class TreatmentCompliance1026ApiTest {
             "pensionInsuranceStatus", "pensionInsuranceMissingReason", "pensionInsuranceExpectedDate",
             "employmentInsuranceStatus", "employmentInsuranceMissingReason", "employmentInsuranceExpectedDate",
             "instructionRoute", "subcontractAllowed", "acceptanceMethod",
-            "dispatchPeriodStart", "dispatchPeriodEnd");
+            "dispatchPeriodStart", "dispatchPeriodEnd", "breakDetails");
 
     @Autowired
     private MockMvc mockMvc;
@@ -216,6 +218,7 @@ class TreatmentCompliance1026ApiTest {
     private Map<String, Object> fullPayload() {
         Map<String, Object> payload = new LinkedHashMap<>();
         EDITABLE_KEYS.forEach(key -> payload.put(key, null));
+        payload.put("breakDetails", List.of());
         payload.put("version", null);
         return payload;
     }
