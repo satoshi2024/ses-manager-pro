@@ -89,8 +89,6 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     private final SystemConfigService systemConfigService;
     private final DataScopeService dataScopeService;
     private final com.ses.service.compliance.ComplianceGateEvaluationService gateEvaluationService;
-    private final com.ses.mapper.ComplianceExternalReviewAdoptionEventMapper adoptionEventMapper;
-    private final com.ses.mapper.ComplianceExternalReviewerVerificationEventMapper verificationEventMapper;
     private final com.ses.service.compliance.ComplianceWorkerSnapshotWriter workerSnapshotWriter;
     private final ObjectProvider<MenuCacheService> menuCacheServiceProvider;
     private final MessageSource messageSource;
@@ -1130,6 +1128,16 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         return value == null ? "" : value;
     }
 
+    /** 審査ポリシーを満たす外部確認の採用が無い時は、本番用の帳票を作らせない。 */
+    private List<com.ses.entity.ComplianceExternalReviewAdoptionEvent> requireExternalReviewAdopted(
+            com.ses.entity.ComplianceMappingVersion activeMapping, LocalDate asOf) {
+        try {
+            return gateEvaluationService.evaluatePolicy(tenantId(), activeMapping, asOf);
+        } catch (BusinessException e) {
+            throw BusinessException.of(409, e.getMessageKey(), e.getArgs());
+        }
+    }
+
     private String computeGateSnapshotHash(com.ses.entity.ComplianceMappingVersion activeMapping, LocalDate asOf,
                                            Long workplaceId, com.ses.entity.ComplianceResponsibleAssignment assignment,
                                            com.ses.entity.ComplianceMappingApprovalEvent approvalEvent, LocalDateTime gateEvaluatedAt) {
@@ -1161,38 +1169,17 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         // §4-8/10/11: gateはComplianceGateEvaluationService（APPROVED adoption event・adopted_at, id reducer）のみ採用。
         // 旧ComplianceExternalReviewEvaluator（self-declared hash・latest evidence・旧APPROVED直接採用）はgate正本から除外。
         // gate snapshotへadopted external review IDs・verification event IDs・全evidence version ID/hashを含める（§4-11）。
-        com.ses.entity.ComplianceExternalReviewAdoptionEvent latestAdoption =
-                adoptionEventMapper.selectLatestAdoptionByMapping(tenantId(), activeMapping.getId());
-        if (latestAdoption != null) {
-            boolean qualificationRequired = false;
-            boolean activeStatusRequired = false;
-            com.ses.entity.ComplianceExternalReviewerVerificationEvent authorshipVerification =
-                    verificationEventMapper.selectByTenantAndId(tenantId(), latestAdoption.getAuthorshipVerificationEventId());
-            if (authorshipVerification != null) {
-                List<com.ses.entity.ComplianceMappingReviewRequirementType> frozenTypes = requirementTypeMapper.selectList(
-                        new LambdaQueryWrapper<com.ses.entity.ComplianceMappingReviewRequirementType>()
-                                .eq(com.ses.entity.ComplianceMappingReviewRequirementType::getTenantId, tenantId())
-                                .eq(com.ses.entity.ComplianceMappingReviewRequirementType::getReviewerTypeId,
-                                        authorshipVerification.getReviewerTypeId()));
-                for (com.ses.entity.ComplianceMappingReviewRequirementType frozen : frozenTypes) {
-                    if (Integer.valueOf(1).equals(frozen.getCredentialRequiredSnapshot())) {
-                        qualificationRequired = true;
-                        activeStatusRequired = true;
-                    }
-                }
-            }
-            gateEvaluationService.adopt(tenantId(), latestAdoption.getReviewChainId(), activeMapping, asOf,
-                    qualificationRequired, activeStatusRequired);
-
-            payload.append("adoption_event_id=").append(latestAdoption.getId()).append('\n');
-            payload.append("adoption_action=").append(latestAdoption.getAction()).append('\n');
-            payload.append("adoption_review_chain_id=").append(latestAdoption.getReviewChainId()).append('\n');
-            payload.append("adoption_identity_verification_id=").append(latestAdoption.getIdentityVerificationEventId()).append('\n');
-            payload.append("adoption_qualification_verification_id=").append(latestAdoption.getQualificationVerificationEventId()).append('\n');
-            payload.append("adoption_active_status_verification_id=").append(latestAdoption.getActiveStatusVerificationEventId()).append('\n');
-            payload.append("adoption_authorship_verification_id=").append(latestAdoption.getAuthorshipVerificationEventId()).append('\n');
-            payload.append("adoption_evidence_version_id=").append(latestAdoption.getEvidenceDocumentVersionId()).append('\n');
-            payload.append("adoption_evidence_hash=").append(latestAdoption.getEvidenceDocumentHash()).append('\n');
+        for (com.ses.entity.ComplianceExternalReviewAdoptionEvent adoption
+                : requireExternalReviewAdopted(activeMapping, asOf)) {
+            payload.append("adoption_event_id=").append(adoption.getId()).append('\n');
+            payload.append("adoption_action=").append(adoption.getAction()).append('\n');
+            payload.append("adoption_review_chain_id=").append(adoption.getReviewChainId()).append('\n');
+            payload.append("adoption_identity_verification_id=").append(adoption.getIdentityVerificationEventId()).append('\n');
+            payload.append("adoption_qualification_verification_id=").append(adoption.getQualificationVerificationEventId()).append('\n');
+            payload.append("adoption_active_status_verification_id=").append(adoption.getActiveStatusVerificationEventId()).append('\n');
+            payload.append("adoption_authorship_verification_id=").append(adoption.getAuthorshipVerificationEventId()).append('\n');
+            payload.append("adoption_evidence_version_id=").append(adoption.getEvidenceDocumentVersionId()).append('\n');
+            payload.append("adoption_evidence_hash=").append(adoption.getEvidenceDocumentHash()).append('\n');
         }
 
         payload.append("gate_evaluated_at=").append(gateEvaluatedAt).append('\n');
@@ -1496,6 +1483,7 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         if (!approved) {
             throw BusinessException.of(409, "compliance.gate.approvalRevoked");
         }
+        requireExternalReviewAdopted(activeMapping, asOf);
         if (canonicalizer != null) {
             List<com.ses.entity.ComplianceMappingSource> sources = mappingSourceMapper == null
                     ? List.of() : mappingSourceMapper.selectList(

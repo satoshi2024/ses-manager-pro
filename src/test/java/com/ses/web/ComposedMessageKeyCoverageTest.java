@@ -268,6 +268,8 @@ class ComposedMessageKeyCoverageTest {
         registry.put("privacy-policies.js|privacyPolicy.status.", Entry.domain(
                 Set.of("CANDIDATE", "CURRENT", "SUPERSEDED", "REVOKED"),
                 "PrivacyPolicyRegistrationService の STATUS_*（m_retention_policy.status。#987）"));
+        registry.put("compliance-gate.js|compliance.gate.adoption.state.", Entry.domain(
+                Set.of("none", "approved", "rejected", "revoked"), "compliance-gate.js の renderAdoptionDetail"));
         // #1022: 派遣の記録。値域は DispatchRecordServiceImpl の検証とV244のCHECK。旧行の自由な値は値そのものを出す
         registry.put("dispatch-records.js|dispatchRecord.kind.", Entry.domain(
                 Set.of("complaints", "trainings", "consultings", "stability"), "DispatchRecordServiceImpl.KINDS"));

@@ -298,11 +298,28 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
     }
 
     @Override
-    public List<com.ses.entity.ComplianceMappingReviewRequirementGroup> listRequirementGroups(Long mappingId) {
-        return requirementGroupMapper.selectList(new LambdaQueryWrapper<com.ses.entity.ComplianceMappingReviewRequirementGroup>()
+    public List<com.ses.dto.compliance.ComplianceRequirementGroupDto> listRequirementGroups(Long mappingId) {
+        List<com.ses.entity.ComplianceMappingReviewRequirementGroup> groups = requirementGroupMapper.selectList(new LambdaQueryWrapper<com.ses.entity.ComplianceMappingReviewRequirementGroup>()
                 .eq(com.ses.entity.ComplianceMappingReviewRequirementGroup::getTenantId, tenantId())
                 .eq(com.ses.entity.ComplianceMappingReviewRequirementGroup::getMappingId, mappingId)
                 .orderByAsc(com.ses.entity.ComplianceMappingReviewRequirementGroup::getRequirementGroupCode));
+        if (groups.isEmpty()) {
+            return List.of();
+        }
+        // 種別は一括で引く（N+1回避）
+        java.util.Map<Long, List<com.ses.entity.ComplianceMappingReviewRequirementType>> typesByGroup =
+                requirementTypeMapper.selectList(new LambdaQueryWrapper<com.ses.entity.ComplianceMappingReviewRequirementType>()
+                                .eq(com.ses.entity.ComplianceMappingReviewRequirementType::getTenantId, tenantId())
+                                .in(com.ses.entity.ComplianceMappingReviewRequirementType::getRequirementGroupId,
+                                        groups.stream().map(com.ses.entity.ComplianceMappingReviewRequirementGroup::getId).toList())
+                                .orderByAsc(com.ses.entity.ComplianceMappingReviewRequirementType::getId))
+                        .stream()
+                        .collect(java.util.stream.Collectors.groupingBy(
+                                com.ses.entity.ComplianceMappingReviewRequirementType::getRequirementGroupId));
+        return groups.stream()
+                .map(g -> com.ses.dto.compliance.ComplianceRequirementGroupDto.fromEntity(
+                        g, typesByGroup.getOrDefault(g.getId(), List.of())))
+                .toList();
     }
 
     @Override

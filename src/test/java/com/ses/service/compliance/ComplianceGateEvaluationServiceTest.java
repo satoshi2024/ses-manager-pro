@@ -122,10 +122,10 @@ class ComplianceGateEvaluationServiceTest {
     }
 
     private ComplianceExternalReviewEvent submit(ComplianceMappingVersion v, String credential) {
-        com.ses.entity.ComplianceMappingReviewRequirementGroup group =
+        com.ses.dto.compliance.ComplianceRequirementGroupDto group =
                 complianceGateAdminService.listRequirementGroups(v.getId()).get(0);
         return complianceGateAdminService.recordExternalReview(
-                v.getId(), group.getId(), reviewerTypeId(),
+                v.getId(), group.id(), reviewerTypeId(),
                 "gate 山田", "gate 組織", credential,
                 "SUBMITTED", LocalDateTime.now(), null, null, null, null);
     }
@@ -252,10 +252,10 @@ class ComplianceGateEvaluationServiceTest {
     }
 
     private ComplianceExternalReviewEvent submitOptional(ComplianceMappingVersion v, Long typeId) {
-        com.ses.entity.ComplianceMappingReviewRequirementGroup group =
+        com.ses.dto.compliance.ComplianceRequirementGroupDto group =
                 complianceGateAdminService.listRequirementGroups(v.getId()).get(0);
         return complianceGateAdminService.recordExternalReview(
-                v.getId(), group.getId(), typeId,
+                v.getId(), group.id(), typeId,
                 "gate 山田", "gate 組織", "OPT-1",
                 "SUBMITTED", LocalDateTime.now(), null, null, null, null);
     }

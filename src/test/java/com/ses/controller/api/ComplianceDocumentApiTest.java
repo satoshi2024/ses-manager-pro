@@ -94,6 +94,7 @@ class ComplianceDocumentApiTest {
     }
 
     private void clearGateSeed() {
+        com.ses.test.ComplianceAdoptionFixture.clear(jdbcTemplate);
         jdbcTemplate.update("DELETE FROM t_compliance_external_review_event");
         jdbcTemplate.update("DELETE FROM t_compliance_mapping_status_event");
         jdbcTemplate.update("DELETE FROM t_compliance_mapping_approval_event");
@@ -446,6 +447,18 @@ class ComplianceDocumentApiTest {
         assertThat(secondDeliveryId).isNotEqualTo(firstDeliveryId);
     }
 
+    @Test
+    void 外部確認の採用が無い時は本番用を作らず409で理由を返す() throws Exception {
+        long contractId = insertContractWithProfile();
+        jdbcTemplate.update("DELETE FROM t_compliance_external_review_adoption_event");
+        mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/generate")
+                        .with(csrf()).contentType("application/json")
+                        .content("{\"documentType\":\"DISPATCH_NOTICE\",\"deliveryMethod\":\"EMAIL\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("外部確認の採用")));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM t_document_delivery WHERE contract_id=" + contractId));
+    }
+
     // ===== データ準備 =====
 
     private long generate(long contractId, String documentType, String deliveryMethod) throws Exception {
@@ -546,7 +559,7 @@ class ComplianceDocumentApiTest {
         v.setEffectiveFrom(java.time.LocalDate.of(2026, 1, 1));
         v.setEffectiveTo(java.time.LocalDate.of(2026, 12, 31));
         String mappingHash = canonicalizer.computeMappingHash(v, java.util.List.of());
-        String policyHash = canonicalizer.computeReviewPolicyHash(java.util.List.of(), java.util.List.of());
+        String policyHash = com.ses.test.ComplianceAdoptionFixture.policyHash(canonicalizer);
 
         Integer mappingCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM m_compliance_mapping_version WHERE tenant_id='default' AND mapping_code='G2-MAPPING' AND status='ACTIVE' AND active_slot=1", Integer.class);
@@ -557,6 +570,7 @@ class ComplianceDocumentApiTest {
                     + "VALUES ('default', 'G2-MAPPING', 'MAPPING-2026-07', ?, ?, '2026-01-01', '2026-12-31', 'ACTIVE', 1, 1, 1)",
                     mappingHash, policyHash);
             mappingId = jdbcTemplate.queryForObject("SELECT id FROM m_compliance_mapping_version WHERE mapping_code='G2-MAPPING' AND active_slot=1", Long.class);
+            com.ses.test.ComplianceAdoptionFixture.adopt(jdbcTemplate, mappingId);
         } else {
             mappingId = jdbcTemplate.queryForObject("SELECT id FROM m_compliance_mapping_version WHERE mapping_code='G2-MAPPING' AND active_slot=1", Long.class);
         }

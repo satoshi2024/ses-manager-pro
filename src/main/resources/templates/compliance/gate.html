@@ -47,6 +47,10 @@
                     th:text="#{compliance.gate.tab.verification}">本人・資格・作成者確認</button>
         </li>
         <li class="nav-item" role="presentation">
+            <button class="nav-link" id="tab-adoption" data-bs-toggle="tab" data-bs-target="#pane-adoption" type="button" role="tab"
+                    th:text="#{compliance.gate.tab.adoption}">外部確認の採用</button>
+        </li>
+        <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-active" data-bs-toggle="tab" data-bs-target="#pane-active" type="button" role="tab"
                     th:text="#{compliance.gate.tab.active}">有効化</button>
         </li>
@@ -183,6 +187,20 @@
             </div>
         </div>
 
+        <!-- 外部確認の採用 -->
+        <div class="tab-pane fade" id="pane-adoption" role="tabpanel">
+            <div class="card bg-secondary border-dark shadow-sm">
+                <div class="card-header">
+                    <span class="text-light"><i class="bi bi-clipboard-check me-1"></i><th:block th:text="#{compliance.gate.tab.adoption}">外部確認の採用</th:block></span>
+                </div>
+                <div class="card-body">
+                    <div id="adoptionContent">
+                        <p class="text-muted small" th:text="#{js.common.loading}">読み込み中...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- ACTIVE -->
         <div class="tab-pane fade" id="pane-active" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
@@ -214,7 +232,7 @@
 
     <!-- Mapping作成modal -->
 <div class="modal fade" id="mappingModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content bg-secondary text-light">
             <div class="modal-header">
                 <h5 class="modal-title" th:text="#{compliance.gate.newMapping}">新規マッピング</h5>
@@ -223,7 +241,7 @@
             <div class="modal-body">
                 <div class="mb-2">
                     <label class="form-label small" th:text="#{compliance.gate.mapping.code}">マッピングコード</label>
-                    <input id="mappingCodeInput" class="form-control bg-dark text-light" type="text">
+                    <input id="mappingCodeInput" class="form-control bg-dark text-light" type="text" value="G2-MAPPING" readonly>
                 </div>
                 <div class="mb-2">
                     <label class="form-label small" th:text="#{compliance.gate.mapping.version}">バージョン</label>
@@ -237,11 +255,162 @@
                     <label class="form-label small" th:text="#{compliance.gate.mapping.effectiveTo}">終了日</label>
                     <input id="mappingEffectiveToInput" class="form-control bg-dark text-light" type="date">
                 </div>
+                <div id="mappingSources">
+                    <h6 class="mt-3 mb-1" th:text="#{compliance.gate.mapping.sources}">出典</h6>
+                    <p class="small text-muted" th:text="#{compliance.gate.mapping.sourcesHint}">公式資料5件のURL・版・確認日を登録します。</p>
+                    <div class="border rounded p-2 mb-2" data-source-code="SRC-INDEX">
+                        <div class="fw-bold small mb-1 source-name" th:text="#{compliance.gate.source.index}">掲載ページ</div>
+                        <label class="form-label small mb-0" for="source-index-url" th:text="#{compliance.gate.source.url}">URL</label>
+                        <input id="source-index-url" class="form-control form-control-sm bg-dark text-light source-url" type="url" maxlength="1000" value="https://jsite.mhlw.go.jp/hokkaido-roudoukyoku/hourei_seido_tetsuzuki/roudousha_haken/newpage_00448.html">
+                        <div class="row g-2 mt-0">
+                            <div class="col-sm-7">
+                                <label class="form-label small mb-0" for="source-index-version" th:text="#{compliance.gate.source.version}">版</label>
+                                <input id="source-index-version" class="form-control form-control-sm bg-dark text-light source-version" type="text" maxlength="100" value="令和8年7月版、令和8年10月改正対応">
+                            </div>
+                            <div class="col-sm-5">
+                                <label class="form-label small mb-0" for="source-index-confirmed" th:text="#{compliance.gate.source.confirmedOn}">確認日</label>
+                                <input id="source-index-confirmed" class="form-control form-control-sm bg-dark text-light source-confirmed-on" type="date" required>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="border rounded p-2 mb-2" data-source-code="SRC-C">
+                        <div class="fw-bold small mb-1 source-name" th:text="#{compliance.gate.source.contract}">個別契約書</div>
+                        <label class="form-label small mb-0" for="source-contract-url" th:text="#{compliance.gate.source.url}">URL</label>
+                        <input id="source-contract-url" class="form-control form-control-sm bg-dark text-light source-url" type="url" maxlength="1000" value="https://jsite.mhlw.go.jp/hokkaido-roudoukyoku/content/contents/002722622.pdf">
+                        <div class="row g-2 mt-0">
+                            <div class="col-sm-7">
+                                <label class="form-label small mb-0" for="source-contract-version" th:text="#{compliance.gate.source.version}">版</label>
+                                <input id="source-contract-version" class="form-control form-control-sm bg-dark text-light source-version" type="text" maxlength="100" value="令和8年7月版（令和8年10月改正対応）">
+                            </div>
+                            <div class="col-sm-5">
+                                <label class="form-label small mb-0" for="source-contract-confirmed" th:text="#{compliance.gate.source.confirmedOn}">確認日</label>
+                                <input id="source-contract-confirmed" class="form-control form-control-sm bg-dark text-light source-confirmed-on" type="date" required>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="border rounded p-2 mb-2" data-source-code="SRC-E">
+                        <div class="fw-bold small mb-1 source-name" th:text="#{compliance.gate.source.employment}">就業条件明示書</div>
+                        <label class="form-label small mb-0" for="source-employment-url" th:text="#{compliance.gate.source.url}">URL</label>
+                        <input id="source-employment-url" class="form-control form-control-sm bg-dark text-light source-url" type="url" maxlength="1000" value="https://jsite.mhlw.go.jp/hokkaido-roudoukyoku/content/contents/002722631.pdf">
+                        <div class="row g-2 mt-0">
+                            <div class="col-sm-7">
+                                <label class="form-label small mb-0" for="source-employment-version" th:text="#{compliance.gate.source.version}">版</label>
+                                <input id="source-employment-version" class="form-control form-control-sm bg-dark text-light source-version" type="text" maxlength="100" value="令和8年7月版（令和8年10月改正対応）">
+                            </div>
+                            <div class="col-sm-5">
+                                <label class="form-label small mb-0" for="source-employment-confirmed" th:text="#{compliance.gate.source.confirmedOn}">確認日</label>
+                                <input id="source-employment-confirmed" class="form-control form-control-sm bg-dark text-light source-confirmed-on" type="date" required>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="border rounded p-2 mb-2" data-source-code="SRC-N">
+                        <div class="fw-bold small mb-1 source-name" th:text="#{compliance.gate.source.notice}">派遣先通知書</div>
+                        <label class="form-label small mb-0" for="source-notice-url" th:text="#{compliance.gate.source.url}">URL</label>
+                        <input id="source-notice-url" class="form-control form-control-sm bg-dark text-light source-url" type="url" maxlength="1000" value="https://jsite.mhlw.go.jp/hokkaido-roudoukyoku/content/contents/002722633.pdf">
+                        <div class="row g-2 mt-0">
+                            <div class="col-sm-7">
+                                <label class="form-label small mb-0" for="source-notice-version" th:text="#{compliance.gate.source.version}">版</label>
+                                <input id="source-notice-version" class="form-control form-control-sm bg-dark text-light source-version" type="text" maxlength="100" value="令和8年7月版（令和8年10月改正対応）">
+                            </div>
+                            <div class="col-sm-5">
+                                <label class="form-label small mb-0" for="source-notice-confirmed" th:text="#{compliance.gate.source.confirmedOn}">確認日</label>
+                                <input id="source-notice-confirmed" class="form-control form-control-sm bg-dark text-light source-confirmed-on" type="date" required>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="border rounded p-2 mb-2" data-source-code="SRC-L">
+                        <div class="fw-bold small mb-1 source-name" th:text="#{compliance.gate.source.ledger}">派遣元管理台帳</div>
+                        <label class="form-label small mb-0" for="source-ledger-url" th:text="#{compliance.gate.source.url}">URL</label>
+                        <input id="source-ledger-url" class="form-control form-control-sm bg-dark text-light source-url" type="url" maxlength="1000" value="https://jsite.mhlw.go.jp/hokkaido-roudoukyoku/content/contents/002722641.pdf">
+                        <div class="row g-2 mt-0">
+                            <div class="col-sm-7">
+                                <label class="form-label small mb-0" for="source-ledger-version" th:text="#{compliance.gate.source.version}">版</label>
+                                <input id="source-ledger-version" class="form-control form-control-sm bg-dark text-light source-version" type="text" maxlength="100" value="令和8年7月版（令和8年10月改正対応）">
+                            </div>
+                            <div class="col-sm-5">
+                                <label class="form-label small mb-0" for="source-ledger-confirmed" th:text="#{compliance.gate.source.confirmedOn}">確認日</label>
+                                <input id="source-ledger-confirmed" class="form-control form-control-sm bg-dark text-light source-confirmed-on" type="date" required>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
                 <button type="button" class="btn btn-primary" id="btnSaveMapping" th:text="#{common.btn.save}">保存</button>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- 確認者種別の登録modal -->
+<div class="modal fade" id="reviewerTypeModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content bg-secondary text-light">
+            <div class="modal-header">
+                <h5 class="modal-title" th:text="#{compliance.gate.newReviewerType}">新規確認者種別</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form id="reviewerTypeForm">
+                <div class="modal-body">
+                    <div class="mb-2">
+                        <label class="form-label small" for="reviewerTypeCodeInput" th:text="#{compliance.gate.reviewerType.code}">種別コード</label>
+                        <input id="reviewerTypeCodeInput" class="form-control bg-dark text-light" type="text" maxlength="100" required>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="reviewerTypeNameInput" th:text="#{compliance.gate.reviewerType.display}">表示名</label>
+                        <input id="reviewerTypeNameInput" class="form-control bg-dark text-light" type="text" maxlength="200" required>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="reviewerTypeDescriptionInput" th:text="#{compliance.gate.reviewerType.description}">説明</label>
+                        <input id="reviewerTypeDescriptionInput" class="form-control bg-dark text-light" type="text" maxlength="500">
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="reviewerTypeCredentialInput" th:text="#{compliance.gate.reviewerType.credential}">資格ラベル</label>
+                        <input id="reviewerTypeCredentialInput" class="form-control bg-dark text-light" type="text" maxlength="200">
+                    </div>
+                    <div class="form-check">
+                        <input id="reviewerTypeCredentialRequired" class="form-check-input" type="checkbox">
+                        <label class="form-check-label small" for="reviewerTypeCredentialRequired" th:text="#{compliance.gate.reviewerType.credentialRequired}">資格の確認が必要</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="btnSaveReviewerType" th:text="#{common.btn.save}">保存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- 確認対象者の登録modal -->
+<div class="modal fade" id="subjectModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content bg-secondary text-light">
+            <div class="modal-header">
+                <h5 class="modal-title" th:text="#{compliance.gate.subject.new}">確認対象者を登録</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <form id="subjectForm">
+                <div class="modal-body">
+                    <div class="mb-2">
+                        <label class="form-label small" for="subjectCodeInput" th:text="#{compliance.gate.subject.code}">対象者コード</label>
+                        <input id="subjectCodeInput" class="form-control bg-dark text-light" type="text" maxlength="100" required>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="subjectNameInput" th:text="#{compliance.gate.external.name}">氏名</label>
+                        <input id="subjectNameInput" class="form-control bg-dark text-light" type="text" maxlength="200" required>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small" for="subjectOrganizationInput" th:text="#{compliance.gate.external.organization}">組織</label>
+                        <input id="subjectOrganizationInput" class="form-control bg-dark text-light" type="text" maxlength="200" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-primary" id="btnSaveSubject" th:text="#{common.btn.save}">保存</button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

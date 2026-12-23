@@ -9,3 +9,4 @@ FlywayV248DispatchLedgerMySqlTest
 FlywayV249DispatchMarginMySqlTest
 FlywayV250DispatchAnnualReportMySqlTest
 FlywayV251DispatchReportReentryMySqlTest
+ComplianceGateScreenFlowMySqlTest

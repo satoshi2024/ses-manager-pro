@@ -1,5 +1,8 @@
 package com.ses.service.compliance;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.entity.ComplianceMappingReviewRequirementGroup;
+import com.ses.entity.ComplianceMappingReviewRequirementType;
 import com.ses.common.exception.BusinessException;
 import com.ses.entity.ComplianceExternalReviewAdoptionEvent;
 import com.ses.entity.ComplianceExternalReviewerVerificationEvent;
@@ -11,7 +14,13 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * R23-P1-01 §4-8/9/10: ACTIVE・future promote・formal generateで共通のgate評価service。
@@ -35,14 +44,97 @@ public class ComplianceGateEvaluationService {
     private final ComplianceExternalReviewAdoptionEventMapper adoptionEventMapper;
     private final ComplianceExternalReviewerVerificationEventMapper verificationEventMapper;
     private final ComplianceMappingVersionMapper versionMapper;
+    private final com.ses.mapper.ComplianceExternalReviewEventMapper reviewEventMapper;
+    private final com.ses.mapper.ComplianceMappingReviewRequirementGroupMapper requirementGroupMapper;
+    private final com.ses.mapper.ComplianceMappingReviewRequirementTypeMapper requirementTypeMapper;
 
     public ComplianceGateEvaluationService(
             ComplianceExternalReviewAdoptionEventMapper adoptionEventMapper,
             ComplianceExternalReviewerVerificationEventMapper verificationEventMapper,
-            ComplianceMappingVersionMapper versionMapper) {
+            ComplianceMappingVersionMapper versionMapper,
+            com.ses.mapper.ComplianceExternalReviewEventMapper reviewEventMapper,
+            com.ses.mapper.ComplianceMappingReviewRequirementGroupMapper requirementGroupMapper,
+            com.ses.mapper.ComplianceMappingReviewRequirementTypeMapper requirementTypeMapper) {
         this.adoptionEventMapper = adoptionEventMapper;
         this.verificationEventMapper = verificationEventMapper;
         this.versionMapper = versionMapper;
+        this.reviewEventMapper = reviewEventMapper;
+        this.requirementGroupMapper = requirementGroupMapper;
+        this.requirementTypeMapper = requirementTypeMapper;
+    }
+
+    /**
+     * 審査ポリシー全体の評価（ACTIVE化・promote・本番用の帳票の生成で共用。requirements R7-2）。
+     * 全てのグループについて、有効な採用の確認対象者（reviewer_subject_id）を重複なく数え、最小人数以上を求める。
+     *
+     * @return 有効な採用（採用した順）
+     */
+    public List<ComplianceExternalReviewAdoptionEvent> evaluatePolicy(
+            String tenantId, ComplianceMappingVersion version, LocalDate asOf) {
+        List<ComplianceMappingReviewRequirementGroup> groups = requirementGroupMapper.selectList(
+                new LambdaQueryWrapper<ComplianceMappingReviewRequirementGroup>()
+                        .eq(ComplianceMappingReviewRequirementGroup::getTenantId, tenantId)
+                        .eq(ComplianceMappingReviewRequirementGroup::getMappingId, version.getId())
+                        .orderByAsc(ComplianceMappingReviewRequirementGroup::getRequirementGroupCode));
+        if (groups.isEmpty()) {
+            throw BusinessException.of(400, "compliance.gate.policyInvalid");
+        }
+        Map<String, ComplianceExternalReviewAdoptionEvent> chains = new LinkedHashMap<>();
+        for (ComplianceExternalReviewAdoptionEvent event : adoptionEventMapper.selectByMapping(tenantId, version.getId())) {
+            chains.putIfAbsent(event.getReviewChainId(), event);
+        }
+        if (chains.isEmpty()) {
+            throw BusinessException.of(400, "compliance.gate.externalReviewIncomplete");
+        }
+        Map<Long, Set<Long>> subjectsByGroup = new HashMap<>();
+        Map<Long, BusinessException> failureByGroup = new HashMap<>();
+        List<ComplianceExternalReviewAdoptionEvent> adopted = new ArrayList<>();
+        for (ComplianceExternalReviewAdoptionEvent event : chains.values()) {
+            com.ses.entity.ComplianceExternalReviewEvent submitted =
+                    reviewEventMapper.selectByTenantAndId(tenantId, event.getSubmittedReviewEventId());
+            if (submitted == null || !isTypeInGroup(tenantId, submitted)) {
+                continue;
+            }
+            Long groupId = submitted.getRequirementGroupId();
+            ComplianceExternalReviewerVerificationEvent authorship =
+                    verificationEventMapper.selectByTenantAndId(tenantId, event.getAuthorshipVerificationEventId());
+            boolean credentialRequired = authorship != null
+                    && isCredentialRequired(tenantId, authorship.getReviewerTypeId());
+            try {
+                adopted.add(adopt(tenantId, event.getReviewChainId(), version, asOf,
+                        credentialRequired, credentialRequired));
+                subjectsByGroup.computeIfAbsent(groupId, key -> new HashSet<>())
+                        .add(authorship.getReviewerSubjectId());
+            } catch (BusinessException e) {
+                // 取消・期限切れの採用は数えない。人数が足りない時だけ、その理由を返す
+                failureByGroup.putIfAbsent(groupId, e);
+            }
+        }
+        for (ComplianceMappingReviewRequirementGroup group : groups) {
+            int required = group.getMinimumDistinctReviewers() == null ? 1 : group.getMinimumDistinctReviewers();
+            if (subjectsByGroup.getOrDefault(group.getId(), Set.of()).size() < Math.max(1, required)) {
+                // 自由入力のグループ名は共通のエラー処理が伏せるため、「審査ポリシー」の表示順の番号で示す
+                BusinessException failure = failureByGroup.get(group.getId());
+                throw failure != null ? failure : BusinessException.of(400,
+                        "compliance.gate.groupReviewersShort", groups.indexOf(group) + 1, Math.max(1, required));
+            }
+        }
+        return adopted;
+    }
+
+    private boolean isTypeInGroup(String tenantId, com.ses.entity.ComplianceExternalReviewEvent submitted) {
+        return requirementTypeMapper.selectCount(new LambdaQueryWrapper<ComplianceMappingReviewRequirementType>()
+                .eq(ComplianceMappingReviewRequirementType::getTenantId, tenantId)
+                .eq(ComplianceMappingReviewRequirementType::getRequirementGroupId, submitted.getRequirementGroupId())
+                .eq(ComplianceMappingReviewRequirementType::getReviewerTypeId, submitted.getReviewerTypeId())) > 0;
+    }
+
+    /** 資格の確認が必要な種別は、資格有効性と業務状態の確認も必須とする（§G2-VERIFY-14・§8）。 */
+    private boolean isCredentialRequired(String tenantId, Long reviewerTypeId) {
+        return requirementTypeMapper.selectCount(new LambdaQueryWrapper<ComplianceMappingReviewRequirementType>()
+                .eq(ComplianceMappingReviewRequirementType::getTenantId, tenantId)
+                .eq(ComplianceMappingReviewRequirementType::getReviewerTypeId, reviewerTypeId)
+                .eq(ComplianceMappingReviewRequirementType::getCredentialRequiredSnapshot, 1)) > 0;
     }
 
     /**

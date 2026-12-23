@@ -80,7 +80,8 @@ public interface ComplianceGateAdminService {
     /** 担当割当・内部承認の就業場所の選択肢（自テナントのみ。名前順。#517）。 */
     List<com.ses.dto.compliance.ComplianceWorkplaceOptionDto> listWorkplaceOptions();
 
-    List<ComplianceMappingReviewRequirementGroup> listRequirementGroups(Long mappingId);
+    /** 審査要件グループを、配下の確認者種別つきで返す。 */
+    List<com.ses.dto.compliance.ComplianceRequirementGroupDto> listRequirementGroups(Long mappingId);
 
     /** mappingにrequirement groupを追加し、policy変更をmapping versionのreview_policy_hashへ反映する。 */
     ComplianceMappingReviewRequirementGroup createRequirementGroup(Long mappingId, String groupCode,

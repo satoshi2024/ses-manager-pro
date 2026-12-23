@@ -62,9 +62,11 @@
 6. THE lifecycle SHALL `DRAFT -> PROVISIONAL_REVIEWED -> ACTIVE -> SUPERSEDED`とし、DRAFT以外のmapping/source/policy編集、
    SUPERSEDEDの再ACTIVE化を禁止する。ACTIVE current rowはexpected version CASで遷移する。
 7. THE mapping version SHALL platform既定どおりinclusive effective periodを持つ。current ACTIVEの`effective_to=NULL`と、
-   `effective_from`がasOfより後のfuture DRAFT/PROVISIONAL 1件だけは法改定scheduleとして共存できる。future candidateは`future_slot=1`とし、
-   `UNIQUE(tenant_id,mapping_code,future_slot)`で異なるclient keyの同時作成も1件に制限する。future_slotは作成時に1を予約し、
-   effective date到来だけでは解放せず、対象候補のACTIVEまたはSUPERSEDED成功transitionと同一CAS transactionでNULL化する。future候補同士の重複、2件目のfuture候補、
+   審査を終えて予約した次の版1件だけは法改定scheduleとして共存できる。予約した版は`future_slot=1`とし、
+   `UNIQUE(tenant_id,mapping_code,future_slot)`で同時の予約も1件に制限する。future_slotは作成時ではなく、審査を終えた版の
+   ACTIVE操作で既にcurrent ACTIVEがある時に取る（未審査の版が枠を占めて登録し直せなくなるのを防ぐ。#1059）。current ACTIVEより
+   `effective_from`が早い版は予約できない。date到来だけでは解放せず、昇格の成功transitionと同一CAS transaction、
+   または管理者の予約取消でNULL化する。2件目の予約、
    effective date前のACTIVE化は禁止する。deployment timezoneが欠落・空・不正ならJVM defaultへfallbackせず`GATE_TIMEZONE_UNAVAILABLE`で
    fail-closedとし、expired/gap periodのgenerate/deliveryも拒否する。PROVISIONALの明示SUPERSEDEDはgate hashなしでreason付きeventを保存する。
 
