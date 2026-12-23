@@ -237,18 +237,18 @@ class ComplianceDocumentApiTest {
     }
 
     @Test
-    void 生成archiveとdownloadは同じ交付時刻のworkerSnapshotを使いtemplate切替後もmaskされる() throws Exception {
+    void 生成は現在値のworkerSnapshotを使い未来とNULLの旧行を選ばずtemplate切替後もmaskされる() throws Exception {
         long contractId = insertContractWithProfile();
-        // 先に契約snapshotを作成し、後から作成したworker snapshotが交付時点asOfで選ばれる条件にする。
+        // #1021: 生成時に現在値から worker snapshot を作る（通知書の生成で v1 ができる）。
         generate(contractId, "DISPATCH_NOTICE", "EMAIL");
         Long workerId = jdbcTemplate.queryForObject(
                 "SELECT engineer_id FROM t_contract WHERE id=?", Long.class, contractId);
-        LocalDateTime before = LocalDateTime.now().minusMinutes(5).withNano(0);
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
+                + contractId), "worker snapshotが1件できる");
+        // 交付時刻より後の行と snapshot_at が NULL の旧行は選ばれない。
         LocalDateTime at = LocalDateTime.now().withNano(0);
-        insertWorkerSnapshot(contractId, workerId, 1, before, "BEFORE_VERSION");
-        insertWorkerSnapshot(contractId, workerId, 2, at, "AT_VERSION");
-        insertWorkerSnapshot(contractId, workerId, 3, at.plusMinutes(5), "AFTER_VERSION");
-        insertWorkerSnapshot(contractId, workerId, 4, null, "NULL_VERSION");
+        insertWorkerSnapshot(contractId, workerId, 90, at.plusMinutes(5), "AFTER_VERSION");
+        insertWorkerSnapshot(contractId, workerId, 91, null, "NULL_VERSION");
 
         long firstId = generate(contractId, "DISPATCH_LEDGER", "EMAIL");
         String archiveText = archiveText(firstId);
@@ -258,26 +258,31 @@ class ComplianceDocumentApiTest {
                 .andReturn().getResponse().getContentAsByteArray();
         String fullDownloadText = extractPdfText(fullDownload);
 
-        assertThat(archiveText).contains("AT_VERSION")
-                .doesNotContain("BEFORE_VERSION", "AFTER_VERSION", "NULL_VERSION");
-        assertThat(fullDownloadText).contains("AT_VERSION")
-                .doesNotContain("BEFORE_VERSION", "AFTER_VERSION", "NULL_VERSION");
+        // 台帳に無期／有期と雇用契約期間が出て、未来・NULLの旧行の値は出ない。
+        assertThat(archiveText).contains("有期", "2025-04-01", "2027-03-31")
+                .doesNotContain("AFTER_VERSION", "NULL_VERSION");
+        assertThat(fullDownloadText).contains("有期")
+                .doesNotContain("AFTER_VERSION", "NULL_VERSION");
         LocalDateTime deliveredAt = jdbcTemplate.queryForObject(
                 "SELECT delivered_at FROM t_document_delivery WHERE id=?", LocalDateTime.class, firstId);
         assertThat(deliveredAt).isNotNull();
-        assertThat(deliveredAt).isAfterOrEqualTo(at);
+        // 内容が変わらない再生成では worker snapshot は増えない（旧版再利用）。
+        assertEquals(3, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
+                + contractId));
 
-        // template versionを進めても同じsnapshot/交付時点のworker値を使い、同じ版の再生成は冪等にする。
+        // template versionを進めても同じ worker snapshot を使い、同じ版の再生成は冪等にする。
         systemConfigService.put("compliance.template.DISPATCH_LEDGER.version", "2", "test");
         long secondId = generate(contractId, "DISPATCH_LEDGER", "EMAIL");
         assertThat(secondId).isNotEqualTo(firstId);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT template_version FROM t_document_delivery WHERE id=?", String.class, secondId))
                 .isEqualTo("2");
-        assertThat(archiveText(secondId)).contains("AT_VERSION");
+        assertThat(archiveText(secondId)).contains("有期");
         assertThat(generate(contractId, "DISPATCH_LEDGER", "EMAIL")).isEqualTo(secondId);
         assertEquals(2, queryInt("SELECT COUNT(*) FROM t_document_delivery WHERE contract_id=" + contractId
                 + " AND document_type='DISPATCH_LEDGER'"));
+        assertEquals(3, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
+                + contractId), "再生成でworker snapshotは増えない");
 
         byte[] managerPdf = mockMvc.perform(get("/api/contracts/" + contractId
                         + "/compliance-documents/" + secondId + "/download")
@@ -289,8 +294,8 @@ class ComplianceDocumentApiTest {
                         .with(tenantAuthentication(3L, "営業")))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
-        assertThat(extractPdfText(managerPdf)).doesNotContain("AT_VERSION", "BEFORE_VERSION", "AFTER_VERSION");
-        assertThat(extractPdfText(salesPdf)).doesNotContain("AT_VERSION", "BEFORE_VERSION", "AFTER_VERSION");
+        assertThat(extractPdfText(managerPdf)).doesNotContain("doc engineer", "AFTER_VERSION", "NULL_VERSION");
+        assertThat(extractPdfText(salesPdf)).doesNotContain("doc engineer", "AFTER_VERSION", "NULL_VERSION");
     }
 
     @Test
@@ -474,6 +479,12 @@ class ComplianceDocumentApiTest {
                 + "work_start_minute, work_end_minute, command_person_name, dispatch_fee_amount) "
                 + "VALUES ('default', ?, ?, 'システム開発', '2026-01-01', '2026-12-31', 540, 1080, '田中', 120000)",
                 contractId, workplaceId);
+        // #1021: 派遣契約の本番帳票には雇用条件の登録が要る（有期・派遣期間に有効な行）。
+        jdbcTemplate.update("INSERT INTO t_engineer_dispatch_employment "
+                + "(engineer_id, employment_term_type, employment_start_date, employment_end_date, "
+                + "continuous_employment_start_date, valid_from, valid_to) "
+                + "VALUES ((SELECT engineer_id FROM t_contract WHERE id=?), 'FIXED_TERM', "
+                + "'2025-04-01', '2027-03-31', '2025-04-01', '2025-04-01', NULL)", contractId);
         seedGateData(workplaceId);
         return contractId;
     }
@@ -528,8 +539,8 @@ class ComplianceDocumentApiTest {
         Long customerId = jdbcTemplate.queryForObject(
                 "SELECT id FROM m_customer WHERE company_name='doc customer'", Long.class);
         jdbcTemplate.update("INSERT INTO t_engineer "
-                + "(tenant_id, legal_entity_id, full_name, employment_type, status) "
-                + "VALUES ('default', 1, 'doc engineer', '正社員', 'Bench')");
+                + "(tenant_id, legal_entity_id, full_name, gender, birth_date, employment_type, status) "
+                + "VALUES ('default', 1, 'doc engineer', '男性', '1990-04-01', '正社員', 'Bench')");
         Long engineerId = jdbcTemplate.queryForObject(
                 "SELECT id FROM t_engineer WHERE full_name='doc engineer'", Long.class);
         jdbcTemplate.update("INSERT INTO t_project "
@@ -645,5 +656,83 @@ class ComplianceDocumentApiTest {
                         .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
                                 .user("sales").roles("営業")))
                 .andExpect(status().isForbidden());
+    }
+
+    // ===== #1021 HK-02: worker snapshot と雇用条件未登録 =====
+
+    @Test
+    void 雇用条件未登録では台帳と通知書の本番生成が止まり不足項目名が出る() throws Exception {
+        long contractId = insertContractWithProfile();
+        jdbcTemplate.update("DELETE FROM t_engineer_dispatch_employment WHERE engineer_id="
+                + "(SELECT engineer_id FROM t_contract WHERE id=" + contractId + ")");
+
+        for (String type : new String[]{"DISPATCH_LEDGER", "DISPATCH_NOTICE"}) {
+            String response = mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/generate")
+                            .with(csrf()).contentType("application/json")
+                            .content("{\"documentType\":\"" + type + "\",\"deliveryMethod\":\"EMAIL\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(response).contains("雇用条件");
+        }
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM t_document_delivery WHERE contract_id=" + contractId));
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
+                + contractId));
+    }
+
+    @Test
+    void 生年月日と性別が空でも本番生成が止まり項目名が出る() throws Exception {
+        long contractId = insertContractWithProfile();
+        jdbcTemplate.update("UPDATE t_engineer SET gender=NULL, birth_date=NULL WHERE id="
+                + "(SELECT engineer_id FROM t_contract WHERE id=" + contractId + ")");
+
+        String response = mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/generate")
+                        .with(csrf()).contentType("application/json")
+                        .content("{\"documentType\":\"DISPATCH_LEDGER\",\"deliveryMethod\":\"EMAIL\"}"))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(response).contains("性別", "生年月日");
+    }
+
+    @Test
+    void 雇用条件未登録でもプレビューは作れて未登録と出てsnapshot行を作らない() throws Exception {
+        long contractId = insertContractWithProfile();
+        jdbcTemplate.update("DELETE FROM t_engineer_dispatch_employment WHERE engineer_id="
+                + "(SELECT engineer_id FROM t_contract WHERE id=" + contractId + ")");
+
+        byte[] pdf = mockMvc.perform(post("/api/contracts/" + contractId + "/compliance-documents/preview")
+                        .with(csrf()).contentType("application/json")
+                        .content("{\"documentType\":\"DISPATCH_LEDGER\",\"deliveryMethod\":\"EMAIL\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(extractPdfText(pdf)).contains("未登録", "PREVIEW");
+        assertEquals(0, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
+                + contractId), "プレビューではworker snapshot行を作らない");
+    }
+
+    @Test
+    void 雇用期間変更で版が増え前に作ったPDFは変わらない() throws Exception {
+        long contractId = insertContractWithProfile();
+        long firstId = generate(contractId, "DISPATCH_LEDGER", "EMAIL");
+        byte[] pdfBefore = mockMvc.perform(get("/api/contracts/" + contractId
+                        + "/compliance-documents/" + firstId + "/download"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertEquals(1, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
+                + contractId));
+
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET employment_end_date='2028-03-31' "
+                + "WHERE engineer_id=(SELECT engineer_id FROM t_contract WHERE id=" + contractId + ")");
+        long secondId = generate(contractId, "DISPATCH_LEDGER", "EMAIL");
+        assertThat(secondId).isNotEqualTo(firstId);
+        assertEquals(2, queryInt("SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id="
+                + contractId), "雇用期間変更でworker snapshotの版が1つ増える");
+        assertThat(archiveText(secondId)).contains("2028-03-31");
+
+        byte[] pdfAfter = mockMvc.perform(get("/api/contracts/" + contractId
+                        + "/compliance-documents/" + firstId + "/download"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(pdfAfter).isEqualTo(pdfBefore);
+        assertThat(extractPdfText(pdfAfter)).contains("2027-03-31").doesNotContain("2028-03-31");
     }
 }

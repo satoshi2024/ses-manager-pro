@@ -91,6 +91,7 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
     private final com.ses.service.compliance.ComplianceGateEvaluationService gateEvaluationService;
     private final com.ses.mapper.ComplianceExternalReviewAdoptionEventMapper adoptionEventMapper;
     private final com.ses.mapper.ComplianceExternalReviewerVerificationEventMapper verificationEventMapper;
+    private final com.ses.service.compliance.ComplianceWorkerSnapshotWriter workerSnapshotWriter;
     private final ObjectProvider<MenuCacheService> menuCacheServiceProvider;
     private final MessageSource messageSource;
     private final com.ses.service.compliance.ComplianceTenantResolver tenantResolver;
@@ -213,7 +214,32 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         String engineerName = contract.getEngineerId() == null ? null
                 : (engineerMapper.selectById(contract.getEngineerId()) == null ? null
                 : engineerMapper.selectById(contract.getEngineerId()).getFullName());
-        com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot = workerSnapshot(contract, deliveredAt);
+        // #1021: 派遣契約は現在値から worker snapshot を作る（hash同一なら旧版再利用）。
+        // 雇用条件・生年月日・性別が未登録なら、台帳と派遣先通知書の本番生成を止めて
+        // 不足項目名を日本語で出す（値なし法定項目を推測で埋めない・空欄の本番帳票を作らない）。
+        com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot;
+        if (com.ses.service.compliance.ComplianceWorkerSnapshotWriter.isDispatch(contract)) {
+            var assessment = workerSnapshotWriter.assess(contract, profile, snapshot.getPartyName());
+            if (!assessment.complete()
+                    && (ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER.equals(request.getDocumentType())
+                    || ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(request.getDocumentType()))) {
+                throw BusinessException.of(400, "contract.compliance.missingWorkerEmployment",
+                        assessment.missingFingerprint());
+            }
+            if (assessment.complete()) {
+                workerSnapshot = workerSnapshotWriter.ensureWorkerSnapshot(
+                        contract, profile, snapshot.getPartyName(), tenantId(), deliveredAt);
+                // deliveredAt 以前の snapshot だけを選ぶ。作った版の snapshot_at は deliveredAt 以下。
+                if (workerSnapshot.getSnapshotAt() != null
+                        && workerSnapshot.getSnapshotAt().isAfter(deliveredAt)) {
+                    workerSnapshot = workerSnapshot(contract, deliveredAt);
+                }
+            } else {
+                workerSnapshot = workerSnapshot(contract, deliveredAt);
+            }
+        } else {
+            workerSnapshot = workerSnapshot(contract, deliveredAt);
+        }
 
         Long mappingVersionId = activeMapping.getId();
         String mappingVersionStr = activeMapping.getMappingVersion();
@@ -264,19 +290,19 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                 documentGenerator.build(contract, snapshot, request.getDocumentType(), "FULL", engineerName, workerSnapshot),
                 messageSource);
         String fullSha256 = sha256HexBytes(fullPdf);
-        Document fullDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), "FULL", fullPdf);
+        Document fullDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "FULL", fullPdf);
 
         byte[] maskPdf = documentGenerator.toPdf(
                 documentGenerator.build(contract, snapshot, request.getDocumentType(), "MASK", engineerName, workerSnapshot),
                 messageSource);
         String maskSha256 = sha256HexBytes(maskPdf);
-        Document maskDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), "MASK", maskPdf);
+        Document maskDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "MASK", maskPdf);
 
         byte[] limitedPdf = documentGenerator.toPdf(
                 documentGenerator.build(contract, snapshot, request.getDocumentType(), "LIMITED", engineerName, workerSnapshot),
                 messageSource);
         String limitedSha256 = sha256HexBytes(limitedPdf);
-        Document limitedDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), "LIMITED", limitedPdf);
+        Document limitedDoc = registerRendition(contract, request.getDocumentType(), templateVersion, snapshot.getSnapshotHash(), workerSnapshot, "LIMITED", limitedPdf);
 
         DocumentVersion fullVersion = documentVersionMapper.findLatestByDocumentId(fullDoc.getId());
         DocumentVersion maskVersion = documentVersionMapper.findLatestByDocumentId(maskDoc.getId());
@@ -361,11 +387,19 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         String engineerName = contract.getEngineerId() == null ? null
                 : (engineerMapper.selectById(contract.getEngineerId()) == null ? null
                 : engineerMapper.selectById(contract.getEngineerId()).getFullName());
-        com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot = workerSnapshot(contract, deliveredAt);
+        // #1021: プレビューも今の雇用条件から作る。snapshot 行は足さず、
+        // 値が無い所は「未登録」と出す（透かし付きプレビューは不足があっても作れる）。
+        com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot;
+        if (com.ses.service.compliance.ComplianceWorkerSnapshotWriter.isDispatch(contract)) {
+            workerSnapshot = workerSnapshotWriter.assess(contract, profile, snapshot.getPartyName())
+                    .candidate();
+        } else {
+            workerSnapshot = workerSnapshot(contract, deliveredAt);
+        }
 
         String viewerMask = maskLevel();
         ComplianceDocumentGenerator.Content content = documentGenerator.build(
-                contract, snapshot, request.getDocumentType(), viewerMask, engineerName, workerSnapshot);
+                contract, snapshot, request.getDocumentType(), viewerMask, engineerName, workerSnapshot, true);
         return documentGenerator.toPdf(content, messageSource, "PREVIEW / 本番交付物ではありません");
     }
 
@@ -615,7 +649,9 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         }
     }
 
-    private Document registerRendition(Contract contract, String documentType, int templateVersion, String snapshotHash, String renditionLevel, byte[] pdf) {
+    private Document registerRendition(Contract contract, String documentType, int templateVersion, String snapshotHash,
+                                       com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
+                                       String renditionLevel, byte[] pdf) {
         com.ses.dto.document.DocumentRegisterRequest registerRequest =
                 com.ses.dto.document.DocumentRegisterRequest.builder()
                         .documentType(documentType)
@@ -628,7 +664,13 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
                         .transactionDate(java.time.LocalDate.now())
                         .sourceType("COMPLIANCE_DELIVERY_RENDITION")
                         .businessKey("COMPLIANCE:" + contract.getId() + ":" + documentType + ":" + renditionLevel)
-                        .versionDiscriminator("v" + templateVersion + ":" + snapshotHash + ":" + renditionLevel)
+                        // worker snapshot が変われば profile が同じでも新しい版にする（#1021。
+                        // 含めないと雇用期間の変更後も古いPDFが再利用される）。
+                        // version_discriminator は VARCHAR(100) のため2つの hash は合成して入れる。
+                        .versionDiscriminator("v" + templateVersion + ":"
+                                + sha256Hex(snapshotHash + ":"
+                                + (workerSnapshot == null ? "ABSENT" : workerSnapshot.getSnapshotHash()))
+                                + ":" + renditionLevel)
                         .originalName(documentType + "-" + contract.getId() + "-" + renditionLevel + ".pdf")
                         .contentType("application/pdf")
                         .targetType("CONTRACT")

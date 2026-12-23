@@ -122,7 +122,7 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 profile == null ? null : profile.getWorkplaceId()));
         dto.setWorkplaceUnits(workplaceUnitOptions(contract.getCustomerId(),
                 profile == null ? null : profile.getWorkplaceUnitId()));
-        dto.setDispatchOffices(dispatchOfficeOptions(contract.getLegalEntityId(),
+        dto.setDispatchOffices(dispatchOfficeOptions(
                 profile == null ? null : profile.getDispatchOfficeId()));
         dto.setCustomerContacts(customerContactOptions(contract.getCustomerId()));
         dto.setDispatchResponsibleUsers(dispatchResponsibleUserOptions());
@@ -164,8 +164,11 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         ContractComplianceProfile existing = profileMapper.selectOne(
                 new LambdaQueryWrapper<ContractComplianceProfile>()
                         .eq(ContractComplianceProfile::getContractId, contractId));
-        validate(dto, contract, existing);
-        applyDefaultDispatchOffice(dto, contract);
+        validate(dto, contract, existing, isMaskedRole(role));
+        if (!isMaskedRole(role)) {
+            normalizeInsurance(dto);
+        }
+        applyDefaultDispatchOffice(dto);
         if (isMaskedRole(role)) {
             guardSensitiveUnchanged(root, existing);
         }
@@ -235,8 +238,8 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                                         o -> o.eq(Workplace::getId, currentWorkplaceId)))
                         .orderByAsc(Workplace::getName))
                 .stream()
-                // 旧・組織単位名は付けない。組織単位は別の選択肢で選び、旧列は画面で直せないため。
-                .map(w -> new OptionDto(w.getId(), w.getName()))
+                .map(w -> new OptionDto(w.getId(), w.getName()
+                        + (w.getOrganizationUnit() != null ? "（" + w.getOrganizationUnit() + "）" : "")))
                 .toList();
     }
 
@@ -274,33 +277,28 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 .toList();
     }
 
-    /** 派遣元事業所の選択肢（#1020）。契約の法人で使える有効なもの＋現在選択中（無効でも表示保持）。 */
-    private List<OptionDto> dispatchOfficeOptions(Long legalEntityId, Long currentOfficeId) {
+    /** 派遣元事業所の選択肢（#1020）。有効なもの＋現在選択中（無効でも表示保持）。 */
+    private List<OptionDto> dispatchOfficeOptions(Long currentOfficeId) {
         return dispatchOfficeMapper.selectList(new LambdaQueryWrapper<DispatchOffice>()
                         .and(w -> w.eq(DispatchOffice::getStatus, "ACTIVE")
                                 .or(currentOfficeId != null,
                                         o -> o.eq(DispatchOffice::getId, currentOfficeId)))
                         .orderByAsc(DispatchOffice::getName))
                 .stream()
-                .filter(o -> o.getId().equals(currentOfficeId)
-                        || com.ses.service.compliance.DispatchOfficeSelector.isUsable(o, legalEntityId))
                 .map(o -> new OptionDto(o.getId(), o.getName()))
                 .toList();
     }
 
-    /** 保存時に派遣元事業所が未指定なら、契約の法人の既定（または使える唯一の1件）を入れる（#1020）。 */
-    private void applyDefaultDispatchOffice(ContractComplianceProfileSaveDto dto, Contract contract) {
+    /** 保存時に派遣元事業所が未指定で有効な事業所が1件だけなら既定として入れる（#1020）。 */
+    private void applyDefaultDispatchOffice(ContractComplianceProfileSaveDto dto) {
         if (dto.getDispatchOfficeId() != null) {
             return;
         }
         List<DispatchOffice> active = dispatchOfficeMapper.selectList(
                 new LambdaQueryWrapper<DispatchOffice>()
-                        .eq(DispatchOffice::getStatus, "ACTIVE")
-                        .orderByAsc(DispatchOffice::getId));
-        DispatchOffice office = com.ses.service.compliance.DispatchOfficeSelector
-                .defaultOf(active, contract.getLegalEntityId());
-        if (office != null) {
-            dto.setDispatchOfficeId(office.getId());
+                        .eq(DispatchOffice::getStatus, "ACTIVE"));
+        if (active.size() == 1) {
+            dto.setDispatchOfficeId(active.get(0).getId());
         }
     }
 
@@ -399,7 +397,8 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         }
     }
 
-    private void validate(ContractComplianceProfileSaveDto dto, Contract contract, ContractComplianceProfile existing) {
+    private void validate(ContractComplianceProfileSaveDto dto, Contract contract,
+                          ContractComplianceProfile existing, boolean maskedRole) {
         // DB列長（VARCHAR/TEXT）を超える文字列は500ではなく項目名入りの400にする（#575）。
         // 上限は t_contract_compliance_profile の列定義に合わせ、TEXT列は10000文字を上限とする。
         requireLength(dto.getContractTypeDetail(), 50, "contract.compliance.tooLong.contractTypeDetail");
@@ -500,14 +499,9 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
                 throw BusinessException.of(400, "contract.compliance.workplaceUnitMismatch");
             }
         }
-        if (dto.getDispatchOfficeId() != null) {
-            DispatchOffice office = dispatchOfficeMapper.selectById(dto.getDispatchOfficeId());
-            if (office == null) {
-                throw BusinessException.of(400, "contract.compliance.invalidDispatchOffice");
-            }
-            if (!com.ses.service.compliance.DispatchOfficeSelector.isUsable(office, contract.getLegalEntityId())) {
-                throw BusinessException.of(400, "contract.compliance.dispatchOfficeLegalEntityMismatch");
-            }
+        if (dto.getDispatchOfficeId() != null
+                && dispatchOfficeMapper.selectById(dto.getDispatchOfficeId()) == null) {
+            throw BusinessException.of(400, "contract.compliance.invalidDispatchOffice");
         }
         if (dto.getCommandPersonContactId() != null) {
             requireContactOfCustomer(dto.getCommandPersonContactId(), contract, "contract.compliance.invalidContact");
@@ -518,11 +512,65 @@ public class ContractComplianceProfileServiceImpl implements ContractComplianceP
         if (dto.getDispatchResponsibleUserId() != null && sysUserMapper.selectById(dto.getDispatchResponsibleUserId()) == null) {
             throw BusinessException.of(400, "contract.compliance.invalidUser");
         }
+        if (!maskedRole) {
+            // 保険3種は選択式（#1021）。masked role（マネージャー）は値を見られないため
+            // 検証せず、現値をそのまま保持する（自由入力の既存値でも保存を止めない）。
+            validateInsurance(dto.getHealthInsuranceStatus(), dto.getHealthInsuranceMissingReason(),
+                    dto.getHealthInsuranceExpectedDate(), "health");
+            validateInsurance(dto.getPensionInsuranceStatus(), dto.getPensionInsuranceMissingReason(),
+                    dto.getPensionInsuranceExpectedDate(), "pension");
+            validateInsurance(dto.getEmploymentInsuranceStatus(), dto.getEmploymentInsuranceMissingReason(),
+                    dto.getEmploymentInsuranceExpectedDate(), "employment");
+        }
         if (dto.getAgreementReferenceId() != null
                 && overtimeAgreementMapper.selectById(dto.getAgreementReferenceId()) == null
                 && (existing == null || !dto.getAgreementReferenceId().equals(existing.getAgreementReferenceId()))) {
             // 既存profileの現在値は、協定行が消えていても保存のたびに黙って消さない（#576）。
             throw BusinessException.of(400, "contract.compliance.invalidAgreement");
+        }
+    }
+
+    /**
+     * 保険1種の提出有無を検証する（#1021）。項目名入りの400にするため、
+     * 文言keyは保険ごとに分ける（差し込み値の項目名は安全化で消えるため）。
+     * - 未提出: 理由と提出予定日が必須（加入義務が無い場合も未提出＋理由で書く）
+     * - 選択肢に無い自由入力の既存値: そのまま保存できず、選び直しが要る
+     * - 未入力のまま理由・予定日だけある: 提出有無の選択が要る
+     */
+    private void validateInsurance(String status, String missingReason, LocalDate expectedDate, String kind) {
+        String prefix = "contract.compliance.insurance." + kind + ".";
+        if (status == null || status.isBlank()) {
+            if ((missingReason != null && !missingReason.isBlank()) || expectedDate != null) {
+                throw BusinessException.of(400, prefix + "statusRequired");
+            }
+            return;
+        }
+        if (!com.ses.service.compliance.InsuranceSubmissionStatus.isKnown(status)) {
+            throw BusinessException.of(400, prefix + "reselectRequired");
+        }
+        if (com.ses.service.compliance.InsuranceSubmissionStatus.NOT_SUBMITTED.equals(status)) {
+            if (missingReason == null || missingReason.isBlank()) {
+                throw BusinessException.of(400, prefix + "reasonRequired");
+            }
+            if (expectedDate == null) {
+                throw BusinessException.of(400, prefix + "expectedDateRequired");
+            }
+        }
+    }
+
+    /** 提出済みに変えた保険の未提出理由・提出予定日は残さない（帳票へ古い理由を出さない）。 */
+    private void normalizeInsurance(ContractComplianceProfileSaveDto dto) {
+        if (com.ses.service.compliance.InsuranceSubmissionStatus.SUBMITTED.equals(dto.getHealthInsuranceStatus())) {
+            dto.setHealthInsuranceMissingReason(null);
+            dto.setHealthInsuranceExpectedDate(null);
+        }
+        if (com.ses.service.compliance.InsuranceSubmissionStatus.SUBMITTED.equals(dto.getPensionInsuranceStatus())) {
+            dto.setPensionInsuranceMissingReason(null);
+            dto.setPensionInsuranceExpectedDate(null);
+        }
+        if (com.ses.service.compliance.InsuranceSubmissionStatus.SUBMITTED.equals(dto.getEmploymentInsuranceStatus())) {
+            dto.setEmploymentInsuranceMissingReason(null);
+            dto.setEmploymentInsuranceExpectedDate(null);
         }
     }
 

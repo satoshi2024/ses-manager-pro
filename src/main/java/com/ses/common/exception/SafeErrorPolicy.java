@@ -141,6 +141,17 @@ public final class SafeErrorPolicy {
      * 未知の key は項目名にせず落とす（生の文字列は通さない）。
      * key の正本は ContractTemplateFields。
      */
+    /**
+     * 派遣労働者の雇用条件未登録（#1021）。差し込み値は不足項目 code 列
+     * （サーバ固定の語彙）だけで、利用者入力は含まない。表示時に code を
+     * {@code contract.compliance.missingWorkerEmployment.field.<code>} の項目名へ解決する。
+     * 未知の code は項目名にせず落とす。code の正本は WorkerSnapshotAssembler。
+     */
+    private static final String WORKER_EMPLOYMENT_ARG_KEY =
+            "contract.compliance.missingWorkerEmployment";
+    private static final Set<String> KNOWN_WORKER_EMPLOYMENT_FIELD_CODES = Set.of(
+            "WORKER_NAME", "GENDER", "DISPATCH_START", "BIRTH_DATE", "EMPLOYMENT",
+            "EMPLOYMENT_TERM_TYPE", "EMPLOYMENT_START_DATE", "EMPLOYMENT_END_DATE");
     private static final Set<String> CONTRACT_TEMPLATE_FIELD_ARG_KEYS = Set.of(
             "error.contractTemplate.missingFields",
             "error.contractTemplate.fieldNotAllowedForAudience",
@@ -357,6 +368,9 @@ public final class SafeErrorPolicy {
                     safeArgs = contractTemplateFieldArgs(exception, source, locale);
                 }
                 if (safeArgs == null) {
+                    safeArgs = workerEmploymentArgs(exception, source, locale);
+                }
+                if (safeArgs == null) {
                     safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
                 }
                 String resolved = source.getMessage(exception.getMessageKey(), safeArgs,
@@ -484,6 +498,37 @@ public final class SafeErrorPolicy {
             }
         }
         return new Object[]{labels.isEmpty() ? "入力値" : String.join("; ", labels)};
+    }
+
+    /**
+     * 派遣労働者の雇用条件未登録の差し込み値を、既知の不足項目 code の項目名列へ解決する。
+     * 対象 key でない場合は null（通常の safeArgs へ）。既知 code が1つも無い場合は
+     * 「入力値」に倒し、未知の文字列をそのまま出さない。
+     */
+    private static Object[] workerEmploymentArgs(BusinessException exception,
+                                                 org.springframework.context.MessageSource source,
+                                                 java.util.Locale locale) {
+        if (!WORKER_EMPLOYMENT_ARG_KEY.equals(exception.getMessageKey())) {
+            return null;
+        }
+        Object[] args = exception.getArgs();
+        if (args == null || args.length == 0 || !(args[0] instanceof String codes)) {
+            return new Object[]{"入力値"};
+        }
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        for (String code : codes.split(",")) {
+            String trimmed = code.trim();
+            if (!KNOWN_WORKER_EMPLOYMENT_FIELD_CODES.contains(trimmed)) {
+                continue;
+            }
+            String label = source.getMessage(
+                    WORKER_EMPLOYMENT_ARG_KEY + ".field." + trimmed, null, null,
+                    locale == null ? java.util.Locale.getDefault() : locale);
+            if (label != null && !label.isBlank()) {
+                labels.add(label);
+            }
+        }
+        return new Object[]{labels.isEmpty() ? "入力値" : String.join("、", labels)};
     }
 
     private static Object[] safeArgs(String messageKey, Object[] args) {

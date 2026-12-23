@@ -1,0 +1,211 @@
+package com.ses.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ses.common.constant.StatusConstants;
+import com.ses.common.exception.BusinessException;
+import com.ses.common.util.SecurityUtils;
+import com.ses.dto.dispatch.EngineerDispatchEmploymentListDto;
+import com.ses.dto.dispatch.EngineerDispatchEmploymentSaveRequest;
+import com.ses.entity.Engineer;
+import com.ses.entity.EngineerDispatchEmployment;
+import com.ses.mapper.EngineerDispatchEmploymentMapper;
+import com.ses.mapper.EngineerMapper;
+import com.ses.service.EngineerDispatchEmploymentService;
+import com.ses.service.compliance.ComplianceTenantResolver;
+import com.ses.service.security.DataScopeService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 派遣労働者の雇用条件の実装（#1021）。
+ *
+ * <p>権限: 参照は管理者・HR・マネージャー、編集は管理者・HRだけ。
+ * 営業・要員は参照も編集も403。対象要員は
+ * {@link DataScopeService#assertAllowedEngineer} でも確かめる。</p>
+ *
+ * <p>適用期間（valid_from〜valid_to、終了日なしは無期限）が重なる履歴は
+ * 登録・変更とも400で拒否する。BP要員は自社で雇用していないため
+ * 登録・変更を拒否する（削除は、雇用形態が後からBPへ変わった場合の
+ * 後始末として許す）。</p>
+ */
+@Service
+@RequiredArgsConstructor
+public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEmploymentService {
+
+    private final EngineerDispatchEmploymentMapper employmentMapper;
+    private final EngineerMapper engineerMapper;
+    private final DataScopeService dataScopeService;
+    private final ComplianceTenantResolver tenantResolver;
+
+    @Override
+    public EngineerDispatchEmploymentListDto list(Long engineerId) {
+        assertCanView();
+        Engineer engineer = requireEngineer(engineerId);
+        EngineerDispatchEmploymentListDto dto = new EngineerDispatchEmploymentListDto();
+        dto.setEngineerId(engineerId);
+        dto.setEmploymentType(engineer.getEmploymentType());
+        dto.setCanEdit(canEdit());
+        dto.setItems(employmentMapper.selectList(new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                .eq(EngineerDispatchEmployment::getTenantId, tenantId())
+                .eq(EngineerDispatchEmployment::getEngineerId, engineerId)
+                .orderByDesc(EngineerDispatchEmployment::getValidFrom)
+                .orderByDesc(EngineerDispatchEmployment::getId)));
+        return dto;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public EngineerDispatchEmployment create(Long engineerId, EngineerDispatchEmploymentSaveRequest request) {
+        assertCanEdit();
+        Engineer engineer = requireEngineer(engineerId);
+        assertNotBp(engineer);
+        validate(request, null, engineerId);
+        EngineerDispatchEmployment entity = new EngineerDispatchEmployment();
+        entity.setTenantId(tenantId());
+        entity.setEngineerId(engineerId);
+        applyRequest(entity, request);
+        entity.setVersion(0);
+        employmentMapper.insert(entity);
+        return employmentMapper.selectById(entity.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public EngineerDispatchEmployment update(Long engineerId, Long id,
+                                             EngineerDispatchEmploymentSaveRequest request) {
+        assertCanEdit();
+        Engineer engineer = requireEngineer(engineerId);
+        assertNotBp(engineer);
+        EngineerDispatchEmployment entity = requireEmployment(engineerId, id);
+        // versionが無い・古い保存は上書きせず409にする（先に保存した人の変更を守る）。
+        if (request.getVersion() == null || !request.getVersion().equals(entity.getVersion())) {
+            throw BusinessException.of(409, "dispatchEmployment.error.versionConflict");
+        }
+        validate(request, id, engineerId);
+        applyRequest(entity, request);
+        if (employmentMapper.updateById(entity) == 0) {
+            throw BusinessException.of(409, "dispatchEmployment.error.versionConflict");
+        }
+        return employmentMapper.selectById(entity.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(Long engineerId, Long id) {
+        assertCanEdit();
+        requireEngineer(engineerId);
+        EngineerDispatchEmployment entity = requireEmployment(engineerId, id);
+        employmentMapper.deleteById(entity.getId());
+    }
+
+    // ===== 権限・対象の確認 =====
+
+    private boolean canEdit() {
+        String role = SecurityUtils.currentRole();
+        return StatusConstants.ROLE_ADMIN.equals(role) || StatusConstants.ROLE_HR.equals(role);
+    }
+
+    /** 参照は管理者・HR・マネージャーだけ。営業・要員は403。 */
+    private void assertCanView() {
+        if (!canEdit() && !StatusConstants.ROLE_MANAGER.equals(SecurityUtils.currentRole())) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+    }
+
+    /** 編集は管理者・HRだけ。マネージャーは参照のみで、書き込みは403。 */
+    private void assertCanEdit() {
+        if (!canEdit()) {
+            throw BusinessException.of(403, "error.forbidden");
+        }
+    }
+
+    private Engineer requireEngineer(Long engineerId) {
+        dataScopeService.assertAllowedEngineer(engineerId);
+        Engineer engineer = engineerId == null ? null : engineerMapper.selectById(engineerId);
+        if (engineer == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        // tenantが明示された要員は、他tenantから見せない（NULLの旧行は範囲判定に委ねる）。
+        if (engineer.getTenantId() != null && !engineer.getTenantId().equals(tenantId())) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return engineer;
+    }
+
+    private EngineerDispatchEmployment requireEmployment(Long engineerId, Long id) {
+        EngineerDispatchEmployment entity = id == null ? null
+                : employmentMapper.selectOne(new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                        .eq(EngineerDispatchEmployment::getTenantId, tenantId())
+                        .eq(EngineerDispatchEmployment::getEngineerId, engineerId)
+                        .eq(EngineerDispatchEmployment::getId, id));
+        if (entity == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        return entity;
+    }
+
+    /** BP要員は自社で雇用していないため、派遣の雇用条件を登録できない。 */
+    private void assertNotBp(Engineer engineer) {
+        if ("BP".equals(engineer.getEmploymentType())) {
+            throw BusinessException.of(400, "dispatchEmployment.error.bpNotAllowed");
+        }
+    }
+
+    // ===== 入力の検証 =====
+
+    private void validate(EngineerDispatchEmploymentSaveRequest request, Long excludeId, Long engineerId) {
+        boolean fixedTerm = EngineerDispatchEmployment.TERM_FIXED_TERM.equals(request.getEmploymentTermType());
+        if (fixedTerm && request.getEmploymentEndDate() == null) {
+            // 有期は契約期間が帳票に要るため、終了日なしでは登録しない。
+            throw BusinessException.of(400, "dispatchEmployment.error.employmentEndRequired");
+        }
+        if (!fixedTerm && request.getEmploymentEndDate() != null) {
+            throw BusinessException.of(400, "dispatchEmployment.error.employmentEndNotAllowed");
+        }
+        if (request.getEmploymentStartDate() != null && request.getEmploymentEndDate() != null
+                && request.getEmploymentStartDate().isAfter(request.getEmploymentEndDate())) {
+            throw BusinessException.of(400, "dispatchEmployment.error.employmentPeriodOrder");
+        }
+        if (request.getValidFrom() != null && request.getValidTo() != null
+                && request.getValidFrom().isAfter(request.getValidTo())) {
+            throw BusinessException.of(400, "dispatchEmployment.error.validPeriodOrder");
+        }
+        assertNoOverlap(request, excludeId, engineerId);
+    }
+
+    /** 適用期間の重なりを拒否する。終了日なしは無期限として扱い、両端を含む。 */
+    private void assertNoOverlap(EngineerDispatchEmploymentSaveRequest request, Long excludeId, Long engineerId) {
+        List<EngineerDispatchEmployment> existing = employmentMapper.selectList(
+                new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                        .eq(EngineerDispatchEmployment::getTenantId, tenantId())
+                        .eq(EngineerDispatchEmployment::getEngineerId, engineerId)
+                        .ne(excludeId != null, EngineerDispatchEmployment::getId, excludeId));
+        LocalDate from = request.getValidFrom();
+        LocalDate to = request.getValidTo();
+        for (EngineerDispatchEmployment other : existing) {
+            boolean startsBeforeOtherEnds = other.getValidTo() == null || !from.isAfter(other.getValidTo());
+            boolean endsAfterOtherStarts = to == null || !to.isBefore(other.getValidFrom());
+            if (startsBeforeOtherEnds && endsAfterOtherStarts) {
+                throw BusinessException.of(400, "dispatchEmployment.error.periodOverlap");
+            }
+        }
+    }
+
+    private void applyRequest(EngineerDispatchEmployment entity,
+                              EngineerDispatchEmploymentSaveRequest request) {
+        entity.setEmploymentTermType(request.getEmploymentTermType());
+        entity.setEmploymentStartDate(request.getEmploymentStartDate());
+        entity.setEmploymentEndDate(request.getEmploymentEndDate());
+        entity.setContinuousEmploymentStartDate(request.getContinuousEmploymentStartDate());
+        entity.setValidFrom(request.getValidFrom());
+        entity.setValidTo(request.getValidTo());
+    }
+
+    private String tenantId() {
+        return tenantResolver.currentTenantId();
+    }
+}

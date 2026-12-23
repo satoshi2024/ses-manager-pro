@@ -36,6 +36,7 @@ class F1PiiOwnershipScanTest {
             "LedgerWorkSnapshot",
             "DocumentDelivery",
             "ComplianceFinding",
+            "EngineerDispatchEmployment",
             "Workplace");
 
     @Test

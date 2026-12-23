@@ -55,6 +55,13 @@ public class ComplianceRuleEngine {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
+    /** 要員・雇用条件（MISSING_WORKER_EMPLOYMENT 用、#1021）。テストslice互換のため任意注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerMapper engineerMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.EngineerDispatchEmploymentMapper dispatchEmploymentMapper;
+
     public ComplianceRuleEngine(ContractMapper contractMapper, BpPaymentMapper bpPaymentMapper,
                                 ContractComplianceProfileMapper profileMapper,
                                 DocumentDeliveryMapper deliveryMapper,
@@ -194,6 +201,17 @@ public class ComplianceRuleEngine {
                         c.getCustomerId(), p != null ? p.getWorkplaceId() : null, org);
             }).toList();
         }
+        com.ses.entity.Engineer engineer = null;
+        java.util.List<com.ses.entity.EngineerDispatchEmployment> dispatchEmployments = List.of();
+        if (contract.getEngineerId() != null && engineerMapper != null) {
+            engineer = engineerMapper.selectById(contract.getEngineerId());
+        }
+        if (contract.getEngineerId() != null && dispatchEmploymentMapper != null) {
+            dispatchEmployments = dispatchEmploymentMapper.selectList(
+                    new LambdaQueryWrapper<com.ses.entity.EngineerDispatchEmployment>()
+                            .eq(com.ses.entity.EngineerDispatchEmployment::getEngineerId,
+                                    contract.getEngineerId()));
+        }
         return ComplianceRuleContext.builder()
                 .maxLayer(maxLayer != null ? maxLayer : 0)
                 .profile(profile)
@@ -201,6 +219,8 @@ public class ComplianceRuleEngine {
                 .workRecordDailies(dailies)
                 .contractChain(chain)
                 .organizationUnit(organizationUnit)
+                .engineer(engineer)
+                .dispatchEmployments(dispatchEmployments)
                 .build();
     }
 
@@ -214,6 +234,7 @@ public class ComplianceRuleEngine {
                 new MissingLimitationDateRule(systemConfigService, messageSource, limitationDateCalculator),
                 new MissingResponsibleRule(systemConfigService, messageSource),
                 new MissingInsuranceRule(systemConfigService, messageSource),
+                new MissingWorkerEmploymentRule(systemConfigService, messageSource),
                 new MissingDocumentDeliveryRule(systemConfigService, messageSource),
                 new MissingInstructionRouteRule(systemConfigService, messageSource),
                 new WorkOutsidePeriodRule(systemConfigService, messageSource),

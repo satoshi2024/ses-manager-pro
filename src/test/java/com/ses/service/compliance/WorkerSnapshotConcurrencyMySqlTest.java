@@ -1,0 +1,129 @@
+package com.ses.service.compliance;
+
+import com.ses.entity.Contract;
+import com.ses.entity.ContractComplianceProfile;
+import com.ses.entity.ContractComplianceWorkerSnapshot;
+import com.ses.test.SharedMySqlTestContainer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * #1021 HK-02 受入れ基準: 同時に2回生成しても、同じ版の worker snapshot が2件できない（MySQL）。
+ * t_contract_compliance_worker_state の行ロック＋version CAS と
+ * UNIQUE(contract_id, worker_id, snapshot_version) で直列化されることを実 MySQL で確かめる。
+ * t_engineer_dispatch_employment は担当Aの migration V243 で作られる前提のため、
+ * 未適用の間は前提列で作ってから試験する（適用後は CREATE IF NOT EXISTS が素通りする）。
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@Tag("mysql")
+class WorkerSnapshotConcurrencyMySqlTest {
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        SharedMySqlTestContainer.registerMigratedDatabase(registry, "worker_snapshot_concurrency");
+    }
+
+    @Autowired
+    private ComplianceWorkerSnapshotWriter writer;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    private Contract contract;
+    private ContractComplianceProfile profile;
+
+    @BeforeEach
+    void setUp() {
+        jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS t_engineer_dispatch_employment ("
+                + "id BIGINT AUTO_INCREMENT PRIMARY KEY, "
+                + "engineer_id BIGINT NOT NULL, "
+                + "employment_term_type VARCHAR(20) NOT NULL, "
+                + "employment_start_date DATE NULL, "
+                + "employment_end_date DATE NULL, "
+                + "continuous_employment_start_date DATE NULL, "
+                + "valid_from DATE NOT NULL, "
+                + "valid_to DATE NULL, "
+                + "version INT NOT NULL DEFAULT 0, "
+                + "created_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP, "
+                + "updated_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP, "
+                + "deleted_flag TINYINT NOT NULL DEFAULT 0)");
+        String suffix = String.valueOf(System.nanoTime());
+        jdbcTemplate.update("INSERT INTO m_customer (tenant_id, legal_entity_id, company_name) "
+                + "VALUES ('default', 1, ?)", "worker mysql customer " + suffix);
+        Long customerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name=?", Long.class,
+                "worker mysql customer " + suffix);
+        jdbcTemplate.update("INSERT INTO t_engineer "
+                + "(tenant_id, legal_entity_id, full_name, gender, birth_date, employment_type, status) "
+                + "VALUES ('default', 1, ?, '男性', '1990-04-01', '契約社員', 'Bench')",
+                "試験 太郎" + suffix);
+        Long engineerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_engineer WHERE full_name=?", Long.class, "試験 太郎" + suffix);
+        jdbcTemplate.update("INSERT INTO t_project (legal_entity_id, project_name, customer_id) "
+                + "VALUES (1, ?, ?)", "worker mysql project " + suffix, customerId);
+        Long projectId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_project WHERE project_name=?", Long.class,
+                "worker mysql project " + suffix);
+        jdbcTemplate.update("INSERT INTO t_contract "
+                + "(tenant_id, legal_entity_id, engineer_id, project_id, customer_id, contract_type, "
+                + "start_date, end_date, status, selling_price, cost_price, contract_no) "
+                + "VALUES ('default', 1, ?, ?, ?, '派遣', '2026-04-01', '2027-03-31', "
+                + "'稼動中', 100, 50, ?)", engineerId, projectId, customerId, "C-WORKER-MYSQL-" + suffix);
+        Long contractId = jdbcTemplate.queryForObject(
+                "SELECT id FROM t_contract WHERE engineer_id=?", Long.class, engineerId);
+        jdbcTemplate.update("INSERT INTO t_engineer_dispatch_employment "
+                + "(engineer_id, employment_term_type, employment_start_date, employment_end_date, "
+                + "continuous_employment_start_date, valid_from, valid_to) "
+                + "VALUES (?, 'FIXED_TERM', '2025-04-01', '2027-03-31', '2025-04-01', '2025-04-01', NULL)",
+                engineerId);
+
+        contract = new Contract();
+        contract.setId(contractId);
+        contract.setEngineerId(engineerId);
+        contract.setContractType("派遣");
+        contract.setStartDate(LocalDate.of(2026, 4, 1));
+        profile = new ContractComplianceProfile();
+        profile.setContractId(contractId);
+        profile.setDispatchPeriodStart(LocalDate.of(2026, 4, 1));
+        profile.setDispatchPeriodEnd(LocalDate.of(2027, 3, 31));
+    }
+
+    @Test
+    void 同時に2回生成しても同じ版のsnapshotは1件だけ() throws Exception {
+        LocalDateTime deliveredAt = LocalDateTime.now().withNano(0);
+        Callable<ContractComplianceWorkerSnapshot> task = () -> writer.ensureWorkerSnapshot(
+                contract, profile, "試験株式会社", "default", deliveredAt);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<ContractComplianceWorkerSnapshot>> futures = executor.invokeAll(List.of(task, task));
+            ContractComplianceWorkerSnapshot first = futures.get(0).get();
+            ContractComplianceWorkerSnapshot second = futures.get(1).get();
+            assertThat(first.getSnapshotVersion()).isEqualTo(1);
+            assertThat(second.getSnapshotVersion()).isEqualTo(1);
+            assertThat(second.getId()).isEqualTo(first.getId());
+            Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_contract_compliance_worker_snapshot WHERE contract_id=?",
+                    Integer.class, contract.getId());
+            assertThat(count).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+}

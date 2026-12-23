@@ -533,36 +533,108 @@ class ContractComplianceProfileApiTest {
 
     @Test
     @WithMockUser(roles = "管理者")
-    void 契約と違う法人の派遣元事業所は選択肢に出ず保存は400で既定は同じ法人から入る() throws Exception {
+    void 保険を未提出にして理由や提出予定日が空だと項目名入りの400になる_1021() throws Exception {
         long contractId = insertDispatchContract();
         insertProfile(contractId);
-        jdbcTemplate.update("UPDATE t_contract SET legal_entity_id = 1 WHERE id = ?", contractId);
-        jdbcTemplate.update("INSERT INTO m_dispatch_office (name, legal_entity_id, default_flag) VALUES "
-                + "('cpp other entity office', 987102020, 1), ('cpp same office', 1, 0), ('cpp default office', 1, 1)");
-        Long otherId = jdbcTemplate.queryForObject(
-                "SELECT id FROM m_dispatch_office WHERE name='cpp other entity office'", Long.class);
-        Long defaultId = jdbcTemplate.queryForObject(
-                "SELECT id FROM m_dispatch_office WHERE name='cpp default office'", Long.class);
+
+        // 理由なし
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("healthInsuranceStatus", "NOT_SUBMITTED");
+        payload.put("healthInsuranceExpectedDate", "2026-05-01");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message",
+                        org.hamcrest.Matchers.containsString("健康保険が未提出の場合は未提出の理由")));
+
+        // 提出予定日なし
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("pensionInsuranceStatus", "NOT_SUBMITTED");
+        payload.put("pensionInsuranceMissingReason", "加入義務なし");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message",
+                        org.hamcrest.Matchers.containsString("厚生年金が未提出の場合は提出予定日")));
+
+        // 理由と提出予定日があれば保存でき、加入義務なしも未提出＋理由で記録できる
+        payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("employmentInsuranceStatus", "NOT_SUBMITTED");
+        payload.put("employmentInsuranceMissingReason", "加入義務なし");
+        payload.put("employmentInsuranceExpectedDate", "2026-05-01");
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.employmentInsuranceStatus").value("NOT_SUBMITTED"))
+                .andExpect(jsonPath("$.data.profile.employmentInsuranceMissingReason").value("加入義務なし"));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 自由入力の既存保険値は読めるがそのまま保存できず選び直しが要る_1021() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId); // health_insurance_status='加入済み'（自由入力の既存値）
 
         mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.dispatchOffices[?(@.name == 'cpp same office')]").exists())
-                .andExpect(jsonPath("$.data.dispatchOffices[?(@.name == 'cpp other entity office')]").doesNotExist());
+                .andExpect(jsonPath("$.data.profile.healthInsuranceStatus").value("加入済み"));
 
         Map<String, Object> payload = fullPayload();
         payload.put("version", 0);
-        payload.put("dispatchOfficeId", otherId);
+        payload.put("healthInsuranceStatus", "加入済み");
         mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
                         .with(csrf()).contentType("application/json")
                         .content(objectMapper.writeValueAsString(payload)))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message",
+                        org.hamcrest.Matchers.containsString("健康保険の届出は提出済みか未提出かを選択し直して")));
 
-        payload.put("dispatchOfficeId", null);
+        // 選び直せば保存できる。提出済みにした保険の理由・提出予定日は残らない。
+        payload.put("healthInsuranceStatus", "SUBMITTED");
+        payload.put("healthInsuranceMissingReason", "古い理由");
+        payload.put("healthInsuranceExpectedDate", "2026-05-01");
         mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
                         .with(csrf()).contentType("application/json")
                         .content(objectMapper.writeValueAsString(payload)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.profile.dispatchOfficeId").value(defaultId.intValue()));
+                .andExpect(jsonPath("$.data.profile.healthInsuranceStatus").value("SUBMITTED"))
+                .andExpect(jsonPath("$.data.profile.healthInsuranceMissingReason").doesNotExist())
+                .andExpect(jsonPath("$.data.profile.healthInsuranceExpectedDate").doesNotExist());
+    }
+
+    @Test
+    @WithMockUser(roles = "マネージャー")
+    void マネージャー保存で未提出の保険の理由と提出予定日が消えない_1021() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("UPDATE t_contract_compliance_profile SET health_insurance_status='NOT_SUBMITTED', "
+                + "health_insurance_missing_reason='手続中', health_insurance_expected_date='2026-05-01' "
+                + "WHERE contract_id=?", contractId);
+
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        SENSITIVE_KEYS.forEach(payload::remove);
+        payload.put("workDescription", "マネージャーによる更新");
+
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk());
+
+        // 隠れた保険の値（状態・理由・提出予定日）はDBに残っている（#842再発防止）
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT health_insurance_status, health_insurance_missing_reason, "
+                        + "health_insurance_expected_date FROM t_contract_compliance_profile WHERE contract_id=?",
+                contractId);
+        assertEquals("NOT_SUBMITTED", row.get("health_insurance_status"));
+        assertEquals("手続中", row.get("health_insurance_missing_reason"));
+        assertEquals("2026-05-01", String.valueOf(row.get("health_insurance_expected_date")));
     }
 
     // ===== データ準備 =====

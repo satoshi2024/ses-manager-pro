@@ -9,6 +9,11 @@ ALTER TABLE IF EXISTS t_lifecycle_dual_submission_org_fence DROP CONSTRAINT IF E
 ALTER TABLE IF EXISTS t_lifecycle_dual_confirmation DROP CONSTRAINT IF EXISTS fk_dual_confirmation_confirmer;
 ALTER TABLE IF EXISTS t_lifecycle_dual_idempotency DROP CONSTRAINT IF EXISTS fk_dual_idem_actor;
 -- V242（#1020）: V1が m_workplace をDROPする前に、後段schemaが作るFK付き表を落とす（再初期化対策）。
+-- V243（#1021）: 派遣雇用条件の履歴表も、V1が t_engineer を作り直す前に落とす。
+DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;
 DROP TABLE IF EXISTS t_workplace_limitation_notice CASCADE;
 DROP TABLE IF EXISTS m_workplace_unit CASCADE;
 DROP TABLE IF EXISTS m_dispatch_office CASCADE;
+-- engineer-schema-h2.sql が作るFK付き表と #1021 の雇用条件表（再初期化対策）。
+DROP TABLE IF EXISTS t_allocation_plan CASCADE;
+DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;

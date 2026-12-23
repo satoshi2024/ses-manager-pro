@@ -243,4 +243,59 @@ class ComplianceDocumentGeneratorTest {
                     .extracting(row -> row.value()).containsExactly("派遣先株式会社");
         }
     }
+
+    @Test
+    void 派遣先通知書に氏名と無期有期と雇用契約期間と60歳以上と保険理由が出る() {
+        com.ses.entity.ContractComplianceWorkerSnapshot worker = new com.ses.entity.ContractComplianceWorkerSnapshot();
+        worker.setWorkerName("山田太郎");
+        worker.setEmployerName("SES株式会社");
+        worker.setGender("男性");
+        worker.setAgeBand("45歳以上");
+        worker.setEmploymentTermType("FIXED_TERM");
+        worker.setEmploymentFrom(LocalDate.of(2025, 4, 1));
+        worker.setEmploymentTo(LocalDate.of(2027, 3, 31));
+        worker.setIndefiniteWorkerFlag(0);
+        worker.setAgeOver60Flag(1);
+        worker.setHealthInsuranceStatus("未提出");
+        worker.setHealthInsuranceMissingReason("加入手続中");
+        worker.setHealthInsuranceExpectedDate(LocalDate.of(2026, 5, 1));
+
+        ComplianceDocumentGenerator.Content notice = generator.build(contract(), snapshot(),
+                ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE, "FULL", "山田太郎", worker);
+        assertThat(rows(notice, "doc.section.worker"))
+                .extracting(row -> row.value())
+                .contains("山田太郎", "SES株式会社", "男性", "45歳以上", "有期",
+                        "2025-04-01 〜 2027-03-31", "○");
+        assertThat(rows(notice, "doc.section.insurance"))
+                .extracting(row -> row.value())
+                .contains("未提出", "加入手続中", "2026-05-01");
+
+        ComplianceDocumentGenerator.Content ledger = generator.build(contract(), snapshot(),
+                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
+        assertThat(rows(ledger, "doc.section.worker"))
+                .extracting(row -> row.value())
+                .contains("有期", "2025-04-01 〜 2027-03-31");
+        assertThat(rows(ledger, "doc.section.insurance"))
+                .extracting(row -> row.value())
+                .contains("未提出", "加入手続中");
+    }
+
+    @Test
+    void プレビューでは値が無いworker項目が未登録と出る() {
+        com.ses.entity.ContractComplianceWorkerSnapshot worker = new com.ses.entity.ContractComplianceWorkerSnapshot();
+        worker.setWorkerName("山田太郎");
+        ComplianceDocumentGenerator.Content preview = generator.build(contract(), snapshot(),
+                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker, true);
+        assertThat(rows(preview, "doc.section.worker"))
+                .filteredOn(row -> row.labelKey().equals("doc.workerEmploymentTerm"))
+                .extracting(row -> row.value()).containsExactly("未登録");
+        assertThat(rows(preview, "doc.section.worker"))
+                .filteredOn(row -> row.labelKey().equals("doc.workerGender"))
+                .extracting(row -> row.value()).containsExactly("未登録");
+        // 本番帳票（preview=false）では未登録と出さない（不足時は生成自体を止める）
+        ComplianceDocumentGenerator.Content formal = generator.build(contract(), snapshot(),
+                ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
+        assertThat(rows(formal, "doc.section.worker"))
+                .extracting(row -> row.value()).doesNotContain("未登録");
+    }
 }

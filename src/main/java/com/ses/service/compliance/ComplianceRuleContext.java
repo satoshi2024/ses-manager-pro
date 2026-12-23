@@ -2,6 +2,8 @@ package com.ses.service.compliance;
 
 import com.ses.entity.ContractComplianceProfile;
 import com.ses.entity.DocumentDelivery;
+import com.ses.entity.Engineer;
+import com.ses.entity.EngineerDispatchEmployment;
 import com.ses.entity.WorkRecordDaily;
 
 import java.util.List;
@@ -21,6 +23,10 @@ public class ComplianceRuleContext {
     private final List<WorkRecordDaily> workRecordDailies;
     private final List<LimitationDateCalculator.ChainContract> contractChain;
     private final String organizationUnit;
+    /** 派遣労働者（氏名・性別・生年月日）。MISSING_WORKER_EMPLOYMENT 用（#1021）。 */
+    private final Engineer engineer;
+    /** 要員の雇用条件の履歴（派遣期間に有効な行は rule 側で選ぶ）。 */
+    private final List<EngineerDispatchEmployment> dispatchEmployments;
 
     private ComplianceRuleContext(Builder builder) {
         this.maxLayer = builder.maxLayer;
@@ -29,6 +35,8 @@ public class ComplianceRuleContext {
         this.workRecordDailies = builder.workRecordDailies;
         this.contractChain = builder.contractChain;
         this.organizationUnit = builder.organizationUnit;
+        this.engineer = builder.engineer;
+        this.dispatchEmployments = builder.dispatchEmployments;
     }
 
     public int maxLayer() {
@@ -55,6 +63,14 @@ public class ComplianceRuleContext {
         return organizationUnit;
     }
 
+    public Engineer engineer() {
+        return engineer;
+    }
+
+    public List<EngineerDispatchEmployment> dispatchEmployments() {
+        return dispatchEmployments;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -66,6 +82,8 @@ public class ComplianceRuleContext {
         private List<WorkRecordDaily> workRecordDailies = List.of();
         private List<LimitationDateCalculator.ChainContract> contractChain = List.of();
         private String organizationUnit;
+        private Engineer engineer;
+        private List<EngineerDispatchEmployment> dispatchEmployments = List.of();
 
         public Builder maxLayer(int maxLayer) {
             this.maxLayer = maxLayer;
@@ -94,6 +112,16 @@ public class ComplianceRuleContext {
 
         public Builder organizationUnit(String organizationUnit) {
             this.organizationUnit = organizationUnit;
+            return this;
+        }
+
+        public Builder engineer(Engineer engineer) {
+            this.engineer = engineer;
+            return this;
+        }
+
+        public Builder dispatchEmployments(List<EngineerDispatchEmployment> dispatchEmployments) {
+            this.dispatchEmployments = dispatchEmployments == null ? List.of() : dispatchEmployments;
             return this;
         }
 

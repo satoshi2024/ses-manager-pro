@@ -280,41 +280,54 @@
                             </div>
 
                             <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-umbrella me-1"></i><th:block th:text="#{cpp.section.insurance}">社会保険（未確認はNULL）</th:block></h6>
+                            <div class="text-muted small mb-2 cpp-sensitive" th:text="#{cpp.insurance.hint}">未提出の場合は理由と提出予定日を入力してください。</div>
                             <div class="row g-3 mb-3 cpp-sensitive">
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceStatus}">健康保険状態</label>
-                                    <input type="text" id="cpp-healthInsuranceStatus" data-key="healthInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="20">
+                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceStatus}">健康保険の届出</label>
+                                    <select id="cpp-healthInsuranceStatus" data-key="healthInsuranceStatus" data-value-type="string" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
+                                        <option value="" th:text="#{cpp.insurance.notEntered}">未入力</option>
+                                        <option value="SUBMITTED" th:text="#{cpp.insurance.submitted}">提出済み</option>
+                                        <option value="NOT_SUBMITTED" th:text="#{cpp.insurance.notSubmitted}">未提出</option>
+                                    </select>
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceMissingReason}">未加入理由</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceMissingReason}">未提出の理由</label>
                                     <input type="text" id="cpp-healthInsuranceMissingReason" data-key="healthInsuranceMissingReason" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceExpectedDate}">取得予定日</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.healthInsuranceExpectedDate}">提出予定日</label>
                                     <input type="date" id="cpp-healthInsuranceExpectedDate" data-key="healthInsuranceExpectedDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceStatus}">厚生年金状態</label>
-                                    <input type="text" id="cpp-pensionInsuranceStatus" data-key="pensionInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="20">
+                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceStatus}">厚生年金の届出</label>
+                                    <select id="cpp-pensionInsuranceStatus" data-key="pensionInsuranceStatus" data-value-type="string" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
+                                        <option value="" th:text="#{cpp.insurance.notEntered}">未入力</option>
+                                        <option value="SUBMITTED" th:text="#{cpp.insurance.submitted}">提出済み</option>
+                                        <option value="NOT_SUBMITTED" th:text="#{cpp.insurance.notSubmitted}">未提出</option>
+                                    </select>
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceMissingReason}">未加入理由</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceMissingReason}">未提出の理由</label>
                                     <input type="text" id="cpp-pensionInsuranceMissingReason" data-key="pensionInsuranceMissingReason" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceExpectedDate}">取得予定日</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.pensionInsuranceExpectedDate}">提出予定日</label>
                                     <input type="date" id="cpp-pensionInsuranceExpectedDate" data-key="pensionInsuranceExpectedDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceStatus}">雇用保険状態</label>
-                                    <input type="text" id="cpp-employmentInsuranceStatus" data-key="employmentInsuranceStatus" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="20">
+                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceStatus}">雇用保険の届出</label>
+                                    <select id="cpp-employmentInsuranceStatus" data-key="employmentInsuranceStatus" data-value-type="string" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
+                                        <option value="" th:text="#{cpp.insurance.notEntered}">未入力</option>
+                                        <option value="SUBMITTED" th:text="#{cpp.insurance.submitted}">提出済み</option>
+                                        <option value="NOT_SUBMITTED" th:text="#{cpp.insurance.notSubmitted}">未提出</option>
+                                    </select>
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceMissingReason}">未加入理由</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceMissingReason}">未提出の理由</label>
                                     <input type="text" id="cpp-employmentInsuranceMissingReason" data-key="employmentInsuranceMissingReason" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" maxlength="500">
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceExpectedDate}">取得予定日</label>
+                                    <label class="form-label text-muted small" th:text="#{cpp.employmentInsuranceExpectedDate}">提出予定日</label>
                                     <input type="date" id="cpp-employmentInsuranceExpectedDate" data-key="employmentInsuranceExpectedDate" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark">
                                 </div>
                                 <div class="col-12">

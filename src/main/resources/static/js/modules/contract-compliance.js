@@ -90,6 +90,17 @@ const ContractCompliance = (function () {
             detail.profile ? detail.profile.agreementReferenceId : null);
 
         const profile = detail.profile || {};
+        // 保険3種は選択式（#1021）。自由入力の既存値は消さず「要確認（原文）」として出し、
+        // そのまま保存するとサーバが400で選び直しを求める。
+        ['healthInsuranceStatus', 'pensionInsuranceStatus', 'employmentInsuranceStatus'].forEach(function (key) {
+            const select = $('#cpp-' + key);
+            select.find('option[data-legacy]').remove();
+            const value = profile[key];
+            if (value != null && value !== '' && value !== 'SUBMITTED' && value !== 'NOT_SUBMITTED') {
+                select.append($('<option>').val(value).attr('data-legacy', '1')
+                    .text(SES.i18n.t('cpp.insurance.needsReview', [value], '要確認（' + value + '）')));
+            }
+        });
         $('[data-key]').each(function () {
             const key = $(this).data('key');
             const value = profile[key];
@@ -114,6 +125,15 @@ const ContractCompliance = (function () {
             if (!target) return;
             target.value = parseHhmmToMinutes(this.value);
             refreshMinuteHintFor(targetId, true);
+        });
+
+        ['health', 'pension', 'employment'].forEach(function (kind) {
+            $('#cpp-' + kind + 'InsuranceStatus').off('change.cppInsurance').on('change.cppInsurance', function () {
+                if (this.value === 'SUBMITTED') {
+                    $('#cpp-' + kind + 'InsuranceMissingReason').val('');
+                    $('#cpp-' + kind + 'InsuranceExpectedDate').val('');
+                }
+            });
         });
 
         applyContractType(detail.contractType);
@@ -347,7 +367,9 @@ const ContractCompliance = (function () {
                 payload[key] = input.is(':checked') ? 1 : 0;
             } else if (input.is('select')) {
                 const v = input.val();
-                payload[key] = v !== '' && v != null ? parseInt(v, 10) : null;
+                // 保険の提出有無など文字列の選択肢はそのまま送る（IDの選択肢だけ数値化する）。
+                payload[key] = v === '' || v == null ? null
+                    : (input.attr('data-value-type') === 'string' ? v : parseInt(v, 10));
             } else if (input.attr('type') === 'number') {
                 const v = input.val();
                 payload[key] = v !== '' && v != null ? (key === 'dispatchFeeAmount' ? parseFloat(v) : parseInt(v, 10)) : null;

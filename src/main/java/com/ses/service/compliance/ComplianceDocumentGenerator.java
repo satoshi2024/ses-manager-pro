@@ -63,14 +63,25 @@ public class ComplianceDocumentGenerator {
     public Content build(Contract contract, ContractComplianceSnapshot snapshot, String documentType,
                          String maskLevel, String engineerName,
                          com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot) {
+        return build(contract, snapshot, documentType, maskLevel, engineerName, workerSnapshot, false);
+    }
+
+    /**
+     * 透かし付きプレビュー用（#1021）。worker の項目に値が無い所は空欄にせず「未登録」と出す。
+     * 本番帳票（preview=false）は不足項目がある時点で生成自体を止めるため、ここでは空のままにする。
+     */
+    public Content build(Contract contract, ContractComplianceSnapshot snapshot, String documentType,
+                         String maskLevel, String engineerName,
+                         com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot,
+                         boolean preview) {
         if (!DOCUMENT_TYPES.contains(documentType)) {
             throw new IllegalArgumentException("unknown document type: " + documentType);
         }
         boolean masked = !"FULL".equals(maskLevel);
         List<Section> sections = switch (documentType) {
             case TYPE_EMPLOYMENT_CONDITIONS -> employmentConditions(snapshot, masked);
-            case TYPE_DISPATCH_NOTICE -> dispatchNotice(snapshot, masked);
-            case TYPE_DISPATCH_LEDGER -> dispatchLedger(contract, snapshot, masked, engineerName, workerSnapshot);
+            case TYPE_DISPATCH_NOTICE -> dispatchNotice(snapshot, masked, engineerName, workerSnapshot, preview);
+            case TYPE_DISPATCH_LEDGER -> dispatchLedger(contract, snapshot, masked, engineerName, workerSnapshot, preview);
             case TYPE_INDIVIDUAL_CONTRACT -> individualContract(snapshot, masked);
             default -> List.of();
         };
@@ -217,7 +228,10 @@ public class ComplianceDocumentGenerator {
         return mask(sections, masked);
     }
 
-    private List<Section> dispatchNotice(ContractComplianceSnapshot s, boolean masked) {
+    private List<Section> dispatchNotice(ContractComplianceSnapshot s, boolean masked,
+                                         String engineerName,
+                                         com.ses.entity.ContractComplianceWorkerSnapshot worker,
+                                         boolean preview) {
         List<Section> sections = new ArrayList<>();
         sections.add(section("doc.section.workplace", List.of(
                 row("doc.party.name", s.getPartyName(), false),
@@ -229,6 +243,9 @@ public class ComplianceDocumentGenerator {
                 row("doc.party.dispatchTo", s.getWorkplaceName(), false),
                 row("doc.address", s.getWorkplaceAddress(), false),
                 row("doc.department", s.getWorkplaceDepartment(), false))));
+        // 派遣する人の氏名・性別・年齢区分・無期／有期・60歳以上・雇用主（#1021）。
+        // worker snapshot が無い旧経路では氏名だけ出し、無い値を推測で埋めない。
+        sections.add(section("doc.section.worker", workerRows(engineerName, worker, preview)));
         sections.add(section("doc.section.work", List.of(
                 row("cpp.workDescription", s.getWorkDescription(), false),
                 row("doc.period", period(s.getDispatchFrom(), s.getDispatchTo()), false))));
@@ -255,6 +272,7 @@ public class ComplianceDocumentGenerator {
                 row("cpp.benefitsDetail", s.getBenefitsDetail(), true),
                 row("cpp.agreementTargetFlag", flag(s.getAgreementTargetFlag()), false),
                 row("cpp.treatmentScheme", s.getTreatmentScheme(), true))));
+        sections.add(section("doc.section.insurance", insuranceRows(s, worker, preview)));
         sections.add(section("doc.section.safety", List.of(
                 row("cpp.safetyResponsibilityDetail", s.getSafetyResponsibilityDetail(), false),
                 row("cpp.safetyRuleReference", s.getSafetyRuleReference(), false))));
@@ -268,23 +286,12 @@ public class ComplianceDocumentGenerator {
 
     private List<Section> dispatchLedger(Contract contract, ContractComplianceSnapshot s, boolean masked,
                                          String engineerName,
-                                         com.ses.entity.ContractComplianceWorkerSnapshot worker) {
+                                         com.ses.entity.ContractComplianceWorkerSnapshot worker,
+                                         boolean preview) {
         List<Section> sections = new ArrayList<>();
-        List<Row> workerRows = new ArrayList<>();
-        workerRows.add(row("doc.workerName", engineerName, true));
+        List<Row> workerRows = new ArrayList<>(workerRows(engineerName, worker, preview));
         workerRows.add(row("doc.contractNo", s.getContractNo(), false));
         workerRows.add(row("doc.period", period(s.getDispatchFrom(), s.getDispatchTo()), false));
-        if (worker != null) {
-            // worker snapshot由来項目（T066 Mで帳票全項目化。worker snapshot未作成時は出力しない）
-            workerRows.add(row("doc.workerGender", worker.getGender(), true));
-            workerRows.add(row("doc.workerAgeBand", worker.getAgeBand(), true));
-            workerRows.add(row("doc.workerEmploymentTerm", worker.getEmploymentTermType(), true));
-            workerRows.add(row("doc.workerEmploymentFrom", date(worker.getEmploymentFrom()), true));
-            workerRows.add(row("doc.workerEmploymentTo", date(worker.getEmploymentTo()), true));
-            workerRows.add(row("doc.workerIndefinite", flag(worker.getIndefiniteWorkerFlag()), true));
-            workerRows.add(row("doc.workerOver60", flag(worker.getAgeOver60Flag()), true));
-            workerRows.add(row("doc.workerRestriction", worker.getWorkerRestrictionType(), true));
-        }
         // 台帳は派遣元の事業所ごとに作るため、派遣元・派遣先の行を先頭に置く（#1020）。
         sections.add(section("doc.section.workplace", List.of(
                 row("doc.party.name", s.getPartyName(), false),
@@ -306,10 +313,7 @@ public class ComplianceDocumentGenerator {
         sections.add(section("doc.section.responsible", List.of(
                 row("cpp.clientResponsibleName", s.getClientResponsibleName(), false),
                 row("cpp.dispatchResponsibleName", s.getDispatchResponsibleName(), false))));
-        sections.add(section("doc.section.insurance", List.of(
-                row("cpp.healthInsuranceStatus", s.getHealthInsuranceStatus(), true),
-                row("cpp.pensionInsuranceStatus", s.getPensionInsuranceStatus(), true),
-                row("cpp.employmentInsuranceStatus", s.getEmploymentInsuranceStatus(), true))));
+        sections.add(section("doc.section.insurance", insuranceRows(s, worker, preview)));
         sections.add(section("doc.section.wage", List.of(
                 row("cpp.dispatchFeeAmount", fee(s.getDispatchFeeAmount()), true),
                 row("cpp.dispatchFeeBasis", s.getDispatchFeeBasis(), true))));
@@ -381,6 +385,100 @@ public class ComplianceDocumentGenerator {
                 row("cpp.subcontractAllowed", flag(s.getSubcontractAllowed()), false),
                 row("cpp.acceptanceMethod", s.getAcceptanceMethod(), false))));
         return mask(sections, masked);
+    }
+
+    /**
+     * 派遣労働者の行（台帳・通知書で共通、#1021）。
+     * worker snapshot があれば氏名・雇用主名称・性別・年齢区分・無期／有期・
+     * 雇用契約期間・60歳以上を出す。プレビューで値が無い所は「未登録」と出す。
+     */
+    private List<Row> workerRows(String engineerName,
+                                 com.ses.entity.ContractComplianceWorkerSnapshot worker,
+                                 boolean preview) {
+        List<Row> rows = new ArrayList<>();
+        String name = worker != null && worker.getWorkerName() != null
+                ? worker.getWorkerName() : engineerName;
+        rows.add(row("doc.workerName", unregistered(name, preview), true));
+        if (worker == null) {
+            return rows;
+        }
+        rows.add(row("doc.employerName", unregistered(worker.getEmployerName(), preview), true));
+        rows.add(row("doc.workerGender", unregistered(worker.getGender(), preview), true));
+        rows.add(row("doc.workerAgeBand", unregistered(worker.getAgeBand(), preview), true));
+        rows.add(row("doc.workerEmploymentTerm",
+                unregistered(employmentTermLabel(worker.getEmploymentTermType()), preview), true));
+        rows.add(row("doc.workerEmploymentPeriod",
+                unregistered(employmentPeriod(worker), preview), true));
+        rows.add(row("doc.workerEmploymentFrom",
+                unregistered(date(worker.getEmploymentFrom()), preview), true));
+        // 無期に終了日は無いので、プレビューでも「未登録」にしない。
+        boolean fixedTerm = com.ses.entity.EngineerDispatchEmployment.TERM_FIXED_TERM
+                .equals(worker.getEmploymentTermType());
+        rows.add(row("doc.workerEmploymentTo",
+                fixedTerm ? unregistered(date(worker.getEmploymentTo()), preview)
+                        : date(worker.getEmploymentTo()), true));
+        rows.add(row("doc.workerIndefinite",
+                unregistered(flag(worker.getIndefiniteWorkerFlag()), preview), true));
+        rows.add(row("doc.workerOver60",
+                unregistered(flag(worker.getAgeOver60Flag()), preview), true));
+        rows.add(row("doc.workerRestriction", worker.getWorkerRestrictionType(), true));
+        return rows;
+    }
+
+    /**
+     * 保険3種の行。worker snapshot があればその現在値（未提出の理由・提出予定日を含む）を、
+     * 無ければ profile snapshot の値を出す。プレビューで値が無い所は「未登録」と出す。
+     */
+    private List<Row> insuranceRows(ContractComplianceSnapshot s,
+                                    com.ses.entity.ContractComplianceWorkerSnapshot worker,
+                                    boolean preview) {
+        if (worker == null) {
+            return List.of(
+                    row("cpp.healthInsuranceStatus", unregistered(s.getHealthInsuranceStatus(), preview), true),
+                    row("cpp.pensionInsuranceStatus", unregistered(s.getPensionInsuranceStatus(), preview), true),
+                    row("cpp.employmentInsuranceStatus", unregistered(s.getEmploymentInsuranceStatus(), preview), true));
+        }
+        return List.of(
+                row("cpp.healthInsuranceStatus", unregistered(worker.getHealthInsuranceStatus(), preview), true),
+                row("cpp.healthInsuranceMissingReason", worker.getHealthInsuranceMissingReason(), true),
+                row("cpp.healthInsuranceExpectedDate", date(worker.getHealthInsuranceExpectedDate()), true),
+                row("cpp.pensionInsuranceStatus", unregistered(worker.getPensionInsuranceStatus(), preview), true),
+                row("cpp.pensionInsuranceMissingReason", worker.getPensionInsuranceMissingReason(), true),
+                row("cpp.pensionInsuranceExpectedDate", date(worker.getPensionInsuranceExpectedDate()), true),
+                row("cpp.employmentInsuranceStatus", unregistered(worker.getEmploymentInsuranceStatus(), preview), true),
+                row("cpp.employmentInsuranceMissingReason", worker.getEmploymentInsuranceMissingReason(), true),
+                row("cpp.employmentInsuranceExpectedDate", date(worker.getEmploymentInsuranceExpectedDate()), true));
+    }
+
+    /** 無期／有期の印字値。旧行の日本語の値はそのまま出す。 */
+    private String employmentTermLabel(String termType) {
+        if (termType == null) {
+            return null;
+        }
+        return switch (termType) {
+            case com.ses.entity.EngineerDispatchEmployment.TERM_INDEFINITE -> "無期";
+            case com.ses.entity.EngineerDispatchEmployment.TERM_FIXED_TERM -> "有期";
+            default -> termType;
+        };
+    }
+
+    /** 雇用契約期間の印字値。無期は開始日だけ、有期は開始〜終了。 */
+    private String employmentPeriod(com.ses.entity.ContractComplianceWorkerSnapshot worker) {
+        if (worker.getEmploymentFrom() == null) {
+            return null;
+        }
+        if (worker.getEmploymentTo() == null) {
+            return worker.getEmploymentFrom().format(DATE) + " 〜";
+        }
+        return period(worker.getEmploymentFrom(), worker.getEmploymentTo());
+    }
+
+    /** プレビューで値が無い所は「未登録」と出す（本番帳票では空のまま。生成自体を止めるため）。 */
+    private String unregistered(String value, boolean preview) {
+        if (preview && (value == null || value.isBlank())) {
+            return "未登録";
+        }
+        return value;
     }
 
     private List<Section> mask(List<Section> sections, boolean masked) {

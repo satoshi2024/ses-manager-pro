@@ -1745,6 +1745,7 @@ INSERT IGNORE INTO m_system_config (config_key, config_value, description) VALUE
 -- 派遣・準委任コンプライアンス台豌 (T061 F1 R5)
 -- application-test.yml no specialized schema (schema-dispatch-compliance-h2.sql) to same column shape.
 -- ============================================================
+DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;
 DROP TABLE IF EXISTS t_document_delivery CASCADE;
 DROP TABLE IF EXISTS t_compliance_finding CASCADE;
 DROP TABLE IF EXISTS t_ledger_work_snapshot CASCADE;
@@ -1758,6 +1759,7 @@ DROP TABLE IF EXISTS t_employment_stability_history CASCADE;
 DROP TABLE IF EXISTS t_compliance_complaint_history CASCADE;
 DROP TABLE IF EXISTS t_compliance_work_calendar CASCADE;
 DROP TABLE IF EXISTS t_compliance_snapshot_operation CASCADE;
+DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_worker_state CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_worker_snapshot CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_profile CASCADE;
@@ -1771,6 +1773,7 @@ DROP TABLE IF EXISTS m_workplace CASCADE;
 -- 派遣・準委任コンプライアンス台豌 (T061 F1 R5)
 -- application-test.yml no specialized schema (schema-dispatch-compliance-h2.sql) to same column shape.
 -- ============================================================
+DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;
 DROP TABLE IF EXISTS t_document_delivery CASCADE;
 DROP TABLE IF EXISTS t_compliance_finding CASCADE;
 DROP TABLE IF EXISTS t_ledger_work_snapshot CASCADE;
@@ -1785,6 +1788,7 @@ DROP TABLE IF EXISTS t_compliance_complaint_history CASCADE;
 DROP TABLE IF EXISTS t_compliance_break_detail CASCADE;
 DROP TABLE IF EXISTS t_compliance_work_calendar CASCADE;
 DROP TABLE IF EXISTS t_compliance_snapshot_operation CASCADE;
+DROP TABLE IF EXISTS t_engineer_dispatch_employment CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_worker_state CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_worker_snapshot CASCADE;
 DROP TABLE IF EXISTS t_contract_compliance_profile CASCADE;
@@ -1810,8 +1814,7 @@ CREATE TABLE IF NOT EXISTS m_workplace (
   created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag      TINYINT NOT NULL DEFAULT 0,
-  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
-  CONSTRAINT uk_workplace_period UNIQUE (customer_id, name, valid_from, active_slot),
+  CONSTRAINT uk_workplace_period UNIQUE (customer_id, name, valid_from),
   CONSTRAINT uk_workplace_tenant_id UNIQUE (tenant_id, id),
   CONSTRAINT chk_workplace_period CHECK (valid_to IS NULL OR valid_from <= valid_to)
 );
@@ -1833,8 +1836,7 @@ CREATE TABLE IF NOT EXISTS m_workplace_unit (
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag  TINYINT NOT NULL DEFAULT 0,
-  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
-  CONSTRAINT uk_workplace_unit_period UNIQUE (workplace_id, name, valid_from, active_slot),
+  CONSTRAINT uk_workplace_unit_period UNIQUE (workplace_id, name, valid_from),
   CONSTRAINT chk_workplace_unit_period CHECK (valid_to IS NULL OR valid_from <= valid_to),
   CONSTRAINT fk_workplace_unit_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
     ON DELETE RESTRICT
@@ -1880,6 +1882,32 @@ CREATE TABLE IF NOT EXISTS m_dispatch_office (
   CONSTRAINT chk_dispatch_office_status CHECK (status IN ('ACTIVE', 'INACTIVE'))
 );
 CREATE INDEX IF NOT EXISTS idx_dispatch_office_scope ON m_dispatch_office(tenant_id, legal_entity_id, default_flag);
+-- V243（#1021）: 派遣労働者の雇用条件（要員別履歴）。t_engineer へのFKはH2では張らない
+-- （このschema単体で流す試験があり、t_engineer が無い場合があるため。MySQL側はV243が張る）。
+CREATE TABLE IF NOT EXISTS t_engineer_dispatch_employment (
+  id                               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id                        VARCHAR(100) NOT NULL DEFAULT 'default',
+  engineer_id                      BIGINT NOT NULL,
+  employment_term_type             VARCHAR(20) NOT NULL,
+  employment_start_date            DATE,
+  employment_end_date              DATE,
+  continuous_employment_start_date DATE,
+  valid_from                       DATE NOT NULL,
+  valid_to                         DATE,
+  version                          INT NOT NULL DEFAULT 0,
+  created_at                       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at                       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag                     TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_dispatch_employment_term_type
+    CHECK (employment_term_type IN ('INDEFINITE', 'FIXED_TERM')),
+  CONSTRAINT chk_dispatch_employment_period
+    CHECK (employment_end_date IS NULL OR employment_start_date IS NULL
+           OR employment_start_date <= employment_end_date),
+  CONSTRAINT chk_dispatch_employment_valid
+    CHECK (valid_to IS NULL OR valid_from <= valid_to)
+);
+CREATE INDEX IF NOT EXISTS idx_dispatch_employment_engineer
+  ON t_engineer_dispatch_employment (tenant_id, engineer_id, valid_from);
 
 CREATE TABLE IF NOT EXISTS t_contract_compliance_snapshot (
   id                                BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -1907,7 +1935,7 @@ CREATE TABLE IF NOT EXISTS t_contract_compliance_snapshot (
   dispatch_office_name              VARCHAR(200),
   dispatch_office_address           VARCHAR(500),
   dispatch_office_phone             VARCHAR(50),
-  dispatch_license_number           VARCHAR(100),
+  dispatch_license_number           VARCHAR(50),
   work_description                  CLOB,
   statutory_job_flag                TINYINT,
   statutory_job_reference           VARCHAR(200),
@@ -2100,6 +2128,26 @@ CREATE INDEX IF NOT EXISTS idx_profile_workplace ON t_contract_compliance_profil
 CREATE INDEX IF NOT EXISTS idx_profile_dispatch_office ON t_contract_compliance_profile(dispatch_office_id);
 CREATE INDEX IF NOT EXISTS idx_profile_limitation ON t_contract_compliance_profile(workplace_limitation_date, organization_limitation_date);
 CREATE INDEX IF NOT EXISTS idx_profile_dispatch_period ON t_contract_compliance_profile(dispatch_period_start, dispatch_period_end);
+
+-- #1021 HK-02: 派遣労働者の雇用条件の履歴（本番 migration V243 は担当A。列名は前提で統一）。
+CREATE TABLE IF NOT EXISTS t_engineer_dispatch_employment (
+  id                               BIGINT AUTO_INCREMENT PRIMARY KEY,
+  engineer_id                      BIGINT NOT NULL,
+  employment_term_type             VARCHAR(20) NOT NULL,
+  employment_start_date            DATE,
+  employment_end_date              DATE,
+  continuous_employment_start_date DATE,
+  valid_from                       DATE NOT NULL,
+  valid_to                         DATE,
+  version                          INT NOT NULL DEFAULT 0,
+  created_at                       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at                       DATETIME DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag                     TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT chk_dispatch_employment_term CHECK (employment_term_type IN ('INDEFINITE', 'FIXED_TERM')),
+  CONSTRAINT chk_dispatch_employment_valid CHECK (valid_to IS NULL OR valid_from <= valid_to)
+);
+CREATE INDEX IF NOT EXISTS idx_dispatch_employment_engineer
+  ON t_engineer_dispatch_employment(engineer_id, valid_from);
 
 CREATE TABLE IF NOT EXISTS t_contract_compliance_worker_snapshot (
   id                            BIGINT AUTO_INCREMENT PRIMARY KEY,
