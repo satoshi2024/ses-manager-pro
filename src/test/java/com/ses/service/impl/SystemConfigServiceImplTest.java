@@ -232,7 +232,7 @@ class SystemConfigServiceImplTest {
         // #545: どのキーが不正で何を入力すべきかを項目別のメッセージキーと引数（先頭は設定キー）で返す
         java.util.Map<SystemConfig, java.util.List<Object>> cases = new java.util.LinkedHashMap<>();
         cases.put(new SystemConfig("compliance.max-tier", "-1", "上限"),
-                List.of("error.config.invalidValue.min", "compliance.max-tier", "0"));
+                List.of("error.config.invalidValue.range", "compliance.max-tier", "0", "10"));
         cases.put(new SystemConfig("compliance.max-tier", "abc", "上限"),
                 List.of("error.config.invalidValue.integer", "compliance.max-tier"));
         cases.put(new SystemConfig("compliance.max-tier", "1.5", "上限"),
@@ -293,5 +293,51 @@ class SystemConfigServiceImplTest {
         service.put("commission.rate", "10", "歩合率");
         verify(mapper).insert(any(SystemConfig.class));
         assertEquals("10", service.getString("commission.rate", ""));
+    }
+
+    /** #1063: 桁違いの大きな値・意味の無い文字列を保存できて法令チェックや通知が止まらないようにする。 */
+    @Test
+    void put_上限超過と不正な一覧は400で拒否する() {
+        seed();
+        when(mapper.selectById(anyString())).thenReturn(null);
+        java.util.List<SystemConfig> invalid = java.util.List.of(
+                new SystemConfig("compliance.limitation.workplace-months", "99999999", "上限月数"),
+                new SystemConfig("compliance.limitation.organization-months", "37", "上限月数"),
+                new SystemConfig("compliance.cooling-period-months", "99999999", "クーリング"),
+                new SystemConfig("dispatch.margin.deadline-months", "99999999", "期限月数"),
+                new SystemConfig("compliance.template.DISPATCH_LEDGER.version", "99999999", "版"),
+                new SystemConfig("overtime.limit.month-normal", "99999999", "月上限"),
+                new SystemConfig("overtime.limit.exceed-month-count", "7", "回数上限"),
+                new SystemConfig("procurement.payment-max-days", "61", "支払期日上限"),
+                new SystemConfig("notice.contract-end-days", "99999999", "予告日数"),
+                new SystemConfig("cashflow.alert-months", "99999999", "先読み月数"),
+                new SystemConfig("retention.risk.bench-warn-days", "99999999", "基準日数"),
+                new SystemConfig("renewal.escalation-max-overdue-days", "99999999", "上限日数"),
+                new SystemConfig("survey.min-answers", "99999999", "匿名閾値"),
+                new SystemConfig("portal.terms.current-version", "-1", "規約版"),
+                new SystemConfig("portal.terms.current-version", "abc", "規約版"),
+                new SystemConfig("leave.balance.types", "zzz", "残数対象"),
+                new SystemConfig("leave.sales-notification.types", "zzz", "通知対象"),
+                new SystemConfig("overtime.warning.recipients", "zzz", "通知先"),
+                new SystemConfig("notification.webhook-types", "zzz", "転送種別"),
+                new SystemConfig("company.invoice-registration-number", "zzz", "登録番号"));
+        for (SystemConfig config : invalid) {
+            com.ses.common.exception.BusinessException rejected = assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> service.put(config.getConfigKey(), config.getConfigValue(), config.getDescription()),
+                    config.getConfigKey() + "=" + config.getConfigValue());
+            assertEquals(400, rejected.getCode(), config.getConfigKey());
+        }
+        verify(mapper, never()).insert(any(SystemConfig.class));
+
+        // 既定値・正規値は通る
+        service.put("compliance.limitation.workplace-months", "36", "上限月数");
+        service.put("overtime.limit.month-normal", "2700", "月上限");
+        service.put("portal.terms.current-version", "2", "規約版");
+        service.put("leave.balance.types", "有給,半休", "残数対象");
+        service.put("overtime.warning.recipients", "self,manager,hr", "通知先");
+        service.put("notification.webhook-types", "CONTRACT_END,PROJECT_URGENT", "転送種別");
+        service.put("company.invoice-registration-number", "T1234567890123", "登録番号");
+        verify(mapper, times(7)).insert(any(SystemConfig.class));
     }
 }

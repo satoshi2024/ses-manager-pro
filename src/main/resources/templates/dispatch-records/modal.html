@@ -52,6 +52,10 @@
                             <label class="form-label text-muted small" for="dr-notifiedAt" th:text="#{dispatchRecord.field.notifiedAt}">本人へ通知した日</label>
                             <input type="date" class="form-control border-theme dr-date" id="dr-notifiedAt">
                         </div>
+                        <div class="col-md-6 dr-fields" data-kinds="complaints">
+                            <label class="form-label text-muted small" for="dr-processedOn" th:text="#{dispatchRecord.field.processedOn}">処理を行った日</label>
+                            <input type="date" class="form-control border-theme dr-date" id="dr-processedOn">
+                        </div>
 
                         <!-- 教育訓練 -->
                         <div class="col-md-6 dr-fields" data-kinds="trainings">
@@ -145,7 +149,7 @@
                             <label class="form-label text-muted small" for="dr-implementedOn"><th:block th:text="#{dispatchRecord.field.implementedOn}">措置を行った日</th:block> <span class="text-danger">*</span></label>
                             <input type="date" class="form-control border-theme dr-date" id="dr-implementedOn">
                         </div>
-                        <div class="col-md-6 dr-fields dr-measure" data-kinds="stability">
+                        <div class="col-md-6 dr-fields" data-kinds="stability">
                             <label class="form-label text-muted small" for="dr-expectedPeriodBand" th:text="#{dispatchRecord.field.expectedPeriodBand}">同じ組織単位で働く見込みの期間</label>
                             <select class="form-select border-theme" id="dr-expectedPeriodBand">
                                 <option value="" th:text="#{dispatchRecord.field.bandNone}">未選択</option>

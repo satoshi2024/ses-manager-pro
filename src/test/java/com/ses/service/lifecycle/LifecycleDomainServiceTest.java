@@ -398,13 +398,28 @@ class LifecycleDomainServiceTest {
                 .templateType("RESIGNATION")
                 .name("種別検査用退社フロー-" + System.nanoTime())
                 .validFrom(LocalDate.now().minusDays(1))
-                .tasks(List.of(LifecycleTemplateTaskDto.builder()
-                        .taskCode("TYPE_CHECK")
-                        .taskName("種別検査")
-                        .assigneeRule("ROLE")
-                        .assigneeRuleValue("HR")
-                        .sortOrder(10)
-                        .build()))
+                .tasks(List.of(
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("TYPE_CHECK")
+                                .taskName("種別検査")
+                                .assigneeRule("ROLE")
+                                .assigneeRuleValue("HR")
+                                .sortOrder(10)
+                                .build(),
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("RESIGN_ASSET_RETURN")
+                                .taskName("貸与資産の返却")
+                                .assigneeRule("ROLE")
+                                .assigneeRuleValue("HR")
+                                .sortOrder(20)
+                                .build(),
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("RESIGN_DOC_RETENTION")
+                                .taskName("退社関連文書の保管")
+                                .assigneeRule("ROLE")
+                                .assigneeRuleValue("HR")
+                                .sortOrder(30)
+                                .build()))
                 .build(), adminUser.getId());
         Long casesBefore = caseMapper.selectCount(new LambdaQueryWrapper<LifecycleCase>()
                 .eq(LifecycleCase::getEngineerId, testEngineer.getId()));
@@ -699,6 +714,16 @@ class LifecycleDomainServiceTest {
                                 .assigneeRuleValue("HR")
                                 .isMandatory(1)
                                 .isBlocking(1)
+                                .sortOrder(10)
+                                .build(),
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("RESIGN_DOC_RETENTION")
+                                .taskName("退社関連文書の保管")
+                                .assigneeRule("ROLE")
+                                .assigneeRuleValue("HR")
+                                .isMandatory(1)
+                                .isBlocking(1)
+                                .sortOrder(20)
                                 .build()
                 ))
                 .build();
@@ -1059,5 +1084,52 @@ class LifecycleDomainServiceTest {
         assertFalse(scopeService.canViewCase(salesUser, entity, testEngineer));
         assertThrows(BusinessException.class, () -> caseService.getCaseDetail(created.getId(), salesUser));
         assertThrows(BusinessException.class, () -> caseService.holdCase(created.getId(), salesUser.getId(), "old applicant"));
+    }
+
+    @Test
+    @DisplayName("#1072: 退社テンプレートは必須タスクが無いと有効化できず、無効の下書きは作れる")
+    void resignationTemplateRequiresGateTasks() {
+        java.util.function.Function<List<LifecycleTemplateTaskDto>, LifecycleTemplateDto> dto =
+                tasks -> LifecycleTemplateDto.builder()
+                        .templateType("RESIGNATION")
+                        .name("必須タスク検査-" + System.nanoTime())
+                        .validFrom(LocalDate.now().minusDays(1))
+                        .tasks(tasks)
+                        .build();
+        LifecycleTemplateTaskDto asset = LifecycleTemplateTaskDto.builder()
+                .taskCode("RESIGN_ASSET_RETURN").taskName("貸与資産の返却")
+                .assigneeRule("ROLE").assigneeRuleValue("HR").sortOrder(10).build();
+        LifecycleTemplateTaskDto doc = LifecycleTemplateTaskDto.builder()
+                .taskCode("RESIGN_DOC_RETENTION").taskName("退社関連文書の保管")
+                .assigneeRule("ROLE").assigneeRuleValue("HR").sortOrder(20).build();
+
+        // 有効な退社テンプレートに必須コードが足りなければ、不足コード入りで400
+        BusinessException missing = assertThrows(BusinessException.class,
+                () -> templateService.createTemplate(dto.apply(List.of(asset)), adminUser.getId()));
+        assertEquals(400, missing.getCode());
+        assertEquals("error.lifecycle.resignationRequiredTasks", missing.getMessageKey());
+
+        // 対象雇用形態を絞った定義は、他の形態の案件へ展開されないため充足に数えない
+        LifecycleTemplateTaskDto restrictedDoc = LifecycleTemplateTaskDto.builder()
+                .taskCode("RESIGN_DOC_RETENTION").taskName("退社関連文書の保管")
+                .assigneeRule("ROLE").assigneeRuleValue("HR").sortOrder(20)
+                .targetEmploymentTypes("正社員").build();
+        assertEquals("error.lifecycle.resignationRequiredTasks", assertThrows(BusinessException.class,
+                () -> templateService.createTemplate(dto.apply(List.of(asset, restrictedDoc)),
+                        adminUser.getId())).getMessageKey());
+
+        // 無効の下書きは不足のまま作れるが、有効化の時点で断る
+        LifecycleTemplateDto draft = dto.apply(List.of(asset));
+        draft.setStatus("INACTIVE");
+        LifecycleTemplateDto createdDraft = templateService.createTemplate(draft, adminUser.getId());
+        assertEquals("INACTIVE", createdDraft.getStatus());
+        assertEquals("error.lifecycle.resignationRequiredTasks", assertThrows(BusinessException.class,
+                () -> templateService.toggleStatus(createdDraft.getId(), "ACTIVE", adminUser.getId()))
+                .getMessageKey());
+
+        // 必須2件が全雇用形態向けにあれば有効で作れる（推奨の経費精算は必須ではない）
+        LifecycleTemplateDto complete = templateService.createTemplate(
+                dto.apply(List.of(asset, doc)), adminUser.getId());
+        assertEquals("ACTIVE", complete.getStatus());
     }
 }

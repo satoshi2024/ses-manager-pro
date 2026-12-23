@@ -12,28 +12,38 @@
         : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     month.addEventListener('change', load);
     document.getElementById('leaveBalanceLoad').addEventListener('click', loadBalance);
+    const grantSubmit = document.getElementById('leaveGrantSubmit');
+    if (grantSubmit) {
+        grantSubmit.addEventListener('click', submitGrant);
+        const grantDate = document.getElementById('leaveGrantDate');
+        const today = new Date();
+        grantDate.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    }
     loadEngineerOptions();
     load();
 
     function loadEngineerOptions() {
-        const sel = document.getElementById('leaveBalanceEngineer');
-        if (!sel) return;
+        const selects = ['leaveBalanceEngineer', 'leaveGrantEngineer']
+            .map(id => document.getElementById(id)).filter(Boolean);
+        if (!selects.length) return;
         fetch('/api/engineers/options').then(read).then(data => {
             if (data.code !== 200) return;
-            const placeholder = sel.querySelector('option[value=""]');
-            sel.innerHTML = '';
-            if (placeholder) sel.appendChild(placeholder);
-            else {
-                const opt = document.createElement('option');
-                opt.value = '';
-                opt.textContent = t('leave.selectEngineer', '要員を選択...');
-                sel.appendChild(opt);
-            }
-            (data.data || []).forEach(e => {
-                const opt = document.createElement('option');
-                opt.value = e.id;
-                opt.textContent = e.name || '';
-                sel.appendChild(opt);
+            selects.forEach(sel => {
+                const placeholder = sel.querySelector('option[value=""]');
+                sel.innerHTML = '';
+                if (placeholder) sel.appendChild(placeholder);
+                else {
+                    const opt = document.createElement('option');
+                    opt.value = '';
+                    opt.textContent = t('leave.selectEngineer', '要員を選択...');
+                    sel.appendChild(opt);
+                }
+                (data.data || []).forEach(e => {
+                    const opt = document.createElement('option');
+                    opt.value = e.id;
+                    opt.textContent = e.name || '';
+                    sel.appendChild(opt);
+                });
             });
         }).catch(error => {
             console.error(error);
@@ -47,6 +57,39 @@
             clearError();
             render(data.data || []);
         }).catch(showError);
+    }
+
+    // 休暇の付与（#1065）。1日=480分で台帳へ登録し、残数を再表示する。
+    function submitGrant() {
+        const engineerId = document.getElementById('leaveGrantEngineer').value;
+        const days = Number(document.getElementById('leaveGrantDays').value);
+        const entryDate = document.getElementById('leaveGrantDate').value;
+        if (!engineerId) {
+            SES.toast.error(t('leave.selectEngineerRequired', '要員を選択してください'));
+            return;
+        }
+        if (!days || days <= 0 || !entryDate) {
+            SES.toast.error(t('leave.grant.invalid', '付与日数と付与日を入力してください'));
+            return;
+        }
+        const btn = document.getElementById('leaveGrantSubmit');
+        btn.disabled = true;
+        fetch('/api/leave/ledger/grants', {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, SES.csrf.header()),
+            body: JSON.stringify({
+                engineerId: Number(engineerId),
+                leaveType: document.getElementById('leaveGrantType').value,
+                amountMinutes: Math.round(days * 480),
+                entryDate: entryDate,
+                remarks: document.getElementById('leaveGrantRemarks').value || null
+            })
+        }).then(read).then(() => {
+            clearError();
+            SES.toast.success(t('leave.grant.success', '休暇を付与しました'));
+            document.getElementById('leaveBalanceEngineer').value = engineerId;
+            loadBalance();
+        }).catch(showError).finally(() => { btn.disabled = false; });
     }
 
     function loadBalance() {

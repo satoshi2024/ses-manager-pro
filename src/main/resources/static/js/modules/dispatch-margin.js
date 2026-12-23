@@ -20,8 +20,12 @@ const DispatchMargin = (function () {
 
     function init() {
         if (!document.getElementById('dispatch-margin-pane')) return;
-        wageModal = new bootstrap.Modal(document.getElementById('dispatchMarginWageModal'));
-        publicationModal = new bootstrap.Modal(document.getElementById('dispatchMarginPublicationModal'));
+        // #1061: モーダルが画面に無いと new bootstrap.Modal(null) が例外になり、
+        // 後続の事業所・賃金・確定版の読込まで止まる。無い場合は初期化を続ける。
+        const wageModalEl = document.getElementById('dispatchMarginWageModal');
+        const publicationModalEl = document.getElementById('dispatchMarginPublicationModal');
+        wageModal = wageModalEl ? new bootstrap.Modal(wageModalEl) : null;
+        publicationModal = publicationModalEl ? new bootstrap.Modal(publicationModalEl) : null;
         const now = new Date();
         $('#dm-fiscal-year').val(now.getFullYear() - 1);
         loadOffices();
@@ -88,7 +92,7 @@ const DispatchMargin = (function () {
         $('#dm-wage-id').val('');
         $('#dm-wage-version').val('');
         $('#dm-wage-modal-title').text(t('dispatchMargin.wage.modal.new'));
-        wageModal.show();
+        wageModal && wageModal.show();
     }
 
     function editWage(id) {
@@ -103,7 +107,7 @@ const DispatchMargin = (function () {
         $('#dm-wage-hours').val(wage.laborHours);
         $('#dm-wage-note').val(wage.note || '');
         $('#dm-wage-modal-title').text(t('dispatchMargin.wage.modal.edit'));
-        wageModal.show();
+        wageModal && wageModal.show();
     }
 
     function saveWage() {
@@ -130,7 +134,7 @@ const DispatchMargin = (function () {
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(t('dispatchMargin.msg.saved'));
-                    wageModal.hide();
+                    wageModal && wageModal.hide();
                     loadWages();
                 } else {
                     Toast.error(res.message || t('common.msg.saveFail'));
@@ -387,7 +391,7 @@ const DispatchMargin = (function () {
         $('#dm-publication-version').val(snapshot.version);
         $('#dm-published-date').val(snapshot.publishedDate || '');
         $('#dm-published-url').val(snapshot.publishedUrl || '');
-        publicationModal.show();
+        publicationModal && publicationModal.show();
     }
 
     function savePublication() {
@@ -405,7 +409,7 @@ const DispatchMargin = (function () {
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success(t('dispatchMargin.msg.saved'));
-                    publicationModal.hide();
+                    publicationModal && publicationModal.hide();
                     loadSnapshots();
                 } else {
                     Toast.error(res.message || t('common.msg.saveFail'));

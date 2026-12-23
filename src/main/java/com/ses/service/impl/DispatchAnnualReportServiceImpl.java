@@ -431,14 +431,17 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
             }
         }
 
-        // 雇用安定措置の希望の期間（区分）の無い措置
+        // 雇用安定措置の希望の期間（区分）の無い措置・希望聴取
+        // （聴取も区分ごとに数えるため、区分が無いと内訳に入らない。#1101）
         for (RecordRow row : stability) {
-            if (!"MEASURE".equals(row.getRecordKind())) {
+            boolean hearing = "HEARING".equals(row.getRecordKind());
+            if (!hearing && !"MEASURE".equals(row.getRecordKind())) {
                 continue;
             }
-            if (row.getImplementedOn() == null
-                    || row.getImplementedOn().isBefore(periodStart)
-                    || row.getImplementedOn().isAfter(periodEnd)) {
+            java.time.LocalDate recordOn = hearing ? row.getHearingOn() : row.getImplementedOn();
+            if (recordOn == null
+                    || recordOn.isBefore(periodStart)
+                    || recordOn.isAfter(periodEnd)) {
                 continue;
             }
             if (!officeContract(contracts, row.getContractId())) {
@@ -446,8 +449,9 @@ public class DispatchAnnualReportServiceImpl implements DispatchAnnualReportServ
             }
             if (!StringUtils.hasText(row.getExpectedPeriodBand())) {
                 Missing m = new Missing("MISSING_EXPECTED_BAND",
-                        "同じ組織単位で働く見込みの期間の区分（A・B・C）の無い措置",
-                        row.getWorkerName() + " " + row.getImplementedOn());
+                        "同じ組織単位で働く見込みの期間の区分（A・B・C）の無い"
+                                + (hearing ? "希望聴取" : "措置"),
+                        row.getWorkerName() + " " + recordOn);
                 m.setEngineerId(row.getWorkerId());
                 m.setContractId(row.getContractId());
                 missing.add(m);

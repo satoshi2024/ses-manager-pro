@@ -294,14 +294,25 @@ class LifecycleResignationUniquenessMySqlTest {
                 .templateType("RESIGNATION")
                 .name("L7並行起票検証-" + seq + "-" + TEMPLATE_SUFFIX.incrementAndGet())
                 .validFrom(LocalDate.now().minusDays(1))
-                .tasks(List.of(LifecycleTemplateTaskDto.builder()
-                        .taskCode("RESIGN_ASSET_RETURN")
-                        .taskName("貸与資産返却")
-                        .assigneeRule("APPLICANT")
-                        .isMandatory(1)
-                        .isBlocking(1)
-                        .evidenceType("NONE")
-                        .build()))
+                .tasks(List.of(
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("RESIGN_ASSET_RETURN")
+                                .taskName("貸与資産返却")
+                                .assigneeRule("APPLICANT")
+                                .isMandatory(1)
+                                .isBlocking(1)
+                                .evidenceType("NONE")
+                                .sortOrder(10)
+                                .build(),
+                        LifecycleTemplateTaskDto.builder()
+                                .taskCode("RESIGN_DOC_RETENTION")
+                                .taskName("退社関連文書の保管")
+                                .assigneeRule("APPLICANT")
+                                .isMandatory(1)
+                                .isBlocking(1)
+                                .evidenceType("NONE")
+                                .sortOrder(20)
+                                .build()))
                 .build(), admin.getId());
         return new Fixture(tenant, admin, engineer, template.getId());
     }

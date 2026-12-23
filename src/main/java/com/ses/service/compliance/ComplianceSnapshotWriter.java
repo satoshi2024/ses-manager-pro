@@ -209,9 +209,13 @@ public class ComplianceSnapshotWriter {
                     "limitationAssessed=" + value(limitationAssessed),
                     "contractNo=" + value(contractNo),
                     "contractDate=" + value(contractDate),
-                    "breakDetailsSnapshot=" + value(breakDetailsSnapshot),
-                    "notificationDifferenceDetail=" + value(notificationDifferenceDetail),
-                    "individualContractSnapshotId=" + value(individualContractSnapshotId));
+                    "breakDetailsSnapshot=" + value(breakDetailsSnapshot));
+            // 個別契約書との差異（notificationDifferenceDetail）と、その比較相手の
+            // snapshot ID は内容hashに入れない（#1089）。差異は「最後に交付した
+            // 個別契約書」との比較結果であり、個別契約書を交付するたびに比較相手が
+            // 自分自身へ進むため、hashに入れると内容が同じでも毎回新しいsnapshotと
+            // 交付記録が増える。差異の印字値は派遣先通知書の生成時に現在値で
+            // 組み立て直し、交付の冪等キー側で区別する。
         }
 
         private static String value(String v) {

@@ -135,6 +135,34 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
                 .minAmount(request.minAmount()).maxAmount(request.maxAmount()).versionNo(version)
                 .validFrom(request.validFrom()).validTo(request.validTo()).activeFlag(1).createdBy(actorId).build();
         routeMapper.insert(route);
+        if (base != null && request.validTo() != null) {
+            // 終了日つきの新バージョンは「この日でルートを終える」改版（#1070）。同条件の旧版を
+            // そのまま残すと、新版の終了後に無期限の旧版が復活して使われ続けるため、新版と
+            // 期間が重なる同条件の有効な旧版を新版開始日の前日で閉じる（開始日以後に始まる
+            // 旧版は期間を反転させないよう無効化する）。新版より後に始まる版は重ならないので残す。
+            // 無期限の新版では旧版は版番号の優先で使われず、将来開始なら開始まで旧版が効くため閉じない。
+            LocalDate closeOn = request.validFrom().minusDays(1);
+            for (ApprovalRoute old : sameType) {
+                if (!Objects.equals(old.getActiveFlag(), 1)
+                        || !sameConditions(old, request.organizationId(), applicantRoleCondition,
+                                request.minAmount(), request.maxAmount())
+                        || old.getValidFrom() == null || old.getValidFrom().isAfter(request.validTo())
+                        || (old.getValidTo() != null && old.getValidTo().isBefore(request.validFrom()))) {
+                    continue;
+                }
+                if (old.getValidFrom().isBefore(request.validFrom())) {
+                    routeMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ApprovalRoute>()
+                            .in("tenant_id", routeTenantValues())
+                            .eq("id", old.getId())
+                            .set("valid_to", closeOn));
+                } else {
+                    routeMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ApprovalRoute>()
+                            .in("tenant_id", routeTenantValues())
+                            .eq("id", old.getId())
+                            .set("active_flag", 0));
+                }
+            }
+        }
         if (conditionsChanged) {
             // 条件を変えた改版では旧条件のルートが新版と並行して残り続けるため、旧条件の
             // 有効な全版の適用終了日を新版の適用開始日の前日で閉じる（V75 の「旧行は
@@ -164,6 +192,26 @@ public class ApprovalAdministrationServiceImpl implements ApprovalAdministration
         return toRouteView(route, request.steps().stream().map(s -> new ApprovalRouteStepView(
                 s.stepNo(), s.parallelGroup(), s.approverType().trim().toUpperCase(),
                 normalizeApproverValue(s.approverValue()), s.slaHours(), List.of())).toList());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deactivateRoute(Long id) {
+        ApprovalRoute route = id == null ? null : routeMapper.selectOne(new LambdaQueryWrapper<ApprovalRoute>()
+                .in(ApprovalRoute::getTenantId, routeTenantValues())
+                .eq(ApprovalRoute::getId, id));
+        if (route == null) {
+            throw BusinessException.of(404, "error.approval.routeNotFound");
+        }
+        if (!Objects.equals(route.getActiveFlag(), 1)) {
+            return;
+        }
+        if (routeMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ApprovalRoute>()
+                .in("tenant_id", routeTenantValues())
+                .eq("id", id)
+                .set("active_flag", 0)) != 1) {
+            throw BusinessException.of(404, "error.approval.routeNotFound");
+        }
     }
 
     @Override

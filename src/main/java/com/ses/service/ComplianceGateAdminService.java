@@ -111,6 +111,13 @@ public interface ComplianceGateAdminService {
     /** R23-P1-01 P0-5: exact CLEAN evidence picker（document/version allow-list・CLEANのみ）。 */
     List<com.ses.dto.compliance.ComplianceEvidencePickerDto> searchEvidence(String query);
 
+    /**
+     * イベント履歴（#1085）。状態変更（凍結・有効化など）・担当割当・外部確認・
+     * 本人・資格・作成者確認・採用・内部承認を時系列で返す。
+     * 自tenantに無いmappingは404。
+     */
+    List<com.ses.dto.compliance.ComplianceMappingHistoryEventDto> listMappingHistory(Long mappingId);
+
     /** R23-P1-01 P1-7: Phase B manifest用の完全hash/ID一覧（allow-list）。 */
     com.ses.dto.compliance.ComplianceManifestDto buildManifest(Long mappingId);
 }

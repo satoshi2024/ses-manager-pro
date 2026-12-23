@@ -325,4 +325,40 @@ class LaborComplianceServiceImplTest {
                 .extracting(ComplianceFinding::getStatus)
                 .containsExactly("ACKNOWLEDGED");
     }
+
+    /** #1079: 一覧は派遣の指摘（全rule）も出し、保存済みの対応ステータスを付ける。 */
+    @Test
+    void findCurrentRisks_派遣の指摘も一覧に出る() {
+        Contract c = contract(1L, "派遣");
+        c.setContractNo("C-001");
+        c.setEngineerId(10L);
+        c.setProjectId(20L);
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(List.of(c));
+        when(bpPaymentMapper.selectMaxLayerOrderGroupedByContract()).thenReturn(List.of());
+        when(engineerMapper.selectBatchIds(any())).thenReturn(List.of());
+        when(projectMapper.selectBatchIds(any())).thenReturn(List.of());
+
+        ComplianceRuleEngine engine = org.mockito.Mockito.mock(ComplianceRuleEngine.class);
+        ComplianceFinding dispatchFinding = new ComplianceFinding(
+                "MISSING_WORKER_EMPLOYMENT", "WARNING", "派遣労働者の雇用条件が未登録です", 1L,
+                "worker-employment", null);
+        when(engine.evaluate(c)).thenReturn(List.of(dispatchFinding));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "complianceRuleEngine", engine);
+
+        com.ses.entity.ComplianceFinding persisted = new com.ses.entity.ComplianceFinding();
+        persisted.setContractId(1L);
+        persisted.setCode("MISSING_WORKER_EMPLOYMENT");
+        persisted.setConditionFingerprint("worker-employment");
+        persisted.setStatus("OPEN");
+        when(complianceFindingMapper.selectList(any())).thenReturn(List.of(persisted));
+
+        List<ContractComplianceDto> risks = service.findCurrentRisks();
+
+        assertThat(risks).hasSize(1);
+        assertThat(risks.get(0).getFindings())
+                .extracting(ComplianceFinding::getCode)
+                .containsExactly("MISSING_WORKER_EMPLOYMENT");
+        assertThat(risks.get(0).getFindings().get(0).getStatus()).isEqualTo("OPEN");
+        assertThat(risks.get(0).getFindings().get(0).getMessage()).isNotBlank();
+    }
 }

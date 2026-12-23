@@ -18,7 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 本人の雇入れ時待遇明示書（#1026）。要員本人が自分の分だけを見られる。
+ * 本人に交付された明示書（#1026、#1091）。雇入れ時・派遣時の待遇明示書と
+ * 就業条件明示書を、要員本人が自分の分だけ見られる。
  * 他の要員の明示書はIDを直接呼んでも取れない（serviceでも本人を確かめる）。
  */
 @RestController
@@ -32,16 +33,16 @@ public class MyTreatmentStatementApiController {
     @GetMapping
     public ApiResult<List<ComplianceDocumentDeliveryDto>> list() {
         return ApiResult.success(
-                complianceDocumentService.listHiringTreatmentStatements(ownEngineerId()));
+                complianceDocumentService.listMyDocuments(ownEngineerId()));
     }
 
     @GetMapping("/{deliveryId}/download")
     public ResponseEntity<byte[]> download(@PathVariable Long deliveryId) {
         byte[] pdf = complianceDocumentService
-                .downloadHiringTreatmentStatement(ownEngineerId(), deliveryId);
+                .downloadMyDocument(ownEngineerId(), deliveryId);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=\"hiring-treatment-" + deliveryId + ".pdf\"")
+                        "attachment; filename=\"treatment-statement-" + deliveryId + ".pdf\"")
                 .contentType(MediaType.APPLICATION_PDF)
                 .body(pdf);
     }

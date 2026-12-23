@@ -126,14 +126,17 @@ public class LegalEntityContextService {
     }
 
     private Long requireUniqueLegalEntity(List<Long> ids) {
-        if (ids == null || ids.isEmpty()) {
+        List<Long> distinct = ids == null ? List.of()
+                : ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            // #1062: 導入直後（法人未割当）に管理者へ「アクセス権限がありません」だけを
+            // 出すと直し方が分からない。足りない設定と直す画面を示す文言キーにする。
+            throw BusinessException.of(403, "error.legalEntity.notAssigned");
+        }
+        if (distinct.size() != 1) {
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
-        if (ids.stream().filter(Objects::nonNull).distinct().count() != 1) {
-            throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
-        }
-        return ids.stream().filter(Objects::nonNull).findFirst().orElseThrow(
-                () -> BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED"));
+        return distinct.get(0);
     }
 
     /** 既存行・関連行・現在ユーザーの法人を同一値へ束縛する。 */

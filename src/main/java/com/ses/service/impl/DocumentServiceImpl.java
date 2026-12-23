@@ -146,8 +146,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     private static final Set<String> FILE_SCOPE_SPECIAL_DOCUMENT_TYPES = Set.of(
             "PRIVATE_NOTE", "RECEIPT", "CHANGE_REQUEST_ATTACHMENT",
             // 待遇まわり（#1026）: 協定書・派遣先情報・説明資料は管理者・HRだけ、
-            // 明示書は管理者・HRと本人だけ。
+            // 明示書は管理者・HRと本人だけ。法定帳票4種（#1106）は区分版が同一台帳に
+            // 並ぶため、台帳経由は管理者・HRだけ（営業・マネージャーは契約画面の区分版）。
             "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
+            "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT",
             "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT");
     /** 電子インボイス原本はtenant内でも法人を越えて共有しない。 */
     private static final Set<String> DIGITAL_INVOICE_DOCUMENT_TYPES = Set.of(
@@ -1384,7 +1386,7 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         String searchRole = SecurityUtils.currentRole();
         if (!"管理者".equals(searchRole) && !"HR".equals(searchRole)) {
             wrapper.notIn(Document::getDocumentType, List.of(
-                    "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL",
+                    "LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO", "TREATMENT_EXPLANATION_MATERIAL", "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT",
                     "HIRING_TREATMENT_STATEMENT", "DISPATCH_TREATMENT_STATEMENT"));
         }
 
@@ -2315,7 +2317,8 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         // 待遇まわり（#1026）: 協定書・派遣先情報・説明資料は管理者・HRだけ。
         // 明示書は管理者・HRと、紐付いた要員本人だけ。
         if (Set.of("LABOR_AGREEMENT", "CLIENT_TREATMENT_INFO",
-                "TREATMENT_EXPLANATION_MATERIAL").contains(documentType)) {
+                "TREATMENT_EXPLANATION_MATERIAL",
+                    "DISPATCH_LEDGER", "DISPATCH_NOTICE", "EMPLOYMENT_CONDITIONS_STATEMENT", "INDIVIDUAL_CONTRACT").contains(documentType)) {
             String role = SecurityUtils.currentRole();
             if ("管理者".equals(role) || "HR".equals(role)) {
                 return;

@@ -274,6 +274,9 @@ const ContractCompliance = (function () {
         const isQuasi = contractType === '準委任' || contractType === '請負';
         $('[data-section="dispatch"]').toggle(isDispatch);
         $('[data-section="quasi"]').toggle(isQuasi);
+        // #1097: 就業事業所・派遣元事業所・指揮命令者など派遣だけの項目は
+        // 準委任・請負では出さない（値は保持したまま送信する）。
+        $('.cpp-dispatch-only').toggle(isDispatch);
         // 休憩の複数入力は派遣だけ。準委任・請負は従来の1件のまま（#1024）。
         $('.cpp-break-single').toggle(!isDispatch);
         // 見出しは派遣では「業務に伴う責任の程度」、準委任・請負では従来の「責任分界」。
@@ -475,7 +478,9 @@ const ContractCompliance = (function () {
         LABOR_AGREEMENT_EXPIRED: { key: 'compliance.finding.laborAgreementExpired', fallback: '使う労使協定の有効期間が終わっています' },
         LABOR_AGREEMENT_WAGE_YEAR_STALE: { key: 'compliance.finding.laborAgreementWageYearStale', fallback: '労使協定の一般賃金の年度が前年度以前です' },
         CLIENT_TREATMENT_INFO_MISSING: { key: 'compliance.finding.clientTreatmentInfoMissing', fallback: '派遣先待遇情報がまだありません' },
-        DISPATCH_TREATMENT_STATEMENT_MISSING: { key: 'compliance.finding.dispatchTreatmentStatementMissing', fallback: '派遣時の待遇明示書がまだ交付されていません' }
+        DISPATCH_TREATMENT_STATEMENT_MISSING: { key: 'compliance.finding.dispatchTreatmentStatementMissing', fallback: '派遣時の待遇明示書がまだ交付されていません' },
+        MISSING_WORKER_EMPLOYMENT: { key: 'compliance.finding.missingWorkerEmployment', fallback: '派遣労働者の雇用条件が未登録です（不足項目: {0}）' },
+        BP_WORKER_DISPATCH: { key: 'compliance.finding.bpWorkerDispatch', fallback: '派遣できるのは自社で雇用している人だけです（BP所属の要員は派遣できません）' }
     };
 
     /** fingerprint から重複指摘の対象名（帳票種別・保険種別）を表示言語で返す。 */
@@ -495,6 +500,22 @@ const ContractCompliance = (function () {
         }
         if (fingerprint === 'EMPLOYMENT') {
             return SES.i18n.t('cpp.insurance.employment', '雇用保険');
+        }
+        // 雇用条件の不足項目は fingerprint に項目コードが並ぶ（#1080）。
+        // コードのまま出さず、直す項目が分かる名前へ直す。未知のコードはそのまま残す。
+        if (finding.code === 'MISSING_WORKER_EMPLOYMENT' && fingerprint) {
+            const itemFallbacks = {
+                WORKER_NAME: '氏名', GENDER: '性別', DISPATCH_START: '派遣開始日',
+                BIRTH_DATE: '生年月日',
+                EMPLOYMENT: '雇用条件（無期・有期の別、雇用契約期間）',
+                EMPLOYMENT_TERM_TYPE: '無期・有期の別',
+                EMPLOYMENT_START_DATE: '雇用契約期間（開始日）',
+                EMPLOYMENT_END_DATE: '雇用契約期間（終了日）'
+            };
+            return fingerprint.split(',').filter(Boolean).map(function (itemCode) {
+                return SES.i18n.t('compliance.finding.missingWorkerItem.' + itemCode,
+                    itemFallbacks[itemCode] || itemCode);
+            }).join('、');
         }
         return '';
     }
@@ -852,9 +873,24 @@ const ContractCompliance = (function () {
                     + ': ' + SES.escapeHtml(d.ledgerRetentionDueDate
                         || SES.i18n.t('cpp.document.ledgerOngoing', '派遣中')) + '</span>'
                 : d.confirmedAt
-                ? '<span class="text-success small"><i class="bi bi-check-circle"></i> ' + SES.escapeHtml(String(d.confirmedAt).substring(0, 16)) + '</span>'
+                ? '<span class="text-success small"><i class="bi bi-check-circle"></i> ' + SES.escapeHtml(String(d.confirmedAt).replace('T', ' ').substring(0, 16)) + '</span>'
                 : '<button type="button" class="btn btn-sm btn-outline-success py-0 px-2" onclick="ContractCompliance.confirmDelivery(' + d.id + ')">'
                     + SES.i18n.t('cpp.document.confirm', '受領確認') + '</button>';
+            const methodLabels = {
+                EMAIL: SES.i18n.t('cpp.document.method.EMAIL', 'メール送付'),
+                FAX: SES.i18n.t('cpp.document.method.FAX', 'FAX送付'),
+                PORTAL: SES.i18n.t('cpp.document.method.PORTAL', 'ポータル交付'),
+                PAPER: SES.i18n.t('cpp.document.method.PAPER', '書面交付'),
+                OTHER: SES.i18n.t('cpp.document.method.OTHER', 'その他'),
+                INTERNAL: SES.i18n.t('cpp.document.status.stored', '保管済')
+            };
+            const methodLabel = methodLabels[d.deliveryMethod] || d.deliveryMethod || '—';
+            const wishLabel = d.recipientWishConfirmed
+                ? '<br><span class="text-muted">' + SES.escapeHtml(
+                    SES.i18n.t('cpp.document.recipientWishConfirmed', '本人の希望を確認した')
+                    + (d.recipientWishConfirmedDate ? ': ' + d.recipientWishConfirmedDate : ''))
+                    + '</span>'
+                : '';
             const changedBadge = d.contentChangedAfterDelivery
                 ? ' <span class="badge bg-warning text-dark">'
                     + SES.escapeHtml(SES.i18n.t('cpp.document.contentChanged',
@@ -865,12 +901,47 @@ const ContractCompliance = (function () {
                 '<td class="px-3 py-2 small">' + SES.escapeHtml(typeLabel) + changedBadge + '</td>' +
                 '<td class="py-2 small text-muted">v' + SES.escapeHtml(String(d.templateVersion)) + '</td>' +
                 '<td class="py-2">' + statusBadge + '</td>' +
-                '<td class="py-2 small text-muted">' + SES.escapeHtml(d.deliveredAt ? String(d.deliveredAt).substring(0, 16) : '—') + '</td>' +
+                '<td class="py-2 small">' + SES.escapeHtml(methodLabel) + wishLabel + '</td>' +
+                '<td class="py-2 small text-muted">' + SES.escapeHtml(d.deliveredAt ? String(d.deliveredAt).replace('T', ' ').substring(0, 16) : '—') + '</td>' +
                 '<td class="py-2 small">' + confirmed + '</td>' +
                 '<td class="px-3 py-2 text-end text-nowrap">' +
                 '<button type="button" class="btn btn-outline-info btn-sm" title="' + SES.i18n.t('cpp.document.download', 'ダウンロード') + '" onclick="ContractCompliance.downloadDelivery(' + d.id + ')"><i class="bi bi-download"></i></button>' +
                 '</td>' +
                 '</tr>');
+        });
+    }
+
+    // 帳票生成は snapshot を進めて profile の版も進める（#1088）。
+    // 画面が古い版を持ったままだと、自分の生成の直後の保存が
+    // 「他のユーザーが更新しました」で断られる。入力中の値は消さず、
+    // 版（と snapshot の指し先）だけを読み直す。版以外の項目が
+    // 画面の値と違う時は、他の人の変更を取り込まないよう版も取り込まない。
+    function refreshProfileVersion() {
+        $.ajax({
+            url: '/api/contracts/' + contractId + '/compliance-profile',
+            method: 'GET',
+            success: function (res) {
+                if (res.code !== 200 || !res.data || !res.data.profile
+                        || !detail || !detail.profile) {
+                    return;
+                }
+                const fresh = res.data.profile;
+                const current = detail.profile;
+                const versionKeys = ['version', 'currentSnapshotId',
+                    'currentSnapshotVersion', 'updatedAt'];
+                const othersChanged = Object.keys(current).some(function (key) {
+                    return versionKeys.indexOf(key) < 0
+                        && JSON.stringify(current[key]) !== JSON.stringify(fresh[key]);
+                });
+                if (othersChanged) {
+                    return;
+                }
+                versionKeys.forEach(function (key) {
+                    current[key] = fresh[key];
+                });
+                $('#cd-profile-version').text(
+                    current.version != null ? ('v' + current.version) : '');
+            }
         });
     }
 
@@ -895,6 +966,7 @@ const ContractCompliance = (function () {
                         ? SES.i18n.t('cpp.document.ledgerStored', '台帳を確定して保管しました')
                         : SES.i18n.t('cpp.documents.generated', '帳票を生成し交付記録を作成しました'));
                     loadDocuments();
+                    refreshProfileVersion();
                 } else {
                     Toast.error(res.message || SES.i18n.t('js.common.error_network', '通信エラー'));
                 }
@@ -908,12 +980,27 @@ const ContractCompliance = (function () {
         });
     }
 
+    // #1092: 押しただけで記録せず、受け取った日とメモを入れる窓を出す。
     function confirmDelivery(deliveryId) {
+        $('#cd-doc-confirm-delivery-id').val(deliveryId);
+        const today = new Date();
+        $('#cd-doc-confirm-received-date').val(today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0'));
+        $('#cd-doc-confirm-note').val('');
+        new bootstrap.Modal(document.getElementById('cd-doc-confirm-modal')).show();
+    }
+
+    function submitConfirmDelivery() {
+        const deliveryId = $('#cd-doc-confirm-delivery-id').val();
         $.ajax({
             url: '/api/contracts/' + contractId + '/compliance-documents/' + deliveryId + '/confirm',
             method: 'POST',
+            data: {
+                receivedDate: $('#cd-doc-confirm-received-date').val() || null,
+                note: $('#cd-doc-confirm-note').val() || null
+            },
             success: function (res) {
                 if (res.code === 200) {
+                    bootstrap.Modal.getInstance(document.getElementById('cd-doc-confirm-modal')).hide();
                     Toast.success(SES.i18n.t('cpp.documents.confirmed', '受領確認を記録しました'));
                     loadDocuments();
                 } else {
@@ -923,6 +1010,7 @@ const ContractCompliance = (function () {
             error: function (err) {
                 Toast.error((err.responseJSON && err.responseJSON.message)
                     || SES.i18n.t('js.common.error_network', '通信エラー'));
+                loadDocuments();
             }
         });
     }
@@ -945,6 +1033,7 @@ contentType: 'application/json',
 data: JSON.stringify({ documentType: documentType, deliveryMethod: 'NONE' }),
 xhrFields: { responseType: 'blob' },
 success: function (blob, status, xhr) {
+refreshProfileVersion();
 const url = URL.createObjectURL(blob);
 window.open(url, '_blank');
 setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
@@ -1376,7 +1465,7 @@ addClientTreatmentInfo: addClientTreatmentInfo, downloadClientTreatmentFile: dow
 startFinding: startFinding,
 generateDocument: generateDocument, previewDocument: previewDocument,
 addBreak: addBreak, fillDefaultText: fillDefaultText,
-confirmDelivery: confirmDelivery, downloadDelivery: downloadDelivery,
+confirmDelivery: confirmDelivery, submitConfirmDelivery: submitConfirmDelivery, downloadDelivery: downloadDelivery,
 openBpOrderModal: openBpOrderModal, addBpOrderUndecidedRow: addBpOrderUndecidedRow,
 issueBpOrder: issueBpOrder, downloadBpOrderPdf: downloadBpOrderPdf,
 ackFinding: ackFinding, resolveFinding: resolveFinding, exceptionFinding: exceptionFinding

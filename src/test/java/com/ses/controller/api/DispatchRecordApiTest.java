@@ -97,9 +97,12 @@ class DispatchRecordApiTest {
 
         mockMvc.perform(post(base + "/stability").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"eventId\":\"ev-s1\",\"recordKind\":\"HEARING\","
-                                + "\"hearingOn\":\"2026-06-03\",\"hearingContent\":\"架空の希望内容\"}"))
+                                + "\"hearingOn\":\"2026-06-03\",\"hearingContent\":\"架空の希望内容\","
+                                + "\"expectedPeriodBand\":\"B\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.recordKind").value("HEARING"));
+                .andExpect(jsonPath("$.data.recordKind").value("HEARING"))
+                // 希望聴取にも見込みの期間の区分が入る（#1101）
+                .andExpect(jsonPath("$.data.expectedPeriodBand").value("B"));
 
         for (String kind : new String[]{"complaints", "trainings", "consultings", "stability"}) {
             mockMvc.perform(get(base + "/" + kind))
@@ -131,9 +134,13 @@ class DispatchRecordApiTest {
         mockMvc.perform(post(base).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"eventId\":\"ev-case-a2\",\"caseId\":\"case-a\",\"complaintType\":\"SOURCE\","
                                 + "\"receivedAt\":\"2026-06-10\",\"action\":\"架空の処理\","
-                                + "\"resolution\":\"架空の結果\",\"notifiedAt\":\"2026-06-12\"}"))
+                                + "\"resolution\":\"架空の結果\",\"notifiedAt\":\"2026-06-12\","
+                                + "\"processedOn\":\"2026-06-11\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.stage").value("PROCESSING"));
+                .andExpect(jsonPath("$.data.stage").value("PROCESSING"))
+                // 処理の行の日付は処理日（#1102）
+                .andExpect(jsonPath("$.data.processedOn").value("2026-06-11"))
+                .andExpect(jsonPath("$.data.recordDate").value("2026-06-11"));
         // 後から未処理の案件
         mockMvc.perform(post(base).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"eventId\":\"ev-case-b\",\"caseId\":\"case-b\",\"complaintType\":\"CLIENT\","
@@ -362,11 +369,22 @@ class DispatchRecordApiTest {
                                 + "\"consultantName\":\"架空担当者\",\"content\":\"架空の秘密の相談本文\"}"))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(post(base + "/complaints").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventId\":\"ev-secret-2\",\"caseId\":\"ev-secret\","
+                                + "\"complaintType\":\"CLIENT\",\"receivedAt\":\"2026-06-01\","
+                                + "\"action\":\"架空の処理\",\"resolution\":\"架空の結果\","
+                                + "\"processedOn\":\"2026-06-03\"}"))
+                .andExpect(status().isOk());
+
         RequestPostProcessor manager = tenantAuthentication(9003L, "マネージャー");
         mockMvc.perform(get(base + "/complaints").with(manager))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].kind").value("complaints"))
                 .andExpect(jsonPath("$.data[0].receivedAt").value("2026-06-01"))
+                // 処理済みかどうかと処理日はマネージャーにも返る（#1103・#1102）
+                .andExpect(jsonPath("$.data[0].resolved").value(true))
+                .andExpect(jsonPath("$.data[0].processedOn").value("2026-06-03"))
                 .andExpect(jsonPath("$.data[0].content").doesNotExist())
                 .andExpect(jsonPath("$.data[0].workerName").doesNotExist())
                 .andExpect(content().string(not(containsString("架空の秘密の苦情本文"))));
@@ -414,6 +432,12 @@ class DispatchRecordApiTest {
         mockMvc.perform(post(base + "/complaints").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"eventId\":\"ev-future-c\",\"complaintType\":\"CLIENT\","
                                 + "\"receivedAt\":\"2999-06-01\",\"content\":\"架空の内容\"}"))
+                .andExpect(status().isBadRequest());
+        // 処理日が申出を受けた日より前は拒否される（#1102）
+        mockMvc.perform(post(base + "/complaints").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"eventId\":\"ev-processed-before\",\"complaintType\":\"CLIENT\","
+                                + "\"receivedAt\":\"2026-06-10\",\"action\":\"架空の処理\","
+                                + "\"processedOn\":\"2026-06-09\"}"))
                 .andExpect(status().isBadRequest());
     }
 

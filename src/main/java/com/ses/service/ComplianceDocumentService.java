@@ -30,7 +30,8 @@ public interface ComplianceDocumentService {
     /** プレビューPDFを返す（透かし付き・DB保存なし・§9.6）。 */
     byte[] preview(Long contractId, ComplianceDocumentGenerateRequest request);
 
-    ComplianceDocumentDeliveryDto confirm(Long contractId, Long deliveryId, String note);
+    ComplianceDocumentDeliveryDto confirm(Long contractId, Long deliveryId, String note,
+                                          java.time.LocalDate receivedDate);
 
     /** 生成済みPDFを返す（scanStatus CLEAN確認・アクセスログ記録済み）。 */
     byte[] download(Long contractId, Long deliveryId);
@@ -43,7 +44,13 @@ public interface ComplianceDocumentService {
             Long engineerId, ComplianceDocumentGenerateRequest request);
 
     ComplianceDocumentDeliveryDto confirmHiringTreatmentStatement(
-            Long engineerId, Long deliveryId, String note);
+            Long engineerId, Long deliveryId, String note, java.time.LocalDate receivedDate);
+
+    /** 本人に交付された明示書の一覧（#1091。本人だけ、管理者・HRは全件）。 */
+    java.util.List<ComplianceDocumentDeliveryDto> listMyDocuments(Long engineerId);
+
+    /** 本人の明示書PDF（#1091）。他人の交付行・本人向けでない種別は404。 */
+    byte[] downloadMyDocument(Long engineerId, Long deliveryId);
 
     /** 本人の明示書は本人だけ（管理者・HRは全件）。 */
     byte[] downloadHiringTreatmentStatement(Long engineerId, Long deliveryId);

@@ -239,6 +239,63 @@ class EngineerDispatchEmploymentApiTest {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    @WithMockUser(username = "hr-audit", roles = "HR")
+    void 登録変更削除は前後の値を監査へ残し賃金の文章そのものは出さない() throws Exception {
+        long engineerId = insertEngineer("契約社員");
+        String base = "/api/engineers/" + engineerId + "/dispatch-employment";
+        String wageBefore = "賃金は月額30万円を基準とする";
+        String wageAfter = "賃金は月額32万円を基準とする";
+
+        String created = mockMvc.perform(post(base).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employmentTermType\":\"FIXED_TERM\","
+                                + "\"employmentStartDate\":\"2026-04-01\",\"employmentEndDate\":\"2027-03-31\","
+                                + "\"continuousEmploymentStartDate\":\"2025-04-01\","
+                                + "\"validFrom\":\"2026-04-01\",\"validTo\":\"2027-03-31\","
+                                + "\"wageDeterminationDetail\":\"" + wageBefore + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long id = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(created).path("data").path("id").asLong();
+
+        mockMvc.perform(put(base + "/" + id).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employmentTermType\":\"INDEFINITE\","
+                                + "\"employmentStartDate\":\"2026-04-01\","
+                                + "\"continuousEmploymentStartDate\":\"2025-04-01\","
+                                + "\"validFrom\":\"2026-04-01\",\"version\":0,"
+                                + "\"wageDeterminationDetail\":\"" + wageAfter + "\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete(base + "/" + id).param("version", "1").with(csrf()))
+                .andExpect(status().isOk());
+
+        java.util.List<java.util.Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT username, method, application_code, before_state, after_state FROM t_audit_log "
+                        + "WHERE reference_type = 'ENGINEER_DISPATCH_EMPLOYMENT' AND reference_id = ? ORDER BY id", id);
+        org.junit.jupiter.api.Assertions.assertEquals(3, rows.size(), rows.toString());
+        org.junit.jupiter.api.Assertions.assertEquals("DISPATCH_EMPLOYMENT_CREATED", rows.get(0).get("application_code"));
+        org.junit.jupiter.api.Assertions.assertEquals("DISPATCH_EMPLOYMENT_UPDATED", rows.get(1).get("application_code"));
+        org.junit.jupiter.api.Assertions.assertEquals("DISPATCH_EMPLOYMENT_DELETED", rows.get(2).get("application_code"));
+        String before = String.valueOf(rows.get(1).get("before_state"));
+        String after = String.valueOf(rows.get(1).get("after_state"));
+        // 無期・有期と期間の前後が分かる
+        org.junit.jupiter.api.Assertions.assertTrue(before.contains("term=FIXED_TERM"), before);
+        org.junit.jupiter.api.Assertions.assertTrue(before.contains("2027-03-31"), before);
+        org.junit.jupiter.api.Assertions.assertTrue(after.contains("term=INDEFINITE"), after);
+        // 賃金の文章・金額そのものは監査へ出さず、変わったことは指紋で分かる
+        for (java.util.Map<String, Object> row : rows) {
+            String states = row.get("before_state") + "|" + row.get("after_state");
+            org.junit.jupiter.api.Assertions.assertFalse(states.contains("30万円"), states);
+            org.junit.jupiter.api.Assertions.assertFalse(states.contains("32万円"), states);
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(before.contains("wage=set#"), before);
+        org.junit.jupiter.api.Assertions.assertTrue(after.contains("wage=set#"), after);
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                before.substring(before.indexOf("wage=")), after.substring(after.indexOf("wage=")));
+        org.junit.jupiter.api.Assertions.assertEquals("deleted", rows.get(2).get("after_state"));
+    }
+
     private long insertEngineer(String employmentType) {
         jdbcTemplate.update("INSERT INTO t_engineer (tenant_id, full_name, employment_type, status) "
                 + "VALUES ('default', '雇用条件確認用要員', ?, 'Bench')", employmentType);

@@ -574,6 +574,10 @@ function editEngineer(id) {
                 $('#eng-version').val(eng.version != null ? eng.version : '');
                 $('#eng-fullName').val(eng.fullName);
                 $('#eng-fullNameKana').val(eng.fullNameKana);
+                // 生年月日・性別・国籍（#1067。派遣の法定帳票の必須項目）
+                $('#eng-birthDate').val(eng.birthDate || '');
+                $('#eng-gender').val(eng.gender || '');
+                $('#eng-nationality').val(eng.nationality || '');
                 $('#eng-employmentType').val(eng.employmentType);
                 loadEngineerBpAffiliation(eng.id);
                 $('#eng-status').val(eng.status);
@@ -674,6 +678,9 @@ function saveEngineer() {
     const data = {
         fullName: fullName,
         fullNameKana: fullNameKana,
+        birthDate: $('#eng-birthDate').val() || null,
+        gender: $('#eng-gender').val() || null,
+        nationality: $('#eng-nationality').val() || null,
         initialName: computedInitial,
         employmentType: $('#eng-employmentType').val(),
         status: $('#eng-status').val(),
@@ -873,5 +880,129 @@ function deleteEngineer(id, version) {
                 }
             });
         }
+    });
+}
+
+// ---------------------------------------------------------------
+// スキルマスタ管理（#1066。要員一覧のモーダルから登録・変更・削除する）
+// ---------------------------------------------------------------
+let skillTagsCache = [];
+
+function skillCategoryLabel(category) {
+    const keys = {
+        '言語': 'skill.category.language', 'FW': 'skill.category.framework', 'DB': 'skill.category.database',
+        'クラウド': 'skill.category.cloud', 'OS': 'skill.category.os', 'ツール': 'skill.category.tool',
+        'その他': 'skill.category.other'
+    };
+    return keys[category] ? SES.i18n.t(keys[category], category) : (category || '');
+}
+
+function openSkillTagModal() {
+    resetSkillTagForm();
+    loadSkillTags();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('skillTagModal')).show();
+}
+
+function loadSkillTags() {
+    $.ajax({
+        url: '/api/skill-tags',
+        method: 'GET',
+        success: function (res) {
+            skillTagsCache = (res.code === 200 && res.data) ? res.data : [];
+            const tbody = $('#skill-tag-body').empty();
+            if (!skillTagsCache.length) {
+                tbody.append('<tr><td colspan="3" class="text-center text-muted py-3">'
+                    + SES.escapeHtml(SES.i18n.t('skill.empty', 'スキルが登録されていません')) + '</td></tr>');
+                return;
+            }
+            skillTagsCache.forEach(function (skill) {
+                tbody.append('<tr><td>' + SES.escapeHtml(skill.skillName || '') + '</td><td>'
+                    + SES.escapeHtml(skillCategoryLabel(skill.category)) + '</td>'
+                    + '<td class="text-end text-nowrap">'
+                    + '<button type="button" class="btn btn-sm btn-outline-info me-1" onclick="editSkillTag(' + skill.id + ')">'
+                    + SES.escapeHtml(SES.i18n.t('common.edit', '編集')) + '</button>'
+                    + '<button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteSkillTag(' + skill.id + ')">'
+                    + SES.escapeHtml(SES.i18n.t('common.delete', '削除')) + '</button></td></tr>');
+            });
+        }
+    });
+}
+
+function resetSkillTagForm() {
+    $('#skill-tag-id').val('');
+    $('#skill-tag-name').val('');
+    $('#skill-tag-category').val('言語');
+    $('#skillTagSaveLabel').text(SES.i18n.t('common.register', '登録'));
+}
+
+function editSkillTag(id) {
+    const skill = skillTagsCache.find(function (s) { return s.id === id; });
+    if (!skill) return;
+    $('#skill-tag-id').val(skill.id);
+    $('#skill-tag-name').val(skill.skillName || '');
+    // 選択肢に無い分類（取込で増えた等）でも保存で消えないよう現在値を補う
+    const categorySelect = $('#skill-tag-category');
+    if (skill.category && !categorySelect.find('option[value="' + skill.category + '"]').length) {
+        categorySelect.append($('<option>').val(skill.category).text(skill.category));
+    }
+    categorySelect.val(skill.category || 'その他');
+    $('#skillTagSaveLabel').text(SES.i18n.t('common.update', '更新'));
+}
+
+function saveSkillTag() {
+    const name = $('#skill-tag-name').val().trim();
+    if (!name) {
+        Toast.error(SES.i18n.t('skill.nameRequired', 'スキル名を入力してください'));
+        return;
+    }
+    const id = $('#skill-tag-id').val();
+    $.ajax({
+        url: id ? '/api/skill-tags/' + id : '/api/skill-tags',
+        method: id ? 'PUT' : 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ skillName: name, category: $('#skill-tag-category').val() }),
+        success: function (res) {
+            if (res.code === 200) {
+                Toast.success(SES.i18n.t('common.saved', '保存しました'));
+                resetSkillTagForm();
+                loadSkillTags();
+                loadSearchSkills();
+            } else {
+                Toast.error(res.message || SES.i18n.t('error.saveFailed'));
+            }
+        },
+        error: function (err) {
+            Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
+        }
+    });
+}
+
+function deleteSkillTag(id) {
+    Swal.fire({
+        title: SES.i18n.t('common.deleteConfirmTitle', '削除確認'),
+        text: SES.i18n.t('skill.deleteConfirm', 'このスキルを削除しますか？要員・案件に付いているスキルは削除できません。'),
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('common.delete', '削除'),
+        cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+    }).then(function (result) {
+        if (!result.isConfirmed) return;
+        $.ajax({
+            url: '/api/skill-tags/' + id,
+            method: 'DELETE',
+            success: function (res) {
+                if (res.code === 200) {
+                    Toast.success(SES.i18n.t('common.deleted', '削除しました'));
+                    resetSkillTagForm();
+                    loadSkillTags();
+                    loadSearchSkills();
+                } else {
+                    Toast.error(res.message || SES.i18n.t('error.deleteFailed'));
+                }
+            },
+            error: function (err) {
+                Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
+            }
+        });
     });
 }

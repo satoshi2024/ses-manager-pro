@@ -88,7 +88,8 @@ public class DispatchLedgerAssembler {
                 .map(row -> new DispatchLedgerData.Complaint(row.getReceivedAt(),
                         row.getComplaintType(), row.getContent(), row.getAction(),
                         row.getResolution(), row.getNotifiedAt(),
-                        row.getCaseId() != null && resolvedCases.contains(row.getCaseId())))
+                        row.getCaseId() != null && resolvedCases.contains(row.getCaseId()),
+                        row.getProcessedOn()))
                 .toList();
 
         List<DispatchLedgerData.Training> trainings = effective(
