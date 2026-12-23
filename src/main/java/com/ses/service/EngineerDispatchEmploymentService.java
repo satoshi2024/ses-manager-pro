@@ -22,5 +22,6 @@ public interface EngineerDispatchEmploymentService {
 
     EngineerDispatchEmployment update(Long engineerId, Long id, EngineerDispatchEmploymentSaveRequest request);
 
-    void delete(Long engineerId, Long id);
+    /** versionが無い・古い削除は409にする。 */
+    void delete(Long engineerId, Long id, Integer version);
 }

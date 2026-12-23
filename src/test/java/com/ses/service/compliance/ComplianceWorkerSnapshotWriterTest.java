@@ -80,7 +80,7 @@ class ComplianceWorkerSnapshotWriterTest {
         profile.setContractId(contractId);
         profile.setDispatchPeriodStart(LocalDate.of(2026, 4, 1));
         profile.setDispatchPeriodEnd(LocalDate.of(2027, 3, 31));
-        profile.setHealthInsuranceStatus("提出済み");
+        profile.setHealthInsuranceStatus("SUBMITTED");
     }
 
     private ContractComplianceWorkerSnapshot ensure(LocalDateTime deliveredAt) {
@@ -154,9 +154,51 @@ class ComplianceWorkerSnapshotWriterTest {
     @Test
     void 生年月日と性別が空でも不足項目として止まる() {
         jdbcTemplate.update("UPDATE t_engineer SET gender=NULL, birth_date=NULL WHERE id=?", engineerId);
-        var assessment = writer.assess(contract, profile, "試験株式会社");
+        var assessment = writer.assess(contract, profile, "試験株式会社", LocalDate.of(2026, 4, 1));
         assertThat(assessment.complete()).isFalse();
         assertThat(assessment.missingLabelsJa()).contains("性別", "生年月日");
+    }
+
+    @Test
+    void 雇用条件は生成日に有効な行を使い派遣期間の外では端の日へ寄せる() {
+        // 2026-09-30 までの契約を 10 月に更新した。年齢の基準日は派遣開始日のまま。
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET employment_end_date='2026-09-30', "
+                + "valid_to='2026-09-30' WHERE engineer_id=?", engineerId);
+        jdbcTemplate.update("INSERT INTO t_engineer_dispatch_employment "
+                + "(engineer_id, employment_term_type, employment_start_date, employment_end_date, valid_from) "
+                + "VALUES (?, 'FIXED_TERM', '2026-10-01', '2027-09-30', '2026-10-01')", engineerId);
+
+        assertThat(employmentToAt(LocalDate.of(2026, 3, 1))).isEqualTo(LocalDate.of(2026, 9, 30));
+        assertThat(employmentToAt(LocalDate.of(2026, 9, 30))).isEqualTo(LocalDate.of(2026, 9, 30));
+        assertThat(employmentToAt(LocalDate.of(2026, 10, 1))).isEqualTo(LocalDate.of(2027, 9, 30));
+        // 派遣終了後に作っても、終了日より後の雇用条件は使わない。
+        jdbcTemplate.update("UPDATE t_engineer_dispatch_employment SET valid_to='2027-03-31' "
+                + "WHERE engineer_id=? AND valid_from='2026-10-01'", engineerId);
+        assertThat(employmentToAt(LocalDate.of(2028, 1, 1))).isEqualTo(LocalDate.of(2027, 9, 30));
+    }
+
+    private LocalDate employmentToAt(LocalDate asOf) {
+        var candidate = writer.assess(contract, profile, "試験株式会社", asOf).candidate();
+        assertThat(candidate.getAgeAtReferenceDate()).isEqualTo(LocalDate.of(2026, 4, 1));
+        return candidate.getEmploymentTo();
+    }
+
+    @Test
+    void 雇用主の名称が空なら不足項目として止まる() {
+        assertThatThrownBy(() -> writer.ensureWorkerSnapshot(contract, profile, " ", "default",
+                LocalDateTime.now().withNano(0)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(String.valueOf(((BusinessException) e).getArgs()[0]))
+                        .isEqualTo("EMPLOYER_NAME"));
+    }
+
+    @Test
+    void 相手の版が自分の交付時刻より後でも内容が同じなら再利用する() {
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        ContractComplianceWorkerSnapshot first = ensure(now);
+        ContractComplianceWorkerSnapshot second = ensure(now.minusSeconds(5));
+        assertThat(second.getId()).isEqualTo(first.getId());
+        assertThat(snapshotCount()).isEqualTo(1);
     }
 
     @Test

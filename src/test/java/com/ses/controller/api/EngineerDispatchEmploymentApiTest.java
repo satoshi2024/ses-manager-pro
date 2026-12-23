@@ -88,7 +88,12 @@ class EngineerDispatchEmploymentApiTest {
                 .andExpect(jsonPath("$.data.employmentEndDate").doesNotExist())
                 .andExpect(jsonPath("$.data.version").value(1));
 
+        // versionが無い・古い削除は409
         mockMvc.perform(delete(base + "/" + id).with(csrf()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(delete(base + "/" + id).param("version", "0").with(csrf()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(delete(base + "/" + id).param("version", "1").with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(get(base))
                 .andExpect(jsonPath("$.data.items.length()").value(0));

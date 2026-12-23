@@ -40,7 +40,9 @@ public class MissingWorkerEmploymentRule extends AbstractComplianceRule {
     protected List<ComplianceFinding> evaluateEnabled(Contract contract, ComplianceRuleContext context) {
         LocalDate dispatchStart = ComplianceWorkerSnapshotWriter.dispatchStart(contract, context.profile());
         EngineerDispatchEmployment employment = WorkerSnapshotAssembler.selectValidAt(
-                context.dispatchEmployments(), dispatchStart);
+                context.dispatchEmployments(),
+                ComplianceWorkerSnapshotWriter.employmentReferenceDate(
+                        contract, context.profile(), LocalDate.now()));
         WorkerSnapshotAssembler.Assessment assessment = WorkerSnapshotAssembler.assess(
                 context.engineer(), employment, context.profile(), dispatchStart, null);
         if (assessment.complete()) {

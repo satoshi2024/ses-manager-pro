@@ -135,13 +135,6 @@ public final class SafeErrorPolicy {
             "MISSING_REMUNERATION", "VAGUE_PAYMENT_DAY", "MISSING_TERMS",
             "MISSING_PAYMENT_DUE_DATE", "EXCEEDS_MAX_PAYMENT_DAYS", "FEE_BEARER_PAYEE_WARNING");
     /**
-     * 契約書テンプレートの差し込み項目エラー（#829）。差し込み値は項目key列
-     * （サーバ固定のカタログ語彙）だけで、利用者入力は含まない。表示時に key を
-     * {@code contractTemplate.field.<key>} の項目名へ利用者の言語で解決する。
-     * 未知の key は項目名にせず落とす（生の文字列は通さない）。
-     * key の正本は ContractTemplateFields。
-     */
-    /**
      * 派遣労働者の雇用条件未登録（#1021）。差し込み値は不足項目 code 列
      * （サーバ固定の語彙）だけで、利用者入力は含まない。表示時に code を
      * {@code contract.compliance.missingWorkerEmployment.field.<code>} の項目名へ解決する。
@@ -151,7 +144,15 @@ public final class SafeErrorPolicy {
             "contract.compliance.missingWorkerEmployment";
     private static final Set<String> KNOWN_WORKER_EMPLOYMENT_FIELD_CODES = Set.of(
             "WORKER_NAME", "GENDER", "DISPATCH_START", "BIRTH_DATE", "EMPLOYMENT",
-            "EMPLOYMENT_TERM_TYPE", "EMPLOYMENT_START_DATE", "EMPLOYMENT_END_DATE");
+            "EMPLOYMENT_TERM_TYPE", "EMPLOYMENT_START_DATE", "EMPLOYMENT_END_DATE",
+            "EMPLOYER_NAME");
+    /**
+     * 契約書テンプレートの差し込み項目エラー（#829）。差し込み値は項目key列
+     * （サーバ固定のカタログ語彙）だけで、利用者入力は含まない。表示時に key を
+     * {@code contractTemplate.field.<key>} の項目名へ利用者の言語で解決する。
+     * 未知の key は項目名にせず落とす（生の文字列は通さない）。
+     * key の正本は ContractTemplateFields。
+     */
     private static final Set<String> CONTRACT_TEMPLATE_FIELD_ARG_KEYS = Set.of(
             "error.contractTemplate.missingFields",
             "error.contractTemplate.fieldNotAllowedForAudience",

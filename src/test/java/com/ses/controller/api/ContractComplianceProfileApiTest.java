@@ -637,6 +637,40 @@ class ContractComplianceProfileApiTest {
         assertEquals("2026-05-01", String.valueOf(row.get("health_insurance_expected_date")));
     }
 
+    @Test
+    @WithMockUser(roles = "管理者")
+    void 契約と違う法人の派遣元事業所は選択肢に出ず保存は400で既定は同じ法人から入る() throws Exception {
+        long contractId = insertDispatchContract();
+        insertProfile(contractId);
+        jdbcTemplate.update("UPDATE t_contract SET legal_entity_id = 1 WHERE id = ?", contractId);
+        jdbcTemplate.update("INSERT INTO m_dispatch_office (name, legal_entity_id, default_flag) VALUES "
+                + "('cpp other entity office', 987102020, 1), ('cpp same office', 1, 0), ('cpp default office', 1, 1)");
+        Long otherId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_dispatch_office WHERE name='cpp other entity office'", Long.class);
+        Long defaultId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_dispatch_office WHERE name='cpp default office'", Long.class);
+
+        mockMvc.perform(get("/api/contracts/" + contractId + "/compliance-profile"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.dispatchOffices[?(@.name == 'cpp same office')]").exists())
+                .andExpect(jsonPath("$.data.dispatchOffices[?(@.name == 'cpp other entity office')]").doesNotExist());
+
+        Map<String, Object> payload = fullPayload();
+        payload.put("version", 0);
+        payload.put("dispatchOfficeId", otherId);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest());
+
+        payload.put("dispatchOfficeId", null);
+        mockMvc.perform(put("/api/contracts/" + contractId + "/compliance-profile")
+                        .with(csrf()).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profile.dispatchOfficeId").value(defaultId.intValue()));
+    }
+
     // ===== データ準備 =====
 
     private long insertDispatchContract() {

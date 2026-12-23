@@ -1814,7 +1814,8 @@ CREATE TABLE IF NOT EXISTS m_workplace (
   created_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag      TINYINT NOT NULL DEFAULT 0,
-  CONSTRAINT uk_workplace_period UNIQUE (customer_id, name, valid_from),
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  CONSTRAINT uk_workplace_period UNIQUE (customer_id, name, valid_from, active_slot),
   CONSTRAINT uk_workplace_tenant_id UNIQUE (tenant_id, id),
   CONSTRAINT chk_workplace_period CHECK (valid_to IS NULL OR valid_from <= valid_to)
 );
@@ -1836,7 +1837,8 @@ CREATE TABLE IF NOT EXISTS m_workplace_unit (
   created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_flag  TINYINT NOT NULL DEFAULT 0,
-  CONSTRAINT uk_workplace_unit_period UNIQUE (workplace_id, name, valid_from),
+  active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN deleted_flag = 0 THEN 1 ELSE NULL END),
+  CONSTRAINT uk_workplace_unit_period UNIQUE (workplace_id, name, valid_from, active_slot),
   CONSTRAINT chk_workplace_unit_period CHECK (valid_to IS NULL OR valid_from <= valid_to),
   CONSTRAINT fk_workplace_unit_workplace FOREIGN KEY (workplace_id) REFERENCES m_workplace(id)
     ON DELETE RESTRICT
@@ -1935,7 +1937,7 @@ CREATE TABLE IF NOT EXISTS t_contract_compliance_snapshot (
   dispatch_office_name              VARCHAR(200),
   dispatch_office_address           VARCHAR(500),
   dispatch_office_phone             VARCHAR(50),
-  dispatch_license_number           VARCHAR(50),
+  dispatch_license_number           VARCHAR(100),
   work_description                  CLOB,
   statutory_job_flag                TINYINT,
   statutory_job_reference           VARCHAR(200),

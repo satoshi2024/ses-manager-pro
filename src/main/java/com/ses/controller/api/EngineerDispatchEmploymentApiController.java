@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -50,8 +51,9 @@ public class EngineerDispatchEmploymentApiController {
     }
 
     @DeleteMapping("/{id}")
-    public ApiResult<Boolean> delete(@PathVariable Long engineerId, @PathVariable Long id) {
-        employmentService.delete(engineerId, id);
+    public ApiResult<Boolean> delete(@PathVariable Long engineerId, @PathVariable Long id,
+                                     @RequestParam(required = false) Integer version) {
+        employmentService.delete(engineerId, id, version);
         return ApiResult.success(true);
     }
 }

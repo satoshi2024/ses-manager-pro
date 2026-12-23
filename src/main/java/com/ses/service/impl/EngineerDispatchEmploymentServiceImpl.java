@@ -61,6 +61,7 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
     @Transactional(rollbackFor = Exception.class)
     public EngineerDispatchEmployment create(Long engineerId, EngineerDispatchEmploymentSaveRequest request) {
         assertCanEdit();
+        lockEngineer(engineerId);
         Engineer engineer = requireEngineer(engineerId);
         assertNotBp(engineer);
         validate(request, null, engineerId);
@@ -78,6 +79,7 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
     public EngineerDispatchEmployment update(Long engineerId, Long id,
                                              EngineerDispatchEmploymentSaveRequest request) {
         assertCanEdit();
+        lockEngineer(engineerId);
         Engineer engineer = requireEngineer(engineerId);
         assertNotBp(engineer);
         EngineerDispatchEmployment entity = requireEmployment(engineerId, id);
@@ -95,11 +97,19 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void delete(Long engineerId, Long id) {
+    public void delete(Long engineerId, Long id, Integer version) {
         assertCanEdit();
         requireEngineer(engineerId);
         EngineerDispatchEmployment entity = requireEmployment(engineerId, id);
-        employmentMapper.deleteById(entity.getId());
+        if (version == null || !version.equals(entity.getVersion())) {
+            throw BusinessException.of(409, "dispatchEmployment.error.versionConflict");
+        }
+        // 確認の後に他の人が保存した場合も消さないよう、versionを条件に付ける。
+        if (employmentMapper.delete(new LambdaQueryWrapper<EngineerDispatchEmployment>()
+                .eq(EngineerDispatchEmployment::getId, entity.getId())
+                .eq(EngineerDispatchEmployment::getVersion, version)) == 0) {
+            throw BusinessException.of(409, "dispatchEmployment.error.versionConflict");
+        }
     }
 
     // ===== 権限・対象の確認 =====
@@ -121,6 +131,15 @@ public class EngineerDispatchEmploymentServiceImpl implements EngineerDispatchEm
         if (!canEdit()) {
             throw BusinessException.of(403, "error.forbidden");
         }
+    }
+
+    /**
+     * 同じ要員への同時の登録・変更を1件ずつにする（適用期間の重なりを残さないため）。
+     * transaction の最初の読取りより前に呼ぶこと。先に普通の読取りをすると、
+     * lock を待った後も待つ前の内容が見え、相手が登録した行に気付かない。
+     */
+    private void lockEngineer(Long engineerId) {
+        engineerMapper.selectByIdForUpdate(engineerId);
     }
 
     private Engineer requireEngineer(Long engineerId) {

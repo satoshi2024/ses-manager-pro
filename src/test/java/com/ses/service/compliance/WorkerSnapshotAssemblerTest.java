@@ -79,7 +79,7 @@ class WorkerSnapshotAssemblerTest {
     @Test
     void 有期の雇用条件と氏名と雇用主と保険が候補に入る() {
         ContractComplianceProfile profile = new ContractComplianceProfile();
-        profile.setHealthInsuranceStatus("未提出");
+        profile.setHealthInsuranceStatus("NOT_SUBMITTED");
         profile.setHealthInsuranceMissingReason("加入手続中");
         profile.setHealthInsuranceExpectedDate(LocalDate.of(2026, 5, 1));
         var assessment = WorkerSnapshotAssembler.assess(engineer(LocalDate.of(1990, 4, 1)),
@@ -92,7 +92,7 @@ class WorkerSnapshotAssemblerTest {
         assertThat(candidate.getEmploymentFrom()).isEqualTo(LocalDate.of(2025, 4, 1));
         assertThat(candidate.getEmploymentTo()).isEqualTo(LocalDate.of(2027, 3, 31));
         assertThat(candidate.getIndefiniteWorkerFlag()).isEqualTo(0);
-        assertThat(candidate.getHealthInsuranceStatus()).isEqualTo("未提出");
+        assertThat(candidate.getHealthInsuranceStatus()).isEqualTo("NOT_SUBMITTED");
         assertThat(candidate.getHealthInsuranceMissingReason()).isEqualTo("加入手続中");
         assertThat(candidate.getHealthInsuranceExpectedDate()).isEqualTo(LocalDate.of(2026, 5, 1));
     }

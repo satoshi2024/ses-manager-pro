@@ -50,18 +50,18 @@ public final class WorkerSnapshotAssembler {
     }
 
     /**
-     * 派遣開始日に有効な雇用条件の行を選ぶ。
-     * valid_from が派遣開始日以前で、valid_to が NULL か派遣開始日以降の行のうち、
+     * 基準日に有効な雇用条件の行を選ぶ。
+     * valid_from が基準日以前で、valid_to が NULL か基準日以降の行のうち、
      * valid_from が最も新しいものを返す（期間が重ならない前提の安全側の選択）。
      */
     public static EngineerDispatchEmployment selectValidAt(List<EngineerDispatchEmployment> rows,
-                                                           LocalDate dispatchStart) {
-        if (rows == null || rows.isEmpty() || dispatchStart == null) {
+                                                           LocalDate referenceDate) {
+        if (rows == null || rows.isEmpty() || referenceDate == null) {
             return null;
         }
         return rows.stream()
-                .filter(row -> row.getValidFrom() != null && !row.getValidFrom().isAfter(dispatchStart))
-                .filter(row -> row.getValidTo() == null || !row.getValidTo().isBefore(dispatchStart))
+                .filter(row -> row.getValidFrom() != null && !row.getValidFrom().isAfter(referenceDate))
+                .filter(row -> row.getValidTo() == null || !row.getValidTo().isBefore(referenceDate))
                 .max(Comparator.comparing(EngineerDispatchEmployment::getValidFrom)
                         .thenComparing(row -> row.getId() == null ? 0L : row.getId()))
                 .orElse(null);
@@ -90,7 +90,7 @@ public final class WorkerSnapshotAssembler {
      * snapshot 候補を組み立てる。
      *
      * @param engineer      要員（氏名・性別・生年月日）
-     * @param employment    派遣期間に有効な雇用条件（未登録なら null）
+     * @param employment    基準日に有効な雇用条件（未登録なら null）
      * @param profile       契約の compliance profile（保険3種の現在値）
      * @param dispatchStart 派遣開始日（年齢判定の基準日）
      * @param employerName  雇用主名称（発行法人プロフィールの法人名＝派遣元）

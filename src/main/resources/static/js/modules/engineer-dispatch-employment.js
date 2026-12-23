@@ -148,12 +148,12 @@
                     Toast.success(t('dispatchEmployment.msg.saved', '派遣の雇用条件を保存しました'));
                     load();
                 } else {
-                    Toast.error(res.message || t('dispatchEmployment.loadFailed', '派遣の雇用条件の取得に失敗しました'));
+                    Toast.error(res.message || t('dispatchEmployment.saveFailed', '派遣の雇用条件の保存に失敗しました'));
                 }
             },
             error: function (xhr) {
                 Toast.error((xhr.responseJSON && xhr.responseJSON.message)
-                    || t('dispatchEmployment.loadFailed', '派遣の雇用条件の取得に失敗しました'));
+                    || t('dispatchEmployment.saveFailed', '派遣の雇用条件の保存に失敗しました'));
             }
         });
     };
@@ -172,19 +172,20 @@
                 return;
             }
             $.ajax({
-                url: '/api/engineers/' + engineerId + '/dispatch-employment/' + id,
+                url: '/api/engineers/' + engineerId + '/dispatch-employment/' + id
+                    + '?version=' + encodeURIComponent(itemsById[id].version),
                 method: 'DELETE',
                 success: function (res) {
                     if (res.code === 200) {
                         Toast.success(t('dispatchEmployment.msg.deleted', '派遣の雇用条件を削除しました'));
                         load();
                     } else {
-                        Toast.error(res.message || t('dispatchEmployment.loadFailed', '派遣の雇用条件の取得に失敗しました'));
+                        Toast.error(res.message || t('dispatchEmployment.deleteFailed', '派遣の雇用条件の削除に失敗しました'));
                     }
                 },
                 error: function (xhr) {
                     Toast.error((xhr.responseJSON && xhr.responseJSON.message)
-                        || t('dispatchEmployment.loadFailed', '派遣の雇用条件の取得に失敗しました'));
+                        || t('dispatchEmployment.deleteFailed', '派遣の雇用条件の削除に失敗しました'));
                 }
             });
         });

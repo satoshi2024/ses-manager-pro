@@ -68,6 +68,8 @@ class ComplianceDocumentApiTest {
     void setUp() {
         org.mockito.Mockito.when(organizationScopeService.hasFullAccess()).thenReturn(true);
         systemConfigService.put("compliance.template.DISPATCH_LEDGER.version", "1", "test");
+        // 雇用主の名称（派遣元）が空だと台帳・通知書の本番生成は止まる（#1021）。
+        systemConfigService.put("company.name", "帳票試験株式会社", "test");
         // engineer-schema-h2.sql はG2 gate表（m_compliance_mapping_version / t_compliance_responsible_assignment 等）を
         // DROPしないため、前テストのseed行がm_workplaceのIDリセットと衝突して残る（shared H2 DB）。各テストの先頭で
         // G2 gate seedを掃除して他テストの行を参照しないこと（AGENTS.md: 自分でinsertした行以外を読まない）。
@@ -104,6 +106,7 @@ class ComplianceDocumentApiTest {
 
     @org.junit.jupiter.api.AfterEach
     void cleanupFixtures() {
+        jdbcTemplate.update("DELETE FROM m_system_config WHERE config_key='company.name'");
         clearGateSeed();
         clearComplianceRenditions();
     }

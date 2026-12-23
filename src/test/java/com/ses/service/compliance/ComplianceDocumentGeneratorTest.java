@@ -60,9 +60,9 @@ class ComplianceDocumentGeneratorTest {
         s.setDispatchResponsibleName("佐藤自社");
         s.setDispatchFeeAmount(new BigDecimal("120000"));
         s.setDispatchFeeBasis("月額");
-        s.setHealthInsuranceStatus("加入済み");
-        s.setPensionInsuranceStatus("加入済み");
-        s.setEmploymentInsuranceStatus("加入済み");
+        s.setHealthInsuranceStatus("SUBMITTED");
+        s.setPensionInsuranceStatus("SUBMITTED");
+        s.setEmploymentInsuranceStatus("SUBMITTED");
         s.setSocialInsuranceProcedureIncompleteReason("手続中");
         s.setSourceComplaintContactName("苦情窓口A");
         s.setClientComplaintContactName("苦情窓口B");
@@ -88,7 +88,7 @@ class ComplianceDocumentGeneratorTest {
                 .contains("120000", "月額");
         assertThat(rows(full, "doc.section.insurance"))
                 .extracting(row -> row.value())
-                .contains("加入済み", "手続中");
+                .contains("提出済み", "手続中");
         assertThat(rows(full, "doc.section.worktime"))
                 .extracting(row -> row.value())
                 .contains("09:00", "18:00", "12:00", "13:00");
@@ -167,13 +167,12 @@ class ComplianceDocumentGeneratorTest {
         worker.setEmploymentTo(LocalDate.of(2026, 3, 31));
         worker.setIndefiniteWorkerFlag(0);
         worker.setAgeOver60Flag(1);
-        worker.setWorkerRestrictionType("無");
 
         ComplianceDocumentGenerator.Content content = generator.build(contract(), snapshot(),
                 ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER, "FULL", "山田太郎", worker);
         assertThat(rows(content, "doc.section.worker"))
                 .extracting(row -> row.value())
-                .contains("男性", "60歳以上", "有期", "2025-04-01", "2026-03-31", "×", "○", "無");
+                .contains("男性", "60歳以上", "有期", "2025-04-01 〜 2026-03-31", "×", "○");
 
         // worker snapshot由来項目はsensitive（MASKでマスク）
         ComplianceDocumentGenerator.Content masked = generator.build(contract(), snapshot(),
@@ -256,7 +255,7 @@ class ComplianceDocumentGeneratorTest {
         worker.setEmploymentTo(LocalDate.of(2027, 3, 31));
         worker.setIndefiniteWorkerFlag(0);
         worker.setAgeOver60Flag(1);
-        worker.setHealthInsuranceStatus("未提出");
+        worker.setHealthInsuranceStatus("NOT_SUBMITTED");
         worker.setHealthInsuranceMissingReason("加入手続中");
         worker.setHealthInsuranceExpectedDate(LocalDate.of(2026, 5, 1));
 
@@ -278,6 +277,22 @@ class ComplianceDocumentGeneratorTest {
         assertThat(rows(ledger, "doc.section.insurance"))
                 .extracting(row -> row.value())
                 .contains("未提出", "加入手続中");
+    }
+
+    @Test
+    void 保険の状態は日本語で印字し選択肢に無い旧値は未確認と出す() {
+        com.ses.entity.ContractComplianceWorkerSnapshot worker = new com.ses.entity.ContractComplianceWorkerSnapshot();
+        worker.setHealthInsuranceStatus("SUBMITTED");
+        worker.setPensionInsuranceStatus("NOT_SUBMITTED");
+        worker.setEmploymentInsuranceStatus("加入済み");
+        for (String type : java.util.List.of(ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER,
+                ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE)) {
+            assertThat(rows(generator.build(contract(), snapshot(), type, "FULL", "山田太郎", worker),
+                    "doc.section.insurance"))
+                    .extracting(row -> row.value()).as(type)
+                    .contains("提出済み", "未提出", "未確認")
+                    .doesNotContain("SUBMITTED", "NOT_SUBMITTED", "加入済み");
+        }
     }
 
     @Test

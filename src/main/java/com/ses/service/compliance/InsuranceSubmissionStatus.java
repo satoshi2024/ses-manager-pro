@@ -27,4 +27,18 @@ public final class InsuranceSubmissionStatus {
     public static boolean isKnown(String status) {
         return SUBMITTED.equals(status) || NOT_SUBMITTED.equals(status);
     }
+
+    /**
+     * 帳票の印字値。未入力は null のまま返し、2値以外（以前の自由入力）は原文を出さず「未確認」とする。
+     */
+    public static String printLabel(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        return switch (status) {
+            case SUBMITTED -> "提出済み";
+            case NOT_SUBMITTED -> "未提出";
+            default -> "未確認";
+        };
+    }
 }

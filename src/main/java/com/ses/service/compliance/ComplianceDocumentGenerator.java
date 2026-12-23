@@ -196,9 +196,9 @@ public class ComplianceDocumentGenerator {
                 row("cpp.dispatchFeeCurrency", s.getDispatchFeeCurrency(), true))));
         sections.add(section("doc.section.insurance", List.of(
                 row("doc.socialInsuranceReason", s.getSocialInsuranceProcedureIncompleteReason(), true),
-                row("cpp.healthInsuranceStatus", s.getHealthInsuranceStatus(), true),
-                row("cpp.pensionInsuranceStatus", s.getPensionInsuranceStatus(), true),
-                row("cpp.employmentInsuranceStatus", s.getEmploymentInsuranceStatus(), true))));
+                row("cpp.healthInsuranceStatus", InsuranceSubmissionStatus.printLabel(s.getHealthInsuranceStatus()), true),
+                row("cpp.pensionInsuranceStatus", InsuranceSubmissionStatus.printLabel(s.getPensionInsuranceStatus()), true),
+                row("cpp.employmentInsuranceStatus", InsuranceSubmissionStatus.printLabel(s.getEmploymentInsuranceStatus()), true))));
         sections.add(section("doc.section.benefits", List.of(
                 row("cpp.benefitsDetail", s.getBenefitsDetail(), true),
                 row("cpp.benefitsProvidedFlag", flag(s.getBenefitsProvidedFlag()), true),
@@ -409,19 +409,10 @@ public class ComplianceDocumentGenerator {
                 unregistered(employmentTermLabel(worker.getEmploymentTermType()), preview), true));
         rows.add(row("doc.workerEmploymentPeriod",
                 unregistered(employmentPeriod(worker), preview), true));
-        rows.add(row("doc.workerEmploymentFrom",
-                unregistered(date(worker.getEmploymentFrom()), preview), true));
-        // 無期に終了日は無いので、プレビューでも「未登録」にしない。
-        boolean fixedTerm = com.ses.entity.EngineerDispatchEmployment.TERM_FIXED_TERM
-                .equals(worker.getEmploymentTermType());
-        rows.add(row("doc.workerEmploymentTo",
-                fixedTerm ? unregistered(date(worker.getEmploymentTo()), preview)
-                        : date(worker.getEmploymentTo()), true));
         rows.add(row("doc.workerIndefinite",
                 unregistered(flag(worker.getIndefiniteWorkerFlag()), preview), true));
         rows.add(row("doc.workerOver60",
                 unregistered(flag(worker.getAgeOver60Flag()), preview), true));
-        rows.add(row("doc.workerRestriction", worker.getWorkerRestrictionType(), true));
         return rows;
     }
 
@@ -434,18 +425,18 @@ public class ComplianceDocumentGenerator {
                                     boolean preview) {
         if (worker == null) {
             return List.of(
-                    row("cpp.healthInsuranceStatus", unregistered(s.getHealthInsuranceStatus(), preview), true),
-                    row("cpp.pensionInsuranceStatus", unregistered(s.getPensionInsuranceStatus(), preview), true),
-                    row("cpp.employmentInsuranceStatus", unregistered(s.getEmploymentInsuranceStatus(), preview), true));
+                    row("cpp.healthInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(s.getHealthInsuranceStatus()), preview), true),
+                    row("cpp.pensionInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(s.getPensionInsuranceStatus()), preview), true),
+                    row("cpp.employmentInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(s.getEmploymentInsuranceStatus()), preview), true));
         }
         return List.of(
-                row("cpp.healthInsuranceStatus", unregistered(worker.getHealthInsuranceStatus(), preview), true),
+                row("cpp.healthInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(worker.getHealthInsuranceStatus()), preview), true),
                 row("cpp.healthInsuranceMissingReason", worker.getHealthInsuranceMissingReason(), true),
                 row("cpp.healthInsuranceExpectedDate", date(worker.getHealthInsuranceExpectedDate()), true),
-                row("cpp.pensionInsuranceStatus", unregistered(worker.getPensionInsuranceStatus(), preview), true),
+                row("cpp.pensionInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(worker.getPensionInsuranceStatus()), preview), true),
                 row("cpp.pensionInsuranceMissingReason", worker.getPensionInsuranceMissingReason(), true),
                 row("cpp.pensionInsuranceExpectedDate", date(worker.getPensionInsuranceExpectedDate()), true),
-                row("cpp.employmentInsuranceStatus", unregistered(worker.getEmploymentInsuranceStatus(), preview), true),
+                row("cpp.employmentInsuranceStatus", unregistered(InsuranceSubmissionStatus.printLabel(worker.getEmploymentInsuranceStatus()), preview), true),
                 row("cpp.employmentInsuranceMissingReason", worker.getEmploymentInsuranceMissingReason(), true),
                 row("cpp.employmentInsuranceExpectedDate", date(worker.getEmploymentInsuranceExpectedDate()), true));
     }

@@ -219,7 +219,8 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         // 不足項目名を日本語で出す（値なし法定項目を推測で埋めない・空欄の本番帳票を作らない）。
         com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot;
         if (com.ses.service.compliance.ComplianceWorkerSnapshotWriter.isDispatch(contract)) {
-            var assessment = workerSnapshotWriter.assess(contract, profile, snapshot.getPartyName());
+            var assessment = workerSnapshotWriter.assess(contract, profile, snapshot.getPartyName(),
+                    deliveredAt.toLocalDate());
             if (!assessment.complete()
                     && (ComplianceDocumentGenerator.TYPE_DISPATCH_LEDGER.equals(request.getDocumentType())
                     || ComplianceDocumentGenerator.TYPE_DISPATCH_NOTICE.equals(request.getDocumentType()))) {
@@ -229,10 +230,10 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
             if (assessment.complete()) {
                 workerSnapshot = workerSnapshotWriter.ensureWorkerSnapshot(
                         contract, profile, snapshot.getPartyName(), tenantId(), deliveredAt);
-                // deliveredAt 以前の snapshot だけを選ぶ。作った版の snapshot_at は deliveredAt 以下。
+                // 並行生成で相手の版を再利用した時は、その版より前の交付にならないよう時刻を合わせる。
                 if (workerSnapshot.getSnapshotAt() != null
                         && workerSnapshot.getSnapshotAt().isAfter(deliveredAt)) {
-                    workerSnapshot = workerSnapshot(contract, deliveredAt);
+                    deliveredAt = workerSnapshot.getSnapshotAt();
                 }
             } else {
                 workerSnapshot = workerSnapshot(contract, deliveredAt);
@@ -391,7 +392,8 @@ public class ComplianceDocumentServiceImpl implements ComplianceDocumentService 
         // 値が無い所は「未登録」と出す（透かし付きプレビューは不足があっても作れる）。
         com.ses.entity.ContractComplianceWorkerSnapshot workerSnapshot;
         if (com.ses.service.compliance.ComplianceWorkerSnapshotWriter.isDispatch(contract)) {
-            workerSnapshot = workerSnapshotWriter.assess(contract, profile, snapshot.getPartyName())
+            workerSnapshot = workerSnapshotWriter.assess(contract, profile, snapshot.getPartyName(),
+                            deliveredAt.toLocalDate())
                     .candidate();
         } else {
             workerSnapshot = workerSnapshot(contract, deliveredAt);
