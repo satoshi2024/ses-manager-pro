@@ -39,13 +39,13 @@ public class ExcelExportService {
                         org.springframework.context.i18n.LocaleContextHolder.getLocale());
     }
 
-    /** 要員一覧ヘッダー（画面の列名と同じキー）。 */
+    /** 要員一覧ヘッダー（画面の列名と同じキー）。退社日（#1018）の見出しは日本語に固定する。 */
     private String[] engineerHeaders() {
         return new String[]{
                 message("engineer.name", "氏名"), message("engineer.nameKana", "フリガナ"),
                 message("engineer.status", "稼働状態"), message("engineer.employmentType", "雇用形態"),
                 message("engineer.experience", "経験年数"), message("engineer.expectedPrice", "希望単価"),
-                message("engineer.availableDate", "稼働可能日")};
+                message("engineer.availableDate", "稼働可能日"), "退社日"};
     }
 
     /** 契約一覧ヘッダー（画面の列名と同じキー）。 */
@@ -141,6 +141,7 @@ public class ExcelExportService {
             sheet.setColumnWidth(4, 12 * 256);
             sheet.setColumnWidth(5, 14 * 256);
             sheet.setColumnWidth(6, 16 * 256);
+            sheet.setColumnWidth(7, 16 * 256);
 
             int rowIndex = 1;
             for (Engineer e : rows) {
@@ -160,6 +161,7 @@ public class ExcelExportService {
 
                 Cell dateCell = row.createCell(6);
                 setDateCell(dateCell, e.getAvailableDate(), dateStyle);
+                setDateCell(row.createCell(7), e.getResignedAt(), dateStyle);
             }
 
             return writeToBytes(workbook);
@@ -433,6 +435,7 @@ public class ExcelExportService {
             }
             setBigDecimalCell(row.createCell(5), e.getExpectedUnitPrice(), numberStyle);
             setDateCell(row.createCell(6), e.getAvailableDate(), dateStyle);
+            setDateCell(row.createCell(7), e.getResignedAt(), dateStyle);
         }
     }
 
@@ -468,6 +471,7 @@ public class ExcelExportService {
         sheet.setColumnWidth(4, 12 * 256);
         sheet.setColumnWidth(5, 14 * 256);
         sheet.setColumnWidth(6, 16 * 256);
+        sheet.setColumnWidth(7, 16 * 256);
     }
 
     private void setContractColumnWidths(Sheet sheet) {

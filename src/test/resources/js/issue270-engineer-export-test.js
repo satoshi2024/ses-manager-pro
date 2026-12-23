@@ -15,7 +15,7 @@ async function main() {
     const values = {
         '#searchName': '', '#searchStatus': '', '#searchEmpType': '',
         '#searchSalesUser': '', '#searchRiskLevel': '',
-        '#searchAccountLink': 'true', '#searchSkill': ''
+        '#searchIncludeResigned': 'true', '#searchAccountLink': 'true', '#searchSkill': ''
     };
     const downloads = [];
     const chain = (sel) => ({
@@ -64,6 +64,9 @@ async function main() {
     assert.ok(downloads[1][0].startsWith('/api/engineers/export-csv?'), downloads[1][0]);
     assert.ok(downloads[1][0].includes('accountLinked=true'),
         'CSV出力に accountLinked が無い: ' + downloads[1][0]);
+
+    // 「退社済み」の条件は送らない（含めるかはサーバーがロールで決める。#1018）
+    assert.ok(downloads.every(([url]) => !url.includes('includeResigned')), JSON.stringify(downloads));
 
     // 未紐付け（false）もそのまま渡る
     values['#searchAccountLink'] = 'false';

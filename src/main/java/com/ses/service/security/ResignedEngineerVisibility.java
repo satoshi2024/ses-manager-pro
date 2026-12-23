@@ -8,6 +8,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
  *
  * <p>退社済みは既定で一覧・検索から外す。「退社済みを表示」の条件で出せるのは
  * 管理者・人事（HR）だけとし、他のロールが条件を付けても外れたままにする。</p>
+ *
+ * <p>例外は要員一覧のExcel・CSV出力で、管理者・人事なら条件を付けなくても退社済みを含める（#1018）。
+ * 出力は {@link #canViewResigned()} だけで判定し、画面の一覧は {@link #includeResigned(Boolean)} で判定する。</p>
  */
 public final class ResignedEngineerVisibility {
 

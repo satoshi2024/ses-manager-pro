@@ -90,7 +90,6 @@ public class CsvApiController {
             @RequestParam(required = false) Long salesUserId,
             @RequestParam(required = false) String riskLevel,
             @RequestParam(required = false) Boolean accountLinked,
-            @RequestParam(required = false) Boolean includeResigned,
             HttpServletResponse response) throws IOException {
 
         ExportConcurrencyLimiter.acquire();
@@ -109,8 +108,8 @@ public class CsvApiController {
             String tenantId = com.ses.service.accounting.AccountingTenantContextHolder
                     .requireTenantContext();
             qw.eq(Engineer::getTenantId, tenantId);
-            // 退社済みは既定で外す。「退社済みを表示」は管理者・人事だけが効く（#697。一覧と同じ）。
-            if (!com.ses.service.security.ResignedEngineerVisibility.includeResigned(includeResigned)) {
+            // 管理者・人事の出力は、画面の「退社済み」の条件に依らず退社済みを含める。他のロールには含めない（#1018）。
+            if (!com.ses.service.security.ResignedEngineerVisibility.canViewResigned()) {
                 qw.isNull(Engineer::getResignedAt);
             }
             if (StringUtils.hasText(fullName)) qw.like(Engineer::getFullName, LikeEscape.escape(fullName));

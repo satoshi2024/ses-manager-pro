@@ -62,6 +62,31 @@ class EngineerCsvServiceImplTest {
         assertEquals(4, result.getErrors().get(1).getLine());
     }
 
+    /** #1018: 末尾に退社日の列が増えても、出力した CSV をそのまま再取込できる（退社日は取り込まない）。 */
+    @Test
+    void 退社日つきの出力をそのまま再取込できる() {
+        Engineer resigned = new Engineer();
+        resigned.setFullName("退社太郎");
+        resigned.setEmploymentType("正社員");
+        resigned.setStatus("Bench");
+        resigned.setRemarks("備考あり");
+        resigned.setResignedAt(java.time.LocalDate.of(2026, 12, 1));
+
+        String csv = new String(service.exportCsv(List.of(resigned)), StandardCharsets.UTF_8);
+        assertTrue(csv.lines().findFirst().orElseThrow().endsWith(",退社日"), csv);
+        assertTrue(csv.lines().skip(1).findFirst().orElseThrow().endsWith(",備考あり,2026-12-01"), csv);
+
+        CsvImportResultDto result = importCsv(csv);
+
+        assertEquals(1, result.getSuccessCount());
+        assertTrue(result.getErrors().isEmpty());
+        org.mockito.ArgumentCaptor<Engineer> saved = org.mockito.ArgumentCaptor.forClass(Engineer.class);
+        Mockito.verify(engineerService).save(saved.capture());
+        assertEquals("退社太郎", saved.getValue().getFullName());
+        assertEquals("備考あり", saved.getValue().getRemarks());
+        assertNull(saved.getValue().getResignedAt());
+    }
+
     @Test
     void importCsv_空行はスキップされエラーにならない() {
         String csv = String.join("\r\n",
