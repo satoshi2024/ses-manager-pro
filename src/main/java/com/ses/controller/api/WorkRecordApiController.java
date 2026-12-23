@@ -101,14 +101,32 @@ public class WorkRecordApiController {
     }
 
     /**
-     * 月次確定の解除（管理者のみ）。
+     * 月次確定の解除（管理者のみ。#1111）。
      * SecurityConfig の requestMatchers でも管理者に制限しており二重防御。
+     * 理由は必須で、URL（アクセスログ等）に残らないよう本文で受ける。
+     * workRecordId を付けるとその1件だけ、付けなければ月の確定行すべてを解除する。
+     * 理由の必須・上限は service 側でも検証するため、本文なし・空理由は400になる。
      */
     @PostMapping("/reopen")
     @PreAuthorize("hasRole('管理者')")
-    public ApiResult<Void> reopenMonth(@RequestParam String month) {
-        workRecordService.reopenMonth(month);
+    public ApiResult<Void> reopenMonth(@RequestParam String month,
+                                       @RequestBody(required = false) ReopenRequest request) {
+        String reason = request == null ? null : request.getReason();
+        if (request != null && request.getWorkRecordId() != null) {
+            workRecordService.reopenOne(request.getWorkRecordId(), month, reason);
+        } else {
+            workRecordService.reopenMonth(month, reason);
+        }
         return ApiResult.success(null);
+    }
+
+    public static class ReopenRequest {
+        private Long workRecordId;
+        private String reason;
+        public Long getWorkRecordId() { return workRecordId; }
+        public void setWorkRecordId(Long workRecordId) { this.workRecordId = workRecordId; }
+        public String getReason() { return reason; }
+        public void setReason(String reason) { this.reason = reason; }
     }
 
     // ===== 承認側（engineer-self-service-timesheet / P1） =====

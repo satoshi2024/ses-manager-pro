@@ -23,7 +23,10 @@ public interface WorkRecordService extends IService<WorkRecord> {
     WorkRecord saveHours(Long contractId, String workMonth, BigDecimal actualHours, String remarks,
                          Integer expectedVersion);
     void confirmMonth(String workMonth);
-    void reopenMonth(String workMonth);
+    /** 月次確定の解除（#1111）。理由は必須で、解除と同じトランザクションで監査ログへ残す。 */
+    void reopenMonth(String workMonth, String reason);
+    /** 確定済み実績1件だけの確定解除（#1111）。理由必須・監査記録は月次解除と同じ。 */
+    void reopenOne(Long workRecordId, String workMonth, String reason);
 
     // ===== 要員セルフサービス勤怠（engineer-self-service-timesheet / P1） =====
     /** 日次勤怠を保存(upsert)し、月次合計を再計算して既存精算ロジックへ連動する。 */

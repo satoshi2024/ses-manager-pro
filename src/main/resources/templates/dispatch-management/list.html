@@ -200,6 +200,7 @@
 
             <h5 class="fw-bold mt-4" th:text="#{dispatchMargin.wage.title}">賃金の月次</h5>
             <p class="text-muted small" th:text="#{dispatchMargin.wage.hint}">派遣の分だけを入れてください</p>
+            <p class="text-muted small" th:text="#{dispatchMargin.wage.csvLimitHint}">CSVは2MBまで、備考は1行2000文字までです</p>
             <div class="d-flex flex-wrap gap-2 mb-3 align-items-end">
                 <div>
                     <label class="form-label text-muted small" for="dm-wage-filter-month" th:text="#{dispatchMargin.wage.filterMonth}">対象月で絞る</label>
@@ -656,14 +657,17 @@
                     <form id="dm-wage-form">
                         <input type="hidden" id="dm-wage-id">
                         <input type="hidden" id="dm-wage-version">
+                        <p class="text-muted small" th:text="#{dispatchMargin.wage.idHint}">要員ID・契約IDの調べ方</p>
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" for="dm-wage-engineer-id"><th:block th:text="#{dispatchMargin.wage.col.engineerId}">要員ID</th:block> <span class="text-danger">*</span></label>
                                 <input type="number" class="form-control border-theme" id="dm-wage-engineer-id" min="1" step="1" required>
+                                <div class="form-text" id="dm-wage-engineer-name"></div>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" for="dm-wage-contract-id" th:text="#{dispatchMargin.wage.col.contractId}">契約ID（任意）</label>
                                 <input type="number" class="form-control border-theme" id="dm-wage-contract-id" min="1" step="1">
+                                <div class="form-text" id="dm-wage-contract-name"></div>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" for="dm-wage-month"><th:block th:text="#{dispatchMargin.wage.col.month}">対象月</th:block> <span class="text-danger">*</span></label>

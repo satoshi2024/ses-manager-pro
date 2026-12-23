@@ -7,6 +7,10 @@ const DispatchMargin = (function () {
     let currentSnapshots = [];
     let lastSummary = null;
     let suggestedAgreementId = null;
+    // 賃金CSVの上限（サーバ側 DispatchMarginServiceImpl.WAGE_CSV_MAX_BYTES と合わせる #1108）。
+    const WAGE_CSV_MAX_BYTES = 2 * 1024 * 1024;
+    let engineerLookupSeq = 0;
+    let contractLookupSeq = 0;
 
     function t(key) { return SES.i18n.t(key); }
     function esc(value) { return SES.escapeHtml(value == null ? '' : String(value)); }
@@ -26,6 +30,9 @@ const DispatchMargin = (function () {
         const publicationModalEl = document.getElementById('dispatchMarginPublicationModal');
         wageModal = wageModalEl ? new bootstrap.Modal(wageModalEl) : null;
         publicationModal = publicationModalEl ? new bootstrap.Modal(publicationModalEl) : null;
+        // #1109: IDを入れたら、だれの・どの契約か名前で確かめられるようにする。
+        $('#dm-wage-engineer-id').on('input change', function () { lookupEngineerName(); });
+        $('#dm-wage-contract-id').on('input change', function () { lookupContractName(); });
         const now = new Date();
         $('#dm-fiscal-year').val(now.getFullYear() - 1);
         loadOffices();
@@ -91,6 +98,8 @@ const DispatchMargin = (function () {
         $('#dm-wage-form')[0].reset();
         $('#dm-wage-id').val('');
         $('#dm-wage-version').val('');
+        $('#dm-wage-engineer-name').text('');
+        $('#dm-wage-contract-name').text('');
         $('#dm-wage-modal-title').text(t('dispatchMargin.wage.modal.new'));
         wageModal && wageModal.show();
     }
@@ -106,8 +115,53 @@ const DispatchMargin = (function () {
         $('#dm-wage-amount').val(wage.wageAmount);
         $('#dm-wage-hours').val(wage.laborHours);
         $('#dm-wage-note').val(wage.note || '');
+        $('#dm-wage-engineer-name').text(wage.engineerName || '');
+        $('#dm-wage-contract-name').text('');
+        if (wage.contractId != null) lookupContractName();
         $('#dm-wage-modal-title').text(t('dispatchMargin.wage.modal.edit'));
         wageModal && wageModal.show();
+    }
+
+    function lookupEngineerName() {
+        const seq = ++engineerLookupSeq;
+        const id = $('#dm-wage-engineer-id').val();
+        const box = $('#dm-wage-engineer-name');
+        if (!id) { box.text(''); return; }
+        const known = currentWages.find(function (w) { return String(w.engineerId) === String(id) && w.engineerName; });
+        if (known) { box.text(known.engineerName); return; }
+        $.ajax({
+            url: '/api/engineers/' + encodeURIComponent(id),
+            method: 'GET',
+            success: function (res) {
+                if (seq !== engineerLookupSeq) return;
+                box.text(res.code === 200 && res.data ? (res.data.fullName || '') : t('dispatchMargin.wage.engineerNotFound'));
+            },
+            error: function () {
+                if (seq === engineerLookupSeq) box.text(t('dispatchMargin.wage.engineerNotFound'));
+            }
+        });
+    }
+
+    function lookupContractName() {
+        const seq = ++contractLookupSeq;
+        const id = $('#dm-wage-contract-id').val();
+        const box = $('#dm-wage-contract-name');
+        if (!id) { box.text(''); return; }
+        $.ajax({
+            url: '/api/contracts/' + encodeURIComponent(id),
+            method: 'GET',
+            success: function (res) {
+                if (seq !== contractLookupSeq) return;
+                if (res.code === 200 && res.data) {
+                    box.text(res.data.contractNo || ('#' + res.data.id));
+                } else {
+                    box.text(t('dispatchMargin.wage.contractNotFound'));
+                }
+            },
+            error: function () {
+                if (seq === contractLookupSeq) box.text(t('dispatchMargin.wage.contractNotFound'));
+            }
+        });
     }
 
     function saveWage() {
@@ -173,6 +227,11 @@ const DispatchMargin = (function () {
         const fileInput = document.getElementById('dm-wage-csv-file');
         if (!fileInput.files || fileInput.files.length === 0) {
             Toast.error(t('dispatchMargin.wage.csvImport'));
+            return;
+        }
+        // #1108: 上限を超えるファイルは送る前に理由を出す（サーバ側でも同じ上限で止める）。
+        if (fileInput.files[0].size > WAGE_CSV_MAX_BYTES) {
+            renderImportResult({ success: false, errors: [{ line: 0, message: t('dispatchMargin.wage.csvTooLarge') }] });
             return;
         }
         const formData = new FormData();

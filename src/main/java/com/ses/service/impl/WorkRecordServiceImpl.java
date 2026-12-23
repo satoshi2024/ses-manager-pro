@@ -87,6 +87,10 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.mapper.AcceptanceMapper acceptanceMapper;
 
+    /** 確定解除の理由を残す必須監査（#1111）。未配線時は解除自体を失敗させる（理由なし解除を作らない）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.AuditLogService auditLogService;
+
     /** BP支払自動生成時の所属BP解決（任意依存。未配線時はID必須ルールにより生成失敗）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.EngineerBpAffiliationService engineerBpAffiliationService;
@@ -794,9 +798,25 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         }
     }
 
+    /** 確定解除の理由の上限。監査ログ after_state（VARCHAR(255)）へ理由全文を残せる長さに限る（#1111）。 */
+    static final int REOPEN_REASON_MAX_LENGTH = 200;
+
+    /** 解除理由の必須・上限検証（#1111）。画面の入力検証に頼らず、API直呼びでも理由なし解除を通さない。 */
+    private static String requireReopenReason(String reason) {
+        String trimmed = reason == null ? "" : reason.trim();
+        if (trimmed.isEmpty()) {
+            throw BusinessException.of(400, "error.workRecord.reopenReasonRequired");
+        }
+        if (trimmed.length() > REOPEN_REASON_MAX_LENGTH) {
+            throw BusinessException.of(400, "error.workRecord.reopenReasonTooLong");
+        }
+        return trimmed;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void reopenMonth(String workMonth) {
+    public void reopenMonth(String workMonth, String reason) {
+        String reopenReason = requireReopenReason(reason);
         com.ses.common.util.DateUtils.parseYearMonth(workMonth);
         checkClosing(workMonth);
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
@@ -804,7 +824,8 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 workMonth, List.of("確定"), tenantId);
 
         if (initialRecords.isEmpty()) {
-            return;
+            // 確定行が無い月に「解除しました」と返さない（#1111。画面の成功表示と実態を一致させる）。
+            throw BusinessException.of(409, "error.workRecord.reopenNotConfirmed");
         }
 
         List<Long> contractIds = initialRecords.stream().map(WorkRecord::getContractId).distinct().sorted().collect(Collectors.toList());
@@ -821,9 +842,50 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
                 .collect(Collectors.toList());
 
         if (records.isEmpty()) {
-            return;
+            throw BusinessException.of(409, "error.workRecord.reopenNotConfirmed");
         }
+        reopenRecords(records, workMonth, reopenReason, null, tenantId);
+    }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reopenOne(Long workRecordId, String workMonth, String reason) {
+        String reopenReason = requireReopenReason(reason);
+        com.ses.common.util.DateUtils.parseYearMonth(workMonth);
+        if (workRecordId == null) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        checkClosing(workMonth);
+        String tenantId = AccountingTenantContextHolder.requireTenantContext();
+        // ロック順序は月次解除と同じ Contract -> WorkRecord。契約IDの特定だけ先に読む（契約IDは不変）。
+        WorkRecord target = baseMapper.selectByIdForTenant(workRecordId, tenantId);
+        if (target == null || !workMonth.equals(target.getWorkMonth())) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        if (contractMapper.selectByIdForUpdateForTenant(target.getContractId(), tenantId) == null) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        WorkRecord record = baseMapper.selectByIdForUpdateForTenant(workRecordId, tenantId);
+        if (record == null || !workMonth.equals(record.getWorkMonth())) {
+            throw BusinessException.of(404, "error.workRecord.notFound2");
+        }
+        if (!"確定".equals(record.getStatus())) {
+            throw BusinessException.of(409, "error.workRecord.reopenNotConfirmed");
+        }
+        reopenRecords(List.of(record), workMonth, reopenReason, workRecordId, tenantId);
+    }
+
+    /**
+     * 確定解除の共通本体（月次・1件共通。#1111）。対象行は呼び出し側で
+     * Contract -> WorkRecord の順に FOR UPDATE 済みであること。
+     * 請求済み・支払済BP・手動BP階層・検収済みのガードは対象範囲によらず同じに効かせる。
+     */
+    private void reopenRecords(List<WorkRecord> records, String workMonth, String reason,
+                               Long referenceId, String tenantId) {
+        if (auditLogService == null) {
+            // 理由を残せない状態で解除だけ進めない（監査必須・fail-closed）。
+            throw new IllegalStateException("確定解除の監査を記録できません");
+        }
         // 検収済みwork recordの再openには検収取消承認が必要（R3.4）。
         for (WorkRecord record : records) {
             assertAcceptanceNotAccepted(record.getContractId(), record.getWorkMonth());
@@ -863,6 +925,25 @@ public class WorkRecordServiceImpl extends ServiceImpl<WorkRecordMapper, WorkRec
         bpPaymentMapper.delete(new QueryWrapper<BpPayment>()
                 .in("work_record_id", ids)
                 .eq("status", "未払"));
+
+        // 理由は解除と同じトランザクションで必須監査へ残す（#1111）。
+        // ApiAuditFilter の通常監査は理由を持たないため、こちらが理由の正本になる。
+        com.ses.entity.AuditLog entry = new com.ses.entity.AuditLog();
+        entry.setUsername(com.ses.common.util.SecurityUtils.currentUsername());
+        entry.setMethod("POST");
+        entry.setUri("/api/work-records/reopen");
+        entry.setStatus(200);
+        entry.setApplicationCode("WORK_RECORD_REOPEN");
+        entry.setSuccessFlag(true);
+        entry.setReferenceType("WORK_RECORD");
+        entry.setReferenceId(referenceId);
+        entry.setActorType(com.ses.common.audit.ActorType.HUMAN.name());
+        entry.setConfirmationSource(com.ses.common.audit.ConfirmationSource.MANUAL_API.name());
+        entry.setHumanUserId(com.ses.common.util.SecurityUtils.currentUserId());
+        entry.setCorrelationId(java.util.UUID.randomUUID().toString());
+        entry.setBeforeState("確定 " + workMonth + " " + records.size() + "件");
+        entry.setAfterState("入力中 理由: " + reason);
+        auditLogService.recordDomainEventRequired(entry);
     }
 
     /**

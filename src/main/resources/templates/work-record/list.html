@@ -39,7 +39,12 @@
             <h4 class="text-white fw-bold mb-1"><i class="bi bi-clock-history me-2 text-accent-green"></i><th:block th:text="#{workRecord.title}">勤怠・実績</th:block></h4>
             <p class="text-muted small mb-0" th:text="#{workRecord.subtitle}">月次の実績工数入力と確認</p>
         </div>
-        <div>
+        <div class="d-flex gap-2">
+            <!-- 確定解除は管理者のみ（#1111）。行ごとの解除ボタン表示判定にも使う印。 -->
+            <span id="work-record-reopen-permission" class="d-none" sec:authorize="hasRole('管理者')"></span>
+            <button type="button" class="btn btn-outline-warning rounded-pill px-3" sec:authorize="hasRole('管理者')" onclick="reopenMonth()">
+                <i class="bi bi-unlock me-1"></i><th:block th:text="#{workRecord.btn.reopenMonth}">月次確定解除</th:block>
+            </button>
             <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm rounded-pill px-3" sec:authorize="hasRole('管理者')" onclick="confirmMonth()">
                 <i class="bi bi-check-circle me-1"></i><th:block th:text="#{workRecord.btn.confirmMonth}">月次確定</th:block>
             </button>
